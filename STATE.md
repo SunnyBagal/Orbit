@@ -1,6 +1,6 @@
 # STATE
 
-_Last updated: 2026-12-01, Phase 3 verifiers built; awaiting owner review before any feature or UI code._
+_Last updated: 2026-12-01, walking skeleton in PR (branch feature/walking-skeleton); awaiting owner review and paste trials._
 
 ## Phase
 
@@ -31,10 +31,12 @@ _Last updated: 2026-12-01, Phase 3 verifiers built; awaiting owner review before
 
 ## Awaiting owner
 
-- Review the Phase 3 verifiers and the shell baseline (`bench/results/aa9010b-shell.json`).
-- Freeze `bench/budgets.json` (the owner does this; proposed values are in `docs/research/orbit-shell-baseline.md`).
-- Decide whether `bench/results/` should stay protected. Each future gate run's results commit needs `[owner-approved]`.
-- Approve adding GRDB (a SwiftPM dependency) when feature work starts.
+- **PR: walking skeleton.** Flips 14 core IDs: F001–F005, F008–F010, F017, F019, F020, F023, F027, F042.
+- **Paste trials:** grant Orbit Accessibility, then run `scripts/paste-trials.sh` (or try by hand) and attach the log to the PR.
+- **Proposals awaiting approval:**
+  - counter: treat skipped/disabled tests as failing;
+  - a features.json entry for adaptive polling (DD-26);
+  - add KeyboardShortcuts (configurable hotkey).
 
 ## Next phase plan (after owner review)
 
