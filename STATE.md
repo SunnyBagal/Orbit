@@ -1,12 +1,13 @@
 # STATE
 
-_Last updated: 2026-11-30, end of Phase 0 and Phase 1._
+_Last updated: 2026-12-01, grill-me done; SPEC.md drafted for owner review._
 
 ## Phase
 
 - **Phase 0 (setup check): done.** Toolchain verified: Xcode 27.2, XcodeGen 2.49.0, one Apple Development identity, gh authenticated, origin = `SunnyBagal/orbit`.
 - **Phase 1 (Maccy research): done**, with the database and settings parts skipped (see below).
-- **Next: grill-me session with the owner.** It resolves the open decisions below and produces `SPEC.md` and `features.json`. **No app code until the owner says go.**
+- **Grill-me: done.** Q1–Q14 are settled; see `docs/research/grill-log.md`.
+- **`SPEC.md`: drafted, awaiting owner review.** The owner still needs to confirm the test seams and the DELIBERATE_DIFFERENCES table. **No app code until the owner approves.**
 
 ## Done
 
@@ -21,12 +22,14 @@ _Last updated: 2026-11-30, end of Phase 0 and Phase 1._
 - **Maccy database:** TCC-protected container; the owner declined Full Disk Access for the terminal. Revisit in the Phase 3 loaded baseline with temporary access.
 - **Maccy settings (`defaults`):** blocked for the same reason. The owner's actual values are unknown.
 
-## Open decisions (for grill-me)
+## Awaiting owner
 
-See the hand-off list in the Phase 1 summary. In short: hotkey; default action (paste vs copy) and the modifier map; paste-as-plain-text; retention (history size and/or age); which pasteboard types to store; image policy (store?, size caps, thumbnails, OCR); pins; search mode; panel position and UI direction; the ignore-app / ignore-regex feature set; import from Maccy; which DELIBERATE_DIFFERENCES to accept; numeric budgets.
+- Review `SPEC.md`: test seams (Testing Decisions), DD-1…DD-25, and the copy-exactly list.
+- Then: create the triage labels, publish the spec as an issue if wanted, and write `features.json`.
 
 ## Next phase plan (after grill-me)
 
-1. `SPEC.md` (acceptance criteria, DELIBERATE_DIFFERENCES, non-goals) and `features.json` (all `"passes": false`).
+1. `features.json` (all `"passes": false`), from the approved `SPEC.md`.
 2. Verifiers before features: `ClipCore` package with `swift test`, `scripts/mem-gate.sh`, `bench/workload/`, and outside-in acceptance tests (privacy, paging, leaks, paste).
-3. Empty-shell memory baseline, to calibrate the budgets.
+3. Empty-shell memory baseline, to calibrate and freeze `bench/budgets.json`.
+4. Phase 6: `/design-shotgun` mockups (notch panels + drop card) before any UI code.
