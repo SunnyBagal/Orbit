@@ -1,6 +1,6 @@
 # Orbit v1 specification
 
-- Status: **Draft for owner review** (2026-12-01).
+- Status: **Approved by the owner** (2026-12-01), with the review fixes applied (see `grill-log.md`, "Spec review").
 - Sources: `docs/research/grill-log.md` (decisions Q1–Q14; the record of *why*), `docs/research/maccy-teardown.md` (the oracle), `docs/research/maccy-baseline.md`, `docs/adr/0001-stack.md`, `docs/adr/0002-open-source-distribution.md`.
 - When this spec and the grill log disagree, the grill log is the record of the decision. Fix the spec.
 
@@ -38,7 +38,7 @@ The owner wants a clipboard manager that:
 
 ## Solution
 
-Orbit is a menu-bar-less, notch-anchored clipboard manager for macOS 15+.
+Orbit is a Dock-less, notch-anchored clipboard manager for macOS 15+, with a status item and menu.
 
 - **Two panels** hang from the menu bar either side of the notch (or from the top centre on screens without a notch): images on the left (red, grainy), text on the right (blue, grainy).
 - **Opening:** resting the pointer on the notch opens them in **hover mode**, which is mouse-only and never takes your keystrokes. The hotkey opens them in **keyboard mode**: arrows, type-to-search, Return.
@@ -81,14 +81,16 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 22. As a user, I want the panels to open when I rest the pointer on the notch for about 200 ms, so that history is one gesture away.
 23. As a user, I want passing quickly over menu bar items near the notch not to open the panels, so that it never gets in my way.
 24. As a user, I want hover-opened panels not to take my keystrokes, so that typing in my current app is never interrupted.
-25. As a user, I want hover-opened panels to close about 300 ms after my pointer leaves them, so that they get out of the way.
-26. As a user, I want a hotkey (⌃⌘V during the shadow week, ⇧⌘C after cutover, configurable) to open the panels in keyboard mode, so that I never need the mouse.
+25. As a user, I want hover-opened panels to close about 300 ms after my pointer leaves the notch, both panels and the gap between them, so that they get out of the way but don't close while I move between panels.
+26. As a user, I want a hotkey (⌃⌘V during the shadow week, ⇧⌘C after cutover, configurable) to open the panels in keyboard mode, or to switch hover-opened panels into keyboard mode, so that I never need the mouse.
 27. As a user, I want pressing the hotkey again while open to move the selection down one item, so that I can step to older copies quickly.
 28. As a user, I want the initial selection to be my newest copy (never a pin), so that hotkey → Return always pastes the last thing I copied.
 29. As a user, I want ←/→ to switch between the image and text panels and the arrow keys to move within a panel, so that I can reach anything by keyboard.
 30. As a user, I want ⌘1–9 to paste the nine newest unpinned items across both panels, with badges showing which is which, so that recent items are one chord away.
 31. As a user on an external display without a notch, I want the same panels to hang from the top centre of the active screen, so that Orbit works everywhere.
 32. As a user, I want images in a grid on the left and everything else in a list on the right, so that I can find things by kind at a glance.
+32a. As a user working in a full-screen app or on another Space, I want the panels to appear there too, so that Orbit works wherever I am.
+32b. As a user, I want to turn "open on hover" off (it's off by default on screens without a notch), so that I can use the hotkey only.
 
 ### Pasting
 33. As a user, I want Return or a single click to paste into the app I was using, so that it takes one action.
@@ -102,6 +104,8 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 41. As a user, I want multi-file items to paste as multiple files, so that file copies round-trip.
 42. As a user with a Dvorak–QWERTY ⌘ layout, I want paste to send the right key, so that auto-paste works on my layout.
 43. As a user, I want pasted images to arrive in a format the target app accepts (the original, PNG or TIFF), so that image paste works everywhere.
+43a. As a new user, I want Orbit to explain why it needs Accessibility permission and open the right Settings pane, so that auto-paste is easy to enable.
+43b. As a user who hasn't granted Accessibility, I want Return/click to still copy and tell me to press ⌘V, so that Orbit never fails silently.
 
 ### Search
 44. As a user in keyboard mode, I want to just start typing to search both panels, so that search needs no extra click.
@@ -232,17 +236,26 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 - **Placement:**
   - Notch geometry comes from the screen's safe-area / auxiliary top areas. Two non-activating `NSPanel` subclasses (~440×360 pt, ~20 pt radius) hang either side of the notch; on screens without a notch they hang from the top centre of the active screen.
   - The size is set once when the panels open; no animated resize.
+- **Spaces and full screen:** the panels and the hover window appear over full-screen apps and on every Space. `collectionBehavior` includes `.canJoinAllSpaces` and `.fullScreenAuxiliary`, and the window level sits above full-screen app windows. Maccy had to fix this in 2.0.
 - **Hover mode:**
   - A transparent window over the notch with an `NSTrackingArea` and a ~200 ms dwell (tunable). It ignores fast pass-overs.
+  - Controlled by the **"Open on hover"** setting, per screen type: **on by default for notch screens, off by default for screens without a notch** (hotkey only there).
   - The panels **don't become key**.
-  - They close ~300 ms after the pointer leaves the notch-plus-panels area, on Esc, or after a paste.
-  - Clicking the magnifier or pill switches to keyboard mode.
-- **Keyboard mode** (hotkey): the panels become key without activating Orbit. They close on Esc (after clearing any query), a paste, the hotkey again, or a click outside.
-- **Hotkey:** ⌃⌘V during the shadow week; ⇧⌘C at cutover phase 2; configurable (must include ⌘ or ⌃). Pressing it again while open moves the selection down one item. Releasing the modifiers does nothing.
+  - They close when the pointer has been outside the **union of the notch, both panels and the gap between them** for ~300 ms, on Esc, or after a paste. The pointer-left close applies to hover mode only.
+  - Clicking the magnifier or pill switches to keyboard mode. **Pressing the hotkey while hover-opened also switches to keyboard mode.** The panels stay open and the selection is kept.
+- **Keyboard mode** (hotkey): the panels become key without activating Orbit. They close on Esc (after clearing any query), a paste, or a click outside. The hotkey pressed again does **not** close them; it moves the selection down.
+- **Hotkey:** ⌃⌘V during the shadow week; ⇧⌘C at cutover phase 2; configurable (must include ⌘ or ⌃). Pressing it again while open in keyboard mode moves the selection down one item. Releasing the modifiers does nothing.
+- **Accessibility permission (first run and whenever it's missing):**
+  - Auto-paste needs Accessibility, because posting ⌘V with `CGEvent` requires it.
+  - On first run, and whenever the permission is missing, Orbit shows a short explanation of why it's needed, with a button that opens System Settings → Privacy & Security → Accessibility.
+  - **Until it's granted, Return/click copies only** and shows a brief "Copied. Press ⌘V to paste" hint near the notch. It never fails silently.
+  - Orbit re-checks the permission whenever the panels open, so pasting resumes as soon as it's granted, with no relaunch.
+  - Capture and all other features work without the permission.
 - **Routing:** any item with an image representation goes to the image panel; everything else goes to the text panel.
 - **Lists:**
   - Image grid (`NSCollectionView`, cell reuse, square tiles from on-disk thumbnails, placeholders until loaded). Text list (`NSTableView`, fixed row height).
   - **Rows and tiles aren't window-drag areas.** Clicks are handled by the views, never by gesture recognisers on window background.
+  - **Multi-selection is disabled** on both views (`allowsMultipleSelection = false`), so ⌘-click means copy only and ⇧-click means paste as plain text, never extending a selection.
 - **Selection:**
   - The initial selection is the newest unpinned item overall.
   - ⌘1–9 = the nine newest unpinned items across both panels (badges on tiles and rows).
@@ -263,7 +276,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 - **Menu bar menu:** Settings, Pause capture (∞ / 15 min / 1 h), Ignore next copy, Clear history, Clear all, Quit. Launch at login via `SMAppService`.
 
 ### Settings (v1)
-Hotkey; paste as plain text by default (off); history size (1,000; 100–100,000); disk budget (1 GB); age limit (off); app ignore list (pre-seeded; "all except listed" toggle); ignored types; regex rules (with "too slow" flag); clear on quit (off); Time Machine exclusion (on); launch at login; hover dwell time.
+Hotkey; open on hover (on for notch screens, off for screens without a notch); paste as plain text by default (off); history size (1,000; 100–100,000); disk budget (1 GB); age limit (off); app ignore list (pre-seeded; "all except listed" toggle); ignored types; regex rules (with "too slow" flag); clear on quit (off); Time Machine exclusion (on); launch at login; hover dwell time.
 
 ### Drop-to-notch (v1.1, after cutover)
 - **During a drag:** a global `leftMouseDragged` monitor, **active only during drags**, watches the drag pasteboard's `changeCount` to highlight the notch subtly. Fallback: highlight when the drag nears the notch.
@@ -395,6 +408,11 @@ The owner decides whether any newly found diff is a bug or deliberate. Anything 
 | Area | Test |
 |---|---|
 | Clicks | A click with 0–3 px of movement pastes, 50/50 (Q1, DD-10) |
+| Clicks | ⌘-click copies only and ⇧-click pastes plain text; neither selects more than one row or tile (multi-selection disabled) |
+| Permission | Accessibility denied → Return/click copies only, the "press ⌘V" hint appears, the explanation offers to open System Settings, and nothing is posted with `CGEvent`. Granting it later → the next Return pastes without a relaunch |
+| Spaces | Panels open by hotkey and by hover over a full-screen app (e.g. Safari full screen) and on a second Space, and paste into that app |
+| Hover | The pointer moving from the left panel to the right panel through the gap doesn't close them; leaving the union for ~300 ms does. Hotkey while hover-opened → keyboard mode, panels stay open |
+| Hover | "Open on hover" off → dwelling on the notch doesn't open the panels; default is off on a screen without a notch |
 | Own writes | One test **per write path** (normal, plain text, ⌘1–9, ⌘ copy-only): the marker is present, nothing new is created, contents are unchanged, the item moves to the top (Q5) |
 | Own writes | Marker stripped by the receiving app → the recorded-`changeCount` guard still treats it as an own write (Q5) |
 | Own writes | Capture never calls the lazy TIFF provider of Orbit's own write (Q5) |
@@ -444,4 +462,4 @@ The owner decides whether any newly found diff is a bug or deliberate. Anything 
   - `scripts/mem-gate.sh`, `bench/workload/` and the empty-shell baseline;
   - then Phase 6 `/design-shotgun` before any UI code.
 - **Facts to recheck at build time:** the `remove_diacritics` support in whatever SQLite GRDB links; notch geometry APIs on the minimum OS (macOS 15).
-- **Not yet created:** the triage labels from setup (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`). They were blocked on the repo rename. No GitHub issue has been published for this spec, pending owner review.
+- **Triage labels** (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`) exist on GitHub. Work items are tracked in `features.json` and GitHub issues.

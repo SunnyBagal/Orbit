@@ -213,7 +213,7 @@ Started 2026-11-30. One question at a time; each entry records the question, the
 - `Lakr233/NotchDrop`: **MIT**. Code may be adapted, keeping its copyright notice in the file header and in `THIRD_PARTY_NOTICES` (ADR-0002).
 
 **Agent interpretations (flagged for the owner)**
-- The "pointer leaves for ~300 ms" close applies to **hover-opened** panels. Hotkey-opened panels close on Esc, paste, hotkey again, or a click outside. Otherwise a hotkey open with the pointer elsewhere would close at once.
+- The "pointer leaves for ~300 ms" close applies to **hover-opened** panels. Hotkey-opened panels close on Esc, paste, or a click outside. *(Corrected at spec review: the hotkey again moves the selection down, it doesn't close.)* Otherwise a hotkey open with the pointer elsewhere would close at once.
 - Search filters **both** panels.
 - Initial selection follows Q8 (never a pin).
 
@@ -306,3 +306,20 @@ Started 2026-11-30. One question at a time; each entry records the question, the
    - Idle wakeups/sec are measured with `top -stats wakeups` or `powermetrics`.
 3. **B13 added** (disk eviction).
 
+## Spec review (2026-12-01): approved with fixes
+
+- **Seams:** all three approved (ClipCore API with recording snapshots; outside-in acceptance suite; bench gate).
+- **DD-1–DD-25:** match the owner's intent, including the marked regressions (DD-12, DD-22, DD-24).
+- **Q10 interpretations confirmed:** the ~300 ms pointer-left close applies to hover mode only; the search pill filters both panels.
+
+**Fixes applied to `SPEC.md`:**
+1. Hotkey pressed again in keyboard mode **moves the selection down**; it was removed from the close list. Hotkey pressed while hover-opened → switch to keyboard mode.
+2. **Accessibility:**
+   - On first run, or when the permission is missing, explain why it's needed and open System Settings → Accessibility.
+   - Until it's granted, Return/click copies only and shows a "press ⌘V" hint; never fail silently.
+   - Test with the permission denied.
+3. **Spaces and full screen:** panels appear over full-screen apps and on every Space (`.canJoinAllSpaces`, `.fullScreenAuxiliary`). Requirement plus test.
+4. **"Open on hover" setting:** default on for notch screens, off on screens without a notch.
+5. **Hover pointer-left region** = the union of the notch, both panels and the gap between them.
+6. **Multi-selection disabled** on `NSCollectionView`/`NSTableView`, so ⌘-click = copy only and ⇧-click = plain text. Test added.
+7. Solution wording: "menu-bar-less" → "Dock-less" (it has a status item and a menu).
