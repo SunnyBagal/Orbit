@@ -1,0 +1,56 @@
+{
+  "environment": {
+    "git": "aa9010b",
+    "mode": "shell",
+    "runs": 5,
+    "cpu_seconds": 600,
+    "machine": "MacBookPro18,3",
+    "macos": "27.2.1 (26B131)",
+    "xcode": "Xcode 27.2 Build version 27B52",
+    "power": "Now drawing from 'Battery Power'"
+  },
+  "metrics": {
+    "idle_footprint_mb": {
+      "median": 13.09,
+      "min": 13.03,
+      "max": 13.31,
+      "n": 5
+    },
+    "after_use_footprint_mb": {
+      "median": 14.47,
+      "min": 14.36,
+      "max": 14.7,
+      "n": 5
+    },
+    "peak_footprint_mb": {
+      "median": 15.64,
+      "min": 15.27,
+      "max": 15.74,
+      "n": 5
+    },
+    "cpu_percent_pointer_still": {
+      "median": 0.0199,
+      "min": 0.0,
+      "max": 0.1346,
+      "n": 5
+    },
+    "idle_wakeups_per_sec": {
+      "median": 0.0,
+      "min": 0.0,
+      "max": 0.0,
+      "n": 5
+    }
+  },
+  "hid_idle_seconds_at_end": [
+    34,
+    0,
+    0,
+    0,
+    0
+  ],
+  "not_measured": [
+    "B4-B8 latencies (need os_signpost instrumentation)",
+    "B11 pointer-moving CPU (needs synthetic mouse input)",
+    "B3/B10/B12/B13 (need features)"
+  ]
+}
