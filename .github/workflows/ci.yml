@@ -9,10 +9,17 @@ on:
 permissions:
   contents: read
 
+# Pinned toolchain. The local Mac (Xcode 27.2, 27B52) is authoritative for the
+# memory gate; CI is a second opinion. `xcode-27` is GitHub's PREVIEW image
+# (macOS 27) and the only one with Xcode 27.x; it may be less stable than GA.
+# GA fallback: runs-on macos-26 with /Applications/Xcode_26.6.app.
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
 jobs:
   guard:
     name: Verifier-integrity guard
-    runs-on: macos-latest
+    runs-on: xcode-27
     permissions:
       contents: read
       pull-requests: write   # "touches-protected" label on PRs
@@ -60,7 +67,7 @@ jobs:
             gh pr edit "${{ github.event.pull_request.number }}" --add-label touches-protected \
               || echo "::warning::could not add label (fork PRs get a read-only token)"
           else
-            gh api "repos/${{ github.repository }}/statuses/${{ github.sha }}" \
+            gh api --silent "repos/${{ github.repository }}/statuses/${{ github.sha }}" \
               -f state=success -f context=touches-protected \
               -f description="Touches protected paths; review required" \
               -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
@@ -72,15 +79,22 @@ jobs:
 
   clipcore:
     name: ClipCore tests (harness must pass; feature ratchet)
-    runs-on: macos-latest
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       - name: Toolchain
         run: |
-          xcodebuild -version
-          swift --version
+          {
+            echo "## Toolchain"
+            echo '```'
+            echo "runner image: ${ImageOS:-?} ${ImageVersion:-?}"
+            sw_vers | tr '\t' ' '
+            xcodebuild -version
+            swift --version 2>&1 | head -1
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Test this change
         run: |
@@ -120,10 +134,15 @@ jobs:
           ok = True
           if not head["harness_ok"]:
               print("FAIL: 'Harness self-tests' suite did not pass (or did not run)."); ok = False
-          if head["passing_count"] < base["passing_count"]:
-              lost = sorted(set(base["passing"]) - set(head["passing"]))
-              print(f"FAIL: passing feature IDs dropped {base['passing_count']} -> {head['passing_count']}; no longer passing: {lost}")
-              ok = False
-          print(f"passing feature IDs: base {base['passing_count']} -> head {head['passing_count']}")
+          # Ratchet by set: every feature ID passing at the base must still pass.
+          lost = sorted(set(base["passing"]) - set(head["passing"]))
+          gained = sorted(set(head["passing"]) - set(base["passing"]))
+          if lost:
+              print(f"FAIL: feature IDs that pass at the base no longer pass: {lost}"); ok = False
+          line = f"passing feature IDs: base {base['passing_count']} -> head {head['passing_count']}; gained {gained or '[]'}; lost {lost or '[]'}"
+          print(line)
+          import os
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"## Feature ratchet\n{line}\n")
           sys.exit(0 if ok else 1)
           PY

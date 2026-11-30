@@ -14,12 +14,14 @@
 #   scripts/mem-gate.sh --mode shell [--runs 5] [--cpu-seconds 600]
 #       Empty-shell baseline. Records results; no budget check.
 #   scripts/mem-gate.sh --mode full  [--runs 5] [--cpu-seconds 600]
+#   Add --allow-battery to run on battery (recorded; results not comparable to AC runs).
+#   Runs on AC power by default for comparability (SPEC.md; budgets.json "_power").
 #       Fixture-loaded build vs bench/budgets.json. Exit 1 on any failure,
 #       including metrics that can't be measured yet.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-MODE="" RUNS=5 CPU_SECONDS=600 CYCLES=50
+MODE="" RUNS=5 CPU_SECONDS=600 CYCLES=50 ALLOW_BATTERY=0
 IDLE_SECONDS="${ORBIT_GATE_IDLE_SECONDS:-120}"   # override only for smoke tests
 SETTLE_SECONDS="${ORBIT_GATE_SETTLE_SECONDS:-90}"
 while [ $# -gt 0 ]; do
@@ -27,6 +29,7 @@ while [ $# -gt 0 ]; do
     --mode) MODE="$2"; shift 2 ;;
     --runs) RUNS="$2"; shift 2 ;;
     --cpu-seconds) CPU_SECONDS="$2"; shift 2 ;;
+    --allow-battery) ALLOW_BATTERY=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -40,8 +43,15 @@ RAW="$ROOT/bench/results/raw"
 mkdir -p "$RAW"
 log() { printf '[mem-gate %s] %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
 
+# --- power: AC required unless explicitly allowed ---
+POWER_SOURCE="$(pmset -g batt | head -1 | sed -E "s/.*'(.*)'.*/\1/")"
+if [ "$POWER_SOURCE" != "AC Power" ] && [ "$ALLOW_BATTERY" != 1 ]; then
+  echo "mem-gate: on '$POWER_SOURCE'. Connect AC power, or pass --allow-battery (recorded; not comparable)." >&2
+  exit 2
+fi
+
 # --- environment (recorded, not controlled) ---
-ENV_JSON=$(python3 -I - "$SHA$DIRTY" "$MODE" "$RUNS" "$CPU_SECONDS" <<'PY'
+ENV_JSON=$(python3 -I - "$SHA$DIRTY" "$MODE" "$RUNS" "$CPU_SECONDS" "$POWER_SOURCE" "$ALLOW_BATTERY" <<'PY'
 import json, platform, subprocess, sys
 def sh(*a):
     try: return subprocess.run(a, capture_output=True, text=True).stdout.strip()
@@ -51,7 +61,8 @@ print(json.dumps({
   "machine": sh("sysctl", "-n", "hw.model"),
   "macos": sh("sw_vers", "-productVersion") + " (" + sh("sw_vers", "-buildVersion") + ")",
   "xcode": " ".join(sh("xcodebuild", "-version").split()),
-  "power": sh("pmset", "-g", "batt").splitlines()[0] if sh("pmset", "-g", "batt") else "",
+  "power_source": sys.argv[5],
+  "battery_allowed": sys.argv[6] == "1",
 }))
 PY
 )

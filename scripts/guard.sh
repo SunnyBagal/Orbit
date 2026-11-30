@@ -19,6 +19,9 @@ APPROVAL='[owner-approved]'
 
 # Protected: the gate, the bench (workload, budgets, results), the acceptance suite,
 # and the integrity tooling itself (otherwise the guard could be edited away).
+# bench/results/ is append-only: ADDING a new file there needs no approval;
+# modifying, deleting or renaming an existing one does.
+APPEND_ONLY_REGEX='^bench/results/'
 PROTECTED_REGEX='^(scripts/mem-gate\.sh|bench/|AcceptanceTests/|scripts/guard\.sh|scripts/ci/|init\.sh|\.githooks/|\.github/workflows/)'
 
 # features_verdict <old-ref> <new-ref-or-:index>: prints why a features.json change is more
@@ -53,13 +56,22 @@ show_new() {  # contents of a path at a ref, or in the index for ":index"
   if [ "$1" = ":index" ]; then git show ":$2"; else git show "$1:$2"; fi
 }
 
-# check_change <old-ref-or-:index> <new-ref-or-:index> <changed-files> <message> <label>
+# blocked_paths <name-status lines>: protected changes that need approval
+# ("<status> <path>"), i.e. everything protected except additions under bench/results/.
+blocked_paths() {
+  printf '%s\n' "$1" | awk -F'\t' -v prot="$PROTECTED_REGEX" -v app="$APPEND_ONLY_REGEX" \
+    '$2 ~ prot && !($1 == "A" && $2 ~ app) { print $1 " " $2 }'
+}
+
+# check_change <old-ref-or-:index> <new-ref-or-:index> <name-status lines> <message> <label>
 check_change() {
-  local old="$1" new="$2" files="$3" message="$4" label="$5" problems=""
+  local old="$1" new="$2" changes="$3" message="$4" label="$5" problems=""
   if printf '%s' "$message" | grep -qF "$APPROVAL"; then return 0; fi
+  local files
+  files="$(printf '%s\n' "$changes" | cut -f2)"
 
   local protected
-  protected="$(printf '%s\n' "$files" | grep -E "$PROTECTED_REGEX" || true)"
+  protected="$(blocked_paths "$changes")"
   [ -n "$protected" ] && problems+=$'protected paths changed:\n'"$(printf '%s\n' "$protected" | sed 's/^/  - /')"$'\n'
 
   if printf '%s\n' "$files" | grep -qx 'features.json'; then
@@ -78,7 +90,7 @@ check_change() {
 case "${1:-}" in
   --commit-msg)
     msg="$(grep -v '^#' "$2" || true)"
-    files="$(git diff --cached --name-only)"
+    files="$(git diff --cached --name-status --no-renames)"
     head_ref="HEAD"; git rev-parse -q --verify HEAD >/dev/null || head_ref="4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # empty tree
     check_change "$head_ref" ":index" "$files" "$msg" "commit"
     ;;
@@ -86,7 +98,7 @@ case "${1:-}" in
     status=0
     for commit in $(git rev-list --reverse "$2"); do
       parent="$(git rev-parse -q --verify "$commit^" || echo 4b825dc642cb6eb9a060e54bf8d69288fbee4904)"
-      files="$(git diff --name-only "$parent" "$commit")"
+      files="$(git diff --name-status --no-renames "$parent" "$commit")"
       check_change "$parent" "$commit" "$files" "$(git log -1 --format=%B "$commit")" "commit ${commit:0:7}" || status=1
     done
     exit $status

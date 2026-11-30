@@ -323,3 +323,17 @@ Started 2026-11-30. One question at a time; each entry records the question, the
 5. **Hover pointer-left region** = the union of the notch, both panels and the gap between them.
 6. **Multi-selection disabled** on `NSCollectionView`/`NSTableView`, so ⌘-click = copy only and ⇧-click = plain text. Test added.
 7. Solution wording: "menu-bar-less" → "Dock-less" (it has a status item and a menu).
+
+## Budget freeze and infra decisions (2026-12-01, owner)
+
+1. **Budgets frozen** with the proposed values (B1 ≤ 28.0 MiB; B2 ≤ B1 median + 5 and ≤ 33.0; B3 ≤ B1 median + 120 and ≤ 148; B10 + 2.0; B11 CPU 0.3 % / 1 %; B4–B9, B12, B13 unchanged; MB = MiB). One change to B11 wakeups:
+   - **Adaptive poll (DD-26):** 0.5 s while the user is active (HID idle < 60 s); ~2 s after 60 s idle; no polling while the screen is locked or the display sleeps.
+   - **Budgets:** ≤ 2.5 wakeups/s while active, ≤ 0.6/s idle. B9 (≤ 1 s) applies while active.
+   - Copy-exactly #15 holds during activity.
+   - Gate runs record the power source and run on AC power.
+2. **`bench/results/` stays protected but is append-only:** adding new files needs no approval; modifying, deleting or renaming existing ones does.
+3. **Ratchet by set:** CI fails if any feature ID passing on main stops passing. The count is still reported.
+4. **CI toolchain pinned** and reported in the job summary; `--silent` on the `gh api` call. The local Mac is authoritative for the gate; CI is a second opinion.
+   - Agent finding: GitHub does offer Xcode 27 (27.2, 27B52, the local build) on the **preview** image `xcode-27`. That image was pinned over the GA `macos-26` (Xcode 26.6); the GA fallback is noted in the workflow.
+5. **GRDB approved:** exact version pinned, `Package.resolved` committed.
+6. **Workflow:** all feature work goes on branches and PRs into main. No direct pushes to main except owner-approved bench/infra commits. One `features.json` slice per PR; the PR description lists the feature IDs it flips and the test output.

@@ -179,7 +179,10 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 - **Bench** (`scripts/mem-gate.sh`, `bench/workload/`, `bench/budgets.json`): owner-protected; agents may not edit them.
 
 ### Capture pipeline (ClipCore)
-1. **Poll** `changeCount` every 0.5 s with ~20 % timer tolerance.
+1. **Poll** `changeCount` adaptively (DD-26), with ~20 % timer tolerance:
+   - every **0.5 s while the user is active** (HID idle time < 60 s);
+   - every **~2 s after 60 s without input**;
+   - **not at all** while the screen is locked or the display is asleep (`NSWorkspace` notifications). On unlock or wake, poll immediately once, then resume.
 2. **Own-write check, first, on the type list only:** if `com.sunnybagal.orbit.item-id` is present, or the `changeCount` equals the one recorded after Orbit's last write, touch that item (`lastCopiedAt`, move to top) and return. **No `data(forType:)` call on anything.** If the ID no longer exists, ignore the write.
 3. **Skip checks on the type list** (union across items), before reading any data:
    - concealed / transient / auto-generated markers;
@@ -321,7 +324,7 @@ These are checked against Maccy's behaviour (teardown references in brackets) du
 12. Use the QWERTY keycode for V when the layout switches to QWERTY under ⌘ [§6].
 13. App ignore list with an "ignore all except listed" mode [§1] (source detection improved in DD-18).
 14. ⌘1–9 number only unpinned items, newest first [§3].
-15. Poll `changeCount` at 0.5 s [§1].
+15. Poll `changeCount` at 0.5 s **while the user is active** [§1]. The idle backoff is DD-26.
 16. Universal Clipboard copies are captured [§1].
 
 ## DELIBERATE_DIFFERENCES
@@ -353,6 +356,7 @@ These are checked against Maccy's behaviour (teardown references in brackets) du
 | DD-23 | Hotkey ⌃⌘V during the shadow week, then ⇧⌘C; repeat press moves down; **no release-to-select** | ⇧⌘C; cycle mode selects on release | Q3 |
 | DD-24 | **Not in v1 (known regressions):** paste stack / multi-select, inline item editing, footer bar, popup-position options, app icons in rows, import from Maccy | Present | Q10, Q13 |
 | DD-25 | No focus-return delay before ⌘V (same as Maccy; recorded because the skill suggested ~60 ms) | No delay | Q14 |
+| DD-26 | **Adaptive poll:** 0.5 s while active (HID idle < 60 s), ~2 s after 60 s idle, no polling while the screen is locked or the display sleeps | Fixed 0.5 s, always | Budget freeze (2026-12-01) |
 
 The owner decides whether any newly found diff is a bug or deliberate. Anything not in this table that differs from the copy-exactly list is a bug.
 
@@ -362,6 +366,8 @@ The owner decides whether any newly found diff is a bug or deliberate. Anything 
 
 **Method** (`honest-memory-benchmarking`):
 - Measure the **empty-shell baseline** first (status item, notch hover window, both empty panels, no DB), then calibrate and **freeze the budgets in `bench/budgets.json`**. Only the owner may change that file, the workload or the gate.
+- **Frozen 2026-12-01** against the shell baseline `bench/results/aa9010b-shell.json` (idle 13.09 MiB). MB means MiB.
+- Gate runs **record the power source** and run **on AC power** for comparability. The local Mac is authoritative for the gate; CI is a second opinion.
 - Signed Release build in `/Applications`, fresh launches, **n ≥ 5**, report the **median and min–max**, run alternately with Maccy on the same fixture.
 - **Pass = median ≤ budget, with no single run more than 10 % over.**
 - Primary memory metric: `phys_footprint` (and the peak) from `footprint`. Latency from `os_signpost` intervals, ≥ 100 trials, p50 and p95.
@@ -379,9 +385,9 @@ The owner decides whether any newly found diff is a bug or deliberate. Anything 
 | B6 | Visible thumbnails filled | p95 ≤ 100 ms after appear |
 | B7 | Keystroke → results at 100,000 rows | p95 ≤ 50 ms |
 | B8 | Return/click → ⌘V posted | p95 ≤ 30 ms, no focus-return delay; 50/50 correct in TextEdit, Safari, Terminal |
-| B9 | Copy → visible in Orbit | ≤ 1 s |
+| B9 | Copy → visible in Orbit, **while the user is active** | ≤ 1 s |
 | B10 | 100,000 vs 1,000 rows | footprint + ≤ 2 MB; B4 and B7 unchanged within noise |
-| B11 | Idle CPU over 10 min, pointer still / moving; idle wakeups/sec (`top -stats wakeups` or `powermetrics`) | ≤ 0.3 % / ≤ 1 %; wakeups calibrated from the shell. Hover uses an `NSTrackingArea` (no global `mouseMoved` monitor); poll timer tolerance ~20 % |
+| B11 | CPU over 10 min, pointer still / moving; idle wakeups/sec (`top -stats idlew`) while active and while idle | CPU ≤ 0.3 % / ≤ 1 %; wakeups **≤ 2.5/s active, ≤ 0.6/s idle** (DD-26). Hover uses an `NSTrackingArea` (no global `mouseMoved` monitor); poll timer tolerance ~20 % |
 | B12 | `leaks` after the B2 workload | 0 in app code |
 | B13 | Seed past the 1 GB budget; eviction | DB + WAL + blobs under budget; oldest unpinned first; pins untouched; no orphan blobs |
 
