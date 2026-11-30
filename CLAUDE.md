@@ -1,0 +1,40 @@
+# Orbit
+
+macOS clipboard manager replacing Maccy. Goals: very low idle RAM, instant panel, one-keystroke / one-click paste. Free and open source (MIT). Agents build it; the owner writes the spec, sets the budgets and reviews every change.
+
+Current status and next steps: `STATE.md`. Decisions: `docs/adr/`. Research: `docs/research/`.
+
+## Stack (decided in ADR-0001; don't relitigate)
+
+Swift 6, macOS 15+, XcodeGen `project.yml` (never hand-edit `.xcodeproj`). AppKit shell (`LSUIElement` + `NSStatusItem`), non-activating `NSPanel`, view-based `NSTableView` with fixed row height. SwiftUI only for settings and preview, inside `NSHostingView`. GRDB over SQLite with paged queries; FTS5 trigram search. Image blobs stored on disk, content-addressed with CryptoKit SHA-256. ImageIO thumbnails; `NSCache` with a cost limit. Poll `changeCount`. sindresorhus/KeyboardShortcuts. Paste with a `CGEvent` ⌘V: non-sandboxed, needs Accessibility permission. Apple Development signing, fixed bundle ID `com.sunnybagal.orbit`, always run from `/Applications`. `SMAppService` for launch at login. No Rust.
+
+## Hard rules
+
+- **Privacy.** Never SELECT, print, copy or log clipboard content: no text, image bytes or titles, from Maccy's history or Orbit's. Only schema, counts, sizes and types. Diff and debug records describe shape, never content.
+- **Public repo.** Never commit clipboard content, secrets, certificates, signing identities, emails or absolute personal paths. In docs, write `~/…` or relative paths.
+- **Maccy is read-only.** Don't modify, quit or reconfigure it. Open its database read-only only: `sqlite3 "file:<path>?mode=ro"`.
+- **Ask first** before installing anything or running anything that needs `sudo`.
+- **Protected files.** Agents may not edit `scripts/mem-gate.sh`, `bench/workload/`, the budgets or the acceptance tests without the owner's approval.
+- In research docs, keep **facts** (cited by `file:line` or command output) separate from **inferences**.
+
+## Skills
+
+- `verified-agent-build-loop`: the overall method. Build verifiers before features; the owner defines "correct".
+- `low-memory-macos-menubar-app`: the target architecture and its hard rules.
+- `honest-memory-benchmarking`: how to measure and report memory and latency.
+- `replacement-parity-testing`: using Maccy as the oracle, the deliberate differences, and phased cutover.
+- `karpathy-guidelines`: always on.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live in GitHub Issues for SunnyBagal/orbit (via the `gh` CLI). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default vocabulary: needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
