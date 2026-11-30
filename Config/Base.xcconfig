@@ -1,0 +1,3 @@
+// Shared build settings. Personal signing values live in Signing.local.xcconfig
+// (git-ignored). Copy Signing.local.xcconfig.example and set your team ID.
+#include? "Signing.local.xcconfig"

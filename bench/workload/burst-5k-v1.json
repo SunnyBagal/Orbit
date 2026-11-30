@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "description": "B3 burst: 20 synthetic 5K (5120x2880) PNG screenshots, copied 1 s apart by the workload driver. Owner-protected.",
+  "generate": {
+    "seed": 7,
+    "images": [ { "count": 20, "w": 5120, "h": 2880, "format": "png" } ]
+  }
+}

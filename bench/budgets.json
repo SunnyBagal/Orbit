@@ -1,0 +1,27 @@
+{
+  "_status": "DRAFT, not frozen. Owner-protected: agents may not edit. Values relative to the empty-shell baseline become absolute once the owner freezes them.",
+  "_units": "MB here means MiB (2^20 bytes), as scripts/mem-gate.sh reports from `footprint --format bytes`.",
+  "_pass_rule": "median (n >= 5 fresh launches) <= budget, and no single run more than 10% over",
+  "baseline": {
+    "source": "bench/results/<sha>-shell.json (set when frozen)",
+    "idle_footprint_mb": null,
+    "idle_wakeups_per_sec": null
+  },
+  "budgets": {
+    "B1_idle_footprint_mb":            { "relative_to": "baseline.idle_footprint_mb", "max_over": 15 },
+    "B2_after_use_footprint_mb":       { "relative_to": "B1 measured median",          "max_over": 5 },
+    "B3_burst_peak_footprint_mb":      { "relative_to": "B1 measured median",          "max_over": 120, "workload": "bench/workload/burst-5k-v1.json" },
+    "B4_hotkey_to_visible_ms_p95":     { "max": 50, "trials": 100 },
+    "B5_hover_to_visible_ms_p95":      { "max": 50, "trials": 100 },
+    "B6_thumbnails_filled_ms_p95":     { "max": 100 },
+    "B7_keystroke_to_results_ms_p95":  { "max": 50, "rows": 100000 },
+    "B8_return_to_cmdv_ms_p95":        { "max": 30, "correct_pastes": "50/50", "focus_return_delay_ms": 0 },
+    "B9_copy_to_visible_s":            { "max": 1.0 },
+    "B10_scale_footprint_delta_mb":    { "max": 2, "rows": [1000, 100000] },
+    "B11_idle_cpu_percent":            { "pointer_still_max": 0.3, "pointer_moving_max": 1.0, "minutes": 10 },
+    "B11_idle_wakeups_per_sec":        { "relative_to": "baseline.idle_wakeups_per_sec", "max_over": null, "_note": "owner sets max_over after seeing the shell baseline" },
+    "B12_leaks_in_app_code":           { "max": 0 },
+    "B13_disk_after_eviction_bytes":   { "max": 1000000000, "orphan_blobs": 0, "pins_untouched": true }
+  },
+  "fixture": "bench/workload/fixture-v1.json"
+}

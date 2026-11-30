@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "description": "SPEC.md bench fixture v1: 1,000 items = 870 text (30% also RTF+HTML), 100 images (10 are 5K screenshots), 20 file references, 10 unknown private types. Fully synthetic and deterministic (seed 42). Owner-protected: agents may not edit.",
+  "generate": {
+    "seed": 42,
+    "text": { "count": 870, "minLength": 8, "maxLength": 2000, "richFraction": 0.3 },
+    "images": [
+      { "count": 50, "w": 1280, "h": 800, "format": "png" },
+      { "count": 20, "w": 1920, "h": 1080, "format": "jpeg" },
+      { "count": 10, "w": 800, "h": 600, "format": "tiff" },
+      { "count": 5, "w": 640, "h": 480, "format": "heic" },
+      { "count": 5, "w": 320, "h": 240, "format": "gif" },
+      { "count": 10, "w": 5120, "h": 2880, "format": "png" }
+    ],
+    "files": 20,
+    "unknown": { "count": 10, "bytes": 200000, "type": "com.example.fixture.private" }
+  }
+}

@@ -1,0 +1,3 @@
+// Copy to Config/Signing.local.xcconfig (git-ignored) and fill in.
+// Find your team ID: the OU field of your "Apple Development" certificate.
+DEVELOPMENT_TEAM = YOURTEAMID

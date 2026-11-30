@@ -15,7 +15,6 @@ build/
 # SwiftPM
 .build/
 .swiftpm/
-Packages/
 Package.resolved.orig
 
 # Benchmarks: raw captures can contain process paths; only summaries are committed
@@ -26,3 +25,7 @@ bench/results/raw/
 *.p12
 *.mobileprovision
 *.provisionprofile
+
+# Personal signing settings (team ID)
+Config/Signing.local.xcconfig
+
