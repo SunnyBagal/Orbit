@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Installed by init.sh (core.hooksPath = .githooks). Runs the verifier-integrity guard.
+# commit-msg, not pre-commit: the guard needs the message to see [owner-approved].
+exec "$(git rev-parse --show-toplevel)/scripts/guard.sh" --commit-msg "$1"

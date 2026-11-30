@@ -1,13 +1,20 @@
 # STATE
 
-_Last updated: 2026-12-01, grill-me done; SPEC.md drafted for owner review._
+_Last updated: 2026-12-01, Phase 3 verifiers built; awaiting owner review before any feature or UI code._
 
 ## Phase
 
 - **Phase 0 (setup check): done.** Toolchain verified: Xcode 27.2, XcodeGen 2.49.0, one Apple Development identity, gh authenticated, origin = `SunnyBagal/orbit`.
 - **Phase 1 (Maccy research): done**, with the database and settings parts skipped (see below).
 - **Grill-me: done.** Q1–Q14 are settled; see `docs/research/grill-log.md`.
-- **`SPEC.md`: drafted, awaiting owner review.** The owner still needs to confirm the test seams and the DELIBERATE_DIFFERENCES table. **No app code until the owner approves.**
+- **`SPEC.md`: approved** (2026-12-01), with the review fixes applied.
+- **Phase 3 (verifiers before features): built, awaiting owner review.**
+  - `features.json`: 87 entries, all `"passes": false`.
+  - ClipCore seam and harness: harness green; behaviour tests red by design.
+  - Gate script, workload fixtures and draft budgets.
+  - The empty-shell baseline: idle **13.09 MiB**, after use 14.47, peak 15.64, CPU 0.020 %, 0 wakeups/s (n=5). See `docs/research/orbit-shell-baseline.md`.
+  - Guard (commit-msg hook via `init.sh`) and CI (guard + `touches-protected` reporting + ClipCore feature ratchet).
+  - **No feature code or UI until the owner says go.**
 
 ## Done
 
@@ -24,12 +31,14 @@ _Last updated: 2026-12-01, grill-me done; SPEC.md drafted for owner review._
 
 ## Awaiting owner
 
-- Review `SPEC.md`: test seams (Testing Decisions), DD-1…DD-25, and the copy-exactly list.
-- Then: create the triage labels, publish the spec as an issue if wanted, and write `features.json`.
+- Review the Phase 3 verifiers and the shell baseline (`bench/results/aa9010b-shell.json`).
+- Freeze `bench/budgets.json` (the owner does this; proposed values are in `docs/research/orbit-shell-baseline.md`).
+- Decide whether `bench/results/` should stay protected. Each future gate run's results commit needs `[owner-approved]`.
+- Approve adding GRDB (a SwiftPM dependency) when feature work starts.
 
-## Next phase plan (after grill-me)
+## Next phase plan (after owner review)
 
-1. `features.json` (all `"passes": false`), from the approved `SPEC.md`.
-2. Verifiers before features: `ClipCore` package with `swift test`, `scripts/mem-gate.sh`, `bench/workload/`, and outside-in acceptance tests (privacy, paging, leaks, paste).
-3. Empty-shell memory baseline, to calibrate and freeze `bench/budgets.json`.
+1. Add GRDB (approval needed), then implement ClipCore feature by feature against the red tests, one `features.json` entry at a time.
+2. Integrate ClipCore into the app; implement `mem-gate.sh --mode full` fixture seeding (owner approval needed for gate edits).
+3. Acceptance suite (outside-in) and `os_signpost` latency instrumentation for B4–B8.
 4. Phase 6: `/design-shotgun` mockups (notch panels + drop card) before any UI code.

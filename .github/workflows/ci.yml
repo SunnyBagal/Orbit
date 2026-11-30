@@ -1,0 +1,129 @@
+# OWNER-PROTECTED (scripts/guard.sh). Verifier integrity + ClipCore feature ratchet.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  guard:
+    name: Verifier-integrity guard
+    runs-on: macos-latest
+    permissions:
+      contents: read
+      pull-requests: write   # "touches-protected" label on PRs
+      issues: write          # labels are an issues API
+      statuses: write        # "touches-protected" commit status on direct pushes
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Work out the range
+        id: range
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            RANGE="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            RANGE="${{ github.event.before }}..${{ github.sha }}"
+          else
+            RANGE="${{ github.sha }}^..${{ github.sha }}"
+          fi
+          echo "range=$RANGE" >> "$GITHUB_OUTPUT"
+
+      # Runs before the pass/fail check and regardless of [owner-approved], so every
+      # protected change is visible at review.
+      - name: Report protected paths (always, even if approved)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RANGE: ${{ steps.range.outputs.range }}
+        run: |
+          FILES="$(scripts/guard.sh --list-protected "$RANGE")"
+          if [ -z "$FILES" ]; then
+            echo "No protected paths touched." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "## ⚠️ touches-protected"
+            echo "This change touches owner-protected paths (listed even when \`[owner-approved]\` is present):"
+            echo
+            printf '%s\n' "$FILES" | sed 's/^/- `/; s/$/`/'
+            echo
+            echo "Commits in range:"
+            git log --format='- `%h` %s' "$RANGE"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            gh pr edit "${{ github.event.pull_request.number }}" --add-label touches-protected \
+              || echo "::warning::could not add label (fork PRs get a read-only token)"
+          else
+            gh api "repos/${{ github.repository }}/statuses/${{ github.sha }}" \
+              -f state=success -f context=touches-protected \
+              -f description="Touches protected paths; review required" \
+              -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+              || echo "::warning::could not set commit status"
+          fi
+
+      - name: Check every commit in the change
+        run: scripts/guard.sh --range "${{ steps.range.outputs.range }}"
+
+  clipcore:
+    name: ClipCore tests (harness must pass; feature ratchet)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Test this change
+        run: |
+          cd Packages/ClipCore
+          # Behaviour tests are red by design until their features land, so the exit
+          # code is not the signal; the parsed log is.
+          swift test 2>&1 | tee "$RUNNER_TEMP/head.log" || true
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/passing-features.py" "$RUNNER_TEMP/head.log" > "$RUNNER_TEMP/head.json"
+          cat "$RUNNER_TEMP/head.json"
+
+      - name: Test the comparison point (main / previous commit)
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+            BASE="${{ github.event.before }}"
+          else
+            BASE=""
+          fi
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE:Packages/ClipCore/Package.swift" 2>/dev/null; then
+            echo '{"harness_ok": true, "passing_count": 0, "passing": []}' > "$RUNNER_TEMP/base.json"
+            echo "no ClipCore at base; ratchet starts at 0"
+            exit 0
+          fi
+          git worktree add "$RUNNER_TEMP/base" "$BASE"
+          cd "$RUNNER_TEMP/base/Packages/ClipCore"
+          swift test 2>&1 | tee "$RUNNER_TEMP/base.log" || true
+          # Count with the *head* version of the counter so both sides use the same rules.
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/passing-features.py" "$RUNNER_TEMP/base.log" > "$RUNNER_TEMP/base.json"
+          cat "$RUNNER_TEMP/base.json"
+
+      - name: Harness green and ratchet holds
+        run: |
+          python3 -I - "$RUNNER_TEMP/head.json" "$RUNNER_TEMP/base.json" <<'PY'
+          import json, sys
+          head, base = (json.load(open(p)) for p in sys.argv[1:3])
+          ok = True
+          if not head["harness_ok"]:
+              print("FAIL: 'Harness self-tests' suite did not pass (or did not run)."); ok = False
+          if head["passing_count"] < base["passing_count"]:
+              lost = sorted(set(base["passing"]) - set(head["passing"]))
+              print(f"FAIL: passing feature IDs dropped {base['passing_count']} -> {head['passing_count']}; no longer passing: {lost}")
+              ok = False
+          print(f"passing feature IDs: base {base['passing_count']} -> head {head['passing_count']}")
+          sys.exit(0 if ok else 1)
+          PY

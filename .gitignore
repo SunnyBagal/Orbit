@@ -29,3 +29,6 @@ bench/results/raw/
 # Personal signing settings (team ID)
 Config/Signing.local.xcconfig
 
+
+# Python bytecode
+__pycache__/

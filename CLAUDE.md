@@ -17,6 +17,16 @@ Swift 6, macOS 15+, XcodeGen `project.yml` (never hand-edit `.xcodeproj`). AppKi
 - **Protected files.** Agents may not edit `scripts/mem-gate.sh`, `bench/workload/`, the budgets or the acceptance tests without the owner's approval.
 - In research docs, keep **facts** (cited by `file:line` or command output) separate from **inferences**.
 
+## Verify
+
+- Inner loop: `cd Packages/ClipCore && swift test` (harness self-tests must stay green; feature tests are red until built). Fixture CLI: `swift run clipcore-ingest <fixture.json> --db <dir> --json`.
+- `features.json`: agents may change only `passes`, only after that entry's end-to-end check ran.
+- App: `xcodegen generate`, then build Release. Signing comes from the git-ignored `Config/Signing.local.xcconfig` (see the `.example`).
+- Memory/CPU gate: `scripts/mem-gate.sh --mode shell|full` (owner-protected, as are `bench/workload/` and `bench/budgets.json`).
+- Fresh clone: run `./init.sh` (installs the commit-msg guard hook).
+- **Guard:** commits touching protected paths (`scripts/mem-gate.sh`, `bench/`, `AcceptanceTests/`, the guard, CI and hooks), or editing `features.json` beyond `passes`, are rejected unless the message contains `[owner-approved]`. **Agents add `[owner-approved]` only when the owner explicitly approves that specific commit.** CI labels every such change `touches-protected`, approved or not.
+- CI ratchet: the number of passing feature IDs may never drop against main; the harness self-tests must always pass.
+
 ## Skills
 
 - `verified-agent-build-loop`: the overall method. Build verifiers before features; the owner defines "correct".
