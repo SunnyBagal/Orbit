@@ -55,16 +55,39 @@ final class OrbitPanel: NSPanel {
   }
 }
 
+final class HistoryCell: NSTableCellView {
+  var itemID: ItemID?
+}
+
 /// Table that turns Return / Esc into actions and leaves arrows to NSTableView.
 final class HistoryTableView: NSTableView {
   var onActivate: ((NSEvent.ModifierFlags) -> Void)?
   var onCancel: (() -> Void)?
+  var onSelectionMoved: (() -> Void)?
+  fileprivate private(set) var pressedItem: (id: ItemID, flags: NSEvent.ModifierFlags)?
+
+  override func mouseDown(with event: NSEvent) {
+    let point = convert(event.locationInWindow, from: nil)
+    let row = row(at: point)
+    if row >= 0,
+       let cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? HistoryCell,
+       let id = cell.itemID {
+      // AppKit's tracking loop can run a capture refresh before dispatching the action.
+      pressedItem = (id, event.modifierFlags.intersection(.deviceIndependentFlagsMask))
+      onSelectionMoved?()
+    }
+    defer { pressedItem = nil }
+    super.mouseDown(with: event)
+  }
 
   override func keyDown(with event: NSEvent) {
     switch Int(event.keyCode) {
     case 36, 76: onActivate?(event.modifierFlags.intersection(.deviceIndependentFlagsMask))  // Return, Enter
     case 53: onCancel?()  // Esc
-    default: super.keyDown(with: event)
+    default:
+      let previousRow = selectedRow
+      super.keyDown(with: event)
+      if selectedRow != previousRow { onSelectionMoved?() }
     }
   }
 }
@@ -75,9 +98,12 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   let table = HistoryTableView()
   let scrollView = NSScrollView()
   private let store: ClipStore
+  private let pageSize = 50
   private var items: [ItemSummary] = []
   private var next: PageCursor?
   private var loading = false
+  private var userHasMoved = false
+  private var unresolvedSelection: ItemID?
   var onActivate: ((ItemID, NSEvent.ModifierFlags) -> Void)?
 
   init(store: ClipStore) {
@@ -98,6 +124,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     table.target = self
     table.action = #selector(clicked)
     table.onActivate = { [weak self] flags in self?.activateSelected(flags) }
+    table.onSelectionMoved = { [weak self] in self?.selectionDidMove() }
     scrollView.documentView = table
     scrollView.hasVerticalScroller = true
     scrollView.drawsBackground = false
@@ -105,7 +132,10 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   }
 
   func reload() {
-    let page = try? store.page(.text, limit: 50)
+    userHasMoved = false
+    unresolvedSelection = nil
+    table.allowsEmptySelection = false
+    let page = try? store.page(.text, limit: pageSize)
     items = page?.items ?? []
     next = page?.next
     table.reloadData()
@@ -115,9 +145,64 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     }
   }
 
+  func reloadAfterCapture() {
+    let clip = scrollView.contentView
+    let visible = clip.documentVisibleRect
+    let firstVisibleRow = table.rows(in: visible).location
+    let selected = selectedItemID
+    let firstVisible = items.indices.contains(firstVisibleRow) ? items[firstVisibleRow].id : nil
+    let offset = firstVisible == nil ? 0 : visible.minY - table.rect(ofRow: firstVisibleRow).minY
+    let state = PanelReloadState(
+      selection: selected, firstVisible: firstVisible, userHasMoved: userHasMoved,
+      viewportAtTop: visible.minY <= 0
+    )
+    guard let page = try? state.refreshedPage(
+      loadedCount: items.count, pageSize: pageSize,
+      readPage: { try store.page(.text, after: $0, limit: pageSize) },
+      containsItem: stillInTextPanel
+    ) else { return }
+
+    items = page.items
+    next = page.next
+    let restored = state.restoring(in: items)
+    unresolvedSelection = nil
+    if let id = state.selection, restored.selection.map({ items[$0].id }) != id,
+       (try? stillInTextPanel(id)) != false {
+      // A concurrent recopy may move the item above the already-read cursor.
+      // Show the new page and keep Return bound to the user's explicit choice.
+      unresolvedSelection = id
+    }
+
+    loading = true
+    defer { loading = false }
+    table.allowsEmptySelection = unresolvedSelection != nil
+    table.reloadData()
+    if unresolvedSelection != nil {
+      table.deselectAll(nil)
+    } else if let row = restored.selection {
+      table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+    }
+    table.layoutSubtreeIfNeeded()
+
+    let anchoredTop = restored.firstVisible.map { table.rect(ofRow: $0).minY + offset }
+    var bounds = clip.bounds
+    bounds.origin.y = anchoredTop ?? visible.minY
+    clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+    scrollView.reflectScrolledClipView(clip)
+  }
+
+  private func stillInTextPanel(_ id: ItemID) throws -> Bool {
+    do {
+      return try store.summary(id).panel == .text
+    } catch ClipCoreError.unknownItem {
+      return false
+    }
+  }
+
   func moveSelectionDown() {
     guard !items.isEmpty else { return }
     let row = min(table.selectedRow + 1, items.count - 1)
+    if row != table.selectedRow { selectionDidMove() }
     table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
     table.scrollRowToVisible(row)
   }
@@ -125,7 +210,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   private func loadMoreIfNeeded(row: Int) {
     guard row >= items.count - 10, let cursor = next, !loading else { return }
     loading = true
-    if let page = try? store.page(.text, after: cursor, limit: 50) {
+    if let page = try? store.page(.text, after: cursor, limit: pageSize) {
       let start = items.count
       items += page.items
       next = page.next
@@ -135,14 +220,25 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   }
 
   @objc private func clicked() {
-    guard table.clickedRow >= 0 else { return }
-    let flags = NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? []
-    onActivate?(items[table.clickedRow].id, flags)
+    guard table.clickedRow >= 0, let pressed = table.pressedItem else { return }
+    onActivate?(pressed.id, pressed.flags)
+  }
+
+  private var selectedItemID: ItemID? {
+    if let unresolvedSelection { return unresolvedSelection }
+    guard items.indices.contains(table.selectedRow) else { return nil }
+    return items[table.selectedRow].id
+  }
+
+  private func selectionDidMove() {
+    userHasMoved = true
+    unresolvedSelection = nil
+    table.allowsEmptySelection = false
   }
 
   private func activateSelected(_ flags: NSEvent.ModifierFlags) {
-    guard table.selectedRow >= 0, table.selectedRow < items.count else { return }
-    onActivate?(items[table.selectedRow].id, flags)
+    guard let id = selectedItemID else { return }
+    onActivate?(id, flags)
   }
 
   func numberOfRows(in tableView: NSTableView) -> Int { items.count }
@@ -150,8 +246,8 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
     loadMoreIfNeeded(row: row)
     let id = NSUserInterfaceItemIdentifier("row")
-    let cell = tableView.makeView(withIdentifier: id, owner: nil) as? NSTableCellView ?? {
-      let cell = NSTableCellView()
+    let cell = tableView.makeView(withIdentifier: id, owner: nil) as? HistoryCell ?? {
+      let cell = HistoryCell()
       cell.identifier = id
       let field = NSTextField(labelWithString: "")
       field.lineBreakMode = .byTruncatingTail
@@ -168,8 +264,10 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
       ])
       return cell
     }()
+    let item = items[row]
+    cell.itemID = item.id
     // One line: collapse newlines and tabs so rows stay fixed-height.
-    cell.textField?.stringValue = items[row].title
+    cell.textField?.stringValue = item.title
       .replacingOccurrences(of: "\n", with: " ⏎ ")
       .replacingOccurrences(of: "\t", with: " ")
     return cell
