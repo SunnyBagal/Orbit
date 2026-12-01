@@ -61,18 +61,6 @@ jobs:
             echo "::error::no scripts/guard.sh at $GUARD_REF; refusing to use the change's own copy"
             exit 1
           fi
-          # SWITCH-OVER: DELETE AFTER PR #11 (tracked in issue #12,
-          # https://github.com/SunnyBagal/orbit/issues/12).
-          # main's guard is the old marker-based one, without --structural, so use the
-          # change's guard. This fires exactly twice: on PR #11 itself, and on the push to
-          # main when PR #11 merges (the previous main still has the old guard). After
-          # that it is dead code; delete this block, down to the closing SWITCH-OVER tag.
-          if ! grep -q -- '--structural' "$RUNNER_TEMP/guard.sh"; then
-            echo "::warning::main's guard predates --structural; using this change's guard (switch-over only)"
-            git show "${{ steps.range.outputs.head }}:scripts/guard.sh" > "$RUNNER_TEMP/guard.sh"
-            echo "⚠️ switch-over: guard taken from this change, not main" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          # /SWITCH-OVER: DELETE AFTER PR #11
           chmod +x "$RUNNER_TEMP/guard.sh"
           echo "guard from \`$(git rev-parse --short "$GUARD_REF")\`" >> "$GITHUB_STEP_SUMMARY"
 
