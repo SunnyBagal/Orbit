@@ -237,7 +237,7 @@ jobs:
             --workflow-path ".github/workflows/ci.yml" \
             --branch ci-proof \
             --base-sha "$BASE_SHA" \
-            --toolchain "$TOOLCHAIN_STRING" \
+            --toolchain "Xcode 26.0 (wrong-toolchain-control)" \
             --counter "$GITHUB_WORKSPACE/scripts/ci/passing-features.py" \
             --base-json-out "$RUNNER_TEMP/base.json"
 
