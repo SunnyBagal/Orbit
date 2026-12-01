@@ -55,10 +55,28 @@ final class OrbitPanel: NSPanel {
   }
 }
 
+final class HistoryCell: NSTableCellView {
+  var itemID: ItemID?
+}
+
 /// Table that turns Return / Esc into actions and leaves arrows to NSTableView.
 final class HistoryTableView: NSTableView {
   var onActivate: ((NSEvent.ModifierFlags) -> Void)?
   var onCancel: (() -> Void)?
+  fileprivate private(set) var pressedItem: (id: ItemID, flags: NSEvent.ModifierFlags)?
+
+  override func mouseDown(with event: NSEvent) {
+    let point = convert(event.locationInWindow, from: nil)
+    let row = row(at: point)
+    if row >= 0,
+       let cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? HistoryCell,
+       let id = cell.itemID {
+      // AppKit's tracking loop can run a capture refresh before dispatching the action.
+      pressedItem = (id, event.modifierFlags.intersection(.deviceIndependentFlagsMask))
+    }
+    defer { pressedItem = nil }
+    super.mouseDown(with: event)
+  }
 
   override func keyDown(with event: NSEvent) {
     switch Int(event.keyCode) {
@@ -75,6 +93,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   let table = HistoryTableView()
   let scrollView = NSScrollView()
   private let store: ClipStore
+  private let pageSize = 50
   private var items: [ItemSummary] = []
   private var next: PageCursor?
   private var loading = false
@@ -105,13 +124,71 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   }
 
   func reload() {
-    let page = try? store.page(.text, limit: 50)
+    let page = try? store.page(.text, limit: pageSize)
     items = page?.items ?? []
     next = page?.next
     table.reloadData()
     if !items.isEmpty {
       table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
       table.scrollRowToVisible(0)
+    }
+  }
+
+  func reloadAfterCapture() {
+    let clip = scrollView.contentView
+    let visible = clip.documentVisibleRect
+    let firstVisibleRow = table.rows(in: visible).location
+    let selected = items.indices.contains(table.selectedRow) ? items[table.selectedRow].id : nil
+    let firstVisible = items.indices.contains(firstVisibleRow) ? items[firstVisibleRow].id : nil
+    let offset = firstVisible == nil ? 0 : visible.minY - table.rect(ofRow: firstVisibleRow).minY
+    let state = PanelReloadState(selection: selected, firstVisible: firstVisible)
+
+    guard let replacement = try? refreshedRows(retaining: state) else { return }
+    items = replacement.items
+    next = replacement.next
+    let restored = state.restoring(in: items)
+
+    loading = true
+    defer { loading = false }
+    table.reloadData()
+    if let row = restored.selection {
+      table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+    }
+    table.layoutSubtreeIfNeeded()
+
+    let top = restored.firstVisible.map { table.rect(ofRow: $0).minY + offset } ?? visible.minY
+    var bounds = clip.bounds
+    bounds.origin.y = top
+    clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+    scrollView.reflectScrolledClipView(clip)
+  }
+
+  private func refreshedRows(retaining state: PanelReloadState) throws
+    -> (items: [ItemSummary], next: PageCursor?)? {
+    var page = try store.page(.text, limit: pageSize)
+    var rows = page.items
+    var missing = Set([state.selection, state.firstVisible].compactMap { $0 })
+    missing.subtract(page.items.map(\.id))
+
+    // Refresh through the loaded range. Read past it only for an anchor that still
+    // exists, such as a selected last row shifted below the page by the new copy.
+    while let cursor = page.next {
+      if rows.count >= items.count, try !missing.contains(where: stillInTextPanel) { break }
+      page = try store.page(.text, after: cursor, limit: pageSize)
+      rows += page.items
+      missing.subtract(page.items.map(\.id))
+    }
+    // A concurrent store write can move an anchor above a page already read.
+    // Keep the current selection until a later capture can refresh it.
+    guard try !missing.contains(where: stillInTextPanel) else { return nil }
+    return (rows, page.next)
+  }
+
+  private func stillInTextPanel(_ id: ItemID) throws -> Bool {
+    do {
+      return try store.summary(id).panel == .text
+    } catch ClipCoreError.unknownItem {
+      return false
     }
   }
 
@@ -125,7 +202,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   private func loadMoreIfNeeded(row: Int) {
     guard row >= items.count - 10, let cursor = next, !loading else { return }
     loading = true
-    if let page = try? store.page(.text, after: cursor, limit: 50) {
+    if let page = try? store.page(.text, after: cursor, limit: pageSize) {
       let start = items.count
       items += page.items
       next = page.next
@@ -135,9 +212,8 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   }
 
   @objc private func clicked() {
-    guard table.clickedRow >= 0 else { return }
-    let flags = NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? []
-    onActivate?(items[table.clickedRow].id, flags)
+    guard table.clickedRow >= 0, let pressed = table.pressedItem else { return }
+    onActivate?(pressed.id, pressed.flags)
   }
 
   private func activateSelected(_ flags: NSEvent.ModifierFlags) {
@@ -150,8 +226,8 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
     loadMoreIfNeeded(row: row)
     let id = NSUserInterfaceItemIdentifier("row")
-    let cell = tableView.makeView(withIdentifier: id, owner: nil) as? NSTableCellView ?? {
-      let cell = NSTableCellView()
+    let cell = tableView.makeView(withIdentifier: id, owner: nil) as? HistoryCell ?? {
+      let cell = HistoryCell()
       cell.identifier = id
       let field = NSTextField(labelWithString: "")
       field.lineBreakMode = .byTruncatingTail
@@ -168,8 +244,10 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
       ])
       return cell
     }()
+    let item = items[row]
+    cell.itemID = item.id
     // One line: collapse newlines and tabs so rows stay fixed-height.
-    cell.textField?.stringValue = items[row].title
+    cell.textField?.stringValue = item.title
       .replacingOccurrences(of: "\n", with: " ⏎ ")
       .replacingOccurrences(of: "\t", with: " ")
     return cell
