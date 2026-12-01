@@ -152,7 +152,10 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     let selected = selectedItemID
     let firstVisible = items.indices.contains(firstVisibleRow) ? items[firstVisibleRow].id : nil
     let offset = firstVisible == nil ? 0 : visible.minY - table.rect(ofRow: firstVisibleRow).minY
-    let state = PanelReloadState(selection: selected, firstVisible: firstVisible, userHasMoved: userHasMoved)
+    let state = PanelReloadState(
+      selection: selected, firstVisible: firstVisible, userHasMoved: userHasMoved,
+      viewportAtTop: visible.minY <= 0
+    )
     guard let page = try? state.refreshedPage(
       loadedCount: items.count, pageSize: pageSize,
       readPage: { try store.page(.text, after: $0, limit: pageSize) },
@@ -182,9 +185,8 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     table.layoutSubtreeIfNeeded()
 
     let anchoredTop = restored.firstVisible.map { table.rect(ofRow: $0).minY + offset }
-    let top = state.followsNewest ? 0 : (anchoredTop ?? visible.minY)
     var bounds = clip.bounds
-    bounds.origin.y = top
+    bounds.origin.y = anchoredTop ?? visible.minY
     clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
     scrollView.reflectScrolledClipView(clip)
   }

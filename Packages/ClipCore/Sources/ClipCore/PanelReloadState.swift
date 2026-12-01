@@ -5,10 +5,12 @@ public struct PanelReloadState {
 
   public let followsNewest: Bool
 
-  public init(selection: ItemID?, firstVisible: ItemID?, userHasMoved: Bool = true) {
-    self.selection = userHasMoved ? selection : nil
-    self.firstVisible = userHasMoved ? firstVisible : nil
+  public init(
+    selection: ItemID?, firstVisible: ItemID?, userHasMoved: Bool = true, viewportAtTop: Bool? = nil
+  ) {
     followsNewest = !userHasMoved
+    self.selection = followsNewest ? nil : selection
+    self.firstVisible = (viewportAtTop ?? followsNewest) ? nil : firstVisible
   }
 
   public func restoring(in rows: [ItemSummary]) -> (selection: Int?, firstVisible: Int?) {
