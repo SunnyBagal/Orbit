@@ -8,8 +8,12 @@
 /bench                                           @SunnyBagal
 /scripts/mem-gate.sh                             @SunnyBagal
 /scripts/guard.sh                                @SunnyBagal
+/scripts/ci                                      @SunnyBagal
+/init.sh                                         @SunnyBagal
+/.githooks                                       @SunnyBagal
 /.github                                         @SunnyBagal
 /Packages/ClipCore/Package.swift                 @SunnyBagal
+/Packages/ClipCore/Package.resolved              @SunnyBagal
 /Packages/ClipCore/Sources/ClipCoreTestSupport   @SunnyBagal
 /AcceptanceTests                                 @SunnyBagal
 

@@ -14,7 +14,7 @@ Swift 6, macOS 15+, XcodeGen `project.yml` (never hand-edit `.xcodeproj`). AppKi
 - **Public repo.** Never commit clipboard content, secrets, certificates, signing identities, emails or absolute personal paths. In docs, write `~/…` or relative paths.
 - **Maccy is read-only.** Don't modify, quit or reconfigure it. Open its database read-only only: `sqlite3 "file:<path>?mode=ro"`.
 - **Ask first** before installing anything or running anything that needs `sudo`.
-- **Protected files.** Paths in `.github/CODEOWNERS` (spec, `features.json`, bench and budgets, the gate, the guard, CI, `Package.swift`, test support, existing ClipCore tests, acceptance tests) change only through a PR that @SunnyBagal approves.
+- **Protected files.** Paths in `.github/CODEOWNERS` (spec, `features.json`, bench and budgets, the gate, the guard, `scripts/ci/`, `init.sh`, `.githooks/`, CI, `Package.swift`, `Package.resolved`, test support, existing ClipCore tests, acceptance tests) change only through a PR that @SunnyBagal approves.
 - **Identity.** Agents work as the bot account `sinister2099`: `gh` with `GH_CONFIG_DIR=~/.config/gh-bunny`, commits authored with its GitHub noreply email, pushes with its credentials. Never use the owner's (SunnyBagal) credentials or keychain entries.
 - In research docs, keep **facts** (cited by `file:line` or command output) separate from **inferences**.
 

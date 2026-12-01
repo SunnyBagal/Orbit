@@ -74,14 +74,38 @@ def show(ref, path):
     return git("show", f":{path}" if ref == ":index" else f"{ref}:{path}", may_fail=True)
 
 
+class DuplicateKey(ValueError):
+    pass
+
+
+def no_duplicate_keys(pairs):
+    keys = [k for k, _ in pairs]
+    dupes = sorted({k for k in keys if keys.count(k) > 1})
+    if dupes:
+        raise DuplicateKey(f"duplicate key(s) {dupes}")
+    return dict(pairs)
+
+
 def features(ref):
-    """(document, problem): the problem is None when features.json is well-formed."""
+    """(document, problem): the problem is None when features.json is well-formed.
+
+    Read exactly as a reviewer sees it: UTF-8 without a BOM (json.loads on bytes would
+    accept UTF-16/32, which GitHub shows as binary), and no duplicate key at any level
+    (json.loads would silently keep the last one)."""
     raw = show(ref, "features.json")
     if raw is None:
         return None, "features.json is missing"
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return None, "features.json must be UTF-8 without a BOM"
     try:
-        doc = json.loads(raw)
-    except ValueError as e:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        return None, f"features.json is not UTF-8 ({e})"
+    try:
+        doc = json.loads(text, object_pairs_hook=no_duplicate_keys)
+    except DuplicateKey as e:
+        return None, f"features.json has a {e}"
+    except (ValueError, RecursionError) as e:
         return None, f"features.json is not valid JSON ({e})"
     entries = doc.get("features") if isinstance(doc, dict) else None
     if not isinstance(entries, list) or not entries:
@@ -162,7 +186,13 @@ def structural(ref):
     for variants in spellings.values():
         if len(variants) > 1:
             problems.append("paths differ only in case or normalization: " + ", ".join(sorted(variants)))
-    # 3. features.json is always checked, whatever the size of the change.
+    # 3. No version-specific manifest: SwiftPM prefers Package@swift-<version>.swift
+    #    over Package.swift, so one could silently re-point the test targets.
+    for _, path in entries:
+        k = key(path)
+        if k.startswith(key("Packages/ClipCore/Package@swift-")) and k.endswith(".swift") and "/" not in k[len("packages/clipcore/"):]:
+            problems.append(f"version-specific manifest not allowed: {path}")
+    # 4. features.json is always checked, whatever the size of the change.
     _, problem = features(ref)
     if problem:
         problems.append(problem)
