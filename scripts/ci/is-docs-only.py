@@ -48,11 +48,16 @@ def is_doc_path(path: str) -> bool:
 
 
 def has_symlink_or_submodule(ref: str, path: str) -> bool:
-    """True if path or any ancestor directory at ref is a symlink or submodule."""
+    """True if path or any ancestor directory at ref is a symlink or submodule.
+
+    Uses check=True so any git ls-tree failure raises and fails closed (not docs-only).
+    Note: `git ls-tree <valid-ref> -- <nonexistent-path>` exits 0 with empty stdout
+    for added/deleted paths, whereas an invalid ref or git error exits non-zero.
+    """
     parts = path.split("/")
     for i in range(1, len(parts) + 1):
         prefix = "/".join(parts[:i])
-        out = git("ls-tree", "-z", ref, "--", prefix, check=False)
+        out = git("ls-tree", "-z", ref, "--", prefix, check=True)
         for record in out.split(b"\0"):
             if not record:
                 continue
