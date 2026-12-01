@@ -36,7 +36,7 @@ _Last updated: 2026-12-02, review-based approval merged (PR #11); fix-forward is
 - **Infra hardening (owner-approved, on main):** guard taken from the base commit in CI; `core.quotePath=false` and `--no-renames` for path matching; skipped/cancelled tests count as not passing; `SPEC.md`, `ClipCoreTestSupport/` and `HarnessTests/` protected, other ClipCore tests append-only; features.json F043 (DD-26 adaptive poll), F044 (Accessibility-missing hint), B09 "while active".
 - **Fix-forward (one PR per issue: #12, #3, #9, #5, #6, #7, #10, #4, #8):** #12 closed (CI switch-over fallback removed).
 - **KeyboardShortcuts:** deferred until Settings; the native Carbon hotkey stays for now.
-- **Review-based approval (merged, PR #11, by the bot `sinister2099`):** `[owner-approved]` markers removed; approval = @SunnyBagal's GitHub review via `.github/CODEOWNERS`; guard = tripwire + structural rules (reviewer findings 4, 6, 7, 8, 9 fixed). PR #2 (title-marker approval) closed in favour of it.
+- **Review-based approval (merged, PR #11, by the bot `sinister2099`):** `[owner-approved]` markers removed; approval = @SunnyBagal's GitHub review via `.github/CODEOWNERS`; guard = tripwire + structural rules (PR #2 reviewer finding 4, finding 6, finding 7, finding 8 and finding 9 addressed). PR #2 (title-marker approval) closed in favour of it.
 
 ## Next phase plan (after owner review)
 
