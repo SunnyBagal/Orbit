@@ -107,6 +107,21 @@ struct DedupCoreTests {
     #expect(try store.allItems(.text).count == 1)
   }
 
+  @Test("a pasteboard change while an unknown type is read stops the capture before the dedup lookup")
+  func changeDuringUnknownReadNeverMerges() throws {
+    let store = try freshStore()
+    let id = try #require(try store.copyText("same", clock: clock).itemID)
+    let (count, now) = clock.tick()
+    let snapshot = MovesOnAfterRead(changeCount: count, readsBeforeChange: 2, [
+      (T.plainText, Data("same".utf8)), ("com.example.private", Data("late".utf8)),
+    ])
+    let outcome = try store.ingest(snapshot, context: CaptureContext(now: now))
+    #expect(outcome == .skipped(.changedDuringCapture))
+    #expect(snapshot.readTypes == [T.plainText, "com.example.private"], "the change came with the unknown type's read")
+    #expect(try store.summary(id).numberOfCopies == 1, "no merge into the stored item")
+    #expect(try !store.representations(id).contains { $0.type == "com.example.private" })
+  }
+
   // MARK: Caps and the deny-list
 
   @Test("deny-listed types are never read or stored; the drop is reported without a size")
@@ -209,5 +224,30 @@ struct DedupCoreTests {
         }
       }
     }
+  }
+}
+
+/// One pasteboard item whose changeCount moves on once `readsBeforeChange` reads are done.
+private final class MovesOnAfterRead: PasteboardSnapshot, PasteboardItemSnapshot, @unchecked Sendable {
+  let changeCount: Int
+  let types: [String]
+  private let values: [String: Data]
+  private let readsBeforeChange: Int
+  private let lock = NSLock()
+  private var _readTypes: [String] = []
+  var readTypes: [String] { lock.withLock { _readTypes } }
+  var currentChangeCount: Int { changeCount + (readTypes.count >= readsBeforeChange ? 1 : 0) }
+  var items: [any PasteboardItemSnapshot] { [self] }
+
+  init(changeCount: Int, readsBeforeChange: Int, _ entries: [(String, Data)]) {
+    self.changeCount = changeCount
+    self.readsBeforeChange = readsBeforeChange
+    types = entries.map(\.0)
+    values = Dictionary(uniqueKeysWithValues: entries)
+  }
+
+  func data(forType type: String) -> Data? {
+    lock.withLock { _readTypes.append(type) }
+    return values[type]
   }
 }
