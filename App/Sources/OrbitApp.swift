@@ -94,6 +94,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
   }
 
   private func close() {
+    textList?.releaseWindow()
     leftPanel?.orderOut(nil)
     rightPanel?.orderOut(nil)
   }
