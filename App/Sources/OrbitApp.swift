@@ -106,6 +106,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
   private func close() {
     returnWaitTimer?.invalidate()
     capture?.gate.cancelWaiting()  // Esc or closing never pastes later
+    textList?.releaseWindow()
     leftPanel?.orderOut(nil)
     rightPanel?.orderOut(nil)
   }
