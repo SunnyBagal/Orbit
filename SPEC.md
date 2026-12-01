@@ -469,3 +469,5 @@ The owner decides whether any newly found diff is a bug or deliberate. Anything 
   - then Phase 6 `/design-shotgun` before any UI code.
 - **Facts to recheck at build time:** the `remove_diacritics` support in whatever SQLite GRDB links; notch geometry APIs on the minimum OS (macOS 15).
 - **Triage labels** (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`) exist on GitHub. Work items are tracked in `features.json` and GitHub issues.
+
+<!-- temporary CI-32 proof: protected markdown file must not skip tests -->
