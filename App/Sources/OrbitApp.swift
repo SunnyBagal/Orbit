@@ -71,6 +71,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
 
     let capture = CaptureService(store: store)
     capture.onChange = { [weak self] in if self?.isOpen == true { self?.textList?.reloadAfterCapture() } }
+    // The capture a Return was waiting for failed: paste nothing, beep, keep the panel open.
+    capture.onWaitingReturnDropped = { [weak self] in
+      self?.returnWaitTimer?.invalidate()
+      NSSound.beep()
+    }
     capture.start()
     self.capture = capture
 
@@ -107,8 +112,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
 
   /// Return: paste the selection, which is the newest item unless the user chose a row.
   /// While a capture is in flight the newest item isn't known yet, so Return waits for it,
-  /// without blocking. If it hasn't landed after `returnWaitLimit`, nothing is pasted:
-  /// Orbit beeps and the panel stays open (Return again, or Esc).
+  /// without blocking. If it hasn't landed after `returnWaitLimit`, or it failed, nothing is
+  /// pasted: Orbit beeps and the panel stays open (Return again, or Esc).
   private func returnPressed(_ flags: NSEvent.ModifierFlags) {
     guard let capture, let list = textList else { return }
     returnWaitTimer?.invalidate()

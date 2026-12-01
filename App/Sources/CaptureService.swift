@@ -16,6 +16,8 @@ final class CaptureService {
   var onChange: (() -> Void)?
   /// Captures in flight, for Return to wait on (user story 28).
   let gate = PasteGate()
+  /// Called on the main thread when a failed capture dropped a waiting Return.
+  var onWaitingReturnDropped: (() -> Void)?
 
   // Privacy: log outcomes and counts only, never content (CLAUDE.md).
   private let log = Logger(subsystem: "com.sunnybagal.orbit", category: "capture")
@@ -67,8 +69,10 @@ final class CaptureService {
         MainActor.assumeIsolated {
           guard let self else { return }
           // Every outcome finishes the capture, after the list has refreshed, so a waiting
-          // Return sees the newest item.
-          defer { self.gate.captureFinished() }
+          // Return sees the newest item. A failure drops a waiting Return instead.
+          defer {
+            if self.gate.captureFinished(failed: failed) == .droppedWaitingReturn { self.onWaitingReturnDropped?() }
+          }
           if failed { return }
           switch outcome {
           case nil, .skipped(.changedDuringCapture)?:
