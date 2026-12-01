@@ -1,131 +1,197 @@
 #!/usr/bin/env bash
-# OWNER-PROTECTED. Verifier-integrity guard (CLAUDE.md "Protected files").
+# OWNER-PROTECTED (.github/CODEOWNERS). Verifier-integrity guard: a tripwire plus
+# structural rules.
 #
-# Fails when a change touches a protected path, or edits features.json in any way
-# other than flipping "passes" values, unless the commit message contains
-# [owner-approved].
+# Approval is @SunnyBagal's GitHub review (CODEOWNERS + branch protection). There is
+# no approval marker: nothing in a commit message or PR title changes what this does.
 #
-#   scripts/guard.sh --commit-msg <message-file>   staged changes vs HEAD (git commit-msg hook)
-#   scripts/guard.sh --range <base>..<head>        every commit in a range (CI); each commit
-#                                                  needs its own [owner-approved]
-#   scripts/guard.sh --list-protected <base>..<head>
-#                                                  protected files touched in the range, even
-#                                                  if approved (CI review visibility)
+#   scripts/guard.sh --list-protected <base> <head>
+#       Tripwire. Prints the protected paths the change touches (CI labels the PR
+#       touches-protected). Never fails because of what it lists.
+#   scripts/guard.sh --structural <ref>
+#       Structural rules on the tree at <ref>. Exit 1 on any violation; no override.
+#   scripts/guard.sh --pre-commit
+#       Local hook: lists protected paths in the staged change as a warning, and
+#       blocks the commit on structural violations in the index.
 set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+exec python3 -I - "$@" <<'PY'
+import json
+import subprocess
+import sys
+import unicodedata
 
-ROOT="$(git rev-parse --show-toplevel)"
-cd "$ROOT"
-APPROVAL='[owner-approved]'
+# Protected roots: the path itself, everything under it, and (for the symlink and
+# submodule rule) every directory above it. Matched case- and Unicode-normalization-
+# insensitively, because APFS is both: `spec.md` or `Bench/x` count too.
+PROTECTED = [
+    "SPEC.md", "features.json", "bench", "AcceptanceTests",
+    "scripts/mem-gate.sh", "scripts/guard.sh", "scripts/ci", "init.sh", ".githooks", ".github",
+    "Packages/ClipCore/Package.swift", "Packages/ClipCore/Package.resolved",
+    "Packages/ClipCore/Sources/ClipCoreTestSupport", "Packages/ClipCore/Tests",
+]
+# Adding a NEW file under this exact-case prefix is routine and isn't listed;
+# modifying, deleting or renaming (= delete + add) an existing one is.
+ROUTINE_ADD_PREFIX = "Packages/ClipCore/Tests/"
+NOT_ROUTINE = ["Packages/ClipCore/Tests/HarnessTests"]
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
-# Protected: the gate, the bench (workload, budgets, results), the acceptance suite,
-# SPEC.md, the ClipCore tests and their support code, and the integrity tooling
-# itself (otherwise the guard could be edited away).
-PROTECTED_REGEX='^(scripts/mem-gate\.sh|bench/|AcceptanceTests/|scripts/guard\.sh|scripts/ci/|init\.sh|\.githooks/|\.github/workflows/|SPEC\.md$|Packages/ClipCore/Sources/ClipCoreTestSupport/|Packages/ClipCore/Tests/)'
-# Append-only: ADDING a new file here needs no approval; modifying, deleting or
-# renaming (= delete + add, renames are never detected) an existing one does...
-APPEND_ONLY_REGEX='^(bench/results/|Packages/ClipCore/Tests/)'
-# ...except here, where adding a file needs approval too.
-NO_APPEND_REGEX='^Packages/ClipCore/Tests/HarnessTests/'
-# New feature tests are routine work, so their additions aren't listed as
-# touches-protected (bench/results/ additions still are, for review visibility).
-ROUTINE_ADD_REGEX='^Packages/ClipCore/Tests/'
 
-# Paths are compared verbatim: core.quotePath=false keeps non-ASCII names unquoted,
-# and a name git still quotes (", \, control characters) has its leading quote
-# stripped before matching, so quoting can't hide a protected prefix.
-g() { git -c core.quotePath=false "$@"; }
+def key(path):
+    return unicodedata.normalize("NFD", path).casefold()
 
-# features_verdict <old-ref> <new-ref-or-:index>: prints why a features.json change is more
-# than flipping "passes" values; prints nothing when it's only flips.
-features_verdict() {
-  python3 -I - <(git show "$1:features.json" 2>/dev/null || echo '{}') <(show_new "$2" features.json) <<'PY'
-import json, sys
-try:
-    old, new = json.load(open(sys.argv[1])), json.load(open(sys.argv[2]))
-except Exception as e:
-    print(f"features.json is not valid JSON: {e}"); sys.exit()
-if not old:
-    print("features.json added"); sys.exit()
-def strip(doc):
-    d = dict(doc)
-    d["features"] = [{k: v for k, v in f.items() if k != "passes"} for f in doc.get("features", [])]
-    return d
-if strip(old) != strip(new):
-    o, n = [f.get("id") for f in old.get("features", [])], [f.get("id") for f in new.get("features", [])]
-    if o != n:
-        print(f"feature list changed (added: {sorted(set(n)-set(o))}, removed: {sorted(set(o)-set(n))}, or reordered)")
+
+def under(path, roots):
+    k = key(path)
+    return any(k == key(r) or k.startswith(key(r) + "/") for r in roots)
+
+
+def above_protected(path):
+    k = key(path)
+    return any(key(r).startswith(k + "/") for r in PROTECTED)
+
+
+def git(*args, may_fail=False):
+    r = subprocess.run(["git", "-c", "core.quotePath=false", *args], capture_output=True)
+    if r.returncode:
+        if may_fail:
+            return None
+        sys.exit(f"guard: git {' '.join(args)} failed: {r.stderr.decode(errors='replace').strip()}")
+    return r.stdout
+
+
+def decode(raw):
+    return raw.decode("utf-8", "surrogateescape")
+
+
+def verify(ref):
+    if ref != ":index" and git("rev-parse", "-q", "--verify", f"{ref}^{{tree}}", may_fail=True) is None:
+        sys.exit(f"guard: not a commit or tree: {ref!r}")
+    return ref
+
+
+def show(ref, path):
+    return git("show", f":{path}" if ref == ":index" else f"{ref}:{path}", may_fail=True)
+
+
+def features(ref):
+    """(document, problem): the problem is None when features.json is well-formed."""
+    raw = show(ref, "features.json")
+    if raw is None:
+        return None, "features.json is missing"
+    try:
+        doc = json.loads(raw)
+    except ValueError as e:
+        return None, f"features.json is not valid JSON ({e})"
+    entries = doc.get("features") if isinstance(doc, dict) else None
+    if not isinstance(entries, list) or not entries:
+        return None, "features.json has no non-empty 'features' list"
+    problems, seen = [], set()
+    for i, f in enumerate(entries):
+        if not isinstance(f, dict) or not isinstance(f.get("id"), str) or not f["id"]:
+            problems.append(f"entry {i} has no string 'id'")
+            continue
+        if f["id"] in seen:
+            problems.append(f"duplicate id {f['id']}")
+        seen.add(f["id"])
+        if not isinstance(f.get("passes"), bool):
+            problems.append(f"{f['id']}: 'passes' must be true or false")
+    return doc, ("features.json: " + "; ".join(problems)) if problems else None
+
+
+def only_passes_flips(base, head):
+    (old, p1), (new, p2) = features(base), features(head)
+    if p1 or p2:
+        return False
+    def strip(doc):
+        d = dict(doc)
+        d["features"] = [{k: v for k, v in f.items() if k != "passes"} for f in doc["features"]]
+        return d
+    return strip(old) == strip(new)
+
+
+def tree(ref):
+    """[(mode, path)] for every entry at ref, recursively; ':index' = staged."""
+    if ref == ":index":
+        out = git("ls-files", "--stage", "-z")                    # mode sha stage\tpath
     else:
-        changed = [a["id"] for a, b in zip(old["features"], new["features"])
-                   if {k: v for k, v in a.items() if k != "passes"} != {k: v for k, v in b.items() if k != "passes"}]
-        print(f"fields other than 'passes' changed in: {changed or 'top-level keys'}")
-elif any(not isinstance(f.get("passes"), bool) for f in new["features"]):
-    print("'passes' must be true or false")
+        out = git("ls-tree", "-r", "-z", "--full-tree", ref)     # mode type sha\tpath
+    result = []
+    for record in out.split(b"\0"):
+        if record:
+            meta, path = record.split(b"\t", 1)
+            result.append((meta.split()[0].decode(), decode(path)))
+    return result
+
+
+def list_protected(base, head):
+    if head == ":index":
+        out = git("diff", "--cached", "--name-status", "--no-renames", "-z")
+    else:
+        out = git("diff", "--name-status", "--no-renames", "-z", base, head)
+    tokens = [decode(t) for t in out.split(b"\0")]
+    listed = []
+    for status, path in zip(tokens[0::2], tokens[1::2]):
+        if not under(path, PROTECTED):
+            continue
+        if path == "features.json" and status == "M" and only_passes_flips(base, head):
+            continue  # flipping "passes" is routine (any other features.json change is listed)
+        if status == "A" and path.startswith(ROUTINE_ADD_PREFIX) and not under(path, NOT_ROUTINE):
+            continue  # a new feature test
+        listed.append(path)
+    return listed
+
+
+def structural(ref):
+    entries = tree(ref)
+    problems = []
+    # 1. No symlink or submodule at, under, or above a protected path: either could
+    #    point CI at files that aren't the protected ones.
+    for mode, path in entries:
+        if mode in ("120000", "160000") and (under(path, PROTECTED) or above_protected(path)):
+            kind = "symlink" if mode == "120000" else "submodule"
+            problems.append(f"{kind} at or around a protected path: {path}")
+    # 2. No two paths (files or directories) that differ only in case or Unicode
+    #    normalization: on APFS one silently replaces or merges into the other.
+    spellings = {}
+    for _, path in entries:
+        parts = path.split("/")
+        for i in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:i])
+            spellings.setdefault(key(prefix), set()).add(prefix)
+    for variants in spellings.values():
+        if len(variants) > 1:
+            problems.append("paths differ only in case or normalization: " + ", ".join(sorted(variants)))
+    # 3. features.json is always checked, whatever the size of the change.
+    _, problem = features(ref)
+    if problem:
+        problems.append(problem)
+    return problems
+
+
+args = sys.argv[1:]
+if len(args) == 3 and args[0] == "--list-protected":
+    for path in list_protected(verify(args[1]), verify(args[2])):
+        print(path)
+elif len(args) == 2 and args[0] == "--structural":
+    problems = structural(verify(args[1]))
+    for p in problems:
+        print(f"guard: {p}", file=sys.stderr)
+    sys.exit(1 if problems else 0)
+elif args == ["--pre-commit"]:
+    base = "HEAD" if git("rev-parse", "-q", "--verify", "HEAD", may_fail=True) else EMPTY_TREE
+    touched = list_protected(base, ":index")
+    if touched:
+        print("guard: this commit touches protected paths; the PR needs @SunnyBagal's review:", file=sys.stderr)
+        for path in touched:
+            print(f"  - {path}", file=sys.stderr)
+    problems = structural(":index")
+    for p in problems:
+        print(f"guard: {p}", file=sys.stderr)
+    if problems:
+        print("guard: commit blocked (structural rules have no override).", file=sys.stderr)
+    sys.exit(1 if problems else 0)
+else:
+    print("usage: guard.sh --list-protected <base> <head> | --structural <ref> | --pre-commit", file=sys.stderr)
+    sys.exit(2)
 PY
-}
-
-show_new() {  # contents of a path at a ref, or in the index for ":index"
-  if [ "$1" = ":index" ]; then git show ":$2"; else git show "$1:$2"; fi
-}
-
-# blocked_paths <name-status lines>: protected changes that need approval
-# ("<status> <path>"), i.e. everything protected except additions under bench/results/.
-blocked_paths() {
-  printf '%s\n' "$1" | awk -F'\t' -v prot="$PROTECTED_REGEX" -v app="$APPEND_ONLY_REGEX" -v noapp="$NO_APPEND_REGEX" \
-    '{ p = $2; sub(/^"/, "", p) } p ~ prot && !($1 == "A" && p ~ app && p !~ noapp) { print $1 " " $2 }'
-}
-
-# check_change <old-ref-or-:index> <new-ref-or-:index> <name-status lines> <message> <label>
-check_change() {
-  local old="$1" new="$2" changes="$3" message="$4" label="$5" problems=""
-  if printf '%s' "$message" | grep -qF "$APPROVAL"; then return 0; fi
-  local files
-  files="$(printf '%s\n' "$changes" | cut -f2)"
-
-  local protected
-  protected="$(blocked_paths "$changes")"
-  [ -n "$protected" ] && problems+=$'protected paths changed:\n'"$(printf '%s\n' "$protected" | sed 's/^/  - /')"$'\n'
-
-  if printf '%s\n' "$files" | grep -qx 'features.json'; then
-    local verdict
-    verdict="$(features_verdict "$old" "$new")"
-    [ -n "$verdict" ] && problems+="features.json: $verdict"$'\n'
-  fi
-
-  if [ -n "$problems" ]; then
-    printf 'guard: %s blocked.\n%s\nOnly the owner may approve this: add %s to the commit message.\n' \
-      "$label" "$problems" "$APPROVAL" >&2
-    return 1
-  fi
-}
-
-case "${1:-}" in
-  --commit-msg)
-    msg="$(grep -v '^#' "$2" || true)"
-    files="$(g diff --cached --name-status --no-renames)"
-    head_ref="HEAD"; git rev-parse -q --verify HEAD >/dev/null || head_ref="4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # empty tree
-    check_change "$head_ref" ":index" "$files" "$msg" "commit"
-    ;;
-  --range)
-    status=0
-    for commit in $(git rev-list --reverse "$2"); do
-      parent="$(git rev-parse -q --verify "$commit^" || echo 4b825dc642cb6eb9a060e54bf8d69288fbee4904)"
-      files="$(g diff --name-status --no-renames "$parent" "$commit")"
-      check_change "$parent" "$commit" "$files" "$(git log -1 --format=%B "$commit")" "commit ${commit:0:7}" || status=1
-    done
-    exit $status
-    ;;
-  --list-protected)
-    # Protected paths touched anywhere in a range, approved or not (for review visibility).
-    # features.json is listed only when it changed beyond "passes" flips.
-    # Additions of new ClipCore feature tests are routine and not listed.
-    base="${2%%..*}" head="${2##*..}"
-    changes="$(g diff --name-status --no-renames "$base" "$head")"
-    printf '%s\n' "$changes" | awk -F'\t' -v prot="$PROTECTED_REGEX" -v routine="$ROUTINE_ADD_REGEX" -v noapp="$NO_APPEND_REGEX" \
-      '{ p = $2; sub(/^"/, "", p) } p ~ prot && !($1 == "A" && p ~ routine && p !~ noapp) { print $2 }'
-    if printf '%s\n' "$changes" | cut -f2 | grep -qx 'features.json' && [ -n "$(features_verdict "$base" "$head")" ]; then
-      echo "features.json"
-    fi
-    ;;
-  *)
-    echo "usage: $0 --commit-msg <file> | --range <base>..<head> | --list-protected <base>..<head>" >&2; exit 2 ;;
-esac

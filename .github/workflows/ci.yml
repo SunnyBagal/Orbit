@@ -1,8 +1,9 @@
-# OWNER-PROTECTED (scripts/guard.sh). Verifier integrity + ClipCore feature ratchet.
+# OWNER-PROTECTED (.github/CODEOWNERS). Verifier-integrity guard (tripwire + structural rules) + ClipCore feature ratchet.
 name: ci
 
 on:
   pull_request:
+    branches: [main]   # only PRs into main are checked (and can merge)
   push:
     branches: [main]
 
@@ -30,70 +31,85 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Work out the range
+      - name: Work out what to check
         id: range
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            BASE="${{ github.event.pull_request.base.sha }}"
-            RANGE="$BASE..${{ github.event.pull_request.head.sha }}"
-          elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            BASE="${{ github.event.before }}"
-            RANGE="$BASE..${{ github.sha }}"
+            # Rules from main's tip; the change is what squash merge lands: merge base..head.
+            GUARD_REF="$(git rev-parse origin/main)"
+            HEAD="${{ github.event.pull_request.head.sha }}"
+            BASE="$(git merge-base "$GUARD_REF" "$HEAD")"
           else
-            BASE="${{ github.sha }}^"
-            RANGE="$BASE..${{ github.sha }}"
+            HEAD="${{ github.sha }}"
+            if [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
+              BASE="${{ github.event.before }}"
+            else
+              BASE="$(git rev-parse "$HEAD^")"
+            fi
+            GUARD_REF="$BASE"
           fi
-          echo "base=$BASE" >> "$GITHUB_OUTPUT"
-          echo "range=$RANGE" >> "$GITHUB_OUTPUT"
+          { echo "guard_ref=$GUARD_REF"; echo "base=$BASE"; echo "head=$HEAD"; } >> "$GITHUB_OUTPUT"
 
-      # The guard always comes from the BASE commit, never from the change under
-      # review, so a change can't weaken the guard that judges it.
-      - name: Take the guard from the base commit
+      # The guard comes from main (or, on a push, the previous main), never from the
+      # change under review. The workflow file itself still comes from the PR, which is
+      # why .github/ is in CODEOWNERS.
+      - name: Take the guard from main
         env:
-          BASE: ${{ steps.range.outputs.base }}
+          GUARD_REF: ${{ steps.range.outputs.guard_ref }}
         run: |
-          if ! git show "$BASE:scripts/guard.sh" > "$RUNNER_TEMP/guard.sh"; then
-            echo "::error::no scripts/guard.sh at base $BASE; refusing to use the change's own copy"
+          if ! git show "$GUARD_REF:scripts/guard.sh" > "$RUNNER_TEMP/guard.sh"; then
+            echo "::error::no scripts/guard.sh at $GUARD_REF; refusing to use the change's own copy"
             exit 1
           fi
+          if ! grep -q -- '--structural' "$RUNNER_TEMP/guard.sh"; then
+            # One-time switch-over (the PR that introduces review-based approval): main's
+            # guard is the marker-based one. Use this PR's guard; @SunnyBagal reviews it.
+            # Remove this branch in the next guard PR.
+            echo "::warning::main's guard predates --structural; using this change's guard (switch-over only)"
+            git show "${{ steps.range.outputs.head }}:scripts/guard.sh" > "$RUNNER_TEMP/guard.sh"
+            echo "⚠️ switch-over: guard taken from this change, not main" >> "$GITHUB_STEP_SUMMARY"
+          fi
           chmod +x "$RUNNER_TEMP/guard.sh"
-          echo "guard from base \`$(git rev-parse --short "$BASE")\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "guard from \`$(git rev-parse --short "$GUARD_REF")\`" >> "$GITHUB_STEP_SUMMARY"
 
-      # Runs before the pass/fail check and regardless of [owner-approved], so every
-      # protected change is visible at review.
-      - name: Report protected paths (always, even if approved)
+      # Tripwire: never fails. Approval is @SunnyBagal's GitHub review (CODEOWNERS).
+      - name: Report protected paths
         env:
           GH_TOKEN: ${{ github.token }}
-          RANGE: ${{ steps.range.outputs.range }}
+          BASE: ${{ steps.range.outputs.base }}
+          HEAD: ${{ steps.range.outputs.head }}
         run: |
-          FILES="$("$RUNNER_TEMP/guard.sh" --list-protected "$RANGE")"
+          FILES="$("$RUNNER_TEMP/guard.sh" --list-protected "$BASE" "$HEAD")"
           if [ -z "$FILES" ]; then
             echo "No protected paths touched." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           {
             echo "## ⚠️ touches-protected"
-            echo "This change touches owner-protected paths (listed even when \`[owner-approved]\` is present):"
+            echo "This change touches owner-protected paths; it needs @SunnyBagal's review:"
             echo
             printf '%s\n' "$FILES" | sed 's/^/- `/; s/$/`/'
             echo
-            echo "Commits in range:"
-            git log --format='- `%h` %s' "$RANGE"
+            echo "Commits:"
+            git log --format='- `%h` %s' "$BASE..$HEAD"
           } >> "$GITHUB_STEP_SUMMARY"
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             gh pr edit "${{ github.event.pull_request.number }}" --add-label touches-protected \
               || echo "::warning::could not add label (fork PRs get a read-only token)"
           else
-            gh api --silent "repos/${{ github.repository }}/statuses/${{ github.sha }}" \
+            gh api --silent "repos/${{ github.repository }}/statuses/$HEAD" \
               -f state=success -f context=touches-protected \
-              -f description="Touches protected paths; review required" \
+              -f description="Touches protected paths; owner review required" \
               -f target_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
               || echo "::warning::could not set commit status"
           fi
 
-      - name: Check every commit in the change
+      # Structural rules: fail on any violation; nothing overrides them.
+      - name: Structural rules
+        env:
+          HEAD: ${{ steps.range.outputs.head }}
         run: |
-          "$RUNNER_TEMP/guard.sh" --range "${{ steps.range.outputs.range }}"
+          "$RUNNER_TEMP/guard.sh" --structural "$HEAD"
 
   clipcore:
     name: ClipCore tests (harness must pass; feature ratchet)

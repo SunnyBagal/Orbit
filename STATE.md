@@ -35,6 +35,7 @@ _Last updated: 2026-12-01, walking skeleton merged (PR #1); infra hardening on m
 - **Paste trials:** owner is running `scripts/paste-trials.sh`; the log goes on PR #1.
 - **Infra hardening (owner-approved, on main):** guard taken from the base commit in CI; `core.quotePath=false` and `--no-renames` for path matching; skipped/cancelled tests count as not passing; `SPEC.md`, `ClipCoreTestSupport/` and `HarnessTests/` protected, other ClipCore tests append-only; features.json F043 (DD-26 adaptive poll), F044 (Accessibility-missing hint), B09 "while active".
 - **KeyboardShortcuts:** deferred until Settings; the native Carbon hotkey stays for now.
+- **Review-based approval (PR open, by the bot `sinister2099`):** `[owner-approved]` markers removed; approval = @SunnyBagal's GitHub review via `.github/CODEOWNERS`; guard = tripwire + structural rules (reviewer findings 4, 6, 7, 8, 9 fixed). PR #2 (title-marker approval) closed in favour of it.
 
 ## Next phase plan (after owner review)
 
