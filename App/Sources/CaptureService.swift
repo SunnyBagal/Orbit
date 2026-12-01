@@ -37,13 +37,18 @@ final class CaptureService {
     let count = pasteboard.changeCount
     guard count != lastChangeCount else { return }
     lastChangeCount = count
-    let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    // The frontmost app is only true for this changeCount. The snapshot is taken later on
+    // the queue; if the pasteboard changed by then, ClipStore drops it and the next poll
+    // captures the newer copy with its own frontmost app.
+    let polled = PolledCapture(
+      changeCount: count,
+      context: CaptureContext(frontmostAppBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, now: Date()))
     let store = self.store
     queue.async { [weak self] in
       let snapshot = LivePasteboardSnapshot(NSPasteboard.general)
-      let outcome: IngestOutcome
+      let outcome: IngestOutcome?
       do {
-        outcome = try store.ingest(snapshot, context: CaptureContext(frontmostAppBundleID: frontmost, now: Date()))
+        outcome = try store.ingest(snapshot, polled: polled)
       } catch {
         Logger(subsystem: "com.sunnybagal.orbit", category: "capture")
           .error("ingest failed: \(String(describing: type(of: error)), privacy: .public)")
@@ -52,6 +57,10 @@ final class CaptureService {
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           guard let self else { return }
+          guard let outcome else {
+            self.log.debug("dropped: pasteboard changed since poll")
+            return
+          }
           if case .skipped(let reason) = outcome {
             self.log.debug("skipped: \(reason.rawValue, privacy: .public)")
           } else {
