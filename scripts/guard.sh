@@ -18,11 +18,22 @@ cd "$ROOT"
 APPROVAL='[owner-approved]'
 
 # Protected: the gate, the bench (workload, budgets, results), the acceptance suite,
-# and the integrity tooling itself (otherwise the guard could be edited away).
-# bench/results/ is append-only: ADDING a new file there needs no approval;
-# modifying, deleting or renaming an existing one does.
-APPEND_ONLY_REGEX='^bench/results/'
-PROTECTED_REGEX='^(scripts/mem-gate\.sh|bench/|AcceptanceTests/|scripts/guard\.sh|scripts/ci/|init\.sh|\.githooks/|\.github/workflows/)'
+# SPEC.md, the ClipCore tests and their support code, and the integrity tooling
+# itself (otherwise the guard could be edited away).
+PROTECTED_REGEX='^(scripts/mem-gate\.sh|bench/|AcceptanceTests/|scripts/guard\.sh|scripts/ci/|init\.sh|\.githooks/|\.github/workflows/|SPEC\.md$|Packages/ClipCore/Sources/ClipCoreTestSupport/|Packages/ClipCore/Tests/)'
+# Append-only: ADDING a new file here needs no approval; modifying, deleting or
+# renaming (= delete + add, renames are never detected) an existing one does...
+APPEND_ONLY_REGEX='^(bench/results/|Packages/ClipCore/Tests/)'
+# ...except here, where adding a file needs approval too.
+NO_APPEND_REGEX='^Packages/ClipCore/Tests/HarnessTests/'
+# New feature tests are routine work, so their additions aren't listed as
+# touches-protected (bench/results/ additions still are, for review visibility).
+ROUTINE_ADD_REGEX='^Packages/ClipCore/Tests/'
+
+# Paths are compared verbatim: core.quotePath=false keeps non-ASCII names unquoted,
+# and a name git still quotes (", \, control characters) has its leading quote
+# stripped before matching, so quoting can't hide a protected prefix.
+g() { git -c core.quotePath=false "$@"; }
 
 # features_verdict <old-ref> <new-ref-or-:index>: prints why a features.json change is more
 # than flipping "passes" values; prints nothing when it's only flips.
@@ -59,8 +70,8 @@ show_new() {  # contents of a path at a ref, or in the index for ":index"
 # blocked_paths <name-status lines>: protected changes that need approval
 # ("<status> <path>"), i.e. everything protected except additions under bench/results/.
 blocked_paths() {
-  printf '%s\n' "$1" | awk -F'\t' -v prot="$PROTECTED_REGEX" -v app="$APPEND_ONLY_REGEX" \
-    '$2 ~ prot && !($1 == "A" && $2 ~ app) { print $1 " " $2 }'
+  printf '%s\n' "$1" | awk -F'\t' -v prot="$PROTECTED_REGEX" -v app="$APPEND_ONLY_REGEX" -v noapp="$NO_APPEND_REGEX" \
+    '{ p = $2; sub(/^"/, "", p) } p ~ prot && !($1 == "A" && p ~ app && p !~ noapp) { print $1 " " $2 }'
 }
 
 # check_change <old-ref-or-:index> <new-ref-or-:index> <name-status lines> <message> <label>
@@ -90,7 +101,7 @@ check_change() {
 case "${1:-}" in
   --commit-msg)
     msg="$(grep -v '^#' "$2" || true)"
-    files="$(git diff --cached --name-status --no-renames)"
+    files="$(g diff --cached --name-status --no-renames)"
     head_ref="HEAD"; git rev-parse -q --verify HEAD >/dev/null || head_ref="4b825dc642cb6eb9a060e54bf8d69288fbee4904"  # empty tree
     check_change "$head_ref" ":index" "$files" "$msg" "commit"
     ;;
@@ -98,7 +109,7 @@ case "${1:-}" in
     status=0
     for commit in $(git rev-list --reverse "$2"); do
       parent="$(git rev-parse -q --verify "$commit^" || echo 4b825dc642cb6eb9a060e54bf8d69288fbee4904)"
-      files="$(git diff --name-status --no-renames "$parent" "$commit")"
+      files="$(g diff --name-status --no-renames "$parent" "$commit")"
       check_change "$parent" "$commit" "$files" "$(git log -1 --format=%B "$commit")" "commit ${commit:0:7}" || status=1
     done
     exit $status
@@ -106,10 +117,12 @@ case "${1:-}" in
   --list-protected)
     # Protected paths touched anywhere in a range, approved or not (for review visibility).
     # features.json is listed only when it changed beyond "passes" flips.
+    # Additions of new ClipCore feature tests are routine and not listed.
     base="${2%%..*}" head="${2##*..}"
-    files="$(git diff --name-only "$base" "$head")"
-    printf '%s\n' "$files" | grep -E "$PROTECTED_REGEX" || true
-    if printf '%s\n' "$files" | grep -qx 'features.json' && [ -n "$(features_verdict "$base" "$head")" ]; then
+    changes="$(g diff --name-status --no-renames "$base" "$head")"
+    printf '%s\n' "$changes" | awk -F'\t' -v prot="$PROTECTED_REGEX" -v routine="$ROUTINE_ADD_REGEX" -v noapp="$NO_APPEND_REGEX" \
+      '{ p = $2; sub(/^"/, "", p) } p ~ prot && !($1 == "A" && p ~ routine && p !~ noapp) { print $2 }'
+    if printf '%s\n' "$changes" | cut -f2 | grep -qx 'features.json' && [ -n "$(features_verdict "$base" "$head")" ]; then
       echo "features.json"
     fi
     ;;

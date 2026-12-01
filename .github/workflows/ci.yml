@@ -34,13 +34,30 @@ jobs:
         id: range
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            RANGE="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+            BASE="${{ github.event.pull_request.base.sha }}"
+            RANGE="$BASE..${{ github.event.pull_request.head.sha }}"
           elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            RANGE="${{ github.event.before }}..${{ github.sha }}"
+            BASE="${{ github.event.before }}"
+            RANGE="$BASE..${{ github.sha }}"
           else
-            RANGE="${{ github.sha }}^..${{ github.sha }}"
+            BASE="${{ github.sha }}^"
+            RANGE="$BASE..${{ github.sha }}"
           fi
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
           echo "range=$RANGE" >> "$GITHUB_OUTPUT"
+
+      # The guard always comes from the BASE commit, never from the change under
+      # review, so a change can't weaken the guard that judges it.
+      - name: Take the guard from the base commit
+        env:
+          BASE: ${{ steps.range.outputs.base }}
+        run: |
+          if ! git show "$BASE:scripts/guard.sh" > "$RUNNER_TEMP/guard.sh"; then
+            echo "::error::no scripts/guard.sh at base $BASE; refusing to use the change's own copy"
+            exit 1
+          fi
+          chmod +x "$RUNNER_TEMP/guard.sh"
+          echo "guard from base \`$(git rev-parse --short "$BASE")\`" >> "$GITHUB_STEP_SUMMARY"
 
       # Runs before the pass/fail check and regardless of [owner-approved], so every
       # protected change is visible at review.
@@ -49,7 +66,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RANGE: ${{ steps.range.outputs.range }}
         run: |
-          FILES="$(scripts/guard.sh --list-protected "$RANGE")"
+          FILES="$("$RUNNER_TEMP/guard.sh" --list-protected "$RANGE")"
           if [ -z "$FILES" ]; then
             echo "No protected paths touched." >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -75,7 +92,8 @@ jobs:
           fi
 
       - name: Check every commit in the change
-        run: scripts/guard.sh --range "${{ steps.range.outputs.range }}"
+        run: |
+          "$RUNNER_TEMP/guard.sh" --range "${{ steps.range.outputs.range }}"
 
   clipcore:
     name: ClipCore tests (harness must pass; feature ratchet)

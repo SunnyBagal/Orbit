@@ -1,6 +1,6 @@
 # STATE
 
-_Last updated: 2026-12-01, walking skeleton in PR (branch feature/walking-skeleton); awaiting owner review and paste trials._
+_Last updated: 2026-12-01, walking skeleton merged (PR #1); infra hardening on main; awaiting paste trials._
 
 ## Phase
 
@@ -31,12 +31,10 @@ _Last updated: 2026-12-01, walking skeleton in PR (branch feature/walking-skelet
 
 ## Awaiting owner
 
-- **PR: walking skeleton.** Flips 14 core IDs: F001–F005, F008–F010, F017, F019, F020, F023, F027, F042.
-- **Paste trials:** grant Orbit Accessibility, then run `scripts/paste-trials.sh` (or try by hand) and attach the log to the PR.
-- **Proposals awaiting approval:**
-  - counter: treat skipped/disabled tests as failing;
-  - a features.json entry for adaptive polling (DD-26);
-  - add KeyboardShortcuts (configurable hotkey).
+- **Walking skeleton: merged (PR #1).** 14 core IDs pass: F001–F005, F008–F010, F017, F019, F020, F023, F027, F042.
+- **Paste trials:** owner is running `scripts/paste-trials.sh`; the log goes on PR #1.
+- **Infra hardening (owner-approved, on main):** guard taken from the base commit in CI; `core.quotePath=false` and `--no-renames` for path matching; skipped/cancelled tests count as not passing; `SPEC.md`, `ClipCoreTestSupport/` and `HarnessTests/` protected, other ClipCore tests append-only; features.json F043 (DD-26 adaptive poll), F044 (Accessibility-missing hint), B09 "while active".
+- **KeyboardShortcuts:** deferred until Settings; the native Carbon hotkey stays for now.
 
 ## Next phase plan (after owner review)
 

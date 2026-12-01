@@ -14,7 +14,7 @@ Swift 6, macOS 15+, XcodeGen `project.yml` (never hand-edit `.xcodeproj`). AppKi
 - **Public repo.** Never commit clipboard content, secrets, certificates, signing identities, emails or absolute personal paths. In docs, write `~/…` or relative paths.
 - **Maccy is read-only.** Don't modify, quit or reconfigure it. Open its database read-only only: `sqlite3 "file:<path>?mode=ro"`.
 - **Ask first** before installing anything or running anything that needs `sudo`.
-- **Protected files.** Agents may not edit `scripts/mem-gate.sh`, `bench/workload/`, the budgets or the acceptance tests without the owner's approval.
+- **Protected files.** Agents may not edit `scripts/mem-gate.sh`, `bench/workload/`, the budgets, the acceptance tests, `SPEC.md` or existing ClipCore tests without the owner's approval.
 - In research docs, keep **facts** (cited by `file:line` or command output) separate from **inferences**.
 
 ## Verify
@@ -24,8 +24,8 @@ Swift 6, macOS 15+, XcodeGen `project.yml` (never hand-edit `.xcodeproj`). AppKi
 - App: `xcodegen generate`, then build Release. Signing comes from the git-ignored `Config/Signing.local.xcconfig` (see the `.example`).
 - Memory/CPU gate: `scripts/mem-gate.sh --mode shell|full` (owner-protected, as are `bench/workload/` and `bench/budgets.json`).
 - Fresh clone: run `./init.sh` (installs the commit-msg guard hook).
-- **Guard:** commits touching protected paths (`scripts/mem-gate.sh`, `bench/`, `AcceptanceTests/`, the guard, CI and hooks), or editing `features.json` beyond `passes`, are rejected unless the message contains `[owner-approved]`. **Agents add `[owner-approved]` only when the owner explicitly approves that specific commit.** CI labels every such change `touches-protected`, approved or not.
-- CI ratchet: no feature ID that passes on main may stop passing (set comparison); the harness self-tests must always pass.
+- **Guard:** commits touching protected paths (`scripts/mem-gate.sh`, `bench/`, `AcceptanceTests/`, `SPEC.md`, `ClipCoreTestSupport/`, `Tests/HarnessTests/`, the guard, CI and hooks), or editing `features.json` beyond `passes`, are rejected unless the message contains `[owner-approved]`. Append-only (adding a new file is fine; modifying, deleting or renaming one is not): `bench/results/` and `Packages/ClipCore/Tests/` (outside `HarnessTests/`). CI runs the guard from the base commit, never the change's own copy. **Agents add `[owner-approved]` only when the owner explicitly approves that specific commit.** CI labels every such change `touches-protected`, approved or not.
+- CI ratchet: no feature ID that passes on main may stop passing (set comparison); the harness self-tests must always pass. A skipped or cancelled test counts as not passing for every ID it names.
 - **Branches and PRs:** all feature work goes on a branch with a PR into main. No direct pushes to main, except owner-approved bench/infra commits. One `features.json` slice per PR; the PR description lists the feature IDs it flips and the test output.
 
 ## Skills

@@ -338,6 +338,22 @@
       "passes": true
     },
     {
+      "id": "F043",
+      "milestone": "v1",
+      "seam": "core: swift test (ClipCoreTests)",
+      "description": "Adaptive poll interval (DD-26): 0.5 s while the user is active (HID idle < 60 s), ~2 s after 60 s idle, no polling while the screen is locked or the display sleeps; the first input after idle or unlock returns to 0.5 s on the next tick. Timers carry ~20 % tolerance.",
+      "spec": "Capture pipeline 1; DD-26",
+      "passes": false
+    },
+    {
+      "id": "F044",
+      "milestone": "v1",
+      "seam": "core: swift test (ClipCoreTests)",
+      "description": "Accessibility not granted: a paste activation (Return/click, not ⌘) resolves to copy-only plus the 'Copied. Press ⌘V to paste' hint and never to posting ⌘V; with Accessibility granted it resolves to posting ⌘V. Checked on every activation, so granting later works without a relaunch.",
+      "spec": "Paste (Accessibility first-run); story 43b; Review fix 2",
+      "passes": false
+    },
+    {
       "id": "A001",
       "milestone": "v1",
       "seam": "acceptance: installed Release app, driven from outside",
@@ -629,8 +645,8 @@
       "id": "B09",
       "milestone": "v1",
       "seam": "bench: scripts/mem-gate.sh",
-      "description": "Copy → visible in Orbit ≤ 1 s.",
-      "spec": "Budgets B9",
+      "description": "Copy → visible in Orbit ≤ 1 s, while the user is active (HID idle < 60 s; DD-26).",
+      "spec": "Budgets B9; DD-26",
       "passes": false
     },
     {
