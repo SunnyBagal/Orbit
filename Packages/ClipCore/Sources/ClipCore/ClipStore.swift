@@ -107,6 +107,10 @@ public final class ClipStore: @unchecked Sendable {
       return .skipped(.whitespaceOnly)
     }
 
+    // 7. The data was read lazily. If the pasteboard changed meanwhile, the reads may mix
+    // two copies, and the app check above may belong to the other one: store nothing.
+    guard snapshot.currentChangeCount == snapshot.changeCount else { return .skipped(.changedDuringCapture) }
+
     // 8. Persist.
     let id = ItemID(UUID().uuidString)
     let titlePlain = decodedPlainTexts.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? decodedPlainTexts.first
