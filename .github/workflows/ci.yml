@@ -3,6 +3,8 @@ name: ci
 
 on:
   pull_request:
+    # "edited": approval lives in the PR title, so a title change must re-run the guard.
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
@@ -34,8 +36,11 @@ jobs:
         id: range
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
+            # Guard rules from main's tip; the change itself is what squash merge lands:
+            # everything since the merge base.
             BASE="${{ github.event.pull_request.base.sha }}"
-            RANGE="$BASE..${{ github.event.pull_request.head.sha }}"
+            HEAD="${{ github.event.pull_request.head.sha }}"
+            RANGE="$(git merge-base "$BASE" "$HEAD")..$HEAD"
           elif [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
             BASE="${{ github.event.before }}"
             RANGE="$BASE..${{ github.sha }}"
@@ -91,9 +96,25 @@ jobs:
               || echo "::warning::could not set commit status"
           fi
 
-      - name: Check every commit in the change
+      # Pull request: one squash-sized change, approved only by [owner-approved] in the
+      # PR TITLE. Push to main: every commit, each by its own message (a squash commit's
+      # message carries the PR title).
+      - name: Check the change
+        env:
+          RANGE: ${{ steps.range.outputs.range }}
+          PR_TITLE: ${{ github.event.pull_request.title }}   # env, never inlined into the script
         run: |
-          "$RUNNER_TEMP/guard.sh" --range "${{ steps.range.outputs.range }}"
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            "$RUNNER_TEMP/guard.sh" --range "$RANGE"
+          elif grep -q -- '--pr)' "$RUNNER_TEMP/guard.sh"; then
+            echo "PR title approval: $(printf '%s' "$PR_TITLE" | grep -qF '[owner-approved]' && echo present || echo absent)" >> "$GITHUB_STEP_SUMMARY"
+            "$RUNNER_TEMP/guard.sh" --pr "$RANGE" "$PR_TITLE"
+          else
+            # Bootstrap only: the base guard predates --pr, so fall back to its stricter
+            # per-commit check.
+            echo "::notice::base guard has no --pr mode; checking each commit's message instead"
+            "$RUNNER_TEMP/guard.sh" --range "$RANGE"
+          fi
 
   clipcore:
     name: ClipCore tests (harness must pass; feature ratchet)

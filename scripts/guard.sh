@@ -6,8 +6,13 @@
 # [owner-approved].
 #
 #   scripts/guard.sh --commit-msg <message-file>   staged changes vs HEAD (git commit-msg hook)
-#   scripts/guard.sh --range <base>..<head>        every commit in a range (CI); each commit
-#                                                  needs its own [owner-approved]
+#   scripts/guard.sh --range <base>..<head>        every commit in a range (CI, push to main);
+#                                                  each commit needs its own [owner-approved].
+#                                                  A squash-merge commit carries the PR title.
+#   scripts/guard.sh --pr <base>..<head> <title>   a pull request as ONE change (what squash
+#                                                  merge lands): the net diff base..head, approved
+#                                                  only by [owner-approved] in the PR title;
+#                                                  per-commit markers don't count
 #   scripts/guard.sh --list-protected <base>..<head>
 #                                                  protected files touched in the range, even
 #                                                  if approved (CI review visibility)
@@ -92,7 +97,7 @@ check_change() {
   fi
 
   if [ -n "$problems" ]; then
-    printf 'guard: %s blocked.\n%s\nOnly the owner may approve this: add %s to the commit message.\n' \
+    printf 'guard: %s blocked.\n%s\nOnly the owner may approve this: add %s to the commit message (for a pull request: to its title).\n' \
       "$label" "$problems" "$APPROVAL" >&2
     return 1
   fi
@@ -114,6 +119,12 @@ case "${1:-}" in
     done
     exit $status
     ;;
+  --pr)
+    [ $# -eq 3 ] || { echo "usage: $0 --pr <base>..<head> <pr-title>" >&2; exit 2; }
+    base="${2%%..*}" head="${2##*..}"
+    files="$(g diff --name-status --no-renames "$base" "$head")"
+    check_change "$base" "$head" "$files" "$3" "pull request (approval is read from its title only)"
+    ;;
   --list-protected)
     # Protected paths touched anywhere in a range, approved or not (for review visibility).
     # features.json is listed only when it changed beyond "passes" flips.
@@ -127,5 +138,5 @@ case "${1:-}" in
     fi
     ;;
   *)
-    echo "usage: $0 --commit-msg <file> | --range <base>..<head> | --list-protected <base>..<head>" >&2; exit 2 ;;
+    echo "usage: $0 --commit-msg <file> | --range <base>..<head> | --pr <base>..<head> <title> | --list-protected <base>..<head>" >&2; exit 2 ;;
 esac
