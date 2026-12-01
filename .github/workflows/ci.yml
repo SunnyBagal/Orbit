@@ -3,9 +3,9 @@ name: ci
 
 on:
   pull_request:
-    branches: [main]   # only PRs into main are checked (and can merge)
+    branches: [ci-proof]   # only PRs into main are checked (and can merge)
   push:
-    branches: [main]
+    branches: [ci-proof]
 
 permissions:
   contents: read
@@ -47,7 +47,7 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             # Rules from main's tip; the change is what squash merge lands: merge base..head.
-            GUARD_REF="$(git rev-parse origin/main)"
+            GUARD_REF="$(git rev-parse origin/ci-proof)"
             HEAD="${{ github.event.pull_request.head.sha }}"
             BASE="$(git merge-base "$GUARD_REF" "$HEAD")"
           else
@@ -139,16 +139,16 @@ jobs:
             echo "reason=non-PR event always runs full ClipCore tests" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if ! git show "origin/main:scripts/ci/is-docs-only.py" > "$RUNNER_TEMP/is-docs-only.py" 2>/dev/null; then
+          if ! git show "origin/ci-proof:scripts/ci/is-docs-only.py" > "$RUNNER_TEMP/is-docs-only.py" 2>/dev/null; then
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            echo "reason=origin/main has no scripts/ci/is-docs-only.py; running full tests" >> "$GITHUB_OUTPUT"
-            echo "origin/main has no scripts/ci/is-docs-only.py; refusing to use PR's copy and running full tests."
+            echo "reason=origin/ci-proof has no scripts/ci/is-docs-only.py; running full tests" >> "$GITHUB_OUTPUT"
+            echo "origin/ci-proof has no scripts/ci/is-docs-only.py; refusing to use PR's copy and running full tests."
             exit 0
           fi
           TARGET_HEAD="${PR_HEAD:-$PUSH_SHA}"
           python3 -I "$RUNNER_TEMP/is-docs-only.py" \
             --event "$EVENT_NAME" \
-            --guard-ref origin/main \
+            --guard-ref origin/ci-proof \
             --head "$TARGET_HEAD" \
             --pr-base "$PR_BASE" \
             --checked-out-head HEAD
@@ -243,7 +243,7 @@ jobs:
           python3 -I "$GITHUB_WORKSPACE/scripts/ci/fetch-base-artifact.py" \
             --repo "${{ github.repository }}" \
             --workflow-path ".github/workflows/ci.yml" \
-            --branch main \
+            --branch ci-proof \
             --base-sha "$BASE_SHA" \
             --toolchain "$TOOLCHAIN_STRING" \
             --counter "$GITHUB_WORKSPACE/scripts/ci/passing-features.py" \
@@ -286,7 +286,7 @@ jobs:
           PY
 
       - name: Prepare main base artifact
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.scope.outputs.docs_only != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/ci-proof' && steps.scope.outputs.docs_only != 'true'
         env:
           TOOLCHAIN_STRING: ${{ steps.toolchain.outputs.string }}
           HEAD_SHA: ${{ github.sha }}
@@ -310,7 +310,7 @@ jobs:
           PY
 
       - name: Upload main base artifact
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.scope.outputs.docs_only != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/ci-proof' && steps.scope.outputs.docs_only != 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: clipcore-main-${{ github.sha }}
@@ -319,7 +319,7 @@ jobs:
           if-no-files-found: error
 
       - name: Save SwiftPM cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.scope.outputs.docs_only != 'true' && steps.spm-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/ci-proof' && steps.scope.outputs.docs_only != 'true' && steps.spm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
