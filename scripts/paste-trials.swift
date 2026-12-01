@@ -42,6 +42,24 @@ func quotedForAppleScript(_ value: String) -> String {
     .replacingOccurrences(of: "\"", with: "\\\"") + "\""
 }
 
+func canonicalPath(_ path: String) -> String? {
+  guard let resolved = path.withCString({ realpath($0, nil) }) else { return nil }
+  defer { free(resolved) }
+  return String(cString: resolved)
+}
+
+func sameLocalFile(_ actual: String, _ expected: String) -> Bool {
+  guard let path = canonicalPath(actual) else { return false }
+  return path == canonicalPath(expected)
+}
+
+func localPath(for address: String) -> String? {
+  guard let url = URL(string: address), url.isFileURL else { return nil }
+  let host = url.host(percentEncoded: false) ?? ""
+  guard host.isEmpty || host == "localhost" else { return nil }
+  return url.path(percentEncoded: false)
+}
+
 func accessibilityAttribute<T>(_ element: AXUIElement, _ attribute: String) -> T? {
   var result: CFTypeRef?
   guard AXUIElementCopyAttributeValue(element, attribute as CFString, &result) == .success else { return nil }
@@ -98,8 +116,6 @@ final class Trials {
   let token = String(repeating: "X", count: Int.random(in: 113...227)) + UUID().uuidString
   let pageTag = "Orbit trial " + UUID().uuidString + " "
   let board = NSPasteboard.general
-  let itemID = NSPasteboard.PasteboardType("com.sunnybagal.orbit.item-id")
-  let source = NSPasteboard.PasteboardType("org.nspasteboard.source")
   var window: ScratchWindow?
   var expectedPasteCount: Int?
   var scratchFocus: (application: AXUIElement, field: AXUIElement)?
@@ -137,9 +153,21 @@ final class Trials {
     return result
   }
 
+  func windowIDs(for target: Target) throws -> Set<Int32> {
+    let ids = try apple(target, "get id of every window")
+    return Set((0..<ids.numberOfItems).compactMap { ids.atIndex($0 + 1)?.int32Value })
+  }
+
+  func newWindowID(for target: Target, excluding existing: Set<Int32>) throws -> Int {
+    let created = try windowIDs(for: target).subtracting(existing)
+    guard created.count == 1, let id = created.first else {
+      throw TrialError("\(target.rawValue) did not create an independent scratch window")
+    }
+    return Int(id)
+  }
+
   func createWindow(_ target: Target) throws {
-    let oldIDs = try apple(target, "get id of every window")
-    let existing = Set((0..<oldIDs.numberOfItems).compactMap { oldIDs.atIndex($0 + 1)?.int32Value })
+    let existing = try windowIDs(for: target)
     guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleID).first else {
       throw TrialError("\(target.rawValue) did not start")
     }
@@ -152,12 +180,8 @@ final class Trials {
       let file = scratch.appendingPathComponent("TextEdit scratch.rtf")
       try "{\\rtf1\\ansi }".write(to: file, atomically: true, encoding: .utf8)
       identity = file.path
-      id = Int(try apple(target, """
-        set scratchDocument to open (POSIX file \(quotedForAppleScript(identity)))
-        repeat with candidate in windows
-          if path of document of candidate is \(quotedForAppleScript(identity)) then return id of candidate
-        end repeat
-        """).int32Value)
+      _ = try apple(target, "open (POSIX file \(quotedForAppleScript(identity)))")
+      id = try newWindowID(for: target, excluding: existing)
     case .safari:
       let file = scratch.appendingPathComponent("safari.html")
       let page = """
@@ -172,12 +196,8 @@ final class Trials {
         """
       try page.write(to: file, atomically: true, encoding: .utf8)
       identity = file.absoluteString
-      id = Int(try apple(target, """
-        set scratchDocument to make new document with properties {URL:\(quotedForAppleScript(identity))}
-        repeat with candidate in windows
-          if document of candidate is scratchDocument then return id of candidate
-        end repeat
-        """).int32Value)
+      _ = try apple(target, "make new document with properties {URL:\(quotedForAppleScript(identity))}")
+      id = try newWindowID(for: target, excluding: existing)
     case .terminal:
       let command = ["exec", quotedForShell(scratch.appendingPathComponent("runner").path),
                      "--terminal-receiver", quotedForShell(scratch.path)].joined(separator: " ")
@@ -195,9 +215,13 @@ final class Trials {
       throw TrialError("\(target.rawValue) did not create an independent scratch window")
     }
     // Retain ownership before further checks so cleanup can still address this window.
-    window = ScratchWindow(target: target, pid: pid, id: id, quartzID: 0, identity: identity)
+    let candidate = ScratchWindow(target: target, pid: pid, id: id, quartzID: 0, identity: identity)
+    window = candidate
     _ = try apple(target, "activate")
     pause(0.6)
+    guard try ownsWindow(candidate) else {
+      throw TrialError("\(target.rawValue) did not open the expected scratch document")
+    }
     let created = onScreenWindows(pid, layer: 0).filter { !oldQuartzIDs.contains($0) }
     guard created.count == 1, let quartzID = created.first else {
       throw TrialError("\(target.rawValue) scratch window could not be identified on screen")
@@ -210,17 +234,29 @@ final class Trials {
       return false
     }
     let ref = "window id \(window.id)"
-    let identity = quotedForAppleScript(window.identity)
-    let condition: String
+    let singleTab = "if (count of tabs of \(ref)) is not 1 then return missing value"
+    let query: String
     switch window.target {
-    case .textEdit: condition = "path of document of \(ref) is \(identity)"
-    case .safari: condition = "(count of tabs of \(ref)) is 1 and URL of current tab of \(ref) is \(identity)"
-    case .terminal: condition = "(count of tabs of \(ref)) is 1 and tty of selected tab of \(ref) is \(identity)"
+    case .textEdit: query = "return path of document of \(ref)"
+    case .safari: query = "\(singleTab)\nreturn URL of current tab of \(ref)"
+    case .terminal: query = "\(singleTab)\nreturn tty of selected tab of \(ref)"
     }
-    return try apple(window.target, """
-      if not (exists \(ref)) then return false
-      return \(condition)
-      """).booleanValue
+    let reported = try apple(window.target, """
+      if not (exists \(ref)) then return missing value
+      \(query)
+      """)
+    guard let actual = reported.stringValue else { return false }
+    switch window.target {
+    case .textEdit:
+      return sameLocalFile(actual, window.identity)
+    case .safari:
+      guard let actualPath = localPath(for: actual), let scratchPath = localPath(for: window.identity) else {
+        return false
+      }
+      return sameLocalFile(actualPath, scratchPath)
+    case .terminal:
+      return actual == window.identity
+    }
   }
 
   func cleanUp() throws {
@@ -374,14 +410,13 @@ final class Trials {
     pause(0.65)
     try verifyFront(window, count: seeded + 1)
 
-    let types = Set(board.types ?? []).subtracting([itemID, source])
-    let expectedTypes: Set<NSPasteboard.PasteboardType> = mode == .plain ? [.string] : [.string, .rtf]
-    let hasMarker = board.types?.contains(itemID) == true
+    let types = (board.types ?? []).map(\.rawValue)
+    let shapeMatches = matchesPasteTrialTypes(types, plain: mode == .plain)
     let expectedPastes = mode == .copyOnly ? 0 : 1
     let expected = before + expectedPastes * token.utf8.count
     let actual = try targetCount(window)
     try verifyFront(window, count: seeded + 1)
-    let pass = !vetoed && postedPastes == expectedPastes && hasMarker && types == expectedTypes && actual == expected
+    let pass = !vetoed && postedPastes == expectedPastes && shapeMatches && actual == expected
     try writeLog("| \(attempted) | \(window.target.rawValue) | \(mode.rawValue) | \(expected) | \(actual) | \(postedPastes) | \(pass ? "pass" : "FAIL") |")
     guard pass else { throw TrialError("Trial did not match the expected input count, pasteboard shape, or event count") }
     passed += 1
@@ -419,7 +454,7 @@ func pause(_ seconds: TimeInterval) {
 }
 
 @MainActor
-func main() -> Int32 {
+func runTrials() -> Int32 {
   let args = CommandLine.arguments
   if args.count == 3, args[1] == "--terminal-receiver" {
     do { try receiveTerminalInput(in: URL(fileURLWithPath: args[2], isDirectory: true)); return 0 }
@@ -439,7 +474,11 @@ func main() -> Int32 {
     return 1
   }
 
-  let scratch = URL(fileURLWithPath: args[2], isDirectory: true).resolvingSymlinksInPath()
+  guard let scratchPath = canonicalPath(args[2]) else {
+    try? log.write(contentsOf: Data("Abort: could not resolve the scratch directory.\n".utf8))
+    return 1
+  }
+  let scratch = URL(fileURLWithPath: scratchPath, isDirectory: true)
   let trials = Trials(countPerApp: count, scratch: scratch, log: log, orbit: orbit)
   var runOK = true
   do {
@@ -462,4 +501,10 @@ func main() -> Int32 {
   return runOK && cleanupOK && !interrupted && trials.passed == trials.planned ? 0 : 1
 }
 
-exit(main())
+@main
+struct PasteTrialRunner {
+  @MainActor
+  static func main() {
+    exit(runTrials())
+  }
+}
