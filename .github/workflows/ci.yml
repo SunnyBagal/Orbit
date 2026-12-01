@@ -188,24 +188,16 @@ jobs:
           path: |
             ~/Library/Caches/org.swift.swiftpm
             Packages/ClipCore/.build
-          key: clipcore-spm-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Packages/ClipCore/Package.resolved') }}
+          key: clipcore-deps-v1-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Packages/ClipCore/Package.resolved') }}
 
       - name: Test this change
         if: steps.scope.outputs.docs_only != 'true'
         run: |
+          # Keep-list prune: keep only dependency checkouts/repositories/SDK caches and
+          # GRDB dependency products; delete everything else (including any future local
+          # targets or alternative .build layouts) so checked-out sources/tests compile fresh.
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prune-build-cache.py" Packages/ClipCore/.build
           cd Packages/ClipCore
-          # Purge this package's own build intermediates/products (and PIF manifest)
-          # while keeping cached third-party dependency builds (GRDB) intact, so
-          # modified, added, or deleted source/test files can never reuse stale objects.
-          rm -rf .build/manifest.pif \
-            .build/out/Intermediates.noindex/ClipCore.build \
-            .build/out/Products/Debug/ClipCore* \
-            .build/out/Products/Debug/HarnessTests* \
-            .build/out/Products/Debug/libClipCore* \
-            .build/out/Products/Debug/clipcore-ingest \
-            .build/arm64-apple-macosx/debug/ClipCore* \
-            .build/arm64-apple-macosx/debug/HarnessTests* \
-            .build/arm64-apple-macosx/debug/clipcore-ingest
           find Package.swift Sources Tests -type f -exec touch {} +
           # Behaviour tests are red by design until their features land, so the exit
           # code is not the signal; the parsed log is.
@@ -318,6 +310,11 @@ jobs:
           retention-days: 30
           if-no-files-found: error
 
+      - name: Prune local package products before saving cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/ci-proof' && steps.scope.outputs.docs_only != 'true' && steps.spm-cache.outputs.cache-hit != 'true'
+        run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prune-build-cache.py" Packages/ClipCore/.build
+
       - name: Save SwiftPM cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/ci-proof' && steps.scope.outputs.docs_only != 'true' && steps.spm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -325,4 +322,4 @@ jobs:
           path: |
             ~/Library/Caches/org.swift.swiftpm
             Packages/ClipCore/.build
-          key: clipcore-spm-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Packages/ClipCore/Package.resolved') }}
+          key: clipcore-deps-v1-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Packages/ClipCore/Package.resolved') }}
