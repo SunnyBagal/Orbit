@@ -136,6 +136,11 @@ public final class ClipStore: @unchecked Sendable {
       return .skipped(.whitespaceOnly)
     }
 
+    // Every representation (text and unknown types) was read lazily above. If the
+    // pasteboard changed meanwhile, the reads may mix two copies, and the app check may
+    // belong to the other one: store nothing, and don't let it reach the dedup lookup.
+    guard snapshot.currentChangeCount == snapshot.changeCount else { return .skipped(.changedDuringCapture) }
+
     // 7. Dedup on the allow-listed representations; 8. persist. One transaction, so a
     // concurrent capture can't store the same content twice.
     let hash = ContentHash.of(representations)

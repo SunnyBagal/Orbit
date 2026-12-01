@@ -96,10 +96,14 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   private var displayWindow: PanelDisplayWindow?
   private var rowCount = 0
   private var selectedID: ItemID?
-  private var userHasMoved = false
+  /// The user chose a row (arrow keys, hotkey again, click) since the panel opened.
+  private(set) var userHasMoved = false
   private var applyingSnapshot = false
   private var scrollRefreshScheduled = false
+  /// Click on a row: an explicit choice, activated at once.
   var onActivate: ((ItemID, NSEvent.ModifierFlags) -> Void)?
+  /// Return / Enter. The app decides when to activate `selectedItemID` (it may wait for a capture).
+  var onReturn: ((NSEvent.ModifierFlags) -> Void)?
 
   init(store: ClipStore) {
     self.store = store
@@ -118,7 +122,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     table.delegate = self
     table.target = self
     table.action = #selector(clicked)
-    table.onActivate = { [weak self] flags in self?.activateSelected(flags) }
+    table.onActivate = { [weak self] flags in self?.onReturn?(flags) }
     scrollView.documentView = table
     scrollView.hasVerticalScroller = true
     scrollView.drawsBackground = false
@@ -235,10 +239,8 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     onActivate?(pressed.id, pressed.flags)
   }
 
-  private func activateSelected(_ flags: NSEvent.ModifierFlags) {
-    guard let selectedID else { return }
-    onActivate?(selectedID, flags)
-  }
+  /// The selected item now. A waiting Return reads it when it runs, not when it was pressed.
+  var selectedItemID: ItemID? { selectedID }
 
   func numberOfRows(in tableView: NSTableView) -> Int { rowCount }
 
