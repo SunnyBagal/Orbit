@@ -86,10 +86,11 @@ public final class ClipStore: @unchecked Sendable {
     }
 
     // 4. Read the allow-listed text representations. Multiple pasteboard items merge
-    // into one history item; the first item offering a type wins.
+    // into one history item, keyed by (pasteboardItem, type).
     var representations: [(item: Int, type: String, data: Data)] = []
     for (index, item) in snapshot.items.enumerated() {
-      for type in item.types where Self.textTypes.contains(type) && !representations.contains(where: { $0.type == type }) {
+      var seenTypes: Set<String> = []
+      for type in item.types where Self.textTypes.contains(type) && seenTypes.insert(type).inserted {
         if let data = item.data(forType: type), !data.isEmpty {
           representations.append((index, type, data))
         }
@@ -98,16 +99,18 @@ public final class ClipStore: @unchecked Sendable {
     guard !representations.isEmpty else { return .skipped(.noUsableRepresentation) }
 
     // 6. Whitespace-only plain text without rich text is skipped.
-    let plain = representations.first { $0.type == PasteboardTypes.plainText }
-      .flatMap { String(data: $0.data, encoding: .utf8) }
+    let plainReps = representations.filter { $0.type == PasteboardTypes.plainText }
+    let decodedPlainTexts = plainReps.compactMap { String(data: $0.data, encoding: .utf8) }
     let hasRich = representations.contains { $0.type != PasteboardTypes.plainText }
-    if let plain, plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !hasRich {
+    if !hasRich, !plainReps.isEmpty, decodedPlainTexts.count == plainReps.count,
+       decodedPlainTexts.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
       return .skipped(.whitespaceOnly)
     }
 
     // 8. Persist.
     let id = ItemID(UUID().uuidString)
-    let title = Self.title(plain: plain, hasRich: hasRich)
+    let titlePlain = decodedPlainTexts.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? decodedPlainTexts.first
+    let title = Self.title(plain: titlePlain, hasRich: hasRich)
     let now = context.now.timeIntervalSince1970
     try db.write { db in
       try db.execute(
@@ -424,28 +427,70 @@ public final class ClipStore: @unchecked Sendable {
 
   // MARK: Writing (own writes)
 
+  private struct StoredRepresentation {
+    let pasteboardItem: Int
+    let type: String
+    let data: Data
+  }
+
   /// What to put on the pasteboard for `id`. Every plan carries the item-id marker and
   /// the original source app. Skeleton scope: text items (plain/RTF/HTML).
   public func writePlan(for id: ItemID, mode: WriteMode) throws -> WritePlan {
-    let reps = try representations(id)
+    let (sourceApp, reps): (String?, [StoredRepresentation]) = try db.read { db in
+      guard let itemRow = try Row.fetchOne(
+        db, sql: "SELECT sourceApp FROM item WHERE id = ?", arguments: [id.rawValue]
+      ) else {
+        throw ClipCoreError.unknownItem(id)
+      }
+      let repRows = try Row.fetchAll(
+        db,
+        sql: "SELECT pasteboardItem, type, data FROM representation WHERE itemId = ? ORDER BY pasteboardItem, ord",
+        arguments: [id.rawValue]
+      ).map {
+        StoredRepresentation(pasteboardItem: $0["pasteboardItem"], type: $0["type"], data: $0["data"])
+      }
+      return (itemRow["sourceApp"], repRows)
+    }
     guard !reps.isEmpty else { throw ClipCoreError.unknownItem(id) }
     guard reps.allSatisfy({ Self.textTypes.contains($0.type) }) else {
       throw ClipCoreError.notImplemented("F021-F022 (images, file URLs, unknown types)")
     }
-    var item: [String: WritePlan.Value] = [:]
+
+    var grouped: [(pasteboardItem: Int, reps: [StoredRepresentation])] = []
+    for rep in reps {
+      if let lastIndex = grouped.indices.last, grouped[lastIndex].pasteboardItem == rep.pasteboardItem {
+        grouped[lastIndex].reps.append(rep)
+      } else {
+        grouped.append((rep.pasteboardItem, [rep]))
+      }
+    }
+
+    var items: [[String: WritePlan.Value]]
     switch mode {
     case .normal, .copyOnly:
-      for rep in reps { item[rep.type] = .data(rep.data) }
+      items = grouped.map { group in
+        var dict: [String: WritePlan.Value] = [:]
+        for rep in group.reps where dict[rep.type] == nil {
+          dict[rep.type] = .data(rep.data)
+        }
+        return dict
+      }
     case .plainText:
-      guard let plain = reps.first(where: { $0.type == PasteboardTypes.plainText }) else {
+      items = grouped.compactMap { group in
+        guard let plain = group.reps.first(where: { $0.type == PasteboardTypes.plainText }) else {
+          return nil
+        }
+        return [PasteboardTypes.plainText: .data(plain.data)]
+      }
+      guard !items.isEmpty else {
         throw ClipCoreError.notImplemented("F022 (RTF/HTML-only → plain text)")
       }
-      item[PasteboardTypes.plainText] = .data(plain.data)
     }
-    item[PasteboardTypes.orbitItemID] = .data(Data(id.rawValue.utf8))
-    if let source = try summary(id).sourceApp {
-      item[PasteboardTypes.source] = .data(Data(source.utf8))
+
+    items[0][PasteboardTypes.orbitItemID] = .data(Data(id.rawValue.utf8))
+    if let sourceApp {
+      items[0][PasteboardTypes.source] = .data(Data(sourceApp.utf8))
     }
-    return WritePlan(items: [item], itemID: id)
+    return WritePlan(items: items, itemID: id)
   }
 }
