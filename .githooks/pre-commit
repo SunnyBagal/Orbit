@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Installed by init.sh (core.hooksPath = .githooks). Warns when a commit touches
+# protected paths (they need the owner's GitHub review) and blocks structural violations.
+exec "$(git rev-parse --show-toplevel)/scripts/guard.sh" --pre-commit

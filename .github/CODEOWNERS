@@ -1,0 +1,28 @@
+# Changes to these paths need @SunnyBagal's approving review (branch protection:
+# "Require review from Code Owners"). GitHub matches these paths case-sensitively;
+# scripts/guard.sh rejects case- or normalization-variant paths so they can't sidestep it.
+# Patterns without a trailing slash cover a file or a directory of that name.
+
+/SPEC.md                                         @SunnyBagal
+/features.json                                   @SunnyBagal
+/bench                                           @SunnyBagal
+/scripts/mem-gate.sh                             @SunnyBagal
+/scripts/guard.sh                                @SunnyBagal
+/scripts/ci                                      @SunnyBagal
+/init.sh                                         @SunnyBagal
+/.githooks                                       @SunnyBagal
+/.github                                         @SunnyBagal
+/Packages/ClipCore/Package.swift                 @SunnyBagal
+/Packages/ClipCore/Package.resolved              @SunnyBagal
+/Packages/ClipCore/Sources/ClipCoreTestSupport   @SunnyBagal
+/AcceptanceTests                                 @SunnyBagal
+
+# Packages/ClipCore/Tests: the files that exist now. New feature tests are added
+# without owner review; editing or deleting one listed here needs it. HarnessTests
+# is owned as a whole, new files included (owner decision 2026-12-01).
+/Packages/ClipCore/Tests/HarnessTests            @SunnyBagal
+/Packages/ClipCore/Tests/ClipCoreTests/CaptureTests.swift @SunnyBagal
+/Packages/ClipCore/Tests/ClipCoreTests/OwnWriteAndDedupTests.swift @SunnyBagal
+/Packages/ClipCore/Tests/ClipCoreTests/SearchPinsAndPanelsTests.swift @SunnyBagal
+/Packages/ClipCore/Tests/ClipCoreTests/StorageAndRetentionTests.swift @SunnyBagal
+/Packages/ClipCore/Tests/ClipCoreTests/Support.swift @SunnyBagal

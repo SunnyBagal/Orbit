@@ -13,7 +13,7 @@ _Last updated: 2026-12-01, walking skeleton merged (PR #1); infra hardening on m
   - ClipCore seam and harness: harness green; behaviour tests red by design.
   - Gate script, workload fixtures and draft budgets.
   - The empty-shell baseline: idle **13.09 MiB**, after use 14.47, peak 15.64, CPU 0.020 %, 0 wakeups/s (n=5). See `docs/research/orbit-shell-baseline.md`.
-  - Guard (commit-msg hook via `init.sh`) and CI (guard + `touches-protected` reporting + ClipCore feature ratchet).
+  - Guard (pre-commit hook via `init.sh`) and CI (guard + `touches-protected` reporting + ClipCore feature ratchet).
   - **No feature code or UI until the owner says go.**
 
 ## Done
@@ -32,9 +32,10 @@ _Last updated: 2026-12-01, walking skeleton merged (PR #1); infra hardening on m
 ## Awaiting owner
 
 - **Walking skeleton: merged (PR #1).** 14 core IDs pass: F001–F005, F008–F010, F017, F019, F020, F023, F027, F042.
-- **Paste trials:** owner is running `scripts/paste-trials.sh`; the log goes on PR #1.
+- **Paste trials:** not yet. Don't run `scripts/paste-trials.sh` until #9 merges.
 - **Infra hardening (owner-approved, on main):** guard taken from the base commit in CI; `core.quotePath=false` and `--no-renames` for path matching; skipped/cancelled tests count as not passing; `SPEC.md`, `ClipCoreTestSupport/` and `HarnessTests/` protected, other ClipCore tests append-only; features.json F043 (DD-26 adaptive poll), F044 (Accessibility-missing hint), B09 "while active".
 - **KeyboardShortcuts:** deferred until Settings; the native Carbon hotkey stays for now.
+- **Review-based approval (PR open, by the bot `sinister2099`):** `[owner-approved]` markers removed; approval = @SunnyBagal's GitHub review via `.github/CODEOWNERS`; guard = tripwire + structural rules (reviewer findings 4, 6, 7, 8, 9 fixed). PR #2 (title-marker approval) closed in favour of it.
 
 ## Next phase plan (after owner review)
 
