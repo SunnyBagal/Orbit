@@ -44,6 +44,8 @@ Swift 6, macOS 15+, XcodeGen `project.yml` (never hand-edit `.xcodeproj`). AppKi
 
 ## Skills
 
+They live in the repo, in `.claude/skills/<name>/SKILL.md`, so every agent can read them (`AGENTS.md` and `GEMINI.md` point Codex, Cursor/Grok and Gemini there). The rules in this file win over a skill if they disagree, for example on frozen paths, budgets and approval.
+
 - `verified-agent-build-loop`: the overall method. Build verifiers before features; the owner defines "correct".
 - `low-memory-macos-menubar-app`: the target architecture and its hard rules.
 - `honest-memory-benchmarking`: how to measure and report memory and latency.
