@@ -25,3 +25,5 @@ final class Hotkey {
     RegisterEventHotKey(UInt32(keyCode), UInt32(modifiers), id, GetApplicationEventTarget(), 0, &ref)
   }
 }
+
+// temporary CI-32 proof: mixed docs + code must not skip tests
