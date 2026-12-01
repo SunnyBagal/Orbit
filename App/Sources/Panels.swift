@@ -63,6 +63,7 @@ final class HistoryCell: NSTableCellView {
 final class HistoryTableView: NSTableView {
   var onActivate: ((NSEvent.ModifierFlags) -> Void)?
   var onCancel: (() -> Void)?
+  var onSelectionMoved: (() -> Void)?
   fileprivate private(set) var pressedItem: (id: ItemID, flags: NSEvent.ModifierFlags)?
 
   override func mouseDown(with event: NSEvent) {
@@ -73,6 +74,7 @@ final class HistoryTableView: NSTableView {
        let id = cell.itemID {
       // AppKit's tracking loop can run a capture refresh before dispatching the action.
       pressedItem = (id, event.modifierFlags.intersection(.deviceIndependentFlagsMask))
+      onSelectionMoved?()
     }
     defer { pressedItem = nil }
     super.mouseDown(with: event)
@@ -82,7 +84,10 @@ final class HistoryTableView: NSTableView {
     switch Int(event.keyCode) {
     case 36, 76: onActivate?(event.modifierFlags.intersection(.deviceIndependentFlagsMask))  // Return, Enter
     case 53: onCancel?()  // Esc
-    default: super.keyDown(with: event)
+    default:
+      let previousRow = selectedRow
+      super.keyDown(with: event)
+      if selectedRow != previousRow { onSelectionMoved?() }
     }
   }
 }
@@ -97,6 +102,8 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   private var items: [ItemSummary] = []
   private var next: PageCursor?
   private var loading = false
+  private var userHasMoved = false
+  private var unresolvedSelection: ItemID?
   var onActivate: ((ItemID, NSEvent.ModifierFlags) -> Void)?
 
   init(store: ClipStore) {
@@ -117,6 +124,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     table.target = self
     table.action = #selector(clicked)
     table.onActivate = { [weak self] flags in self?.activateSelected(flags) }
+    table.onSelectionMoved = { [weak self] in self?.selectionDidMove() }
     scrollView.documentView = table
     scrollView.hasVerticalScroller = true
     scrollView.drawsBackground = false
@@ -124,6 +132,9 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   }
 
   func reload() {
+    userHasMoved = false
+    unresolvedSelection = nil
+    table.allowsEmptySelection = false
     let page = try? store.page(.text, limit: pageSize)
     items = page?.items ?? []
     next = page?.next
@@ -138,50 +149,44 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     let clip = scrollView.contentView
     let visible = clip.documentVisibleRect
     let firstVisibleRow = table.rows(in: visible).location
-    let selected = items.indices.contains(table.selectedRow) ? items[table.selectedRow].id : nil
+    let selected = selectedItemID
     let firstVisible = items.indices.contains(firstVisibleRow) ? items[firstVisibleRow].id : nil
     let offset = firstVisible == nil ? 0 : visible.minY - table.rect(ofRow: firstVisibleRow).minY
-    let state = PanelReloadState(selection: selected, firstVisible: firstVisible)
+    let state = PanelReloadState(selection: selected, firstVisible: firstVisible, userHasMoved: userHasMoved)
+    guard let page = try? state.refreshedPage(
+      loadedCount: items.count, pageSize: pageSize,
+      readPage: { try store.page(.text, after: $0, limit: pageSize) },
+      containsItem: stillInTextPanel
+    ) else { return }
 
-    guard let replacement = try? refreshedRows(retaining: state) else { return }
-    items = replacement.items
-    next = replacement.next
+    items = page.items
+    next = page.next
     let restored = state.restoring(in: items)
+    unresolvedSelection = nil
+    if let id = state.selection, restored.selection.map({ items[$0].id }) != id,
+       (try? stillInTextPanel(id)) != false {
+      // A concurrent recopy may move the item above the already-read cursor.
+      // Show the new page and keep Return bound to the user's explicit choice.
+      unresolvedSelection = id
+    }
 
     loading = true
     defer { loading = false }
+    table.allowsEmptySelection = unresolvedSelection != nil
     table.reloadData()
-    if let row = restored.selection {
+    if unresolvedSelection != nil {
+      table.deselectAll(nil)
+    } else if let row = restored.selection {
       table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
     }
     table.layoutSubtreeIfNeeded()
 
-    let top = restored.firstVisible.map { table.rect(ofRow: $0).minY + offset } ?? visible.minY
+    let anchoredTop = restored.firstVisible.map { table.rect(ofRow: $0).minY + offset }
+    let top = state.followsNewest ? 0 : (anchoredTop ?? visible.minY)
     var bounds = clip.bounds
     bounds.origin.y = top
     clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
     scrollView.reflectScrolledClipView(clip)
-  }
-
-  private func refreshedRows(retaining state: PanelReloadState) throws
-    -> (items: [ItemSummary], next: PageCursor?)? {
-    var page = try store.page(.text, limit: pageSize)
-    var rows = page.items
-    var missing = Set([state.selection, state.firstVisible].compactMap { $0 })
-    missing.subtract(page.items.map(\.id))
-
-    // Refresh through the loaded range. Read past it only for an anchor that still
-    // exists, such as a selected last row shifted below the page by the new copy.
-    while let cursor = page.next {
-      if rows.count >= items.count, try !missing.contains(where: stillInTextPanel) { break }
-      page = try store.page(.text, after: cursor, limit: pageSize)
-      rows += page.items
-      missing.subtract(page.items.map(\.id))
-    }
-    // A concurrent store write can move an anchor above a page already read.
-    // Keep the current selection until a later capture can refresh it.
-    guard try !missing.contains(where: stillInTextPanel) else { return nil }
-    return (rows, page.next)
   }
 
   private func stillInTextPanel(_ id: ItemID) throws -> Bool {
@@ -195,6 +200,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   func moveSelectionDown() {
     guard !items.isEmpty else { return }
     let row = min(table.selectedRow + 1, items.count - 1)
+    if row != table.selectedRow { selectionDidMove() }
     table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
     table.scrollRowToVisible(row)
   }
@@ -216,9 +222,21 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     onActivate?(pressed.id, pressed.flags)
   }
 
+  private var selectedItemID: ItemID? {
+    if let unresolvedSelection { return unresolvedSelection }
+    guard items.indices.contains(table.selectedRow) else { return nil }
+    return items[table.selectedRow].id
+  }
+
+  private func selectionDidMove() {
+    userHasMoved = true
+    unresolvedSelection = nil
+    table.allowsEmptySelection = false
+  }
+
   private func activateSelected(_ flags: NSEvent.ModifierFlags) {
-    guard table.selectedRow >= 0, table.selectedRow < items.count else { return }
-    onActivate?(items[table.selectedRow].id, flags)
+    guard let id = selectedItemID else { return }
+    onActivate?(id, flags)
   }
 
   func numberOfRows(in tableView: NSTableView) -> Int { items.count }
