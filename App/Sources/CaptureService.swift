@@ -14,6 +14,8 @@ final class CaptureService {
   private var lastChangeCount: Int
   /// Called on the main thread after an item was stored, merged or touched.
   var onChange: (() -> Void)?
+  /// Captures in flight, for Return to wait on (user story 28).
+  let gate = PasteGate()
 
   // Privacy: log outcomes and counts only, never content (CLAUDE.md).
   private let log = Logger(subsystem: "com.sunnybagal.orbit", category: "capture")
@@ -32,6 +34,9 @@ final class CaptureService {
     self.timer = timer
   }
 
+  /// Opening the panel: capture a pending change now instead of waiting for the timer.
+  func captureNow() { poll() }
+
   private func poll() {
     let pasteboard = NSPasteboard.general
     let count = pasteboard.changeCount
@@ -44,26 +49,36 @@ final class CaptureService {
       changeCount: count,
       context: CaptureContext(frontmostAppBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, now: Date()))
     let store = self.store
+    gate.captureStarted()
     queue.async { [weak self] in
       let snapshot = LivePasteboardSnapshot(NSPasteboard.general)
       let outcome: IngestOutcome?
+      let failed: Bool
       do {
         outcome = try store.ingest(snapshot, polled: polled)
+        failed = false
       } catch {
         Logger(subsystem: "com.sunnybagal.orbit", category: "capture")
           .error("ingest failed: \(String(describing: type(of: error)), privacy: .public)")
-        return
+        outcome = nil
+        failed = true
       }
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           guard let self else { return }
-          guard let outcome else {
-            self.log.debug("dropped: pasteboard changed since poll")
-            return
-          }
-          if case .skipped(let reason) = outcome {
+          // Every outcome finishes the capture, after the list has refreshed, so a waiting
+          // Return sees the newest item.
+          defer { self.gate.captureFinished() }
+          if failed { return }
+          switch outcome {
+          case nil, .skipped(.changedDuringCapture)?:
+            // The pasteboard moved on during this capture: capture the newer copy right away,
+            // before this one finishes, so a waiting Return waits for it too.
+            self.log.debug("dropped: pasteboard changed during capture")
+            self.poll()
+          case .skipped(let reason)?:
             self.log.debug("skipped: \(reason.rawValue, privacy: .public)")
-          } else {
+          case .some:
             self.onChange?()
           }
         }

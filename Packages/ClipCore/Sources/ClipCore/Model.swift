@@ -19,6 +19,8 @@ public enum SkipReason: String, Codable, Sendable {
   case whitespaceOnly
   case noUsableRepresentation
   case ownWriteUnknownItem
+  /// The pasteboard changed while its data was being read; the next poll captures the new copy.
+  case changedDuringCapture
 }
 
 public enum IngestOutcome: Equatable, Codable, Sendable {

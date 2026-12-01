@@ -12,9 +12,15 @@ public protocol PasteboardItemSnapshot: AnyObject {
 public protocol PasteboardSnapshot: AnyObject {
   var changeCount: Int { get }
   var items: [any PasteboardItemSnapshot] { get }
+  /// The pasteboard's `changeCount` now. A live pasteboard can move on while its data is
+  /// being read; capture checks this after the reads and stores nothing if it did.
+  var currentChangeCount: Int { get }
 }
 
 extension PasteboardSnapshot {
+  /// A fixed snapshot never changes.
+  public var currentChangeCount: Int { changeCount }
+
   /// Union of every item's types. Skip decisions are made on this, before any data is read.
   public var allTypes: Set<String> { Set(items.flatMap(\.types)) }
 }
