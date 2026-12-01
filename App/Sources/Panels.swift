@@ -150,7 +150,9 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
       viewportAtTop: visible.minY <= 0
     )
     let offset = rowCount == 0 ? 0 : visible.minY - table.rect(ofRow: firstRow).minY
-    guard let snapshot = try? store.panelDisplaySnapshot(.text, firstVisibleRow: firstRow, restoring: state) else {
+    guard let snapshot = try? store.panelDisplaySnapshot(
+      .text, firstVisibleRow: firstRow, restoring: state, selectedRowHint: table.selectedRow
+    ) else {
       return
     }
     apply(snapshot, offset: offset)
@@ -221,7 +223,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     guard let current = displayWindow, let visible = visibleRows(),
           !current.covers(visible, totalRows: rowCount) else { return }
     let start = PanelDisplayWindow.start(near: visible.lowerBound)
-    guard let updated = try? store.panelDisplayRows(.text, startingAt: start) else { return }
+    guard let updated = try? store.panelDisplayRows(.text, startingAt: start, neighboring: current) else { return }
     displayWindow = updated
     let end = min(updated.range.upperBound, rowCount)
     guard start < end else { return }

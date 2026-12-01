@@ -1,14 +1,18 @@
 /// Lightweight rows for the panel. Titles come from the store already truncated.
 public struct PanelDisplayRow: Equatable, Sendable {
-  public let id: ItemID
+  let cursor: PageCursor
   public let title: String
+
+  public var id: ItemID { cursor.id }
 }
 
 public struct PanelDisplayWindow: Equatable, Sendable {
   public static let capacity = 128
-  private static let leadingBuffer = 32
+  static let leadingBuffer = 32
   private static let reloadMargin = 12
 
+  let panel: Panel
+  let version: Int
   public let start: Int
   public let rows: [PanelDisplayRow]
 
