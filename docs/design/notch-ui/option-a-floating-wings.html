@@ -1,0 +1,817 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit Notch UI — Option A: Floating Wings</title>
+<style>
+  :root {
+    --red-panel: #EE5B53;      /* WCAG CR vs #000 = 6.26:1 */
+    --blue-panel: #62A4F5;     /* WCAG CR vs #000 = 8.15:1 */
+    --ink: #000000;
+    --ink-muted: rgba(0, 0, 0, 0.72);
+    --hairline: rgba(0, 0, 0, 0.16);
+    --select-bg: rgba(0, 0, 0, 0.14);
+    --select-ring: rgba(0, 0, 0, 0.78);
+    --badge-bg: rgba(0, 0, 0, 0.13);
+    --panel-w: 440px;
+    --panel-h: 360px;
+    --notch-w: 204px;
+    --menubar-h: 34px;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    background: #14161a;
+    color: #e8ecf2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 20px 16px 36px;
+  }
+
+  .meta-bar {
+    width: 1180px;
+    max-width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 12px;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .meta-bar h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  .meta-bar .subtitle {
+    font-size: 12px;
+    color: #9aa3b2;
+  }
+
+  /* Simulated MacBook display */
+  .screen {
+    position: relative;
+    width: 1180px;
+    max-width: 100%;
+    height: 540px;
+    border-radius: 18px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background:
+      radial-gradient(900px 420px at 18% 92%, rgba(92, 118, 170, 0.34), transparent 60%),
+      radial-gradient(700px 400px at 84% 78%, rgba(164, 96, 118, 0.25), transparent 62%),
+      linear-gradient(160deg, #222630 0%, #191d24 55%, #13161c 100%);
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+  }
+
+  /* Background app window hint (proves non-activating panel keeps app frontmost) */
+  .bg-app {
+    position: absolute;
+    left: 140px;
+    right: 140px;
+    top: 120px;
+    bottom: 24px;
+    border-radius: 12px;
+    background: rgba(250, 250, 252, 0.94);
+    color: #20242c;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.35);
+    overflow: hidden;
+    opacity: 0.52;
+  }
+  .bg-app-titlebar {
+    height: 30px;
+    background: #eceef2;
+    border-bottom: 1px solid #d5d9e0;
+    display: flex;
+    align-items: center;
+    padding: 0 12px;
+    gap: 7px;
+    font-size: 12px;
+    font-weight: 500;
+    color: #555c68;
+  }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .dot.r { background: #ff5f57; }
+  .dot.y { background: #febc2e; }
+  .dot.g { background: #28c840; }
+  .bg-app-body {
+    padding: 20px 28px;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 13px;
+    line-height: 1.7;
+    color: #3a404c;
+  }
+
+  /* Menu bar + physical notch */
+  .menubar {
+    position: relative;
+    z-index: 5;
+    height: var(--menubar-h);
+    background: rgba(20, 22, 27, 0.78);
+    backdrop-filter: blur(18px);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 18px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.9);
+  }
+  .menubar-left, .menubar-right {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .menubar-brand { font-weight: 700; }
+  .status-orbit {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  .notch {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    transform: translateX(-50%);
+    width: var(--notch-w);
+    height: var(--menubar-h);
+    background: #000000;
+    border-bottom-left-radius: 13px;
+    border-bottom-right-radius: 13px;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+  .notch-camera {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #2a3c54, #0a0c10 70%);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  }
+  .notch-paused {
+    display: none;
+    font-size: 10px;
+    font-weight: 600;
+    color: #f6c453;
+    letter-spacing: 0.03em;
+    background: rgba(246, 196, 83, 0.16);
+    border: 1px solid rgba(246, 196, 83, 0.45);
+    padding: 1px 6px;
+    border-radius: 99px;
+  }
+  .screen[data-mode="paused"] .notch-paused { display: inline-flex; }
+
+  /* Orbit cluster below the menu bar */
+  .orbit-cluster {
+    position: relative;
+    z-index: 15;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding-top: 6px;
+    gap: 16px;
+  }
+
+  /* Tiled SVG noise grain data URI (small 80x80 repeatable tile) */
+  .panel {
+    position: relative;
+    width: var(--panel-w);
+    height: var(--panel-h);
+    border-radius: 20px;
+    color: var(--ink);
+    border: 1px solid rgba(0, 0, 0, 0.18);
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .panel::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='80' height='80' filter='url(%23n)' opacity='0.14'/%3E%3C/svg%3E");
+    background-size: 80px 80px;
+    background-repeat: repeat;
+    mix-blend-mode: multiply;
+  }
+  .panel-left {
+    background-color: var(--red-panel);
+  }
+  .panel-right {
+    background-color: var(--blue-panel);
+  }
+  /* Slightly grainier texture on the right blue panel (SPEC Q10) */
+  .panel-right::before {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.92' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='80' height='80' filter='url(%23n)' opacity='0.22'/%3E%3C/svg%3E");
+  }
+
+  .panel-inner {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: 12px 12px 10px;
+  }
+
+  .panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 4px 8px;
+    border-bottom: 1px solid var(--hairline);
+    margin-bottom: 8px;
+  }
+  .panel-title {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .panel-count {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-muted);
+  }
+
+  .section-label {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    padding: 2px 4px 5px;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  /* Left Panel: 3-column Image Grid */
+  .image-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .image-grid.pinned-grid {
+    margin-bottom: 10px;
+    padding-bottom: 10px;
+    border-bottom: 1px dashed var(--hairline);
+  }
+  .tile {
+    position: relative;
+    aspect-ratio: 1 / 1;
+    border-radius: 11px;
+    overflow: hidden;
+    background: rgba(0, 0, 0, 0.14);
+    border: 1px solid rgba(0, 0, 0, 0.18);
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+  .tile.placeholder {
+    background: rgba(0, 0, 0, 0.09);
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-muted);
+  }
+  .tile-thumb {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  .tile-badge {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    font-size: 10px;
+    font-weight: 700;
+    background: rgba(255, 255, 255, 0.88);
+    color: #000000;
+    padding: 1px 5px;
+    border-radius: 5px;
+    border: 1px solid rgba(0, 0, 0, 0.18);
+  }
+  .tile-pin {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    font-size: 10px;
+    font-weight: 700;
+    background: rgba(255, 255, 255, 0.88);
+    color: #000000;
+    padding: 1px 5px;
+    border-radius: 5px;
+  }
+  .tile-meta {
+    position: relative;
+    z-index: 2;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 3px 6px;
+    background: rgba(238, 91, 83, 0.92);
+    color: #000000;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-top: 1px solid rgba(0, 0, 0, 0.14);
+  }
+
+  /* Right Panel: Fixed-row Text List */
+  .text-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .text-list.pinned-list {
+    margin-bottom: 6px;
+    padding-bottom: 6px;
+    border-bottom: 1px dashed var(--hairline);
+  }
+  .row {
+    height: 32px;
+    padding: 0 9px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .row.selected {
+    background: var(--select-bg);
+    box-shadow: inset 0 0 0 1.5px var(--select-ring);
+    font-weight: 600;
+  }
+  .screen[data-mode="hover"] .row.selected {
+    box-shadow: none;
+    background: rgba(0, 0, 0, 0.08);
+  }
+  .row-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex: 1;
+  }
+  .row-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .kind-tag {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid rgba(0, 0, 0, 0.22);
+    color: var(--ink);
+  }
+  .keycap {
+    font-size: 11px;
+    font-weight: 700;
+    min-width: 26px;
+    text-align: center;
+    padding: 2px 5px;
+    border-radius: 5px;
+    background: var(--badge-bg);
+    color: var(--ink);
+  }
+
+  /* Center gap: Search pill (keyboard mode) vs Magnifier (hover mode) */
+  .center-slot {
+    width: 172px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 2px;
+  }
+  .search-pill {
+    width: 100%;
+    height: 30px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.88);
+    color: #000000;
+    border: 1px solid rgba(0, 0, 0, 0.22);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+    display: flex;
+    align-items: center;
+    padding: 0 11px;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .search-pill .placeholder-text { color: rgba(0, 0, 0, 0.62); }
+
+  .hover-magnifier {
+    display: none;
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.88);
+    color: #000000;
+    border: 1px solid rgba(0, 0, 0, 0.22);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+  }
+  .screen[data-mode="hover"] .search-pill { display: none; }
+  .screen[data-mode="hover"] .hover-magnifier { display: flex; }
+
+  .mode-hint {
+    margin-top: 8px;
+    font-size: 10.5px;
+    color: rgba(255, 255, 255, 0.78);
+    text-align: center;
+    line-height: 1.35;
+    background: rgba(0, 0, 0, 0.45);
+    padding: 4px 8px;
+    border-radius: 8px;
+  }
+
+  /* Hover right-click menu demo */
+  .context-menu {
+    display: none;
+    position: absolute;
+    right: 68px;
+    top: 162px;
+    z-index: 30;
+    width: 176px;
+    background: rgba(248, 249, 251, 0.98);
+    color: #000000;
+    border-radius: 10px;
+    border: 1px solid rgba(0, 0, 0, 0.16);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.4);
+    padding: 5px;
+    font-size: 12.5px;
+  }
+  .screen[data-mode="hover"] .context-menu { display: block; }
+  .context-item {
+    padding: 5px 10px;
+    border-radius: 6px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .context-item.active { background: #1e6ef7; color: #ffffff; }
+  .context-sep { height: 1px; background: rgba(0, 0, 0, 0.1); margin: 4px 6px; }
+
+  /* Empty state mode */
+  .empty-state {
+    display: none;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-muted);
+  }
+  .screen[data-mode="empty"] .populated { display: none; }
+  .screen[data-mode="empty"] .empty-state { display: flex; }
+
+  /* v1.1 Drop-to-notch SKETCH overlay */
+  .drop-sketch-wrap {
+    display: none;
+    position: relative;
+    z-index: 25;
+    padding-top: 10px;
+    flex-direction: column;
+    align-items: center;
+  }
+  .screen[data-mode="drop-v11"] .orbit-cluster { display: none; }
+  .screen[data-mode="drop-v11"] .drop-sketch-wrap { display: flex; }
+  .screen[data-mode="drop-v11"] .notch {
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.55), 0 6px 24px rgba(255, 255, 255, 0.2);
+  }
+
+  .v11-banner {
+    margin-bottom: 10px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    background: #fef08a;
+    color: #000000;
+    padding: 3px 10px;
+    border-radius: 99px;
+  }
+  .drop-card {
+    width: 280px;
+    height: 180px;
+    border-radius: 20px;
+    background: #ffffff;
+    padding: 12px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    display: flex;
+  }
+  .drop-inner {
+    flex: 1;
+    border-radius: 13px;
+    background-color: #f7f8fa;
+    background-image: radial-gradient(rgba(0, 0, 0, 0.14) 1px, transparent 1px);
+    background-size: 12px 12px;
+    border: 2px dashed rgba(0, 0, 0, 0.28);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    color: #000000;
+    text-align: center;
+    padding: 12px;
+  }
+  .drop-icon {
+    width: 38px;
+    height: 38px;
+    border-radius: 11px;
+    background: #ffffff;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    font-weight: 700;
+  }
+  .drop-title { font-size: 13.5px; font-weight: 700; }
+  .drop-sub { font-size: 11px; color: rgba(0, 0, 0, 0.62); }
+
+  /* Controls beneath simulated display */
+  .controls {
+    width: 1180px;
+    max-width: 100%;
+    margin-top: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
+  button {
+    appearance: none;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: #232730;
+    color: #e8ecf2;
+    padding: 7px 13px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button[aria-pressed="true"] {
+    background: #ffffff;
+    color: #000000;
+    border-color: #ffffff;
+  }
+  .spec-note {
+    font-size: 11.5px;
+    color: #9aa3b2;
+  }
+</style>
+</head>
+<body>
+  <div class="meta-bar">
+    <h1>Option A — Floating Wings (Spec Baseline)</h1>
+    <div class="subtitle">440×360 pt · 20 pt continuous radius · Red #EE5B53 (6.26:1) / Blue #62A4F5 (8.15:1) · Placeholder data only</div>
+  </div>
+
+  <div class="screen" id="screen" data-mode="keyboard">
+    <!-- Background app stays frontmost -->
+    <div class="bg-app" aria-hidden="true">
+      <div class="bg-app-titlebar">
+        <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
+        <span>Notes.txt — Frontmost App (stays active)</span>
+      </div>
+      <div class="bg-app-body">
+        # Sprint release checklist (placeholder document)<br>
+        1. Verify non-activating panel keeps cursor active here.<br>
+        2. Press Return or single-click to paste at caret.|
+      </div>
+    </div>
+
+    <!-- Menu bar -->
+    <div class="menubar">
+      <div class="menubar-left">
+        <span class="menubar-brand"></span>
+        <span class="menubar-brand">TextEdit</span>
+        <span>File</span><span>Edit</span><span>Format</span><span>View</span>
+      </div>
+      <div class="menubar-right">
+        <span class="status-orbit">◌ Orbit</span>
+        <span>Wi-Fi</span>
+        <span>Tue 9:41</span>
+      </div>
+    </div>
+
+    <!-- MacBook Notch -->
+    <div class="notch">
+      <span class="notch-camera"></span>
+      <span class="notch-paused">PAUSED</span>
+    </div>
+
+    <!-- Orbit v1 Panels -->
+    <div class="orbit-cluster">
+      <!-- LEFT PANEL: Images (grainy red, 3-col grid) -->
+      <section class="panel panel-left" aria-label="Images panel">
+        <div class="panel-inner">
+          <div class="panel-header">
+            <span class="panel-title">Images</span>
+            <span class="panel-count">Placeholder items</span>
+          </div>
+
+          <div class="populated">
+            <div class="section-label">Pinned</div>
+            <div class="image-grid pinned-grid">
+              <div class="tile">
+                <svg class="tile-thumb" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+                  <rect width="120" height="120" fill="#f5ede0"/>
+                  <circle cx="60" cy="52" r="24" fill="#2c3e50"/>
+                  <rect x="26" y="84" width="68" height="8" rx="4" fill="#2c3e50" opacity="0.4"/>
+                </svg>
+                <span class="tile-pin">Pin</span>
+                <div class="tile-meta">512×512 · PNG</div>
+              </div>
+              <div class="tile">
+                <svg class="tile-thumb" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+                  <rect width="120" height="120" fill="#dbe9f4"/>
+                  <polygon points="10,100 48,46 82,82 110,58 110,100" fill="#3a6073"/>
+                  <circle cx="88" cy="30" r="10" fill="#f39c12"/>
+                </svg>
+                <span class="tile-pin">Pin</span>
+                <div class="tile-meta">1920×1080 · PNG</div>
+              </div>
+            </div>
+
+            <div class="section-label">Recent</div>
+            <div class="image-grid">
+              <div class="tile">
+                <svg class="tile-thumb" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+                  <rect width="120" height="120" fill="#21252b"/>
+                  <rect x="14" y="18" width="92" height="12" rx="3" fill="#61afef"/>
+                  <rect x="14" y="38" width="66" height="8" rx="3" fill="#98c379"/>
+                  <rect x="14" y="54" width="80" height="8" rx="3" fill="#e5c07b"/>
+                </svg>
+                <span class="tile-badge">⌘2</span>
+                <div class="tile-meta">2560×1440 · PNG</div>
+              </div>
+              <div class="tile">
+                <svg class="tile-thumb" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+                  <rect width="120" height="120" fill="#f7e3d4"/>
+                  <rect x="20" y="20" width="34" height="34" rx="6" fill="#e76f51"/>
+                  <rect x="64" y="20" width="36" height="34" rx="6" fill="#2a9d8f"/>
+                  <rect x="20" y="64" width="80" height="22" rx="6" fill="#264653"/>
+                </svg>
+                <span class="tile-badge">⌘4</span>
+                <div class="tile-meta">1280×800 · JPEG</div>
+              </div>
+              <div class="tile placeholder">
+                <span class="tile-badge">⌘6</span>
+                Loading…
+              </div>
+            </div>
+          </div>
+
+          <div class="empty-state">No images</div>
+        </div>
+      </section>
+
+      <!-- CENTER SLOT: Search pill (keyboard) / Magnifier (hover) -->
+      <div class="center-slot">
+        <div class="search-pill" role="search">
+          <span>⌕</span>
+          <span class="placeholder-text">Type to search</span>
+        </div>
+        <div class="hover-magnifier" title="Click to search (enters keyboard mode)">⌕</div>
+        <div class="mode-hint" id="modeHint">Keyboard mode · ⌃⌘V<br>Return pastes · Esc closes</div>
+      </div>
+
+      <!-- RIGHT PANEL: Text & files (grainier blue, fixed rows) -->
+      <section class="panel panel-right" aria-label="Text panel">
+        <div class="panel-inner">
+          <div class="panel-header">
+            <span class="panel-title">Text &amp; Files</span>
+            <span class="panel-count">Fixed 32 pt rows</span>
+          </div>
+
+          <div class="populated">
+            <div class="section-label">Pinned</div>
+            <div class="text-list pinned-list">
+              <div class="row">
+                <span class="row-text">Placeholder address: 742 Evergreen Terrace</span>
+                <span class="row-right"><span class="kind-tag">PIN</span></span>
+              </div>
+              <div class="row">
+                <span class="row-text">git status --short &amp;&amp; swift test</span>
+                <span class="row-right"><span class="kind-tag">PIN</span></span>
+              </div>
+            </div>
+
+            <div class="section-label">Recent (initial selection = newest unpinned)</div>
+            <div class="text-list">
+              <div class="row selected">
+                <span class="row-text">Lorem ipsum dolor sit amet, consectetur adipiscing elit</span>
+                <span class="row-right"><span class="keycap">⌘1</span></span>
+              </div>
+              <div class="row">
+                <span class="row-text">quarterly-roadmap-draft.pdf (2 files)</span>
+                <span class="row-right"><span class="kind-tag">FILE</span><span class="keycap">⌘3</span></span>
+              </div>
+              <div class="row">
+                <span class="row-text">Crème Brûlée tasting notes ⏎ second line preview</span>
+                <span class="row-right"><span class="kind-tag">RTF</span><span class="keycap">⌘5</span></span>
+              </div>
+              <div class="row">
+                <span class="row-text">https://example.org/docs/design-system/tokens</span>
+                <span class="row-right"><span class="keycap">⌘7</span></span>
+              </div>
+              <div class="row">
+                <span class="row-text">SELECT id, title FROM item ORDER BY lastCopiedAt DESC</span>
+                <span class="row-right"><span class="keycap">⌘8</span></span>
+              </div>
+              <div class="row">
+                <span class="row-text">Sample meeting agenda: architecture review</span>
+                <span class="row-right"><span class="keycap">⌘9</span></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="empty-state">No text matches</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Hover mode right-click menu demo -->
+    <div class="context-menu" aria-label="Right-click menu preview">
+      <div class="context-item active"><span>Paste</span><span>↩</span></div>
+      <div class="context-item"><span>Paste as plain text</span><span>⇧↩</span></div>
+      <div class="context-sep"></div>
+      <div class="context-item"><span>Pin</span><span>⌘P</span></div>
+      <div class="context-item"><span>Preview</span><span>⌘Y</span></div>
+      <div class="context-sep"></div>
+      <div class="context-item"><span>Delete</span><span>⌘⌫</span></div>
+    </div>
+
+    <!-- v1.1 Drop-to-notch SKETCH -->
+    <div class="drop-sketch-wrap">
+      <div class="v11-banner">v1.1 Sketch Only — Deferred Until After v1 Cutover</div>
+      <div class="drop-card">
+        <div class="drop-inner">
+          <div class="drop-icon">↑</div>
+          <div class="drop-title">Drop to save image</div>
+          <div class="drop-sub">PNG, JPEG, HEIC, GIF up to 50 MB</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="btn-group" role="group" aria-label="Preview states">
+      <button data-set="keyboard" aria-pressed="true">Keyboard mode</button>
+      <button data-set="hover" aria-pressed="false">Hover mode + menu</button>
+      <button data-set="empty" aria-pressed="false">Empty states</button>
+      <button data-set="paused" aria-pressed="false">Paused indicator</button>
+      <button data-set="drop-v11" aria-pressed="false">v1.1 Drop-to-notch sketch</button>
+    </div>
+    <div class="spec-note">Static mockup · No app code · All text/images are synthetic placeholders</div>
+  </div>
+
+<script>
+  const screen = document.getElementById('screen');
+  const hint = document.getElementById('modeHint');
+  const hints = {
+    keyboard: 'Keyboard mode · ⌃⌘V<br>Return pastes · Esc closes',
+    hover: 'Hover mode (mouse-only)<br>Keystrokes stay in TextEdit',
+    empty: 'Search empty states<br>Return does nothing',
+    paused: 'Capture paused<br>Indicator shown at notch',
+    'drop-v11': ''
+  };
+  document.querySelectorAll('button[data-set]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.set;
+      screen.dataset.mode = mode;
+      hint.innerHTML = hints[mode] || '';
+      document.querySelectorAll('button[data-set]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+    });
+  });
+</script>
+</body>
+</html>

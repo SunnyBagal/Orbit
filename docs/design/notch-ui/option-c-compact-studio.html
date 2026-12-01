@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit Notch UI — Option C: Compact Utility Cards</title>
+<style>
+  :root {
+    --red-panel: #F06458;      /* WCAG CR vs #000 = 6.67:1 */
+    --blue-panel: #78B2F7;     /* WCAG CR vs #000 = 9.51:1 */
+    --ink: #000000;
+    --ink-muted: rgba(0, 0, 0, 0.74);
+    --panel-w: 410px;
+    --panel-h: 336px;
+    --notch-w: 204px;
+    --menubar-h: 34px;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    background: #14161a;
+    color: #e8ecf2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 20px 16px 36px;
+  }
+
+  .meta-bar {
+    width: 1140px;
+    max-width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 12px;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .meta-bar h1 { margin: 0; font-size: 16px; font-weight: 600; }
+  .meta-bar .subtitle { font-size: 12px; color: #9aa3b2; }
+
+  .screen {
+    position: relative;
+    width: 1140px;
+    max-width: 100%;
+    height: 520px;
+    border-radius: 18px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: linear-gradient(150deg, #1b2029 0%, #11151b 100%);
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.5);
+    transition: background 0.2s ease;
+  }
+  .screen[data-wallpaper="light"] {
+    background: linear-gradient(150deg, #e7ecf3 0%, #d2dce8 100%);
+  }
+
+  .menubar {
+    position: relative;
+    z-index: 5;
+    height: var(--menubar-h);
+    background: rgba(18, 20, 24, 0.84);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 18px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.92);
+  }
+  .screen[data-wallpaper="light"] .menubar {
+    background: rgba(248, 250, 252, 0.86);
+    color: #111111;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  }
+  .menubar-left, .menubar-right { display: flex; align-items: center; gap: 16px; }
+  .menubar-brand { font-weight: 700; }
+
+  .notch {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    transform: translateX(-50%);
+    width: var(--notch-w);
+    height: var(--menubar-h);
+    background: #000000;
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 12px;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .notch-camera {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #1b2838;
+  }
+
+  .cluster {
+    position: relative;
+    z-index: 15;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding-top: 8px;
+    gap: 14px;
+  }
+
+  /* Pure opaque risograph cards: zero NSVisualEffectView / backdrop blur */
+  .panel {
+    position: relative;
+    width: var(--panel-w);
+    height: var(--panel-h);
+    border-radius: 18px;
+    color: var(--ink);
+    border: 1.5px solid #000000;
+    box-shadow: 0 10px 0 rgba(0, 0, 0, 0.22), 0 18px 34px rgba(0, 0, 0, 0.26);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .panel::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.95' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='64' height='64' filter='url(%23n)' opacity='0.15'/%3E%3C/svg%3E");
+    background-size: 64px 64px;
+    background-repeat: repeat;
+    mix-blend-mode: multiply;
+  }
+  .panel-left { background-color: var(--red-panel); }
+  .panel-right { background-color: var(--blue-panel); }
+  .panel-right::before {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='1.0' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='64' height='64' filter='url(%23n)' opacity='0.24'/%3E%3C/svg%3E");
+  }
+
+  .panel-inner {
+    position: relative;
+    z-index: 1;
+    padding: 10px 11px;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+
+  .panel-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 6px;
+    margin-bottom: 7px;
+    border-bottom: 1.5px solid rgba(0, 0, 0, 0.25);
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  /* High-density 4-column image grid */
+  .grid-4 {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 7px;
+  }
+  .grid-4.pins {
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+    border-bottom: 1.5px dashed rgba(0, 0, 0, 0.25);
+  }
+  .sq {
+    position: relative;
+    aspect-ratio: 1 / 1;
+    border-radius: 9px;
+    overflow: hidden;
+    border: 1.5px solid #000000;
+    background: rgba(255, 255, 255, 0.35);
+  }
+  .sq svg { width: 100%; height: 100%; display: block; }
+  .sq-tag {
+    position: absolute;
+    top: 4px;
+    left: 4px;
+    font-size: 9.5px;
+    font-weight: 800;
+    background: #ffffff;
+    color: #000000;
+    border: 1px solid #000000;
+    border-radius: 4px;
+    padding: 0 4px;
+    line-height: 15px;
+  }
+
+  /* High-density 28pt text list */
+  .list { display: flex; flex-direction: column; gap: 1px; }
+  .list.pins {
+    padding-bottom: 6px;
+    margin-bottom: 6px;
+    border-bottom: 1.5px dashed rgba(0, 0, 0, 0.25);
+  }
+  .row {
+    height: 28px;
+    padding: 0 7px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .row.selected {
+    background: #000000;
+    color: #ffffff;
+    font-weight: 600;
+  }
+  .screen[data-mode="hover"] .row.selected {
+    background: rgba(0, 0, 0, 0.14);
+    color: #000000;
+  }
+  .row-text { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill {
+    font-size: 10px;
+    font-weight: 800;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid currentColor;
+    flex-shrink: 0;
+  }
+
+  /* Center search pill: crisp opaque white with black keyline */
+  .center-col {
+    width: 176px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 2px;
+  }
+  .pill-search {
+    width: 100%;
+    height: 30px;
+    border-radius: 999px;
+    background: #ffffff;
+    color: #000000;
+    border: 1.5px solid #000000;
+    box-shadow: 0 4px 0 rgba(0, 0, 0, 0.22);
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .pill-search .muted { color: rgba(0, 0, 0, 0.56); font-weight: 500; }
+  .mag-btn {
+    display: none;
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    background: #ffffff;
+    color: #000000;
+    border: 1.5px solid #000000;
+    box-shadow: 0 4px 0 rgba(0, 0, 0, 0.22);
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .screen[data-mode="hover"] .pill-search { display: none; }
+  .screen[data-mode="hover"] .mag-btn { display: flex; }
+
+  .hint-chip {
+    margin-top: 10px;
+    font-size: 10px;
+    font-weight: 600;
+    background: #ffffff;
+    color: #000000;
+    border: 1px solid #000000;
+    padding: 3px 8px;
+    border-radius: 6px;
+    text-align: center;
+  }
+
+  /* v1.1 Drop-to-notch SKETCH */
+  .drop-sketch {
+    display: none;
+    position: relative;
+    z-index: 25;
+    padding-top: 12px;
+    flex-direction: column;
+    align-items: center;
+  }
+  .screen[data-mode="drop-v11"] .cluster { display: none; }
+  .screen[data-mode="drop-v11"] .drop-sketch { display: flex; }
+  .v11-tag {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    background: #fef08a;
+    color: #000000;
+    border: 1px solid #000000;
+    padding: 3px 10px;
+    border-radius: 99px;
+    margin-bottom: 10px;
+  }
+  .drop-card {
+    width: 280px;
+    height: 180px;
+    border-radius: 20px;
+    background: #ffffff;
+    border: 1.5px solid #000000;
+    padding: 12px;
+    box-shadow: 0 10px 0 rgba(0, 0, 0, 0.18);
+    display: flex;
+  }
+  .drop-inner {
+    flex: 1;
+    border-radius: 12px;
+    background-color: #f7f7f7;
+    background-image: radial-gradient(rgba(0, 0, 0, 0.2) 1px, transparent 1px);
+    background-size: 11px 11px;
+    border: 2px dashed rgba(0, 0, 0, 0.35);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    color: #000000;
+  }
+  .drop-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: #ffffff;
+    border: 1.5px solid #000000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+    font-weight: 800;
+  }
+  .drop-title { font-size: 13px; font-weight: 800; }
+  .drop-sub { font-size: 11px; color: rgba(0, 0, 0, 0.65); }
+
+  .controls {
+    width: 1140px;
+    max-width: 100%;
+    margin-top: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
+  button {
+    appearance: none;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: #232730;
+    color: #e8ecf2;
+    padding: 7px 13px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button[aria-pressed="true"] {
+    background: #ffffff;
+    color: #000000;
+    border-color: #ffffff;
+  }
+  .spec-note { font-size: 11.5px; color: #9aa3b2; }
+</style>
+</head>
+<body>
+  <div class="meta-bar">
+    <h1>Option C — Compact Utility Cards (High-Density Risograph)</h1>
+    <div class="subtitle">410×336 pt · zero blur · 4-col grid / 28 pt rows · Red #F06458 (6.67:1) / Blue #78B2F7 (9.51:1) · Placeholder data only</div>
+  </div>
+
+  <div class="screen" id="screen" data-mode="keyboard" data-wallpaper="dark">
+    <div class="menubar">
+      <div class="menubar-left">
+        <span class="menubar-brand"></span>
+        <span class="menubar-brand">Safari</span>
+        <span>File</span><span>Edit</span><span>Bookmarks</span>
+      </div>
+      <div class="menubar-right">
+        <span>◌ Orbit</span>
+        <span>Wi-Fi</span>
+        <span>Tue 9:41</span>
+      </div>
+    </div>
+
+    <div class="notch"><span class="notch-camera"></span></div>
+
+    <div class="cluster">
+      <!-- LEFT: 4-col red image grid -->
+      <section class="panel panel-left" aria-label="Images panel">
+        <div class="panel-inner">
+          <div class="panel-top"><span>Images</span><span>4-col · opaque</span></div>
+          <div class="grid-4 pins">
+            <div class="sq">
+              <svg viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg"><rect width="80" height="80" fill="#f7eee2"/><circle cx="40" cy="40" r="20" fill="#1e293b"/></svg>
+              <span class="sq-tag">PIN</span>
+            </div>
+            <div class="sq">
+              <svg viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg"><rect width="80" height="80" fill="#d9edf7"/><polygon points="8,72 34,28 56,56 72,38 72,72" fill="#334155"/></svg>
+              <span class="sq-tag">PIN</span>
+            </div>
+          </div>
+
+          <div class="grid-4">
+            <div class="sq">
+              <svg viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg"><rect width="80" height="80" fill="#1f242d"/><rect x="10" y="16" width="60" height="8" rx="2" fill="#60a5fa"/><rect x="10" y="30" width="44" height="6" rx="2" fill="#34d399"/><rect x="10" y="42" width="52" height="6" rx="2" fill="#fbbf24"/></svg>
+              <span class="sq-tag">⌘2</span>
+            </div>
+            <div class="sq">
+              <svg viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg"><rect width="80" height="80" fill="#fde6d2"/><rect x="12" y="12" width="24" height="24" rx="4" fill="#ef4444"/><rect x="44" y="12" width="24" height="24" rx="4" fill="#14b8a6"/><rect x="12" y="44" width="56" height="20" rx="4" fill="#1e293b"/></svg>
+              <span class="sq-tag">⌘4</span>
+            </div>
+            <div class="sq">
+              <svg viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg"><rect width="80" height="80" fill="#eef2ff"/><path d="M12 60 Q40 12 68 60" stroke="#312e81" stroke-width="6" fill="none"/></svg>
+              <span class="sq-tag">⌘6</span>
+            </div>
+            <div class="sq">
+              <svg viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg"><rect width="80" height="80" fill="#ecfdf5"/><circle cx="28" cy="36" r="14" fill="#059669"/><circle cx="52" cy="46" r="14" fill="#10b981"/></svg>
+              <span class="sq-tag">⌘8</span>
+            </div>
+            <div class="sq">
+              <svg viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg"><rect width="80" height="80" fill="#fef3c7"/><rect x="16" y="24" width="48" height="32" rx="4" fill="#b45309"/></svg>
+            </div>
+            <div class="sq">
+              <svg viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg"><rect width="80" height="80" fill="#f3f4f6"/><line x1="16" y1="24" x2="64" y2="24" stroke="#111" stroke-width="4"/><line x1="16" y1="40" x2="54" y2="40" stroke="#111" stroke-width="4"/><line x1="16" y1="56" x2="60" y2="56" stroke="#111" stroke-width="4"/></svg>
+            </div>
+            <div class="sq">
+              <svg viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg"><rect width="80" height="80" fill="#e0f2fe"/><polygon points="40,14 66,64 14,64" fill="#0369a1"/></svg>
+            </div>
+            <div class="sq">
+              <svg viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg"><rect width="80" height="80" fill="#fae8ff"/><circle cx="40" cy="40" r="22" stroke="#7e22ce" stroke-width="6" fill="none"/></svg>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CENTER: Search pill / magnifier -->
+      <div class="center-col">
+        <div class="pill-search"><span>⌕</span><span class="muted">Type to search</span></div>
+        <div class="mag-btn" title="Click to search">⌕</div>
+        <div class="hint-chip" id="hintChip">Same colors in light &amp; dark</div>
+      </div>
+
+      <!-- RIGHT: High-density 28pt text list -->
+      <section class="panel panel-right" aria-label="Text panel">
+        <div class="panel-inner">
+          <div class="panel-top"><span>Text &amp; Files</span><span>28 pt rows</span></div>
+          <div class="list pins">
+            <div class="row"><span class="row-text">Placeholder address: 742 Evergreen Terrace</span><span class="pill">PIN</span></div>
+            <div class="row"><span class="row-text">git log --oneline -n 10</span><span class="pill">PIN</span></div>
+          </div>
+
+          <div class="list">
+            <div class="row selected"><span class="row-text">Lorem ipsum dolor sit amet, consectetur adipiscing</span><span class="pill">⌘1</span></div>
+            <div class="row"><span class="row-text">release-checklist.md (2 files)</span><span class="pill">⌘3</span></div>
+            <div class="row"><span class="row-text">Crème Brûlée tasting notes ⏎ second line</span><span class="pill">⌘5</span></div>
+            <div class="row"><span class="row-text">https://example.org/docs/orbit-spec</span><span class="pill">⌘7</span></div>
+            <div class="row"><span class="row-text">SELECT id, title FROM item LIMIT 50;</span><span class="pill">⌘9</span></div>
+            <div class="row"><span class="row-text">Placeholder note: measure idle phys_footprint</span></div>
+            <div class="row"><span class="row-text">Sample JSON payload: {"count": 1000}</span></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- v1.1 Drop-to-notch SKETCH -->
+    <div class="drop-sketch">
+      <div class="v11-tag">v1.1 Sketch Only — Drop File State (Not Built in v1)</div>
+      <div class="drop-card">
+        <div class="drop-inner">
+          <div class="drop-icon">↑</div>
+          <div class="drop-title">Drop to save file</div>
+          <div class="drop-sub">Stored as reference only (never copies bytes)</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="btn-group">
+      <button data-mode-btn="keyboard" aria-pressed="true">Keyboard mode</button>
+      <button data-mode-btn="hover" aria-pressed="false">Hover mode</button>
+      <button data-mode-btn="drop-v11" aria-pressed="false">v1.1 Drop-to-notch sketch</button>
+      <button id="wallBtn" aria-pressed="false">Toggle Light / Dark desktop</button>
+    </div>
+    <div class="spec-note">Static mockup · Pure opaque layers + 64×64 tiled noise · Placeholder data only</div>
+  </div>
+
+<script>
+  const screen = document.getElementById('screen');
+  const wallBtn = document.getElementById('wallBtn');
+  document.querySelectorAll('[data-mode-btn]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      screen.dataset.mode = btn.dataset.modeBtn;
+      document.querySelectorAll('[data-mode-btn]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+    });
+  });
+  wallBtn.addEventListener('click', () => {
+    const next = screen.dataset.wallpaper === 'dark' ? 'light' : 'dark';
+    screen.dataset.wallpaper = next;
+    wallBtn.setAttribute('aria-pressed', String(next === 'light'));
+  });
+</script>
+</body>
+</html>

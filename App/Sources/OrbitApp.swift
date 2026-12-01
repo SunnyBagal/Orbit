@@ -66,7 +66,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
     right.onResignKey = { [weak self] in self?.close() }  // click outside closes
 
     let capture = CaptureService(store: store)
-    capture.onChange = { [weak self] in if self?.isOpen == true { self?.textList?.reload() } }
+    capture.onChange = { [weak self] in if self?.isOpen == true { self?.textList?.reloadAfterCapture() } }
     capture.start()
     self.capture = capture
 
@@ -94,6 +94,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
   }
 
   private func close() {
+    textList?.releaseWindow()
     leftPanel?.orderOut(nil)
     rightPanel?.orderOut(nil)
   }

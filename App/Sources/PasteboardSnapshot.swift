@@ -22,7 +22,9 @@ final class LivePasteboardSnapshot: PasteboardSnapshot, @unchecked Sendable {
   let items: [any PasteboardItemSnapshot]
 
   init(_ pasteboard: NSPasteboard) {
-    changeCount = pasteboard.changeCount
     items = (pasteboard.pasteboardItems ?? []).map(LivePasteboardItem.init)
+    // Read after the items: if the pasteboard changed while they were listed, the count
+    // is newer than the poll that asked for this snapshot, so capture drops it.
+    changeCount = pasteboard.changeCount
   }
 }
