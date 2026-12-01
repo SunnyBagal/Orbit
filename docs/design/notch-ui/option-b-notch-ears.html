@@ -1,0 +1,623 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit Notch UI — Option B: Notch-Fused Ears</title>
+<style>
+  :root {
+    --red-panel: #F26B5B;      /* WCAG CR vs #000 = 7.03:1 */
+    --blue-panel: #73B4FA;     /* WCAG CR vs #000 = 9.64:1 */
+    --ink: #000000;
+    --ink-muted: rgba(0, 0, 0, 0.72);
+    --hairline: rgba(0, 0, 0, 0.16);
+    --panel-w: 440px;
+    --panel-h: 368px;
+    --notch-w: 204px;
+    --menubar-h: 34px;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    background: #121418;
+    color: #e8ecf2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 20px 16px 36px;
+  }
+
+  .meta-bar {
+    width: 1180px;
+    max-width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 12px;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .meta-bar h1 { margin: 0; font-size: 16px; font-weight: 600; }
+  .meta-bar .subtitle { font-size: 12px; color: #9aa3b2; }
+
+  .screen {
+    position: relative;
+    width: 1180px;
+    max-width: 100%;
+    height: 540px;
+    border-radius: 18px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background:
+      radial-gradient(800px 440px at 26% 88%, rgba(65, 114, 159, 0.34), transparent 60%),
+      radial-gradient(660px 380px at 78% 72%, rgba(162, 86, 86, 0.28), transparent 60%),
+      linear-gradient(180deg, #21252e 0%, #151920 100%);
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+  }
+
+  .menubar {
+    position: relative;
+    z-index: 5;
+    height: var(--menubar-h);
+    background: rgba(12, 14, 18, 0.88);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 18px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.9);
+  }
+  .menubar-left, .menubar-right { display: flex; align-items: center; gap: 16px; }
+  .menubar-brand { font-weight: 700; }
+
+  .notch {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    transform: translateX(-50%);
+    width: var(--notch-w);
+    height: var(--menubar-h);
+    background: #000000;
+    z-index: 22;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .notch-camera {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #2b3f57, #080a0d 72%);
+  }
+
+  /* Unified canopy docked flush to the menu bar & notch */
+  .canopy {
+    position: relative;
+    z-index: 15;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+  }
+
+  /* Optional hover-union overlay (shows the A011 pointer-left region) */
+  .hover-union-overlay {
+    display: none;
+    position: absolute;
+    left: 50%;
+    top: -34px;
+    transform: translateX(-50%);
+    width: calc(var(--panel-w) * 2 + var(--notch-w));
+    height: calc(var(--panel-h) + 34px);
+    border: 2px dashed #fde047;
+    border-radius: 0 0 24px 24px;
+    background: rgba(253, 224, 71, 0.06);
+    pointer-events: none;
+    z-index: 40;
+  }
+  .hover-union-label {
+    position: absolute;
+    bottom: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #fde047;
+    color: #000000;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 99px;
+    white-space: nowrap;
+  }
+  .screen[data-union="on"] .hover-union-overlay { display: block; }
+
+  /* Center dark notch extension bridge */
+  .notch-bridge {
+    width: var(--notch-w);
+    background: #000000;
+    border-bottom-left-radius: 18px;
+    border-bottom-right-radius: 18px;
+    padding: 4px 10px 11px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
+  }
+  .bridge-search {
+    width: 100%;
+    height: 30px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: rgba(255, 255, 255, 0.86);
+    display: flex;
+    align-items: center;
+    padding: 0 10px;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .bridge-magnifier {
+    display: none;
+    width: 30px;
+    height: 30px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    align-items: center;
+    justify-content: center;
+    font-size: 14px;
+  }
+  .screen[data-mode="hover"] .bridge-search { display: none; }
+  .screen[data-mode="hover"] .bridge-magnifier { display: flex; }
+
+  .bridge-caption {
+    font-size: 10px;
+    color: rgba(255, 255, 255, 0.62);
+    letter-spacing: 0.02em;
+  }
+
+  /* Panels docked flush to the top edge with asymmetric corner radii */
+  .panel {
+    position: relative;
+    width: var(--panel-w);
+    height: var(--panel-h);
+    color: var(--ink);
+    box-shadow: 0 20px 44px rgba(0, 0, 0, 0.42);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .panel::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='96' height='96' filter='url(%23n)' opacity='0.14'/%3E%3C/svg%3E");
+    background-size: 96px 96px;
+    background-repeat: repeat;
+    mix-blend-mode: multiply;
+  }
+  .panel-left {
+    background-color: var(--red-panel);
+    border-radius: 0 6px 22px 22px;
+    border: 1px solid rgba(0, 0, 0, 0.16);
+    border-top: none;
+  }
+  .panel-right {
+    background-color: var(--blue-panel);
+    border-radius: 6px 0 22px 22px;
+    border: 1px solid rgba(0, 0, 0, 0.16);
+    border-top: none;
+  }
+  .panel-right::before {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='96' height='96' filter='url(%23n)' opacity='0.22'/%3E%3C/svg%3E");
+  }
+
+  .panel-inner {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    padding: 12px 14px 12px;
+  }
+
+  .panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--hairline);
+    margin-bottom: 10px;
+  }
+  .panel-title { font-size: 11px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
+  .panel-sub { font-size: 11px; font-weight: 600; color: var(--ink-muted); }
+
+  /* 2-column larger thumbnails for easier visual identification without OCR (DD-12) */
+  .pin-strip {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+    margin-bottom: 10px;
+    padding-bottom: 10px;
+    border-bottom: 1px dashed var(--hairline);
+  }
+  .image-grid-2col {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 10px;
+  }
+  .tile-wide {
+    position: relative;
+    height: 116px;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid rgba(0, 0, 0, 0.2);
+    background: rgba(0, 0, 0, 0.12);
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+  .tile-wide.compact { height: 74px; }
+  .tile-wide svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .chip {
+    position: absolute;
+    top: 7px;
+    left: 7px;
+    z-index: 2;
+    font-size: 10.5px;
+    font-weight: 700;
+    background: rgba(255, 255, 255, 0.9);
+    color: #000000;
+    padding: 2px 6px;
+    border-radius: 6px;
+    border: 1px solid rgba(0, 0, 0, 0.16);
+  }
+  .tile-caption {
+    position: relative;
+    z-index: 2;
+    background: rgba(242, 107, 91, 0.94);
+    color: #000000;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 4px 8px;
+    border-top: 1px solid rgba(0, 0, 0, 0.14);
+    display: flex;
+    justify-content: space-between;
+  }
+
+  /* Right panel: left-aligned keycaps for rapid visual chord scanning */
+  .section-label {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+    margin: 0 0 5px 2px;
+  }
+  .text-group { display: flex; flex-direction: column; gap: 3px; }
+  .text-group.pinned {
+    margin-bottom: 8px;
+    padding-bottom: 8px;
+    border-bottom: 1px dashed var(--hairline);
+  }
+  .row {
+    height: 34px;
+    padding: 0 8px;
+    border-radius: 9px;
+    display: grid;
+    grid-template-columns: 34px 1fr auto;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink);
+  }
+  .row.selected {
+    background: rgba(0, 0, 0, 0.13);
+    box-shadow: inset 0 0 0 1.5px rgba(0, 0, 0, 0.8);
+    font-weight: 600;
+  }
+  .screen[data-mode="hover"] .row.selected {
+    box-shadow: none;
+    background: rgba(0, 0, 0, 0.07);
+  }
+  .key-col {
+    font-size: 11px;
+    font-weight: 700;
+    text-align: center;
+    padding: 2px 0;
+    border-radius: 5px;
+    background: rgba(0, 0, 0, 0.12);
+  }
+  .key-col.pin { background: transparent; border: 1px solid rgba(0, 0, 0, 0.25); font-size: 10px; }
+  .row-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-meta { font-size: 10.5px; font-weight: 600; color: var(--ink-muted); }
+
+  /* v1.1 Drop-to-notch SKETCH */
+  .drop-sketch {
+    display: none;
+    position: relative;
+    z-index: 25;
+    flex-direction: column;
+    align-items: center;
+    padding-top: 12px;
+  }
+  .screen[data-mode="drop-v11"] .canopy { display: none; }
+  .screen[data-mode="drop-v11"] .drop-sketch { display: flex; }
+  .v11-tag {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    background: #fef08a;
+    color: #000000;
+    padding: 3px 10px;
+    border-radius: 99px;
+    margin-bottom: 10px;
+  }
+  .drop-card {
+    width: 280px;
+    height: 180px;
+    border-radius: 20px;
+    background: #ffffff;
+    padding: 12px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.36);
+    display: flex;
+  }
+  .drop-inner {
+    flex: 1;
+    border-radius: 13px;
+    background-color: #f8f9fb;
+    background-image: radial-gradient(rgba(0, 0, 0, 0.15) 1px, transparent 1px);
+    background-size: 12px 12px;
+    border: 2px solid #73B4FA; /* hovered-text state sketch */
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    color: #000000;
+  }
+  .drop-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: #ffffff;
+    border: 1px solid rgba(0, 0, 0, 0.14);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 19px;
+    font-weight: 700;
+    transform: scale(1.06);
+  }
+  .drop-title { font-size: 13.5px; font-weight: 700; }
+  .drop-sub { font-size: 11px; color: rgba(0, 0, 0, 0.65); }
+
+  .controls {
+    width: 1180px;
+    max-width: 100%;
+    margin-top: 14px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
+  button {
+    appearance: none;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: #232730;
+    color: #e8ecf2;
+    padding: 7px 13px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button[aria-pressed="true"] {
+    background: #ffffff;
+    color: #000000;
+    border-color: #ffffff;
+  }
+  .spec-note { font-size: 11.5px; color: #9aa3b2; }
+</style>
+</head>
+<body>
+  <div class="meta-bar">
+    <h1>Option B — Notch-Fused Ears (Unified Canopy + 2-Col Thumbnails)</h1>
+    <div class="subtitle">440×368 pt docked + dark bridge · Red #F26B5B (7.03:1) / Blue #73B4FA (9.64:1) · Placeholder data only</div>
+  </div>
+
+  <div class="screen" id="screen" data-mode="keyboard" data-union="off">
+    <div class="menubar">
+      <div class="menubar-left">
+        <span class="menubar-brand"></span>
+        <span class="menubar-brand">Terminal</span>
+        <span>Shell</span><span>Edit</span><span>View</span>
+      </div>
+      <div class="menubar-right">
+        <span>◌ Orbit</span>
+        <span>Wi-Fi</span>
+        <span>Tue 9:41</span>
+      </div>
+    </div>
+
+    <div class="notch"><span class="notch-camera"></span></div>
+
+    <div class="canopy">
+      <div class="hover-union-overlay">
+        <span class="hover-union-label">Hover pointer-left union (notch + both panels + gap; ~300 ms close grace)</span>
+      </div>
+
+      <!-- LEFT: Red Image Grid (2-col larger tiles) -->
+      <section class="panel panel-left" aria-label="Images panel">
+        <div class="panel-inner">
+          <div class="panel-header">
+            <span class="panel-title">Images</span>
+            <span class="panel-sub">2-col · larger previews</span>
+          </div>
+
+          <div class="section-label">Pinned</div>
+          <div class="pin-strip">
+            <div class="tile-wide compact">
+              <svg viewBox="0 0 200 80" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+                <rect width="200" height="80" fill="#f3eadc"/>
+                <rect x="16" y="16" width="168" height="14" rx="4" fill="#2d3748"/>
+                <rect x="16" y="38" width="110" height="10" rx="4" fill="#718096"/>
+              </svg>
+              <span class="chip">PIN</span>
+              <div class="tile-caption"><span>Diagram</span><span>PNG</span></div>
+            </div>
+            <div class="tile-wide compact">
+              <svg viewBox="0 0 200 80" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+                <rect width="200" height="80" fill="#d9eef7"/>
+                <circle cx="52" cy="40" r="22" fill="#2b6cb0"/>
+                <circle cx="104" cy="40" r="22" fill="#e53e3e" opacity="0.8"/>
+              </svg>
+              <span class="chip">PIN</span>
+              <div class="tile-caption"><span>Palette</span><span>PNG</span></div>
+            </div>
+          </div>
+
+          <div class="section-label">Recent</div>
+          <div class="image-grid-2col">
+            <div class="tile-wide">
+              <svg viewBox="0 0 200 120" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+                <rect width="200" height="120" fill="#1e222a"/>
+                <rect x="16" y="16" width="168" height="14" rx="4" fill="#61afef"/>
+                <rect x="16" y="40" width="130" height="10" rx="4" fill="#98c379"/>
+                <rect x="16" y="58" width="150" height="10" rx="4" fill="#e5c07b"/>
+                <rect x="16" y="76" width="90" height="10" rx="4" fill="#c678dd"/>
+              </svg>
+              <span class="chip">⌘2</span>
+              <div class="tile-caption"><span>2560×1440</span><span>1.4 MB</span></div>
+            </div>
+            <div class="tile-wide">
+              <svg viewBox="0 0 200 120" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+                <rect width="200" height="120" fill="#f7e8d8"/>
+                <polygon points="0,120 65,42 124,90 165,55 200,120" fill="#3b596a"/>
+                <circle cx="152" cy="28" r="14" fill="#f59e0b"/>
+              </svg>
+              <span class="chip">⌘4</span>
+              <div class="tile-caption"><span>1920×1080</span><span>GIF · 12f</span></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- CENTER: Dark Notch Bridge -->
+      <div class="notch-bridge">
+        <div class="bridge-search"><span>⌕</span><span>Type to search</span></div>
+        <div class="bridge-magnifier" title="Click to search">⌕</div>
+        <div class="bridge-caption" id="bridgeCaption">⌃⌘V · Keyboard mode</div>
+      </div>
+
+      <!-- RIGHT: Blue Text List (left-aligned keycaps) -->
+      <section class="panel panel-right" aria-label="Text panel">
+        <div class="panel-inner">
+          <div class="panel-header">
+            <span class="panel-title">Text &amp; Files</span>
+            <span class="panel-sub">Left-aligned ⌘1–9</span>
+          </div>
+
+          <div class="section-label">Pinned</div>
+          <div class="text-group pinned">
+            <div class="row">
+              <span class="key-col pin">PIN</span>
+              <span class="row-title">swift test --filter ClipCoreTests</span>
+              <span class="row-meta">TXT</span>
+            </div>
+            <div class="row">
+              <span class="key-col pin">PIN</span>
+              <span class="row-title">Placeholder snippet: weekly release notes template</span>
+              <span class="row-meta">RTF</span>
+            </div>
+          </div>
+
+          <div class="section-label">Recent</div>
+          <div class="text-group">
+            <div class="row selected">
+              <span class="key-col">⌘1</span>
+              <span class="row-title">Lorem ipsum dolor sit amet, consectetur adipiscing</span>
+              <span class="row-meta">just now</span>
+            </div>
+            <div class="row">
+              <span class="key-col">⌘3</span>
+              <span class="row-title">architecture-diagram.svg (1 file)</span>
+              <span class="row-meta">FILE · 2m</span>
+            </div>
+            <div class="row">
+              <span class="key-col">⌘5</span>
+              <span class="row-title">Crème Brûlée café menu placeholder line</span>
+              <span class="row-meta">RTF · 5m</span>
+            </div>
+            <div class="row">
+              <span class="key-col">⌘6</span>
+              <span class="row-title">https://example.org/spec/notch-geometry</span>
+              <span class="row-meta">URL · 8m</span>
+            </div>
+            <div class="row">
+              <span class="key-col">⌘7</span>
+              <span class="row-title">PRAGMA auto_vacuum = INCREMENTAL;</span>
+              <span class="row-meta">TXT · 14m</span>
+            </div>
+            <div class="row">
+              <span class="key-col">⌘8</span>
+              <span class="row-title">Sample checklist item four — verify non-notch fallback</span>
+              <span class="row-meta">TXT · 21m</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- v1.1 Drop-to-notch SKETCH -->
+    <div class="drop-sketch">
+      <div class="v11-tag">v1.1 Sketch Only — Hovered Text State (Not Built in v1)</div>
+      <div class="drop-card">
+        <div class="drop-inner">
+          <div class="drop-icon">↑</div>
+          <div class="drop-title">Drop to save text</div>
+          <div class="drop-sub">Saved to Orbit without changing clipboard</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <div class="btn-group">
+      <button data-mode-btn="keyboard" aria-pressed="true">Keyboard mode</button>
+      <button data-mode-btn="hover" aria-pressed="false">Hover mode</button>
+      <button data-mode-btn="drop-v11" aria-pressed="false">v1.1 Drop-to-notch sketch</button>
+      <button id="unionBtn" aria-pressed="false">Toggle hover union zone</button>
+    </div>
+    <div class="spec-note">Note: External displays without a notch fall back to Option A floating corners (A022).</div>
+  </div>
+
+<script>
+  const screen = document.getElementById('screen');
+  const caption = document.getElementById('bridgeCaption');
+  const unionBtn = document.getElementById('unionBtn');
+  document.querySelectorAll('[data-mode-btn]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const m = btn.dataset.modeBtn;
+      screen.dataset.mode = m;
+      caption.textContent = m === 'hover' ? 'Hover mode · mouse-only' : '⌃⌘V · Keyboard mode';
+      document.querySelectorAll('[data-mode-btn]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+    });
+  });
+  unionBtn.addEventListener('click', () => {
+    const next = screen.dataset.union === 'on' ? 'off' : 'on';
+    screen.dataset.union = next;
+    unionBtn.setAttribute('aria-pressed', String(next === 'on'));
+  });
+</script>
+</body>
+</html>
