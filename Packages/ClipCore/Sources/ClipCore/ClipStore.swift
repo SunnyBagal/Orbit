@@ -212,6 +212,81 @@ public final class ClipStore: @unchecked Sendable {
     }
   }
 
+  /// Fetch a fixed-size display window without loading representations or full titles.
+  public func panelDisplayRows(_ panel: Panel, startingAt index: Int) throws -> PanelDisplayWindow {
+    precondition(index >= 0)
+    return try db.read { db in try Self.displayRows(db, panel, startingAt: index) }
+  }
+
+  /// The ID at an index when keyboard selection moves outside the loaded window.
+  public func panelDisplayID(_ panel: Panel, at index: Int) throws -> ItemID? {
+    precondition(index >= 0)
+    return try db.read { db in try Self.displayCursor(db, panel, at: index)?.id }
+  }
+
+  public func panelDisplaySnapshot(
+    _ panel: Panel, firstVisibleRow: Int, restoring state: PanelReloadState
+  ) throws -> PanelDisplaySnapshot {
+    try db.read { db in
+      let count = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM item WHERE panel = ?",
+                                   arguments: [panel.rawValue]) ?? 0
+      let chosenRow = try state.selection.flatMap { try Self.displayIndex(db, panel, for: $0) }
+      let selectedID = try chosenRow == nil ? Self.displayCursor(db, panel, at: 0)?.id : state.selection
+      let selectedRow = selectedID == nil ? nil : chosenRow ?? 0
+      let anchor = try state.firstVisible.flatMap { try Self.displayIndex(db, panel, for: $0) }
+      let visible = min(max(0, anchor ?? firstVisibleRow), max(0, count - 1))
+      let window = try Self.displayRows(db, panel, startingAt: PanelDisplayWindow.start(near: visible))
+      return PanelDisplaySnapshot(window: window, totalRows: count, selectedID: selectedID,
+                                  selectedRow: selectedRow, firstVisibleRow: visible)
+    }
+  }
+
+  private static func displayRows(
+    _ db: GRDB.Database, _ panel: Panel, startingAt index: Int
+  ) throws -> PanelDisplayWindow {
+    var sql = "SELECT id, substr(title, 1, 120) AS preview FROM item WHERE panel = ?"
+    var arguments: StatementArguments = [panel.rawValue]
+    if index > 0 {
+      guard let cursor = try displayCursor(db, panel, at: index - 1) else {
+        return PanelDisplayWindow(start: index, rows: [])
+      }
+      sql += " AND (lastCopiedAt, id) < (?, ?)"
+      arguments += [cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue]
+    }
+    sql += " ORDER BY lastCopiedAt DESC, id DESC LIMIT ?"
+    arguments += [PanelDisplayWindow.capacity]
+    let rows = try Row.fetchAll(db, sql: sql, arguments: arguments).map {
+      PanelDisplayRow(id: ItemID($0["id"]), title: $0["preview"])
+    }
+    return PanelDisplayWindow(start: index, rows: rows)
+  }
+
+  /// Resolve the scrollbar's absolute row to one key using the covering page index.
+  /// The actual row window then uses this key as a keyset cursor.
+  private static func displayCursor(
+    _ db: GRDB.Database, _ panel: Panel, at index: Int
+  ) throws -> PageCursor? {
+    let row = try Row.fetchOne(db, sql: """
+      SELECT lastCopiedAt, id FROM item WHERE panel = ?
+      ORDER BY lastCopiedAt DESC, id DESC LIMIT 1 OFFSET ?
+      """, arguments: [panel.rawValue, index])
+    return row.map {
+      PageCursor(lastCopiedAt: Date(timeIntervalSince1970: $0["lastCopiedAt"]), id: ItemID($0["id"]))
+    }
+  }
+
+  private static func displayIndex(
+    _ db: GRDB.Database, _ panel: Panel, for id: ItemID
+  ) throws -> Int? {
+    guard let timestamp = try Double.fetchOne(
+      db, sql: "SELECT lastCopiedAt FROM item WHERE panel = ? AND id = ?",
+      arguments: [panel.rawValue, id.rawValue]
+    ) else { return nil }
+    return try Int.fetchOne(db, sql: """
+      SELECT COUNT(*) FROM item WHERE panel = ? AND (lastCopiedAt, id) > (?, ?)
+      """, arguments: [panel.rawValue, timestamp, id.rawValue])
+  }
+
   private static func types(_ db: GRDB.Database, _ id: String) throws -> [String] {
     try String.fetchAll(db, sql: "SELECT type FROM representation WHERE itemId = ? ORDER BY ord", arguments: [id])
   }
