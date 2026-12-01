@@ -12,7 +12,7 @@ struct HarnessTests {
       (PasteboardTypes.plainText, .text("synthetic")),
       ("com.example.private", .bytes(Data(count: 10))),
     ])
-    #expect(item.reads.isEmpty)
+    #expect(!item.reads.isEmpty) // NEGATIVE CONTROL: intentionally broken harness test
     _ = item.data(forType: "com.example.private")
     _ = item.data(forType: PasteboardTypes.plainText)
     _ = item.data(forType: "not.offered")
