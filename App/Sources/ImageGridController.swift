@@ -9,6 +9,8 @@ final class ImageGridLayout: NSCollectionViewLayout {
   static let columns = 3
   private let inset: CGFloat = 12
   private let gap: CGFloat = 8
+  private let headingHeight: CGFloat = 22
+  var headings: [Int] = []
 
   private var width: CGFloat { collectionView?.bounds.width ?? 0 }
   private var count: Int { collectionView?.numberOfItems(inSection: 0) ?? 0 }
@@ -16,20 +18,45 @@ final class ImageGridLayout: NSCollectionViewLayout {
   private var stride: CGFloat { side + gap }
 
   override var collectionViewContentSize: NSSize {
-    let rows = (count + Self.columns - 1) / Self.columns
-    return NSSize(width: width, height: rows == 0 ? 0 : 2 * inset + CGFloat(rows) * stride - gap)
+    NSSize(width: width, height: count == 0 ? 0 : frame(at: count - 1).maxY + inset)
   }
 
   func frame(at index: Int) -> NSRect {
-    NSRect(x: inset + CGFloat(index % Self.columns) * stride,
-           y: inset + CGFloat(index / Self.columns) * stride,
+    var start = 0
+    var top = inset
+    for heading in headings {
+      if index < heading { break }
+      top += CGFloat((heading - start + Self.columns - 1) / Self.columns) * stride
+      if index == heading {
+        return NSRect(x: inset, y: top, width: max(1, width - 2 * inset), height: headingHeight)
+      }
+      start = heading + 1
+      top += headingHeight + gap
+    }
+    let offset = index - start
+    return NSRect(x: inset + CGFloat(offset % Self.columns) * stride,
+           y: top + CGFloat(offset / Self.columns) * stride,
            width: side, height: side)
   }
 
   func items(in rect: NSRect) -> Range<Int> {
+    if !headings.isEmpty {
+      let first = bound { self.frame(at: $0).maxY > rect.minY }
+      return first..<max(first, bound { self.frame(at: $0).minY >= rect.maxY })
+    }
     let first = max(0, Int(floor((rect.minY - inset) / stride))) * Self.columns
     let stop = max(0, Int(ceil((rect.maxY - inset) / stride))) * Self.columns
     return min(first, count)..<min(max(first, stop), count)
+  }
+
+  private func bound(where matches: (Int) -> Bool) -> Int {
+    var lo = 0
+    var hi = count
+    while lo < hi {
+      let middle = (lo + hi) / 2
+      if matches(middle) { hi = middle } else { lo = middle + 1 }
+    }
+    return lo
   }
 
   override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] {
@@ -82,6 +109,18 @@ final class ImageHistoryCollectionView: NSCollectionView {
   func cancelPress() { pressed = nil }
 }
 
+private final class ImageGridHeading: NSCollectionViewItem {
+  static let identifier = NSUserInterfaceItemIdentifier("image-search-heading")
+
+  override func loadView() {
+    let label = NSTextField(labelWithString: "")
+    label.textColor = .black
+    label.font = .systemFont(ofSize: 13, weight: .semibold)
+    view = label
+    textField = label
+  }
+}
+
 final class ImageGridItem: NSCollectionViewItem {
   static let identifier = NSUserInterfaceItemIdentifier("image-tile")
   private let thumbnail = NSImageView()
@@ -122,9 +161,9 @@ final class ImageGridItem: NSCollectionViewItem {
     ])
   }
 
-  func show(_ row: PanelDisplayRow?) {
-    itemID = row?.id
-    view.setAccessibilityLabel(row?.title)
+  func show(id: ItemID?, title: String?) {
+    itemID = id
+    view.setAccessibilityLabel(title)
     showThumbnail(nil)
   }
 
@@ -135,7 +174,7 @@ final class ImageGridItem: NSCollectionViewItem {
 
   override func prepareForReuse() {
     super.prepareForReuse()
-    show(nil)
+    show(id: nil, title: nil)
   }
 }
 
@@ -147,6 +186,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
   private let emptyLabel = NSTextField(labelWithString: "No images")
   private let store: ClipStore
   private var displayWindow: PanelDisplayWindow?
+  private var searchRows: [SearchDisplayRow]?
   private var itemCount = 0
   private var selectedIndex: Int?
   private(set) var selectedItemID: ItemID?
@@ -177,6 +217,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     collectionView.backgroundColors = [.clear]
     collectionView.autoresizingMask = [.width]
     collectionView.register(ImageGridItem.self, forItemWithIdentifier: ImageGridItem.identifier)
+    collectionView.register(ImageGridHeading.self, forItemWithIdentifier: ImageGridHeading.identifier)
     scrollView.documentView = collectionView
     scrollView.drawsBackground = false
     scrollView.hasVerticalScroller = true
@@ -224,17 +265,42 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     applyingSnapshot = true
     defer { applyingSnapshot = false }
     displayWindow = snapshot.window
+    searchRows = nil
+    layout.headings = []
     itemCount = snapshot.totalRows
     selectedIndex = snapshot.selectedRow
     selectedItemID = snapshot.selectedID
     attempted.removeAll()
     emptyLabel.isHidden = itemCount > 0
+    let targetY = snapshot.firstVisibleRow == 0 && offset == 0 ? 0
+      : layout.frame(at: snapshot.firstVisibleRow).minY + offset
+    reloadLayout(scrollingTo: targetY)
+  }
+
+  func showSearch(_ page: SearchResultPage, loading: Bool = false) {
+    applyingSnapshot = true
+    defer { applyingSnapshot = false }
+    displayWindow = nil
+    let rows = page.rows
+    searchRows = rows
+    layout.headings = rows.indices.filter { rows[$0].match == nil }
+    itemCount = rows.count
+    selectedItemID = page.preferred?.id
+    selectedIndex = selectedItemID.flatMap { id in rows.firstIndex { $0.match?.id == id } }
+    initialThumbnails = nil
+    attempted.removeAll()
+    emptyLabel.isHidden = loading || !rows.isEmpty
+    reloadLayout(scrollingTo: 0)
+    if let selectedIndex {
+      collectionView.scrollToItems(at: [IndexPath(item: selectedIndex, section: 0)], scrollPosition: .nearestVerticalEdge)
+    }
+  }
+
+  private func reloadLayout(scrollingTo targetY: CGFloat) {
     collectionView.setFrameSize(NSSize(width: scrollView.contentSize.width, height: collectionView.frame.height))
     collectionView.reloadData()
     showSelection()
     collectionView.layoutSubtreeIfNeeded()
-    let targetY = snapshot.firstVisibleRow == 0 && offset == 0 ? 0
-      : layout.frame(at: snapshot.firstVisibleRow).minY + offset
     let clip = scrollView.contentView
     var bounds = clip.bounds
     bounds.origin.y = targetY
@@ -258,7 +324,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
   }
 
   func panelDidClose() {
-    guard showing || displayWindow != nil else { return }
+    guard showing || displayWindow != nil || searchRows != nil else { return }
     showing = false
     initialThumbnails = nil
     thumbnailGeneration += 1
@@ -266,6 +332,8 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     visibleTiles().forEach { $0.showThumbnail(nil) }
     collectionView.cancelPress()
     displayWindow = nil
+    searchRows = nil
+    layout.headings = []
     itemCount = 0
     selectedIndex = nil
     selectedItemID = nil
@@ -299,8 +367,16 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
 
   func moveSelection(by offset: Int) {
     guard itemCount > 0 else { return }
-    let index = min(max(0, (selectedIndex ?? 0) + offset), itemCount - 1)
-    guard let id = displayWindow?[index]?.id ?? (try? store.panelDisplayID(.images, at: index)) else { return }
+    var index = min(max(0, (selectedIndex ?? 0) + offset), itemCount - 1)
+    let chosen: ItemID?
+    if let searchRows {
+      while searchRows.indices.contains(index), searchRows[index].match == nil { index += offset }
+      guard searchRows.indices.contains(index) else { return }
+      chosen = searchRows[index].match?.id
+    } else {
+      chosen = displayWindow?[index]?.id ?? (try? store.panelDisplayID(.images, at: index))
+    }
+    guard let id = chosen else { return }
     selectedIndex = index
     selectedItemID = id
     showSelection()
@@ -316,12 +392,25 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     itemCount
   }
 
+  func collectionView(_ collectionView: NSCollectionView, shouldSelectItemsAt indexPaths: Set<IndexPath>)
+    -> Set<IndexPath> {
+    guard let searchRows else { return indexPaths }
+    return indexPaths.filter { searchRows.indices.contains($0.item) && searchRows[$0.item].match != nil }
+  }
+
   func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt path: IndexPath)
     -> NSCollectionViewItem {
+    let searchRow = searchRows?[path.item]
+    if case .heading(let title) = searchRow {
+      let heading = collectionView.makeItem(withIdentifier: ImageGridHeading.identifier, for: path)
+      heading.textField?.stringValue = title
+      return heading
+    }
     let item = collectionView.makeItem(withIdentifier: ImageGridItem.identifier, for: path) as! ImageGridItem
     let row = displayWindow?[path.item]
-    item.show(row)
-    if !suspendedForPressure, let id = row?.id {
+    let id = row?.id ?? searchRow?.match?.id
+    item.show(id: id, title: row?.title ?? searchRow?.match?.title)
+    if !suspendedForPressure, let id {
       item.showThumbnail(thumbnails.object(forKey: id.rawValue as NSString))
     }
     return item
@@ -358,9 +447,9 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
 
   private func refreshVisible() {
     refreshScheduled = false
-    guard showing, let current = displayWindow else { return }
+    guard showing else { return }
     let visible = layout.items(in: scrollView.contentView.documentVisibleRect)
-    if !visible.isEmpty, !current.covers(visible, totalRows: itemCount),
+    if let current = displayWindow, !visible.isEmpty, !current.covers(visible, totalRows: itemCount),
        let updated = try? store.panelDisplayRows(.images, startingAt: PanelDisplayWindow.start(near: visible.lowerBound),
                                                  neighboring: current) {
       displayWindow = updated
