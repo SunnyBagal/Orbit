@@ -223,7 +223,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "auto_vacuum = INCREMENTAL from the first migration and secure_delete = ON; deleted text is not left in the database file.",
       "spec": "Schema and storage",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F029",
@@ -231,7 +231,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Count limit (default 1,000) applies to unpinned items only.",
       "spec": "Capture pipeline 10; DD-19",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F030",
@@ -239,7 +239,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Disk budget (default 1 GB) counts DB + WAL + blobs; eviction removes oldest unpinned first, leaves no orphans, never touches pins.",
       "spec": "Capture pipeline 10; B13",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F031",
@@ -247,7 +247,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Optional age limit evicts older unpinned items.",
       "spec": "Q7",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F032",
@@ -255,7 +255,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Orphan blob files are swept at launch.",
       "spec": "Capture pipeline 10",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F033",
@@ -263,7 +263,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Clear history keeps pins; Clear all removes everything including blobs.",
       "spec": "Q7",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F034",

@@ -37,6 +37,7 @@ public final class ClipStore: @unchecked Sendable {
     blobs = try BlobStore(directory: directory)
     let dbURL = directory.appendingPathComponent("orbit.sqlite")
     db = try Schema.makeQueue(at: dbURL, blobs: blobs)
+    _ = try sweepOrphans()
   }
 
   /// At-rest privacy for the data folder (SPEC: F027): owner-only, never indexed by
@@ -714,31 +715,118 @@ public final class ClipStore: @unchecked Sendable {
   /// Run after a committed removal so secure-deleted pages replace older WAL frames.
   /// The queue serializes one connection, so contention comes from a separate connection.
   /// Keep an unsuccessful checkpoint pending for the next write after the committed result.
-  private func checkpointAfterRemoval(required: Bool = true) {
+  @discardableResult
+  private func checkpointAfterRemoval(required: Bool = true) -> Bool {
     let pending = lock.withLock {
       if required { erasureCheckpointPending = true }
       return erasureCheckpointPending
     }
-    guard pending else { return }
-    db.writeWithoutTransaction { db in
+    guard pending else { return true }
+    return db.writeWithoutTransaction { db in
       // Another writer may have already checkpointed while this call was queued.
-      guard lock.withLock({ erasureCheckpointPending }) else { return }
-      guard (try? db.checkpoint(.truncate)) != nil else { return }
+      guard lock.withLock({ erasureCheckpointPending }) else { return true }
+      guard (try? db.checkpoint(.truncate)) != nil else { return false }
       lock.withLock { erasureCheckpointPending = false }
+      return true
     }
   }
 
-  public func clearHistory() throws { throw ClipCoreError.notImplemented("F033") }
-  public func clearAll() throws { throw ClipCoreError.notImplemented("F033") }
+  public func clearHistory() throws { try clear(preservingPins: true) }
+  public func clearAll() throws { try clear(preservingPins: false) }
+
+  private func clear(preservingPins: Bool) throws {
+    try db.write { db in
+      try db.execute(sql: preservingPins ? "DELETE FROM item WHERE pinOrder IS NULL" : "DELETE FROM item")
+    }
+    defer { checkpointAfterRemoval() }
+    _ = try sweepOrphans()
+  }
 
   // MARK: Retention and storage
 
   public func evict(now: Date = Date()) throws -> EvictionReport {
-    throw ClipCoreError.notImplemented("F029-F031")
+    let limits = settings
+    let historyLimit = max(0, limits.historyLimit)
+    let diskBudget = max(0, limits.diskBudgetBytes)
+    let ageCutoff = limits.ageLimit.map { now.timeIntervalSince1970 - max(0, $0) }
+    _ = try sweepOrphans()
+
+    var evicted: [ItemID] = []
+    let maximumBatch = 128
+    while true {
+      let batch = try evictOldestUnpinned { db in
+        let count = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM item WHERE pinOrder IS NULL") ?? 0
+        let excess = max(0, count - historyLimit)
+        guard excess < maximumBatch, let ageCutoff else { return min(excess, maximumBatch) }
+        let expired = try Int.fetchOne(db, sql: """
+          SELECT COUNT(*) FROM (
+            SELECT 1 FROM item WHERE pinOrder IS NULL AND lastCopiedAt < ? LIMIT ?
+          )
+          """, arguments: [ageCutoff, maximumBatch]) ?? 0
+        // The count and age rules remove prefixes of the same oldest-first order.
+        return max(excess, expired)
+      }
+      guard !batch.ids.isEmpty else { break }
+      evicted.append(contentsOf: batch.ids)
+      removeUnreferenced(batch.hashes)
+      _ = reclaimStorageAfterEviction()
+    }
+
+    var usage = try diskUsage()
+    if usage.totalBytes > diskBudget {
+      // Free stale WAL frames and unused pages before spending any more history.
+      guard reclaimStorageAfterEviction() else {
+        return EvictionReport(evictedItems: evicted, usageAfter: try diskUsage())
+      }
+      usage = try diskUsage()
+      while usage.totalBytes > diskBudget {
+        // A single large blob can meet the budget. Stop as soon as enough was freed.
+        let batch = try evictOldestUnpinned { _ in 1 }
+        guard !batch.ids.isEmpty else { break }
+        evicted.append(contentsOf: batch.ids)
+        removeUnreferenced(batch.hashes)
+        let reclaimed = reclaimStorageAfterEviction()
+        usage = try diskUsage()
+        // A blocked checkpoint still counts in usage; keep the remaining history.
+        if !reclaimed { break }
+      }
+    }
+    return EvictionReport(evictedItems: evicted, usageAfter: usage)
   }
 
   public func sweepOrphans() throws -> Int {
-    throw ClipCoreError.notImplemented("F032")
+    try db.write { db in
+      try blobs.sweepOrphans { hash in try Self.blobIsReferenced(db, hash: hash) }
+    }
+  }
+
+  private func evictOldestUnpinned(
+    limit: (GRDB.Database) throws -> Int
+  ) throws -> (ids: [ItemID], hashes: [String]) {
+    try db.write { db in
+      let limit = try limit(db)
+      guard limit > 0 else { return ([], []) }
+      let ids = try String.fetchAll(db, sql: """
+        SELECT id FROM item WHERE pinOrder IS NULL ORDER BY lastCopiedAt, id LIMIT ?
+        """, arguments: [limit])
+      guard !ids.isEmpty else { return ([], []) }
+      let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ", ")
+      let arguments = StatementArguments(ids)
+      let hashes = try String.fetchAll(db, sql: """
+        SELECT DISTINCT blobHash FROM representation
+        WHERE itemId IN (\(placeholders)) AND blobHash IS NOT NULL
+        """, arguments: arguments)
+      try db.execute(sql: "DELETE FROM item WHERE id IN (\(placeholders))", arguments: arguments)
+      return (ids.map(ItemID.init), hashes)
+    }
+  }
+
+  private func reclaimStorageAfterEviction() -> Bool {
+    let vacuumed = db.writeWithoutTransaction { db in
+      (try? db.execute(sql: "PRAGMA incremental_vacuum")) != nil
+    }
+    let checkpointed = checkpointAfterRemoval()
+    return vacuumed && checkpointed
   }
 
   public func diskUsage() throws -> DiskUsage {
@@ -756,8 +844,19 @@ public final class ClipStore: @unchecked Sendable {
 
   /// `PRAGMA` values as the store's connection reports them (e.g. "auto_vacuum", "secure_delete").
   public func pragma(_ name: String) throws -> String {
-    throw ClipCoreError.notImplemented("F028")
+    let sql: String
+    switch name {
+    case "auto_vacuum": sql = "PRAGMA auto_vacuum"
+    case "secure_delete": sql = "PRAGMA secure_delete"
+    default: throw PragmaError.unsupportedName
+    }
+    return try db.read { db in
+      guard let value = try Int.fetchOne(db, sql: sql) else { throw PragmaError.missingValue }
+      return String(value)
+    }
   }
+
+  private enum PragmaError: Error { case unsupportedName, missingValue }
 
   // MARK: Writing (own writes)
 
