@@ -18,6 +18,9 @@ public final class ClipStore: @unchecked Sendable {
   private var _settings: Settings
   private var lastOwnWrite: (itemID: ItemID, changeCount: Int)?
   private var _lastDropped: [DroppedRepresentation] = []
+  /// The item Orbit most recently planned or recorded a pasteboard write for. With the
+  /// item-id marker on the type list, this identifies the own write without reading it.
+  private var lastWrittenItemID: ItemID?
 
   public var settings: Settings { lock.withLock { _settings } }
 
@@ -61,10 +64,15 @@ public final class ClipStore: @unchecked Sendable {
     lock.withLock { _lastDropped = [] }
 
     // 2. Own write: marker on the type list, or the recorded changeCount. Nothing is read.
-    if let ownID = ownWriteItemID(snapshot: snapshot, types: types) {
+    switch ownWrite(snapshot: snapshot, types: types) {
+    case .item(let ownID):
       guard try exists(ownID) else { return .skipped(.ownWriteUnknownItem) }
       try touch(ownID, at: context.now)
       return .ownWriteTouched(ownID)
+    case .unknownItem:
+      return .skipped(.ownWriteUnknownItem)
+    case .notOwnWrite:
+      break
     }
 
     // 3. Skip checks on the type list only.
@@ -193,18 +201,19 @@ public final class ClipStore: @unchecked Sendable {
     return hasRich ? "Rich text" : ""
   }
 
-  private func ownWriteItemID(snapshot: any PasteboardSnapshot, types: Set<String>) -> ItemID? {
-    if types.contains(PasteboardTypes.orbitItemID) {
-      // The marker's value is Orbit's own random item ID, not clipboard content.
-      for item in snapshot.items where item.types.contains(PasteboardTypes.orbitItemID) {
-        if let data = item.data(forType: PasteboardTypes.orbitItemID), let raw = String(data: data, encoding: .utf8) {
-          return ItemID(raw)
-        }
+  private enum OwnWrite { case item(ItemID), unknownItem, notOwnWrite }
+
+  /// Decided from the type list and Orbit's memory only; no `data(forType:)` call.
+  private func ownWrite(snapshot: any PasteboardSnapshot, types: Set<String>) -> OwnWrite {
+    lock.withLock {
+      if types.contains(PasteboardTypes.orbitItemID) {
+        // Orbit wrote this. Which item is the one it remembers writing; with nothing
+        // remembered (e.g. after a relaunch) the ID is unknown and the write is ignored.
+        return lastWrittenItemID.map(OwnWrite.item) ?? .unknownItem
       }
-    }
-    return lock.withLock {
-      guard let last = lastOwnWrite, last.changeCount == snapshot.changeCount else { return nil }
-      return last.itemID
+      // Marker stripped by another app: the recorded changeCount still identifies it.
+      if let last = lastOwnWrite, last.changeCount == snapshot.changeCount { return .item(last.itemID) }
+      return .notOwnWrite
     }
   }
 
@@ -238,7 +247,10 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Tell capture that Orbit just wrote the pasteboard for `itemID`, producing `changeCount`.
   public func recordOwnWrite(itemID: ItemID, changeCount: Int) throws {
-    lock.withLock { lastOwnWrite = (itemID, changeCount) }
+    lock.withLock {
+      lastOwnWrite = (itemID, changeCount)
+      lastWrittenItemID = itemID
+    }
   }
 
   /// Waits for background work started by capture (thumbnails, eviction) to finish.
@@ -567,6 +579,8 @@ public final class ClipStore: @unchecked Sendable {
     if let sourceApp {
       items[0][PasteboardTypes.source] = .data(Data(sourceApp.utf8))
     }
+    // Capture recognises the marker without reading it, by remembering this item.
+    lock.withLock { lastWrittenItemID = id }
     return WritePlan(items: items, itemID: id)
   }
 }
