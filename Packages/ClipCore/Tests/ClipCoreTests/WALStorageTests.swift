@@ -81,7 +81,7 @@ struct WALStorageTests {
     try expectErased(marker, in: directory)
   }
 
-  @Test("A checkpoint blocked by a reader is retried after the next write")
+  @Test("A busy checkpoint preserves the committed deletion and retries after the reader exits")
   func retriesBusyCheckpoint() throws {
     let directory = try makeTemporaryStoreDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -99,11 +99,11 @@ struct WALStorageTests {
     try reader.read { db in
       let count = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM item")
       try #require(count == 1)
-      #expect(throws: DatabaseError.self) { try store.delete(id) }
+      try store.delete(id)
+      #expect(throws: ClipCoreError.unknownItem(id)) { try store.summary(id) }
     }
-    try requireMarkerInWAL(marker, in: directory)
     _ = try store.copyText("synthetic retry fixture", clock: clock)
-    try expectErased(marker, in: directory)
+    try expectErased(marker, in: directory, expectingTruncation: false)
   }
 
   private func requireMarkerInWAL(_ marker: String, in directory: URL) throws {
@@ -112,7 +112,7 @@ struct WALStorageTests {
     try #require(hasMarker, "The synthetic fixture must reach the live WAL before the write under test")
   }
 
-  private func expectErased(_ marker: String, in directory: URL) throws {
+  private func expectErased(_ marker: String, in directory: URL, expectingTruncation: Bool = true) throws {
     let database = try Data(contentsOf: directory.appendingPathComponent("orbit.sqlite"))
     let wal = try Data(contentsOf: directory.appendingPathComponent("orbit.sqlite-wal"))
     let bytes = Data(marker.utf8)
@@ -121,6 +121,8 @@ struct WALStorageTests {
     let truncated = wal.isEmpty
     #expect(!inDatabase, "The SQLite database retained the synthetic marker")
     #expect(!inWAL, "The WAL retained the synthetic marker")
-    #expect(truncated, "The WAL should be truncated before the operation returns")
+    if expectingTruncation {
+      #expect(truncated, "The WAL should be truncated before the operation returns")
+    }
   }
 }

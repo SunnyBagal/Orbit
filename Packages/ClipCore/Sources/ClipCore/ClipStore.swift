@@ -233,7 +233,7 @@ public final class ClipStore: @unchecked Sendable {
     if let image, let hash = prepared.first(where: { $0.type == image.type })?.blob?.hash {
       enqueueThumbnail(hash)
     }
-    try checkpointAfterRemoval(required: discardedRepresentation)
+    checkpointAfterRemoval(required: discardedRepresentation)
     return outcome
   }
 
@@ -708,21 +708,22 @@ public final class ClipStore: @unchecked Sendable {
       return hashes
     }
     removeUnreferenced(removed)
-    try checkpointAfterRemoval()
+    checkpointAfterRemoval()
   }
 
   /// Run after a committed removal so secure-deleted pages replace older WAL frames.
-  /// If a reader prevents truncation, report it and retry after the next ingest or removal.
-  private func checkpointAfterRemoval(required: Bool = true) throws {
+  /// The queue serializes one connection, so contention comes from a separate connection.
+  /// Keep an unsuccessful checkpoint pending for the next write after the committed result.
+  private func checkpointAfterRemoval(required: Bool = true) {
     let pending = lock.withLock {
       if required { erasureCheckpointPending = true }
       return erasureCheckpointPending
     }
     guard pending else { return }
-    try db.writeWithoutTransaction { db in
+    db.writeWithoutTransaction { db in
       // Another writer may have already checkpointed while this call was queued.
       guard lock.withLock({ erasureCheckpointPending }) else { return }
-      _ = try db.checkpoint(.truncate)
+      guard (try? db.checkpoint(.truncate)) != nil else { return }
       lock.withLock { erasureCheckpointPending = false }
     }
   }
