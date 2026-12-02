@@ -79,6 +79,29 @@ struct BlobStore: Sendable {
     var bytes = 0
     var count = 0
     var orphans = 0
+    try forEachPublishedFile { file, isPayload, size in
+      bytes += size
+      if isPayload {
+        count += 1
+        if try !isReferenced(file.lastPathComponent) { orphans += 1 }
+      }
+    }
+    return (bytes, count, orphans)
+  }
+
+  /// Remove published payloads and previews whose hash has no database reference.
+  /// Pending files are staged outside the writer lock and belong to their ingest.
+  func sweepOrphans(isReferenced: (String) throws -> Bool) throws -> Int {
+    var removed = 0
+    try forEachPublishedFile { file, _, _ in
+      guard try !isReferenced(file.lastPathComponent) else { return }
+      try FileManager.default.removeItem(at: file)
+      removed += 1
+    }
+    return removed
+  }
+
+  private func forEachPublishedFile(_ visit: (URL, Bool, Int) throws -> Void) throws {
     let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
     for directory in [payloads, thumbnails] {
       guard let entries = FileManager.default.enumerator(
@@ -88,14 +111,9 @@ struct BlobStore: Sendable {
       for case let file as URL in entries where Self.isHash(file.lastPathComponent) {
         let values = try file.resourceValues(forKeys: keys)
         guard values.isRegularFile == true else { continue }
-        bytes += values.fileSize ?? 0
-        if directory == payloads {
-          count += 1
-          if try !isReferenced(file.lastPathComponent) { orphans += 1 }
-        }
+        try visit(file, directory == payloads, values.fileSize ?? 0)
       }
     }
-    return (bytes, count, orphans)
   }
 
   /// mkstemp opens the destination with mode 0600 before the first byte is written.
