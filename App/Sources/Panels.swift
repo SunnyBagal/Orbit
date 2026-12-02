@@ -125,13 +125,22 @@ private final class PanelSurface: NSView {
 
 final class HistoryCell: NSTableCellView {
   var itemID: ItemID?
+  let badge = PinSlotBadge()
 }
 
-/// Captures a click's item ID and modifiers before AppKit enters its tracking loop.
+/// Captures a click's item ID before AppKit enters its tracking loop.
 final class HistoryTableView: NSTableView {
+  var onContextMenu: ((ItemID) -> NSMenu?)?
   fileprivate private(set) var pressedItem: (id: ItemID, flags: NSEvent.ModifierFlags)?
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func menu(for event: NSEvent) -> NSMenu? {
+    let row = row(at: convert(event.locationInWindow, from: nil))
+    guard row >= 0, let cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? HistoryCell,
+          let id = cell.itemID else { return nil }
+    return onContextMenu?(id)
+  }
 
   override func mouseDown(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
@@ -153,11 +162,11 @@ final class HistoryTableView: NSTableView {
 final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
   let table = HistoryTableView()
   let scrollView = NSScrollView()
-  private let store: ClipStore
-  private var displayWindow: PanelDisplayWindow?
+  private let history: HistoryPanelRows
+  private var slots = QuickSlots()
   private var searchRows: [SearchDisplayRow]?
   private let noMatches = NSTextField(labelWithString: "No text matches")
-  private var rowCount = 0
+  private var rowCount: Int { searchRows?.count ?? history.count }
   private var selectedID: ItemID?
   /// The user chose a row (arrow keys, hotkey again, click) since the panel opened.
   private(set) var userHasMoved = false
@@ -165,8 +174,9 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   private var scrollRefreshScheduled = false
   /// Click on a row: an explicit choice, activated at once.
   var onActivate: ((ItemID, NSEvent.ModifierFlags) -> Void)?
+
   init(store: ClipStore) {
-    self.store = store
+    history = HistoryPanelRows(store: store, panel: .text)
     super.init()
     let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("title"))
     table.addTableColumn(column)
@@ -201,92 +211,96 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     )
   }
 
-  func reload() {
+  func reload(pins: PinHistoryProjection = PinHistoryProjection(), slots: QuickSlots = QuickSlots()) {
     userHasMoved = false
-    let state = PanelReloadState(selection: nil, firstVisible: nil, userHasMoved: false, viewportAtTop: true)
-    guard let snapshot = try? store.panelDisplaySnapshot(.text, firstVisibleRow: 0, restoring: state) else {
+    self.slots = slots
+    guard let snapshot = try? history.reload(using: pins) else {
       releaseWindow()
       return
     }
     apply(snapshot, offset: 0)
   }
 
-  func reloadAfterCapture(keepSelection: Bool = false) {
-    guard let displayWindow else { return }
+  func reloadAfterCapture(keepSelection: Bool = false, pins: PinHistoryProjection? = nil, slots: QuickSlots? = nil) {
+    guard searchRows == nil else { return }
+    if let slots { self.slots = slots }
     let visible = scrollView.contentView.documentVisibleRect
     let firstRow = visibleRows()?.lowerBound ?? 0
-    let anchor = displayWindow[firstRow]?.id
-    let state = PanelReloadState(
-      selection: selectedID, firstVisible: anchor, userHasMoved: userHasMoved || keepSelection,
-      viewportAtTop: visible.minY <= 0
-    )
-    let offset = rowCount == 0 ? 0 : visible.minY - table.rect(ofRow: firstRow).minY
-    guard let snapshot = try? store.panelDisplaySnapshot(
-      .text, firstVisibleRow: firstRow, restoring: state, selectedRowHint: table.selectedRow
+    let offset = history.count == 0 ? 0 : visible.minY - table.rect(ofRow: firstRow).minY
+    guard let snapshot = try? history.reload(
+      using: pins ?? history.projection, firstVisible: firstRow, atTop: visible.minY <= 0,
+      preserving: userHasMoved || keepSelection ? selectedID : nil, selectedRowHint: table.selectedRow
     ) else {
       return
     }
     apply(snapshot, offset: offset)
   }
 
-  func showSearch(_ page: SearchResultPage, loading: Bool = false) {
+  private func apply(_ snapshot: HistoryPanelRows.Restoration, offset: CGFloat) {
     applyingSnapshot = true
     defer { applyingSnapshot = false }
-    displayWindow = nil
-    let rows = page.rows
-    searchRows = rows
-    rowCount = rows.count
-    selectedID = page.preferred?.id
-    noMatches.isHidden = loading || !rows.isEmpty
-    table.reloadData()
-    table.deselectAll(nil)
-    if let selectedID, let row = rows.firstIndex(where: { $0.match?.id == selectedID }) {
-      table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
-      table.scrollRowToVisible(row)
-    }
-  }
-
-  private func apply(_ snapshot: PanelDisplaySnapshot, offset: CGFloat) {
-    applyingSnapshot = true
-    defer { applyingSnapshot = false }
-    displayWindow = snapshot.window
     searchRows = nil
     noMatches.isHidden = true
-    rowCount = snapshot.totalRows
     selectedID = snapshot.selectedID
 
+    table.allowsEmptySelection = snapshot.selectedRow == nil
     table.reloadData()
     if let row = snapshot.selectedRow {
       table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+    } else {
+      table.deselectAll(nil)
     }
     table.layoutSubtreeIfNeeded()
 
     let clip = scrollView.contentView
     var bounds = clip.bounds
-    bounds.origin.y = rowCount == 0 ? 0 : table.rect(ofRow: snapshot.firstVisibleRow).minY + offset
+    bounds.origin.y = history.count == 0 ? 0 : table.rect(ofRow: snapshot.firstVisibleRow).minY + offset
     clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
     scrollView.reflectScrolledClipView(clip)
   }
 
-  func releaseWindow() {
-    guard displayWindow != nil || searchRows != nil else { return }
+  func showSearch(_ page: SearchResultPage, loading: Bool = false, slots: QuickSlots? = nil,
+                  keeping preferred: ItemID? = nil) {
     applyingSnapshot = true
     defer { applyingSnapshot = false }
-    displayWindow = nil
+    if let slots { self.slots = slots }
+    history.reset()
+    let rows = page.rows
+    searchRows = rows
+    selectedID = preferred.flatMap { page.contains($0) ? $0 : nil } ?? page.preferred?.id
+    noMatches.isHidden = loading || !rows.isEmpty
+    table.allowsEmptySelection = selectedID == nil
+    table.reloadData()
+    if let selectedID, let row = rows.firstIndex(where: { $0.match?.id == selectedID }) {
+      table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+      table.scrollRowToVisible(row)
+    } else {
+      table.deselectAll(nil)
+    }
+  }
+
+  func updateSlots(_ slots: QuickSlots) {
+    self.slots = slots
+    if let visible = visibleRows() {
+      table.reloadData(forRowIndexes: IndexSet(integersIn: visible), columnIndexes: IndexSet(integer: 0))
+    }
+  }
+
+  func releaseWindow() {
+    applyingSnapshot = true
+    defer { applyingSnapshot = false }
+    history.reset()
     searchRows = nil
     noMatches.isHidden = true
-    rowCount = 0
     selectedID = nil
     table.reloadData()
   }
 
   func moveSelection(by offset: Int) {
-    guard rowCount > 0 else { return }
-    var row = min(max(table.selectedRow + offset, 0), rowCount - 1)
-    if let searchRows {
-      while searchRows.indices.contains(row), searchRows[row].match == nil { row += offset }
-      guard searchRows.indices.contains(row) else { return }
-    }
+    guard rowCount > 0, offset != 0 else { return }
+    var row = min(max(0, table.selectedRow + offset), rowCount - 1)
+    while (0..<rowCount).contains(row), isHeading(row) { row += offset }
+    guard (0..<rowCount).contains(row) else { return }
     table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
     table.scrollRowToVisible(row)
   }
@@ -296,11 +310,11 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     userHasMoved = true
     let row = table.selectedRow
     if let searchRows { selectedID = searchRows[row].match?.id }
-    else { selectedID = displayWindow?[row]?.id ?? (try? store.panelDisplayID(.text, at: row)) }
+    else { selectedID = history.itemID(at: row) }
   }
 
   @objc private func boundsDidChange(_ notification: Notification) {
-    guard !applyingSnapshot, displayWindow != nil, !scrollRefreshScheduled else { return }
+    guard !applyingSnapshot, searchRows == nil, history.count > 0, !scrollRefreshScheduled else { return }
     scrollRefreshScheduled = true
     // A bounds notification can arrive during table layout. Refresh on the next
     // run-loop turn, including while a scrollbar is tracking.
@@ -317,14 +331,8 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
 
   private func refreshVisibleWindow() {
     scrollRefreshScheduled = false
-    guard let current = displayWindow, let visible = visibleRows(),
-          !current.covers(visible, totalRows: rowCount) else { return }
-    let start = PanelDisplayWindow.start(near: visible.lowerBound)
-    guard let updated = try? store.panelDisplayRows(.text, startingAt: start, neighboring: current) else { return }
-    displayWindow = updated
-    let end = min(updated.range.upperBound, rowCount)
-    guard start < end else { return }
-    table.reloadData(forRowIndexes: IndexSet(integersIn: start..<end), columnIndexes: IndexSet(integer: 0))
+    guard searchRows == nil, let visible = visibleRows(), history.refreshVisible(visible) else { return }
+    table.reloadData(forRowIndexes: IndexSet(integersIn: visible), columnIndexes: IndexSet(integer: 0))
   }
 
   @objc private func clicked() {
@@ -337,26 +345,26 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
 
   func numberOfRows(in tableView: NSTableView) -> Int { rowCount }
 
-  func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
-    searchRows.map { $0.indices.contains(row) && $0[row].match != nil } ?? true
+  private func isHeading(_ row: Int) -> Bool {
+    if let searchRows { return searchRows.indices.contains(row) && searchRows[row].match == nil }
+    return history.headings.contains(row)
   }
 
-  func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
-    searchRows.map { $0.indices.contains(row) && $0[row].match == nil } ?? false
+  func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { isHeading(row) }
+
+  func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool {
+    (0..<rowCount).contains(row) && !isHeading(row)
   }
 
   func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-    let itemID: ItemID?
-    let title: String
-    if let searchRows {
+    let item: HistoryPanelRows.Row
+    if let searchRows, searchRows.indices.contains(row) {
       switch searchRows[row] {
-      case .heading(let heading): itemID = nil; title = heading
-      case .item(let item): itemID = item.id; title = item.title
+      case .heading(let label): item = HistoryPanelRows.Row(id: nil, title: label)
+      case .item(let match): item = HistoryPanelRows.Row(id: match.id, title: match.title)
       }
-    } else if let item = displayWindow?[row] {
-      itemID = item.id
-      title = item.title
-    } else { return nil }
+    } else if let row = history.row(at: row) { item = row }
+    else { return nil }
     let id = NSUserInterfaceItemIdentifier("row")
     let cell = tableView.makeView(withIdentifier: id, owner: nil) as? HistoryCell ?? {
       let cell = HistoryCell()
@@ -368,18 +376,22 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
       field.font = .systemFont(ofSize: 13, weight: .medium)
       field.translatesAutoresizingMaskIntoConstraints = false
       cell.addSubview(field)
+      cell.addSubview(cell.badge)
       cell.textField = field
       NSLayoutConstraint.activate([
-        field.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 14),
+        cell.badge.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 14),
+        cell.badge.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        field.leadingAnchor.constraint(equalTo: cell.badge.trailingAnchor, constant: 4),
         field.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -14),
         field.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
       ])
       return cell
     }()
-    cell.itemID = itemID
-    cell.textField?.font = .systemFont(ofSize: 13, weight: itemID == nil ? .semibold : .medium)
+    cell.itemID = item.id
+    cell.badge.show(item.id.flatMap(slots.badge(for:)))
+    cell.textField?.font = .systemFont(ofSize: 13, weight: item.id == nil ? .semibold : .medium)
     // One line: collapse newlines and tabs so rows stay fixed-height.
-    cell.textField?.stringValue = title
+    cell.textField?.stringValue = item.title
       .replacingOccurrences(of: "\n", with: " ⏎ ")
       .replacingOccurrences(of: "\t", with: " ")
     return cell

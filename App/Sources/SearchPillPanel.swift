@@ -4,7 +4,7 @@ import Carbon.HIToolbox
 @MainActor
 final class SearchPillPanel: NSPanel, NSTextFieldDelegate {
   enum Action {
-    case escape, preview, navigate(Int), page(Bool), paste(NSEvent.ModifierFlags)
+    case escape, preview, navigate(Int), page(Bool), paste(NSEvent.ModifierFlags), pins(PinShortcuts.Action)
   }
 
   private final class PillContent: NSView {
@@ -115,6 +115,7 @@ final class SearchPillPanel: NSPanel, NSTextFieldDelegate {
     let composing = (field.currentEditor() as? NSTextView)?.hasMarkedText() == true
     if keyboard, event.type == .keyDown, let action = Self.action(for: event, query: query, composing: composing) {
       if case .preview = action, event.isARepeat { return }
+      if case .pins = action, event.isARepeat { return }
       onAction?(action)
     } else {
       super.sendEvent(event)
@@ -125,6 +126,7 @@ final class SearchPillPanel: NSPanel, NSTextFieldDelegate {
     if composing { return nil }
     let key = Int(event.keyCode)
     let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
+    if let pins = PinShortcuts.action(key, event.charactersIgnoringModifiers, flags) { return .pins(pins) }
     if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "y" { return .preview }
     switch key {
     case kVK_Return, kVK_ANSI_KeypadEnter: return .paste(flags)

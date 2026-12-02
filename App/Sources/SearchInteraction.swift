@@ -109,7 +109,7 @@ final class SearchInteraction {
     return true
   }
 
-  private func refresh() {
+  func refresh() {
     pages.removeAll()
     pageStarts.removeAll()
     active?.cancel()
