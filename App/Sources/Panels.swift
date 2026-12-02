@@ -7,21 +7,34 @@ struct NotchGeometry {
   let notchRect: NSRect
   let leftPanelRect: NSRect
   let rightPanelRect: NSRect
+  let gapRect: NSRect
 
   @MainActor
   init(screen: NSScreen, panelSize: NSSize = NSSize(width: 440, height: 360)) {
     let frame = screen.frame
-    let menuBarHeight = max(screen.safeAreaInsets.top, frame.maxY - screen.visibleFrame.maxY)
+    let menuBarHeight = max(screen.safeAreaInsets.top, frame.maxY - screen.visibleFrame.maxY,
+                            NSStatusBar.system.thickness)
     let notchWidth: CGFloat
     if let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea {
       notchWidth = right.minX - left.maxX
     } else {
       notchWidth = 200
     }
-    notchRect = NSRect(x: frame.midX - notchWidth / 2, y: frame.maxY - menuBarHeight, width: notchWidth, height: menuBarHeight)
+    self.init(screenFrame: frame, menuBarHeight: menuBarHeight, notchWidth: notchWidth, panelSize: panelSize)
+  }
+
+  init(screenFrame frame: NSRect, menuBarHeight: CGFloat, notchWidth: CGFloat,
+       panelSize: NSSize = NSSize(width: 440, height: 360)) {
     let top = frame.maxY - menuBarHeight
+    notchRect = NSRect(x: frame.midX - notchWidth / 2, y: top, width: notchWidth, height: menuBarHeight)
     leftPanelRect = NSRect(x: notchRect.minX - panelSize.width, y: top - panelSize.height, width: panelSize.width, height: panelSize.height)
     rightPanelRect = NSRect(x: notchRect.maxX, y: top - panelSize.height, width: panelSize.width, height: panelSize.height)
+    gapRect = NSRect(x: notchRect.minX, y: top - panelSize.height, width: notchWidth, height: panelSize.height)
+  }
+
+  func containsHoverPoint(_ point: NSPoint) -> Bool {
+    notchRect.contains(point) || leftPanelRect.contains(point) ||
+      rightPanelRect.contains(point) || gapRect.contains(point)
   }
 }
 
@@ -29,7 +42,7 @@ struct NotchGeometry {
 /// previous app stays frontmost while Orbit takes the keystrokes.
 final class OrbitPanel: NSPanel {
   var onResignKey: (() -> Void)?
-  private var acceptsKeyboard = true
+  var acceptsKeyboard = false
   override var canBecomeKey: Bool { acceptsKeyboard }
   override var canBecomeMain: Bool { false }
   override func resignKey() {
@@ -37,22 +50,32 @@ final class OrbitPanel: NSPanel {
     onResignKey?()
   }
 
-  static func make(frame: NSRect, color: NSColor, grain: UInt8, acceptsKeyboard: Bool = true) -> OrbitPanel {
-    let panel = OrbitPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
-    panel.acceptsKeyboard = acceptsKeyboard
-    panel.isOpaque = false
-    panel.hasShadow = false
-    panel.backgroundColor = .clear
-    panel.level = .statusBar
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-    panel.hidesOnDeactivate = false
-    panel.isMovable = false
+  static func make(frame: NSRect, color: NSColor, grain: UInt8) -> OrbitPanel {
+    let panel = overlay(frame: frame)
     let content = PanelSurface(frame: NSRect(origin: .zero, size: frame.size), fill: color, grain: grain)
     content.wantsLayer = true
     content.layer?.cornerRadius = 20
     content.layer?.cornerCurve = .continuous
     content.layer?.masksToBounds = true
     panel.contentView = content
+    return panel
+  }
+
+  static func trackingWindow(frame: NSRect) -> OrbitPanel {
+    let panel = overlay(frame: frame)
+    panel.contentView = HoverTrackingView(frame: NSRect(origin: .zero, size: frame.size))
+    return panel
+  }
+
+  private static func overlay(frame: NSRect) -> OrbitPanel {
+    let panel = OrbitPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    panel.isOpaque = false
+    panel.hasShadow = false
+    panel.backgroundColor = .clear
+    panel.level = .statusBar
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications, .stationary, .ignoresCycle]
+    panel.hidesOnDeactivate = false
+    panel.isMovable = false
     return panel
   }
 }

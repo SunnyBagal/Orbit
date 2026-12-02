@@ -5,7 +5,7 @@ import os
 
 @main
 @MainActor
-final class OrbitApp: NSObject, NSApplicationDelegate {
+final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   static func main() {
     let app = NSApplication.shared
     let delegate = OrbitApp()
@@ -15,8 +15,15 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
   }
 
   private let log = Logger(subsystem: "com.sunnybagal.orbit", category: "app")
+  private let signposter = OSSignposter(subsystem: "com.sunnybagal.orbit", category: "performance")
+  private enum PanelMode { case hover, keyboard }
+  private var panelMode: PanelMode?
   private var statusItem: NSStatusItem?
-  private var hoverWindow: NSPanel?
+  private var hoverMenuItem: NSMenuItem?
+  private let hoverPreferences = HoverPreferences()
+  private lazy var hover = HoverInteraction { [weak self] in self?.close() }
+  private var hoverWindows: [OrbitPanel] = []
+  private var expandedHoverWindow: (window: OrbitPanel, notch: NSRect)?
   private var leftPanel: OrbitPanel?
   private var rightPanel: OrbitPanel?
   private var store: ClipStore?
@@ -36,6 +43,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item.button?.image = NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: "Orbit")
     let menu = NSMenu()
+    let hoverItem = menu.addItem(withTitle: "Open on Hover", action: #selector(toggleHover), keyEquivalent: "")
+    hoverItem.target = self
+    hoverMenuItem = hoverItem
+    menu.delegate = self
     menu.addItem(withTitle: "Quit Orbit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     item.menu = menu
     statusItem = item
@@ -50,13 +61,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
     }
     guard let store else { return }
 
-    guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main else { return }
+    guard let screen = screenUnderPointer else { return }
     let geometry = NotchGeometry(screen: screen)
-    hoverWindow = makeHoverWindow(frame: geometry.notchRect)
     let left = OrbitPanel.make(
       frame: geometry.leftPanelRect,
       color: NSColor(srgbRed: 238 / 255, green: 91 / 255, blue: 83 / 255, alpha: 1),
-      grain: 9, acceptsKeyboard: false
+      grain: 9
     )
     let right = OrbitPanel.make(
       frame: geometry.rightPanelRect,
@@ -82,7 +92,21 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
     list.table.onCancel = { [weak self] in self?.close() }
     list.table.onNavigate = { [weak self] key in self?.navigate(key) ?? false }
     textList = list
-    right.onResignKey = { [weak self] in self?.close() }  // click outside closes
+    right.onResignKey = { [weak self] in
+      if self?.panelMode == .keyboard { self?.close() }
+    }
+    for panel in [left, right] {
+      guard let content = panel.contentView else { continue }
+      let tracker = HoverTrackingView(frame: content.bounds)
+      tracker.autoresizingMask = [.width, .height]
+      tracker.onBoundary = { [weak self] point, _ in
+        if self?.panelMode == .hover { self?.hover.pointerCrossedBoundary(at: point) }
+      }
+      content.addSubview(tracker)
+    }
+    // TODO (issues 26 and 27): wire the hover search magnifier and the Pin/Unpin and
+    // Preview actions in the row and tile context menus when their app features land.
+    rebuildHoverWindows()
 
     let capture = CaptureService(store: store)
     capture.onChange = { [weak self] in
@@ -109,27 +133,42 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
     }
   }
 
-  /// Hotkey: open in keyboard mode, or move the selection down if already open (review fix 1).
+  /// The first hotkey in hover mode promotes the visible panels and keeps their selection.
   private func hotkeyPressed() {
-    if isOpen {
+    if panelMode == .hover {
+      enterKeyboardMode()
+    } else if isOpen {
       chosePanel = true
       if activePanel == .images { imageGrid?.moveSelection(by: 1) }
       else { textList?.moveSelectionDown() }
-    } else {
-      open()
+    } else if let screen = screenUnderPointer {
+      open(.keyboard, in: NotchGeometry(screen: screen))
     }
   }
 
-  private func open() {
+  private func open(_ mode: PanelMode, in geometry: NotchGeometry, hoverInterval: OSSignpostIntervalState? = nil) {
     capture?.captureNow()  // a copy made just before the hotkey is captured now, not at the next poll
+    panelMode = mode
+    leftPanel?.setFrame(geometry.leftPanelRect, display: false)
+    rightPanel?.setFrame(geometry.rightPanelRect, display: false)
     chosePanel = false
     textList?.reload()
     imageGrid?.reload()
     selectNewestPanelIfNeeded()
     leftPanel?.orderFrontRegardless()
-    rightPanel?.makeKeyAndOrderFront(nil)  // key without activating Orbit (non-activating panel)
-    if let table = textList?.table { rightPanel?.makeFirstResponder(table) }
+    if mode == .keyboard { enterKeyboardMode() }
+    else { rightPanel?.orderFrontRegardless() }
+    if let hoverInterval { signposter.endInterval("HoverPanelsVisible", hoverInterval) }
     imageGrid?.panelDidAppear()
+  }
+
+  private func enterKeyboardMode() {
+    stopHoverTracking()
+    panelMode = .keyboard
+    selectPanel(activePanel)
+    rightPanel?.acceptsKeyboard = true
+    rightPanel?.makeKeyAndOrderFront(nil)
+    if let table = textList?.table { rightPanel?.makeFirstResponder(table) }
   }
 
   private func selectNewestPanelIfNeeded() {
@@ -146,8 +185,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
 
   private func selectPanel(_ panel: Panel) {
     activePanel = panel
-    imageGrid?.setSelectionActive(panel == .images)
-    textList?.table.selectionHighlightStyle = panel == .text ? .regular : .none
+    let keyboard = panelMode == .keyboard
+    imageGrid?.setSelectionActive(keyboard && panel == .images)
+    textList?.table.selectionHighlightStyle = keyboard && panel == .text ? .regular : .none
   }
 
   private func navigate(_ key: Int) -> Bool {
@@ -165,12 +205,15 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
   }
 
   private func close() {
+    panelMode = nil
+    stopHoverTracking()
     returnWaitTimer?.invalidate()
     capture?.gate.cancelWaiting()  // Esc or closing never pastes later
     textList?.releaseWindow()
     imageGrid?.panelDidClose()
     leftPanel?.orderOut(nil)
     rightPanel?.orderOut(nil)
+    rightPanel?.acceptsKeyboard = false
   }
 
   /// Return: paste the selection, which is the newest item unless the user chose a row.
@@ -209,30 +252,71 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
 
   @objc private func benchToggle() {
     if isOpen { close() } else {
+      stopHoverTracking()
       leftPanel?.orderFrontRegardless()
       rightPanel?.orderFrontRegardless()
     }
   }
 
-  private func makeHoverWindow(frame: NSRect) -> NSPanel {
-    let window = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-    window.isOpaque = false
-    window.backgroundColor = .clear
-    window.hasShadow = false
-    window.level = .statusBar
-    window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-    window.contentView = TrackingView(frame: NSRect(origin: .zero, size: frame.size))
-    window.orderFrontRegardless()
-    return window
+  private var screenUnderPointer: NSScreen? {
+    let point = NSEvent.mouseLocation
+    return NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
   }
-}
 
-/// Holds the hover tracking area (NSTrackingArea, not a global monitor). Hover mode
-/// is a later slice; for now enter/exit do nothing.
-final class TrackingView: NSView {
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    trackingAreas.forEach(removeTrackingArea)
-    addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil))
+  func menuNeedsUpdate(_ menu: NSMenu) {
+    guard let screen = screenUnderPointer else { return }
+    hoverMenuItem?.state = hoverPreferences.isEnabled(hasNotch: screen.safeAreaInsets.top > 0) ? .on : .off
+  }
+
+  @objc private func toggleHover() {
+    guard leftPanel != nil, let screen = screenUnderPointer else { return }
+    let hasNotch = screen.safeAreaInsets.top > 0
+    hoverPreferences.setEnabled(!hoverPreferences.isEnabled(hasNotch: hasNotch), hasNotch: hasNotch)
+    if panelMode == .hover { close() }
+    rebuildHoverWindows()
+  }
+
+  func applicationDidChangeScreenParameters(_ notification: Notification) {
+    guard leftPanel != nil else { return }
+    if isOpen { close() }
+    rebuildHoverWindows()
+  }
+
+  private func rebuildHoverWindows() {
+    stopHoverTracking()
+    hoverWindows.forEach { $0.orderOut(nil) }
+    hoverWindows = NSScreen.screens.compactMap { screen in
+      guard hoverPreferences.isEnabled(hasNotch: screen.safeAreaInsets.top > 0) else { return nil }
+      let geometry = NotchGeometry(screen: screen)
+      let window = OrbitPanel.trackingWindow(frame: geometry.notchRect)
+      (window.contentView as? HoverTrackingView)?.onBoundary = { [weak self, weak window] point, entered in
+        guard let self else { return }
+        hover.pointerCrossedBoundary(at: point)
+        guard entered, !isOpen, geometry.notchRect.contains(point) else { return }
+        hover.enterNotch(geometry.notchRect) { [weak self, weak window] in
+          guard let self, let window, !isOpen else { return }
+          openOnHover(in: geometry, trackingWindow: window)
+        }
+      }
+      window.orderFrontRegardless()
+      return window
+    }
+  }
+
+  private func openOnHover(in geometry: NotchGeometry, trackingWindow: OrbitPanel) {
+    let interval = signposter.beginInterval("HoverPanelsVisible", id: signposter.makeSignpostID())
+    hover.beginHover(in: geometry)
+    expandedHoverWindow = (trackingWindow, geometry.notchRect)
+    // While the panels are visible, the same tracking area also spans their gap.
+    trackingWindow.setFrame(geometry.notchRect.union(geometry.gapRect), display: false)
+    open(.hover, in: geometry, hoverInterval: interval)
+  }
+
+  private func stopHoverTracking() {
+    hover.stop()
+    if let expandedHoverWindow {
+      expandedHoverWindow.window.setFrame(expandedHoverWindow.notch, display: false)
+      self.expandedHoverWindow = nil
+    }
   }
 }
