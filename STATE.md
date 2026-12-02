@@ -1,6 +1,6 @@
 # STATE
 
-_Last updated: 2026-12-03, process text (issue 34); fix-forward nearly done._
+_Last updated: 2026-12-02, process text (issue 34); fix-forward nearly done._
 
 ## Mode
 
@@ -18,7 +18,7 @@ _Last updated: 2026-12-03, process text (issue 34); fix-forward nearly done._
 - **Grill-me: done.** Q1–Q14 are settled; see `docs/research/grill-log.md`.
 - **`SPEC.md`: approved** (2026-12-01), with the review fixes applied.
 - **Phase 3 (verifiers before features): built and merged.**
-  - `features.json`: 89 entries, 11 `passes: true` on main (the ratchet itself reads the test log).
+  - `features.json`: 89 entries, 14 `passes: true` on main (the ratchet itself reads the test log).
   - ClipCore seam and harness: harness green; behaviour tests red by design.
   - Gate script, workload fixtures and draft budgets.
   - The empty-shell baseline: idle **13.09 MiB**, after use 14.47, peak 15.64, CPU 0.020 %, 0 wakeups/s (n=5). See `docs/research/orbit-shell-baseline.md`.
