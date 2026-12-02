@@ -33,6 +33,7 @@ struct PanelAdjacentWindowTests {
     #expect(afterDeletion.window.rows == initial.rows)
 
     let moved = try #require(initial[100]?.id)
+    _ = try store.writePlan(for: moved, mode: .normal)
     let touch = try store.copy([(T.orbitItemID, .text(moved.rawValue))], clock: clock).0
     #expect(touch == .ownWriteTouched(moved))
     let afterTouch = try store.panelDisplaySnapshot(.text, firstVisibleRow: 0, restoring: state)
