@@ -3,7 +3,7 @@ import GRDB
 
 /// Schema and connection setup. Every history read is keyset-paged (SPEC: DD-2).
 enum Schema {
-  static func makeQueue(at url: URL) throws -> DatabaseQueue {
+  static func makeQueue(at url: URL, blobs: BlobStore) throws -> DatabaseQueue {
     var config = Configuration()
     config.prepareDatabase { db in
       // No-op once tables exist; set before the first migration creates any (SPEC: F028).
@@ -12,11 +12,11 @@ enum Schema {
       try db.execute(sql: "PRAGMA foreign_keys = ON")
     }
     let queue = try DatabaseQueue(path: url.path, configuration: config)
-    try migrator.migrate(queue)
+    try migrator(blobs: blobs).migrate(queue)
     return queue
   }
 
-  static var migrator: DatabaseMigrator {
+  private static func migrator(blobs: BlobStore) -> DatabaseMigrator {
     var migrator = DatabaseMigrator()
     migrator.registerMigration("v1-items") { db in
       try db.execute(sql: """
@@ -84,6 +84,26 @@ enum Schema {
           ).map { (item: $0["pasteboardItem"] as Int, type: $0["type"] as String, data: $0["data"] as Data) }
           try db.execute(sql: "UPDATE item SET contentHash = ? WHERE id = ?", arguments: [ContentHash.of(reps), id])
         }
+      }
+    }
+    migrator.registerMigration("v4-representation-blobs") { db in
+      try db.execute(sql: """
+        ALTER TABLE representation ADD COLUMN blobHash TEXT;
+        CREATE INDEX representation_blob_hash ON representation(blobHash) WHERE blobHash IS NOT NULL;
+        """)
+      // Externalize existing large text and private types a row at a time.
+      // Files are reusable if SQLite rolls the migration back and it is retried.
+      var cursor: Int64 = 0
+      while let row = try Row.fetchOne(db, sql: """
+        SELECT rowid, data FROM representation WHERE rowid > ? AND length(data) > ? ORDER BY rowid LIMIT 1
+        """, arguments: [cursor, BlobStore.inlineLimit]) {
+        cursor = row["rowid"]
+        let data: Data = row["data"]
+        let staged = try blobs.stage(data)
+        defer { blobs.discard(staged) }
+        try blobs.publish(staged, data: data)
+        try db.execute(sql: "UPDATE representation SET data = ?, blobHash = ? WHERE rowid = ?",
+                       arguments: [Data(), staged.hash, cursor])
       }
     }
     return migrator
