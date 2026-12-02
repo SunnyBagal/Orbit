@@ -9,6 +9,8 @@ final class ImageGridLayout: NSCollectionViewLayout {
   static let columns = 3
   private let inset: CGFloat = 12
   private let gap: CGFloat = 8
+  private let headingHeight: CGFloat = 22
+  var headings: [Int] = []
 
   private var width: CGFloat { collectionView?.bounds.width ?? 0 }
   private var count: Int { collectionView?.numberOfItems(inSection: 0) ?? 0 }
@@ -16,20 +18,45 @@ final class ImageGridLayout: NSCollectionViewLayout {
   private var stride: CGFloat { side + gap }
 
   override var collectionViewContentSize: NSSize {
-    let rows = (count + Self.columns - 1) / Self.columns
-    return NSSize(width: width, height: rows == 0 ? 0 : 2 * inset + CGFloat(rows) * stride - gap)
+    NSSize(width: width, height: count == 0 ? 0 : frame(at: count - 1).maxY + inset)
   }
 
   func frame(at index: Int) -> NSRect {
-    NSRect(x: inset + CGFloat(index % Self.columns) * stride,
-           y: inset + CGFloat(index / Self.columns) * stride,
+    var start = 0
+    var top = inset
+    for heading in headings {
+      if index < heading { break }
+      top += CGFloat((heading - start + Self.columns - 1) / Self.columns) * stride
+      if index == heading {
+        return NSRect(x: inset, y: top, width: max(1, width - 2 * inset), height: headingHeight)
+      }
+      start = heading + 1
+      top += headingHeight + gap
+    }
+    let offset = index - start
+    return NSRect(x: inset + CGFloat(offset % Self.columns) * stride,
+           y: top + CGFloat(offset / Self.columns) * stride,
            width: side, height: side)
   }
 
   func items(in rect: NSRect) -> Range<Int> {
+    if !headings.isEmpty {
+      let first = bound { self.frame(at: $0).maxY > rect.minY }
+      return first..<max(first, bound { self.frame(at: $0).minY >= rect.maxY })
+    }
     let first = max(0, Int(floor((rect.minY - inset) / stride))) * Self.columns
     let stop = max(0, Int(ceil((rect.maxY - inset) / stride))) * Self.columns
     return min(first, count)..<min(max(first, stop), count)
+  }
+
+  private func bound(where matches: (Int) -> Bool) -> Int {
+    var lo = 0
+    var hi = count
+    while lo < hi {
+      let middle = (lo + hi) / 2
+      if matches(middle) { hi = middle } else { lo = middle + 1 }
+    }
+    return lo
   }
 
   override func layoutAttributesForElements(in rect: NSRect) -> [NSCollectionViewLayoutAttributes] {
@@ -82,10 +109,23 @@ final class ImageHistoryCollectionView: NSCollectionView {
   func cancelPress() { pressed = nil }
 }
 
+private final class ImageGridHeading: NSCollectionViewItem {
+  static let identifier = NSUserInterfaceItemIdentifier("image-search-heading")
+
+  override func loadView() {
+    let label = NSTextField(labelWithString: "")
+    label.textColor = .black
+    label.font = .systemFont(ofSize: 13, weight: .semibold)
+    view = label
+    textField = label
+  }
+}
+
 final class ImageGridItem: NSCollectionViewItem {
   static let identifier = NSUserInterfaceItemIdentifier("image-tile")
   private let thumbnail = NSImageView()
   private let placeholder = NSImageView()
+  private let badge = PinSlotBadge()
   private(set) var itemID: ItemID?
   var hasThumbnail: Bool { thumbnail.image != nil }
 
@@ -112,6 +152,7 @@ final class ImageGridItem: NSCollectionViewItem {
     placeholder.contentTintColor = NSColor.black.withAlphaComponent(0.8)
     placeholder.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(placeholder)
+    view.addSubview(badge)
     NSLayoutConstraint.activate([
       thumbnail.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
       thumbnail.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4),
@@ -119,12 +160,15 @@ final class ImageGridItem: NSCollectionViewItem {
       thumbnail.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -4),
       placeholder.centerXAnchor.constraint(equalTo: view.centerXAnchor),
       placeholder.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+      badge.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 6),
+      badge.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
     ])
   }
 
-  func show(_ row: PanelDisplayRow?) {
-    itemID = row?.id
-    view.setAccessibilityLabel(row?.title)
+  func show(id: ItemID?, title: String?, badge titleBadge: String? = nil) {
+    itemID = id
+    view.setAccessibilityLabel(title)
+    badge.show(titleBadge)
     showThumbnail(nil)
   }
 
@@ -135,7 +179,7 @@ final class ImageGridItem: NSCollectionViewItem {
 
   override func prepareForReuse() {
     super.prepareForReuse()
-    show(nil)
+    show(id: nil, title: nil)
   }
 }
 
@@ -146,8 +190,9 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
   private let layout = ImageGridLayout()
   private let emptyLabel = NSTextField(labelWithString: "No images")
   private let store: ClipStore
-  private var displayWindow: PanelDisplayWindow?
-  private var itemCount = 0
+  private let history: HistoryPanelRows
+  private var slots = QuickSlots()
+  private var itemCount: Int { history.count }
   private var selectedIndex: Int?
   private(set) var selectedItemID: ItemID?
   private var selectionActive = false
@@ -167,6 +212,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
 
   init(store: ClipStore) {
     self.store = store
+    history = HistoryPanelRows(store: store, panel: .images)
     super.init()
     thumbnails.totalCostLimit = 20 * 1_024 * 1_024
     collectionView.collectionViewLayout = layout
@@ -177,6 +223,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     collectionView.backgroundColors = [.clear]
     collectionView.autoresizingMask = [.width]
     collectionView.register(ImageGridItem.self, forItemWithIdentifier: ImageGridItem.identifier)
+    collectionView.register(ImageGridHeading.self, forItemWithIdentifier: ImageGridHeading.identifier)
     scrollView.documentView = collectionView
     scrollView.drawsBackground = false
     scrollView.hasVerticalScroller = true
@@ -200,31 +247,29 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     memoryPressure = pressure
   }
 
-  func reload() {
-    let state = PanelReloadState(selection: nil, firstVisible: nil, userHasMoved: false, viewportAtTop: true)
-    if let snapshot = try? store.panelDisplaySnapshot(.images, firstVisibleRow: 0, restoring: state) {
+  func reload(pins: PinHistoryProjection = PinHistoryProjection(), slots: QuickSlots = QuickSlots()) {
+    self.slots = slots
+    if let snapshot = try? history.reload(using: pins) {
       apply(snapshot, offset: 0)
     }
   }
 
-  func reloadAfterCapture(keepSelection: Bool) {
-    guard let displayWindow else { return }
+  func reloadAfterCapture(keepSelection: Bool, pins: PinHistoryProjection? = nil, slots: QuickSlots? = nil) {
+    if let slots { self.slots = slots }
     let visible = scrollView.contentView.documentVisibleRect
     let first = layout.items(in: visible).lowerBound
-    let state = PanelReloadState(selection: selectedItemID, firstVisible: displayWindow[first]?.id,
-                                 userHasMoved: keepSelection, viewportAtTop: visible.minY <= 0)
-    if let snapshot = try? store.panelDisplaySnapshot(
-      .images, firstVisibleRow: first, restoring: state, selectedRowHint: selectedIndex
+    if let snapshot = try? history.reload(
+      using: pins ?? history.projection, firstVisible: first, atTop: visible.minY <= 0,
+      preserving: keepSelection ? selectedItemID : nil, selectedRowHint: selectedIndex
     ) {
       apply(snapshot, offset: visible.minY <= 0 ? 0 : visible.minY - layout.frame(at: first).minY)
     }
   }
 
-  private func apply(_ snapshot: PanelDisplaySnapshot, offset: CGFloat) {
+  private func apply(_ snapshot: HistoryPanelRows.Restoration, offset: CGFloat) {
     applyingSnapshot = true
     defer { applyingSnapshot = false }
-    displayWindow = snapshot.window
-    itemCount = snapshot.totalRows
+    layout.headings = history.headings
     selectedIndex = snapshot.selectedRow
     selectedItemID = snapshot.selectedID
     attempted.removeAll()
@@ -243,30 +288,30 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     scheduleVisibleRefresh()
   }
 
-  func panelDidAppear() {
+  func panelDidAppear(waitingForHistory: Bool = false) {
     evictionTimer?.invalidate()
     evictionTimer = nil
     suspendedForPressure = false
     showing = true
-    guard itemCount > 0 else { return }
+    guard waitingForHistory || itemCount > 0 else { return }
     collectionView.layoutSubtreeIfNeeded()
     let ids = Set(visibleTiles().compactMap(\.itemID))
-    if !ids.isEmpty {
+    if waitingForHistory || !ids.isEmpty {
       initialThumbnails = (signposter.beginInterval("VisibleThumbnails", id: signposter.makeSignpostID()), ids)
     }
     refreshVisible()
   }
 
   func panelDidClose() {
-    guard showing || displayWindow != nil else { return }
+    guard showing || history.count > 0 else { return }
     showing = false
     initialThumbnails = nil
     thumbnailGeneration += 1
     attempted.removeAll()
     visibleTiles().forEach { $0.showThumbnail(nil) }
     collectionView.cancelPress()
-    displayWindow = nil
-    itemCount = 0
+    history.reset()
+    layout.headings = []
     selectedIndex = nil
     selectedItemID = nil
     emptyLabel.isHidden = true
@@ -298,9 +343,10 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
   }
 
   func moveSelection(by offset: Int) {
-    guard itemCount > 0 else { return }
-    let index = min(max(0, (selectedIndex ?? 0) + offset), itemCount - 1)
-    guard let id = displayWindow?[index]?.id ?? (try? store.panelDisplayID(.images, at: index)) else { return }
+    guard itemCount > 0, offset != 0 else { return }
+    var index = min(max(0, (selectedIndex ?? -1) + offset), itemCount - 1)
+    while layout.headings.contains(index) { index += offset }
+    guard let id = history.itemID(at: index) else { return }
     selectedIndex = index
     selectedItemID = id
     showSelection()
@@ -318,13 +364,22 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
 
   func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt path: IndexPath)
     -> NSCollectionViewItem {
+    let row = history.row(at: path.item)
+    if layout.headings.contains(path.item) {
+      let heading = collectionView.makeItem(withIdentifier: ImageGridHeading.identifier, for: path)
+      heading.textField?.stringValue = row?.title ?? ""
+      return heading
+    }
     let item = collectionView.makeItem(withIdentifier: ImageGridItem.identifier, for: path) as! ImageGridItem
-    let row = displayWindow?[path.item]
-    item.show(row)
+    item.show(id: row?.id, title: row?.title, badge: row?.id.flatMap(slots.badge(for:)))
     if !suspendedForPressure, let id = row?.id {
       item.showThumbnail(thumbnails.object(forKey: id.rawValue as NSString))
     }
     return item
+  }
+
+  func collectionView(_ collectionView: NSCollectionView, shouldSelectItemsAt paths: Set<IndexPath>) -> Set<IndexPath> {
+    paths.filter { !layout.headings.contains($0.item) }
   }
 
   func collectionView(_ collectionView: NSCollectionView, willDisplay item: NSCollectionViewItem,
@@ -358,12 +413,9 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
 
   private func refreshVisible() {
     refreshScheduled = false
-    guard showing, let current = displayWindow else { return }
+    guard showing else { return }
     let visible = layout.items(in: scrollView.contentView.documentVisibleRect)
-    if !visible.isEmpty, !current.covers(visible, totalRows: itemCount),
-       let updated = try? store.panelDisplayRows(.images, startingAt: PanelDisplayWindow.start(near: visible.lowerBound),
-                                                 neighboring: current) {
-      displayWindow = updated
+    if history.refreshVisible(visible) {
       collectionView.reloadItems(at: Set(visible.map { IndexPath(item: $0, section: 0) }))
       collectionView.layoutSubtreeIfNeeded()
     }
@@ -376,10 +428,14 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
         tile.showThumbnail(cached)
       }
     }
-    if let initial = initialThumbnails {
+    if var initial = initialThumbnails {
+      if initial.ids.isEmpty, !ids.isEmpty {
+        initial.ids = ids
+        initialThumbnails = initial
+      }
       if !initial.ids.isSubset(of: ids) {
         initialThumbnails = nil
-      } else if initial.ids.isSubset(of: Set(tiles.filter(\.hasThumbnail).compactMap(\.itemID))) {
+      } else if !initial.ids.isEmpty, initial.ids.isSubset(of: Set(tiles.filter(\.hasThumbnail).compactMap(\.itemID))) {
         signposter.endInterval("VisibleThumbnails", initial.state)
         initialThumbnails = nil
       }

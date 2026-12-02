@@ -125,6 +125,7 @@ private final class PanelSurface: NSView {
 
 final class HistoryCell: NSTableCellView {
   var itemID: ItemID?
+  let badge = PinSlotBadge()
 }
 
 /// Table that turns Return / Esc into actions and leaves arrows to NSTableView.
@@ -132,6 +133,7 @@ final class HistoryTableView: NSTableView {
   var onActivate: ((NSEvent.ModifierFlags) -> Void)?
   var onCancel: (() -> Void)?
   var onNavigate: ((Int) -> Bool)?
+  var onPins: ((PinShortcuts.Action) -> Void)?
   fileprivate private(set) var pressedItem: (id: ItemID, flags: NSEvent.ModifierFlags)?
 
   override func mouseDown(with event: NSEvent) {
@@ -149,6 +151,10 @@ final class HistoryTableView: NSTableView {
 
   override func keyDown(with event: NSEvent) {
     let key = Int(event.keyCode)
+    if let action = PinShortcuts.action(key, event.charactersIgnoringModifiers, event.modifierFlags) {
+      if !event.isARepeat { onPins?(action) }
+      return
+    }
     if onNavigate?(key) == true { return }
     switch key {
     case 36, 76: onActivate?(event.modifierFlags.intersection(.deviceIndependentFlagsMask))  // Return, Enter
@@ -163,9 +169,8 @@ final class HistoryTableView: NSTableView {
 final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
   let table = HistoryTableView()
   let scrollView = NSScrollView()
-  private let store: ClipStore
-  private var displayWindow: PanelDisplayWindow?
-  private var rowCount = 0
+  private let history: HistoryPanelRows
+  private var slots = QuickSlots()
   private var selectedID: ItemID?
   /// The user chose a row (arrow keys, hotkey again, click) since the panel opened.
   private(set) var userHasMoved = false
@@ -177,7 +182,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   var onReturn: ((NSEvent.ModifierFlags) -> Void)?
 
   init(store: ClipStore) {
-    self.store = store
+    history = HistoryPanelRows(store: store, panel: .text)
     super.init()
     let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("title"))
     table.addTableColumn(column)
@@ -205,80 +210,77 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     )
   }
 
-  func reload() {
+  func reload(pins: PinHistoryProjection = PinHistoryProjection(), slots: QuickSlots = QuickSlots()) {
     userHasMoved = false
-    let state = PanelReloadState(selection: nil, firstVisible: nil, userHasMoved: false, viewportAtTop: true)
-    guard let snapshot = try? store.panelDisplaySnapshot(.text, firstVisibleRow: 0, restoring: state) else {
+    self.slots = slots
+    guard let snapshot = try? history.reload(using: pins) else {
       releaseWindow()
       return
     }
     apply(snapshot, offset: 0)
   }
 
-  func reloadAfterCapture(keepSelection: Bool = false) {
-    guard let displayWindow else { return }
+  func reloadAfterCapture(keepSelection: Bool = false, pins: PinHistoryProjection? = nil, slots: QuickSlots? = nil) {
+    if let slots { self.slots = slots }
     let visible = scrollView.contentView.documentVisibleRect
     let firstRow = visibleRows()?.lowerBound ?? 0
-    let anchor = displayWindow[firstRow]?.id
-    let state = PanelReloadState(
-      selection: selectedID, firstVisible: anchor, userHasMoved: userHasMoved || keepSelection,
-      viewportAtTop: visible.minY <= 0
-    )
-    let offset = rowCount == 0 ? 0 : visible.minY - table.rect(ofRow: firstRow).minY
-    guard let snapshot = try? store.panelDisplaySnapshot(
-      .text, firstVisibleRow: firstRow, restoring: state, selectedRowHint: table.selectedRow
+    let offset = history.count == 0 ? 0 : visible.minY - table.rect(ofRow: firstRow).minY
+    guard let snapshot = try? history.reload(
+      using: pins ?? history.projection, firstVisible: firstRow, atTop: visible.minY <= 0,
+      preserving: userHasMoved || keepSelection ? selectedID : nil, selectedRowHint: table.selectedRow
     ) else {
       return
     }
     apply(snapshot, offset: offset)
   }
 
-  private func apply(_ snapshot: PanelDisplaySnapshot, offset: CGFloat) {
+  private func apply(_ snapshot: HistoryPanelRows.Restoration, offset: CGFloat) {
     applyingSnapshot = true
     defer { applyingSnapshot = false }
-    displayWindow = snapshot.window
-    rowCount = snapshot.totalRows
     selectedID = snapshot.selectedID
 
+    table.allowsEmptySelection = snapshot.selectedRow == nil
     table.reloadData()
     if let row = snapshot.selectedRow {
       table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+    } else {
+      table.deselectAll(nil)
     }
     table.layoutSubtreeIfNeeded()
 
     let clip = scrollView.contentView
     var bounds = clip.bounds
-    bounds.origin.y = rowCount == 0 ? 0 : table.rect(ofRow: snapshot.firstVisibleRow).minY + offset
+    bounds.origin.y = history.count == 0 ? 0 : table.rect(ofRow: snapshot.firstVisibleRow).minY + offset
     clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
     scrollView.reflectScrolledClipView(clip)
   }
 
   func releaseWindow() {
-    guard displayWindow != nil else { return }
     applyingSnapshot = true
     defer { applyingSnapshot = false }
-    displayWindow = nil
-    rowCount = 0
+    history.reset()
     selectedID = nil
     table.reloadData()
   }
 
   func moveSelectionDown() {
-    guard rowCount > 0 else { return }
-    let row = min(table.selectedRow + 1, rowCount - 1)
+    guard history.count > 0 else { return }
+    var row = min(table.selectedRow + 1, history.count - 1)
+    while history.headings.contains(row) { row += 1 }
+    guard row < history.count else { return }
     table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
     table.scrollRowToVisible(row)
   }
 
   func tableViewSelectionDidChange(_ notification: Notification) {
-    guard !applyingSnapshot, displayWindow != nil, (0..<rowCount).contains(table.selectedRow) else { return }
+    guard !applyingSnapshot, (0..<history.count).contains(table.selectedRow) else { return }
     userHasMoved = true
     let row = table.selectedRow
-    selectedID = displayWindow?[row]?.id ?? (try? store.panelDisplayID(.text, at: row))
+    selectedID = history.itemID(at: row)
   }
 
   @objc private func boundsDidChange(_ notification: Notification) {
-    guard !applyingSnapshot, displayWindow != nil, !scrollRefreshScheduled else { return }
+    guard !applyingSnapshot, history.count > 0, !scrollRefreshScheduled else { return }
     scrollRefreshScheduled = true
     // A bounds notification can arrive during table layout. Refresh on the next
     // run-loop turn, including while a scrollbar is tracking.
@@ -289,20 +291,14 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
 
   private func visibleRows() -> Range<Int>? {
     let range = table.rows(in: scrollView.contentView.documentVisibleRect)
-    guard range.length > 0, (0..<rowCount).contains(range.location) else { return nil }
-    return range.location..<min(NSMaxRange(range), rowCount)
+    guard range.length > 0, (0..<history.count).contains(range.location) else { return nil }
+    return range.location..<min(NSMaxRange(range), history.count)
   }
 
   private func refreshVisibleWindow() {
     scrollRefreshScheduled = false
-    guard let current = displayWindow, let visible = visibleRows(),
-          !current.covers(visible, totalRows: rowCount) else { return }
-    let start = PanelDisplayWindow.start(near: visible.lowerBound)
-    guard let updated = try? store.panelDisplayRows(.text, startingAt: start, neighboring: current) else { return }
-    displayWindow = updated
-    let end = min(updated.range.upperBound, rowCount)
-    guard start < end else { return }
-    table.reloadData(forRowIndexes: IndexSet(integersIn: start..<end), columnIndexes: IndexSet(integer: 0))
+    guard let visible = visibleRows(), history.refreshVisible(visible) else { return }
+    table.reloadData(forRowIndexes: IndexSet(integersIn: visible), columnIndexes: IndexSet(integer: 0))
   }
 
   @objc private func clicked() {
@@ -313,10 +309,14 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   /// The selected item now. A waiting Return reads it when it runs, not when it was pressed.
   var selectedItemID: ItemID? { selectedID }
 
-  func numberOfRows(in tableView: NSTableView) -> Int { rowCount }
+  func numberOfRows(in tableView: NSTableView) -> Int { history.count }
+
+  func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool { history.headings.contains(row) }
+
+  func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { !history.headings.contains(row) }
 
   func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-    guard let item = displayWindow?[row] else { return nil }
+    guard let item = history.row(at: row) else { return nil }
     let id = NSUserInterfaceItemIdentifier("row")
     let cell = tableView.makeView(withIdentifier: id, owner: nil) as? HistoryCell ?? {
       let cell = HistoryCell()
@@ -328,15 +328,20 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
       field.font = .systemFont(ofSize: 13, weight: .medium)
       field.translatesAutoresizingMaskIntoConstraints = false
       cell.addSubview(field)
+      cell.addSubview(cell.badge)
       cell.textField = field
       NSLayoutConstraint.activate([
-        field.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 14),
+        cell.badge.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 14),
+        cell.badge.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+        field.leadingAnchor.constraint(equalTo: cell.badge.trailingAnchor, constant: 4),
         field.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -14),
         field.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
       ])
       return cell
     }()
     cell.itemID = item.id
+    cell.badge.show(item.id.flatMap(slots.badge(for:)))
+    cell.textField?.font = .systemFont(ofSize: 13, weight: item.id == nil ? .semibold : .medium)
     // One line: collapse newlines and tabs so rows stay fixed-height.
     cell.textField?.stringValue = item.title
       .replacingOccurrences(of: "\n", with: " ⏎ ")

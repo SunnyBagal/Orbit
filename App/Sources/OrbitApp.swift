@@ -30,6 +30,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var capture: CaptureService?
   private var textList: TextListController?
   private var imageGrid: ImageGridController?
+  private var pinsSnapshot: PinsPanelSnapshot?
+  private var pinsTask: Task<Void, Never>?
+  private var pinsCacheValid = false
+  private var historyApplied = false
   private var activePanel: Panel = .text
   private var chosePanel = false
   private var hotkey: Hotkey?
@@ -91,6 +95,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     list.onReturn = { [weak self] flags in self?.returnPressed(flags) }
     list.table.onCancel = { [weak self] in self?.close() }
     list.table.onNavigate = { [weak self] key in self?.navigate(key) ?? false }
+    list.table.onPins = { [weak self] action in self?.handlePins(action) }
     textList = list
     right.onResignKey = { [weak self] in
       if self?.panelMode == .keyboard { self?.close() }
@@ -110,10 +115,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     let capture = CaptureService(store: store)
     capture.onChange = { [weak self] in
-      guard let self, isOpen else { return }
-      textList?.reloadAfterCapture(keepSelection: chosePanel && activePanel == .text)
-      imageGrid?.reloadAfterCapture(keepSelection: chosePanel && activePanel == .images)
-      selectNewestPanelIfNeeded()
+      guard let self else { return }
+      if isOpen { refreshPins() }
+      else {
+        pinsCacheValid = false
+        pinsTask?.cancel()
+      }
     }
     // The capture a Return was waiting for failed: paste nothing, beep, keep the panel open.
     capture.onWaitingReturnDropped = { [weak self] in
@@ -122,6 +129,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     capture.start()
     self.capture = capture
+    refreshPins()
 
     hotkey = Hotkey { [weak self] in self?.hotkeyPressed() }
     if !AXIsProcessTrusted() { Paster.requestAccessibilityIfNeeded() }
@@ -152,14 +160,14 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     leftPanel?.setFrame(geometry.leftPanelRect, display: false)
     rightPanel?.setFrame(geometry.rightPanelRect, display: false)
     chosePanel = false
-    textList?.reload()
-    imageGrid?.reload()
-    selectNewestPanelIfNeeded()
+    historyApplied = false
+    if pinsCacheValid, let pinsSnapshot { applyPins(pinsSnapshot) }
+    else { refreshPins() }
     leftPanel?.orderFrontRegardless()
     if mode == .keyboard { enterKeyboardMode() }
     else { rightPanel?.orderFrontRegardless() }
     if let hoverInterval { signposter.endInterval("HoverPanelsVisible", hoverInterval) }
-    imageGrid?.panelDidAppear()
+    imageGrid?.panelDidAppear(waitingForHistory: !historyApplied)
   }
 
   private func enterKeyboardMode() {
@@ -172,14 +180,73 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func selectNewestPanelIfNeeded() {
-    guard !chosePanel, textList?.userHasMoved != true, let store else { return }
-    let image = imageGrid?.selectedItemID.flatMap { try? store.summary($0) }
-    let text = textList?.selectedItemID.flatMap { try? store.summary($0) }
-    if let image {
-      let imageIsNewest = text.map { (image.lastCopiedAt, image.id.rawValue) > ($0.lastCopiedAt, $0.id.rawValue) } ?? true
-      selectPanel(imageIsNewest ? .images : .text)
+    guard !chosePanel, textList?.userHasMoved != true else { return }
+    selectPanel(pinsSnapshot?.initialPanel ?? .text)
+  }
+
+  private func refreshPins() {
+    guard let store else { return }
+    pinsCacheValid = false
+    pinsTask?.cancel()
+    let previous = pinsSnapshot
+    pinsTask = Task.detached(priority: .userInitiated) { [weak self] in
+      var snapshot: PinsPanelSnapshot?
+      for _ in 0..<2 where !Task.isCancelled {
+        if let loaded = try? PinsPanelSnapshot(store: store, previous: previous) {
+          snapshot = loaded
+          break
+        }
+      }
+      guard !Task.isCancelled, let snapshot else { return }
+      await MainActor.run {
+        guard let self, !Task.isCancelled else { return }
+        self.pinsSnapshot = snapshot
+        self.pinsCacheValid = true
+        if self.isOpen { self.applyPins(snapshot) }
+      }
+    }
+  }
+
+  private func applyPins(_ snapshot: PinsPanelSnapshot) {
+    if historyApplied {
+      textList?.reloadAfterCapture(keepSelection: chosePanel && activePanel == .text,
+                                   pins: snapshot.text, slots: snapshot.slots)
+      imageGrid?.reloadAfterCapture(keepSelection: chosePanel && activePanel == .images,
+                                    pins: snapshot.images, slots: snapshot.slots)
     } else {
-      selectPanel(.text)
+      textList?.reload(pins: snapshot.text, slots: snapshot.slots)
+      imageGrid?.reload(pins: snapshot.images, slots: snapshot.slots)
+      historyApplied = true
+    }
+    selectNewestPanelIfNeeded()
+  }
+
+  private var selectedItemID: ItemID? {
+    activePanel == .images ? imageGrid?.selectedItemID : textList?.selectedItemID
+  }
+
+  private func handlePins(_ action: PinShortcuts.Action) {
+    guard let store else { return }
+    if case .slot(let number) = action {
+      if let id = pinsSnapshot?.slots.item(at: number), (try? store.summary(id).isPinned) == false {
+        activate(id, flags: [])
+      }
+      return
+    }
+    guard let id = selectedItemID else { return }
+    do {
+      switch action {
+      case .toggle:
+        if try store.summary(id).isPinned { try store.unpin(id) }
+        else { try store.pin(id) }
+      case .move(let offset): try store.movePin(id, by: offset)
+      case .delete: try store.delete(id)
+      case .slot: return
+      }
+      chosePanel = true
+      refreshPins()
+    } catch {
+      NSSound.beep()
     }
   }
 
@@ -206,6 +273,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private func close() {
     panelMode = nil
+    historyApplied = false
     stopHoverTracking()
     returnWaitTimer?.invalidate()
     capture?.gate.cancelWaiting()  // Esc or closing never pastes later
@@ -226,7 +294,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let decision = capture.gate.returnPressed(userHasMoved: chosePanel || list.userHasMoved) { [weak self] in
       guard let self else { return }
       returnWaitTimer?.invalidate()
-      let id = activePanel == .images ? imageGrid?.selectedItemID : textList?.selectedItemID
+      let id = chosePanel || list.userHasMoved ? selectedItemID : (try? store?.initialSelection()?.id)
       if let id { activate(id, flags: flags) }
     }
     guard decision == .waiting else { return }
