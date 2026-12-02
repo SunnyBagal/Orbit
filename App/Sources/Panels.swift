@@ -29,29 +29,74 @@ struct NotchGeometry {
 /// previous app stays frontmost while Orbit takes the keystrokes.
 final class OrbitPanel: NSPanel {
   var onResignKey: (() -> Void)?
-  override var canBecomeKey: Bool { true }
+  private var acceptsKeyboard = true
+  override var canBecomeKey: Bool { acceptsKeyboard }
   override var canBecomeMain: Bool { false }
   override func resignKey() {
     super.resignKey()
     onResignKey?()
   }
 
-  static func make(frame: NSRect, color: NSColor) -> OrbitPanel {
+  static func make(frame: NSRect, color: NSColor, grain: UInt8, acceptsKeyboard: Bool = true) -> OrbitPanel {
     let panel = OrbitPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    panel.acceptsKeyboard = acceptsKeyboard
     panel.isOpaque = false
+    panel.hasShadow = false
     panel.backgroundColor = .clear
     panel.level = .statusBar
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     panel.hidesOnDeactivate = false
     panel.isMovable = false
-    let content = NSView(frame: NSRect(origin: .zero, size: frame.size))
+    let content = PanelSurface(frame: NSRect(origin: .zero, size: frame.size), fill: color, grain: grain)
     content.wantsLayer = true
-    content.layer?.backgroundColor = color.cgColor
     content.layer?.cornerRadius = 20
     content.layer?.cornerCurve = .continuous
     content.layer?.masksToBounds = true
     panel.contentView = content
     return panel
+  }
+}
+
+/// A tiny deterministic tile drawn over an opaque fill, shared by light and dark appearance.
+private final class PanelSurface: NSView {
+  private let fill: NSColor
+  private let pattern: NSColor?
+
+  init(frame: NSRect, fill: NSColor, grain: UInt8) {
+    self.fill = fill
+    pattern = Self.noiseTile(grain: grain).map { NSColor(patternImage: $0) }
+    super.init(frame: frame)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func draw(_ dirtyRect: NSRect) {
+    fill.setFill()
+    dirtyRect.fill()
+    pattern?.setFill()
+    if pattern != nil { dirtyRect.fill() }
+  }
+
+  private static func noiseTile(grain: UInt8) -> NSImage? {
+    let side = 64
+    var pixels = [UInt8](repeating: 0, count: side * side * 4)
+    var state: UInt32 = 0x1585B2D3
+    for offset in stride(from: 0, to: pixels.count, by: 4) {
+      state = state &* 1_664_525 &+ 1_013_904_223
+      let alpha = UInt8((state >> 24) % UInt32(grain + 1))
+      let channel = state & 0x8000 == 0 ? alpha : 0
+      pixels[offset] = channel
+      pixels[offset + 1] = channel
+      pixels[offset + 2] = channel
+      pixels[offset + 3] = alpha
+    }
+    guard let provider = CGDataProvider(data: Data(pixels) as CFData),
+          let image = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    else { return nil }
+    return NSImage(cgImage: image, size: NSSize(width: side, height: side))
   }
 }
 
@@ -63,6 +108,7 @@ final class HistoryCell: NSTableCellView {
 final class HistoryTableView: NSTableView {
   var onActivate: ((NSEvent.ModifierFlags) -> Void)?
   var onCancel: (() -> Void)?
+  var onNavigate: ((Int) -> Bool)?
   fileprivate private(set) var pressedItem: (id: ItemID, flags: NSEvent.ModifierFlags)?
 
   override func mouseDown(with event: NSEvent) {
@@ -79,7 +125,9 @@ final class HistoryTableView: NSTableView {
   }
 
   override func keyDown(with event: NSEvent) {
-    switch Int(event.keyCode) {
+    let key = Int(event.keyCode)
+    if onNavigate?(key) == true { return }
+    switch key {
     case 36, 76: onActivate?(event.modifierFlags.intersection(.deviceIndependentFlagsMask))  // Return, Enter
     case 53: onCancel?()  // Esc
     default: super.keyDown(with: event)
@@ -111,7 +159,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("title"))
     table.addTableColumn(column)
     table.headerView = nil
-    table.rowHeight = 28
+    table.rowHeight = 32
     table.usesAutomaticRowHeights = false
     table.allowsMultipleSelection = false  // ⌘/⇧-click keep their meaning (review fix 6)
     table.allowsEmptySelection = false
@@ -144,13 +192,13 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     apply(snapshot, offset: 0)
   }
 
-  func reloadAfterCapture() {
+  func reloadAfterCapture(keepSelection: Bool = false) {
     guard let displayWindow else { return }
     let visible = scrollView.contentView.documentVisibleRect
     let firstRow = visibleRows()?.lowerBound ?? 0
     let anchor = displayWindow[firstRow]?.id
     let state = PanelReloadState(
-      selection: selectedID, firstVisible: anchor, userHasMoved: userHasMoved,
+      selection: selectedID, firstVisible: anchor, userHasMoved: userHasMoved || keepSelection,
       viewportAtTop: visible.minY <= 0
     )
     let offset = rowCount == 0 ? 0 : visible.minY - table.rect(ofRow: firstRow).minY
