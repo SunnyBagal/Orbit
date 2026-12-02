@@ -142,18 +142,31 @@ struct DedupCoreTests {
     #expect(dropped.allSatisfy { $0.byteCount == nil })
   }
 
-  @Test("image and file-URL types aren't stored as unknown types (they have their own slices)")
+  @Test("PNG and file URLs are stored as an image and a reference, outside the unknown-type caps")
   func imagesAndFileURLsAreNotUnknown() throws {
     let store = try freshStore()
+    let png = Synthetic.image(width: 96, height: 64, format: .png, seed: 1)
+    let tiff = Synthetic.image(width: 96, height: 64, format: .tiff, seed: 1)
+    let fileURL = Synthetic.fileURL("/tmp/orbit-synthetic/image-reference")
     let (outcome, snapshot) = try store.copy([
-      (T.plainText, .text("caption")),
-      (T.png, .bytes(Synthetic.bytes(count: 64, seed: 1))),
-      (T.tiff, .bytes(Synthetic.bytes(count: 64, seed: 2))),
-      (T.fileURL, .bytes(Data("file:///tmp/x".utf8))),
+      (T.tiff, .lazy(delay: 0, tiff)),
+      (T.png, .bytes(png)),
+      (T.fileURL, .bytes(fileURL)),
     ], clock: clock)
     let id = try #require(outcome.itemID)
-    #expect(snapshot.readTypes == [T.plainText])
-    #expect(try store.representations(id).map(\.type) == [T.plainText])
+    #expect(outcome == .stored(id))
+    #expect(snapshot.readTypes == [T.png, T.fileURL])
+    #expect(try store.summary(id).panel == .images)
+    let representations = try store.representations(id)
+    #expect(representations.count == 2)
+    #expect(representations.contains(Representation(type: T.png, data: png)))
+    #expect(representations.contains(Representation(type: T.fileURL, data: fileURL)))
+    #expect(try store.lastDroppedRepresentations().isEmpty)
+
+    let plan = try store.writePlan(for: id, mode: .normal)
+    #expect(plan.items.count == 2)
+    #expect(plan.items.first?[T.png] == .data(png))
+    #expect(plan.items.last == [T.fileURL: .data(fileURL)])
   }
 
   @Test("markers are never stored as representations")
