@@ -12,7 +12,10 @@ Checks:
    pr_base and the checked-out merge tree HEAD.
 4. Every changed path in both diffs must:
    - have a normal status (A, M, D; never T type-change or unknown status),
-   - live under docs/ or end in .md (no code or test reads any .md file today),
+   - live under docs/ or be a .md file at the repository root only (never a .md
+     in scripts/, Packages/, App/, AcceptanceTests/, bench/, .claude/, or any
+     other subdirectory; if code or tests ever read files under docs/ or root
+     .md files, this rule must be narrowed with them),
    - not be a symlink (120000) or submodule (160000), nor sit under one, in either
      the base or head tree.
 5. Main's guard (--list-protected) must report zero protected paths (which also
@@ -42,9 +45,14 @@ def decode(raw: bytes) -> str:
 
 
 def is_doc_path(path: str) -> bool:
-    if not path or path.startswith("/") or ".." in path.split("/"):
+    if not path or path.startswith("/") or "\\" in path:
         return False
-    return path.startswith("docs/") or path.lower().endswith(".md")
+    parts = path.split("/")
+    if any(p in ("", ".", "..") for p in parts):
+        return False
+    if parts[0] == "docs" and len(parts) >= 2:
+        return True
+    return len(parts) == 1 and len(path) > 3 and path.lower().endswith(".md")
 
 
 def has_symlink_or_submodule(ref: str, path: str) -> bool:
