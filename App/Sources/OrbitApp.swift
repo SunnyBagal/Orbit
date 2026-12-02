@@ -1,12 +1,7 @@
 import AppKit
+import Carbon.HIToolbox
 import ClipCore
 import os
-
-// Walking skeleton (PR: feature/walking-skeleton):
-// plain-text capture → ClipCore storage → paged text list → hotkey ⌃⌘V opens the
-// panels in keyboard mode → Return/click pastes into the previous app, which stays
-// frontmost (no activation, no focus-return delay).
-// Not yet: hover mode, images, search, pins, settings, adaptive poll (later slices).
 
 @main
 @MainActor
@@ -27,6 +22,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
   private var store: ClipStore?
   private var capture: CaptureService?
   private var textList: TextListController?
+  private var imageGrid: ImageGridController?
+  private var activePanel: Panel = .text
+  private var chosePanel = false
   private var hotkey: Hotkey?
   /// Limit for a Return that waits on a capture (user story 28).
   private var returnWaitTimer: Timer?
@@ -55,9 +53,25 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
     guard let screen = NSScreen.screens.first(where: { $0.safeAreaInsets.top > 0 }) ?? NSScreen.main else { return }
     let geometry = NotchGeometry(screen: screen)
     hoverWindow = makeHoverWindow(frame: geometry.notchRect)
-    leftPanel = OrbitPanel.make(frame: geometry.leftPanelRect, color: NSColor(srgbRed: 0.85, green: 0.20, blue: 0.18, alpha: 1))
-    let right = OrbitPanel.make(frame: geometry.rightPanelRect, color: NSColor(srgbRed: 0.35, green: 0.62, blue: 0.95, alpha: 1))
+    let left = OrbitPanel.make(
+      frame: geometry.leftPanelRect,
+      color: NSColor(srgbRed: 238 / 255, green: 91 / 255, blue: 83 / 255, alpha: 1),
+      grain: 9, acceptsKeyboard: false
+    )
+    let right = OrbitPanel.make(
+      frame: geometry.rightPanelRect,
+      color: NSColor(srgbRed: 98 / 255, green: 164 / 255, blue: 245 / 255, alpha: 1),
+      grain: 13
+    )
+    leftPanel = left
     rightPanel = right
+
+    let grid = ImageGridController(store: store)
+    grid.scrollView.frame = left.contentView!.bounds
+    grid.scrollView.autoresizingMask = [.width, .height]
+    left.contentView?.addSubview(grid.scrollView)
+    grid.collectionView.onActivate = { [weak self] id, flags in self?.activate(id, flags: flags) }
+    imageGrid = grid
 
     let list = TextListController(store: store)
     list.scrollView.frame = right.contentView!.bounds.insetBy(dx: 8, dy: 12)
@@ -66,11 +80,17 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
     list.onActivate = { [weak self] id, flags in self?.activate(id, flags: flags) }
     list.onReturn = { [weak self] flags in self?.returnPressed(flags) }
     list.table.onCancel = { [weak self] in self?.close() }
+    list.table.onNavigate = { [weak self] key in self?.navigate(key) ?? false }
     textList = list
     right.onResignKey = { [weak self] in self?.close() }  // click outside closes
 
     let capture = CaptureService(store: store)
-    capture.onChange = { [weak self] in if self?.isOpen == true { self?.textList?.reloadAfterCapture() } }
+    capture.onChange = { [weak self] in
+      guard let self, isOpen else { return }
+      textList?.reloadAfterCapture(keepSelection: chosePanel && activePanel == .text)
+      imageGrid?.reloadAfterCapture(keepSelection: chosePanel && activePanel == .images)
+      selectNewestPanelIfNeeded()
+    }
     // The capture a Return was waiting for failed: paste nothing, beep, keep the panel open.
     capture.onWaitingReturnDropped = { [weak self] in
       self?.returnWaitTimer?.invalidate()
@@ -91,22 +111,64 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
 
   /// Hotkey: open in keyboard mode, or move the selection down if already open (review fix 1).
   private func hotkeyPressed() {
-    if isOpen { textList?.moveSelectionDown(); return }
-    open()
+    if isOpen {
+      chosePanel = true
+      if activePanel == .images { imageGrid?.moveSelection(by: 1) }
+      else { textList?.moveSelectionDown() }
+    } else {
+      open()
+    }
   }
 
   private func open() {
     capture?.captureNow()  // a copy made just before the hotkey is captured now, not at the next poll
+    chosePanel = false
     textList?.reload()
+    imageGrid?.reload()
+    selectNewestPanelIfNeeded()
     leftPanel?.orderFrontRegardless()
     rightPanel?.makeKeyAndOrderFront(nil)  // key without activating Orbit (non-activating panel)
     if let table = textList?.table { rightPanel?.makeFirstResponder(table) }
+    imageGrid?.panelDidAppear()
+  }
+
+  private func selectNewestPanelIfNeeded() {
+    guard !chosePanel, textList?.userHasMoved != true, let store else { return }
+    let image = imageGrid?.selectedItemID.flatMap { try? store.summary($0) }
+    let text = textList?.selectedItemID.flatMap { try? store.summary($0) }
+    if let image {
+      let imageIsNewest = text.map { (image.lastCopiedAt, image.id.rawValue) > ($0.lastCopiedAt, $0.id.rawValue) } ?? true
+      selectPanel(imageIsNewest ? .images : .text)
+    } else {
+      selectPanel(.text)
+    }
+  }
+
+  private func selectPanel(_ panel: Panel) {
+    activePanel = panel
+    imageGrid?.setSelectionActive(panel == .images)
+    textList?.table.selectionHighlightStyle = panel == .text ? .regular : .none
+  }
+
+  private func navigate(_ key: Int) -> Bool {
+    switch key {
+    case kVK_LeftArrow, kVK_RightArrow:
+      chosePanel = true
+      selectPanel(key == kVK_LeftArrow ? .images : .text)
+    case kVK_UpArrow where activePanel == .images, kVK_DownArrow where activePanel == .images:
+      chosePanel = true
+      imageGrid?.moveSelection(by: key == kVK_UpArrow ? -1 : 1)
+    default:
+      return false
+    }
+    return true
   }
 
   private func close() {
     returnWaitTimer?.invalidate()
     capture?.gate.cancelWaiting()  // Esc or closing never pastes later
     textList?.releaseWindow()
+    imageGrid?.panelDidClose()
     leftPanel?.orderOut(nil)
     rightPanel?.orderOut(nil)
   }
@@ -118,10 +180,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
   private func returnPressed(_ flags: NSEvent.ModifierFlags) {
     guard let capture, let list = textList else { return }
     returnWaitTimer?.invalidate()
-    let decision = capture.gate.returnPressed(userHasMoved: list.userHasMoved) { [weak self] in
-      self?.returnWaitTimer?.invalidate()
-      guard let id = self?.textList?.selectedItemID else { return }
-      self?.activate(id, flags: flags)
+    let decision = capture.gate.returnPressed(userHasMoved: chosePanel || list.userHasMoved) { [weak self] in
+      guard let self else { return }
+      returnWaitTimer?.invalidate()
+      let id = activePanel == .images ? imageGrid?.selectedItemID : textList?.selectedItemID
+      if let id { activate(id, flags: flags) }
     }
     guard decision == .waiting else { return }
     let timer = Timer(timeInterval: Self.returnWaitLimit, repeats: false) { [weak self] _ in

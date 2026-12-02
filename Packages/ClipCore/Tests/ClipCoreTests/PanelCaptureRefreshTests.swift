@@ -42,6 +42,7 @@ struct PanelCaptureRefreshTests {
       readPage: { cursor in
         pageReads += 1
         if pageReads == 2 {
+          _ = try store.writePlan(for: chosen, mode: .normal)
           let moved = try store.copy([(T.orbitItemID, .text(chosen.rawValue))], clock: clock).0
           #expect(moved == .ownWriteTouched(chosen))
         }
