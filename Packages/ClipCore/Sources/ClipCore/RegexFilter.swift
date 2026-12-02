@@ -16,11 +16,13 @@ final class RegexFilter: @unchecked Sendable {
     var status: RegexRuleStatus
   }
 
+  private let symbols: ICURegex.Symbols?
   private let lock = NSLock()
   private var orderedPatterns: [String] = []
   private var entries: [String: Entry] = [:]
 
-  init(rules: [String] = []) {
+  init(rules: [String] = [], symbols: ICURegex.Symbols? = ICURegex.defaultSymbols) {
+    self.symbols = symbols
     update(rules: rules)
   }
 
@@ -38,7 +40,7 @@ final class RegexFilter: @unchecked Sendable {
         if let existing = entries[pattern] {
           // Preserve compiled pattern and any .tooSlow flag across unrelated settings updates.
           newEntries[pattern] = existing
-        } else if let compiled = CompiledPattern(pattern: pattern) {
+        } else if let symbols, let compiled = CompiledPattern(pattern: pattern, symbols: symbols) {
           newEntries[pattern] = Entry(compiled: compiled, status: .ok)
         } else {
           newEntries[pattern] = Entry(compiled: nil, status: .invalid)
@@ -58,11 +60,17 @@ final class RegexFilter: @unchecked Sendable {
   /// Never logs matched text or patterns.
   func evaluate(plainTexts: [String]) -> SkipReason? {
     guard !plainTexts.isEmpty else { return nil }
-    let snapshot: [(pattern: String, compiled: CompiledPattern)] = lock.withLock {
-      orderedPatterns.compactMap { pattern in
+    let (hasRules, snapshot): (Bool, [(pattern: String, compiled: CompiledPattern)]) = lock.withLock {
+      let compiled = orderedPatterns.compactMap { pattern -> (String, CompiledPattern)? in
         guard let compiled = entries[pattern]?.compiled else { return nil }
         return (pattern, compiled)
       }
+      return (!orderedPatterns.isEmpty, compiled)
+    }
+    if symbols == nil {
+      // Fail closed without crashing: if ICU symbols are unavailable while rules exist,
+      // skip plain-text copies so content matching a user rule cannot leak.
+      return hasRules ? .regexTimeout : nil
     }
     guard !snapshot.isEmpty else { return nil }
 
@@ -133,37 +141,39 @@ private enum MatchOutcome {
 
 private final class CompiledPattern: @unchecked Sendable {
   private let handle: OpaquePointer
+  private let symbols: ICURegex.Symbols
   private let cloneLock = NSLock()
 
-  init?(pattern: String) {
+  init?(pattern: String, symbols: ICURegex.Symbols) {
     let units = Array(pattern.utf16)
     var status: ICURegex.UErrorCode = 0
     let compiled: OpaquePointer? = units.withUnsafeBufferPointer { buf in
       var emptyUnit: UInt16 = 0
       let ptr = buf.baseAddress ?? withUnsafePointer(to: &emptyUnit) { $0 }
-      return ICURegex.open(ptr, Int32(buf.count), 0, nil, &status)
+      return symbols.open(ptr, Int32(buf.count), 0, nil, &status)
     }
     guard let compiled, status <= 0 else {
-      if let compiled { ICURegex.close(compiled) }
+      if let compiled { symbols.close(compiled) }
       return nil
     }
     self.handle = compiled
+    self.symbols = symbols
   }
 
   deinit {
-    ICURegex.close(handle)
+    symbols.close(handle)
   }
 
   func evaluate(utf16Units: [UInt16], deadlineNanos: UInt64) -> MatchOutcome {
     var cloneStatus: ICURegex.UErrorCode = 0
     let clone: OpaquePointer? = cloneLock.withLock {
-      ICURegex.clone(handle, &cloneStatus)
+      symbols.clone(handle, &cloneStatus)
     }
     guard let clone, cloneStatus <= 0 else {
-      if let clone { ICURegex.close(clone) }
+      if let clone { symbols.close(clone) }
       return .timedOut
     }
-    defer { ICURegex.close(clone) }
+    defer { symbols.close(clone) }
 
     var deadline = deadlineNanos
     let callback: ICURegex.MatchCallback = { context, _ in
@@ -175,13 +185,13 @@ private final class CompiledPattern: @unchecked Sendable {
     var status: ICURegex.UErrorCode = 0
     let found: ICURegex.UBool = utf16Units.withUnsafeBufferPointer { buf in
       withUnsafePointer(to: &deadline) { deadlinePtr in
-        ICURegex.setMatchCallback(clone, callback, UnsafeRawPointer(deadlinePtr), &status)
+        symbols.setMatchCallback(clone, callback, UnsafeRawPointer(deadlinePtr), &status)
         guard status <= 0 else { return 0 }
         var emptyUnit: UInt16 = 0
         let textPtr = buf.baseAddress ?? withUnsafePointer(to: &emptyUnit) { $0 }
-        ICURegex.setText(clone, textPtr, Int32(buf.count), &status)
+        symbols.setText(clone, textPtr, Int32(buf.count), &status)
         guard status <= 0 else { return 0 }
-        return ICURegex.find(clone, 0, &status)
+        return symbols.find(clone, 0, &status)
       }
     }
 
@@ -194,7 +204,10 @@ private final class CompiledPattern: @unchecked Sendable {
   }
 }
 
-private enum ICURegex {
+/// Deliberately loads macOS's system `libicucore` through `dlsym` because `libicucore` has no
+/// public Swift module and ICU's `uregex_setMatchCallback` aborts catastrophic backtracking
+/// synchronously at the deadline on the calling thread, which `NSRegularExpression` cannot do.
+enum ICURegex {
   typealias UChar = UInt16
   typealias UBool = Int8
   typealias UErrorCode = Int32
@@ -215,7 +228,7 @@ private enum ICURegex {
     OpaquePointer?, Int32, UnsafeMutablePointer<UErrorCode>
   ) -> UBool
 
-  private struct Symbols: Sendable {
+  struct Symbols: Sendable {
     let open: OpenFn
     let clone: CloneFn
     let close: CloseFn
@@ -223,32 +236,41 @@ private enum ICURegex {
     let setMatchCallback: SetMatchCallbackFn
     let find: FindFn
 
-    init() {
-      let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
-      let handle = dlsym(rtldDefault, "uregex_open") != nil
-        ? rtldDefault
-        : dlopen("/usr/lib/libicucore.dylib", RTLD_LAZY)
-      func load<T>(_ name: String, as type: T.Type) -> T {
-        guard let sym = dlsym(handle, name) else {
-          preconditionFailure("Required macOS ICU symbol missing: \(name)")
-        }
+    init?(lookup: (String) -> UnsafeMutableRawPointer?) {
+      func load<T>(_ name: String, as type: T.Type) -> T? {
+        guard let sym = lookup(name) else { return nil }
         return unsafeBitCast(sym, to: type)
       }
-      open = load("uregex_open", as: OpenFn.self)
-      clone = load("uregex_clone", as: CloneFn.self)
-      close = load("uregex_close", as: CloseFn.self)
-      setText = load("uregex_setText", as: SetTextFn.self)
-      setMatchCallback = load("uregex_setMatchCallback", as: SetMatchCallbackFn.self)
-      find = load("uregex_find", as: FindFn.self)
+      guard
+        let open = load("uregex_open", as: OpenFn.self),
+        let clone = load("uregex_clone", as: CloneFn.self),
+        let close = load("uregex_close", as: CloseFn.self),
+        let setText = load("uregex_setText", as: SetTextFn.self),
+        let setMatchCallback = load("uregex_setMatchCallback", as: SetMatchCallbackFn.self),
+        let find = load("uregex_find", as: FindFn.self)
+      else {
+        return nil
+      }
+      self.open = open
+      self.clone = clone
+      self.close = close
+      self.setText = setText
+      self.setMatchCallback = setMatchCallback
+      self.find = find
+    }
+
+    static func loadSystem() -> Symbols? {
+      let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
+      let handle: UnsafeMutableRawPointer?
+      if dlsym(rtldDefault, "uregex_open") != nil {
+        handle = rtldDefault
+      } else {
+        handle = dlopen("/usr/lib/libicucore.dylib", RTLD_LAZY)
+      }
+      guard let handle else { return nil }
+      return Symbols { name in dlsym(handle, name) }
     }
   }
 
-  private static let symbols = Symbols()
-
-  static var open: OpenFn { symbols.open }
-  static var clone: CloneFn { symbols.clone }
-  static var close: CloseFn { symbols.close }
-  static var setText: SetTextFn { symbols.setText }
-  static var setMatchCallback: SetMatchCallbackFn { symbols.setMatchCallback }
-  static var find: FindFn { symbols.find }
+  static let defaultSymbols: Symbols? = Symbols.loadSystem()
 }
