@@ -68,6 +68,24 @@ enum Schema {
         END;
         """)
     }
+    migrator.registerMigration("v3-content-hash") { db in
+      try db.execute(sql: """
+        ALTER TABLE item ADD COLUMN contentHash TEXT;
+        CREATE INDEX item_content_hash ON item(contentHash);
+        """)
+      // Backfill in batches: never load every item at once (DD-2).
+      while true {
+        let ids = try String.fetchAll(db, sql: "SELECT id FROM item WHERE contentHash IS NULL LIMIT 200")
+        if ids.isEmpty { break }
+        for id in ids {
+          let reps = try Row.fetchAll(
+            db, sql: "SELECT pasteboardItem, type, data FROM representation WHERE itemId = ? ORDER BY ord",
+            arguments: [id]
+          ).map { (item: $0["pasteboardItem"] as Int, type: $0["type"] as String, data: $0["data"] as Data) }
+          try db.execute(sql: "UPDATE item SET contentHash = ? WHERE id = ?", arguments: [ContentHash.of(reps), id])
+        }
+      }
+    }
     return migrator
   }
 }

@@ -17,6 +17,7 @@ public final class ClipStore: @unchecked Sendable {
   private let lock = NSLock()
   private var _settings: Settings
   private var lastOwnWrite: (itemID: ItemID, changeCount: Int)?
+  private var _lastDropped: [DroppedRepresentation] = []
   /// The item Orbit most recently planned or recorded a pasteboard write for. With the
   /// item-id marker on the type list, this identifies the own write without reading it.
   private var lastWrittenItemID: ItemID?
@@ -60,6 +61,7 @@ public final class ClipStore: @unchecked Sendable {
   /// before any `data(forType:)` call (SPEC capture pipeline 2–3).
   public func ingest(_ snapshot: any PasteboardSnapshot, context: CaptureContext) throws -> IngestOutcome {
     let types = snapshot.allTypes
+    lock.withLock { _lastDropped = [] }
 
     // 2. Own write: marker on the type list, or the recorded changeCount. Nothing is read.
     switch ownWrite(snapshot: snapshot, types: types) {
@@ -93,50 +95,105 @@ public final class ClipStore: @unchecked Sendable {
       return .skipped(.ignoredApp)
     }
 
-    // 4. Read the allow-listed text representations. Multiple pasteboard items merge
-    // into one history item, keyed by (pasteboardItem, type).
+    // 4–5. Choose representations, capping each as it is read. Multiple pasteboard items
+    // merge into one history item, keyed by (pasteboardItem, type). Deny-listed types,
+    // markers, and types a later slice stores are never read.
     var representations: [(item: Int, type: String, data: Data)] = []
+    var dropped: [DroppedRepresentation] = []
+    var unknownBytes = 0
     for (index, item) in snapshot.items.enumerated() {
       var seenTypes: Set<String> = []
-      for type in item.types where Self.textTypes.contains(type) && seenTypes.insert(type).inserted {
-        if let data = item.data(forType: type), !data.isEmpty {
-          representations.append((index, type, data))
+      for type in item.types where seenTypes.insert(type).inserted {
+        let kind = RepresentationKind(type, allTypes: types)
+        switch kind {
+        case .marker, .laterSlice:
+          continue
+        case .denyListed:
+          dropped.append(DroppedRepresentation(type: type, byteCount: nil, reason: .denyListed))
+          continue
+        case .allowListedText, .unknown:
+          break
         }
+        guard let data = item.data(forType: type), !data.isEmpty else { continue }
+        let typeCap = kind == .unknown ? RepresentationKind.unknownTypeCap : RepresentationKind.allowListedCap
+        if data.count > typeCap {
+          dropped.append(DroppedRepresentation(type: type, byteCount: data.count, reason: .overTypeCap))
+          continue
+        }
+        if kind == .unknown {
+          guard unknownBytes + data.count <= RepresentationKind.unknownItemCap else {
+            dropped.append(DroppedRepresentation(type: type, byteCount: data.count, reason: .overItemCap))
+            continue
+          }
+          unknownBytes += data.count
+        }
+        representations.append((index, type, data))
       }
     }
-    guard !representations.isEmpty else { return .skipped(.noUsableRepresentation) }
+    lock.withLock { _lastDropped = dropped }
+    guard representations.contains(where: { RepresentationKind($0.type) == .allowListedText }) else {
+      return .skipped(.noUsableRepresentation)
+    }
 
     // 6. Whitespace-only plain text without rich text is skipped.
     let plainReps = representations.filter { $0.type == PasteboardTypes.plainText }
     let decodedPlainTexts = plainReps.compactMap { String(data: $0.data, encoding: .utf8) }
-    let hasRich = representations.contains { $0.type != PasteboardTypes.plainText }
+    let hasRich = representations.contains { $0.type == PasteboardTypes.rtf || $0.type == PasteboardTypes.html }
     if !hasRich, !plainReps.isEmpty, decodedPlainTexts.count == plainReps.count,
        decodedPlainTexts.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
       return .skipped(.whitespaceOnly)
     }
 
-    // 8. Persist.
-    let id = ItemID(UUID().uuidString)
+    // Every representation (text and unknown types) was read lazily above. If the
+    // pasteboard changed meanwhile, the reads may mix two copies, and the app check may
+    // belong to the other one: store nothing, and don't let it reach the dedup lookup.
+    guard snapshot.currentChangeCount == snapshot.changeCount else { return .skipped(.changedDuringCapture) }
+
+    // 7. Dedup on the allow-listed representations; 8. persist. One transaction, so a
+    // concurrent capture can't store the same content twice.
+    let hash = ContentHash.of(representations)
     let titlePlain = decodedPlainTexts.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? decodedPlainTexts.first
     let title = Self.title(plain: titlePlain, hasRich: hasRich)
     let now = context.now.timeIntervalSince1970
-    try db.write { db in
+    return try db.write { db in
+      if let existing = try String.fetchOne(
+        db, sql: "SELECT id FROM item WHERE contentHash = ? LIMIT 1", arguments: [hash]
+      ) {
+        // The newest set replaces the stored one (unknown types included); firstCopiedAt
+        // and the pin are kept, and the copy count goes up.
+        try db.execute(
+          sql: """
+            UPDATE item SET title = ?, lastCopiedAt = ?, numberOfCopies = numberOfCopies + 1, sourceApp = ?
+            WHERE id = ?
+            """,
+          arguments: [title, now, sourceApp, existing])
+        try db.execute(sql: "DELETE FROM representation WHERE itemId = ?", arguments: [existing])
+        try Self.insertRepresentations(db, itemID: existing, representations)
+        return .merged(ItemID(existing))
+      }
+      let id = ItemID(UUID().uuidString)
       try db.execute(
         sql: """
-          INSERT INTO item (id, panel, title, firstCopiedAt, lastCopiedAt, numberOfCopies, sourceApp)
-          VALUES (?, ?, ?, ?, ?, 1, ?)
+          INSERT INTO item (id, panel, title, firstCopiedAt, lastCopiedAt, numberOfCopies, sourceApp, contentHash)
+          VALUES (?, ?, ?, ?, ?, 1, ?, ?)
           """,
-        arguments: [id.rawValue, Panel.text.rawValue, title, now, now, sourceApp])
-      for (ord, rep) in representations.enumerated() {
-        try db.execute(
-          sql: "INSERT INTO representation (itemId, ord, pasteboardItem, type, data) VALUES (?, ?, ?, ?, ?)",
-          arguments: [id.rawValue, ord, rep.item, rep.type, rep.data])
-      }
+        arguments: [id.rawValue, Panel.text.rawValue, title, now, now, sourceApp, hash])
+      try Self.insertRepresentations(db, itemID: id.rawValue, representations)
+      return .stored(id)
     }
-    return .stored(id)
   }
 
-  static let textTypes: Set<String> = [PasteboardTypes.plainText, PasteboardTypes.rtf, PasteboardTypes.html]
+  private static func insertRepresentations(
+    _ db: GRDB.Database, itemID: String, _ representations: [(item: Int, type: String, data: Data)]
+  ) throws {
+    for (ord, rep) in representations.enumerated() {
+      try db.execute(
+        sql: "INSERT INTO representation (itemId, ord, pasteboardItem, type, data) VALUES (?, ?, ?, ?, ?)",
+        arguments: [itemID, ord, rep.item, rep.type, rep.data])
+    }
+  }
+
+  static let textTypes = RepresentationKind.textTypes
 
   /// Plain-text prefix for the row. Content: shown in the UI, never logged.
   static func title(plain: String?, hasRich: Bool) -> String {
@@ -185,7 +242,7 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Representations dropped by the most recent `ingest` (type and size only).
   public func lastDroppedRepresentations() throws -> [DroppedRepresentation] {
-    throw ClipCoreError.notImplemented("F012-F013")
+    lock.withLock { _lastDropped }
   }
 
   /// Tell capture that Orbit just wrote the pasteboard for `itemID`, producing `changeCount`.
@@ -407,8 +464,26 @@ public final class ClipStore: @unchecked Sendable {
 
   // MARK: Mutations
 
-  public func pin(_ id: ItemID) throws { throw ClipCoreError.notImplemented("F038") }
-  public func unpin(_ id: ItemID) throws { throw ClipCoreError.notImplemented("F038") }
+  /// Pin storage only (issue 19). Reordering, the pin list and quick slots come with F038.
+  public func pin(_ id: ItemID) throws {
+    try db.write { db in
+      guard try Self.itemExists(db, id) else { throw ClipCoreError.unknownItem(id) }
+      try db.execute(
+        sql: "UPDATE item SET pinOrder = (SELECT COALESCE(MAX(pinOrder), 0) + 1 FROM item) WHERE id = ? AND pinOrder IS NULL",
+        arguments: [id.rawValue])
+    }
+  }
+
+  public func unpin(_ id: ItemID) throws {
+    try db.write { db in
+      guard try Self.itemExists(db, id) else { throw ClipCoreError.unknownItem(id) }
+      try db.execute(sql: "UPDATE item SET pinOrder = NULL WHERE id = ?", arguments: [id.rawValue])
+    }
+  }
+
+  private static func itemExists(_ db: GRDB.Database, _ id: ItemID) throws -> Bool {
+    try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM item WHERE id = ?)", arguments: [id.rawValue]) ?? false
+  }
   public func movePin(_ id: ItemID, by offset: Int) throws { throw ClipCoreError.notImplemented("F038") }
 
   public func delete(_ id: ItemID) throws {
@@ -464,8 +539,9 @@ public final class ClipStore: @unchecked Sendable {
       return (itemRow["sourceApp"], repRows)
     }
     guard !reps.isEmpty else { throw ClipCoreError.unknownItem(id) }
-    guard reps.allSatisfy({ Self.textTypes.contains($0.type) }) else {
-      throw ClipCoreError.notImplemented("F021-F022 (images, file URLs, unknown types)")
+    // Text and unknown types are written back as stored; images and file URLs come later.
+    guard reps.allSatisfy({ RepresentationKind($0.type) != .laterSlice }) else {
+      throw ClipCoreError.notImplemented("F021-F022 (images, file URLs)")
     }
 
     var grouped: [(pasteboardItem: Int, reps: [StoredRepresentation])] = []
