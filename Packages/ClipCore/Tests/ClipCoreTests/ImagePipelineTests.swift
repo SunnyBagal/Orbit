@@ -29,6 +29,38 @@ struct ImagePipelineTests {
     #expect(try store.representations(file).first?.data == firstURL)
   }
 
+  @Test("F011/F017 Universal Clipboard captures text and a file reference together")
+  func universalClipboardTextAndFileReference() throws {
+    let store = try freshStore()
+    let sourceDirectory = try makeTemporaryStoreDirectory("universal-clipboard-file")
+    defer { try? FileManager.default.removeItem(at: sourceDirectory) }
+    let file = sourceDirectory.appendingPathComponent("remote-file.txt")
+    try Data(repeating: 0x61, count: 8_192).write(to: file)
+
+    let text = "Synthetic Universal Clipboard text"
+    let textData = Data(text.utf8)
+    let reference = Data(file.absoluteString.utf8)
+    let snapshot = RecordingSnapshot(changeCount: 1, items: [
+      RecordingItem([(T.universalClipboard, .unavailable), (T.plainText, .text(text))]),
+      RecordingItem([(T.fileURL, .bytes(reference))]),
+    ])
+    let outcome = try store.ingest(snapshot, context: CaptureContext())
+    let id = try #require(outcome.itemID)
+
+    #expect(outcome == .stored(id))
+    #expect(snapshot.readTypes == [T.plainText, T.fileURL])
+    #expect(try store.representations(id) == [
+      Representation(type: T.plainText, data: textData),
+      Representation(type: T.fileURL, data: reference),
+    ])
+    #expect(try store.diskUsage().blobFileCount == 0)
+
+    let plan = try store.writePlan(for: id, mode: .normal)
+    #expect(plan.items.count == 2)
+    #expect(plan.items.first?[T.plainText] == .data(textData))
+    #expect(plan.items.last?[T.fileURL] == .data(reference))
+  }
+
   @Test("The chosen PNG deduplicates across type sets and thumbnail work is reused")
   func imageRecopyKeepsIdentity() async throws {
     let store = try freshStore()
