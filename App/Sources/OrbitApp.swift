@@ -135,8 +135,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let capture = CaptureService(store: store)
     capture.onChange = { [weak self] in
       guard let self else { return }
-      if isOpen { refreshPins() }
-      else {
+      if isOpen {
+        refreshPins()
+        if self.search?.query.isEmpty == false { self.search?.refresh() }
+      } else {
         pinsCacheValid = false
         pinsTask?.cancel()
       }
