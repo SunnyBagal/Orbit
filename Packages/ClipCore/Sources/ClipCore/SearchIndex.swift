@@ -1,0 +1,134 @@
+import Foundation
+import GRDB
+
+/// Search (SPEC schema and storage; DD-7; F034–F037).
+///
+/// Each item has one `item_search` row (a stable integer key, plus the folded preview for
+/// 1–2 character `LIKE` queries) and one row in the FTS5 trigram table `item_fts` under
+/// that key. Indexed text is folded in Swift (case and diacritics) and queries are folded
+/// the same way, so the FTS and `LIKE` paths fold identically (F035). The tokenizer also
+/// gets `remove_diacritics 1` when this SQLite has it (checked when the table is made);
+/// without it, the Swift folding is SPEC's fallback.
+///
+/// The index is written in the same transaction as ingest and dedup replacement, and a
+/// trigger removes it with the item, so every delete path (delete, clear, eviction) takes
+/// the text out too. FTS5 `secure-delete` is on, so deleted text doesn't linger in its
+/// segments. Searchable: plain text (or text extracted from RTF/HTML), file names and
+/// image metadata titles, the first ~64 KB. Not searchable: the source app, unknown types.
+enum SearchIndex {
+  static let textLimit = 65_536
+  static let previewLimit = 1_024
+  static let pinLimit = 500
+
+  static func fold(_ text: String) -> String {
+    text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+  }
+
+  /// The searchable text of an item, before folding.
+  static func text(panel: Panel, title: String, representations: [(type: String, data: Data)]) -> String {
+    var parts: [String] = []
+    if panel == .images { parts.append(title) }
+    let plain = representations.filter { $0.type == PasteboardTypes.plainText }
+      .compactMap { String(data: $0.data, encoding: .utf8) }
+    if !plain.isEmpty {
+      parts += plain
+    } else if let rtf = representations.first(where: { $0.type == PasteboardTypes.rtf }) {
+      parts.append(TextExtraction.rtf(rtf.data))
+    } else if let html = representations.first(where: { $0.type == PasteboardTypes.html }) {
+      parts.append(TextExtraction.html(html.data))
+    }
+    for file in representations where file.type == PasteboardTypes.fileURL {
+      if let url = URL(string: String(decoding: file.data, as: UTF8.self)), url.isFileURL {
+        parts.append(url.lastPathComponent)
+      }
+    }
+    return String(parts.joined(separator: "\n").prefix(textLimit))
+  }
+
+  /// Creates `item_search`, `item_fts` and the delete trigger. Called by a migration.
+  static func createTables(_ db: GRDB.Database) throws {
+    try db.execute(sql: """
+      CREATE TABLE item_search (
+        ftsRowid INTEGER PRIMARY KEY,
+        itemId TEXT NOT NULL UNIQUE,
+        foldedPreview TEXT NOT NULL
+      );
+      """)
+    // Contentless (the text lives in `representation` already) with deletes allowed;
+    // the trigram tokenizer with diacritic removal when this SQLite supports it.
+    let variants = [
+      "content='', contentless_delete=1, tokenize='trigram remove_diacritics 1'",
+      "content='', contentless_delete=1, tokenize='trigram'",
+      "tokenize='trigram'",
+    ]
+    var created = false
+    for options in variants where !created {
+      do {
+        try db.execute(sql: "CREATE VIRTUAL TABLE item_fts USING fts5(text, \(options))")
+        created = true
+      } catch {
+        continue
+      }
+    }
+    if !created { try db.execute(sql: "CREATE VIRTUAL TABLE item_fts USING fts5(text)") }
+    // Deleted text is removed from the FTS segments, not just marked deleted.
+    try? db.execute(sql: "INSERT INTO item_fts(item_fts, rank) VALUES ('secure-delete', 1)")
+    try db.execute(sql: """
+      CREATE TRIGGER item_search_delete BEFORE DELETE ON item BEGIN
+        DELETE FROM item_fts WHERE rowid IN (SELECT ftsRowid FROM item_search WHERE itemId = OLD.id);
+        DELETE FROM item_search WHERE itemId = OLD.id;
+      END;
+      """)
+  }
+
+  /// Writes (or replaces) an item's index rows. Call inside the item's write transaction.
+  static func write(_ db: GRDB.Database, itemID: String, text: String) throws {
+    let folded = fold(text)
+    let preview = String(folded.prefix(previewLimit))
+    if let rowid = try Int64.fetchOne(db, sql: "SELECT ftsRowid FROM item_search WHERE itemId = ?", arguments: [itemID]) {
+      try db.execute(sql: "DELETE FROM item_fts WHERE rowid = ?", arguments: [rowid])
+      try db.execute(sql: "UPDATE item_search SET foldedPreview = ? WHERE ftsRowid = ?", arguments: [preview, rowid])
+      try db.execute(sql: "INSERT INTO item_fts(rowid, text) VALUES (?, ?)", arguments: [rowid, folded])
+    } else {
+      try db.execute(sql: "INSERT INTO item_search(itemId, foldedPreview) VALUES (?, ?)", arguments: [itemID, preview])
+      try db.execute(sql: "INSERT INTO item_fts(rowid, text) VALUES (?, ?)", arguments: [db.lastInsertedRowID, folded])
+    }
+  }
+
+  /// The filter for a query: none for an empty one, `LIKE` on the folded preview for
+  /// 1–2 characters, an FTS5 trigram phrase for 3 or more.
+  enum Filter {
+    case all
+    case preview(pattern: String)
+    case fts(phrase: String)
+
+    init(_ query: String) {
+      let length = query.trimmingCharacters(in: .whitespacesAndNewlines).count
+      let folded = SearchIndex.fold(query)
+      if length == 0 {
+        self = .all
+      } else if length < 3 {
+        let escaped = folded.replacingOccurrences(of: "\\", with: "\\\\")
+          .replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
+        self = .preview(pattern: "%\(escaped)%")
+      } else {
+        self = .fts(phrase: "\"" + folded.replacingOccurrences(of: "\"", with: "\"\"") + "\"")
+      }
+    }
+
+    /// FROM clause (join order forced: the FTS match drives, the item order doesn't) and
+    /// WHERE condition, with their arguments.
+    var clauses: (from: String, condition: String, arguments: StatementArguments) {
+      switch self {
+      case .all:
+        return ("item", "1", [])
+      case .preview(let pattern):
+        return ("item CROSS JOIN item_search s ON s.itemId = item.id",
+                "s.foldedPreview LIKE ? ESCAPE '\\'", [pattern])
+      case .fts(let phrase):
+        return ("item_fts CROSS JOIN item_search s ON s.ftsRowid = item_fts.rowid CROSS JOIN item ON item.id = s.itemId",
+                "item_fts MATCH ?", [phrase])
+      }
+    }
+  }
+}

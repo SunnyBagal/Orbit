@@ -176,6 +176,7 @@ public final class ClipStore: @unchecked Sendable {
       ?? decodedPlainTexts.first
     let title = image?.title ?? Self.fileTitle(files.map(\.data)) ?? Self.title(plain: titlePlain, hasRich: hasRich)
     let panel: Panel = image == nil ? .text : .images
+    let searchText = SearchIndex.text(panel: panel, title: title, representations: representations.map { ($0.type, $0.data) })
 
     // Stage large writes ahead of the database transaction so list reads keep moving.
     var prepared: [PreparedRepresentation] = []
@@ -202,6 +203,7 @@ public final class ClipStore: @unchecked Sendable {
             """, arguments: [panel.rawValue, title, now, sourceApp, existing])
           try db.execute(sql: "DELETE FROM representation WHERE itemId = ?", arguments: [existing])
           try insertRepresentations(db, itemID: existing, prepared)
+          try SearchIndex.write(db, itemID: existing, text: searchText)
           return (.merged(ItemID(existing)), old)
         }
         let id = ItemID(UUID().uuidString)
@@ -210,6 +212,7 @@ public final class ClipStore: @unchecked Sendable {
           VALUES (?, ?, ?, ?, ?, 1, ?, ?)
           """, arguments: [id.rawValue, panel.rawValue, title, now, now, sourceApp, hash])
         try insertRepresentations(db, itemID: id.rawValue, prepared)
+        try SearchIndex.write(db, itemID: id.rawValue, text: searchText)
         return (.stored(id), [])
       }
     } catch {
@@ -507,8 +510,33 @@ public final class ClipStore: @unchecked Sendable {
     throw ClipCoreError.notImplemented("F038")
   }
 
+  /// Newest first, keyset-paged; matching pins in their own section (first page only, in
+  /// pin order). An empty query matches everything. See `SearchIndex` for the paths.
   public func search(_ query: String, in panel: Panel, after cursor: PageCursor? = nil, limit: Int = 50) throws -> SearchPage {
-    throw ClipCoreError.notImplemented("F034-F036")
+    let (from, condition, filterArguments) = SearchIndex.Filter(query).clauses
+    return try db.read { db in
+      var pins: [ItemSummary] = []
+      if cursor == nil {
+        let rows = try Row.fetchAll(db, sql: """
+          SELECT item.* FROM \(from) WHERE \(condition) AND item.panel = ? AND item.pinOrder IS NOT NULL
+          ORDER BY item.pinOrder LIMIT ?
+          """, arguments: filterArguments + [panel.rawValue, SearchIndex.pinLimit])
+        pins = try rows.map { ItemSummary(row: $0, representationTypes: try Self.types(db, $0["id"])) }
+      }
+      var sql = "SELECT item.* FROM \(from) WHERE \(condition) AND item.panel = ? AND item.pinOrder IS NULL"
+      var arguments = filterArguments + [panel.rawValue]
+      if let cursor {
+        sql += " AND (item.lastCopiedAt < ? OR (item.lastCopiedAt = ? AND item.id < ?))"
+        let t = cursor.lastCopiedAt.timeIntervalSince1970
+        arguments += [t, t, cursor.id.rawValue]
+      }
+      sql += " ORDER BY item.lastCopiedAt DESC, item.id DESC LIMIT ?"
+      arguments += [limit + 1]
+      let rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
+      let items = try rows.prefix(limit).map { ItemSummary(row: $0, representationTypes: try Self.types(db, $0["id"])) }
+      let next = rows.count > limit ? items.last.map { PageCursor(lastCopiedAt: $0.lastCopiedAt, id: $0.id) } : nil
+      return SearchPage(pins: pins, unpinned: Page(items: items, next: next))
+    }
   }
 
   /// The nine newest unpinned items across both panels (⌘1–9), newest first.
@@ -666,11 +694,13 @@ public final class ClipStore: @unchecked Sendable {
 
     let plainTypes: Set<String> = [PasteboardTypes.plainText, PasteboardTypes.fileURL]
     let plainOnly = mode == .plainText && reps.contains { plainTypes.contains($0.type) }
+    var selected = plainOnly ? reps.filter { plainTypes.contains($0.type) } : reps
+    // No plain text: convert RTF (or else HTML) to plain text once, for this paste (F022).
     if mode == .plainText, !plainOnly,
-       reps.contains(where: { $0.type == PasteboardTypes.rtf || $0.type == PasteboardTypes.html }) {
-      throw ClipCoreError.notImplemented("F022 (RTF/HTML-only → plain text)")
+       let rich = reps.first(where: { $0.type == PasteboardTypes.rtf }) ?? reps.first(where: { $0.type == PasteboardTypes.html }) {
+      let text = rich.type == PasteboardTypes.rtf ? TextExtraction.rtf(rich.data) : TextExtraction.html(rich.data)
+      selected = [StoredRepresentation(pasteboardItem: rich.pasteboardItem, type: PasteboardTypes.plainText, data: Data(text.utf8))]
     }
-    let selected = plainOnly ? reps.filter { plainTypes.contains($0.type) } : reps
 
     var grouped: [(pasteboardItem: Int, reps: [StoredRepresentation])] = []
     for rep in selected {

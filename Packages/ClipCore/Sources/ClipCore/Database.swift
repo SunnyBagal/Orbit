@@ -106,6 +106,29 @@ enum Schema {
                        arguments: [Data(), staged.hash, cursor])
       }
     }
+    migrator.registerMigration("v5-search") { db in
+      try SearchIndex.createTables(db)
+      // Index existing items in batches: never load every item at once (DD-2).
+      while true {
+        let rows = try Row.fetchAll(db, sql: """
+          SELECT id, panel, title FROM item WHERE id NOT IN (SELECT itemId FROM item_search) LIMIT 200
+          """)
+        if rows.isEmpty { break }
+        for row in rows {
+          let id: String = row["id"]
+          let reps = try Row.fetchAll(db, sql: """
+            SELECT type, data, blobHash FROM representation
+            WHERE itemId = ? AND type IN (?, ?, ?, ?) ORDER BY pasteboardItem, ord
+            """, arguments: [id, PasteboardTypes.plainText, PasteboardTypes.rtf, PasteboardTypes.html, PasteboardTypes.fileURL]
+          ).map { rep -> (type: String, data: Data) in
+            let hash: String? = rep["blobHash"]
+            return (rep["type"], try hash.map(blobs.read) ?? rep["data"])
+          }
+          let panel = Panel(rawValue: row["panel"]) ?? .text
+          try SearchIndex.write(db, itemID: id, text: SearchIndex.text(panel: panel, title: row["title"], representations: reps))
+        }
+      }
+    }
     return migrator
   }
 }

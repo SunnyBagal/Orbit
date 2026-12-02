@@ -1,0 +1,184 @@
+import Foundation
+
+/// Plain text from rich representations, without AppKit (ClipCore stays UI-free).
+/// Used for search (F034–F036) and for the plain-text paste of RTF/HTML-only items
+/// (F022). Content: never logged.
+enum TextExtraction {
+  /// The visible text of an RTF document: groups like the font and colour tables, and
+  /// any `\*` destination, are skipped; `\par`/`\line` become newlines, `\tab` a tab;
+  /// `\'hh` is decoded as Windows-1252 and `\uN` as UTF-16 (skipping its fallback).
+  static func rtf(_ data: Data) -> String {
+    let bytes = [UInt8](data)
+    var out = String.UnicodeScalarView()
+    var groupSkips: [Bool] = []
+    var skipping = false
+    var ucSkip = 1
+    var pendingSkip = 0
+    var pendingHighSurrogate: UInt16?
+    var i = 0
+
+    func emit(_ scalar: Unicode.Scalar) {
+      if pendingSkip > 0 { pendingSkip -= 1; return }
+      if !skipping { out.append(scalar) }
+    }
+
+    while i < bytes.count {
+      let c = bytes[i]
+      switch c {
+      case UInt8(ascii: "{"):
+        groupSkips.append(skipping)
+        i += 1
+        // A group that starts with a known non-text destination is skipped whole.
+        if let word = Self.controlWord(bytes, at: i), Self.skippedDestinations.contains(word) { skipping = true }
+        if i + 1 < bytes.count, bytes[i] == UInt8(ascii: "\\"), bytes[i + 1] == UInt8(ascii: "*") { skipping = true }
+      case UInt8(ascii: "}"):
+        skipping = groupSkips.popLast() ?? false
+        i += 1
+      case UInt8(ascii: "\\"):
+        i += 1
+        guard i < bytes.count else { break }
+        let next = bytes[i]
+        if next == UInt8(ascii: "\\") || next == UInt8(ascii: "{") || next == UInt8(ascii: "}") {
+          emit(Unicode.Scalar(next))
+          i += 1
+        } else if next == UInt8(ascii: "'") {
+          // \'hh: one byte in the document's code page (Windows-1252 here).
+          if i + 2 < bytes.count, let byte = UInt8(String(decoding: bytes[(i + 1)...(i + 2)], as: UTF8.self), radix: 16) {
+            let decoded = String(data: Data([byte]), encoding: .windowsCP1252)?.unicodeScalars.first
+            if let decoded { emit(decoded) }
+            i += 3
+          } else {
+            i += 1
+          }
+        } else if Self.isLetter(next) {
+          var j = i
+          while j < bytes.count, Self.isLetter(bytes[j]) { j += 1 }
+          let word = String(decoding: bytes[i..<j], as: UTF8.self)
+          var k = j
+          if k < bytes.count, bytes[k] == UInt8(ascii: "-") { k += 1 }
+          while k < bytes.count, bytes[k] >= 48, bytes[k] <= 57 { k += 1 }
+          let parameter = k > j ? Int(String(decoding: bytes[j..<k], as: UTF8.self)) : nil
+          if k < bytes.count, bytes[k] == UInt8(ascii: " ") { k += 1 }  // the delimiter space
+          i = k
+          switch word {
+          case "par", "line", "sect", "page": emit("\n")
+          case "tab": emit("\t")
+          case "uc": ucSkip = max(0, parameter ?? 1)
+          case "u":
+            if let parameter {
+              let unit = UInt16(truncatingIfNeeded: parameter < 0 ? parameter + 65_536 : parameter)
+              if UTF16.isLeadSurrogate(unit) {
+                pendingHighSurrogate = unit
+              } else if let high = pendingHighSurrogate, UTF16.isTrailSurrogate(unit) {
+                let value = 0x10000 + ((UInt32(high) - 0xD800) << 10) + (UInt32(unit) - 0xDC00)
+                if let scalar = Unicode.Scalar(value) { emit(scalar) }
+                pendingHighSurrogate = nil
+              } else if let scalar = Unicode.Scalar(unit) {
+                emit(scalar)
+              }
+              pendingSkip = ucSkip
+            }
+          default:
+            if Self.skippedDestinations.contains(word) { skipping = true }
+          }
+        } else {
+          // Control symbols such as \~ (non-breaking space) or \- (optional hyphen).
+          if next == UInt8(ascii: "~") { emit(" ") }
+          i += 1
+        }
+      case UInt8(ascii: "\r"), UInt8(ascii: "\n"):
+        i += 1
+      default:
+        guard c >= 0x80 else {
+          emit(Unicode.Scalar(c))
+          i += 1
+          break
+        }
+        // Raw non-ASCII bytes: a valid UTF-8 sequence if there is one (some writers emit
+        // UTF-8 directly), otherwise one Windows-1252 byte.
+        let length = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1
+        if length > 1, i + length <= bytes.count,
+           let scalar = String(bytes: bytes[i..<(i + length)], encoding: .utf8)?.unicodeScalars.first {
+          emit(scalar)
+          i += length
+        } else {
+          if let scalar = String(data: Data([c]), encoding: .windowsCP1252)?.unicodeScalars.first { emit(scalar) }
+          i += 1
+        }
+      }
+    }
+    return String(out)
+  }
+
+  /// The visible text of an HTML fragment: tags dropped, `script`/`style`/`head` contents
+  /// skipped, block ends and `<br>` become newlines, common entities decoded.
+  static func html(_ data: Data) -> String {
+    let source = String(decoding: data, as: UTF8.self)
+    var out = ""
+    var index = source.startIndex
+    var skipUntil: String?
+    while index < source.endIndex {
+      let c = source[index]
+      if c == "<", let close = source[index...].firstIndex(of: ">") {
+        let tag = source[source.index(after: index)..<close].lowercased()
+        let name = String(tag.drop { $0 == "/" }.prefix { $0.isLetter || $0.isNumber })
+        let closing = tag.hasPrefix("/")
+        if let skip = skipUntil {
+          if closing, name == skip { skipUntil = nil }
+        } else if !closing, ["script", "style", "head", "title"].contains(name), !tag.hasSuffix("/") {
+          skipUntil = name
+        } else if name == "br" || (closing && Self.blockTags.contains(name)) {
+          out.append("\n")
+        }
+        index = source.index(after: close)
+        continue
+      }
+      if skipUntil == nil {
+        if c == "&", let semicolon = source[index...].prefix(12).firstIndex(of: ";"),
+           let decoded = Self.entity(String(source[source.index(after: index)..<semicolon])) {
+          out.append(decoded)
+          index = source.index(after: semicolon)
+          continue
+        }
+        out.append(c)
+      }
+      index = source.index(after: index)
+    }
+    return out
+  }
+
+  private static let skippedDestinations: Set<String> = [
+    "fonttbl", "colortbl", "stylesheet", "info", "pict", "header", "footer", "headerl", "headerr",
+    "footerl", "footerr", "footnote", "listtable", "listoverridetable", "rsidtbl", "generator",
+    "xmlnstbl", "themedata", "colorschememapping", "latentstyles", "datastore", "object", "fldinst",
+  ]
+  private static let blockTags: Set<String> = ["p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote"]
+
+  private static func isLetter(_ byte: UInt8) -> Bool {
+    (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+  }
+
+  private static func controlWord(_ bytes: [UInt8], at index: Int) -> String? {
+    guard index + 1 < bytes.count, bytes[index] == UInt8(ascii: "\\"), isLetter(bytes[index + 1]) else { return nil }
+    var j = index + 1
+    while j < bytes.count, isLetter(bytes[j]) { j += 1 }
+    return String(decoding: bytes[(index + 1)..<j], as: UTF8.self)
+  }
+
+  private static func entity(_ name: String) -> String? {
+    switch name {
+    case "amp": return "&"
+    case "lt": return "<"
+    case "gt": return ">"
+    case "quot": return "\""
+    case "apos": return "'"
+    case "nbsp": return " "
+    default:
+      guard name.hasPrefix("#") else { return nil }
+      let digits = name.dropFirst()
+      let value = digits.first == "x" || digits.first == "X"
+        ? UInt32(digits.dropFirst(), radix: 16) : UInt32(digits, radix: 10)
+      return value.flatMap(Unicode.Scalar.init).map { String(Character($0)) }
+    }
+  }
+}
