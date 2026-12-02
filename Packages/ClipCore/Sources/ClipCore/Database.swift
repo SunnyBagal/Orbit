@@ -129,6 +129,14 @@ enum Schema {
         }
       }
     }
+    migrator.registerMigration("v6-pin-indexes") { db in
+      // Pins per panel, and the newest unpinned items (quick slots, initial selection),
+      // stay index reads at 100,000 rows.
+      try db.execute(sql: """
+        CREATE INDEX item_pins ON item(panel, pinOrder) WHERE pinOrder IS NOT NULL;
+        CREATE INDEX item_newest_unpinned ON item(lastCopiedAt DESC, id DESC) WHERE pinOrder IS NULL;
+        """)
+    }
     return migrator
   }
 }

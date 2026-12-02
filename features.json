@@ -303,7 +303,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Pin, unpin and reorder pins; pins listed per panel by pin time.",
       "spec": "Q8",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F039",
@@ -311,7 +311,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Quick slots = nine newest unpinned items across both panels; initial selection is the newest unpinned item, never a pin.",
       "spec": "Q8; Copy-exactly 14",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F040",
