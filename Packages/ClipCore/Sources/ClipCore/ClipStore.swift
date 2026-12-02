@@ -18,6 +18,7 @@ public final class ClipStore: @unchecked Sendable {
   private static let thumbnailQueue = DispatchQueue(label: "com.sunnybagal.orbit.thumbnails", qos: .utility)
   private let lock = NSLock()
   private var _settings: Settings
+  private let regexFilter: RegexFilter
   private var lastOwnWrite: (itemID: ItemID, changeCount: Int)?
   private var _lastDropped: [DroppedRepresentation] = []
   /// The item Orbit most recently planned or recorded a pasteboard write for. With the
@@ -30,6 +31,7 @@ public final class ClipStore: @unchecked Sendable {
   public init(directory: URL, settings: Settings = Settings()) throws {
     self.directory = directory
     self._settings = settings
+    self.regexFilter = RegexFilter(rules: settings.regexRules)
     try Self.prepareDataFolder(directory, excludeFromBackup: settings.excludeFromBackup)
     blobs = try BlobStore(directory: directory)
     let dbURL = directory.appendingPathComponent("orbit.sqlite")
@@ -54,7 +56,10 @@ public final class ClipStore: @unchecked Sendable {
     try dir.setResourceValues(values)
   }
 
-  public func update(settings: Settings) { lock.withLock { _settings = settings } }
+  public func update(settings: Settings) {
+    lock.withLock { _settings = settings }
+    regexFilter.update(rules: settings.regexRules)
+  }
 
   // MARK: Capture
 
@@ -167,6 +172,9 @@ public final class ClipStore: @unchecked Sendable {
     if image == nil, files.isEmpty, !hasRich, !plainReps.isEmpty, decodedPlainTexts.count == plainReps.count,
        decodedPlainTexts.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
       return .skipped(.whitespaceOnly)
+    }
+    if let reason = regexFilter.evaluate(plainTexts: decodedPlainTexts) {
+      return .skipped(reason)
     }
 
     // Unknown-only items have no allow-listed identity and do not share an empty hash.
@@ -340,7 +348,7 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   public func regexRuleStatus() throws -> [String: RegexRuleStatus] {
-    throw ClipCoreError.notImplemented("F007")
+    regexFilter.statuses()
   }
 
   // MARK: Reading

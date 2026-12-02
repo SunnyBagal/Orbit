@@ -47,7 +47,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Regex ignore rules run on the first ~64 KB of plain text; a match skips the copy and stores and logs nothing.",
       "spec": "Capture pipeline 6; DD-21",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F007",
@@ -55,7 +55,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "A regex rule that exceeds the ~50 ms per-copy budget counts as a match and is flagged 'too slow'.",
       "spec": "Capture pipeline 6; DD-21",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F008",
