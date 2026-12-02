@@ -87,7 +87,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Allow-listed representations are stored; file URLs are stored as references, never file contents.",
       "spec": "Capture pipeline 4",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F012",
@@ -103,7 +103,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Allow-listed types have a ~50 MB sanity cap; over-cap representations dropped and recorded by type and size.",
       "spec": "Capture pipeline 5",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F014",
@@ -111,7 +111,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "One image representation: PNG > JPEG/HEIC/GIF original > TIFF; only the chosen image type is read.",
       "spec": "Capture pipeline 4; DD-6",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F015",
@@ -119,7 +119,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "TIFF-only images are stored as losslessly converted PNG.",
       "spec": "DD-6",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F016",
@@ -127,7 +127,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "GIF originals are kept with all frames and routed to the images panel.",
       "spec": "Q6",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F017",
@@ -167,7 +167,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Normal write plan: stored representations + item-id marker + source; images offer PNG/TIFF lazily; file URLs as separate items.",
       "spec": "Pasteboard writes; Copy-exactly 9, 11",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F022",
@@ -207,7 +207,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Representations over ~4 KB are content-addressed blob files (SHA-256 name, no extension, 0600), shared by identical content.",
       "spec": "Capture pipeline 8; DD-1",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F027",
@@ -319,7 +319,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Items with an image representation go to the images panel; everything else to the text panel.",
       "spec": "Q10 routing",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F041",
@@ -327,7 +327,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Thumbnails are made once on a serial background queue (longest side 256 px, GIF frame 0) and saved on disk.",
       "spec": "Capture pipeline 9; DD-3",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F042",
