@@ -343,7 +343,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Adaptive poll interval (DD-26): 0.5 s while the user is active (HID idle < 60 s), ~2 s after 60 s idle, no polling while the screen is locked or the display sleeps; the first input after idle or unlock returns to 0.5 s on the next tick. Timers carry ~20 % tolerance.",
       "spec": "Capture pipeline 1; DD-26",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F044",
