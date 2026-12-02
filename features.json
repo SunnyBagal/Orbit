@@ -295,7 +295,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "All reads are keyset-paged; at 100,000 rows the first page and a search each return in under 50 ms.",
       "spec": "DD-2; B10",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F038",
