@@ -1,0 +1,127 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+/// Private, content-addressed representations and their derived previews.
+struct BlobStore: Sendable {
+  static let inlineLimit = 4_096
+
+  struct Staged: Sendable {
+    let hash: String
+    let temporary: URL?
+  }
+
+  private let payloads: URL
+  private let thumbnails: URL
+
+  init(directory: URL) throws {
+    payloads = directory.appendingPathComponent("blobs", isDirectory: true)
+    thumbnails = directory.appendingPathComponent("thumbnails", isDirectory: true)
+    for folder in [payloads, thumbnails] {
+      try FileManager.default.createDirectory(
+        at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+      )
+      try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+    }
+  }
+
+  static func isHash(_ value: String) -> Bool {
+    value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+  }
+
+  func payloadURL(_ hash: String) -> URL { payloads.appendingPathComponent(hash) }
+  func thumbnailURL(_ hash: String) -> URL { thumbnails.appendingPathComponent(hash) }
+
+  func stage(_ data: Data) throws -> Staged {
+    let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    let temporary = exists(payloadURL(hash)) ? nil : try writeTemporary(data, in: payloads)
+    return Staged(hash: hash, temporary: temporary)
+  }
+
+  /// Publish under SQLite's writer lock, before committing any database references.
+  func publish(_ staged: Staged, data: Data) throws {
+    let url = payloadURL(staged.hash)
+    guard !exists(url) else { return }
+    // The last reference may have been deleted between staging and acquiring the writer lock.
+    let temporary = try staged.temporary ?? writeTemporary(data, in: payloads)
+    defer { try? FileManager.default.removeItem(at: temporary) }
+    try renameFile(temporary, to: url)
+  }
+
+  func discard(_ staged: Staged) {
+    if let temporary = staged.temporary { try? FileManager.default.removeItem(at: temporary) }
+  }
+
+  func read(_ hash: String) throws -> Data {
+    guard Self.isHash(hash) else { throw CocoaError(.fileReadCorruptFile) }
+    return try Data(contentsOf: payloadURL(hash), options: .mappedIfSafe)
+  }
+
+  func storeThumbnail(_ data: Data, for hash: String) throws {
+    let url = thumbnailURL(hash)
+    guard !exists(url) else { return }
+    let temporary = try writeTemporary(data, in: thumbnails)
+    defer { try? FileManager.default.removeItem(at: temporary) }
+    try renameFile(temporary, to: url)
+  }
+
+  func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+  func remove(_ hash: String) throws {
+    guard Self.isHash(hash) else { return }
+    for url in [payloadURL(hash), thumbnailURL(hash)] where exists(url) {
+      try FileManager.default.removeItem(at: url)
+    }
+  }
+
+  /// Counts on-disk payloads and thumbnail bytes without retaining a list of the files.
+  func usage(isReferenced: (String) throws -> Bool) throws -> (bytes: Int, count: Int, orphans: Int) {
+    var bytes = 0
+    var count = 0
+    var orphans = 0
+    let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
+    for directory in [payloads, thumbnails] {
+      guard let entries = FileManager.default.enumerator(
+        at: directory, includingPropertiesForKeys: Array(keys),
+        options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
+      ) else { continue }
+      for case let file as URL in entries where Self.isHash(file.lastPathComponent) {
+        let values = try file.resourceValues(forKeys: keys)
+        guard values.isRegularFile == true else { continue }
+        bytes += values.fileSize ?? 0
+        if directory == payloads {
+          count += 1
+          if try !isReferenced(file.lastPathComponent) { orphans += 1 }
+        }
+      }
+    }
+    return (bytes, count, orphans)
+  }
+
+  /// mkstemp opens the destination with mode 0600 before the first byte is written.
+  private func writeTemporary(_ data: Data, in directory: URL) throws -> URL {
+    var template = Array(directory.appendingPathComponent(".pending-XXXXXX").path.utf8CString)
+    let descriptor = mkstemp(&template)
+    guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    let temporary = template.withUnsafeBufferPointer {
+      URL(fileURLWithFileSystemRepresentation: $0.baseAddress!, isDirectory: false, relativeTo: nil)
+    }
+    let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    do {
+      try file.write(contentsOf: data)
+      try file.synchronize()
+      try file.close()
+      return temporary
+    } catch {
+      try? file.close()
+      try? FileManager.default.removeItem(at: temporary)
+      throw error
+    }
+  }
+
+  private func renameFile(_ temporary: URL, to final: URL) throws {
+    guard rename(temporary.path, final.path) == 0 else {
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+  }
+}

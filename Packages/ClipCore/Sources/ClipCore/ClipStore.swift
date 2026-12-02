@@ -4,8 +4,8 @@ import GRDB
 /// ClipCore's single public entry point (test seam 1 in SPEC.md).
 ///
 /// Walking-skeleton scope: capture policy (marker, ignored-type, pause, app checks),
-/// text representations (plain, RTF, HTML) stored inline, own-write detection,
-/// keyset-paged reads and text write plans. Everything else still throws
+/// capped representations, content-addressed blobs, own-write detection, paged
+/// reads, thumbnails and pasteboard write plans. Later slices still throw
 /// `ClipCoreError.notImplemented` naming its features.json entry. Never replace a
 /// throw with a fake return value to turn a test green.
 ///
@@ -14,6 +14,8 @@ import GRDB
 public final class ClipStore: @unchecked Sendable {
   public let directory: URL
   private let db: DatabaseQueue
+  private let blobs: BlobStore
+  private static let thumbnailQueue = DispatchQueue(label: "com.sunnybagal.orbit.thumbnails", qos: .utility)
   private let lock = NSLock()
   private var _settings: Settings
   private var lastOwnWrite: (itemID: ItemID, changeCount: Int)?
@@ -26,8 +28,9 @@ public final class ClipStore: @unchecked Sendable {
     self.directory = directory
     self._settings = settings
     try Self.prepareDataFolder(directory, excludeFromBackup: settings.excludeFromBackup)
+    blobs = try BlobStore(directory: directory)
     let dbURL = directory.appendingPathComponent("orbit.sqlite")
-    db = try Schema.makeQueue(at: dbURL)
+    db = try Schema.makeQueue(at: dbURL, blobs: blobs)
     // SQLite gives journal/WAL files the database file's permissions, so 0600 here covers them.
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dbURL.path)
   }
@@ -89,7 +92,9 @@ public final class ClipStore: @unchecked Sendable {
 
     // 4–5. Choose representations, capping each as it is read. Multiple pasteboard items
     // merge into one history item, keyed by (pasteboardItem, type). Deny-listed types,
-    // markers, and types a later slice stores are never read.
+    // markers, and unchosen images are never read.
+    let chosenImage = RepresentationKind.imageTypes.first(where: types.contains)
+    var readImage = false
     var representations: [(item: Int, type: String, data: Data)] = []
     var dropped: [DroppedRepresentation] = []
     var unknownBytes = 0
@@ -98,13 +103,17 @@ public final class ClipStore: @unchecked Sendable {
       for type in item.types where seenTypes.insert(type).inserted {
         let kind = RepresentationKind(type, allTypes: types)
         switch kind {
-        case .marker, .laterSlice:
+        case .marker:
           continue
         case .denyListed:
           dropped.append(DroppedRepresentation(type: type, byteCount: nil, reason: .denyListed))
           continue
-        case .allowListedText, .unknown:
+        case .allowListed, .unknown:
           break
+        }
+        if RepresentationKind.imageTypes.contains(type) {
+          guard type == chosenImage, !readImage else { continue }
+          readImage = true
         }
         guard let data = item.data(forType: type), !data.isEmpty else { continue }
         let typeCap = kind == .unknown ? RepresentationKind.unknownTypeCap : RepresentationKind.allowListedCap
@@ -122,75 +131,145 @@ public final class ClipStore: @unchecked Sendable {
         representations.append((index, type, data))
       }
     }
+    // Source, text, files, the chosen image and unknown data have all been read.
+    // A changed pasteboard must not publish a blob or enter the dedup lookup.
     lock.withLock { _lastDropped = dropped }
-    guard representations.contains(where: { RepresentationKind($0.type) == .allowListedText }) else {
-      return .skipped(.noUsableRepresentation)
-    }
+    guard snapshot.currentChangeCount == snapshot.changeCount else { return .skipped(.changedDuringCapture) }
 
-    // 6. Whitespace-only plain text without rich text is skipped.
+    var image: ImageProcessor.Image?
+    if let chosenImage, let index = representations.firstIndex(where: { $0.type == chosenImage }) {
+      let original = representations.remove(at: index)
+      if let preparedImage = ImageProcessor.prepare(type: chosenImage, data: original.data) {
+        if preparedImage.data.count <= RepresentationKind.allowListedCap {
+          image = preparedImage
+          representations.insert((original.item, preparedImage.type, preparedImage.data), at: index)
+        } else {
+          dropped.append(DroppedRepresentation(type: chosenImage, byteCount: preparedImage.data.count, reason: .overTypeCap))
+          lock.withLock { _lastDropped = dropped }
+        }
+      }
+    }
+    guard !representations.isEmpty else { return .skipped(.noUsableRepresentation) }
+
+    // 6. Keep images and file references even if the offered text is only whitespace.
+    let files = representations.filter { $0.type == PasteboardTypes.fileURL }
     let plainReps = representations.filter { $0.type == PasteboardTypes.plainText }
     let decodedPlainTexts = plainReps.compactMap { String(data: $0.data, encoding: .utf8) }
     let hasRich = representations.contains { $0.type == PasteboardTypes.rtf || $0.type == PasteboardTypes.html }
-    if !hasRich, !plainReps.isEmpty, decodedPlainTexts.count == plainReps.count,
+    if image == nil, files.isEmpty, !hasRich, !plainReps.isEmpty, decodedPlainTexts.count == plainReps.count,
        decodedPlainTexts.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
       return .skipped(.whitespaceOnly)
     }
 
-    // Every representation (text and unknown types) was read lazily above. If the
-    // pasteboard changed meanwhile, the reads may mix two copies, and the app check may
-    // belong to the other one: store nothing, and don't let it reach the dedup lookup.
-    guard snapshot.currentChangeCount == snapshot.changeCount else { return .skipped(.changedDuringCapture) }
+    // Unknown-only items have no allow-listed identity and do not share an empty hash.
+    let hash = representations.contains { RepresentationKind($0.type) == .allowListed }
+      ? ContentHash.of(representations) : nil
+    let titlePlain = decodedPlainTexts.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+      ?? decodedPlainTexts.first
+    let title = image?.title ?? Self.fileTitle(files.map(\.data)) ?? Self.title(plain: titlePlain, hasRich: hasRich)
+    let panel: Panel = image == nil ? .text : .images
 
-    // 7. Dedup on the allow-listed representations; 8. persist. One transaction, so a
-    // concurrent capture can't store the same content twice.
-    let hash = ContentHash.of(representations)
-    let titlePlain = decodedPlainTexts.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? decodedPlainTexts.first
-    let title = Self.title(plain: titlePlain, hasRich: hasRich)
+    // Stage large writes ahead of the database transaction so list reads keep moving.
+    var prepared: [PreparedRepresentation] = []
+    defer { prepared.compactMap(\.blob).forEach(blobs.discard) }
+    for rep in representations {
+      let external = RepresentationKind.imageTypes.contains(rep.type) || rep.data.count > BlobStore.inlineLimit
+      let blob = external ? try blobs.stage(rep.data) : nil
+      prepared.append(PreparedRepresentation(item: rep.item, type: rep.type, data: rep.data, blob: blob))
+    }
+
     let now = context.now.timeIntervalSince1970
-    return try db.write { db in
-      if let existing = try String.fetchOne(
-        db, sql: "SELECT id FROM item WHERE contentHash = ? LIMIT 1", arguments: [hash]
-      ) {
-        // The newest set replaces the stored one (unknown types included); firstCopiedAt
-        // and the pin are kept, and the copy count goes up.
-        try db.execute(
-          sql: """
-            UPDATE item SET title = ?, lastCopiedAt = ?, numberOfCopies = numberOfCopies + 1, sourceApp = ?
+    let outcome: IngestOutcome
+    let replaced: [String]
+    do {
+      (outcome, replaced) = try db.write { db in
+        if let hash, let existing = try String.fetchOne(
+          db, sql: "SELECT id FROM item WHERE contentHash = ? LIMIT 1", arguments: [hash]
+        ) {
+          // The newest set replaces the stored one, keeping firstCopiedAt and the pin.
+          let old = try Self.blobHashes(db, itemID: existing)
+          try db.execute(sql: """
+            UPDATE item SET panel = ?, title = ?, lastCopiedAt = ?, numberOfCopies = numberOfCopies + 1, sourceApp = ?
             WHERE id = ?
-            """,
-          arguments: [title, now, sourceApp, existing])
-        try db.execute(sql: "DELETE FROM representation WHERE itemId = ?", arguments: [existing])
-        try Self.insertRepresentations(db, itemID: existing, representations)
-        return .merged(ItemID(existing))
-      }
-      let id = ItemID(UUID().uuidString)
-      try db.execute(
-        sql: """
+            """, arguments: [panel.rawValue, title, now, sourceApp, existing])
+          try db.execute(sql: "DELETE FROM representation WHERE itemId = ?", arguments: [existing])
+          try insertRepresentations(db, itemID: existing, prepared)
+          return (.merged(ItemID(existing)), old)
+        }
+        let id = ItemID(UUID().uuidString)
+        try db.execute(sql: """
           INSERT INTO item (id, panel, title, firstCopiedAt, lastCopiedAt, numberOfCopies, sourceApp, contentHash)
           VALUES (?, ?, ?, ?, ?, 1, ?, ?)
-          """,
-        arguments: [id.rawValue, Panel.text.rawValue, title, now, now, sourceApp, hash])
-      try Self.insertRepresentations(db, itemID: id.rawValue, representations)
-      return .stored(id)
+          """, arguments: [id.rawValue, panel.rawValue, title, now, now, sourceApp, hash])
+        try insertRepresentations(db, itemID: id.rawValue, prepared)
+        return (.stored(id), [])
+      }
+    } catch {
+      // A failed transaction may have published a complete file before rolling back.
+      removeUnreferenced(prepared.compactMap { $0.blob?.hash })
+      throw error
     }
+    removeUnreferenced(replaced)
+    if let image, let hash = prepared.first(where: { $0.type == image.type })?.blob?.hash {
+      enqueueThumbnail(hash)
+    }
+    return outcome
   }
 
-  private static func insertRepresentations(
-    _ db: GRDB.Database, itemID: String, _ representations: [(item: Int, type: String, data: Data)]
+  private struct PreparedRepresentation {
+    let item: Int
+    let type: String
+    let data: Data
+    let blob: BlobStore.Staged?
+  }
+
+  private func insertRepresentations(
+    _ db: GRDB.Database, itemID: String, _ representations: [PreparedRepresentation]
   ) throws {
     for (ord, rep) in representations.enumerated() {
-      try db.execute(
-        sql: "INSERT INTO representation (itemId, ord, pasteboardItem, type, data) VALUES (?, ?, ?, ?, ?)",
-        arguments: [itemID, ord, rep.item, rep.type, rep.data])
+      if let blob = rep.blob { try blobs.publish(blob, data: rep.data) }
+      try db.execute(sql: """
+        INSERT INTO representation (itemId, ord, pasteboardItem, type, data, blobHash) VALUES (?, ?, ?, ?, ?, ?)
+        """, arguments: [itemID, ord, rep.item, rep.type, rep.blob == nil ? rep.data : Data(), rep.blob?.hash])
     }
   }
 
-  static let textTypes = RepresentationKind.textTypes
+  private static func blobHashes(_ db: GRDB.Database, itemID: String) throws -> [String] {
+    try String.fetchAll(db, sql: "SELECT DISTINCT blobHash FROM representation WHERE itemId = ? AND blobHash IS NOT NULL",
+                        arguments: [itemID])
+  }
+
+  private static func blobIsReferenced(_ db: GRDB.Database, hash: String) throws -> Bool {
+    try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM representation WHERE blobHash = ?)",
+                      arguments: [hash]) ?? false
+  }
+
+  /// Unlink after commit, rechecking references under the writer lock in case a newer
+  /// capture reused the hash. A failed unlink leaves an orphan, never a dangling reference.
+  private func removeUnreferenced(_ hashes: [String]) {
+    guard !hashes.isEmpty else { return }
+    try? db.write { db in
+      for hash in Set(hashes) where try !Self.blobIsReferenced(db, hash: hash) {
+        try? blobs.remove(hash)
+      }
+    }
+  }
 
   /// Plain-text prefix for the row. Content: shown in the UI, never logged.
   static func title(plain: String?, hasRich: Bool) -> String {
     if let plain, !plain.isEmpty { return String(plain.prefix(1_000)) }
-    return hasRich ? "Rich text" : ""
+    return hasRich ? "Rich text" : "Clipboard item"
+  }
+
+  private static func fileTitle(_ files: [Data]) -> String? {
+    guard !files.isEmpty else { return nil }
+    let names = files.prefix(8).compactMap { data -> String? in
+      guard let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL,
+            !url.lastPathComponent.isEmpty else { return nil }
+      return url.lastPathComponent
+    }
+    if names.isEmpty { return files.count == 1 ? "File" : "\(files.count) files" }
+    return String(names.joined(separator: ", ").prefix(1_000))
   }
 
   private func ownWriteItemID(snapshot: any PasteboardSnapshot, types: Set<String>) -> ItemID? {
@@ -243,7 +322,9 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Waits for background work started by capture (thumbnails, eviction) to finish.
   public func drainBackgroundWork() async throws {
-    throw ClipCoreError.notImplemented("F041")
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      Self.thumbnailQueue.async { continuation.resume() }
+    }
   }
 
   public func regexRuleStatus() throws -> [String: RegexRuleStatus] {
@@ -439,15 +520,44 @@ public final class ClipStore: @unchecked Sendable {
 
   public func representations(_ id: ItemID) throws -> [Representation] {
     try db.read { db in
-      try Row.fetchAll(db, sql: "SELECT type, data FROM representation WHERE itemId = ? ORDER BY ord",
-                       arguments: [id.rawValue])
-        .map { Representation(type: $0["type"], data: $0["data"]) }
+      try storedRepresentations(db, itemID: id).map { Representation(type: $0.type, data: $0.data) }
     }
   }
 
   /// On-disk thumbnail for an image item, once generated.
   public func thumbnailURL(_ id: ItemID) throws -> URL? {
-    throw ClipCoreError.notImplemented("F041")
+    let hash = try db.read { db in
+      try String.fetchOne(db, sql: """
+        SELECT blobHash FROM representation
+        WHERE itemId = ? AND blobHash IS NOT NULL AND type IN (\(Self.imageTypePlaceholders))
+        LIMIT 1
+        """, arguments: StatementArguments([id.rawValue] + RepresentationKind.imageTypes))
+    }
+    guard let hash, BlobStore.isHash(hash) else { return nil }
+    let url = blobs.thumbnailURL(hash)
+    if blobs.exists(url) { return url }
+    // Recover a preview if an earlier process exited before it could publish it.
+    enqueueThumbnail(hash)
+    return nil
+  }
+
+  private static var imageTypePlaceholders: String {
+    Array(repeating: "?", count: RepresentationKind.imageTypes.count).joined(separator: ", ")
+  }
+
+  private func enqueueThumbnail(_ hash: String) {
+    Self.thumbnailQueue.async { [self] in
+      autoreleasepool {
+        guard !blobs.exists(blobs.thumbnailURL(hash)),
+              let thumbnail = ImageProcessor.thumbnail(from: blobs.payloadURL(hash)) else { return }
+        try? db.write { db in
+          let isImage = try Bool.fetchOne(db, sql: """
+            SELECT EXISTS(SELECT 1 FROM representation WHERE blobHash = ? AND type IN (\(Self.imageTypePlaceholders)))
+            """, arguments: StatementArguments([hash] + RepresentationKind.imageTypes)) ?? false
+          if isImage { try blobs.storeThumbnail(thumbnail, for: hash) }
+        }
+      }
+    }
   }
 
   // MARK: Mutations
@@ -475,7 +585,12 @@ public final class ClipStore: @unchecked Sendable {
   public func movePin(_ id: ItemID, by offset: Int) throws { throw ClipCoreError.notImplemented("F038") }
 
   public func delete(_ id: ItemID) throws {
-    try db.write { db in try db.execute(sql: "DELETE FROM item WHERE id = ?", arguments: [id.rawValue]) }
+    let removed = try db.write { db in
+      let hashes = try Self.blobHashes(db, itemID: id.rawValue)
+      try db.execute(sql: "DELETE FROM item WHERE id = ?", arguments: [id.rawValue])
+      return hashes
+    }
+    removeUnreferenced(removed)
   }
 
   public func clearHistory() throws { throw ClipCoreError.notImplemented("F033") }
@@ -492,7 +607,16 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   public func diskUsage() throws -> DiskUsage {
-    throw ClipCoreError.notImplemented("F030")
+    try db.read { db in
+      func bytes(_ file: String) throws -> Int {
+        let url = directory.appendingPathComponent(file)
+        guard blobs.exists(url) else { return 0 }
+        return (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+      }
+      let usage = try blobs.usage { hash in try Self.blobIsReferenced(db, hash: hash) }
+      return try DiskUsage(databaseBytes: bytes("orbit.sqlite"), walBytes: bytes("orbit.sqlite-wal"),
+                           blobBytes: usage.bytes, blobFileCount: usage.count, orphanBlobCount: usage.orphans)
+    }
   }
 
   /// `PRAGMA` values as the store's connection reports them (e.g. "auto_vacuum", "secure_delete").
@@ -508,32 +632,36 @@ public final class ClipStore: @unchecked Sendable {
     let data: Data
   }
 
+  private func storedRepresentations(_ db: GRDB.Database, itemID: ItemID) throws -> [StoredRepresentation] {
+    try Row.fetchAll(db, sql: """
+      SELECT pasteboardItem, type, data, blobHash FROM representation WHERE itemId = ? ORDER BY pasteboardItem, ord
+      """, arguments: [itemID.rawValue]).map { row in
+      let hash: String? = row["blobHash"]
+      let data: Data = try hash.map(blobs.read) ?? row["data"]
+      return StoredRepresentation(pasteboardItem: row["pasteboardItem"], type: row["type"], data: data)
+    }
+  }
+
   /// What to put on the pasteboard for `id`. Every plan carries the item-id marker and
-  /// the original source app. Skeleton scope: text items (plain/RTF/HTML).
+  /// the original source app.
   public func writePlan(for id: ItemID, mode: WriteMode) throws -> WritePlan {
     let (sourceApp, reps): (String?, [StoredRepresentation]) = try db.read { db in
-      guard let itemRow = try Row.fetchOne(
-        db, sql: "SELECT sourceApp FROM item WHERE id = ?", arguments: [id.rawValue]
-      ) else {
-        throw ClipCoreError.unknownItem(id)
-      }
-      let repRows = try Row.fetchAll(
-        db,
-        sql: "SELECT pasteboardItem, type, data FROM representation WHERE itemId = ? ORDER BY pasteboardItem, ord",
-        arguments: [id.rawValue]
-      ).map {
-        StoredRepresentation(pasteboardItem: $0["pasteboardItem"], type: $0["type"], data: $0["data"])
-      }
-      return (itemRow["sourceApp"], repRows)
+      guard let row = try Row.fetchOne(db, sql: "SELECT sourceApp FROM item WHERE id = ?", arguments: [id.rawValue])
+      else { throw ClipCoreError.unknownItem(id) }
+      return try (row["sourceApp"], storedRepresentations(db, itemID: id))
     }
     guard !reps.isEmpty else { throw ClipCoreError.unknownItem(id) }
-    // Text and unknown types are written back as stored; images and file URLs come later.
-    guard reps.allSatisfy({ RepresentationKind($0.type) != .laterSlice }) else {
-      throw ClipCoreError.notImplemented("F021-F022 (images, file URLs)")
+
+    let plainTypes: Set<String> = [PasteboardTypes.plainText, PasteboardTypes.fileURL]
+    let plainOnly = mode == .plainText && reps.contains { plainTypes.contains($0.type) }
+    if mode == .plainText, !plainOnly,
+       reps.contains(where: { $0.type == PasteboardTypes.rtf || $0.type == PasteboardTypes.html }) {
+      throw ClipCoreError.notImplemented("F022 (RTF/HTML-only → plain text)")
     }
+    let selected = plainOnly ? reps.filter { plainTypes.contains($0.type) } : reps
 
     var grouped: [(pasteboardItem: Int, reps: [StoredRepresentation])] = []
-    for rep in reps {
+    for rep in selected {
       if let lastIndex = grouped.indices.last, grouped[lastIndex].pasteboardItem == rep.pasteboardItem {
         grouped[lastIndex].reps.append(rep)
       } else {
@@ -541,32 +669,28 @@ public final class ClipStore: @unchecked Sendable {
       }
     }
 
-    var items: [[String: WritePlan.Value]]
-    switch mode {
-    case .normal, .copyOnly:
-      items = grouped.map { group in
-        var dict: [String: WritePlan.Value] = [:]
-        for rep in group.reps where dict[rep.type] == nil {
-          dict[rep.type] = .data(rep.data)
+    var items: [[String: WritePlan.Value]] = []
+    for group in grouped {
+      var item: [String: WritePlan.Value] = [:]
+      var files: [[String: WritePlan.Value]] = []
+      for rep in group.reps {
+        if rep.type == PasteboardTypes.fileURL {
+          files.append([rep.type: .data(rep.data)])
+          continue
         }
-        return dict
-      }
-    case .plainText:
-      items = grouped.compactMap { group in
-        guard let plain = group.reps.first(where: { $0.type == PasteboardTypes.plainText }) else {
-          return nil
+        item[rep.type] = .data(rep.data)
+        if RepresentationKind.imageTypes.contains(rep.type) {
+          for format in [PasteboardTypes.png, PasteboardTypes.tiff] where format != rep.type {
+            item[format] = .lazyImageConversion(fromType: rep.type)
+          }
         }
-        return [PasteboardTypes.plainText: .data(plain.data)]
       }
-      guard !items.isEmpty else {
-        throw ClipCoreError.notImplemented("F022 (RTF/HTML-only → plain text)")
-      }
+      if !item.isEmpty { items.append(item) }
+      items.append(contentsOf: files)
     }
 
     items[0][PasteboardTypes.orbitItemID] = .data(Data(id.rawValue.utf8))
-    if let sourceApp {
-      items[0][PasteboardTypes.source] = .data(Data(sourceApp.utf8))
-    }
+    if let sourceApp { items[0][PasteboardTypes.source] = .data(Data(sourceApp.utf8)) }
     return WritePlan(items: items, itemID: id)
   }
 }
