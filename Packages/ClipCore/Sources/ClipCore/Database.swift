@@ -41,6 +41,51 @@ enum Schema {
         );
         """)
     }
+    migrator.registerMigration("v2-panel-stats") { db in
+      try db.execute(sql: """
+        CREATE TABLE panel_stats (
+          panel TEXT PRIMARY KEY NOT NULL,
+          itemCount INTEGER NOT NULL,
+          version INTEGER NOT NULL
+        ) WITHOUT ROWID;
+        INSERT INTO panel_stats SELECT panel, COUNT(*), 0 FROM item GROUP BY panel;
+
+        CREATE TRIGGER panel_stats_insert AFTER INSERT ON item BEGIN
+          INSERT INTO panel_stats VALUES (NEW.panel, 1, 1)
+          ON CONFLICT(panel) DO UPDATE SET itemCount = itemCount + 1, version = version + 1;
+        END;
+
+        CREATE TRIGGER panel_stats_delete AFTER DELETE ON item BEGIN
+          UPDATE panel_stats SET itemCount = itemCount - 1, version = version + 1 WHERE panel = OLD.panel;
+        END;
+
+        CREATE TRIGGER panel_stats_update AFTER UPDATE OF id, panel, lastCopiedAt, title ON item BEGIN
+          UPDATE panel_stats SET itemCount = itemCount - 1, version = version + 1
+            WHERE panel = OLD.panel AND OLD.panel <> NEW.panel;
+          INSERT INTO panel_stats VALUES (NEW.panel, 1, 1)
+          ON CONFLICT(panel) DO UPDATE SET
+            itemCount = itemCount + (OLD.panel <> NEW.panel), version = version + 1;
+        END;
+        """)
+    }
+    migrator.registerMigration("v3-content-hash") { db in
+      try db.execute(sql: """
+        ALTER TABLE item ADD COLUMN contentHash TEXT;
+        CREATE INDEX item_content_hash ON item(contentHash);
+        """)
+      // Backfill in batches: never load every item at once (DD-2).
+      while true {
+        let ids = try String.fetchAll(db, sql: "SELECT id FROM item WHERE contentHash IS NULL LIMIT 200")
+        if ids.isEmpty { break }
+        for id in ids {
+          let reps = try Row.fetchAll(
+            db, sql: "SELECT pasteboardItem, type, data FROM representation WHERE itemId = ? ORDER BY ord",
+            arguments: [id]
+          ).map { (item: $0["pasteboardItem"] as Int, type: $0["type"] as String, data: $0["data"] as Data) }
+          try db.execute(sql: "UPDATE item SET contentHash = ? WHERE id = ?", arguments: [ContentHash.of(reps), id])
+        }
+      }
+    }
     return migrator
   }
 }

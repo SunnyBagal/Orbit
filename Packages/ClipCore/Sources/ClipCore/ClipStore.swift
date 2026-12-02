@@ -17,6 +17,7 @@ public final class ClipStore: @unchecked Sendable {
   private let lock = NSLock()
   private var _settings: Settings
   private var lastOwnWrite: (itemID: ItemID, changeCount: Int)?
+  private var _lastDropped: [DroppedRepresentation] = []
 
   public var settings: Settings { lock.withLock { _settings } }
 
@@ -57,6 +58,7 @@ public final class ClipStore: @unchecked Sendable {
   /// before any `data(forType:)` call (SPEC capture pipeline 2–3).
   public func ingest(_ snapshot: any PasteboardSnapshot, context: CaptureContext) throws -> IngestOutcome {
     let types = snapshot.allTypes
+    lock.withLock { _lastDropped = [] }
 
     // 2. Own write: marker on the type list, or the recorded changeCount. Nothing is read.
     if let ownID = ownWriteItemID(snapshot: snapshot, types: types) {
@@ -85,47 +87,105 @@ public final class ClipStore: @unchecked Sendable {
       return .skipped(.ignoredApp)
     }
 
-    // 4. Read the allow-listed text representations. Multiple pasteboard items merge
-    // into one history item; the first item offering a type wins.
+    // 4–5. Choose representations, capping each as it is read. Multiple pasteboard items
+    // merge into one history item, keyed by (pasteboardItem, type). Deny-listed types,
+    // markers, and types a later slice stores are never read.
     var representations: [(item: Int, type: String, data: Data)] = []
+    var dropped: [DroppedRepresentation] = []
+    var unknownBytes = 0
     for (index, item) in snapshot.items.enumerated() {
-      for type in item.types where Self.textTypes.contains(type) && !representations.contains(where: { $0.type == type }) {
-        if let data = item.data(forType: type), !data.isEmpty {
-          representations.append((index, type, data))
+      var seenTypes: Set<String> = []
+      for type in item.types where seenTypes.insert(type).inserted {
+        let kind = RepresentationKind(type, allTypes: types)
+        switch kind {
+        case .marker, .laterSlice:
+          continue
+        case .denyListed:
+          dropped.append(DroppedRepresentation(type: type, byteCount: nil, reason: .denyListed))
+          continue
+        case .allowListedText, .unknown:
+          break
         }
+        guard let data = item.data(forType: type), !data.isEmpty else { continue }
+        let typeCap = kind == .unknown ? RepresentationKind.unknownTypeCap : RepresentationKind.allowListedCap
+        if data.count > typeCap {
+          dropped.append(DroppedRepresentation(type: type, byteCount: data.count, reason: .overTypeCap))
+          continue
+        }
+        if kind == .unknown {
+          guard unknownBytes + data.count <= RepresentationKind.unknownItemCap else {
+            dropped.append(DroppedRepresentation(type: type, byteCount: data.count, reason: .overItemCap))
+            continue
+          }
+          unknownBytes += data.count
+        }
+        representations.append((index, type, data))
       }
     }
-    guard !representations.isEmpty else { return .skipped(.noUsableRepresentation) }
+    lock.withLock { _lastDropped = dropped }
+    guard representations.contains(where: { RepresentationKind($0.type) == .allowListedText }) else {
+      return .skipped(.noUsableRepresentation)
+    }
 
     // 6. Whitespace-only plain text without rich text is skipped.
-    let plain = representations.first { $0.type == PasteboardTypes.plainText }
-      .flatMap { String(data: $0.data, encoding: .utf8) }
-    let hasRich = representations.contains { $0.type != PasteboardTypes.plainText }
-    if let plain, plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !hasRich {
+    let plainReps = representations.filter { $0.type == PasteboardTypes.plainText }
+    let decodedPlainTexts = plainReps.compactMap { String(data: $0.data, encoding: .utf8) }
+    let hasRich = representations.contains { $0.type == PasteboardTypes.rtf || $0.type == PasteboardTypes.html }
+    if !hasRich, !plainReps.isEmpty, decodedPlainTexts.count == plainReps.count,
+       decodedPlainTexts.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
       return .skipped(.whitespaceOnly)
     }
 
-    // 8. Persist.
-    let id = ItemID(UUID().uuidString)
-    let title = Self.title(plain: plain, hasRich: hasRich)
+    // Every representation (text and unknown types) was read lazily above. If the
+    // pasteboard changed meanwhile, the reads may mix two copies, and the app check may
+    // belong to the other one: store nothing, and don't let it reach the dedup lookup.
+    guard snapshot.currentChangeCount == snapshot.changeCount else { return .skipped(.changedDuringCapture) }
+
+    // 7. Dedup on the allow-listed representations; 8. persist. One transaction, so a
+    // concurrent capture can't store the same content twice.
+    let hash = ContentHash.of(representations)
+    let titlePlain = decodedPlainTexts.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? decodedPlainTexts.first
+    let title = Self.title(plain: titlePlain, hasRich: hasRich)
     let now = context.now.timeIntervalSince1970
-    try db.write { db in
+    return try db.write { db in
+      if let existing = try String.fetchOne(
+        db, sql: "SELECT id FROM item WHERE contentHash = ? LIMIT 1", arguments: [hash]
+      ) {
+        // The newest set replaces the stored one (unknown types included); firstCopiedAt
+        // and the pin are kept, and the copy count goes up.
+        try db.execute(
+          sql: """
+            UPDATE item SET title = ?, lastCopiedAt = ?, numberOfCopies = numberOfCopies + 1, sourceApp = ?
+            WHERE id = ?
+            """,
+          arguments: [title, now, sourceApp, existing])
+        try db.execute(sql: "DELETE FROM representation WHERE itemId = ?", arguments: [existing])
+        try Self.insertRepresentations(db, itemID: existing, representations)
+        return .merged(ItemID(existing))
+      }
+      let id = ItemID(UUID().uuidString)
       try db.execute(
         sql: """
-          INSERT INTO item (id, panel, title, firstCopiedAt, lastCopiedAt, numberOfCopies, sourceApp)
-          VALUES (?, ?, ?, ?, ?, 1, ?)
+          INSERT INTO item (id, panel, title, firstCopiedAt, lastCopiedAt, numberOfCopies, sourceApp, contentHash)
+          VALUES (?, ?, ?, ?, ?, 1, ?, ?)
           """,
-        arguments: [id.rawValue, Panel.text.rawValue, title, now, now, sourceApp])
-      for (ord, rep) in representations.enumerated() {
-        try db.execute(
-          sql: "INSERT INTO representation (itemId, ord, pasteboardItem, type, data) VALUES (?, ?, ?, ?, ?)",
-          arguments: [id.rawValue, ord, rep.item, rep.type, rep.data])
-      }
+        arguments: [id.rawValue, Panel.text.rawValue, title, now, now, sourceApp, hash])
+      try Self.insertRepresentations(db, itemID: id.rawValue, representations)
+      return .stored(id)
     }
-    return .stored(id)
   }
 
-  static let textTypes: Set<String> = [PasteboardTypes.plainText, PasteboardTypes.rtf, PasteboardTypes.html]
+  private static func insertRepresentations(
+    _ db: GRDB.Database, itemID: String, _ representations: [(item: Int, type: String, data: Data)]
+  ) throws {
+    for (ord, rep) in representations.enumerated() {
+      try db.execute(
+        sql: "INSERT INTO representation (itemId, ord, pasteboardItem, type, data) VALUES (?, ?, ?, ?, ?)",
+        arguments: [itemID, ord, rep.item, rep.type, rep.data])
+    }
+  }
+
+  static let textTypes = RepresentationKind.textTypes
 
   /// Plain-text prefix for the row. Content: shown in the UI, never logged.
   static func title(plain: String?, hasRich: Bool) -> String {
@@ -173,7 +233,7 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Representations dropped by the most recent `ingest` (type and size only).
   public func lastDroppedRepresentations() throws -> [DroppedRepresentation] {
-    throw ClipCoreError.notImplemented("F012-F013")
+    lock.withLock { _lastDropped }
   }
 
   /// Tell capture that Orbit just wrote the pasteboard for `itemID`, producing `changeCount`.
@@ -210,6 +270,140 @@ public final class ClipStore: @unchecked Sendable {
       let next = rows.count > limit ? items.last.map { PageCursor(lastCopiedAt: $0.lastCopiedAt, id: $0.id) } : nil
       return Page(items: items, next: next)
     }
+  }
+
+  /// Fetch a fixed-size display window without loading representations or full titles.
+  public func panelDisplayRows(
+    _ panel: Panel, startingAt index: Int, neighboring window: PanelDisplayWindow? = nil
+  ) throws -> PanelDisplayWindow {
+    precondition(index >= 0)
+    return try db.read { db in
+      let version = try Self.displayStats(db, panel).version
+      return try Self.displayWindow(db, panel, startingAt: index, version: version, neighboring: window)
+    }
+  }
+
+  /// The ID at an absolute index when keyboard navigation jumps outside the window.
+  public func panelDisplayID(_ panel: Panel, at index: Int) throws -> ItemID? {
+    precondition(index >= 0)
+    return try db.read { db in try Self.displayCursor(db, panel, at: index)?.id }
+  }
+
+  public func panelDisplaySnapshot(
+    _ panel: Panel, firstVisibleRow: Int, restoring state: PanelReloadState, selectedRowHint: Int? = nil
+  ) throws -> PanelDisplaySnapshot {
+    try db.read { db in
+      let stats = try Self.displayStats(db, panel)
+      let selection = try state.selection.flatMap {
+        try Self.locateDisplayItem(db, panel, id: $0, near: selectedRowHint ?? firstVisibleRow, count: stats.count)
+      }
+      let anchor = try state.firstVisible.flatMap {
+        try Self.locateDisplayItem(db, panel, id: $0, near: firstVisibleRow, count: stats.count)
+      }
+      let visible = min(max(0, anchor?.index ?? firstVisibleRow), max(0, stats.count - 1))
+      let window: PanelDisplayWindow
+      if let anchor {
+        let before = try Self.newerPreviews(db, panel, than: anchor.cursor, limit: PanelDisplayWindow.leadingBuffer)
+        let after = try Self.olderPreviews(db, panel, from: anchor.cursor, includingCursor: true,
+                                           limit: PanelDisplayWindow.capacity - before.count)
+        window = PanelDisplayWindow(panel: panel, version: stats.version, start: visible - before.count,
+                                    rows: before + after)
+      } else {
+        window = try Self.displayWindow(db, panel, startingAt: PanelDisplayWindow.start(near: visible),
+                                         version: stats.version, neighboring: nil)
+      }
+      let chosen = try selection?.cursor.id ?? window[0]?.id ?? Self.displayCursor(db, panel, at: 0)?.id
+      return PanelDisplaySnapshot(window: window, totalRows: stats.count, selectedID: chosen,
+                                  selectedRow: chosen == nil ? nil : selection?.index ?? 0, firstVisibleRow: visible)
+    }
+  }
+
+  private static func displayStats(_ db: GRDB.Database, _ panel: Panel) throws -> (count: Int, version: Int) {
+    let row = try Row.fetchOne(db, sql: "SELECT itemCount, version FROM panel_stats WHERE panel = ?",
+                               arguments: [panel.rawValue])
+    return row.map { ($0["itemCount"], $0["version"]) } ?? (0, 0)
+  }
+
+  private static func displayWindow(
+    _ db: GRDB.Database, _ panel: Panel, startingAt index: Int, version: Int,
+    neighboring window: PanelDisplayWindow?
+  ) throws -> PanelDisplayWindow {
+    let capacity = PanelDisplayWindow.capacity
+    let rows: [PanelDisplayRow]
+    if index == 0 {
+      rows = try olderPreviews(db, panel, from: nil, limit: capacity)
+    } else if let window, window.panel == panel, window.version == version,
+              let previous = window[index - 1] {
+      rows = try olderPreviews(db, panel, from: previous.cursor, limit: capacity)
+    } else if let window, window.panel == panel, window.version == version,
+              let first = window.rows.first, (0..<capacity).contains(window.start - index) {
+      let before = try newerPreviews(db, panel, than: first.cursor, limit: window.start - index)
+      rows = before + window.rows.prefix(capacity - before.count)
+    } else if let cursor = try displayCursor(db, panel, at: index - 1) {
+      rows = try olderPreviews(db, panel, from: cursor, limit: capacity)
+    } else {
+      rows = []
+    }
+    return PanelDisplayWindow(panel: panel, version: version, start: index, rows: rows)
+  }
+
+  private static func olderPreviews(
+    _ db: GRDB.Database, _ panel: Panel, from cursor: PageCursor?, includingCursor: Bool = false, limit: Int
+  ) throws -> [PanelDisplayRow] {
+    var sql = "SELECT id, lastCopiedAt, substr(title, 1, 120) AS preview FROM item WHERE panel = ?"
+    var arguments: StatementArguments = [panel.rawValue]
+    if let cursor {
+      sql += includingCursor ? " AND (lastCopiedAt, id) <= (?, ?)" : " AND (lastCopiedAt, id) < (?, ?)"
+      arguments += [cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue]
+    }
+    sql += " ORDER BY lastCopiedAt DESC, id DESC LIMIT ?"
+    arguments += [limit]
+    return try Row.fetchAll(db, sql: sql, arguments: arguments).map(displayRow)
+  }
+
+  private static func newerPreviews(
+    _ db: GRDB.Database, _ panel: Panel, than cursor: PageCursor, limit: Int
+  ) throws -> [PanelDisplayRow] {
+    try Row.fetchAll(db, sql: """
+      SELECT id, lastCopiedAt, substr(title, 1, 120) AS preview FROM item
+      WHERE panel = ? AND (lastCopiedAt, id) > (?, ?)
+      ORDER BY lastCopiedAt ASC, id ASC LIMIT ?
+      """, arguments: [panel.rawValue, cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue, limit])
+      .reversed().map(displayRow)
+  }
+
+  private static func displayRow(_ row: Row) -> PanelDisplayRow {
+    PanelDisplayRow(cursor: pageCursor(row), title: row["preview"])
+  }
+
+  private static func pageCursor(_ row: Row) -> PageCursor {
+    PageCursor(lastCopiedAt: Date(timeIntervalSince1970: row["lastCopiedAt"]), id: ItemID(row["id"]))
+  }
+
+  /// Absolute jumps seek one key using the covering page index.
+  private static func displayCursor(
+    _ db: GRDB.Database, _ panel: Panel, at index: Int
+  ) throws -> PageCursor? {
+    try Row.fetchOne(db, sql: """
+      SELECT lastCopiedAt, id FROM item WHERE panel = ?
+      ORDER BY lastCopiedAt DESC, id DESC LIMIT 1 OFFSET ?
+      """, arguments: [panel.rawValue, index]).map(pageCursor)
+  }
+
+  private static func locateDisplayItem(
+    _ db: GRDB.Database, _ panel: Panel, id: ItemID, near index: Int, count: Int
+  ) throws -> (cursor: PageCursor, index: Int)? {
+    guard let row = try Row.fetchOne(db, sql: "SELECT id, lastCopiedAt FROM item WHERE panel = ? AND id = ?",
+                                     arguments: [panel.rawValue, id.rawValue]) else { return nil }
+    let cursor = pageCursor(row)
+    // Either direction gives the exact rank. The previous index chooses which
+    // end of the covering index to count from.
+    let fromOldest = index >= count / 2
+    let comparison = fromOldest ? "<" : ">"
+    let distance = try Int.fetchOne(db, sql: """
+      SELECT COUNT(*) FROM item WHERE panel = ? AND (lastCopiedAt, id) \(comparison) (?, ?)
+      """, arguments: [panel.rawValue, cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue]) ?? 0
+    return (cursor, fromOldest ? count - 1 - distance : distance)
   }
 
   private static func types(_ db: GRDB.Database, _ id: String) throws -> [String] {
@@ -258,8 +452,26 @@ public final class ClipStore: @unchecked Sendable {
 
   // MARK: Mutations
 
-  public func pin(_ id: ItemID) throws { throw ClipCoreError.notImplemented("F038") }
-  public func unpin(_ id: ItemID) throws { throw ClipCoreError.notImplemented("F038") }
+  /// Pin storage only (issue 19). Reordering, the pin list and quick slots come with F038.
+  public func pin(_ id: ItemID) throws {
+    try db.write { db in
+      guard try Self.itemExists(db, id) else { throw ClipCoreError.unknownItem(id) }
+      try db.execute(
+        sql: "UPDATE item SET pinOrder = (SELECT COALESCE(MAX(pinOrder), 0) + 1 FROM item) WHERE id = ? AND pinOrder IS NULL",
+        arguments: [id.rawValue])
+    }
+  }
+
+  public func unpin(_ id: ItemID) throws {
+    try db.write { db in
+      guard try Self.itemExists(db, id) else { throw ClipCoreError.unknownItem(id) }
+      try db.execute(sql: "UPDATE item SET pinOrder = NULL WHERE id = ?", arguments: [id.rawValue])
+    }
+  }
+
+  private static func itemExists(_ db: GRDB.Database, _ id: ItemID) throws -> Bool {
+    try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM item WHERE id = ?)", arguments: [id.rawValue]) ?? false
+  }
   public func movePin(_ id: ItemID, by offset: Int) throws { throw ClipCoreError.notImplemented("F038") }
 
   public func delete(_ id: ItemID) throws {
@@ -290,28 +502,71 @@ public final class ClipStore: @unchecked Sendable {
 
   // MARK: Writing (own writes)
 
+  private struct StoredRepresentation {
+    let pasteboardItem: Int
+    let type: String
+    let data: Data
+  }
+
   /// What to put on the pasteboard for `id`. Every plan carries the item-id marker and
   /// the original source app. Skeleton scope: text items (plain/RTF/HTML).
   public func writePlan(for id: ItemID, mode: WriteMode) throws -> WritePlan {
-    let reps = try representations(id)
-    guard !reps.isEmpty else { throw ClipCoreError.unknownItem(id) }
-    guard reps.allSatisfy({ Self.textTypes.contains($0.type) }) else {
-      throw ClipCoreError.notImplemented("F021-F022 (images, file URLs, unknown types)")
+    let (sourceApp, reps): (String?, [StoredRepresentation]) = try db.read { db in
+      guard let itemRow = try Row.fetchOne(
+        db, sql: "SELECT sourceApp FROM item WHERE id = ?", arguments: [id.rawValue]
+      ) else {
+        throw ClipCoreError.unknownItem(id)
+      }
+      let repRows = try Row.fetchAll(
+        db,
+        sql: "SELECT pasteboardItem, type, data FROM representation WHERE itemId = ? ORDER BY pasteboardItem, ord",
+        arguments: [id.rawValue]
+      ).map {
+        StoredRepresentation(pasteboardItem: $0["pasteboardItem"], type: $0["type"], data: $0["data"])
+      }
+      return (itemRow["sourceApp"], repRows)
     }
-    var item: [String: WritePlan.Value] = [:]
+    guard !reps.isEmpty else { throw ClipCoreError.unknownItem(id) }
+    // Text and unknown types are written back as stored; images and file URLs come later.
+    guard reps.allSatisfy({ RepresentationKind($0.type) != .laterSlice }) else {
+      throw ClipCoreError.notImplemented("F021-F022 (images, file URLs)")
+    }
+
+    var grouped: [(pasteboardItem: Int, reps: [StoredRepresentation])] = []
+    for rep in reps {
+      if let lastIndex = grouped.indices.last, grouped[lastIndex].pasteboardItem == rep.pasteboardItem {
+        grouped[lastIndex].reps.append(rep)
+      } else {
+        grouped.append((rep.pasteboardItem, [rep]))
+      }
+    }
+
+    var items: [[String: WritePlan.Value]]
     switch mode {
     case .normal, .copyOnly:
-      for rep in reps { item[rep.type] = .data(rep.data) }
+      items = grouped.map { group in
+        var dict: [String: WritePlan.Value] = [:]
+        for rep in group.reps where dict[rep.type] == nil {
+          dict[rep.type] = .data(rep.data)
+        }
+        return dict
+      }
     case .plainText:
-      guard let plain = reps.first(where: { $0.type == PasteboardTypes.plainText }) else {
+      items = grouped.compactMap { group in
+        guard let plain = group.reps.first(where: { $0.type == PasteboardTypes.plainText }) else {
+          return nil
+        }
+        return [PasteboardTypes.plainText: .data(plain.data)]
+      }
+      guard !items.isEmpty else {
         throw ClipCoreError.notImplemented("F022 (RTF/HTML-only → plain text)")
       }
-      item[PasteboardTypes.plainText] = .data(plain.data)
     }
-    item[PasteboardTypes.orbitItemID] = .data(Data(id.rawValue.utf8))
-    if let source = try summary(id).sourceApp {
-      item[PasteboardTypes.source] = .data(Data(source.utf8))
+
+    items[0][PasteboardTypes.orbitItemID] = .data(Data(id.rawValue.utf8))
+    if let sourceApp {
+      items[0][PasteboardTypes.source] = .data(Data(sourceApp.utf8))
     }
-    return WritePlan(items: [item], itemID: id)
+    return WritePlan(items: items, itemID: id)
   }
 }

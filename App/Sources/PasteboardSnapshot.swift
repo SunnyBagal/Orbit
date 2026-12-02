@@ -20,9 +20,15 @@ final class LivePasteboardItem: PasteboardItemSnapshot, @unchecked Sendable {
 final class LivePasteboardSnapshot: PasteboardSnapshot, @unchecked Sendable {
   let changeCount: Int
   let items: [any PasteboardItemSnapshot]
+  private let pasteboard: NSPasteboard
+  /// Checked by ClipCore after the lazy data reads.
+  var currentChangeCount: Int { pasteboard.changeCount }
 
   init(_ pasteboard: NSPasteboard) {
-    changeCount = pasteboard.changeCount
+    self.pasteboard = pasteboard
     items = (pasteboard.pasteboardItems ?? []).map(LivePasteboardItem.init)
+    // Read after the items: if the pasteboard changed while they were listed, the count
+    // is newer than the poll that asked for this snapshot, so capture drops it.
+    changeCount = pasteboard.changeCount
   }
 }

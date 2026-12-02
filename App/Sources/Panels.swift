@@ -55,10 +55,28 @@ final class OrbitPanel: NSPanel {
   }
 }
 
+final class HistoryCell: NSTableCellView {
+  var itemID: ItemID?
+}
+
 /// Table that turns Return / Esc into actions and leaves arrows to NSTableView.
 final class HistoryTableView: NSTableView {
   var onActivate: ((NSEvent.ModifierFlags) -> Void)?
   var onCancel: (() -> Void)?
+  fileprivate private(set) var pressedItem: (id: ItemID, flags: NSEvent.ModifierFlags)?
+
+  override func mouseDown(with event: NSEvent) {
+    let point = convert(event.locationInWindow, from: nil)
+    let row = row(at: point)
+    if row >= 0,
+       let cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? HistoryCell,
+       let id = cell.itemID {
+      // AppKit's tracking loop can run a capture refresh before dispatching the action.
+      pressedItem = (id, event.modifierFlags.intersection(.deviceIndependentFlagsMask))
+    }
+    defer { pressedItem = nil }
+    super.mouseDown(with: event)
+  }
 
   override func keyDown(with event: NSEvent) {
     switch Int(event.keyCode) {
@@ -69,16 +87,23 @@ final class HistoryTableView: NSTableView {
   }
 }
 
-/// Text panel list: fixed row height, view-based, one page at a time (DD-2, DD-10).
+/// Fixed-height rows backed by one display window around the viewport.
 @MainActor
 final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
   let table = HistoryTableView()
   let scrollView = NSScrollView()
   private let store: ClipStore
-  private var items: [ItemSummary] = []
-  private var next: PageCursor?
-  private var loading = false
+  private var displayWindow: PanelDisplayWindow?
+  private var rowCount = 0
+  private var selectedID: ItemID?
+  /// The user chose a row (arrow keys, hotkey again, click) since the panel opened.
+  private(set) var userHasMoved = false
+  private var applyingSnapshot = false
+  private var scrollRefreshScheduled = false
+  /// Click on a row: an explicit choice, activated at once.
   var onActivate: ((ItemID, NSEvent.ModifierFlags) -> Void)?
+  /// Return / Enter. The app decides when to activate `selectedItemID` (it may wait for a capture).
+  var onReturn: ((NSEvent.ModifierFlags) -> Void)?
 
   init(store: ClipStore) {
     self.store = store
@@ -97,61 +122,133 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     table.delegate = self
     table.target = self
     table.action = #selector(clicked)
-    table.onActivate = { [weak self] flags in self?.activateSelected(flags) }
+    table.onActivate = { [weak self] flags in self?.onReturn?(flags) }
     scrollView.documentView = table
     scrollView.hasVerticalScroller = true
     scrollView.drawsBackground = false
     scrollView.autohidesScrollers = true
+    scrollView.contentView.postsBoundsChangedNotifications = true
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(boundsDidChange), name: NSView.boundsDidChangeNotification,
+      object: scrollView.contentView
+    )
   }
 
   func reload() {
-    let page = try? store.page(.text, limit: 50)
-    items = page?.items ?? []
-    next = page?.next
-    table.reloadData()
-    if !items.isEmpty {
-      table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
-      table.scrollRowToVisible(0)
+    userHasMoved = false
+    let state = PanelReloadState(selection: nil, firstVisible: nil, userHasMoved: false, viewportAtTop: true)
+    guard let snapshot = try? store.panelDisplaySnapshot(.text, firstVisibleRow: 0, restoring: state) else {
+      releaseWindow()
+      return
     }
+    apply(snapshot, offset: 0)
+  }
+
+  func reloadAfterCapture() {
+    guard let displayWindow else { return }
+    let visible = scrollView.contentView.documentVisibleRect
+    let firstRow = visibleRows()?.lowerBound ?? 0
+    let anchor = displayWindow[firstRow]?.id
+    let state = PanelReloadState(
+      selection: selectedID, firstVisible: anchor, userHasMoved: userHasMoved,
+      viewportAtTop: visible.minY <= 0
+    )
+    let offset = rowCount == 0 ? 0 : visible.minY - table.rect(ofRow: firstRow).minY
+    guard let snapshot = try? store.panelDisplaySnapshot(
+      .text, firstVisibleRow: firstRow, restoring: state, selectedRowHint: table.selectedRow
+    ) else {
+      return
+    }
+    apply(snapshot, offset: offset)
+  }
+
+  private func apply(_ snapshot: PanelDisplaySnapshot, offset: CGFloat) {
+    applyingSnapshot = true
+    defer { applyingSnapshot = false }
+    displayWindow = snapshot.window
+    rowCount = snapshot.totalRows
+    selectedID = snapshot.selectedID
+
+    table.reloadData()
+    if let row = snapshot.selectedRow {
+      table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+    }
+    table.layoutSubtreeIfNeeded()
+
+    let clip = scrollView.contentView
+    var bounds = clip.bounds
+    bounds.origin.y = rowCount == 0 ? 0 : table.rect(ofRow: snapshot.firstVisibleRow).minY + offset
+    clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+    scrollView.reflectScrolledClipView(clip)
+  }
+
+  func releaseWindow() {
+    guard displayWindow != nil else { return }
+    applyingSnapshot = true
+    defer { applyingSnapshot = false }
+    displayWindow = nil
+    rowCount = 0
+    selectedID = nil
+    table.reloadData()
   }
 
   func moveSelectionDown() {
-    guard !items.isEmpty else { return }
-    let row = min(table.selectedRow + 1, items.count - 1)
+    guard rowCount > 0 else { return }
+    let row = min(table.selectedRow + 1, rowCount - 1)
     table.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
     table.scrollRowToVisible(row)
   }
 
-  private func loadMoreIfNeeded(row: Int) {
-    guard row >= items.count - 10, let cursor = next, !loading else { return }
-    loading = true
-    if let page = try? store.page(.text, after: cursor, limit: 50) {
-      let start = items.count
-      items += page.items
-      next = page.next
-      table.insertRows(at: IndexSet(start..<items.count), withAnimation: [])
+  func tableViewSelectionDidChange(_ notification: Notification) {
+    guard !applyingSnapshot, displayWindow != nil, (0..<rowCount).contains(table.selectedRow) else { return }
+    userHasMoved = true
+    let row = table.selectedRow
+    selectedID = displayWindow?[row]?.id ?? (try? store.panelDisplayID(.text, at: row))
+  }
+
+  @objc private func boundsDidChange(_ notification: Notification) {
+    guard !applyingSnapshot, displayWindow != nil, !scrollRefreshScheduled else { return }
+    scrollRefreshScheduled = true
+    // A bounds notification can arrive during table layout. Refresh on the next
+    // run-loop turn, including while a scrollbar is tracking.
+    RunLoop.main.perform(inModes: [.common]) { [weak self] in
+      MainActor.assumeIsolated { self?.refreshVisibleWindow() }
     }
-    loading = false
+  }
+
+  private func visibleRows() -> Range<Int>? {
+    let range = table.rows(in: scrollView.contentView.documentVisibleRect)
+    guard range.length > 0, (0..<rowCount).contains(range.location) else { return nil }
+    return range.location..<min(NSMaxRange(range), rowCount)
+  }
+
+  private func refreshVisibleWindow() {
+    scrollRefreshScheduled = false
+    guard let current = displayWindow, let visible = visibleRows(),
+          !current.covers(visible, totalRows: rowCount) else { return }
+    let start = PanelDisplayWindow.start(near: visible.lowerBound)
+    guard let updated = try? store.panelDisplayRows(.text, startingAt: start, neighboring: current) else { return }
+    displayWindow = updated
+    let end = min(updated.range.upperBound, rowCount)
+    guard start < end else { return }
+    table.reloadData(forRowIndexes: IndexSet(integersIn: start..<end), columnIndexes: IndexSet(integer: 0))
   }
 
   @objc private func clicked() {
-    guard table.clickedRow >= 0 else { return }
-    let flags = NSApp.currentEvent?.modifierFlags.intersection(.deviceIndependentFlagsMask) ?? []
-    onActivate?(items[table.clickedRow].id, flags)
+    guard table.clickedRow >= 0, let pressed = table.pressedItem else { return }
+    onActivate?(pressed.id, pressed.flags)
   }
 
-  private func activateSelected(_ flags: NSEvent.ModifierFlags) {
-    guard table.selectedRow >= 0, table.selectedRow < items.count else { return }
-    onActivate?(items[table.selectedRow].id, flags)
-  }
+  /// The selected item now. A waiting Return reads it when it runs, not when it was pressed.
+  var selectedItemID: ItemID? { selectedID }
 
-  func numberOfRows(in tableView: NSTableView) -> Int { items.count }
+  func numberOfRows(in tableView: NSTableView) -> Int { rowCount }
 
   func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-    loadMoreIfNeeded(row: row)
+    guard let item = displayWindow?[row] else { return nil }
     let id = NSUserInterfaceItemIdentifier("row")
-    let cell = tableView.makeView(withIdentifier: id, owner: nil) as? NSTableCellView ?? {
-      let cell = NSTableCellView()
+    let cell = tableView.makeView(withIdentifier: id, owner: nil) as? HistoryCell ?? {
+      let cell = HistoryCell()
       cell.identifier = id
       let field = NSTextField(labelWithString: "")
       field.lineBreakMode = .byTruncatingTail
@@ -168,8 +265,9 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
       ])
       return cell
     }()
+    cell.itemID = item.id
     // One line: collapse newlines and tabs so rows stay fixed-height.
-    cell.textField?.stringValue = items[row].title
+    cell.textField?.stringValue = item.title
       .replacingOccurrences(of: "\n", with: " ⏎ ")
       .replacingOccurrences(of: "\t", with: " ")
     return cell

@@ -28,6 +28,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
   private var capture: CaptureService?
   private var textList: TextListController?
   private var hotkey: Hotkey?
+  /// Limit for a Return that waits on a capture (user story 28).
+  private var returnWaitTimer: Timer?
+  private static let returnWaitLimit: TimeInterval = 2.0
 
   private var isOpen: Bool { rightPanel?.isVisible ?? false }
 
@@ -61,12 +64,18 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
     list.scrollView.autoresizingMask = [.width, .height]
     right.contentView?.addSubview(list.scrollView)
     list.onActivate = { [weak self] id, flags in self?.activate(id, flags: flags) }
+    list.onReturn = { [weak self] flags in self?.returnPressed(flags) }
     list.table.onCancel = { [weak self] in self?.close() }
     textList = list
     right.onResignKey = { [weak self] in self?.close() }  // click outside closes
 
     let capture = CaptureService(store: store)
-    capture.onChange = { [weak self] in if self?.isOpen == true { self?.textList?.reload() } }
+    capture.onChange = { [weak self] in if self?.isOpen == true { self?.textList?.reloadAfterCapture() } }
+    // The capture a Return was waiting for failed: paste nothing, beep, keep the panel open.
+    capture.onWaitingReturnDropped = { [weak self] in
+      self?.returnWaitTimer?.invalidate()
+      NSSound.beep()
+    }
     capture.start()
     self.capture = capture
 
@@ -87,6 +96,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
   }
 
   private func open() {
+    capture?.captureNow()  // a copy made just before the hotkey is captured now, not at the next poll
     textList?.reload()
     leftPanel?.orderFrontRegardless()
     rightPanel?.makeKeyAndOrderFront(nil)  // key without activating Orbit (non-activating panel)
@@ -94,8 +104,33 @@ final class OrbitApp: NSObject, NSApplicationDelegate {
   }
 
   private func close() {
+    returnWaitTimer?.invalidate()
+    capture?.gate.cancelWaiting()  // Esc or closing never pastes later
+    textList?.releaseWindow()
     leftPanel?.orderOut(nil)
     rightPanel?.orderOut(nil)
+  }
+
+  /// Return: paste the selection, which is the newest item unless the user chose a row.
+  /// While a capture is in flight the newest item isn't known yet, so Return waits for it,
+  /// without blocking. If it hasn't landed after `returnWaitLimit`, or it failed, nothing is
+  /// pasted: Orbit beeps and the panel stays open (Return again, or Esc).
+  private func returnPressed(_ flags: NSEvent.ModifierFlags) {
+    guard let capture, let list = textList else { return }
+    returnWaitTimer?.invalidate()
+    let decision = capture.gate.returnPressed(userHasMoved: list.userHasMoved) { [weak self] in
+      self?.returnWaitTimer?.invalidate()
+      guard let id = self?.textList?.selectedItemID else { return }
+      self?.activate(id, flags: flags)
+    }
+    guard decision == .waiting else { return }
+    let timer = Timer(timeInterval: Self.returnWaitLimit, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        if self?.capture?.gate.cancelWaiting() == true { NSSound.beep() }
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    returnWaitTimer = timer
   }
 
   /// Return / click: ⇧ = plain text, ⌘ = copy only, otherwise paste (Q1).

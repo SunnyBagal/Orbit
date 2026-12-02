@@ -1,6 +1,6 @@
 # Orbit
 
-macOS clipboard manager replacing Maccy. Goals: very low idle RAM, instant panel, one-keystroke / one-click paste. Free and open source (MIT). Agents build it; the owner writes the spec, sets the budgets and reviews every change.
+macOS clipboard manager replacing Maccy. Goals: very low idle RAM, instant panel, one-keystroke / one-click paste. Free and open source (MIT). Agents build it. Since 2026-12-02 (owner decision) it runs autonomously: the owner wrote the spec and set the budgets and is out of the loop. Artu reviews and merges every change, after the verifier's PASS (see Roles and approval).
 
 Current status and next steps: `STATE.md`. Decisions: `docs/adr/`. Research: `docs/research/`.
 
@@ -12,28 +12,39 @@ Swift 6, macOS 15+, XcodeGen `project.yml` (never hand-edit `.xcodeproj`). AppKi
 
 - **Privacy.** Never SELECT, print, copy or log clipboard content: no text, image bytes or titles, from Maccy's history or Orbit's. Only schema, counts, sizes and types. Diff and debug records describe shape, never content.
 - **Public repo.** Never commit clipboard content, secrets, certificates, signing identities, emails or absolute personal paths. In docs, write `~/…` or relative paths.
-- **Maccy is read-only.** Don't modify, quit or reconfigure it. Open its database read-only only: `sqlite3 "file:<path>?mode=ro"`.
-- **Ask first** before installing anything or running anything that needs `sudo`.
-- **Protected files.** Paths in `.github/CODEOWNERS` (spec, `features.json`, bench and budgets, the gate, the guard, `scripts/ci/`, `init.sh`, `.githooks/`, CI, `Package.swift`, `Package.resolved`, test support, existing ClipCore tests, acceptance tests) change only through a PR that @SunnyBagal approves.
-- **Identity.** Agents work as the bot account `sinister2099`: `gh` with `GH_CONFIG_DIR=~/.config/gh-bunny`, commits authored with its GitHub noreply email, pushes with its credentials. Never use the owner's (SunnyBagal) credentials or keychain entries.
+- **Maccy is read-only.** Don't modify, quit or reconfigure it. Open its database read-only only: `sqlite3 "file:<path>?mode=ro"`, with `mode=ro` first in the query, or `scripts/maccy-db-structure.sh`.
+- **Needs the owner? Don't; file it.** Don't install anything or run anything that needs `sudo`, and don't ask. Anything that physically needs the owner (an Accessibility or Automation grant, a keychain prompt, an install, `sudo`) gets one `ready-for-human` issue per item; then keep going with other work. The owner is contacted no other way.
+- **Frozen paths.** Agents never change these, and no review can approve it: `SPEC.md`; `bench/budgets.json` and `bench/workload/`; `scripts/mem-gate.sh`; every existing test (any file on `main` under `Packages/ClipCore/Tests/` or `AcceptanceTests/`); test support (`Packages/ClipCore/Sources/ClipCoreTestSupport/` and `Support.swift` in ClipCoreTests). If one needs to change, open a `ready-for-human` issue that says what and why, then continue with other work. Don't work around it, and don't weaken something else instead. New test files are welcome (outside `HarnessTests/`).
+- **Protected paths.** The other `.github/CODEOWNERS` paths (`features.json`, the guard, `scripts/ci/`, `.githooks/`, `.github/`, `init.sh`, `Package.swift`, `Package.resolved`) change only through a PR whose issue asks for it, with Artu's review and the verifier's PASS.
+- **Identity.** Builders (Bunny, Codex, Gemini) and the verifier (Cursor/Grok) work only as the bot account `sinister2099`: `gh` with `GH_CONFIG_DIR=~/.config/gh-bunny`, commits authored with its GitHub noreply email, pushes with its credentials. They never approve or merge, and never use the owner's (SunnyBagal) login, credentials or keychain entries. Only Artu uses the SunnyBagal login, and Artu never writes product code or pushes to a PR branch.
+- **Own checkout.** Each agent works in its own checkout: `~/Projects/orbit` (Bunny), `~/Projects/orbit-codex` (Codex), `~/Projects/orbit-gemini` (Gemini), `~/Projects/orbit-verify` (verifier). No agent switches branches or edits files in another agent's checkout.
+- **Guard rails (`.claude/settings.json`).** Shared `permissions.deny` rules block `sudo`, force-push, pushes to `main`, `gh repo delete`/`edit`, branch-protection and ruleset writes, writes to Maccy's container, and recursive `rm` on `/`, `~`, `$HOME` and `..` paths. They are guard rails against mistakes, in Claude Code sessions only: Codex, Grok and Gemini don't read this file. Rules match command text, so they miss the same program run another way (an absolute path, `sh -c`, a variable, a relative path after `cd`, a bare `git push` while on `main`), and they also block harmless text that matches (a commit message that says "push --force"; an absolute path inside the repo). Write commit messages to a file and use `git commit -F`; run `git push` as a Bash call of its own (a `*` can span `;`, so `git push x; gh pr create --base main` is denied as a whole); use repo-relative paths with `rm -r`. The server-side boundary is branch protection, which no agent may change.
 - In research docs, keep **facts** (cited by `file:line` or command output) separate from **inferences**.
 
 ## Verify
 
 - Inner loop: `cd Packages/ClipCore && swift test` (harness self-tests must stay green; feature tests are red until built). Fixture CLI: `swift run clipcore-ingest <fixture.json> --db <dir> --json`.
-- `features.json`: agents may change only `passes`, only after that entry's end-to-end check ran. Any other change is proposed in a PR for the owner's review.
+- `features.json`: agents may change only `passes`, only after that entry's end-to-end check ran. Any other change: open a `ready-for-human` issue.
 - App: `xcodegen generate`, then build Release. Signing comes from the git-ignored `Config/Signing.local.xcconfig` (see the `.example`).
-- Memory/CPU gate: `scripts/mem-gate.sh --mode shell|full` (owner-protected, as are `bench/workload/` and `bench/budgets.json`).
+- Memory/CPU gate: `scripts/mem-gate.sh --mode shell|full` (frozen, as are `bench/workload/` and `bench/budgets.json`).
 - Fresh clone: run `./init.sh` (installs the pre-commit guard hook).
-- **Approval = @SunnyBagal's approving GitHub review** on the PR (CODEOWNERS + branch protection). There are no approval markers: nothing in a commit message or PR title approves anything.
+- **Roles and approval.** Approval = Artu's review, submitted as SunnyBagal (this satisfies CODEOWNERS and branch protection), **plus** a verifier comment `VERIFIER: PASS` that names the **current** head SHA. A new push voids both. There are no approval markers: nothing in a commit message or PR title approves anything.
+  - Builder PR bodies start "Built by Bunny", "Built by Codex" or "Built by Gemini". Builders never post `VERIFIER:` lines. The bot account is shared, so every verifier comment says who wrote it, and Artu checks it against the verifier's own session before merging.
+  - After 3 "Request changes" rounds on one PR with no fix, Artu labels the issue `ready-for-human`, closes the PR with a summary, and the lane moves on.
 - **Guard (`scripts/guard.sh`): a tripwire plus structural rules.**
   - Tripwire: CI labels a PR `touches-protected` (a commit status on main) when it touches a protected path, matched case- and Unicode-insensitively. It never fails. Not listed: `passes` flips in `features.json`, and new files under `Packages/ClipCore/Tests/` outside `HarnessTests/`.
   - Structural rules fail CI and nothing overrides them: `features.json` is valid (a `features` list, unique string IDs, boolean `passes`; checked on every run); no symlink or submodule at, under or above a protected path; no two paths that differ only in case or Unicode normalization.
   - CI runs only for PRs into main and takes the guard from main, never from the change. The local pre-commit hook warns about protected paths and blocks structural violations.
 - CI ratchet: no feature ID that passes on main may stop passing (set comparison); the harness self-tests must always pass. A skipped or cancelled test counts as not passing for every ID it names.
-- **Branches and PRs:** every change, infra and bench included, goes on a branch with a PR into main, opened by the bot. No direct pushes to main: branch protection requires a PR, @SunnyBagal's approving review, the guard and ClipCore checks, and an up-to-date branch, with no bypass (admins included). Squash merge only. One `features.json` slice per PR; the PR description lists the feature IDs it flips and the test output.
+- **Branches and PRs:** every change, infra and bench included, goes on a branch with a PR into main, opened by the bot. No direct pushes to main: branch protection (unchanged, and no agent may change it) requires a PR, the code owner's review (Artu's, as SunnyBagal), the guard and ClipCore checks, and an up-to-date branch, with no bypass (admins included). Squash merge only. Bring a branch up to date by merging main into it, never by rebase and force-push. One `features.json` slice per PR; the PR description lists the feature IDs it flips and the test output.
+- **Closing keywords.** A PR closes exactly one issue: one `Closes #N` line in the PR body, for that PR's issue. No other closing keyword (close/closes/closed, fix/fixes/fixed, resolve/resolves/resolved) stands next to an issue or PR reference anywhere in the commit messages or the PR body, quotations and checklists included.
+  - Call review findings "finding 4", never `#4`, and other issues "issue 4".
+  - Before opening the PR, search the commit messages and the body for those keywords followed by a reference, and list the matches in the PR. GitHub acts on quoted ones too.
+  - Artu squash-merges with an explicit subject and a body holding that single `Closes #N`, then checks that only that issue closed and reopens any other.
 
 ## Skills
+
+They live in the repo, in `.claude/skills/<name>/SKILL.md`, so every agent can read them (`AGENTS.md` and `GEMINI.md` point Codex, Cursor/Grok and Gemini there). The rules in this file win over a skill if they disagree, for example on frozen paths, budgets and approval.
 
 - `verified-agent-build-loop`: the overall method. Build verifiers before features; the owner defines "correct".
 - `low-memory-macos-menubar-app`: the target architecture and its hard rules.
