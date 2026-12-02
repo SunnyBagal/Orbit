@@ -1,11 +1,13 @@
 # STATE
 
-_Last updated: 2026-12-02, autonomous mode (issue 14); fix-forward issues in progress._
+_Last updated: 2026-12-03, process text (issue 34); fix-forward nearly done._
 
 ## Mode
 
 - **Autonomous since 2026-12-02 (owner decision).** The owner is out of the loop. Artu reviews and merges, as SunnyBagal, only after the verifier (Cursor/Grok) posts `VERIFIER: PASS` on the current head SHA. Builders and the verifier work as `sinister2099`. Rules: `CLAUDE.md` (Roles and approval, Frozen paths, Closing keywords). Anything that physically needs the owner becomes one `ready-for-human` issue per item.
 - **Lanes and order.** Bunny (`~/Projects/orbit`): issue 12, issue 14, issue 3, issue 5, issue 6, issue 10. Codex (`~/Projects/orbit-codex`): issue 9, issue 7, issue 8. Gemini (`~/Projects/orbit-gemini`): issue 4, then drafts the feature-slice issues (dedup, images, search, pins, hover mode) as `needs-triage`, then notch UI design options as a docs-only PR. Artu triages the slice issues, makes the final design call and assigns lanes. Issue 10 starts only after issue 7 is merged. Issue 5 starts only after issue 4 is merged (both change `ClipStore.swift`).
+- **Done since autonomous mode** (issue → PR): 12 → 13, 14 → 28, 3 → 35, 9 → 16, 6 → 36, 7 → 31, 39 → 40, 8 → 41, 4 → 58, 48 → 63, 10 → 55. Open: 19 (dedup core) → 76, 32 (CI speed) → 37. Parked for the owner: issue 5 (frozen panel tests read the item-id marker; options in issue 71).
+- **Test rule (issue 71):** a test that needs an own write gets it the way the app does (`writePlan` or `recordOwnWrite` first), never by putting an item ID in the marker's data.
 - **After the fix issues, feature slices in this order:** dedup, images, search, pins, hover mode, then the notch UI (drop-to-notch is v1.1).
 
 ## Phase
@@ -15,7 +17,7 @@ _Last updated: 2026-12-02, autonomous mode (issue 14); fix-forward issues in pro
 - **Grill-me: done.** Q1–Q14 are settled; see `docs/research/grill-log.md`.
 - **`SPEC.md`: approved** (2026-12-01), with the review fixes applied.
 - **Phase 3 (verifiers before features): built and merged.**
-  - `features.json`: 87 entries, all `"passes": false`.
+  - `features.json`: 89 entries, 11 `passes: true` on main (the ratchet itself reads the test log).
   - ClipCore seam and harness: harness green; behaviour tests red by design.
   - Gate script, workload fixtures and draft budgets.
   - The empty-shell baseline: idle **13.09 MiB**, after use 14.47, peak 15.64, CPU 0.020 %, 0 wakeups/s (n=5). See `docs/research/orbit-shell-baseline.md`.
@@ -38,7 +40,7 @@ _Last updated: 2026-12-02, autonomous mode (issue 14); fix-forward issues in pro
 ## Status
 
 - **Walking skeleton: merged (PR #1).** 14 core IDs pass: F001–F005, F008–F010, F017, F019, F020, F023, F027, F042.
-- **Paste trials:** not yet. Don't run `scripts/paste-trials.sh` until issue 9 merges. A real paste trial needs the Accessibility grant: a `ready-for-human` item.
+- **Paste trials:** issue 9 is merged (PR 16). Agents never run `scripts/paste-trials.sh`: it needs the Accessibility grant, which is the owner's, so a paste trial is a `ready-for-human` item.
 - **Infra hardening (owner-approved, on main):** guard taken from the base commit in CI; `core.quotePath=false` and `--no-renames` for path matching; skipped/cancelled tests count as not passing; `SPEC.md`, `ClipCoreTestSupport/` and `HarnessTests/` protected, other ClipCore tests append-only; features.json F043 (DD-26 adaptive poll), F044 (Accessibility-missing hint), B09 "while active".
 - **Fix-forward (one PR per issue; lanes under Mode):** issue 12 done (CI switch-over fallback removed, PR 13).
 - **KeyboardShortcuts:** deferred until Settings; the native Carbon hotkey stays for now.
