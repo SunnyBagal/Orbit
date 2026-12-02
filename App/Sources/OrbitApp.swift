@@ -434,7 +434,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let mode: WriteMode = flags.contains(.command) ? .copyOnly : flags.contains(.shift) ? .plainText : .normal
     close()
     let result = Paster.paste(id, mode: mode, store: store)
-    if case .copiedOnlyNoAccessibility = result {
+    if case .copiedOnlyWithHint = result {
       NSSound.beep()  // placeholder for the "Copied. Press ⌘V to paste" hint (A020)
     }
   }

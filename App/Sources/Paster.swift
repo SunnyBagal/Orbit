@@ -10,12 +10,22 @@ import os
 enum Paster {
   private static let log = Logger(subsystem: "com.sunnybagal.orbit", category: "paste")
 
-  enum Result { case pasted, copiedOnlyNoAccessibility, failed }
+  enum Result: Equatable {
+    case pasted
+    case copiedOnly
+    case copiedOnlyWithHint(String)
+    case failed
+  }
 
-  /// Writes `id` to the pasteboard and, unless `mode` is copy-only, posts ⌘V into the
-  /// frontmost app. The panels never activate Orbit, so there's no focus-return delay.
+  /// Writes `id` to the pasteboard and resolves whether to post ⌘V through `PasteDecision`
+  /// (SPEC: F044). The panels never activate Orbit, so there's no focus-return delay.
   @discardableResult
-  static func paste(_ id: ItemID, mode: WriteMode, store: ClipStore) -> Result {
+  static func paste(
+    _ id: ItemID,
+    mode: WriteMode,
+    store: ClipStore,
+    decision: PasteDecision = PasteDecision { AXIsProcessTrusted() }
+  ) -> Result {
     let items: [NSPasteboardItem]
     do {
       items = try pasteboardItems(for: store.writePlan(for: id, mode: mode))
@@ -29,13 +39,16 @@ enum Paster {
     // Backup own-write guard for apps that strip private types (Q5).
     try? store.recordOwnWrite(itemID: id, changeCount: pasteboard.changeCount)
 
-    guard mode != .copyOnly else { return .pasted }
-    guard AXIsProcessTrusted() else {
+    switch decision.resolve(mode: mode) {
+    case .postCommandV:
+      postCommandV()
+      return .pasted
+    case .copyOnly:
+      return .copiedOnly
+    case .copyOnlyWithHint(let hint):
       log.notice("accessibility not granted: copied only")
-      return .copiedOnlyNoAccessibility
+      return .copiedOnlyWithHint(hint)
     }
-    postCommandV()
-    return .pasted
   }
 
   private enum PlanError: Error { case invalidRepresentation }
