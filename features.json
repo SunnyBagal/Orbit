@@ -71,7 +71,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "A multi-item pasteboard becomes one history item.",
       "spec": "Copy-exactly 5",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F010",
@@ -79,7 +79,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Deny-listed types (web archives, dyn.*, com.microsoft.ole.source.*, Word-link pdf) are never read or stored.",
       "spec": "Capture pipeline 4; Copy-exactly 4",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F011",
@@ -335,7 +335,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Ingest runs off the main thread and tolerates slow lazy providers.",
       "spec": "Capture pipeline 11",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F043",
