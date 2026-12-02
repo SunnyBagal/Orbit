@@ -1,10 +1,14 @@
+import Darwin
 import Foundation
 import GRDB
 
 /// Schema and connection setup. Every history read is keyset-paged (SPEC: DD-2).
 enum Schema {
   static func makeQueue(at url: URL, blobs: BlobStore) throws -> DatabaseQueue {
+    try prepareDatabaseFile(at: url)
     var config = Configuration()
+    // GRDB enables WAL and sets synchronous=NORMAL for this connection.
+    config.journalMode = .wal
     config.prepareDatabase { db in
       // No-op once tables exist; set before the first migration creates any (SPEC: F028).
       try db.execute(sql: "PRAGMA auto_vacuum = INCREMENTAL")
@@ -14,6 +18,17 @@ enum Schema {
     let queue = try DatabaseQueue(path: url.path, configuration: config)
     try migrator(blobs: blobs).migrate(queue)
     return queue
+  }
+
+  private static func prepareDatabaseFile(at url: URL) throws {
+    // SQLite takes sidecar permissions from the database. Set them before opening it,
+    // including when upgrading an existing store. O_CREAT preserves existing contents.
+    let descriptor = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+    guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    defer { _ = close(descriptor) }
+    guard fchmod(descriptor, 0o600) == 0 else {
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
   }
 
   private static func migrator(blobs: BlobStore) -> DatabaseMigrator {

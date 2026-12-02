@@ -21,6 +21,7 @@ public final class ClipStore: @unchecked Sendable {
   private let regexFilter: RegexFilter
   private var lastOwnWrite: (itemID: ItemID, changeCount: Int)?
   private var _lastDropped: [DroppedRepresentation] = []
+  private var erasureCheckpointPending = false
   /// The item Orbit most recently planned or recorded a pasteboard write for. With the
   /// item-id marker on the type list, this identifies the own write without reading it.
   private var lastWrittenItemID: ItemID?
@@ -36,8 +37,6 @@ public final class ClipStore: @unchecked Sendable {
     blobs = try BlobStore(directory: directory)
     let dbURL = directory.appendingPathComponent("orbit.sqlite")
     db = try Schema.makeQueue(at: dbURL, blobs: blobs)
-    // SQLite gives journal/WAL files the database file's permissions, so 0600 here covers them.
-    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dbURL.path)
   }
 
   /// At-rest privacy for the data folder (SPEC: F027): owner-only, never indexed by
@@ -198,13 +197,15 @@ public final class ClipStore: @unchecked Sendable {
     let now = context.now.timeIntervalSince1970
     let outcome: IngestOutcome
     let replaced: [String]
+    let discardedRepresentation: Bool
     do {
-      (outcome, replaced) = try db.write { db in
+      (outcome, replaced, discardedRepresentation) = try db.write { db in
         if let hash, let existing = try String.fetchOne(
           db, sql: "SELECT id FROM item WHERE contentHash = ? LIMIT 1", arguments: [hash]
         ) {
           // The newest set replaces the stored one, keeping firstCopiedAt and the pin.
           let old = try Self.blobHashes(db, itemID: existing)
+          let discarded = try Self.discardsUnhashedRepresentation(db, itemID: existing, replacingWith: prepared)
           try db.execute(sql: """
             UPDATE item SET panel = ?, title = ?, lastCopiedAt = ?, numberOfCopies = numberOfCopies + 1, sourceApp = ?
             WHERE id = ?
@@ -212,7 +213,7 @@ public final class ClipStore: @unchecked Sendable {
           try db.execute(sql: "DELETE FROM representation WHERE itemId = ?", arguments: [existing])
           try insertRepresentations(db, itemID: existing, prepared)
           try SearchIndex.write(db, itemID: existing, text: searchText)
-          return (.merged(ItemID(existing)), old)
+          return (.merged(ItemID(existing)), old, discarded)
         }
         let id = ItemID(UUID().uuidString)
         try db.execute(sql: """
@@ -221,7 +222,7 @@ public final class ClipStore: @unchecked Sendable {
           """, arguments: [id.rawValue, panel.rawValue, title, now, now, sourceApp, hash])
         try insertRepresentations(db, itemID: id.rawValue, prepared)
         try SearchIndex.write(db, itemID: id.rawValue, text: searchText)
-        return (.stored(id), [])
+        return (.stored(id), [], false)
       }
     } catch {
       // A failed transaction may have published a complete file before rolling back.
@@ -232,6 +233,7 @@ public final class ClipStore: @unchecked Sendable {
     if let image, let hash = prepared.first(where: { $0.type == image.type })?.blob?.hash {
       enqueueThumbnail(hash)
     }
+    checkpointAfterRemoval(required: discardedRepresentation)
     return outcome
   }
 
@@ -240,6 +242,34 @@ public final class ClipStore: @unchecked Sendable {
     let type: String
     let data: Data
     let blob: BlobStore.Staged?
+  }
+
+  private struct RepresentationSlot: Hashable {
+    let item: Int
+    let type: String
+  }
+
+  /// The dedup hash accounts for allow-listed payloads. Unknown representations can
+  /// change or disappear on a re-copy, and may contain text regardless of their type.
+  private static func discardsUnhashedRepresentation(
+    _ db: GRDB.Database, itemID: String, replacingWith prepared: [PreparedRepresentation]
+  ) throws -> Bool {
+    let replacements = Dictionary(uniqueKeysWithValues: prepared.map {
+      (RepresentationSlot(item: $0.item, type: $0.type), $0)
+    })
+    let previous = try Row.fetchCursor(db, sql: """
+      SELECT pasteboardItem, type, data, blobHash FROM representation WHERE itemId = ?
+      """, arguments: [itemID])
+    while let row = try previous.next() {
+      let type: String = row["type"]
+      guard RepresentationKind(type) == .unknown else { continue }
+      guard let replacement = replacements[RepresentationSlot(item: row["pasteboardItem"], type: type)]
+      else { return true }
+      let oldHash: String? = row["blobHash"]
+      if oldHash != replacement.blob?.hash { return true }
+      if oldHash == nil, (row["data"] as Data) != replacement.data { return true }
+    }
+    return false
   }
 
   private func insertRepresentations(
@@ -678,6 +708,24 @@ public final class ClipStore: @unchecked Sendable {
       return hashes
     }
     removeUnreferenced(removed)
+    checkpointAfterRemoval()
+  }
+
+  /// Run after a committed removal so secure-deleted pages replace older WAL frames.
+  /// The queue serializes one connection, so contention comes from a separate connection.
+  /// Keep an unsuccessful checkpoint pending for the next write after the committed result.
+  private func checkpointAfterRemoval(required: Bool = true) {
+    let pending = lock.withLock {
+      if required { erasureCheckpointPending = true }
+      return erasureCheckpointPending
+    }
+    guard pending else { return }
+    db.writeWithoutTransaction { db in
+      // Another writer may have already checkpointed while this call was queued.
+      guard lock.withLock({ erasureCheckpointPending }) else { return }
+      guard (try? db.checkpoint(.truncate)) != nil else { return }
+      lock.withLock { erasureCheckpointPending = false }
+    }
   }
 
   public func clearHistory() throws { throw ClipCoreError.notImplemented("F033") }
