@@ -15,7 +15,8 @@ enum PinsAppProbe {
       try verifyProjectionAndSlots()
       try verifySparseViewport()
       try verifyKeys()
-      print("Pins app: section order, unpinned paging and slots, and keyboard chords passed.")
+      try verifyContextMenu()
+      print("Pins app: section order, bounded paging, quick slots, search-pill chords, and context menus passed.")
     } catch {
       print("Pins probe failed: \(error)")
       exit(1)
@@ -116,6 +117,11 @@ enum PinsAppProbe {
     list.reload(pins: allPinnedProjection, slots: try QuickSlots(store: store))
     try require(list.table.selectedRow == -1 && list.selectedItemID == nil,
                 "The table retained a visual selection from history")
+
+    let hits = try store.search("", in: .text)
+    let page = SearchResultPage(pins: hits.pins.map(SearchMatch.init))
+    list.showSearch(page, keeping: oldestPin)
+    try require(list.selectedItemID == oldestPin, "Updating pin matches lost the user's chosen pin")
   }
 
   static func verifyKeys() throws {
@@ -128,6 +134,40 @@ enum PinsAppProbe {
                 key(kVK_DownArrow, nil, [.command, .option]) == .move(1), "Reordering did not preserve direction")
     try require(key(kVK_ANSI_P, "p", []) == nil && key(kVK_ANSI_1, "1", [.command, .shift]) == nil,
                 "Text input or a different chord was consumed")
+
+    let routed: [(Int, String, NSEvent.ModifierFlags, PinShortcuts.Action)] = [
+      (kVK_ANSI_1, "1", .command, .slot(1)), (kVK_ANSI_P, "p", .command, .toggle),
+      (kVK_Delete, "", .command, .delete), (kVK_UpArrow, "", [.command, .option], .move(-1)),
+    ]
+    for (key, chars, flags, expected) in routed {
+      guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
+        timestamp: 0, windowNumber: 0, context: nil, characters: chars, charactersIgnoringModifiers: chars,
+        isARepeat: false, keyCode: UInt16(key)),
+        case .pins(let action) = SearchPillPanel.action(for: event, query: "typed"), action == expected else {
+        throw Failure(description: "A pin action did not route through the search pill")
+      }
+    }
+  }
+
+  static func verifyContextMenu() throws {
+    let controller = HistoryContextMenu()
+    let id = ItemID("synthetic-menu-pin")
+    let menu = controller.menu(for: id, pinned: true)
+    try require(menu.items.map(\.title) == ["Paste", "Paste as Plain Text", "Unpin", "Preview", "Delete"],
+                "The pinned context menu offered the wrong actions")
+    var states: [Bool] = []
+    var choice: (ItemID, HistoryContextMenu.Action)?
+    controller.onTracking = { states.append($0) }
+    controller.onAction = { choice = ($0, $1) }
+    defer { controller.onAction = nil; controller.onTracking = nil }
+    controller.menuWillOpen(menu)
+    let item = menu.items[2]
+    guard let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
+      throw Failure(description: "The context menu could not dispatch its action")
+    }
+    controller.menuDidClose(menu)
+    try require(choice?.0 == id && choice?.1 == .togglePin && states == [true, false],
+                "The menu action lost its clicked item or tracking state")
   }
 
   static func require(_ condition: Bool, _ message: String) throws {

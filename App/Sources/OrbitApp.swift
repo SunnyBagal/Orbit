@@ -16,6 +16,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private let log = Logger(subsystem: "com.sunnybagal.orbit", category: "app")
   private let signposter = OSSignposter(subsystem: "com.sunnybagal.orbit", category: "performance")
+  private let searchSignposter = OSSignposter(subsystem: "com.sunnybagal.orbit", category: "performance")
   private enum PanelMode { case hover, keyboard }
   private var panelMode: PanelMode?
   private var statusItem: NSStatusItem?
@@ -26,6 +27,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var expandedHoverWindow: (window: OrbitPanel, notch: NSRect)?
   private var leftPanel: OrbitPanel?
   private var rightPanel: OrbitPanel?
+  private var panelGeometry: NotchGeometry?
+  private var searchPill: SearchPillPanel?
+  private var search: SearchInteraction?
+  private var searchInterval: OSSignpostIntervalState?
+  private var searchSelectionAfterPinAction: ItemID?
+  private var preview: PreviewPopover?
   private var store: ClipStore?
   private var capture: CaptureService?
   private var textList: TextListController?
@@ -34,6 +41,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var pinsTask: Task<Void, Never>?
   private var pinsCacheValid = false
   private var historyApplied = false
+  private let historyMenu = HistoryContextMenu()
   private var activePanel: Panel = .text
   private var chosePanel = false
   private var hotkey: Hotkey?
@@ -85,6 +93,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     grid.scrollView.autoresizingMask = [.width, .height]
     left.contentView?.addSubview(grid.scrollView)
     grid.collectionView.onActivate = { [weak self] id, flags in self?.activate(id, flags: flags) }
+    grid.collectionView.onContextMenu = { [weak self] id in self?.menu(for: id) }
     imageGrid = grid
 
     let list = TextListController(store: store)
@@ -92,14 +101,24 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     list.scrollView.autoresizingMask = [.width, .height]
     right.contentView?.addSubview(list.scrollView)
     list.onActivate = { [weak self] id, flags in self?.activate(id, flags: flags) }
-    list.onReturn = { [weak self] flags in self?.returnPressed(flags) }
-    list.table.onCancel = { [weak self] in self?.close() }
-    list.table.onNavigate = { [weak self] key in self?.navigate(key) ?? false }
-    list.table.onPins = { [weak self] action in self?.handlePins(action) }
+    list.table.onContextMenu = { [weak self] id in self?.menu(for: id) }
     textList = list
-    right.onResignKey = { [weak self] in
-      if self?.panelMode == .keyboard { self?.close() }
+
+    let pill = SearchPillPanel()
+    pill.onAction = { [weak self] action in self?.handleSearchAction(action) }
+    pill.onQuery = { [weak self] query in self?.editSearch(query) }
+    pill.onLostKey = { [weak self] in
+      if self?.panelMode == .keyboard, self?.historyMenu.isTracking != true { self?.close() }
     }
+    pill.onMagnifier = { [weak self] in
+      if self?.panelMode == .hover { self?.enterKeyboardMode() }
+    }
+    searchPill = pill
+
+    let search = SearchInteraction(store: store)
+    search.onUpdate = { [weak self] update in self?.showSearch(update) }
+    self.search = search
+    preview = PreviewPopover(store: store)
     for panel in [left, right] {
       guard let content = panel.contentView else { continue }
       let tracker = HoverTrackingView(frame: content.bounds)
@@ -109,8 +128,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
       content.addSubview(tracker)
     }
-    // TODO (issues 26 and 27): wire the hover search magnifier and the Pin/Unpin and
-    // Preview actions in the row and tile context menus when their app features land.
+    historyMenu.onAction = { [weak self] id, action in self?.handleMenuAction(action, id: id) }
+    historyMenu.onTracking = { [weak self] tracking in self?.trackHistoryMenu(tracking) }
     rebuildHoverWindows()
 
     let capture = CaptureService(store: store)
@@ -148,7 +167,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     } else if isOpen {
       chosePanel = true
       if activePanel == .images { imageGrid?.moveSelection(by: 1) }
-      else { textList?.moveSelectionDown() }
+      else { textList?.moveSelection(by: 1) }
     } else if let screen = screenUnderPointer {
       open(.keyboard, in: NotchGeometry(screen: screen))
     }
@@ -157,6 +176,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func open(_ mode: PanelMode, in geometry: NotchGeometry, hoverInterval: OSSignpostIntervalState? = nil) {
     capture?.captureNow()  // a copy made just before the hotkey is captured now, not at the next poll
     panelMode = mode
+    panelGeometry = geometry
     leftPanel?.setFrame(geometry.leftPanelRect, display: false)
     rightPanel?.setFrame(geometry.rightPanelRect, display: false)
     chosePanel = false
@@ -164,8 +184,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if pinsCacheValid, let pinsSnapshot { applyPins(pinsSnapshot) }
     else { refreshPins() }
     leftPanel?.orderFrontRegardless()
+    rightPanel?.orderFrontRegardless()
     if mode == .keyboard { enterKeyboardMode() }
-    else { rightPanel?.orderFrontRegardless() }
+    else { searchPill?.show(in: geometry, keyboard: false) }
     if let hoverInterval { signposter.endInterval("HoverPanelsVisible", hoverInterval) }
     imageGrid?.panelDidAppear(waitingForHistory: !historyApplied)
   }
@@ -174,9 +195,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     stopHoverTracking()
     panelMode = .keyboard
     selectPanel(activePanel)
-    rightPanel?.acceptsKeyboard = true
-    rightPanel?.makeKeyAndOrderFront(nil)
-    if let table = textList?.table { rightPanel?.makeFirstResponder(table) }
+    if let panelGeometry { searchPill?.show(in: panelGeometry, keyboard: true) }
   }
 
   private func selectNewestPanelIfNeeded() {
@@ -208,6 +227,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func applyPins(_ snapshot: PinsPanelSnapshot) {
+    if search?.query.isEmpty == false {
+      textList?.updateSlots(snapshot.slots)
+      imageGrid?.updateSlots(snapshot.slots)
+      return
+    }
     if historyApplied {
       textList?.reloadAfterCapture(keepSelection: chosePanel && activePanel == .text,
                                    pins: snapshot.text, slots: snapshot.slots)
@@ -221,19 +245,42 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     selectNewestPanelIfNeeded()
   }
 
+  private func selectPanel(_ panel: Panel) {
+    activePanel = panel
+    let keyboard = panelMode == .keyboard
+    imageGrid?.setSelectionActive(keyboard && panel == .images)
+    textList?.table.selectionHighlightStyle = keyboard && panel == .text ? .regular : .none
+    updateSearchPaging()
+  }
+
+  private func navigate(_ key: Int) {
+    switch key {
+    case kVK_LeftArrow, kVK_RightArrow:
+      chosePanel = true
+      selectPanel(key == kVK_LeftArrow ? .images : .text)
+    case kVK_UpArrow, kVK_DownArrow:
+      chosePanel = true
+      let offset = key == kVK_UpArrow ? -1 : 1
+      if activePanel == .images { imageGrid?.moveSelection(by: offset) }
+      else { textList?.moveSelection(by: offset) }
+    default: break
+    }
+  }
+
   private var selectedItemID: ItemID? {
     activePanel == .images ? imageGrid?.selectedItemID : textList?.selectedItemID
   }
 
-  private func handlePins(_ action: PinShortcuts.Action) {
+  private func handlePins(_ action: PinShortcuts.Action, item: ItemID? = nil) {
     guard let store else { return }
     if case .slot(let number) = action {
+      // An explicit numbered chord uses the same global slot as its badge.
       if let id = pinsSnapshot?.slots.item(at: number), (try? store.summary(id).isPinned) == false {
-        activate(id, flags: [])
+        paste(id, flags: [])
       }
       return
     }
-    guard let id = selectedItemID else { return }
+    guard let id = item ?? selectedItemID, search?.returnAction(selected: id) != .ignore else { return }
     do {
       switch action {
       case .toggle:
@@ -244,31 +291,91 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       case .slot: return
       }
       chosePanel = true
+      preview?.close()
       refreshPins()
+      if search?.query.isEmpty == false {
+        searchSelectionAfterPinAction = action == .delete ? nil : id
+        search?.refresh()
+      }
     } catch {
       NSSound.beep()
     }
   }
 
-  private func selectPanel(_ panel: Panel) {
-    activePanel = panel
-    let keyboard = panelMode == .keyboard
-    imageGrid?.setSelectionActive(keyboard && panel == .images)
-    textList?.table.selectionHighlightStyle = keyboard && panel == .text ? .regular : .none
+  private func handleSearchAction(_ action: SearchPillPanel.Action) {
+    switch action {
+    case .escape:
+      if search?.clearQuery() == true {
+        preview?.close()
+        searchPill?.clearField()
+      } else if preview?.isOpen == true { preview?.close() }
+      else { close() }
+    case .preview:
+      guard let id = selectedItemID, let anchor = searchPill?.contentView,
+            search?.isLoading != true else { return }
+      preview?.toggle(id, anchoredTo: anchor)
+    case .navigate(let key):
+      preview?.close()
+      navigate(key)
+    case .page(let forward):
+      preview?.close()
+      search?.turnPage(activePanel, forward: forward)
+    case .paste(let flags): returnPressed(flags)
+    case .pins(let action): handlePins(action)
+    }
   }
 
-  private func navigate(_ key: Int) -> Bool {
-    switch key {
-    case kVK_LeftArrow, kVK_RightArrow:
-      chosePanel = true
-      selectPanel(key == kVK_LeftArrow ? .images : .text)
-    case kVK_UpArrow where activePanel == .images, kVK_DownArrow where activePanel == .images:
-      chosePanel = true
-      imageGrid?.moveSelection(by: key == kVK_UpArrow ? -1 : 1)
-    default:
-      return false
+  private func editSearch(_ query: String) {
+    guard let search, query != search.query, isOpen else { return }
+    returnWaitTimer?.invalidate()
+    capture?.gate.cancelWaiting()
+    preview?.close()
+    searchSelectionAfterPinAction = nil
+    searchInterval = query.isEmpty ? nil :
+      searchSignposter.beginInterval("SearchResultsVisible", id: searchSignposter.makeSignpostID())
+    search.setQuery(query)
+  }
+
+  private func showSearch(_ update: SearchInteraction.Update) {
+    guard isOpen, let search else { return }
+    switch update {
+    case .query where search.query.isEmpty:
+      searchSelectionAfterPinAction = nil
+      chosePanel = false
+      historyApplied = false
+      if pinsCacheValid, let pinsSnapshot { applyPins(pinsSnapshot) }
+      else {
+        textList?.showSearch(SearchResultPage(), loading: true)
+        imageGrid?.showSearch(SearchResultPage(), loading: true)
+        refreshPins()
+      }
+    case .query:
+      let preferred = search.isLoading ? nil : searchSelectionAfterPinAction
+      textList?.showSearch(search.page(in: .text), loading: search.isLoading,
+                           slots: pinsSnapshot?.slots, keeping: preferred)
+      imageGrid?.showSearch(search.page(in: .images), loading: search.isLoading,
+                            slots: pinsSnapshot?.slots, keeping: preferred)
+      let keptPanel = preferred.flatMap { id in Panel.allCases.first { search.page(in: $0).contains(id) } }
+      if let panel = keptPanel ?? search.preferredPanel { selectPanel(panel) }
+      if !search.isLoading { searchSelectionAfterPinAction = nil }
+      if !search.isLoading, let searchInterval {
+        textList?.table.layoutSubtreeIfNeeded()
+        imageGrid?.collectionView.layoutSubtreeIfNeeded()
+        searchSignposter.endInterval("SearchResultsVisible", searchInterval)
+        self.searchInterval = nil
+      }
+    case .page(let panel) where !search.isLoading:
+      if panel == .images { imageGrid?.showSearch(search.page(in: panel)) }
+      else { textList?.showSearch(search.page(in: panel)) }
+    case .page: break
     }
-    return true
+    updateSearchPaging()
+  }
+
+  private func updateSearchPaging() {
+    guard let search else { return }
+    searchPill?.updatePaging(previous: search.canTurnPage(activePanel, forward: false),
+                             next: search.canTurnPage(activePanel, forward: true))
   }
 
   private func close() {
@@ -277,11 +384,15 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     stopHoverTracking()
     returnWaitTimer?.invalidate()
     capture?.gate.cancelWaiting()  // Esc or closing never pastes later
+    preview?.close()
+    searchPill?.dismiss()
     textList?.releaseWindow()
     imageGrid?.panelDidClose()
     leftPanel?.orderOut(nil)
     rightPanel?.orderOut(nil)
-    rightPanel?.acceptsKeyboard = false
+    searchInterval = nil
+    searchSelectionAfterPinAction = nil
+    search?.clearQuery()
   }
 
   /// Return: paste the selection, which is the newest item unless the user chose a row.
@@ -289,6 +400,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// without blocking. If it hasn't landed after `returnWaitLimit`, or it failed, nothing is
   /// pasted: Orbit beeps and the panel stays open (Return again, or Esc).
   private func returnPressed(_ flags: NSEvent.ModifierFlags) {
+    switch search?.returnAction(selected: selectedItemID) ?? .history {
+    case .paste(let id): activate(id, flags: flags); return
+    case .ignore: return
+    case .history: break
+    }
     guard let capture, let list = textList else { return }
     returnWaitTimer?.invalidate()
     let decision = capture.gate.returnPressed(userHasMoved: chosePanel || list.userHasMoved) { [weak self] in
@@ -309,12 +425,43 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   /// Return / click: ⇧ = plain text, ⌘ = copy only, otherwise paste (Q1).
   private func activate(_ id: ItemID, flags: NSEvent.ModifierFlags) {
+    guard search?.returnAction(selected: id) != .ignore else { return }
+    paste(id, flags: flags)
+  }
+
+  private func paste(_ id: ItemID, flags: NSEvent.ModifierFlags) {
     guard let store else { return }
     let mode: WriteMode = flags.contains(.command) ? .copyOnly : flags.contains(.shift) ? .plainText : .normal
     close()
     let result = Paster.paste(id, mode: mode, store: store)
     if case .copiedOnlyNoAccessibility = result {
       NSSound.beep()  // placeholder for the "Copied. Press ⌘V to paste" hint (A020)
+    }
+  }
+
+  private func menu(for id: ItemID) -> NSMenu? {
+    guard search?.returnAction(selected: id) != .ignore, let summary = try? store?.summary(id) else { return nil }
+    return historyMenu.menu(for: id, pinned: summary.isPinned)
+  }
+
+  private func handleMenuAction(_ action: HistoryContextMenu.Action, id: ItemID) {
+    switch action {
+    case .paste: activate(id, flags: [])
+    case .pastePlain: activate(id, flags: .shift)
+    case .togglePin: handlePins(.toggle, item: id)
+    case .preview:
+      if let anchor = searchPill?.contentView { preview?.toggle(id, anchoredTo: anchor) }
+    case .delete: handlePins(.delete, item: id)
+    }
+  }
+
+  private func trackHistoryMenu(_ tracking: Bool) {
+    guard panelMode == .hover, let panelGeometry else { return }
+    if tracking {
+      hover.stop()
+    } else {
+      hover.beginHover(in: panelGeometry)
+      hover.pointerCrossedBoundary(at: NSEvent.mouseLocation)
     }
   }
 
