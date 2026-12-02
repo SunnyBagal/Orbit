@@ -175,7 +175,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Plain-text write plan: plain text (+ file URLs) only; RTF/HTML-only converted to text; image-only pastes normally.",
       "spec": "Pasteboard writes; DD-15",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F023",
@@ -271,7 +271,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "3+ character search uses FTS5 trigram, case- and diacritic-insensitive, over the first ~64 KB.",
       "spec": "Schema and storage; DD-7",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F035",
@@ -279,7 +279,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "1–2 character queries use LIKE on the folded preview and agree with FTS on folding.",
       "spec": "Q9 (d)",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F036",
@@ -287,7 +287,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Search results are newest first with matching pins in their own section; file names and image metadata are searchable, app names are not.",
       "spec": "Q9 (b)(c)",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F037",
@@ -295,7 +295,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "All reads are keyset-paged; at 100,000 rows the first page and a search each return in under 50 ms.",
       "spec": "DD-2; B10",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F038",
@@ -303,7 +303,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Pin, unpin and reorder pins; pins listed per panel by pin time.",
       "spec": "Q8",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F039",
@@ -311,7 +311,7 @@
       "seam": "core: swift test (ClipCoreTests)",
       "description": "Quick slots = nine newest unpinned items across both panels; initial selection is the newest unpinned item, never a pin.",
       "spec": "Q8; Copy-exactly 14",
-      "passes": false
+      "passes": true
     },
     {
       "id": "F040",

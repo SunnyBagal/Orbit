@@ -184,6 +184,7 @@ public final class ClipStore: @unchecked Sendable {
       ?? decodedPlainTexts.first
     let title = image?.title ?? Self.fileTitle(files.map(\.data)) ?? Self.title(plain: titlePlain, hasRich: hasRich)
     let panel: Panel = image == nil ? .text : .images
+    let searchText = SearchIndex.text(panel: panel, title: title, representations: representations.map { ($0.type, $0.data) })
 
     // Stage large writes ahead of the database transaction so list reads keep moving.
     var prepared: [PreparedRepresentation] = []
@@ -210,6 +211,7 @@ public final class ClipStore: @unchecked Sendable {
             """, arguments: [panel.rawValue, title, now, sourceApp, existing])
           try db.execute(sql: "DELETE FROM representation WHERE itemId = ?", arguments: [existing])
           try insertRepresentations(db, itemID: existing, prepared)
+          try SearchIndex.write(db, itemID: existing, text: searchText)
           return (.merged(ItemID(existing)), old)
         }
         let id = ItemID(UUID().uuidString)
@@ -218,6 +220,7 @@ public final class ClipStore: @unchecked Sendable {
           VALUES (?, ?, ?, ?, ?, 1, ?, ?)
           """, arguments: [id.rawValue, panel.rawValue, title, now, now, sourceApp, hash])
         try insertRepresentations(db, itemID: id.rawValue, prepared)
+        try SearchIndex.write(db, itemID: id.rawValue, text: searchText)
         return (.stored(id), [])
       }
     } catch {
@@ -511,22 +514,65 @@ public final class ClipStore: @unchecked Sendable {
     try String.fetchAll(db, sql: "SELECT type FROM representation WHERE itemId = ? ORDER BY ord", arguments: [id])
   }
 
+  /// A panel's pins in pin order (oldest pin first unless reordered). Capped, like every
+  /// list read; the cap is far above any real pin count.
   public func pins(_ panel: Panel) throws -> [ItemSummary] {
-    throw ClipCoreError.notImplemented("F038")
+    try db.read { db in
+      try Row.fetchAll(db, sql: """
+        SELECT * FROM item WHERE panel = ? AND pinOrder IS NOT NULL ORDER BY pinOrder LIMIT ?
+        """, arguments: [panel.rawValue, SearchIndex.pinLimit])
+        .map { ItemSummary(row: $0, representationTypes: try Self.types(db, $0["id"])) }
+    }
   }
 
+  /// Newest first, keyset-paged; matching pins in their own section (first page only, in
+  /// pin order). An empty query matches everything. See `SearchIndex` for the paths.
   public func search(_ query: String, in panel: Panel, after cursor: PageCursor? = nil, limit: Int = 50) throws -> SearchPage {
-    throw ClipCoreError.notImplemented("F034-F036")
+    let (from, condition, filterArguments) = SearchIndex.Filter(query).clauses
+    return try db.read { db in
+      var pins: [ItemSummary] = []
+      if cursor == nil {
+        let rows = try Row.fetchAll(db, sql: """
+          SELECT item.* FROM \(from) WHERE \(condition) AND item.panel = ? AND item.pinOrder IS NOT NULL
+          ORDER BY item.pinOrder LIMIT ?
+          """, arguments: filterArguments + [panel.rawValue, SearchIndex.pinLimit])
+        pins = try rows.map { ItemSummary(row: $0, representationTypes: try Self.types(db, $0["id"])) }
+      }
+      var sql = "SELECT item.* FROM \(from) WHERE \(condition) AND item.panel = ? AND item.pinOrder IS NULL"
+      var arguments = filterArguments + [panel.rawValue]
+      if let cursor {
+        sql += " AND (item.lastCopiedAt < ? OR (item.lastCopiedAt = ? AND item.id < ?))"
+        let t = cursor.lastCopiedAt.timeIntervalSince1970
+        arguments += [t, t, cursor.id.rawValue]
+      }
+      sql += " ORDER BY item.lastCopiedAt DESC, item.id DESC LIMIT ?"
+      arguments += [limit + 1]
+      let rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
+      let items = try rows.prefix(limit).map { ItemSummary(row: $0, representationTypes: try Self.types(db, $0["id"])) }
+      let next = rows.count > limit ? items.last.map { PageCursor(lastCopiedAt: $0.lastCopiedAt, id: $0.id) } : nil
+      return SearchPage(pins: pins, unpinned: Page(items: items, next: next))
+    }
   }
 
   /// The nine newest unpinned items across both panels (⌘1–9), newest first.
+  /// ⌘1–9: the nine newest unpinned items across both panels (SPEC Selection).
   public func quickSlots() throws -> [ItemSummary] {
-    throw ClipCoreError.notImplemented("F039")
+    try newestUnpinned(limit: 9)
   }
 
   /// Initial selection when the panels open: newest unpinned item overall, never a pin.
+  /// The newest unpinned item overall, never a pin (story 28); nil if there is none.
   public func initialSelection() throws -> ItemSummary? {
-    throw ClipCoreError.notImplemented("F039")
+    try newestUnpinned(limit: 1).first
+  }
+
+  private func newestUnpinned(limit: Int) throws -> [ItemSummary] {
+    try db.read { db in
+      try Row.fetchAll(db, sql: """
+        SELECT * FROM item WHERE pinOrder IS NULL ORDER BY lastCopiedAt DESC, id DESC LIMIT ?
+        """, arguments: [limit])
+        .map { ItemSummary(row: $0, representationTypes: try Self.types(db, $0["id"])) }
+    }
   }
 
   public func summary(_ id: ItemID) throws -> ItemSummary {
@@ -602,7 +648,28 @@ public final class ClipStore: @unchecked Sendable {
   private static func itemExists(_ db: GRDB.Database, _ id: ItemID) throws -> Bool {
     try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM item WHERE id = ?)", arguments: [id.rawValue]) ?? false
   }
-  public func movePin(_ id: ItemID, by offset: Int) throws { throw ClipCoreError.notImplemented("F038") }
+  /// Moves a pin `offset` places within its panel's list (negative = up), clamped at the
+  /// ends. The panel's existing pin orders are reassigned in the new sequence, so the
+  /// other panel's pins don't move. An unpinned item is left alone.
+  public func movePin(_ id: ItemID, by offset: Int) throws {
+    try db.write { db in
+      guard let row = try Row.fetchOne(db, sql: "SELECT panel, pinOrder FROM item WHERE id = ?", arguments: [id.rawValue])
+      else { throw ClipCoreError.unknownItem(id) }
+      guard (row["pinOrder"] as Int?) != nil else { return }
+      let pinned = try Row.fetchAll(db, sql: """
+        SELECT id, pinOrder FROM item WHERE panel = ? AND pinOrder IS NOT NULL ORDER BY pinOrder LIMIT ?
+        """, arguments: [row["panel"] as String, SearchIndex.pinLimit])
+      var ids: [String] = pinned.map { $0["id"] }
+      let orders: [Int] = pinned.map { $0["pinOrder"] }
+      guard let from = ids.firstIndex(of: id.rawValue) else { return }
+      let to = min(max(from + offset, 0), ids.count - 1)
+      guard to != from else { return }
+      ids.insert(ids.remove(at: from), at: to)
+      for (itemID, order) in zip(ids, orders) {
+        try db.execute(sql: "UPDATE item SET pinOrder = ? WHERE id = ?", arguments: [order, itemID])
+      }
+    }
+  }
 
   public func delete(_ id: ItemID) throws {
     let removed = try db.write { db in
@@ -674,11 +741,13 @@ public final class ClipStore: @unchecked Sendable {
 
     let plainTypes: Set<String> = [PasteboardTypes.plainText, PasteboardTypes.fileURL]
     let plainOnly = mode == .plainText && reps.contains { plainTypes.contains($0.type) }
+    var selected = plainOnly ? reps.filter { plainTypes.contains($0.type) } : reps
+    // No plain text: convert RTF (or else HTML) to plain text once, for this paste (F022).
     if mode == .plainText, !plainOnly,
-       reps.contains(where: { $0.type == PasteboardTypes.rtf || $0.type == PasteboardTypes.html }) {
-      throw ClipCoreError.notImplemented("F022 (RTF/HTML-only → plain text)")
+       let rich = reps.first(where: { $0.type == PasteboardTypes.rtf }) ?? reps.first(where: { $0.type == PasteboardTypes.html }) {
+      let text = rich.type == PasteboardTypes.rtf ? TextExtraction.rtf(rich.data) : TextExtraction.html(rich.data)
+      selected = [StoredRepresentation(pasteboardItem: rich.pasteboardItem, type: PasteboardTypes.plainText, data: Data(text.utf8))]
     }
-    let selected = plainOnly ? reps.filter { plainTypes.contains($0.type) } : reps
 
     var grouped: [(pasteboardItem: Int, reps: [StoredRepresentation])] = []
     for rep in selected {
