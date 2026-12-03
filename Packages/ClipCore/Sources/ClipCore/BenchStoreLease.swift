@@ -42,8 +42,8 @@ public final class BenchStoreLease {
       return try open(at: URL(fileURLWithPath: directoryOverride, isDirectory: true))
     }
 
-    // The frozen shell-mode gate passes the hooks flag without an override.
-    let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("orbit-shell-\(UUID())")
+    // Shell launches have no override. Renew one isolated store instead of leaving a directory per launch.
+    let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("orbit-shell-bench")
     let lease = try seed(at: scratch)
     try lease.markReady(itemCount: 0)
     return lease
