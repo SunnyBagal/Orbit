@@ -54,21 +54,23 @@ _Last updated: 2026-12-03, through PR #130 (`9da23df`); all v1 core/app slices b
 
 ## Status
 
-- **`features.json` on `main` (`9da23df`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B001–B013`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false` pending owner installed-app runs, gate wiring, and v1.1 work.
+- **`features.json` on `main` (`9da23df`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B01–B13`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false` pending owner installed-app runs, gate wiring, and v1.1 work.
 - **App slices:** Capture, dedup, images + lazy paste, search + preview, pins + quick slots, hover mode, background retention, confirmed Clear History / Clear All, persistent Settings + configurable shortcut, Pause Capture / Ignore Next Copy + paused indicator, contrast/empty-state/leak checks, and isolated benchmark-store seeding are all on `main` (PRs #82–#130).
 - **Paste trials:** issue 9 merged (PR #16). Agents never run `scripts/paste-trials.sh` (needs Accessibility); tracked for the owner in issue 30.
 - **Infra & approval:** Review-based approval via `.github/CODEOWNERS` (PR #11); guard taken from base commit in CI; `SPEC.md`, `ClipCoreTestSupport/`, `HarnessTests/`, `bench/budgets.json`, `bench/workload/`, `scripts/mem-gate.sh` protected, other ClipCore tests append-only.
 
 ## What's left
 
-1. **Owner installed-app runs (`ready-for-human`, flips `A` / `B` IDs):**
+1. **Signposts before full-mode gate:** Issue 133 (B04 hotkey-to-visible and B08 paste-to-posted `os_signpost` instrumentation).
+2. **Owner's frozen-gate edit:** Issue 124 (`scripts/mem-gate.sh --mode full` calling `scripts/bench-seed.sh` from PR #130).
+3. **Owner installed-app runs (`ready-for-human`, flips `A` / `B` IDs):**
    - Issue 30: paste-trials script on installed app.
    - Issue 84: B03 image capture footprint and B06 thumbnail latency.
    - Issue 85: hover activation, focus, Spaces, and latency.
    - Issue 94: installed search, preview, focus, and memory budgets.
    - Issue 96: installed pin sections, quick slots, and item shortcuts.
    - Issue 116: B13 storage retention on installed app.
-   - Issue 127: Settings and login preferences on installed app (plus A024/A026/A027/A028 installed checks).
-2. **Owner's frozen-gate edit:** Issue 124 (`scripts/mem-gate.sh --mode full` calling `scripts/bench-seed.sh` from PR #130).
-3. **SPEC open questions (`ready-for-human`):** Issues 51 (Universal Clipboard temp file URLs), 53 (single-key OFFSET lookup for scrollbar jumps), 77 (formatted text merge vs plain text), 83 (dedup for unknown-types-only copies). Also parked frozen-test/owner items (issues 38, 54, 56, 57, 71, 81, 92).
-4. **v1.1 drop-to-notch:** `D001–D004` (after v1 cutover; `/design-shotgun` mockup for drop card before UI code).
+   - Issue 127: Settings and login preferences on installed app.
+   - Issue 134: menu bar, contrast, empty states, and leaks on installed app (A024, A026, A027, A028).
+4. **SPEC open questions (`ready-for-human`):** Issues 51 (Universal Clipboard temp file URLs), 53 (single-key OFFSET lookup for scrollbar jumps), 77 (formatted text merge vs plain text), 83 (dedup for unknown-types-only copies). Also parked frozen-test/owner items (issues 38, 54, 56, 57, 71, 81, 92).
+5. **v1.1 drop-to-notch:** `D001–D004` (after v1 cutover; `/design-shotgun` mockup for drop card before UI code).
