@@ -141,6 +141,16 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pinsTask?.cancel()
       }
     }
+    capture.onEviction = { [weak self] in
+      guard let self else { return }
+      if isOpen {
+        refreshPins()
+        if self.search?.query.isEmpty == false { self.search?.refresh() }
+      } else {
+        pinsCacheValid = false
+        pinsTask?.cancel()
+      }
+    }
     // The capture a Return was waiting for failed: paste nothing, beep, keep the panel open.
     capture.onWaitingReturnDropped = { [weak self] in
       self?.returnWaitTimer?.invalidate()

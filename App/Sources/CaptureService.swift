@@ -11,18 +11,19 @@ import os
 /// display/system is asleep, and performs one immediate poll when resuming on unlock or wake.
 @MainActor
 final class CaptureService {
-  private let store: ClipStore
   private let scheduler: PollScheduler
-  private let queue = DispatchQueue(label: "com.sunnybagal.orbit.capture", qos: .utility)
+  private let coordinator: CaptureRetentionCoordinator
   private var timer: Timer?
   private var scheduledInterval: TimeInterval?
   private var workspaceObservers: [NSObjectProtocol] = []
   private var distributedObservers: [NSObjectProtocol] = []
   private var lastChangeCount: Int
-  /// Called on the main thread after an item was stored, merged or touched.
+  /// Called on the main thread after an item was stored, merged, or touched.
   var onChange: (() -> Void)?
+  /// Called on the main thread after background retention evicted one or more items.
+  var onEviction: (() -> Void)?
   /// Captures in flight, for Return to wait on (user story 28).
-  let gate = PasteGate()
+  var gate: PasteGate { coordinator.gate }
   /// Called on the main thread when a failed capture dropped a waiting Return.
   var onWaitingReturnDropped: (() -> Void)?
 
@@ -30,15 +31,17 @@ final class CaptureService {
   private let log = Logger(subsystem: "com.sunnybagal.orbit", category: "capture")
 
   init(store: ClipStore) {
-    self.store = store
     self.scheduler = PollScheduler(idleSeconds: Self.hidIdleSeconds)
+    self.coordinator = CaptureRetentionCoordinator(store: store)
     lastChangeCount = NSPasteboard.general.changeCount
+    wireCoordinator()
   }
 
   func start() {
     guard !scheduler.isStarted else { return }
     installObservers()
     apply(scheduler.start())
+    coordinator.scheduleLaunchRetention()
   }
 
   func stop() {
@@ -126,6 +129,42 @@ final class CaptureService {
     scheduledInterval = nil
   }
 
+  private func wireCoordinator() {
+    coordinator.onChange = { [weak self] in
+      MainActor.assumeIsolated { self?.onChange?() }
+    }
+    coordinator.onEviction = { [weak self] _ in
+      MainActor.assumeIsolated { self?.onEviction?() }
+    }
+    coordinator.onWaitingReturnDropped = { [weak self] in
+      MainActor.assumeIsolated { self?.onWaitingReturnDropped?() }
+    }
+    coordinator.onStaleCapture = { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        // The pasteboard moved on during this capture: capture the newer copy right away,
+        // before this one finishes, so a waiting Return waits for it too.
+        self.log.debug("dropped: pasteboard changed during capture")
+        self.poll()
+      }
+    }
+    coordinator.onSkipped = { [weak self] reason in
+      MainActor.assumeIsolated {
+        self?.log.debug("skipped: \(reason.rawValue, privacy: .public)")
+      }
+    }
+    coordinator.onIngestError = { [weak self] error in
+      MainActor.assumeIsolated {
+        self?.log.error("ingest failed: \(String(describing: type(of: error)), privacy: .public)")
+      }
+    }
+    coordinator.onRetentionError = { [weak self] error in
+      MainActor.assumeIsolated {
+        self?.log.error("retention failed: \(String(describing: type(of: error)), privacy: .public)")
+      }
+    }
+  }
+
   private func poll() {
     let pasteboard = NSPasteboard.general
     let count = pasteboard.changeCount
@@ -137,43 +176,8 @@ final class CaptureService {
     let polled = PolledCapture(
       changeCount: count,
       context: CaptureContext(frontmostAppBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, now: Date()))
-    let store = self.store
-    gate.captureStarted()
-    queue.async { [weak self] in
-      let snapshot = LivePasteboardSnapshot(NSPasteboard.general)
-      let outcome: IngestOutcome?
-      let failed: Bool
-      do {
-        outcome = try store.ingest(snapshot, polled: polled)
-        failed = false
-      } catch {
-        Logger(subsystem: "com.sunnybagal.orbit", category: "capture")
-          .error("ingest failed: \(String(describing: type(of: error)), privacy: .public)")
-        outcome = nil
-        failed = true
-      }
-      DispatchQueue.main.async {
-        MainActor.assumeIsolated {
-          guard let self else { return }
-          // Every outcome finishes the capture, after the list has refreshed, so a waiting
-          // Return sees the newest item. A failure drops a waiting Return instead.
-          defer {
-            if self.gate.captureFinished(failed: failed) == .droppedWaitingReturn { self.onWaitingReturnDropped?() }
-          }
-          if failed { return }
-          switch outcome {
-          case nil, .skipped(.changedDuringCapture)?:
-            // The pasteboard moved on during this capture: capture the newer copy right away,
-            // before this one finishes, so a waiting Return waits for it too.
-            self.log.debug("dropped: pasteboard changed during capture")
-            self.poll()
-          case .skipped(let reason)?:
-            self.log.debug("skipped: \(reason.rawValue, privacy: .public)")
-          case .some:
-            self.onChange?()
-          }
-        }
-      }
+    coordinator.submitCapture(polled: polled) {
+      LivePasteboardSnapshot(NSPasteboard.general)
     }
   }
 }
