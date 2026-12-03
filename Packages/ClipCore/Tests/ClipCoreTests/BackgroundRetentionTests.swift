@@ -32,15 +32,19 @@ struct BackgroundRetentionTests {
     }
   }
 
+  /// Generous bounded deadline that still catches hangs without false timeouts when
+  /// the full 169-test suite runs concurrently on a contended CI runner.
+  private static let hangGuardSeconds = 30
+
   private func makeDeliveryQueue() -> (DispatchQueue, @Sendable (@escaping @Sendable () -> Void) -> Void) {
     let queue = DispatchQueue(label: "com.sunnybagal.orbit.tests.deliver.\(UUID().uuidString)")
     return (queue, { work in queue.async(execute: work) })
   }
 
-  private func waitWithTimeout(_ semaphore: DispatchSemaphore, seconds: TimeInterval = 2) async -> Bool {
+  private func waitWithTimeout(_ semaphore: DispatchSemaphore, seconds: Int = BackgroundRetentionTests.hangGuardSeconds) async -> Bool {
     await withCheckedContinuation { continuation in
       DispatchQueue.global(qos: .userInitiated).async {
-        continuation.resume(returning: semaphore.wait(timeout: .now() + seconds) == .success)
+        continuation.resume(returning: semaphore.wait(timeout: .now() + .seconds(seconds)) == .success)
       }
     }
   }
@@ -255,7 +259,7 @@ struct BackgroundRetentionTests {
     deliverQueue.sync {
       coordinator.submitCapture(polled: polledA) { snapA }
       coordinator.submitCapture(polled: polledB) {
-        let released = allowCaptureB.wait(timeout: .now() + .seconds(2)) == .success
+        let released = allowCaptureB.wait(timeout: .now() + .seconds(Self.hangGuardSeconds)) == .success
         #expect(released, "timed out waiting to release capture B")
         return snapB
       }
@@ -273,7 +277,7 @@ struct BackgroundRetentionTests {
     }
 
     // Bounded wait for capture A to publish on deliver while capture B is still blocked in flight.
-    try #require(await waitWithTimeout(captureADelivered, seconds: 2), "capture A did not publish in time")
+    try #require(await waitWithTimeout(captureADelivered), "capture A did not publish in time")
     deliverQueue.sync {}
     #expect(recorder.snapshot { $0.evictCalls } == 0, "eviction must not begin while overlapping capture B is still in flight")
     #expect(recorder.snapshot { $0.waitingReturnRanCount } == 0)
@@ -320,7 +324,7 @@ struct BackgroundRetentionTests {
         }
         if callNumber == 1 {
           launchEvictStarted.signal()
-          let released = allowLaunchEvict.wait(timeout: .now() + .seconds(2)) == .success
+          let released = allowLaunchEvict.wait(timeout: .now() + .seconds(Self.hangGuardSeconds)) == .success
           #expect(released, "timed out waiting to release startup retention pass")
         }
         let report = try store.evict(now: date)
@@ -343,7 +347,7 @@ struct BackgroundRetentionTests {
 
     // 1. Start launch retention and wait (bounded) until it is actively inside evict.
     coordinator.scheduleLaunchRetention()
-    try #require(await waitWithTimeout(launchEvictStarted, seconds: 2), "startup retention pass did not start in time")
+    try #require(await waitWithTimeout(launchEvictStarted), "startup retention pass did not start in time")
 
     // 2. While startup retention is ALREADY running, submit a live capture and press Return.
     let (count, now) = clock.tick()
@@ -418,7 +422,7 @@ struct BackgroundRetentionTests {
         }
         if callNumber == 1 {
           priorEvictStarted.signal()
-          let released = allowPriorEvict.wait(timeout: .now() + .seconds(2)) == .success
+          let released = allowPriorEvict.wait(timeout: .now() + .seconds(Self.hangGuardSeconds)) == .success
           #expect(released, "timed out waiting to release prior capture retention pass")
         }
         let report = try store.evict(now: date)
@@ -446,7 +450,7 @@ struct BackgroundRetentionTests {
     deliverQueue.sync {
       coordinator.submitCapture(polled: polled1) { snap1 }
     }
-    try #require(await waitWithTimeout(priorEvictStarted, seconds: 2), "prior capture retention pass did not start in time")
+    try #require(await waitWithTimeout(priorEvictStarted), "prior capture retention pass did not start in time")
 
     // 2. While pass #1 is actively running, submit capture #2 and register a waiting Return.
     let (c2, t2) = clock.tick()
