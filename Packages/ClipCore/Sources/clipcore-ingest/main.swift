@@ -33,7 +33,12 @@ func parse(_ args: [String]) -> Options? {
   return Options(fixture: fixture, db: db, json: json)
 }
 
-guard let options = parse(Array(CommandLine.arguments.dropFirst())) else {
+let arguments = Array(CommandLine.arguments.dropFirst())
+if arguments.first == "--bench-seed" {
+  exit(await BenchmarkSeed.run(Array(arguments.dropFirst())))
+}
+
+guard let options = parse(arguments) else {
   FileHandle.standardError.write(Data("usage: clipcore-ingest <fixture.json> --db <directory> [--json]\n".utf8))
   exit(1)
 }
