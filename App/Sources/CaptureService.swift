@@ -18,8 +18,10 @@ final class CaptureService {
   private var workspaceObservers: [NSObjectProtocol] = []
   private var distributedObservers: [NSObjectProtocol] = []
   private var lastChangeCount: Int
-  /// Called on the main thread after an item was stored, merged, touched, or evicted.
+  /// Called on the main thread after an item was stored, merged, or touched.
   var onChange: (() -> Void)?
+  /// Called on the main thread after background retention evicted one or more items.
+  var onEviction: (() -> Void)?
   /// Captures in flight, for Return to wait on (user story 28).
   var gate: PasteGate { coordinator.gate }
   /// Called on the main thread when a failed capture dropped a waiting Return.
@@ -130,6 +132,9 @@ final class CaptureService {
   private func wireCoordinator() {
     coordinator.onChange = { [weak self] in
       MainActor.assumeIsolated { self?.onChange?() }
+    }
+    coordinator.onEviction = { [weak self] _ in
+      MainActor.assumeIsolated { self?.onEviction?() }
     }
     coordinator.onWaitingReturnDropped = { [weak self] in
       MainActor.assumeIsolated { self?.onWaitingReturnDropped?() }

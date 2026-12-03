@@ -5,8 +5,11 @@ import Foundation
 ///
 /// Running retention on a dedicated serial `.utility` queue outside `ClipStore.ingest`:
 /// - keeps `ClipStore.ingest` eviction-free so the F037 100,000-row fixture path is unchanged;
-/// - ensures capture publication (`onChange`) and pending-Return completion (`PasteGate`) run
-///   immediately in their original order and are never blocked or failed by retention;
+/// - defers post-capture eviction until `gate.captureFinished` (and any waiting Return) has
+///   completed and no captures remain in flight, so retention can never race ahead of a
+///   waiting Return reading `initialSelection` or building its write plan;
+/// - delivers a dedicated `onEviction` callback when eviction removes rows so the app can
+///   refresh search results on eviction without disrupting active search on ordinary captures;
 /// - coalesces rapid back-to-back retention triggers while always re-running if a new capture
 ///   lands during an in-flight eviction.
 ///
@@ -36,9 +39,12 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
   private let lock = NSLock()
   private var pendingRetentionDate: Date?
   private var retentionRunning = false
+  private var deferredPostCaptureRetentionDate: Date?
 
-  /// Called on `deliver` when a capture stored/merged/touched an item or when eviction removed items.
+  /// Called on `deliver` when a capture stored, merged, or touched an item.
   public var onChange: (@Sendable () -> Void)?
+  /// Called on `deliver` when background retention removed one or more items (evicted count only).
+  public var onEviction: (@Sendable (Int) -> Void)?
   /// Called on `deliver` when a failed capture dropped a waiting Return.
   public var onWaitingReturnDropped: (@Sendable () -> Void)?
   /// Called on `deliver` when a poll was dropped as stale (`nil` or `.changedDuringCapture`).
@@ -77,8 +83,8 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
   }
 
   /// Runs a polled capture off the main thread, publishes the capture and finishes `PasteGate`
-  /// on `deliver` in the existing order, and queues off-main retention only when the capture
-  /// stored or merged an item.
+  /// on `deliver` in the existing order, and enqueues off-main retention only after
+  /// `gate.captureFinished` (and any waiting Return) has completed with zero captures left in flight.
   public func submitCapture(
     polled: PolledCapture,
     snapshot: @escaping @Sendable () -> any PasteboardSnapshot
@@ -102,27 +108,32 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
 
       self?.deliver { [weak self] in
         guard let self else { return }
-        // Every outcome finishes the capture, after the list has refreshed, so a waiting
-        // Return sees the newest item. A failure drops a waiting Return instead.
-        defer {
-          if self.gate.captureFinished(failed: failed) == .droppedWaitingReturn {
-            self.onWaitingReturnDropped?()
-          }
-        }
         if failed {
           if let ingestError { self.onIngestError?(ingestError) }
-          return
+        } else {
+          switch outcome {
+          case nil, .skipped(.changedDuringCapture)?:
+            self.onStaleCapture?()
+          case .skipped(let reason)?:
+            self.onSkipped?(reason)
+          case .ownWriteTouched?:
+            self.onChange?()
+          case .stored?, .merged?:
+            self.onChange?()
+            self.recordDeferredPostCaptureRetention(at: polled.context.now)
+          }
         }
-        switch outcome {
-        case nil, .skipped(.changedDuringCapture)?:
-          self.onStaleCapture?()
-        case .skipped(let reason)?:
-          self.onSkipped?(reason)
-        case .ownWriteTouched?:
-          self.onChange?()
-        case .stored?, .merged?:
-          self.onChange?()
-          self.scheduleRetention(at: polled.context.now)
+
+        // Finish the capture AFTER publishing onChange (or starting any stale re-poll), so a
+        // waiting Return sees the newest item and runs synchronously before eviction can begin.
+        if self.gate.captureFinished(failed: failed) == .droppedWaitingReturn {
+          self.onWaitingReturnDropped?()
+        }
+
+        // Only enqueue deferred post-capture retention once all overlapping captures and any
+        // waiting Return have completed.
+        if self.gate.capturesInFlight == 0, let retentionDate = self.takeDeferredPostCaptureRetention() {
+          self.scheduleRetention(at: retentionDate)
         }
       }
     }
@@ -155,6 +166,23 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
     await deliverBarrier()
   }
 
+  private func recordDeferredPostCaptureRetention(at date: Date) {
+    lock.withLock {
+      if let existing = deferredPostCaptureRetentionDate {
+        deferredPostCaptureRetentionDate = max(existing, date)
+      } else {
+        deferredPostCaptureRetentionDate = date
+      }
+    }
+  }
+
+  private func takeDeferredPostCaptureRetention() -> Date? {
+    lock.withLock {
+      defer { deferredPostCaptureRetentionDate = nil }
+      return deferredPostCaptureRetentionDate
+    }
+  }
+
   private func runRetentionLoop() {
     while true {
       let runDate: Date? = lock.withLock {
@@ -174,7 +202,7 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
           guard let self else { return }
           self.onRetentionCompleted?(EvictionOutcome(evictedCount: count, ranOffMainThread: offMain, failed: false))
           if count > 0 {
-            self.onChange?()
+            self.onEviction?(count)
           }
         }
       } catch {
