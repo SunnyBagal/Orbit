@@ -19,7 +19,7 @@ enum Paster {
 
   static func writeMode(flags: NSEvent.ModifierFlags, plainTextByDefault: Bool) -> WriteMode {
     if flags.contains(.command) { return .copyOnly }
-    if flags.contains(.shift) || plainTextByDefault { return .plainText }
+    if flags.contains(.shift) != plainTextByDefault { return .plainText }
     return .normal
   }
 

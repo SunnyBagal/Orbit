@@ -349,7 +349,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if case .slot(let number) = action {
       // An explicit numbered chord uses the same global slot as its badge.
       if let id = pinsSnapshot?.slots.item(at: number), (try? store.summary(id).isPinned) == false {
-        paste(id, flags: [])
+        paste(id, mode: settings.values.plainTextDefault ? .plainText : .normal)
       }
       return
     }
@@ -496,15 +496,18 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     returnWaitTimer = timer
   }
 
-  /// Return / click: ⇧ = plain text, ⌘ = copy only, otherwise paste (Q1).
+  /// Shift reverses the paste default. Command copies without pasting.
   private func activate(_ id: ItemID, flags: NSEvent.ModifierFlags) {
-    guard search?.returnAction(selected: id) != .ignore, (try? store?.summary(id)) != nil else { return }
-    paste(id, flags: flags)
+    activate(id, mode: Paster.writeMode(flags: flags, plainTextByDefault: settings.values.plainTextDefault))
   }
 
-  private func paste(_ id: ItemID, flags: NSEvent.ModifierFlags) {
+  private func activate(_ id: ItemID, mode: WriteMode) {
+    guard search?.returnAction(selected: id) != .ignore, (try? store?.summary(id)) != nil else { return }
+    paste(id, mode: mode)
+  }
+
+  private func paste(_ id: ItemID, mode: WriteMode) {
     guard let store else { return }
-    let mode = Paster.writeMode(flags: flags, plainTextByDefault: settings.values.plainTextDefault)
     close()
     let result = Paster.paste(id, mode: mode, store: store)
     if case .copiedOnlyWithHint = result {
@@ -514,13 +517,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private func menu(for id: ItemID) -> NSMenu? {
     guard search?.returnAction(selected: id) != .ignore, let summary = try? store?.summary(id) else { return nil }
-    return historyMenu.menu(for: id, pinned: summary.isPinned)
+    return historyMenu.menu(for: id, pinned: summary.isPinned, plainTextByDefault: settings.values.plainTextDefault)
   }
 
   private func handleMenuAction(_ action: HistoryContextMenu.Action, id: ItemID) {
     switch action {
-    case .paste: activate(id, flags: [])
-    case .pastePlain: activate(id, flags: .shift)
+    case .paste(let mode): activate(id, mode: mode)
     case .togglePin: handlePins(.toggle, item: id)
     case .preview:
       if let anchor = searchPill?.contentView, (try? store?.summary(id)) != nil {

@@ -96,9 +96,11 @@ enum SettingsAppProbe {
 
     try require(Paster.writeMode(flags: [], plainTextByDefault: relaunched.values.plainTextDefault) == .plainText &&
                 Paster.writeMode(flags: [.shift], plainTextByDefault: false) == .plainText &&
+                Paster.writeMode(flags: [.shift], plainTextByDefault: true) == .normal &&
                 Paster.writeMode(flags: [.command, .shift], plainTextByDefault: true) == .copyOnly &&
                 Paster.writeMode(flags: [], plainTextByDefault: false) == .normal,
                 "Paste default or explicit modifiers resolved incorrectly")
+    try verifyMenuPasteModes()
 
     relaunched.values.historyLimit = 10
     relaunched.values.diskBudgetMB = 1
@@ -112,6 +114,30 @@ enum SettingsAppProbe {
                 "Changing Time Machine exclusion did not apply to the actual folder")
     try require(hover.dwell == 0.54, "Changing dwell did not apply immediately")
     print("Settings probe passed: defaults, persistence, ClipStore, paste mode, regex status, hover and live backup exclusion.")
+  }
+
+  private static func verifyMenuPasteModes() throws {
+    let app = NSApplication.shared
+    let contextMenu = HistoryContextMenu()
+    let id = ItemID("synthetic-settings-menu")
+    var received: (ItemID, HistoryContextMenu.Action)?
+    contextMenu.onAction = { received = ($0, $1) }
+    for plainTextByDefault in [false, true] {
+      let menu = contextMenu.menu(for: id, pinned: false, plainTextByDefault: plainTextByDefault)
+      let choices: [(String, WriteMode)] = [
+        ("Paste", plainTextByDefault ? .plainText : .normal),
+        ("Paste as Plain Text", .plainText),
+      ]
+      for (title, mode) in choices {
+        guard let item = menu.item(withTitle: title), let action = item.action else {
+          throw Failure(message: "Missing context-menu action")
+        }
+        received = nil
+        try require(app.sendAction(action, to: item.target, from: item) &&
+                    received?.0 == id && received?.1 == .paste(mode),
+                    "Context-menu paste did not dispatch the required mode")
+      }
+    }
   }
 
   private static func require(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
