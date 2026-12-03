@@ -151,11 +151,10 @@ final class CaptureService {
         self.poll()
       }
     }
+    // Privacy (SPEC required tests / issue 122): nothing about a skipped copy is logged.
     coordinator.onSkipped = { [weak self] reason in
-      MainActor.assumeIsolated {
-        self?.log.debug("skipped: \(reason.rawValue, privacy: .public)")
-        if reason == .regexTimeout { self?.onRegexTimeout?() }
-      }
+      guard reason == .regexTimeout else { return }
+      MainActor.assumeIsolated { self?.onRegexTimeout?() }
     }
     coordinator.onIngestError = { [weak self] error in
       MainActor.assumeIsolated {
