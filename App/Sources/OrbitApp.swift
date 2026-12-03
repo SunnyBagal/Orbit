@@ -40,6 +40,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var searchSelectionAfterPinAction: ItemID?
   private var preview: PreviewPopover?
   private var store: ClipStore?
+  private var benchStore: BenchStore?
   private var capture: CaptureService?
   private var textList: TextListController?
   private var imageGrid: ImageGridController?
@@ -88,15 +89,22 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     statusItem = item
 
     do {
-      let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Orbit", isDirectory: true)
-      store = try ClipStore(directory: directory, settings: settings.initialStoreSettings)
+      // A bad benchmark destination must never fall back to the ordinary store.
+      benchStore = try BenchStore.configuration()
+      let directory = benchStore?.directory ?? BenchStoreLease.ordinaryStore
+      let opened = try ClipStore(directory: directory, settings: benchStore?.settings ?? settings.initialStoreSettings)
+      if let pause = try CapturePauseController.forLaunch(store: opened, benchmark: benchStore != nil) {
+        let controls = CaptureControls(controller: pause, statusItem: item)
+        controls.insertMenuItems(into: menu, before: clearSeparator)
+        captureControls = controls
+      }
+      store = opened
     } catch {
       log.fault("cannot open store: \(String(describing: type(of: error)), privacy: .public)")
       return
     }
     guard let store else { return }
-    settings.connect(store: store, hover: hover)
+    if benchStore == nil { settings.connect(store: store, hover: hover) }
     settings.onHoverPreferenceChange = { [weak self] in self?.updateHoverPreference() }
     settings.refreshLoginPreference()
     clearDispatcher = ClearHistoryDispatcher(
@@ -111,9 +119,6 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         MainActor.assumeIsolated { self?.reportClearError(command, errorType: errorType) }
       }
     )
-    let controls = CaptureControls(store: store, statusItem: item)
-    controls.insertMenuItems(into: menu, before: clearSeparator)
-    captureControls = controls
 
     guard let screen = screenUnderPointer else { return }
     let geometry = NotchGeometry(screen: screen)
@@ -219,7 +224,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard settings.values.clearOnQuit, let capture else { return .terminateNow }
+    guard benchStore == nil, settings.values.clearOnQuit, let capture else { return .terminateNow }
     close()
     capture.stop()
     Task {
@@ -230,7 +235,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
-    guard settings.values.clearOnQuit else { return }
+    guard benchStore == nil, settings.values.clearOnQuit else { return }
     do {
       try store?.clearAll()
     } catch {
