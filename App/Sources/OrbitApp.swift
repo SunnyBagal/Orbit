@@ -24,6 +24,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var clearHistoryMenuItem: NSMenuItem?
   private var clearAllMenuItem: NSMenuItem?
   private var clearDispatcher: ClearHistoryDispatcher?
+  private var captureControls: CaptureControls?
   private let hoverPreferences = HoverPreferences()
   private lazy var hover = HoverInteraction { [weak self] in self?.close() }
   private var hoverWindows: [OrbitPanel] = []
@@ -61,7 +62,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let hoverItem = menu.addItem(withTitle: "Open on Hover", action: #selector(toggleHover), keyEquivalent: "")
     hoverItem.target = self
     hoverMenuItem = hoverItem
-    menu.addItem(.separator())
+    let clearSeparator = NSMenuItem.separator()
+    menu.addItem(clearSeparator)
     let clearHistoryItem = menu.addItem(
       withTitle: ClearCommand.clearHistory.menuTitle,
       action: #selector(clearHistoryMenuAction),
@@ -103,6 +105,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         MainActor.assumeIsolated { self?.reportClearError(command, errorType: errorType) }
       }
     )
+    let controls = CaptureControls(store: store, statusItem: item)
+    controls.insertMenuItems(into: menu, before: clearSeparator)
+    captureControls = controls
 
     guard let screen = screenUnderPointer else { return }
     let geometry = NotchGeometry(screen: screen)
@@ -522,6 +527,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func menuNeedsUpdate(_ menu: NSMenu) {
+    captureControls?.updateMenu()
     let canClear = clearDispatcher.map { !$0.isClearing } ?? false
     clearHistoryMenuItem?.isEnabled = canClear
     clearAllMenuItem?.isEnabled = canClear

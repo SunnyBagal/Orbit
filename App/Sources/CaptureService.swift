@@ -148,11 +148,8 @@ final class CaptureService {
         self.poll()
       }
     }
-    coordinator.onSkipped = { [weak self] reason in
-      MainActor.assumeIsolated {
-        self?.log.debug("skipped: \(reason.rawValue, privacy: .public)")
-      }
-    }
+    // Privacy (SPEC required tests / issue 122): nothing about a skipped copy is logged.
+    coordinator.onSkipped = nil
     coordinator.onIngestError = { [weak self] error in
       MainActor.assumeIsolated {
         self?.log.error("ingest failed: \(String(describing: type(of: error)), privacy: .public)")
