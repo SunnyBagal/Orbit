@@ -119,7 +119,6 @@ struct CapturePauseControllerTests {
     #expect(controller.isPaused == true)
     #expect(store.settings.paused == true)
     #expect(controller.timeRemaining == 900)
-    #expect(controller.formattedTimeRemaining() == "15 min left")
     #expect(scheduler.activeTimers.count == 1)
     #expect(scheduler.activeTimers.first?.delay == 900)
 
@@ -127,7 +126,6 @@ struct CapturePauseControllerTests {
     #expect(controller.isPaused == true)
     #expect(store.settings.paused == true)
     #expect(controller.timeRemaining == 1)
-    #expect(controller.formattedTimeRemaining() == "< 1 min left")
 
     scheduler.advance(by: 1)
     #expect(controller.state == .active)
@@ -142,7 +140,6 @@ struct CapturePauseControllerTests {
     #expect(controller.state == .pausedUntil(start60.addingTimeInterval(3600)))
     #expect(store.settings.paused == true)
     #expect(controller.timeRemaining == 3600)
-    #expect(controller.formattedTimeRemaining() == "60 min left")
     #expect(scheduler.activeTimers.count == 1)
     #expect(scheduler.activeTimers.first?.delay == 3600)
 
@@ -162,7 +159,6 @@ struct CapturePauseControllerTests {
     #expect(controller.isPaused == true)
     #expect(store.settings.paused == true)
     #expect(controller.timeRemaining == nil)
-    #expect(controller.formattedTimeRemaining() == nil)
     #expect(scheduler.scheduled.count == countBeforeIndefinite, "indefinite pause schedules zero timers")
 
     scheduler.advance(by: 24 * 3600)

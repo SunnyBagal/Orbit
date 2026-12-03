@@ -26,6 +26,7 @@ final class CaptureService {
   var gate: PasteGate { coordinator.gate }
   /// Called on the main thread when a failed capture dropped a waiting Return.
   var onWaitingReturnDropped: (() -> Void)?
+  var onRegexTimeout: (() -> Void)?
 
   // Privacy: log outcomes and counts only, never content (CLAUDE.md).
   private let log = Logger(subsystem: "com.sunnybagal.orbit", category: "capture")
@@ -48,6 +49,8 @@ final class CaptureService {
     removeObservers()
     apply(scheduler.stop())
   }
+
+  func drain() async { await coordinator.drain() }
 
   /// Opening the panel: capture a pending change now instead of waiting for the timer.
   func captureNow() { poll() }
@@ -149,7 +152,10 @@ final class CaptureService {
       }
     }
     // Privacy (SPEC required tests / issue 122): nothing about a skipped copy is logged.
-    coordinator.onSkipped = nil
+    coordinator.onSkipped = { [weak self] reason in
+      guard reason == .regexTimeout else { return }
+      MainActor.assumeIsolated { self?.onRegexTimeout?() }
+    }
     coordinator.onIngestError = { [weak self] error in
       MainActor.assumeIsolated {
         self?.log.error("ingest failed: \(String(describing: type(of: error)), privacy: .public)")
@@ -163,6 +169,7 @@ final class CaptureService {
   }
 
   private func poll() {
+    guard scheduler.isStarted else { return }
     let pasteboard = NSPasteboard.general
     let count = pasteboard.changeCount
     guard count != lastChangeCount else { return }
