@@ -1,0 +1,169 @@
+import AppKit
+import ClipCore
+import KeyboardShortcuts
+import SwiftUI
+
+@MainActor
+final class SettingsWindow: NSObject, NSWindowDelegate {
+  private var window: NSWindow?
+
+  func show(settings: AppSettings) {
+    settings.refreshRuleStatuses()
+    settings.refreshLoginNotice()
+    if window == nil {
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 580, height: 520),
+        styleMask: [.titled, .closable, .resizable],
+        backing: .buffered, defer: false
+      )
+      window.title = "Orbit Settings"
+      window.contentMinSize = NSSize(width: 500, height: 400)
+      window.isReleasedWhenClosed = false
+      window.delegate = self
+      window.contentView = NSHostingView(rootView: OrbitSettingsView(settings: settings))
+      window.center()
+      self.window = window
+    }
+    NSApp.activate()
+    window?.makeKeyAndOrderFront(nil)
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    window?.contentView = nil
+    window = nil
+  }
+}
+
+private struct OrbitSettingsView: View {
+  @Bindable var settings: AppSettings
+
+  var body: some View {
+    TabView {
+      general
+        .tabItem { Label("General", systemImage: "gearshape") }
+      history
+        .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
+      filters
+        .tabItem { Label("Filters", systemImage: "line.3.horizontal.decrease.circle") }
+    }
+    .padding(16)
+    .frame(minWidth: 500, minHeight: 400)
+  }
+
+  private var general: some View {
+    Form {
+      Section("Keyboard") {
+        KeyboardShortcuts.Recorder("Open history", name: settings.shortcutName)
+        Toggle("Paste as plain text by default", isOn: $settings.values.plainTextDefault)
+      }
+      Section("Hover") {
+        Toggle("Open on hover on displays with a notch", isOn: $settings.hoverOnNotchedDisplay)
+        Toggle("Open on hover on displays without a notch", isOn: $settings.hoverOnUnnotchedDisplay)
+        TextField("Hover dwell (ms)", value: $settings.values.hoverDwellMilliseconds, format: .number)
+      }
+      Section("Startup") {
+        Toggle("Launch at login", isOn: Binding(
+          get: { settings.values.launchAtLogin }, set: settings.setLaunchAtLogin
+        ))
+        if let notice = settings.loginNotice {
+          Text(notice).font(.callout).foregroundStyle(.secondary)
+        }
+      }
+    }
+    .formStyle(.grouped)
+  }
+
+  private var history: some View {
+    Form {
+      Section("Limits") {
+        TextField("Unpinned items to keep", value: $settings.values.historyLimit, format: .number)
+        TextField("Disk budget (MB)", value: $settings.values.diskBudgetMB, format: .number)
+        Toggle("Expire older unpinned items", isOn: Binding(
+          get: { settings.values.expireAfterDays != nil },
+          set: { settings.values.expireAfterDays = $0 ? 30 : nil }
+        ))
+        if settings.values.expireAfterDays != nil {
+          TextField("Keep items for (days)", value: Binding(
+            get: { settings.values.expireAfterDays ?? 30 },
+            set: { settings.values.expireAfterDays = $0 }
+          ), format: .number)
+        }
+      }
+      Section("Privacy") {
+        Toggle("Clear all history when quitting", isOn: $settings.values.clearOnQuit)
+        Toggle("Exclude clipboard history from Time Machine", isOn: $settings.values.excludeFromBackup)
+        if let notice = settings.storageNotice {
+          Text(notice).font(.callout).foregroundStyle(.secondary)
+        }
+      }
+    }
+    .formStyle(.grouped)
+  }
+
+  private var filters: some View {
+    Form {
+      Section("Apps") {
+        Toggle("Ignore all apps except those listed", isOn: $settings.values.ignoreAllAppsExceptListed)
+        FilterList(fieldLabel: "App bundle identifier", entries: $settings.values.ignoredApps)
+      }
+      Section("Ignored pasteboard types") {
+        FilterList(fieldLabel: "Pasteboard type", entries: $settings.values.ignoredTypes)
+      }
+      Section("Regex rules") {
+        FilterList(fieldLabel: "Regular expression", entries: $settings.values.regexRules,
+                   trimWhitespace: false, statuses: settings.regexStatuses)
+      }
+    }
+    .formStyle(.grouped)
+  }
+}
+
+private struct FilterList: View {
+  let fieldLabel: String
+  @Binding var entries: [String]
+  var trimWhitespace = true
+  var statuses: [String: RegexRuleStatus] = [:]
+  @State private var draft = ""
+
+  private var newEntry: String {
+    trimWhitespace ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : draft
+  }
+
+  var body: some View {
+    ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
+      HStack {
+        Text(entry).font(.system(.body, design: .monospaced))
+          .lineLimit(2).help(entry)
+        Spacer()
+        switch statuses[entry] {
+        case .ok?: Text("Active").foregroundStyle(.secondary)
+        case .invalid?: ruleWarning("Invalid")
+        case .tooSlow?: ruleWarning("Too slow")
+        case nil: EmptyView()
+        }
+        Button {
+          entries.remove(at: index)
+        } label: {
+          Image(systemName: "minus.circle")
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Remove \(entry)")
+      }
+    }
+    HStack {
+      TextField(fieldLabel, text: $draft).onSubmit(add)
+      Button("Add", action: add).disabled(newEntry.isEmpty || entries.contains(newEntry))
+    }
+  }
+
+  private func ruleWarning(_ title: LocalizedStringKey) -> some View {
+    Label(title, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.secondary)
+  }
+
+  private func add() {
+    let entry = newEntry
+    guard !entry.isEmpty, !entries.contains(entry) else { return }
+    entries.append(entry)
+    draft = ""
+  }
+}

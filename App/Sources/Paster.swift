@@ -17,6 +17,12 @@ enum Paster {
     case failed
   }
 
+  static func writeMode(flags: NSEvent.ModifierFlags, plainTextByDefault: Bool) -> WriteMode {
+    if flags.contains(.command) { return .copyOnly }
+    if flags.contains(.shift) || plainTextByDefault { return .plainText }
+    return .normal
+  }
+
   /// Writes `id` to the pasteboard and resolves whether to post ⌘V through `PasteDecision`
   /// (SPEC: F044). The panels never activate Orbit, so there's no focus-return delay.
   @discardableResult

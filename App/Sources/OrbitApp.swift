@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import Carbon.HIToolbox
 import ClipCore
 import os
@@ -24,7 +25,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var clearHistoryMenuItem: NSMenuItem?
   private var clearAllMenuItem: NSMenuItem?
   private var clearDispatcher: ClearHistoryDispatcher?
-  private let hoverPreferences = HoverPreferences()
+  private let settings = AppSettings()
+  private lazy var settingsWindow = SettingsWindow()
   private lazy var hover = HoverInteraction { [weak self] in self?.close() }
   private var hoverWindows: [OrbitPanel] = []
   private var expandedHoverWindow: (window: OrbitPanel, notch: NSRect)?
@@ -47,7 +49,6 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private let historyMenu = HistoryContextMenu()
   private var activePanel: Panel = .text
   private var chosePanel = false
-  private var hotkey: Hotkey?
   /// Limit for a Return that waits on a capture (user story 28).
   private var returnWaitTimer: Timer?
   private static let returnWaitLimit: TimeInterval = 2.0
@@ -58,6 +59,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item.button?.image = NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: "Orbit")
     let menu = NSMenu()
+    let settingsItem = menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+    settingsItem.target = self
     let hoverItem = menu.addItem(withTitle: "Open on Hover", action: #selector(toggleHover), keyEquivalent: "")
     hoverItem.target = self
     hoverMenuItem = hoverItem
@@ -85,12 +88,15 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     do {
       let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Orbit", isDirectory: true)
-      store = try ClipStore(directory: directory)
+      store = try ClipStore(directory: directory, settings: settings.initialStoreSettings)
     } catch {
       log.fault("cannot open store: \(String(describing: type(of: error)), privacy: .public)")
       return
     }
     guard let store else { return }
+    settings.connect(store: store, hover: hover)
+    settings.onHoverPreferenceChange = { [weak self] in self?.updateHoverPreference() }
+    settings.restoreLoginPreference()
     clearDispatcher = ClearHistoryDispatcher(
       store: store,
       confirm: { [weak self] confirmation in
@@ -187,17 +193,43 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       self?.returnWaitTimer?.invalidate()
       NSSound.beep()
     }
+    capture.onRegexTimeout = { [weak settings] in settings?.refreshRuleStatuses() }
     capture.start()
     self.capture = capture
     refreshPins()
 
-    hotkey = Hotkey { [weak self] in self?.hotkeyPressed() }
+    Hotkey.register { [weak self] in self?.hotkeyPressed() }
     if !AXIsProcessTrusted() { Paster.requestAccessibilityIfNeeded() }
 
     // Bench hook for scripts/mem-gate.sh, only with `-OrbitBenchHooks YES`.
     if UserDefaults.standard.bool(forKey: "OrbitBenchHooks") {
       DistributedNotificationCenter.default().addObserver(
         self, selector: #selector(benchToggle), name: Notification.Name("com.sunnybagal.orbit.bench.toggle"), object: nil)
+    }
+  }
+
+  @objc private func showSettings() {
+    if isOpen { close() }
+    settingsWindow.show(settings: settings)
+  }
+
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard settings.values.clearOnQuit, let capture else { return .terminateNow }
+    close()
+    capture.stop()
+    Task {
+      await capture.drain()
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
+  }
+
+  func applicationWillTerminate(_ notification: Notification) {
+    guard settings.values.clearOnQuit else { return }
+    do {
+      try store?.clearAll()
+    } catch {
+      log.error("clear on quit failed: \(String(describing: type(of: error)), privacy: .public)")
     }
   }
 
@@ -472,7 +504,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private func paste(_ id: ItemID, flags: NSEvent.ModifierFlags) {
     guard let store else { return }
-    let mode: WriteMode = flags.contains(.command) ? .copyOnly : flags.contains(.shift) ? .plainText : .normal
+    let mode = Paster.writeMode(flags: flags, plainTextByDefault: settings.values.plainTextDefault)
     close()
     let result = Paster.paste(id, mode: mode, store: store)
     if case .copiedOnlyWithHint = result {
@@ -526,7 +558,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     clearHistoryMenuItem?.isEnabled = canClear
     clearAllMenuItem?.isEnabled = canClear
     guard let screen = screenUnderPointer else { return }
-    hoverMenuItem?.state = hoverPreferences.isEnabled(hasNotch: screen.safeAreaInsets.top > 0) ? .on : .off
+    hoverMenuItem?.state = settings.hoverEnabled(hasNotch: screen.safeAreaInsets.top > 0) ? .on : .off
   }
 
   @objc private func clearHistoryMenuAction() {
@@ -589,7 +621,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   @objc private func toggleHover() {
     guard leftPanel != nil, let screen = screenUnderPointer else { return }
     let hasNotch = screen.safeAreaInsets.top > 0
-    hoverPreferences.setEnabled(!hoverPreferences.isEnabled(hasNotch: hasNotch), hasNotch: hasNotch)
+    settings.toggleHover(hasNotch: hasNotch)
+  }
+
+  private func updateHoverPreference() {
+    guard leftPanel != nil else { return }
     if panelMode == .hover { close() }
     rebuildHoverWindows()
   }
@@ -604,7 +640,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     stopHoverTracking()
     hoverWindows.forEach { $0.orderOut(nil) }
     hoverWindows = NSScreen.screens.compactMap { screen in
-      guard hoverPreferences.isEnabled(hasNotch: screen.safeAreaInsets.top > 0) else { return nil }
+      guard settings.hoverEnabled(hasNotch: screen.safeAreaInsets.top > 0) else { return nil }
       let geometry = NotchGeometry(screen: screen)
       let window = OrbitPanel.trackingWindow(frame: geometry.notchRect)
       (window.contentView as? HoverTrackingView)?.onBoundary = { [weak self, weak window] point, entered in
