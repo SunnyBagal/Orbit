@@ -50,15 +50,33 @@ public final class ClipStore: @unchecked Sendable {
     if !fm.fileExists(atPath: neverIndex.path) {
       fm.createFile(atPath: neverIndex.path, contents: Data(), attributes: [.posixPermissions: 0o600])
     }
-    var dir = directory
+    try setBackupExclusion(excludeFromBackup, at: directory)
+  }
+
+  private static func setBackupExclusion(_ excluded: Bool, at directory: URL) throws {
+    var directory = directory
     var values = URLResourceValues()
-    values.isExcludedFromBackup = excludeFromBackup
-    try dir.setResourceValues(values)
+    values.isExcludedFromBackup = excluded
+    try directory.setResourceValues(values)
   }
 
   public func update(settings: Settings) {
-    lock.withLock { _settings = settings }
-    regexFilter.update(rules: settings.regexRules)
+    try? update(settings: { $0 = settings })
+  }
+
+  /// Apply a partial settings edit without replacing capture state changed by another caller.
+  public func update(settings edit: (inout Settings) -> Void) throws {
+    try lock.withLock {
+      var updated = _settings
+      edit(&updated)
+      if updated.excludeFromBackup != _settings.excludeFromBackup {
+        try Self.setBackupExclusion(updated.excludeFromBackup, at: directory)
+      }
+      if updated.regexRules != _settings.regexRules {
+        regexFilter.update(rules: updated.regexRules)
+      }
+      _settings = updated
+    }
   }
 
   // MARK: Capture

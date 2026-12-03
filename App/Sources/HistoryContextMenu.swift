@@ -3,7 +3,7 @@ import ClipCore
 
 @MainActor
 final class HistoryContextMenu: NSObject, NSMenuDelegate {
-  enum Action: Equatable { case paste, pastePlain, togglePin, preview, delete }
+  enum Action: Equatable { case paste(WriteMode), togglePin, preview, delete }
 
   private struct Choice {
     let id: ItemID
@@ -14,11 +14,11 @@ final class HistoryContextMenu: NSObject, NSMenuDelegate {
   var onTracking: ((Bool) -> Void)?
   var onAction: ((ItemID, Action) -> Void)?
 
-  func menu(for id: ItemID, pinned: Bool) -> NSMenu {
+  func menu(for id: ItemID, pinned: Bool, plainTextByDefault: Bool = false) -> NSMenu {
     let menu = NSMenu()
     menu.delegate = self
     let items: [(String, Action)] = [
-      ("Paste", .paste), ("Paste as Plain Text", .pastePlain),
+      ("Paste", .paste(plainTextByDefault ? .plainText : .normal)), ("Paste as Plain Text", .paste(.plainText)),
       (pinned ? "Unpin" : "Pin", .togglePin), ("Preview", .preview), ("Delete", .delete),
     ]
     for (title, action) in items {
