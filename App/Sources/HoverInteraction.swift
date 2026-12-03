@@ -18,7 +18,7 @@ struct HoverPreferences {
 
 @MainActor
 final class HoverInteraction {
-  private let dwell: TimeInterval
+  private(set) var dwell: TimeInterval
   private let leaveDelay: TimeInterval
   private let pointerLocation: () -> NSPoint
   private let onLeave: () -> Void
@@ -33,6 +33,12 @@ final class HoverInteraction {
     self.leaveDelay = leaveDelay
     self.pointerLocation = pointerLocation
     self.onLeave = onLeave
+  }
+
+  func updateDwell(_ delay: TimeInterval) {
+    guard dwell != delay else { return }
+    dwell = delay
+    if pendingNotch != nil { cancelTimer() }
   }
 
   func enterNotch(_ notch: NSRect, onDwell: @escaping @MainActor () -> Void) {
