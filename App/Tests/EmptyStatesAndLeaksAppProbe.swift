@@ -47,15 +47,15 @@ enum EmptyStatesAndLeaksAppProbe {
     list.scrollView.frame = bounds
     rightWindow.contentView?.addSubview(list.scrollView)
 
-    // 1. Empty history in both panels.
+    // 1. Empty history in both panels (SPEC A027: "No images" in images panel; no label in empty text history).
     list.reload()
     grid.reload()
-    try require(list.emptyStateText == "No text history",
-                "Expected 'No text history' on empty text panel, got \(String(describing: list.emptyStateText))")
+    try require(list.emptyStateText == nil,
+                "Expected no label on empty text history without a query, got \(String(describing: list.emptyStateText))")
     try require(grid.emptyStateText == "No images",
                 "Expected 'No images' on empty images panel, got \(String(describing: grid.emptyStateText))")
 
-    // 2. Search loading hides empty labels; empty search results show distinct no-match messages.
+    // 2. Search loading hides empty labels; empty search results show SPEC strings.
     list.showSearch(SearchResultPage(), loading: true)
     grid.showSearch(SearchResultPage(), loading: true)
     try require(list.emptyStateText == nil, "Text empty label should be hidden while search is loading")
@@ -65,8 +65,8 @@ enum EmptyStatesAndLeaksAppProbe {
     grid.showSearch(SearchResultPage(), loading: false)
     try require(list.emptyStateText == "No text matches",
                 "Expected 'No text matches' on empty text search, got \(String(describing: list.emptyStateText))")
-    try require(grid.emptyStateText == "No image matches",
-                "Expected 'No image matches' on empty image search, got \(String(describing: grid.emptyStateText))")
+    try require(grid.emptyStateText == "No images",
+                "Expected 'No images' on empty image search, got \(String(describing: grid.emptyStateText))")
 
     // 3. Populate one text item and one image item -> history mode hides both empty labels.
     let textSnap = RecordingSnapshot(changeCount: 1, [(PasteboardTypes.plainText, .text("synthetic hello"))])
@@ -111,7 +111,7 @@ enum EmptyStatesAndLeaksAppProbe {
     list.showSearch(SearchResultPage(), loading: false)
     grid.showSearch(SearchResultPage(), loading: false)
     try require(list.emptyStateText == "No text matches", "Empty text search should show 'No text matches'")
-    try require(grid.emptyStateText == "No image matches", "Empty image search should show 'No image matches'")
+    try require(grid.emptyStateText == "No images", "Empty image search should show 'No images'")
 
     list.releaseWindow()
     grid.panelDidClose()
@@ -268,6 +268,8 @@ enum EmptyStatesAndLeaksAppProbe {
         preview.close()
         list.releaseWindow()
         grid.panelDidClose()
+        list.table.layoutSubtreeIfNeeded()
+        grid.collectionView.layoutSubtreeIfNeeded()
         leftWindow.orderOut(nil)
         rightWindow.orderOut(nil)
         anchorWindow.orderOut(nil)

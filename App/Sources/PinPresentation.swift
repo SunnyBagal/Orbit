@@ -52,8 +52,8 @@ final class PinSlotBadge: NSView {
     translatesAutoresizingMaskIntoConstraints = false
     wantsLayer = true
     layer?.cornerRadius = 4
-    layer?.backgroundColor = NSColor.white.withAlphaComponent(0.92).cgColor
-    label.textColor = .black
+    layer?.backgroundColor = NSColor(PanelPalette.pinBadgeBackdrop).cgColor
+    label.textColor = NSColor(PanelPalette.primaryText)
     label.font = .systemFont(ofSize: 11, weight: .semibold)
     label.translatesAutoresizingMaskIntoConstraints = false
     addSubview(label)

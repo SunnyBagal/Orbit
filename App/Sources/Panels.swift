@@ -1,6 +1,12 @@
 import AppKit
 import ClipCore
 
+extension NSColor {
+  convenience init(_ color: SRGBColor) {
+    self.init(srgbRed: color.r, green: color.g, blue: color.b, alpha: color.a)
+  }
+}
+
 /// The notch rect and the two panel frames hanging either side of it.
 /// Screens without a notch use a notch-sized area at the top centre.
 struct NotchGeometry {
@@ -165,10 +171,10 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   private let history: HistoryPanelRows
   private var slots = QuickSlots()
   private var searchRows: [SearchDisplayRow]?
-  private let emptyLabel = NSTextField(labelWithString: "No text history")
+  private let noMatches = NSTextField(labelWithString: "No text matches")
   private var rowCount: Int { searchRows?.count ?? history.count }
   /// Empty-state message currently visible in the text panel, or `nil` when hidden.
-  var emptyStateText: String? { emptyLabel.isHidden ? nil : emptyLabel.stringValue }
+  var emptyStateText: String? { noMatches.isHidden ? nil : noMatches.stringValue }
   private var selectedID: ItemID?
   /// The user chose a row (arrow keys, hotkey again, click) since the panel opened.
   private(set) var userHasMoved = false
@@ -198,13 +204,13 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     scrollView.hasVerticalScroller = true
     scrollView.drawsBackground = false
     scrollView.autohidesScrollers = true
-    emptyLabel.isHidden = true
-    emptyLabel.textColor = NSColor.black.withAlphaComponent(PanelPalette.emptyStateText.a)
-    emptyLabel.translatesAutoresizingMaskIntoConstraints = false
-    scrollView.addSubview(emptyLabel)
+    noMatches.isHidden = true
+    noMatches.textColor = NSColor(PanelPalette.emptyStateText)
+    noMatches.translatesAutoresizingMaskIntoConstraints = false
+    scrollView.addSubview(noMatches)
     NSLayoutConstraint.activate([
-      emptyLabel.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
-      emptyLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
+      noMatches.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
+      noMatches.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
     ])
     scrollView.contentView.postsBoundsChangedNotifications = true
     NotificationCenter.default.addObserver(
@@ -242,8 +248,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     applyingSnapshot = true
     defer { applyingSnapshot = false }
     searchRows = nil
-    emptyLabel.stringValue = "No text history"
-    emptyLabel.isHidden = history.count > 0
+    noMatches.isHidden = true
     selectedID = snapshot.selectedID
 
     table.allowsEmptySelection = snapshot.selectedRow == nil
@@ -271,8 +276,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     let rows = page.rows
     searchRows = rows
     selectedID = preferred.flatMap { page.contains($0) ? $0 : nil } ?? page.preferred?.id
-    emptyLabel.stringValue = "No text matches"
-    emptyLabel.isHidden = loading || !rows.isEmpty
+    noMatches.isHidden = loading || !rows.isEmpty
     table.allowsEmptySelection = selectedID == nil
     table.reloadData()
     if let selectedID, let row = rows.firstIndex(where: { $0.match?.id == selectedID }) {
@@ -295,10 +299,9 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     defer { applyingSnapshot = false }
     history.reset()
     searchRows = nil
-    emptyLabel.isHidden = true
+    noMatches.isHidden = true
     selectedID = nil
     table.reloadData()
-    table.layoutSubtreeIfNeeded()
   }
 
   func moveSelection(by offset: Int) {
@@ -377,7 +380,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
       let field = NSTextField(labelWithString: "")
       field.lineBreakMode = .byTruncatingTail
       field.maximumNumberOfLines = 1
-      field.textColor = .black
+      field.textColor = NSColor(PanelPalette.primaryText)
       field.font = .systemFont(ofSize: 13, weight: .medium)
       field.translatesAutoresizingMaskIntoConstraints = false
       cell.addSubview(field)
