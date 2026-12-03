@@ -165,8 +165,10 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   private let history: HistoryPanelRows
   private var slots = QuickSlots()
   private var searchRows: [SearchDisplayRow]?
-  private let noMatches = NSTextField(labelWithString: "No text matches")
+  private let emptyLabel = NSTextField(labelWithString: "No text history")
   private var rowCount: Int { searchRows?.count ?? history.count }
+  /// Empty-state message currently visible in the text panel, or `nil` when hidden.
+  var emptyStateText: String? { emptyLabel.isHidden ? nil : emptyLabel.stringValue }
   private var selectedID: ItemID?
   /// The user chose a row (arrow keys, hotkey again, click) since the panel opened.
   private(set) var userHasMoved = false
@@ -196,13 +198,13 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     scrollView.hasVerticalScroller = true
     scrollView.drawsBackground = false
     scrollView.autohidesScrollers = true
-    noMatches.isHidden = true
-    noMatches.textColor = NSColor.black.withAlphaComponent(0.8)
-    noMatches.translatesAutoresizingMaskIntoConstraints = false
-    scrollView.addSubview(noMatches)
+    emptyLabel.isHidden = true
+    emptyLabel.textColor = NSColor.black.withAlphaComponent(PanelPalette.emptyStateText.a)
+    emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+    scrollView.addSubview(emptyLabel)
     NSLayoutConstraint.activate([
-      noMatches.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
-      noMatches.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
+      emptyLabel.centerXAnchor.constraint(equalTo: scrollView.centerXAnchor),
+      emptyLabel.centerYAnchor.constraint(equalTo: scrollView.centerYAnchor),
     ])
     scrollView.contentView.postsBoundsChangedNotifications = true
     NotificationCenter.default.addObserver(
@@ -240,7 +242,8 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     applyingSnapshot = true
     defer { applyingSnapshot = false }
     searchRows = nil
-    noMatches.isHidden = true
+    emptyLabel.stringValue = "No text history"
+    emptyLabel.isHidden = history.count > 0
     selectedID = snapshot.selectedID
 
     table.allowsEmptySelection = snapshot.selectedRow == nil
@@ -268,7 +271,8 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     let rows = page.rows
     searchRows = rows
     selectedID = preferred.flatMap { page.contains($0) ? $0 : nil } ?? page.preferred?.id
-    noMatches.isHidden = loading || !rows.isEmpty
+    emptyLabel.stringValue = "No text matches"
+    emptyLabel.isHidden = loading || !rows.isEmpty
     table.allowsEmptySelection = selectedID == nil
     table.reloadData()
     if let selectedID, let row = rows.firstIndex(where: { $0.match?.id == selectedID }) {
@@ -291,9 +295,10 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     defer { applyingSnapshot = false }
     history.reset()
     searchRows = nil
-    noMatches.isHidden = true
+    emptyLabel.isHidden = true
     selectedID = nil
     table.reloadData()
+    table.layoutSubtreeIfNeeded()
   }
 
   func moveSelection(by offset: Int) {

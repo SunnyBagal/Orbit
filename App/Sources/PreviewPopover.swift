@@ -24,6 +24,7 @@ final class PreviewPopover {
   private var loadTask: Task<Void, Never>?
   private let contentSize = NSSize(width: 420, height: 320)
   var isOpen: Bool { target != nil }
+  var hostedController: NSViewController? { panel.contentViewController }
 
   init(store: ClipStore) {
     self.store = store
@@ -68,6 +69,7 @@ final class PreviewPopover {
     panel.parent?.removeChildWindow(panel)
     panel.orderOut(nil)
     panel.contentViewController = nil
+    panel.contentView = nil
   }
 
   nonisolated static func load(store: ClipStore, id: ItemID, pixels: NSSize) -> Contents {
