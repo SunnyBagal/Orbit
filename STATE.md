@@ -1,15 +1,30 @@
 # STATE
 
-_Last updated: 2026-12-02, process text (issue 34); fix-forward nearly done._
+_Last updated: 2026-12-03, through PR #130 (`9da23df`); all v1 core/app slices built, awaiting owner installed-app runs and gate edit._
 
 ## Mode
 
 - **Autonomous since 2026-12-02 (owner decision).** The owner is out of the loop. Artu reviews and merges, as SunnyBagal, only after the verifier (Cursor/Grok) posts `VERIFIER: PASS` on the current head SHA. Builders and the verifier work as `sinister2099`. Rules: `CLAUDE.md` (Roles and approval, Frozen paths, Closing keywords). Anything that physically needs the owner becomes one `ready-for-human` issue per item.
-- **Lanes and order.** The fix issues are done or parked (below). Feature slices run in two streams, one issue at a time each: **core** (`ClipStore.swift`, `Database.swift`, new ClipCore files): 19 dedup, 20 images core, 21 search core, 22 pins core; **app** (Codex: `Panels.swift`, `OrbitApp.swift`, `Paster.swift`, new App files): images app, search app, pins app, then 23 hover mode. A core part merges before the app part that uses it. Artu assigns lanes.
-- **Done since autonomous mode** (issue → PR): 12 → 13, 14 → 28, 3 → 35, 9 → 16, 6 → 36, 7 → 31, 39 → 40, 8 → 41, 4 → 58, 48 → 63, 10 → 55, 19 (dedup core) → 76, 32 (CI speed) → 37, 33 (competitor study) → 50. Open: 20 (images core) → 82, waiting on issue 81; 21 (search core) in progress. Parked for the owner: issue 5 (frozen panel tests read the item-id marker; options in issue 71).
+- **Done since autonomous mode:**
+  - Fix-forward & early slices (issue → PR): 12 → 13, 14 → 28, 3 → 35, 9 → 16, 6 → 36, 7 → 31, 39 → 40, 8 → 41, 4 → 58, 48 → 63, 10 → 55, 19 (dedup core) → 76, 32 (CI speed) → 37, 33 (competitor study) → 50.
+  - Core & app feature slices through PR #99: PR #88 (own-write item-id marker recognised without reading), PR #82 (images & file references core), PR #89 (image grid & lazy image paste), PR #90 (search core), PR #91 (notch hover panels), PR #93 (pins core), PR #95 (search & preview in both panels), PR #98 (`F037` temporarily set false while WAL landed), PR #99 (pinned sections, quick slots, item actions).
+  - Remaining v1 slices and benchmark seeding (PR #101–#130):
+    - PR #101: ClipCore regex ignore rules (`F006`) with 50 ms budget and too-slow status (`F007`).
+    - PR #104: WAL for ingest and truncate removed history.
+    - PR #105: RegexFilter fails closed when ICU symbols are unavailable.
+    - PR #107: Restore the `F037` passing flag after WAL.
+    - PR #110: Adaptive poll scheduler (`F043`) and `CaptureService` wiring.
+    - PR #112: Paste decision and fallback without Accessibility (`F044`).
+    - PR #114: Verify `F009`/`F010`/`F042` per issue 3 and flip to passing.
+    - PR #115: Storage clearing and retention (`ClipStore.clearHistory`, `clearAll`, `evict`).
+    - PR #118: Background retention at launch and after live capture.
+    - PR #120: Confirmed Clear History and Clear All menu actions.
+    - PR #126: Persistent Settings and configurable global shortcut.
+    - PR #128: Pause Capture, Ignore Next Copy, and visible paused indicator.
+    - PR #129: WCAG contrast checks (`PanelPalette`), SPEC empty states, and AppKit leak probe.
+    - PR #130: Seed isolated synthetic stores for the benchmark gate (`scripts/bench-seed.sh`).
 - **Test rule (issue 71):** a test that needs an own write gets it the way the app does (`writePlan` or `recordOwnWrite` first), never by putting an item ID in the marker's data.
 - **Test rule (issue 81):** a new test never asserts that something isn't built yet (e.g. "images aren't stored"): once merged it's frozen and blocks the slice that builds it. Say such limits in the PR text instead.
-- **After the fix issues, feature slices in this order:** dedup, images, search, pins, hover mode, then the notch UI (drop-to-notch is v1.1).
 
 ## Phase
 
@@ -18,19 +33,18 @@ _Last updated: 2026-12-02, process text (issue 34); fix-forward nearly done._
 - **Grill-me: done.** Q1–Q14 are settled; see `docs/research/grill-log.md`.
 - **`SPEC.md`: approved** (2026-12-01), with the review fixes applied.
 - **Phase 3 (verifiers before features): built and merged.**
-  - `features.json`: 89 entries, 14 `passes: true` on main (the ratchet itself reads the test log).
-  - ClipCore seam and harness: harness green; behaviour tests red by design.
-  - Gate script, workload fixtures and draft budgets.
-  - The empty-shell baseline: idle **13.09 MiB**, after use 14.47, peak 15.64, CPU 0.020 %, 0 wakeups/s (n=5). See `docs/research/orbit-shell-baseline.md`.
   - Guard (pre-commit hook via `init.sh`) and CI (guard + `touches-protected` reporting + ClipCore feature ratchet).
-  - Feature code follows the fix issues, in the slice order under Mode.
+  - Empty-shell baseline: idle **13.09 MiB**, after use 14.47, peak 15.64, CPU 0.020 %, 0 wakeups/s (n=5). See `docs/research/orbit-shell-baseline.md`.
+- **v1 core & app implementation: built and merged through PR #130** (`44/89` entries passing in `features.json`: `44/44` `F`, `0/28` `A`, `0/13` `B`, `0/4` `D`).
 
 ## Done
 
 - Repo skeleton: `CLAUDE.md`, `LICENSE` (MIT), `README.md`, `.gitignore`, `docs/agents/` (skills setup), `docs/adr/`, `docs/research/`.
-- `docs/adr/0001-stack.md`: the stack decisions. `docs/adr/0002-open-source-distribution.md`: MIT now; Developer ID, notarization, Homebrew and Sparkle deferred.
-- `docs/research/maccy-teardown.md`: Maccy 2.8.0 from source, with file:line references. Covers capture, data model, dedup, loading and image retention, the popup and click handling, the paste flow, settings, the upstream PRs and #1577, behaviours to copy, and proposed deliberate differences.
-- `docs/research/maccy-baseline.md`: single snapshot (n=1). `phys_footprint` 185 MB after the history was cleared; peak 1.6 GB before it was cleared; 2 days of uptime.
+- `docs/adr/0001-stack.md`: stack decisions. `docs/adr/0002-open-source-distribution.md`: MIT now; Developer ID, notarization, Homebrew and Sparkle deferred.
+- `docs/research/maccy-teardown.md`: Maccy 2.8.0 from source, with file:line references.
+- `docs/research/maccy-baseline.md`: single snapshot (n=1), `phys_footprint` 185 MB after clearing history, peak 1.6 GB before clearing, 2 days uptime.
+- `docs/research/competitors.md` (PR #50): competitor study.
+- `docs/design/notch-ui/`: notch panel design options (`option-a`, `option-b`, `option-c`).
 - `scripts/maccy-db-structure.sh`: read-only, structure-only database query for later use.
 
 ## Skipped or blocked
@@ -40,16 +54,21 @@ _Last updated: 2026-12-02, process text (issue 34); fix-forward nearly done._
 
 ## Status
 
-- **Walking skeleton: merged (PR #1).** 14 core IDs pass: F001–F005, F008–F010, F017, F019, F020, F023, F027, F042.
-- **Paste trials:** issue 9 is merged (PR 16). Agents never run `scripts/paste-trials.sh`: it needs the Accessibility grant, which is the owner's, so a paste trial is a `ready-for-human` item.
-- **Infra hardening (owner-approved, on main):** guard taken from the base commit in CI; `core.quotePath=false` and `--no-renames` for path matching; skipped/cancelled tests count as not passing; `SPEC.md`, `ClipCoreTestSupport/` and `HarnessTests/` protected, other ClipCore tests append-only; features.json F043 (DD-26 adaptive poll), F044 (Accessibility-missing hint), B09 "while active".
-- **Fix-forward (one PR per issue):** see "Done since autonomous mode" under Mode.
-- **KeyboardShortcuts:** deferred until Settings; the native Carbon hotkey stays for now.
-- **Review-based approval (merged, PR #11, by the bot `sinister2099`):** `[owner-approved]` markers removed; approval = the code owner's GitHub review via `.github/CODEOWNERS` (now Artu's, see Mode); guard = tripwire + structural rules (PR #2 reviewer finding 4, finding 6, finding 7, finding 8 and finding 9 addressed). PR #2 (title-marker approval) closed in favour of it.
+- **`features.json` on `main` (`9da23df`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B001–B013`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false` pending owner installed-app runs, gate wiring, and v1.1 work.
+- **App slices:** Capture, dedup, images + lazy paste, search + preview, pins + quick slots, hover mode, background retention, confirmed Clear History / Clear All, persistent Settings + configurable shortcut, Pause Capture / Ignore Next Copy + paused indicator, contrast/empty-state/leak checks, and isolated benchmark-store seeding are all on `main` (PRs #82–#130).
+- **Paste trials:** issue 9 merged (PR #16). Agents never run `scripts/paste-trials.sh` (needs Accessibility); tracked for the owner in issue 30.
+- **Infra & approval:** Review-based approval via `.github/CODEOWNERS` (PR #11); guard taken from base commit in CI; `SPEC.md`, `ClipCoreTestSupport/`, `HarnessTests/`, `bench/budgets.json`, `bench/workload/`, `scripts/mem-gate.sh` protected, other ClipCore tests append-only.
 
-## Next phase plan
+## What's left
 
-1. GRDB is in (PR 1). Implement ClipCore feature by feature against the red tests, one `features.json` slice per PR, in the slice order under Mode.
-2. Integrate ClipCore into the app. `mem-gate.sh --mode full` fixture seeding needs a gate edit, and the gate is frozen: a `ready-for-human` issue.
-3. Acceptance suite (outside-in) and `os_signpost` latency instrumentation for B4–B8.
-4. Phase 6: `/design-shotgun` mockups (notch panels + drop card) before any UI code.
+1. **Owner installed-app runs (`ready-for-human`, flips `A` / `B` IDs):**
+   - Issue 30: paste-trials script on installed app.
+   - Issue 84: B03 image capture footprint and B06 thumbnail latency.
+   - Issue 85: hover activation, focus, Spaces, and latency.
+   - Issue 94: installed search, preview, focus, and memory budgets.
+   - Issue 96: installed pin sections, quick slots, and item shortcuts.
+   - Issue 116: B13 storage retention on installed app.
+   - Issue 127: Settings and login preferences on installed app (plus A024/A026/A027/A028 installed checks).
+2. **Owner's frozen-gate edit:** Issue 124 (`scripts/mem-gate.sh --mode full` calling `scripts/bench-seed.sh` from PR #130).
+3. **SPEC open questions (`ready-for-human`):** Issues 51 (Universal Clipboard temp file URLs), 53 (single-key OFFSET lookup for scrollbar jumps), 77 (formatted text merge vs plain text), 83 (dedup for unknown-types-only copies). Also parked frozen-test/owner items (issues 38, 54, 56, 57, 71, 81, 92).
+4. **v1.1 drop-to-notch:** `D001–D004` (after v1 cutover; `/design-shotgun` mockup for drop card before UI code).
