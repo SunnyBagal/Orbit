@@ -119,13 +119,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let geometry = NotchGeometry(screen: screen)
     let left = OrbitPanel.make(
       frame: geometry.leftPanelRect,
-      color: NSColor(srgbRed: 238 / 255, green: 91 / 255, blue: 83 / 255, alpha: 1),
-      grain: 9
+      color: NSColor(PanelPalette.imagesFill),
+      grain: PanelPalette.imagesGrain
     )
     let right = OrbitPanel.make(
       frame: geometry.rightPanelRect,
-      color: NSColor(srgbRed: 98 / 255, green: 164 / 255, blue: 245 / 255, alpha: 1),
-      grain: 13
+      color: NSColor(PanelPalette.textFill),
+      grain: PanelPalette.textGrain
     )
     leftPanel = left
     rightPanel = right

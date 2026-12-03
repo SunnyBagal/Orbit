@@ -1,6 +1,12 @@
 import AppKit
 import ClipCore
 
+extension NSColor {
+  convenience init(_ color: SRGBColor) {
+    self.init(srgbRed: color.r, green: color.g, blue: color.b, alpha: color.a)
+  }
+}
+
 /// The notch rect and the two panel frames hanging either side of it.
 /// Screens without a notch use a notch-sized area at the top centre.
 struct NotchGeometry {
@@ -167,6 +173,8 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   private var searchRows: [SearchDisplayRow]?
   private let noMatches = NSTextField(labelWithString: "No text matches")
   private var rowCount: Int { searchRows?.count ?? history.count }
+  /// Empty-state message currently visible in the text panel, or `nil` when hidden.
+  var emptyStateText: String? { noMatches.isHidden ? nil : noMatches.stringValue }
   private var selectedID: ItemID?
   /// The user chose a row (arrow keys, hotkey again, click) since the panel opened.
   private(set) var userHasMoved = false
@@ -197,7 +205,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     scrollView.drawsBackground = false
     scrollView.autohidesScrollers = true
     noMatches.isHidden = true
-    noMatches.textColor = NSColor.black.withAlphaComponent(0.8)
+    noMatches.textColor = NSColor(PanelPalette.emptyStateText)
     noMatches.translatesAutoresizingMaskIntoConstraints = false
     scrollView.addSubview(noMatches)
     NSLayoutConstraint.activate([
@@ -372,7 +380,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
       let field = NSTextField(labelWithString: "")
       field.lineBreakMode = .byTruncatingTail
       field.maximumNumberOfLines = 1
-      field.textColor = .black
+      field.textColor = NSColor(PanelPalette.primaryText)
       field.font = .systemFont(ofSize: 13, weight: .medium)
       field.translatesAutoresizingMaskIntoConstraints = false
       cell.addSubview(field)

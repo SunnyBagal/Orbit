@@ -121,7 +121,7 @@ private final class ImageGridHeading: NSCollectionViewItem {
 
   override func loadView() {
     let label = NSTextField(labelWithString: "")
-    label.textColor = .black
+    label.textColor = NSColor(PanelPalette.primaryText)
     label.font = .systemFont(ofSize: 13, weight: .semibold)
     view = label
     textField = label
@@ -135,6 +135,8 @@ final class ImageGridItem: NSCollectionViewItem {
   private let badge = PinSlotBadge()
   private(set) var itemID: ItemID?
   var hasThumbnail: Bool { thumbnail.image != nil }
+  var isShowingPlaceholder: Bool { !placeholder.isHidden }
+  var thumbnailImage: NSImage? { thumbnail.image }
 
   override var isSelected: Bool {
     didSet {
@@ -145,10 +147,10 @@ final class ImageGridItem: NSCollectionViewItem {
   override func loadView() {
     view = NSView(frame: .zero)
     view.wantsLayer = true
-    view.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.12).cgColor
+    view.layer?.backgroundColor = NSColor(PanelPalette.imageTileOverlay).cgColor
     view.layer?.cornerRadius = 10
     view.layer?.cornerCurve = .continuous
-    view.layer?.borderColor = NSColor.black.cgColor
+    view.layer?.borderColor = NSColor(PanelPalette.primaryText).cgColor
     view.layer?.masksToBounds = true
 
     thumbnail.translatesAutoresizingMaskIntoConstraints = false
@@ -156,7 +158,7 @@ final class ImageGridItem: NSCollectionViewItem {
     view.addSubview(thumbnail)
 
     placeholder.image = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
-    placeholder.contentTintColor = NSColor.black.withAlphaComponent(0.8)
+    placeholder.contentTintColor = NSColor(PanelPalette.imagePlaceholderForeground)
     placeholder.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(placeholder)
     view.addSubview(badge)
@@ -207,10 +209,13 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
   private var applyingSnapshot = false
   private var showing = false
   private var refreshScheduled = false
+  /// Empty-state message currently visible in the images panel, or `nil` when hidden.
+  var emptyStateText: String? { emptyLabel.isHidden ? nil : emptyLabel.stringValue }
 
   private let thumbnails = NSCache<NSString, NSImage>()
-  private var evictionTimer: Timer?
-  private var memoryPressure: DispatchSourceMemoryPressure?
+  private let thumbnailEvictionDelay: TimeInterval
+  nonisolated(unsafe) private var evictionTimer: Timer?
+  nonisolated(unsafe) private var memoryPressure: DispatchSourceMemoryPressure?
   private var suspendedForPressure = false
   private var decodeInFlight = false
   private var attempted: Set<ItemID> = []
@@ -218,8 +223,9 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
   private let signposter = OSSignposter(subsystem: "com.sunnybagal.orbit", category: "performance")
   private var initialThumbnails: (state: OSSignpostIntervalState, ids: Set<ItemID>)?
 
-  init(store: ClipStore) {
+  init(store: ClipStore, thumbnailEvictionDelay: TimeInterval = 60) {
     self.store = store
+    self.thumbnailEvictionDelay = thumbnailEvictionDelay
     history = HistoryPanelRows(store: store, panel: .images)
     super.init()
     thumbnails.totalCostLimit = 20 * 1_024 * 1_024
@@ -237,7 +243,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     scrollView.hasVerticalScroller = true
     scrollView.autohidesScrollers = true
 
-    emptyLabel.textColor = NSColor.black.withAlphaComponent(0.8)
+    emptyLabel.textColor = NSColor(PanelPalette.emptyStateText)
     emptyLabel.translatesAutoresizingMaskIntoConstraints = false
     emptyLabel.isHidden = true
     scrollView.addSubview(emptyLabel)
@@ -253,6 +259,11 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     pressure.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.handleMemoryPressure() } }
     pressure.activate()
     memoryPressure = pressure
+  }
+
+  deinit {
+    evictionTimer?.invalidate()
+    memoryPressure?.cancel()
   }
 
   func reload(pins: PinHistoryProjection = PinHistoryProjection(), slots: QuickSlots = QuickSlots()) {
@@ -283,6 +294,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     selectedIndex = snapshot.selectedRow
     selectedItemID = snapshot.selectedID
     attempted.removeAll()
+    emptyLabel.stringValue = "No images"
     emptyLabel.isHidden = itemCount > 0
     let targetY = snapshot.firstVisibleRow == 0 && offset == 0 ? 0
       : layout.frame(at: snapshot.firstVisibleRow).minY + offset
@@ -302,6 +314,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     selectedIndex = selectedItemID.flatMap { id in rows.firstIndex { $0.match?.id == id } }
     initialThumbnails = nil
     attempted.removeAll()
+    emptyLabel.stringValue = "No images"
     emptyLabel.isHidden = loading || !rows.isEmpty
     reloadLayout(scrollingTo: 0)
     if let selectedIndex {
@@ -348,7 +361,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     initialThumbnails = nil
     thumbnailGeneration += 1
     attempted.removeAll()
-    visibleTiles().forEach { $0.showThumbnail(nil) }
+    collectionView.visibleItems().forEach { ($0 as? ImageGridItem)?.show(id: nil, title: nil) }
     collectionView.cancelPress()
     history.reset()
     searchRows = nil
@@ -358,7 +371,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     emptyLabel.isHidden = true
     collectionView.reloadData()
     evictionTimer?.invalidate()
-    let timer = Timer(timeInterval: 60, repeats: false) { [weak self] _ in
+    let timer = Timer(timeInterval: thumbnailEvictionDelay, repeats: false) { [weak self] _ in
       MainActor.assumeIsolated { self?.clearThumbnails() }
     }
     RunLoop.main.add(timer, forMode: .common)
@@ -379,6 +392,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     layout.headings = []
     selectedIndex = nil
     selectedItemID = nil
+    emptyLabel.stringValue = "No images"
     emptyLabel.isHidden = !showing
     collectionView.reloadData()
   }
