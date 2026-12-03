@@ -370,6 +370,19 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     clearThumbnails()
   }
 
+  /// Drops cached thumbnails, stale selections, and displayed items immediately after Clear History / Clear All.
+  func clearAfterHistoryReset() {
+    clearThumbnails()
+    collectionView.cancelPress()
+    history.reset()
+    searchRows = nil
+    layout.headings = []
+    selectedIndex = nil
+    selectedItemID = nil
+    emptyLabel.isHidden = !showing
+    collectionView.reloadData()
+  }
+
   private func clearThumbnails() {
     thumbnailGeneration += 1
     initialThumbnails = nil

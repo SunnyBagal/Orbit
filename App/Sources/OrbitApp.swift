@@ -21,6 +21,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var panelMode: PanelMode?
   private var statusItem: NSStatusItem?
   private var hoverMenuItem: NSMenuItem?
+  private var clearHistoryMenuItem: NSMenuItem?
+  private var clearAllMenuItem: NSMenuItem?
+  private var clearDispatcher: ClearHistoryDispatcher?
   private let hoverPreferences = HoverPreferences()
   private lazy var hover = HoverInteraction { [weak self] in self?.close() }
   private var hoverWindows: [OrbitPanel] = []
@@ -58,6 +61,22 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let hoverItem = menu.addItem(withTitle: "Open on Hover", action: #selector(toggleHover), keyEquivalent: "")
     hoverItem.target = self
     hoverMenuItem = hoverItem
+    menu.addItem(.separator())
+    let clearHistoryItem = menu.addItem(
+      withTitle: ClearCommand.clearHistory.menuTitle,
+      action: #selector(clearHistoryMenuAction),
+      keyEquivalent: ""
+    )
+    clearHistoryItem.target = self
+    clearHistoryMenuItem = clearHistoryItem
+    let clearAllItem = menu.addItem(
+      withTitle: ClearCommand.clearAll.menuTitle,
+      action: #selector(clearAllMenuAction),
+      keyEquivalent: ""
+    )
+    clearAllItem.target = self
+    clearAllMenuItem = clearAllItem
+    menu.addItem(.separator())
     menu.delegate = self
     menu.addItem(withTitle: "Quit Orbit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     item.menu = menu
@@ -72,6 +91,18 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     guard let store else { return }
+    clearDispatcher = ClearHistoryDispatcher(
+      store: store,
+      confirm: { [weak self] confirmation in
+        self?.confirmClear(confirmation) ?? false
+      },
+      onRefresh: { [weak self] command in
+        MainActor.assumeIsolated { self?.didFinishClearAttempt(command) }
+      },
+      onError: { [weak self] command, errorType in
+        MainActor.assumeIsolated { self?.reportClearError(command, errorType: errorType) }
+      }
+    )
 
     guard let screen = screenUnderPointer else { return }
     let geometry = NotchGeometry(screen: screen)
@@ -435,7 +466,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   /// Return / click: ⇧ = plain text, ⌘ = copy only, otherwise paste (Q1).
   private func activate(_ id: ItemID, flags: NSEvent.ModifierFlags) {
-    guard search?.returnAction(selected: id) != .ignore else { return }
+    guard search?.returnAction(selected: id) != .ignore, (try? store?.summary(id)) != nil else { return }
     paste(id, flags: flags)
   }
 
@@ -460,7 +491,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case .pastePlain: activate(id, flags: .shift)
     case .togglePin: handlePins(.toggle, item: id)
     case .preview:
-      if let anchor = searchPill?.contentView { preview?.toggle(id, anchoredTo: anchor) }
+      if let anchor = searchPill?.contentView, (try? store?.summary(id)) != nil {
+        preview?.toggle(id, anchoredTo: anchor)
+      }
     case .delete: handlePins(.delete, item: id)
     }
   }
@@ -489,8 +522,68 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func menuNeedsUpdate(_ menu: NSMenu) {
+    let canClear = clearDispatcher.map { !$0.isClearing } ?? false
+    clearHistoryMenuItem?.isEnabled = canClear
+    clearAllMenuItem?.isEnabled = canClear
     guard let screen = screenUnderPointer else { return }
     hoverMenuItem?.state = hoverPreferences.isEnabled(hasNotch: screen.safeAreaInsets.top > 0) ? .on : .off
+  }
+
+  @objc private func clearHistoryMenuAction() {
+    guard let clearDispatcher, !clearDispatcher.isClearing else { return }
+    clearDispatcher.run(.clearHistory)
+  }
+
+  @objc private func clearAllMenuAction() {
+    guard let clearDispatcher, !clearDispatcher.isClearing else { return }
+    clearDispatcher.run(.clearAll)
+  }
+
+  private func confirmClear(_ confirmation: ClearCommand.Confirmation) -> Bool {
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = confirmation.title
+    alert.informativeText = confirmation.message
+    let confirmButton = alert.addButton(withTitle: confirmation.confirmButtonTitle)
+    confirmButton.hasDestructiveAction = true
+    confirmButton.keyEquivalent = ""
+    let cancelButton = alert.addButton(withTitle: confirmation.cancelButtonTitle)
+    cancelButton.keyEquivalent = "\u{1b}"
+    NSApp.activate()
+    return alert.runModal() == .alertFirstButtonReturn
+  }
+
+  /// Runs on both success and failure of a confirmed clear, because `ClipStore.clear*` commits
+  /// SQLite row deletes before sweeping blobs and checkpointing WAL.
+  private func didFinishClearAttempt(_ command: ClearCommand) {
+    preview?.close()
+    returnWaitTimer?.invalidate()
+    returnWaitTimer = nil
+    capture?.gate.cancelWaiting()
+    searchSelectionAfterPinAction = nil
+    pinsTask?.cancel()
+    pinsTask = nil
+    pinsSnapshot = nil
+    pinsCacheValid = false
+    chosePanel = false
+    historyApplied = false
+    textList?.releaseWindow()
+    imageGrid?.clearAfterHistoryReset()
+    if isOpen {
+      refreshPins()
+      if search?.query.isEmpty == false { search?.refresh() }
+    }
+  }
+
+  private func reportClearError(_ command: ClearCommand, errorType: String) {
+    log.error("clear failed: \(command.rawValue, privacy: .public), \(errorType, privacy: .public)")
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = command.failureTitle
+    alert.informativeText = "Orbit could not finish clearing clipboard storage (\(errorType))."
+    alert.addButton(withTitle: "OK")
+    NSApp.activate()
+    alert.runModal()
   }
 
   @objc private func toggleHover() {
