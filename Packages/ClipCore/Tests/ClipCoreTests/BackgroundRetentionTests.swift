@@ -37,6 +37,14 @@ struct BackgroundRetentionTests {
     return (queue, { work in queue.async(execute: work) })
   }
 
+  private func waitWithTimeout(_ semaphore: DispatchSemaphore, seconds: TimeInterval = 2) async -> Bool {
+    await withCheckedContinuation { continuation in
+      DispatchQueue.global(qos: .userInitiated).async {
+        continuation.resume(returning: semaphore.wait(timeout: .now() + seconds) == .success)
+      }
+    }
+  }
+
   @Test("Startup retention evicts over-limit history off main without any pasteboard activity")
   func startupEvictsOverLimitHistoryOffMainWithoutPasteboardActivity() async throws {
     var settings = Settings()
@@ -206,8 +214,9 @@ struct BackgroundRetentionTests {
 
     let (deliverQueue, deliver) = makeDeliveryQueue()
     let recorder = Recorder()
-    let (captureADeliveredStream, captureADeliveredContinuation) = AsyncStream.makeStream(of: Void.self)
+    let captureADelivered = DispatchSemaphore(value: 0)
     let allowCaptureB = DispatchSemaphore(value: 0)
+    defer { allowCaptureB.signal() }
 
     let coordinator = CaptureRetentionCoordinator(
       store: store,
@@ -226,8 +235,7 @@ struct BackgroundRetentionTests {
         $0.events.append("captureChange-\($0.changeCount)")
       }
       if recorder.snapshot({ $0.changeCount }) == 1 {
-        captureADeliveredContinuation.yield()
-        captureADeliveredContinuation.finish()
+        captureADelivered.signal()
       }
     }
     coordinator.onEviction = { count in
@@ -247,7 +255,8 @@ struct BackgroundRetentionTests {
     deliverQueue.sync {
       coordinator.submitCapture(polled: polledA) { snapA }
       coordinator.submitCapture(polled: polledB) {
-        allowCaptureB.wait()
+        let released = allowCaptureB.wait(timeout: .now() + .seconds(2)) == .success
+        #expect(released, "timed out waiting to release capture B")
         return snapB
       }
       let decision = coordinator.gate.returnPressed(userHasMoved: false) {
@@ -263,8 +272,8 @@ struct BackgroundRetentionTests {
       #expect(decision == .waiting)
     }
 
-    // Wait for capture A to publish on deliver while capture B is still blocked in flight.
-    for await _ in captureADeliveredStream { break }
+    // Bounded wait for capture A to publish on deliver while capture B is still blocked in flight.
+    try #require(await waitWithTimeout(captureADelivered, seconds: 2), "capture A did not publish in time")
     deliverQueue.sync {}
     #expect(recorder.snapshot { $0.evictCalls } == 0, "eviction must not begin while overlapping capture B is still in flight")
     #expect(recorder.snapshot { $0.waitingReturnRanCount } == 0)
@@ -277,6 +286,210 @@ struct BackgroundRetentionTests {
     #expect(recorder.waitingReturnReadTitle == "capture-B")
     #expect(recorder.waitingReturnBuiltWritePlan == true)
     #expect(recorder.events == ["captureChange-1", "captureChange-2", "waitingReturn", "evictStarted", "onEviction-2"])
+    #expect(try store.allItems(.text).map(\.id) == [pinnedID])
+  }
+
+  @Test("An already-running startup retention pass cannot delete a newly captured item before waiting Return uses it")
+  func alreadyRunningStartupRetentionCannotEvictNewCaptureBeforeWaitingReturn() async throws {
+    var settings = Settings()
+    settings.diskBudgetBytes = 0
+    let store = try freshStore(settings)
+    let clock = Clock()
+
+    let pinnedID = try #require(try store.copyText("pinned-startup-budget", clock: clock).itemID)
+    try store.pin(pinnedID)
+
+    let (deliverQueue, deliver) = makeDeliveryQueue()
+    let recorder = Recorder()
+    let launchEvictStarted = DispatchSemaphore(value: 0)
+    let allowLaunchEvict = DispatchSemaphore(value: 0)
+    defer { allowLaunchEvict.signal() }
+
+    let coordinator = CaptureRetentionCoordinator(
+      store: store,
+      deliver: deliver,
+      ingest: { snapshot, polled in
+        recorder.record { $0.events.append("ingestStarted") }
+        return try store.ingest(snapshot, polled: polled)
+      },
+      evict: { date in
+        let callNumber = recorder.snapshot { r -> Int in
+          r.evictCalls += 1
+          r.events.append("evictStarted-\(r.evictCalls)")
+          return r.evictCalls
+        }
+        if callNumber == 1 {
+          launchEvictStarted.signal()
+          let released = allowLaunchEvict.wait(timeout: .now() + .seconds(2)) == .success
+          #expect(released, "timed out waiting to release startup retention pass")
+        }
+        let report = try store.evict(now: date)
+        recorder.record { $0.events.append("evictFinished-\(callNumber)") }
+        return report
+      }
+    )
+    coordinator.onChange = {
+      recorder.record {
+        $0.changeCount += 1
+        $0.events.append("captureChange")
+      }
+    }
+    coordinator.onEviction = { count in
+      recorder.record {
+        $0.evictionNotifications.append(count)
+        $0.events.append("onEviction-\(count)")
+      }
+    }
+
+    // 1. Start launch retention and wait (bounded) until it is actively inside evict.
+    coordinator.scheduleLaunchRetention()
+    try #require(await waitWithTimeout(launchEvictStarted, seconds: 2), "startup retention pass did not start in time")
+
+    // 2. While startup retention is ALREADY running, submit a live capture and press Return.
+    let (count, now) = clock.tick()
+    let polled = PolledCapture(changeCount: count, context: CaptureContext(now: now))
+    let snapshot = RecordingSnapshot(changeCount: count, [(T.plainText, .text("live-copy-during-startup-evict"))])
+
+    deliverQueue.sync {
+      coordinator.submitCapture(polled: polled) { snapshot }
+      let decision = coordinator.gate.returnPressed(userHasMoved: false) {
+        #expect(recorder.snapshot { $0.evictCalls } == 1, "post-capture retention must not start before waiting Return finishes")
+        let initial = try? store.initialSelection()
+        let plan = initial.flatMap { try? store.writePlan(for: $0.id, mode: .normal) }
+        recorder.record {
+          $0.waitingReturnRanCount += 1
+          $0.waitingReturnReadTitle = initial?.title
+          $0.waitingReturnBuiltWritePlan = (plan != nil)
+          $0.events.append("waitingReturn")
+        }
+      }
+      #expect(decision == .waiting)
+    }
+
+    // 3. Release the already-running startup pass: it finishes on pre-capture state before ingest runs,
+    //    then waiting Return reads the newly captured item and builds its write plan before pass #2 evicts it.
+    allowLaunchEvict.signal()
+    await coordinator.drain()
+
+    #expect(recorder.waitingReturnRanCount == 1)
+    #expect(recorder.waitingReturnReadTitle == "live-copy-during-startup-evict")
+    #expect(recorder.waitingReturnBuiltWritePlan == true)
+    #expect(recorder.events == [
+      "evictStarted-1",
+      "evictFinished-1",
+      "ingestStarted",
+      "captureChange",
+      "waitingReturn",
+      "evictStarted-2",
+      "evictFinished-2",
+      "onEviction-1",
+    ])
+    #expect(try store.allItems(.text).map(\.id) == [pinnedID])
+  }
+
+  @Test("An already-running prior capture's retention pass cannot delete the next capture before waiting Return uses it")
+  func alreadyRunningPriorCaptureRetentionCannotEvictNextCaptureBeforeWaitingReturn() async throws {
+    var settings = Settings()
+    settings.diskBudgetBytes = 0
+    let store = try freshStore(settings)
+    let clock = Clock()
+
+    let pinnedID = try #require(try store.copyText("pinned-prior-budget", clock: clock).itemID)
+    try store.pin(pinnedID)
+
+    let (deliverQueue, deliver) = makeDeliveryQueue()
+    let recorder = Recorder()
+    let priorEvictStarted = DispatchSemaphore(value: 0)
+    let allowPriorEvict = DispatchSemaphore(value: 0)
+    defer { allowPriorEvict.signal() }
+
+    let coordinator = CaptureRetentionCoordinator(
+      store: store,
+      deliver: deliver,
+      ingest: { snapshot, polled in
+        recorder.record { $0.events.append("ingest-\(polled.changeCount)") }
+        return try store.ingest(snapshot, polled: polled)
+      },
+      evict: { date in
+        let callNumber = recorder.snapshot { r -> Int in
+          r.evictCalls += 1
+          r.events.append("evictStarted-\(r.evictCalls)")
+          return r.evictCalls
+        }
+        if callNumber == 1 {
+          priorEvictStarted.signal()
+          let released = allowPriorEvict.wait(timeout: .now() + .seconds(2)) == .success
+          #expect(released, "timed out waiting to release prior capture retention pass")
+        }
+        let report = try store.evict(now: date)
+        recorder.record { $0.events.append("evictFinished-\(callNumber)") }
+        return report
+      }
+    )
+    coordinator.onChange = {
+      recorder.record {
+        $0.changeCount += 1
+        $0.events.append("captureChange-\($0.changeCount)")
+      }
+    }
+    coordinator.onEviction = { count in
+      recorder.record {
+        $0.evictionNotifications.append(count)
+        $0.events.append("onEviction-\(count)")
+      }
+    }
+
+    // 1. Capture #1 completes and triggers post-capture retention pass #1; pause inside pass #1.
+    let (c1, t1) = clock.tick()
+    let polled1 = PolledCapture(changeCount: c1, context: CaptureContext(now: t1))
+    let snap1 = RecordingSnapshot(changeCount: c1, [(T.plainText, .text("first-copy"))])
+    deliverQueue.sync {
+      coordinator.submitCapture(polled: polled1) { snap1 }
+    }
+    try #require(await waitWithTimeout(priorEvictStarted, seconds: 2), "prior capture retention pass did not start in time")
+
+    // 2. While pass #1 is actively running, submit capture #2 and register a waiting Return.
+    let (c2, t2) = clock.tick()
+    let polled2 = PolledCapture(changeCount: c2, context: CaptureContext(now: t2))
+    let snap2 = RecordingSnapshot(changeCount: c2, [(T.plainText, .text("second-copy"))])
+    deliverQueue.sync {
+      coordinator.submitCapture(polled: polled2) { snap2 }
+      let decision = coordinator.gate.returnPressed(userHasMoved: false) {
+        #expect(recorder.snapshot { $0.evictCalls } == 1, "pass #2 must not start before waiting Return finishes")
+        let initial = try? store.initialSelection()
+        let plan = initial.flatMap { try? store.writePlan(for: $0.id, mode: .normal) }
+        recorder.record {
+          $0.waitingReturnRanCount += 1
+          $0.waitingReturnReadTitle = initial?.title
+          $0.waitingReturnBuiltWritePlan = (plan != nil)
+          $0.events.append("waitingReturn")
+        }
+      }
+      #expect(decision == .waiting)
+    }
+
+    // 3. Release pass #1: it evicts first-copy before second-copy ingests; waiting Return then uses second-copy.
+    allowPriorEvict.signal()
+    await coordinator.drain()
+
+    #expect(recorder.waitingReturnRanCount == 1)
+    #expect(recorder.waitingReturnReadTitle == "second-copy")
+    #expect(recorder.waitingReturnBuiltWritePlan == true)
+    // Pass #1's onEviction-1 delivery runs asynchronously on deliverQueue; assert exact causal order
+    // of workQueue + waitingReturn events (ignoring where async onEviction-1 lands relative to capture #2).
+    let causalEvents = recorder.events.filter { !$0.hasPrefix("onEviction-") }
+    #expect(causalEvents == [
+      "ingest-\(c1)",
+      "captureChange-1",
+      "evictStarted-1",
+      "evictFinished-1",
+      "ingest-\(c2)",
+      "captureChange-2",
+      "waitingReturn",
+      "evictStarted-2",
+      "evictFinished-2",
+    ])
+    #expect(recorder.evictionNotifications == [1, 1])
     #expect(try store.allItems(.text).map(\.id) == [pinnedID])
   }
 

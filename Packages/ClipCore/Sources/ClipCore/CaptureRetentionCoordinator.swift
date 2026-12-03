@@ -3,11 +3,14 @@ import Foundation
 /// Coordinates off-main live capture ingest and background retention at launch and after
 /// captures that store or merge items (SPEC capture pipeline 10, issue 117).
 ///
-/// Running retention on a dedicated serial `.utility` queue outside `ClipStore.ingest`:
+/// Running capture ingest and background retention on one dedicated serial `.utility` queue
+/// outside `ClipStore.ingest`:
 /// - keeps `ClipStore.ingest` eviction-free so the F037 100,000-row fixture path is unchanged;
-/// - defers post-capture eviction until `gate.captureFinished` (and any waiting Return) has
-///   completed and no captures remain in flight, so retention can never race ahead of a
-///   waiting Return reading `initialSelection` or building its write plan;
+/// - guarantees an already-running startup or prior retention pass finishes on pre-capture state
+///   before a newly submitted capture ingests its row, and defers any queued/post-capture
+///   retention until `gate.captureFinished` (and any waiting Return) has completed with zero
+///   captures left in flight — so retention can never delete a newly captured row before a
+///   waiting Return reads `initialSelection` or builds its write plan;
 /// - delivers a dedicated `onEviction` callback when eviction removes rows so the app can
 ///   refresh search results on eviction without disrupting active search on ordinary captures;
 /// - coalesces rapid back-to-back retention triggers while always re-running if a new capture
@@ -29,17 +32,16 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
 
   public let gate: PasteGate
 
-  private let captureQueue: DispatchQueue
-  private let retentionQueue: DispatchQueue
+  private let workQueue: DispatchQueue
   private let deliver: @Sendable (@escaping @Sendable () -> Void) -> Void
   private let now: @Sendable () -> Date
   private let ingestAction: @Sendable (any PasteboardSnapshot, PolledCapture) throws -> IngestOutcome?
   private let evictAction: @Sendable (Date) throws -> EvictionReport
 
   private let lock = NSLock()
+  private var activeCaptures = 0
   private var pendingRetentionDate: Date?
-  private var retentionRunning = false
-  private var deferredPostCaptureRetentionDate: Date?
+  private var retentionScheduled = false
 
   /// Called on `deliver` when a capture stored, merged, or touched an item.
   public var onChange: (@Sendable () -> Void)?
@@ -62,16 +64,14 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
     store: ClipStore,
     gate: PasteGate = PasteGate(),
     now: @escaping @Sendable () -> Date = { Date() },
-    captureQueue: DispatchQueue = DispatchQueue(label: "com.sunnybagal.orbit.capture", qos: .utility),
-    retentionQueue: DispatchQueue = DispatchQueue(label: "com.sunnybagal.orbit.retention", qos: .utility),
+    workQueue: DispatchQueue = DispatchQueue(label: "com.sunnybagal.orbit.capture", qos: .utility),
     deliver: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) },
     ingest: (@Sendable (any PasteboardSnapshot, PolledCapture) throws -> IngestOutcome?)? = nil,
     evict: (@Sendable (Date) throws -> EvictionReport)? = nil
   ) {
     self.gate = gate
     self.now = now
-    self.captureQueue = captureQueue
-    self.retentionQueue = retentionQueue
+    self.workQueue = workQueue
     self.deliver = deliver
     self.ingestAction = ingest ?? { snapshot, polled in try store.ingest(snapshot, polled: polled) }
     self.evictAction = evict ?? { date in try store.evict(now: date) }
@@ -90,8 +90,9 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
     snapshot: @escaping @Sendable () -> any PasteboardSnapshot
   ) {
     gate.captureStarted()
+    lock.withLock { activeCaptures += 1 }
     let ingestAction = self.ingestAction
-    captureQueue.async { [weak self] in
+    workQueue.async { [weak self] in
       let snap = snapshot()
       let outcome: IngestOutcome?
       let failed: Bool
@@ -120,7 +121,7 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
             self.onChange?()
           case .stored?, .merged?:
             self.onChange?()
-            self.recordDeferredPostCaptureRetention(at: polled.context.now)
+            self.recordPendingRetention(at: polled.context.now)
           }
         }
 
@@ -130,88 +131,117 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
           self.onWaitingReturnDropped?()
         }
 
-        // Only enqueue deferred post-capture retention once all overlapping captures and any
-        // waiting Return have completed.
-        if self.gate.capturesInFlight == 0, let retentionDate = self.takeDeferredPostCaptureRetention() {
-          self.scheduleRetention(at: retentionDate)
+        // Release this capture AFTER gate.captureFinished (and any waiting Return) has returned,
+        // and only enqueue pending retention once no captures remain in flight.
+        let shouldEnqueue: Bool = self.lock.withLock {
+          self.activeCaptures = max(0, self.activeCaptures - 1)
+          guard self.activeCaptures == 0,
+                self.pendingRetentionDate != nil,
+                !self.retentionScheduled
+          else { return false }
+          self.retentionScheduled = true
+          return true
+        }
+        if shouldEnqueue {
+          self.enqueueRetentionPass()
         }
       }
     }
   }
 
-  /// Enqueues an off-main retention pass, coalescing multiple triggers while a pass is in flight.
+  /// Enqueues an off-main retention pass when no captures are in flight, coalescing multiple
+  /// triggers while a pass or capture is active.
   public func scheduleRetention(at date: Date) {
     let shouldEnqueue: Bool = lock.withLock {
-      if let existing = pendingRetentionDate {
-        pendingRetentionDate = max(existing, date)
-      } else {
-        pendingRetentionDate = date
-      }
-      guard !retentionRunning else { return false }
-      retentionRunning = true
+      mergePendingRetentionDate(date)
+      guard activeCaptures == 0, !retentionScheduled else { return false }
+      retentionScheduled = true
       return true
     }
     if shouldEnqueue {
-      retentionQueue.async { [weak self] in
-        self?.runRetentionLoop()
-      }
+      enqueueRetentionPass()
     }
   }
 
   /// Waits for all queued captures, background retention passes, and delivery callbacks to finish.
   public func drain() async {
-    await barrier(on: captureQueue)
-    await deliverBarrier()
-    await barrier(on: retentionQueue)
-    await deliverBarrier()
-  }
-
-  private func recordDeferredPostCaptureRetention(at date: Date) {
-    lock.withLock {
-      if let existing = deferredPostCaptureRetentionDate {
-        deferredPostCaptureRetentionDate = max(existing, date)
-      } else {
-        deferredPostCaptureRetentionDate = date
-      }
-    }
-  }
-
-  private func takeDeferredPostCaptureRetention() -> Date? {
-    lock.withLock {
-      defer { deferredPostCaptureRetentionDate = nil }
-      return deferredPostCaptureRetentionDate
-    }
-  }
-
-  private func runRetentionLoop() {
     while true {
-      let runDate: Date? = lock.withLock {
-        guard let date = pendingRetentionDate else {
-          retentionRunning = false
-          return nil
-        }
-        pendingRetentionDate = nil
-        return date
+      await barrier(on: workQueue)
+      await deliverBarrier()
+      let isIdle = lock.withLock {
+        activeCaptures == 0 && !retentionScheduled && pendingRetentionDate == nil
       }
-      guard let runDate else { return }
-      let offMain = !Thread.isMainThread
-      do {
-        let report = try evictAction(runDate)
-        let count = report.evictedItems.count
-        deliver { [weak self] in
-          guard let self else { return }
-          self.onRetentionCompleted?(EvictionOutcome(evictedCount: count, ranOffMainThread: offMain, failed: false))
-          if count > 0 {
-            self.onEviction?(count)
-          }
+      if isIdle {
+        await barrier(on: workQueue)
+        await deliverBarrier()
+        let stillIdle = lock.withLock {
+          activeCaptures == 0 && !retentionScheduled && pendingRetentionDate == nil
         }
-      } catch {
-        deliver { [weak self] in
-          guard let self else { return }
-          self.onRetentionCompleted?(EvictionOutcome(evictedCount: 0, ranOffMainThread: offMain, failed: true))
-          self.onRetentionError?(error)
+        if stillIdle { return }
+      }
+    }
+  }
+
+  private func recordPendingRetention(at date: Date) {
+    lock.withLock { mergePendingRetentionDate(date) }
+  }
+
+  /// Must be called while holding `lock`.
+  private func mergePendingRetentionDate(_ date: Date) {
+    if let existing = pendingRetentionDate {
+      pendingRetentionDate = max(existing, date)
+    } else {
+      pendingRetentionDate = date
+    }
+  }
+
+  private func enqueueRetentionPass() {
+    workQueue.async { [weak self] in
+      self?.runRetentionPass()
+    }
+  }
+
+  private func runRetentionPass() {
+    let runDate: Date? = lock.withLock {
+      // If a capture started before this pass began executing, yield and keep pendingRetentionDate
+      // so the pass runs only after that capture's gate.captureFinished (and waiting Return).
+      guard activeCaptures == 0, let date = pendingRetentionDate else {
+        retentionScheduled = false
+        return nil
+      }
+      pendingRetentionDate = nil
+      return date
+    }
+    guard let runDate else { return }
+
+    let offMain = !Thread.isMainThread
+    do {
+      let report = try evictAction(runDate)
+      let count = report.evictedItems.count
+      deliver { [weak self] in
+        guard let self else { return }
+        self.onRetentionCompleted?(EvictionOutcome(evictedCount: count, ranOffMainThread: offMain, failed: false))
+        if count > 0 {
+          self.onEviction?(count)
         }
       }
+    } catch {
+      deliver { [weak self] in
+        guard let self else { return }
+        self.onRetentionCompleted?(EvictionOutcome(evictedCount: 0, ranOffMainThread: offMain, failed: true))
+        self.onRetentionError?(error)
+      }
+    }
+
+    let shouldContinue: Bool = lock.withLock {
+      guard activeCaptures == 0, pendingRetentionDate != nil else {
+        retentionScheduled = false
+        return false
+      }
+      return true
+    }
+    if shouldContinue {
+      enqueueRetentionPass()
     }
   }
 
