@@ -10,6 +10,28 @@ struct ClearHistoryCommandTests {
     var description: String { secretPayload }
   }
 
+  private final class Recorder: @unchecked Sendable {
+    private let lock = NSLock()
+    var events: [String] = []
+    var seenConfirmations: [ClearCommand.Confirmation] = []
+    var refreshedCommands: [ClearCommand] = []
+    var reportedErrors: [(ClearCommand, String)] = []
+    var outcomes: [ClearHistoryDispatcher.Outcome] = []
+
+    func record(_ body: (Recorder) -> Void) {
+      lock.withLock { body(self) }
+    }
+
+    func snapshot<T>(_ body: (Recorder) -> T) -> T {
+      lock.withLock { body(self) }
+    }
+  }
+
+  private func makeDelivery() -> @Sendable (@escaping @Sendable () -> Void) -> Void {
+    let queue = DispatchQueue(label: "com.sunnybagal.orbit.tests.clear.deliver.\(UUID().uuidString)")
+    return { work in queue.async(execute: work) }
+  }
+
   @Test("Clear History and Clear All expose distinct confirmation prompts making pin handling explicit")
   func confirmationCopyDistinguishesClearHistoryFromClearAll() {
     let history = ClearCommand.clearHistory.confirmation
@@ -40,7 +62,7 @@ struct ClearHistoryCommandTests {
   }
 
   @Test("Cancelling Clear History or Clear All leaves pinned, unpinned, and blob storage untouched")
-  func cancelledConfirmationsLeaveStoreIntact() throws {
+  func cancelledConfirmationsLeaveStoreIntact() async throws {
     let store = try freshStore()
     let clock = Clock()
 
@@ -57,29 +79,31 @@ struct ClearHistoryCommandTests {
     let blobsBefore = try store.diskUsage().blobFileCount
     #expect(blobsBefore >= 1)
 
-    var seenConfirmations: [ClearCommand.Confirmation] = []
-    var clearedCommands: [ClearCommand] = []
-    var reportedErrors: [(ClearCommand, String)] = []
-
+    let recorder = Recorder()
     let dispatcher = ClearHistoryDispatcher(
       store: store,
+      deliver: makeDelivery(),
       confirm: { confirmation in
-        seenConfirmations.append(confirmation)
+        recorder.record { $0.seenConfirmations.append(confirmation) }
         return false
       },
-      onCleared: { clearedCommands.append($0) },
-      onError: { reportedErrors.append(($0, $1)) }
+      onRefresh: { command in recorder.record { $0.refreshedCommands.append(command) } },
+      onError: { command, errorType in recorder.record { $0.reportedErrors.append((command, errorType)) } },
+      onCompleted: { outcome in recorder.record { $0.outcomes.append(outcome) } }
     )
 
     #expect(dispatcher.run(.clearHistory) == .cancelled(.clearHistory))
     #expect(dispatcher.run(.clearAll) == .cancelled(.clearAll))
+    await dispatcher.drain()
 
-    #expect(seenConfirmations == [
+    #expect(recorder.snapshot(\.seenConfirmations) == [
       ClearCommand.clearHistory.confirmation,
       ClearCommand.clearAll.confirmation,
     ])
-    #expect(clearedCommands.isEmpty)
-    #expect(reportedErrors.isEmpty)
+    #expect(recorder.snapshot(\.refreshedCommands).isEmpty)
+    #expect(recorder.snapshot(\.reportedErrors).isEmpty)
+    #expect(recorder.snapshot(\.outcomes).isEmpty)
+    #expect(dispatcher.isClearing == false)
 
     #expect(try store.allItems(.text).map(\.id).sorted { $0.rawValue < $1.rawValue } == [pinnedTextID, unpinnedTextID].sorted { $0.rawValue < $1.rawValue })
     #expect(try store.allItems(.images).map(\.id) == [unpinnedImageID])
@@ -88,8 +112,8 @@ struct ClearHistoryCommandTests {
     #expect(try store.summary(unpinnedTextID).title == "unpinned-cancel-text")
   }
 
-  @Test("Confirmed Clear History removes unpinned text/images and orphan blobs while preserving pins")
-  func confirmedClearHistoryKeepsPinsAndRemovesUnpinned() throws {
+  @Test("Confirmed Clear History runs off-main, removes unpinned text/images and orphan blobs, and preserves pins")
+  func confirmedClearHistoryKeepsPinsAndRemovesUnpinned() async throws {
     let store = try freshStore()
     let clock = Clock()
 
@@ -118,25 +142,27 @@ struct ClearHistoryCommandTests {
     let blobsBefore = try store.diskUsage().blobFileCount
     #expect(blobsBefore >= 2)
 
-    var confirmedPrompt: ClearCommand.Confirmation?
-    var clearedCommands: [ClearCommand] = []
-    var reportedErrors: [(ClearCommand, String)] = []
-
+    let recorder = Recorder()
     let dispatcher = ClearHistoryDispatcher(
       store: store,
+      deliver: makeDelivery(),
       confirm: { confirmation in
-        confirmedPrompt = confirmation
+        recorder.record { $0.seenConfirmations.append(confirmation) }
         return true
       },
-      onCleared: { clearedCommands.append($0) },
-      onError: { reportedErrors.append(($0, $1)) }
+      onRefresh: { command in recorder.record { $0.refreshedCommands.append(command) } },
+      onError: { command, errorType in recorder.record { $0.reportedErrors.append((command, errorType)) } },
+      onCompleted: { outcome in recorder.record { $0.outcomes.append(outcome) } }
     )
 
-    let outcome = dispatcher.run(.clearHistory)
-    #expect(outcome == .cleared(.clearHistory))
-    #expect(confirmedPrompt == ClearCommand.clearHistory.confirmation)
-    #expect(clearedCommands == [.clearHistory])
-    #expect(reportedErrors.isEmpty)
+    #expect(dispatcher.run(.clearHistory) == .started(.clearHistory))
+    await dispatcher.drain()
+
+    #expect(recorder.snapshot(\.seenConfirmations) == [ClearCommand.clearHistory.confirmation])
+    #expect(recorder.snapshot(\.outcomes) == [.cleared(command: .clearHistory, ranOffMainThread: true)])
+    #expect(recorder.snapshot(\.refreshedCommands) == [.clearHistory])
+    #expect(recorder.snapshot(\.reportedErrors).isEmpty)
+    #expect(dispatcher.isClearing == false)
 
     // Pinned text and pinned image remain intact and activatable.
     #expect(try store.allItems(.text).map(\.id) == [pinnedTextID])
@@ -165,8 +191,8 @@ struct ClearHistoryCommandTests {
     #expect(!anyFile(under: store.directory, contains: Data(unpinnedTextMarker.utf8)))
   }
 
-  @Test("Confirmed Clear All removes pinned and unpinned items, search matches, and all blobs")
-  func confirmedClearAllRemovesEverythingIncludingPins() throws {
+  @Test("Confirmed Clear All runs off-main and removes pinned and unpinned items, search matches, and all blobs")
+  func confirmedClearAllRemovesEverythingIncludingPins() async throws {
     let store = try freshStore()
     let clock = Clock()
 
@@ -186,22 +212,25 @@ struct ClearHistoryCommandTests {
 
     let unpinnedTextID = try #require(try store.copyText(unpinnedMarker, clock: clock).itemID)
 
-    var confirmedPrompt: ClearCommand.Confirmation?
-    var clearedCommands: [ClearCommand] = []
-
+    let recorder = Recorder()
     let dispatcher = ClearHistoryDispatcher(
       store: store,
+      deliver: makeDelivery(),
       confirm: { confirmation in
-        confirmedPrompt = confirmation
+        recorder.record { $0.seenConfirmations.append(confirmation) }
         return true
       },
-      onCleared: { clearedCommands.append($0) }
+      onRefresh: { command in recorder.record { $0.refreshedCommands.append(command) } },
+      onCompleted: { outcome in recorder.record { $0.outcomes.append(outcome) } }
     )
 
-    let outcome = dispatcher.run(.clearAll)
-    #expect(outcome == .cleared(.clearAll))
-    #expect(confirmedPrompt == ClearCommand.clearAll.confirmation)
-    #expect(clearedCommands == [.clearAll])
+    #expect(dispatcher.run(.clearAll) == .started(.clearAll))
+    await dispatcher.drain()
+
+    #expect(recorder.snapshot(\.seenConfirmations) == [ClearCommand.clearAll.confirmation])
+    #expect(recorder.snapshot(\.outcomes) == [.cleared(command: .clearAll, ranOffMainThread: true)])
+    #expect(recorder.snapshot(\.refreshedCommands) == [.clearAll])
+    #expect(dispatcher.isClearing == false)
 
     #expect(try store.allItems(.text).isEmpty)
     #expect(try store.allItems(.images).isEmpty)
@@ -225,37 +254,73 @@ struct ClearHistoryCommandTests {
     #expect(!anyFile(under: store.directory, contains: Data(unpinnedMarker.utf8)))
   }
 
-  @Test("Clear failure reports only command and error type without leaking clipboard content")
-  func clearFailureReportsErrorTypeOnlyAndSkipsOnCleared() throws {
+  @Test("Clear failure after row commit still reloads views before reporting error type without clipboard content")
+  func clearFailureAfterRowCommitStillRefreshesViewsAndReportsErrorTypeOnly() async throws {
     let store = try freshStore()
     let clock = Clock()
-    let existingID = try #require(try store.copyText("keep-on-error", clock: clock).itemID)
+    let pinnedID = try #require(try store.copyText("keep-pin-on-partial-error", clock: clock).itemID)
+    try store.pin(pinnedID)
+    let deletedBeforeErrorID = try #require(try store.copyText("deleted-before-blob-sweep-error", clock: clock).itemID)
 
     let sensitivePayload = "SYNTHETIC-SECRET-MUST-NOT-LEAK"
-    var clearedCommands: [ClearCommand] = []
-    var reportedErrors: [(ClearCommand, String)] = []
+    let recorder = Recorder()
 
     let dispatcher = ClearHistoryDispatcher(
       store: store,
+      deliver: makeDelivery(),
       confirm: { _ in true },
-      onCleared: { clearedCommands.append($0) },
-      onError: { reportedErrors.append(($0, $1)) },
-      clearHistory: { throw SimulatedClearError(secretPayload: sensitivePayload) },
-      clearAll: { throw SimulatedClearError(secretPayload: sensitivePayload) }
+      onRefresh: { command in
+        recorder.record {
+          $0.refreshedCommands.append(command)
+          $0.events.append("refresh-\(command.rawValue)")
+        }
+      },
+      onError: { command, errorType in
+        recorder.record {
+          $0.reportedErrors.append((command, errorType))
+          $0.events.append("error-\(command.rawValue)-\(errorType)")
+        }
+      },
+      onCompleted: { outcome in recorder.record { $0.outcomes.append(outcome) } },
+      // Simulate ClipStore.clearHistory committing row deletes and then throwing during blob sweep / WAL checkpoint.
+      clearHistory: {
+        try store.clearHistory()
+        throw SimulatedClearError(secretPayload: sensitivePayload)
+      },
+      clearAll: {
+        throw SimulatedClearError(secretPayload: sensitivePayload)
+      }
     )
 
-    let historyOutcome = dispatcher.run(.clearHistory)
-    let allOutcome = dispatcher.run(.clearAll)
+    #expect(dispatcher.run(.clearHistory) == .started(.clearHistory))
+    #expect(dispatcher.run(.clearAll) == .started(.clearAll))
+    await dispatcher.drain()
 
-    #expect(historyOutcome == .failed(command: .clearHistory, errorType: "SimulatedClearError"))
-    #expect(allOutcome == .failed(command: .clearAll, errorType: "SimulatedClearError"))
-    #expect(clearedCommands.isEmpty)
-    #expect(reportedErrors.count == 2)
-    #expect(reportedErrors[0].0 == .clearHistory && reportedErrors[0].1 == "SimulatedClearError")
-    #expect(reportedErrors[1].0 == .clearAll && reportedErrors[1].1 == "SimulatedClearError")
-    for (_, errorType) in reportedErrors {
+    #expect(recorder.snapshot(\.outcomes) == [
+      .failed(command: .clearHistory, errorType: "SimulatedClearError", ranOffMainThread: true),
+      .failed(command: .clearAll, errorType: "SimulatedClearError", ranOffMainThread: true),
+    ])
+    // Views reload BEFORE reporting the error on both confirmed attempts so rows committed before
+    // the thrown error cannot remain visible or selectable.
+    #expect(recorder.snapshot(\.refreshedCommands) == [.clearHistory, .clearAll])
+    #expect(recorder.snapshot(\.events) == [
+      "refresh-clearHistory",
+      "error-clearHistory-SimulatedClearError",
+      "refresh-clearAll",
+      "error-clearAll-SimulatedClearError",
+    ])
+
+    let errors = recorder.snapshot(\.reportedErrors)
+    #expect(errors.count == 2)
+    #expect(errors[0].0 == .clearHistory && errors[0].1 == "SimulatedClearError")
+    #expect(errors[1].0 == .clearAll && errors[1].1 == "SimulatedClearError")
+    for (_, errorType) in errors {
       #expect(!errorType.contains(sensitivePayload))
     }
-    #expect(try store.allItems(.text).map(\.id) == [existingID])
+
+    // Confirm the committed row delete actually took effect in storage before the thrown error.
+    #expect(try store.allItems(.text).map(\.id) == [pinnedID])
+    #expect(throws: Error.self) { _ = try store.summary(deletedBeforeErrorID) }
+    #expect(dispatcher.isClearing == false)
   }
 }

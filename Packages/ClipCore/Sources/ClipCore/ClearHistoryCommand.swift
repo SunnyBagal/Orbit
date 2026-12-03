@@ -75,58 +75,111 @@ public enum ClearCommand: String, CaseIterable, Equatable, Sendable {
 /// (SPEC story 66, A024, issue 119).
 ///
 /// Guarantees:
-/// - Always requests confirmation before changing storage; cancelling leaves pinned and
-///   unpinned history intact and triggers no post-clear refresh.
-/// - Routes confirmed `.clearHistory` to `ClipStore.clearHistory()` (keeping pins) and
-///   confirmed `.clearAll` to `ClipStore.clearAll()` (including pins), using ClipCore's
-///   existing blob cleanup and WAL erasure checkpointing.
+/// - Runs confirmation synchronously on the caller's thread (main thread in the app);
+///   cancelling leaves pinned and unpinned history intact and triggers no storage or UI work.
+/// - Runs confirmed storage clearing off the main thread on a dedicated serial queue,
+///   routing `.clearHistory` to `ClipStore.clearHistory()` and `.clearAll` to
+///   `ClipStore.clearAll()` (using ClipCore's existing blob cleanup and WAL checkpointing).
+/// - Always invokes `onRefresh` on `deliver` after a confirmed attempt — even when clearing
+///   throws — because `ClipStore.clear*` commits SQLite row deletes before sweeping blobs
+///   and checkpointing WAL, so visible views must reload rather than keep deleted rows selectable.
 /// - Reports errors using only the command and error type (never clipboard content).
-public struct ClearHistoryDispatcher {
-  public enum Outcome: Equatable, Sendable {
+public final class ClearHistoryDispatcher: @unchecked Sendable {
+  public enum DispatchResult: Equatable, Sendable {
     case cancelled(ClearCommand)
-    case cleared(ClearCommand)
-    case failed(command: ClearCommand, errorType: String)
+    case started(ClearCommand)
   }
 
+  public enum Outcome: Equatable, Sendable {
+    case cleared(command: ClearCommand, ranOffMainThread: Bool)
+    case failed(command: ClearCommand, errorType: String, ranOffMainThread: Bool)
+  }
+
+  private let workQueue: DispatchQueue
+  private let deliver: @Sendable (@escaping @Sendable () -> Void) -> Void
   private let confirm: (ClearCommand.Confirmation) -> Bool
-  private let clearHistoryAction: () throws -> Void
-  private let clearAllAction: () throws -> Void
-  private let onCleared: (ClearCommand) -> Void
-  private let onError: (ClearCommand, String) -> Void
+  private let clearHistoryAction: @Sendable () throws -> Void
+  private let clearAllAction: @Sendable () throws -> Void
+  private let onRefresh: @Sendable (ClearCommand) -> Void
+  private let onError: @Sendable (ClearCommand, String) -> Void
+  private let onCompleted: @Sendable (Outcome) -> Void
+
+  private let lock = NSLock()
+  private var inFlightCount = 0
+
+  public var isClearing: Bool {
+    lock.withLock { inFlightCount > 0 }
+  }
 
   public init(
     store: ClipStore,
+    workQueue: DispatchQueue = DispatchQueue(label: "com.sunnybagal.orbit.clear", qos: .userInitiated),
+    deliver: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) },
     confirm: @escaping (ClearCommand.Confirmation) -> Bool,
-    onCleared: @escaping (ClearCommand) -> Void = { _ in },
-    onError: @escaping (ClearCommand, String) -> Void = { _, _ in },
-    clearHistory: (() throws -> Void)? = nil,
-    clearAll: (() throws -> Void)? = nil
+    onRefresh: @escaping @Sendable (ClearCommand) -> Void = { _ in },
+    onError: @escaping @Sendable (ClearCommand, String) -> Void = { _, _ in },
+    onCompleted: @escaping @Sendable (Outcome) -> Void = { _ in },
+    clearHistory: (@Sendable () throws -> Void)? = nil,
+    clearAll: (@Sendable () throws -> Void)? = nil
   ) {
+    self.workQueue = workQueue
+    self.deliver = deliver
     self.confirm = confirm
+    self.onRefresh = onRefresh
+    self.onError = onError
+    self.onCompleted = onCompleted
     self.clearHistoryAction = clearHistory ?? { try store.clearHistory() }
     self.clearAllAction = clearAll ?? { try store.clearAll() }
-    self.onCleared = onCleared
-    self.onError = onError
   }
 
+  /// Shows confirmation synchronously on the caller's thread; if confirmed, runs storage
+  /// clearing off-main on `workQueue` and delivers `onRefresh`, optional `onError`, and
+  /// `onCompleted` on `deliver`.
   @discardableResult
-  public func run(_ command: ClearCommand) -> Outcome {
+  public func run(_ command: ClearCommand) -> DispatchResult {
     guard confirm(command.confirmation) else {
       return .cancelled(command)
     }
-    do {
-      switch command {
-      case .clearHistory:
-        try clearHistoryAction()
-      case .clearAll:
-        try clearAllAction()
+    lock.withLock { inFlightCount += 1 }
+    let action: @Sendable () throws -> Void = switch command {
+    case .clearHistory: clearHistoryAction
+    case .clearAll: clearAllAction
+    }
+    workQueue.async { [weak self] in
+      let offMain = !Thread.isMainThread
+      let outcome: Outcome
+      do {
+        try action()
+        outcome = .cleared(command: command, ranOffMainThread: offMain)
+      } catch {
+        outcome = .failed(
+          command: command,
+          errorType: String(describing: type(of: error)),
+          ranOffMainThread: offMain
+        )
       }
-      onCleared(command)
-      return .cleared(command)
-    } catch {
-      let errorType = String(describing: type(of: error))
-      onError(command, errorType)
-      return .failed(command: command, errorType: errorType)
+      self?.deliver { [weak self] in
+        guard let self else { return }
+        self.lock.withLock { self.inFlightCount = max(0, self.inFlightCount - 1) }
+        // Refresh visible views on BOTH success and error so rows committed before a
+        // blob-sweep or WAL-checkpoint failure cannot remain visible or selectable.
+        self.onRefresh(command)
+        if case .failed(let failedCommand, let errorType, _) = outcome {
+          self.onError(failedCommand, errorType)
+        }
+        self.onCompleted(outcome)
+      }
+    }
+    return .started(command)
+  }
+
+  /// Waits for any queued off-main clear operations and their delivery callbacks to finish.
+  public func drain() async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      workQueue.async { continuation.resume() }
+    }
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      deliver { continuation.resume() }
     }
   }
 }

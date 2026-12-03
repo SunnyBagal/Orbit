@@ -96,11 +96,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       confirm: { [weak self] confirmation in
         self?.confirmClear(confirmation) ?? false
       },
-      onCleared: { [weak self] command in
-        self?.didClearHistory(command)
+      onRefresh: { [weak self] command in
+        MainActor.assumeIsolated { self?.didFinishClearAttempt(command) }
       },
       onError: { [weak self] command, errorType in
-        self?.reportClearError(command, errorType: errorType)
+        MainActor.assumeIsolated { self?.reportClearError(command, errorType: errorType) }
       }
     )
 
@@ -522,7 +522,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func menuNeedsUpdate(_ menu: NSMenu) {
-    let canClear = clearDispatcher != nil
+    let canClear = clearDispatcher.map { !$0.isClearing } ?? false
     clearHistoryMenuItem?.isEnabled = canClear
     clearAllMenuItem?.isEnabled = canClear
     guard let screen = screenUnderPointer else { return }
@@ -530,11 +530,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc private func clearHistoryMenuAction() {
-    clearDispatcher?.run(.clearHistory)
+    guard let clearDispatcher, !clearDispatcher.isClearing else { return }
+    clearDispatcher.run(.clearHistory)
   }
 
   @objc private func clearAllMenuAction() {
-    clearDispatcher?.run(.clearAll)
+    guard let clearDispatcher, !clearDispatcher.isClearing else { return }
+    clearDispatcher.run(.clearAll)
   }
 
   private func confirmClear(_ confirmation: ClearCommand.Confirmation) -> Bool {
@@ -551,7 +553,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     return alert.runModal() == .alertFirstButtonReturn
   }
 
-  private func didClearHistory(_ command: ClearCommand) {
+  /// Runs on both success and failure of a confirmed clear, because `ClipStore.clear*` commits
+  /// SQLite row deletes before sweeping blobs and checkpointing WAL.
+  private func didFinishClearAttempt(_ command: ClearCommand) {
     preview?.close()
     returnWaitTimer?.invalidate()
     returnWaitTimer = nil
