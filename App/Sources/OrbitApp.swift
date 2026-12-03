@@ -92,7 +92,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       // A bad benchmark destination must never fall back to the ordinary store.
       benchStore = try BenchStore.configuration()
       let directory = benchStore?.directory ?? BenchStoreLease.ordinaryStore
-      store = try ClipStore(directory: directory, settings: benchStore?.settings ?? settings.initialStoreSettings)
+      let opened = try ClipStore(directory: directory, settings: benchStore?.settings ?? settings.initialStoreSettings)
+      if let pause = try CapturePauseController.forLaunch(store: opened, benchmark: benchStore != nil) {
+        let controls = CaptureControls(controller: pause, statusItem: item)
+        controls.insertMenuItems(into: menu, before: clearSeparator)
+        captureControls = controls
+      }
+      store = opened
     } catch {
       log.fault("cannot open store: \(String(describing: type(of: error)), privacy: .public)")
       return
@@ -113,9 +119,6 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         MainActor.assumeIsolated { self?.reportClearError(command, errorType: errorType) }
       }
     )
-    let controls = CaptureControls(store: store, statusItem: item)
-    controls.insertMenuItems(into: menu, before: clearSeparator)
-    captureControls = controls
 
     guard let screen = screenUnderPointer else { return }
     let geometry = NotchGeometry(screen: screen)

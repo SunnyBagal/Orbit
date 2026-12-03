@@ -96,6 +96,18 @@ public final class CapturePauseController {
   /// Invoked whenever `state` changes (pause started, duration updated, or resumed).
   public var onStateChange: ((PauseState) -> Void)?
 
+  /// Benchmark launches have no pause controller and never restore or persist user pause keys.
+  public static func forLaunch(
+    store: ClipStore, benchmark: Bool, defaults: UserDefaults = .standard
+  ) throws -> CapturePauseController? {
+    guard benchmark else { return CapturePauseController(store: store, defaults: defaults) }
+    try store.update(settings: {
+      $0.paused = false
+      $0.ignoreNextCopy = false
+    })
+    return nil
+  }
+
   public init(
     store: ClipStore,
     defaults: UserDefaults = .standard,

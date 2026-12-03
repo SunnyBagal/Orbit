@@ -147,4 +147,44 @@ struct BenchSeedTests {
     let reseeding = try BenchStoreLease.seed(at: bench, protecting: protected)
     try reseeding.markReady(itemCount: 1_000)
   }
+
+  @Test("Bench capture ignores a saved pause and preserves its persisted keys")
+  func benchLaunchIgnoresSavedPause() throws {
+    let root = try makeTemporaryStoreDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let suite = "orbit-bench-pause-\(UUID())"
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let directory = root.appendingPathComponent("bench")
+    do {
+      let seeding = try BenchStoreLease.seed(at: directory)
+      try seeding.markReady(itemCount: 0)
+    }
+    let opened = try BenchStoreLease.forApp(benchHooks: true, directoryOverride: directory.path)
+    let bench = try #require(opened)
+    let store = try ClipStore(directory: bench.directory)
+    let pausedKey = CapturePauseController.pausedDefaultsKey
+    let untilKey = CapturePauseController.pauseUntilDefaultsKey
+
+    // A live pause would suppress capture. An expired one would clear the user's keys.
+    for (index, offset) in [3_600.0, -3_600.0].enumerated() {
+      let timestamp = Date().timeIntervalSince1970 + offset
+      defaults.set(true, forKey: pausedKey)
+      defaults.set(timestamp, forKey: untilKey)
+      try store.update(settings: {
+        $0.paused = true
+        $0.ignoreNextCopy = true
+      })
+
+      let controller = try CapturePauseController.forLaunch(store: store, benchmark: true, defaults: defaults)
+      #expect(controller == nil)
+      #expect(!store.settings.paused && !store.settings.ignoreNextCopy)
+      #expect(defaults.bool(forKey: pausedKey))
+      #expect(defaults.object(forKey: untilKey) as? Double == timestamp)
+      let snapshot = RecordingSnapshot(changeCount: index + 1, [(PasteboardTypes.plainText, .text("synthetic bench copy \(index)"))])
+      if case .stored = try store.ingest(snapshot, context: CaptureContext()) { continue }
+      Issue.record("An isolated benchmark copy was not stored")
+    }
+  }
+
 }

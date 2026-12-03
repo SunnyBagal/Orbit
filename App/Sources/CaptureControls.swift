@@ -19,8 +19,8 @@ final class CaptureControls: NSObject {
   private var indicatorWindows: [NSPanel] = []
   nonisolated(unsafe) private var notificationObservers: [(NotificationCenter, NSObjectProtocol)] = []
 
-  init(store: ClipStore, statusItem: NSStatusItem?, defaults: UserDefaults = .standard) {
-    self.controller = CapturePauseController(store: store, defaults: defaults)
+  init(controller: CapturePauseController, statusItem: NSStatusItem?) {
+    self.controller = controller
     self.statusItem = statusItem
     super.init()
 
