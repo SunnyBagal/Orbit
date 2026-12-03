@@ -21,10 +21,39 @@ final class AppSettings {
     var launchAtLogin = false
     var hoverDwellMilliseconds = 200
 
+    static let minimumDiskBudgetMB = 100
+
+    private enum CodingKeys: String, CodingKey {
+      case plainTextDefault, historyLimit, diskBudgetMB, expireAfterDays
+      case ignoredApps, ignoreAllAppsExceptListed, ignoredTypes, regexRules
+      case clearOnQuit, excludeFromBackup, launchAtLogin, hoverDwellMilliseconds
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+      self.init()
+      let saved = try decoder.container(keyedBy: CodingKeys.self)
+      plainTextDefault = try saved.decodeIfPresent(Bool.self, forKey: .plainTextDefault) ?? plainTextDefault
+      historyLimit = try saved.decodeIfPresent(Int.self, forKey: .historyLimit) ?? historyLimit
+      diskBudgetMB = try saved.decodeIfPresent(Int.self, forKey: .diskBudgetMB) ?? diskBudgetMB
+      expireAfterDays = try saved.decodeIfPresent(Int.self, forKey: .expireAfterDays) ?? expireAfterDays
+      ignoredApps = try saved.decodeIfPresent([String].self, forKey: .ignoredApps) ?? ignoredApps
+      ignoreAllAppsExceptListed = try saved.decodeIfPresent(Bool.self, forKey: .ignoreAllAppsExceptListed)
+        ?? ignoreAllAppsExceptListed
+      ignoredTypes = try saved.decodeIfPresent([String].self, forKey: .ignoredTypes) ?? ignoredTypes
+      regexRules = try saved.decodeIfPresent([String].self, forKey: .regexRules) ?? regexRules
+      clearOnQuit = try saved.decodeIfPresent(Bool.self, forKey: .clearOnQuit) ?? clearOnQuit
+      excludeFromBackup = try saved.decodeIfPresent(Bool.self, forKey: .excludeFromBackup) ?? excludeFromBackup
+      launchAtLogin = try saved.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? launchAtLogin
+      hoverDwellMilliseconds = try saved.decodeIfPresent(Int.self, forKey: .hoverDwellMilliseconds)
+        ?? hoverDwellMilliseconds
+    }
+
     var normalized: Self {
       var value = self
       value.historyLimit = min(max(historyLimit, 100), 100_000)
-      value.diskBudgetMB = min(max(diskBudgetMB, 1), Int.max / 1_000_000)
+      value.diskBudgetMB = min(max(diskBudgetMB, Self.minimumDiskBudgetMB), Int.max / 1_000_000)
       value.expireAfterDays = expireAfterDays.map { max(1, $0) }
       value.hoverDwellMilliseconds = min(max(hoverDwellMilliseconds, 50), 2_000)
       return value
@@ -132,10 +161,6 @@ final class AppSettings {
     regexStatuses = statuses
   }
 
-  func restoreLoginPreference() {
-    if stored.launchAtLogin { setLaunchAtLogin(true) }
-  }
-
   func setLaunchAtLogin(_ enabled: Bool) {
     let service = SMAppService.mainApp
     let status = service.status
@@ -152,18 +177,26 @@ final class AppSettings {
       default:
         break
       }
-      values.launchAtLogin = enabled
-      refreshLoginNotice()
+      refreshLoginPreference()
     } catch {
       loginNotice = enabled ? "Orbit couldn’t enable launching at login." : "Orbit couldn’t turn off launching at login."
     }
   }
 
-  func refreshLoginNotice() {
-    if stored.launchAtLogin && SMAppService.mainApp.status == .requiresApproval {
-      loginNotice = "Allow Orbit in System Settings under General → Login Items."
-    } else {
+  func refreshLoginPreference() {
+    // Registration changes only from an explicit toggle. Respect changes made in System Settings.
+    switch SMAppService.mainApp.status {
+    case .enabled:
+      values.launchAtLogin = true
       loginNotice = nil
+    case .requiresApproval:
+      values.launchAtLogin = true
+      loginNotice = "Allow Orbit in System Settings under General → Login Items."
+    case .notRegistered, .notFound:
+      values.launchAtLogin = false
+      loginNotice = nil
+    @unknown default:
+      break
     }
   }
 

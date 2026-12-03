@@ -9,7 +9,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
 
   func show(settings: AppSettings) {
     settings.refreshRuleStatuses()
-    settings.refreshLoginNotice()
+    settings.refreshLoginPreference()
     if window == nil {
       let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 580, height: 520),
@@ -78,6 +78,7 @@ private struct OrbitSettingsView: View {
       Section("Limits") {
         TextField("Unpinned items to keep", value: $settings.values.historyLimit, format: .number)
         TextField("Disk budget (MB)", value: $settings.values.diskBudgetMB, format: .number)
+          .help("Minimum \(AppSettings.Values.minimumDiskBudgetMB) MB.")
         Toggle("Expire older unpinned items", isOn: Binding(
           get: { settings.values.expireAfterDays != nil },
           set: { settings.values.expireAfterDays = $0 ? 30 : nil }

@@ -96,7 +96,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     guard let store else { return }
     settings.connect(store: store, hover: hover)
     settings.onHoverPreferenceChange = { [weak self] in self?.updateHoverPreference() }
-    settings.restoreLoginPreference()
+    settings.refreshLoginPreference()
     clearDispatcher = ClearHistoryDispatcher(
       store: store,
       confirm: { [weak self] confirmation in

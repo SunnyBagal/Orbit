@@ -52,6 +52,20 @@ enum SettingsAppProbe {
     let changedShortcut = KeyboardShortcuts.Shortcut(.x, modifiers: [.control, .shift])
     original.shortcut = changedShortcut
 
+    // Simulate a payload written before the dwell preference existed.
+    let key = "OrbitSettings"
+    guard let saved = defaults.data(forKey: key),
+          var earlier = try PropertyListSerialization.propertyList(from: saved, format: nil) as? [String: Any],
+          earlier.removeValue(forKey: "hoverDwellMilliseconds") != nil else {
+      throw Failure(message: "Could not prepare an older settings payload")
+    }
+    defaults.set(try PropertyListSerialization.data(fromPropertyList: earlier, format: .binary, options: 0), forKey: key)
+    let migrated = AppSettings(defaults: relaunchedDefaults, shortcutName: shortcutName)
+    var expected = original.values
+    expected.hoverDwellMilliseconds = 200
+    try require(migrated.values == expected, "A missing key reset previously saved settings")
+    defaults.set(saved, forKey: key)
+
     let relaunched = AppSettings(defaults: relaunchedDefaults, shortcutName: KeyboardShortcuts.Name(identifier))
     try require(relaunched.values == original.values, "Settings failed to round-trip")
     try require(!relaunched.hoverOnNotchedDisplay && relaunched.hoverOnUnnotchedDisplay, "Hover overrides failed to round-trip")
@@ -87,9 +101,11 @@ enum SettingsAppProbe {
                 "Paste default or explicit modifiers resolved incorrectly")
 
     relaunched.values.historyLimit = 10
+    relaunched.values.diskBudgetMB = 1
     relaunched.values.excludeFromBackup = true
     relaunched.values.hoverDwellMilliseconds = 540
-    try require(store.settings.historyLimit == 100 && store.settings.excludeFromBackup &&
+    try require(store.settings.historyLimit == 100 && store.settings.diskBudgetBytes == 100_000_000 &&
+                store.settings.excludeFromBackup &&
                 store.settings.paused && store.settings.ignoreNextCopy,
                 "Live changes or history bounds did not reach ClipStore")
     try require(try directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true,
