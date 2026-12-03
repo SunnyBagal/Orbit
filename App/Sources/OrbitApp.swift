@@ -16,8 +16,17 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private let log = Logger(subsystem: "com.sunnybagal.orbit", category: "app")
-  private let signposter = OSSignposter(subsystem: "com.sunnybagal.orbit", category: "performance")
-  private let searchSignposter = OSSignposter(subsystem: "com.sunnybagal.orbit", category: "performance")
+  private let signposter = OSSignposter(
+    subsystem: PerformanceSignposts.subsystem,
+    category: PerformanceSignposts.category
+  )
+  private lazy var perfSignposts = PerformanceSignpostCoordinator(
+    sink: OSSignpostPerformanceSink(signposter: signposter)
+  )
+  private let searchSignposter = OSSignposter(
+    subsystem: PerformanceSignposts.subsystem,
+    category: PerformanceSignposts.category
+  )
   private enum PanelMode { case hover, keyboard }
   private var panelMode: PanelMode?
   private var statusItem: NSStatusItem?
@@ -252,11 +261,21 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       if activePanel == .images { imageGrid?.moveSelection(by: 1) }
       else { textList?.moveSelection(by: 1) }
     } else if let screen = screenUnderPointer {
-      open(.keyboard, in: NotchGeometry(screen: screen))
+      let interval = perfSignposts.beginHotkeyOpenIfNeeded(
+        panelIsOpen: isOpen,
+        isHoverMode: panelMode == .hover,
+        hasScreen: true
+      )
+      open(.keyboard, in: NotchGeometry(screen: screen), hotkeyInterval: interval)
     }
   }
 
-  private func open(_ mode: PanelMode, in geometry: NotchGeometry, hoverInterval: OSSignpostIntervalState? = nil) {
+  private func open(
+    _ mode: PanelMode,
+    in geometry: NotchGeometry,
+    hoverInterval: OSSignpostIntervalState? = nil,
+    hotkeyInterval: OSSignpostIntervalState? = nil
+  ) {
     capture?.captureNow()  // a copy made just before the hotkey is captured now, not at the next poll
     panelMode = mode
     panelGeometry = geometry
@@ -271,6 +290,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if mode == .keyboard { enterKeyboardMode() }
     else { searchPill?.show(in: geometry, keyboard: false) }
     if let hoverInterval { signposter.endInterval("HoverPanelsVisible", hoverInterval) }
+    perfSignposts.endHotkeyOpen(hotkeyInterval)
     imageGrid?.panelDidAppear(waitingForHistory: !historyApplied)
   }
 
@@ -518,8 +538,17 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private func paste(_ id: ItemID, mode: WriteMode) {
     guard let store else { return }
-    close()
-    let result = Paster.paste(id, mode: mode, store: store)
+    let result = perfSignposts.measurePaste {
+      close()
+      let result = Paster.paste(id, mode: mode, store: store)
+      let outcome: PerformanceSignposts.PasteOutcome = switch result {
+      case .pasted: .posted
+      case .copiedOnly: .copiedOnly
+      case .copiedOnlyWithHint: .copiedOnlyMissingAccessibility
+      case .failed: .failed
+      }
+      return (result, outcome)
+    }
     if case .copiedOnlyWithHint = result {
       NSSound.beep()  // placeholder for the "Copied. Press ⌘V to paste" hint (A020)
     }
@@ -684,6 +713,36 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if let expandedHoverWindow {
       expandedHoverWindow.window.setFrame(expandedHoverWindow.notch, display: false)
       self.expandedHoverWindow = nil
+    }
+  }
+}
+
+private struct OSSignpostPerformanceSink: PerformanceSignpostSink {
+  let signposter: OSSignposter
+
+  func begin(_ name: PerformanceSignposts.IntervalName) -> OSSignpostIntervalState {
+    let id = signposter.makeSignpostID()
+    switch name {
+    case .hotkeyPanelsVisible: return signposter.beginInterval("HotkeyPanelsVisible", id: id)
+    case .hoverPanelsVisible: return signposter.beginInterval("HoverPanelsVisible", id: id)
+    case .pastePosted: return signposter.beginInterval("PastePosted", id: id)
+    }
+  }
+
+  func end(_ name: PerformanceSignposts.IntervalName, _ token: OSSignpostIntervalState, message: String?) {
+    switch (name, message) {
+    case (.hotkeyPanelsVisible, nil):
+      signposter.endInterval("HotkeyPanelsVisible", token)
+    case (.hotkeyPanelsVisible, let msg?):
+      signposter.endInterval("HotkeyPanelsVisible", token, "\(msg, privacy: .public)")
+    case (.hoverPanelsVisible, nil):
+      signposter.endInterval("HoverPanelsVisible", token)
+    case (.hoverPanelsVisible, let msg?):
+      signposter.endInterval("HoverPanelsVisible", token, "\(msg, privacy: .public)")
+    case (.pastePosted, nil):
+      signposter.endInterval("PastePosted", token)
+    case (.pastePosted, let msg?):
+      signposter.endInterval("PastePosted", token, "\(msg, privacy: .public)")
     }
   }
 }
