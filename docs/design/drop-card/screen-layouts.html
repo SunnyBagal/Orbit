@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit v1.1 — Drop Card on Notch &amp; Non-Notch Screens (D001–D004)</title>
+<style>
+  :root {
+    --menubar-h: 34px;
+    --notch-w: 200px;
+    --red-panel: #EE5B53;
+    --blue-panel: #62A4F5;
+    --success: #16A34A;
+    --success-ink: #14532D;
+    --reject: #DC2626;
+    --reject-ink: #991B1B;
+    --muted-ink: #4B5563;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    background: #111318;
+    color: #e8ecf2;
+    padding: 22px 18px 40px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .header {
+    width: 1120px;
+    max-width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .header h1 { margin: 0 0 4px; font-size: 18px; font-weight: 650; }
+  .header p { margin: 0; font-size: 12.5px; color: #9aa3b2; }
+
+  .controls {
+    width: 1120px;
+    max-width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    background: #171a22;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 14px;
+    padding: 12px 14px;
+  }
+  .control-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .control-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: #9aa3b2;
+    min-width: 78px;
+  }
+  .pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .pills button {
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: #202532;
+    color: #d4dce8;
+    font-size: 12px;
+    font-weight: 550;
+    padding: 5px 11px;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .pills button.active {
+    background: #ffffff;
+    color: #000000;
+    border-color: #ffffff;
+  }
+
+  /* Simulated macOS screen */
+  .screen {
+    position: relative;
+    width: 1120px;
+    max-width: 100%;
+    height: 460px;
+    border-radius: 18px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background:
+      radial-gradient(760px 400px at 24% 88%, rgba(65, 114, 159, 0.34), transparent 60%),
+      radial-gradient(620px 360px at 78% 72%, rgba(162, 86, 86, 0.28), transparent 60%),
+      linear-gradient(180deg, #21252e 0%, #151920 100%);
+    box-shadow: 0 26px 72px rgba(0, 0, 0, 0.52);
+  }
+  .screen[data-wallpaper="light"] {
+    border-color: rgba(0, 0, 0, 0.16);
+    background:
+      radial-gradient(760px 400px at 24% 88%, rgba(125, 179, 245, 0.34), transparent 60%),
+      radial-gradient(620px 360px at 78% 72%, rgba(244, 168, 154, 0.30), transparent 60%),
+      linear-gradient(180deg, #e7edf5 0%, #d4deec 100%);
+  }
+
+  .menubar {
+    position: relative;
+    z-index: 5;
+    height: var(--menubar-h);
+    background: rgba(12, 14, 18, 0.86);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 18px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.9);
+  }
+  .screen[data-wallpaper="light"] .menubar {
+    background: rgba(246, 248, 252, 0.86);
+    color: rgba(0, 0, 0, 0.88);
+    border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  }
+  .menubar-left, .menubar-right { display: flex; align-items: center; gap: 15px; }
+  .menubar-brand { font-weight: 700; }
+
+  /* Physical notch (hidden on non-notch screens) */
+  .notch {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    transform: translateX(-50%);
+    width: var(--notch-w);
+    height: var(--menubar-h);
+    background: #000000;
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 12px;
+    z-index: 22;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .notch-camera {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #2f455f, #090b0f 72%);
+  }
+  .screen[data-screen="non-notch"] .notch { display: none; }
+
+  /* Subtle notch highlight (notch screen) */
+  .notch-rim {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    transform: translateX(-50%);
+    width: calc(var(--notch-w) + 6px);
+    height: calc(var(--menubar-h) + 3px);
+    border-bottom-left-radius: 15px;
+    border-bottom-right-radius: 15px;
+    border: 2px solid rgba(255, 255, 255, 0.56);
+    border-top: 0;
+    box-shadow: 0 4px 16px rgba(98, 164, 245, 0.28);
+    z-index: 20;
+    pointer-events: none;
+  }
+  .screen[data-wallpaper="light"] .notch-rim {
+    border-color: rgba(37, 99, 235, 0.55);
+  }
+  .screen[data-screen="non-notch"] .notch-rim { display: none; }
+
+  /* Subtle top-centre menu-bar highlight (non-notch screen) */
+  .non-notch-bar {
+    display: none;
+    position: absolute;
+    left: 50%;
+    top: var(--menubar-h);
+    transform: translateX(-50%);
+    width: var(--notch-w);
+    height: 6px;
+    border-bottom-left-radius: 99px;
+    border-bottom-right-radius: 99px;
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.16));
+    box-shadow: 0 4px 14px rgba(98, 164, 245, 0.32);
+    z-index: 20;
+    pointer-events: none;
+  }
+  .screen[data-wallpaper="light"] .non-notch-bar {
+    background: linear-gradient(90deg, rgba(37, 99, 235, 0.2), rgba(37, 99, 235, 0.76), rgba(37, 99, 235, 0.2));
+  }
+  .screen[data-screen="non-notch"] .non-notch-bar { display: block; }
+
+  /* Drop card anchored directly under notch / top-centre 200 pt zone */
+  .drop-anchor {
+    position: absolute;
+    left: 50%;
+    top: calc(var(--menubar-h) + 8px);
+    transform: translateX(-50%);
+    z-index: 25;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+  .screen[data-state="nearing"] .drop-anchor { display: none; }
+
+  .drop-card {
+    width: 280px;
+    height: 180px;
+    border-radius: 20px;
+    background: #ffffff;
+    padding: 12px;
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.14);
+    display: flex;
+  }
+  .drop-inner {
+    flex: 1;
+    border-radius: 13px;
+    background-color: #f7f8fa;
+    background-image: radial-gradient(rgba(0, 0, 0, 0.14) 1px, transparent 1px);
+    background-size: 12px 12px;
+    border: 2px dashed rgba(0, 0, 0, 0.26);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    text-align: center;
+    padding: 12px 14px;
+  }
+  .drop-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 11px;
+    background: #ffffff;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #111827;
+    transition: transform 140ms ease;
+  }
+  .drop-icon svg { width: 20px; height: 20px; }
+  .drop-title { font-size: 13.5px; font-weight: 700; color: #000000; }
+  .drop-sub { font-size: 11px; font-weight: 500; color: var(--muted-ink); }
+
+  /* State variants */
+  .screen[data-state="hover-image"] .drop-inner {
+    border: 2px solid var(--red-panel);
+    background-color: #fff6f5;
+    background-image: radial-gradient(rgba(238, 91, 83, 0.22) 1px, transparent 1px);
+  }
+  .screen[data-state="hover-image"] .drop-icon {
+    transform: scale(1.12);
+    border-color: rgba(238, 91, 83, 0.45);
+    color: #b91c1c;
+    box-shadow: 0 6px 14px rgba(238, 91, 83, 0.22);
+  }
+  .screen[data-state="hover-text"] .drop-inner,
+  .screen[data-state="hover-file"] .drop-inner,
+  .screen[data-state="hover-url"] .drop-inner {
+    border: 2px solid var(--blue-panel);
+    background-color: #f4f9ff;
+    background-image: radial-gradient(rgba(98, 164, 245, 0.24) 1px, transparent 1px);
+  }
+  .screen[data-state="hover-text"] .drop-icon,
+  .screen[data-state="hover-file"] .drop-icon,
+  .screen[data-state="hover-url"] .drop-icon {
+    transform: scale(1.12);
+    border-color: rgba(98, 164, 245, 0.55);
+    color: #1d4ed8;
+    box-shadow: 0 6px 14px rgba(98, 164, 245, 0.24);
+  }
+  .screen[data-state="dropped"] .drop-inner {
+    border: 2px solid var(--success);
+    background-color: #f0fdf4;
+    background-image: radial-gradient(rgba(22, 163, 74, 0.18) 1px, transparent 1px);
+  }
+  .screen[data-state="dropped"] .drop-icon {
+    background: var(--success);
+    border-color: var(--success);
+    color: #ffffff;
+  }
+  .screen[data-state="dropped"] .drop-sub { color: var(--success-ink); }
+
+  .screen[data-state="rejected-size"] .drop-inner,
+  .screen[data-state="rejected-type"] .drop-inner {
+    border: 2px solid var(--reject);
+    background-color: #fef2f2;
+    background-image: radial-gradient(rgba(220, 38, 38, 0.18) 1px, transparent 1px);
+  }
+  .screen[data-state="rejected-size"] .drop-icon,
+  .screen[data-state="rejected-type"] .drop-icon {
+    background: #fee2e2;
+    border-color: rgba(220, 38, 38, 0.4);
+    color: var(--reject-ink);
+  }
+  .screen[data-state="rejected-size"] .drop-title,
+  .screen[data-state="rejected-type"] .drop-title,
+  .screen[data-state="rejected-size"] .drop-sub,
+  .screen[data-state="rejected-type"] .drop-sub {
+    color: var(--reject-ink);
+  }
+  .screen[data-state="rejected-size"] .drop-sub,
+  .screen[data-state="rejected-type"] .drop-sub {
+    font-weight: 600;
+  }
+
+  /* Dim ghost outlines showing where the v1 panels sit for geometry context (panels stay closed during drop) */
+  .panel-ghost {
+    position: absolute;
+    top: var(--menubar-h);
+    width: 440px;
+    height: 360px;
+    border-radius: 20px;
+    border: 1.5px dashed rgba(255, 255, 255, 0.14);
+    pointer-events: none;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: 12px;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.36);
+  }
+  .screen[data-wallpaper="light"] .panel-ghost {
+    border-color: rgba(0, 0, 0, 0.14);
+    color: rgba(0, 0, 0, 0.42);
+  }
+  .panel-ghost.left { right: calc(50% + 100px); }
+  .panel-ghost.right { left: calc(50% + 100px); }
+
+  .status-caption {
+    position: absolute;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    max-width: 92%;
+    background: rgba(0, 0, 0, 0.62);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #eef2f7;
+    font-size: 12px;
+    padding: 7px 14px;
+    border-radius: 10px;
+    text-align: center;
+  }
+  .screen[data-wallpaper="light"] .status-caption {
+    background: rgba(255, 255, 255, 0.9);
+    border-color: rgba(0, 0, 0, 0.14);
+    color: #111827;
+  }
+</style>
+</head>
+<body>
+  <header class="header">
+    <div>
+      <h1>Orbit v1.1 — Interactive Notch vs Non-Notch Screen Layouts</h1>
+      <p>SPEC.md lines 160–163, 240, 285–300 · Features D001–D004 · Inspect every drop state on both screen types</p>
+    </div>
+  </header>
+
+  <section class="controls" aria-label="Mockup controls">
+    <div class="control-row">
+      <span class="control-label">Screen</span>
+      <div class="pills" data-group="screen">
+        <button class="active" data-value="notch">Notch (MacBook)</button>
+        <button data-value="non-notch">Non-notch (External Display)</button>
+      </div>
+      <span class="control-label" style="margin-left:14px">Wallpaper</span>
+      <div class="pills" data-group="wallpaper">
+        <button class="active" data-value="dark">Dark</button>
+        <button data-value="light">Light</button>
+      </div>
+    </div>
+    <div class="control-row">
+      <span class="control-label">State</span>
+      <div class="pills" data-group="state">
+        <button data-value="nearing">1. Nearing (highlight)</button>
+        <button data-value="idle">2. Idle card</button>
+        <button class="active" data-value="hover-image">3. Hover: Image</button>
+        <button data-value="hover-text">3. Hover: Text</button>
+        <button data-value="hover-file">3. Hover: File</button>
+        <button data-value="hover-url">3. Hover: URL</button>
+        <button data-value="dropped">4. Dropped (✓)</button>
+        <button data-value="rejected-size">5. Rejected (50 MB)</button>
+        <button data-value="rejected-type">5. Rejected (Type)</button>
+      </div>
+    </div>
+  </section>
+
+  <main class="screen" id="screen" data-screen="notch" data-wallpaper="dark" data-state="hover-image">
+    <div class="menubar">
+      <div class="menubar-left">
+        <span class="menubar-brand">Safari</span>
+        <span>File</span>
+        <span>Edit</span>
+        <span>View</span>
+      </div>
+      <div class="menubar-right">
+        <span>◌ Orbit</span>
+        <span>100%</span>
+        <span>Thu 12:00</span>
+      </div>
+    </div>
+
+    <div class="notch-rim" aria-hidden="true"></div>
+    <div class="notch" aria-hidden="true"><div class="notch-camera"></div></div>
+    <div class="non-notch-bar" aria-hidden="true"></div>
+
+    <div class="panel-ghost left">Images panel footprint (440×360 pt — closed during drag)</div>
+    <div class="panel-ghost right">Text panel footprint (440×360 pt — closed during drag)</div>
+
+    <div class="drop-anchor">
+      <div class="drop-card">
+        <div class="drop-inner">
+          <div class="drop-icon" id="card-icon" aria-hidden="true"></div>
+          <div class="drop-title" id="card-title">Drop to save image</div>
+          <div class="drop-sub" id="card-sub">PNG, JPEG, HEIC, GIF up to 50 MB</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="status-caption" id="status-caption"></div>
+  </main>
+
+<script>
+  const ICONS = {
+    upload: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>',
+    image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5-8 8"/></svg>',
+    text: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14"/><path d="M5 12h14"/><path d="M5 17h9"/></svg>',
+    file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
+    url: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11 4.93"/><path d="M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 0 0 7.07 7.07L13 19.07"/></svg>',
+    check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>',
+    warn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16h.01"/></svg>',
+    block: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6"/><path d="M9 9l6 6"/></svg>',
+  };
+
+  const STATES = {
+    nearing: {
+      icon: ICONS.upload,
+      title: '',
+      sub: '',
+      caption: 'State 1 (D001, SPEC:285–286, 295): Subtle highlight only while dragging. Card stays closed; drag pasteboard contents are NOT read.',
+    },
+    idle: {
+      icon: ICONS.upload,
+      title: 'Drop to save',
+      sub: 'Saves to Orbit · clipboard unchanged',
+      caption: 'State 2 (D002, SPEC:287–296): Card (280×180 pt) appears under notch / top centre with dashed border and dotted grid; no browse link.',
+    },
+    'hover-image': {
+      icon: ICONS.image,
+      title: 'Drop to save image',
+      sub: 'PNG, JPEG, HEIC, GIF up to 50 MB',
+      caption: 'State 3 — Image (D002, SPEC:290, 297): Solid red border (#EE5B53) matching Images panel, icon scales 1.12×.',
+    },
+    'hover-text': {
+      icon: ICONS.text,
+      title: 'Drop to save text',
+      sub: 'Plain or formatted text · up to 50 MB',
+      caption: 'State 3 — Text (D002, SPEC:291, 297): Solid blue border (#62A4F5) matching Text panel, icon scales 1.12×.',
+    },
+    'hover-file': {
+      icon: ICONS.file,
+      title: 'Drop to save file',
+      sub: 'Saved as file reference · Text panel',
+      caption: 'State 3 — File (D002, SPEC:292, 297): Solid blue border (#62A4F5), file reference routes to Text panel.',
+    },
+    'hover-url': {
+      icon: ICONS.url,
+      title: 'Drop to save URL',
+      sub: 'Web link · saved to Text panel',
+      caption: 'State 3 — URL (D002, SPEC:161, 297): Solid blue border (#62A4F5), web link routes to Text panel.',
+    },
+    dropped: {
+      icon: ICONS.check,
+      title: 'Saved to Orbit',
+      sub: 'Clipboard unchanged',
+      caption: 'State 4 (D003, SPEC:162, 298, 300): Checkmark shown ~0.6 s, card collapses, item tops its panel; system clipboard untouched.',
+    },
+    'rejected-size': {
+      icon: ICONS.warn,
+      title: "Couldn't save drop",
+      sub: 'Too large: max 50 MB',
+      caption: 'State 5 — Over cap (D004, SPEC:163, 198, 299): Solid rejection border + reason in subtitle; nothing saved.',
+    },
+    'rejected-type': {
+      icon: ICONS.block,
+      title: "Couldn't save drop",
+      sub: 'Unsupported item type',
+      caption: 'State 5 — Unsupported (D004, SPEC:163, 299): Solid rejection border + reason in subtitle; nothing saved.',
+    },
+  };
+
+  const screen = document.getElementById('screen');
+  const iconEl = document.getElementById('card-icon');
+  const titleEl = document.getElementById('card-title');
+  const subEl = document.getElementById('card-sub');
+  const captionEl = document.getElementById('status-caption');
+
+  function render() {
+    const stateKey = screen.dataset.state;
+    const cfg = STATES[stateKey];
+    iconEl.innerHTML = cfg.icon;
+    titleEl.textContent = cfg.title;
+    subEl.textContent = cfg.sub;
+    const screenNote = screen.dataset.screen === 'notch'
+      ? '[Notch screen — auxiliaryTopLeftArea/RightArea]'
+      : '[Non-notch screen — 200 pt top-centre virtual notch]';
+    captionEl.textContent = `${screenNote} ${cfg.caption}`;
+  }
+
+  document.querySelectorAll('.pills').forEach((group) => {
+    const prop = group.dataset.group;
+    group.querySelectorAll('button').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        screen.dataset[prop] = btn.dataset.value;
+        group.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
+        render();
+      });
+    });
+  });
+
+  render();
+</script>
+</body>
+</html>

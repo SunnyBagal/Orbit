@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit v1.1 — Subtle Notch Highlight While Dragging (D001)</title>
+<style>
+  :root {
+    --menubar-h: 34px;
+    --notch-w: 200px;
+    --bg-page: #111318;
+    --fg-page: #e8ecf2;
+    --muted: #9aa3b2;
+    --accent-blue: #62A4F5;
+    --accent-red: #EE5B53;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    background: var(--bg-page);
+    color: var(--fg-page);
+    padding: 24px 20px 44px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 20px;
+  }
+
+  .header {
+    width: 1120px;
+    max-width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .header h1 { margin: 0 0 4px; font-size: 18px; font-weight: 650; }
+  .header p { margin: 0; font-size: 12.5px; color: var(--muted); }
+
+  .toolbar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .toggle-group {
+    display: inline-flex;
+    background: #1b1f29;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 9px;
+    padding: 3px;
+    gap: 3px;
+  }
+  .toggle-group button {
+    border: 0;
+    background: transparent;
+    color: #c5cdd9;
+    font-size: 12px;
+    font-weight: 550;
+    padding: 5px 11px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .toggle-group button.active {
+    background: #ffffff;
+    color: #000000;
+  }
+
+  .grid {
+    width: 1120px;
+    max-width: 100%;
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 22px;
+  }
+
+  .case-card {
+    background: #171a22;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 16px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .case-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .case-title { font-size: 14px; font-weight: 650; }
+  .case-ref {
+    font-size: 11.5px;
+    color: var(--muted);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+
+  .display {
+    position: relative;
+    width: 100%;
+    height: 250px;
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background:
+      radial-gradient(640px 300px at 22% 92%, rgba(65, 114, 159, 0.36), transparent 60%),
+      radial-gradient(540px 280px at 80% 78%, rgba(162, 86, 86, 0.28), transparent 60%),
+      linear-gradient(180deg, #212631 0%, #151921 100%);
+  }
+  body[data-wallpaper="light"] .display {
+    border-color: rgba(0, 0, 0, 0.16);
+    background:
+      radial-gradient(680px 320px at 24% 88%, rgba(125, 179, 245, 0.35), transparent 62%),
+      radial-gradient(560px 280px at 78% 72%, rgba(244, 168, 154, 0.32), transparent 60%),
+      linear-gradient(180deg, #e7edf5 0%, #d4deec 100%);
+  }
+
+  .menubar {
+    position: relative;
+    z-index: 5;
+    height: var(--menubar-h);
+    background: rgba(14, 16, 22, 0.84);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 18px;
+    font-size: 12px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.9);
+  }
+  body[data-wallpaper="light"] .menubar {
+    background: rgba(246, 248, 252, 0.84);
+    color: rgba(0, 0, 0, 0.88);
+    border-bottom: 1px solid rgba(0, 0, 0, 0.08);
+  }
+  .menubar-left, .menubar-right { display: flex; align-items: center; gap: 14px; }
+  .menubar-brand { font-weight: 700; }
+
+  /* Physical MacBook notch housing */
+  .notch {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    transform: translateX(-50%);
+    width: var(--notch-w);
+    height: var(--menubar-h);
+    background: #000000;
+    border-bottom-left-radius: 12px;
+    border-bottom-right-radius: 12px;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .notch-camera {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #2f455f, #090b0f 72%);
+  }
+
+  /* Subtle notch highlight (D001): quiet luminous rim + faint under-glow, no open panels */
+  .notch-highlight-rim {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    transform: translateX(-50%);
+    width: calc(var(--notch-w) + 6px);
+    height: calc(var(--menubar-h) + 3px);
+    border-bottom-left-radius: 15px;
+    border-bottom-right-radius: 15px;
+    border: 2px solid rgba(255, 255, 255, 0.58);
+    border-top: 0;
+    box-shadow:
+      0 4px 16px rgba(98, 164, 245, 0.28),
+      0 2px 8px rgba(255, 255, 255, 0.22);
+    z-index: 18;
+    pointer-events: none;
+  }
+  body[data-wallpaper="light"] .notch-highlight-rim {
+    border-color: rgba(37, 99, 235, 0.55);
+    box-shadow:
+      0 4px 16px rgba(37, 99, 235, 0.22),
+      0 1px 6px rgba(0, 0, 0, 0.12);
+  }
+
+  /* Non-notch screen: top-centre subtle target pill along the menu-bar bottom edge */
+  .non-notch-highlight {
+    position: absolute;
+    left: 50%;
+    top: var(--menubar-h);
+    transform: translateX(-50%);
+    width: var(--notch-w);
+    height: 6px;
+    border-bottom-left-radius: 99px;
+    border-bottom-right-radius: 99px;
+    background: linear-gradient(90deg, rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.18));
+    box-shadow: 0 4px 14px rgba(98, 164, 245, 0.34);
+    z-index: 18;
+    pointer-events: none;
+  }
+  body[data-wallpaper="light"] .non-notch-highlight {
+    background: linear-gradient(90deg, rgba(37, 99, 235, 0.22), rgba(37, 99, 235, 0.78), rgba(37, 99, 235, 0.22));
+    box-shadow: 0 4px 14px rgba(37, 99, 235, 0.22);
+  }
+  .non-notch-zone-label {
+    position: absolute;
+    left: 50%;
+    top: 48px;
+    transform: translateX(-50%);
+    font-size: 11px;
+    font-weight: 550;
+    color: rgba(255, 255, 255, 0.72);
+    background: rgba(0, 0, 0, 0.42);
+    padding: 3px 10px;
+    border-radius: 99px;
+    white-space: nowrap;
+  }
+  body[data-wallpaper="light"] .non-notch-zone-label {
+    color: rgba(0, 0, 0, 0.75);
+    background: rgba(255, 255, 255, 0.72);
+  }
+
+  /* Simulated background app window + active drag ghost */
+  .app-window {
+    position: absolute;
+    left: 64px;
+    bottom: -14px;
+    width: 390px;
+    height: 155px;
+    border-radius: 12px 12px 0 0;
+    background: rgba(28, 32, 42, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    padding: 12px 14px;
+    color: rgba(255, 255, 255, 0.75);
+    font-size: 12px;
+  }
+  body[data-wallpaper="light"] .app-window {
+    background: rgba(255, 255, 255, 0.86);
+    border-color: rgba(0, 0, 0, 0.12);
+    color: rgba(0, 0, 0, 0.72);
+  }
+  .traffic-lights {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .dot { width: 10px; height: 10px; border-radius: 50%; }
+  .dot.r { background: #ff5f57; }
+  .dot.y { background: #febc2e; }
+  .dot.g { background: #28c840; }
+
+  .drag-ghost {
+    position: absolute;
+    left: 260px;
+    top: 126px;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 11px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.92);
+    color: #000000;
+    font-size: 12px;
+    font-weight: 600;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.32);
+    transform: rotate(-2deg);
+    z-index: 15;
+  }
+  .drag-cursor {
+    position: absolute;
+    right: -12px;
+    bottom: -14px;
+    width: 18px;
+    height: 18px;
+  }
+  .drag-arrow {
+    position: absolute;
+    left: 368px;
+    top: 56px;
+    width: 150px;
+    height: 82px;
+    pointer-events: none;
+    z-index: 14;
+  }
+
+  .privacy-pill {
+    position: absolute;
+    right: 16px;
+    bottom: 14px;
+    font-size: 11px;
+    font-weight: 550;
+    padding: 5px 10px;
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.56);
+    color: rgba(255, 255, 255, 0.86);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+  }
+  body[data-wallpaper="light"] .privacy-pill {
+    background: rgba(255, 255, 255, 0.88);
+    color: #111827;
+    border-color: rgba(0, 0, 0, 0.12);
+  }
+
+  .notes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 10px;
+    font-size: 12px;
+    color: #cbd3df;
+  }
+  .note {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    padding: 10px 12px;
+    line-height: 1.45;
+  }
+  .note strong { color: #ffffff; }
+</style>
+</head>
+<body data-wallpaper="dark">
+  <div class="header">
+    <div>
+      <h1>Orbit v1.1 — Subtle Notch Highlight While Dragging (State 1)</h1>
+      <p>SPEC.md lines 160, 285–286, 295 · Features D001 · Placeholder content only · No UI panels open during drag</p>
+    </div>
+    <div class="toolbar">
+      <div class="toggle-group" role="group" aria-label="Wallpaper">
+        <button class="active" data-set-wallpaper="dark">Dark Wallpaper</button>
+        <button data-set-wallpaper="light">Light Wallpaper</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid">
+    <!-- Case 1: Notch screen -->
+    <section class="case-card">
+      <div class="case-head">
+        <div class="case-title">1A. MacBook Screen With Notch — Subtle Rim &amp; Under-Glow</div>
+        <div class="case-ref">D001 · SPEC:160, 285–286, 295 · NotchGeometry (auxiliaryTopLeftArea / auxiliaryTopRightArea)</div>
+      </div>
+
+      <div class="display">
+        <div class="menubar">
+          <div class="menubar-left">
+            <span class="menubar-brand">Finder</span>
+            <span>File</span>
+            <span>Edit</span>
+            <span>View</span>
+          </div>
+          <div class="menubar-right">
+            <span>◌ Orbit</span>
+            <span>100%</span>
+            <span>Thu 12:00</span>
+          </div>
+        </div>
+
+        <div class="notch-highlight-rim" aria-hidden="true"></div>
+        <div class="notch" aria-label="MacBook notch with subtle drag highlight">
+          <div class="notch-camera"></div>
+        </div>
+
+        <div class="app-window">
+          <div class="traffic-lights"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div>
+          <div>Placeholder document — user begins dragging a sample image or text snippet across the desktop.</div>
+        </div>
+
+        <div class="drag-ghost">
+          <span>🖼</span>
+          <span>sample-diagram.png</span>
+          <svg class="drag-cursor" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M3 2L3 16L7 12.5L10.5 18L12.7 16.8L9.2 11.4L14.5 11.4L3 2Z" fill="#000" stroke="#fff" stroke-width="1.4"/>
+          </svg>
+        </div>
+
+        <svg class="drag-arrow" viewBox="0 0 150 82" fill="none" aria-hidden="true">
+          <path d="M8 74 C 46 42, 92 26, 140 8" stroke="rgba(255,255,255,0.48)" stroke-width="1.6" stroke-dasharray="4 4"/>
+          <path d="M132 5 L142 7 L137 16" stroke="rgba(255,255,255,0.48)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+
+        <div class="privacy-pill">Privacy (D001): drag pasteboard contents NOT read — changeCount / proximity only</div>
+      </div>
+
+      <div class="notes">
+        <div class="note"><strong>Trigger:</strong> Global <code>leftMouseDragged</code> monitor active <em>only during drags</em> watches the drag pasteboard <code>changeCount</code> (fallback: drag nearing notch). Zero idle overhead when not dragging.</div>
+        <div class="note"><strong>Visual restraint:</strong> A quiet 2 pt luminous rim hugs the bottom and sides of the notch housing. Neither the drop card nor the red/blue history panels open until the pointer reaches the notch.</div>
+      </div>
+    </section>
+
+    <!-- Case 2: Non-notch screen -->
+    <section class="case-card">
+      <div class="case-head">
+        <div class="case-title">1B. External Display Without Notch — Top-Centre Menu-Bar Highlight</div>
+        <div class="case-ref">D001 · SPEC:240, 285, 295 · NotchGeometry fallback (200 pt virtual notch at top centre)</div>
+      </div>
+
+      <div class="display">
+        <div class="menubar">
+          <div class="menubar-left">
+            <span class="menubar-brand">Finder</span>
+            <span>File</span>
+            <span>Edit</span>
+            <span>View</span>
+          </div>
+          <div class="menubar-right">
+            <span>◌ Orbit</span>
+            <span>Thu 12:00</span>
+          </div>
+        </div>
+
+        <div class="non-notch-highlight" aria-hidden="true"></div>
+        <div class="non-notch-zone-label">200 pt top-centre drop zone (no physical notch)</div>
+
+        <div class="app-window">
+          <div class="traffic-lights"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div>
+          <div>External display — same 200 pt top-centre anchor from <code>NotchGeometry</code>, highlighted along the bottom edge of the menu bar without drawing a fake black notch.</div>
+        </div>
+
+        <div class="drag-ghost">
+          <span>📄</span>
+          <span>release-notes.md</span>
+          <svg class="drag-cursor" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M3 2L3 16L7 12.5L10.5 18L12.7 16.8L9.2 11.4L14.5 11.4L3 2Z" fill="#000" stroke="#fff" stroke-width="1.4"/>
+          </svg>
+        </div>
+
+        <svg class="drag-arrow" viewBox="0 0 150 82" fill="none" aria-hidden="true">
+          <path d="M8 74 C 46 42, 92 26, 140 8" stroke="rgba(255,255,255,0.48)" stroke-width="1.6" stroke-dasharray="4 4"/>
+          <path d="M132 5 L142 7 L137 16" stroke="rgba(255,255,255,0.48)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+
+        <div class="privacy-pill">Same behaviour on non-notch screens: highlight only until drag reaches top centre</div>
+      </div>
+    </section>
+  </div>
+
+<script>
+  document.querySelectorAll('[data-set-wallpaper]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.body.setAttribute('data-wallpaper', btn.dataset.setWallpaper);
+      document.querySelectorAll('[data-set-wallpaper]').forEach((b) => b.classList.toggle('active', b === btn));
+    });
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orbit v1.1 — Drop Card States Contact Sheet (D002–D004)</title>
+<style>
+  :root {
+    --red-panel: #EE5B53;      /* Orbit Images panel fill (PanelPalette.imagesFill) */
+    --blue-panel: #62A4F5;     /* Orbit Text panel fill (PanelPalette.textFill) */
+    --success: #16A34A;
+    --success-ink: #14532D;
+    --reject: #DC2626;
+    --reject-ink: #991B1B;
+    --ink: #000000;
+    --muted-ink: #4B5563;      /* WCAG CR vs #F7F8FA = 7.07:1 (>= 4.5:1) */
+    --page-bg: #111318;
+    --card-shell-bg: #171a22;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+    background: var(--page-bg);
+    color: #e8ecf2;
+    padding: 24px 20px 48px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 22px;
+  }
+
+  .header {
+    width: 1120px;
+    max-width: 100%;
+  }
+  .header h1 { margin: 0 0 6px; font-size: 19px; font-weight: 650; }
+  .header p { margin: 0; font-size: 12.5px; color: #9aa3b2; line-height: 1.5; }
+
+  .section-label {
+    width: 1120px;
+    max-width: 100%;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: #9aa3b2;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    padding-bottom: 6px;
+    margin-top: 4px;
+  }
+
+  .sheet {
+    width: 1120px;
+    max-width: 100%;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    gap: 18px;
+  }
+
+  .specimen {
+    background: var(--card-shell-bg);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 16px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+  }
+  .specimen-head {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .specimen-title { font-size: 13px; font-weight: 650; color: #ffffff; }
+  .specimen-tag {
+    font-size: 10.5px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: #9aa3b2;
+  }
+
+  /* True-scale 280x180 pt Drop Card (SPEC.md:287-293) */
+  .stage {
+    width: 100%;
+    padding: 20px 10px;
+    border-radius: 12px;
+    background:
+      radial-gradient(280px 160px at 30% 80%, rgba(98, 164, 245, 0.2), transparent 65%),
+      radial-gradient(240px 160px at 78% 25%, rgba(238, 91, 83, 0.16), transparent 65%),
+      #202531;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+  }
+
+  .drop-card {
+    width: 280px;
+    height: 180px;
+    border-radius: 20px;
+    background: #ffffff;
+    padding: 12px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.34), 0 2px 6px rgba(0, 0, 0, 0.14);
+    display: flex;
+  }
+
+  .drop-inner {
+    flex: 1;
+    border-radius: 13px;
+    background-color: #f7f8fa;
+    /* Tiny 12x12 repeatable dot grid (never a full-size bitmap) */
+    background-image: radial-gradient(rgba(0, 0, 0, 0.14) 1px, transparent 1px);
+    background-size: 12px 12px;
+    border: 2px dashed rgba(0, 0, 0, 0.26);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    text-align: center;
+    padding: 12px 14px;
+  }
+
+  .drop-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 11px;
+    background: #ffffff;
+    border: 1px solid rgba(0, 0, 0, 0.12);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #111827;
+    transition: transform 140ms ease;
+  }
+  .drop-icon svg { width: 20px; height: 20px; }
+
+  .drop-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--ink);
+    line-height: 1.25;
+  }
+  .drop-sub {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted-ink);
+    line-height: 1.35;
+  }
+
+  /* State 3: Hover over card -> solid panel-colour border + scaled icon */
+  .drop-card.hover-image .drop-inner {
+    border: 2px solid var(--red-panel);
+    background-color: #fff6f5;
+    background-image: radial-gradient(rgba(238, 91, 83, 0.22) 1px, transparent 1px);
+  }
+  .drop-card.hover-image .drop-icon {
+    transform: scale(1.12);
+    border-color: rgba(238, 91, 83, 0.45);
+    color: #b91c1c;
+    box-shadow: 0 6px 14px rgba(238, 91, 83, 0.22);
+  }
+
+  .drop-card.hover-text .drop-inner {
+    border: 2px solid var(--blue-panel);
+    background-color: #f4f9ff;
+    background-image: radial-gradient(rgba(98, 164, 245, 0.24) 1px, transparent 1px);
+  }
+  .drop-card.hover-text .drop-icon {
+    transform: scale(1.12);
+    border-color: rgba(98, 164, 245, 0.55);
+    color: #1d4ed8;
+    box-shadow: 0 6px 14px rgba(98, 164, 245, 0.24);
+  }
+
+  /* State 4: Dropped -> checkmark ~0.6 s, collapses, item tops its panel */
+  .drop-card.dropped .drop-inner {
+    border: 2px solid var(--success);
+    background-color: #f0fdf4;
+    background-image: radial-gradient(rgba(22, 163, 74, 0.18) 1px, transparent 1px);
+  }
+  .drop-card.dropped .drop-icon {
+    background: var(--success);
+    border-color: var(--success);
+    color: #ffffff;
+    box-shadow: 0 6px 14px rgba(22, 163, 74, 0.28);
+  }
+  .drop-card.dropped .drop-sub {
+    color: var(--success-ink);
+  }
+
+  /* State 5: Rejected -> reason in border and subtitle; nothing saved */
+  .drop-card.rejected .drop-inner {
+    border: 2px solid var(--reject);
+    background-color: #fef2f2;
+    background-image: radial-gradient(rgba(220, 38, 38, 0.18) 1px, transparent 1px);
+  }
+  .drop-card.rejected .drop-icon {
+    background: #fee2e2;
+    border-color: rgba(220, 38, 38, 0.4);
+    color: var(--reject-ink);
+  }
+  .drop-card.rejected .drop-title {
+    color: var(--reject-ink);
+  }
+  .drop-card.rejected .drop-sub {
+    color: var(--reject-ink);
+    font-weight: 600;
+  }
+
+  .specimen-note {
+    width: 100%;
+    font-size: 11.5px;
+    color: #aeb7c6;
+    line-height: 1.45;
+  }
+  .swatch {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    vertical-align: -1px;
+    margin-right: 4px;
+  }
+</style>
+</head>
+<body>
+  <header class="header">
+    <h1>Orbit v1.1 — Drop Card States (280×180 pt Contact Sheet)</h1>
+    <p>
+      SPEC.md lines 161–163, 287–300 · Features D002–D004 · White 20 pt outer card, off-white 12×12 dotted-grid inner surface,
+      rounded-square upload button, bold title, muted subtitle (≥ 4.5:1 WCAG AA contrast), and <strong>no "browse" link</strong>.
+    </p>
+  </header>
+
+  <div class="section-label">State 2 — Idle / Reaching (card appeared under notch, pointer not yet inside card)</div>
+  <section class="sheet">
+    <article class="specimen">
+      <div class="specimen-head">
+        <span class="specimen-title">2. Idle (Reaching Notch)</span>
+        <span class="specimen-tag">D002 · SPEC:288–289, 296</span>
+      </div>
+      <div class="stage">
+        <div class="drop-card">
+          <div class="drop-inner">
+            <div class="drop-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+              </svg>
+            </div>
+            <div class="drop-title">Drop to save</div>
+            <div class="drop-sub">Saves to Orbit · clipboard unchanged</div>
+          </div>
+        </div>
+      </div>
+      <div class="specimen-note">
+        Dashed neutral border (<code>2 pt dashed</code>), unscaled 40×40 pt upload button. No browse link.
+        Drag pasteboard contents still unread; only advertised UTI/type metadata drives kind text once hovered.
+      </div>
+    </article>
+  </section>
+
+  <div class="section-label">State 3 — Hover Over Card (solid panel-colour border + scaled icon + kind-specific text)</div>
+  <section class="sheet">
+    <!-- Hover: Image -->
+    <article class="specimen">
+      <div class="specimen-head">
+        <span class="specimen-title">3A. Hover — Image</span>
+        <span class="specimen-tag">D002 · SPEC:290, 297</span>
+      </div>
+      <div class="stage">
+        <div class="drop-card hover-image">
+          <div class="drop-inner">
+            <div class="drop-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5-8 8"/>
+              </svg>
+            </div>
+            <div class="drop-title">Drop to save image</div>
+            <div class="drop-sub">PNG, JPEG, HEIC, GIF up to 50 MB</div>
+          </div>
+        </div>
+      </div>
+      <div class="specimen-note">
+        <span class="swatch" style="background:#EE5B53"></span>Solid red border (<code>#EE5B53</code>, matching Left Images panel), icon scaled <code>1.12×</code>. Exact SPEC:290 copy.
+      </div>
+    </article>
+
+    <!-- Hover: Text -->
+    <article class="specimen">
+      <div class="specimen-head">
+        <span class="specimen-title">3B. Hover — Text</span>
+        <span class="specimen-tag">D002 · SPEC:291, 297</span>
+      </div>
+      <div class="stage">
+        <div class="drop-card hover-text">
+          <div class="drop-inner">
+            <div class="drop-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 7h14"/><path d="M5 12h14"/><path d="M5 17h9"/>
+              </svg>
+            </div>
+            <div class="drop-title">Drop to save text</div>
+            <div class="drop-sub">Plain or formatted text · up to 50 MB</div>
+          </div>
+        </div>
+      </div>
+      <div class="specimen-note">
+        <span class="swatch" style="background:#62A4F5"></span>Solid blue border (<code>#62A4F5</code>, matching Right Text panel), icon scaled <code>1.12×</code>. Exact SPEC:291 title.
+      </div>
+    </article>
+
+    <!-- Hover: File -->
+    <article class="specimen">
+      <div class="specimen-head">
+        <span class="specimen-title">3C. Hover — File</span>
+        <span class="specimen-tag">D002 · SPEC:292, 297</span>
+      </div>
+      <div class="stage">
+        <div class="drop-card hover-text">
+          <div class="drop-inner">
+            <div class="drop-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>
+              </svg>
+            </div>
+            <div class="drop-title">Drop to save file</div>
+            <div class="drop-sub">Saved as file reference · Text panel</div>
+          </div>
+        </div>
+      </div>
+      <div class="specimen-note">
+        <span class="swatch" style="background:#62A4F5"></span>Solid blue border (<code>#62A4F5</code>, file references route to Text panel per <code>ClipStore</code>), icon scaled <code>1.12×</code>. Exact SPEC:292 title.
+      </div>
+    </article>
+
+    <!-- Hover: URL -->
+    <article class="specimen">
+      <div class="specimen-head">
+        <span class="specimen-title">3D. Hover — URL</span>
+        <span class="specimen-tag">D002 · SPEC:161, 297 · Issue 145</span>
+      </div>
+      <div class="stage">
+        <div class="drop-card hover-text">
+          <div class="drop-inner">
+            <div class="drop-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11 4.93"/>
+                <path d="M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 0 0 7.07 7.07L13 19.07"/>
+              </svg>
+            </div>
+            <div class="drop-title">Drop to save URL</div>
+            <div class="drop-sub">Web link · saved to Text panel</div>
+          </div>
+        </div>
+      </div>
+      <div class="specimen-note">
+        <span class="swatch" style="background:#62A4F5"></span>Solid blue border (<code>#62A4F5</code>, URLs store in Right Text panel), icon scaled <code>1.12×</code>.
+      </div>
+    </article>
+  </section>
+
+  <div class="section-label">States 4 &amp; 5 — Dropped (Checkmark) and Rejected (Reason Shown, Nothing Saved)</div>
+  <section class="sheet">
+    <!-- Dropped: Checkmark -->
+    <article class="specimen">
+      <div class="specimen-head">
+        <span class="specimen-title">4. Dropped — Saved</span>
+        <span class="specimen-tag">D003 · SPEC:162, 298, 300</span>
+      </div>
+      <div class="stage">
+        <div class="drop-card dropped">
+          <div class="drop-inner">
+            <div class="drop-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 13l4 4L19 7"/>
+              </svg>
+            </div>
+            <div class="drop-title">Saved to Orbit</div>
+            <div class="drop-sub">Clipboard unchanged</div>
+          </div>
+        </div>
+      </div>
+      <div class="specimen-note">
+        Checkmark holds for <code>~0.6 s</code>, then card collapses and the new item tops its target panel. System clipboard is never modified.
+      </div>
+    </article>
+
+    <!-- Rejected: Too large -->
+    <article class="specimen">
+      <div class="specimen-head">
+        <span class="specimen-title">5A. Rejected — Over Cap</span>
+        <span class="specimen-tag">D004 · SPEC:163, 198, 299</span>
+      </div>
+      <div class="stage">
+        <div class="drop-card rejected">
+          <div class="drop-inner">
+            <div class="drop-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16h.01"/>
+              </svg>
+            </div>
+            <div class="drop-title">Couldn't save drop</div>
+            <div class="drop-sub">Too large: max 50 MB</div>
+          </div>
+        </div>
+      </div>
+      <div class="specimen-note">
+        Solid rejection border (<code>#DC2626</code>) and reason in subtitle (exact <code>D004</code> copy). Nothing saved to SQLite or blob store.
+      </div>
+    </article>
+
+    <!-- Rejected: Unsupported -->
+    <article class="specimen">
+      <div class="specimen-head">
+        <span class="specimen-title">5B. Rejected — Unsupported Type</span>
+        <span class="specimen-tag">D004 · SPEC:163, 299</span>
+      </div>
+      <div class="stage">
+        <div class="drop-card rejected">
+          <div class="drop-inner">
+            <div class="drop-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"/><path d="M15 9l-6 6"/><path d="M9 9l6 6"/>
+              </svg>
+            </div>
+            <div class="drop-title">Couldn't save drop</div>
+            <div class="drop-sub">Unsupported item type</div>
+          </div>
+        </div>
+      </div>
+      <div class="specimen-note">
+        Shown for deny-listed or empty/unusable drag payloads. Clear reason in border + subtitle; nothing saved; clipboard untouched.
+      </div>
+    </article>
+  </section>
+</body>
+</html>
