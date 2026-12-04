@@ -65,11 +65,25 @@ class SignpostReportTests(unittest.TestCase):
         self.assertEqual(report.count("B05 <="), 1)
         self.assertEqual(report.count("B07 <="), 1)
 
+    def test_thumbnails_compares_complete_intervals_to_b06(self):
+        samples = parse_export(FIXTURE)
+        thumbnails = samples["VisibleThumbnails", ""]
+        self.assertEqual(thumbnails.durations_ns, [80_000_000, 100_000_000])
+        self.assertEqual(thumbnails.incomplete, 1)
+        report = render_report(samples, load_budgets())
+        self.assertIn(
+            "| VisibleThumbnails | - | 2 | 90.000000 | 100.000000 | 100.000000 | 1 | B06 <= 100 ms (within) |",
+            report,
+        )
+        thumbnails.durations_ns.append(100_000_001)
+        self.assertIn("B06 <= 100 ms (over)", render_report(samples, load_budgets()))
+
     def test_distinguishes_empty_export_from_wrong_table(self):
         empty = io.StringIO('<trace-query-result><node><schema name="os-signpost"/></node></trace-query-result>')
         report = render_report(parse_export(empty), load_budgets())
         self.assertIn("B04 <= 50 ms (no samples)", report)
         self.assertIn("B05 <= 50 ms (no samples)", report)
+        self.assertIn("B06 <= 100 ms (no samples)", report)
         self.assertIn("B07 <= 50 ms (no samples)", report)
         self.assertIn("B08 <= 30 ms (no samples)", report)
 

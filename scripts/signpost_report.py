@@ -14,6 +14,7 @@ SUBSYSTEM = "com.sunnybagal.orbit"
 CATEGORY = "performance"
 HOTKEY = "HotkeyPanelsVisible"
 HOVER = "HoverPanelsVisible"
+THUMBNAILS = "VisibleThumbnails"
 SEARCH = "SearchResultsShown"
 PASTE = "PastePosted"
 OUTCOME_INTERVALS = {HOVER, SEARCH, PASTE}
@@ -105,6 +106,7 @@ def load_budgets():
     return {
         (HOTKEY, ""): ("B04", budgets["B4_hotkey_to_visible_ms_p95"]["max"]),
         (HOVER, "visible"): ("B05", budgets["B5_hover_to_visible_ms_p95"]["max"]),
+        (THUMBNAILS, ""): ("B06", budgets["B6_thumbnails_filled_ms_p95"]["max"]),
         (SEARCH, "shown"): ("B07", budgets["B7_keystroke_to_results_ms_p95"]["max"]),
         (PASTE, "posted"): ("B08", budgets["B8_return_to_cmdv_ms_p95"]["max"]),
     }
@@ -116,7 +118,10 @@ def render_report(samples, budgets):
         "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
     keys = samples.keys() | budgets.keys()
-    for name, outcome in sorted(keys, key=lambda key: (key[0] == PASTE, key[0], key not in budgets, key[1])):
+    budget_order = {name: index for index, (name, _) in enumerate(budgets)}
+    for name, outcome in sorted(
+        keys, key=lambda key: (budget_order.get(key[0], len(budget_order)), key[0], key not in budgets, key[1])
+    ):
         group = samples.get((name, outcome), Samples())
         ordered = sorted(group.durations_ns)
         count = len(ordered)

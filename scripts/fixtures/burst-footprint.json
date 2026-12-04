@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "generate": {
+    "seed": 7,
+    "images": [{ "count": 3, "w": 48, "h": 32, "format": "png" }]
+  },
+  "footprint_output": [
+    "Time: 2026-01-01 00:00:00.000+00:00",
+    "    phys_footprint: 29360128 B",
+    "    phys_footprint_peak: 209715200 B",
+    "Time: 2026-01-01 00:00:00.250+00:00",
+    "    phys_footprint: 155189248 B",
+    "    phys_footprint_peak: 209715200 B"
+  ],
+  "baseline_mib": 28,
+  "burst_mib": [85, 100, 148, 144, 80, 90, 88, 85],
+  "after_window_mib": 300,
+  "peak_mib": 148,
+  "delta_mib": 120
+}

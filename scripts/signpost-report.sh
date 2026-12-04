@@ -9,6 +9,7 @@ set -euo pipefail
 #     --output orbit-signposts.xml
 #   scripts/signpost-report.sh orbit-signposts.xml
 # B05 compares visible hover opens and B07 compares shown search results. Other outcomes still appear in the report.
+# B06 compares completed VisibleThumbnails intervals.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 exec python3 "$SCRIPT_DIR/signpost_report.py" "$@"
