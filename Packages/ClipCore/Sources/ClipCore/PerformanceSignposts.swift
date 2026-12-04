@@ -1,10 +1,9 @@
 import Foundation
 
-/// Signpost interval names, gating rules, and outcome tagging for B04 (`HotkeyPanelsVisible`)
-/// and B08 (`PastePosted`) under `OSSignposter(subsystem: "com.sunnybagal.orbit", category: "performance")`
-/// (SPEC budgets B4, B8; issue 133).
+/// Signpost interval names, gating rules, and outcome tagging for the B04, B05, B07, and B08 budgets
+/// under `OSSignposter(subsystem: "com.sunnybagal.orbit", category: "performance")`.
 ///
-/// Privacy: interval names and end messages carry zero item IDs, titles, or clipboard bytes.
+/// Privacy: interval names and end messages carry no query text, item IDs, titles, or clipboard bytes.
 public enum PerformanceSignposts {
   public static let subsystem = "com.sunnybagal.orbit"
   public static let category = "performance"
@@ -12,7 +11,12 @@ public enum PerformanceSignposts {
   public enum IntervalName: String, Equatable, Sendable {
     case hotkeyPanelsVisible = "HotkeyPanelsVisible"
     case hoverPanelsVisible = "HoverPanelsVisible"
+    case searchResultsShown = "SearchResultsShown"
     case pastePosted = "PastePosted"
+  }
+
+  public enum SearchOutcome: String, Sendable {
+    case shown, superseded, cancelled, failed
   }
 
   /// Outcome recorded on the `PastePosted` end event (`outcome=<rawValue>`).
@@ -92,11 +96,30 @@ public protocol PerformanceSignpostSink {
   func end(_ name: PerformanceSignposts.IntervalName, _ token: Token, message: String?)
 }
 
-/// Coordinates B04 (`HotkeyPanelsVisible`) and B08 (`PastePosted`) intervals with zero idle cost
-/// and guarantees every opened interval closes exactly once.
+/// Coordinates performance intervals at their interaction boundaries, with no background work.
 ///
 /// Not thread-safe: use from one thread (the app's main thread), matching `PasteGate`.
 public final class PerformanceSignpostCoordinator<Sink: PerformanceSignpostSink> {
+  /// A hover whose dwell has fired. An abandoned open still produces a tagged end event.
+  public final class HoverOpen {
+    private let sink: Sink
+    private var token: Sink.Token?
+
+    fileprivate init(sink: Sink, token: Sink.Token) {
+      self.sink = sink
+      self.token = token
+    }
+
+    deinit { end(panelsVisible: false) }
+
+    public func end(panelsVisible: Bool) {
+      guard let token else { return }
+      self.token = nil
+      let message = panelsVisible ? "outcome=visible" : "outcome=cancelled"
+      sink.end(.hoverPanelsVisible, token, message: message)
+    }
+  }
+
   /// An in-flight `PastePosted` interval begun when the user commits a paste.
   /// Guarantees the interval ends at most once via `end(_:)`, and at least once on deinit.
   public final class PasteActivation {
@@ -135,10 +158,15 @@ public final class PerformanceSignpostCoordinator<Sink: PerformanceSignpostSink>
 
   private let sink: Sink
   private var waitingReturn: PasteActivation?
+  private var searchToken: Sink.Token?
+
+  public var hasPendingSearch: Bool { searchToken != nil }
 
   public init(sink: Sink) {
     self.sink = sink
   }
+
+  deinit { endSearch(.cancelled) }
 
   /// Begins `HotkeyPanelsVisible` only for a fresh open from closed state.
   public func beginHotkeyOpenIfNeeded(
@@ -160,6 +188,22 @@ public final class PerformanceSignpostCoordinator<Sink: PerformanceSignpostSink>
   public func endHotkeyOpen(_ token: Sink.Token?) {
     guard let token else { return }
     sink.end(.hotkeyPanelsVisible, token, message: nil)
+  }
+
+  public func beginHoverOpen() -> HoverOpen {
+    HoverOpen(sink: sink, token: sink.begin(.hoverPanelsVisible))
+  }
+
+  /// Call for each committed query change before queuing or applying its results.
+  public func beginSearch() {
+    endSearch(.superseded)
+    searchToken = sink.begin(.searchResultsShown)
+  }
+
+  public func endSearch(_ outcome: PerformanceSignposts.SearchOutcome) {
+    guard let token = searchToken else { return }
+    searchToken = nil
+    sink.end(.searchResultsShown, token, message: "outcome=\(outcome.rawValue)")
   }
 
   /// Begins a `PastePosted` interval at the user-commit boundary (click, context menu,

@@ -20,13 +20,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     subsystem: PerformanceSignposts.subsystem,
     category: PerformanceSignposts.category
   )
-  private typealias PasteActivation = PerformanceSignpostCoordinator<OSSignpostPerformanceSink>.PasteActivation
-  private lazy var perfSignposts = PerformanceSignpostCoordinator(
+  private typealias SignpostCoordinator = PerformanceSignpostCoordinator<OSSignpostPerformanceSink>
+  private typealias PasteActivation = SignpostCoordinator.PasteActivation
+  private lazy var perfSignposts = SignpostCoordinator(
     sink: OSSignpostPerformanceSink(signposter: signposter)
-  )
-  private let searchSignposter = OSSignposter(
-    subsystem: PerformanceSignposts.subsystem,
-    category: PerformanceSignposts.category
   )
   private enum PanelMode { case hover, keyboard }
   private var panelMode: PanelMode?
@@ -47,7 +44,6 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var searchPill: SearchPillPanel?
   private let accessibilityHint = AccessibilityHintController()
   private var search: SearchInteraction?
-  private var searchInterval: OSSignpostIntervalState?
   private var searchSelectionAfterPinAction: ItemID?
   private var preview: PreviewPopover?
   private var store: ClipStore?
@@ -256,6 +252,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func applicationWillTerminate(_ notification: Notification) {
     accessibilityHint.dismiss()
+    perfSignposts.endSearch(.cancelled)
     guard benchStore == nil, settings.values.clearOnQuit else { return }
     do {
       try store?.clearAll()
@@ -285,7 +282,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func open(
     _ mode: PanelMode,
     in geometry: NotchGeometry,
-    hoverInterval: OSSignpostIntervalState? = nil,
+    hoverInterval: SignpostCoordinator.HoverOpen? = nil,
     hotkeyInterval: OSSignpostIntervalState? = nil
   ) {
     capture?.captureNow()  // a copy made just before the hotkey is captured now, not at the next poll
@@ -300,9 +297,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     else { refreshPins() }
     leftPanel?.orderFrontRegardless()
     rightPanel?.orderFrontRegardless()
+    hoverInterval?.end(panelsVisible: leftPanel?.isVisible == true && rightPanel?.isVisible == true)
     if mode == .keyboard { enterKeyboardMode() }
     else { searchPill?.show(in: geometry, keyboard: false) }
-    if let hoverInterval { signposter.endInterval("HoverPanelsVisible", hoverInterval) }
     perfSignposts.endHotkeyOpen(hotkeyInterval)
     imageGrid?.panelDidAppear(waitingForHistory: !historyApplied)
   }
@@ -332,9 +329,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
           break
         }
       }
-      guard !Task.isCancelled, let snapshot else { return }
-      await MainActor.run {
+      guard !Task.isCancelled else { return }
+      await MainActor.run { [snapshot] in
         guard let self, !Task.isCancelled else { return }
+        guard let snapshot else {
+          if self.isOpen, self.search?.query.isEmpty == true { self.perfSignposts.endSearch(.failed) }
+          return
+        }
         self.pinsSnapshot = snapshot
         self.pinsCacheValid = true
         if self.isOpen { self.applyPins(snapshot) }
@@ -359,6 +360,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       historyApplied = true
     }
     selectNewestPanelIfNeeded()
+    finishSearch(.shown)
   }
 
   private func selectPanel(_ panel: Panel) {
@@ -426,8 +428,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func handleSearchAction(_ action: SearchPillPanel.Action) {
     switch action {
     case .escape:
-      if search?.clearQuery() == true {
-        preview?.close()
+      if search?.query.isEmpty == false {
+        editSearch("")
         searchPill?.clearField()
       } else if preview?.isOpen == true { preview?.close() }
       else { close() }
@@ -448,12 +450,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private func editSearch(_ query: String) {
     guard let search, query != search.query, isOpen else { return }
+    perfSignposts.beginSearch()
     returnWaitTimer?.invalidate()
     perfSignposts.cancelWaitingReturn(gate: capture?.gate)
     preview?.close()
     searchSelectionAfterPinAction = nil
-    searchInterval = query.isEmpty ? nil :
-      searchSignposter.beginInterval("SearchResultsVisible", id: searchSignposter.makeSignpostID())
     search.setQuery(query)
   }
 
@@ -470,7 +471,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         imageGrid?.showSearch(SearchResultPage(), loading: true)
         refreshPins()
       }
-    case .query:
+    case .query(let failed):
       let preferred = search.isLoading ? nil : searchSelectionAfterPinAction
       textList?.showSearch(search.page(in: .text), loading: search.isLoading,
                            slots: pinsSnapshot?.slots, keeping: preferred)
@@ -478,12 +479,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
                             slots: pinsSnapshot?.slots, keeping: preferred)
       let keptPanel = preferred.flatMap { id in Panel.allCases.first { search.page(in: $0).contains(id) } }
       if let panel = keptPanel ?? search.preferredPanel { selectPanel(panel) }
-      if !search.isLoading { searchSelectionAfterPinAction = nil }
-      if !search.isLoading, let searchInterval {
-        textList?.table.layoutSubtreeIfNeeded()
-        imageGrid?.collectionView.layoutSubtreeIfNeeded()
-        searchSignposter.endInterval("SearchResultsVisible", searchInterval)
-        self.searchInterval = nil
+      if !search.isLoading {
+        searchSelectionAfterPinAction = nil
+        finishSearch(failed ? .failed : .shown)
       }
     case .page(let panel) where !search.isLoading:
       if panel == .images { imageGrid?.showSearch(search.page(in: panel)) }
@@ -493,6 +491,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     updateSearchPaging()
   }
 
+  private func finishSearch(_ outcome: PerformanceSignposts.SearchOutcome) {
+    guard perfSignposts.hasPendingSearch else { return }
+    textList?.table.layoutSubtreeIfNeeded()
+    imageGrid?.collectionView.layoutSubtreeIfNeeded()
+    perfSignposts.endSearch(outcome)
+  }
+
   private func updateSearchPaging() {
     guard let search else { return }
     searchPill?.updatePaging(previous: search.canTurnPage(activePanel, forward: false),
@@ -500,6 +505,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func close() {
+    perfSignposts.endSearch(.cancelled)
     panelMode = nil
     historyApplied = false
     stopHoverTracking()
@@ -511,7 +517,6 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     imageGrid?.panelDidClose()
     leftPanel?.orderOut(nil)
     rightPanel?.orderOut(nil)
-    searchInterval = nil
     searchSelectionAfterPinAction = nil
     search?.clearQuery()
   }
@@ -672,6 +677,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// Runs on both success and failure of a confirmed clear, because `ClipStore.clear*` commits
   /// SQLite row deletes before sweeping blobs and checkpointing WAL.
   private func didFinishClearAttempt(_ command: ClearCommand) {
+    perfSignposts.endSearch(.cancelled)
     preview?.close()
     returnWaitTimer?.invalidate()
     returnWaitTimer = nil
@@ -743,7 +749,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func openOnHover(in geometry: NotchGeometry, trackingWindow: OrbitPanel) {
-    let interval = signposter.beginInterval("HoverPanelsVisible", id: signposter.makeSignpostID())
+    let interval = perfSignposts.beginHoverOpen()
     hover.beginHover(in: geometry)
     expandedHoverWindow = (trackingWindow, geometry.notchRect)
     // While the panels are visible, the same tracking area also spans their gap.
@@ -768,6 +774,7 @@ private struct OSSignpostPerformanceSink: PerformanceSignpostSink {
     switch name {
     case .hotkeyPanelsVisible: return signposter.beginInterval("HotkeyPanelsVisible", id: id)
     case .hoverPanelsVisible: return signposter.beginInterval("HoverPanelsVisible", id: id)
+    case .searchResultsShown: return signposter.beginInterval("SearchResultsShown", id: id)
     case .pastePosted: return signposter.beginInterval("PastePosted", id: id)
     }
   }
@@ -782,6 +789,10 @@ private struct OSSignpostPerformanceSink: PerformanceSignpostSink {
       signposter.endInterval("HoverPanelsVisible", token)
     case (.hoverPanelsVisible, let msg?):
       signposter.endInterval("HoverPanelsVisible", token, "\(msg, privacy: .public)")
+    case (.searchResultsShown, nil):
+      signposter.endInterval("SearchResultsShown", token)
+    case (.searchResultsShown, let msg?):
+      signposter.endInterval("SearchResultsShown", token, "\(msg, privacy: .public)")
     case (.pastePosted, nil):
       signposter.endInterval("PastePosted", token)
     case (.pastePosted, let msg?):
