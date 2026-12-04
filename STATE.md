@@ -1,10 +1,13 @@
 # STATE
 
-_Last updated: 2026-12-03, through PR #130 (`9da23df`); all v1 core/app slices built, awaiting owner installed-app runs and gate edit._
+_Last updated: 2026-12-04, through PR #137 (`2899e17`); all v1 core/app slices built, awaiting owner installed-app runs and gate edit._
 
 ## Mode
 
-- **Autonomous since 2026-12-02 (owner decision).** The owner is out of the loop. Artu reviews and merges, as SunnyBagal, only after the verifier (Cursor/Grok) posts `VERIFIER: PASS` on the current head SHA. Builders and the verifier work as `sinister2099`. Rules: `CLAUDE.md` (Roles and approval, Frozen paths, Closing keywords). Anything that physically needs the owner becomes one `ready-for-human` issue per item.
+- **Autonomous since 2026-12-02 (owner decision).** The owner is out of the loop. Builders and the verifier work as `sinister2099`. Rules: `CLAUDE.md` (Roles and approval, Frozen paths, Closing keywords). Anything that physically needs the owner becomes one `ready-for-human` issue per item.
+- **Low-burn daily cadence:** sessions start on the owner's "go"; each builder takes one item, avoids watch/poll/sleep loops, and stops after handoff.
+- **Lanes:** Bunny takes heavy cross-cutting work; Codex takes capture, storage, bench, and infra; Gemini takes UI, settings, polish, and docs; Grok verifies risky PRs (`VERIFIER: PASS` on the current head SHA); Artu reviews and merges as SunnyBagal.
+- **Daily handoff:** the daily "Next session" note lives in pinned issue 136.
 - **Done since autonomous mode:**
   - Fix-forward & early slices (issue → PR): 12 → 13, 14 → 28, 3 → 35, 9 → 16, 6 → 36, 7 → 31, 39 → 40, 8 → 41, 4 → 58, 48 → 63, 10 → 55, 19 (dedup core) → 76, 32 (CI speed) → 37, 33 (competitor study) → 50.
   - Core & app feature slices through PR #99: PR #88 (own-write item-id marker recognised without reading), PR #82 (images & file references core), PR #89 (image grid & lazy image paste), PR #90 (search core), PR #91 (notch hover panels), PR #93 (pins core), PR #95 (search & preview in both panels), PR #98 (`F037` temporarily set false while WAL landed), PR #99 (pinned sections, quick slots, item actions).
@@ -23,6 +26,9 @@ _Last updated: 2026-12-03, through PR #130 (`9da23df`); all v1 core/app slices b
     - PR #128: Pause Capture, Ignore Next Copy, and visible paused indicator.
     - PR #129: WCAG contrast checks (`PanelPalette`), SPEC empty states, and AppKit leak probe.
     - PR #130: Seed isolated synthetic stores for the benchmark gate (`scripts/bench-seed.sh`).
+  - Docs & CI infra (PR #132–#137):
+    - PR #132: Refresh `STATE.md` through PR #130.
+    - PR #137 (issue 92): Run the CI verifier-integrity guard on `ubuntu-latest` (ClipCore stays on `xcode-27`).
 - **Test rule (issue 71):** a test that needs an own write gets it the way the app does (`writePlan` or `recordOwnWrite` first), never by putting an item ID in the marker's data.
 - **Test rule (issue 81):** a new test never asserts that something isn't built yet (e.g. "images aren't stored"): once merged it's frozen and blocks the slice that builds it. Say such limits in the PR text instead.
 
@@ -33,7 +39,7 @@ _Last updated: 2026-12-03, through PR #130 (`9da23df`); all v1 core/app slices b
 - **Grill-me: done.** Q1–Q14 are settled; see `docs/research/grill-log.md`.
 - **`SPEC.md`: approved** (2026-12-01), with the review fixes applied.
 - **Phase 3 (verifiers before features): built and merged.**
-  - Guard (pre-commit hook via `init.sh`) and CI (guard + `touches-protected` reporting + ClipCore feature ratchet).
+  - Guard (pre-commit hook via `init.sh`) and CI (verifier-integrity guard on `ubuntu-latest` since PR #137 + `touches-protected` reporting + ClipCore feature ratchet on `xcode-27`).
   - Empty-shell baseline: idle **13.09 MiB**, after use 14.47, peak 15.64, CPU 0.020 %, 0 wakeups/s (n=5). See `docs/research/orbit-shell-baseline.md`.
 - **v1 core & app implementation: built and merged through PR #130** (`44/89` entries passing in `features.json`: `44/44` `F`, `0/28` `A`, `0/13` `B`, `0/4` `D`).
 
@@ -54,14 +60,14 @@ _Last updated: 2026-12-03, through PR #130 (`9da23df`); all v1 core/app slices b
 
 ## Status
 
-- **`features.json` on `main` (`9da23df`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B01–B13`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false` pending owner installed-app runs, gate wiring, and v1.1 work.
+- **`features.json` on `main` (`2899e17`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B01–B13`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false` pending owner installed-app runs, gate wiring, and v1.1 work.
 - **App slices:** Capture, dedup, images + lazy paste, search + preview, pins + quick slots, hover mode, background retention, confirmed Clear History / Clear All, persistent Settings + configurable shortcut, Pause Capture / Ignore Next Copy + paused indicator, contrast/empty-state/leak checks, and isolated benchmark-store seeding are all on `main` (PRs #82–#130).
 - **Paste trials:** issue 9 merged (PR #16). Agents never run `scripts/paste-trials.sh` (needs Accessibility); tracked for the owner in issue 30.
-- **Infra & approval:** Review-based approval via `.github/CODEOWNERS` (PR #11); guard taken from base commit in CI; `SPEC.md`, `ClipCoreTestSupport/`, `HarnessTests/`, `bench/budgets.json`, `bench/workload/`, `scripts/mem-gate.sh` protected, other ClipCore tests append-only.
+- **Infra & approval:** Review-based approval via `.github/CODEOWNERS` (PR #11); verifier-integrity guard runs on `ubuntu-latest` (PR #137) and is taken from the base commit in CI, while ClipCore stays on `xcode-27`; `SPEC.md`, `ClipCoreTestSupport/`, `HarnessTests/`, `bench/budgets.json`, `bench/workload/`, `scripts/mem-gate.sh` protected, other ClipCore tests append-only.
 
 ## What's left
 
-1. **Signposts before full-mode gate:** Issue 133 (B04 hotkey-to-visible and B08 paste-to-posted `os_signpost` instrumentation).
+1. **Active agent items (see pinned issue 136 for daily handoff):** issue 133 (B04/B08 `os_signpost` instrumentation), issue 138 (acceptance driver for `A001–A028`), issue 139 (copy-again-after-clear test).
 2. **Owner's frozen-gate edit:** Issue 124 (`scripts/mem-gate.sh --mode full` calling `scripts/bench-seed.sh` from PR #130).
 3. **Owner installed-app runs (`ready-for-human`, flips `A` / `B` IDs):**
    - Issue 30: paste-trials script on installed app.
@@ -72,5 +78,5 @@ _Last updated: 2026-12-03, through PR #130 (`9da23df`); all v1 core/app slices b
    - Issue 116: B13 storage retention on installed app.
    - Issue 127: Settings and login preferences on installed app.
    - Issue 134: menu bar, contrast, empty states, and leaks on installed app (A024, A026, A027, A028).
-4. **SPEC open questions (`ready-for-human`):** Issues 51 (Universal Clipboard temp file URLs), 53 (single-key OFFSET lookup for scrollbar jumps), 77 (formatted text merge vs plain text), 83 (dedup for unknown-types-only copies). Also parked frozen-test/owner items (issues 38, 54, 56, 57, 71, 81, 92).
+4. **SPEC open questions (`ready-for-human`):** Issues 51 (Universal Clipboard temp file URLs), 53 (single-key OFFSET lookup for scrollbar jumps), 77 (formatted text merge vs plain text), 83 (dedup for unknown-types-only copies). Also parked frozen-test/owner items (issues 38, 54, 56, 57, 71, 81).
 5. **v1.1 drop-to-notch:** `D001–D004` (after v1 cutover; `/design-shotgun` mockup for drop card before UI code).
