@@ -13,7 +13,10 @@ from statistics import median
 SUBSYSTEM = "com.sunnybagal.orbit"
 CATEGORY = "performance"
 HOTKEY = "HotkeyPanelsVisible"
+HOVER = "HoverPanelsVisible"
+SEARCH = "SearchResultsShown"
 PASTE = "PastePosted"
+OUTCOME_INTERVALS = {HOVER, SEARCH, PASTE}
 OUTCOME = re.compile(r"outcome=([a-z][a-z0-9_]*)")
 NS_PER_MS = 1_000_000
 BUDGET_PATH = Path(__file__).resolve().parent.parent / "bench" / "budgets.json"
@@ -62,7 +65,7 @@ def events(node):
             raise ValueError("An Orbit interval event is missing its name, ID, process or timestamp")
 
         outcome = ""
-        if name == PASTE and phase == "End":
+        if name in OUTCOME_INTERVALS and phase == "End":
             match = OUTCOME.fullmatch(value(row.find("os-log-metadata"), references))
             outcome = match[1] if match else "untagged"
         yield int(timestamp), phase, (pid, name, identifier), outcome
@@ -93,7 +96,7 @@ def parse_export(source):
                 group.durations_ns.append(timestamp - start)
 
         for _, name, _ in pending:
-            samples[name, "untagged" if name == PASTE else ""].incomplete += 1
+            samples[name, "untagged" if name in OUTCOME_INTERVALS else ""].incomplete += 1
     return samples
 
 
@@ -101,6 +104,8 @@ def load_budgets():
     budgets = json.loads(BUDGET_PATH.read_text(encoding="utf-8"))["budgets"]
     return {
         (HOTKEY, ""): ("B04", budgets["B4_hotkey_to_visible_ms_p95"]["max"]),
+        (HOVER, "visible"): ("B05", budgets["B5_hover_to_visible_ms_p95"]["max"]),
+        (SEARCH, "shown"): ("B07", budgets["B7_keystroke_to_results_ms_p95"]["max"]),
         (PASTE, "posted"): ("B08", budgets["B8_return_to_cmdv_ms_p95"]["max"]),
     }
 
@@ -111,7 +116,7 @@ def render_report(samples, budgets):
         "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
     ]
     keys = samples.keys() | budgets.keys()
-    for name, outcome in sorted(keys, key=lambda key: (key[0] == PASTE, key[0], key[1] != "posted", key[1])):
+    for name, outcome in sorted(keys, key=lambda key: (key[0] == PASTE, key[0], key not in budgets, key[1])):
         group = samples.get((name, outcome), Samples())
         ordered = sorted(group.durations_ns)
         count = len(ordered)

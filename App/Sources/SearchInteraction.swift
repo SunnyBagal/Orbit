@@ -48,7 +48,7 @@ enum SearchDisplayRow {
 @MainActor
 final class SearchInteraction {
   enum ReturnAction: Equatable { case history, paste(ItemID), ignore }
-  enum Update { case query, page(Panel) }
+  enum Update { case query(failed: Bool), page(Panel) }
   typealias Load = @Sendable (String, Panel, PageCursor?) throws -> SearchResultPage
 
   private struct Request: Sendable {
@@ -117,7 +117,7 @@ final class SearchInteraction {
     latest = nil
     isLoading = false
     if !query.isEmpty { queue(panel: nil, cursor: nil) }
-    onUpdate?(.query)
+    onUpdate?(.query(failed: false))
   }
 
   func canTurnPage(_ panel: Panel, forward: Bool) -> Bool {
@@ -149,20 +149,26 @@ final class SearchInteraction {
     // most one active read and one latest request, and discard superseded work at each boundary.
     active = Task.detached(priority: .userInitiated) { [weak self] in
       var loaded: [Panel: SearchResultPage] = [:]
+      var failed = false
       for panel in request.panel.map({ [$0] }) ?? Panel.allCases {
         guard !Task.isCancelled else { break }
-        loaded[panel] = (try? load(request.query, panel, request.cursor)) ?? SearchResultPage()
+        do {
+          loaded[panel] = try load(request.query, panel, request.cursor)
+        } catch {
+          failed = true
+          loaded[panel] = SearchResultPage()
+        }
       }
-      await self?.complete(request, with: Task.isCancelled ? [:] : loaded)
+      await self?.complete(request, with: Task.isCancelled ? [:] : loaded, failed: failed)
     }
   }
 
-  private func complete(_ request: Request, with answers: [Panel: SearchResultPage]) {
+  private func complete(_ request: Request, with answers: [Panel: SearchResultPage], failed: Bool) {
     active = nil
     if latest == request.id {
       answers.forEach { pages[$0.key] = $0.value }
       isLoading = false
-      onUpdate?(request.panel.map(Update.page) ?? .query)
+      onUpdate?(request.panel.map(Update.page) ?? .query(failed: failed))
     }
     startQueryIfIdle()
   }
