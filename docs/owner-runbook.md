@@ -1,0 +1,193 @@
+# Orbit Owner Runbook — Installed-App Verification in One Sitting
+
+One sequential pass for the owner to run every installed-app check against a signed Release build of `/Applications/Orbit.app`, with exact commands verified against the repository scripts and what to paste back into GitHub issues.
+
+> **Privacy rule (applies to every step):** Result files (`run.json`, `<ID>.json`, `paste-trials.md`, `bench/results/*.json`, and `scripts/signpost-report.sh` tables) hold **shape only** — counts, timings, byte sizes, booleans, and fixed phrases. **Never paste clipboard content, item titles, window titles, screenshots of real clipboard history, or raw `.trace`/`.xml` files into any GitHub issue or commit.** Keep `.trace` and `.xml` files local and use synthetic copies only.
+
+---
+
+## Step 0 — Prepare the signed Release build (~3 min)
+
+Sources: `CLAUDE.md`, `Config/Signing.local.xcconfig.example`, `scripts/mem-gate.sh`.
+
+1. Check out the commit you want to verify on `main`, record the SHA, and confirm AC power (required by `scripts/mem-gate.sh` unless `--allow-battery` is passed):
+   ```sh
+   git rev-parse --short HEAD
+   pmset -g batt | head -1
+   ```
+2. Build and install the signed Release app to `/Applications/Orbit.app` (using your local, git-ignored `Config/Signing.local.xcconfig`):
+   ```sh
+   xcodegen generate
+   xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release \
+     -derivedDataPath build/DerivedData build
+   codesign --verify --strict build/DerivedData/Build/Products/Release/Orbit.app
+   pkill -x Orbit || true
+   rm -rf /Applications/Orbit.app
+   ditto build/DerivedData/Build/Products/Release/Orbit.app /Applications/Orbit.app
+   open /Applications/Orbit.app
+   ```
+3. Verify permissions in **System Settings → Privacy & Security**:
+   - **Accessibility:** granted to **Orbit** (`/Applications/Orbit.app`) and to the **terminal app** running the scripts.
+   - **Input Monitoring:** granted to the **terminal app** running the scripts.
+   - **Automation:** allow your terminal app to control **TextEdit**, **Safari**, and **Terminal** when macOS prompts on the first run.
+
+---
+
+## Step 1 — Acceptance driver (`tools/acceptance-driver/run.sh`)
+
+Sources: `tools/acceptance-driver/README.md`, `tools/acceptance-driver/run.sh`, `tools/acceptance-driver/Sources/DriverCore/Options.swift`, `AcceptanceTests/Sources/AcceptanceChecks/Framework/Catalog.swift`.
+
+### Scope by slice
+- **Slice 1 (on `main`):** `A001`, `A003`–`A008`.
+- **Slice 2 (PR 149 / issue 148):** `A002`, `A009`–`A022` (adds `--accessibility-denied` for `A020`).
+- **Slice 3 (when it lands):** `A023`–`A028`.
+- Any ID whose slice has not landed yet reports `skipped` (`"not built"`). The driver never edits `features.json`.
+
+### Prerequisites & hands-off rule
+- `/Applications/Orbit.app` running with Accessibility granted.
+- Terminal app has Accessibility, Input Monitoring, and Automation for TextEdit, Safari, and Terminal.
+- Orbit's paste settings as shipped, or pass the matching flags below.
+- **Do not touch the keyboard, pointer, or clipboard while it runs** (~15 min for Slice 1; ~25 min once Slice 2 merges). `Ctrl-C` stops the run and closes its scratch windows.
+
+### Main run command
+From the repository root:
+```sh
+tools/acceptance-driver/run.sh
+```
+
+Supported options (from `tools/acceptance-driver/Sources/DriverCore/Options.swift` and `tools/acceptance-driver/README.md`):
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--only A001,A004` | all | Run only the listed IDs (`A001`–`A028`); all others report `skipped`. |
+| `--trials-per-app N` | `50` | `A004` Return pastes per app (TextEdit, Safari, Terminal). `< 50` reports `skipped`, never `pass`. |
+| `--click-trials N` | `50` | `A005` clicks on rows, and again on tiles. `< 50` reports `skipped`. |
+| `--latency-trials N` | `10` | `A001` copies timed. |
+| `--hotkey ctrl+cmd+v` | `⌃⌘V` | Orbit's hotkey, if changed in Settings. |
+| `--plain-text-default` | off | Pass if Orbit's "paste as plain text by default" is enabled. |
+| `--accessibility-denied` | off | *(Slice 2)* Separate `A020` run; see below. |
+
+### Hardware & environment conditions that produce `skipped`
+`skipped` never counts as `pass`. Expect `skipped` when:
+- **No notch screen:** `A009` and `A012` skip.
+- **No screen without a notch:** `A012` and `A022` skip (`A012` also skips if you changed "Open on hover" from its default).
+- **No second desktop Space or `⌃←`/`⌃→` ("Move left/right a space") off:** `A021` skips.
+- **Shortened trial counts (`--trials-per-app < 50` or `--click-trials < 50`):** `A004`/`A005` skip.
+- **Normal run (Accessibility on):** `A020` skips until run separately below.
+- **Unbuilt slice or excluded by `--only`:** reports `skipped`.
+
+### Separate `A020` run (Accessibility off — once Slice 2 merges)
+Source: `tools/acceptance-driver/README.md` (Slice 2 / PR 149).
+
+1. Turn **Orbit** off in **System Settings → Privacy & Security → Accessibility**.
+2. Run:
+   ```sh
+   tools/acceptance-driver/run.sh --only A020 --accessibility-denied
+   ```
+3. When the driver prompts you, turn **Orbit** back on in Accessibility and press **Return** in the terminal (within 3 minutes). It verifies Return pastes without relaunching Orbit.
+   *(If Orbit still posts ⌘V while supposed to be off, Accessibility was still enabled and `A020` reports `skipped`.)*
+
+### What to paste back
+- The console summary printed by `tools/acceptance-driver/run.sh` (one line per ID) and the installed build SHA.
+- Contents of `run.json` and any relevant `<ID>.json` files from the printed `/tmp/orbit-acceptance-results.*` directory (shape only: counts, timings, statuses, fixed phrases).
+
+---
+
+## Step 2 — Signpost latency trace (`scripts/signpost-report.sh`)
+
+Sources: `scripts/signpost-report.sh`, `scripts/signpost_report.py`, `bench/budgets.json`, issue 150.
+
+With the signed Release `/Applications/Orbit.app` running (and Accessibility re-enabled after `A020`):
+
+1. Start recording in a terminal:
+   ```sh
+   xcrun xctrace record --instrument os_signpost --attach Orbit --output orbit-signposts.trace
+   ```
+2. Perform the workload against a scratch TextEdit document:
+   - **100 hotkey opens** (B04, `HotkeyPanelsVisible`, p95 ≤ 50 ms): press Orbit's hotkey from a **closed** state, wait for both panels to appear, press `Esc` to close, repeat ×100. *(Repeat hotkey presses while already open do not emit `HotkeyPanelsVisible`.)*
+   - **50 pastes** (B08, `PastePosted`, `outcome=posted`, p95 ≤ 30 ms): open Orbit and commit a paste (Return, click, or context-menu Paste) into the scratch document, repeat ×50.
+   - **Once B05/B07 land (issue 150):** also perform **hover opens** (`HoverPanelsVisible`, B05 p95 ≤ 50 ms) and **search queries** (`SearchResultsShown`, B07 p95 ≤ 50 ms). If you also open the images panel with thumbnails loaded, `VisibleThumbnails` (B06, issue 84) is captured in the same trace and printed in the report table.
+3. Press **`Ctrl-C`** in the terminal to stop and save `orbit-signposts.trace`.
+4. Export the `os-signpost` table and summarize it:
+   ```sh
+   xcrun xctrace export --input orbit-signposts.trace \
+     --xpath '/trace-toc/run[@number="1"]/data/table[@schema="os-signpost"]' \
+     --output orbit-signposts.xml
+   scripts/signpost-report.sh orbit-signposts.xml
+   ```
+5. Delete or keep `orbit-signposts.trace` and `orbit-signposts.xml` strictly local — never commit or upload them.
+
+### What to paste back
+- The Markdown table printed by `scripts/signpost-report.sh` (interval, outcome, count, p50/p95/max ms, incomplete count, p95 budget status), plus the installed build SHA and power source.
+
+---
+
+## Step 3 — Owner-only scripts (`scripts/paste-trials.sh` and `scripts/mem-gate.sh`)
+
+### 3A. Live paste trials (`scripts/paste-trials.sh`, issue 30)
+Sources: `scripts/paste-trials.sh`, issue 30.
+
+1. Leave the keyboard, mouse, and clipboard alone, with Orbit running and Accessibility + Input Monitoring + Automation granted.
+2. Run:
+   ```sh
+   scripts/paste-trials.sh
+   ```
+   *(Default: `17` normal trials per app across TextEdit, Safari, and Terminal, plus `⇧Return` and `⌘Return` in TextEdit = 53 trials. Takes an optional single integer argument `1–9999` for normal trials per app.)*
+3. **What to paste back (on issue 30):** the Markdown log whose path is printed at exit (`/tmp/orbit-paste-results.*/paste-trials.md`), the final result line (or abort line if it aborted), and the installed build SHA. It records counts, types, and trial numbers only.
+
+### 3B. Memory/CPU gate (`scripts/mem-gate.sh --mode full`, issue 124)
+Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, issue 124, PR 130.
+
+- **Current blocker (issue 124):** `scripts/mem-gate.sh` is a frozen path that agents cannot edit. On `main`, `scripts/mem-gate.sh --mode full` currently exits `1` at line 128 (`full mode: fixture seeding not implemented yet`).
+- **Owner edit first:** apply the snippet in **PR 130 → "Gate integration for issue 124"** to `scripts/mem-gate.sh` (seeds a fresh temporary store with `scripts/bench-seed.sh --db "$fixture_store"`, launches with `-OrbitBenchHooks YES -OrbitStoreDirectory "$fixture_store"`, removes the early exit, and cleans up `$fixture_root` after `kill`). The real user store is never touched.
+- **Commands once edited (on AC power):**
+  ```sh
+  scripts/mem-gate.sh --mode full
+  ```
+  Supported flags in `scripts/mem-gate.sh`: `--mode shell|full`, `--runs N` (default `5`), `--cpu-seconds S` (default `600`), `--allow-battery` (recorded; not comparable to AC runs).
+  - For the **100,000-row** `B07`/`B10` comparison (issue 94 / issue 124), add `--scale 100000` to the `scripts/bench-seed.sh` line in your full-mode edit.
+  - Note: `scripts/mem-gate.sh --mode shell` already works without editing for empty-shell baseline re-checks.
+- **What to paste back (on issue 124):** the committed summary JSON written to `bench/results/<sha>-full.json`, the installed build SHA, and power source. *(Do not paste or commit `bench/results/raw/`.)*
+
+---
+
+## Step 4 — Remaining manual checks across open owner issues
+
+Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 84**, mapped to driver coverage or its manual step:
+
+| Issue | Check / Requirement | Status (`covered by driver ID X` or `manual: step`) |
+|---|---|---|
+| **134** | `A024` — Menu bar items (`Settings…`, `Pause Capture` Until Resumed / 15 Min / 1 Hour, paused symbol + under-notch mark not covering open panels, pause survives relaunch, `Resume`, `Ignore Next Copy` checked & skips 1 copy, `Clear History` & `Clear All` confirmations, `Quit`) | Planned driver ID `A024` (Slice 3). **manual:** step through every menu item on synthetic history; open panels while paused to confirm the mark doesn't overlap their top edge; relaunch to confirm pause persists; arm Ignore Next Copy and confirm 1 copy is skipped; confirm both Clear dialogs. |
+| **134** | `A026` — Black text contrast ≥ 4.5:1 on rendered pixels of both panels | Planned driver ID `A026` (Slice 3). **manual:** sample rendered panel pixels with Digital Color Meter over light and dark wallpapers and verify ≥ 4.5:1 (code-level `PanelPalette` check already passes). |
+| **134** | `A027` — Empty states (`"No images"`, `"No text matches"`) and image placeholders while thumbnails load | Planned driver ID `A027` (Slice 3). **manual:** verify `"No images"` in empty history/search, `"No text matches"` on a miss, and placeholder icons while thumbnails load. |
+| **134** | `A028` — Rows and tiles deallocate when scrolled away and on close | Planned driver ID `A028` (Slice 3). **manual:** after open/scroll/close cycles, check with `leaks <pid>` or Instruments Allocations (`xcrun xctrace record --template Allocations --attach Orbit --time-limit 60s --output orbit-alloc.trace`, kept local). |
+| **127** | `A025` — Settings window & persistence across relaunch (global shortcut recorder, default paste mode, limits, filters, regex rules, Time Machine exclusion switch, launch-at-login / Login Items approval, clear-on-quit including pins) | Planned driver ID `A025` (Slice 3). **manual:** change representative settings in `Settings…`, relaunch Orbit, confirm controls and behaviour persist; test clear-on-quit (including pins) only against a disposable/synthetic store. |
+| **127** | Independent hover toggles per screen type & configured hover dwell | Default per screen type: **covered by driver ID `A012`** (Slice 2). **manual:** toggle Open on Hover independently on notch and non-notch screens, adjust dwell time, relaunch, and verify persistence. |
+| **116** | `B13` — 1 GB storage retention on installed app (DB + WAL + blobs under budget, oldest unpinned evicted first, pins intact, zero orphan blobs, incremental vacuum shrinks DB) | **manual:** seed a disposable synthetic store past 1 GB, launch Orbit against it, and record post-eviction DB + WAL + blob byte totals, item/pin counts, and orphan-blob count (0). |
+| **96** | `A003` — With 3 pins, hotkey → Return pastes newest unpinned item | **covered by driver ID `A003`** (Slice 1). |
+| **96** | All-pinned history opens with no automatic selection | **manual:** in a small synthetic history where every item is pinned, open by hotkey and verify neither panel has an auto-selected item. |
+| **96** | `A007` — `⌘1`–`⌘9` badges in recency order, no badge on pins, each chord pastes slot N | **covered by driver ID `A007`** (Slice 1). |
+| **96** | `A019` — `⌘P` pin/unpin, `⌥⌘↑`/`⌥⌘↓` pin reorder (without moving other panel's pins), `⌘⌫` delete | **covered by driver ID `A019`** (Slice 2). |
+| **96** | Pins appear in one section only; scrolling unpinned history works with pins present | **manual:** with pins present, scroll through unpinned history and verify pinned items do not duplicate in the history section. |
+| **96** | `A018` — Hover-mode context menu on row & tile (`Paste`, `Paste as Plain Text`, `Pin`/`Unpin`, `Preview`, `Delete`) | **covered by driver ID `A018`** (Slice 2). **manual:** visually confirm moving the pointer through the context menu in hover mode does not dismiss the panels early. |
+| **94** | `A013` — Search query + Return paste into TextEdit, Safari, Terminal keeping target frontmost | **covered by driver ID `A013`** (Slice 2). **manual:** also spot-check one inline editor (e.g. Safari address bar or Notes). |
+| **94** | `A014` — `Space` preview (empty query), typed space in query, `⌘Y` preview | **covered by driver ID `A014`** (Slice 2). |
+| **94** | `A015` — `Esc` clears query then closes; Return with no matches does nothing | **covered by driver ID `A015`** (Slice 2). |
+| **94** | Hover magnifier promotes hover mode to keyboard mode | **manual:** open panels by hover, click the magnifier pill under the notch, and confirm typing filters results without activating Orbit. |
+| **94** | `B07` — Search latency (`SearchResultsShown` / `SearchResultsVisible` p50, p95) | **manual:** collect via Step 2 signpost trace once issue 150 adds `SearchResultsShown` and B07 budget rows to `scripts/signpost-report.sh`. |
+| **94** | `B10` — 1,000-item vs 100,000-item footprint & latency comparison | **manual:** run Step 3B (`scripts/mem-gate.sh --mode full`) with default fixture vs `--scale 100000` after issue 124's gate edit. |
+| **85** | `A009` — Notch hover dwell opens panels; fast pass stays closed | **covered by driver ID `A009`** (Slice 2; requires notch screen). |
+| **85** | `A010` — Keystrokes reach active app while hover panels are open | **covered by driver ID `A010`** (Slice 2). |
+| **85** | `A011` — Traverse gap stays open, leaving closes after delay, hotkey promotes preserving selection | **covered by driver ID `A011`** (Slice 2). |
+| **85** | `A012` — Open on Hover defaults per screen type | **covered by driver ID `A012`** (Slice 2; requires both notch and non-notch screens, default setting unchanged). |
+| **85** | `A021` — Panels over a full-screen app and on a second Space | **covered by driver ID `A021`** (Slice 2; requires a second Space and `⌃←`/`⌃→` enabled). |
+| **85** | `A022` — Panels hang top-centre on a screen without a notch | **covered by driver ID `A022`** (Slice 2; requires non-notch screen). |
+| **85** | `B05` — Hover dwell-to-visible latency (`HoverPanelsVisible` p50, p95) | **manual:** collect via Step 2 signpost trace once issue 150 adds B05 budget rows to `scripts/signpost-report.sh`. |
+| **84** | `B03` — Peak `phys_footprint` during 20 × 5K PNG capture burst (`bench/workload/burst-5k-v1.json`) | **manual:** sample `footprint -p $(pgrep -x Orbit)` during the 20 × 5K PNG burst (1 s apart), or wire the burst into `scripts/mem-gate.sh` in issue 124. |
+| **84** | `B06` — `VisibleThumbnails` p50, p95 from panel appearance until visible thumbnails fill | **manual:** open the images panel repeatedly during the Step 2 `os_signpost` trace and paste the `VisibleThumbnails` row printed by `scripts/signpost-report.sh`. |
+
+### What to paste back for manual checks
+Post a short comment on each verified issue (or one combined summary referencing the issue numbers) containing only:
+- Installed build SHA (`git rev-parse --short HEAD`), macOS version, machine model, and power source.
+- Pass/fail per `A*` / `B*` ID, plus numeric counts, byte sizes, and timings (p50/p95/max ms, footprint MiB).
+- **Zero** clipboard content, item titles, or raw trace files.
