@@ -20,6 +20,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     subsystem: PerformanceSignposts.subsystem,
     category: PerformanceSignposts.category
   )
+  private typealias PasteActivation = PerformanceSignpostCoordinator<OSSignpostPerformanceSink>.PasteActivation
   private lazy var perfSignposts = PerformanceSignpostCoordinator(
     sink: OSSignpostPerformanceSink(signposter: signposter)
   )
@@ -148,7 +149,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     grid.scrollView.frame = left.contentView!.bounds
     grid.scrollView.autoresizingMask = [.width, .height]
     left.contentView?.addSubview(grid.scrollView)
-    grid.collectionView.onActivate = { [weak self] id, flags in self?.activate(id, flags: flags) }
+    grid.collectionView.onActivate = { [weak self] id, flags in
+      guard let self else { return }
+      let activation = perfSignposts.beginPaste()
+      activate(id, flags: flags, activation: activation)
+    }
     grid.collectionView.onContextMenu = { [weak self] id in self?.menu(for: id) }
     imageGrid = grid
 
@@ -156,7 +161,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     list.scrollView.frame = right.contentView!.bounds.insetBy(dx: 8, dy: 12)
     list.scrollView.autoresizingMask = [.width, .height]
     right.contentView?.addSubview(list.scrollView)
-    list.onActivate = { [weak self] id, flags in self?.activate(id, flags: flags) }
+    list.onActivate = { [weak self] id, flags in
+      guard let self else { return }
+      let activation = perfSignposts.beginPaste()
+      activate(id, flags: flags, activation: activation)
+    }
     list.table.onContextMenu = { [weak self] id in self?.menu(for: id) }
     textList = list
 
@@ -210,6 +219,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // The capture a Return was waiting for failed: paste nothing, beep, keep the panel open.
     capture.onWaitingReturnDropped = { [weak self] in
       self?.returnWaitTimer?.invalidate()
+      self?.perfSignposts.failWaitingReturn()
       NSSound.beep()
     }
     capture.onRegexTimeout = { [weak settings] in settings?.refreshRuleStatuses() }
@@ -378,8 +388,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     guard let store else { return }
     if case .slot(let number) = action {
       // An explicit numbered chord uses the same global slot as its badge.
-      if let id = pinsSnapshot?.slots.item(at: number), (try? store.summary(id).isPinned) == false {
-        paste(id, mode: settings.values.plainTextDefault ? .plainText : .normal)
+      if let id = pinsSnapshot?.slots.item(at: number) {
+        let activation = perfSignposts.beginPaste()
+        guard (try? store.summary(id).isPinned) == false else {
+          activation.end(with: .cancelled)
+          return
+        }
+        paste(id, mode: settings.values.plainTextDefault ? .plainText : .normal, activation: activation)
       }
       return
     }
@@ -431,7 +446,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func editSearch(_ query: String) {
     guard let search, query != search.query, isOpen else { return }
     returnWaitTimer?.invalidate()
-    capture?.gate.cancelWaiting()
+    perfSignposts.cancelWaitingReturn(gate: capture?.gate)
     preview?.close()
     searchSelectionAfterPinAction = nil
     searchInterval = query.isEmpty ? nil :
@@ -486,7 +501,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     historyApplied = false
     stopHoverTracking()
     returnWaitTimer?.invalidate()
-    capture?.gate.cancelWaiting()  // Esc or closing never pastes later
+    perfSignposts.cancelWaitingReturn(gate: capture?.gate)  // Esc or closing never pastes later
     preview?.close()
     searchPill?.dismiss()
     textList?.releaseWindow()
@@ -504,22 +519,35 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// pasted: Orbit beeps and the panel stays open (Return again, or Esc).
   private func returnPressed(_ flags: NSEvent.ModifierFlags) {
     switch search?.returnAction(selected: selectedItemID) ?? .history {
-    case .paste(let id): activate(id, flags: flags); return
+    case .paste(let id):
+      let activation = perfSignposts.beginPaste()
+      activate(id, flags: flags, activation: activation)
+      return
     case .ignore: return
     case .history: break
     }
     guard let capture, let list = textList else { return }
     returnWaitTimer?.invalidate()
-    let decision = capture.gate.returnPressed(userHasMoved: chosePanel || list.userHasMoved) { [weak self] in
-      guard let self else { return }
+    let decision = perfSignposts.returnPressed(
+      gate: capture.gate,
+      userHasMoved: chosePanel || list.userHasMoved
+    ) { [weak self] activation in
+      guard let self else {
+        activation.end(with: .captureWaitCancelled)
+        return
+      }
       returnWaitTimer?.invalidate()
       let id = chosePanel || list.userHasMoved ? selectedItemID : (try? store?.initialSelection()?.id)
-      if let id { activate(id, flags: flags) }
+      guard let id else {
+        activation.end(with: activation.waitedForCapture ? .failedAfterCaptureWait : .cancelled)
+        return
+      }
+      activate(id, flags: flags, activation: activation)
     }
     guard decision == .waiting else { return }
     let timer = Timer(timeInterval: Self.returnWaitLimit, repeats: false) { [weak self] _ in
       MainActor.assumeIsolated {
-        if self?.capture?.gate.cancelWaiting() == true { NSSound.beep() }
+        if self?.perfSignposts.timeoutWaitingReturn(gate: self?.capture?.gate) == true { NSSound.beep() }
       }
     }
     RunLoop.main.add(timer, forMode: .common)
@@ -527,28 +555,36 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   /// Shift reverses the paste default. Command copies without pasting.
-  private func activate(_ id: ItemID, flags: NSEvent.ModifierFlags) {
-    activate(id, mode: Paster.writeMode(flags: flags, plainTextByDefault: settings.values.plainTextDefault))
+  private func activate(_ id: ItemID, flags: NSEvent.ModifierFlags, activation: PasteActivation) {
+    activate(
+      id,
+      mode: Paster.writeMode(flags: flags, plainTextByDefault: settings.values.plainTextDefault),
+      activation: activation
+    )
   }
 
-  private func activate(_ id: ItemID, mode: WriteMode) {
-    guard search?.returnAction(selected: id) != .ignore, (try? store?.summary(id)) != nil else { return }
-    paste(id, mode: mode)
-  }
-
-  private func paste(_ id: ItemID, mode: WriteMode) {
-    guard let store else { return }
-    let result = perfSignposts.measurePaste {
-      close()
-      let result = Paster.paste(id, mode: mode, store: store)
-      let outcome: PerformanceSignposts.PasteOutcome = switch result {
-      case .pasted: .posted
-      case .copiedOnly: .copiedOnly
-      case .copiedOnlyWithHint: .copiedOnlyMissingAccessibility
-      case .failed: .failed
-      }
-      return (result, outcome)
+  private func activate(_ id: ItemID, mode: WriteMode, activation: PasteActivation) {
+    guard search?.returnAction(selected: id) != .ignore, (try? store?.summary(id)) != nil else {
+      activation.end(with: activation.waitedForCapture ? .failedAfterCaptureWait : .cancelled)
+      return
     }
+    paste(id, mode: mode, activation: activation)
+  }
+
+  private func paste(_ id: ItemID, mode: WriteMode, activation: PasteActivation) {
+    guard let store else {
+      activation.end(.failed)
+      return
+    }
+    close()
+    let result = Paster.paste(id, mode: mode, store: store)
+    let outcome: PerformanceSignposts.PasteOutcome = switch result {
+    case .pasted: .posted
+    case .copiedOnly: .copiedOnly
+    case .copiedOnlyWithHint: .copiedOnlyMissingAccessibility
+    case .failed: .failed
+    }
+    activation.end(outcome)
     if case .copiedOnlyWithHint = result {
       NSSound.beep()  // placeholder for the "Copied. Press ⌘V to paste" hint (A020)
     }
@@ -561,7 +597,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private func handleMenuAction(_ action: HistoryContextMenu.Action, id: ItemID) {
     switch action {
-    case .paste(let mode): activate(id, mode: mode)
+    case .paste(let mode):
+      let activation = perfSignposts.beginPaste()
+      activate(id, mode: mode, activation: activation)
     case .togglePin: handlePins(.toggle, item: id)
     case .preview:
       if let anchor = searchPill?.contentView, (try? store?.summary(id)) != nil {
@@ -633,7 +671,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     preview?.close()
     returnWaitTimer?.invalidate()
     returnWaitTimer = nil
-    capture?.gate.cancelWaiting()
+    perfSignposts.cancelWaitingReturn(gate: capture?.gate)
     searchSelectionAfterPinAction = nil
     pinsTask?.cancel()
     pinsTask = nil
