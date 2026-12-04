@@ -101,6 +101,16 @@ final class StoreProbe {
 
   func pinCount(panel: String) throws -> Int { try count(StoreQueries.pinCount, [.text(panel)]) }
 
+  /// A panel's unpinned item IDs, newest first (up to 12).
+  func unpinnedIDs(panel: String) throws -> [String] {
+    try query(StoreQueries.unpinnedInPanel, [.text(panel)]) { Self.text($0, 0) }
+  }
+
+  /// A panel's pinned item IDs in display order.
+  func pinnedIDs(panel: String) throws -> [String] {
+    try query(StoreQueries.pinsInPanel, [.text(panel)]) { Self.text($0, 0) }
+  }
+
   /// Position of an unpinned item among its panel's unpinned items, newest first.
   func unpinnedRank(_ item: Item) throws -> Int {
     try count(StoreQueries.unpinnedRank, [.text(item.panel), .real(item.lastCopiedAt), .text(item.id)])

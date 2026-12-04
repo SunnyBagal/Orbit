@@ -27,7 +27,8 @@ func runDriver() -> Int32 {
     screens: screens.count,
     hasNotchScreen: screens.contains { $0.safeAreaInsets.top > 0 },
     hasScreenWithoutNotch: screens.contains { $0.safeAreaInsets.top == 0 },
-    fullScreenAppAvailable: false)  // detected by the slice that builds A021
+    // A021 puts the TextEdit scratch window into full screen; it reports skipped if that fails.
+    fullScreenAppAvailable: NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") != nil)
   let orbit = NSRunningApplication.runningApplications(withBundleIdentifier: "com.sunnybagal.orbit")
     .first { $0.bundleURL?.path == "/Applications/Orbit.app" }
   let version = orbit?.bundleURL.flatMap(Bundle.init(url:))?

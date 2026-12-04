@@ -35,7 +35,11 @@ enum OrbitAX {
 
   /// Depth-first walk over Orbit's windows, bounded so a large table can't stall the run.
   private static func walk(_ pid: pid_t, visit: (AXUIElement, String) -> Bool) {
-    var stack: [(AXUIElement, Int)] = windows(pid).map { ($0, 0) }
+    walk(windows(pid), visit: visit)
+  }
+
+  private static func walk(_ roots: [AXUIElement], visit: (AXUIElement, String) -> Bool) {
+    var stack: [(AXUIElement, Int)] = roots.map { ($0, 0) }
     var visited = 0
     while let (element, depth) = stack.popLast(), visited < 4_000 {
       visited += 1
@@ -56,6 +60,63 @@ enum OrbitAX {
       return false
     }
     return count
+  }
+
+  /// The text list's selected display row (`AXIndex` of the selected row), or nil.
+  static func selectedTextRow(_ pid: pid_t) -> Int? {
+    var index: Int?
+    walk(pid) { element, role in
+      guard role == kAXTableRole as String else { return true }
+      let rows: [AXUIElement]? = axAttribute(element, kAXSelectedRowsAttribute)
+      index = rows?.first.flatMap { axAttribute($0, kAXIndexAttribute) }
+      return false
+    }
+    return index
+  }
+
+  /// The text list's display row under global point `point` (hit test, then `AXIndex` of the
+  /// enclosing row), or nil.
+  static func textRow(at point: CGPoint, _ pid: pid_t) -> Int? {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.5)
+    var hit: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success,
+          var element = hit else { return nil }
+    for _ in 0..<8 {
+      if role(element) == kAXRowRole as String { return axAttribute(element, kAXIndexAttribute) }
+      guard let parent: AXUIElement = axAttribute(element, kAXParentAttribute) else { return nil }
+      element = parent
+    }
+    return nil
+  }
+
+  /// Characters in the search field (`AXNumberOfCharacters`), never its text. The field is
+  /// the text field in the 30 pt search pill window.
+  static func queryLength(_ pid: pid_t) -> Int? {
+    let pills = windows(pid).filter { frame($0).map { abs($0.height - OrbitWindows.pillHeight) <= 4 } ?? false }
+    var count: Int?
+    walk(pills) { element, role in
+      guard role == kAXTextFieldRole as String else { return true }
+      count = axAttribute(element, kAXNumberOfCharactersAttribute)
+      return false
+    }
+    return count
+  }
+
+  /// Whether any of Orbit's windows, other than the panels and the pill, holds a button
+  /// (an alert or explanation). Roles only.
+  static func hasButtonOutsidePanels(_ pid: pid_t) -> Bool {
+    let others = windows(pid).filter { window in
+      guard let frame = frame(window) else { return false }
+      let panel = abs(frame.width - 440) <= 4 && abs(frame.height - 360) <= 4
+      return !panel && frame.height > 40  // not a panel, the pill or a hover window
+    }
+    var found = false
+    walk(others) { _, role in
+      found = role == kAXButtonRole as String
+      return !found
+    }
+    return found
   }
 
   /// Visible quick-slot badges and where they are.

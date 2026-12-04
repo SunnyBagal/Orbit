@@ -22,6 +22,9 @@ final class Session {
   private var orbitPasteKeyDowns = 0
   private var vetoed = false
   private var activations = 0
+  /// Run-wide counts, for checks that watch across several steps (slice 2).
+  private(set) var totalActivations = 0
+  private(set) var totalOrbitPasteKeyDowns = 0
   private var imageCount = 0
   /// Synthetic items stored by this run (left in history; pins are removed).
   var created: Set<String> = []
@@ -58,7 +61,10 @@ final class Session {
     activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
     ) { [weak self] _ in
-      MainActor.assumeIsolated { self?.activations += 1 }
+      MainActor.assumeIsolated {
+        self?.activations += 1
+        self?.totalActivations += 1
+      }
     }
   }
 
@@ -79,6 +85,7 @@ final class Session {
           event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_ANSI_V),
           event.flags.contains(.maskCommand) else { return true }
     if type == .keyDown { orbitPasteKeyDowns += 1 }
+    if type == .keyDown { totalOrbitPasteKeyDowns += 1 }
     guard !stopRequested, let armed, board.changeCount == armed.changeCount,
           event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(armed.window.pid),
           targets.isFront(armed.window),
@@ -234,6 +241,17 @@ final class Session {
     _ = wait(1.5, until: { (try? store.pinnedIDs()) == before })
   }
 
+  // MARK: - The item-id marker
+
+  private var marker: NSPasteboard.PasteboardType { NSPasteboard.PasteboardType(PasteboardShape.marker) }
+
+  /// The item ID in the marker on the pasteboard's first item (Orbit's random ID, not content).
+  func currentMarkerID() -> String? {
+    board.pasteboardItems?.first?.data(forType: marker).flatMap { String(data: $0, encoding: .utf8) }
+  }
+
+  func markedItemCount() -> Int { (board.pasteboardItems ?? []).filter { $0.types.contains(marker) }.count }
+
   // MARK: - One write
 
   /// Opens the panels, makes Orbit write `item` by `trigger`, and observes the outcome:
@@ -293,9 +311,8 @@ final class Session {
 
     let items = board.pasteboardItems ?? []
     let types = items.flatMap { $0.types.map(\.rawValue) }
-    let marker = NSPasteboard.PasteboardType(PasteboardShape.marker)
-    let markedItems = items.filter { $0.types.contains(marker) }.count
-    let markerID = items.first?.data(forType: marker).flatMap { String(data: $0, encoding: .utf8) }
+    let markedItems = markedItemCount()
+    let markerID = currentMarkerID()
     let shape = PasteboardShape.expected(for: path, plainTextDefault: options.plainTextDefault, image: item.isImage)
     let panelsClosed = panelFrames() == nil
 

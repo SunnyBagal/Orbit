@@ -40,8 +40,16 @@ public enum StoreQueries {
     AND (lastCopiedAt > ?2 OR (lastCopiedAt = ?2 AND id > ?3))
     """
 
+  /// A panel's unpinned items, newest first (slice 2: selection steps).
+  public static let unpinnedInPanel = """
+    SELECT id FROM item WHERE panel = ?1 AND pinOrder IS NULL ORDER BY lastCopiedAt DESC, id DESC LIMIT 12
+    """
+
+  /// A panel's pins in display order (slice 2: reordering).
+  public static let pinsInPanel = "SELECT id FROM item WHERE panel = ?1 AND pinOrder IS NOT NULL ORDER BY pinOrder"
+
   public static let all: [String] = [
     itemCount, newestItem, itemByID, plainTextBytes, representationCount, quickSlots, pinnedIDs, pinCount,
-    unpinnedRank,
+    unpinnedRank, unpinnedInPanel, pinsInPanel,
   ]
 }
