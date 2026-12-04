@@ -1,6 +1,6 @@
 # STATE
 
-_Last updated: 2026-12-04, through PR #137 (`2899e17`); all v1 core/app slices built, awaiting owner installed-app runs and gate edit._
+_Last updated: 2026-12-05, through PR #141 (`73576a6`); all v1 core/app slices and B04/B08 signposts built, awaiting owner installed-app runs and gate edit._
 
 ## Mode
 
@@ -26,9 +26,11 @@ _Last updated: 2026-12-04, through PR #137 (`2899e17`); all v1 core/app slices b
     - PR #128: Pause Capture, Ignore Next Copy, and visible paused indicator.
     - PR #129: WCAG contrast checks (`PanelPalette`), SPEC empty states, and AppKit leak probe.
     - PR #130: Seed isolated synthetic stores for the benchmark gate (`scripts/bench-seed.sh`).
-  - Docs & CI infra (PR #132–#137):
-    - PR #132: Refresh `STATE.md` through PR #130.
+  - Docs, CI infra & post-v1-slice follow-ups (PR #132–#142):
+    - PR #132 & PR #142: Refresh `STATE.md` through PR #130 and PR #137.
     - PR #137 (issue 92): Run the CI verifier-integrity guard on `ubuntu-latest` (ClipCore stays on `xcode-27`).
+    - PR #135 (issue 133): B04 (`HotkeyPanelsVisible`) and B08 (`PastePosted`) `os_signpost` instrumentation.
+    - PR #141 (issue 139): Test re-copying identical content after clearing history.
 - **Test rule (issue 71):** a test that needs an own write gets it the way the app does (`writePlan` or `recordOwnWrite` first), never by putting an item ID in the marker's data.
 - **Test rule (issue 81):** a new test never asserts that something isn't built yet (e.g. "images aren't stored"): once merged it's frozen and blocks the slice that builds it. Say such limits in the PR text instead.
 
@@ -51,6 +53,7 @@ _Last updated: 2026-12-04, through PR #137 (`2899e17`); all v1 core/app slices b
 - `docs/research/maccy-baseline.md`: single snapshot (n=1), `phys_footprint` 185 MB after clearing history, peak 1.6 GB before clearing, 2 days uptime.
 - `docs/research/competitors.md` (PR #50): competitor study.
 - `docs/design/notch-ui/`: notch panel design options (`option-a`, `option-b`, `option-c`).
+- `docs/design/drop-card/`: v1.1 drop card and notch highlight mockups (`D001–D004`, Phase 6).
 - `scripts/maccy-db-structure.sh`: read-only, structure-only database query for later use.
 
 ## Skipped or blocked
@@ -60,14 +63,14 @@ _Last updated: 2026-12-04, through PR #137 (`2899e17`); all v1 core/app slices b
 
 ## Status
 
-- **`features.json` on `main` (`2899e17`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B01–B13`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false` pending owner installed-app runs, gate wiring, and v1.1 work.
+- **`features.json` on `main` (`73576a6`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B01–B13`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false` pending owner installed-app runs, gate wiring, and v1.1 work.
 - **App slices:** Capture, dedup, images + lazy paste, search + preview, pins + quick slots, hover mode, background retention, confirmed Clear History / Clear All, persistent Settings + configurable shortcut, Pause Capture / Ignore Next Copy + paused indicator, contrast/empty-state/leak checks, and isolated benchmark-store seeding are all on `main` (PRs #82–#130).
 - **Paste trials:** issue 9 merged (PR #16). Agents never run `scripts/paste-trials.sh` (needs Accessibility); tracked for the owner in issue 30.
 - **Infra & approval:** Review-based approval via `.github/CODEOWNERS` (PR #11); verifier-integrity guard runs on `ubuntu-latest` (PR #137) and is taken from the base commit in CI, while ClipCore stays on `xcode-27`; `SPEC.md`, `ClipCoreTestSupport/`, `HarnessTests/`, `bench/budgets.json`, `bench/workload/`, `scripts/mem-gate.sh` protected, other ClipCore tests append-only.
 
 ## What's left
 
-1. **Active agent items (see pinned issue 136 for daily handoff):** issue 133 (B04/B08 `os_signpost` instrumentation), issue 138 (acceptance driver for `A001–A028`), issue 139 (copy-again-after-clear test).
+1. **Active agent items (see pinned issue 136 for daily handoff):** issue 138 (acceptance driver for `A001–A028`), issue 144 (B04/B08 signpost p95 report).
 2. **Owner's frozen-gate edit:** Issue 124 (`scripts/mem-gate.sh --mode full` calling `scripts/bench-seed.sh` from PR #130).
 3. **Owner installed-app runs (`ready-for-human`, flips `A` / `B` IDs):**
    - Issue 30: paste-trials script on installed app.
@@ -79,4 +82,4 @@ _Last updated: 2026-12-04, through PR #137 (`2899e17`); all v1 core/app slices b
    - Issue 127: Settings and login preferences on installed app.
    - Issue 134: menu bar, contrast, empty states, and leaks on installed app (A024, A026, A027, A028).
 4. **SPEC open questions (`ready-for-human`):** Issues 51 (Universal Clipboard temp file URLs), 53 (single-key OFFSET lookup for scrollbar jumps), 77 (formatted text merge vs plain text), 83 (dedup for unknown-types-only copies). Also parked frozen-test/owner items (issues 38, 54, 56, 57, 71, 81).
-5. **v1.1 drop-to-notch:** `D001–D004` (after v1 cutover; `/design-shotgun` mockup for drop card before UI code).
+5. **v1.1 drop-to-notch:** `D001–D004` (after v1 cutover; Phase 6 drop card and notch highlight mockups in `docs/design/drop-card/`).
