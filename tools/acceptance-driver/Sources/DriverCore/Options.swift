@@ -1,3 +1,4 @@
+import AcceptanceChecks
 import Foundation
 
 /// A key chord such as Orbit's hotkey (default ⌃⌘V). Key codes are the US-ANSI virtual
@@ -51,13 +52,10 @@ public struct Chord: Equatable, Sendable {
 }
 
 public struct Options: Equatable, Sendable {
-  public static let requiredPasteTrials = 50
-  public static let requiredClickTrials = 50
-
   public var output: String
   public var only: Set<String>?
-  public var trialsPerApp = Options.requiredPasteTrials
-  public var clickTrials = Options.requiredClickTrials
+  public var trialsPerApp = Slice1.requiredPasteTrials
+  public var clickTrials = Slice1.requiredClickTrials
   public var latencyTrials = 10
   public var hotkey = Chord.orbitDefault
   /// The owner turned on Orbit's "paste as plain text by default" setting, which
@@ -66,6 +64,10 @@ public struct Options: Equatable, Sendable {
   public var revision = "?"
 
   public init(output: String) { self.output = output }
+
+  public var counts: TrialCounts {
+    TrialCounts(trialsPerApp: trialsPerApp, clickTrials: clickTrials, latencyTrials: latencyTrials)
+  }
 
   public enum ParseError: Error, Equatable, CustomStringConvertible {
     case usage(String)
@@ -104,7 +106,7 @@ public struct Options: Equatable, Sendable {
       case "--out": output = try value(flag)
       case "--only":
         let ids = try value(flag).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).uppercased() }
-        guard !ids.isEmpty, ids.allSatisfy({ Catalog.check($0) != nil }) else {
+        guard !ids.isEmpty, ids.allSatisfy(Catalog.contains) else {
           throw ParseError.usage("--only takes acceptance IDs from A001 to A028\n\(usage)")
         }
         options.only = Set(ids)

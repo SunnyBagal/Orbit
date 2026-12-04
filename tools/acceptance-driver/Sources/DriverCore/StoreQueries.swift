@@ -1,7 +1,7 @@
 /// Every statement the driver runs against Orbit's store, which it opens read-only
 /// (`file:…?mode=ro`). Shape only (CLAUDE.md, Privacy): IDs, panels, timestamps, counts,
 /// pin state and byte sizes. No statement selects a title, the folded preview, the search
-/// index or representation bytes; `AcceptanceCoreTests` checks that.
+/// index or representation bytes; `DriverCoreTests` checks that.
 public enum StoreQueries {
   public static let itemCount = "SELECT COUNT(*) FROM item"
 

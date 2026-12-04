@@ -106,61 +106,11 @@ extension CGRect {
   public var center: CGPoint { CGPoint(x: midX, y: midY) }
 }
 
-public enum ClickPlan {
-  /// Pointer movement between mouse-down and mouse-up, cycling through 0–3 px
-  /// (Euclidean length) in every direction. A005 needs each to paste.
-  public static let offsets: [CGVector] = [
-    CGVector(dx: 0, dy: 0), CGVector(dx: 1, dy: 0), CGVector(dx: 0, dy: -1), CGVector(dx: -1, dy: 1),
-    CGVector(dx: 2, dy: 0), CGVector(dx: 0, dy: 2), CGVector(dx: -2, dy: -2), CGVector(dx: 3, dy: 0),
-    CGVector(dx: 0, dy: -3), CGVector(dx: -3, dy: 0), CGVector(dx: 2, dy: -2), CGVector(dx: 0, dy: 3),
-  ]
-
-  public static func offset(forTrial trial: Int) -> CGVector { offsets[trial % offsets.count] }
-
-  public static func length(_ vector: CGVector) -> CGFloat { (vector.dx * vector.dx + vector.dy * vector.dy).squareRoot() }
-}
-
 public enum BadgeLabel {
   /// "⌘1"…"⌘9" → 1…9; anything else → nil, and the caller drops the value unrecorded.
   public static func slot(_ value: String?) -> Int? {
     guard let value, value.count == 2, value.first == "⌘", let digit = value.last?.wholeNumberValue,
           (1...9).contains(digit) else { return nil }
     return digit
-  }
-}
-
-/// A007: each quick-slot badge sits on its item's row or tile.
-public enum BadgeCheck {
-  public struct Outcome: Equatable, Sendable {
-    public var verified = 0
-    public var offscreen = 0
-    public var mismatched = 0
-    public init(verified: Int = 0, offscreen: Int = 0, mismatched: Int = 0) {
-      self.verified = verified
-      self.offscreen = offscreen
-      self.mismatched = mismatched
-    }
-  }
-
-  /// `expected[slot]` is the frame of that slot's row or tile; `visible` the panels' list
-  /// areas. A slot whose frame isn't fully visible can't be checked (offscreen). A visible
-  /// slot passes when exactly one badge names it and that badge lies inside its frame.
-  /// A badge naming a slot with no expected frame is a mismatch.
-  public static func evaluate(expected: [Int: CGRect], visible: [CGRect],
-                              badges: [(slot: Int, center: CGPoint)]) -> Outcome {
-    var outcome = Outcome()
-    for slot in 1...9 {
-      guard let frame = expected[slot] else {
-        if badges.contains(where: { $0.slot == slot }) { outcome.mismatched += 1 }
-        continue
-      }
-      guard visible.contains(where: { $0.contains(frame) }) else {
-        outcome.offscreen += 1
-        continue
-      }
-      let named = badges.filter { $0.slot == slot }
-      if named.count == 1, frame.contains(named[0].center) { outcome.verified += 1 } else { outcome.mismatched += 1 }
-    }
-    return outcome
   }
 }

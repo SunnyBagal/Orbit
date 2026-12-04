@@ -1,4 +1,4 @@
-import AcceptanceCore
+import DriverCore
 import Foundation
 import Testing
 
@@ -7,9 +7,9 @@ import Testing
 @Suite("Driver privacy and safety")
 struct PrivacyTests {
   static let package = URL(fileURLWithPath: #filePath)
-    .deletingLastPathComponent()  // AcceptanceCoreTests
+    .deletingLastPathComponent()  // DriverCoreTests
     .deletingLastPathComponent()  // Tests
-    .deletingLastPathComponent()  // AcceptanceTests
+    .deletingLastPathComponent()  // acceptance-driver
 
   static func sources(_ target: String) throws -> [(name: String, text: String)] {
     let directory = package.appendingPathComponent("Sources/\(target)")
@@ -75,8 +75,8 @@ struct PrivacyTests {
       #expect(!text.contains("print(token"), "token printed in \(name)")
       #expect(!text.contains("os_log") && !text.contains("NSLog"), "logging in \(name)")
     }
-    let results = try #require(try Self.sources("AcceptanceCore").first { $0.name == "Results.swift" }?.text)
-    #expect(results.contains("case int(Int)") && !results.contains("case text"))
+    let files = try #require(try Self.sources("DriverCore").first { $0.name == "ResultFiles.swift" }?.text)
+    #expect(files.contains("posixPermissions: 0o600") && files.contains("posixPermissions: 0o700"))
   }
 
   @Test("Scratch windows are closed by reference, Terminal input is never saved, Maccy is never named")
@@ -97,6 +97,6 @@ struct PrivacyTests {
     #expect(session.contains("if type == .keyDown { orbitPasteKeyDowns += 1 }"))
     #expect(session.contains("targets.isFront(armed.window)"))
     #expect(session.contains("CFEqual(focused, armed.field)"))
-    #expect(session.contains("try Input.key(code, flags: flags, to: orbit.processIdentifier)"))
+    #expect(session.contains("try Input.key(try key.keyCode, flags: modifiers.cgFlags, to: orbit.processIdentifier)"))
   }
 }

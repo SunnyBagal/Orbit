@@ -1,4 +1,5 @@
-import AcceptanceCore
+import AcceptanceChecks
+import DriverCore
 import AppKit
 import ApplicationServices
 

@@ -198,3 +198,31 @@ public enum Latency {
                        details: details, durationMs: durationMs)
   }
 }
+
+/// A step the harness couldn't take. `reason` is a fixed phrase written by the driver,
+/// never text read from the pasteboard or another app.
+public struct HarnessError: Error, Sendable, Equatable {
+  public let reason: String
+  public init(_ reason: String) { self.reason = reason }
+
+  /// The reason of any error a harness throws, or a generic phrase.
+  public static func reason(_ error: any Error) -> String { (error as? HarnessError)?.reason ?? "driver error" }
+}
+
+extension Tally {
+  /// Runs `trials` trials, recording each. A trial that can't run counts as failed with its
+  /// reason. Stops after three such errors in a row (something is broken, not flaky), or when
+  /// `stop` says the run was interrupted; the trials not run then fail the ID.
+  public mutating func run(_ trials: Int, stop: () -> Bool, _ body: (Int) throws -> PasteObservation) {
+    var errorsInARow = 0
+    for trial in 0..<trials where !stop() && errorsInARow < 3 {
+      do {
+        record(try body(trial))
+        errorsInARow = 0
+      } catch {
+        record(["trial could not run: " + HarnessError.reason(error)])
+        errorsInARow += 1
+      }
+    }
+  }
+}

@@ -6,8 +6,26 @@ app from outside, as SPEC seam 2 describes: the real pasteboard, `CGEvent` input
 Accessibility queries. It imports no app code.
 
 **Only the owner runs it.** It needs Accessibility and takes over the keyboard, pointer and
-clipboard while it runs. Agents build it and CI runs the unit tests of its pure parts
-(`swift test` in this folder); no agent ever runs the driver.
+clipboard while it runs. Agents build it and CI runs the unit tests (`swift test` here and in
+`AcceptanceTests/`); no agent ever runs the driver.
+
+## Layout
+
+The driver is split in two (owner decision, 2026-12-04):
+
+- **`AcceptanceTests/` (frozen once on main):** the checks and their verdict rules. What each
+  ID does, what counts as pass, fail or skipped, the harness protocol each slice needs, and
+  their tests. It has no I/O and drives nothing.
+- **`tools/acceptance-driver/` (this folder; protected, not frozen):** the machinery. Events,
+  scratch windows, Accessibility, the read-only store probe, options, result files, `main`,
+  `run.sh`. It implements each slice's harness protocol (`Slice1Driver.swift` for slice 1),
+  so it can be fixed after a run without touching a check.
+
+A later slice adds files only: a folder `AcceptanceTests/Sources/AcceptanceChecks/SliceN/`
+with its harness protocol and one `CheckSlice` subclass listing its checks, its tests under
+`AcceptanceTests/Tests/AcceptanceChecksTests/`, and here a `SliceNDriver.swift` that conforms
+the session to the new protocol. `Registry` finds every `CheckSlice` subclass at run time, so
+no list is edited. An ID no check claims reports `skipped` ("not built").
 
 The driver never edits `features.json`. The owner reads the results and decides.
 
@@ -16,12 +34,12 @@ The driver never edits `features.json`. The owner reads the results and decides.
 From the repository root:
 
 ```sh
-AcceptanceTests/run.sh
+tools/acceptance-driver/run.sh
 ```
 
 It builds the driver (release), runs every built check, prints one line per ID and the
 results folder, and exits 0 only if every check that ran passed. Options go after the
-command, for example `AcceptanceTests/run.sh --only A004,A005`:
+command, for example `tools/acceptance-driver/run.sh --only A004,A005`:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -75,7 +93,9 @@ Results record shape only: counts, timings, booleans and fixed phrases written b
   only text read is a quick-slot badge: a static text no bigger than a badge, dropped unless
   it is exactly `⌘1`–`⌘9`.
 
-`Tests/AcceptanceCoreTests/PrivacyTests.swift` checks these rules in the driver's source.
+`Tests/DriverCoreTests/PrivacyTests.swift` checks these rules in the driver's source, and
+`AcceptanceTests/Tests/AcceptanceChecksTests/CheckSourceRulesTests.swift` checks that the checks
+reach the app only through their harness.
 
 ## Results
 

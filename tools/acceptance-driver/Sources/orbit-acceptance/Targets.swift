@@ -1,11 +1,12 @@
+import AcceptanceChecks
 import AppKit
 import ApplicationServices
 
 /// Paste targets. Each trial uses a scratch window the driver created itself and closes
 /// by its own reference, never "the front window". Only sizes are read from it.
-enum Target: String, CaseIterable {
-  case textEdit = "TextEdit", safari = "Safari", terminal = "Terminal"
+typealias Target = TargetApp
 
+extension TargetApp {
   var bundleID: String { "com.apple." + rawValue }
 }
 
@@ -133,13 +134,13 @@ final class Targets {
   func window(_ target: Target) throws -> ScratchWindow {
     if let existing = windows[target] {
       _ = try apple(target, "activate")
-      pause(0.4)
+      runLoopPause(0.4)
       guard try owns(existing) else { throw DriverError("\(target.rawValue) scratch window changed") }
       return existing
     }
     if NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleID).isEmpty {
       _ = try apple(target, "launch")
-      pause(1.0)
+      runLoopPause(1.0)
     }
     let existing = try windowIDs(target)
     guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleID).first else {
@@ -191,7 +192,7 @@ final class Targets {
     // Hold the reference before further checks, so cleanup can still close it.
     windows[target] = ScratchWindow(target: target, pid: pid, id: id, quartzID: 0, identity: identity)
     _ = try apple(target, "activate")
-    pause(0.8)
+    runLoopPause(0.8)
     guard try owns(windows[target]!) else {
       throw DriverError("\(target.rawValue) did not open the expected scratch document")
     }
@@ -266,7 +267,7 @@ final class Targets {
     guard let window = windows[target] else { return }
     if target == .terminal {
       try Data().write(to: scratch.appendingPathComponent("stop"))
-      pause(0.3)
+      runLoopPause(0.3)
     }
     let ref = "window id \(window.id)"
     guard NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier == target.bundleID,

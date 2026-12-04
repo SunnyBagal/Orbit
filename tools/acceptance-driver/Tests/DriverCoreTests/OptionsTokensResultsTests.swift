@@ -1,58 +1,10 @@
-import AcceptanceCore
+import AcceptanceChecks
+import DriverCore
 import Foundation
 import Testing
 
-@Suite("Catalog and planning")
-struct CatalogTests {
-  @Test("Lists A001–A028 once each, in order")
-  func listsEveryID() {
-    #expect(Catalog.all.map(\.id) == (1...28).map { String(format: "A%03d", $0) })
-  }
-
-  @Test("Slice 1 builds A001 and A003–A008 only")
-  func sliceOne() {
-    let built = Set(Catalog.all.filter(\.implemented).map(\.id))
-    #expect(built == ["A001", "A003", "A004", "A005", "A006", "A007", "A008"])
-    #expect(Catalog.all.filter(\.implemented).allSatisfy { $0.slice == 1 && $0.requirements.isEmpty })
-  }
-
-  @Test("Unbuilt, unselected and hardware-limited checks are skipped, never run")
-  func skipReasons() {
-    let profile = HardwareProfile(screens: 1, hasNotchScreen: false, hasScreenWithoutNotch: true,
-                                  fullScreenAppAvailable: false)
-    #expect(Planner.skipReason(for: Catalog.check("A004")!, profile: profile, selected: nil) == nil)
-    #expect(Planner.skipReason(for: Catalog.check("A004")!, profile: profile, selected: ["A001"])?
-      .contains("not selected") == true)
-    #expect(Planner.skipReason(for: Catalog.check("A002")!, profile: profile, selected: nil)?
-      .contains("not built") == true)
-    let notchOnly = AcceptanceCheck(id: "A009", summary: "", slice: 2, requirements: [.notch, .secondScreen],
-                                    implemented: true)
-    #expect(Planner.skipReason(for: notchOnly, profile: profile, selected: nil) == "this Mac lacks: notch, secondScreen")
-    let notch = HardwareProfile(screens: 2, hasNotchScreen: true, hasScreenWithoutNotch: true,
-                                fullScreenAppAvailable: true)
-    #expect(Planner.skipReason(for: notchOnly, profile: notch, selected: nil) == nil)
-  }
-}
-
 @Suite("Result files")
 struct ResultTests {
-  @Test("A result encodes as one JSON object whose details are numbers and booleans only")
-  func encodesShapeOnly() throws {
-    let result = CheckResult(id: "A004", status: .pass, reason: "150/150",
-                             details: ["passed": .int(150), "p95Ms": .number(12.3456), "fromTextEdit": .flag(true)],
-                             durationMs: 42)
-    let data = try ResultWriter.encode(result)
-    let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
-    #expect(Set(object.keys) == ["id", "status", "reason", "details", "durationMs"])
-    #expect(object["status"] as? String == "pass")
-    let details = try #require(object["details"] as? [String: Any])
-    #expect(details.values.allSatisfy { $0 is NSNumber })
-    #expect(details["p95Ms"] as? Double == 12.346)
-    #expect(try JSONDecoder().decode(CheckResult.self, from: data) == CheckResult(
-      id: "A004", status: .pass, reason: "150/150",
-      details: ["passed": .int(150), "p95Ms": .number(12.346), "fromTextEdit": .flag(true)], durationMs: 42))
-  }
-
   @Test("Writes <id>.json and run.json, owner-only")
   func writesFiles() throws {
     let directory = FileManager.default.temporaryDirectory
@@ -81,6 +33,7 @@ struct OptionsTests {
     #expect(options.trialsPerApp == 50 && options.clickTrials == 50 && options.latencyTrials == 10)
     #expect(options.hotkey == Chord(keyCode: 0x09, modifiers: [.control, .command]))
     #expect(options.only == nil && !options.plainTextDefault)
+    #expect(options.counts == TrialCounts(trialsPerApp: 50, clickTrials: 50, latencyTrials: 10))
   }
 
   @Test("Parses every flag")

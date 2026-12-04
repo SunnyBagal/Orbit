@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Owner-only acceptance run against the installed /Applications/Orbit.app (issue 138).
 # Agents never run this: it needs Accessibility and drives the real desktop.
-# Prerequisites and what it does: AcceptanceTests/README.md.
-# Usage: AcceptanceTests/run.sh [driver options, e.g. --only A004]
+# Prerequisites and what it does: tools/acceptance-driver/README.md.
+# Usage: tools/acceptance-driver/run.sh [driver options, e.g. --only A004]
 set -euo pipefail
 umask 077
 

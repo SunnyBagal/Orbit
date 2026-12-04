@@ -1,10 +1,33 @@
-import AcceptanceCore
+import AcceptanceChecks
+import DriverCore
 import AppKit
 import Carbon.HIToolbox
 
-struct DriverError: Error {
-  let reason: String
-  init(_ reason: String) { self.reason = reason }
+/// A step the driver couldn't take; the checks report its fixed-phrase reason.
+typealias DriverError = HarnessError
+
+extension KeyModifiers {
+  var cgFlags: CGEventFlags {
+    var flags: CGEventFlags = []
+    if contains(.shift) { flags.insert(.maskShift) }
+    if contains(.command) { flags.insert(.maskCommand) }
+    return flags
+  }
+}
+
+extension Trigger.Key {
+  var keyCode: Int {
+    get throws {
+      switch self {
+      case .returnKey: return kVK_Return
+      case .digit(let digit):
+        guard (1...9).contains(digit), let code = Chord.ansiKeyCodes[String(digit)] else {
+          throw DriverError("quick-slot digit out of range")
+        }
+        return code
+      }
+    }
+  }
 }
 
 extension Chord.Modifiers {
@@ -50,7 +73,7 @@ enum Input {
         event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
         event.postToPid(pid)
       }
-      pause(0.02)
+      runLoopPause(0.02)
     }
   }
 
@@ -70,18 +93,18 @@ enum Input {
     }
     move.flags = flags
     move.post(tap: .cghidEventTap)
-    pause(0.08)
+    runLoopPause(0.08)
     down.flags = flags
     down.setIntegerValueField(.mouseEventClickState, value: 1)
     down.post(tap: .cghidEventTap)
-    pause(0.04)
+    runLoopPause(0.04)
     if movement.dx != 0 || movement.dy != 0 {
       guard let drag = CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: end,
                                mouseButton: .left) else { throw DriverError("could not build a click") }
       drag.flags = flags
       drag.setIntegerValueField(.mouseEventClickState, value: 1)
       drag.post(tap: .cghidEventTap)
-      pause(0.04)
+      runLoopPause(0.04)
     }
     up.flags = flags
     up.setIntegerValueField(.mouseEventClickState, value: 1)
@@ -100,9 +123,9 @@ enum Input {
   }
 }
 
-nonisolated(unsafe) var interrupted = false
+nonisolated(unsafe) var stopRequested = false
 
-func pause(_ seconds: TimeInterval) {
+func runLoopPause(_ seconds: TimeInterval) {
   RunLoop.main.run(until: Date().addingTimeInterval(seconds))
 }
 
@@ -112,7 +135,7 @@ func wait(_ timeout: TimeInterval, every step: TimeInterval = 0.02, until condit
   let deadline = Date().addingTimeInterval(timeout)
   repeat {
     if try condition() { return true }
-    pause(step)
-  } while Date() < deadline && !interrupted
+    runLoopPause(step)
+  } while Date() < deadline && !stopRequested
   return try condition()
 }

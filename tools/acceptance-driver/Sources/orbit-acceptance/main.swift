@@ -1,8 +1,9 @@
-import AcceptanceCore
+import AcceptanceChecks
+import DriverCore
 import AppKit
 import ApplicationServices
 
-/// Entry point. See AcceptanceTests/README.md for the owner command and prerequisites.
+/// Entry point. See tools/acceptance-driver/README.md for the owner command and prerequisites.
 /// Agents never run this: it needs Accessibility and drives the real desktop.
 @MainActor
 func runDriver() -> Int32 {
@@ -18,7 +19,7 @@ func runDriver() -> Int32 {
     FileHandle.standardError.write(Data("\(error)\n".utf8))
     return 2
   }
-  for signalNumber in [SIGINT, SIGTERM, SIGHUP] { signal(signalNumber) { _ in interrupted = true } }
+  for signalNumber in [SIGINT, SIGTERM, SIGHUP] { signal(signalNumber) { _ in stopRequested = true } }
 
   let output = URL(fileURLWithPath: options.output, isDirectory: true)
   let screens = NSScreen.screens
@@ -81,19 +82,27 @@ func runDriver() -> Int32 {
     }
   }
 
-  for check in Catalog.all {
-    if let reason = Planner.skipReason(for: check, profile: profile, selected: options.only) {
-      record(.skipped(check.id, reason))
+  // The checks come from AcceptanceTests (frozen); each slice registers its own. An ID no
+  // check claims reports skipped; an ID two checks claim fails without running either.
+  let resolved = Registry.resolveLinked()
+  if !resolved.unknown.isEmpty {
+    print("Ignored \(resolved.unknown.count) checks whose IDs are not in the catalog.")
+  }
+  for entry in Catalog.all {
+    let id = entry.id
+    let selected = options.only.map { $0.contains(id) } ?? true
+    let check = resolved.checks[id]
+    if selected && resolved.conflicts.contains(id) {
+      record(CheckResult(id: id, status: .fail, reason: "more than one check claims this ID"))
+    } else if let reason = Planner.skipReason(for: id, check: check, profile: profile, selected: options.only) {
+      record(.skipped(id, reason))
     } else if let setupFailure {
-      record(CheckResult(id: check.id, status: .fail, reason: "setup: " + setupFailure))
-    } else if interrupted {
-      record(CheckResult(id: check.id, status: .fail, reason: "run interrupted before this check"))
-    } else if let session {
-      do { record(try session.run(check.id)) }
-      catch {
-        record(CheckResult(id: check.id, status: .fail,
-                           reason: "driver error: " + ((error as? DriverError)?.reason ?? "unexpected")))
-      }
+      record(CheckResult(id: id, status: .fail, reason: "setup: " + setupFailure))
+    } else if stopRequested {
+      record(CheckResult(id: id, status: .fail, reason: "run interrupted before this check"))
+    } else if let session, let check {
+      do { record(try check.run(on: session)) }
+      catch { record(CheckResult(id: id, status: .fail, reason: "driver error: " + HarnessError.reason(error))) }
       try? session.closePanels()
     }
   }

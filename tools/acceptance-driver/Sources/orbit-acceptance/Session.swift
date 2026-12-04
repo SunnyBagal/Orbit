@@ -1,27 +1,11 @@
-import AcceptanceCore
+import AcceptanceChecks
+import DriverCore
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 
-/// A synthetic item the driver copied and Orbit stored. Only its ID, size and kind are kept.
-struct Copied {
-  let id: String
-  let label: String
-  /// UTF-8 bytes of the token (text), or 0 (image).
-  let size: Int
-  let isImage: Bool
-
-  /// Characters the target gains when this item is pasted: the ASCII token's length, or
-  /// one attachment character for an image pasted into TextEdit's rich document.
-  var pasteDelta: Int { isImage ? 1 : size }
-}
-
-/// What makes Orbit write: a key sent to Orbit's panels or a click on a row or tile.
-enum Trigger {
-  case key(Int, CGEventFlags)
-  case click(CGPoint, CGVector, CGEventFlags)
-}
-
+/// One driver run against the installed app: the event guard, the panels, synthetic copies,
+/// pins and observed writes. `Slice1Driver.swift` makes it the harness for slice 1's checks.
 @MainActor
 final class Session {
   let options: Options
@@ -95,7 +79,7 @@ final class Session {
           event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_ANSI_V),
           event.flags.contains(.maskCommand) else { return true }
     if type == .keyDown { orbitPasteKeyDowns += 1 }
-    guard !interrupted, let armed, board.changeCount == armed.changeCount,
+    guard !stopRequested, let armed, board.changeCount == armed.changeCount,
           event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(armed.window.pid),
           targets.isFront(armed.window),
           let focused: AXUIElement = axAttribute(armed.app, kAXFocusedUIElementAttribute),
@@ -115,14 +99,14 @@ final class Session {
   }
 
   /// Presses the hotkey and waits for both panels (keyboard mode).
-  func openPanels() throws -> PanelFrames {
+  func showPanels() throws -> PanelFrames {
     guard panelFrames() == nil else { throw DriverError("panels were already open before the hotkey") }
     try Input.chord(options.hotkey)
     var frames: PanelFrames?
     guard wait(1.5, until: { frames = panelFrames(); return frames != nil }), let frames else {
       throw DriverError("hotkey did not open the panels")
     }
-    pause(0.45)  // history and pins load asynchronously after the panels appear
+    runLoopPause(0.45)  // history and pins load asynchronously after the panels appear
     return frames
   }
 
@@ -174,16 +158,16 @@ final class Session {
     return (found, seenAt)
   }
 
-  func copyText(_ label: String) throws -> Copied {
+  func copyText(_ label: String) throws -> SyntheticItem {
     let token = tokens.make(label)
     let started = try writeToken(token)
     let (item, _) = try waitForCapture(size: token.utf8.count, image: false, after: started - 0.05)
     created.insert(item.id)
-    return Copied(id: item.id, label: TokenFactory.safeLabel(label), size: token.utf8.count, isImage: false)
+    return SyntheticItem(id: item.id, label: TokenFactory.safeLabel(label), size: token.utf8.count, isImage: false)
   }
 
   /// A small synthetic PNG with a run-unique colour, so each is a new item.
-  func copyImage() throws -> Copied {
+  func copyImage() throws -> SyntheticItem {
     imageCount += 1
     let side = 48
     guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
@@ -207,16 +191,16 @@ final class Session {
     guard board.setData(png, forType: .png) else { throw DriverError("could not write the synthetic image") }
     let (item, _) = try waitForCapture(size: 0, image: true, after: started - 0.05)
     created.insert(item.id)
-    return Copied(id: item.id, label: "image\(imageCount)", size: 0, isImage: true)
+    return SyntheticItem(id: item.id, label: "image\(imageCount)", size: 0, isImage: true)
   }
 
   // MARK: - Pins
 
   /// Opens the panels on a freshly copied item (the initial selection) and pins it with ⌘P.
-  func pinNewest(_ item: Copied) throws {
+  func pinNewest(_ item: SyntheticItem) throws {
     guard try store.quickSlots().first?.id == item.id else { throw DriverError("the new item is not the newest unpinned") }
     let before = try store.pinnedIDs()
-    _ = try openPanels()
+    _ = try showPanels()
     try Input.key(kVK_ANSI_P, flags: .maskCommand, to: orbit.processIdentifier)
     let wanted = before.union([item.id])
     if !wait(1.5, until: { (try? store.pinnedIDs()) == wanted }) {
@@ -227,12 +211,12 @@ final class Session {
   }
 
   /// Finds a pinned item by its search key and unpins it with ⌘P.
-  func unpin(_ item: Copied) throws {
+  func unpin(_ item: SyntheticItem) throws {
     let before = try store.pinnedIDs()
     guard before.contains(item.id) else { return }
-    _ = try openPanels()
+    _ = try showPanels()
     try Input.type(TokenFactory.searchKey(runTag: tokens.runTag, label: item.label), to: orbit.processIdentifier)
-    pause(0.8)  // search results load asynchronously
+    runLoopPause(0.8)  // search results load asynchronously
     try Input.key(kVK_ANSI_P, flags: .maskCommand, to: orbit.processIdentifier)
     let wanted = before.subtracting([item.id])
     if !wait(1.5, until: { (try? store.pinnedIDs()) == wanted }) {
@@ -255,12 +239,13 @@ final class Session {
   /// Opens the panels, makes Orbit write `item` by `trigger`, and observes the outcome:
   /// what reached the target (size only), the ⌘V events Orbit posted, focus, the pasteboard's
   /// type list and item-id marker, and whether Orbit treated the write as its own.
-  func write(_ item: Copied, path: WritePath, into window: ScratchWindow,
-             trigger: (PanelFrames) throws -> Trigger) throws -> PasteObservation {
+  func write(_ item: SyntheticItem, path: WritePath, into target: TargetApp,
+             trigger: () throws -> Trigger) throws -> PasteObservation {
     defer {
       armed = nil
       try? closePanels()
     }
+    let window = try targets.windows[target] ?? targets.window(target)
     guard targets.isFront(window) else { throw DriverError("target was not frontmost before the trial") }
     let app = AXUIElementCreateApplication(window.pid)
     AXUIElementSetMessagingTimeout(app, 0.3)
@@ -271,8 +256,10 @@ final class Session {
     let countBefore = try store.itemCount()
     guard let stored = try store.item(item.id) else { throw DriverError("item missing from Orbit's store") }
 
-    let frames = try openPanels()
-    let action = try trigger(frames)
+    let frames = try showPanels()
+    let action = try trigger()
+    var clickPoint = CGPoint.zero
+    if case .click(let spot, _, _) = action { clickPoint = try point(for: spot, in: frames) }
     let changeBefore = board.changeCount
     orbitPasteKeyDowns = 0
     vetoed = false
@@ -282,8 +269,10 @@ final class Session {
     let pointer = Input.pointer
 
     switch action {
-    case .key(let code, let flags): try Input.key(code, flags: flags, to: orbit.processIdentifier)
-    case .click(let point, let movement, let flags): try Input.click(at: point, movement: movement, flags: flags)
+    case .key(let key, let modifiers):
+      try Input.key(try key.keyCode, flags: modifiers.cgFlags, to: orbit.processIdentifier)
+    case .click(_, let movement, let modifiers):
+      try Input.click(at: clickPoint, movement: movement, flags: modifiers.cgFlags)
     }
 
     let expectedDelta = path.pastes ? item.pasteDelta : 0
@@ -321,20 +310,5 @@ final class Session {
       targetStayedFrontmost: front, activationsDuringTrial: activations, panelsClosed: panelsClosed,
       ownWriteTouched: touched, itemCountUnchanged: countAfter == countBefore,
       copiesUnchanged: copiesAfter == stored.copies)
-  }
-
-  /// Runs `trials` writes, recording each; a trial that can't run counts as failed with
-  /// its reason. Stops after three such errors in a row (something is broken, not flaky).
-  func runTrials(_ trials: Int, tally: inout Tally, _ body: (Int) throws -> PasteObservation) {
-    var errorsInARow = 0
-    for trial in 0..<trials where !interrupted && errorsInARow < 3 {
-      do {
-        tally.record(try body(trial))
-        errorsInARow = 0
-      } catch {
-        tally.record(["trial could not run: " + ((error as? DriverError)?.reason ?? "driver error")])
-        errorsInARow += 1
-      }
-    }
   }
 }
