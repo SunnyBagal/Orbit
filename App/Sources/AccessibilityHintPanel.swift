@@ -1,0 +1,159 @@
+import AppKit
+import ClipCore
+
+/// Non-activating hint shown briefly under the notch (or top centre on non-notch screens)
+/// when a paste falls back to copy-only because Accessibility permission is missing
+/// (SPEC story 43b, `SPEC.md:254`, `SPEC.md:418`, A020, issue 154).
+///
+/// Zero idle cost: allocates no window, views, or timers until `show(...)` is called, and
+/// releases the panel and timer completely once faded out or dismissed.
+@MainActor
+final class AccessibilityHintController {
+  private var panel: NonActivatingHintPanel?
+  private var hideTimer: Timer?
+  private var generation: UInt64 = 0
+  private let openSettings: (URL) -> Void
+
+  init(openSettings: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
+    self.openSettings = openSettings
+  }
+
+  func show(message: String = AccessibilityPasteHint.message, in geometry: NotchGeometry) {
+    dismiss()
+    generation &+= 1
+    let current = generation
+
+    let frame = AccessibilityPasteHint.frame(underNotch: geometry.notchRect, within: geometry.screenFrame)
+    let panel = makePanel(frame: frame, message: message)
+    self.panel = panel
+    panel.orderFrontRegardless()
+
+    let timer = Timer(timeInterval: AccessibilityPasteHint.displayDuration, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        self?.beginFadeOut(generation: current)
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    hideTimer = timer
+  }
+
+  func dismiss() {
+    generation &+= 1
+    hideTimer?.invalidate()
+    hideTimer = nil
+    panel?.orderOut(nil)
+    panel?.contentView = nil
+    panel = nil
+  }
+
+  private func beginFadeOut(generation target: UInt64) {
+    hideTimer?.invalidate()
+    hideTimer = nil
+    guard generation == target, let panel else { return }
+    NSAnimationContext.runAnimationGroup({ context in
+      context.duration = AccessibilityPasteHint.fadeOutDuration
+      panel.animator().alphaValue = 0
+    }, completionHandler: { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.generation == target else { return }
+        self.dismiss()
+      }
+    })
+  }
+
+  private func makePanel(frame: NSRect, message: String) -> NonActivatingHintPanel {
+    let panel = NonActivatingHintPanel(
+      contentRect: frame,
+      styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered,
+      defer: true
+    )
+    panel.isOpaque = false
+    panel.hasShadow = true
+    panel.backgroundColor = .clear
+    panel.level = .statusBar
+    panel.collectionBehavior = [
+      .canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications, .stationary, .ignoresCycle,
+    ]
+    panel.hidesOnDeactivate = false
+    panel.isMovable = false
+    panel.setAccessibilityLabel(AccessibilityPasteHint.messageAccessibilityLabel)
+
+    let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
+    container.wantsLayer = true
+    container.layer?.backgroundColor = NSColor(srgbRed: 24 / 255, green: 26 / 255, blue: 31 / 255, alpha: 0.96).cgColor
+    container.layer?.cornerRadius = 14
+    container.layer?.cornerCurve = .continuous
+    container.layer?.borderWidth = 1
+    container.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
+
+    let titleLabel = NSTextField(labelWithString: message)
+    titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
+    titleLabel.textColor = .white
+    titleLabel.alignment = .center
+    titleLabel.lineBreakMode = .byTruncatingTail
+    titleLabel.setAccessibilityLabel(AccessibilityPasteHint.messageAccessibilityLabel)
+    titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+    let explanationLabel = NSTextField(labelWithString: AccessibilityPasteHint.explanation)
+    explanationLabel.font = .systemFont(ofSize: 11, weight: .regular)
+    explanationLabel.textColor = NSColor.white.withAlphaComponent(0.82)
+    explanationLabel.translatesAutoresizingMaskIntoConstraints = false
+
+    let settingsButton = FirstClickHintButton(
+      title: AccessibilityPasteHint.settingsButtonTitle,
+      target: self,
+      action: #selector(openAccessibilitySettings)
+    )
+    settingsButton.isBordered = false
+    settingsButton.font = .systemFont(ofSize: 11, weight: .semibold)
+    settingsButton.contentTintColor = NSColor(srgbRed: 124 / 255, green: 192 / 255, blue: 255 / 255, alpha: 1)
+    settingsButton.attributedTitle = NSAttributedString(
+      string: AccessibilityPasteHint.settingsButtonTitle,
+      attributes: [
+        .font: NSFont.systemFont(ofSize: 11, weight: .semibold),
+        .foregroundColor: NSColor(srgbRed: 124 / 255, green: 192 / 255, blue: 255 / 255, alpha: 1),
+        .underlineStyle: NSUnderlineStyle.single.rawValue,
+      ]
+    )
+    settingsButton.setAccessibilityLabel(AccessibilityPasteHint.settingsButtonAccessibilityLabel)
+    settingsButton.translatesAutoresizingMaskIntoConstraints = false
+
+    let footer = NSStackView(views: [explanationLabel, settingsButton])
+    footer.orientation = .horizontal
+    footer.alignment = .firstBaseline
+    footer.spacing = 4
+    footer.translatesAutoresizingMaskIntoConstraints = false
+
+    let stack = NSStackView(views: [titleLabel, footer])
+    stack.orientation = .vertical
+    stack.alignment = .centerX
+    stack.spacing = 4
+    stack.translatesAutoresizingMaskIntoConstraints = false
+
+    container.addSubview(stack)
+    NSLayoutConstraint.activate([
+      stack.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+      stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+      stack.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 12),
+      stack.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -12),
+    ])
+
+    panel.contentView = container
+    return panel
+  }
+
+  @objc private func openAccessibilitySettings() {
+    openSettings(AccessibilityPasteHint.accessibilitySettingsURL)
+    dismiss()
+  }
+}
+
+private final class NonActivatingHintPanel: NSPanel {
+  override var canBecomeKey: Bool { false }
+  override var canBecomeMain: Bool { false }
+}
+
+private final class FirstClickHintButton: NSButton {
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
