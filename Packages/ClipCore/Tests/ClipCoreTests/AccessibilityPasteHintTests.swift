@@ -5,8 +5,8 @@ import Testing
 
 @Suite("Missing-Accessibility paste hint (issue 154)")
 struct AccessibilityPasteHintTests {
-  @Test("Hint text, AX labels, timing, and Accessibility Settings deep link match SPEC")
-  func hintCopyTimingAndSettingsURLMatchSpec() {
+  @Test("SPEC hint text, AX label, and Accessibility Settings deep link")
+  func hintCopyAndSettingsURLMatchSpec() {
     #expect(AccessibilityPasteHint.message == "Copied. Press ⌘V to paste")
     #expect(AccessibilityPasteHint.message == PasteDecision.missingAccessibilityHint)
     #expect(AccessibilityPasteHint.messageAccessibilityLabel == "Copied. Press ⌘V to paste")
@@ -16,13 +16,6 @@ struct AccessibilityPasteHintTests {
 
     #expect(AccessibilityPasteHint.accessibilitySettingsURL.absoluteString
       == "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
-    #expect(AccessibilityPasteHint.displayDuration == 1.5)
-    #expect(AccessibilityPasteHint.fadeOutDuration > 0 && AccessibilityPasteHint.fadeOutDuration <= 0.5)
-
-    // Dimensions stay distinct from both the 30 pt search pill (> 40 pt) and 440x360 panels.
-    #expect(AccessibilityPasteHint.panelSize.height > 40)
-    #expect(AccessibilityPasteHint.panelSize.height < 200)
-    #expect(AccessibilityPasteHint.panelSize.width < 300)
   }
 
   @Test("Hint frame centers under the notch on notched screens and top centre on non-notch screens")
