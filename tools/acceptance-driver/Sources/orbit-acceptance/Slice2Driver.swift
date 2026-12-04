@@ -67,6 +67,7 @@ extension Session: Slice2Harness {
   func pressHotkey() throws { try Input.chord(options.hotkey) }
 
   func sendKey(_ key: PanelKey, _ modifiers: KeyModifiers) throws {
+    if PinKeyGuard.changesItems(key, modifiers) { try requireModelledRows() }
     try Input.key(key.keyCode, flags: modifiers.cgFlags.union(key.extraFlags), to: orbit.processIdentifier)
     runLoopPause(0.05)
   }
@@ -134,6 +135,7 @@ extension Session: Slice2Harness {
   func selectedTextRow() -> Int? { OrbitAX.selectedTextRow(orbit.processIdentifier) }
 
   func contextMenu(on spot: Trigger.Spot, choose: MenuEntry?) throws -> [MenuEntry] {
+    try requireModelledRows()  // before the right-click: no menu is opened over the pin limit
     guard let frames = panelFrames() else { throw DriverError("panels were not open") }
     let target = try point(for: spot, in: frames)
     let pointer = Input.pointer

@@ -100,6 +100,10 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
   ID is the driver's own item. If that can't be confirmed, nothing more is pressed, the check
   fails with "cleanup could not confirm selection", and the summary lists each synthetic pin
   left behind with the search key that finds it, so you can unpin it by hand.
+- If either panel has more than 500 pins (Orbit's `SearchIndex.pinLimit`), Orbit shows the
+  extra pins in history and the driver can't tell which row is its item. It then sends no
+  pin, unpin, menu, delete, reorder or row-click action, and reports the checks that needed
+  one (A003, A018, A019, and the row and tile clicks in A005 and A006) as skipped with that reason.
 - Moves the pointer (hover checks) and types a few letters through the system, only while a
   scratch window is frontmost. Switches to the next desktop Space and back (A021).
 - Reads Orbit's saved "Open on hover" choices and hover dwell, and changes no setting.

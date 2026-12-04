@@ -103,11 +103,13 @@ func runDriver() -> Int32 {
       record(CheckResult(id: id, status: .fail, reason: "run interrupted before this check"))
     } else if let session, let check {
       session.pinKeyRefused = false
+      session.overPinLimit = nil
       let result: CheckResult
       do { result = try check.run(on: session) }
       catch { result = CheckResult(id: id, status: .fail, reason: "driver error: " + HarnessError.reason(error)) }
-      // A ⌘P the selection guard refused fails the check, even if the check swallowed it.
-      record(PinKeyGuard.apply(refused: session.pinKeyRefused, to: result))
+      // A ⌘P the selection guard refused fails the check, even if the check swallowed it;
+      // a row action not sent because of Orbit's pin limit makes it skipped.
+      record(PinKeyGuard.apply(refused: session.pinKeyRefused, overPinLimit: session.overPinLimit, to: result))
       try? session.closePanels()
     }
   }

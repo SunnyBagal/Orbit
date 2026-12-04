@@ -7,6 +7,29 @@ import AcceptanceChecks
 public enum PinKeyGuard {
   public static let refusal = "cleanup could not confirm selection"
 
+  /// The most pins Orbit shows in a panel's Pins section. Mirrors `SearchIndex.pinLimit`
+  /// (Packages/ClipCore/Sources/ClipCore/SearchIndex.swift:21): `ClipStore.pins` loads
+  /// `LIMIT pinLimit`, and pins past it stay in the history list, so the driver's row model
+  /// (every pin in the Pins section) no longer matches the panel.
+  public static let pinLimit = 500
+
+  /// Why no row action may run, or nil: either panel has more pins than Orbit shows.
+  public static func overPinLimit(textPins: Int, imagePins: Int) -> String? {
+    guard textPins > pinLimit || imagePins > pinLimit else { return nil }
+    return "a panel has more than \(pinLimit) pins, more than Orbit shows in its Pins section, so the driver "
+      + "can't tell which row is its item; no pin, unpin, menu, delete or row click was sent"
+  }
+
+  /// Keys that change an item: ⌘P (pin or unpin), Delete (⌘⌫ deletes) and ⌥⌘↑/↓ (reorder).
+  public static func changesItems(_ key: PanelKey, _ modifiers: KeyModifiers) -> Bool {
+    switch key {
+    case .p: modifiers.contains(.command)
+    case .delete: true
+    case .up, .down: modifiers.contains(.option) && modifiers.contains(.command)
+    default: false
+    }
+  }
+
   /// The text list as the store orders it: pins in display order, then unpinned items newest
   /// first. With pins, row 0 is the "Pins" heading and a "History" heading follows the pins.
   public struct TextRows: Equatable, Sendable {
@@ -51,34 +74,50 @@ public enum PinKeyGuard {
     return selectedRow > target ? .up : .down
   }
 
+  public enum Outcome: Equatable, Sendable {
+    case pressed
+    case refused
+    case overPinLimit(String)
+  }
+
   /// Makes the text list active, moves its selection to `item` with ↑/↓, and sends ⌘P only
-  /// once the selection is confirmed. Returns false, with ⌘P not sent, when it can't confirm
-  /// the selection within `maxMoves` arrow keys. The store and selection are read again
-  /// before every step, so a list that changes under the driver stops it.
+  /// once the selection is confirmed. Sends no key at all when either panel has more than
+  /// `pinLimit` pins. Returns `.refused`, with ⌘P not sent, when it can't confirm the
+  /// selection within `maxMoves` arrow keys. The store and selection are read again before
+  /// every step, so a list that changes under the driver stops it.
   public static func press(
     item: String, driverItems: Set<String>, maxMoves: Int,
+    pinCounts: () throws -> (text: Int, images: Int),
     activateTextList: () throws -> Void,
     rows: () throws -> TextRows,
     selectedRow: () -> Int?,
     move: (_ up: Bool) throws -> Void,
     pressPinKey: () throws -> Void
-  ) throws -> Bool {
+  ) throws -> Outcome {
+    let counts = try pinCounts()
+    if let reason = overPinLimit(textPins: counts.text, imagePins: counts.images) { return .overPinLimit(reason) }
     try activateTextList()
     for _ in 0...max(maxMoves, 0) {
       switch step(selectedRow: selectedRow(), item: item, rows: try rows(), driverItems: driverItems) {
       case .pressPinKey:
         try pressPinKey()
-        return true
+        return .pressed
       case .up: try move(true)
       case .down: try move(false)
-      case .refuse: return false
+      case .refuse: return .refused
       }
     }
-    return false
+    return .refused
   }
 
-  /// A check that ran while the guard refused ⌘P fails with `refusal`, whatever it reported.
-  public static func apply(refused: Bool, to result: CheckResult) -> CheckResult {
+  /// The recorded result. A check that hit the pin limit is `skipped` with that reason (no
+  /// row action ran); otherwise one that ran while the guard refused ⌘P fails with `refusal`,
+  /// whatever it reported.
+  public static func apply(refused: Bool, overPinLimit: String? = nil, to result: CheckResult) -> CheckResult {
+    if let overPinLimit {
+      return CheckResult(id: result.id, status: .skipped, reason: overPinLimit, details: result.details,
+                         durationMs: result.durationMs)
+    }
     guard refused else { return result }
     let reason = result.status == .fail && !result.reason.isEmpty ? result.reason + "; " + refusal : refusal
     return CheckResult(id: result.id, status: .fail, reason: reason, details: result.details,

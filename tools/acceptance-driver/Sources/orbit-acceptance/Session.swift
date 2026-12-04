@@ -239,14 +239,29 @@ final class Session {
 
   /// Set when `PinKeyGuard` refused a ⌘P; `main.swift` fails the running check and clears it.
   var pinKeyRefused = false
+  /// Set when a row action was not sent because a panel has more pins than Orbit shows;
+  /// `main.swift` reports the running check as skipped with this reason and clears it.
+  var overPinLimit: String?
+
+  /// Throws, sending nothing, when either panel has more than `PinKeyGuard.pinLimit` pins:
+  /// past that, Orbit shows the extra pins in history and the driver's row model is off.
+  /// Called before every pin, unpin, menu, delete or row click.
+  func requireModelledRows() throws {
+    let reason = PinKeyGuard.overPinLimit(textPins: try store.pinCount(panel: Panel.text.rawValue),
+                                          imagePins: try store.pinCount(panel: Panel.images.rawValue))
+    guard let reason else { return }
+    overPinLimit = reason
+    throw DriverError(reason)
+  }
 
   /// → makes the text list active (⌘P acts on the active panel), ↑/↓ move its selection to
   /// `item`, and ⌘P is sent only when the selected row's store ID is `item`, one of the
   /// driver's own. Otherwise nothing more is pressed and the run records the refusal.
   private func pressPinKey(on item: SyntheticItem) throws {
     let pid = orbit.processIdentifier
-    let pressed = try PinKeyGuard.press(
+    let outcome = try PinKeyGuard.press(
       item: item.id, driverItems: created, maxMoves: (try store.pinnedIDs(panel: "text").count) + 4,
+      pinCounts: { (try store.pinCount(panel: Panel.text.rawValue), try store.pinCount(panel: Panel.images.rawValue)) },
       activateTextList: { try sendKey(.right, []) },
       rows: { PinKeyGuard.TextRows(pins: try store.pinnedIDs(panel: "text"), unpinned: try store.unpinnedIDs(panel: "text")) },
       selectedRow: {
@@ -260,7 +275,12 @@ final class Session {
         _ = wait(0.5, until: { OrbitAX.selectedTextRow(pid) != from })
       },
       pressPinKey: { try Input.key(kVK_ANSI_P, flags: .maskCommand, to: pid) })
-    guard pressed else {
+    switch outcome {
+    case .pressed: return
+    case .overPinLimit(let reason):
+      overPinLimit = reason
+      throw DriverError(reason)
+    case .refused:
       pinKeyRefused = true
       throw DriverError(PinKeyGuard.refusal)
     }
