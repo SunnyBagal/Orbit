@@ -1,0 +1,107 @@
+import AcceptanceCore
+import Foundation
+import SQLite3
+
+/// Orbit's store, opened read-only (`file:…?mode=ro`). Runs only `StoreQueries`: IDs,
+/// timestamps, counts, pin state and byte sizes. Never titles or representation bytes.
+final class StoreProbe {
+  struct Item: Equatable {
+    let id: String
+    let panel: String
+    let firstCopiedAt: Double
+    let lastCopiedAt: Double
+    let copies: Int
+    let pinned: Bool
+  }
+
+  struct Failure: Error { let reason: String }
+
+  private var db: OpaquePointer?
+
+  static var ordinaryStore: URL {
+    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("Orbit", isDirectory: true)
+  }
+
+  init(directory: URL = StoreProbe.ordinaryStore) throws {
+    let file = directory.appendingPathComponent("orbit.sqlite")
+    guard FileManager.default.fileExists(atPath: file.path) else { throw Failure(reason: "Orbit's store not found") }
+    // mode=ro first in the query (CLAUDE.md); the flags say the same.
+    let uri = file.absoluteString + "?mode=ro"
+    guard sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nil) == SQLITE_OK else {
+      sqlite3_close(db)
+      db = nil
+      throw Failure(reason: "could not open Orbit's store read-only")
+    }
+    sqlite3_busy_timeout(db, 500)
+  }
+
+  deinit { sqlite3_close(db) }
+
+  private enum Bind { case text(String), real(Double) }
+
+  private func query<T>(_ sql: String, _ binds: [Bind], row: (OpaquePointer) -> T) throws -> [T] {
+    precondition(StoreQueries.all.contains(sql), "the driver runs only StoreQueries")
+    var statement: OpaquePointer?
+    guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+      throw Failure(reason: "store query failed to prepare")
+    }
+    defer { sqlite3_finalize(statement) }
+    let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    for (offset, bind) in binds.enumerated() {
+      let index = Int32(offset + 1)
+      switch bind {
+      case .text(let value): sqlite3_bind_text(statement, index, value, -1, transient)
+      case .real(let value): sqlite3_bind_double(statement, index, value)
+      }
+    }
+    var rows: [T] = []
+    while true {
+      let step = sqlite3_step(statement)
+      if step == SQLITE_DONE { break }
+      guard step == SQLITE_ROW else { throw Failure(reason: "store query failed") }
+      rows.append(row(statement))
+    }
+    return rows
+  }
+
+  private static func text(_ statement: OpaquePointer, _ column: Int32) -> String {
+    sqlite3_column_text(statement, column).map { String(cString: $0) } ?? ""
+  }
+
+  private static func item(_ statement: OpaquePointer) -> Item {
+    Item(id: text(statement, 0), panel: text(statement, 1),
+         firstCopiedAt: sqlite3_column_double(statement, 2), lastCopiedAt: sqlite3_column_double(statement, 3),
+         copies: Int(sqlite3_column_int64(statement, 4)), pinned: sqlite3_column_int64(statement, 5) != 0)
+  }
+
+  private func count(_ sql: String, _ binds: [Bind] = []) throws -> Int {
+    try query(sql, binds) { Int(sqlite3_column_int64($0, 0)) }.first ?? 0
+  }
+
+  func itemCount() throws -> Int { try count(StoreQueries.itemCount) }
+
+  func newestItem() throws -> Item? { try query(StoreQueries.newestItem, [], row: Self.item).first }
+
+  func item(_ id: String) throws -> Item? { try query(StoreQueries.itemByID, [.text(id)], row: Self.item).first }
+
+  func plainTextBytes(_ id: String) throws -> Int { try count(StoreQueries.plainTextBytes, [.text(id)]) }
+
+  func representations(_ id: String, type: String) throws -> Int {
+    try count(StoreQueries.representationCount, [.text(id), .text(type)])
+  }
+
+  /// (id, panel) for ⌘1–9, newest first.
+  func quickSlots() throws -> [(id: String, panel: String)] {
+    try query(StoreQueries.quickSlots, []) { (Self.text($0, 0), Self.text($0, 1)) }
+  }
+
+  func pinnedIDs() throws -> Set<String> { Set(try query(StoreQueries.pinnedIDs, []) { Self.text($0, 0) }) }
+
+  func pinCount(panel: String) throws -> Int { try count(StoreQueries.pinCount, [.text(panel)]) }
+
+  /// Position of an unpinned item among its panel's unpinned items, newest first.
+  func unpinnedRank(_ item: Item) throws -> Int {
+    try count(StoreQueries.unpinnedRank, [.text(item.panel), .real(item.lastCopiedAt), .text(item.id)])
+  }
+}

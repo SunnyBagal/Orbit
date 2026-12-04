@@ -1,0 +1,102 @@
+import AcceptanceCore
+import Foundation
+import Testing
+
+/// Privacy and safety rules for the driver, checked in its source (CLAUDE.md: Privacy,
+/// Maccy is read-only; issue 138: synthetic content only, results record shape only).
+@Suite("Driver privacy and safety")
+struct PrivacyTests {
+  static let package = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent()  // AcceptanceCoreTests
+    .deletingLastPathComponent()  // Tests
+    .deletingLastPathComponent()  // AcceptanceTests
+
+  static func sources(_ target: String) throws -> [(name: String, text: String)] {
+    let directory = package.appendingPathComponent("Sources/\(target)")
+    return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+      .filter { $0.pathExtension == "swift" }
+      .map { ($0.lastPathComponent, try String(contentsOf: $0, encoding: .utf8)) }
+  }
+
+  @Test("Store queries select IDs, times, counts, pins and sizes, never titles or bytes")
+  func storeQueriesAreShapeOnly() {
+    for sql in StoreQueries.all {
+      let lowered = sql.lowercased()
+      for banned in ["title", "folded", "item_search", "item_fts", "select *", ".*", "insert", "update", "delete", "pragma",
+                     "attach", "sourceapp", "contenthash", "blobhash ="] {
+        #expect(!lowered.contains(banned), "\(banned) in \(sql)")
+      }
+      let withoutLength = lowered.replacingOccurrences(of: "length(data)", with: "")
+      #expect(!withoutLength.contains("data"), "representation bytes selected in \(sql)")
+      #expect(lowered.hasPrefix("select"))
+    }
+  }
+
+  @Test("The driver opens Orbit's store read-only and runs only StoreQueries")
+  func storeIsReadOnly() throws {
+    let probe = try #require(try Self.sources("orbit-acceptance").first { $0.name == "StoreProbe.swift" }?.text)
+    #expect(probe.contains("?mode=ro\""))
+    #expect(probe.contains("SQLITE_OPEN_READONLY"))
+    #expect(probe.contains("precondition(StoreQueries.all.contains(sql)"))
+    #expect(!probe.contains("sqlite3_exec"))
+    #expect(!probe.contains("sqlite3_column_blob"))
+  }
+
+  @Test("No clipboard text is read back: the pasteboard gives type lists and the item-id marker only")
+  func pasteboardReads() throws {
+    for (name, text) in try Self.sources("orbit-acceptance") {
+      for banned in ["string(forType", "readObjects", "propertyList(forType", "stringForType", "NSPasteboard.general.data"] {
+        #expect(!text.contains(banned), "\(banned) in \(name)")
+      }
+    }
+    let session = try #require(try Self.sources("orbit-acceptance").first { $0.name == "Session.swift" }?.text)
+    #expect(session.components(separatedBy: "data(forType:").count == 2, "one data read: the marker")
+    #expect(session.contains("data(forType: marker)"))
+  }
+
+  @Test("Accessibility reads frames, roles, selection and sizes; text only for gated badges")
+  func accessibilityReads() throws {
+    let all = try Self.sources("orbit-acceptance")
+    for (name, text) in all {
+      #expect(!text.contains("kAXTitleAttribute"), "title read in \(name)")
+      #expect(!text.contains("kAXDescriptionAttribute"), "description read in \(name)")
+      #expect(!text.contains("kAXSelectedTextAttribute"), "selected text read in \(name)")
+      let valueReads = text.components(separatedBy: "kAXValueAttribute").count - 1
+      #expect(valueReads == (name == "OrbitAX.swift" ? 1 : 0), "value read in \(name)")
+    }
+    let ax = try #require(all.first { $0.name == "OrbitAX.swift" }?.text)
+    #expect(ax.contains("frame.width <= 40, frame.height > 0, frame.height <= 24"))
+    #expect(ax.contains("BadgeLabel.slot(value)"))
+  }
+
+  @Test("Output never prints or stores text from outside the driver")
+  func noContentInOutput() throws {
+    for (name, text) in try Self.sources("orbit-acceptance") {
+      #expect(!text.contains("print(token"), "token printed in \(name)")
+      #expect(!text.contains("os_log") && !text.contains("NSLog"), "logging in \(name)")
+    }
+    let results = try #require(try Self.sources("AcceptanceCore").first { $0.name == "Results.swift" }?.text)
+    #expect(results.contains("case int(Int)") && !results.contains("case text"))
+  }
+
+  @Test("Scratch windows are closed by reference, Terminal input is never saved, Maccy is never named")
+  func safety() throws {
+    for (name, text) in try Self.sources("orbit-acceptance") {
+      #expect(!text.contains("close document 1"), "TextEdit cleanup must hold a scratch reference (\(name))")
+      #expect(!text.contains("close front window") && !text.contains("close current tab of front window"))
+      #expect(!text.contains("cat >>"), "Terminal input must not be written to disk (\(name))")
+      #expect(!text.lowercased().contains("maccy"), "the driver never touches Maccy (\(name))")
+      #expect(!text.contains("features.json"), "the driver never flips features.json (\(name))")
+      #expect(!text.contains("terminate()") && !text.contains("forceTerminate"), "the driver quits no app (\(name))")
+    }
+  }
+
+  @Test("Every Orbit ⌘V is counted and guarded; panel keys go to Orbit's process only")
+  func guarded() throws {
+    let session = try #require(try Self.sources("orbit-acceptance").first { $0.name == "Session.swift" }?.text)
+    #expect(session.contains("if type == .keyDown { orbitPasteKeyDowns += 1 }"))
+    #expect(session.contains("targets.isFront(armed.window)"))
+    #expect(session.contains("CFEqual(focused, armed.field)"))
+    #expect(session.contains("try Input.key(code, flags: flags, to: orbit.processIdentifier)"))
+  }
+}
