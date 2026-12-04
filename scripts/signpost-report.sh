@@ -8,6 +8,7 @@ set -euo pipefail
 #     --xpath '/trace-toc/run[@number="1"]/data/table[@schema="os-signpost"]' \
 #     --output orbit-signposts.xml
 #   scripts/signpost-report.sh orbit-signposts.xml
+# B05 compares visible hover opens and B07 compares shown search results. Other outcomes still appear in the report.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 exec python3 "$SCRIPT_DIR/signpost_report.py" "$@"

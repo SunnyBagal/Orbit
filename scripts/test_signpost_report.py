@@ -13,7 +13,7 @@ class SignpostReportTests(unittest.TestCase):
         samples = parse_export(FIXTURE)
         self.assertEqual(samples["HotkeyPanelsVisible", ""].durations_ns, [30_000_000, 49_000_000, 50_000_000])
         self.assertEqual(samples["HotkeyPanelsVisible", ""].incomplete, 1)
-        self.assertEqual(samples["HoverPanelsVisible", ""].durations_ns, [75_000_000])
+        self.assertEqual(samples["HoverPanelsVisible", "untagged"].durations_ns, [75_000_000])
         self.assertEqual(samples["PastePosted", "posted"].durations_ns, [10_000_000, 30_000_000])
 
     def test_keeps_each_paste_outcome_even_when_an_interval_is_incomplete(self):
@@ -33,7 +33,7 @@ class SignpostReportTests(unittest.TestCase):
         )
         self.assertEqual(paste["capture_wait_cancelled"].incomplete, 1)
 
-    def test_compares_only_hotkey_and_immediate_posts(self):
+    def test_hotkey_and_immediate_paste_budget_comparisons(self):
         samples = parse_export(FIXTURE)
         budgets = load_budgets()
         report = render_report(samples, budgets)
@@ -53,10 +53,24 @@ class SignpostReportTests(unittest.TestCase):
         report = render_report(samples, load_budgets())
         self.assertIn("| 20 | 10.500000 | 19.000000 | 20.000000 |", report)
 
+    def test_hover_and_search_compare_successes_and_keep_other_outcomes(self):
+        samples = parse_export(FIXTURE)
+        report = render_report(samples, load_budgets())
+        self.assertIn("| HoverPanelsVisible | visible | 1 | 45.000000 | 45.000000 | 45.000000 | 0 | B05 <= 50 ms (within) |", report)
+        self.assertIn("| HoverPanelsVisible | cancelled | 1 | 90.000000 | 90.000000 | 90.000000 | 0 | - |", report)
+        self.assertIn("| HoverPanelsVisible | untagged | 1 | 75.000000 | 75.000000 | 75.000000 | 0 | - |", report)
+        self.assertIn("| SearchResultsShown | shown | 1 | 55.000000 | 55.000000 | 55.000000 | 0 | B07 <= 50 ms (over) |", report)
+        self.assertIn("| SearchResultsShown | superseded | 1 | 1.000000 | 1.000000 | 1.000000 | 0 | - |", report)
+        self.assertIn("| SearchResultsShown | failed | 1 | 100.000000 | 100.000000 | 100.000000 | 0 | - |", report)
+        self.assertEqual(report.count("B05 <="), 1)
+        self.assertEqual(report.count("B07 <="), 1)
+
     def test_distinguishes_empty_export_from_wrong_table(self):
         empty = io.StringIO('<trace-query-result><node><schema name="os-signpost"/></node></trace-query-result>')
         report = render_report(parse_export(empty), load_budgets())
         self.assertIn("B04 <= 50 ms (no samples)", report)
+        self.assertIn("B05 <= 50 ms (no samples)", report)
+        self.assertIn("B07 <= 50 ms (no samples)", report)
         self.assertIn("B08 <= 30 ms (no samples)", report)
 
         wrong = io.StringIO('<trace-query-result><node><schema name="time-profile"/></node></trace-query-result>')
