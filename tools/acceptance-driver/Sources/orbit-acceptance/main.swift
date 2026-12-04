@@ -102,8 +102,12 @@ func runDriver() -> Int32 {
     } else if stopRequested {
       record(CheckResult(id: id, status: .fail, reason: "run interrupted before this check"))
     } else if let session, let check {
-      do { record(try check.run(on: session)) }
-      catch { record(CheckResult(id: id, status: .fail, reason: "driver error: " + HarnessError.reason(error))) }
+      session.pinKeyRefused = false
+      let result: CheckResult
+      do { result = try check.run(on: session) }
+      catch { result = CheckResult(id: id, status: .fail, reason: "driver error: " + HarnessError.reason(error)) }
+      // A ⌘P the selection guard refused fails the check, even if the check swallowed it.
+      record(PinKeyGuard.apply(refused: session.pinKeyRefused, to: result))
       try? session.closePanels()
     }
   }
@@ -111,8 +115,10 @@ func runDriver() -> Int32 {
   var cleanedUp = true
   if let session {
     cleanedUp = session.targets.closeAll()
+    let leftovers = session.leftoverPins()
     session.stop()
-    print("Synthetic orbit-acceptance items left in Orbit's history: \(session.created.count) (pins removed).")
+    print("Synthetic orbit-acceptance items left in Orbit's history: \(session.created.count).")
+    PinKeyGuard.leftoverLines(leftovers).forEach { print($0) }
   }
   if let scratchPath { try? FileManager.default.removeItem(atPath: scratchPath) }
   if !cleanedUp { print("Warning: a scratch window could not be closed; close it without saving.") }

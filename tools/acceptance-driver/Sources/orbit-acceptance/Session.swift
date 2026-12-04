@@ -28,6 +28,8 @@ final class Session {
   private var imageCount = 0
   /// Synthetic items stored by this run (left in history; pins are removed).
   var created: Set<String> = []
+  /// Each synthetic item's safe label (synthetic), for the leftover-pin summary.
+  private var labels: [String: String] = [:]
 
   init(options: Options, orbit: NSRunningApplication, store: StoreProbe, targets: Targets, tokens: TokenFactory) {
     self.options = options
@@ -170,6 +172,7 @@ final class Session {
     let started = try writeToken(token)
     let (item, _) = try waitForCapture(size: token.utf8.count, image: false, after: started - 0.05)
     created.insert(item.id)
+    labels[item.id] = TokenFactory.safeLabel(label)
     return SyntheticItem(id: item.id, label: TokenFactory.safeLabel(label), size: token.utf8.count, isImage: false)
   }
 
@@ -203,42 +206,73 @@ final class Session {
 
   // MARK: - Pins
 
-  /// Opens the panels on a freshly copied item (the initial selection) and pins it with ⌘P.
+  /// Opens the panels and pins the driver's newest text item with ⌘P, pressed only once the
+  /// AX-selected row is confirmed to be that item (`PinKeyGuard`).
   func pinNewest(_ item: SyntheticItem) throws {
-    guard try store.quickSlots().first?.id == item.id else { throw DriverError("the new item is not the newest unpinned") }
+    guard !item.isImage, created.contains(item.id) else { throw DriverError("only the driver's own text items are pinned") }
+    guard try store.quickSlots().first?.id == item.id, try store.unpinnedIDs(panel: "text").first == item.id else {
+      throw DriverError("the new item is not the newest unpinned")
+    }
     let before = try store.pinnedIDs()
     _ = try showPanels()
-    try Input.key(kVK_ANSI_P, flags: .maskCommand, to: orbit.processIdentifier)
-    let wanted = before.union([item.id])
-    if !wait(1.5, until: { (try? store.pinnedIDs()) == wanted }) {
-      try restorePins(before)
+    defer { try? closePanels() }
+    try pressPinKey(on: item)
+    guard wait(1.5, until: { (try? store.pinnedIDs()) == before.union([item.id]) }) else {
+      // Undo only the driver's own pin if it landed late; nothing else is toggled.
+      if (try? store.pinnedIDs().contains(item.id)) == true { try? pressPinKey(on: item) }
       throw DriverError("⌘P did not pin the new item")
     }
-    try closePanels()
   }
 
-  /// Finds a pinned item by its search key and unpins it with ⌘P.
+  /// Unpins one of the driver's pins with ⌘P, pressed only once the AX-selected row is
+  /// confirmed to be that pin (`PinKeyGuard`).
   func unpin(_ item: SyntheticItem) throws {
     let before = try store.pinnedIDs()
     guard before.contains(item.id) else { return }
     _ = try showPanels()
-    try Input.type(TokenFactory.searchKey(runTag: tokens.runTag, label: item.label), to: orbit.processIdentifier)
-    runLoopPause(0.8)  // search results load asynchronously
-    try Input.key(kVK_ANSI_P, flags: .maskCommand, to: orbit.processIdentifier)
-    let wanted = before.subtracting([item.id])
-    if !wait(1.5, until: { (try? store.pinnedIDs()) == wanted }) {
-      try restorePins(before)
+    defer { try? closePanels() }
+    try pressPinKey(on: item)
+    guard wait(1.5, until: { (try? store.pinnedIDs()) == before.subtracting([item.id]) }) else {
       throw DriverError("⌘P did not unpin the driver's pin")
     }
-    try closePanels()
   }
 
-  /// If ⌘P toggled some other item, toggle it back (the selection hasn't moved), then close.
-  private func restorePins(_ before: Set<String>) throws {
-    defer { try? closePanels() }
-    guard try store.pinnedIDs() != before, panelFrames() != nil else { return }
-    try Input.key(kVK_ANSI_P, flags: .maskCommand, to: orbit.processIdentifier)
-    _ = wait(1.5, until: { (try? store.pinnedIDs()) == before })
+  /// Set when `PinKeyGuard` refused a ⌘P; `main.swift` fails the running check and clears it.
+  var pinKeyRefused = false
+
+  /// → makes the text list active (⌘P acts on the active panel), ↑/↓ move its selection to
+  /// `item`, and ⌘P is sent only when the selected row's store ID is `item`, one of the
+  /// driver's own. Otherwise nothing more is pressed and the run records the refusal.
+  private func pressPinKey(on item: SyntheticItem) throws {
+    let pid = orbit.processIdentifier
+    let pressed = try PinKeyGuard.press(
+      item: item.id, driverItems: created, maxMoves: (try store.pinnedIDs(panel: "text").count) + 4,
+      activateTextList: { try sendKey(.right, []) },
+      rows: { PinKeyGuard.TextRows(pins: try store.pinnedIDs(panel: "text"), unpinned: try store.unpinnedIDs(panel: "text")) },
+      selectedRow: {
+        var row: Int?
+        _ = wait(0.5, until: { row = OrbitAX.selectedTextRow(pid); return row != nil })
+        return row
+      },
+      move: { up in
+        let from = OrbitAX.selectedTextRow(pid)
+        try sendKey(up ? .up : .down, [])
+        _ = wait(0.5, until: { OrbitAX.selectedTextRow(pid) != from })
+      },
+      pressPinKey: { try Input.key(kVK_ANSI_P, flags: .maskCommand, to: pid) })
+    guard pressed else {
+      pinKeyRefused = true
+      throw DriverError(PinKeyGuard.refusal)
+    }
+  }
+
+  /// The driver's synthetic items still pinned in Orbit, with the search key that finds each.
+  func leftoverPins() -> [(label: String, searchKey: String)] {
+    guard let pinned = try? store.pinnedIDs() else { return [] }
+    return pinned.intersection(created).map { id in
+      let label = labels[id] ?? "item"
+      return (label, TokenFactory.searchKey(runTag: tokens.runTag, label: label))
+    }
   }
 
   // MARK: - The item-id marker

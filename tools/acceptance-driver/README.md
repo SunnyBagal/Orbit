@@ -95,6 +95,11 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
   about 90); delete them or let retention evict them. Pins the checks make (A003, A018,
   A019) are unpinned at the end. Only the driver's own items are pinned, reordered or
   deleted, and only after the selection is confirmed to be on one of them. Your clipboard ends up holding one of these synthetic items.
+- Every ⌘P the driver presses to pin or unpin goes through one selection check: → makes the
+  text list active, ↑/↓ move to the item, and ⌘P is sent only when the selected row's store
+  ID is the driver's own item. If that can't be confirmed, nothing more is pressed, the check
+  fails with "cleanup could not confirm selection", and the summary lists each synthetic pin
+  left behind with the search key that finds it, so you can unpin it by hand.
 - Moves the pointer (hover checks) and types a few letters through the system, only while a
   scratch window is frontmost. Switches to the next desktop Space and back (A021).
 - Reads Orbit's saved "Open on hover" choices and hover dwell, and changes no setting.
@@ -148,7 +153,7 @@ never counts as passing.
 | ID | Check |
 |---|---|
 | A001 | 10 copies, alternating the driver's own pasteboard write and ⌘C in TextEdit. Each must be in Orbit's store within 1 s of the pasteboard change. The store is the clock because opening the panels forces a capture. The pointer is nudged first, so you count as active (B9). |
-| A003 | Copies and pins three items (⌘P), copies a fourth, then hotkey → Return must paste the fourth into TextEdit. Unpins the three afterwards (search, ⌘P). |
+| A003 | Copies and pins three items (⌘P), copies a fourth, then hotkey → Return must paste the fourth into TextEdit. Unpins the three afterwards (↑ to each pin, ⌘P once the selection is confirmed). |
 | A004 | 50 hotkey → Return pastes each into TextEdit, Safari and Terminal. |
 | A005 | 50 clicks on the newest text row and 50 on the newest image tile, moving 0–3 px between press and release. Each must paste. |
 | A006 | ⇧Return and ⇧-click paste plain text; ⌘Return and ⌘-click copy only (on rows and tiles). Exactly one text row is selected before each, and after each modified click. |

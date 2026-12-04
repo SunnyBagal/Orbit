@@ -1,0 +1,95 @@
+import AcceptanceChecks
+
+/// The only way the driver presses ⌘P for its own pin and unpin helpers. ⌘P acts on whatever
+/// row is selected, so it is sent only after the text list's AX-selected row maps, through the
+/// store's IDs, to one of the driver's own items. When that can't be confirmed nothing more is
+/// pressed: the check fails with `refusal` and the leftover pins are listed in the summary.
+public enum PinKeyGuard {
+  public static let refusal = "cleanup could not confirm selection"
+
+  /// The text list as the store orders it: pins in display order, then unpinned items newest
+  /// first. With pins, row 0 is the "Pins" heading and a "History" heading follows the pins.
+  public struct TextRows: Equatable, Sendable {
+    public var pins: [String]
+    public var unpinned: [String]
+
+    public init(pins: [String], unpinned: [String]) {
+      self.pins = pins
+      self.unpinned = unpinned
+    }
+
+    /// The item ID at display row `row`, or nil for a heading, an unknown row or no selection.
+    public func itemID(atRow row: Int?) -> String? {
+      guard let row, row >= 0 else { return nil }
+      if pins.isEmpty { return row < unpinned.count ? unpinned[row] : nil }
+      if row == 0 { return nil }
+      if row <= pins.count { return pins[row - 1] }
+      let history = row - pins.count - 2
+      return history >= 0 && history < unpinned.count ? unpinned[history] : nil
+    }
+
+    /// The display row of `id`, or nil when the store doesn't list it.
+    public func row(of id: String) -> Int? {
+      if let pin = pins.firstIndex(of: id) { return pin + 1 }
+      guard let history = unpinned.firstIndex(of: id) else { return nil }
+      return pins.isEmpty ? history : history + pins.count + 2
+    }
+  }
+
+  public enum Step: Equatable, Sendable {
+    case pressPinKey
+    case up
+    case down
+    case refuse
+  }
+
+  /// The next move toward `item`. `.pressPinKey` only when the selected row's store ID is
+  /// `item` and `item` is one of the driver's own.
+  public static func step(selectedRow: Int?, item: String, rows: TextRows, driverItems: Set<String>) -> Step {
+    guard driverItems.contains(item), let target = rows.row(of: item), let selectedRow else { return .refuse }
+    if selectedRow == target { return rows.itemID(atRow: selectedRow) == item ? .pressPinKey : .refuse }
+    return selectedRow > target ? .up : .down
+  }
+
+  /// Makes the text list active, moves its selection to `item` with ↑/↓, and sends ⌘P only
+  /// once the selection is confirmed. Returns false, with ⌘P not sent, when it can't confirm
+  /// the selection within `maxMoves` arrow keys. The store and selection are read again
+  /// before every step, so a list that changes under the driver stops it.
+  public static func press(
+    item: String, driverItems: Set<String>, maxMoves: Int,
+    activateTextList: () throws -> Void,
+    rows: () throws -> TextRows,
+    selectedRow: () -> Int?,
+    move: (_ up: Bool) throws -> Void,
+    pressPinKey: () throws -> Void
+  ) throws -> Bool {
+    try activateTextList()
+    for _ in 0...max(maxMoves, 0) {
+      switch step(selectedRow: selectedRow(), item: item, rows: try rows(), driverItems: driverItems) {
+      case .pressPinKey:
+        try pressPinKey()
+        return true
+      case .up: try move(true)
+      case .down: try move(false)
+      case .refuse: return false
+      }
+    }
+    return false
+  }
+
+  /// A check that ran while the guard refused ⌘P fails with `refusal`, whatever it reported.
+  public static func apply(refused: Bool, to result: CheckResult) -> CheckResult {
+    guard refused else { return result }
+    let reason = result.status == .fail && !result.reason.isEmpty ? result.reason + "; " + refusal : refusal
+    return CheckResult(id: result.id, status: .fail, reason: reason, details: result.details,
+                       durationMs: result.durationMs)
+  }
+
+  /// Summary lines for synthetic pins still in Orbit: the label and the search key that finds
+  /// each one (both synthetic), sorted so the summary is stable.
+  public static func leftoverLines(_ leftovers: [(label: String, searchKey: String)]) -> [String] {
+    guard !leftovers.isEmpty else { return [] }
+    let header = "Synthetic pins left in Orbit (\(leftovers.count)); unpin them by hand, searching Orbit for each key:"
+    return [header] + leftovers.sorted { $0.searchKey < $1.searchKey }.map { "  \($0.label): \($0.searchKey)" }
+  }
+}
