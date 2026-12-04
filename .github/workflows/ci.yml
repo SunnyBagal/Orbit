@@ -31,7 +31,7 @@ env:
 jobs:
   guard:
     name: Verifier-integrity guard
-    runs-on: xcode-27
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       pull-requests: write   # "touches-protected" label on PRs
