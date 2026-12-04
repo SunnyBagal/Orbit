@@ -25,7 +25,7 @@ import unicodedata
 # submodule rule) every directory above it. Matched case- and Unicode-normalization-
 # insensitively, because APFS is both: `spec.md` or `Bench/x` count too.
 PROTECTED = [
-    "SPEC.md", "features.json", "bench", "AcceptanceTests",
+    "SPEC.md", "features.json", "bench", "AcceptanceTests", "tools/acceptance-driver",
     "scripts/mem-gate.sh", "scripts/guard.sh", "scripts/ci", "init.sh", ".githooks", ".github",
     "Packages/ClipCore/Package.swift", "Packages/ClipCore/Package.resolved",
     "Packages/ClipCore/Sources/ClipCoreTestSupport", "Packages/ClipCore/Tests",

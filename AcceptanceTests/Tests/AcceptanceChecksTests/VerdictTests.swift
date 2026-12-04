@@ -1,0 +1,120 @@
+import AcceptanceChecks
+import Testing
+
+private func observation(_ path: WritePath = .normal, delta: Int? = 120, keyDowns: Int = 1) -> PasteObservation {
+  PasteObservation(path: path, expectedDelta: 120, actualDelta: delta, orbitPasteKeyDowns: keyDowns, vetoed: false,
+                   markerMatches: true, markedItems: 1, typesMatch: true, targetStayedFrontmost: true,
+                   activationsDuringTrial: 0, panelsClosed: true, ownWriteTouched: true, itemCountUnchanged: true,
+                   copiesUnchanged: true)
+}
+
+@Suite("Trial verdicts")
+struct VerdictTests {
+  @Test("A clean paste passes; a clean copy-only passes with nothing pasted")
+  func cleanTrials() {
+    #expect(observation().passed)
+    #expect(observation(.copyOnly, delta: 0, keyDowns: 0).passed)
+    #expect(observation(.quickSlot).passed && observation(.plainText).passed)
+  }
+
+  @Test("Every expectation can fail the trial on its own")
+  func eachFailure() {
+    var cases: [PasteObservation] = []
+    func variant(_ change: (inout PasteObservation) -> Void) {
+      var copy = observation()
+      change(&copy)
+      cases.append(copy)
+    }
+    variant { $0.vetoed = true }
+    variant { $0.orbitPasteKeyDowns = 2 }
+    variant { $0.orbitPasteKeyDowns = 0 }
+    variant { $0.actualDelta = 240 }
+    variant { $0.actualDelta = nil }
+    variant { $0.markerMatches = false }
+    variant { $0.markedItems = 0 }
+    variant { $0.typesMatch = false }
+    variant { $0.targetStayedFrontmost = false }
+    variant { $0.activationsDuringTrial = 1 }
+    variant { $0.panelsClosed = false }
+    variant { $0.ownWriteTouched = false }
+    variant { $0.itemCountUnchanged = false }
+    variant { $0.copiesUnchanged = false }
+    for trial in cases { #expect(trial.failures.count == 1, "\(trial.failures)") }
+    #expect(!observation(.copyOnly, delta: 120, keyDowns: 0).passed)
+    #expect(!observation(.copyOnly, delta: 0, keyDowns: 1).passed)
+  }
+
+  @Test("A full run passes, a failed or stopped one fails, a shortened one is skipped")
+  func tallies() {
+    var tally = Tally()
+    for _ in 0..<50 { tally.record(observation()) }
+    #expect(tally.result(id: "A004", planned: 50, required: 50, label: "x").status == .pass)
+
+    var shortened = Tally()
+    for _ in 0..<5 { shortened.record(observation()) }
+    let skipped = shortened.result(id: "A004", planned: 5, required: 50, label: "x")
+    #expect(skipped.status == .skipped && skipped.reason.contains("shortened"))
+
+    var failed = shortened
+    failed.record(observation(delta: 0))
+    let failure = failed.result(id: "A004", planned: 6, required: 50, label: "pastes")
+    #expect(failure.status == .fail)
+    #expect(failure.reason == "5/6 pastes: target gained 0 characters, expected 120")
+
+    let stopped = shortened.result(id: "A004", planned: 50, required: 50, label: "x")
+    #expect(stopped.status == .fail && stopped.reason.contains("stopped early"))
+    #expect(stopped.details["attempted"] == .int(5) && stopped.details["planned"] == .int(50))
+  }
+
+  @Test("Merging keeps counts and the first distinct failures")
+  func merging() {
+    var a = Tally()
+    a.record(["one"])
+    a.record([])
+    var b = Tally()
+    b.record(["one", "two"])
+    a.merge(b)
+    #expect(a.attempted == 3 && a.passed == 1 && a.firstFailures == ["one", "two"])
+  }
+
+  @Test("A001 passes only when every copy is visible within the limit")
+  func latency() {
+    #expect(Latency.percentile([5, 1, 3, 2, 4], 50) == 3)
+    #expect(Latency.percentile([5, 1, 3, 2, 4], 95) == 5)
+    #expect(Latency.percentile([], 50) == nil)
+    let pass = Latency.result(id: "A001", samples: [400, 620, 980], misses: 0, planned: 3, limitMs: 1000)
+    #expect(pass.status == .pass && pass.details["maxMs"] == .number(980))
+    #expect(Latency.result(id: "A001", samples: [400, 1001], misses: 0, planned: 2, limitMs: 1000).status == .fail)
+    #expect(Latency.result(id: "A001", samples: [400], misses: 1, planned: 2, limitMs: 1000).status == .fail)
+    #expect(Latency.result(id: "A001", samples: [400], misses: 0, planned: 2, limitMs: 1000).status == .fail)
+  }
+}
+
+@Suite("Pasteboard shape")
+struct PasteboardShapeTests {
+  let marker = PasteboardShape.marker
+
+  @Test("Rich, plain and image writes are told apart by type names alone")
+  func shapes() {
+    let rich = ["public.utf8-plain-text", "public.rtf", marker]
+    #expect(PasteboardShape.matches(rich, .rich))
+    #expect(!PasteboardShape.matches(rich, .plain))
+    #expect(PasteboardShape.matches(["NSStringPboardType", marker], .plain))
+    #expect(!PasteboardShape.matches(["public.utf8-plain-text", "public.html", marker], .plain))
+    #expect(!PasteboardShape.matches(["public.utf8-plain-text", "public.rtf"], .rich))
+    #expect(PasteboardShape.matches(["public.png", "public.tiff", marker], .image))
+    #expect(!PasteboardShape.matches(["public.utf8-plain-text", marker], .image))
+  }
+
+  @Test("⇧ reverses the plain-text default; ⌘ copies what is stored; images stay images")
+  func expectations() {
+    #expect(PasteboardShape.expected(for: .normal, plainTextDefault: false, image: false) == .rich)
+    #expect(PasteboardShape.expected(for: .plainText, plainTextDefault: false, image: false) == .plain)
+    #expect(PasteboardShape.expected(for: .normal, plainTextDefault: true, image: false) == .plain)
+    #expect(PasteboardShape.expected(for: .plainText, plainTextDefault: true, image: false) == .rich)
+    #expect(PasteboardShape.expected(for: .quickSlot, plainTextDefault: true, image: false) == .plain)
+    #expect(PasteboardShape.expected(for: .copyOnly, plainTextDefault: true, image: false) == .rich)
+    #expect(PasteboardShape.expected(for: .plainText, plainTextDefault: false, image: true) == .image)
+    #expect(WritePath.allCases.filter(\.pastes) == [.normal, .plainText, .quickSlot])
+  }
+}

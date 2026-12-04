@@ -323,3 +323,13 @@ jobs:
             ~/Library/Caches/org.swift.swiftpm
             Packages/ClipCore/.build
           key: clipcore-deps-v1-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ hashFiles('Packages/ClipCore/Package.resolved') }}
+
+      # Acceptance driver (issue 138): the checks (AcceptanceTests/, frozen) and the driver
+      # (tools/acceptance-driver/, which builds the checks too). CI builds both and runs their
+      # unit tests; only the owner runs the driver itself (it needs Accessibility). Last, so a
+      # failure here never blocks main's base artifact or cache.
+      - name: Acceptance driver unit tests
+        if: steps.scope.outputs.docs_only != 'true'
+        run: |
+          (cd AcceptanceTests && swift test)
+          (cd tools/acceptance-driver && swift build && swift test)
