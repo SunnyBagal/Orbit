@@ -106,7 +106,8 @@ extension Session: Slice2Harness {
   var pasteboardChangeCount: Int { board.changeCount }
 
   var orbitProcessUnchanged: Bool {
-    !orbit.isTerminated && NSRunningApplication.runningApplications(withBundleIdentifier: OrbitPreferences.domain)
+    orbit.processIdentifier == initialOrbitPID && !orbit.isTerminated
+      && NSRunningApplication.runningApplications(withBundleIdentifier: OrbitPreferences.domain)
       .contains { $0.processIdentifier == orbit.processIdentifier }
   }
 

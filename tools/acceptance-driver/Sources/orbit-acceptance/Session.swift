@@ -9,7 +9,10 @@ import Carbon.HIToolbox
 @MainActor
 final class Session {
   let options: Options
-  let orbit: NSRunningApplication
+  /// The running Orbit. Slice 3 quits it and launches it again (A024, A025).
+  var orbit: NSRunningApplication
+  /// The process the run started with (`orbitProcessUnchanged`).
+  let initialOrbitPID: pid_t
   let store: StoreProbe
   let targets: Targets
   var tokens: TokenFactory
@@ -30,10 +33,15 @@ final class Session {
   var created: Set<String> = []
   /// Each synthetic item's safe label (synthetic), for the leftover-pin summary.
   private var labels: [String: String] = [:]
+  /// A025: Orbit's saved settings held to put back, by snapshot token. Never printed.
+  var settingsSnapshots: [Int: SavedSettingsState] = [:]
+  /// A025: one line per changed setting, restored or not, for the run summary.
+  var settingsReport: [String] = []
 
   init(options: Options, orbit: NSRunningApplication, store: StoreProbe, targets: Targets, tokens: TokenFactory) {
     self.options = options
     self.orbit = orbit
+    initialOrbitPID = orbit.processIdentifier
     self.store = store
     self.targets = targets
     self.tokens = tokens
