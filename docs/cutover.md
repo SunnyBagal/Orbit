@@ -12,7 +12,7 @@ Step-by-step owner guide for moving from Maccy 2.8.0 to Orbit across the three c
 
 Do not start the shadow week until all of the following are complete on the signed Release build installed in `/Applications/Orbit.app` (`SPEC.md:371`):
 
-1. **Owner runbook complete:** every applicable check in `docs/owner-runbook.md` has been run against `/Applications/Orbit.app` (acceptance driver `tools/acceptance-driver/run.sh`, separate `A020` check, `scripts/signpost-report.sh`, `scripts/paste-trials.sh`, `scripts/mem-gate.sh --mode full`, and remaining manual checks).
+1. **Owner runbook complete:** every applicable check in `docs/owner-runbook.md` has been run against `/Applications/Orbit.app` (acceptance driver `tools/acceptance-driver/run.sh`, separate `A020` check, `scripts/signpost-report.sh`, `scripts/paste-trials.sh`, `scripts/mem-gate.sh --mode full`, B02 panel churn and B12 leak reporting via `scripts/churn-leaks.sh` in runbook Step 3C (`docs/owner-runbook.md:164–183`, PR 164), and remaining manual checks).
 2. **Accessibility permission granted** to `/Applications/Orbit.app` in **System Settings → Privacy & Security → Accessibility** (`SPEC.md:251–255`).
 3. **All frozen budgets B1–B13 within limits** (`SPEC.md:368–393`, `bench/budgets.json`). Pass rule: **median across n ≥ 5 fresh launches on AC power ≤ budget, with no single run more than 10 % over** (`SPEC.md:370–372`, `bench/budgets.json`):
 
@@ -43,6 +43,27 @@ Goal: run Orbit alongside Maccy on real daily copies to verify capture, dedup, o
 2. Launch `/Applications/Orbit.app` with its shipped shadow-week hotkey **`⌃⌘V`** (`SPEC.md:85, 250, 459`; default in `App/Sources/Hotkey.swift:5`).
    - Shadow **read-only capture only**: both apps poll the same pasteboard `changeCount`, while only one app owns `⇧⌘C` (`replacement-parity-testing` §2).
 3. **Re-pin by hand:** Orbit starts with an empty history (no Maccy importer in v1, `SPEC.md:450`). Copy any Maccy pins you want to keep in Orbit and press `⌘P` in Orbit to pin them (`SPEC.md:157`, story 78).
+
+### Run the parity recorder
+Only the owner runs `tools/parity-recorder` (`tools/parity-recorder/README.md:15–17`). It opens both Orbit's and Maccy's SQLite stores read-only (`file:<path>?mode=ro` with `SQLITE_OPEN_READONLY`), reads Orbit's blob files read-only, and never writes to, quits, or reconfigures Maccy (`tools/parity-recorder/README.md:47–49`).
+
+1. **Start the recorder** from the repository root while both Orbit and Maccy are running (`tools/parity-recorder/README.md:19–29`):
+   ```sh
+   swift run -c release --package-path tools/parity-recorder parity-recorder
+   ```
+   - Records copies made after start, polls every 5 s (`--interval`, default `5`), and runs until `Ctrl-C`; leave it running in a terminal for the week (`tools/parity-recorder/README.md:27–29, 36`).
+   - Prints only its log path at start and a record count when it stops (`tools/parity-recorder/README.md:28–29`).
+   - On first run, macOS may ask whether your terminal may access data from other apps to read Maccy's container (`~/Library/Containers/org.p0deje.Maccy/Data/Library/Application Support/Maccy/Storage.sqlite`); allow it, or the recorder stops with `"Maccy's store: store not found"` (`tools/parity-recorder/README.md:34, 42–43`).
+   - Default store paths (`~/Library/Application Support/Orbit` and Maccy's `Storage.sqlite`) and flags (`--log`, `--interval`, `--once`, `--since`, `--max-log-bytes`, `--keep-logs`) are listed in `tools/parity-recorder/README.md:31–40`.
+2. **Where the log goes:** by default, shape-only JSON-lines records are written to `~/Library/Logs/OrbitParity/parity.jsonl` (`--log FILE`, mode `0600` in a `0700` folder), rotated at `5000000` bytes (`--max-log-bytes`) while keeping up to `5` rotated files (`parity.jsonl.1` … `.5`, `--keep-logs`) (`tools/parity-recorder/README.md:35, 39–40, 50–51`).
+   - Deliberate differences visible from stored shape (`DD-14`, `DD-8`, `DD-6`, `DD-5`, and Orbit's capture markers) are filtered out automatically (`tools/parity-recorder/README.md:88–99`). Differences whose reason is not stored (`DD-18`, `DD-21`, `DD-19`, `DD-16`) still appear for human triage (`tools/parity-recorder/README.md:101–113`).
+3. **What to paste back (grouped counts only, never the log):**
+   - **Never paste `parity.jsonl` (or any rotated `parity.jsonl.*`) into a GitHub issue or commit.** Even shape-only records carry an 8-hex `sha256_prefix`, which can be matched by guessing for very short content (such as a 4-digit code), so the log stays local at `0600` (`tools/parity-recorder/README.md:64–66`).
+   - Run `summarize` locally and paste back its output only (`tools/parity-recorder/README.md:66, 115–156`):
+     ```sh
+     swift run -c release --package-path tools/parity-recorder parity-recorder summarize
+     ```
+   - `summarize` reads `parity.jsonl` and its rotated files (`parity.jsonl.1` … `.N`; pass `--log FILE` to override the default `~/Library/Logs/OrbitParity/parity.jsonl`), opens neither store, skips malformed lines without echoing them, buckets `len_delta` (`0`, `±1..3`, `±4..15`, `±16..255`, `±256..`), and prints only grouped `(stage, uti, ours, theirs, len_delta)` counts, stage totals, record count, and the first and last day (UTC) — never `event_id`, `sha256_prefix`, `first_diff_byte`, or exact lengths (`tools/parity-recorder/README.md:117–124, 144–156`).
 
 ### What to Watch During the Shadow Week
 1. **`⌃⌘V` shortcut conflicts (`SPEC.md:459`):** note any app where `⌃⌘V` conflicts with an existing binding. (If an app conflicts, you can temporarily pick another `⌘`/`⌃` combo in Orbit's **Settings… → General → Keyboard → Open history** without touching Maccy.)
