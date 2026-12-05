@@ -17,6 +17,7 @@
 /Packages/ClipCore/Sources/ClipCoreTestSupport   @SunnyBagal
 /AcceptanceTests                                 @SunnyBagal
 /tools/acceptance-driver                          @SunnyBagal
+/tools/parity-recorder                           @SunnyBagal
 
 # Packages/ClipCore/Tests: the files that exist now. New feature tests are added
 # without owner review; editing or deleting one listed here needs it. HarnessTests
