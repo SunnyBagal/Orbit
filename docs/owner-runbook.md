@@ -38,10 +38,10 @@ Sources: `CLAUDE.md`, `Config/Signing.local.xcconfig.example`, `scripts/mem-gate
 Sources: `tools/acceptance-driver/README.md`, `tools/acceptance-driver/run.sh`, `tools/acceptance-driver/Sources/DriverCore/Options.swift`, `AcceptanceTests/Sources/AcceptanceChecks/Framework/Catalog.swift`.
 
 ### Scope by slice
-- **Slice 1 (on `main`):** `A001`, `A003`–`A008`.
-- **Slice 2 (on `main`, PR 149):** `A002`, `A009`–`A022` (adds `--accessibility-denied` for `A020`).
-- **Slice 3 (issue 158):** `A023`–`A028`. `A024` and `A025` quit Orbit through its own menu and launch it again; `A025` changes six harmless settings and puts them back (see below).
-- Any ID whose slice has not landed yet reports `skipped` (`"not built"`). The driver never edits `features.json`.
+- **Slice 1 (on `main`, PR 143):** `A001`, `A003`–`A008`.
+- **Slice 2 (on `main`, PR 149):** `A002`, `A009`–`A022` (includes `--accessibility-denied` for `A020`).
+- **Slice 3 (on `main`, PR 159):** `A023`–`A028`. `A024` and `A025` quit Orbit through its own menu and launch it again; `A025` changes six harmless settings and puts them back (see below).
+- All three slices (`A001`–`A028`) are on `main`. The driver never edits `features.json`.
 
 ### Prerequisites & hands-off rule
 - `/Applications/Orbit.app` running with Accessibility granted.
@@ -65,7 +65,7 @@ Supported options (from `tools/acceptance-driver/Sources/DriverCore/Options.swif
 | `--latency-trials N` | `10` | `A001` copies timed. |
 | `--hotkey ctrl+cmd+v` | `⌃⌘V` | Orbit's hotkey, if changed in Settings. |
 | `--plain-text-default` | off | Pass if Orbit's "paste as plain text by default" is enabled. |
-| `--accessibility-denied` | off | *(Slice 2)* Separate `A020` run; see below. |
+| `--accessibility-denied` | off | Separate `A020` run; see below. |
 
 ### Hardware & environment conditions that produce `skipped`
 `skipped` never counts as `pass`. Expect `skipped` when:
@@ -79,7 +79,7 @@ Supported options (from `tools/acceptance-driver/Sources/DriverCore/Options.swif
 - **"Clear all history when quitting" on:** `A025` and `A024`'s Quit part skip (quitting would erase the history).
 - **Always:** `A025` skips, after running, for the settings it never changes (hotkey, launch at login, limits, age limit, clear on quit, Time Machine exclusion, ignored apps). `A028` skips: a Release build has no outside way to count live rows and tiles.
 - **Every thumbnail ready before the first look:** `A027`'s placeholder part skips.
-- **Unbuilt slice or excluded by `--only`:** reports `skipped`.
+- **Excluded by `--only`:** reports `skipped`.
 
 ### Slice 3 prerequisites and what it changes
 - **Screen Recording** for the terminal app (System Settings → Privacy & Security → Screen & System Audio Recording), for `A026`'s pixel contrast. The driver never asks for it.
@@ -88,8 +88,8 @@ Supported options (from `tools/acceptance-driver/Sources/DriverCore/Options.swif
 - `A024` pauses and resumes capture, arms Ignore Next Copy, opens Settings and quits Orbit. It opens both Clear confirmations only to press Esc (Cancel); it never accepts a Clear.
 - `A027` adds three large synthetic images (~17 MB each) to the history.
 
-### Separate `A020` run (Accessibility off — once Slice 2 merges)
-Source: `tools/acceptance-driver/README.md` (Slice 2 / PR 149).
+### Separate `A020` run (Accessibility off)
+Source: `tools/acceptance-driver/README.md` (PR 149).
 
 1. Turn **Orbit** off in **System Settings → Privacy & Security → Accessibility**.
 2. Run:
@@ -107,7 +107,7 @@ Source: `tools/acceptance-driver/README.md` (Slice 2 / PR 149).
 
 ## Step 2 — Signpost latency trace (`scripts/signpost-report.sh`)
 
-Sources: `scripts/signpost-report.sh`, `scripts/signpost_report.py`, `bench/budgets.json`, issue 150.
+Sources: `scripts/signpost-report.sh`, `scripts/signpost_report.py`, `bench/budgets.json`.
 
 With the signed Release `/Applications/Orbit.app` running (and Accessibility re-enabled after `A020`):
 
@@ -118,7 +118,7 @@ With the signed Release `/Applications/Orbit.app` running (and Accessibility re-
 2. Perform the workload against a scratch TextEdit document:
    - **100 hotkey opens** (B04, `HotkeyPanelsVisible`, p95 ≤ 50 ms): press Orbit's hotkey from a **closed** state, wait for both panels to appear, press `Esc` to close, repeat ×100. *(Repeat hotkey presses while already open do not emit `HotkeyPanelsVisible`.)*
    - **50 pastes** (B08, `PastePosted`, `outcome=posted`, p95 ≤ 30 ms): open Orbit and commit a paste (Return, click, or context-menu Paste) into the scratch document, repeat ×50.
-   - **Once B05/B07 land (issue 150):** also perform **hover opens** (`HoverPanelsVisible`, B05 p95 ≤ 50 ms) and **search queries** (`SearchResultsShown`, B07 p95 ≤ 50 ms). If you also open the images panel with thumbnails loaded, `VisibleThumbnails` (B06, issue 84) is captured in the same trace and printed in the report table.
+   - **Hover opens, search queries, and thumbnails** (B05–B07, all reported by `scripts/signpost-report.sh` on `main`): perform **hover opens** (`HoverPanelsVisible`, `outcome=visible`, B05 p95 ≤ 50 ms), **search queries** (`SearchResultsShown`, `outcome=shown`, B07 p95 ≤ 50 ms), and image-panel opens with thumbnails loaded (`VisibleThumbnails`, B06 p95 ≤ 100 ms).
 3. Press **`Ctrl-C`** in the terminal to stop and save `orbit-signposts.trace`.
 4. Export the `os-signpost` table and summarize it:
    ```sh
@@ -186,7 +186,7 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 | **94** | `A014` — `Space` preview (empty query), typed space in query, `⌘Y` preview | **covered by driver ID `A014`** (Slice 2). |
 | **94** | `A015` — `Esc` clears query then closes; Return with no matches does nothing | **covered by driver ID `A015`** (Slice 2). |
 | **94** | Hover magnifier promotes hover mode to keyboard mode | **manual:** open panels by hover, click the magnifier pill under the notch, and confirm typing filters results without activating Orbit. |
-| **94** | `B07` — Search latency (`SearchResultsShown` / `SearchResultsVisible` p50, p95) | **manual:** collect via Step 2 signpost trace once issue 150 adds `SearchResultsShown` and B07 budget rows to `scripts/signpost-report.sh`. |
+| **94** | `B07` — Search latency (`SearchResultsShown` p50, p95) | **manual:** collect via Step 2 signpost trace (`scripts/signpost-report.sh` reports `SearchResultsShown` `outcome=shown` against the 50 ms p95 budget). |
 | **94** | `B10` — 1,000-item vs 100,000-item footprint & latency comparison | **manual:** run Step 3B (`scripts/mem-gate.sh --mode full`) with default fixture vs `--scale 100000` after issue 124's gate edit. |
 | **85** | `A009` — Notch hover dwell opens panels; fast pass stays closed | **covered by driver ID `A009`** (Slice 2; requires notch screen). |
 | **85** | `A010` — Keystrokes reach active app while hover panels are open | **covered by driver ID `A010`** (Slice 2). |
@@ -194,7 +194,7 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 | **85** | `A012` — Open on Hover defaults per screen type | **covered by driver ID `A012`** (Slice 2; requires both notch and non-notch screens, default setting unchanged). |
 | **85** | `A021` — Panels over a full-screen app and on a second Space | **covered by driver ID `A021`** (Slice 2; requires a second Space and `⌃←`/`⌃→` enabled). |
 | **85** | `A022` — Panels hang top-centre on a screen without a notch | **covered by driver ID `A022`** (Slice 2; requires non-notch screen). |
-| **85** | `B05` — Hover dwell-to-visible latency (`HoverPanelsVisible` p50, p95) | **manual:** collect via Step 2 signpost trace once issue 150 adds B05 budget rows to `scripts/signpost-report.sh`. |
+| **85** | `B05` — Hover dwell-to-visible latency (`HoverPanelsVisible` p50, p95) | **manual:** collect via Step 2 signpost trace (`scripts/signpost-report.sh` reports `HoverPanelsVisible` `outcome=visible` against the 50 ms p95 budget). |
 | **84** | `B03` — Peak `phys_footprint` during 20 × 5K PNG capture burst (`bench/workload/burst-5k-v1.json`) | **manual:** sample `footprint -p $(pgrep -x Orbit)` during the 20 × 5K PNG burst (1 s apart), or wire the burst into `scripts/mem-gate.sh` in issue 124. |
 | **84** | `B06` — `VisibleThumbnails` p50, p95 from panel appearance until visible thumbnails fill | **manual:** open the images panel repeatedly during the Step 2 `os_signpost` trace and paste the `VisibleThumbnails` row printed by `scripts/signpost-report.sh`. |
 
