@@ -121,6 +121,7 @@ func runDriver() -> Int32 {
     session.stop()
     print("Synthetic orbit-acceptance items left in Orbit's history: \(session.created.count).")
     PinKeyGuard.leftoverLines(leftovers).forEach { print($0) }
+    session.settingsReport.forEach { print($0) }
   }
   if let scratchPath { try? FileManager.default.removeItem(atPath: scratchPath) }
   if !cleanedUp { print("Warning: a scratch window could not be closed; close it without saving.") }

@@ -19,7 +19,7 @@ The driver is split in two (owner decision, 2026-12-04):
 - **`tools/acceptance-driver/` (this folder; protected, not frozen):** the machinery. Events,
   scratch windows, Accessibility, the read-only store probe, options, result files, `main`,
   `run.sh`. It implements each slice's harness protocol (`Slice1Driver.swift`,
-  `Slice2Driver.swift`),
+  `Slice2Driver.swift`, `Slice3Driver.swift` with `Slice3Settings.swift`),
   so it can be fixed after a run without touching a check.
 
 A later slice adds files only: a folder `AcceptanceTests/Sources/AcceptanceChecks/SliceN/`
@@ -52,7 +52,8 @@ command, for example `tools/acceptance-driver/run.sh --only A004,A005`:
 | `--plain-text-default` | off | Say this if Orbit's "paste as plain text by default" is on. |
 | `--accessibility-denied` | off | A020's separate run: see below. |
 
-A full run takes roughly 25 minutes.
+A full run takes roughly 35 minutes. Twice it quits Orbit through its own menu and launches
+it again (A024, A025); it never does that while "Clear all history when quitting" is on.
 
 ### A020: Accessibility denied (separate run)
 
@@ -81,6 +82,15 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
 - **Spaces:** A021 puts the TextEdit scratch window into full screen and back. Its
   second-Space part needs a second desktop Space (Mission Control) and the "Move left/right a
   space" shortcuts (⌃← / ⌃→) on; without them A021 reports `skipped`.
+- **Screen Recording:** A026 measures contrast from Orbit's rendered pixels, which needs
+  Screen Recording for the terminal app (System Settings → Privacy & Security → Screen &
+  System Audio Recording). Without it A026 reports `skipped`; the driver never asks for it.
+- **Capture running:** A023 and A024 report `skipped` while capture is paused in Orbit's
+  menu. A023 also needs Orbit's default ignore lists: if you removed every default ignored
+  type or app, that part reports `skipped`; with "Ignore all apps except those listed" on,
+  A023 reports `skipped`.
+- **Clear on quit off:** with "Clear all history when quitting" on, A025 and A024's Quit part
+  report `skipped`, because quitting would erase your history.
 - Don't touch the keyboard, pointer or clipboard while it runs. Anything you copy during
   the run can fail a check. Ctrl-C stops it and closes the scratch windows.
 
@@ -106,7 +116,19 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
   one (A003, A018, A019, and the row and tile clicks in A005 and A006) as skipped with that reason.
 - Moves the pointer (hover checks) and types a few letters through the system, only while a
   scratch window is frontmost. Switches to the next desktop Space and back (A021).
-- Reads Orbit's saved "Open on hover" choices and hover dwell, and changes no setting.
+- Reads Orbit's saved settings. Only A025 changes any, and only these, through Orbit's
+  Settings window: "Paste as plain text by default", both "Open on hover" toggles, the hover
+  dwell (by 10 ms), one synthetic ignored pasteboard type and one synthetic regex rule. It
+  then quits Orbit, writes back exactly what was saved before, and launches Orbit again. The
+  summary prints each of these as restored or NOT restored, with what to set back by hand.
+  It never changes the hotkey, launch at login, the history or disk limits, the age limit,
+  clear on quit, the Time Machine exclusion or the ignored apps (changing those could lose
+  history, leak it to a backup or need you), so A025 reports `skipped` and says so.
+- A024 opens Orbit's status menu: it pauses capture (each duration) and resumes it, arms
+  Ignore Next Copy, opens Settings, and chooses Quit. It chooses Clear History and Clear All
+  only to see the confirmation, then presses Esc (Cancel). It never accepts a Clear.
+- A027 copies three large synthetic images (2400×2400 noise PNGs, about 17 MB each), which
+  stay in Orbit's history like the other synthetic copies.
 - If another clipboard manager is running, it records the synthetic copies too, as with any
   copy. The driver never touches another app's data or settings.
 
@@ -121,11 +143,20 @@ Results record shape only: counts, timings, booleans and fixed phrases written b
   counter, the Terminal byte counter).
 - **Orbit's store:** opened read-only (`file:…?mode=ro`); runs only the statements in
   `StoreQueries`: IDs, panel, timestamps, copy counts, pin state and plain-text byte sizes.
-  Never titles, previews, the search index or representation bytes.
+  Never selects titles, previews, the search index or representation bytes. A023 counts
+  (`COUNT(*)` only) the item rows and search-index rows matching the driver's own synthetic
+  marker, and checks whether a blob file named by its own copy's SHA-256 exists; no file is
+  opened.
 - **Orbit's panels (Accessibility):** reads roles, frames, the selected row and the search
   field's character count. The only text read is a quick-slot badge (a static text no bigger
   than a badge, dropped unless it is exactly `⌘1`–`⌘9`) and the labels of Orbit's own context
-  menu, compared at once with its fixed entries (Paste, Pin, …) and dropped.
+  menu, compared at once with its fixed entries (Paste, Pin, …) and dropped. Slice 3 adds the
+  labels of Orbit's status menu and of the six Settings controls A025 drives (mapped the same
+  way), a check mark on a status-menu item, and the value of those mapped controls only, as a
+  bool or a number. List entries in Settings (your ignored apps, types and rules) are never
+  read.
+- **Orbit's pixels (A026):** two panel windows are captured into memory, turned into
+  luminance numbers at once and dropped. No image is written, encoded or kept.
 - **Orbit's windows:** frames from the window server tell the panels, the search pill (hover
   or keyboard mode), the preview and any new window (A020's hint) apart.
 
@@ -178,6 +209,12 @@ never counts as passing.
 | A020 | Separate run (above): 3× Return copies only, shows the hint and the explanation, posts no ⌘V; after you re-grant, Return pastes and Orbit wasn't relaunched. |
 | A021 | Full-screen TextEdit: 3 hotkey → Return pastes, 2 hover opens. Second desktop Space: 2 hotkey opens, 1 hover open. |
 | A022 | 3× pointer on the screen without a notch, hotkey: both panels on it, flush under the menu bar, centred (2 pt). |
+| A023 | Concealed, transient and auto-generated copies, one with a default ignored type and one whose source is a default ignored app (4.6 KB each, so a stored copy would leave a blob): each must leave no item row, search-index entry or blob file. A normal copy after each must be stored once. |
+| A024 | The status menu offers Settings, Pause (until resumed / 15 min / 1 h), Ignore Next Copy, Clear History, Clear All and Quit. Each pause shows the paused mark (clear of open panels), skips a copy, and Resume restores capture. Ignore Next Copy is checked and skips exactly one copy. Both Clears ask for confirmation; Esc cancels and nothing is removed. Settings opens its window. Quit exits Orbit, and a pause survives the relaunch. |
+| A025 | Changes the six harmless settings through the Settings window, checks they're saved, relaunches Orbit, checks each held (saved, shown in the window, and the synthetic type and rule still skip copies) and that no other setting moved, then puts everything back. Reports `skipped` for the settings it won't change. |
+| A026 | 3× open the panels with two synthetic rows on top: black text (the darkest pixels of the second row) against each panel's background (2nd-percentile luminance of a strip, grain included) must reach 4.5:1. Needs Screen Recording. |
+| A027 | 3× a no-match query empties both lists and shows an empty-state label in each; Esc brings the rows back. 3× a new large image's tile shows the placeholder, then its thumbnail, which stays. If every thumbnail was ready at the first look, that part reports `skipped`. |
+| A028 | Reports `skipped`: counting Orbit's live rows and tiles needs an in-process hook, which a Release build doesn't have. The in-process probe `App/Tests/EmptyStatesAndLeaksAppProbe.swift` covers it. |
 
 A check that reads the selection with ⌘Return (A016, A017) moves that item to the top, as any
 copy does; each step reads its expectation from the store first.
@@ -192,5 +229,3 @@ Every write is checked the same way:
   the expected item;
 - Orbit recognised its own write: the item moved to the top, the item count didn't change,
   and the copy count didn't change.
-
-Later slice: A023–A028 (privacy, settings, polish).

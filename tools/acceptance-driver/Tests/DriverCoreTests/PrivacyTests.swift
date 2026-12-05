@@ -20,7 +20,8 @@ struct PrivacyTests {
 
   @Test("Store queries select IDs, times, counts, pins and sizes, never titles or bytes")
   func storeQueriesAreShapeOnly() {
-    for sql in StoreQueries.all {
+    #expect(StoreQueries.all == StoreQueries.shapeQueries + StoreQueries.markerCounts)
+    for sql in StoreQueries.shapeQueries {
       let lowered = sql.lowercased()
       for banned in ["title", "folded", "item_search", "item_fts", "select *", ".*", "insert", "update", "delete", "pragma",
                      "attach", "sourceapp", "contenthash", "blobhash ="] {
@@ -30,6 +31,22 @@ struct PrivacyTests {
       #expect(!withoutLength.contains("data"), "representation bytes selected in \(sql)")
       #expect(lowered.hasPrefix("select"))
     }
+  }
+
+  @Test("A023's marker queries only count rows matching the driver's own pattern")
+  func markerQueriesCountOnly() {
+    #expect(StoreQueries.markerCounts.count == 3)
+    for sql in StoreQueries.markerCounts {
+      let lowered = sql.lowercased()
+      #expect(lowered.hasPrefix("select count(*) from "), "\(sql)")
+      #expect(lowered.components(separatedBy: "select").count == 2, "one select in \(sql)")
+      #expect(lowered.hasSuffix(" like ?1") || lowered.hasSuffix(" match ?1"), "one pattern parameter in \(sql)")
+      for banned in ["data", "insert", "update", "delete", "pragma", "attach", "sourceapp", "group by", "length("] {
+        #expect(!lowered.contains(banned), "\(banned) in \(sql)")
+      }
+    }
+    // The patterns are the driver's own search key, quoted for FTS or wrapped for LIKE.
+    #expect(MarkedCopies.likePattern("tag-label") == "%tag-label%" && MarkedCopies.ftsPhrase("tag-label") == "\"tag-label\"")
   }
 
   @Test("The driver opens Orbit's store read-only and runs only StoreQueries")
@@ -60,10 +77,11 @@ struct PrivacyTests {
     for (name, text) in all {
       let titleReads = text.components(separatedBy: "kAXTitleAttribute").count - 1
       #expect(titleReads == (name == "OrbitMenus.swift" ? 1 : 0), "title read in \(name)")
-      #expect(!text.contains("kAXDescriptionAttribute"), "description read in \(name)")
+      let descriptionReads = text.components(separatedBy: "kAXDescriptionAttribute").count - 1
+      #expect(descriptionReads == (name == "OrbitMenus.swift" ? 1 : 0), "description read in \(name)")
       #expect(!text.contains("kAXSelectedTextAttribute"), "selected text read in \(name)")
       let valueReads = text.components(separatedBy: "kAXValueAttribute").count - 1
-      #expect(valueReads == (name == "OrbitAX.swift" ? 1 : 0), "value read in \(name)")
+      #expect(valueReads == (name == "OrbitAX.swift" || name == "OrbitMenus.swift" ? 1 : 0), "value read in \(name)")
     }
     let ax = try #require(all.first { $0.name == "OrbitAX.swift" }?.text)
     #expect(ax.contains("frame.width <= 40, frame.height > 0, frame.height <= 24"))
@@ -71,8 +89,57 @@ struct PrivacyTests {
     // Menu labels: only items of a menu in Orbit's process, mapped to a fixed entry at once.
     let menus = try #require(all.first { $0.name == "OrbitMenus.swift" }?.text)
     #expect(menus.contains("AXUIElementCreateApplication(pid)") && menus.contains("kAXMenuItemRole"))
-    #expect(menus.contains("MenuTitles.entry(title)"))
+    #expect(menus.contains("MenuTitles.entry(title)") && menus.contains("StatusMenuTitles.entry(title)"))
+    #expect(menus.contains("SettingsLabels.control(label(element)) == setting"))
     #expect(!menus.contains("print(") && !menus.contains("return title"))
+    // Labels are read only through `label(_:)`, which only mapping code calls.
+    #expect(menus.components(separatedBy: "private static func label(").count == 2)
+    for line in menus.split(separator: "\n") where line.contains("label(") && !line.contains("func label(") {
+      #expect(line.contains("Titles.entry(") || line.contains("SettingsLabels.") || line.contains("let title = label(item)"),
+              "label used outside a mapping: \(line)")
+    }
+    // A control's value only from a mapped control, only as a bool or a number.
+    #expect(menus.components(separatedBy: "mappedValue(").count - 1 == 3)
+    #expect(menus.contains("(mappedValue(toggle) as? NSNumber)?.boolValue"))
+    #expect(menus.contains("guard let text = mappedValue(field) as? String else { return nil }"))
+  }
+
+  @Test("Panel pixels stay in memory: captured in one file, never written or encoded, and never requested")
+  func pixelsStayInMemory() throws {
+    let all = try Self.sources("orbit-acceptance")
+    for (name, text) in all {
+      let captures = text.components(separatedBy: "SCScreenshotManager").count - 1
+      #expect(captures == (name == "OrbitPixels.swift" ? 1 : 0), "screen capture in \(name)")
+      #expect(!text.contains("CGRequestScreenCaptureAccess"), "the driver never asks for Screen Recording (\(name))")
+    }
+    let pixels = try #require(all.first { $0.name == "OrbitPixels.swift" }?.text)
+    for banned in ["CGImageDestination", "representation(", "write(", "FileManager", "print(", "NSPasteboard"] {
+      #expect(!pixels.contains(banned), "\(banned) in OrbitPixels.swift")
+    }
+  }
+
+  @Test("A024 and A025 quit Orbit only through its menu, never with clear on quit on, and write settings only while it's quit")
+  func quitAndRestoreSafety() throws {
+    let all = try Self.sources("orbit-acceptance")
+    let driver = try #require(all.first { $0.name == "Slice3Driver.swift" }?.text)
+    let quit = try #require(driver.range(of: "func quitThroughMenu() throws -> Bool {"))
+    let quitGuard = try #require(driver.range(of: "guard savedClearOnQuit() == false else {", range: quit.upperBound..<driver.endIndex))
+    let quitPress = try #require(driver.range(of: "try chooseStatusMenu([.quit])", range: quit.upperBound..<driver.endIndex))
+    #expect(quitGuard.lowerBound < quitPress.lowerBound)
+    #expect(driver.components(separatedBy: "chooseStatusMenu([.quit])").count == 2, "one Quit, inside quitThroughMenu")
+
+    let settings = try #require(all.first { $0.name == "Slice3Settings.swift" }?.text)
+    let terminated = try #require(settings.range(of: "guard try quitThroughMenu(), orbit.isTerminated,"))
+    let write = try #require(settings.range(of: "CFPreferencesSetAppValue("))
+    #expect(terminated.lowerBound < write.lowerBound, "settings are written only after Orbit quit")
+    #expect(settings.contains("guard PersistedSetting.changed.contains(setting) else {"))
+    // Typing into Settings only once the field has focus.
+    let focus = try #require(settings.range(of: "guard OrbitMenus.focus(control) else { throw DriverError(\"the dwell field"))
+    let typed = try #require(settings.range(of: "try Input.type(String(number), to: pid)"))
+    #expect(focus.lowerBound < typed.lowerBound)
+    let listFocus = try #require(settings.range(of: "guard OrbitMenus.focus(control) else { throw DriverError(\"the \\(setting.rawValue) field"))
+    let listTyped = try #require(settings.range(of: "try Input.type(entry, to: pid)"))
+    #expect(listFocus.lowerBound < listTyped.lowerBound)
   }
 
   @Test("Typing through the system needs a frontmost scratch window; Orbit's settings are only read")
@@ -83,7 +150,9 @@ struct PrivacyTests {
     let typeIndex = try #require(driver.range(of: "try Input.typeThroughSession(text)"))
     #expect(guardIndex.lowerBound < typeIndex.lowerBound)
     for (name, text) in all {
-      #expect(!text.contains("CFPreferencesSetAppValue") && !text.contains("defaults write"), "settings written in \(name)")
+      #expect(!text.contains("defaults write"), "settings written in \(name)")
+      let writes = text.components(separatedBy: "CFPreferencesSetAppValue").count - 1
+      #expect(writes == (name == "Slice3Settings.swift" ? 1 : 0), "settings written in \(name)")
       #expect(text.components(separatedBy: "typeThroughSession(").count - 1 == (name == "Slice2Driver.swift" ? 1 : name == "Events.swift" ? 1 : 0),
               "system typing in \(name)")
     }

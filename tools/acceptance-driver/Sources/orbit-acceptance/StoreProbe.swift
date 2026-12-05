@@ -24,7 +24,10 @@ final class StoreProbe {
       .appendingPathComponent("Orbit", isDirectory: true)
   }
 
+  private let directory: URL
+
   init(directory: URL = StoreProbe.ordinaryStore) throws {
+    self.directory = directory
     let file = directory.appendingPathComponent("orbit.sqlite")
     guard FileManager.default.fileExists(atPath: file.path) else { throw Failure(reason: "Orbit's store not found") }
     // mode=ro first in the query (CLAUDE.md); the flags say the same.
@@ -81,6 +84,21 @@ final class StoreProbe {
   }
 
   func itemCount() throws -> Int { try count(StoreQueries.itemCount) }
+
+  /// A023: rows holding the driver's own marker `key` (counts only).
+  func markerCounts(_ key: String) throws -> (items: Int, index: Int) {
+    let like = MarkedCopies.likePattern(key)
+    let items = try count(StoreQueries.markerItemRows, [.text(like)])
+    let index = try count(StoreQueries.markerIndexRows, [.text(MarkedCopies.ftsPhrase(key))])
+      + count(StoreQueries.markerPreviewRows, [.text(like)])
+    return (items, index)
+  }
+
+  /// Whether Orbit's blob store holds a file with this name (existence only, never opened).
+  func blobExists(_ name: String) -> Bool {
+    guard name.count == 64, name.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else { return false }
+    return FileManager.default.fileExists(atPath: directory.appendingPathComponent("blobs/\(name)").path)
+  }
 
   func newestItem() throws -> Item? { try query(StoreQueries.newestItem, [], row: Self.item).first }
 
