@@ -1,6 +1,6 @@
 # STATE
 
-_Last updated: 2026-12-05, through PRs #164–#167 (`4b48c4d`); v1 core/app slices, B02–B08/B12 tooling, the full acceptance driver (slices 1–3, A001–A028), the shadow-week parity recorder, and the owner cutover guide are on `main`, awaiting owner installed-app runs and gate edit._
+_Last updated: 2026-12-05, through PRs #164–#167 (`70f88cd`); v1 core/app slices, B02–B08/B12 tooling, the full acceptance driver (slices 1–3, A001–A028), the shadow-week parity recorder, and the owner cutover guide are on `main`, awaiting owner installed-app runs and gate edit._
 
 ## Mode
 
@@ -81,7 +81,7 @@ _Last updated: 2026-12-05, through PRs #164–#167 (`4b48c4d`); v1 core/app slic
 
 ## Status
 
-- **`features.json` on `main` (`4b48c4d`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B01–B13`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false` pending owner installed-app runs, gate wiring, and v1.1 work.
+- **`features.json` on `main` (`70f88cd`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B01–B13`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false` pending owner installed-app runs, gate wiring, and v1.1 work.
 - **App slices:** Capture, dedup, images + lazy paste, search + preview, pins + quick slots, hover mode, background retention, confirmed Clear History / Clear All, persistent Settings + configurable shortcut, Pause Capture / Ignore Next Copy + paused indicator, contrast/empty-state/leak checks, isolated benchmark-store seeding, B04–B08 signposts, and the A020 missing-Accessibility hint panel are all on `main` (PRs #82–#159).
 - **Acceptance driver:** complete on `main` across slices 1–3 (`A001`–`A028`; PRs #143, #149, #159). Only the owner runs `tools/acceptance-driver/run.sh`.
 - **Paste trials:** issue 9 merged (PR #16). Agents never run `scripts/paste-trials.sh` (needs Accessibility); tracked for the owner in issue 30.
