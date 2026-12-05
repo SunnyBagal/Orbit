@@ -1,0 +1,8 @@
+{
+  "footprint": [
+    "    phys_footprint: 34603008 B",
+    "    phys_footprint_peak: 999999999 B"
+  ],
+  "no_leaks": "Process 1234: 0 leaks for 0 total leaked bytes.",
+  "with_leaks": "Process 1234: 2 leaks for 1,024 total leaked bytes."
+}
