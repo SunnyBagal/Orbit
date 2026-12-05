@@ -42,6 +42,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var rightPanel: OrbitPanel?
   private var panelGeometry: NotchGeometry?
   private var searchPill: SearchPillPanel?
+  private let accessibilityHint = AccessibilityHintController()
   private var search: SearchInteraction?
   private var searchSelectionAfterPinAction: ItemID?
   private var preview: PreviewPopover?
@@ -250,6 +251,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    accessibilityHint.dismiss()
     perfSignposts.endSearch(.cancelled)
     guard benchStore == nil, settings.values.clearOnQuit else { return }
     do {
@@ -284,6 +286,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     hotkeyInterval: OSSignpostIntervalState? = nil
   ) {
     capture?.captureNow()  // a copy made just before the hotkey is captured now, not at the next poll
+    accessibilityHint.dismiss()
     panelMode = mode
     panelGeometry = geometry
     leftPanel?.setFrame(geometry.leftPanelRect, display: false)
@@ -590,8 +593,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case .failed: .failed
     }
     activation.end(outcome)
-    if case .copiedOnlyWithHint = result {
-      NSSound.beep()  // placeholder for the "Copied. Press ⌘V to paste" hint (A020)
+    if case .copiedOnlyWithHint(let message) = result,
+       let geometry = panelGeometry ?? screenUnderPointer.map({ NotchGeometry(screen: $0) }) {
+      accessibilityHint.show(message: message, in: geometry)
     }
   }
 
@@ -718,6 +722,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func applicationDidChangeScreenParameters(_ notification: Notification) {
     guard leftPanel != nil else { return }
+    accessibilityHint.dismiss()
     if isOpen { close() }
     rebuildHoverWindows()
   }

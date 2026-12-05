@@ -10,6 +10,7 @@ extension NSColor {
 /// The notch rect and the two panel frames hanging either side of it.
 /// Screens without a notch use a notch-sized area at the top centre.
 struct NotchGeometry {
+  let screenFrame: NSRect
   let notchRect: NSRect
   let leftPanelRect: NSRect
   let rightPanelRect: NSRect
@@ -31,6 +32,7 @@ struct NotchGeometry {
 
   init(screenFrame frame: NSRect, menuBarHeight: CGFloat, notchWidth: CGFloat,
        panelSize: NSSize = NSSize(width: 440, height: 360)) {
+    screenFrame = frame
     let top = frame.maxY - menuBarHeight
     notchRect = NSRect(x: frame.midX - notchWidth / 2, y: top, width: notchWidth, height: menuBarHeight)
     leftPanelRect = NSRect(x: notchRect.minX - panelSize.width, y: top - panelSize.height, width: panelSize.width, height: panelSize.height)
