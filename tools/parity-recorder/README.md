@@ -1,0 +1,149 @@
+# Parity recorder (shadow week)
+
+During the shadow week (SPEC "Further Notes", cutover phase 1) Orbit and Maccy both capture
+every copy. For each new copy, this tool compares what Orbit stored with what Maccy stored and
+appends one **shape-only** record per difference to a local log:
+
+```json
+{"event_id":"1800000000000-7","stage":"representation","uti":"public.rtf","ours":"stored","theirs":"stored","len_ours":812,"len_theirs":815,"first_diff_byte":640,"sha256_prefix":"3fa09c1e"}
+```
+
+`ours` is Orbit and `theirs` is Maccy. Work through the log as the `replacement-parity-testing`
+skill describes: group records, fix the biggest group with a fixture and a regression test,
+and re-run.
+
+**Only the owner runs it.** It reads both apps' live stores. Agents build it and run its unit
+tests, which use synthetic SQLite stores the tests create; no agent ever runs it against the
+real Orbit or Maccy stores.
+
+## Owner command
+
+From the repository root, while both apps run:
+
+```sh
+swift run -c release --package-path tools/parity-recorder parity-recorder
+```
+
+It records copies made after it starts, checks every 5 s, and runs until Ctrl-C. Leave it
+running in a terminal for the week. It prints only its log path at start and a record count
+when it stops.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--orbit-store DIR` | `~/Library/Application Support/Orbit` | Orbit's data folder (`orbit.sqlite`, `blobs/`). |
+| `--maccy-store FILE` | `~/Library/Containers/org.p0deje.Maccy/Data/Library/Application Support/Maccy/Storage.sqlite` | Maccy's store. |
+| `--log FILE` | `~/Library/Logs/OrbitParity/parity.jsonl` | The parity log. |
+| `--interval SECONDS` | 5 | Time between passes. |
+| `--once` | off | One pass over copies from the last `--since` seconds, then exit. |
+| `--since SECONDS` | 300 | How far back `--once` looks. |
+| `--max-log-bytes N` | 5000000 | Rotate the log when it would pass this size. |
+| `--keep-logs N` | 5 | Rotated files kept (`parity.jsonl.1` … `.N`); older ones are deleted. |
+
+macOS may ask whether your terminal may access data from other apps the first time it reads
+Maccy's container. Allow it, or the tool stops with "Maccy's store: store not found".
+
+## What it touches
+
+- **Both stores are opened read-only:** `file:<path>?mode=ro` (`mode=ro` first) with
+  `SQLITE_OPEN_READONLY`, and SQLite confirms it before the first pass. Maccy is never written
+  to, quit or reconfigured. Orbit's blob files are read, never written.
+- **The log only:** a JSON-lines file, mode 0600, in a 0700 folder, rotated by size. Nothing
+  else is written.
+
+## Privacy
+
+Representation bytes are read into memory only, to compute three things: their lengths, the
+offset of the first differing byte, and the first 8 hex characters of a SHA-256. Nothing else
+from a store leaves the process. Titles, source apps, previews and the search index are never
+read.
+
+- **Fields:**
+  - `stage` and the outcomes come from a fixed vocabulary, or are counts.
+  - `uti` is a pasteboard type name.
+  - `event_id` is the copy's time in milliseconds plus a sequence number.
+- **The hash prefix:** it groups repeats of the same content. An 8-hex prefix can still be
+  matched by guessing for very short content (a 4-digit code, say), so the log stays local at
+  0600. Never paste a log into an issue or a commit; paste grouped counts instead.
+- **Tests:** `Tests/ParityCoreTests/PrivacyTests.swift` checks the statement list
+  (`ParityQueries`), that only the log writes, that the log writes only record lines, that the
+  command line prints only fixed phrases, counts and the log path, and, end to end on synthetic
+  stores, that no piece of a copy's content reaches the log.
+
+## Stages
+
+Each copy goes through these stages, in order (the skill's checkpoints, as far as the stores
+show them):
+
+| `stage` | `ours` / `theirs` | Meaning |
+|---|---|---|
+| `keep` | `kept` / `skipped` | Only one tool stored the copy (no partner within 15 s). |
+| `types` | `present` / `absent` | A pasteboard type is stored by one tool only. |
+| `representation` | `stored` / `stored` | Both stored the type, with different bytes: lengths, first differing byte, hash prefix of Orbit's bytes. |
+| `dedup` | copy counts | The copy counts differ. |
+| `position` | positions | The positions among unpinned items differ (0 = top). |
+
+Copies are paired when both tools stored them within 3 s of each other. The closest pair wins,
+and byte-equal plain text is preferred.
+
+## Deliberate differences
+
+The recorder leaves these SPEC `DELIBERATE_DIFFERENCES` out of the log, because it can see them
+in the stored shape:
+
+| Rule | What it ignores |
+|---|---|
+| DD-14 (own writes) | Orbit's own write only moves its item (its copy count doesn't change), while Maccy re-captures it. Such pairs produce no record. The recorder reads every Orbit item's copy count once at start, so this also works for items older than the run. |
+| DD-8 (re-copies) | When either copy count is above 1, Orbit has kept the newest representation set and Maccy the old one. Type and byte differences are not recorded; a copy-count difference still is. |
+| DD-6 (one image) | Orbit keeps one image representation (PNG > JPEG/HEIC/GIF > TIFF→PNG). Images are compared as present, not byte for byte, and Maccy's other image types are expected. |
+| DD-5 (caps, deny-list) | Types Maccy stored over Orbit's caps (50 MB allow-listed, 1 MB per unknown type, 4 MB of unknown types per item), and deny-listed types (web archives, `dyn.*`, `com.microsoft.ole.source.*`, Word links). |
+| Markers | Types Orbit never stores as representations: `com.sunnybagal.orbit.item-id`, `org.nspasteboard.source`, the privacy markers and `com.apple.is-remote-clipboard`. |
+
+These show up in the log and need a human to decide, because the stores don't hold the reason:
+
+- **DD-18 (ignored apps):** Orbit ignores Passwords and Keychain Access by default and reads
+  `org.nspasteboard.source`; Maccy uses the frontmost app and an empty list. Expect `keep`
+  records with `ours: skipped`.
+- **DD-21 (regex rules)** and other owner settings that differ between the two apps:
+  `keep` records.
+- **DD-19 (retention):** Orbit keeps 1,000 items and Maccy 200. A re-copy of an item Maccy
+  has already evicted is a new item there, so expect `dedup` records with `ours` > `theirs`.
+- **DD-16:** Return with no match copies the query in Maccy only. Expect a `keep` record with
+  `ours: skipped` if Maccy's panel was used.
+- **Not compared at all:** titles (DD-12, no OCR), the UI, paste and hotkeys (one tool owns
+  them; the skill says never shadow side effects).
+
+## Grouping the log
+
+Group by `(stage, uti, ours, theirs, length-delta bucket)` and work down by count:
+
+```sh
+jq -r '[.stage, .uti, .ours, .theirs, ((.len_ours - .len_theirs) | if . == 0 then "0" elif . > 0 then "+" else "-" end)] | @tsv' \
+  ~/Library/Logs/OrbitParity/parity.jsonl* | sort | uniq -c | sort -rn
+```
+
+## Facts and inferences
+
+- **Fact:** Maccy's tables and columns (`ZHISTORYITEM`: `Z_PK`, `ZLASTCOPIEDAT`,
+  `ZNUMBEROFCOPIES`, `ZPIN`; `ZHISTORYITEMCONTENT`: `ZITEM`, `ZTYPE`, `ZVALUE`) are the ones
+  `scripts/maccy-db-structure.sh` and `docs/research/maccy-teardown.md` §2 rely on. The recorder
+  checks they exist before its first read and refuses to start otherwise.
+- **Inference:** SwiftData stores `ZLASTCOPIEDAT` as Core Data dates (seconds since
+  2001-01-01). The recorder checks this against the newest stored value at start: a value of
+  10⁹ or more is taken as Unix time instead.
+- **Fact:** Orbit's tables and blob layout are in `Packages/ClipCore/Sources/ClipCore/Database.swift`
+  and `BlobStore.swift`. The type rules are mirrored from `Representations.swift`.
+
+## Layout
+
+- `Sources/ParityCore/`:
+  - `ParityQueries`: every statement.
+  - `ReadOnlyDatabase`.
+  - `OrbitStore` and `MaccyStore`.
+  - `Pairing` and `Recorder`.
+  - `Comparator` and the `Deliberate` rules.
+  - `DiffRecord`.
+  - `ParityLog`.
+- `Sources/parity-recorder/main.swift`: the command line and the real default paths. It is
+  the only place those paths appear.
+- `Tests/ParityCoreTests/`: synthetic stores (`Fixtures.swift`), the recorder, records and
+  the log, and the privacy rules.
