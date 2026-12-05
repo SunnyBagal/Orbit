@@ -16,7 +16,11 @@ let usage = """
   usage: parity-recorder [--orbit-store DIR] [--maccy-store FILE] [--log FILE]
                          [--interval SECONDS] [--once] [--since SECONDS]
                          [--max-log-bytes N] [--keep-logs N]
+         parity-recorder summarize [--log FILE]
   """
+
+/// The parity log's default path; `--log` overrides it.
+let defaultLogPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/OrbitParity/parity.jsonl")
 
 struct Options {
   var orbitStore: URL
@@ -34,7 +38,7 @@ struct Options {
       orbitStore: home.appendingPathComponent("Library/Application Support/Orbit", isDirectory: true),
       maccyStore: home.appendingPathComponent(
         "Library/Containers/org.p0deje.Maccy/Data/Library/Application Support/Maccy/Storage.sqlite"),
-      logPath: home.appendingPathComponent("Library/Logs/OrbitParity/parity.jsonl"))
+      logPath: defaultLogPath)
     var rest = arguments[...]
     func value(_ flag: String) -> String {
       guard let next = rest.popFirst() else { fail("\(flag) needs a value\n\(usage)") }
@@ -62,6 +66,28 @@ struct Options {
     }
     return options
   }
+}
+
+/// `summarize`: grouped counts of the log, safe to paste (issue 168). It reads the log files
+/// only and never opens a store.
+func summarize(_ arguments: [String]) -> Never {
+  var logPath = defaultLogPath
+  var rest = arguments[...]
+  while let flag = rest.popFirst() {
+    switch flag {
+    case "--log":
+      guard let next = rest.popFirst() else { fail("--log needs a value\n\(usage)") }
+      logPath = URL(fileURLWithPath: (next as NSString).expandingTildeInPath)
+    case "-h", "--help":
+      say(usage)
+      exit(0)
+    default: fail("unknown option\n\(usage)")
+    }
+  }
+  let summary: LogSummary
+  do { summary = try LogSummary(log: logPath) } catch { fail("the parity log: \(error)") }
+  say(summary.report)
+  exit(0)
 }
 
 nonisolated(unsafe) var stopRequested = false
@@ -100,4 +126,7 @@ func run() {
   say("parity-recorder: stopped; \(recorder.written) records written")
 }
 
+if CommandLine.arguments.dropFirst().first == "summarize" {
+  summarize(Array(CommandLine.arguments.dropFirst(2)))
+}
 run()
