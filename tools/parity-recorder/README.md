@@ -26,7 +26,7 @@ swift run -c release --package-path tools/parity-recorder parity-recorder
 
 It records copies made after it starts, checks every 5 s, and runs until Ctrl-C. Leave it
 running in a terminal for the week. It prints only its log path at start and a record count
-when it stops.
+when it stops. To get counts to paste back, see [Grouping the log](#grouping-the-log).
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -48,7 +48,7 @@ Maccy's container. Allow it, or the tool stops with "Maccy's store: store not fo
   `SQLITE_OPEN_READONLY`, and SQLite confirms it before the first pass. Maccy is never written
   to, quit or reconfigured. Orbit's blob files are read, never written.
 - **The log only:** a JSON-lines file, mode 0600, in a 0700 folder, rotated by size. Nothing
-  else is written.
+  else is written. `summarize` only reads the log.
 
 ## Privacy
 
@@ -63,7 +63,7 @@ read.
   - `event_id` is the copy's time in milliseconds plus a sequence number.
 - **The hash prefix:** it groups repeats of the same content. An 8-hex prefix can still be
   matched by guessing for very short content (a 4-digit code, say), so the log stays local at
-  0600. Never paste a log into an issue or a commit; paste grouped counts instead.
+  0600. Never paste a log into an issue or a commit; paste `summarize` output instead.
 - **Tests:** `Tests/ParityCoreTests/PrivacyTests.swift` checks the statement list
   (`ParityQueries`), that only the log writes, that the log writes only record lines, that the
   command line prints only fixed phrases, counts and the log path, and, end to end on synthetic
@@ -114,12 +114,50 @@ These show up in the log and need a human to decide, because the stores don't ho
 
 ## Grouping the log
 
-Group by `(stage, uti, ours, theirs, length-delta bucket)` and work down by count:
+Work down the log by group, largest first. `summarize` reads `parity.jsonl` and its rotated
+files (`parity.jsonl.1` … `.N`) and prints counts that are safe to paste into an issue:
 
 ```sh
-jq -r '[.stage, .uti, .ours, .theirs, ((.len_ours - .len_theirs) | if . == 0 then "0" elif . > 0 then "+" else "-" end)] | @tsv' \
-  ~/Library/Logs/OrbitParity/parity.jsonl* | sort | uniq -c | sort -rn
+swift run -c release --package-path tools/parity-recorder parity-recorder summarize
 ```
+
+`--log FILE` reads another log (default `~/Library/Logs/OrbitParity/parity.jsonl`). The output
+looks like this (synthetic numbers):
+
+```text
+parity log: 6 records in 2 files
+first day 2026-12-06, last day 2026-12-06 (UTC)
+malformed lines skipped: 2
+
+count  stage           uti         ours     theirs  len_delta
+    4  representation  public.rtf  stored   stored  -1..3
+    2  keep            -           skipped  kept    -4..15
+
+stage totals
+    2  keep
+    0  types
+    4  representation
+    0  dedup
+    0  position
+```
+
+- **Groups:** `(stage, uti, ours, theirs, len_delta)`, sorted by count. `uti` is `-` for the
+  item-level stages. `len_delta` is `len_ours - len_theirs` as a sign and a band: `0`,
+  `±1..3`, `±4..15`, `±16..255` or `±256..`.
+- **After the groups:** a total for each stage, the record count, and the first and last day
+  (UTC) only.
+- **Paste-safe:** the output never contains `event_id`, `sha256_prefix`, `first_diff_byte` or
+  an exact length. It holds only the grouping fields above, bucketed deltas, counts and the
+  two days. Paste this output, never the log.
+- **Malformed lines:** a line that isn't a valid record is counted as malformed and skipped,
+  never echoed. That covers a line that isn't JSON, has other or extra keys, or has an
+  outcome its stage doesn't write. It also covers a `uti` that isn't printable ASCII.
+- **The log only:** it reads the log files and opens neither store, so it can run while the
+  recorder runs or after the week.
+- **Tests:** `Tests/ParityCoreTests/SummaryTests.swift`, on synthetic logs. One test checks
+  that a report holds no record-only field. Another checks that malformed lines are never
+  echoed. An end-to-end test summarizes a recorder log made from synthetic stores and finds
+  no content in the report. A source test checks that `summarize` never opens a store.
 
 ## Facts and inferences
 
@@ -143,7 +181,8 @@ jq -r '[.stage, .uti, .ours, .theirs, ((.len_ours - .len_theirs) | if . == 0 the
   - `Comparator` and the `Deliberate` rules.
   - `DiffRecord`.
   - `ParityLog`.
+  - `LogSummary`: the `summarize` grouping and report.
 - `Sources/parity-recorder/main.swift`: the command line and the real default paths. It is
   the only place those paths appear.
 - `Tests/ParityCoreTests/`: synthetic stores (`Fixtures.swift`), the recorder, records and
-  the log, and the privacy rules.
+  the log, the privacy rules, and the summary (`SummaryTests.swift`, on synthetic logs).
