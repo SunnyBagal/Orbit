@@ -59,11 +59,11 @@ Only the owner runs `tools/parity-recorder` (`tools/parity-recorder/README.md:15
    - Deliberate differences visible from stored shape (`DD-14`, `DD-8`, `DD-6`, `DD-5`, and Orbit's capture markers) are filtered out automatically (`tools/parity-recorder/README.md:88–99`). Differences whose reason is not stored (`DD-18`, `DD-21`, `DD-19`, `DD-16`) still appear for human triage (`tools/parity-recorder/README.md:101–113`).
 3. **What to paste back (grouped counts only, never the log):**
    - **Never paste `parity.jsonl` (or any rotated `parity.jsonl.*`) into a GitHub issue or commit.** Even shape-only records carry an 8-hex `sha256_prefix`, which can be matched by guessing for very short content (such as a 4-digit code), so the log stays local at `0600` (`tools/parity-recorder/README.md:64–66`).
-   - Group the log locally by `(stage, uti, ours, theirs, length-delta bucket)` and paste back **grouped counts only** (`tools/parity-recorder/README.md:66, 115–122`):
+   - Run `summarize` locally and paste back its output only (`tools/parity-recorder/README.md:66, 115–156`):
      ```sh
-     jq -r '[.stage, .uti, .ours, .theirs, ((.len_ours - .len_theirs) | if . == 0 then "0" elif . > 0 then "+" else "-" end)] | @tsv' \
-       ~/Library/Logs/OrbitParity/parity.jsonl* | sort | uniq -c | sort -rn
+     swift run -c release --package-path tools/parity-recorder parity-recorder summarize
      ```
+   - `summarize` reads `parity.jsonl` and its rotated files (`parity.jsonl.1` … `.N`; pass `--log FILE` to override the default `~/Library/Logs/OrbitParity/parity.jsonl`), opens neither store, skips malformed lines without echoing them, buckets `len_delta` (`0`, `±1..3`, `±4..15`, `±16..255`, `±256..`), and prints only grouped `(stage, uti, ours, theirs, len_delta)` counts, stage totals, record count, and the first and last day (UTC) — never `event_id`, `sha256_prefix`, `first_diff_byte`, or exact lengths (`tools/parity-recorder/README.md:117–124, 144–156`).
 
 ### What to Watch During the Shadow Week
 1. **`⌃⌘V` shortcut conflicts (`SPEC.md:459`):** note any app where `⌃⌘V` conflicts with an existing binding. (If an app conflicts, you can temporarily pick another `⌘`/`⌃` combo in Orbit's **Settings… → General → Keyboard → Open history** without touching Maccy.)
