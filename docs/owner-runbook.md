@@ -134,7 +134,7 @@ With the signed Release `/Applications/Orbit.app` running (and Accessibility re-
 
 ---
 
-## Step 3 — Owner-only scripts (`scripts/paste-trials.sh` and `scripts/mem-gate.sh`)
+## Step 3 — Owner-only scripts
 
 ### 3A. Live paste trials (`scripts/paste-trials.sh`, issue 30)
 Sources: `scripts/paste-trials.sh`, issue 30.
@@ -161,6 +161,16 @@ Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, issue 124, PR 130.
   - Note: `scripts/mem-gate.sh --mode shell` already works without editing for empty-shell baseline re-checks.
 - **What to paste back (on issue 124):** the committed summary JSON written to `bench/results/<sha>-full.json`, the installed build SHA, and power source. *(Do not paste or commit `bench/results/raw/`.)*
 
+### 3D. Storage retention (`scripts/retention-check.sh`, issue 116)
+
+1. Install a signed Release build from a commit that includes the B13 check. Record the installed build SHA. The trial needs roughly 1.2 GB of scratch space, plus space for the seeder build if needed.
+2. Run the check from the repo root.
+   ```sh
+   scripts/retention-check.sh --owner-run > /tmp/orbit-b13.json
+   ```
+   The script seeds a fresh, disposable synthetic store above the B13 budget. It starts the installed app in a mode that runs startup retention without clipboard capture, waits for that instance to quit, compares read-only snapshots, and removes the scratch store.
+3. Post the contents of `/tmp/orbit-b13.json` and the installed build SHA on issue 116. Check `passed` for the overall result and `db_bytes_change` for the database size change after app-side incremental vacuum. An exit status of `1` means the JSON records a budget or retention failure. An exit status of `2` means the trial could not complete, with the reason on stderr.
+
 ---
 
 ## Step 4 — Remaining manual checks across open owner issues
@@ -175,7 +185,7 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 | **134** | `A028` — Rows and tiles deallocate when scrolled away and on close | Driver ID `A028` reports `skipped` (no outside hook in a Release build). **manual:** after open/scroll/close cycles, check with `leaks <pid>` or Instruments Allocations (`xcrun xctrace record --template Allocations --attach Orbit --time-limit 60s --output orbit-alloc.trace`, kept local). |
 | **127** | `A025` — Settings window & persistence across relaunch (global shortcut recorder, default paste mode, limits, filters, regex rules, Time Machine exclusion switch, launch-at-login / Login Items approval, clear-on-quit including pins) | **partly covered by driver ID `A025`** (Slice 3: plain-text default, both hover toggles, dwell, ignored types, regex rules; the rest checked unchanged only, so it reports `skipped`). **manual:** hotkey recorder, limits, Time Machine switch, launch at login, and clear-on-quit (including pins) only against a disposable/synthetic store. |
 | **127** | Independent hover toggles per screen type & configured hover dwell | Default per screen type: **covered by driver ID `A012`** (Slice 2). **manual:** toggle Open on Hover independently on notch and non-notch screens, adjust dwell time, relaunch, and verify persistence. |
-| **116** | `B13` — 1 GB storage retention on installed app (DB + WAL + blobs under budget, oldest unpinned evicted first, pins intact, zero orphan blobs, incremental vacuum shrinks DB) | **manual:** seed a disposable synthetic store past 1 GB, launch Orbit against it, and record post-eviction DB + WAL + blob byte totals, item/pin counts, and orphan-blob count (0). |
+| **116** | `B13` — 1 GB storage retention on installed app (DB + WAL + blobs under budget, oldest unpinned evicted first, pins intact, zero orphan blobs, incremental vacuum shrinks DB) | Run `scripts/retention-check.sh --owner-run` in **Step 3D** and attach the JSON report. |
 | **96** | `A003` — With 3 pins, hotkey → Return pastes newest unpinned item | **covered by driver ID `A003`** (Slice 1). |
 | **96** | All-pinned history opens with no automatic selection | **manual:** in a small synthetic history where every item is pinned, open by hotkey and verify neither panel has an auto-selected item. |
 | **96** | `A007` — `⌘1`–`⌘9` badges in recency order, no badge on pins, each chord pastes slot N | **covered by driver ID `A007`** (Slice 1). |

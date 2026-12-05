@@ -37,6 +37,7 @@ targets:
         LSUIElement: true
         LSMinimumSystemVersion: "15.0"
         NSHumanReadableCopyright: "Copyright © 2026 Sunny Bagal. MIT License."
+        OrbitSupportsRetentionCheck: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sunnybagal.orbit

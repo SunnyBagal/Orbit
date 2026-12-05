@@ -78,6 +78,7 @@ enum BenchmarkSeed {
       var workloadURL: URL?
       var destination: URL?
       var scale: Int?
+      var retentionBytes: Int?
       guard args.count.isMultiple(of: 2) else { throw Failure.invalidArguments }
       for index in stride(from: 0, to: args.count, by: 2) {
         let value = args[index + 1]
@@ -87,23 +88,40 @@ enum BenchmarkSeed {
         case "--scale":
           guard let count = Int(value) else { throw Failure.invalidArguments }
           scale = count
+        case "--retention-bytes":
+          guard let bytes = Int(value), (1...2_000_000_000).contains(bytes) else {
+            throw Failure.invalidArguments
+          }
+          retentionBytes = bytes
         default: throw Failure.invalidArguments
         }
       }
-      guard let workloadURL, let destination else { throw Failure.invalidArguments }
-      let spec = workloadURL.resolvingSymlinksInPath()
-      guard spec.pathExtension.lowercased() == "json" else { throw Failure.invalidWorkload }
-      let workload = try JSONDecoder().decode(Workload.self, from: Data(contentsOf: spec))
-      let textCount = try workload.textCount(for: scale)
+      guard let destination else { throw Failure.invalidArguments }
+      let seed: (URL) async throws -> Summary
+      if let retentionBytes, workloadURL == nil, scale == nil {
+        seed = { try generateRetention(bytes: retentionBytes, at: $0) }
+      } else if let workloadURL, retentionBytes == nil {
+        let spec = workloadURL.resolvingSymlinksInPath()
+        guard spec.pathExtension.lowercased() == "json" else { throw Failure.invalidWorkload }
+        let workload = try JSONDecoder().decode(Workload.self, from: Data(contentsOf: spec))
+        let textCount = try workload.textCount(for: scale)
+        seed = { try await generate(workload.generate, textCount: textCount, at: $0) }
+      } else {
+        throw Failure.invalidArguments
+      }
       let lease = try BenchStoreLease.seed(at: destination)
-      let summary = try await generate(workload.generate, textCount: textCount, at: lease.directory)
+      let summary = try await seed(lease.directory)
       try lease.markReady(itemCount: summary.itemCounts.values.reduce(0, +))
       let json = JSONEncoder()
       json.outputFormatting = [.sortedKeys]
       FileHandle.standardOutput.write(try json.encode(summary) + Data("\n".utf8))
       return 0
     } catch Failure.invalidArguments {
-      FileHandle.standardError.write(Data("usage: clipcore-ingest --bench-seed --workload <fixture.json> --db <directory> [--scale <total-items>]\n".utf8))
+      FileHandle.standardError.write(Data("""
+        usage: clipcore-ingest --bench-seed --workload <fixture.json> --db <directory> [--scale <total-items>]
+               clipcore-ingest --bench-seed --retention-bytes <min-blob-bytes> --db <directory>
+
+        """.utf8))
       return 1
     } catch let error as Failure {
       FileHandle.standardError.write(Data("bench seed: \(error.rawValue)\n".utf8))
@@ -115,6 +133,37 @@ enum BenchmarkSeed {
       FileHandle.standardError.write(Data("bench seed: \(type(of: error))\n".utf8))
       return 2
     }
+  }
+
+  private static func generateRetention(bytes: Int, at directory: URL) throws -> Summary {
+    // Four private types stay within ClipStore's per-type and per-item caps. Keeping the
+    // row count below the default history limit makes it the disk budget that drives eviction.
+    let bytesPerBlob = 1_000_000
+    let blobsPerItem = 4
+    let bytesPerItem = bytesPerBlob * blobsPerItem
+    let count = max(6, (bytes - 1) / bytesPerItem + 1)
+    let store = try ClipStore(directory: directory)
+    var representationBytes = 0
+    for index in 0..<count {
+      try autoreleasepool {
+        // Inline text also gives incremental vacuum pages to reclaim as the oldest rows go.
+        let text = String(repeating: "orbit fixture ", count: 260) + String(index)
+        var entries: [(String, Provider)] = [(PasteboardTypes.plainText, .text(text))]
+        for slot in 0..<blobsPerItem {
+          let data = Synthetic.bytes(count: bytesPerBlob, seed: UInt64(index * blobsPerItem + slot))
+          entries.append(("com.example.retention-fixture.\(slot)", .bytes(data)))
+        }
+        let snapshot = RecordingSnapshot(changeCount: index + 1, entries)
+        let now = Date(timeIntervalSince1970: 1_700_000_000 + Double(index))
+        guard case .stored(let id) = try store.ingest(snapshot, context: CaptureContext(now: now)),
+              try store.lastDroppedRepresentations().isEmpty else {
+          throw Failure.captureRejected
+        }
+        if index == 0 || index == count - 1 { try store.pin(id) }
+        representationBytes += bytesPerItem + text.utf8.count
+      }
+    }
+    return Summary(itemCounts: ["text": count], representationBytes: ["text": representationBytes])
   }
 
   private static func generate(_ spec: Workload.Generation, textCount: Int, at directory: URL) async throws -> Summary {

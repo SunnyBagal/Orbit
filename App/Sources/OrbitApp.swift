@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 import ClipCore
+import Darwin
 import os
 
 @main
@@ -33,7 +34,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var clearAllMenuItem: NSMenuItem?
   private var clearDispatcher: ClearHistoryDispatcher?
   private var captureControls: CaptureControls?
-  private let settings = AppSettings()
+  private lazy var settings = AppSettings()
   private lazy var settingsWindow = SettingsWindow()
   private lazy var hover = HoverInteraction { [weak self] in self?.close() }
   private var hoverWindows: [OrbitPanel] = []
@@ -48,6 +49,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var preview: PreviewPopover?
   private var store: ClipStore?
   private var benchStore: BenchStore?
+  private var retentionCheck: CaptureRetentionCoordinator?
   private var capture: CaptureService?
   private var textList: TextListController?
   private var imageGrid: ImageGridController?
@@ -65,6 +67,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var isOpen: Bool { rightPanel?.isVisible ?? false }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    let arguments = Array(CommandLine.arguments.dropFirst())
+    if arguments.first == "--retention-check" {
+      startRetentionCheck(arguments)
+      return
+    }
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item.button?.image = NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: "Orbit")
     let menu = NSMenu()
@@ -231,6 +238,29 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if UserDefaults.standard.bool(forKey: "OrbitBenchHooks") {
       DistributedNotificationCenter.default().addObserver(
         self, selector: #selector(benchToggle), name: Notification.Name("com.sunnybagal.orbit.bench.toggle"), object: nil)
+    }
+  }
+
+  private func startRetentionCheck(_ arguments: [String]) {
+    // This mode never enters normal startup. It opens only a sealed scratch store and
+    // schedules the same startup retention pass without starting live clipboard capture.
+    guard arguments.count == 3, arguments[1] == "-OrbitStoreDirectory", !arguments[2].isEmpty else {
+      exit(EXIT_FAILURE)
+    }
+    do {
+      let directory = URL(fileURLWithPath: arguments[2], isDirectory: true)
+      let bench = BenchStore(lease: try BenchStoreLease.open(at: directory))
+      let scratch = try ClipStore(directory: bench.directory, settings: bench.settings)
+      benchStore = bench
+      let coordinator = CaptureRetentionCoordinator(store: scratch)
+      coordinator.onRetentionCompleted = { outcome in
+        guard !outcome.failed else { exit(EXIT_FAILURE) }
+        MainActor.assumeIsolated { NSApplication.shared.terminate(nil) }
+      }
+      retentionCheck = coordinator
+      coordinator.scheduleLaunchRetention()
+    } catch {
+      exit(EXIT_FAILURE)
     }
   }
 
