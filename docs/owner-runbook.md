@@ -134,7 +134,7 @@ With the signed Release `/Applications/Orbit.app` running (and Accessibility re-
 
 ---
 
-## Step 3 — Owner-only scripts (`scripts/paste-trials.sh` and `scripts/mem-gate.sh`)
+## Step 3 — Owner-only paste and memory scripts
 
 ### 3A. Live paste trials (`scripts/paste-trials.sh`, issue 30)
 Sources: `scripts/paste-trials.sh`, issue 30.
@@ -161,6 +161,27 @@ Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, issue 124, PR 130.
   - Note: `scripts/mem-gate.sh --mode shell` already works without editing for empty-shell baseline re-checks.
 - **What to paste back (on issue 124):** the committed summary JSON written to `bench/results/<sha>-full.json`, the installed build SHA, and power source. *(Do not paste or commit `bench/results/raw/`.)*
 
+### 3C. Panel churn and leaks (B02 and B12)
+
+1. Quit Orbit, then seed a fresh synthetic store and launch the signed Release app against it.
+
+   ```sh
+   fixture_root="$(mktemp -d)"
+   fixture_store="$fixture_root/store"
+   scripts/bench-seed.sh --db "$fixture_store"
+   open -n /Applications/Orbit.app --args -OrbitBenchHooks YES -OrbitStoreDirectory "$fixture_store"
+   ```
+
+2. Enable Open on Hover for the test display and grant the terminal Accessibility. Close both panels, leave Orbit idle on AC for 120 seconds, and keep the keyboard and pointer free while the script runs.
+3. Set `B1_MEDIAN_MIB` to the loaded-fixture idle median from Step 3B for this installed build. Run the following from the repository root.
+
+   ```sh
+   scripts/churn-leaks.sh --owner-run --b1-median-mib "$B1_MEDIAN_MIB" > /tmp/orbit-b02-b12.json
+   ```
+
+   The script runs 25 hotkey cycles followed by 25 hover cycles, scrolls both panels in each cycle, and samples footprint 90 seconds after the final close. It then records only the process-wide leak count and byte total. If the B1 median is pending, omit `--b1-median-mib` to collect the absolute comparison. A nonzero leak count requires local attribution to app code before B12 can be judged.
+4. Share the summary JSON and the installed build SHA. Use a new synthetic store and a fresh launch for each repeat.
+
 ---
 
 ## Step 4 — Remaining manual checks across open owner issues
@@ -172,7 +193,7 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 | **134** | `A024` — Menu bar items (`Settings…`, `Pause Capture` Until Resumed / 15 Min / 1 Hour, paused symbol + under-notch mark not covering open panels, pause survives relaunch, `Resume`, `Ignore Next Copy` checked & skips 1 copy, `Clear History` & `Clear All` confirmations, `Quit`) | **covered by driver ID `A024`** (Slice 3; Quit part needs clear on quit off). **manual:** accept a Clear only on a disposable synthetic store, if wanted; the driver only cancels. |
 | **134** | `A026` — Black text contrast ≥ 4.5:1 on rendered pixels of both panels | **covered by driver ID `A026`** (Slice 3; needs Screen Recording; measured in the current appearance). **manual:** repeat in the other light/dark appearance if wanted. |
 | **134** | `A027` — Empty states (`"No images"`, `"No text matches"`) and image placeholders while thumbnails load | **covered by driver ID `A027`** (Slice 3; empty states on a search miss). **manual:** `"No images"` in a fully empty history, on a disposable store only. |
-| **134** | `A028` — Rows and tiles deallocate when scrolled away and on close | Driver ID `A028` reports `skipped` (no outside hook in a Release build). **manual:** after open/scroll/close cycles, check with `leaks <pid>` or Instruments Allocations (`xcrun xctrace record --template Allocations --attach Orbit --time-limit 60s --output orbit-alloc.trace`, kept local). |
+| **134** | `A028` — Rows and tiles deallocate when scrolled away and on close | Driver ID `A028` reports `skipped` (no outside hook in a Release build). Step 3C records process-wide leak totals. Use Instruments Allocations to inspect row and tile lifetimes locally. |
 | **127** | `A025` — Settings window & persistence across relaunch (global shortcut recorder, default paste mode, limits, filters, regex rules, Time Machine exclusion switch, launch-at-login / Login Items approval, clear-on-quit including pins) | **partly covered by driver ID `A025`** (Slice 3: plain-text default, both hover toggles, dwell, ignored types, regex rules; the rest checked unchanged only, so it reports `skipped`). **manual:** hotkey recorder, limits, Time Machine switch, launch at login, and clear-on-quit (including pins) only against a disposable/synthetic store. |
 | **127** | Independent hover toggles per screen type & configured hover dwell | Default per screen type: **covered by driver ID `A012`** (Slice 2). **manual:** toggle Open on Hover independently on notch and non-notch screens, adjust dwell time, relaunch, and verify persistence. |
 | **116** | `B13` — 1 GB storage retention on installed app (DB + WAL + blobs under budget, oldest unpinned evicted first, pins intact, zero orphan blobs, incremental vacuum shrinks DB) | **manual:** seed a disposable synthetic store past 1 GB, launch Orbit against it, and record post-eviction DB + WAL + blob byte totals, item/pin counts, and orphan-blob count (0). |
