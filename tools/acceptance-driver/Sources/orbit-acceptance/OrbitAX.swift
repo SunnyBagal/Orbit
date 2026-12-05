@@ -119,6 +119,71 @@ enum OrbitAX {
     return found
   }
 
+  // MARK: Slice 3 (roles, counts and frames only)
+
+  /// An Orbit dialog (an alert) is open.
+  static func dialogShown(_ pid: pid_t) -> Bool {
+    windows(pid).contains { window in
+      let subrole: String? = axAttribute(window, kAXSubroleAttribute)
+      return subrole == kAXDialogSubrole as String || subrole == kAXSystemDialogSubrole as String
+    }
+  }
+
+  /// The AX window drawn at `frame` (a panel), matched within 2 pt.
+  private static func window(_ pid: pid_t, at frame: CGRect) -> AXUIElement? {
+    windows(pid).first { window in
+      guard let own = self.frame(window) else { return false }
+      return abs(own.minX - frame.minX) <= 2 && abs(own.minY - frame.minY) <= 2
+        && abs(own.width - frame.width) <= 2 && abs(own.height - frame.height) <= 2
+    }
+  }
+
+  /// Visible static texts wider than a badge, outside any table (the empty-state label).
+  private static func hasWideLabel(_ root: AXUIElement) -> Bool {
+    var found = false
+    var stack: [(AXUIElement, Int)] = [(root, 0)]
+    var visited = 0
+    while let (element, depth) = stack.popLast(), visited < 4_000, !found {
+      visited += 1
+      guard let role = role(element), role != kAXTableRole as String else { continue }
+      if role == kAXStaticTextRole as String, let frame = frame(element), frame.width > 40, frame.height > 0 { found = true }
+      if depth < 16, let children: [AXUIElement] = axAttribute(element, kAXChildrenAttribute) {
+        stack.append(contentsOf: children.map { ($0, depth + 1) })
+      }
+    }
+    return found
+  }
+
+  /// Frames of the image views in the panel drawn at `panel`.
+  static func imageFrames(_ pid: pid_t, panel: CGRect) -> [CGRect]? {
+    guard let window = window(pid, at: panel) else { return nil }
+    var frames: [CGRect] = []
+    walk([window]) { element, role in
+      if role == kAXImageRole as String, let frame = frame(element), frame.width > 0 { frames.append(frame) }
+      return true
+    }
+    return frames
+  }
+
+  /// What the two lists show: the text table's row count, image tiles (thumbnail views) and
+  /// whether each panel shows an empty-state label. Counts and roles only.
+  static func listStates(_ pid: pid_t, panels: PanelFrames) -> ListStates {
+    var rows: Int?
+    var textLabel = false
+    if let text = window(pid, at: panels.text) {
+      walk([text]) { element, role in
+        guard role == kAXTableRole as String else { return true }
+        rows = (axAttribute(element, kAXRowsAttribute) as [AXUIElement]?)?.count
+        return false
+      }
+      textLabel = hasWideLabel(text)
+    }
+    let images = imageFrames(pid, panel: panels.images)
+    let imagesLabel = window(pid, at: panels.images).map(hasWideLabel) ?? false
+    return ListStates(textRows: rows, textEmptyLabel: textLabel, imageTiles: images.map { TileImages.tileCount(imageFrames: $0) },
+                      imagesEmptyLabel: imagesLabel)
+  }
+
   /// Visible quick-slot badges and where they are.
   static func badges(_ pid: pid_t) -> [Badge] {
     var badges: [Badge] = []

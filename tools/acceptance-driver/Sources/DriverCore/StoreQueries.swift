@@ -1,7 +1,8 @@
 /// Every statement the driver runs against Orbit's store, which it opens read-only
 /// (`file:…?mode=ro`). Shape only (CLAUDE.md, Privacy): IDs, panels, timestamps, counts,
 /// pin state and byte sizes. No statement selects a title, the folded preview, the search
-/// index or representation bytes; `DriverCoreTests` checks that.
+/// index or representation bytes; the only ones that touch them count rows matching the
+/// driver's own marker (A023). `DriverCoreTests` checks that.
 public enum StoreQueries {
   public static let itemCount = "SELECT COUNT(*) FROM item"
 
@@ -48,8 +49,18 @@ public enum StoreQueries {
   /// A panel's pins in display order (slice 2: reordering).
   public static let pinsInPanel = "SELECT id FROM item WHERE panel = ?1 AND pinOrder IS NOT NULL ORDER BY pinOrder"
 
-  public static let all: [String] = [
+  /// A023 only: how many rows hold the driver's own synthetic marker (`MarkedCopies`), to
+  /// prove a skipped copy left none. `COUNT(*)` only, on a pattern the driver made: nothing
+  /// is selected, and the title, preview and index text never leave SQLite.
+  public static let markerItemRows = "SELECT COUNT(*) FROM item WHERE title LIKE ?1"
+  public static let markerIndexRows = "SELECT COUNT(*) FROM item_fts WHERE item_fts MATCH ?1"
+  public static let markerPreviewRows = "SELECT COUNT(*) FROM item_search WHERE foldedPreview LIKE ?1"
+
+  /// The shape queries: IDs, times, counts, pins and sizes.
+  public static let shapeQueries: [String] = [
     itemCount, newestItem, itemByID, plainTextBytes, representationCount, quickSlots, pinnedIDs, pinCount,
     unpinnedRank, unpinnedInPanel, pinsInPanel,
   ]
+  public static let markerCounts: [String] = [markerItemRows, markerIndexRows, markerPreviewRows]
+  public static let all: [String] = shapeQueries + markerCounts
 }

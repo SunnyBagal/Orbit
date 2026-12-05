@@ -1,6 +1,6 @@
 # STATE
 
-_Last updated: 2026-12-05, through PR #141 (`73576a6`); all v1 core/app slices and B04/B08 signposts built, awaiting owner installed-app runs and gate edit._
+_Last updated: 2026-12-05, through PR #159 (`0ed8752`); v1 core/app slices, B04–B08 signposts, and the full acceptance driver (slices 1–3, A001–A028) are on `main`, awaiting owner installed-app runs and gate edit._
 
 ## Mode
 
@@ -26,11 +26,20 @@ _Last updated: 2026-12-05, through PR #141 (`73576a6`); all v1 core/app slices a
     - PR #128: Pause Capture, Ignore Next Copy, and visible paused indicator.
     - PR #129: WCAG contrast checks (`PanelPalette`), SPEC empty states, and AppKit leak probe.
     - PR #130: Seed isolated synthetic stores for the benchmark gate (`scripts/bench-seed.sh`).
-  - Docs, CI infra & post-v1-slice follow-ups (PR #132–#142):
+  - Docs, CI infra, signposts & acceptance driver (PR #132–#159):
     - PR #132 & PR #142: Refresh `STATE.md` through PR #130 and PR #137.
     - PR #137 (issue 92): Run the CI verifier-integrity guard on `ubuntu-latest` (ClipCore stays on `xcode-27`).
     - PR #135 (issue 133): B04 (`HotkeyPanelsVisible`) and B08 (`PastePosted`) `os_signpost` instrumentation.
     - PR #141 (issue 139): Test re-copying identical content after clearing history.
+    - PR #143 (issue 138): Acceptance driver, slice 1 — framework plus `A001` and `A003`–`A008`.
+    - PR #146 (issue 144): `scripts/signpost-report.sh` summarizing B04 and B08 latency from `xctrace`.
+    - PR #147 (issue 145): Phase 6 v1.1 drop card and notch highlight mockups (`docs/design/drop-card/`).
+    - PR #149 (issue 148): Acceptance driver, slice 2 — `A002` and `A009`–`A022`.
+    - PR #152 (issue 150): B05 (`HoverPanelsVisible`) and B07 (`SearchResultsShown`) signposts and report budgets.
+    - PR #153 (issue 151): Owner installed-app runbook (`docs/owner-runbook.md`).
+    - PR #155 (issue 154): A020 `"Copied. Press ⌘V to paste"` hint panel and Accessibility Settings link when Accessibility is missing.
+    - PR #157 (issue 156): Owner-run B03 image burst footprint script (`scripts/burst-footprint.sh`) and B06 (`VisibleThumbnails`) reporting.
+    - PR #159 (issue 158): Acceptance driver, slice 3 — `A023`–`A028` (acceptance driver complete across slices 1–3, `A001`–`A028`).
 - **Test rule (issue 71):** a test that needs an own write gets it the way the app does (`writePlan` or `recordOwnWrite` first), never by putting an item ID in the marker's data.
 - **Test rule (issue 81):** a new test never asserts that something isn't built yet (e.g. "images aren't stored"): once merged it's frozen and blocks the slice that builds it. Say such limits in the PR text instead.
 
@@ -54,6 +63,9 @@ _Last updated: 2026-12-05, through PR #141 (`73576a6`); all v1 core/app slices a
 - `docs/research/competitors.md` (PR #50): competitor study.
 - `docs/design/notch-ui/`: notch panel design options (`option-a`, `option-b`, `option-c`).
 - `docs/design/drop-card/`: v1.1 drop card and notch highlight mockups (`D001–D004`, Phase 6).
+- `docs/owner-runbook.md` (PR #153): one-sitting installed-app verification runbook.
+- `AcceptanceTests/` + `tools/acceptance-driver/` (PRs #143, #149, #159): complete acceptance driver covering slices 1–3 (`A001`–`A028`).
+- `scripts/signpost-report.sh` (B04–B08, PRs #146, #152, #157) and `scripts/burst-footprint.sh` (B03, PR #157).
 - `scripts/maccy-db-structure.sh`: read-only, structure-only database query for later use.
 
 ## Skipped or blocked
@@ -63,14 +75,15 @@ _Last updated: 2026-12-05, through PR #141 (`73576a6`); all v1 core/app slices a
 
 ## Status
 
-- **`features.json` on `main` (`73576a6`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B01–B13`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false` pending owner installed-app runs, gate wiring, and v1.1 work.
-- **App slices:** Capture, dedup, images + lazy paste, search + preview, pins + quick slots, hover mode, background retention, confirmed Clear History / Clear All, persistent Settings + configurable shortcut, Pause Capture / Ignore Next Copy + paused indicator, contrast/empty-state/leak checks, and isolated benchmark-store seeding are all on `main` (PRs #82–#130).
+- **`features.json` on `main` (`0ed8752`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B01–B13`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false` pending owner installed-app runs, gate wiring, and v1.1 work.
+- **App slices:** Capture, dedup, images + lazy paste, search + preview, pins + quick slots, hover mode, background retention, confirmed Clear History / Clear All, persistent Settings + configurable shortcut, Pause Capture / Ignore Next Copy + paused indicator, contrast/empty-state/leak checks, isolated benchmark-store seeding, B04–B08 signposts, and the A020 missing-Accessibility hint panel are all on `main` (PRs #82–#159).
+- **Acceptance driver:** complete on `main` across slices 1–3 (`A001`–`A028`; PRs #143, #149, #159). Only the owner runs `tools/acceptance-driver/run.sh`.
 - **Paste trials:** issue 9 merged (PR #16). Agents never run `scripts/paste-trials.sh` (needs Accessibility); tracked for the owner in issue 30.
 - **Infra & approval:** Review-based approval via `.github/CODEOWNERS` (PR #11); verifier-integrity guard runs on `ubuntu-latest` (PR #137) and is taken from the base commit in CI, while ClipCore stays on `xcode-27`; `SPEC.md`, `ClipCoreTestSupport/`, `HarnessTests/`, `bench/budgets.json`, `bench/workload/`, `scripts/mem-gate.sh` protected, other ClipCore tests append-only.
 
 ## What's left
 
-1. **Active agent items (see pinned issue 136 for daily handoff):** issue 138 (acceptance driver for `A001–A028`), issue 144 (B04/B08 signpost p95 report).
+1. **Active agent items (see pinned issue 136 for daily handoff):** issue 160 (owner-run B02 open/close churn & B12 leaks script), issue 162 (shadow-week parity recorder).
 2. **Owner's frozen-gate edit:** Issue 124 (`scripts/mem-gate.sh --mode full` calling `scripts/bench-seed.sh` from PR #130).
 3. **Owner installed-app runs (`ready-for-human`, flips `A` / `B` IDs):**
    - Issue 30: paste-trials script on installed app.
