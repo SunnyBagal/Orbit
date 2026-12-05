@@ -11,7 +11,33 @@ extension KeyModifiers {
     var flags: CGEventFlags = []
     if contains(.shift) { flags.insert(.maskShift) }
     if contains(.command) { flags.insert(.maskCommand) }
+    if contains(.option) { flags.insert(.maskAlternate) }
     return flags
+  }
+}
+
+extension PanelKey {
+  var keyCode: Int {
+    switch self {
+    case .escape: kVK_Escape
+    case .space: kVK_Space
+    case .returnKey: kVK_Return
+    case .left: kVK_LeftArrow
+    case .right: kVK_RightArrow
+    case .up: kVK_UpArrow
+    case .down: kVK_DownArrow
+    case .delete: kVK_Delete
+    case .y: kVK_ANSI_Y
+    case .p: kVK_ANSI_P
+    }
+  }
+
+  /// Flags a real keyboard adds: arrow keys carry the function and keypad bits.
+  var extraFlags: CGEventFlags {
+    switch self {
+    case .left, .right, .up, .down: [.maskSecondaryFn, .maskNumericPad]
+    default: []
+    }
   }
 }
 
@@ -74,6 +100,72 @@ enum Input {
         event.postToPid(pid)
       }
       runLoopPause(0.02)
+    }
+  }
+
+  /// Types driver-generated ASCII into Orbit's search query; a space is the Space key.
+  static func typeQuery(_ text: String, to pid: pid_t) throws {
+    for scalar in text.unicodeScalars {
+      guard scalar.isASCII, scalar.properties.isAlphabetic || scalar.properties.numericType != nil
+              || scalar == "-" || scalar == " " else {
+        throw DriverError("query text must be ASCII letters, digits, - or spaces")
+      }
+      try unicodeKey(scalar, virtualKey: scalar == " " ? kVK_Space : kVK_ANSI_A, tap: nil, pid: pid)
+      runLoopPause(0.02)
+    }
+  }
+
+  /// Types driver-generated lowercase letters through the session: the window server sends
+  /// them to the key window. Callers check that a scratch window is frontmost first.
+  static func typeThroughSession(_ text: String) throws {
+    for scalar in text.unicodeScalars {
+      guard scalar.isASCII, scalar.properties.isLowercase else { throw DriverError("system typing takes a-z only") }
+      try unicodeKey(scalar, virtualKey: kVK_ANSI_A, tap: .cgSessionEventTap, pid: nil)
+      runLoopPause(0.03)
+    }
+  }
+
+  private static func unicodeKey(_ scalar: Unicode.Scalar, virtualKey: Int, tap: CGEventTapLocation?, pid: pid_t?) throws {
+    let source = CGEventSource(stateID: .combinedSessionState)
+    var unit = [UniChar(scalar.value)]
+    guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(virtualKey), keyDown: true),
+          let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(virtualKey), keyDown: false) else {
+      throw DriverError("could not build a keystroke")
+    }
+    for event in [down, up] {
+      event.flags = []
+      event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
+      if let pid { event.postToPid(pid) } else if let tap { event.post(tap: tap) }
+    }
+  }
+
+  /// One right-click at `point` (opens a context menu).
+  static func rightClick(at point: CGPoint) throws {
+    let source = CGEventSource(stateID: .hidSystemState)
+    guard let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point,
+                             mouseButton: .right),
+          let down = CGEvent(mouseEventSource: source, mouseType: .rightMouseDown, mouseCursorPosition: point,
+                             mouseButton: .right),
+          let up = CGEvent(mouseEventSource: source, mouseType: .rightMouseUp, mouseCursorPosition: point,
+                           mouseButton: .right) else {
+      throw DriverError("could not build a right-click")
+    }
+    move.post(tap: .cghidEventTap)
+    runLoopPause(0.08)
+    down.setIntegerValueField(.mouseEventClickState, value: 1)
+    down.post(tap: .cghidEventTap)
+    runLoopPause(0.04)
+    up.setIntegerValueField(.mouseEventClickState, value: 1)
+    up.post(tap: .cghidEventTap)
+  }
+
+  /// Moves the pointer from `start` to `end` over `seconds` in steps of about 8 ms.
+  static func sweepPointer(from start: CGPoint, to end: CGPoint, seconds: Double) {
+    let steps = max(2, Int((seconds / 0.008).rounded()))
+    for step in 1...steps {
+      let fraction = CGFloat(step) / CGFloat(steps)
+      movePointer(to: CGPoint(x: start.x + (end.x - start.x) * fraction, y: start.y + (end.y - start.y) * fraction))
+      runLoopPause(seconds / Double(steps))
     }
   }
 

@@ -61,6 +61,8 @@ public struct Options: Equatable, Sendable {
   /// The owner turned on Orbit's "paste as plain text by default" setting, which
   /// swaps what Return and ⇧Return write.
   public var plainTextDefault = false
+  /// The owner turned off Orbit's Accessibility permission for this run (A020).
+  public var accessibilityDenied = false
   public var revision = "?"
 
   public init(output: String) { self.output = output }
@@ -79,7 +81,7 @@ public struct Options: Equatable, Sendable {
   public static let usage = """
     Usage: orbit-acceptance --out <dir> [--only A001,A004] [--trials-per-app N] [--click-trials N]
                             [--latency-trials N] [--hotkey ctrl+cmd+v] [--plain-text-default]
-                            [--revision <git sha>]
+                            [--accessibility-denied] [--revision <git sha>]
     """
 
   public static func parse(_ arguments: [String]) throws -> Options {
@@ -119,6 +121,7 @@ public struct Options: Equatable, Sendable {
         }
         options.hotkey = chord
       case "--plain-text-default": options.plainTextDefault = true
+      case "--accessibility-denied": options.accessibilityDenied = true
       case "--revision": options.revision = try value(flag)
       default: throw ParseError.usage("unknown argument \(flag)\n\(usage)")
       }

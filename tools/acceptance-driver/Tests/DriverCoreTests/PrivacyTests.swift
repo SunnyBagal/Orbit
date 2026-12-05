@@ -54,11 +54,12 @@ struct PrivacyTests {
     #expect(session.contains("data(forType: marker)"))
   }
 
-  @Test("Accessibility reads frames, roles, selection and sizes; text only for gated badges")
+  @Test("Accessibility reads frames, roles, selection and sizes; text only for gated badges and menu labels")
   func accessibilityReads() throws {
     let all = try Self.sources("orbit-acceptance")
     for (name, text) in all {
-      #expect(!text.contains("kAXTitleAttribute"), "title read in \(name)")
+      let titleReads = text.components(separatedBy: "kAXTitleAttribute").count - 1
+      #expect(titleReads == (name == "OrbitMenus.swift" ? 1 : 0), "title read in \(name)")
       #expect(!text.contains("kAXDescriptionAttribute"), "description read in \(name)")
       #expect(!text.contains("kAXSelectedTextAttribute"), "selected text read in \(name)")
       let valueReads = text.components(separatedBy: "kAXValueAttribute").count - 1
@@ -67,6 +68,29 @@ struct PrivacyTests {
     let ax = try #require(all.first { $0.name == "OrbitAX.swift" }?.text)
     #expect(ax.contains("frame.width <= 40, frame.height > 0, frame.height <= 24"))
     #expect(ax.contains("BadgeLabel.slot(value)"))
+    // Menu labels: only items of a menu in Orbit's process, mapped to a fixed entry at once.
+    let menus = try #require(all.first { $0.name == "OrbitMenus.swift" }?.text)
+    #expect(menus.contains("AXUIElementCreateApplication(pid)") && menus.contains("kAXMenuItemRole"))
+    #expect(menus.contains("MenuTitles.entry(title)"))
+    #expect(!menus.contains("print(") && !menus.contains("return title"))
+  }
+
+  @Test("Typing through the system needs a frontmost scratch window; Orbit's settings are only read")
+  func slice2Safety() throws {
+    let all = try Self.sources("orbit-acceptance")
+    let driver = try #require(all.first { $0.name == "Slice2Driver.swift" }?.text)
+    let guardIndex = try #require(driver.range(of: "guard let window = targets.windows[target], targets.isFront(window) else {"))
+    let typeIndex = try #require(driver.range(of: "try Input.typeThroughSession(text)"))
+    #expect(guardIndex.lowerBound < typeIndex.lowerBound)
+    for (name, text) in all {
+      #expect(!text.contains("CFPreferencesSetAppValue") && !text.contains("defaults write"), "settings written in \(name)")
+      #expect(text.components(separatedBy: "typeThroughSession(").count - 1 == (name == "Slice2Driver.swift" ? 1 : name == "Events.swift" ? 1 : 0),
+              "system typing in \(name)")
+    }
+    #expect(driver.contains("throw DriverError(\"could not confirm the clicked row is the driver's item\")"),
+            "menu Pin and Delete act only on a confirmed driver row")
+    let events = try #require(all.first { $0.name == "Events.swift" }?.text)
+    #expect(events.contains("guard scalar.isASCII, scalar.properties.isLowercase else"))
   }
 
   @Test("Output never prints or stores text from outside the driver")

@@ -22,9 +22,14 @@ final class Session {
   private var orbitPasteKeyDowns = 0
   private var vetoed = false
   private var activations = 0
+  /// Run-wide counts, for checks that watch across several steps (slice 2).
+  private(set) var totalActivations = 0
+  private(set) var totalOrbitPasteKeyDowns = 0
   private var imageCount = 0
   /// Synthetic items stored by this run (left in history; pins are removed).
   var created: Set<String> = []
+  /// Each synthetic item's safe label (synthetic), for the leftover-pin summary.
+  private var labels: [String: String] = [:]
 
   init(options: Options, orbit: NSRunningApplication, store: StoreProbe, targets: Targets, tokens: TokenFactory) {
     self.options = options
@@ -58,7 +63,10 @@ final class Session {
     activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
     ) { [weak self] _ in
-      MainActor.assumeIsolated { self?.activations += 1 }
+      MainActor.assumeIsolated {
+        self?.activations += 1
+        self?.totalActivations += 1
+      }
     }
   }
 
@@ -79,6 +87,7 @@ final class Session {
           event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_ANSI_V),
           event.flags.contains(.maskCommand) else { return true }
     if type == .keyDown { orbitPasteKeyDowns += 1 }
+    if type == .keyDown { totalOrbitPasteKeyDowns += 1 }
     guard !stopRequested, let armed, board.changeCount == armed.changeCount,
           event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(armed.window.pid),
           targets.isFront(armed.window),
@@ -163,6 +172,7 @@ final class Session {
     let started = try writeToken(token)
     let (item, _) = try waitForCapture(size: token.utf8.count, image: false, after: started - 0.05)
     created.insert(item.id)
+    labels[item.id] = TokenFactory.safeLabel(label)
     return SyntheticItem(id: item.id, label: TokenFactory.safeLabel(label), size: token.utf8.count, isImage: false)
   }
 
@@ -196,43 +206,105 @@ final class Session {
 
   // MARK: - Pins
 
-  /// Opens the panels on a freshly copied item (the initial selection) and pins it with ⌘P.
+  /// Opens the panels and pins the driver's newest text item with ⌘P, pressed only once the
+  /// AX-selected row is confirmed to be that item (`PinKeyGuard`).
   func pinNewest(_ item: SyntheticItem) throws {
-    guard try store.quickSlots().first?.id == item.id else { throw DriverError("the new item is not the newest unpinned") }
+    guard !item.isImage, created.contains(item.id) else { throw DriverError("only the driver's own text items are pinned") }
+    guard try store.quickSlots().first?.id == item.id, try store.unpinnedIDs(panel: "text").first == item.id else {
+      throw DriverError("the new item is not the newest unpinned")
+    }
     let before = try store.pinnedIDs()
     _ = try showPanels()
-    try Input.key(kVK_ANSI_P, flags: .maskCommand, to: orbit.processIdentifier)
-    let wanted = before.union([item.id])
-    if !wait(1.5, until: { (try? store.pinnedIDs()) == wanted }) {
-      try restorePins(before)
+    defer { try? closePanels() }
+    try pressPinKey(on: item)
+    guard wait(1.5, until: { (try? store.pinnedIDs()) == before.union([item.id]) }) else {
+      // Undo only the driver's own pin if it landed late; nothing else is toggled.
+      if (try? store.pinnedIDs().contains(item.id)) == true { try? pressPinKey(on: item) }
       throw DriverError("⌘P did not pin the new item")
     }
-    try closePanels()
   }
 
-  /// Finds a pinned item by its search key and unpins it with ⌘P.
+  /// Unpins one of the driver's pins with ⌘P, pressed only once the AX-selected row is
+  /// confirmed to be that pin (`PinKeyGuard`).
   func unpin(_ item: SyntheticItem) throws {
     let before = try store.pinnedIDs()
     guard before.contains(item.id) else { return }
     _ = try showPanels()
-    try Input.type(TokenFactory.searchKey(runTag: tokens.runTag, label: item.label), to: orbit.processIdentifier)
-    runLoopPause(0.8)  // search results load asynchronously
-    try Input.key(kVK_ANSI_P, flags: .maskCommand, to: orbit.processIdentifier)
-    let wanted = before.subtracting([item.id])
-    if !wait(1.5, until: { (try? store.pinnedIDs()) == wanted }) {
-      try restorePins(before)
+    defer { try? closePanels() }
+    try pressPinKey(on: item)
+    guard wait(1.5, until: { (try? store.pinnedIDs()) == before.subtracting([item.id]) }) else {
       throw DriverError("⌘P did not unpin the driver's pin")
     }
-    try closePanels()
   }
 
-  /// If ⌘P toggled some other item, toggle it back (the selection hasn't moved), then close.
-  private func restorePins(_ before: Set<String>) throws {
-    defer { try? closePanels() }
-    guard try store.pinnedIDs() != before, panelFrames() != nil else { return }
-    try Input.key(kVK_ANSI_P, flags: .maskCommand, to: orbit.processIdentifier)
-    _ = wait(1.5, until: { (try? store.pinnedIDs()) == before })
+  /// Set when `PinKeyGuard` refused a ⌘P; `main.swift` fails the running check and clears it.
+  var pinKeyRefused = false
+  /// Set when a row action was not sent because a panel has more pins than Orbit shows;
+  /// `main.swift` reports the running check as skipped with this reason and clears it.
+  var overPinLimit: String?
+
+  /// Throws, sending nothing, when either panel has more than `PinKeyGuard.pinLimit` pins:
+  /// past that, Orbit shows the extra pins in history and the driver's row model is off.
+  /// Called before every pin, unpin, menu, delete or row click.
+  func requireModelledRows() throws {
+    let reason = PinKeyGuard.overPinLimit(textPins: try store.pinCount(panel: Panel.text.rawValue),
+                                          imagePins: try store.pinCount(panel: Panel.images.rawValue))
+    guard let reason else { return }
+    overPinLimit = reason
+    throw DriverError(reason)
   }
+
+  /// → makes the text list active (⌘P acts on the active panel), ↑/↓ move its selection to
+  /// `item`, and ⌘P is sent only when the selected row's store ID is `item`, one of the
+  /// driver's own. Otherwise nothing more is pressed and the run records the refusal.
+  private func pressPinKey(on item: SyntheticItem) throws {
+    let pid = orbit.processIdentifier
+    let outcome = try PinKeyGuard.press(
+      item: item.id, driverItems: created, maxMoves: (try store.pinnedIDs(panel: "text").count) + 4,
+      pinCounts: { (try store.pinCount(panel: Panel.text.rawValue), try store.pinCount(panel: Panel.images.rawValue)) },
+      activateTextList: { try sendKey(.right, []) },
+      rows: { PinKeyGuard.TextRows(pins: try store.pinnedIDs(panel: "text"), unpinned: try store.unpinnedIDs(panel: "text")) },
+      selectedRow: {
+        var row: Int?
+        _ = wait(0.5, until: { row = OrbitAX.selectedTextRow(pid); return row != nil })
+        return row
+      },
+      move: { up in
+        let from = OrbitAX.selectedTextRow(pid)
+        try sendKey(up ? .up : .down, [])
+        _ = wait(0.5, until: { OrbitAX.selectedTextRow(pid) != from })
+      },
+      pressPinKey: { try Input.key(kVK_ANSI_P, flags: .maskCommand, to: pid) })
+    switch outcome {
+    case .pressed: return
+    case .overPinLimit(let reason):
+      overPinLimit = reason
+      throw DriverError(reason)
+    case .refused:
+      pinKeyRefused = true
+      throw DriverError(PinKeyGuard.refusal)
+    }
+  }
+
+  /// The driver's synthetic items still pinned in Orbit, with the search key that finds each.
+  func leftoverPins() -> [(label: String, searchKey: String)] {
+    guard let pinned = try? store.pinnedIDs() else { return [] }
+    return pinned.intersection(created).map { id in
+      let label = labels[id] ?? "item"
+      return (label, TokenFactory.searchKey(runTag: tokens.runTag, label: label))
+    }
+  }
+
+  // MARK: - The item-id marker
+
+  private var marker: NSPasteboard.PasteboardType { NSPasteboard.PasteboardType(PasteboardShape.marker) }
+
+  /// The item ID in the marker on the pasteboard's first item (Orbit's random ID, not content).
+  func currentMarkerID() -> String? {
+    board.pasteboardItems?.first?.data(forType: marker).flatMap { String(data: $0, encoding: .utf8) }
+  }
+
+  func markedItemCount() -> Int { (board.pasteboardItems ?? []).filter { $0.types.contains(marker) }.count }
 
   // MARK: - One write
 
@@ -293,9 +365,8 @@ final class Session {
 
     let items = board.pasteboardItems ?? []
     let types = items.flatMap { $0.types.map(\.rawValue) }
-    let marker = NSPasteboard.PasteboardType(PasteboardShape.marker)
-    let markedItems = items.filter { $0.types.contains(marker) }.count
-    let markerID = items.first?.data(forType: marker).flatMap { String(data: $0, encoding: .utf8) }
+    let markedItems = markedItemCount()
+    let markerID = currentMarkerID()
     let shape = PasteboardShape.expected(for: path, plainTextDefault: options.plainTextDefault, image: item.isImage)
     let panelsClosed = panelFrames() == nil
 

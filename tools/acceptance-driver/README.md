@@ -18,7 +18,8 @@ The driver is split in two (owner decision, 2026-12-04):
   their tests. It has no I/O and drives nothing.
 - **`tools/acceptance-driver/` (this folder; protected, not frozen):** the machinery. Events,
   scratch windows, Accessibility, the read-only store probe, options, result files, `main`,
-  `run.sh`. It implements each slice's harness protocol (`Slice1Driver.swift` for slice 1),
+  `run.sh`. It implements each slice's harness protocol (`Slice1Driver.swift`,
+  `Slice2Driver.swift`),
   so it can be fixed after a run without touching a check.
 
 A later slice adds files only: a folder `AcceptanceTests/Sources/AcceptanceChecks/SliceN/`
@@ -49,8 +50,20 @@ command, for example `tools/acceptance-driver/run.sh --only A004,A005`:
 | `--latency-trials N` | 10 | A001 copies timed. |
 | `--hotkey ctrl+cmd+v` | ⌃⌘V | Orbit's hotkey, if you changed it in Settings. |
 | `--plain-text-default` | off | Say this if Orbit's "paste as plain text by default" is on. |
+| `--accessibility-denied` | off | A020's separate run: see below. |
 
-A full run takes roughly 15 minutes.
+A full run takes roughly 25 minutes.
+
+### A020: Accessibility denied (separate run)
+
+A020 reports `skipped` in a normal run. To run it:
+
+1. Turn Orbit off in System Settings → Privacy & Security → Accessibility.
+2. Run `tools/acceptance-driver/run.sh --only A020 --accessibility-denied`.
+3. When the driver asks, turn Orbit back on and press Return in the terminal (within
+   3 minutes). It then checks that Return pastes without relaunching Orbit.
+
+If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
 
 ## Prerequisites
 
@@ -61,6 +74,13 @@ A full run takes roughly 15 minutes.
 - **TextEdit, Safari and Terminal** present. On the first run macOS asks to let your
   terminal control each of them (**Automation**); allow it.
 - Orbit's settings as shipped for paste behaviour, or the matching options above.
+- **Hover and screens:** A009 needs a notch screen; A012 needs a notch screen and a screen
+  without one; A022 needs a screen without a notch. On a Mac without them those IDs report
+  `skipped`. A012 also reports `skipped` if you changed "Open on hover", because the default
+  can't be seen then.
+- **Spaces:** A021 puts the TextEdit scratch window into full screen and back. Its
+  second-Space part needs a second desktop Space (Mission Control) and the "Move left/right a
+  space" shortcuts (⌃← / ⌃→) on; without them A021 reports `skipped`.
 - Don't touch the keyboard, pointer or clipboard while it runs. Anything you copy during
   the run can fail a check. Ctrl-C stops it and closes the scratch windows.
 
@@ -72,8 +92,21 @@ A full run takes roughly 15 minutes.
   frontmost with its input focused.
 - Copies only synthetic text (`orbit-acceptance <run tag>-<label> xxx…`) and small
   single-colour PNGs it makes itself. These stay in Orbit's history (the run prints how many,
-  about 30); delete them or let retention evict them. A003's three pins are unpinned at the
-  end. Your clipboard ends up holding one of these synthetic items.
+  about 90); delete them or let retention evict them. Pins the checks make (A003, A018,
+  A019) are unpinned at the end. Only the driver's own items are pinned, reordered or
+  deleted, and only after the selection is confirmed to be on one of them. Your clipboard ends up holding one of these synthetic items.
+- Every ⌘P the driver presses to pin or unpin goes through one selection check: → makes the
+  text list active, ↑/↓ move to the item, and ⌘P is sent only when the selected row's store
+  ID is the driver's own item. If that can't be confirmed, nothing more is pressed, the check
+  fails with "cleanup could not confirm selection", and the summary lists each synthetic pin
+  left behind with the search key that finds it, so you can unpin it by hand.
+- If either panel has more than 500 pins (Orbit's `SearchIndex.pinLimit`), Orbit shows the
+  extra pins in history and the driver can't tell which row is its item. It then sends no
+  pin, unpin, menu, delete, reorder or row-click action, and reports the checks that needed
+  one (A003, A018, A019, and the row and tile clicks in A005 and A006) as skipped with that reason.
+- Moves the pointer (hover checks) and types a few letters through the system, only while a
+  scratch window is frontmost. Switches to the next desktop Space and back (A021).
+- Reads Orbit's saved "Open on hover" choices and hover dwell, and changes no setting.
 - If another clipboard manager is running, it records the synthetic copies too, as with any
   copy. The driver never touches another app's data or settings.
 
@@ -89,9 +122,12 @@ Results record shape only: counts, timings, booleans and fixed phrases written b
 - **Orbit's store:** opened read-only (`file:…?mode=ro`); runs only the statements in
   `StoreQueries`: IDs, panel, timestamps, copy counts, pin state and plain-text byte sizes.
   Never titles, previews, the search index or representation bytes.
-- **Orbit's panels (Accessibility):** reads roles, frames and the selected-row count. The
-  only text read is a quick-slot badge: a static text no bigger than a badge, dropped unless
-  it is exactly `⌘1`–`⌘9`.
+- **Orbit's panels (Accessibility):** reads roles, frames, the selected row and the search
+  field's character count. The only text read is a quick-slot badge (a static text no bigger
+  than a badge, dropped unless it is exactly `⌘1`–`⌘9`) and the labels of Orbit's own context
+  menu, compared at once with its fixed entries (Paste, Pin, …) and dropped.
+- **Orbit's windows:** frames from the window server tell the panels, the search pill (hover
+  or keyboard mode), the preview and any new window (A020's hint) apart.
 
 `Tests/DriverCoreTests/PrivacyTests.swift` checks these rules in the driver's source, and
 `AcceptanceTests/Tests/AcceptanceChecksTests/CheckSourceRulesTests.swift` checks that the checks
@@ -121,12 +157,30 @@ never counts as passing.
 | ID | Check |
 |---|---|
 | A001 | 10 copies, alternating the driver's own pasteboard write and ⌘C in TextEdit. Each must be in Orbit's store within 1 s of the pasteboard change. The store is the clock because opening the panels forces a capture. The pointer is nudged first, so you count as active (B9). |
-| A003 | Copies and pins three items (⌘P), copies a fourth, then hotkey → Return must paste the fourth into TextEdit. Unpins the three afterwards (search, ⌘P). |
+| A003 | Copies and pins three items (⌘P), copies a fourth, then hotkey → Return must paste the fourth into TextEdit. Unpins the three afterwards (↑ to each pin, ⌘P once the selection is confirmed). |
 | A004 | 50 hotkey → Return pastes each into TextEdit, Safari and Terminal. |
 | A005 | 50 clicks on the newest text row and 50 on the newest image tile, moving 0–3 px between press and release. Each must paste. |
 | A006 | ⇧Return and ⇧-click paste plain text; ⌘Return and ⌘-click copy only (on rows and tiles). Exactly one text row is selected before each, and after each modified click. |
 | A007 | Copies nine items, one of them an image. The ⌘1–⌘9 badges must sit on the nine newest unpinned items, and each ⌘N must paste slot N. |
 | A008 | Two writes on each path (Return, ⇧Return, ⌘1, ⌘Return). |
+| A002 | 5× hotkey with TextEdit frontmost: keyboard mode, TextEdit stays frontmost, no activation, and a letter typed through the system lands in Orbit's query. |
+| A009 | 5 dwells on the notch open hover-mode panels (not before half the dwell); 5 fast passes along the menu bar across the notch don't. |
+| A010 | 5× hover-open, then 5 letters typed through the system must reach TextEdit, not Orbit's query. |
+| A011 | 3× sweep from the image panel through the gap to the text panel and rest in the gap: stays open; leaving closes it in 150–900 ms. 3× hotkey while hover-open switches to keyboard mode, which doesn't close when the pointer leaves. |
+| A012 | Two dwells on a notch screen and two on a screen without one, each as "Open on hover" says (default on for notch screens only). |
+| A013 | 5 per app (TextEdit, Safari, Terminal): copy an item, copy a decoy after it, hotkey → type the item's search key → Return must paste the item. |
+| A014 | 3×: Space with an empty query opens the preview and ⌘Y closes it; typing "a b" leaves 3 characters and no preview; ⌘Y with a query opens and closes the preview. |
+| A015 | 3× Esc clears a query, then closes; 3× Return with a no-match query changes nothing (clipboard, target, no ⌘V) and leaves the panels open. |
+| A016 | 3×: three copies, hotkey, hotkey twice more (panels stay in keyboard mode); ⌘Return copies the third-newest. |
+| A017 | Six steps, each read with ⌘Return: initial selection (image, then text), →, ↓, ←, ← ↓. |
+| A018 | Right-click a row and a tile: Paste · Paste as Plain Text · Pin · Preview · Delete. Preview, Pin and Delete from the menu act on the driver's items. |
+| A019 | 2× ⌘P pins and unpins a new item; ⌥⌘↑ then ⌥⌘↓ swap the driver's two pins and back; 2× ⌘⌫ deletes a new item and nothing else. |
+| A020 | Separate run (above): 3× Return copies only, shows the hint and the explanation, posts no ⌘V; after you re-grant, Return pastes and Orbit wasn't relaunched. |
+| A021 | Full-screen TextEdit: 3 hotkey → Return pastes, 2 hover opens. Second desktop Space: 2 hotkey opens, 1 hover open. |
+| A022 | 3× pointer on the screen without a notch, hotkey: both panels on it, flush under the menu bar, centred (2 pt). |
+
+A check that reads the selection with ⌘Return (A016, A017) moves that item to the top, as any
+copy does; each step reads its expectation from the store first.
 
 Every write is checked the same way:
 
@@ -139,5 +193,4 @@ Every write is checked the same way:
 - Orbit recognised its own write: the item moved to the top, the item count didn't change,
   and the copy count didn't change.
 
-Later slices: A002 and A009–A022 (hotkey, hover, keyboard), then A023–A028 (privacy,
-settings, polish).
+Later slice: A023–A028 (privacy, settings, polish).

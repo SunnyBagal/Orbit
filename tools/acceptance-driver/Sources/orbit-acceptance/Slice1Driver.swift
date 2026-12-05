@@ -43,6 +43,7 @@ extension Session: Slice1Harness {
   /// The screen point of a click spot: the first history row or tile, after checking that
   /// the item really is the newest unpinned one in its panel.
   func point(for spot: Trigger.Spot, in frames: PanelFrames) throws -> CGPoint {
+    try requireModelledRows()  // over Orbit's pin limit, the first history row isn't where the model puts it
     switch spot {
     case .newestRow(let item):
       guard let stored = try store.item(item.id), stored.panel == Panel.text.rawValue,
