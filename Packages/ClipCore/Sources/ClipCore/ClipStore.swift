@@ -178,6 +178,9 @@ public final class ClipStore: @unchecked Sendable {
           dropped.append(DroppedRepresentation(type: chosenImage, byteCount: preparedImage.data.count, reason: .overTypeCap))
           lock.withLock { _lastDropped = dropped }
         }
+      } else {
+        dropped.append(DroppedRepresentation(type: chosenImage, byteCount: original.data.count, reason: .conversionFailed))
+        lock.withLock { _lastDropped = dropped }
       }
     }
     guard !representations.isEmpty else { return .skipped(.noUsableRepresentation) }
