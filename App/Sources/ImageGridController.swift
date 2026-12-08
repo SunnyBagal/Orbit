@@ -212,6 +212,12 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
   /// Empty-state message currently visible in the images panel, or `nil` when hidden.
   var emptyStateText: String? { emptyLabel.isHidden ? nil : emptyLabel.stringValue }
 
+  private enum ThumbnailDecodeResult: Sendable {
+    case decoded(CGImage)
+    case pending
+    case unavailable
+  }
+
   private let thumbnails = NSCache<NSString, NSImage>()
   private let thumbnailEvictionDelay: TimeInterval
   nonisolated(unsafe) private var evictionTimer: Timer?
@@ -219,6 +225,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
   private var suspendedForPressure = false
   private var decodeInFlight = false
   private var attempted: Set<ItemID> = []
+  nonisolated(unsafe) private var pendingThumbnails: [ItemID: Task<Void, Never>] = [:]
   private var thumbnailGeneration = 0
   private let signposter = OSSignposter(subsystem: "com.sunnybagal.orbit", category: "performance")
   private var initialThumbnails: (state: OSSignpostIntervalState, ids: Set<ItemID>)?
@@ -264,6 +271,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
   deinit {
     evictionTimer?.invalidate()
     memoryPressure?.cancel()
+    pendingThumbnails.values.forEach { $0.cancel() }
   }
 
   func reload(pins: PinHistoryProjection = PinHistoryProjection(), slots: QuickSlots = QuickSlots()) {
@@ -294,6 +302,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     selectedIndex = snapshot.selectedRow
     selectedItemID = snapshot.selectedID
     attempted.removeAll()
+    cancelPendingThumbnails()
     emptyLabel.stringValue = "No images"
     emptyLabel.isHidden = itemCount > 0
     let targetY = snapshot.firstVisibleRow == 0 && offset == 0 ? 0
@@ -314,6 +323,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     selectedIndex = selectedItemID.flatMap { id in rows.firstIndex { $0.match?.id == id } }
     initialThumbnails = nil
     attempted.removeAll()
+    cancelPendingThumbnails()
     emptyLabel.stringValue = "No images"
     emptyLabel.isHidden = loading || !rows.isEmpty
     reloadLayout(scrollingTo: 0)
@@ -361,6 +371,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     initialThumbnails = nil
     thumbnailGeneration += 1
     attempted.removeAll()
+    cancelPendingThumbnails()
     collectionView.visibleItems().forEach { ($0 as? ImageGridItem)?.show(id: nil, title: nil) }
     collectionView.cancelPress()
     history.reset()
@@ -401,6 +412,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     thumbnailGeneration += 1
     initialThumbnails = nil
     attempted.removeAll()
+    cancelPendingThumbnails()
     thumbnails.removeAllObjects()
     visibleTiles().forEach { $0.showThumbnail(nil) }
   }
@@ -499,6 +511,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     let tiles = visibleTiles()
     let ids = Set(tiles.compactMap(\.itemID))
     attempted.formIntersection(ids)
+    cancelPendingThumbnails(keeping: ids)
     for tile in tiles where !tile.hasThumbnail {
       if let id = tile.itemID, let cached = thumbnails.object(forKey: id.rawValue as NSString) {
         tile.showThumbnail(cached)
@@ -524,37 +537,71 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     let generation = thumbnailGeneration
     let store = self.store
     Task { [weak self] in
-      let image = await Task.detached(priority: .userInitiated) {
-        await Self.decodeThumbnail(in: store, id: next)
+      let result = await Task.detached(priority: .userInitiated) {
+        Self.decodeThumbnail(in: store, id: next)
       }.value
-      self?.thumbnailDecoded(image, id: next, generation: generation)
+      self?.thumbnailDecoded(result, id: next, generation: generation)
     }
   }
 
-  private func thumbnailDecoded(_ image: CGImage?, id: ItemID, generation: Int) {
+  private func thumbnailDecoded(_ result: ThumbnailDecodeResult, id: ItemID, generation: Int) {
     decodeInFlight = false
-    if showing, thumbnailGeneration == generation, let image {
-      let tiles = visibleTiles().filter { $0.itemID == id }
-      if !tiles.isEmpty {
-        let preview = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
-        thumbnails.setObject(preview, forKey: id.rawValue as NSString, cost: image.width * image.height * 4)
-        tiles.forEach { $0.showThumbnail(preview) }
+    if showing, thumbnailGeneration == generation {
+      switch result {
+      case .decoded(let image):
+        let tiles = visibleTiles().filter { $0.itemID == id }
+        if !tiles.isEmpty {
+          let preview = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+          thumbnails.setObject(preview, forKey: id.rawValue as NSString, cost: image.width * image.height * 4)
+          tiles.forEach { $0.showThumbnail(preview) }
+        }
+      case .pending:
+        startWaitingForThumbnail(id, generation: generation)
+      case .unavailable:
+        break
       }
     }
     scheduleVisibleRefresh()
   }
 
-  private nonisolated static func decodeThumbnail(in store: ClipStore, id: ItemID) async -> CGImage? {
-    var file = try? store.thumbnailURL(id)
-    if file == nil {
-      try? await store.drainBackgroundWork()
-      file = try? store.thumbnailURL(id)
+  private func startWaitingForThumbnail(_ id: ItemID, generation: Int) {
+    guard pendingThumbnails[id] == nil,
+          visibleTiles().contains(where: { $0.itemID == id }) else { return }
+    let store = self.store
+    pendingThumbnails[id] = Task { [weak self] in
+      let file = try? await store.waitForThumbnail(id)
+      guard !Task.isCancelled else { return }
+      self?.thumbnailGenerated(available: file != nil, id: id, generation: generation)
     }
-    guard let file else { return nil }
-    return autoreleasepool {
-      let options = [kCGImageSourceShouldCache: true, kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-      guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
-      return CGImageSourceCreateImageAtIndex(source, 0, options)
+  }
+
+  private func thumbnailGenerated(available: Bool, id: ItemID, generation: Int) {
+    pendingThumbnails.removeValue(forKey: id)
+    guard showing, thumbnailGeneration == generation, available else { return }
+    attempted.remove(id)
+    scheduleVisibleRefresh()
+  }
+
+  private func cancelPendingThumbnails(keeping visibleIDs: Set<ItemID> = []) {
+    for (id, task) in pendingThumbnails where !visibleIDs.contains(id) {
+      task.cancel()
+      pendingThumbnails.removeValue(forKey: id)
+    }
+  }
+
+  private nonisolated static func decodeThumbnail(in store: ClipStore, id: ItemID) -> ThumbnailDecodeResult {
+    switch (try? store.thumbnailLookup(id)) ?? .unavailable {
+    case .ready(let file):
+      let image = autoreleasepool { () -> CGImage? in
+        let options = [kCGImageSourceShouldCache: true, kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, options)
+      }
+      return image.map(ThumbnailDecodeResult.decoded) ?? .unavailable
+    case .pending:
+      return .pending
+    case .unavailable:
+      return .unavailable
     }
   }
 }
