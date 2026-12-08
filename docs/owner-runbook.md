@@ -192,6 +192,32 @@ Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, issue 124, PR 130.
    The script seeds a fresh, disposable synthetic store above the B13 budget. It starts the installed app in a mode that runs startup retention without clipboard capture, waits for that instance to quit, compares read-only snapshots, and removes the scratch store.
 3. Post the contents of `/tmp/orbit-b13.json` and the installed build SHA on issue 116. Check `passed` for the overall result and `db_bytes_change` for the database size change after app-side incremental vacuum. An exit status of `1` means the JSON records a budget or retention failure. An exit status of `2` means the trial could not complete, with the reason on stderr.
 
+### 3E. Pointer-moving CPU and active vs idle wakeups (`scripts/cpu-wakeups.sh`, B11)
+
+`scripts/mem-gate.sh` measures pointer-still idle CPU/wakeups only. Run `scripts/cpu-wakeups.sh` to verify all four B11 limits from `bench/budgets.json` (pointer-moving CPU ≤ 1.0%, pointer-still CPU ≤ 0.3%, active wakeups ≤ 2.5/s while `HIDIdleTime < 60 s`, and idle wakeups ≤ 0.6/s after `HIDIdleTime >= 60 s`; DD-26):
+
+1. With the signed Release `/Applications/Orbit.app` running on AC power, both panels closed, Open on Hover enabled, and terminal Accessibility granted, leave the keyboard and pointer alone (~21 min for both 10-minute phases plus the 62 s HID idle wait).
+2. Run from the repository root:
+   ```sh
+   scripts/cpu-wakeups.sh --owner-run > /tmp/orbit-b11.json
+   ```
+   - Phase 1 moves the pointer smoothly well below the notch hover strip so panels stay closed while keeping `HIDIdleTime < 60 s`, measuring `pointer_moving` CPU% and `active` wakeups/s.
+   - Phase 2 stops pointer motion, waits until `HIDIdleTime >= 62 s`, and measures undisturbed `pointer_still` CPU% and `idle` wakeups/s (failing closed as `invalid_hid` if any input resets `HIDIdleTime` mid-window).
+   - Optional flags: `--phase both|moving|still`, `--seconds N` (default `600`; any shorter run reports `status: "incomplete"`), `--allow-battery` (recorded; never produces a passing gate verdict).
+3. **What to paste back:** the shape-only JSON in `/tmp/orbit-b11.json` and the installed build SHA. Exit status `0` means `B11.status == "within"`; `1` means over budget, invalid HID, or incomplete; `2` means the measurement could not complete.
+
+### 3F. Copy-to-visible latency (`scripts/copy-latency.sh`, B09)
+
+Measures B09 (`B9_copy_to_visible_s` ≤ 1.0 s while active, `HIDIdleTime < 60 s`) independently of the full acceptance driver across alternating synthetic plain-text and PNG image copies without opening panels (which would force a capture):
+
+1. Launch the signed Release `/Applications/Orbit.app` against a fresh disposable synthetic store (`fixture_store` from Step 3C), with both panels closed and terminal Accessibility granted (for pointer nudges that keep `HIDIdleTime < 60 s`; pass `--no-nudge` if keeping active manually).
+2. Run from the repository root:
+   ```sh
+   scripts/copy-latency.sh --owner-run --store-dir "$fixture_store" > /tmp/orbit-b09.json
+   ```
+   The script writes 20 alternating synthetic text and PNG copies across randomized poll-phase delays, polls `<store>/orbit.sqlite?mode=ro` using shape-only metadata queries (never selecting content), and checks every sample against `bench/budgets.json`.
+3. **What to paste back:** the shape-only JSON in `/tmp/orbit-b09.json` and the installed build SHA. Exit status `0` means `B09.status == "within"`; `1` means over budget, missed copy, invalid HID, or incomplete; `2` means the trial could not complete.
+
 ### 3G. Scale footprint comparison (`scripts/scale-footprint.sh`, B10, issue 94)
 
 Compares Orbit's idle `phys_footprint` at 1,000 rows vs 100,000 rows against `B10_scale_footprint_delta_mb` (≤ 2.0 MiB delta, `bench/budgets.json`) using interleaved fresh launches (`1k, 100k` × 5) without waiting on issue 124's edit to frozen `scripts/mem-gate.sh`:

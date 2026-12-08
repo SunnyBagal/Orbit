@@ -1,0 +1,14 @@
+{
+  "ioreg_active": [
+    "+-o IOHIDSystem  <class IOHIDSystem, id 0x100000400, registered>",
+    "    {",
+    "      \"HIDIdleTime\" = 180000000",
+    "    }"
+  ],
+  "ioreg_idle": [
+    "+-o IOHIDSystem  <class IOHIDSystem, id 0x100000400, registered>",
+    "    {",
+    "      \"HIDIdleTime\" = 65000000000",
+    "    }"
+  ]
+}
