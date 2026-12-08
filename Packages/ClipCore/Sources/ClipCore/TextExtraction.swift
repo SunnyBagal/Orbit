@@ -1,13 +1,53 @@
 import Foundation
 
 /// Plain text from rich representations, without AppKit (ClipCore stays UI-free).
-/// Used for search (F034–F036) and for the plain-text paste of RTF/HTML-only items
-/// (F022). Content: never logged.
-enum TextExtraction {
+/// Used for search (F034–F036), plain-text paste of RTF/HTML-only items (F022),
+/// and readable previews (story 54). Content: never logged.
+public enum TextExtraction {
+  /// Extracts preview text from an item's stored representations: prefers plain text,
+  /// falls back to extracted RTF or HTML text when non-empty, and finally `fallbackTitle`.
+  /// Truncates at `limit` UTF-8 bytes on a Unicode scalar boundary with a trailing `"\n…"`.
+  public static func previewText(
+    from representations: [Representation],
+    fallbackTitle: String,
+    limit: Int = 64 * 1024
+  ) -> String {
+    if let plain = representations.first(where: { $0.type == PasteboardTypes.plainText }) {
+      let text = String(decoding: plain.data.prefix(limit), as: UTF8.self)
+      return plain.data.count > limit ? text + "\n…" : text
+    }
+    if let rich = representations.first(where: { $0.type == PasteboardTypes.rtf }) {
+      let extracted = rtf(rich.data)
+      if !extracted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        return truncateUTF8(extracted, limit: limit)
+      }
+    }
+    if let markup = representations.first(where: { $0.type == PasteboardTypes.html }) {
+      let extracted = html(markup.data)
+      if !extracted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        return truncateUTF8(extracted, limit: limit)
+      }
+    }
+    return fallbackTitle
+  }
+
+  private static func truncateUTF8(_ text: String, limit: Int) -> String {
+    guard text.utf8.count > limit else { return text }
+    var out = String.UnicodeScalarView()
+    var bytes = 0
+    for scalar in text.unicodeScalars {
+      let width = scalar.utf8.count
+      if bytes + width > limit { break }
+      out.append(scalar)
+      bytes += width
+    }
+    return String(out) + "\n…"
+  }
+
   /// The visible text of an RTF document: groups like the font and colour tables, and
   /// any `\*` destination, are skipped; `\par`/`\line` become newlines, `\tab` a tab;
   /// `\'hh` is decoded as Windows-1252 and `\uN` as UTF-16 (skipping its fallback).
-  static func rtf(_ data: Data) -> String {
+  public static func rtf(_ data: Data) -> String {
     let bytes = [UInt8](data)
     var out = String.UnicodeScalarView()
     var groupSkips: [Bool] = []
@@ -112,26 +152,31 @@ enum TextExtraction {
 
   /// The visible text of an HTML fragment: tags dropped, `script`/`style`/`head` contents
   /// skipped, block ends and `<br>` become newlines, common entities decoded.
-  static func html(_ data: Data) -> String {
+  /// Runs in linear time even on inputs with many unmatched `<` characters.
+  public static func html(_ data: Data) -> String {
     let source = String(decoding: data, as: UTF8.self)
     var out = ""
     var index = source.startIndex
     var skipUntil: String?
+    var hasClosingAngle = true
     while index < source.endIndex {
       let c = source[index]
-      if c == "<", let close = source[index...].firstIndex(of: ">") {
-        let tag = source[source.index(after: index)..<close].lowercased()
-        let name = String(tag.drop { $0 == "/" }.prefix { $0.isLetter || $0.isNumber })
-        let closing = tag.hasPrefix("/")
-        if let skip = skipUntil {
-          if closing, name == skip { skipUntil = nil }
-        } else if !closing, ["script", "style", "head", "title"].contains(name), !tag.hasSuffix("/") {
-          skipUntil = name
-        } else if name == "br" || (closing && Self.blockTags.contains(name)) {
-          out.append("\n")
+      if c == "<", hasClosingAngle {
+        if let close = source[index...].firstIndex(of: ">") {
+          let tag = source[source.index(after: index)..<close].lowercased()
+          let name = String(tag.drop { $0 == "/" }.prefix { $0.isLetter || $0.isNumber })
+          let closing = tag.hasPrefix("/")
+          if let skip = skipUntil {
+            if closing, name == skip { skipUntil = nil }
+          } else if !closing, ["script", "style", "head", "title"].contains(name), !tag.hasSuffix("/") {
+            skipUntil = name
+          } else if name == "br" || (closing && Self.blockTags.contains(name)) {
+            out.append("\n")
+          }
+          index = source.index(after: close)
+          continue
         }
-        index = source.index(after: close)
-        continue
+        hasClosingAngle = false
       }
       if skipUntil == nil {
         if c == "&", let semicolon = source[index...].prefix(12).firstIndex(of: ";"),
