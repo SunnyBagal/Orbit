@@ -1,0 +1,50 @@
+{
+  "top_idlew_start": [
+    "Processes: 572 total, 2 running, 570 sleeping, 4637 threads",
+    "2026/12/09 01:15:47",
+    "Load Avg: 2.10, 1.95, 1.80",
+    "",
+    "PID    IDLEW",
+    "1234   120  "
+  ],
+  "top_idlew_moving_end": [
+    "Processes: 572 total, 2 running, 570 sleeping, 4637 threads",
+    "2026/12/09 01:25:47",
+    "",
+    "PID    IDLEW",
+    "1234   1320 "
+  ],
+  "top_idlew_still_end": [
+    "Processes: 572 total, 2 running, 570 sleeping, 4637 threads",
+    "2026/12/09 01:36:49",
+    "",
+    "PID    IDLEW",
+    "1234   1620 "
+  ],
+  "ioreg_active": [
+    "+-o IOHIDSystem  <class IOHIDSystem, id 0x100000400, registered>",
+    "    {",
+    "      \"HIDIdleTime\" = 250000000",
+    "    }"
+  ],
+  "ioreg_idle_start": [
+    "+-o IOHIDSystem  <class IOHIDSystem, id 0x100000400, registered>",
+    "    {",
+    "      \"HIDIdleTime\" = 63000000000",
+    "    }"
+  ],
+  "ioreg_idle_end": [
+    "+-o IOHIDSystem  <class IOHIDSystem, id 0x100000400, registered>",
+    "    {",
+    "      \"HIDIdleTime\" = 663000000000",
+    "    }"
+  ],
+  "pmset_ac": [
+    "Now drawing from 'AC Power'",
+    " -InternalBattery-0 (id=1)\t100%; charged; 0:00 remaining present: true"
+  ],
+  "pmset_battery": [
+    "Now drawing from 'Battery Power'",
+    " -InternalBattery-0 (id=1)\t80%; discharging; 4:49 remaining present: true"
+  ]
+}
