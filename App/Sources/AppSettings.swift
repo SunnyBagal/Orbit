@@ -88,7 +88,9 @@ final class AppSettings {
   @ObservationIgnored private weak var store: ClipStore?
   @ObservationIgnored private weak var hover: HoverInteraction?
   @ObservationIgnored var onHoverPreferenceChange: (() -> Void)?
+  @ObservationIgnored private var lastValidShortcut: KeyboardShortcuts.Shortcut?
   private(set) var regexStatuses: [String: RegexRuleStatus] = [:]
+  private(set) var shortcutNotice: String?
   private(set) var storageNotice: String?
   private(set) var loginNotice: String?
 
@@ -122,7 +124,38 @@ final class AppSettings {
 
   var shortcut: KeyboardShortcuts.Shortcut? {
     get { KeyboardShortcuts.getShortcut(for: shortcutName) }
-    set { KeyboardShortcuts.setShortcut(newValue, for: shortcutName) }
+    set {
+      if Self.isValidHotkey(newValue) {
+        KeyboardShortcuts.setShortcut(newValue, for: shortcutName)
+        lastValidShortcut = newValue
+        shortcutNotice = nil
+      } else {
+        KeyboardShortcuts.setShortcut(lastValidShortcut, for: shortcutName)
+        shortcutNotice = SettingsValidation.hotkeyModifierNotice
+      }
+    }
+  }
+
+  static func isValidHotkey(_ shortcut: KeyboardShortcuts.Shortcut?) -> Bool {
+    guard let shortcut else { return true }
+    return SettingsValidation.hasRequiredHotkeyModifier(
+      command: shortcut.modifiers.contains(.command),
+      control: shortcut.modifiers.contains(.control)
+    )
+  }
+
+  func handleRecordedShortcut(_ recorded: KeyboardShortcuts.Shortcut?) {
+    if Self.isValidHotkey(recorded) {
+      lastValidShortcut = recorded
+      shortcutNotice = nil
+    } else {
+      KeyboardShortcuts.setShortcut(lastValidShortcut, for: shortcutName)
+      shortcutNotice = SettingsValidation.hotkeyModifierNotice
+    }
+  }
+
+  func addIgnoredApps(_ bundleIDs: [String]) {
+    values.ignoredApps = SettingsValidation.mergeIgnoredApps(existing: values.ignoredApps, adding: bundleIDs)
   }
 
   var initialStoreSettings: Settings { stored.storeSettings }
@@ -137,6 +170,8 @@ final class AppSettings {
     let decoded = defaults.data(forKey: Self.valuesKey).flatMap {
       try? PropertyListDecoder().decode(Values.self, from: $0)
     }
+    let currentShortcut = KeyboardShortcuts.getShortcut(for: shortcutName)
+    lastValidShortcut = Self.isValidHotkey(currentShortcut) ? currentShortcut : Hotkey.defaultShortcut
     stored = (decoded ?? Values()).normalized
   }
 
