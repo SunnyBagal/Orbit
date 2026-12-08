@@ -28,12 +28,27 @@ final class CaptureService {
   var onWaitingReturnDropped: (() -> Void)?
   var onRegexTimeout: (() -> Void)?
 
-  // Privacy: log outcomes and counts only, never content (CLAUDE.md).
-  private let log = Logger(subsystem: "com.sunnybagal.orbit", category: "capture")
+  // Privacy: log outcomes, counts, and per-type read timings (UTI + ms) only; never content (CLAUDE.md).
+  private let log: Logger
 
   init(store: ClipStore) {
+    let captureLog = Logger(subsystem: "com.sunnybagal.orbit", category: "capture")
+    self.log = captureLog
     self.scheduler = PollScheduler(idleSeconds: Self.hidIdleSeconds)
-    self.coordinator = CaptureRetentionCoordinator(store: store)
+    self.coordinator = CaptureRetentionCoordinator(
+      store: store,
+      ingest: { snapshot, polled in
+        let outcome = try store.ingest(snapshot, polled: polled)
+        if PasteboardReadTimingPolicy.shouldLog(outcome: outcome),
+           let live = snapshot as? LivePasteboardSnapshot {
+          for timing in live.drainReadTimings() {
+            let ms = String(format: "%.2f", timing.durationMilliseconds)
+            captureLog.debug("read type=\(timing.type, privacy: .public) ms=\(ms, privacy: .public)")
+          }
+        }
+        return outcome
+      }
+    )
     lastChangeCount = NSPasteboard.general.changeCount
     wireCoordinator()
   }
