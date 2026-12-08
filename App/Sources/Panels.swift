@@ -400,10 +400,8 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     cell.itemID = item.id
     cell.badge.show(item.id.flatMap(slots.badge(for:)))
     cell.textField?.font = .systemFont(ofSize: 13, weight: item.id == nil ? .semibold : .medium)
-    // One line: collapse newlines and tabs so rows stay fixed-height.
-    cell.textField?.stringValue = item.title
-      .replacingOccurrences(of: "\n", with: " ⏎ ")
-      .replacingOccurrences(of: "\t", with: " ")
+    // One line: collapse CR, LF, and tabs so rows stay fixed-height.
+    cell.textField?.stringValue = PanelPresentationHelpers.singleLineRowTitle(item.title)
     return cell
   }
 }
