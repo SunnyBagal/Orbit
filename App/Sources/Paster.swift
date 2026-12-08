@@ -87,18 +87,76 @@ enum Paster {
   }
 
   /// ⌘V via CGEvent: combined session state, left-⌘ bit, local keyboard suppressed
-  /// during the post. QWERTY-under-⌘ layouts (copy-exactly #12) come in a later slice.
+  /// during the post, and layout-aware V keycode (copy-exactly #12, story 42).
   static func postCommandV() {
     let source = CGEventSource(stateID: .combinedSessionState)
     source?.setLocalEventsFilterDuringSuppressionState(
       [.permitLocalMouseEvents, .permitSystemDefinedEvents], state: .eventSuppressionStateSuppressionInterval)
     let flags = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x000008)
-    let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true)
-    let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
+    let keyCode = currentPasteKeyCode()
+    let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)
+    let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
     down?.flags = flags
     up?.flags = flags
     down?.post(tap: .cgSessionEventTap)
     up?.post(tap: .cgSessionEventTap)
+  }
+
+  /// Resolves the active keyboard layout's virtual keycode for ⌘V via Carbon TIS/UCKeyTranslate.
+  static func currentPasteKeyCode() -> CGKeyCode {
+    guard let current = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue() else {
+      return CGKeyCode(PasteKeyCode.qwertyV)
+    }
+    let layout = PasteKeyCode.LayoutInfo(
+      inputSourceID: stringProperty(current, kTISPropertyInputSourceID),
+      localizedName: stringProperty(current, kTISPropertyLocalizedName),
+      keyCodeForV: virtualKeyCode(for: "v", in: current)
+    )
+    let fallback: UInt16?
+    if layout.commandSwitchesToQWERTY || layout.keyCodeForV != nil {
+      fallback = nil
+    } else if let ascii = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue() {
+      fallback = virtualKeyCode(for: "v", in: ascii)
+    } else {
+      fallback = nil
+    }
+    return CGKeyCode(PasteKeyCode.resolve(layout: layout, fallbackKeyCodeForV: fallback))
+  }
+
+  private static func stringProperty(_ source: TISInputSource, _ key: CFString) -> String {
+    guard let raw = TISGetInputSourceProperty(source, key) else { return "" }
+    return Unmanaged<CFString>.fromOpaque(raw).takeUnretainedValue() as String
+  }
+
+  private static func virtualKeyCode(for character: Character, in source: TISInputSource) -> UInt16? {
+    guard let raw = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+    let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue() as Data
+    let keyboardType = UInt32(LMGetKbdType())
+    return data.withUnsafeBytes { buffer -> UInt16? in
+      guard let layoutPtr = buffer.bindMemory(to: UCKeyboardLayout.self).baseAddress else { return nil }
+      for code in UInt16(0)..<UInt16(128) {
+        var deadKeyState: UInt32 = 0
+        var chars = [UniChar](repeating: 0, count: 4)
+        var length = 0
+        let status = UCKeyTranslate(
+          layoutPtr,
+          code,
+          UInt16(kUCKeyActionDisplay),
+          0,
+          keyboardType,
+          OptionBits(kUCKeyTranslateNoDeadKeysMask),
+          &deadKeyState,
+          chars.count,
+          &length,
+          &chars
+        )
+        guard status == noErr, length == 1 else { continue }
+        if let scalar = UnicodeScalar(chars[0]), Character(scalar) == character {
+          return code
+        }
+      }
+      return nil
+    }
   }
 
   /// Asks macOS to show the Accessibility prompt (first run / missing permission).
