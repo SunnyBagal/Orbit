@@ -206,6 +206,18 @@ Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, issue 124, PR 130.
    - Optional flags: `--phase both|moving|still`, `--seconds N` (default `600`; any shorter run reports `status: "incomplete"`), `--allow-battery` (recorded; never produces a passing gate verdict).
 3. **What to paste back:** the shape-only JSON in `/tmp/orbit-b11.json` and the installed build SHA. Exit status `0` means `B11.status == "within"`; `1` means over budget, invalid HID, or incomplete; `2` means the measurement could not complete.
 
+### 3F. Copy-to-visible latency (`scripts/copy-latency.sh`, B09)
+
+Measures B09 (`B9_copy_to_visible_s` ≤ 1.0 s while active, `HIDIdleTime < 60 s`) independently of the full acceptance driver across alternating synthetic plain-text and PNG image copies without opening panels (which would force a capture):
+
+1. Launch the signed Release `/Applications/Orbit.app` against a fresh disposable synthetic store (`fixture_store` from Step 3C), with both panels closed and terminal Accessibility granted (for pointer nudges that keep `HIDIdleTime < 60 s`; pass `--no-nudge` if keeping active manually).
+2. Run from the repository root:
+   ```sh
+   scripts/copy-latency.sh --owner-run --store-dir "$fixture_store" > /tmp/orbit-b09.json
+   ```
+   The script writes 20 alternating synthetic text and PNG copies across randomized poll-phase delays, polls `<store>/orbit.sqlite?mode=ro` using shape-only metadata queries (never selecting content), and checks every sample against `bench/budgets.json`.
+3. **What to paste back:** the shape-only JSON in `/tmp/orbit-b09.json` and the installed build SHA. Exit status `0` means `B09.status == "within"`; `1` means over budget, missed copy, invalid HID, or incomplete; `2` means the trial could not complete.
+
 ---
 
 ## Step 4 — Remaining manual checks across open owner issues
