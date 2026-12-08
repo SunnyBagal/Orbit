@@ -192,6 +192,19 @@ Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, issue 124, PR 130.
    The script seeds a fresh, disposable synthetic store above the B13 budget. It starts the installed app in a mode that runs startup retention without clipboard capture, waits for that instance to quit, compares read-only snapshots, and removes the scratch store.
 3. Post the contents of `/tmp/orbit-b13.json` and the installed build SHA on issue 116. Check `passed` for the overall result and `db_bytes_change` for the database size change after app-side incremental vacuum. An exit status of `1` means the JSON records a budget or retention failure. An exit status of `2` means the trial could not complete, with the reason on stderr.
 
+### 3G. Scale footprint comparison (`scripts/scale-footprint.sh`, B10, issue 94)
+
+Compares Orbit's idle `phys_footprint` at 1,000 rows vs 100,000 rows against `B10_scale_footprint_delta_mb` (≤ 2.0 MiB delta, `bench/budgets.json`) using interleaved fresh launches (`1k, 100k` × 5) without waiting on issue 124's edit to frozen `scripts/mem-gate.sh`:
+
+1. Quit any running Orbit instance and confirm AC power (`pmset -g batt | head -1`).
+2. Run from the repository root (~22 min for 10 interleaved 120-second idle launches plus seeding):
+   ```sh
+   scripts/scale-footprint.sh --owner-run > /tmp/orbit-b10.json
+   ```
+   The script verifies signed `/Applications/Orbit.app`, seeds fresh disposable 1,000-row and 100,000-row stores via `scripts/bench-seed.sh`, launches `/Applications/Orbit.app/Contents/MacOS/Orbit` with `-OrbitBenchHooks YES -OrbitStoreDirectory` in interleaved A/B order, samples `footprint`, cleans up the scratch stores, and checks both the median delta (≤ 2.0 MiB) and the 10% single-run ceiling (≤ 2.2 MiB).
+   - Optional flags: `--runs N` (default `5`; fewer than `5` reports `status: "incomplete"`), `--idle-seconds S` (default `120`; shorter reports `"incomplete"`), `--allow-battery` (recorded; never produces a passing gate verdict).
+3. **What to paste back (on issue 94):** the shape-only JSON in `/tmp/orbit-b10.json` and the installed build SHA. Exit status `0` means `B10.status == "within"`; `1` means over budget or incomplete; `2` means the trial could not complete.
+
 ---
 
 ## Step 4 — Remaining manual checks across open owner issues
@@ -218,7 +231,7 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 | **94** | `A015` — `Esc` clears query then closes; Return with no matches does nothing | **covered by driver ID `A015`** (Slice 2). |
 | **94** | Hover magnifier promotes hover mode to keyboard mode | **manual:** open panels by hover, click the magnifier pill under the notch, and confirm typing filters results without activating Orbit. |
 | **94** | `B07` — Search latency (`SearchResultsShown` p50, p95) | **manual:** collect via Step 2 signpost trace (`scripts/signpost-report.sh` reports `SearchResultsShown` `outcome=shown` against the 50 ms p95 budget). |
-| **94** | `B10` — 1,000-item vs 100,000-item footprint & latency comparison | **manual:** run Step 3B (`scripts/mem-gate.sh --mode full`) with default fixture vs `--scale 100000` after issue 124's gate edit. |
+| **94** | `B10` — 1,000-item vs 100,000-item footprint & latency comparison | Run `scripts/scale-footprint.sh --owner-run` in **Step 3G** and attach `/tmp/orbit-b10.json` for the footprint delta; collect 100,000-row `B07` search latency via Step 2 signpost trace. |
 | **85** | `A009` — Notch hover dwell opens panels; fast pass stays closed | **covered by driver ID `A009`** (Slice 2; requires notch screen). |
 | **85** | `A010` — Keystrokes reach active app while hover panels are open | **covered by driver ID `A010`** (Slice 2). |
 | **85** | `A011` — Traverse gap stays open, leaving closes after delay, hotkey promotes preserving selection | **covered by driver ID `A011`** (Slice 2). |
