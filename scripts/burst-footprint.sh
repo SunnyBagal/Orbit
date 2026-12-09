@@ -1,7 +1,7 @@
 #!/bin/bash
 # Owner only. This replaces the real clipboard with synthetic PNGs and leaves the last one there.
 # For each run, use scripts/bench-seed.sh --db to seed a fresh scratch store and launch one signed
-# Release /Applications/Orbit.app with -OrbitStoreDirectory pointing to it. Let Orbit idle for 120 s
+# Release /Applications/Orbit.app with -OrbitBenchHooks YES -OrbitStoreDirectory pointing to it. Let Orbit idle for 120 s
 # on AC. Run from the repository root and leave the keyboard, pointer and clipboard alone:
 #   scripts/burst-footprint.sh --owner-run > /tmp/orbit-b03.json
 # Add --b1-median-mib "$B1_MEDIAN_MIB" to compare against the measured loaded-fixture B1 median.

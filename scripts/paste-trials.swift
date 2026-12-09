@@ -25,6 +25,35 @@ enum Mode: String {
   }
 }
 
+struct Hotkey: Decodable {
+  let carbonKeyCode: Int
+  let carbonModifiers: Int
+
+  var flags: CGEventFlags {
+    var flags: CGEventFlags = []
+    if carbonModifiers & cmdKey != 0 { flags.insert(.maskCommand) }
+    if carbonModifiers & controlKey != 0 { flags.insert(.maskControl) }
+    if carbonModifiers & optionKey != 0 { flags.insert(.maskAlternate) }
+    if carbonModifiers & shiftKey != 0 { flags.insert(.maskShift) }
+    return flags
+  }
+}
+
+func configuredOrbitHotkey() throws -> Hotkey {
+  let domain = "com.sunnybagal.orbit" as CFString
+  let saved = CFPreferencesCopyAppValue("KeyboardShortcuts_OrbitOpenHistory" as CFString, domain)
+  if let encoded = saved as? String {
+    guard let decoded = try? JSONDecoder().decode(Hotkey.self, from: Data(encoded.utf8)) else {
+      throw TrialError("Could not decode Orbit's configured hotkey")
+    }
+    return decoded
+  }
+  if saved == nil {
+    return Hotkey(carbonKeyCode: kVK_ANSI_V, carbonModifiers: controlKey | cmdKey)
+  }
+  throw TrialError("Orbit's hotkey is disabled")
+}
+
 struct ScratchWindow {
   let target: Target
   let pid: pid_t
@@ -219,6 +248,13 @@ final class Trials {
     window = candidate
     _ = try apple(target, "activate")
     pause(0.6)
+    if target == .terminal {
+      let receiverFile = scratch.appendingPathComponent("terminal-count")
+      let deadline = Date().addingTimeInterval(5.0)
+      while !FileManager.default.fileExists(atPath: receiverFile.path), Date() < deadline {
+        pause(0.05)
+      }
+    }
     guard try ownsWindow(candidate) else {
       throw TrialError("\(target.rawValue) did not open the expected scratch document")
     }
@@ -391,7 +427,8 @@ final class Trials {
     pause(1.5)  // Let Orbit capture the synthetic fixture.
     let panels = onScreenWindows(orbit.processIdentifier, layer: Int(CGWindowLevelForKey(.statusWindow)))
     try verifyFront(window, count: seeded)
-    try key(kVK_ANSI_V, flags: [.maskControl, .maskCommand])
+    let hotkey = try configuredOrbitHotkey()
+    try key(hotkey.carbonKeyCode, flags: hotkey.flags)
     pause(0.35)
 
     guard onScreenWindows(orbit.processIdentifier, layer: Int(CGWindowLevelForKey(.statusWindow))) != panels else {

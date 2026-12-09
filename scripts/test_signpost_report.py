@@ -91,6 +91,56 @@ class SignpostReportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "os-signpost"):
             parse_export(wrong)
 
+    def test_strips_fmt_whitespace_and_reads_child_only_metadata(self):
+        xml = io.StringIO("""
+        <trace-query-result>
+          <node>
+            <schema name="os-signpost"/>
+            <row>
+              <event-time>1000000</event-time>
+              <process id="1"><pid>42</pid></process>
+              <event-type>Begin</event-type>
+              <os-signpost-identifier>1</os-signpost-identifier>
+              <signpost-name>PastePosted</signpost-name>
+              <subsystem>com.sunnybagal.orbit</subsystem>
+              <category>performance</category>
+            </row>
+            <row>
+              <event-time>11000000</event-time>
+              <process ref="1"/>
+              <event-type>End</event-type>
+              <os-signpost-identifier>1</os-signpost-identifier>
+              <signpost-name>PastePosted</signpost-name>
+              <subsystem>com.sunnybagal.orbit</subsystem>
+              <category>performance</category>
+              <os-log-metadata fmt=" outcome=posted "><string>outcome=posted</string></os-log-metadata>
+            </row>
+            <row>
+              <event-time>20000000</event-time>
+              <process ref="1"/>
+              <event-type>Begin</event-type>
+              <os-signpost-identifier>2</os-signpost-identifier>
+              <signpost-name>HoverPanelsVisible</signpost-name>
+              <subsystem>com.sunnybagal.orbit</subsystem>
+              <category>performance</category>
+            </row>
+            <row>
+              <event-time>35000000</event-time>
+              <process ref="1"/>
+              <event-type>End</event-type>
+              <os-signpost-identifier>2</os-signpost-identifier>
+              <signpost-name>HoverPanelsVisible</signpost-name>
+              <subsystem>com.sunnybagal.orbit</subsystem>
+              <category>performance</category>
+              <os-log-metadata><string>outcome=visible</string></os-log-metadata>
+            </row>
+          </node>
+        </trace-query-result>
+        """)
+        samples = parse_export(xml)
+        self.assertEqual(samples["PastePosted", "posted"].durations_ns, [10_000_000])
+        self.assertEqual(samples["HoverPanelsVisible", "visible"].durations_ns, [15_000_000])
+
 
 if __name__ == "__main__":
     unittest.main()
