@@ -2,6 +2,7 @@ import AppKit
 import ClipCore
 import KeyboardShortcuts
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class SettingsWindow: NSObject, NSWindowDelegate {
@@ -53,7 +54,12 @@ private struct OrbitSettingsView: View {
   private var general: some View {
     Form {
       Section("Keyboard") {
-        KeyboardShortcuts.Recorder("Open history", name: settings.shortcutName)
+        KeyboardShortcuts.Recorder("Open history", name: settings.shortcutName) { shortcut in
+          settings.handleRecordedShortcut(shortcut)
+        }
+        if let notice = settings.shortcutNotice {
+          Text(notice).font(.callout).foregroundStyle(.secondary)
+        }
         Toggle("Paste as plain text by default", isOn: $settings.values.plainTextDefault)
       }
       Section("Hover") {
@@ -106,6 +112,7 @@ private struct OrbitSettingsView: View {
       Section("Apps") {
         Toggle("Ignore all apps except those listed", isOn: $settings.values.ignoreAllAppsExceptListed)
         FilterList(fieldLabel: "App bundle identifier", entries: $settings.values.ignoredApps)
+        Button("Choose App…", action: chooseIgnoredApps)
       }
       Section("Ignored pasteboard types") {
         FilterList(fieldLabel: "Pasteboard type", entries: $settings.values.ignoredTypes)
@@ -116,6 +123,20 @@ private struct OrbitSettingsView: View {
       }
     }
     .formStyle(.grouped)
+  }
+
+  private func chooseIgnoredApps() {
+    let panel = NSOpenPanel()
+    panel.title = "Choose Applications to Ignore"
+    panel.prompt = "Add"
+    panel.allowedContentTypes = [.application]
+    panel.allowsMultipleSelection = true
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
+    guard panel.runModal() == .OK else { return }
+    let bundleIDs = panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier }
+    settings.addIgnoredApps(bundleIDs)
   }
 }
 
