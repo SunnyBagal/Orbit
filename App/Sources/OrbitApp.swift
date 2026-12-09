@@ -329,7 +329,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     rightPanel?.orderFrontRegardless()
     hoverInterval?.end(panelsVisible: leftPanel?.isVisible == true && rightPanel?.isVisible == true)
     if mode == .keyboard { enterKeyboardMode() }
-    else { searchPill?.show(in: geometry, keyboard: false) }
+    else { searchPill?.show(in: geometry, keyboard: false, paused: captureControls?.controller.isPaused == true) }
     perfSignposts.endHotkeyOpen(hotkeyInterval)
     imageGrid?.panelDidAppear(waitingForHistory: !historyApplied)
   }
@@ -338,7 +338,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     stopHoverTracking()
     panelMode = .keyboard
     selectPanel(activePanel)
-    if let panelGeometry { searchPill?.show(in: panelGeometry, keyboard: true) }
+    if let panelGeometry {
+      searchPill?.show(in: panelGeometry, keyboard: true, paused: captureControls?.controller.isPaused == true)
+    }
   }
 
   private func selectNewestPanelIfNeeded() {

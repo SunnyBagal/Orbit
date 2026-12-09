@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import ClipCore
 
 @MainActor
 final class SearchPillPanel: NSPanel, NSTextFieldDelegate {
@@ -60,11 +61,12 @@ final class SearchPillPanel: NSPanel, NSTextFieldDelegate {
   override var canBecomeKey: Bool { keyboard }
   override var canBecomeMain: Bool { false }
 
-  func show(in geometry: NotchGeometry, keyboard: Bool) {
+  func show(in geometry: NotchGeometry, keyboard: Bool, paused: Bool = false) {
     self.keyboard = keyboard
-    let width = keyboard ? max(100, min(184, geometry.notchRect.width - 12)) : 30
-    setFrame(NSRect(x: geometry.notchRect.midX - width / 2, y: geometry.notchRect.minY - 38,
-                    width: width, height: 30), display: false)
+    setFrame(
+      PanelPresentationHelpers.searchPillFrame(notchRect: geometry.notchRect, keyboard: keyboard, paused: paused),
+      display: false
+    )
     updateControls()
     if keyboard {
       makeFirstResponder(pill)
