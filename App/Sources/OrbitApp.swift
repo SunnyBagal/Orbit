@@ -36,6 +36,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var captureControls: CaptureControls?
   private lazy var settings = AppSettings()
   private lazy var settingsWindow = SettingsWindow()
+  private lazy var libraryWindow = LibraryWindow()
   private lazy var hover = HoverInteraction { [weak self] in self?.close() }
   private var hoverWindows: [OrbitPanel] = []
   private var leftPanel: OrbitPanel?
@@ -75,6 +76,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item.button?.image = NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: "Orbit")
     let menu = NSMenu()
+    let libraryItem = menu.addItem(withTitle: "Open Orbit Library…", action: #selector(showLibrary), keyEquivalent: "o")
+    libraryItem.target = self
     let settingsItem = menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
     settingsItem.target = self
     let hoverItem = menu.addItem(withTitle: "Open on Hover", action: #selector(toggleHover), keyEquivalent: "")
@@ -225,6 +228,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let capture = CaptureService(store: store, captureCurrentOnStart: benchStore == nil)
     capture.onChange = { [weak self] in
       guard let self else { return }
+      libraryWindow.refreshIfOpen()
       if isOpen { refreshPins() }
       else {
         pinsCacheValid = false
@@ -233,6 +237,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     capture.onEviction = { [weak self] in
       guard let self else { return }
+      libraryWindow.refreshIfOpen()
       if isOpen {
         refreshPins()
         if self.search?.query.isEmpty == false { self.search?.refresh() }
@@ -283,6 +288,27 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     } catch {
       exit(EXIT_FAILURE)
     }
+  }
+
+  @objc private func showLibrary() {
+    guard let store else { return }
+    if isOpen { close() }
+    libraryWindow.show(
+      store: store,
+      settings: settings,
+      onCopy: { [weak self] id, plainText in
+        guard let self, let store = self.store else { return }
+        if Paster.copy(id, plainText: plainText, store: store) {
+          self.capture?.recordHandledChangeCount(NSPasteboard.general.changeCount)
+        }
+      },
+      onStoreMutated: { [weak self] in
+        guard let self else { return }
+        self.pinsCacheValid = false
+        self.refreshPins()
+      },
+      onOpenSettings: { [weak self] in self?.showSettings() }
+    )
   }
 
   @objc private func showSettings() {
@@ -779,6 +805,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     historyApplied = false
     textList?.releaseWindow()
     imageGrid?.clearAfterHistoryReset()
+    libraryWindow.refreshIfOpen()
     if isOpen {
       refreshPins()
       if search?.query.isEmpty == false { search?.refresh() }
