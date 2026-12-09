@@ -32,7 +32,7 @@ public enum IngestOutcome: Equatable, Codable, Sendable {
 
 /// A representation dropped during capture. Shape only; never content.
 public struct DroppedRepresentation: Equatable, Codable, Sendable {
-  public enum Reason: String, Codable, Sendable { case overTypeCap, overItemCap, denyListed }
+  public enum Reason: String, Codable, Sendable { case overTypeCap, overItemCap, denyListed, conversionFailed }
   public let type: String
   public let byteCount: Int?
   public let reason: Reason
