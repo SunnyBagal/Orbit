@@ -113,74 +113,6 @@ final class OrbitSettingsViewController: NSViewController {
     }
   }
 
-  private final class ActionButton: NSButton {
-    var onPress: (() -> Void)?
-    private var fillColor: NSColor
-    private var strokeColor: NSColor
-    private var cornerRadius: CGFloat
-
-    init(
-      title: String,
-      symbol: String? = nil,
-      fontSize: CGFloat = 12,
-      weight: NSFont.Weight = .medium,
-      textColor: NSColor = NSColor.white.withAlphaComponent(0.92),
-      fill: NSColor = LibraryPalette.cardElevated,
-      border: NSColor = LibraryPalette.border,
-      cornerRadius: CGFloat = 7
-    ) {
-      self.fillColor = fill
-      self.strokeColor = border
-      self.cornerRadius = cornerRadius
-      super.init(frame: .zero)
-      isBordered = false
-      bezelStyle = .regularSquare
-      wantsLayer = true
-      layerContentsRedrawPolicy = .never
-      setButtonType(.momentaryChange)
-      contentTintColor = textColor
-      font = .systemFont(ofSize: fontSize, weight: weight)
-      if let symbol, let img = NSImage(systemSymbolName: symbol, accessibilityDescription: title) {
-        image = img
-        imagePosition = .imageLeft
-      }
-      attributedTitle = NSAttributedString(
-        string: title,
-        attributes: [.foregroundColor: textColor, .font: NSFont.systemFont(ofSize: fontSize, weight: weight)]
-      )
-      target = self
-      action = #selector(pressed)
-      applyStyle()
-    }
-
-    required init?(coder: NSCoder) { nil }
-    override var wantsUpdateLayer: Bool { true }
-    override func updateLayer() { applyStyle() }
-
-    func updateStyle(fill: NSColor, border: NSColor, textColor: NSColor, title: String, weight: NSFont.Weight = .medium) {
-      fillColor = fill
-      strokeColor = border
-      contentTintColor = textColor
-      attributedTitle = NSAttributedString(
-        string: title,
-        attributes: [.foregroundColor: textColor, .font: NSFont.systemFont(ofSize: font?.pointSize ?? 12, weight: weight)]
-      )
-      applyStyle()
-    }
-
-    private func applyStyle() {
-      layer?.backgroundColor = fillColor.cgColor
-      layer?.borderColor = strokeColor.cgColor
-      layer?.borderWidth = strokeColor == .clear ? 0 : 1
-      layer?.cornerRadius = cornerRadius
-      layer?.cornerCurve = .continuous
-    }
-
-    @objc private func pressed() {
-      onPress?()
-    }
-  }
-
   private final class CallbackSwitch: NSSwitch {
     var onToggle: ((Bool) -> Void)?
     init(isOn: Bool, onToggle: @escaping (Bool) -> Void) {
@@ -204,7 +136,7 @@ final class OrbitSettingsViewController: NSViewController {
       isBordered = false
       drawsBackground = false
       focusRingType = .none
-      font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+      font = .monospacedDigitSystemFont(ofSize: 13, weight: .regular)
       textColor = .white
       alignment = .right
       delegate = self
@@ -247,7 +179,10 @@ final class OrbitSettingsViewController: NSViewController {
   private let titleLabel = NSTextField(labelWithString: "Settings")
   private let subtitleLabel = NSTextField(labelWithString: "Changes apply immediately to clipboard capture, retention, and export folders")
   private let tabBar = LayerCardView(fill: LibraryPalette.card, border: LibraryPalette.border, cornerRadius: 11)
-  private var tabButtons: [Tab: ActionButton] = [:]
+  private let tabActivePill = LayerCardView(fill: LibraryPalette.selectedFill, border: LibraryPalette.selectedBorder, cornerRadius: 8)
+  private var tabButtons: [Tab: OrbitPillButton] = [:]
+  private var hasPositionedTabPill = false
+  private var lastRenderedContentWidth: CGFloat = 0
   private let scrollView = NSScrollView()
   private let documentView = FlippedView()
 
@@ -265,8 +200,7 @@ final class OrbitSettingsViewController: NSViewController {
     root.layerContentsRedrawPolicy = .never
     view = root
 
-    titleLabel.font = .systemFont(ofSize: 24, weight: .semibold)
-    titleLabel.textColor = .white
+    titleLabel.attributedStringValue = OrbitMotion.headingAttributed("Settings", size: 24, weight: .semibold)
     root.addSubview(titleLabel)
 
     subtitleLabel.font = .systemFont(ofSize: 12.5)
@@ -274,16 +208,21 @@ final class OrbitSettingsViewController: NSViewController {
     root.addSubview(subtitleLabel)
 
     root.addSubview(tabBar)
+    tabBar.addSubview(tabActivePill)
     for tab in Tab.allCases {
-      let btn = ActionButton(
-        title: " \(tab.title)",
+      let btn = OrbitPillButton(
+        title: tab.title,
         symbol: tab.symbol,
         fontSize: 12.5,
         weight: .medium,
         textColor: LibraryPalette.subtleText,
         fill: .clear,
+        hoverFill: LibraryPalette.hoverFill,
         border: .clear,
-        cornerRadius: 8
+        hoverBorder: .clear,
+        cornerRadius: 8,
+        iconSize: 12.5,
+        horizontalPadding: 14
       )
       btn.onPress = { [weak self] in self?.selectTab(tab) }
       tabBar.addSubview(btn)
@@ -294,6 +233,7 @@ final class OrbitSettingsViewController: NSViewController {
     scrollView.hasVerticalScroller = true
     scrollView.autohidesScrollers = true
     scrollView.borderType = .noBorder
+    documentView.wantsLayer = true
     scrollView.documentView = documentView
     root.addSubview(scrollView)
 
@@ -302,40 +242,57 @@ final class OrbitSettingsViewController: NSViewController {
 
   override func viewDidLayout() {
     super.viewDidLayout()
-    layoutChrome()
-    rebuildTabContent()
+    layoutChrome(animatedPill: false)
+    let contentWidth = min(max(320, scrollView.bounds.width - 14), 760)
+    if abs(contentWidth - lastRenderedContentWidth) > 1 {
+      rebuildTabContent()
+    }
   }
 
   func refresh() {
     settings.refreshRuleStatuses()
     settings.refreshLoginPreference()
     updateTabStyles()
-    layoutChrome()
+    layoutChrome(animatedPill: false)
     rebuildTabContent()
   }
 
   private func selectTab(_ tab: Tab) {
     guard selectedTab != tab else { return }
+    let direction: CGFloat = tab.rawValue > selectedTab.rawValue ? 10 : -10
     selectedTab = tab
     updateTabStyles()
+    layoutChrome(animatedPill: true)
     rebuildTabContent()
+    OrbitMotion.animateEntrance(
+      documentView.layer,
+      fromOffsetX: direction,
+      fromOpacity: 0,
+      duration: 0.20,
+      timing: OrbitMotion.easeSmoothOut
+    )
   }
 
   private func updateTabStyles() {
     for tab in Tab.allCases {
       guard let btn = tabButtons[tab] else { continue }
       let active = tab == selectedTab
-      btn.updateStyle(
-        fill: active ? LibraryPalette.selectedFill : .clear,
-        border: active ? LibraryPalette.selectedBorder : .clear,
+      btn.setTitleText(
+        tab.title,
+        symbol: tab.symbol,
         textColor: active ? .white : LibraryPalette.subtleText,
-        title: " \(tab.title)",
         weight: active ? .semibold : .medium
+      )
+      btn.setColors(
+        fill: .clear,
+        hoverFill: active ? .clear : LibraryPalette.hoverFill,
+        border: .clear,
+        hoverBorder: .clear
       )
     }
   }
 
-  private func layoutChrome() {
+  private func layoutChrome(animatedPill: Bool) {
     let w = max(320, view.bounds.width)
     let h = max(240, view.bounds.height)
     titleLabel.frame = NSRect(x: 0, y: 0, width: w, height: 30)
@@ -343,13 +300,28 @@ final class OrbitSettingsViewController: NSViewController {
 
     let tabBarY: CGFloat = 66
     let tabBarH: CGFloat = 38
-    tabBar.frame = NSRect(x: 0, y: tabBarY, width: min(w, 760), height: tabBarH)
-    var tx: CGFloat = 5
+    var tx: CGFloat = 4
+    var activeFrame: NSRect = .zero
     for tab in Tab.allCases {
       guard let btn = tabButtons[tab] else { continue }
-      let bw = max(96, ceil(btn.intrinsicContentSize.width) + 22)
-      btn.frame = NSRect(x: tx, y: 4, width: bw, height: 30)
-      tx += bw + 6
+      let bw = max(92, ceil(btn.fittingWidth))
+      let frame = NSRect(x: tx, y: 4, width: bw, height: 30)
+      btn.frame = frame
+      if tab == selectedTab { activeFrame = frame }
+      tx += bw + 4
+    }
+    let barW = min(w, tx)
+    tabBar.frame = NSRect(x: 0, y: tabBarY, width: barW, height: tabBarH)
+
+    if animatedPill && hasPositionedTabPill && !OrbitMotion.reduceMotion {
+      NSAnimationContext.runAnimationGroup { ctx in
+        ctx.duration = OrbitMotion.durationFast
+        ctx.timingFunction = OrbitMotion.easeSmoothOut
+        tabActivePill.animator().frame = activeFrame
+      }
+    } else {
+      tabActivePill.frame = activeFrame
+      hasPositionedTabPill = true
     }
 
     let scrollY = tabBarY + tabBarH + 16
@@ -359,6 +331,7 @@ final class OrbitSettingsViewController: NSViewController {
   private func rebuildTabContent() {
     documentView.subviews.forEach { $0.removeFromSuperview() }
     let contentWidth = min(max(320, scrollView.bounds.width - 14), 760)
+    lastRenderedContentWidth = contentWidth
     var y: CGFloat = 0
 
     func addCard(title: String, subtitle: String, rows: [NSView]) {
@@ -403,12 +376,21 @@ final class OrbitSettingsViewController: NSViewController {
     switch selectedTab {
     case .general:
       var kbRows: [NSView] = []
+      // Host RecorderCocoa inside a standard non-flipped wrapper with Auto Layout so
+      // NSSearchFieldCell renders the recorded key glyphs cleanly without overlap.
+      let recorderHost = NSView(frame: NSRect(x: 0, y: 0, width: 164, height: 26))
       let recorder = KeyboardShortcuts.RecorderCocoa(for: settings.shortcutName) { [weak self] shortcut in
         self?.settings.handleRecordedShortcut(shortcut)
         self?.rebuildTabContent()
       }
-      recorder.frame = NSRect(x: 0, y: 0, width: 148, height: 24)
-      kbRows.append(makeControlRow(title: "Open history", control: recorder, width: innerW))
+      recorder.translatesAutoresizingMaskIntoConstraints = false
+      recorderHost.addSubview(recorder)
+      NSLayoutConstraint.activate([
+        recorder.leadingAnchor.constraint(equalTo: recorderHost.leadingAnchor),
+        recorder.trailingAnchor.constraint(equalTo: recorderHost.trailingAnchor),
+        recorder.centerYAnchor.constraint(equalTo: recorderHost.centerYAnchor),
+      ])
+      kbRows.append(makeControlRow(title: "Open history", control: recorderHost, width: innerW))
       if let notice = settings.shortcutNotice {
         kbRows.append(makeNoticeRow(notice, width: innerW))
       }
@@ -533,7 +515,7 @@ final class OrbitSettingsViewController: NSViewController {
         ),
       ]
       let chooseAppRow = FlippedView(frame: NSRect(x: 0, y: 0, width: innerW, height: 28))
-      let chooseBtn = ActionButton(title: "Choose App…")
+      let chooseBtn = OrbitPillButton(title: "Choose App…", fontSize: 12, weight: .medium, cornerRadius: 7)
       chooseBtn.frame = NSRect(x: innerW - 110, y: 0, width: 110, height: 26)
       chooseBtn.onPress = { [weak self] in self?.chooseIgnoredApps() }
       chooseAppRow.addSubview(chooseBtn)
@@ -640,14 +622,19 @@ final class OrbitSettingsViewController: NSViewController {
     onChoose: @escaping () -> Void
   ) -> NSView {
     let row = FlippedView(frame: NSRect(x: 0, y: 0, width: width, height: 56))
-    let chooseBtn = ActionButton(
+    let chooseBtn = OrbitPillButton(
       title: "Choose…",
+      fontSize: 12,
+      weight: .medium,
+      textColor: .white,
       fill: LibraryPalette.selectedFill,
       border: LibraryPalette.selectedBorder,
       cornerRadius: 7
     )
-    let revealBtn = ActionButton(
+    let revealBtn = OrbitPillButton(
       title: "Reveal",
+      fontSize: 12,
+      weight: .medium,
       textColor: LibraryPalette.subtleText,
       fill: LibraryPalette.canvas,
       border: LibraryPalette.border,
@@ -662,8 +649,10 @@ final class OrbitSettingsViewController: NSViewController {
     row.addSubview(chooseBtn)
 
     if hasCustomOverride {
-      let resetBtn = ActionButton(
+      let resetBtn = OrbitPillButton(
         title: "Reset",
+        fontSize: 12,
+        weight: .medium,
         textColor: LibraryPalette.subtleText,
         fill: LibraryPalette.canvas,
         border: LibraryPalette.border,
@@ -727,13 +716,15 @@ final class OrbitSettingsViewController: NSViewController {
         let pill = LayerCardView(fill: LibraryPalette.canvas, border: LibraryPalette.border, cornerRadius: 7)
         pill.frame = NSRect(x: 0, y: cy, width: width, height: 30)
 
-        let removeBtn = ActionButton(
+        let removeBtn = OrbitPillButton(
           title: "",
           symbol: "minus.circle",
           textColor: LibraryPalette.subtleText,
           fill: .clear,
           border: .clear,
-          cornerRadius: 4
+          cornerRadius: 4,
+          iconSize: 13,
+          horizontalPadding: 0
         )
         removeBtn.frame = NSRect(x: width - 30, y: 3, width: 24, height: 24)
         removeBtn.onPress = { onRemove(idx) }
@@ -785,7 +776,7 @@ final class OrbitSettingsViewController: NSViewController {
     inputBox.addSubview(field)
     container.addSubview(inputBox)
 
-    let addBtn = ActionButton(title: "Add")
+    let addBtn = OrbitPillButton(title: "Add", fontSize: 12, weight: .medium, cornerRadius: 7)
     addBtn.frame = NSRect(x: width - 64, y: cy, width: 64, height: 30)
     addBtn.onPress = commit
     container.addSubview(addBtn)

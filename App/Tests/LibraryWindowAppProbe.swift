@@ -211,6 +211,19 @@ enum LibraryWindowAppProbe {
       try require(savedImageURL.pathExtension == "png" && (try Data(contentsOf: savedImageURL)) == png,
                   "Exported image bytes did not match original PNG")
 
+      // Floating toast overlay must cause zero layout shift on the 50/50 feed/preview split.
+      window.layoutIfNeeded()
+      window.contentView?.layoutSubtreeIfNeeded()
+      let feedBeforeToast = try requireValue(controller.feedScrollFrame, "Missing feed frame before toast")
+      let previewBeforeToast = try requireValue(controller.previewCardFrame, "Missing preview frame before toast")
+      model.copy(imageItem)
+      window.layoutIfNeeded()
+      window.contentView?.layoutSubtreeIfNeeded()
+      let feedAfterToast = try requireValue(controller.feedScrollFrame, "Missing feed frame after toast")
+      let previewAfterToast = try requireValue(controller.previewCardFrame, "Missing preview frame after toast")
+      try require(feedBeforeToast == feedAfterToast && previewBeforeToast == previewAfterToast,
+                  "Status toast shifted feed/preview layout (\(feedBeforeToast) -> \(feedAfterToast))")
+
       // Hovering a large HTML-only clip uses bounded TextExtraction.previewText (32 KB cap + ellipsis)
       // rather than extracting the entire rich document before trimming.
       let largeHTML = "<p>" + String(repeating: "Orbit bounded HTML preview check. ", count: 2_000) + "</p>"
