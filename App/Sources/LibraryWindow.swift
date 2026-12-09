@@ -435,16 +435,18 @@ final class LibraryViewModel {
           selectedImagePreview = nil
         }
       } else {
-        let text: String? = await Task.detached(priority: .userInitiated) {
-          guard let full = try? store.exportableText(for: id) else { return nil }
-          return full.utf8.count > 32_768 ? String(full.prefix(32_768)) + "\n…" : full
+        let fallbackTitle = item.title
+        let resolved: String = await Task.detached(priority: .userInitiated) {
+          autoreleasepool {
+            guard let representations = try? store.representations(id) else { return fallbackTitle }
+            return TextExtraction.previewText(from: representations, fallbackTitle: fallbackTitle, limit: 32_768)
+          }
         }.value
         guard !Task.isCancelled, let self else { return }
         if !atomicSwapOnLoad, self.selectedID != id { return }
         isLoadingDetail = false
         selectedID = id
         selectedImagePreview = nil
-        let resolved = text ?? item.title
         textPreviewCache.setObject(resolved as NSString, forKey: key)
         selectedTextPreview = resolved
       }

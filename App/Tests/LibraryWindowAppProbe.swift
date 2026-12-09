@@ -211,6 +211,30 @@ enum LibraryWindowAppProbe {
       try require(savedImageURL.pathExtension == "png" && (try Data(contentsOf: savedImageURL)) == png,
                   "Exported image bytes did not match original PNG")
 
+      // Hovering a large HTML-only clip uses bounded TextExtraction.previewText (32 KB cap + ellipsis)
+      // rather than extracting the entire rich document before trimming.
+      let largeHTML = "<p>" + String(repeating: "Orbit bounded HTML preview check. ", count: 2_000) + "</p>"
+      guard case .stored(let largeHTMLID) = try store.ingest(
+        RecordingSnapshot(changeCount: 4, [(PasteboardTypes.html, .text(largeHTML))]),
+        context: CaptureContext(frontmostAppBundleID: "com.example.browser", now: Date(timeIntervalSince1970: 1_765_300_400))
+      ) else {
+        throw Failure(description: "Synthetic large HTML clip was not captured")
+      }
+      try await store.drainBackgroundWork()
+      model.selectScope(.all)
+      try await eventually("Reloaded page did not include large HTML clip") {
+        !model.isLoadingPage && model.items.contains { $0.id == largeHTMLID }
+      }
+      let largeHTMLItem = try requireValue(model.items.first { $0.id == largeHTMLID }, "Missing large HTML item")
+      model.hoverItem(largeHTMLItem)
+      try await eventually("Bounded HTML hover preview did not settle") {
+        model.selectedID == largeHTMLID && model.selectedTextPreview != nil
+      }
+      let boundedPreview = try requireValue(model.selectedTextPreview, "Missing bounded HTML preview")
+      try require(boundedPreview.hasSuffix("\n…") && boundedPreview.utf8.count <= 32_768 + 8 &&
+                  boundedPreview.contains("Orbit bounded HTML preview check."),
+                  "Large HTML hover preview was not bounded via TextExtraction.previewText (bytes=\(boundedPreview.utf8.count))")
+
       // Close must release the window and view model cleanly so idle RAM stays low.
       controller.close()
     }
