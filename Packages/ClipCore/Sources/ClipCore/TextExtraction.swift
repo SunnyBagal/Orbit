@@ -17,13 +17,13 @@ public enum TextExtraction {
       return plain.data.count > limit ? text + "\n…" : text
     }
     if let rich = representations.first(where: { $0.type == PasteboardTypes.rtf }) {
-      let extracted = rtf(rich.data)
+      let extracted = rtf(rich.data, limit: limit)
       if !extracted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         return truncateUTF8(extracted, limit: limit)
       }
     }
     if let markup = representations.first(where: { $0.type == PasteboardTypes.html }) {
-      let extracted = html(markup.data)
+      let extracted = html(markup.data, limit: limit)
       if !extracted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
         return truncateUTF8(extracted, limit: limit)
       }
@@ -47,8 +47,12 @@ public enum TextExtraction {
   /// The visible text of an RTF document: groups like the font and colour tables, and
   /// any `\*` destination, are skipped; `\par`/`\line` become newlines, `\tab` a tab;
   /// `\'hh` is decoded as Windows-1252 and `\uN` as UTF-16 (skipping its fallback).
-  public static func rtf(_ data: Data) -> String {
+  /// With a `limit`, scanning stops once the text passes `limit` UTF-8 bytes (previews need
+  /// only a prefix); the result is then a prefix of the full extraction, longer than `limit`.
+  public static func rtf(_ data: Data, limit: Int? = nil) -> String {
     let bytes = [UInt8](data)
+    let stopAfter = limit ?? Int.max
+    var emitted = 0
     var out = String.UnicodeScalarView()
     var groupSkips: [Bool] = []
     var skipping = false
@@ -59,10 +63,13 @@ public enum TextExtraction {
 
     func emit(_ scalar: Unicode.Scalar) {
       if pendingSkip > 0 { pendingSkip -= 1; return }
-      if !skipping { out.append(scalar) }
+      if !skipping {
+        out.append(scalar)
+        emitted += scalar.utf8.count
+      }
     }
 
-    while i < bytes.count {
+    while i < bytes.count, emitted <= stopAfter {
       let c = bytes[i]
       switch c {
       case UInt8(ascii: "{"):
@@ -153,13 +160,16 @@ public enum TextExtraction {
   /// The visible text of an HTML fragment: tags dropped, `script`/`style`/`head` contents
   /// skipped, block ends and `<br>` become newlines, common entities decoded.
   /// Runs in linear time even on inputs with many unmatched `<` characters.
-  public static func html(_ data: Data) -> String {
+  /// With a `limit`, scanning stops once the text passes `limit` UTF-8 bytes (previews need
+  /// only a prefix); the result is then a prefix of the full extraction, longer than `limit`.
+  public static func html(_ data: Data, limit: Int? = nil) -> String {
     let source = String(decoding: data, as: UTF8.self)
+    let stopAfter = limit ?? Int.max
     var out = ""
     var index = source.startIndex
     var skipUntil: String?
     var hasClosingAngle = true
-    while index < source.endIndex {
+    while index < source.endIndex, out.utf8.count <= stopAfter {
       let c = source[index]
       if c == "<", hasClosingAngle {
         if let close = source[index...].firstIndex(of: ">") {

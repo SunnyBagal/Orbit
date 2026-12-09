@@ -27,10 +27,22 @@ final class PreviewPopover {
     var numberOfCopies: Int
   }
 
+  /// The source app's name and a 14 pt icon, resolved off the main thread.
+  struct SourceApp: Sendable {
+    var name: String
+    /// 28×28 px (14 pt @2x), a standalone bitmap: the full-size icon reps are not kept.
+    var icon: CGImage?
+  }
+
   struct Loaded: Sendable {
     var contents: Contents
     var metadata: Metadata?
+    var app: SourceApp?
   }
+
+  /// Text shown in the card. Laying out 64 KB held the main thread ~33 ms per retarget;
+  /// 16 KB is a few hundred lines, enough to check an item before pasting.
+  nonisolated static let textLimit = 16 * 1024
 
   private final class PreviewPanel: NSPanel {
     override var canBecomeKey: Bool { false }
@@ -50,8 +62,6 @@ final class PreviewPopover {
   private(set) var target: ItemID?
   private var loadTask: Task<Void, Never>?
   private var controller: PreviewContentController?
-  /// App names and icons looked up while this preview is open; dropped on close.
-  private var apps: [String: PreviewContentController.AppInfo] = [:]
   private(set) var placement: PanelPresentationHelpers.PreviewPlacement?
   var isOpen: Bool { target != nil }
   /// A load for `target` is still running.
@@ -131,7 +141,10 @@ final class PreviewPopover {
   private func finish(_ loaded: Loaded, for id: ItemID) {
     guard target == id, let controller else { return }
     loadTask = nil
-    let app = loaded.metadata?.sourceApp.map(appInfo(for:))
+    let app = loaded.app.map { app in
+      PreviewContentController.AppInfo(
+        name: app.name, icon: app.icon.map { NSImage(cgImage: $0, size: NSSize(width: 14, height: 14)) })
+    } ?? loaded.metadata?.sourceApp.map { PreviewContentController.AppInfo(name: $0, icon: nil) }
     controller.show(loaded, app: app, scale: panel.parent?.backingScaleFactor ?? 2)
   }
 
@@ -141,7 +154,6 @@ final class PreviewPopover {
     placement = nil
     loadTask?.cancel()
     loadTask = nil
-    apps.removeAll()
     panel.parent?.removeChildWindow(panel)
     panel.orderOut(nil)
     panel.contentView = nil
@@ -149,19 +161,23 @@ final class PreviewPopover {
     if wasOpen { onRegionChange?(nil) }
   }
 
-  private func appInfo(for bundleID: String) -> PreviewContentController.AppInfo {
-    if let known = apps[bundleID] { return known }
-    let info: PreviewContentController.AppInfo
-    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-      let name = (FileManager.default.displayName(atPath: url.path) as NSString).deletingPathExtension
-      let icon = NSWorkspace.shared.icon(forFile: url.path)
-      icon.size = NSSize(width: 14, height: 14)
-      info = .init(name: name.isEmpty ? bundleID : name, icon: icon)
-    } else {
-      info = .init(name: bundleID, icon: nil)
+  /// Name and a small icon for `bundleID`, or `nil` when no app has that ID.
+  nonisolated static func sourceApp(_ bundleID: String) -> SourceApp? {
+    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+    let name = (FileManager.default.displayName(atPath: url.path) as NSString).deletingPathExtension
+    let side = 28
+    var icon: CGImage?
+    let full = NSWorkspace.shared.icon(forFile: url.path)
+    var rect = NSRect(x: 0, y: 0, width: side, height: side)
+    if let source = full.cgImage(forProposedRect: &rect, context: nil, hints: nil),
+       let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+                               space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+      context.interpolationQuality = .high
+      context.draw(source, in: CGRect(x: 0, y: 0, width: side, height: side))
+      icon = context.makeImage()
     }
-    apps[bundleID] = info
-    return info
+    return SourceApp(name: name.isEmpty ? bundleID : name, icon: icon)
   }
 
   nonisolated static func load(store: ClipStore, id: ItemID, pixels: NSSize) -> Loaded {
@@ -173,16 +189,18 @@ final class PreviewPopover {
         byteCount: representations.reduce(0) { $0 + $1.data.count },
         firstCopiedAt: summary.firstCopiedAt, lastCopiedAt: summary.lastCopiedAt,
         numberOfCopies: summary.numberOfCopies)
+      let app = summary.sourceApp.flatMap(sourceApp)
       if summary.panel == .images {
         guard let original = representations.first(where: { UTType($0.type)?.conforms(to: .image) == true }),
               let decoded = downsample(original.data, to: pixels) else {
-          return Loaded(contents: .unavailable, metadata: metadata)
+          return Loaded(contents: .unavailable, metadata: metadata, app: app)
         }
         metadata.dimensions = decoded.original
-        return Loaded(contents: .image(decoded.image), metadata: metadata)
+        return Loaded(contents: .image(decoded.image), metadata: metadata, app: app)
       }
-      let text = TextExtraction.previewText(from: representations, fallbackTitle: summary.title)
-      return Loaded(contents: .text(text), metadata: metadata)
+      guard !Task.isCancelled else { return Loaded(contents: .unavailable, metadata: nil) }
+      let text = TextExtraction.previewText(from: representations, fallbackTitle: summary.title, limit: textLimit)
+      return Loaded(contents: .text(text), metadata: metadata, app: app)
     }
   }
 
@@ -218,13 +236,18 @@ final class PreviewPopover {
 @MainActor
 final class PreviewHoverDwell {
   private let dwell: TimeInterval
+  private let retargetDelay: TimeInterval
   private let isOpen: () -> Bool
   private let show: (ItemID) -> Void
   private var timer: Timer?
   private(set) var hovered: ItemID?
 
-  init(dwell: TimeInterval = 0.6, isOpen: @escaping () -> Bool, show: @escaping (ItemID) -> Void) {
+  /// `retargetDelay`: once open, the preview follows a row the pointer stays on this long,
+  /// so a fast sweep over many rows loads only where it stops.
+  init(dwell: TimeInterval = 0.6, retargetDelay: TimeInterval = 0.08, isOpen: @escaping () -> Bool,
+       show: @escaping (ItemID) -> Void) {
     self.dwell = dwell
+    self.retargetDelay = retargetDelay
     self.isOpen = isOpen
     self.show = show
   }
@@ -236,11 +259,7 @@ final class PreviewHoverDwell {
     timer?.invalidate()
     timer = nil
     guard let id else { return }
-    if isOpen() {
-      show(id)
-      return
-    }
-    let timer = Timer(timeInterval: dwell, repeats: false) { [weak self] _ in
+    let timer = Timer(timeInterval: isOpen() ? retargetDelay : dwell, repeats: false) { [weak self] _ in
       MainActor.assumeIsolated {
         guard let self, self.hovered == id else { return }
         self.timer = nil
