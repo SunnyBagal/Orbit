@@ -13,8 +13,8 @@ import GRDB
 /// state are guarded by a lock. Safe to call from any thread.
 public final class ClipStore: @unchecked Sendable {
   public let directory: URL
-  private let db: DatabaseQueue
-  private let blobs: BlobStore
+  internal let db: DatabaseQueue
+  internal let blobs: BlobStore
   private let thumbnailQueue = DispatchQueue(label: "com.sunnybagal.orbit.thumbnails", qos: .utility)
   private let thumbnailGenerator: @Sendable (URL) -> Data?
   private let lock = NSLock()
@@ -606,7 +606,7 @@ public final class ClipStore: @unchecked Sendable {
     return (cursor, fromOldest ? count - 1 - distance : distance)
   }
 
-  private static func types(_ db: GRDB.Database, _ id: String) throws -> [String] {
+  internal static func types(_ db: GRDB.Database, _ id: String) throws -> [String] {
     try String.fetchAll(db, sql: "SELECT type FROM representation WHERE itemId = ? ORDER BY ord", arguments: [id])
   }
 
