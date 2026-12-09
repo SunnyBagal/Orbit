@@ -348,7 +348,9 @@ final class LibraryViewModel {
   }
 
   /// Smooth hover-to-preview: switches instantly on bounded-cache hit (0 ms) and debounces
-  /// cache misses by 45 ms so fast pointer sweeps across rows never thrash disk or SQLite.
+  /// cache misses by 45 ms. On a cache miss, `selectedID` and the preview body stay on the
+  /// previous item until the fetched preview is ready, then swap atomically so header, body,
+  /// and export actions never refer to different clips.
   func hoverItem(_ item: ItemSummary) {
     guard selectedID != item.id else { return }
     hoverDebounceTask?.cancel()
@@ -360,7 +362,7 @@ final class LibraryViewModel {
     hoverDebounceTask = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(45))
       guard !Task.isCancelled else { return }
-      self?.loadPreview(for: item, clearBeforeLoad: false)
+      self?.loadPreview(for: item, atomicSwapOnLoad: true)
     }
   }
 
@@ -378,7 +380,7 @@ final class LibraryViewModel {
       isLoadingDetail = false
       return
     }
-    loadPreview(for: item, clearBeforeLoad: true)
+    loadPreview(for: item, atomicSwapOnLoad: false)
   }
 
   private func applyCachedPreview(for item: ItemSummary) -> Bool {
@@ -399,15 +401,13 @@ final class LibraryViewModel {
     return false
   }
 
-  private func loadPreview(for item: ItemSummary, clearBeforeLoad: Bool) {
+  private func loadPreview(for item: ItemSummary, atomicSwapOnLoad: Bool) {
     detailTask?.cancel()
-    selectedID = item.id
-    if clearBeforeLoad {
+    if !atomicSwapOnLoad {
+      selectedID = item.id
       selectedTextPreview = nil
       selectedImagePreview = nil
       isLoadingDetail = true
-    } else {
-      isLoadingDetail = selectedTextPreview == nil && selectedImagePreview == nil
     }
     let store = self.store
     let id = item.id
@@ -419,8 +419,10 @@ final class LibraryViewModel {
           guard let exportable = try? store.exportableImage(for: id) else { return nil }
           return Self.downsampleImage(exportable.data, maxPixelSize: 1_200)
         }.value
-        guard !Task.isCancelled, let self, self.selectedID == id else { return }
+        guard !Task.isCancelled, let self else { return }
+        if !atomicSwapOnLoad, self.selectedID != id { return }
         isLoadingDetail = false
+        selectedID = id
         selectedTextPreview = nil
         if let cgImage {
           let nsImage = NSImage(
@@ -437,8 +439,10 @@ final class LibraryViewModel {
           guard let full = try? store.exportableText(for: id) else { return nil }
           return full.utf8.count > 32_768 ? String(full.prefix(32_768)) + "\n…" : full
         }.value
-        guard !Task.isCancelled, let self, self.selectedID == id else { return }
+        guard !Task.isCancelled, let self else { return }
+        if !atomicSwapOnLoad, self.selectedID != id { return }
         isLoadingDetail = false
+        selectedID = id
         selectedImagePreview = nil
         let resolved = text ?? item.title
         textPreviewCache.setObject(resolved as NSString, forKey: key)
@@ -1457,7 +1461,7 @@ private struct LibraryFeedRow: View {
               Text(item.title)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(.white.opacity(0.94))
-                .lineLimit(2)
+                .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
               metadataLine(category: category)
@@ -1468,7 +1472,7 @@ private struct LibraryFeedRow: View {
           Text(item.title.trimmingCharacters(in: .whitespacesAndNewlines))
             .font(.system(size: 13.5))
             .foregroundStyle(.white.opacity(0.93))
-            .lineLimit(2)
+            .lineLimit(1)
             .truncationMode(.tail)
             .frame(maxWidth: .infinity, alignment: .leading)
           metadataLine(category: category)

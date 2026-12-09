@@ -97,24 +97,39 @@ enum LibraryWindowAppProbe {
 
       try await eventually("Initial library page, stats, and auto-preview did not load") {
         model.items.count == 3 && model.stats?.totalItems == 3 && model.stats?.topApps.count == 3 &&
-        model.selectedID == model.items.first?.id
-      }
-
-      // Hover-to-preview updates the preview pane smoothly for both text and image clips.
-      let hoveredText = try requireValue(model.items.first { $0.id == codeID }, "Missing code item in initial page")
-      model.hoverItem(hoveredText)
-      try await eventually("Hover preview did not load hovered text clip") {
-        model.selectedID == codeID && model.selectedTextPreview == "git log --oneline -n 5"
-      }
-      let hoveredImage = try requireValue(model.items.first { $0.id == imageID }, "Missing image item in initial page")
-      model.hoverItem(hoveredImage)
-      try await eventually("Hover preview did not load hovered image clip") {
         model.selectedID == imageID && model.selectedImagePreview != nil
       }
-      // Re-hovering a cached text clip resolves synchronously without leaving loading active.
-      model.hoverItem(hoveredText)
-      try require(model.selectedID == codeID && model.selectedTextPreview == "git log --oneline -n 5" && !model.isLoadingDetail,
-                  "Cached hover preview did not switch synchronously")
+
+      // Hover-to-preview updates header and body atomically on cache miss (never showing
+      // the previous clip's body under the newly hovered clip's header).
+      let hoveredCode = try requireValue(model.items.first { $0.id == codeID }, "Missing code item in initial page")
+      model.hoverItem(hoveredCode)
+      try require(model.selectedID == imageID && model.selectedImagePreview != nil && model.selectedTextPreview == nil,
+                  "Uncached text hover changed selectedID before the new text body finished loading")
+      try await eventually("Hover preview did not load hovered code clip") {
+        model.selectedID == codeID && model.selectedTextPreview == "git log --oneline -n 5" &&
+        model.selectedImagePreview == nil
+      }
+
+      let hoveredLink = try requireValue(model.items.first { $0.id == linkID }, "Missing link item in initial page")
+      model.hoverItem(hoveredLink)
+      try require(model.selectedID == codeID && model.selectedTextPreview == "git log --oneline -n 5",
+                  "Uncached text-to-text hover mismatched header and text body while loading")
+      try await eventually("Hover preview did not load hovered link clip") {
+        model.selectedID == linkID && model.selectedTextPreview == "https://example.com/orbit-library" &&
+        model.selectedImagePreview == nil
+      }
+
+      // Re-hovering cached image and text clips resolves synchronously with matching header and body.
+      let hoveredImage = try requireValue(model.items.first { $0.id == imageID }, "Missing image item in initial page")
+      model.hoverItem(hoveredImage)
+      try require(model.selectedID == imageID && model.selectedImagePreview != nil &&
+                  model.selectedTextPreview == nil && !model.isLoadingDetail,
+                  "Cached image hover preview did not switch synchronously")
+      model.hoverItem(hoveredCode)
+      try require(model.selectedID == codeID && model.selectedTextPreview == "git log --oneline -n 5" &&
+                  model.selectedImagePreview == nil && !model.isLoadingDetail,
+                  "Cached text hover preview did not switch synchronously")
 
       // Embedded Settings section opens inside the same Library window (no separate window).
       controller.show(
