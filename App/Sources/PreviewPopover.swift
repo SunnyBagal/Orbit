@@ -226,18 +226,45 @@ final class PreviewPopover {
     let props = CGImageSourceCopyPropertiesAtIndex(source, 0, uncached) as? [CFString: Any]
     var maxSize = max(pixels.width, pixels.height)
     var original: CGSize?
+    var orientation = 1
     if let width = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
        let height = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, width > 0, height > 0 {
-      let orientation = (props?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+      orientation = (props?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
       let oriented = (5...8).contains(orientation) ? NSSize(width: height, height: width)
         : NSSize(width: width, height: height)
       original = oriented
       maxSize = min(1, pixels.width / oriented.width, pixels.height / oriented.height)
         * max(oriented.width, oriented.height)
     }
+    // For standard upright images up to 4K (~16 MP), decode directly via CreateImageAtIndex
+    // and scale in a CGContext: CGImageSourceCreateThumbnailAtIndex leaves ~10-16 MiB of
+    // empty Malloc Small magazines in DefaultMallocZone across repeated PNG decodes, whereas
+    // CreateImageAtIndex + CGContext uses large buffers that unmap immediately on release.
+    if orientation == 1, let oriented = original, oriented.width * oriented.height <= 16_000_000,
+       let full = CGImageSourceCreateImageAtIndex(source, 0, uncached) {
+      let scale = min(1, pixels.width / oriented.width, pixels.height / oriented.height)
+      let outW = max(1, Int((oriented.width * scale).rounded()))
+      let outH = max(1, Int((oriented.height * scale).rounded()))
+      if let ctx = CGContext(
+        data: nil,
+        width: outW,
+        height: outH,
+        bitsPerComponent: 8,
+        bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      ) {
+        ctx.interpolationQuality = .high
+        ctx.draw(full, in: CGRect(x: 0, y: 0, width: outW, height: outH))
+        if let scaled = ctx.makeImage() {
+          return (image: scaled, original: original)
+        }
+      }
+    }
     let options = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCache: false,
       kCGImageSourceShouldCacheImmediately: true,
       kCGImageSourceThumbnailMaxPixelSize: max(1, Int(maxSize)),
     ] as CFDictionary

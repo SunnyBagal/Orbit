@@ -1095,14 +1095,26 @@ private final class OrbitalBackdropView: NSView {
     guard imageLayer.contents == nil, let url = Self.resolveBackdropURL() else { return }
     let cgImage: CGImage? = autoreleasepool {
       let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
-      guard let source = CGImageSourceCreateWithURL(url as CFURL, uncached) else { return nil }
-      let options = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceShouldCacheImmediately: true,
-        kCGImageSourceThumbnailMaxPixelSize: 1_280,
-      ] as CFDictionary
-      return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+      guard let source = CGImageSourceCreateWithURL(url as CFURL, uncached),
+            let full = CGImageSourceCreateImageAtIndex(source, 0, uncached) else { return nil }
+      let maxSide: CGFloat = 1_280
+      let width = CGFloat(full.width)
+      let height = CGFloat(full.height)
+      let scale = min(1, maxSide / max(1, max(width, height)))
+      let outW = max(1, Int((width * scale).rounded()))
+      let outH = max(1, Int((height * scale).rounded()))
+      guard let ctx = CGContext(
+        data: nil,
+        width: outW,
+        height: outH,
+        bitsPerComponent: 8,
+        bytesPerRow: 0,
+        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+      ) else { return full }
+      ctx.interpolationQuality = .high
+      ctx.draw(full, in: CGRect(x: 0, y: 0, width: outW, height: outH))
+      return ctx.makeImage() ?? full
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
