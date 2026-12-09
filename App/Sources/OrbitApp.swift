@@ -38,11 +38,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private lazy var settingsWindow = SettingsWindow()
   private lazy var hover = HoverInteraction { [weak self] in self?.close() }
   private var hoverWindows: [OrbitPanel] = []
-  private var expandedHoverWindow: (window: OrbitPanel, notch: NSRect)?
   private var leftPanel: OrbitPanel?
   private var rightPanel: OrbitPanel?
   private var panelGeometry: NotchGeometry?
-  private var searchPill: SearchPillPanel?
+  private var searchBar: SearchBar?
   private let accessibilityHint = AccessibilityHintController()
   private var search: SearchInteraction?
   private var searchSelectionAfterPinAction: ItemID?
@@ -139,12 +138,14 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let left = OrbitPanel.make(
       frame: geometry.leftPanelRect,
       color: NSColor(PanelPalette.imagesFill),
-      grain: PanelPalette.imagesGrain
+      grain: PanelPalette.imagesGrain,
+      edge: .left
     )
     let right = OrbitPanel.make(
       frame: geometry.rightPanelRect,
       color: NSColor(PanelPalette.textFill),
-      grain: PanelPalette.textGrain
+      grain: PanelPalette.textGrain,
+      edge: .right
     )
     leftPanel = left
     rightPanel = right
@@ -161,8 +162,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     grid.collectionView.onContextMenu = { [weak self] id in self?.menu(for: id) }
     imageGrid = grid
 
+    let layout = TextPanelLayout(bounds: right.contentView!.bounds)
+    let bar = SearchBar(frame: layout.searchBar)
+    bar.autoresizingMask = [.width, .minYMargin]
+    right.contentView?.addSubview(bar)
     let list = TextListController(store: store)
-    list.scrollView.frame = right.contentView!.bounds.insetBy(dx: 8, dy: 12)
+    list.scrollView.frame = layout.list
     list.scrollView.autoresizingMask = [.width, .height]
     right.contentView?.addSubview(list.scrollView)
     list.onActivate = { [weak self] id, flags in
@@ -173,16 +178,18 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     list.table.onContextMenu = { [weak self] id in self?.menu(for: id) }
     textList = list
 
-    let pill = SearchPillPanel()
-    pill.onAction = { [weak self] action in self?.handleSearchAction(action) }
-    pill.onQuery = { [weak self] query in self?.editSearch(query) }
-    pill.onLostKey = { [weak self] in
-      if self?.panelMode == .keyboard, self?.historyMenu.isTracking != true { self?.close() }
-    }
-    pill.onMagnifier = { [weak self] in
+    bar.onAction = { [weak self] action in self?.handleSearchAction(action) }
+    bar.onQuery = { [weak self] query in self?.editSearch(query) }
+    bar.onPromote = { [weak self] in
       if self?.panelMode == .hover { self?.enterKeyboardMode() }
     }
-    searchPill = pill
+    right.keyInterceptor = { [weak bar] event in bar?.handleKeyDown(event) ?? false }
+    right.onResignKey = { [weak self] in
+      if self?.panelMode == .keyboard, self?.historyMenu.isTracking != true { self?.close() }
+    }
+    searchBar = bar
+    bar.setPaused(captureControls?.controller.isPaused == true)
+    captureControls?.onPausedChange = { [weak bar] paused in bar?.setPaused(paused) }
 
     let search = SearchInteraction(store: store)
     search.onUpdate = { [weak self] update in self?.showSearch(update) }
@@ -325,11 +332,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     historyApplied = false
     if pinsCacheValid, let pinsSnapshot { applyPins(pinsSnapshot) }
     else { refreshPins() }
+    captureControls?.setPanelsOpen(true)
+    searchBar?.setKeyboard(false)
     leftPanel?.orderFrontRegardless()
     rightPanel?.orderFrontRegardless()
     hoverInterval?.end(panelsVisible: leftPanel?.isVisible == true && rightPanel?.isVisible == true)
     if mode == .keyboard { enterKeyboardMode() }
-    else { searchPill?.show(in: geometry, keyboard: false, paused: captureControls?.controller.isPaused == true) }
     perfSignposts.endHotkeyOpen(hotkeyInterval)
     imageGrid?.panelDidAppear(waitingForHistory: !historyApplied)
   }
@@ -338,9 +346,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     stopHoverTracking()
     panelMode = .keyboard
     selectPanel(activePanel)
-    if let panelGeometry {
-      searchPill?.show(in: panelGeometry, keyboard: true, paused: captureControls?.controller.isPaused == true)
-    }
+    guard let rightPanel, let searchBar else { return }
+    rightPanel.acceptsKeyboard = true
+    searchBar.setKeyboard(true)
+    rightPanel.makeKeyAndOrderFront(nil)
+    searchBar.rest()
   }
 
   private func selectNewestPanelIfNeeded() {
@@ -457,16 +467,16 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
 
-  private func handleSearchAction(_ action: SearchPillPanel.Action) {
+  private func handleSearchAction(_ action: SearchBar.Action) {
     switch action {
     case .escape:
       if search?.query.isEmpty == false {
         editSearch("")
-        searchPill?.clearField()
+        searchBar?.clearField()
       } else if preview?.isOpen == true { preview?.close() }
       else { close() }
     case .preview:
-      guard let id = selectedItemID, let anchor = searchPill?.contentView,
+      guard let id = selectedItemID, let anchor = searchBar,
             search?.isLoading != true else { return }
       preview?.toggle(id, anchoredTo: anchor)
     case .navigate(let key):
@@ -532,8 +542,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private func updateSearchPaging() {
     guard let search else { return }
-    searchPill?.updatePaging(previous: search.canTurnPage(activePanel, forward: false),
-                             next: search.canTurnPage(activePanel, forward: true))
+    searchBar?.updatePaging(previous: search.canTurnPage(activePanel, forward: false),
+                            next: search.canTurnPage(activePanel, forward: true))
   }
 
   private func close() {
@@ -544,11 +554,14 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     returnWaitTimer?.invalidate()
     perfSignposts.cancelWaitingReturn(gate: capture?.gate)  // Esc or closing never pastes later
     preview?.close()
-    searchPill?.dismiss()
     textList?.releaseWindow()
     imageGrid?.panelDidClose()
     leftPanel?.orderOut(nil)
     rightPanel?.orderOut(nil)
+    rightPanel?.acceptsKeyboard = false
+    searchBar?.setKeyboard(false)
+    searchBar?.clearField()
+    captureControls?.setPanelsOpen(false)
     searchSelectionAfterPinAction = nil
     search?.clearQuery()
   }
@@ -643,7 +656,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       activate(id, mode: mode, activation: activation)
     case .togglePin: handlePins(.toggle, item: id)
     case .preview:
-      if let anchor = searchPill?.contentView, (try? store?.summary(id)) != nil {
+      if let anchor = searchBar, (try? store?.summary(id)) != nil {
         preview?.toggle(id, anchoredTo: anchor)
       }
     case .delete: handlePins(.delete, item: id)
@@ -766,13 +779,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       guard settings.hoverEnabled(hasNotch: screen.safeAreaInsets.top > 0) else { return nil }
       let geometry = NotchGeometry(screen: screen)
       let window = OrbitPanel.trackingWindow(frame: geometry.notchRect)
-      (window.contentView as? HoverTrackingView)?.onBoundary = { [weak self, weak window] point, entered in
+      (window.contentView as? HoverTrackingView)?.onBoundary = { [weak self] point, entered in
         guard let self else { return }
         hover.pointerCrossedBoundary(at: point)
         guard entered, !isOpen, geometry.notchRect.contains(point) else { return }
-        hover.enterNotch(geometry.notchRect) { [weak self, weak window] in
-          guard let self, let window, !isOpen else { return }
-          openOnHover(in: geometry, trackingWindow: window)
+        hover.enterNotch(geometry.notchRect) { [weak self] in
+          guard let self, !isOpen else { return }
+          openOnHover(in: geometry)
         }
       }
       window.orderFrontRegardless()
@@ -780,21 +793,16 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
 
-  private func openOnHover(in geometry: NotchGeometry, trackingWindow: OrbitPanel) {
+  private func openOnHover(in geometry: NotchGeometry) {
     let interval = perfSignposts.beginHoverOpen()
     hover.beginHover(in: geometry)
-    expandedHoverWindow = (trackingWindow, geometry.notchRect)
-    // While the panels are visible, the same tracking area also spans their gap.
-    trackingWindow.setFrame(geometry.notchRect.union(geometry.gapRect), display: false)
+    // The panels hang flush under the notch, so the notch window and the two panels'
+    // own tracking views cover the whole hover union.
     open(.hover, in: geometry, hoverInterval: interval)
   }
 
   private func stopHoverTracking() {
     hover.stop()
-    if let expandedHoverWindow {
-      expandedHoverWindow.window.setFrame(expandedHoverWindow.notch, display: false)
-      self.expandedHoverWindow = nil
-    }
   }
 }
 

@@ -41,13 +41,28 @@ enum HoverAppProbe {
     let geometry = NotchGeometry(screenFrame: CGRect(x: -1600, y: 800, width: 1600, height: 1000),
                                  menuBarHeight: 32, notchWidth: 200)
     let notch = center(of: geometry.notchRect)
-    let gap = center(of: geometry.gapRect)
     let left = center(of: geometry.leftPanelRect)
     let right = center(of: geometry.rightPanelRect)
-    let outside = CGPoint(x: 2, y: gap.y)
-    try require([notch, gap, left, right].allSatisfy(geometry.containsHoverPoint),
-                "The hover union omitted a panel, gap or notch on the offset display")
+    // The point where the two flush panels meet, and the pixel either side of it.
+    let seam = CGPoint(x: geometry.rightPanelRect.minX, y: left.y)
+    let seamLeft = CGPoint(x: seam.x - 0.5, y: seam.y)
+    let underNotch = CGPoint(x: notch.x, y: geometry.notchRect.minY - 1)
+    let outside = CGPoint(x: 2, y: seam.y)
+    try require(geometry.leftPanelRect.maxX == geometry.rightPanelRect.minX &&
+                geometry.leftPanelRect.maxY == geometry.rightPanelRect.maxY &&
+                geometry.leftPanelRect.size == geometry.rightPanelRect.size,
+                "The panels are not flush side by side with the same top edge")
+    try require(abs(seam.x - geometry.notchRect.midX) <= 0.5 &&
+                abs(geometry.panelsRect.midX - geometry.screenFrame.midX) <= 0.5,
+                "The flush panels are not centred under the notch")
+    try require(geometry.rightPanelRect.maxY == geometry.notchRect.minY,
+                "The panels do not hang directly from the notch")
+    try require([notch, seam, seamLeft, underNotch, left, right].allSatisfy(geometry.containsHoverPoint),
+                "The hover union omitted a panel, the seam or the notch on the offset display")
     try require(!geometry.containsHoverPoint(outside), "The hover union extends past its supported rectangles")
+    try require(!geometry.containsHoverPoint(CGPoint(x: geometry.panelsRect.maxX + 1, y: seam.y)) &&
+                !geometry.containsHoverPoint(CGPoint(x: seam.x, y: geometry.panelsRect.minY - 1)),
+                "The hover union extends past the panels")
 
     var pointer = notch
     var opened = 0
@@ -68,7 +83,7 @@ enum HoverAppProbe {
     pointer = notch
     enter()
     try await eventually("A sustained dwell did not open the panels") { opened == 1 }
-    for position in [left, gap, right] {
+    for position in [left, seamLeft, seam, right, underNotch] {
       pointer = position
       hover.pointerCrossedBoundary(at: pointer)
       try await Task.sleep(for: .milliseconds(110))
@@ -76,7 +91,7 @@ enum HoverAppProbe {
     }
     pointer = outside
     hover.pointerCrossedBoundary(at: pointer)
-    pointer = gap
+    pointer = seam
     hover.pointerCrossedBoundary(at: pointer)
     try await Task.sleep(for: .milliseconds(110))
     try require(closed == 0, "Reentry failed to cancel the pending close")
@@ -91,9 +106,11 @@ enum HoverAppProbe {
     try await Task.sleep(for: .milliseconds(110))
     try require(closed == 1, "The old hover timer closed the keyboard panels")
 
-    let panel = OrbitPanel.make(frame: geometry.rightPanelRect, color: .black, grain: 0)
+    let panel = OrbitPanel.make(frame: geometry.rightPanelRect, color: .black, grain: 0, edge: .right)
+    let leftPanel = OrbitPanel.make(frame: geometry.leftPanelRect, color: .black, grain: 0, edge: .left)
+    try verifySeam(left: leftPanel, right: panel)
     let tracker = OrbitPanel.trackingWindow(frame: geometry.notchRect)
-    for window in [panel, tracker] {
+    for window in [panel, leftPanel, tracker] {
       try require(!window.canBecomeKey && !window.canBecomeMain, "A hover window can acquire focus")
       try require(window.styleMask.contains(.nonactivatingPanel), "A hover window can activate the app")
       try require(window.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]),
@@ -102,7 +119,21 @@ enum HoverAppProbe {
     panel.acceptsKeyboard = true
     try require(panel.canBecomeKey && !tracker.canBecomeKey, "Keyboard promotion changed the wrong window")
     try verifyTrackingView(in: tracker)
-    print("Hover interaction: dwell cancellation, gap traversal, delayed close, promotion and window policy passed.")
+    print("Hover interaction: flush geometry, dwell cancellation, seam traversal, delayed close, promotion and window policy passed.")
+  }
+
+  /// Outer corners rounded, inner edges flat, one hairline on the text panel's inner edge.
+  static func verifySeam(left: OrbitPanel, right: OrbitPanel) throws {
+    let leftCorners = left.contentView?.layer?.maskedCorners
+    let rightCorners = right.contentView?.layer?.maskedCorners
+    try require(leftCorners == [.layerMinXMinYCorner, .layerMinXMaxYCorner] &&
+                rightCorners == [.layerMaxXMinYCorner, .layerMaxXMaxYCorner],
+                "The flush panels round their inner corners")
+    let seams = right.contentView?.subviews.filter { $0.identifier?.rawValue == "seam" } ?? []
+    try require(seams.count == 1 && seams[0].frame.minX == 0 && seams[0].frame.width == 1 &&
+                seams[0].frame.height == right.frame.height, "The text panel lacks its hairline seam")
+    try require(left.contentView?.subviews.contains { $0.identifier?.rawValue == "seam" } == false,
+                "The seam was drawn twice")
   }
 
   static func verifyTrackingView(in window: NSWindow) throws {

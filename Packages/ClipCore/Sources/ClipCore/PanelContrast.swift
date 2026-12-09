@@ -87,4 +87,14 @@ public enum PanelPalette {
 
   /// Pin quick-slot badge backdrop (`NSColor.white.withAlphaComponent(0.92)`).
   public static let pinBadgeBackdrop = SRGBColor.white.withAlpha(0.92)
+
+  /// Search bar capsule at the top of the text panel (white at 0.28 over the blue fill).
+  public static let searchBarBackdrop = SRGBColor.white.withAlpha(0.28)
+
+  /// "Type to search…" placeholder and magnifier inside the search bar. Black at 0.65 over
+  /// the bar on the darkest blue grain is ≥ 5:1; typed text uses `primaryText`.
+  public static let searchPlaceholderText = SRGBColor.black.withAlpha(0.65)
+
+  /// Hairline where the flush image and text panels meet.
+  public static let panelSeam = SRGBColor.black.withAlpha(0.14)
 }
