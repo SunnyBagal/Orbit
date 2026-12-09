@@ -17,7 +17,7 @@ enum PreviewAppProbe {
     NSApp.setActivationPolicy(.prohibited)
     do {
       try await verifyDwell()
-      print("Preview dwell: quick passes don't open it, a rest does, then it follows the pointer passed.")
+      print("Preview dwell: quick passes don't open it, a rest does, then it follows where the pointer settles passed.")
       try await verifyPanel()
       print("Preview panel: placement, never key, hover union, live retarget, footer and release passed.")
       try await verifyLongTextSettles()
@@ -31,7 +31,7 @@ enum PreviewAppProbe {
   static func verifyDwell() async throws {
     var open = false
     var shown: [ItemID] = []
-    let dwell = PreviewHoverDwell(dwell: 0.12, isOpen: { open }) { id in
+    let dwell = PreviewHoverDwell(dwell: 0.12, retargetDelay: 0.04, isOpen: { open }) { id in
       shown.append(id)
       open = true
     }
@@ -48,21 +48,26 @@ enum PreviewAppProbe {
     dwell.hover(c)
     try require(shown.isEmpty, "The preview opened before the dwell")
     try await eventually("Resting on a row did not open the preview") { shown == [c] }
-    // Once open, every new row shows at once; headings and leaving keep the current one.
+    // Once open, a sweep across rows loads only where the pointer settles, well before the dwell.
     dwell.hover(a)
-    try require(shown == [c, a], "An open preview did not follow the pointer immediately")
-    dwell.hover(nil)
-    dwell.hover(nil)
-    try require(shown == [c, a], "Leaving the rows replaced or reopened the preview")
     dwell.hover(b)
-    try require(shown == [c, a, b], "Returning to a row did not retarget the open preview")
+    try require(shown == [c], "An open preview loaded a row the pointer only passed over")
+    try await Task.sleep(for: .milliseconds(80))
+    try require(shown == [c, b], "An open preview did not follow the pointer to where it settled")
+    // Headings and leaving the rows keep the current item.
+    dwell.hover(nil)
+    dwell.hover(nil)
+    try await Task.sleep(for: .milliseconds(80))
+    try require(shown == [c, b], "Leaving the rows replaced or reopened the preview")
+    dwell.hover(a)
+    try await eventually("Returning to a row did not retarget the open preview") { shown == [c, b, a] }
     // Cancelling (Orbit closed) drops a pending dwell.
     open = false
     dwell.cancel()
     dwell.hover(c)
     dwell.cancel()
     try await Task.sleep(for: .milliseconds(180))
-    try require(shown == [c, a, b], "A cancelled dwell still opened the preview")
+    try require(shown == [c, b, a], "A cancelled dwell still opened the preview")
   }
 
   static func verifyPanel() async throws {
