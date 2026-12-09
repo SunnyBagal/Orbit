@@ -46,6 +46,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var search: SearchInteraction?
   private var searchSelectionAfterPinAction: ItemID?
   private var preview: PreviewPopover?
+  private var previewDwell: PreviewHoverDwell?
   private var store: ClipStore?
   private var benchStore: BenchStore?
   private var retentionCheck: CaptureRetentionCoordinator?
@@ -194,7 +195,20 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let search = SearchInteraction(store: store)
     search.onUpdate = { [weak self] update in self?.showSearch(update) }
     self.search = search
-    preview = PreviewPopover(store: store)
+    let preview = PreviewPopover(store: store)
+    preview.onRegionChange = { [weak self] region in self?.previewRegionChanged(region) }
+    preview.onHoverBoundary = { [weak self] point in
+      if self?.panelMode == .hover { self?.hover.pointerCrossedBoundary(at: point) }
+    }
+    self.preview = preview
+    previewDwell = PreviewHoverDwell(
+      isOpen: { [weak preview] in preview?.isOpen == true },
+      show: { [weak self] id in self?.showPreview(id) }
+    )
+    list.table.onHoverItem = { [weak self] id in
+      guard let self, isOpen else { return }
+      previewDwell?.hover(id)
+    }
     for panel in [left, right] {
       guard let content = panel.contentView else { continue }
       let tracker = HoverTrackingView(frame: content.bounds)
@@ -476,12 +490,14 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       } else if preview?.isOpen == true { preview?.close() }
       else { close() }
     case .preview:
-      guard let id = selectedItemID, let anchor = searchBar,
-            search?.isLoading != true else { return }
-      preview?.toggle(id, anchoredTo: anchor)
+      guard let id = selectedItemID, search?.isLoading != true else { return }
+      togglePreview(id)
     case .navigate(let key):
-      preview?.close()
       navigate(key)
+      // An open preview follows the selection in place.
+      if preview?.isOpen == true {
+        if let id = selectedItemID { showPreview(id) } else { preview?.close() }
+      }
     case .page(let forward):
       preview?.close()
       search?.turnPage(activePanel, forward: forward)
@@ -553,6 +569,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     stopHoverTracking()
     returnWaitTimer?.invalidate()
     perfSignposts.cancelWaitingReturn(gate: capture?.gate)  // Esc or closing never pastes later
+    previewDwell?.cancel()
     preview?.close()
     textList?.releaseWindow()
     imageGrid?.panelDidClose()
@@ -656,10 +673,28 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       activate(id, mode: mode, activation: activation)
     case .togglePin: handlePins(.toggle, item: id)
     case .preview:
-      if let anchor = searchBar, (try? store?.summary(id)) != nil {
-        preview?.toggle(id, anchoredTo: anchor)
-      }
+      if (try? store?.summary(id)) != nil { togglePreview(id) }
     case .delete: handlePins(.delete, item: id)
+    }
+  }
+
+  private func togglePreview(_ id: ItemID) {
+    guard let rightPanel, let leftPanel else { return }
+    preview?.toggle(id, beside: rightPanel, imagePanel: leftPanel.frame)
+  }
+
+  /// Opens the side preview on `id`, or moves an open one to `id` in place.
+  private func showPreview(_ id: ItemID) {
+    guard isOpen, let rightPanel, let leftPanel, search?.returnAction(selected: id) != .ignore else { return }
+    preview?.show(id, beside: rightPanel, imagePanel: leftPanel.frame)
+  }
+
+  /// The open preview (and the gap beside it) counts as inside the hover union.
+  private func previewRegionChanged(_ region: NSRect?) {
+    hover.extraRegion = region
+    if region == nil, panelMode == .hover {
+      // A preview closing under the pointer must not leave the panels open forever.
+      hover.pointerCrossedBoundary(at: NSEvent.mouseLocation)
     }
   }
 

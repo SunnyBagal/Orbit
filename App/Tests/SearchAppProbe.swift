@@ -217,7 +217,8 @@ enum SearchAppProbe {
     let preview = await Task.detached {
       PreviewPopover.load(store: store, id: imageID, pixels: NSSize(width: 120, height: 90))
     }.value
-    guard case .image(let decoded) = preview, decoded.width == 45, decoded.height == 90 else {
+    guard case .image(let decoded) = preview.contents, decoded.width == 45, decoded.height == 90,
+          preview.metadata?.dimensions == CGSize(width: 300, height: 600) else {
       throw Failure(description: "A portrait preview exceeded its display bounds")
     }
   }
