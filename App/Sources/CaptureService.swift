@@ -28,9 +28,12 @@ private final class InitialCaptureTracker: @unchecked Sendable {
 /// display/system is asleep, and performs one immediate poll when resuming on unlock or wake.
 @MainActor
 final class CaptureService {
+  private static let lastHandledChangeCountKey = "OrbitLastHandledPasteboardChangeCount"
+
   private let scheduler: PollScheduler
   private let coordinator: CaptureRetentionCoordinator
   private let captureCurrentOnStart: Bool
+  private let defaults: UserDefaults
   private let initialTracker = InitialCaptureTracker()
   private var timer: Timer?
   private var scheduledInterval: TimeInterval?
@@ -50,10 +53,11 @@ final class CaptureService {
   // Privacy: log outcomes, counts, and per-type read timings (UTI + ms) only; never content (CLAUDE.md).
   private let log: Logger
 
-  init(store: ClipStore, captureCurrentOnStart: Bool = false) {
+  init(store: ClipStore, captureCurrentOnStart: Bool = false, defaults: UserDefaults = .standard) {
     let captureLog = Logger(subsystem: "com.sunnybagal.orbit", category: "capture")
     self.log = captureLog
     self.captureCurrentOnStart = captureCurrentOnStart
+    self.defaults = defaults
     self.scheduler = PollScheduler(idleSeconds: Self.hidIdleSeconds)
     let tracker = self.initialTracker
     self.coordinator = CaptureRetentionCoordinator(
@@ -86,8 +90,21 @@ final class CaptureService {
     apply(scheduler.start())
     coordinator.scheduleLaunchRetention()
     if captureCurrentOnStart {
-      captureInitialClipboard()
+      let current = NSPasteboard.general.changeCount
+      let saved = defaults.object(forKey: Self.lastHandledChangeCountKey) as? Int
+      lastChangeCount = current
+      persistHandledChangeCount(current)
+      if StartupCaptureDecision.shouldCapture(savedChangeCount: saved, currentChangeCount: current) {
+        captureInitialClipboard(changeCount: current)
+      }
     }
+  }
+
+  /// Persists the `changeCount` produced by an own write without advancing `lastChangeCount`,
+  /// so the running poll still touches the item while a quick quit/relaunch won't re-ingest it.
+  func recordHandledChangeCount(_ changeCount: Int) {
+    guard captureCurrentOnStart else { return }
+    persistHandledChangeCount(changeCount)
   }
 
   func stop() {
@@ -237,9 +254,11 @@ final class CaptureService {
     }
   }
 
-  private func captureInitialClipboard() {
-    let count = NSPasteboard.general.changeCount
-    lastChangeCount = count
+  private func persistHandledChangeCount(_ changeCount: Int) {
+    defaults.set(changeCount, forKey: Self.lastHandledChangeCountKey)
+  }
+
+  private func captureInitialClipboard(changeCount count: Int) {
     initialTracker.arm(changeCount: count)
     let polled = PolledCapture(
       changeCount: count,
@@ -255,6 +274,9 @@ final class CaptureService {
     let count = pasteboard.changeCount
     guard count != lastChangeCount else { return }
     lastChangeCount = count
+    if captureCurrentOnStart {
+      persistHandledChangeCount(count)
+    }
     // The frontmost app is only true for this changeCount. The snapshot is taken later on
     // the queue; if the pasteboard changed by then, ClipStore drops it and the next poll
     // captures the newer copy with its own frontmost app.

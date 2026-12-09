@@ -158,7 +158,6 @@ public final class ClipStore: @unchecked Sendable {
     // markers, and unchosen images are never read.
     let chosenImage = RepresentationKind.imageTypes.first(where: types.contains)
     var readImage = false
-    var imageOverCap = false
     var representations: [(item: Int, type: String, data: Data)] = []
     var dropped: [DroppedRepresentation] = []
     var unknownBytes = 0
@@ -175,17 +174,13 @@ public final class ClipStore: @unchecked Sendable {
         case .allowListed, .unknown:
           break
         }
-        let isImage = RepresentationKind.imageTypes.contains(type)
-        if isImage {
+        if RepresentationKind.imageTypes.contains(type) {
           guard type == chosenImage, !readImage else { continue }
+          readImage = true
         }
         guard let data = item.data(forType: type), !data.isEmpty else { continue }
         let typeCap = kind == .unknown ? RepresentationKind.unknownTypeCap : RepresentationKind.allowListedCap
         if data.count > typeCap {
-          if isImage {
-            readImage = true
-            imageOverCap = true
-          }
           dropped.append(DroppedRepresentation(type: type, byteCount: data.count, reason: .overTypeCap))
           continue
         }
@@ -196,7 +191,6 @@ public final class ClipStore: @unchecked Sendable {
           }
           unknownBytes += data.count
         }
-        if isImage { readImage = true }
         representations.append((index, type, data))
       }
     }
@@ -213,46 +207,12 @@ public final class ClipStore: @unchecked Sendable {
           image = preparedImage
           representations.insert((original.item, preparedImage.type, preparedImage.data), at: index)
         } else {
-          imageOverCap = true
           dropped.append(DroppedRepresentation(type: chosenImage, byteCount: preparedImage.data.count, reason: .overTypeCap))
           lock.withLock { _lastDropped = dropped }
         }
       } else {
         dropped.append(DroppedRepresentation(type: chosenImage, byteCount: original.data.count, reason: .conversionFailed))
         lock.withLock { _lastDropped = dropped }
-      }
-    }
-
-    // If the preferred image type returned empty/nil or failed conversion (not over-cap),
-    // fall back to the next offered image type so valid images aren't silently dropped.
-    if image == nil, !imageOverCap, let chosenImage {
-      let fallbacks = RepresentationKind.imageTypes.drop(while: { $0 != chosenImage }).dropFirst()
-      fallbackLoop: for imageType in fallbacks where types.contains(imageType) {
-        for (index, item) in snapshot.items.enumerated() where item.types.contains(imageType) {
-          guard let data = item.data(forType: imageType), !data.isEmpty else { continue }
-          if data.count > RepresentationKind.allowListedCap {
-            dropped.append(DroppedRepresentation(type: imageType, byteCount: data.count, reason: .overTypeCap))
-            lock.withLock { _lastDropped = dropped }
-            break fallbackLoop
-          }
-          guard snapshot.currentChangeCount == snapshot.changeCount else {
-            lock.withLock { _lastDropped = dropped }
-            return .skipped(.changedDuringCapture)
-          }
-          if let preparedImage = ImageProcessor.prepare(type: imageType, data: data) {
-            if preparedImage.data.count <= RepresentationKind.allowListedCap {
-              image = preparedImage
-              representations.append((index, preparedImage.type, preparedImage.data))
-            } else {
-              dropped.append(DroppedRepresentation(type: imageType, byteCount: preparedImage.data.count, reason: .overTypeCap))
-              lock.withLock { _lastDropped = dropped }
-            }
-            break fallbackLoop
-          } else {
-            dropped.append(DroppedRepresentation(type: imageType, byteCount: data.count, reason: .conversionFailed))
-            lock.withLock { _lastDropped = dropped }
-          }
-        }
       }
     }
     guard !representations.isEmpty else { return .skipped(.noUsableRepresentation) }

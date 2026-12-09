@@ -648,6 +648,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     close()
     let result = Paster.paste(id, mode: mode, store: store)
+    if result != .failed {
+      capture?.recordHandledChangeCount(NSPasteboard.general.changeCount)
+    }
     let outcome: PerformanceSignposts.PasteOutcome = switch result {
     case .pasted: .posted
     case .copiedOnly: .copiedOnly
