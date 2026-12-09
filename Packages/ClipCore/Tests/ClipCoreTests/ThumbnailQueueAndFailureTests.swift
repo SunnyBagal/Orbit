@@ -4,8 +4,11 @@ import CryptoKit
 import Foundation
 import Testing
 
-@Suite("Thumbnail queue bursts and failure caching")
+@Suite("Thumbnail queue bursts and failure caching", .serialized)
 struct ThumbnailQueueAndFailureTests {
+  /// Deadlock safety net for blocked test generators: long enough to survive heavy
+  /// parallel CI waves (>15 s) while `defer` always signals promptly on test exit.
+  private static let blockerSafetyTimeout: DispatchTimeInterval = .seconds(60)
   private final class LockedBox<Value>: @unchecked Sendable {
     private let lock = NSLock()
     private var value: Value
@@ -121,7 +124,7 @@ struct ThumbnailQueueAndFailureTests {
     let (store, directory) = try makeControlledStore { url in
       if url.lastPathComponent == blockerHash {
         firstStarted.signal()
-        _ = releaseFirst.wait(timeout: .now() + 5)
+        _ = releaseFirst.wait(timeout: .now() + Self.blockerSafetyTimeout)
       }
       return ImageProcessor.thumbnail(from: url)
     }
@@ -168,9 +171,9 @@ struct ThumbnailQueueAndFailureTests {
       processedOrder.withLock { $0.append(hash) }
       if hash == blockerHash {
         blockerStarted.signal()
-        _ = releaseBlocker.wait(timeout: .now() + 5)
+        _ = releaseBlocker.wait(timeout: .now() + Self.blockerSafetyTimeout)
       } else if tailHashes.contains(hash) {
-        _ = releaseTail.wait(timeout: .now() + 5)
+        _ = releaseTail.wait(timeout: .now() + Self.blockerSafetyTimeout)
       }
       return ImageProcessor.thumbnail(from: url)
     }
@@ -233,7 +236,7 @@ struct ThumbnailQueueAndFailureTests {
     let (store, directory) = try makeControlledStore { url in
       if url.lastPathComponent == blockerHash {
         blockerStarted.signal()
-        _ = releaseBlocker.wait(timeout: .now() + 5)
+        _ = releaseBlocker.wait(timeout: .now() + Self.blockerSafetyTimeout)
       }
       return ImageProcessor.thumbnail(from: url)
     }
@@ -279,7 +282,7 @@ struct ThumbnailQueueAndFailureTests {
       let hash = url.lastPathComponent
       if hash == blockerHash {
         blockerStarted.signal()
-        _ = releaseBlocker.wait(timeout: .now() + 5)
+        _ = releaseBlocker.wait(timeout: .now() + Self.blockerSafetyTimeout)
       } else if hash == targetHash {
         targetRuns.withLock { $0 += 1 }
       }
