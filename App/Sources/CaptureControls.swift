@@ -17,6 +17,11 @@ final class CaptureControls: NSObject {
   private var pauseStatusMenuItem: NSMenuItem?
   private var ignoreNextMenuItem: NSMenuItem?
   private var indicatorWindows: [NSPanel] = []
+  /// While Orbit's panels are open they cover the notch indicator's spot, so the search bar
+  /// shows the paused state instead and the notch mark stays hidden.
+  private var panelsOpen = false
+  /// Called with the new paused state whenever it changes.
+  var onPausedChange: ((Bool) -> Void)?
   nonisolated(unsafe) private var notificationObservers: [(NotificationCenter, NSObjectProtocol)] = []
 
   init(controller: CapturePauseController, statusItem: NSStatusItem?) {
@@ -140,8 +145,16 @@ final class CaptureControls: NSObject {
     controller.toggleIgnoreNextCopy()
   }
 
+  /// Hides the notch mark while the panels are open and restores it when they close.
+  func setPanelsOpen(_ open: Bool) {
+    guard panelsOpen != open else { return }
+    panelsOpen = open
+    rebuildNotchIndicators()
+  }
+
   private func syncIndicators() {
     let paused = controller.isPaused
+    onPausedChange?(paused)
     if let button = statusItem?.button {
       let symbol = paused ? "pause.circle" : "circle.dotted"
       let description = paused ? "Orbit (Paused)" : "Orbit"
@@ -154,7 +167,7 @@ final class CaptureControls: NSObject {
   private func rebuildNotchIndicators() {
     indicatorWindows.forEach { $0.orderOut(nil) }
     indicatorWindows.removeAll()
-    guard controller.isPaused else { return }
+    guard controller.isPaused, !panelsOpen else { return }
 
     indicatorWindows = NSScreen.screens.map { screen in
       let panel = Self.makeNotchIndicator(for: screen)

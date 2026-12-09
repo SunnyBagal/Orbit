@@ -7,14 +7,13 @@ extension NSColor {
   }
 }
 
-/// The notch rect and the two panel frames hanging either side of it.
+/// The notch rect and the two panel frames, flush side by side and centred under it.
 /// Screens without a notch use a notch-sized area at the top centre.
 struct NotchGeometry {
   let screenFrame: NSRect
   let notchRect: NSRect
   let leftPanelRect: NSRect
   let rightPanelRect: NSRect
-  let gapRect: NSRect
 
   @MainActor
   init(screen: NSScreen, panelSize: NSSize = NSSize(width: 440, height: 360)) {
@@ -34,23 +33,51 @@ struct NotchGeometry {
        panelSize: NSSize = NSSize(width: 440, height: 360)) {
     screenFrame = frame
     let top = frame.maxY - menuBarHeight
+    let seam = frame.midX.rounded()
     notchRect = NSRect(x: frame.midX - notchWidth / 2, y: top, width: notchWidth, height: menuBarHeight)
-    leftPanelRect = NSRect(x: notchRect.minX - panelSize.width, y: top - panelSize.height, width: panelSize.width, height: panelSize.height)
-    rightPanelRect = NSRect(x: notchRect.maxX, y: top - panelSize.height, width: panelSize.width, height: panelSize.height)
-    gapRect = NSRect(x: notchRect.minX, y: top - panelSize.height, width: notchWidth, height: panelSize.height)
+    leftPanelRect = NSRect(x: seam - panelSize.width, y: top - panelSize.height,
+                           width: panelSize.width, height: panelSize.height)
+    rightPanelRect = NSRect(x: seam, y: top - panelSize.height, width: panelSize.width, height: panelSize.height)
   }
 
+  /// Both panels, flush, as one rectangle.
+  var panelsRect: NSRect { leftPanelRect.union(rightPanelRect) }
+
   func containsHoverPoint(_ point: NSPoint) -> Bool {
-    notchRect.contains(point) || leftPanelRect.contains(point) ||
-      rightPanelRect.contains(point) || gapRect.contains(point)
+    notchRect.contains(point) || leftPanelRect.contains(point) || rightPanelRect.contains(point)
+  }
+}
+
+/// The text panel's content: the search bar across the top, the list below it.
+struct TextPanelLayout {
+  static let inset: CGFloat = 8
+  static let topInset: CGFloat = 10
+  static let bottomInset: CGFloat = 12
+  static let spacing: CGFloat = 6
+
+  let searchBar: NSRect
+  let list: NSRect
+
+  init(bounds: NSRect) {
+    let width = max(0, bounds.width - 2 * Self.inset)
+    searchBar = NSRect(x: bounds.minX + Self.inset, y: bounds.maxY - Self.topInset - SearchBar.height,
+                       width: width, height: SearchBar.height)
+    let listTop = searchBar.minY - Self.spacing
+    list = NSRect(x: bounds.minX + Self.inset, y: bounds.minY + Self.bottomInset,
+                  width: width, height: max(0, listTop - bounds.minY - Self.bottomInset))
   }
 }
 
 /// A non-activating panel that can still become key (keyboard mode), so the
 /// previous app stays frontmost while Orbit takes the keystrokes.
 final class OrbitPanel: NSPanel {
+  /// Which side of the flush pair a panel is on: its outer corners are rounded, its inner edge is flat.
+  enum Edge { case left, right }
+
   var onResignKey: (() -> Void)?
   var acceptsKeyboard = false
+  /// Sees every key-down first while the panel is key; returning `true` consumes it.
+  var keyInterceptor: ((NSEvent) -> Bool)?
   override var canBecomeKey: Bool { acceptsKeyboard }
   override var canBecomeMain: Bool { false }
   override func resignKey() {
@@ -58,13 +85,31 @@ final class OrbitPanel: NSPanel {
     onResignKey?()
   }
 
-  static func make(frame: NSRect, color: NSColor, grain: UInt8) -> OrbitPanel {
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .keyDown, let keyInterceptor, keyInterceptor(event) { return }
+    super.sendEvent(event)
+  }
+
+  static func make(frame: NSRect, color: NSColor, grain: UInt8, edge: Edge? = nil) -> OrbitPanel {
     let panel = overlay(frame: frame)
     let content = PanelSurface(frame: NSRect(origin: .zero, size: frame.size), fill: color, grain: grain)
     content.wantsLayer = true
     content.layer?.cornerRadius = 20
     content.layer?.cornerCurve = .continuous
     content.layer?.masksToBounds = true
+    switch edge {
+    case .left?: content.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner]
+    case .right?:
+      content.layer?.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+      // A hairline where the two panels meet, so the seam reads as one deliberate edge.
+      let seam = NSView(frame: NSRect(x: 0, y: 0, width: 1, height: frame.height))
+      seam.wantsLayer = true
+      seam.layer?.backgroundColor = NSColor(PanelPalette.panelSeam).cgColor
+      seam.autoresizingMask = [.height]
+      seam.identifier = NSUserInterfaceItemIdentifier("seam")
+      content.addSubview(seam)
+    case nil: break
+    }
     panel.contentView = content
     return panel
   }

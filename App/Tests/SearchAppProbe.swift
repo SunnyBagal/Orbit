@@ -17,6 +17,8 @@ enum SearchAppProbe {
       try await verifySession()
       print("Search decisions: stale results, unpinned priority, Escape, and safe Return passed.")
       try verifyKeyRouting()
+      try verifyEmbeddedBar()
+      print("Search bar: sits atop the text panel, promotes from hover, routes keys through the panel, pages and pauses passed.")
       try await verifyStoreAndViews()
       print("Search app: keyboard routes, folded text, image metadata, paging, both views, and preview sizing passed.")
     } catch {
@@ -75,20 +77,82 @@ enum SearchAppProbe {
 
   static func verifyKeyRouting() throws {
     let space = try keyEvent(kVK_Space, character: " ")
-    guard case .preview = SearchPillPanel.action(for: space, query: "") else {
+    guard case .preview = SearchBar.action(for: space, query: "") else {
       throw Failure(description: "Space with an empty query did not offer a preview")
     }
-    try require(SearchPillPanel.action(for: space, query: "word") == nil, "Space interrupted a multi-word query")
+    try require(SearchBar.action(for: space, query: "word") == nil, "Space interrupted a multi-word query")
     let commandY = try keyEvent(kVK_ANSI_Y, character: "y", flags: .command)
-    guard case .preview = SearchPillPanel.action(for: commandY, query: "word") else {
+    guard case .preview = SearchBar.action(for: commandY, query: "word") else {
       throw Failure(description: "Command-Y with a query did not offer a preview")
     }
     let enter = try keyEvent(kVK_Return, character: "\r", flags: .shift)
-    guard case .paste(let flags) = SearchPillPanel.action(for: enter, query: "word"), flags == .shift else {
+    guard case .paste(let flags) = SearchBar.action(for: enter, query: "word"), flags == .shift else {
       throw Failure(description: "Shift-Return lost the paste mode")
     }
-    try require(SearchPillPanel.action(for: enter, query: "word", composing: true) == nil,
+    try require(SearchBar.action(for: enter, query: "word", composing: true) == nil,
                 "Return interrupted the input method's marked text")
+  }
+
+  /// The search bar lives inside the text panel: no floating window, same key routes.
+  static func verifyEmbeddedBar() throws {
+    let geometry = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1600, height: 1000),
+                                 menuBarHeight: 32, notchWidth: 200)
+    let panel = OrbitPanel.make(frame: geometry.rightPanelRect, color: NSColor(PanelPalette.textFill),
+                                grain: PanelPalette.textGrain, edge: .right)
+    guard let content = panel.contentView else { throw Failure(description: "The text panel has no content") }
+    let layout = TextPanelLayout(bounds: content.bounds)
+    let bar = SearchBar(frame: layout.searchBar)
+    content.addSubview(bar)
+    try require(layout.searchBar.maxY < content.bounds.maxY && layout.searchBar.minY > layout.list.maxY &&
+                layout.searchBar.minX == layout.list.minX && layout.searchBar.width == layout.list.width &&
+                layout.list.minY > 0 && layout.list.height >= 280,
+                "The search bar is not across the top of the text panel above the list")
+    try require(bar.placeholder == "Type to search…", "The search bar lost its placeholder")
+
+    var actions: [SearchBar.Action] = []
+    var promoted = 0
+    bar.onAction = { actions.append($0) }
+    bar.onPromote = { promoted += 1 }
+    panel.keyInterceptor = { [weak bar] event in bar?.handleKeyDown(event) ?? false }
+
+    // Hover mode: the panel never takes keys, and a click anywhere on the bar promotes.
+    bar.setKeyboard(false)
+    try require(!panel.canBecomeKey && !panel.canBecomeMain, "A hover-mode text panel can take focus")
+    let inside = NSPoint(x: layout.searchBar.midX, y: layout.searchBar.midY)
+    try require(content.hitTest(inside) === bar, "A hover-mode click on the bar reached a child control")
+    let escape = try keyEvent(kVK_Escape, character: "\u{1b}", window: panel)
+    try require(!bar.handleKeyDown(escape) && actions.isEmpty, "Hover mode consumed a keystroke")
+    guard let click = NSEvent.mouseEvent(with: .leftMouseDown, location: inside, modifierFlags: [], timestamp: 0,
+      windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1) else {
+      throw Failure(description: "Could not create an in-process click")
+    }
+    bar.mouseDown(with: click)
+    try require(promoted == 1, "Clicking the bar in hover mode did not promote to keyboard mode")
+
+    // Keyboard mode: commands go through the panel's own event dispatch, text does not.
+    panel.acceptsKeyboard = true
+    bar.setKeyboard(true)
+    try require(panel.canBecomeKey && !panel.canBecomeMain && panel.styleMask.contains(.nonactivatingPanel),
+                "The keyboard-mode text panel can activate Orbit or become main")
+    panel.sendEvent(escape)
+    panel.sendEvent(try keyEvent(kVK_DownArrow, character: "", window: panel))
+    panel.sendEvent(try keyEvent(kVK_ANSI_Y, character: "y", flags: .command, window: panel))
+    let letter = try keyEvent(kVK_ANSI_A, character: "a", window: panel)
+    try require(!bar.handleKeyDown(letter), "A typed letter was consumed as a command")
+    guard actions.count == 3, case .escape = actions[0], case .navigate(kVK_DownArrow) = actions[1],
+          case .preview = actions[2] else {
+      throw Failure(description: "The text panel did not route Esc, arrows and ⌘Y to search")
+    }
+
+    bar.updatePaging(previous: false, next: true)
+    try require(bar.arePagingControlsVisible, "Paged results did not show the chevrons")
+    bar.updatePaging(previous: false, next: false)
+    try require(!bar.arePagingControlsVisible, "The chevrons stayed without pages")
+    bar.setPaused(true)
+    try require(bar.isPausedTagVisible, "The bar did not show the paused state")
+    bar.setPaused(false)
+    bar.setKeyboard(false)
+    try require(!bar.arePagingControlsVisible && !bar.isPausedTagVisible, "Hover mode kept keyboard controls")
   }
 
   static func verifyStoreAndViews() async throws {
@@ -158,9 +222,10 @@ enum SearchAppProbe {
     }
   }
 
-  static func keyEvent(_ key: Int, character: String, flags: NSEvent.ModifierFlags = []) throws -> NSEvent {
+  static func keyEvent(_ key: Int, character: String, flags: NSEvent.ModifierFlags = [],
+                       window: NSWindow? = nil) throws -> NSEvent {
     guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
-      windowNumber: 0, context: nil, characters: character, charactersIgnoringModifiers: character,
+      windowNumber: window?.windowNumber ?? 0, context: nil, characters: character, charactersIgnoringModifiers: character,
       isARepeat: false, keyCode: UInt16(key)) else {
       throw Failure(description: "Could not create an in-process key event")
     }

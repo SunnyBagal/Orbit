@@ -16,7 +16,7 @@ enum PinsAppProbe {
       try verifySparseViewport()
       try verifyKeys()
       try verifyContextMenu()
-      print("Pins app: section order, bounded paging, quick slots, search-pill chords, and context menus passed.")
+      print("Pins app: section order, bounded paging, quick slots, search-bar chords, and context menus passed.")
     } catch {
       print("Pins probe failed: \(error)")
       exit(1)
@@ -143,8 +143,8 @@ enum PinsAppProbe {
       guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
         timestamp: 0, windowNumber: 0, context: nil, characters: chars, charactersIgnoringModifiers: chars,
         isARepeat: false, keyCode: UInt16(key)),
-        case .pins(let action) = SearchPillPanel.action(for: event, query: "typed"), action == expected else {
-        throw Failure(description: "A pin action did not route through the search pill")
+        case .pins(let action) = SearchBar.action(for: event, query: "typed"), action == expected else {
+        throw Failure(description: "A pin action did not route through the search bar")
       }
     }
   }
