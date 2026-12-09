@@ -103,6 +103,38 @@ private struct OrbitSettingsView: View {
           Text(notice).font(.callout).foregroundStyle(.secondary)
         }
       }
+      Section("Exports") {
+        HStack {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Secure text (.txt) folder")
+            Text(abbreviatedPath(settings.resolvedSecureTextExportDirectory))
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+              .truncationMode(.middle)
+          }
+          Spacer()
+          if settings.values.secureTextExportDirectory != nil {
+            Button("Reset") { settings.values.secureTextExportDirectory = nil }
+          }
+          Button("Choose…") { chooseExportDirectory(isImages: false) }
+        }
+        HStack {
+          VStack(alignment: .leading, spacing: 2) {
+            Text("Saved images folder")
+            Text(abbreviatedPath(settings.resolvedImageExportDirectory))
+              .font(.caption)
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+              .truncationMode(.middle)
+          }
+          Spacer()
+          if settings.values.imageExportDirectory != nil {
+            Button("Reset") { settings.values.imageExportDirectory = nil }
+          }
+          Button("Choose…") { chooseExportDirectory(isImages: true) }
+        }
+      }
     }
     .formStyle(.grouped)
   }
@@ -137,6 +169,27 @@ private struct OrbitSettingsView: View {
     guard panel.runModal() == .OK else { return }
     let bundleIDs = panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier }
     settings.addIgnoredApps(bundleIDs)
+  }
+
+  private func chooseExportDirectory(isImages: Bool) {
+    let panel = NSOpenPanel()
+    panel.title = isImages ? "Choose Saved Images Folder" : "Choose Secure Text Export Folder"
+    panel.prompt = "Select"
+    panel.allowsMultipleSelection = false
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.canCreateDirectories = true
+    panel.directoryURL = isImages ? settings.resolvedImageExportDirectory : settings.resolvedSecureTextExportDirectory
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    if isImages {
+      settings.values.imageExportDirectory = url.path
+    } else {
+      settings.values.secureTextExportDirectory = url.path
+    }
+  }
+
+  private func abbreviatedPath(_ url: URL) -> String {
+    (url.path as NSString).abbreviatingWithTildeInPath
   }
 }
 

@@ -20,6 +20,8 @@ final class AppSettings {
     var excludeFromBackup = true
     var launchAtLogin = false
     var hoverDwellMilliseconds = 200
+    var secureTextExportDirectory: String?
+    var imageExportDirectory: String?
 
     static let minimumDiskBudgetMB = 100
 
@@ -27,6 +29,7 @@ final class AppSettings {
       case plainTextDefault, historyLimit, diskBudgetMB, expireAfterDays
       case ignoredApps, ignoreAllAppsExceptListed, ignoredTypes, regexRules
       case clearOnQuit, excludeFromBackup, launchAtLogin, hoverDwellMilliseconds
+      case secureTextExportDirectory, imageExportDirectory
     }
 
     init() {}
@@ -48,6 +51,8 @@ final class AppSettings {
       launchAtLogin = try saved.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? launchAtLogin
       hoverDwellMilliseconds = try saved.decodeIfPresent(Int.self, forKey: .hoverDwellMilliseconds)
         ?? hoverDwellMilliseconds
+      secureTextExportDirectory = try saved.decodeIfPresent(String.self, forKey: .secureTextExportDirectory)
+      imageExportDirectory = try saved.decodeIfPresent(String.self, forKey: .imageExportDirectory)
     }
 
     var normalized: Self {
@@ -152,6 +157,20 @@ final class AppSettings {
       KeyboardShortcuts.setShortcut(lastValidShortcut, for: shortcutName)
       shortcutNotice = SettingsValidation.hotkeyModifierNotice
     }
+  }
+
+  var resolvedSecureTextExportDirectory: URL {
+    if let path = values.secureTextExportDirectory?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty {
+      return URL(fileURLWithPath: path, isDirectory: true)
+    }
+    return ClipboardExporter.defaultSecureTextDirectory()
+  }
+
+  var resolvedImageExportDirectory: URL {
+    if let path = values.imageExportDirectory?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty {
+      return URL(fileURLWithPath: path, isDirectory: true)
+    }
+    return ClipboardExporter.defaultImageDirectory()
   }
 
   func addIgnoredApps(_ bundleIDs: [String]) {
