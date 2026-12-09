@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 MIB = 1 << 20
 SAMPLE_HZ = 8
 MIN_SAMPLE_HZ = 4
+SAMPLE_MARGIN_SECONDS = 10
 FOOTPRINT = re.compile(r"phys_footprint:\s*(\d+)\s*B")
 
 
@@ -105,7 +106,7 @@ def running(command, **options):
 
 def collect(pid, helper, images):
     command = ["/usr/bin/footprint", "-p", pid, "--format", "bytes", "--noCategories",
-               "--sample", str(1 / SAMPLE_HZ), "--sample-duration", str(len(images) + 3)]
+               "--sample", str(1 / SAMPLE_HZ), "--sample-duration", str(len(images) + SAMPLE_MARGIN_SECONDS)]
     with running(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as sampler:
         stream = read_samples(sampler.stdout)
         first_sample = next(stream, None)
@@ -117,7 +118,7 @@ def collect(pid, helper, images):
             samples = [first_sample, *stream]
             if sampler.wait() != 0:
                 raise ValueError("footprint sampling failed during the burst")
-            output, _ = copier.communicate(timeout=3)
+            output, _ = copier.communicate(timeout=10)
             if copier.returncode != 0:
                 raise ValueError("the clipboard helper did not complete the burst")
     window = json.loads(output)

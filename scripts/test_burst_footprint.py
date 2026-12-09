@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from burst_footprint import MIB, build_helper, read_samples, summarize
+from burst_footprint import MIB, SAMPLE_MARGIN_SECONDS, build_helper, collect, read_samples, summarize
 
 
 FIXTURE = Path(__file__).with_name("fixtures") / "burst-footprint.json"
@@ -80,6 +80,53 @@ class BurstFootprintTests(unittest.TestCase):
         self.assertFalse(slow["sampling_valid"])
         with self.assertRaisesRegex(ValueError, "does not cover"):
             summarize(samples[:-2], start, end, {"max": 148, "max_over_B1_median": 120})
+
+    def test_collect_gives_sampling_margin_for_large_bursts(self):
+        import io
+        from unittest.mock import patch
+        import burst_footprint
+
+        self.assertGreaterEqual(SAMPLE_MARGIN_SECONDS, 10)
+        seen_commands = []
+
+        class FakeProc:
+            def __init__(self, stdout_text):
+                self.stdout = io.StringIO(stdout_text)
+                self.returncode = 0
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_exc):
+                return False
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self):
+                return 0
+
+            def communicate(self, timeout=None):
+                return (self.stdout.getvalue(), "")
+
+        footprint_text = "\n".join(self.fixture["footprint_output"]) + "\n"
+        helper_text = json.dumps({"firstCopy": 1.0, "lastCopy": 2.0, "copies": 20})
+
+        def fake_popen(cmd, **_kwargs):
+            seen_commands.append(cmd)
+            if cmd[0] == "/usr/bin/footprint":
+                return FakeProc(footprint_text)
+            return FakeProc(helper_text)
+
+        images = [Path(f"/tmp/{i:06d}.png") for i in range(20)]
+        with patch.object(burst_footprint.subprocess, "Popen", side_effect=fake_popen):
+            samples, window = collect("1234", Path("/tmp/helper"), images)
+
+        self.assertEqual(len(samples), 2)
+        self.assertEqual(window["copies"], 20)
+        fp_cmd = seen_commands[0]
+        dur_idx = fp_cmd.index("--sample-duration") + 1
+        self.assertEqual(int(fp_cmd[dur_idx]), 20 + SAMPLE_MARGIN_SECONDS)
 
 
 if __name__ == "__main__":

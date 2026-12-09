@@ -2,7 +2,7 @@
 # Owner only. See docs/owner-runbook.md (B09 copy-to-visible latency).
 # Measures copy-to-visible latency for synthetic text and PNG image copies against
 # a running signed Release /Applications/Orbit.app pointed at a disposable synthetic
-# store (-OrbitStoreDirectory "$fixture_store"), verifying B9_copy_to_visible_s
+# store (-OrbitBenchHooks YES -OrbitStoreDirectory "$fixture_store"), verifying B9_copy_to_visible_s
 # (<= 1.0 s while HIDIdleTime < 60 s).
 #
 # Run from the repository root with both panels closed:

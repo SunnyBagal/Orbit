@@ -9,8 +9,12 @@ from unittest.mock import patch
 
 import copy_latency
 from copy_latency import (
+    MAX_IMAGE_SIDE,
+    MIN_IMAGE_SIDE,
+    NUDGE_SETTLE_SECONDS,
     evaluate_b09,
     find_captured_item,
+    image_side_for_trial,
     is_ordinary_store_dir,
     nearest_rank_percentile,
     open_store_readonly,
@@ -181,6 +185,14 @@ class CopyLatencyTests(unittest.TestCase):
         self.assertEqual([r["kind"] for r in records], ["text", "image"])
         self.assertAlmostEqual(records[0]["latency_ms"], 350.0)
         self.assertAlmostEqual(records[1]["latency_ms"], 420.0)
+
+    def test_image_side_stays_within_helper_bounds_across_max_trials(self):
+        sides = [image_side_for_trial(idx) for idx in range(1, 500, 2)]
+        self.assertEqual(sides[0], MIN_IMAGE_SIDE)
+        self.assertTrue(all(MIN_IMAGE_SIDE <= side <= MAX_IMAGE_SIDE for side in sides))
+        # Trial 211 previously computed 258 (> 256) and crashed the Swift helper.
+        self.assertLessEqual(image_side_for_trial(211), MAX_IMAGE_SIDE)
+        self.assertGreater(NUDGE_SETTLE_SECONDS, 0)
 
     def test_cli_guards_require_owner_run_and_disposable_store(self):
         with patch("sys.argv", ["copy-latency.sh", "--store-dir", "/tmp/synth"]), redirect_stderr(io.StringIO()):

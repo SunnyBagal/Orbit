@@ -209,7 +209,8 @@ class CPUWakeupsTests(unittest.TestCase):
         clock = iter([100.0, 100.0, 100.0, 105.0, 110.0, 110.0])
         cpus = iter([1.0, 1.05])
         idlews = iter([100, 115])
-        hids = iter([0.2, 0.4, 0.3])
+        # Intermediate sample (0.05) is lower than both start (0.2) and end (0.3).
+        hids = iter([0.2, 0.05, 0.3])
 
         with patch.object(cpu_wakeups.subprocess, "Popen", return_value=proc), \
              patch.object(cpu_wakeups.time, "monotonic", side_effect=lambda: next(clock)), \
@@ -224,7 +225,8 @@ class CPUWakeupsTests(unittest.TestCase):
         self.assertAlmostEqual(result["elapsed_seconds"], 10.0)
         self.assertAlmostEqual(result["cpu_percent"], 0.5)
         self.assertAlmostEqual(result["wakeups_per_sec"], 1.5)
-        self.assertAlmostEqual(result["hid_idle_max_seconds"], 0.4)
+        self.assertAlmostEqual(result["hid_idle_min_seconds"], 0.05)
+        self.assertAlmostEqual(result["hid_idle_max_seconds"], 0.3)
 
     def test_measure_still_phase_waits_for_hid_idle_and_flags_midwindow_reset(self):
         # monotonic calls: wait_for_idle_threshold (deadline, remaining), t0, loop check 1 (rem 5s), loop check 2 (rem 0s), t1

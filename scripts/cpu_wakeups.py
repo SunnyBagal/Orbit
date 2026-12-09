@@ -190,6 +190,7 @@ def measure_moving_phase(pid, duration_seconds, pointer_hz, helper_path):
         cpu0 = read_cpu_seconds(pid)
         idlew0 = read_idle_wakeups(pid)
         hid_start = read_hid_idle_seconds()
+        min_hid = hid_start
         max_hid = hid_start
         hid_samples = 1
 
@@ -205,6 +206,7 @@ def measure_moving_phase(pid, duration_seconds, pointer_hz, helper_path):
             if installed_orbit_pid() != pid:
                 raise ValueError("Orbit changed processes during pointer-moving phase")
             hid_now = read_hid_idle_seconds()
+            min_hid = min(min_hid, hid_now)
             max_hid = max(max_hid, hid_now)
             hid_samples += 1
 
@@ -212,6 +214,7 @@ def measure_moving_phase(pid, duration_seconds, pointer_hz, helper_path):
         cpu1 = read_cpu_seconds(pid)
         idlew1 = read_idle_wakeups(pid)
         hid_end = read_hid_idle_seconds()
+        min_hid = min(min_hid, hid_end)
         max_hid = max(max_hid, hid_end)
         hid_samples += 1
         if installed_orbit_pid() != pid:
@@ -237,7 +240,7 @@ def measure_moving_phase(pid, duration_seconds, pointer_hz, helper_path):
         idlew_end=idlew1,
         hid_start=hid_start,
         hid_end=hid_end,
-        hid_min=min(hid_start, hid_end),
+        hid_min=min_hid,
         hid_max=max_hid,
         hid_samples=hid_samples,
         hid_reset_detected=False,

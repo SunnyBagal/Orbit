@@ -42,7 +42,10 @@ def value(cell, references):
     cell = resolve(cell, references)
     if cell is None:
         return ""
-    return (cell.text or "").strip() or cell.get("fmt", "")
+    direct = (cell.text or "").strip() or cell.get("fmt", "").strip()
+    if direct:
+        return direct
+    return "".join(cell.itertext()).strip()
 
 
 def events(node):

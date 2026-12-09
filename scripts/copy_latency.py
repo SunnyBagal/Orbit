@@ -22,8 +22,17 @@ DEFAULT_TRIALS = 20
 MIN_GATE_TRIALS = 10
 DEFAULT_TIMEOUT_SECONDS = 3.0
 POLL_INTERVAL_SECONDS = 0.01
+NUDGE_SETTLE_SECONDS = 0.1
 READY_TIMEOUT_SECONDS = 10.0
+MIN_IMAGE_SIDE = 48
+MAX_IMAGE_SIDE = 256
+IMAGE_SIDE_STEP = 2
 HID_IDLE = re.compile(r'"HIDIdleTime"\s*=\s*(\d+)')
+
+
+def image_side_for_trial(idx):
+    steps = ((MAX_IMAGE_SIDE - MIN_IMAGE_SIDE) // IMAGE_SIDE_STEP) + 1
+    return MIN_IMAGE_SIDE + ((idx // 2) % steps) * IMAGE_SIDE_STEP
 
 
 def ordinary_store_dir():
@@ -287,6 +296,8 @@ def run_trials(pid, store_dir, trials, timeout_seconds, nudge, seed, helper_path
                 resp = send_helper_command(proc, "NUDGE")
                 if not resp.startswith("OK "):
                     raise ValueError("pointer nudge failed")
+                # Allow IOHIDSystem to register the async CGEvent before reading HIDIdleTime.
+                time.sleep(NUDGE_SETTLE_SECONDS)
             hid_before = read_hid_idle_seconds()
             kind = "text" if idx % 2 == 0 else "image"
 
@@ -297,7 +308,7 @@ def run_trials(pid, store_dir, trials, timeout_seconds, nudge, seed, helper_path
                 copied_mono = time.monotonic()
             else:
                 text_bytes = None
-                side = 48 + (idx // 2) * 2
+                side = image_side_for_trial(idx)
                 resp = send_helper_command(proc, f"COPY_IMAGE {side} {idx}")
                 copied_mono = time.monotonic()
 
