@@ -5,13 +5,22 @@ import Observation
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Full-window Orbit Library (Flow-inspired dark sidebar, chronological feed, category & app
-/// browsing, stats card, and one-click secure `.txt` / image export).
+/// Top-level section displayed in the Orbit Library window.
+enum LibrarySection: Equatable {
+  case library
+  case settings
+}
+
+/// Full-window Orbit Library (minimal orbital dark theme, 50/50 chronological feed & live hover
+/// preview, category & app browsing, embedded Settings, and one-click secure `.txt` / image export).
 ///
-/// The entire window, SwiftUI hierarchy, view model, and local thumbnail cache are destroyed
-/// in `windowWillClose` so Orbit keeps its low idle footprint when closed.
+/// The entire window, SwiftUI hierarchy, view model, and local caches are destroyed in
+/// `windowWillClose` so Orbit keeps its low idle footprint when closed.
 @MainActor
 final class LibraryWindow: NSObject, NSWindowDelegate {
+  static let minimumContentSize = NSSize(width: 1020, height: 640)
+  static let targetContentSize = NSSize(width: 1340, height: 820)
+
   private var window: NSWindow?
   private var model: LibraryViewModel?
 
@@ -22,40 +31,56 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   func show(
     store: ClipStore,
     settings: AppSettings,
+    section: LibrarySection = .library,
     onCopy: @escaping (ItemID, Bool) -> Void,
     onStoreMutated: @escaping () -> Void,
-    onOpenSettings: @escaping () -> Void
+    onOpenSettings: @escaping () -> Void = {}
   ) {
     if window == nil {
       let viewModel = LibraryViewModel(
         store: store,
         settings: settings,
+        initialSection: section,
         onCopy: onCopy,
         onStoreMutated: onStoreMutated,
         onOpenSettings: onOpenSettings
       )
       let hosting = NSHostingController(rootView: OrbitLibraryRootView(model: viewModel))
+      // Prevent SwiftUI's intrinsic sizing from shrinking the NSWindow down to its minimum size.
+      hosting.sizingOptions = []
+
+      let initialSize = Self.defaultWindowSize()
       let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 1140, height: 740),
+        contentRect: NSRect(origin: .zero, size: initialSize),
         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
         backing: .buffered,
         defer: false
       )
-      window.title = "Orbit Library"
+      window.title = "Orbit"
       window.titleVisibility = .hidden
       window.titlebarAppearsTransparent = true
       window.appearance = NSAppearance(named: .darkAqua)
-      window.backgroundColor = NSColor(srgbRed: 0.09, green: 0.09, blue: 0.10, alpha: 1)
-      window.contentMinSize = NSSize(width: 900, height: 560)
+      window.backgroundColor = NSColor(srgbRed: 0.055, green: 0.060, blue: 0.082, alpha: 1)
+      window.contentMinSize = Self.minimumContentSize
       window.isReleasedWhenClosed = false
       window.delegate = self
       window.contentViewController = hosting
+      window.setContentSize(initialSize)
       window.center()
+
       self.model = viewModel
       self.window = window
+      if section == .settings {
+        viewModel.openSettingsSection()
+      }
       viewModel.reloadAll()
     } else {
-      model?.reloadAll()
+      if section == .settings {
+        model?.openSettingsSection()
+      } else {
+        model?.activeSection = .library
+        model?.reloadAll()
+      }
     }
     NSApp.activate()
     window?.makeKeyAndOrderFront(nil)
@@ -76,6 +101,15 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     window?.contentView = nil
     model = nil
     window = nil
+  }
+
+  static func defaultWindowSize(for visibleFrame: NSRect? = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame) -> NSSize {
+    guard let visible = visibleFrame, visible.width > 0, visible.height > 0 else {
+      return targetContentSize
+    }
+    let width = min(targetContentSize.width, max(minimumContentSize.width, floor(visible.width - 80)))
+    let height = min(targetContentSize.height, max(minimumContentSize.height, floor(visible.height - 80)))
+    return NSSize(width: width, height: height)
   }
 }
 
@@ -107,6 +141,7 @@ final class LibraryViewModel {
   private let onStoreMutated: () -> Void
   let onOpenSettings: () -> Void
 
+  var activeSection: LibrarySection
   var scope: LibraryScope = .all
   var query = ""
   var items: [ItemSummary] = []
@@ -126,6 +161,17 @@ final class LibraryViewModel {
     cache.totalCostLimit = 12 * 1_024 * 1_024
     return cache
   }()
+  @ObservationIgnored private let textPreviewCache: NSCache<NSString, NSString> = {
+    let cache = NSCache<NSString, NSString>()
+    cache.countLimit = 24
+    return cache
+  }()
+  @ObservationIgnored private let imagePreviewCache: NSCache<NSString, NSImage> = {
+    let cache = NSCache<NSString, NSImage>()
+    cache.countLimit = 8
+    cache.totalCostLimit = 8 * 1_024 * 1_024
+    return cache
+  }()
   @ObservationIgnored private var thumbnailTasks: [ItemID: Task<Void, Never>] = [:]
   @ObservationIgnored private var thumbnailVersion = 0
   var thumbnailSignal = 0
@@ -133,6 +179,7 @@ final class LibraryViewModel {
   @ObservationIgnored private var pageTask: Task<Void, Never>?
   @ObservationIgnored private var statsTask: Task<Void, Never>?
   @ObservationIgnored private var detailTask: Task<Void, Never>?
+  @ObservationIgnored private var hoverDebounceTask: Task<Void, Never>?
   @ObservationIgnored private var searchDebounceTask: Task<Void, Never>?
   @ObservationIgnored private var appLookupTask: Task<Void, Never>?
   @ObservationIgnored private var bannerTask: Task<Void, Never>?
@@ -140,12 +187,14 @@ final class LibraryViewModel {
   init(
     store: ClipStore,
     settings: AppSettings,
+    initialSection: LibrarySection = .library,
     onCopy: @escaping (ItemID, Bool) -> Void,
     onStoreMutated: @escaping () -> Void,
     onOpenSettings: @escaping () -> Void
   ) {
     self.store = store
     self.settings = settings
+    self.activeSection = initialSection
     self.onCopy = onCopy
     self.onStoreMutated = onStoreMutated
     self.onOpenSettings = onOpenSettings
@@ -204,13 +253,25 @@ final class LibraryViewModel {
     loadFirstPage()
   }
 
+  func openSettingsSection() {
+    activeSection = .settings
+    settings.refreshRuleStatuses()
+    settings.refreshLoginPreference()
+  }
+
   func selectScope(_ newScope: LibraryScope) {
-    guard newScope != scope else { return }
-    scope = newScope
-    selectedID = nil
-    selectedTextPreview = nil
-    selectedImagePreview = nil
-    loadFirstPage()
+    let switchingFromSettings = activeSection != .library
+    activeSection = .library
+    guard newScope != scope || switchingFromSettings else { return }
+    if newScope != scope {
+      scope = newScope
+      hoverDebounceTask?.cancel()
+      detailTask?.cancel()
+      selectedID = nil
+      selectedTextPreview = nil
+      selectedImagePreview = nil
+      loadFirstPage()
+    }
   }
 
   func updateQuery(_ newQuery: String) {
@@ -243,6 +304,10 @@ final class LibraryViewModel {
           self.selectedID = nil
           selectedTextPreview = nil
           selectedImagePreview = nil
+        }
+        // Keep the 50% preview pane immediately useful by pre-selecting the top clip.
+        if selectedID == nil, let first = loaded.items.first {
+          selectItem(first)
         }
       }
     }
@@ -282,7 +347,25 @@ final class LibraryViewModel {
     }
   }
 
+  /// Smooth hover-to-preview: switches instantly on bounded-cache hit (0 ms) and debounces
+  /// cache misses by 45 ms so fast pointer sweeps across rows never thrash disk or SQLite.
+  func hoverItem(_ item: ItemSummary) {
+    guard selectedID != item.id else { return }
+    hoverDebounceTask?.cancel()
+    if applyCachedPreview(for: item) {
+      detailTask?.cancel()
+      isLoadingDetail = false
+      return
+    }
+    hoverDebounceTask = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(45))
+      guard !Task.isCancelled else { return }
+      self?.loadPreview(for: item, clearBeforeLoad: false)
+    }
+  }
+
   func selectItem(_ item: ItemSummary?) {
+    hoverDebounceTask?.cancel()
     detailTask?.cancel()
     guard let item else {
       selectedID = nil
@@ -291,23 +374,63 @@ final class LibraryViewModel {
       isLoadingDetail = false
       return
     }
+    if applyCachedPreview(for: item) {
+      isLoadingDetail = false
+      return
+    }
+    loadPreview(for: item, clearBeforeLoad: true)
+  }
+
+  private func applyCachedPreview(for item: ItemSummary) -> Bool {
+    let key = item.id.rawValue as NSString
+    if item.panel == .images {
+      if let cached = imagePreviewCache.object(forKey: key) {
+        selectedID = item.id
+        selectedTextPreview = nil
+        selectedImagePreview = cached
+        return true
+      }
+    } else if let cached = textPreviewCache.object(forKey: key) {
+      selectedID = item.id
+      selectedImagePreview = nil
+      selectedTextPreview = cached as String
+      return true
+    }
+    return false
+  }
+
+  private func loadPreview(for item: ItemSummary, clearBeforeLoad: Bool) {
+    detailTask?.cancel()
     selectedID = item.id
-    selectedTextPreview = nil
-    selectedImagePreview = nil
-    isLoadingDetail = true
+    if clearBeforeLoad {
+      selectedTextPreview = nil
+      selectedImagePreview = nil
+      isLoadingDetail = true
+    } else {
+      isLoadingDetail = selectedTextPreview == nil && selectedImagePreview == nil
+    }
     let store = self.store
     let id = item.id
+    let key = id.rawValue as NSString
     let isImage = item.panel == .images
     detailTask = Task { [weak self] in
       if isImage {
         let cgImage: CGImage? = await Task.detached(priority: .userInitiated) {
           guard let exportable = try? store.exportableImage(for: id) else { return nil }
-          return Self.downsampleImage(exportable.data, maxPixelSize: 640)
+          return Self.downsampleImage(exportable.data, maxPixelSize: 1_200)
         }.value
         guard !Task.isCancelled, let self, self.selectedID == id else { return }
         isLoadingDetail = false
-        selectedImagePreview = cgImage.map {
-          NSImage(cgImage: $0, size: NSSize(width: CGFloat($0.width) / 2, height: CGFloat($0.height) / 2))
+        selectedTextPreview = nil
+        if let cgImage {
+          let nsImage = NSImage(
+            cgImage: cgImage,
+            size: NSSize(width: CGFloat(cgImage.width) / 2, height: CGFloat(cgImage.height) / 2)
+          )
+          imagePreviewCache.setObject(nsImage, forKey: key, cost: cgImage.width * cgImage.height * 4)
+          selectedImagePreview = nsImage
+        } else {
+          selectedImagePreview = nil
         }
       } else {
         let text: String? = await Task.detached(priority: .userInitiated) {
@@ -316,7 +439,10 @@ final class LibraryViewModel {
         }.value
         guard !Task.isCancelled, let self, self.selectedID == id else { return }
         isLoadingDetail = false
-        selectedTextPreview = text ?? item.title
+        selectedImagePreview = nil
+        let resolved = text ?? item.title
+        textPreviewCache.setObject(resolved as NSString, forKey: key)
+        selectedTextPreview = resolved
       }
     }
   }
@@ -378,12 +504,16 @@ final class LibraryViewModel {
   func delete(_ item: ItemSummary) {
     let store = self.store
     let id = item.id
+    let key = id.rawValue as NSString
     Task { [weak self] in
       let ok = await Task.detached(priority: .userInitiated) {
         (try? store.delete(id)) != nil
       }.value
       guard let self else { return }
       if ok {
+        textPreviewCache.removeObject(forKey: key)
+        imagePreviewCache.removeObject(forKey: key)
+        thumbnailCache.removeObject(forKey: key)
         if selectedID == id { selectItem(nil) }
         onStoreMutated()
         reloadAll()
@@ -394,7 +524,7 @@ final class LibraryViewModel {
     }
   }
 
-  /// One-click save to the configured secure `.txt` folder (`0700`, non-indexed, `0600` file).
+  /// One-click save to the configured secure `.txt` folder (`0700` Orbit subfolder, non-indexed, `0600` file).
   @discardableResult
   func saveTextToSecureFolder(_ item: ItemSummary) async -> URL? {
     let directory = settings.resolvedSecureTextExportDirectory
@@ -575,12 +705,15 @@ final class LibraryViewModel {
     pageTask?.cancel()
     statsTask?.cancel()
     detailTask?.cancel()
+    hoverDebounceTask?.cancel()
     searchDebounceTask?.cancel()
     appLookupTask?.cancel()
     bannerTask?.cancel()
     thumbnailTasks.values.forEach { $0.cancel() }
     thumbnailTasks.removeAll()
     thumbnailCache.removeAllObjects()
+    textPreviewCache.removeAllObjects()
+    imagePreviewCache.removeAllObjects()
     appInfos.removeAll()
     items.removeAll()
     selectedTextPreview = nil
@@ -679,19 +812,139 @@ final class LibraryViewModel {
   }
 }
 
-// MARK: - Flow-Inspired Dark SwiftUI View
+// MARK: - Minimal Orbital Dark Theme
 
-private enum LibraryTheme {
-  static let sidebar = Color(red: 0.075, green: 0.075, blue: 0.085)
-  static let canvas = Color(red: 0.10, green: 0.10, blue: 0.115)
-  static let card = Color(red: 0.13, green: 0.13, blue: 0.148)
-  static let border = Color.white.opacity(0.085)
-  static let subtleText = Color.white.opacity(0.52)
-  static let mutedText = Color.white.opacity(0.38)
-  static let selectedFill = Color.white.opacity(0.10)
-  static let hoverFill = Color.white.opacity(0.045)
-  static let accentPill = Color(red: 0.64, green: 0.78, blue: 1.0)
+enum LibraryTheme {
+  static let sidebar = Color(red: 0.043, green: 0.047, blue: 0.066)
+  static let canvas = Color(red: 0.055, green: 0.060, blue: 0.082)
+  static let card = Color(red: 0.082, green: 0.089, blue: 0.120)
+  static let cardElevated = Color(red: 0.108, green: 0.117, blue: 0.156)
+  static let floatingPill = Color(red: 0.075, green: 0.082, blue: 0.114).opacity(0.95)
+  static let border = Color(red: 0.68, green: 0.74, blue: 0.96).opacity(0.11)
+  static let borderStrong = Color(red: 0.68, green: 0.74, blue: 0.96).opacity(0.20)
+  static let subtleText = Color(red: 0.80, green: 0.84, blue: 0.95).opacity(0.62)
+  static let mutedText = Color(red: 0.74, green: 0.79, blue: 0.92).opacity(0.42)
+  static let selectedFill = Color(red: 0.56, green: 0.66, blue: 1.0).opacity(0.15)
+  static let selectedBorder = Color(red: 0.64, green: 0.74, blue: 1.0).opacity(0.32)
+  static let hoverFill = Color(red: 0.66, green: 0.74, blue: 1.0).opacity(0.065)
+  static let accent = Color(red: 0.66, green: 0.76, blue: 1.0)
+  static let ringViolet = Color(red: 0.75, green: 0.66, blue: 0.98)
 }
+
+/// Brand emblem for Orbit: automatically adopts Bunny's bundled `MenuBarIcon` template asset
+/// when present in the app bundle, and falls back to a crisp vector Saturn-rings mark.
+private struct OrbitBrandMark: View {
+  var size: CGFloat = 20
+
+  var body: some View {
+    if let bundled = NSImage(named: NSImage.Name("MenuBarIcon")) {
+      Image(nsImage: bundled)
+        .renderingMode(.template)
+        .resizable()
+        .scaledToFit()
+        .frame(height: size * 0.78)
+        .foregroundStyle(
+          LinearGradient(
+            colors: [.white, LibraryTheme.accent],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+          )
+        )
+    } else {
+      OrbitSaturnGlyph(size: size)
+    }
+  }
+}
+
+/// Pure-SwiftUI vector Saturn-rings mark (zero image allocations, zero animation overhead).
+private struct OrbitSaturnGlyph: View {
+  let size: CGFloat
+
+  var body: some View {
+    ZStack {
+      // Back orbital ring arc
+      Ellipse()
+        .stroke(
+          LinearGradient(
+            colors: [LibraryTheme.accent.opacity(0.85), LibraryTheme.ringViolet.opacity(0.65)],
+            startPoint: .leading,
+            endPoint: .trailing
+          ),
+          lineWidth: max(1.3, size * 0.085)
+        )
+        .frame(width: size * 1.48, height: size * 0.50)
+        .rotationEffect(.degrees(-22))
+
+      // Planet core with subtle cutout rim
+      Circle()
+        .fill(LibraryTheme.sidebar)
+        .frame(width: size * 0.72, height: size * 0.72)
+
+      Circle()
+        .fill(
+          LinearGradient(
+            colors: [.white, LibraryTheme.accent.opacity(0.9)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+          )
+        )
+        .frame(width: size * 0.56, height: size * 0.56)
+
+      // Foreground Saturn ring sweep across the planet
+      Ellipse()
+        .trim(from: 0.04, to: 0.46)
+        .stroke(
+          LinearGradient(
+            colors: [LibraryTheme.accent, .white.opacity(0.95)],
+            startPoint: .leading,
+            endPoint: .trailing
+          ),
+          style: StrokeStyle(lineWidth: max(1.5, size * 0.10), lineCap: .round)
+        )
+        .frame(width: size * 1.48, height: size * 0.50)
+        .rotationEffect(.degrees(-22))
+
+      // Small orbiting moon dot
+      Circle()
+        .fill(LibraryTheme.ringViolet)
+        .frame(width: max(2.6, size * 0.16), height: max(2.6, size * 0.16))
+        .offset(x: size * 0.56, y: -size * 0.28)
+    }
+    .frame(width: size * 1.55, height: size)
+  }
+}
+
+/// Quiet, static deep-space ambient backdrop (zero timers, zero continuous redraws).
+private struct OrbitalCanvasBackdrop: View {
+  var body: some View {
+    ZStack {
+      LibraryTheme.canvas
+      RadialGradient(
+        colors: [
+          LibraryTheme.ringViolet.opacity(0.065),
+          LibraryTheme.accent.opacity(0.03),
+          Color.clear,
+        ],
+        center: UnitPoint(x: 0.88, y: 0.06),
+        startRadius: 20,
+        endRadius: 520
+      )
+      RadialGradient(
+        colors: [
+          LibraryTheme.accent.opacity(0.035),
+          Color.clear,
+        ],
+        center: UnitPoint(x: 0.12, y: 0.92),
+        startRadius: 10,
+        endRadius: 380
+      )
+    }
+    .ignoresSafeArea(.all)
+    .allowsHitTesting(false)
+  }
+}
+
+// MARK: - Root Layout
 
 private struct OrbitLibraryRootView: View {
   @Bindable var model: LibraryViewModel
@@ -700,27 +953,43 @@ private struct OrbitLibraryRootView: View {
     HStack(spacing: 0) {
       LibrarySidebar(model: model)
         .frame(width: 224)
-        .background(LibraryTheme.sidebar)
+        .background(LibraryTheme.sidebar.ignoresSafeArea())
 
       Rectangle()
         .fill(LibraryTheme.border)
         .frame(width: 1)
+        .ignoresSafeArea()
 
-      HStack(alignment: .top, spacing: 20) {
-        LibraryFeedColumn(model: model)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
+      ZStack {
+        OrbitalCanvasBackdrop()
 
-        LibraryRightRail(model: model)
-          .frame(width: 268)
+        Group {
+          if model.activeSection == .settings {
+            OrbitSettingsSectionView(
+              settings: model.settings,
+              onRevealFolder: model.revealInFinder
+            )
+            .padding(.top, 26)
+            .padding(.horizontal, 28)
+            .padding(.bottom, 20)
+          } else {
+            LibrarySplitWorkspace(model: model)
+              .padding(.top, 24)
+              .padding(.horizontal, 24)
+              .padding(.bottom, 20)
+          }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       }
-      .padding(.top, 26)
-      .padding(.horizontal, 26)
-      .padding(.bottom, 20)
-      .background(LibraryTheme.canvas)
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+    .background(LibraryTheme.canvas.ignoresSafeArea())
+    .frame(minWidth: LibraryWindow.minimumContentSize.width, minHeight: LibraryWindow.minimumContentSize.height)
     .preferredColorScheme(.dark)
   }
 }
+
+// MARK: - Sidebar
 
 private struct LibrarySidebar: View {
   @Bindable var model: LibraryViewModel
@@ -728,20 +997,22 @@ private struct LibrarySidebar: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       // Brand header (leaves room for macOS traffic lights)
-      HStack(spacing: 8) {
-        Image(systemName: "circle.dotted")
-          .font(.system(size: 16, weight: .semibold))
-          .foregroundStyle(.white)
+      HStack(spacing: 9) {
+        OrbitBrandMark(size: 19)
         Text("Orbit")
           .font(.system(size: 17, weight: .bold))
           .foregroundStyle(.white)
+          .lineLimit(1)
         Text("Library")
-          .font(.system(size: 11, weight: .semibold))
-          .foregroundStyle(.black)
+          .font(.system(size: 10.5, weight: .semibold))
+          .foregroundStyle(LibraryTheme.accent)
           .padding(.horizontal, 7)
           .padding(.vertical, 2)
-          .background(Capsule().fill(LibraryTheme.accentPill))
-        Spacer()
+          .background(Capsule().fill(LibraryTheme.selectedFill))
+          .overlay(Capsule().stroke(LibraryTheme.selectedBorder, lineWidth: 1))
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
+        Spacer(minLength: 0)
       }
       .padding(.top, 38)
       .padding(.horizontal, 16)
@@ -781,17 +1052,19 @@ private struct LibrarySidebar: View {
         .padding(.bottom, 16)
       }
 
-      Divider().overlay(LibraryTheme.border)
+      Rectangle()
+        .fill(LibraryTheme.border)
+        .frame(height: 1)
 
-      VStack(alignment: .leading, spacing: 4) {
-        footerButton(title: "Secure Text Folder…", symbol: "lock.doc") {
+      VStack(alignment: .leading, spacing: 3) {
+        footerButton(title: "Secure Text Folder…", symbol: "lock.doc", isSelected: false) {
           model.chooseFolder(isImages: false)
         }
-        footerButton(title: "Saved Images Folder…", symbol: "folder.badge.plus") {
+        footerButton(title: "Saved Images Folder…", symbol: "folder.badge.plus", isSelected: false) {
           model.chooseFolder(isImages: true)
         }
-        footerButton(title: "Settings", symbol: "gearshape") {
-          model.onOpenSettings()
+        footerButton(title: "Settings", symbol: "gearshape", isSelected: model.activeSection == .settings) {
+          model.openSettingsSection()
         }
       }
       .padding(.horizontal, 10)
@@ -802,14 +1075,14 @@ private struct LibrarySidebar: View {
   private func sectionTitle(_ text: String) -> some View {
     Text(text)
       .font(.system(size: 10, weight: .semibold))
-      .tracking(0.8)
+      .tracking(0.9)
       .foregroundStyle(LibraryTheme.mutedText)
       .padding(.horizontal, 10)
       .padding(.bottom, 2)
   }
 
   private func sidebarRow(title: String, symbol: String, count: Int?, target: LibraryScope) -> some View {
-    let selected = model.scope == target
+    let selected = model.activeSection == .library && model.scope == target
     return Button {
       model.selectScope(target)
     } label: {
@@ -817,16 +1090,18 @@ private struct LibrarySidebar: View {
         Image(systemName: symbol)
           .font(.system(size: 13))
           .frame(width: 16)
-          .foregroundStyle(selected ? .white : LibraryTheme.subtleText)
+          .foregroundStyle(selected ? LibraryTheme.accent : LibraryTheme.subtleText)
         Text(title)
           .font(.system(size: 13, weight: selected ? .semibold : .regular))
           .foregroundStyle(selected ? .white : Color.white.opacity(0.82))
           .lineLimit(1)
-        Spacer()
+          .truncationMode(.tail)
+        Spacer(minLength: 4)
         if let count, count > 0 {
           Text("\(count)")
             .font(.system(size: 11, design: .monospaced))
-            .foregroundStyle(LibraryTheme.mutedText)
+            .foregroundStyle(selected ? LibraryTheme.accent : LibraryTheme.mutedText)
+            .fixedSize(horizontal: true, vertical: false)
         }
       }
       .padding(.horizontal, 10)
@@ -835,6 +1110,10 @@ private struct LibrarySidebar: View {
         RoundedRectangle(cornerRadius: 8, style: .continuous)
           .fill(selected ? LibraryTheme.selectedFill : .clear)
       )
+      .overlay(
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .stroke(selected ? LibraryTheme.selectedBorder : .clear, lineWidth: 1)
+      )
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
@@ -842,7 +1121,7 @@ private struct LibrarySidebar: View {
 
   private func appSidebarRow(bucket: LibraryAppBucket) -> some View {
     let target = LibraryScope.app(bucket.bundleID)
-    let selected = model.scope == target
+    let selected = model.activeSection == .library && model.scope == target
     let info = model.appInfos[bucket.bundleID]
     return Button {
       model.selectScope(target)
@@ -862,10 +1141,12 @@ private struct LibrarySidebar: View {
           .font(.system(size: 13, weight: selected ? .semibold : .regular))
           .foregroundStyle(selected ? .white : Color.white.opacity(0.82))
           .lineLimit(1)
-        Spacer()
+          .truncationMode(.tail)
+        Spacer(minLength: 4)
         Text("\(bucket.count)")
           .font(.system(size: 11, design: .monospaced))
-          .foregroundStyle(LibraryTheme.mutedText)
+          .foregroundStyle(selected ? LibraryTheme.accent : LibraryTheme.mutedText)
+          .fixedSize(horizontal: true, vertical: false)
       }
       .padding(.horizontal, 10)
       .padding(.vertical, 6)
@@ -873,62 +1154,162 @@ private struct LibrarySidebar: View {
         RoundedRectangle(cornerRadius: 8, style: .continuous)
           .fill(selected ? LibraryTheme.selectedFill : .clear)
       )
+      .overlay(
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .stroke(selected ? LibraryTheme.selectedBorder : .clear, lineWidth: 1)
+      )
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
   }
 
-  private func footerButton(title: String, symbol: String, action: @escaping () -> Void) -> some View {
+  private func footerButton(title: String, symbol: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       HStack(spacing: 9) {
         Image(systemName: symbol)
           .font(.system(size: 13))
           .frame(width: 16)
-          .foregroundStyle(LibraryTheme.subtleText)
+          .foregroundStyle(isSelected ? LibraryTheme.accent : LibraryTheme.subtleText)
         Text(title)
-          .font(.system(size: 12.5))
-          .foregroundStyle(Color.white.opacity(0.78))
+          .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+          .foregroundStyle(isSelected ? .white : Color.white.opacity(0.78))
           .lineLimit(1)
-        Spacer()
+          .truncationMode(.tail)
+        Spacer(minLength: 0)
       }
       .padding(.horizontal, 10)
-      .padding(.vertical, 6)
+      .padding(.vertical, 6.5)
+      .background(
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .fill(isSelected ? LibraryTheme.selectedFill : .clear)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .stroke(isSelected ? LibraryTheme.selectedBorder : .clear, lineWidth: 1)
+      )
       .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
   }
 }
 
-private struct LibraryFeedColumn: View {
+// MARK: - 50/50 Split Workspace
+
+private struct LibrarySplitWorkspace: View {
   @Bindable var model: LibraryViewModel
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
-      // Header + actions
+      // Top header bar with inline orbital stats strip
       HStack(alignment: .center, spacing: 12) {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 4) {
           Text(model.scopeHeading)
             .font(.system(size: 23, weight: .semibold))
             .foregroundStyle(.white)
-          Text("Browse by category or app, or save clips directly to disk")
-            .font(.system(size: 12.5))
-            .foregroundStyle(LibraryTheme.subtleText)
+            .lineLimit(1)
+
+          HStack(spacing: 12) {
+            statBadge(value: "\(model.stats?.totalItems ?? 0)", label: "clips")
+            statDot
+            statBadge(value: "\(model.stats?.todayItems ?? 0)", label: "today")
+            statDot
+            statBadge(value: "\(model.stats?.pinnedItems ?? 0)", label: "pinned")
+            if let bytes = model.stats?.storageBytes {
+              statDot
+              statBadge(
+                value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file),
+                label: "on disk"
+              )
+            }
+          }
         }
-        Spacer()
+
+        Spacer(minLength: 12)
+
         Button {
           Task { _ = await model.exportCurrentViewToSecureText() }
         } label: {
           Label("Export .txt", systemImage: "lock.doc")
             .font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 11)
-            .padding(.vertical, 6)
+            .foregroundStyle(.white.opacity(0.92))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(LibraryTheme.card))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(LibraryTheme.borderStrong, lineWidth: 1))
         }
         .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
         .help("Export all loaded text clips in this view into a 0600 secure .txt file")
       }
 
+      // Status toast banner
+      if let banner = model.statusBanner {
+        HStack(spacing: 10) {
+          Image(systemName: banner.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+            .foregroundStyle(banner.isError ? .orange : .green)
+          Text(banner.message)
+            .font(.system(size: 12.5))
+            .foregroundStyle(.white)
+            .lineLimit(1)
+          Spacer()
+          if let url = banner.revealURL {
+            Button("Reveal in Finder") {
+              model.revealInFinder(url)
+            }
+            .font(.system(size: 12, weight: .medium))
+            .buttonStyle(.plain)
+            .foregroundStyle(LibraryTheme.accent)
+          }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(LibraryTheme.cardElevated))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(LibraryTheme.borderStrong, lineWidth: 1))
+      }
+
+      // True 50/50 split: left half = copied feed, right half = spacious hover preview
+      GeometryReader { geo in
+        let gutter: CGFloat = 18
+        let halfWidth = max(320, floor((geo.size.width - gutter) / 2))
+        HStack(alignment: .top, spacing: gutter) {
+          LibraryFeedColumn(model: model)
+            .frame(width: halfWidth, height: geo.size.height, alignment: .topLeading)
+
+          LibraryPreviewPane(model: model)
+            .frame(width: max(320, geo.size.width - halfWidth - gutter), height: geo.size.height, alignment: .topLeading)
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+  }
+
+  private func statBadge(value: String, label: String) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 4) {
+      Text(value)
+        .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
+        .foregroundStyle(.white.opacity(0.9))
+      Text(label)
+        .font(.system(size: 12))
+        .foregroundStyle(LibraryTheme.subtleText)
+    }
+    .lineLimit(1)
+    .fixedSize(horizontal: true, vertical: false)
+  }
+
+  private var statDot: some View {
+    Circle()
+      .fill(LibraryTheme.mutedText)
+      .frame(width: 2.5, height: 2.5)
+  }
+}
+
+// MARK: - Left 50%: Search & Chronological Feed
+
+private struct LibraryFeedColumn: View {
+  @Bindable var model: LibraryViewModel
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
       // Search input
       HStack(spacing: 8) {
         Image(systemName: "magnifyingglass")
@@ -956,31 +1337,6 @@ private struct LibraryFeedColumn: View {
       .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(LibraryTheme.card))
       .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
 
-      // Status toast banner
-      if let banner = model.statusBanner {
-        HStack(spacing: 10) {
-          Image(systemName: banner.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-            .foregroundStyle(banner.isError ? .orange : .green)
-          Text(banner.message)
-            .font(.system(size: 12.5))
-            .foregroundStyle(.white)
-            .lineLimit(1)
-          Spacer()
-          if let url = banner.revealURL {
-            Button("Reveal in Finder") {
-              model.revealInFinder(url)
-            }
-            .font(.system(size: 12, weight: .medium))
-            .buttonStyle(.plain)
-            .foregroundStyle(LibraryTheme.accentPill)
-          }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(LibraryTheme.card))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
-      }
-
       // Chronological grouped feed
       if model.isLoadingPage && model.items.isEmpty {
         Spacer()
@@ -992,10 +1348,9 @@ private struct LibraryFeedColumn: View {
         Spacer()
       } else if model.items.isEmpty {
         Spacer()
-        VStack(spacing: 8) {
-          Image(systemName: "tray")
-            .font(.system(size: 26))
-            .foregroundStyle(LibraryTheme.mutedText)
+        VStack(spacing: 10) {
+          OrbitSaturnGlyph(size: 28)
+            .opacity(0.5)
           Text("No saved clips in this view")
             .font(.system(size: 14, weight: .medium))
             .foregroundStyle(LibraryTheme.subtleText)
@@ -1004,12 +1359,12 @@ private struct LibraryFeedColumn: View {
         Spacer()
       } else {
         ScrollView {
-          LazyVStack(alignment: .leading, spacing: 20) {
+          LazyVStack(alignment: .leading, spacing: 18) {
             ForEach(model.groupedItems) { group in
-              VStack(alignment: .leading, spacing: 8) {
+              VStack(alignment: .leading, spacing: 7) {
                 Text(group.title)
-                  .font(.system(size: 11, weight: .semibold))
-                  .tracking(0.9)
+                  .font(.system(size: 10.5, weight: .semibold))
+                  .tracking(1.0)
                   .foregroundStyle(LibraryTheme.mutedText)
                   .padding(.leading, 4)
 
@@ -1026,6 +1381,7 @@ private struct LibraryFeedColumn: View {
                 }
                 .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LibraryTheme.card))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
               }
             }
 
@@ -1040,11 +1396,11 @@ private struct LibraryFeedColumn: View {
                   } else {
                     Text("Load more clips")
                       .font(.system(size: 12.5, weight: .medium))
-                      .foregroundStyle(.white.opacity(0.85))
+                      .foregroundStyle(.white.opacity(0.88))
                       .padding(.horizontal, 14)
                       .padding(.vertical, 7)
                       .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(LibraryTheme.card))
-                      .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
+                      .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(LibraryTheme.borderStrong, lineWidth: 1))
                   }
                 }
                 .buttonStyle(.plain)
@@ -1070,341 +1426,461 @@ private struct LibraryFeedRow: View {
   var body: some View {
     let _ = model.thumbnailSignal
     let category = LibraryCategory.classify(item)
-    HStack(alignment: .top, spacing: 14) {
-      // Flow-style left timestamp column
+    HStack(alignment: .top, spacing: 12) {
+      // Compact single-line timestamp
       Text(item.lastCopiedAt.formatted(date: .omitted, time: .shortened).lowercased())
-        .font(.system(size: 12, design: .monospaced))
-        .foregroundStyle(LibraryTheme.subtleText)
-        .frame(width: 62, alignment: .leading)
+        .font(.system(size: 11.5, design: .monospaced))
+        .foregroundStyle(isSelected ? LibraryTheme.accent : LibraryTheme.subtleText)
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(width: 56, alignment: .leading)
         .padding(.top, 2)
 
-      // Content preview (image thumbnail or 2-3 line readable text)
+      // Full-width content (actions float as an overlay so content never gets squeezed)
       VStack(alignment: .leading, spacing: 6) {
         if item.panel == .images {
-          HStack(spacing: 10) {
+          HStack(alignment: .center, spacing: 11) {
             if let thumb = model.thumbnail(for: item) {
               Image(nsImage: thumb)
                 .resizable()
                 .scaledToFill()
-                .frame(width: 72, height: 52)
+                .frame(width: 74, height: 50)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(LibraryTheme.borderStrong, lineWidth: 1))
             } else {
               RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(Color.white.opacity(0.06))
-                .frame(width: 72, height: 52)
+                .fill(LibraryTheme.cardElevated)
+                .frame(width: 74, height: 50)
                 .overlay(Image(systemName: "photo").foregroundStyle(LibraryTheme.mutedText))
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 4) {
               Text(item.title)
-                .font(.system(size: 13.5, weight: .medium))
-                .foregroundStyle(.white.opacity(0.92))
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.white.opacity(0.94))
                 .lineLimit(2)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
               metadataLine(category: category)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
           }
         } else {
           Text(item.title.trimmingCharacters(in: .whitespacesAndNewlines))
             .font(.system(size: 13.5))
-            .foregroundStyle(.white.opacity(0.92))
-            .lineLimit(3)
-            .fixedSize(horizontal: false, vertical: true)
+            .foregroundStyle(.white.opacity(0.93))
+            .lineLimit(2)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
           metadataLine(category: category)
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-
-      // Flow-style right hover action icons
-      HStack(spacing: 6) {
-        rowActionButton(symbol: "doc.on.doc", help: "Copy to clipboard") {
-          model.copy(item)
-        }
-        rowActionButton(
-          symbol: item.panel == .images ? "square.and.arrow.down" : "lock.doc",
-          help: item.panel == .images ? "Save image to folder" : "Save text to secure .txt"
-        ) {
-          Task {
-            if item.panel == .images {
-              _ = await model.saveImageToFolder(item)
-            } else {
-              _ = await model.saveTextToSecureFolder(item)
-            }
-          }
-        }
-        rowActionButton(symbol: item.isPinned ? "pin.fill" : "pin", help: item.isPinned ? "Unpin" : "Pin") {
-          model.togglePin(item)
-        }
-        Menu {
-          Button("Copy") { model.copy(item) }
-          if item.panel == .text {
-            Button("Copy as Plain Text") { model.copy(item, plainText: true) }
-            Divider()
-            Button("Save to Secure .txt Folder") { Task { _ = await model.saveTextToSecureFolder(item) } }
-            Button("Save Text As…") { model.saveTextAs(item) }
-          } else {
-            Divider()
-            Button("Save Image to Default Folder") { Task { _ = await model.saveImageToFolder(item) } }
-            Button("Save Image As…") { model.saveImageAs(item) }
-          }
-          Divider()
-          Button(item.isPinned ? "Unpin" : "Pin") { model.togglePin(item) }
-          Button("Delete", role: .destructive) { model.delete(item) }
-        } label: {
-          Image(systemName: "ellipsis")
-            .font(.system(size: 13))
-            .foregroundStyle(LibraryTheme.subtleText)
-            .frame(width: 26, height: 26)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-      }
-      .opacity(hovered || isSelected ? 1 : 0.0)
     }
     .padding(.horizontal, 14)
-    .padding(.vertical, 12)
+    .padding(.vertical, 11)
     .background(isSelected ? LibraryTheme.selectedFill : (hovered ? LibraryTheme.hoverFill : .clear))
+    .overlay(alignment: .leading) {
+      if isSelected {
+        Rectangle()
+          .fill(LibraryTheme.accent)
+          .frame(width: 2.5)
+      }
+    }
+    .overlay(alignment: .bottomTrailing) {
+      if hovered || isSelected {
+        floatingActions
+          .padding(.bottom, 7)
+          .padding(.trailing, 10)
+      }
+    }
     .contentShape(Rectangle())
-    .onHover { hovered = $0 }
-    .onTapGesture { model.selectItem(item) }
+    .onHover { isHovering in
+      hovered = isHovering
+      if isHovering {
+        model.hoverItem(item)
+      }
+    }
+    .onTapGesture {
+      model.selectItem(item)
+    }
+  }
+
+  private var floatingActions: some View {
+    HStack(spacing: 4) {
+      rowActionButton(symbol: "doc.on.doc", help: "Copy to clipboard") {
+        model.copy(item)
+      }
+      rowActionButton(
+        symbol: item.panel == .images ? "square.and.arrow.down" : "lock.doc",
+        help: item.panel == .images ? "Save image to folder" : "Save text to secure .txt"
+      ) {
+        Task {
+          if item.panel == .images {
+            _ = await model.saveImageToFolder(item)
+          } else {
+            _ = await model.saveTextToSecureFolder(item)
+          }
+        }
+      }
+      rowActionButton(symbol: item.isPinned ? "pin.fill" : "pin", help: item.isPinned ? "Unpin" : "Pin") {
+        model.togglePin(item)
+      }
+      Menu {
+        Button("Copy") { model.copy(item) }
+        if item.panel == .text {
+          Button("Copy as Plain Text") { model.copy(item, plainText: true) }
+          Divider()
+          Button("Save to Secure .txt Folder") { Task { _ = await model.saveTextToSecureFolder(item) } }
+          Button("Save Text As…") { model.saveTextAs(item) }
+        } else {
+          Divider()
+          Button("Save Image to Default Folder") { Task { _ = await model.saveImageToFolder(item) } }
+          Button("Save Image As…") { model.saveImageAs(item) }
+        }
+        Divider()
+        Button(item.isPinned ? "Unpin" : "Pin") { model.togglePin(item) }
+        Button("Delete", role: .destructive) { model.delete(item) }
+      } label: {
+        Image(systemName: "ellipsis")
+          .font(.system(size: 12))
+          .foregroundStyle(LibraryTheme.subtleText)
+          .frame(width: 24, height: 24)
+      }
+      .menuStyle(.borderlessButton)
+      .menuIndicator(.hidden)
+      .fixedSize()
+    }
+    .padding(.horizontal, 5)
+    .padding(.vertical, 3)
+    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(LibraryTheme.floatingPill))
+    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(LibraryTheme.borderStrong, lineWidth: 1))
   }
 
   private func metadataLine(category: LibraryCategory) -> some View {
-    HStack(spacing: 8) {
+    HStack(spacing: 7) {
       if let bundleID = item.sourceApp {
         HStack(spacing: 4) {
           if let icon = model.appInfos[bundleID]?.icon {
-            Image(nsImage: icon).resizable().frame(width: 12, height: 12)
+            Image(nsImage: icon)
+              .resizable()
+              .frame(width: 12, height: 12)
           }
           Text(model.appDisplayName(for: bundleID))
             .font(.system(size: 11))
             .foregroundStyle(LibraryTheme.mutedText)
+            .lineLimit(1)
+            .truncationMode(.tail)
         }
+        .layoutPriority(1)
       }
       Text(category.displayName)
         .font(.system(size: 10.5, weight: .medium))
         .foregroundStyle(LibraryTheme.subtleText)
-        .padding(.horizontal, 6)
+        .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+        .padding(.horizontal, 6.5)
         .padding(.vertical, 1.5)
         .background(Capsule().fill(Color.white.opacity(0.06)))
       if item.isPinned {
         Image(systemName: "pin.fill")
           .font(.system(size: 9.5))
-          .foregroundStyle(LibraryTheme.accentPill)
+          .foregroundStyle(LibraryTheme.accent)
       }
+      Spacer(minLength: 0)
     }
   }
 
   private func rowActionButton(symbol: String, help: String, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       Image(systemName: symbol)
-        .font(.system(size: 13))
-        .foregroundStyle(.white.opacity(0.78))
-        .frame(width: 26, height: 26)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.white.opacity(0.06)))
+        .font(.system(size: 12))
+        .foregroundStyle(.white.opacity(0.84))
+        .frame(width: 24, height: 24)
+        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.white.opacity(0.05)))
     }
     .buttonStyle(.plain)
     .help(help)
   }
 }
 
-private struct LibraryRightRail: View {
+// MARK: - Right 50%: Live Hover Preview Pane
+
+private struct LibraryPreviewPane: View {
   @Bindable var model: LibraryViewModel
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      // Flow-style editorial stats card
-      VStack(alignment: .leading, spacing: 12) {
-        statRow(value: "\(model.stats?.totalItems ?? 0)", label: "saved clips")
-        statRow(value: "\(model.stats?.todayItems ?? 0)", label: "copied today")
-        statRow(value: "\(model.stats?.pinnedItems ?? 0)", label: "pinned")
-        if let bytes = model.stats?.storageBytes {
-          statRow(
-            value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file),
-            label: "stored on disk"
-          )
-        }
-      }
-      .padding(16)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LibraryTheme.card))
-      .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
-
-      // Inspector card (selected clip) OR Quick Export Folders card
-      if let selected = model.selectedItem {
-        inspectorCard(for: selected)
+    VStack(alignment: .leading, spacing: 0) {
+      if let item = model.selectedItem {
+        previewContent(for: item)
       } else {
-        exportFoldersCard
+        emptyPreviewState
       }
-
-      Spacer(minLength: 0)
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(LibraryTheme.card))
+    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
+    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
   }
 
-  private func statRow(value: String, label: String) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: 8) {
-      Text(value)
-        .font(.system(size: 21, weight: .regular, design: .serif))
-        .foregroundStyle(.white)
-      Text(label)
-        .font(.system(size: 12.5))
-        .foregroundStyle(LibraryTheme.subtleText)
-    }
-  }
-
-  private func inspectorCard(for item: ItemSummary) -> some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack {
-        Text(item.panel == .images ? "Image Preview" : "Text Preview")
-          .font(.system(size: 13, weight: .semibold))
-          .foregroundStyle(.white)
-        Spacer()
-        Button {
-          model.selectItem(nil)
-        } label: {
-          Image(systemName: "xmark")
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(LibraryTheme.subtleText)
+  private func previewContent(for item: ItemSummary) -> some View {
+    let category = LibraryCategory.classify(item)
+    return VStack(alignment: .leading, spacing: 0) {
+      // Preview header bar
+      HStack(spacing: 10) {
+        HStack(spacing: 7) {
+          Circle()
+            .fill(LibraryTheme.accent)
+            .frame(width: 6, height: 6)
+          Text(item.panel == .images ? "Image Preview" : "Text Preview")
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.white)
+          Text(category.displayName)
+            .font(.system(size: 10.5, weight: .medium))
+            .foregroundStyle(LibraryTheme.accent)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(LibraryTheme.selectedFill))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
         }
-        .buttonStyle(.plain)
-      }
 
-      if model.isLoadingDetail {
-        ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 100)
-      } else if let image = model.selectedImagePreview {
-        Image(nsImage: image)
-          .resizable()
-          .scaledToFit()
-          .frame(maxWidth: .infinity, maxHeight: 200)
-          .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-      } else if let text = model.selectedTextPreview {
-        ScrollView {
-          Text(text)
-            .font(.system(size: 12.5))
-            .foregroundStyle(.white.opacity(0.9))
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .frame(maxHeight: 210)
-      }
+        Spacer(minLength: 8)
 
-      Divider().overlay(LibraryTheme.border)
-
-      VStack(alignment: .leading, spacing: 4) {
-        if let app = item.sourceApp {
-          metaLine("App", model.appDisplayName(for: app))
-        }
-        metaLine("Category", LibraryCategory.classify(item).displayName)
-        metaLine("Copied", item.lastCopiedAt.formatted(date: .abbreviated, time: .shortened))
-        metaLine("Copies", "\(item.numberOfCopies)")
-      }
-
-      VStack(spacing: 8) {
-        Button {
-          Task {
-            if item.panel == .images {
-              _ = await model.saveImageToFolder(item)
-            } else {
-              _ = await model.saveTextToSecureFolder(item)
+        if let bundleID = item.sourceApp {
+          HStack(spacing: 5) {
+            if let icon = model.appInfos[bundleID]?.icon {
+              Image(nsImage: icon).resizable().frame(width: 14, height: 14)
             }
+            Text(model.appDisplayName(for: bundleID))
+              .font(.system(size: 12))
+              .foregroundStyle(LibraryTheme.subtleText)
+              .lineLimit(1)
           }
-        } label: {
-          Label(
-            item.panel == .images ? "Save Image" : "Save Secure .txt",
-            systemImage: item.panel == .images ? "square.and.arrow.down" : "lock.doc"
-          )
-          .font(.system(size: 12.5, weight: .semibold))
-          .foregroundStyle(.black)
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 8)
-          .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.white))
         }
-        .buttonStyle(.plain)
+      }
+      .padding(.horizontal, 18)
+      .padding(.vertical, 14)
+
+      Rectangle().fill(LibraryTheme.border).frame(height: 1)
+
+      // Spacious preview body (expands to fill full available height)
+      ZStack {
+        if model.isLoadingDetail && model.selectedTextPreview == nil && model.selectedImagePreview == nil {
+          ProgressView()
+            .controlSize(.small)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if item.panel == .images {
+          if let image = model.selectedImagePreview {
+            Image(nsImage: image)
+              .resizable()
+              .scaledToFit()
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
+              .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+              .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                  .stroke(LibraryTheme.borderStrong, lineWidth: 1)
+              )
+              .padding(18)
+              .transition(.opacity)
+          } else {
+            VStack(spacing: 8) {
+              ProgressView().controlSize(.small)
+              Text("Loading image…")
+                .font(.system(size: 12))
+                .foregroundStyle(LibraryTheme.mutedText)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+          }
+        } else {
+          ScrollView {
+            Text(model.selectedTextPreview ?? item.title)
+              .font(
+                category == .code
+                  ? .system(size: 13, design: .monospaced)
+                  : .system(size: 13.5)
+              )
+              .lineSpacing(4)
+              .foregroundStyle(.white.opacity(0.92))
+              .textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .padding(18)
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .transition(.opacity)
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .animation(.easeOut(duration: 0.14), value: model.selectedID)
+
+      Rectangle().fill(LibraryTheme.border).frame(height: 1)
+
+      // Metadata + primary export actions + quick destination strip
+      VStack(alignment: .leading, spacing: 12) {
+        HStack(spacing: 16) {
+          metaChip(label: "Copied", value: item.lastCopiedAt.formatted(date: .abbreviated, time: .shortened))
+          metaChip(label: "Copies", value: "\(item.numberOfCopies)")
+          if item.panel == .text, let text = model.selectedTextPreview {
+            metaChip(label: "Length", value: "\(text.count) chars")
+          }
+          Spacer(minLength: 0)
+        }
 
         HStack(spacing: 8) {
-          Button("Save As…") {
-            if item.panel == .images { model.saveImageAs(item) } else { model.saveTextAs(item) }
+          Button {
+            Task {
+              if item.panel == .images {
+                _ = await model.saveImageToFolder(item)
+              } else {
+                _ = await model.saveTextToSecureFolder(item)
+              }
+            }
+          } label: {
+            Label(
+              item.panel == .images ? "Save Image" : "Save Secure .txt",
+              systemImage: item.panel == .images ? "square.and.arrow.down" : "lock.doc"
+            )
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(Color(red: 0.05, green: 0.06, blue: 0.09))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8.5)
+            .background(
+              RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(
+                  LinearGradient(
+                    colors: [.white, Color(red: 0.88, green: 0.92, blue: 1.0)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                  )
+                )
+            )
           }
-          .font(.system(size: 12, weight: .medium))
-          .frame(maxWidth: .infinity)
-          .padding(.vertical, 6)
-          .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.08)))
           .buttonStyle(.plain)
 
-          Button("Copy") { model.copy(item) }
-            .font(.system(size: 12, weight: .medium))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.white.opacity(0.08)))
+          secondaryActionButton("Save As…") {
+            if item.panel == .images { model.saveImageAs(item) } else { model.saveTextAs(item) }
+          }
+          secondaryActionButton("Copy") {
+            model.copy(item)
+          }
+          if item.panel == .text {
+            secondaryActionButton("Plain Text") {
+              model.copy(item, plainText: true)
+            }
+          }
+        }
+
+        // Compact quick-save folder bar
+        let isImages = item.panel == .images
+        let folderURL = isImages
+          ? model.settings.resolvedImageExportDirectory
+          : ClipboardExporter.ownedSecureDirectory(for: model.settings.resolvedSecureTextExportDirectory)
+        HStack(spacing: 8) {
+          Image(systemName: isImages ? "photo.on.rectangle" : "lock.shield")
+            .font(.system(size: 11))
+            .foregroundStyle(LibraryTheme.mutedText)
+          Text((folderURL.path as NSString).abbreviatingWithTildeInPath)
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(LibraryTheme.mutedText)
+            .lineLimit(1)
+            .truncationMode(.middle)
+          Spacer(minLength: 4)
+          Button("Change…") { model.chooseFolder(isImages: isImages) }
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(LibraryTheme.accent)
+            .buttonStyle(.plain)
+          Button("Reveal") { model.revealInFinder(folderURL) }
+            .font(.system(size: 11))
+            .foregroundStyle(LibraryTheme.subtleText)
             .buttonStyle(.plain)
         }
       }
+      .padding(.horizontal, 18)
+      .padding(.vertical, 14)
+      .background(LibraryTheme.sidebar.opacity(0.45))
     }
-    .padding(16)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LibraryTheme.card))
-    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
   }
 
-  private var exportFoldersCard: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text("Quick Save Destinations")
-        .font(.system(size: 13, weight: .semibold))
-        .foregroundStyle(.white)
-
-      folderBlock(
-        title: "Secure .txt (0600, no Spotlight)",
-        url: model.settings.resolvedSecureTextExportDirectory,
-        isImages: false
-      )
-
-      Divider().overlay(LibraryTheme.border)
-
-      folderBlock(
-        title: "Saved Images",
-        url: model.settings.resolvedImageExportDirectory,
-        isImages: true
-      )
-    }
-    .padding(16)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LibraryTheme.card))
-    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
-  }
-
-  private func folderBlock(title: String, url: URL, isImages: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 5) {
-      Text(title)
-        .font(.system(size: 11.5, weight: .medium))
-        .foregroundStyle(LibraryTheme.subtleText)
-      Text((url.path as NSString).abbreviatingWithTildeInPath)
-        .font(.system(size: 11.5, design: .monospaced))
-        .foregroundStyle(.white.opacity(0.85))
-        .lineLimit(2)
-        .truncationMode(.middle)
-      HStack(spacing: 10) {
-        Button("Change…") { model.chooseFolder(isImages: isImages) }
-          .font(.system(size: 11.5, weight: .medium))
-          .foregroundStyle(LibraryTheme.accentPill)
-          .buttonStyle(.plain)
-        Button("Reveal") { model.revealInFinder(url) }
-          .font(.system(size: 11.5))
+  private var emptyPreviewState: some View {
+    VStack(spacing: 18) {
+      Spacer()
+      OrbitSaturnGlyph(size: 40)
+        .opacity(0.65)
+      VStack(spacing: 5) {
+        Text("Hover any clip to preview")
+          .font(.system(size: 15, weight: .semibold))
+          .foregroundStyle(.white.opacity(0.88))
+        Text("Full text, high-resolution images, and one-click secure exports appear here")
+          .font(.system(size: 12.5))
           .foregroundStyle(LibraryTheme.subtleText)
-          .buttonStyle(.plain)
+          .multilineTextAlignment(.center)
+          .frame(maxWidth: 320)
       }
+      Spacer()
+      Rectangle().fill(LibraryTheme.border).frame(height: 1)
+      VStack(alignment: .leading, spacing: 10) {
+        folderStrip(
+          title: "Secure .txt (0600)",
+          url: ClipboardExporter.ownedSecureDirectory(for: model.settings.resolvedSecureTextExportDirectory),
+          isImages: false
+        )
+        folderStrip(
+          title: "Saved Images",
+          url: model.settings.resolvedImageExportDirectory,
+          isImages: true
+        )
+      }
+      .padding(18)
+      .background(LibraryTheme.sidebar.opacity(0.45))
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
-  private func metaLine(_ label: String, _ value: String) -> some View {
-    HStack {
+  private func metaChip(label: String, value: String) -> some View {
+    HStack(spacing: 5) {
       Text(label)
         .font(.system(size: 11))
         .foregroundStyle(LibraryTheme.mutedText)
-      Spacer()
       Text(value)
-        .font(.system(size: 11))
-        .foregroundStyle(.white.opacity(0.85))
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(.white.opacity(0.86))
+    }
+    .lineLimit(1)
+    .fixedSize(horizontal: true, vertical: false)
+  }
+
+  private func secondaryActionButton(_ title: String, action: @escaping () -> Void) -> some View {
+    Button(title, action: action)
+      .font(.system(size: 12, weight: .medium))
+      .foregroundStyle(.white.opacity(0.9))
+      .padding(.horizontal, 12)
+      .padding(.vertical, 8.5)
+      .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(LibraryTheme.cardElevated))
+      .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
+      .buttonStyle(.plain)
+      .fixedSize(horizontal: true, vertical: false)
+  }
+
+  private func folderStrip(title: String, url: URL, isImages: Bool) -> some View {
+    HStack(spacing: 8) {
+      Text(title)
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(LibraryTheme.subtleText)
         .lineLimit(1)
+        .fixedSize(horizontal: true, vertical: false)
+      Text((url.path as NSString).abbreviatingWithTildeInPath)
+        .font(.system(size: 11.5, design: .monospaced))
+        .foregroundStyle(.white.opacity(0.82))
+        .lineLimit(1)
+        .truncationMode(.middle)
+      Spacer(minLength: 4)
+      Button("Change…") { model.chooseFolder(isImages: isImages) }
+        .font(.system(size: 11.5, weight: .medium))
+        .foregroundStyle(LibraryTheme.accent)
+        .buttonStyle(.plain)
+      Button("Reveal") { model.revealInFinder(url) }
+        .font(.system(size: 11.5))
+        .foregroundStyle(LibraryTheme.subtleText)
+        .buttonStyle(.plain)
     }
   }
 }

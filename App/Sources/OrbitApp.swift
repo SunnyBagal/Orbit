@@ -291,11 +291,25 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc private func showLibrary() {
+    openLibrary(section: .library)
+  }
+
+  @objc private func showSettings() {
+    if store != nil {
+      openLibrary(section: .settings)
+    } else {
+      if isOpen { close() }
+      settingsWindow.show(settings: settings)
+    }
+  }
+
+  private func openLibrary(section: LibrarySection) {
     guard let store else { return }
     if isOpen { close() }
     libraryWindow.show(
       store: store,
       settings: settings,
+      section: section,
       onCopy: { [weak self] id, plainText in
         guard let self, let store = self.store else { return }
         if Paster.copy(id, plainText: plainText, store: store) {
@@ -311,9 +325,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     )
   }
 
-  @objc private func showSettings() {
-    if isOpen { close() }
-    settingsWindow.show(settings: settings)
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    guard store != nil, benchStore == nil else { return false }
+    openLibrary(section: .library)
+    return true
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
