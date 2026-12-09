@@ -73,8 +73,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       startRetentionCheck(arguments)
       return
     }
-    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    item.button?.image = NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: "Orbit")
+    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    item.button?.image = BrandIcons.menuBar(accessibilityDescription: "Orbit")
+      ?? NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: "Orbit")
     let menu = NSMenu()
     let libraryItem = menu.addItem(withTitle: "Open Orbit Library…", action: #selector(showLibrary), keyEquivalent: "o")
     libraryItem.target = self

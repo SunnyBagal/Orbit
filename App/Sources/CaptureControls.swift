@@ -156,9 +156,11 @@ final class CaptureControls: NSObject {
     let paused = controller.isPaused
     onPausedChange?(paused)
     if let button = statusItem?.button {
-      let symbol = paused ? "pause.circle" : "circle.dotted"
       let description = paused ? "Orbit (Paused)" : "Orbit"
-      button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: description)
+      button.image = paused
+        ? NSImage(systemSymbolName: "pause.circle", accessibilityDescription: description)
+        : BrandIcons.menuBar(accessibilityDescription: description)
+          ?? NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: description)
       button.toolTip = paused ? "Orbit — Capture Paused" : "Orbit"
     }
     rebuildNotchIndicators()
