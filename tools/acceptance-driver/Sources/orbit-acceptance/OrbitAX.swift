@@ -103,13 +103,27 @@ enum OrbitAX {
     return count
   }
 
-  /// Whether any of Orbit's windows, other than the panels and the pill, holds a button
-  /// (an alert or explanation). Roles only.
+  /// Whether any of Orbit's windows, other than the panels and short auxiliary windows,
+  /// holds a button (an alert or explanation). Roles only.
   static func hasButtonOutsidePanels(_ pid: pid_t) -> Bool {
-    let others = windows(pid).filter { window in
+    let allWindows = windows(pid)
+    let frames = allWindows.compactMap(frame)
+    let panelFrames = frames.filter(PanelFrames.isPanelFrame).sorted { $0.minX < $1.minX }
+    let matchedPanels: [CGRect] = if panelFrames.count == 2,
+                                     abs(panelFrames[0].minY - panelFrames[1].minY) <= PanelFrames.tolerance,
+                                     abs(panelFrames[0].height - panelFrames[1].height) <= PanelFrames.tolerance,
+                                     panelFrames[1].minX >= panelFrames[0].maxX - PanelFrames.tolerance {
+      panelFrames
+    } else {
+      []
+    }
+    let others = allWindows.filter { window in
       guard let frame = frame(window) else { return false }
-      let panel = abs(frame.width - 440) <= 4 && abs(frame.height - 360) <= 4
-      return !panel && frame.height > 40  // not a panel, the pill or a hover window
+      let isPanel = matchedPanels.contains {
+        abs($0.minX - frame.minX) <= 1 && abs($0.minY - frame.minY) <= 1
+          && abs($0.width - frame.width) <= 1 && abs($0.height - frame.height) <= 1
+      } || PanelFrames.isPanelFrame(frame)
+      return !isPanel && frame.height > 40  // not a panel, pill, or notch hover window
     }
     var found = false
     walk(others) { _, role in

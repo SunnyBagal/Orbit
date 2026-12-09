@@ -19,6 +19,37 @@ struct GeometryTests {
     #expect(PanelFrames.find(in: Array(windows.dropFirst()), statusLayer: 25) == nil)
   }
 
+  @Test("Finds 720 pt flush panels and clamped short-screen heights while ignoring the side preview")
+  func findsFlushAndClampedPanels() {
+    let flushImages = CGRect(x: 316, y: 37, width: 440, height: 720)
+    let flushText = CGRect(x: 756, y: 37, width: 440, height: 720)
+    let sidePreview = WindowInfo(number: 9, layer: 25, bounds: CGRect(x: 1196, y: 37, width: 308, height: 720))
+    let notchTracker = WindowInfo(number: 3, layer: 25, bounds: CGRect(x: 656, y: 0, width: 200, height: 37))
+    let windows = [
+      WindowInfo(number: 1, layer: 25, bounds: flushText),
+      WindowInfo(number: 2, layer: 25, bounds: flushImages),
+      sidePreview,
+      notchTracker,
+    ]
+    #expect(PanelFrames.find(in: windows, statusLayer: 25) == PanelFrames(images: flushImages, text: flushText))
+
+    // Clamped heights on shorter displays (e.g. 544 pt on a 600 pt display, and 240 pt minimum).
+    for height in [CGFloat(544), CGFloat(240)] {
+      let clampedImages = CGRect(x: 200, y: 32, width: 440, height: height)
+      let clampedText = CGRect(x: 640, y: 32, width: 440, height: height)
+      let clampedWindows = [
+        WindowInfo(number: 10, layer: 25, bounds: clampedImages),
+        WindowInfo(number: 11, layer: 25, bounds: clampedText),
+      ]
+      #expect(PanelFrames.find(in: clampedWindows, statusLayer: 25)
+        == PanelFrames(images: clampedImages, text: clampedText))
+      #expect(PanelFrames.isPanelFrame(clampedImages))
+    }
+
+    #expect(!PanelFrames.isPanelFrame(sidePreview.bounds))
+    #expect(!PanelFrames.isPanelFrame(CGRect(x: 0, y: 0, width: 440, height: 30)))
+  }
+
   @Test("Text rows: 32 pt high under a 12 pt inset, history after the pins section")
   func textRows() {
     #expect(TextRows.firstHistoryRow(pinCount: 0) == 0)
