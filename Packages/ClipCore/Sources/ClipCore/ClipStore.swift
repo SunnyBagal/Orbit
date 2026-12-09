@@ -15,7 +15,8 @@ public final class ClipStore: @unchecked Sendable {
   public let directory: URL
   private let db: DatabaseQueue
   private let blobs: BlobStore
-  private static let thumbnailQueue = DispatchQueue(label: "com.sunnybagal.orbit.thumbnails", qos: .utility)
+  private let thumbnailQueue = DispatchQueue(label: "com.sunnybagal.orbit.thumbnails", qos: .utility)
+  private let thumbnailGenerator: @Sendable (URL) -> Data?
   private let lock = NSLock()
   private var _settings: Settings
   private let regexFilter: RegexFilter
@@ -25,13 +26,26 @@ public final class ClipStore: @unchecked Sendable {
   /// The item Orbit most recently planned or recorded a pasteboard write for. With the
   /// item-id marker on the type list, this identifies the own write without reading it.
   private var lastWrittenItemID: ItemID?
+  private var queuedThumbnails: [String] = []
+  private var inFlightThumbnail: String?
+  private var failedThumbnails: Set<String> = []
+  private var thumbnailWaiters: [String: [ThumbnailWaiter]] = [:]
 
   public var settings: Settings { lock.withLock { _settings } }
 
   /// Opens (or creates) the store in `directory`.
-  public init(directory: URL, settings: Settings = Settings()) throws {
+  public convenience init(directory: URL, settings: Settings = Settings()) throws {
+    try self.init(directory: directory, settings: settings, thumbnailGenerator: ImageProcessor.thumbnail(from:))
+  }
+
+  init(
+    directory: URL,
+    settings: Settings = Settings(),
+    thumbnailGenerator: @escaping @Sendable (URL) -> Data?
+  ) throws {
     self.directory = directory
     self._settings = settings
+    self.thumbnailGenerator = thumbnailGenerator
     self.regexFilter = RegexFilter(rules: settings.regexRules)
     try Self.prepareDataFolder(directory, excludeFromBackup: settings.excludeFromBackup)
     blobs = try BlobStore(directory: directory)
@@ -396,7 +410,7 @@ public final class ClipStore: @unchecked Sendable {
   /// Waits for background work started by capture (thumbnails, eviction) to finish.
   public func drainBackgroundWork() async throws {
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-      Self.thumbnailQueue.async { continuation.resume() }
+      thumbnailQueue.async { continuation.resume() }
     }
   }
 
@@ -640,39 +654,185 @@ public final class ClipStore: @unchecked Sendable {
     }
   }
 
+  public enum ThumbnailLookup: Sendable, Equatable {
+    case ready(URL)
+    case pending
+    case unavailable
+  }
+
+  private final class ThumbnailWaiter: @unchecked Sendable {
+    var continuation: CheckedContinuation<URL?, Never>?
+    var settled = false
+  }
+
+  /// Current state of an image item's on-disk thumbnail. Enqueues recovery at most once
+  /// if missing and not previously failed; never blocks on thumbnail generation.
+  public func thumbnailLookup(_ id: ItemID) throws -> ThumbnailLookup {
+    guard let hash = try imageBlobHash(for: id), BlobStore.isHash(hash) else { return .unavailable }
+    let url = blobs.thumbnailURL(hash)
+    if blobs.exists(url) { return .ready(url) }
+    // Recover a preview if an earlier process exited before it could publish it,
+    // unless generation already failed for this blob in the current session.
+    let (status, shouldDispatch): (ThumbnailLookup, Bool) = lock.withLock {
+      if blobs.exists(url) { return (.ready(url), false) }
+      if failedThumbnails.contains(hash) { return (.unavailable, false) }
+      let dispatch = enqueueThumbnailLocked(hash, prioritize: false)
+      return (.pending, dispatch)
+    }
+    if shouldDispatch {
+      thumbnailQueue.async { [self] in self.processNextThumbnail() }
+    }
+    return status
+  }
+
   /// On-disk thumbnail for an image item, once generated.
   public func thumbnailURL(_ id: ItemID) throws -> URL? {
-    let hash = try db.read { db in
+    if case .ready(let url) = try thumbnailLookup(id) { return url }
+    return nil
+  }
+
+  /// Waits for a single item's thumbnail to finish generating, prioritizing it ahead of
+  /// queued burst work. Returns immediately if already on disk, previously failed, or not an image.
+  public func waitForThumbnail(_ id: ItemID) async throws -> URL? {
+    guard let hash = try imageBlobHash(for: id), BlobStore.isHash(hash) else { return nil }
+    let url = blobs.thumbnailURL(hash)
+    if blobs.exists(url) { return url }
+
+    let waiter = ThumbnailWaiter()
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { (continuation: CheckedContinuation<URL?, Never>) in
+        let action: (resume: Bool, url: URL?, dispatch: Bool) = lock.withLock {
+          if waiter.settled {
+            return (true, nil, false)
+          }
+          if blobs.exists(url) {
+            waiter.settled = true
+            return (true, url, false)
+          }
+          if failedThumbnails.contains(hash) {
+            waiter.settled = true
+            return (true, nil, false)
+          }
+          let dispatch = enqueueThumbnailLocked(hash, prioritize: true)
+          waiter.continuation = continuation
+          thumbnailWaiters[hash, default: []].append(waiter)
+          return (false, nil, dispatch)
+        }
+        if action.dispatch {
+          thumbnailQueue.async { [self] in self.processNextThumbnail() }
+        }
+        if action.resume {
+          continuation.resume(returning: action.url)
+        }
+      }
+    } onCancel: {
+      let continuation: CheckedContinuation<URL?, Never>? = lock.withLock {
+        guard !waiter.settled else { return nil }
+        waiter.settled = true
+        let cont = waiter.continuation
+        waiter.continuation = nil
+        if var list = thumbnailWaiters[hash] {
+          list.removeAll { $0 === waiter }
+          if list.isEmpty {
+            thumbnailWaiters.removeValue(forKey: hash)
+          } else {
+            thumbnailWaiters[hash] = list
+          }
+        }
+        return cont
+      }
+      continuation?.resume(returning: nil)
+    }
+  }
+
+  private func imageBlobHash(for id: ItemID) throws -> String? {
+    try db.read { db in
       try String.fetchOne(db, sql: """
         SELECT blobHash FROM representation
         WHERE itemId = ? AND blobHash IS NOT NULL AND type IN (\(Self.imageTypePlaceholders))
         LIMIT 1
         """, arguments: StatementArguments([id.rawValue] + RepresentationKind.imageTypes))
     }
-    guard let hash, BlobStore.isHash(hash) else { return nil }
-    let url = blobs.thumbnailURL(hash)
-    if blobs.exists(url) { return url }
-    // Recover a preview if an earlier process exited before it could publish it.
-    enqueueThumbnail(hash)
-    return nil
+  }
+
+  private static func isImageBlobReferenced(_ db: GRDB.Database, hash: String) throws -> Bool {
+    try Bool.fetchOne(db, sql: """
+      SELECT EXISTS(SELECT 1 FROM representation WHERE blobHash = ? AND type IN (\(Self.imageTypePlaceholders)))
+      """, arguments: StatementArguments([hash] + RepresentationKind.imageTypes)) ?? false
   }
 
   private static var imageTypePlaceholders: String {
     Array(repeating: "?", count: RepresentationKind.imageTypes.count).joined(separator: ", ")
   }
 
-  private func enqueueThumbnail(_ hash: String) {
-    Self.thumbnailQueue.async { [self] in
-      autoreleasepool {
-        guard !blobs.exists(blobs.thumbnailURL(hash)),
-              let thumbnail = ImageProcessor.thumbnail(from: blobs.payloadURL(hash)) else { return }
-        try? db.write { db in
-          let isImage = try Bool.fetchOne(db, sql: """
-            SELECT EXISTS(SELECT 1 FROM representation WHERE blobHash = ? AND type IN (\(Self.imageTypePlaceholders)))
-            """, arguments: StatementArguments([hash] + RepresentationKind.imageTypes)) ?? false
-          if isImage { try blobs.storeThumbnail(thumbnail, for: hash) }
-        }
+  private func enqueueThumbnail(_ hash: String, prioritize: Bool = false) {
+    let shouldDispatch = lock.withLock {
+      enqueueThumbnailLocked(hash, prioritize: prioritize)
+    }
+    if shouldDispatch {
+      thumbnailQueue.async { [self] in self.processNextThumbnail() }
+    }
+  }
+
+  private func enqueueThumbnailLocked(_ hash: String, prioritize: Bool) -> Bool {
+    guard !failedThumbnails.contains(hash), inFlightThumbnail != hash else { return false }
+    if let existing = queuedThumbnails.firstIndex(of: hash) {
+      if prioritize, existing != 0 {
+        queuedThumbnails.remove(at: existing)
+        queuedThumbnails.insert(hash, at: 0)
       }
+      return false
+    }
+    if prioritize {
+      queuedThumbnails.insert(hash, at: 0)
+    } else {
+      queuedThumbnails.append(hash)
+    }
+    return true
+  }
+
+  private func processNextThumbnail() {
+    guard let hash = lock.withLock({ () -> String? in
+      guard !queuedThumbnails.isEmpty else { return nil }
+      let next = queuedThumbnails.removeFirst()
+      inFlightThumbnail = next
+      return next
+    }) else { return }
+
+    let (result, failed) = autoreleasepool { () -> (URL?, Bool) in
+      let url = blobs.thumbnailURL(hash)
+      if blobs.exists(url) { return (url, false) }
+      let payload = blobs.payloadURL(hash)
+      if let thumbnail = thumbnailGenerator(payload) {
+        let stored = (try? db.write { db in
+          guard try Self.isImageBlobReferenced(db, hash: hash) else { return false }
+          try blobs.storeThumbnail(thumbnail, for: hash)
+          return true
+        }) ?? false
+        return (stored && blobs.exists(url) ? url : nil, false)
+      }
+      // Mark failed if the payload or an image reference still exists so repeated panel opens
+      // don't re-decode an unreadable image. A concurrently deleted item doesn't poison its hash.
+      let stillNeeded = blobs.exists(payload) || ((try? db.read { db in
+        try Self.isImageBlobReferenced(db, hash: hash)
+      }) ?? false)
+      return (nil, stillNeeded)
+    }
+
+    let waiters: [CheckedContinuation<URL?, Never>] = lock.withLock {
+      inFlightThumbnail = nil
+      if failed { failedThumbnails.insert(hash) }
+      let pending = thumbnailWaiters.removeValue(forKey: hash) ?? []
+      return pending.compactMap { waiter in
+        guard !waiter.settled else { return nil }
+        waiter.settled = true
+        let cont = waiter.continuation
+        waiter.continuation = nil
+        return cont
+      }
+    }
+    for continuation in waiters {
+      continuation.resume(returning: result)
     }
   }
 
@@ -756,6 +916,9 @@ public final class ClipStore: @unchecked Sendable {
   private func clear(preservingPins: Bool) throws {
     try db.write { db in
       try db.execute(sql: preservingPins ? "DELETE FROM item WHERE pinOrder IS NULL" : "DELETE FROM item")
+    }
+    if !preservingPins {
+      lock.withLock { failedThumbnails.removeAll() }
     }
     defer { checkpointAfterRemoval() }
     _ = try sweepOrphans()
