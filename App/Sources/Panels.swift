@@ -10,13 +10,17 @@ extension NSColor {
 /// The notch rect and the two panel frames, flush side by side and centred under it.
 /// Screens without a notch use a notch-sized area at the top centre.
 struct NotchGeometry {
+  static let defaultPanelSize = NSSize(width: 440, height: 720)
+  static let bottomMargin: CGFloat = 24
+  static let minimumPanelHeight: CGFloat = 240
+
   let screenFrame: NSRect
   let notchRect: NSRect
   let leftPanelRect: NSRect
   let rightPanelRect: NSRect
 
   @MainActor
-  init(screen: NSScreen, panelSize: NSSize = NSSize(width: 440, height: 360)) {
+  init(screen: NSScreen, panelSize: NSSize = NotchGeometry.defaultPanelSize) {
     let frame = screen.frame
     let menuBarHeight = max(screen.safeAreaInsets.top, frame.maxY - screen.visibleFrame.maxY,
                             NSStatusBar.system.thickness)
@@ -30,14 +34,16 @@ struct NotchGeometry {
   }
 
   init(screenFrame frame: NSRect, menuBarHeight: CGFloat, notchWidth: CGFloat,
-       panelSize: NSSize = NSSize(width: 440, height: 360)) {
+       panelSize: NSSize = NotchGeometry.defaultPanelSize) {
     screenFrame = frame
     let top = frame.maxY - menuBarHeight
     let seam = frame.midX.rounded()
+    let maxHeight = max(Self.minimumPanelHeight, floor(frame.height - menuBarHeight - Self.bottomMargin))
+    let height = min(panelSize.height, maxHeight)
     notchRect = NSRect(x: frame.midX - notchWidth / 2, y: top, width: notchWidth, height: menuBarHeight)
-    leftPanelRect = NSRect(x: seam - panelSize.width, y: top - panelSize.height,
-                           width: panelSize.width, height: panelSize.height)
-    rightPanelRect = NSRect(x: seam, y: top - panelSize.height, width: panelSize.width, height: panelSize.height)
+    leftPanelRect = NSRect(x: seam - panelSize.width, y: top - height,
+                           width: panelSize.width, height: height)
+    rightPanelRect = NSRect(x: seam, y: top - height, width: panelSize.width, height: height)
   }
 
   /// Both panels, flush, as one rectangle.

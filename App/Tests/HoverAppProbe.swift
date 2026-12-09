@@ -48,6 +48,13 @@ enum HoverAppProbe {
     let seamLeft = CGPoint(x: seam.x - 0.5, y: seam.y)
     let underNotch = CGPoint(x: notch.x, y: geometry.notchRect.minY - 1)
     let outside = CGPoint(x: 2, y: seam.y)
+    try require(geometry.leftPanelRect.size == NotchGeometry.defaultPanelSize &&
+                geometry.leftPanelRect.width == 440 && geometry.leftPanelRect.height == 720,
+                "Default panels should keep 440 pt width and doubled 720 pt height")
+    let shortScreen = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1280, height: 600),
+                                    menuBarHeight: 32, notchWidth: 200)
+    try require(shortScreen.leftPanelRect.height == 544 && shortScreen.leftPanelRect.minY >= 24,
+                "Short-screen panel height did not clamp cleanly inside the display")
     try require(geometry.leftPanelRect.maxX == geometry.rightPanelRect.minX &&
                 geometry.leftPanelRect.maxY == geometry.rightPanelRect.maxY &&
                 geometry.leftPanelRect.size == geometry.rightPanelRect.size,

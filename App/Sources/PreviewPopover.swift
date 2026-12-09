@@ -37,7 +37,12 @@ final class PreviewPopover {
     override var canBecomeMain: Bool { false }
   }
 
-  static let cardSize = NSSize(width: 380, height: 360)
+  static let cardSize = NSSize(width: 380, height: 720)
+
+  static func cardSize(for textPanel: NSRect, visibleFrame: NSRect) -> NSSize {
+    let availableHeight = max(240, floor(textPanel.maxY - visibleFrame.minY - 8))
+    return NSSize(width: cardSize.width, height: min(cardSize.height, textPanel.height, availableHeight))
+  }
 
   private let panel = PreviewPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                                    backing: .buffered, defer: true)
@@ -83,8 +88,9 @@ final class PreviewPopover {
       return
     }
     let screen = (textPanel.screen ?? NSScreen.main)?.visibleFrame ?? textPanel.frame
+    let targetSize = Self.cardSize(for: textPanel.frame, visibleFrame: screen)
     let placement = PanelPresentationHelpers.previewPlacement(
-      textPanel: textPanel.frame, imagePanel: imagePanel, visibleFrame: screen, size: Self.cardSize)
+      textPanel: textPanel.frame, imagePanel: imagePanel, visibleFrame: screen, size: targetSize)
     self.placement = placement
     let controller = PreviewContentController()
     self.controller = controller
@@ -111,7 +117,8 @@ final class PreviewPopover {
     target = id
     loadTask?.cancel()
     let scale = panel.parent?.backingScaleFactor ?? 2
-    let pixels = NSSize(width: Self.cardSize.width * scale, height: Self.cardSize.height * scale)
+    let cardSize = placement?.card.size ?? Self.cardSize
+    let pixels = NSSize(width: cardSize.width * scale, height: cardSize.height * scale)
     let store = self.store
     loadTask = Task.detached(priority: .userInitiated) { [weak self] in
       guard !Task.isCancelled else { return }
@@ -269,6 +276,112 @@ final class PreviewContentController: NSViewController {
     }
   }
 
+  /// Frame-only key/value metadata table. Explicit subview removal and column geometry
+  /// avoid AppKit's `NSGridView.removeRow` subview-orphan bug and narrowed-card overlap.
+  private final class FooterView: NSView {
+    struct RowSpec {
+      let label: String
+      let value: String
+      let icon: NSImage?
+    }
+
+    private struct RowViews {
+      let label: NSTextField
+      let icon: NSImageView?
+      let value: NSTextField
+    }
+
+    private static let rowHeight: CGFloat = 16
+    private static let rowSpacing: CGFloat = 3
+    private static let columnSpacing: CGFloat = 8
+    private static let iconSide: CGFloat = 14
+    private static let iconSpacing: CGFloat = 4
+
+    private var rows: [RowViews] = []
+
+    var requiredHeight: CGFloat {
+      guard !rows.isEmpty else { return 0 }
+      return CGFloat(rows.count) * Self.rowHeight + CGFloat(rows.count - 1) * Self.rowSpacing
+    }
+
+    func update(_ specs: [RowSpec]) {
+      subviews.forEach { $0.removeFromSuperview() }
+      rows.removeAll(keepingCapacity: true)
+      for spec in specs {
+        let label = Self.makeField(spec.label, color: .secondaryLabelColor)
+        let value = Self.makeField(spec.value, color: .labelColor)
+        let iconView: NSImageView? = spec.icon.map { icon in
+          let view = NSImageView(image: icon)
+          view.imageScaling = .scaleProportionallyDown
+          view.translatesAutoresizingMaskIntoConstraints = true
+          view.autoresizingMask = []
+          addSubview(view)
+          return view
+        }
+        addSubview(label)
+        addSubview(value)
+        rows.append(RowViews(label: label, icon: iconView, value: value))
+      }
+      layoutRows(width: bounds.width)
+    }
+
+    override func layout() {
+      super.layout()
+      layoutRows(width: bounds.width)
+    }
+
+    func layoutRows(width: CGFloat) {
+      let totalWidth = max(0, width)
+      let totalHeight = requiredHeight
+      guard !rows.isEmpty else { return }
+      let measuredLabelWidth = rows.reduce(CGFloat(0)) { partial, row in
+        max(partial, ceil(row.label.fittingSize.width))
+      }
+      let labelWidth = min(measuredLabelWidth, max(0, floor(totalWidth * 0.55)))
+      let baseValueX = labelWidth + Self.columnSpacing
+      for (index, row) in rows.enumerated() {
+        let rowY = totalHeight - Self.rowHeight - CGFloat(index) * (Self.rowHeight + Self.rowSpacing)
+        let labelHeight = min(Self.rowHeight, ceil(row.label.fittingSize.height))
+        let valueHeight = min(Self.rowHeight, ceil(row.value.fittingSize.height))
+        row.label.frame = NSRect(
+          x: 0,
+          y: rowY + floor((Self.rowHeight - labelHeight) / 2),
+          width: labelWidth,
+          height: labelHeight
+        )
+        var valueX = baseValueX
+        if let icon = row.icon {
+          let iconWidth = min(Self.iconSide, max(0, totalWidth - valueX))
+          icon.frame = NSRect(
+            x: valueX,
+            y: rowY + floor((Self.rowHeight - Self.iconSide) / 2),
+            width: iconWidth,
+            height: Self.iconSide
+          )
+          valueX += iconWidth + (iconWidth > 0 ? Self.iconSpacing : 0)
+        }
+        row.value.frame = NSRect(
+          x: valueX,
+          y: rowY + floor((Self.rowHeight - valueHeight) / 2),
+          width: max(0, totalWidth - valueX),
+          height: valueHeight
+        )
+      }
+    }
+
+    private static func makeField(_ text: String, color: NSColor) -> NSTextField {
+      let field = NSTextField(labelWithString: text)
+      field.font = .systemFont(ofSize: 11)
+      field.textColor = color
+      field.lineBreakMode = .byTruncatingTail
+      field.usesSingleLineMode = true
+      field.maximumNumberOfLines = 1
+      field.translatesAutoresizingMaskIntoConstraints = true
+      field.autoresizingMask = []
+      return field
+    }
+  }
+
   private let card = CardView()
   private let textScroll = NSScrollView()
   private let textView = NSTextView(usingTextLayoutManager: false)
@@ -276,11 +389,13 @@ final class PreviewContentController: NSViewController {
   private let message = NSTextField(labelWithString: "")
   private let spinner = NSProgressIndicator()
   private let divider = NSBox()
-  private let footer = NSGridView()
+  private let footer = FooterView()
   private(set) var isEmpty = true
   private(set) var footerLabels: [String] = []
   /// The text body's scroll view (probes scroll it).
   var textScrollView: NSScrollView { textScroll }
+  /// The footer container (probes verify non-overlapping, leak-free rows).
+  var footerView: NSView { footer }
 
   override func loadView() {
     card.frame = NSRect(origin: .zero, size: PreviewPopover.cardSize)
@@ -331,9 +446,6 @@ final class PreviewContentController: NSViewController {
     spinner.controlSize = .small
     spinner.setAccessibilityLabel("Loading preview")
     divider.boxType = .separator
-    footer.rowSpacing = 3
-    footer.columnSpacing = 8
-    footer.yPlacement = .center
 
     for view in [textScroll, imageView, message, spinner, divider, footer] as [NSView] {
       view.translatesAutoresizingMaskIntoConstraints = true
@@ -348,9 +460,11 @@ final class PreviewContentController: NSViewController {
     let bounds = card.bounds
     var bodyBottom: CGFloat = 4
     if !footer.isHidden {
-      let size = footer.fittingSize
-      footer.frame = NSRect(x: 12, y: 10, width: min(size.width, max(0, bounds.width - 24)), height: size.height)
-      divider.frame = NSRect(x: 12, y: footer.frame.maxY + 8, width: max(0, bounds.width - 24), height: 1)
+      let footerWidth = max(0, bounds.width - 24)
+      let footerHeight = footer.requiredHeight
+      footer.frame = NSRect(x: 12, y: 10, width: footerWidth, height: footerHeight)
+      footer.layoutRows(width: footerWidth)
+      divider.frame = NSRect(x: 12, y: footer.frame.maxY + 8, width: footerWidth, height: 1)
       bodyBottom = divider.frame.maxY + 6
     }
     let body = NSRect(x: 4, y: bodyBottom, width: max(0, bounds.width - 8),
@@ -360,6 +474,7 @@ final class PreviewContentController: NSViewController {
     if textView.frame.width != contentWidth {
       textView.setFrameSize(NSSize(width: contentWidth, height: textView.frame.height))
     }
+    textView.textContainer?.containerSize = NSSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude)
     if imageView.frame != body { imageView.frame = body }
     message.sizeToFit()
     message.setFrameOrigin(NSPoint(x: (body.midX - message.frame.width / 2).rounded(),
@@ -408,54 +523,31 @@ final class PreviewContentController: NSViewController {
   }
 
   private func showFooter(_ metadata: PreviewPopover.Metadata?, app: AppInfo?) {
-    while footer.numberOfRows > 0 { footer.removeRow(at: 0) }
     footerLabels = []
     guard let metadata else {
+      footer.update([])
       divider.isHidden = true
       footer.isHidden = true
       return
     }
     let dates = Date.FormatStyle(date: .abbreviated, time: .standard)
-    var rows: [(String, NSView)] = []
-    let appView: NSView
-    if let app {
-      let name = Self.value(app.name)
-      if let icon = app.icon {
-        let image = NSImageView(image: icon)
-        image.setContentHuggingPriority(.required, for: .horizontal)
-        appView = NSStackView(views: [image, name])
-        (appView as? NSStackView)?.spacing = 4
-      } else {
-        appView = name
-      }
-    } else {
-      appView = Self.value("Unknown")
-    }
-    rows.append(("Application:", appView))
+    var specs: [FooterView.RowSpec] = [
+      .init(label: "Application:", value: app?.name ?? "Unknown", icon: app?.icon),
+    ]
     if let size = metadata.dimensions {
-      rows.append(("Dimensions:", Self.value("\(Int(size.width))×\(Int(size.height))")))
+      specs.append(.init(label: "Dimensions:", value: "\(Int(size.width))×\(Int(size.height))", icon: nil))
     }
-    rows.append(("Size:", Self.value(ByteCountFormatter.string(fromByteCount: Int64(metadata.byteCount),
-                                                                countStyle: .file))))
-    rows.append(("First copy time:", Self.value(metadata.firstCopiedAt.formatted(dates))))
-    rows.append(("Last copy time:", Self.value(metadata.lastCopiedAt.formatted(dates))))
-    rows.append(("Number of copies:", Self.value("\(metadata.numberOfCopies)")))
-    for (label, value) in rows {
-      let title = NSTextField(labelWithString: label)
-      title.font = .systemFont(ofSize: 11)
-      title.textColor = .secondaryLabelColor
-      footer.addRow(with: [title, value])
-      footerLabels.append(label)
-    }
+    specs.append(.init(
+      label: "Size:",
+      value: ByteCountFormatter.string(fromByteCount: Int64(metadata.byteCount), countStyle: .file),
+      icon: nil
+    ))
+    specs.append(.init(label: "First copy time:", value: metadata.firstCopiedAt.formatted(dates), icon: nil))
+    specs.append(.init(label: "Last copy time:", value: metadata.lastCopiedAt.formatted(dates), icon: nil))
+    specs.append(.init(label: "Number of copies:", value: "\(metadata.numberOfCopies)", icon: nil))
+    footer.update(specs)
+    footerLabels = specs.map(\.label)
     divider.isHidden = false
     footer.isHidden = false
-  }
-
-  private static func value(_ text: String) -> NSTextField {
-    let field = NSTextField(labelWithString: text)
-    field.font = .systemFont(ofSize: 11)
-    field.textColor = .labelColor
-    field.lineBreakMode = .byTruncatingTail
-    return field
   }
 }
