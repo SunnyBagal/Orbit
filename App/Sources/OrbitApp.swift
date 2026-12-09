@@ -342,6 +342,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     panelGeometry = geometry
     leftPanel?.setFrame(geometry.leftPanelRect, display: false)
     rightPanel?.setFrame(geometry.rightPanelRect, display: false)
+    if let contentBounds = rightPanel?.contentView?.bounds {
+      let layout = TextPanelLayout(bounds: contentBounds)
+      searchBar?.frame = layout.searchBar
+      textList?.scrollView.frame = layout.list
+    }
     chosePanel = false
     historyApplied = false
     if pinsCacheValid, let pinsSnapshot { applyPins(pinsSnapshot) }

@@ -113,7 +113,8 @@ enum PreviewAppProbe {
     }
     let expected = PanelPresentationHelpers.previewPlacement(
       textPanel: geometry.rightPanelRect, imagePanel: geometry.leftPanelRect,
-      visibleFrame: screen.visibleFrame, size: PreviewPopover.cardSize)
+      visibleFrame: screen.visibleFrame,
+      size: PreviewPopover.cardSize(for: geometry.rightPanelRect, visibleFrame: screen.visibleFrame))
     try require(placement == expected && window.frame == placement.window && region == placement.window,
                 "The preview is not beside the panels where the placement rule puts it")
     try require(placement.card.maxY == geometry.rightPanelRect.maxY, "The preview is not top-aligned")
@@ -148,6 +149,7 @@ enum PreviewAppProbe {
     try await eventually("The text preview did not load") { content()?.isEmpty == false }
     try require(content()?.footerLabels == ["Application:", "Size:", "First copy time:", "Last copy time:",
                                             "Number of copies:"], "The text footer has the wrong fields")
+    try verifyFooterLayout(in: content(), expectedRows: 5, expectsAppIcon: true)
 
     // Retarget in place: same window, same controller, no close in between.
     let changesBefore = regionChanges
@@ -155,6 +157,8 @@ enum PreviewAppProbe {
     try require(preview.target == textIDs[1] && preview.hostedController === weakController &&
                 textPanel.childWindows?.first === window && regionChanges == changesBefore,
                 "Moving to another row closed or rebuilt the preview")
+    try await eventually("The retargeted text preview did not finish") { !preview.isLoading }
+    try verifyFooterLayout(in: content(), expectedRows: 5, expectsAppIcon: true)
     preview.show(imageID, beside: textPanel, imagePanel: geometry.leftPanelRect)
     try await eventually("The image preview did not load") {
       content()?.footerLabels.contains("Dimensions:") == true
@@ -162,6 +166,7 @@ enum PreviewAppProbe {
     try require(content()?.footerLabels == ["Application:", "Dimensions:", "Size:", "First copy time:",
                                             "Last copy time:", "Number of copies:"],
                 "The image footer has the wrong fields")
+    try verifyFooterLayout(in: content(), expectedRows: 6, expectsAppIcon: false)
 
     // The same item toggles closed; close releases everything and shrinks the union.
     preview.toggle(imageID, beside: textPanel, imagePanel: geometry.leftPanelRect)
@@ -243,6 +248,7 @@ enum PreviewAppProbe {
                                NSRect(x: screen.visibleFrame.maxX - 440 - 8 - 248 - 8,
                                       y: geometry.rightPanelRect.minY, width: 440,
                                       height: geometry.rightPanelRect.height)].enumerated() {
+      preview.close()
       textPanel.setFrame(textFrame, display: false)
       for id in ids {
         if round == 0 { preview.close() }
@@ -280,6 +286,7 @@ enum PreviewAppProbe {
           try require(card.bounds.contains(scroll.frame) && scroll.frame.minY > 0 && scroll.frame.height > 100,
                       "The preview body is outside the card or squeezed by the footer")
         }
+        try verifyFooterLayout(in: content(), expectedRows: 5, expectsAppIcon: false)
         // Scroll through the text the way a pointer resting on the card does.
         if let scroll = content()?.textScrollView, let clip = Optional(scroll.contentView) {
           for step in 0..<12 {
@@ -296,6 +303,31 @@ enum PreviewAppProbe {
     }
     preview.close()
     try require(slow.isEmpty, "A long text preview took over 500 ms to settle: \(slow)")
+  }
+
+  /// Guards against orphaned NSGridView subviews and column overlap across retargets.
+  static func verifyFooterLayout(in controller: PreviewContentController?, expectedRows: Int,
+                                 expectsAppIcon: Bool) throws {
+    guard let controller else { throw Failure(description: "Preview controller missing during footer check") }
+    controller.view.layoutSubtreeIfNeeded()
+    let footer = controller.footerView
+    let subviews = footer.subviews
+    let expectedSubviews = expectedRows * 2 + (expectsAppIcon ? 1 : 0)
+    try require(subviews.count == expectedSubviews,
+                "Footer subview leak/mismatch: got \(subviews.count), expected \(expectedSubviews)")
+    let bounds = footer.bounds.insetBy(dx: -0.5, dy: -0.5)
+    for view in subviews {
+      try require(bounds.contains(view.frame), "Footer subview frame \(view.frame) extends outside \(footer.bounds)")
+      if let field = view as? NSTextField {
+        try require(field.usesSingleLineMode, "Footer field must stay single-line to prevent vertical overlap")
+      }
+    }
+    for i in 0..<subviews.count {
+      for j in (i + 1)..<subviews.count {
+        try require(!subviews[i].frame.intersects(subviews[j].frame),
+                    "Footer subviews overlap: \(subviews[i].frame) intersects \(subviews[j].frame)")
+      }
+    }
   }
 
   final class Watchdog: @unchecked Sendable {
