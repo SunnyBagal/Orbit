@@ -1,6 +1,6 @@
 # STATE
 
-_Last updated: 2026-12-05, through PRs #164–#167 (`70f88cd`); v1 core/app slices, B02–B08/B12 tooling, the full acceptance driver (slices 1–3, A001–A028), the shadow-week parity recorder, and the owner cutover guide are on `main`, awaiting owner installed-app runs and gate edit._
+_Last updated: 2026-12-09, through PRs #171–#210 and #179 (`213bfa1`); all agent-buildable v1 features, audit fixes, owner-run budget scripts (B02–B13), CI parity/script test wiring, AppKit probe runner, and shadow-week tooling are on `main`, awaiting owner installed-app runs, issue 124 gate edit, and phased cutover._
 
 ## Mode
 
@@ -44,6 +44,28 @@ _Last updated: 2026-12-05, through PRs #164–#167 (`70f88cd`); v1 core/app slic
     - PR #165 (issue 162): Shadow-week parity recorder (`tools/parity-recorder/`, shape-only diff records; added to `.github/CODEOWNERS` and `scripts/guard.sh` protected paths).
     - PR #166 (issue 161): Owner cutover guide (`docs/cutover.md`) for phased Maccy-to-Orbit cutover.
     - PR #167 (issue 163): Refresh `STATE.md` through PR #159 and update `docs/owner-runbook.md` for Slice 3 and `SearchResultsShown` (B05–B07).
+  - Remaining owner-run budget scripts, v1 polish, audit fixes & CI tightening (PR #171–#210, #179):
+    - PR #171 (issue 168): Parity recorder `summarize` subcommand for paste-safe grouped counts.
+    - PR #172 (issue 170): Add parity recorder section to `docs/cutover.md` and refresh `STATE.md` through PR #167.
+    - PR #173 (issue 169): Owner-run B13 storage retention check (`scripts/retention-check.sh`) and runbook Step 3D.
+    - PR #175 (issue 174): Owner-run B11 pointer-moving CPU and active vs idle wakeups script (`scripts/cpu-wakeups.sh`) and runbook Step 3E.
+    - PR #177 (issue 176): Owner-run B09 copy-to-visible latency script (`scripts/copy-latency.sh`) and runbook Step 3F.
+    - PR #181 (issue 180): Owner-run B10 scale footprint comparison script (`scripts/scale-footprint.sh`) and runbook Step 3G.
+    - PR #183 (issue 182): Layout-aware ⌘V virtual keycode for non-QWERTY and QWERTY-under-⌘ layouts (SPEC story 42, Copy exactly #12).
+    - PR #185 (issue 184): Settings app picker for ignore list (story 4) and `⌘`/`⌃` hotkey modifier validation (`SPEC.md:250`).
+    - PR #187 (issue 186): Privacy-safe shadow-week per-type pasteboard read duration logging (UTI + ms only for `.stored`/`.merged`).
+    - PR #189 (issue 188): Update `README.md` with v1 overview, build/test steps, and doc links.
+    - PR #192 (issue 190): Paste-safe shadow-week per-type read-timing report script (`scripts/read-timings-report.sh`).
+    - PR #193 (issue 191): Standalone AppKit probe runner (`scripts/run-app-probes.sh`).
+    - PR #196 (issue 194): Read-only owner preflight checklist (`scripts/preflight-check.sh`).
+    - PR #197 (issue 195): Standalone `App/Tests/AccessibilityHintAppProbe.swift` (A020 hint panel + read-only `PasteKeyCode` lookup).
+    - PR #199 (issue 198): Stop holding `DatabaseQueue` for full blob/thumbnail scans during retention (audit H1).
+    - PR #201 (issue 200): Linear-time HTML extraction on unmatched `<` and readable RTF/HTML preview text (audit L4, L1).
+    - PR #203 (issue 202): Shift search pill below the `68×18` Paused notch indicator and collapse CR/CRLF row titles (audit L3, L5).
+    - PR #206 (issue 204): Avoid thumbnail burst decode stalls and cache failed-thumbnail hashes (audit M1, M2).
+    - PR #208 (issue 207): Record `DroppedRepresentation(.conversionFailed)` when image preparation fails (audit L2).
+    - PR #210 (issue 209): Owner-run script bug fixes across `burst-footprint`, `copy-latency`, `cpu-wakeups`, `signpost-report`, and `paste-trials`.
+    - PR #179 (issue 178): Run `tools/parity-recorder` tests (35 tests) and `scripts/test_*.py` unit tests (63 tests) in `.github/workflows/ci.yml`.
 - **Test rule (issue 71):** a test that needs an own write gets it the way the app does (`writePlan` or `recordOwnWrite` first), never by putting an item ID in the marker's data.
 - **Test rule (issue 81):** a new test never asserts that something isn't built yet (e.g. "images aren't stored"): once merged it's frozen and blocks the slice that builds it. Say such limits in the PR text instead.
 
@@ -56,7 +78,7 @@ _Last updated: 2026-12-05, through PRs #164–#167 (`70f88cd`); v1 core/app slic
 - **Phase 3 (verifiers before features): built and merged.**
   - Guard (pre-commit hook via `init.sh`) and CI (verifier-integrity guard on `ubuntu-latest` since PR #137 + `touches-protected` reporting + ClipCore feature ratchet on `xcode-27`).
   - Empty-shell baseline: idle **13.09 MiB**, after use 14.47, peak 15.64, CPU 0.020 %, 0 wakeups/s (n=5). See `docs/research/orbit-shell-baseline.md`.
-- **v1 core & app implementation: built and merged through PR #130** (`44/89` entries passing in `features.json`: `44/44` `F`, `0/28` `A`, `0/13` `B`, `0/4` `D`).
+- **v1 core & app implementation: complete on `main` through `213bfa1`** (`44/89` entries passing in `features.json`: `44/44` `F`, `0/28` `A`, `0/13` `B`, `0/4` `D`).
 
 ## Done
 
@@ -67,11 +89,11 @@ _Last updated: 2026-12-05, through PRs #164–#167 (`70f88cd`); v1 core/app slic
 - `docs/research/competitors.md` (PR #50): competitor study.
 - `docs/design/notch-ui/`: notch panel design options (`option-a`, `option-b`, `option-c`).
 - `docs/design/drop-card/`: v1.1 drop card and notch highlight mockups (`D001–D004`, Phase 6).
-- `docs/owner-runbook.md` (PR #153, updated PRs #164, #167): one-sitting installed-app verification runbook.
-- `docs/cutover.md` (PR #166): owner phased Maccy-to-Orbit cutover guide.
+- `docs/owner-runbook.md` (PR #153, updated PRs #164, #167, #173, #175, #177, #181): one-sitting installed-app verification runbook (Steps 0–4, including Steps 3A–3G).
+- `docs/cutover.md` (PR #166, updated PR #172): owner phased Maccy-to-Orbit cutover guide.
 - `AcceptanceTests/` + `tools/acceptance-driver/` (PRs #143, #149, #159): complete acceptance driver covering slices 1–3 (`A001`–`A028`).
-- `scripts/signpost-report.sh` (B04–B08, PRs #146, #152, #157), `scripts/burst-footprint.sh` (B03, PR #157), and `scripts/churn-leaks.sh` (B02/B12, PR #164).
-- `tools/parity-recorder/` (PR #165): shadow-week shape-only parity recorder (`CODEOWNERS` and `scripts/guard.sh` protected).
+- Owner-run budget & diagnostic scripts: `scripts/signpost-report.sh` (B04–B08), `scripts/burst-footprint.sh` (B03), `scripts/churn-leaks.sh` (B02/B12), `scripts/retention-check.sh` (B13, PR #173), `scripts/cpu-wakeups.sh` (B11, PR #175), `scripts/copy-latency.sh` (B09, PR #177), `scripts/scale-footprint.sh` (B10, PR #181), `scripts/read-timings-report.sh` (shadow week, PR #192), `scripts/preflight-check.sh` (PR #196), and `scripts/run-app-probes.sh` (7 standalone AppKit probes, PRs #193, #197).
+- `tools/parity-recorder/` (PRs #165, #171): shadow-week shape-only parity recorder + `summarize` subcommand (`CODEOWNERS` and `scripts/guard.sh` protected).
 - `scripts/maccy-db-structure.sh`: read-only, structure-only database query for later use.
 
 ## Skipped or blocked
@@ -81,24 +103,25 @@ _Last updated: 2026-12-05, through PRs #164–#167 (`70f88cd`); v1 core/app slic
 
 ## Status
 
-- **`features.json` on `main` (`70f88cd`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B01–B13`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false` pending owner installed-app runs, gate wiring, and v1.1 work.
-- **App slices:** Capture, dedup, images + lazy paste, search + preview, pins + quick slots, hover mode, background retention, confirmed Clear History / Clear All, persistent Settings + configurable shortcut, Pause Capture / Ignore Next Copy + paused indicator, contrast/empty-state/leak checks, isolated benchmark-store seeding, B04–B08 signposts, and the A020 missing-Accessibility hint panel are all on `main` (PRs #82–#159).
+- **`features.json` on `main` (`213bfa1`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B01–B13`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false` pending owner installed-app runs, gate wiring, and v1.1 work.
+- **App slices:** Capture, dedup, images + lazy paste, search + preview (including RTF/HTML extraction), pins + quick slots, hover mode, background retention (non-blocking blob scans), confirmed Clear History / Clear All, persistent Settings (app picker + `⌘`/`⌃` hotkey validation), Pause Capture / Ignore Next Copy + non-overlapping paused indicator, layout-aware ⌘V paste, contrast/empty-state/leak checks, isolated benchmark-store seeding, B04–B08 signposts, shadow-week per-type read timings, and the A020 missing-Accessibility hint panel are all on `main`.
 - **Acceptance driver:** complete on `main` across slices 1–3 (`A001`–`A028`; PRs #143, #149, #159). Only the owner runs `tools/acceptance-driver/run.sh`.
-- **Paste trials:** issue 9 merged (PR #16). Agents never run `scripts/paste-trials.sh` (needs Accessibility); tracked for the owner in issue 30.
-- **Infra & approval:** Review-based approval via `.github/CODEOWNERS` (PR #11); verifier-integrity guard runs on `ubuntu-latest` (PR #137) and is taken from the base commit in CI, while ClipCore stays on `xcode-27`; `SPEC.md`, `ClipCoreTestSupport/`, `HarnessTests/`, `bench/budgets.json`, `bench/workload/`, `scripts/mem-gate.sh`, and `tools/parity-recorder` (PR #165) protected, other ClipCore tests append-only.
+- **Paste trials:** issue 9 merged (PR #16, updated PR #210). Agents never run `scripts/paste-trials.sh` (needs Accessibility); tracked for the owner in issue 30.
+- **Infra & approval:** Review-based approval via `.github/CODEOWNERS` (PR #11); verifier-integrity guard runs on `ubuntu-latest` (PR #137) and is taken from the base commit in CI, while ClipCore (plus acceptance-driver, `tools/parity-recorder`, and `scripts/test_*.py` unit tests since PR #179) runs on `xcode-27`; `SPEC.md`, `ClipCoreTestSupport/`, `HarnessTests/`, `bench/budgets.json`, `bench/workload/`, `scripts/mem-gate.sh`, `tools/acceptance-driver`, and `tools/parity-recorder` protected, other ClipCore tests append-only.
 
 ## What's left
 
-1. **Active agent items (see pinned issue 136 for daily handoff):** issue 168 (parity recorder `summarize` subcommand for paste-safe grouped counts), issue 169 (owner-run B13 retention script `scripts/retention-check.sh`).
+1. **Agent-buildable v1 work:** complete (only a companion docs refresh for `docs/owner-runbook.md` / `docs/cutover.md` in issue 212 remains). See pinned issue 136 for the latest handoff.
 2. **Owner's frozen-gate edit:** Issue 124 (`scripts/mem-gate.sh --mode full` calling `scripts/bench-seed.sh` from PR #130).
-3. **Owner installed-app runs (`ready-for-human`, flips `A` / `B` IDs):**
-   - Issue 30: paste-trials script on installed app.
-   - Issue 84: B03 image capture footprint and B06 thumbnail latency.
+3. **Owner installed-app runs (`ready-for-human`, flips `A` / `B` IDs; see `docs/owner-runbook.md`):**
+   - Issue 30: paste-trials script on installed app (plus live Dvorak / Dvorak–QWERTY ⌘ spot check from PR #183).
+   - Issue 84: B03 image capture footprint (`scripts/burst-footprint.sh`) and B06 thumbnail latency.
    - Issue 85: hover activation, focus, Spaces, and latency.
-   - Issue 94: installed search, preview, focus, and memory budgets.
+   - Issue 94: installed search, preview, focus, and memory budgets (including B10 `scripts/scale-footprint.sh`).
    - Issue 96: installed pin sections, quick slots, and item shortcuts.
-   - Issue 116: B13 storage retention on installed app.
-   - Issue 127: Settings and login preferences on installed app.
-   - Issue 134: menu bar, contrast, empty states, and leaks on installed app (A024, A026, A027, A028).
-4. **SPEC open questions (`ready-for-human`):** Issues 51 (Universal Clipboard temp file URLs), 53 (single-key OFFSET lookup for scrollbar jumps), 77 (formatted text merge vs plain text), 83 (dedup for unknown-types-only copies). Also parked frozen-test/owner items (issues 38, 54, 56, 57, 71, 81).
+   - Issue 116: B13 storage retention (`scripts/retention-check.sh`) on installed app.
+   - Issue 127: Settings (including app picker & `⌘`/`⌃` hotkey rule) and login preferences on installed app.
+   - Issue 134: menu bar, contrast, empty states, and leaks (`scripts/churn-leaks.sh`) on installed app (A024, A026, A027, A028).
+   - Plus B09 (`scripts/copy-latency.sh`, Step 3F) and B11 (`scripts/cpu-wakeups.sh`, Step 3E), and phased cutover (`docs/cutover.md`).
+4. **SPEC open questions (`ready-for-human`):** Issues 51 (Universal Clipboard temp file URLs), 53 (single-key OFFSET lookup for scrollbar jumps), 77 (formatted text merge vs plain text), 83 (dedup for unknown-types-only copies), and 205 (age-limit eviction when idle for days). Also parked frozen-test/owner items (issues 15, 38, 52, 54, 56, 57, 71, 81).
 5. **v1.1 drop-to-notch:** `D001–D004` (after v1 cutover; Phase 6 drop card and notch highlight mockups in `docs/design/drop-card/`).
