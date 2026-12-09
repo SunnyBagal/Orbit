@@ -35,126 +35,379 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
   }
 }
 
-private struct OrbitSettingsView: View {
+/// Embedded Settings section rendered inside the Orbit Library window so users can configure
+/// shortcuts, hover behavior, retention limits, export destinations, and filters without
+/// spawning a separate floating window.
+struct OrbitSettingsSectionView: View {
+  enum Tab: String, CaseIterable, Identifiable {
+    case general = "General"
+    case history = "History"
+    case exports = "Exports"
+    case filters = "Filters"
+
+    var id: String { rawValue }
+
+    var symbol: String {
+      switch self {
+      case .general: "gearshape"
+      case .history: "clock.arrow.circlepath"
+      case .exports: "folder"
+      case .filters: "line.3.horizontal.decrease.circle"
+      }
+    }
+  }
+
   @Bindable var settings: AppSettings
+  let onRevealFolder: (URL) -> Void
+  @State private var selectedTab: Tab = .general
 
   var body: some View {
-    TabView {
-      general
-        .tabItem { Label("General", systemImage: "gearshape") }
-      history
-        .tabItem { Label("History", systemImage: "clock.arrow.circlepath") }
-      filters
-        .tabItem { Label("Filters", systemImage: "line.3.horizontal.decrease.circle") }
+    VStack(alignment: .leading, spacing: 18) {
+      // Section header
+      HStack(alignment: .center, spacing: 12) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text("Settings")
+            .font(.system(size: 24, weight: .semibold))
+            .foregroundStyle(.white)
+          Text("Changes apply immediately to clipboard capture, retention, and export folders")
+            .font(.system(size: 12.5))
+            .foregroundStyle(LibraryTheme.subtleText)
+        }
+        Spacer()
+      }
+
+      // Minimal orbital segmented tab strip
+      HStack(spacing: 6) {
+        ForEach(Tab.allCases) { tab in
+          let active = selectedTab == tab
+          Button {
+            selectedTab = tab
+          } label: {
+            HStack(spacing: 6) {
+              Image(systemName: tab.symbol)
+                .font(.system(size: 12, weight: .medium))
+              Text(tab.rawValue)
+                .font(.system(size: 12.5, weight: active ? .semibold : .medium))
+                .lineLimit(1)
+            }
+            .foregroundStyle(active ? .white : LibraryTheme.subtleText)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(
+              RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(active ? LibraryTheme.selectedFill : Color.clear)
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .stroke(active ? LibraryTheme.selectedBorder : Color.clear, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+        }
+        Spacer()
+      }
+      .padding(4)
+      .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(LibraryTheme.card))
+      .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
+
+      // Active settings tab content
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          switch selectedTab {
+          case .general:
+            generalCards
+          case .history:
+            historyCards
+          case .exports:
+            exportsCards
+          case .filters:
+            filtersCards
+          }
+        }
+        .frame(maxWidth: 760, alignment: .leading)
+        .padding(.bottom, 20)
+      }
     }
-    .padding(16)
-    .frame(minWidth: 500, minHeight: 400)
+    .onAppear {
+      settings.refreshRuleStatuses()
+      settings.refreshLoginPreference()
+    }
   }
 
-  private var general: some View {
-    Form {
-      Section("Keyboard") {
-        KeyboardShortcuts.Recorder("Open history", name: settings.shortcutName) { shortcut in
-          settings.handleRecordedShortcut(shortcut)
+  private var generalCards: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      settingsCard(title: "Keyboard", subtitle: "Global shortcut and default paste formatting") {
+        settingRow(title: "Open history") {
+          KeyboardShortcuts.Recorder("", name: settings.shortcutName) { shortcut in
+            settings.handleRecordedShortcut(shortcut)
+          }
+          .labelsHidden()
+          .fixedSize()
         }
         if let notice = settings.shortcutNotice {
-          Text(notice).font(.callout).foregroundStyle(.secondary)
+          noticeText(notice)
         }
-        Toggle("Paste as plain text by default", isOn: $settings.values.plainTextDefault)
+        cardDivider
+        settingToggle("Paste as plain text by default", isOn: $settings.values.plainTextDefault)
       }
-      Section("Hover") {
-        Toggle("Open on hover on displays with a notch", isOn: $settings.hoverOnNotchedDisplay)
-        Toggle("Open on hover on displays without a notch", isOn: $settings.hoverOnUnnotchedDisplay)
-        TextField("Hover dwell (ms)", value: $settings.values.hoverDwellMilliseconds, format: .number)
+
+      settingsCard(title: "Notch Hover", subtitle: "Open the notch panels by resting the pointer at the top edge") {
+        settingToggle("Open on hover on displays with a notch", isOn: $settings.hoverOnNotchedDisplay)
+        cardDivider
+        settingToggle("Open on hover on displays without a notch", isOn: $settings.hoverOnUnnotchedDisplay)
+        cardDivider
+        settingNumberRow("Hover dwell (ms)", value: $settings.values.hoverDwellMilliseconds)
       }
-      Section("Startup") {
-        Toggle("Launch at login", isOn: Binding(
-          get: { settings.values.launchAtLogin }, set: settings.setLaunchAtLogin
-        ))
+
+      settingsCard(title: "Startup", subtitle: "Keep Orbit capturing in the menu bar when you sign in") {
+        settingToggle(
+          "Launch at login",
+          isOn: Binding(
+            get: { settings.values.launchAtLogin },
+            set: settings.setLaunchAtLogin
+          )
+        )
         if let notice = settings.loginNotice {
-          Text(notice).font(.callout).foregroundStyle(.secondary)
+          noticeText(notice)
         }
       }
     }
-    .formStyle(.grouped)
   }
 
-  private var history: some View {
-    Form {
-      Section("Limits") {
-        TextField("Unpinned items to keep", value: $settings.values.historyLimit, format: .number)
-        TextField("Disk budget (MB)", value: $settings.values.diskBudgetMB, format: .number)
-          .help("Minimum \(AppSettings.Values.minimumDiskBudgetMB) MB.")
-        Toggle("Expire older unpinned items", isOn: Binding(
-          get: { settings.values.expireAfterDays != nil },
-          set: { settings.values.expireAfterDays = $0 ? 30 : nil }
-        ))
+  private var historyCards: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      settingsCard(title: "Retention Limits", subtitle: "Pinned clips are always kept regardless of limits") {
+        settingNumberRow("Unpinned items to keep", value: $settings.values.historyLimit)
+        cardDivider
+        settingNumberRow(
+          "Disk budget (MB)",
+          value: $settings.values.diskBudgetMB,
+          help: "Minimum \(AppSettings.Values.minimumDiskBudgetMB) MB."
+        )
+        cardDivider
+        settingToggle(
+          "Expire older unpinned items",
+          isOn: Binding(
+            get: { settings.values.expireAfterDays != nil },
+            set: { settings.values.expireAfterDays = $0 ? 30 : nil }
+          )
+        )
         if settings.values.expireAfterDays != nil {
-          TextField("Keep items for (days)", value: Binding(
-            get: { settings.values.expireAfterDays ?? 30 },
-            set: { settings.values.expireAfterDays = $0 }
-          ), format: .number)
+          cardDivider
+          settingNumberRow(
+            "Keep items for (days)",
+            value: Binding(
+              get: { settings.values.expireAfterDays ?? 30 },
+              set: { settings.values.expireAfterDays = $0 }
+            )
+          )
         }
       }
-      Section("Privacy") {
-        Toggle("Clear all history when quitting", isOn: $settings.values.clearOnQuit)
-        Toggle("Exclude clipboard history from Time Machine", isOn: $settings.values.excludeFromBackup)
+
+      settingsCard(title: "Privacy", subtitle: "Control how clipboard history is persisted on disk") {
+        settingToggle("Clear all history when quitting", isOn: $settings.values.clearOnQuit)
+        cardDivider
+        settingToggle("Exclude clipboard history from Time Machine", isOn: $settings.values.excludeFromBackup)
         if let notice = settings.storageNotice {
-          Text(notice).font(.callout).foregroundStyle(.secondary)
-        }
-      }
-      Section("Exports") {
-        HStack {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("Secure text (.txt) folder")
-            Text(abbreviatedPath(settings.resolvedSecureTextExportDirectory))
-              .font(.caption)
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-              .truncationMode(.middle)
-          }
-          Spacer()
-          if settings.values.secureTextExportDirectory != nil {
-            Button("Reset") { settings.values.secureTextExportDirectory = nil }
-          }
-          Button("Choose…") { chooseExportDirectory(isImages: false) }
-        }
-        HStack {
-          VStack(alignment: .leading, spacing: 2) {
-            Text("Saved images folder")
-            Text(abbreviatedPath(settings.resolvedImageExportDirectory))
-              .font(.caption)
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-              .truncationMode(.middle)
-          }
-          Spacer()
-          if settings.values.imageExportDirectory != nil {
-            Button("Reset") { settings.values.imageExportDirectory = nil }
-          }
-          Button("Choose…") { chooseExportDirectory(isImages: true) }
+          noticeText(notice)
         }
       }
     }
-    .formStyle(.grouped)
   }
 
-  private var filters: some View {
-    Form {
-      Section("Apps") {
-        Toggle("Ignore all apps except those listed", isOn: $settings.values.ignoreAllAppsExceptListed)
-        FilterList(fieldLabel: "App bundle identifier", entries: $settings.values.ignoredApps)
-        Button("Choose App…", action: chooseIgnoredApps)
-      }
-      Section("Ignored pasteboard types") {
-        FilterList(fieldLabel: "Pasteboard type", entries: $settings.values.ignoredTypes)
-      }
-      Section("Regex rules") {
-        FilterList(fieldLabel: "Regular expression", entries: $settings.values.regexRules,
-                   trimWhitespace: false, statuses: settings.regexStatuses)
+  private var exportsCards: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      settingsCard(
+        title: "Quick Save Destinations",
+        subtitle: "One-click exports write texts to a private 0700 Orbit subfolder and images directly to your chosen folder"
+      ) {
+        exportRow(
+          title: "Secure text (.txt) folder",
+          detail: "Orbit saves 0600 files inside Orbit Secure Texts/ (no Spotlight, no Time Machine)",
+          url: settings.resolvedSecureTextExportDirectory,
+          hasCustomOverride: settings.values.secureTextExportDirectory != nil,
+          onReset: { settings.values.secureTextExportDirectory = nil },
+          onChoose: { chooseExportDirectory(isImages: false) }
+        )
+        cardDivider
+        exportRow(
+          title: "Saved images folder",
+          detail: "Defaults to your macOS Screenshots location or Desktop",
+          url: settings.resolvedImageExportDirectory,
+          hasCustomOverride: settings.values.imageExportDirectory != nil,
+          onReset: { settings.values.imageExportDirectory = nil },
+          onChoose: { chooseExportDirectory(isImages: true) }
+        )
       }
     }
-    .formStyle(.grouped)
+  }
+
+  private var filtersCards: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      settingsCard(title: "Applications", subtitle: "Skip sensitive apps or capture only from an allowlist") {
+        settingToggle("Ignore all apps except those listed", isOn: $settings.values.ignoreAllAppsExceptListed)
+        cardDivider
+        EmbeddedFilterList(fieldLabel: "App bundle identifier", entries: $settings.values.ignoredApps)
+        HStack {
+          Spacer()
+          Button("Choose App…", action: chooseIgnoredApps)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(.white.opacity(0.9))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(LibraryTheme.cardElevated))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
+            .buttonStyle(.plain)
+        }
+      }
+
+      settingsCard(title: "Ignored Pasteboard Types", subtitle: "UTI types that Orbit will ignore during capture") {
+        EmbeddedFilterList(fieldLabel: "Pasteboard type", entries: $settings.values.ignoredTypes)
+      }
+
+      settingsCard(title: "Regex Rules", subtitle: "Skip plain text matching any active regular expression") {
+        EmbeddedFilterList(
+          fieldLabel: "Regular expression",
+          entries: $settings.values.regexRules,
+          trimWhitespace: false,
+          statuses: settings.regexStatuses
+        )
+      }
+    }
+  }
+
+  private func settingsCard<Content: View>(
+    title: String,
+    subtitle: String,
+    @ViewBuilder content: () -> Content
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title)
+          .font(.system(size: 14, weight: .semibold))
+          .foregroundStyle(.white)
+        Text(subtitle)
+          .font(.system(size: 11.5))
+          .foregroundStyle(LibraryTheme.mutedText)
+      }
+      VStack(alignment: .leading, spacing: 10) {
+        content()
+      }
+    }
+    .padding(16)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LibraryTheme.card))
+    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
+  }
+
+  private var cardDivider: some View {
+    Rectangle()
+      .fill(LibraryTheme.border)
+      .frame(height: 1)
+  }
+
+  private func settingRow<Control: View>(title: String, @ViewBuilder control: () -> Control) -> some View {
+    HStack(spacing: 12) {
+      Text(title)
+        .font(.system(size: 13))
+        .foregroundStyle(.white.opacity(0.9))
+      Spacer()
+      control()
+    }
+  }
+
+  private func settingToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+    HStack(spacing: 12) {
+      Text(title)
+        .font(.system(size: 13))
+        .foregroundStyle(.white.opacity(0.9))
+      Spacer()
+      Toggle("", isOn: isOn)
+        .labelsHidden()
+        .toggleStyle(.switch)
+        .controlSize(.small)
+    }
+  }
+
+  private func settingNumberRow(_ title: String, value: Binding<Int>, help: String? = nil) -> some View {
+    HStack(spacing: 12) {
+      Text(title)
+        .font(.system(size: 13))
+        .foregroundStyle(.white.opacity(0.9))
+      Spacer()
+      TextField("", value: value, format: .number)
+        .textFieldStyle(.plain)
+        .font(.system(size: 13, design: .monospaced))
+        .foregroundStyle(.white)
+        .multilineTextAlignment(.trailing)
+        .frame(width: 92)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(LibraryTheme.canvas))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
+        .help(help ?? "")
+    }
+  }
+
+  private func noticeText(_ text: String) -> some View {
+    Text(text)
+      .font(.system(size: 11.5))
+      .foregroundStyle(LibraryTheme.accent)
+  }
+
+  private func exportRow(
+    title: String,
+    detail: String,
+    url: URL,
+    hasCustomOverride: Bool,
+    onReset: @escaping () -> Void,
+    onChoose: @escaping () -> Void
+  ) -> some View {
+    HStack(alignment: .center, spacing: 12) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text(title)
+          .font(.system(size: 13, weight: .medium))
+          .foregroundStyle(.white.opacity(0.92))
+        Text((url.path as NSString).abbreviatingWithTildeInPath)
+          .font(.system(size: 12, design: .monospaced))
+          .foregroundStyle(LibraryTheme.accent)
+          .lineLimit(1)
+          .truncationMode(.middle)
+        Text(detail)
+          .font(.system(size: 11))
+          .foregroundStyle(LibraryTheme.mutedText)
+      }
+      Spacer(minLength: 8)
+      HStack(spacing: 6) {
+        Button("Reveal") { onRevealFolder(url) }
+          .font(.system(size: 12))
+          .foregroundStyle(LibraryTheme.subtleText)
+          .padding(.horizontal, 9)
+          .padding(.vertical, 5)
+          .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(LibraryTheme.canvas))
+          .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
+          .buttonStyle(.plain)
+        if hasCustomOverride {
+          Button("Reset", action: onReset)
+            .font(.system(size: 12))
+            .foregroundStyle(LibraryTheme.subtleText)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(LibraryTheme.canvas))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
+            .buttonStyle(.plain)
+        }
+        Button("Choose…", action: onChoose)
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(.white)
+          .padding(.horizontal, 11)
+          .padding(.vertical, 5)
+          .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(LibraryTheme.selectedFill))
+          .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(LibraryTheme.selectedBorder, lineWidth: 1))
+          .buttonStyle(.plain)
+      }
+    }
   }
 
   private func chooseIgnoredApps() {
@@ -187,13 +440,9 @@ private struct OrbitSettingsView: View {
       settings.values.secureTextExportDirectory = url.path
     }
   }
-
-  private func abbreviatedPath(_ url: URL) -> String {
-    (url.path as NSString).abbreviatingWithTildeInPath
-  }
 }
 
-private struct FilterList: View {
+private struct EmbeddedFilterList: View {
   let fieldLabel: String
   @Binding var entries: [String]
   var trimWhitespace = true
@@ -205,34 +454,78 @@ private struct FilterList: View {
   }
 
   var body: some View {
-    ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
-      HStack {
-        Text(entry).font(.system(.body, design: .monospaced))
-          .lineLimit(2).help(entry)
-        Spacer()
-        switch statuses[entry] {
-        case .ok?: Text("Active").foregroundStyle(.secondary)
-        case .invalid?: ruleWarning("Invalid")
-        case .tooSlow?: ruleWarning("Too slow")
-        case nil: EmptyView()
+    VStack(alignment: .leading, spacing: 8) {
+      if entries.isEmpty {
+        Text("No rules added yet")
+          .font(.system(size: 12))
+          .foregroundStyle(LibraryTheme.mutedText)
+      } else {
+        ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
+          HStack(spacing: 8) {
+            Text(entry)
+              .font(.system(size: 12, design: .monospaced))
+              .foregroundStyle(.white.opacity(0.9))
+              .lineLimit(1)
+              .truncationMode(.middle)
+              .help(entry)
+            Spacer()
+            switch statuses[entry] {
+            case .ok?:
+              Text("Active")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.green.opacity(0.85))
+            case .invalid?:
+              ruleWarning("Invalid")
+            case .tooSlow?:
+              ruleWarning("Too slow")
+            case nil:
+              EmptyView()
+            }
+            Button {
+              entries.remove(at: index)
+            } label: {
+              Image(systemName: "minus.circle")
+                .font(.system(size: 13))
+                .foregroundStyle(LibraryTheme.subtleText)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove \(entry)")
+          }
+          .padding(.horizontal, 10)
+          .padding(.vertical, 6)
+          .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(LibraryTheme.canvas))
+          .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
         }
-        Button {
-          entries.remove(at: index)
-        } label: {
-          Image(systemName: "minus.circle")
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel("Remove \(entry)")
       }
-    }
-    HStack {
-      TextField(fieldLabel, text: $draft).onSubmit(add)
-      Button("Add", action: add).disabled(newEntry.isEmpty || entries.contains(newEntry))
+
+      HStack(spacing: 8) {
+        TextField(fieldLabel, text: $draft)
+          .textFieldStyle(.plain)
+          .font(.system(size: 12.5, design: .monospaced))
+          .foregroundStyle(.white)
+          .padding(.horizontal, 10)
+          .padding(.vertical, 6)
+          .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(LibraryTheme.canvas))
+          .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
+          .onSubmit(add)
+
+        Button("Add", action: add)
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(newEntry.isEmpty || entries.contains(newEntry) ? LibraryTheme.mutedText : .white)
+          .padding(.horizontal, 12)
+          .padding(.vertical, 6)
+          .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(LibraryTheme.cardElevated))
+          .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
+          .buttonStyle(.plain)
+          .disabled(newEntry.isEmpty || entries.contains(newEntry))
+      }
     }
   }
 
   private func ruleWarning(_ title: LocalizedStringKey) -> some View {
-    Label(title, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.secondary)
+    Label(title, systemImage: "exclamationmark.triangle")
+      .font(.system(size: 11, weight: .medium))
+      .foregroundStyle(.orange)
   }
 
   private func add() {
@@ -240,5 +533,23 @@ private struct FilterList: View {
     guard !entry.isEmpty, !entries.contains(entry) else { return }
     entries.append(entry)
     draft = ""
+  }
+}
+
+private struct OrbitSettingsView: View {
+  @Bindable var settings: AppSettings
+
+  var body: some View {
+    OrbitSettingsSectionView(settings: settings, onRevealFolder: { url in
+      if FileManager.default.fileExists(atPath: url.path) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+      } else {
+        NSWorkspace.shared.open(url.deletingLastPathComponent())
+      }
+    })
+    .padding(20)
+    .background(LibraryTheme.canvas)
+    .preferredColorScheme(.dark)
+    .frame(minWidth: 500, minHeight: 400)
   }
 }

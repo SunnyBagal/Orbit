@@ -78,13 +78,72 @@ enum LibraryWindowAppProbe {
       )
       weakWindow = controller.activeWindow
       weakModel = controller.activeModel
-      guard let model = controller.activeModel else {
-        throw Failure(description: "Library window did not create a view model")
+      guard let model = controller.activeModel, let window = controller.activeWindow else {
+        throw Failure(description: "Library window did not create a window and view model")
       }
 
-      try await eventually("Initial library page and stats did not load") {
-        model.items.count == 3 && model.stats?.totalItems == 3 && model.stats?.topApps.count == 3
+      // Default window size must stay spacious and never shrink to a narrow column.
+      let expectedSize = LibraryWindow.defaultWindowSize()
+      let actualSize = window.contentRect(forFrameRect: window.frame).size
+      try require(actualSize.width >= LibraryWindow.minimumContentSize.width &&
+                  actualSize.height >= LibraryWindow.minimumContentSize.height &&
+                  abs(actualSize.width - expectedSize.width) <= 1 &&
+                  abs(actualSize.height - expectedSize.height) <= 1,
+                  "Initial Library window size \(actualSize) did not match expected \(expectedSize)")
+      try require(LibraryWindow.defaultWindowSize(for: NSRect(x: 0, y: 0, width: 1512, height: 950)) == NSSize(width: 1340, height: 820),
+                  "MacBook 1512x950 default size did not match 1340x820")
+      try require(LibraryWindow.defaultWindowSize(for: NSRect(x: 0, y: 0, width: 1100, height: 700)) == NSSize(width: 1020, height: 640),
+                  "Compact screen default size did not clamp to 1020x640")
+
+      try await eventually("Initial library page, stats, and auto-preview did not load") {
+        model.items.count == 3 && model.stats?.totalItems == 3 && model.stats?.topApps.count == 3 &&
+        model.selectedID == imageID && model.selectedImagePreview != nil
       }
+
+      // Hover-to-preview updates header and body atomically on cache miss (never showing
+      // the previous clip's body under the newly hovered clip's header).
+      let hoveredCode = try requireValue(model.items.first { $0.id == codeID }, "Missing code item in initial page")
+      model.hoverItem(hoveredCode)
+      try require(model.selectedID == imageID && model.selectedImagePreview != nil && model.selectedTextPreview == nil,
+                  "Uncached text hover changed selectedID before the new text body finished loading")
+      try await eventually("Hover preview did not load hovered code clip") {
+        model.selectedID == codeID && model.selectedTextPreview == "git log --oneline -n 5" &&
+        model.selectedImagePreview == nil
+      }
+
+      let hoveredLink = try requireValue(model.items.first { $0.id == linkID }, "Missing link item in initial page")
+      model.hoverItem(hoveredLink)
+      try require(model.selectedID == codeID && model.selectedTextPreview == "git log --oneline -n 5",
+                  "Uncached text-to-text hover mismatched header and text body while loading")
+      try await eventually("Hover preview did not load hovered link clip") {
+        model.selectedID == linkID && model.selectedTextPreview == "https://example.com/orbit-library" &&
+        model.selectedImagePreview == nil
+      }
+
+      // Re-hovering cached image and text clips resolves synchronously with matching header and body.
+      let hoveredImage = try requireValue(model.items.first { $0.id == imageID }, "Missing image item in initial page")
+      model.hoverItem(hoveredImage)
+      try require(model.selectedID == imageID && model.selectedImagePreview != nil &&
+                  model.selectedTextPreview == nil && !model.isLoadingDetail,
+                  "Cached image hover preview did not switch synchronously")
+      model.hoverItem(hoveredCode)
+      try require(model.selectedID == codeID && model.selectedTextPreview == "git log --oneline -n 5" &&
+                  model.selectedImagePreview == nil && !model.isLoadingDetail,
+                  "Cached text hover preview did not switch synchronously")
+
+      // Embedded Settings section opens inside the same Library window (no separate window).
+      controller.show(
+        store: store,
+        settings: settings,
+        section: .settings,
+        onCopy: { copied.append(($0, $1)) },
+        onStoreMutated: {}
+      )
+      try require(controller.activeWindow === window && model.activeSection == .settings,
+                  "Opening Settings section did not reuse the active Library window")
+      model.selectScope(.all)
+      try require(model.activeSection == .library,
+                  "Selecting a Library scope did not leave the Settings section")
 
       // Filter by category: Links.
       model.selectScope(.category(.links))
