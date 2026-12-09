@@ -140,23 +140,44 @@ final class OrbitPanel: NSPanel {
 }
 
 /// A tiny deterministic tile drawn over an opaque fill, shared by light and dark appearance.
+/// The fill is the layer's background colour and the grain a sublayer whose background is a
+/// 64 px pattern tile, both composited by the GPU. Nothing is drawn into a panel-sized bitmap:
+/// a drawn surface kept a 5 MB layer backing per 440×720 pt panel, plus its IOSurface, for as
+/// long as Orbit ran.
 private final class PanelSurface: NSView {
   private let fill: NSColor
+  private let grainLayer = CALayer()
   private let pattern: NSColor?
 
   init(frame: NSRect, fill: NSColor, grain: UInt8) {
     self.fill = fill
     pattern = Self.noiseTile(grain: grain).map { NSColor(patternImage: $0) }
     super.init(frame: frame)
+    wantsLayer = true
+    layerContentsRedrawPolicy = .never
+    grainLayer.frame = bounds
+    grainLayer.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
+    layer?.addSublayer(grainLayer)
+    applyColors()
   }
 
   required init?(coder: NSCoder) { nil }
 
-  override func draw(_ dirtyRect: NSRect) {
-    fill.setFill()
-    dirtyRect.fill()
-    pattern?.setFill()
-    if pattern != nil { dirtyRect.fill() }
+  override var wantsUpdateLayer: Bool { true }
+
+  override func updateLayer() {
+    applyColors()
+  }
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    applyColors()
+  }
+
+  private func applyColors() {
+    layer?.backgroundColor = fill.cgColor
+    grainLayer.backgroundColor = pattern?.cgColor
+    if grainLayer.superlayer == nil { layer?.addSublayer(grainLayer) }
   }
 
   private static func noiseTile(grain: UInt8) -> NSImage? {
