@@ -22,7 +22,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   func show(
     store: ClipStore,
     settings: AppSettings,
-    onCopy: @escaping (ItemID, WriteMode) -> Void,
+    onCopy: @escaping (ItemID, Bool) -> Void,
     onStoreMutated: @escaping () -> Void,
     onOpenSettings: @escaping () -> Void
   ) {
@@ -103,7 +103,7 @@ final class LibraryViewModel {
 
   private let store: ClipStore
   let settings: AppSettings
-  private let onCopy: (ItemID, WriteMode) -> Void
+  private let onCopy: (ItemID, Bool) -> Void
   private let onStoreMutated: () -> Void
   let onOpenSettings: () -> Void
 
@@ -140,7 +140,7 @@ final class LibraryViewModel {
   init(
     store: ClipStore,
     settings: AppSettings,
-    onCopy: @escaping (ItemID, WriteMode) -> Void,
+    onCopy: @escaping (ItemID, Bool) -> Void,
     onStoreMutated: @escaping () -> Void,
     onOpenSettings: @escaping () -> Void
   ) {
@@ -347,7 +347,7 @@ final class LibraryViewModel {
   }
 
   func copy(_ item: ItemSummary, plainText: Bool = false) {
-    onCopy(item.id, plainText ? .plainText : .copyOnly)
+    onCopy(item.id, plainText)
     showBanner(plainText ? "Copied as plain text" : "Copied to clipboard", revealURL: nil, isError: false)
   }
 

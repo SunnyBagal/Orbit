@@ -296,10 +296,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     libraryWindow.show(
       store: store,
       settings: settings,
-      onCopy: { [weak self] id, mode in
+      onCopy: { [weak self] id, plainText in
         guard let self, let store = self.store else { return }
-        let result = Paster.paste(id, mode: mode, store: store)
-        if result != .failed {
+        if Paster.copy(id, plainText: plainText, store: store) {
           self.capture?.recordHandledChangeCount(NSPasteboard.general.changeCount)
         }
       },

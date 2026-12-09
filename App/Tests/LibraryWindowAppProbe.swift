@@ -49,7 +49,10 @@ enum LibraryWindowAppProbe {
       context: CaptureContext(frontmostAppBundleID: "com.example.browser", now: Date(timeIntervalSince1970: 1_765_300_100))
     ),
     case .stored(let codeID) = try store.ingest(
-      RecordingSnapshot(changeCount: 2, [(PasteboardTypes.plainText, .text("git log --oneline -n 5"))]),
+      RecordingSnapshot(changeCount: 2, [
+        (PasteboardTypes.plainText, .text("git log --oneline -n 5")),
+        (PasteboardTypes.html, .text("<b>git log --oneline -n 5</b>")),
+      ]),
       context: CaptureContext(frontmostAppBundleID: "com.example.terminal", now: Date(timeIntervalSince1970: 1_765_300_200))
     ),
     case .stored(let imageID) = try store.ingest(
@@ -65,7 +68,7 @@ enum LibraryWindowAppProbe {
     weak var weakModel: LibraryViewModel?
 
     do {
-      var copied: [(ItemID, WriteMode)] = []
+      var copied: [(ItemID, Bool)] = []
       controller.show(
         store: store,
         settings: settings,
@@ -95,11 +98,24 @@ enum LibraryWindowAppProbe {
         !model.isLoadingPage && model.items.map(\.id) == [codeID]
       }
 
-      // Copy callback works without touching the live system pasteboard.
+      // Both Copy and Copy as Plain Text use the copy-only path (never posting ⌘V).
       let codeItem = try requireValue(model.items.first, "Missing code item")
       model.copy(codeItem)
-      try require(copied.count == 1 && copied[0].0 == codeID && copied[0].1 == .copyOnly,
-                  "Library copy action did not invoke copyOnly callback")
+      model.copy(codeItem, plainText: true)
+      try require(copied.count == 2 && copied[0] == (codeID, false) && copied[1] == (codeID, true),
+                  "Library copy actions did not pass the expected plainText flags")
+      let scratchPB = NSPasteboard.withUniqueName()
+      defer { scratchPB.releaseGlobally() }
+      try require(Paster.copy(codeID, plainText: true, store: store, pasteboard: scratchPB),
+                  "Paster.copy(plainText: true) failed on private pasteboard")
+      let plainTypes = Set((scratchPB.pasteboardItems ?? []).flatMap { $0.types.map(\.rawValue) })
+      try require(plainTypes.contains(PasteboardTypes.plainText) && !plainTypes.contains(PasteboardTypes.html),
+                  "Paster.copy(plainText: true) did not strip HTML")
+      try require(Paster.copy(codeID, plainText: false, store: store, pasteboard: scratchPB),
+                  "Paster.copy(plainText: false) failed on private pasteboard")
+      let fullTypes = Set((scratchPB.pasteboardItems ?? []).flatMap { $0.types.map(\.rawValue) })
+      try require(fullTypes.contains(PasteboardTypes.plainText) && fullTypes.contains(PasteboardTypes.html),
+                  "Paster.copy(plainText: false) did not keep HTML")
 
       // One-click secure .txt export creates 0700 non-indexed folder and 0600 file.
       let savedTextURL = try requireValue(await model.saveTextToSecureFolder(codeItem), "Secure .txt export failed")

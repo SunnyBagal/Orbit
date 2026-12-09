@@ -23,6 +23,18 @@ enum Paster {
     return .normal
   }
 
+  /// Writes `id` to the pasteboard without posting ⌘V (used by the Library window's
+  /// Copy and Copy as Plain Text actions).
+  @discardableResult
+  static func copy(
+    _ id: ItemID,
+    plainText: Bool,
+    store: ClipStore,
+    pasteboard: NSPasteboard = .general
+  ) -> Bool {
+    writeToPasteboard(id, mode: plainText ? .plainText : .copyOnly, store: store, pasteboard: pasteboard)
+  }
+
   /// Writes `id` to the pasteboard and resolves whether to post ⌘V through `PasteDecision`
   /// (SPEC: F044). The panels never activate Orbit, so there's no focus-return delay.
   @discardableResult
@@ -32,18 +44,9 @@ enum Paster {
     store: ClipStore,
     decision: PasteDecision = PasteDecision { AXIsProcessTrusted() }
   ) -> Result {
-    let items: [NSPasteboardItem]
-    do {
-      items = try pasteboardItems(for: store.writePlan(for: id, mode: mode))
-    } catch {
-      log.error("write plan failed: \(String(describing: type(of: error)), privacy: .public)")
+    guard writeToPasteboard(id, mode: mode, store: store, pasteboard: .general) else {
       return .failed
     }
-    let pasteboard = NSPasteboard.general
-    pasteboard.clearContents()
-    guard pasteboard.writeObjects(items) else { return .failed }
-    // Backup own-write guard for apps that strip private types (Q5).
-    try? store.recordOwnWrite(itemID: id, changeCount: pasteboard.changeCount)
 
     switch decision.resolve(mode: mode) {
     case .postCommandV:
@@ -55,6 +58,26 @@ enum Paster {
       log.notice("accessibility not granted: copied only")
       return .copiedOnlyWithHint(hint)
     }
+  }
+
+  private static func writeToPasteboard(
+    _ id: ItemID,
+    mode: WriteMode,
+    store: ClipStore,
+    pasteboard: NSPasteboard
+  ) -> Bool {
+    let items: [NSPasteboardItem]
+    do {
+      items = try pasteboardItems(for: store.writePlan(for: id, mode: mode))
+    } catch {
+      log.error("write plan failed: \(String(describing: type(of: error)), privacy: .public)")
+      return false
+    }
+    pasteboard.clearContents()
+    guard pasteboard.writeObjects(items) else { return false }
+    // Backup own-write guard for apps that strip private types (Q5).
+    try? store.recordOwnWrite(itemID: id, changeCount: pasteboard.changeCount)
+    return true
   }
 
   private enum PlanError: Error { case invalidRepresentation }
