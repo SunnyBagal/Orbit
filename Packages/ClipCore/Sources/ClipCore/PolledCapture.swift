@@ -30,3 +30,16 @@ extension ClipStore {
     return try ingest(snapshot, context: poll.context)
   }
 }
+
+/// Decides whether Orbit should capture the current pasteboard at launch.
+///
+/// Only captures when Orbit previously persisted a handled `changeCount` and the pasteboard
+/// changed while Orbit was not running. Skips on first launch (nothing saved) and when the
+/// count is unchanged (so Clear History, Delete, or clear-on-quit followed by a relaunch
+/// never re-stores cleared content).
+public enum StartupCaptureDecision {
+  public static func shouldCapture(savedChangeCount: Int?, currentChangeCount: Int) -> Bool {
+    guard let savedChangeCount else { return false }
+    return savedChangeCount != currentChangeCount
+  }
+}

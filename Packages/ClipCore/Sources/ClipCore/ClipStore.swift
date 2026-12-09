@@ -100,17 +100,33 @@ public final class ClipStore: @unchecked Sendable {
   /// Order matters: every decision that can be made from the type list is made
   /// before any `data(forType:)` call (SPEC capture pipeline 2–3).
   public func ingest(_ snapshot: any PasteboardSnapshot, context: CaptureContext) throws -> IngestOutcome {
+    try ingest(snapshot, context: context, skipExistingHash: false) ?? .skipped(.noUsableRepresentation)
+  }
+
+  /// Captures the current pasteboard once at app launch without duplicating or bumping
+  /// timestamps/counts when the same allow-listed content is already stored.
+  /// Returns `nil` when the content is already present, unhashed, or an own write.
+  public func ingestInitial(_ snapshot: any PasteboardSnapshot, context: CaptureContext) throws -> IngestOutcome? {
+    try ingest(snapshot, context: context, skipExistingHash: true)
+  }
+
+  private func ingest(
+    _ snapshot: any PasteboardSnapshot,
+    context: CaptureContext,
+    skipExistingHash: Bool
+  ) throws -> IngestOutcome? {
     let types = snapshot.allTypes
     lock.withLock { _lastDropped = [] }
 
     // 2. Own write: marker on the type list, or the recorded changeCount. Nothing is read.
     switch ownWrite(snapshot: snapshot, types: types) {
     case .item(let ownID):
+      if skipExistingHash { return nil }
       guard try exists(ownID) else { return .skipped(.ownWriteUnknownItem) }
       try touch(ownID, at: context.now)
       return .ownWriteTouched(ownID)
     case .unknownItem:
-      return .skipped(.ownWriteUnknownItem)
+      return skipExistingHash ? nil : .skipped(.ownWriteUnknownItem)
     case .notOwnWrite:
       break
     }
@@ -123,7 +139,9 @@ public final class ClipStore: @unchecked Sendable {
     if !types.isDisjoint(with: current.ignoredTypes) { return .skipped(.ignoredType) }
     if current.paused { return .skipped(.paused) }
     if current.ignoreNextCopy {
-      lock.withLock { _settings.ignoreNextCopy = false }
+      if !skipExistingHash {
+        lock.withLock { _settings.ignoreNextCopy = false }
+      }
       return .skipped(.ignoreNext)
     }
     // App check: the source marker (an app bundle ID, not content) wins over the frontmost app.
@@ -215,6 +233,13 @@ public final class ClipStore: @unchecked Sendable {
     // Unknown-only items have no allow-listed identity and do not share an empty hash.
     let hash = representations.contains { RepresentationKind($0.type) == .allowListed }
       ? ContentHash.of(representations) : nil
+    if skipExistingHash {
+      guard let hash else { return nil }
+      let alreadyStored = try db.read { db in
+        try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM item WHERE contentHash = ?)", arguments: [hash]) ?? false
+      }
+      if alreadyStored { return nil }
+    }
     let titlePlain = decodedPlainTexts.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
       ?? decodedPlainTexts.first
     let title = image?.title ?? Self.fileTitle(files.map(\.data)) ?? Self.title(plain: titlePlain, hasRich: hasRich)
@@ -231,7 +256,7 @@ public final class ClipStore: @unchecked Sendable {
     }
 
     let now = context.now.timeIntervalSince1970
-    let outcome: IngestOutcome
+    let outcome: IngestOutcome?
     let replaced: [String]
     let discardedRepresentation: Bool
     do {
@@ -239,6 +264,9 @@ public final class ClipStore: @unchecked Sendable {
         if let hash, let existing = try String.fetchOne(
           db, sql: "SELECT id FROM item WHERE contentHash = ? LIMIT 1", arguments: [hash]
         ) {
+          if skipExistingHash {
+            return (nil, [], false)
+          }
           // The newest set replaces the stored one, keeping firstCopiedAt and the pin.
           let old = try Self.blobHashes(db, itemID: existing)
           let discarded = try Self.discardsUnhashedRepresentation(db, itemID: existing, replacingWith: prepared)
@@ -265,6 +293,7 @@ public final class ClipStore: @unchecked Sendable {
       removeUnreferenced(prepared.compactMap { $0.blob?.hash })
       throw error
     }
+    guard let outcome else { return nil }
     removeUnreferenced(replaced)
     if let image, let hash = prepared.first(where: { $0.type == image.type })?.blob?.hash {
       enqueueThumbnail(hash)
