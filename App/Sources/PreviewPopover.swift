@@ -81,12 +81,7 @@ final class PreviewPopover {
               let image = downsample(original.data, to: pixels) else { return .unavailable }
         return .image(image)
       }
-      let limit = 64 * 1024
-      if let plain = representations.first(where: { $0.type == PasteboardTypes.plainText }) {
-        let text = String(decoding: plain.data.prefix(limit), as: UTF8.self)
-        return .text(plain.data.count > limit ? text + "\n…" : text)
-      }
-      return .text(summary.title)
+      return .text(TextExtraction.previewText(from: representations, fallbackTitle: summary.title))
     }
   }
 
