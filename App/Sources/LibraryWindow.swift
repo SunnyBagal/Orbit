@@ -10,28 +10,34 @@ enum LibrarySection: Equatable {
   case settings
 }
 
-/// Shared minimal orbital dark palette used by both the Library window and embedded Settings.
-/// Cold obsidian surfaces + stellar silver/ice-blue accents (zero violet/purple tints).
+/// Shared Observatory dark palette derived from Saturn's warm champagne rings & deep obsidian space.
+/// Used by both the Library window and embedded Settings (zero violet, zero generic SaaS blue).
 enum LibraryPalette {
-  static let sidebar = NSColor(srgbRed: 0.036, green: 0.040, blue: 0.055, alpha: 1)
-  static let canvas = NSColor(srgbRed: 0.048, green: 0.052, blue: 0.070, alpha: 1)
-  static let card = NSColor(srgbRed: 0.072, green: 0.079, blue: 0.105, alpha: 1)
-  static let cardElevated = NSColor(srgbRed: 0.100, green: 0.110, blue: 0.145, alpha: 1)
-  static let cardHover = NSColor(srgbRed: 0.128, green: 0.142, blue: 0.186, alpha: 1)
-  static let floatingPill = NSColor(srgbRed: 0.068, green: 0.075, blue: 0.102, alpha: 0.96)
-  static let border = NSColor(srgbRed: 0.82, green: 0.87, blue: 0.98, alpha: 0.085)
-  static let borderStrong = NSColor(srgbRed: 0.82, green: 0.87, blue: 0.98, alpha: 0.17)
-  static let borderFocus = NSColor(srgbRed: 0.56, green: 0.74, blue: 1.0, alpha: 0.44)
-  static let subtleText = NSColor(srgbRed: 0.86, green: 0.90, blue: 0.98, alpha: 0.64)
-  static let mutedText = NSColor(srgbRed: 0.80, green: 0.85, blue: 0.95, alpha: 0.43)
-  static let selectedFill = NSColor(srgbRed: 0.54, green: 0.72, blue: 1.0, alpha: 0.12)
-  static let selectedBorder = NSColor(srgbRed: 0.56, green: 0.74, blue: 1.0, alpha: 0.28)
-  static let hoverFill = NSColor(srgbRed: 1.0, green: 1.0, blue: 1.0, alpha: 0.048)
-  static let accent = NSColor(srgbRed: 0.56, green: 0.74, blue: 1.0, alpha: 1)
-  static let starlight = NSColor(srgbRed: 0.90, green: 0.94, blue: 1.0, alpha: 1)
-  static let success = NSColor(srgbRed: 0.20, green: 0.83, blue: 0.60, alpha: 1)
+  static let canvas = NSColor(srgbRed: 0.024, green: 0.021, blue: 0.017, alpha: 1)
+  static let sidebar = NSColor(srgbRed: 0.036, green: 0.032, blue: 0.027, alpha: 0.78)
+  static let feedGlass = NSColor(srgbRed: 0.040, green: 0.036, blue: 0.031, alpha: 0.42)
+  static let card = NSColor(srgbRed: 0.044, green: 0.039, blue: 0.033, alpha: 0.56)
+  static let settingsCard = NSColor(srgbRed: 0.050, green: 0.045, blue: 0.038, alpha: 0.70)
+  static let previewFooter = NSColor(srgbRed: 0.028, green: 0.025, blue: 0.021, alpha: 0.80)
+  static let cardElevated = NSColor(srgbRed: 0.96, green: 0.92, blue: 0.84, alpha: 0.075)
+  static let cardHover = NSColor(srgbRed: 0.96, green: 0.92, blue: 0.84, alpha: 0.135)
+  static let floatingPill = NSColor(srgbRed: 0.055, green: 0.049, blue: 0.041, alpha: 0.92)
+  static let border = NSColor(srgbRed: 0.95, green: 0.90, blue: 0.80, alpha: 0.095)
+  static let borderStrong = NSColor(srgbRed: 0.95, green: 0.90, blue: 0.80, alpha: 0.18)
+  static let borderFocus = NSColor(srgbRed: 0.91, green: 0.82, blue: 0.65, alpha: 0.50)
+  static let specular = NSColor(srgbRed: 0.97, green: 0.93, blue: 0.85, alpha: 0.24)
+  static let primaryText = NSColor(srgbRed: 0.969, green: 0.953, blue: 0.922, alpha: 1)
+  static let subtleText = NSColor(srgbRed: 0.93, green: 0.89, blue: 0.82, alpha: 0.64)
+  static let mutedText = NSColor(srgbRed: 0.88, green: 0.83, blue: 0.75, alpha: 0.44)
+  static let selectedFill = NSColor(srgbRed: 0.91, green: 0.82, blue: 0.65, alpha: 0.125)
+  static let selectedBorder = NSColor(srgbRed: 0.91, green: 0.82, blue: 0.65, alpha: 0.30)
+  static let hoverFill = NSColor(srgbRed: 0.96, green: 0.92, blue: 0.84, alpha: 0.055)
+  static let accent = NSColor(srgbRed: 0.910, green: 0.820, blue: 0.655, alpha: 1)
+  static let starlight = NSColor(srgbRed: 0.960, green: 0.918, blue: 0.835, alpha: 1)
+  static let starlightHover = NSColor(srgbRed: 1.0, green: 0.970, blue: 0.905, alpha: 1)
+  static let success = NSColor(srgbRed: 0.29, green: 0.87, blue: 0.50, alpha: 1)
   static let warning = NSColor(srgbRed: 0.98, green: 0.75, blue: 0.24, alpha: 1)
-  static let darkInk = NSColor(srgbRed: 0.045, green: 0.052, blue: 0.075, alpha: 1)
+  static let darkInk = NSColor(srgbRed: 0.050, green: 0.043, blue: 0.034, alpha: 1)
 }
 
 /// Shared CoreAnimation motion tokens aligned with transitions.dev + Apple / Emil craft rules.
@@ -123,8 +129,8 @@ enum OrbitMotion {
       string: text,
       attributes: [
         .font: NSFont.systemFont(ofSize: size, weight: weight),
-        .foregroundColor: NSColor.white,
-        .kern: -0.025 * size,
+        .foregroundColor: LibraryPalette.primaryText,
+        .kern: -0.028 * size,
       ]
     )
   }
@@ -980,6 +986,7 @@ private final class FlippedLayerView: NSView {
   var borderColor: NSColor?
   var borderWidth: CGFloat = 0
   var cornerRadius: CGFloat = 0
+  private let topSpecularLayer: CAGradientLayer?
 
   override var isFlipped: Bool { true }
   override var wantsUpdateLayer: Bool { true }
@@ -988,19 +995,44 @@ private final class FlippedLayerView: NSView {
     fill: NSColor? = nil,
     border: NSColor? = nil,
     borderWidth: CGFloat = 0,
-    cornerRadius: CGFloat = 0
+    cornerRadius: CGFloat = 0,
+    topSpecular: Bool = false
   ) {
     self.fillColor = fill
     self.borderColor = border
     self.borderWidth = borderWidth
     self.cornerRadius = cornerRadius
+    self.topSpecularLayer = topSpecular ? CAGradientLayer() : nil
     super.init(frame: .zero)
     wantsLayer = true
     layerContentsRedrawPolicy = .never
+    if let topSpecularLayer {
+      topSpecularLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
+      topSpecularLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
+      topSpecularLayer.colors = [
+        NSColor.clear.cgColor,
+        LibraryPalette.specular.cgColor,
+        LibraryPalette.specular.withAlphaComponent(0.14).cgColor,
+        NSColor.clear.cgColor,
+      ]
+      topSpecularLayer.locations = [0.0, 0.25, 0.72, 1.0]
+      layer?.addSublayer(topSpecularLayer)
+    }
     applyLayerStyle()
   }
 
   required init?(coder: NSCoder) { nil }
+
+  override func layout() {
+    super.layout()
+    if let topSpecularLayer {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      let inset = min(cornerRadius, 12)
+      topSpecularLayer.frame = CGRect(x: inset, y: 0, width: max(0, bounds.width - inset * 2), height: 1)
+      CATransaction.commit()
+    }
+  }
 
   override func updateLayer() {
     applyLayerStyle()
@@ -1021,14 +1053,13 @@ private final class FlippedLayerView: NSView {
   }
 }
 
-/// GPU-composited deep-space backdrop with cold starlight wash and concentric vector orbital rings
-/// (`CAShapeLayer` + `CAGradientLayer`, zero timers, zero CPU backing bitmaps, zero violet tints).
+/// Full-window Observatory backdrop hosting the seamlessly extended photographic Saturn cosmos
+/// (`App/Resources/LibraryBackdrop.jpg`) directly on `CALayer.contents` (bypassing CoreGraphics
+/// RIP image cache, loaded lazily on open, cleared to `nil` on close for 0 B idle RAM).
 private final class OrbitalBackdropView: NSView {
-  private let glowLayer = CAGradientLayer()
-  private let outerOrbitLayer = CAShapeLayer()
-  private let innerOrbitLayer = CAShapeLayer()
-  private let satelliteDotA = CAShapeLayer()
-  private let satelliteDotB = CAShapeLayer()
+  private let imageLayer = CALayer()
+  private let scrimLayer = CAGradientLayer()
+  private let fallbackGlow = CAGradientLayer()
 
   override var isFlipped: Bool { true }
   override var wantsUpdateLayer: Bool { true }
@@ -1039,51 +1070,72 @@ private final class OrbitalBackdropView: NSView {
     layerContentsRedrawPolicy = .never
     layer?.masksToBounds = true
 
-    glowLayer.type = .radial
-    glowLayer.startPoint = CGPoint(x: 0.92, y: 0.04)
-    glowLayer.endPoint = CGPoint(x: 0.28, y: 0.72)
-    layer?.addSublayer(glowLayer)
+    fallbackGlow.type = .radial
+    fallbackGlow.startPoint = CGPoint(x: 0.86, y: 0.34)
+    fallbackGlow.endPoint = CGPoint(x: 0.22, y: 0.90)
+    layer?.addSublayer(fallbackGlow)
 
-    for ring in [outerOrbitLayer, innerOrbitLayer] {
-      ring.fillColor = nil
-      ring.lineWidth = 1
-      layer?.addSublayer(ring)
-    }
-    layer?.addSublayer(satelliteDotA)
-    layer?.addSublayer(satelliteDotB)
+    imageLayer.contentsGravity = .resizeAspectFill
+    imageLayer.masksToBounds = true
+    layer?.addSublayer(imageLayer)
+
+    // Left-to-right reading scrim keeps sidebar & clip feed effortless to scan while
+    // allowing Saturn's glowing crown, rings, and moon to shine cleanly across the right half.
+    scrimLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
+    scrimLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
+    layer?.addSublayer(scrimLayer)
+
     applyColors()
+    loadBackdropIfAvailable()
   }
 
   required init?(coder: NSCoder) { nil }
 
-  override func layout() {
-    super.layout()
-    let w = bounds.width
-    let h = bounds.height
-    guard w > 0, h > 0 else { return }
-
+  func loadBackdropIfAvailable() {
+    guard imageLayer.contents == nil, let url = Self.resolveBackdropURL() else { return }
+    let cgImage: CGImage? = autoreleasepool {
+      let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+      guard let source = CGImageSourceCreateWithURL(url as CFURL, uncached) else { return nil }
+      let options = [
+        kCGImageSourceCreateThumbnailFromImageAlways: true,
+        kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceShouldCacheImmediately: true,
+        kCGImageSourceThumbnailMaxPixelSize: 1_600,
+      ] as CFDictionary
+      return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+    }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    glowLayer.frame = bounds
+    imageLayer.contents = cgImage
+    CATransaction.commit()
+  }
 
-    // Subtle concentric orbital rings anchored in the upper-right negative space.
-    let cx = w - 72
-    let cy: CGFloat = 18
-    var tilt = CGAffineTransform(translationX: cx, y: cy)
-      .rotated(by: -18 * .pi / 180)
-      .translatedBy(x: -cx, y: -cy)
+  func clearBackdrop() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    imageLayer.contents = nil
+    CATransaction.commit()
+  }
 
-    let outerRect = CGRect(x: cx - 280, y: cy - 92, width: 560, height: 184)
-    outerOrbitLayer.path = CGPath(ellipseIn: outerRect, transform: &tilt)
+  private static func resolveBackdropURL() -> URL? {
+    if let bundled = Bundle.main.url(forResource: "LibraryBackdrop", withExtension: "jpg") {
+      return bundled
+    }
+    // Support standalone dev probes/renderers that compile App/Sources outside an .app bundle.
+    if let overridePath = ProcessInfo.processInfo.environment["ORBIT_LIBRARY_BACKDROP"],
+       FileManager.default.fileExists(atPath: overridePath) {
+      return URL(fileURLWithPath: overridePath)
+    }
+    return nil
+  }
 
-    let innerRect = CGRect(x: cx - 186, y: cy - 60, width: 372, height: 120)
-    innerOrbitLayer.path = CGPath(ellipseIn: innerRect, transform: &tilt)
-
-    // Two quiet starlight moons resting along the tilted arcs.
-    let pA = CGPoint(x: cx - 178, y: cy + 54).applying(tilt)
-    satelliteDotA.path = CGPath(ellipseIn: CGRect(x: pA.x - 2.2, y: pA.y - 2.2, width: 4.4, height: 4.4), transform: nil)
-    let pB = CGPoint(x: cx - 96, y: cy + 52).applying(tilt)
-    satelliteDotB.path = CGPath(ellipseIn: CGRect(x: pB.x - 1.6, y: pB.y - 1.6, width: 3.2, height: 3.2), transform: nil)
+  override func layout() {
+    super.layout()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    fallbackGlow.frame = bounds
+    imageLayer.frame = bounds
+    scrimLayer.frame = bounds
     CATransaction.commit()
   }
 
@@ -1095,16 +1147,19 @@ private final class OrbitalBackdropView: NSView {
 
   private func applyColors() {
     layer?.backgroundColor = LibraryPalette.canvas.cgColor
-    glowLayer.colors = [
-      LibraryPalette.accent.withAlphaComponent(0.055).cgColor,
-      LibraryPalette.starlight.withAlphaComponent(0.018).cgColor,
+    fallbackGlow.colors = [
+      LibraryPalette.accent.withAlphaComponent(0.09).cgColor,
+      LibraryPalette.accent.withAlphaComponent(0.025).cgColor,
       NSColor.clear.cgColor,
     ]
-    glowLayer.locations = [0.0, 0.42, 1.0]
-    outerOrbitLayer.strokeColor = LibraryPalette.starlight.withAlphaComponent(0.042).cgColor
-    innerOrbitLayer.strokeColor = LibraryPalette.accent.withAlphaComponent(0.068).cgColor
-    satelliteDotA.fillColor = LibraryPalette.accent.withAlphaComponent(0.28).cgColor
-    satelliteDotB.fillColor = LibraryPalette.starlight.withAlphaComponent(0.22).cgColor
+    fallbackGlow.locations = [0.0, 0.45, 1.0]
+    scrimLayer.colors = [
+      LibraryPalette.canvas.withAlphaComponent(0.56).cgColor,
+      LibraryPalette.canvas.withAlphaComponent(0.32).cgColor,
+      LibraryPalette.canvas.withAlphaComponent(0.14).cgColor,
+      LibraryPalette.canvas.withAlphaComponent(0.10).cgColor,
+    ]
+    scrimLayer.locations = [0.0, 0.34, 0.68, 1.0]
   }
 }
 
@@ -1188,7 +1243,7 @@ private final class OrbitBrandMarkView: NSView {
     if let bundled {
       bundled.isTemplate = true
       imageView.image = bundled
-      imageView.contentTintColor = LibraryPalette.accent
+      imageView.contentTintColor = LibraryPalette.starlight
       imageView.imageScaling = .scaleProportionallyDown
       addSubview(imageView)
     } else {
@@ -1376,7 +1431,8 @@ final class OrbitPillButton: NSView {
   /// Swaps the button's icon to a crisp emerald checkmark for 1.15 s (`transitions-dev` icon-swap).
   func flashSuccess(title: String? = nil) {
     successResetTask?.cancel()
-    let checkColor: NSColor = fillColor == .white ? NSColor(srgbRed: 0.05, green: 0.56, blue: 0.38, alpha: 1) : LibraryPalette.success
+    let isLightFill = fillColor == .white || fillColor == LibraryPalette.starlight
+    let checkColor: NSColor = isLightFill ? NSColor(srgbRed: 0.04, green: 0.50, blue: 0.32, alpha: 1) : LibraryPalette.success
     let displayTitle = title ?? baseTitle
     applyContent(title: displayTitle, symbol: "checkmark", textColor: title != nil ? checkColor : baseTextColor, iconTint: checkColor, font: baseFont)
     OrbitMotion.animateEntrance(iconView.layer, fromScale: 0.84, fromOpacity: 0.15, duration: OrbitMotion.durationFast)
@@ -1422,7 +1478,7 @@ final class OrbitPillButton: NSView {
     if isHovered || isPressed {
       if let hoverFillColor { return hoverFillColor }
       if fillColor == .clear { return LibraryPalette.hoverFill }
-      if fillColor == .white { return NSColor(white: 0.93, alpha: 1) }
+      if fillColor == .white || fillColor == LibraryPalette.starlight { return LibraryPalette.starlightHover }
       return LibraryPalette.cardHover
     }
     return fillColor
@@ -1741,15 +1797,13 @@ private final class LibraryFeedTableView: NSTableView {
 }
 
 private final class FeedClipCellView: NSTableCellView {
-  private let rowHighlight = FlippedLayerView(fill: .clear, border: .clear, borderWidth: 1, cornerRadius: 10)
+  private let rowHighlight = FlippedLayerView(fill: .clear, border: .clear, borderWidth: 1, cornerRadius: 11)
   private let selectionBar = FlippedLayerView(fill: LibraryPalette.accent, cornerRadius: 1.5)
   private let timeLabel = NSTextField(labelWithString: "")
   private let thumbView = CGImageLayerView(gravity: .resizeAspectFill, cornerRadius: 7, border: LibraryPalette.borderStrong)
   private let titleLabel = NSTextField(labelWithString: "")
   private let appIconView = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 2)
-  private let appNameLabel = NSTextField(labelWithString: "")
-  private let categoryPill = FlippedLayerView(fill: NSColor.white.withAlphaComponent(0.05), border: LibraryPalette.border, borderWidth: 0.75, cornerRadius: 6)
-  private let categoryLabel = NSTextField(labelWithString: "")
+  private let metaLineLabel = NSTextField(labelWithString: "")
   private let pinIcon = NSImageView()
   private let separator = NSView()
   private let actionBar = FlippedLayerView(
@@ -1758,15 +1812,14 @@ private final class FeedClipCellView: NSTableCellView {
     borderWidth: 1,
     cornerRadius: 8
   )
-  private let copyBtn = OrbitPillButton(title: "", symbol: "doc.on.doc", fill: NSColor.white.withAlphaComponent(0.05), border: .clear, cornerRadius: 5, iconSize: 12, horizontalPadding: 0)
-  private let saveBtn = OrbitPillButton(title: "", symbol: "lock.doc", fill: NSColor.white.withAlphaComponent(0.05), border: .clear, cornerRadius: 5, iconSize: 12, horizontalPadding: 0)
-  private let pinBtn = OrbitPillButton(title: "", symbol: "pin", fill: NSColor.white.withAlphaComponent(0.05), border: .clear, cornerRadius: 5, iconSize: 12, horizontalPadding: 0)
-  private let moreBtn = OrbitPillButton(title: "", symbol: "ellipsis", fill: .clear, border: .clear, cornerRadius: 5, iconSize: 12, horizontalPadding: 0)
+  private let copyBtn = OrbitPillButton(title: "", symbol: "doc.on.doc", textColor: LibraryPalette.primaryText, fill: LibraryPalette.cardElevated, border: .clear, cornerRadius: 5, iconSize: 12, horizontalPadding: 0)
+  private let saveBtn = OrbitPillButton(title: "", symbol: "lock.doc", textColor: LibraryPalette.primaryText, fill: LibraryPalette.cardElevated, border: .clear, cornerRadius: 5, iconSize: 12, horizontalPadding: 0)
+  private let pinBtn = OrbitPillButton(title: "", symbol: "pin", textColor: LibraryPalette.primaryText, fill: LibraryPalette.cardElevated, border: .clear, cornerRadius: 5, iconSize: 12, horizontalPadding: 0)
+  private let moreBtn = OrbitPillButton(title: "", symbol: "ellipsis", textColor: LibraryPalette.subtleText, fill: .clear, border: .clear, cornerRadius: 5, iconSize: 12, horizontalPadding: 0)
 
   var itemID: ItemID?
   private var isImageItem = false
   private var hasAppIcon = false
-  private var hasAppName = false
   private var isPinnedItem = false
   private var isSelectedRow = false
   private var isHoveredRow = false
@@ -1795,7 +1848,7 @@ private final class FeedClipCellView: NSTableCellView {
     addSubview(thumbView)
 
     titleLabel.font = .systemFont(ofSize: 13.5, weight: .regular)
-    titleLabel.textColor = NSColor.white.withAlphaComponent(0.94)
+    titleLabel.textColor = LibraryPalette.primaryText
     titleLabel.usesSingleLineMode = true
     titleLabel.maximumNumberOfLines = 1
     titleLabel.lineBreakMode = .byTruncatingTail
@@ -1803,18 +1856,11 @@ private final class FeedClipCellView: NSTableCellView {
 
     addSubview(appIconView)
 
-    appNameLabel.font = .systemFont(ofSize: 11)
-    appNameLabel.textColor = LibraryPalette.mutedText
-    appNameLabel.usesSingleLineMode = true
-    appNameLabel.lineBreakMode = .byTruncatingTail
-    addSubview(appNameLabel)
-
-    categoryLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
-    categoryLabel.textColor = LibraryPalette.subtleText
-    categoryLabel.usesSingleLineMode = true
-    categoryLabel.alignment = .center
-    categoryPill.addSubview(categoryLabel)
-    addSubview(categoryPill)
+    metaLineLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
+    metaLineLabel.textColor = LibraryPalette.mutedText
+    metaLineLabel.usesSingleLineMode = true
+    metaLineLabel.lineBreakMode = .byTruncatingTail
+    addSubview(metaLineLabel)
 
     pinIcon.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")
     pinIcon.contentTintColor = LibraryPalette.accent
@@ -1823,12 +1869,12 @@ private final class FeedClipCellView: NSTableCellView {
 
     separator.wantsLayer = true
     separator.layerContentsRedrawPolicy = .never
-    separator.layer?.backgroundColor = LibraryPalette.border.cgColor
+    separator.layer?.backgroundColor = LibraryPalette.border.withAlphaComponent(0.065).cgColor
     addSubview(separator)
 
     actionBar.layer?.shadowColor = NSColor.black.cgColor
-    actionBar.layer?.shadowOpacity = 0.36
-    actionBar.layer?.shadowRadius = 8
+    actionBar.layer?.shadowOpacity = 0.45
+    actionBar.layer?.shadowRadius = 10
     actionBar.layer?.shadowOffset = CGSize(width: 0, height: -2)
     actionBar.layer?.masksToBounds = false
 
@@ -1870,11 +1916,12 @@ private final class FeedClipCellView: NSTableCellView {
     isHoveredRow = hovered
 
     timeLabel.stringValue = item.lastCopiedAt.formatted(date: .omitted, time: .shortened).lowercased()
-    timeLabel.textColor = selected ? LibraryPalette.accent : LibraryPalette.subtleText
+    timeLabel.textColor = selected ? LibraryPalette.accent : LibraryPalette.mutedText
 
     let titleText = isImageItem ? item.title : item.title.trimmingCharacters(in: .whitespacesAndNewlines)
     titleLabel.stringValue = titleText
-    titleLabel.font = .systemFont(ofSize: isImageItem ? 13 : 13.5, weight: isImageItem ? .medium : .regular)
+    titleLabel.font = .systemFont(ofSize: isImageItem ? 13 : 13.5, weight: selected ? .medium : .regular)
+    titleLabel.textColor = selected ? LibraryPalette.starlight : LibraryPalette.primaryText
 
     thumbView.isHidden = !isImageItem
     if isImageItem {
@@ -1885,18 +1932,20 @@ private final class FeedClipCellView: NSTableCellView {
       thumbView.setHoveredZoom(false)
     }
 
-    hasAppName = appName != nil
     hasAppIcon = appIcon != nil
     appIconView.isHidden = !hasAppIcon
     appIconView.setImage(appIcon)
-    appNameLabel.isHidden = !hasAppName
-    appNameLabel.stringValue = appName ?? ""
 
     let category = LibraryCategory.classify(item)
-    categoryLabel.stringValue = category.displayName
+    if let appName, !appName.isEmpty {
+      metaLineLabel.stringValue = "\(appName)  ·  \(category.displayName)"
+    } else {
+      metaLineLabel.stringValue = category.displayName
+    }
+    metaLineLabel.textColor = selected ? LibraryPalette.subtleText : LibraryPalette.mutedText
 
     pinIcon.isHidden = !item.isPinned
-    separator.isHidden = !showSeparator
+    separator.isHidden = !showSeparator || selected
     selectionBar.isHidden = !selected
 
     saveBtn.setTitleText(
@@ -1924,7 +1973,10 @@ private final class FeedClipCellView: NSTableCellView {
     let shouldShowBar = selected || hovered
     isSelectedRow = selected
     isHoveredRow = hovered
-    timeLabel.textColor = selected ? LibraryPalette.accent : LibraryPalette.subtleText
+    timeLabel.textColor = selected ? LibraryPalette.accent : LibraryPalette.mutedText
+    titleLabel.font = .systemFont(ofSize: isImageItem ? 13 : 13.5, weight: selected ? .medium : .regular)
+    titleLabel.textColor = selected ? LibraryPalette.starlight : LibraryPalette.primaryText
+    metaLineLabel.textColor = selected ? LibraryPalette.subtleText : LibraryPalette.mutedText
     selectionBar.isHidden = !selected
     if isImageItem {
       thumbView.setHoveredZoom(hovered)
@@ -1942,7 +1994,6 @@ private final class FeedClipCellView: NSTableCellView {
         timing: OrbitMotion.easeSmoothOut
       )
     } else if !shouldShowBar && wasShowingBar {
-      // Hover-out is immediate with zero delay (transitions-polish).
       actionBar.isHidden = true
       actionBar.layer?.opacity = 0
     }
@@ -1972,16 +2023,16 @@ private final class FeedClipCellView: NSTableCellView {
     rowHighlight.layer?.borderColor = border.cgColor
     rowHighlight.layer?.borderWidth = isSelectedRow ? 1 : 0
     CATransaction.commit()
-    layer?.backgroundColor = LibraryPalette.card.cgColor
+    layer?.backgroundColor = NSColor.clear.cgColor
   }
 
   override func layout() {
     super.layout()
     let w = bounds.width
     let h = bounds.height
-    rowHighlight.frame = NSRect(x: 3, y: 2, width: max(0, w - 6), height: max(0, h - 4))
-    selectionBar.frame = NSRect(x: 6, y: 12, width: 3, height: max(12, h - 24))
-    timeLabel.frame = NSRect(x: 16, y: 13, width: 58, height: 16)
+    rowHighlight.frame = NSRect(x: 4, y: 2, width: max(0, w - 8), height: max(0, h - 4))
+    selectionBar.frame = NSRect(x: 8, y: 14, width: 2.5, height: max(14, h - 28))
+    timeLabel.frame = NSRect(x: 18, y: 14, width: 58, height: 16)
 
     var contentX: CGFloat = 82
     if isImageItem {
@@ -1989,39 +2040,34 @@ private final class FeedClipCellView: NSTableCellView {
       contentX += 86
     }
 
-    let contentW = max(80, w - contentX - 16)
-    let titleY: CGFloat = isImageItem ? 13 : 12
+    let contentW = max(80, w - contentX - 18)
+    let titleY: CGFloat = isImageItem ? 14 : 13
     titleLabel.frame = NSRect(x: contentX, y: titleY, width: contentW, height: 18)
 
     let metaY = titleY + 23
     var mx = contentX
     if hasAppIcon {
       appIconView.frame = NSRect(x: mx, y: metaY + 2, width: 12, height: 12)
-      mx += 16
+      mx += 17
     }
-    if hasAppName {
-      let nameW = min(140, ceil(appNameLabel.fittingSize.width) + 6)
-      appNameLabel.frame = NSRect(x: mx, y: metaY + 1, width: nameW, height: 14)
-      mx += nameW + 7
-    }
-    let pillW = ceil(categoryLabel.fittingSize.width) + 14
-    categoryPill.frame = NSRect(x: mx, y: metaY, width: pillW, height: 16)
-    categoryLabel.frame = NSRect(x: 0, y: 1, width: pillW, height: 14)
-    mx += pillW + 6
+    let metaMaxW = max(60, w - mx - (isSelectedRow || isHoveredRow ? 136 : 34))
+    let metaW = min(metaMaxW, ceil(metaLineLabel.fittingSize.width) + 4)
+    metaLineLabel.frame = NSRect(x: mx, y: metaY + 1, width: metaW, height: 15)
+    mx += metaW + 6
 
     if isPinnedItem {
-      pinIcon.frame = NSRect(x: mx, y: metaY + 2, width: 11, height: 11)
+      pinIcon.frame = NSRect(x: mx, y: metaY + 3, width: 10.5, height: 10.5)
     }
 
     let barW: CGFloat = 114
     let barH: CGFloat = 28
-    actionBar.frame = NSRect(x: max(contentX, w - barW - 10), y: h - barH - 8, width: barW, height: barH)
+    actionBar.frame = NSRect(x: max(contentX, w - barW - 12), y: h - barH - 8, width: barW, height: barH)
     copyBtn.frame = NSRect(x: 4, y: 2, width: 24, height: 24)
     saveBtn.frame = NSRect(x: 31, y: 2, width: 24, height: 24)
     pinBtn.frame = NSRect(x: 58, y: 2, width: 24, height: 24)
     moreBtn.frame = NSRect(x: 85, y: 2, width: 24, height: 24)
 
-    separator.frame = NSRect(x: 16, y: h - 1, width: max(0, w - 32), height: 1)
+    separator.frame = NSRect(x: 18, y: h - 1, width: max(0, w - 36), height: 1)
   }
 }
 
@@ -2052,7 +2098,7 @@ private final class FeedHeaderCellView: NSTableCellView {
 
   override func layout() {
     super.layout()
-    label.frame = NSRect(x: 4, y: bounds.height - 18, width: max(0, bounds.width - 8), height: 14)
+    label.frame = NSRect(x: 16, y: bounds.height - 17, width: max(0, bounds.width - 32), height: 14)
   }
 }
 
@@ -2123,10 +2169,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   private let model: LibraryViewModel
 
-  // Root containers
+  // Root containers — full-window Saturn backdrop sits behind BOTH sidebar and workspace!
+  private let workspaceBackdrop = OrbitalBackdropView()
   private let sidebarView = FlippedLayerView(fill: LibraryPalette.sidebar)
   private let sidebarDivider = FlippedLayerView(fill: LibraryPalette.border)
-  private let workspaceBackdrop = OrbitalBackdropView()
 
   // Sidebar controls + gliding active indicator (`transitions-dev` tabs-sliding)
   private let brandMark = OrbitBrandMarkView()
@@ -2144,30 +2190,31 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let libraryContainer = FlippedLayerView()
   private let headingLabel = NSTextField(labelWithString: "All Clipboard History")
   private let statsLabel = NSTextField(labelWithString: "")
-  private let exportViewBtn = OrbitPillButton(title: "Export .txt", symbol: "lock.doc", fill: LibraryPalette.card, border: LibraryPalette.borderStrong, cornerRadius: 8, iconSize: 12.5, horizontalPadding: 12)
-  private let bannerView = FlippedLayerView(fill: LibraryPalette.floatingPill, border: LibraryPalette.borderStrong, borderWidth: 1, cornerRadius: 10)
+  private let exportViewBtn = OrbitPillButton(title: "Export .txt", symbol: "lock.doc", textColor: LibraryPalette.primaryText, fill: LibraryPalette.card, border: LibraryPalette.borderStrong, cornerRadius: 9, iconSize: 12.5, horizontalPadding: 13)
+  private let bannerView = FlippedLayerView(fill: LibraryPalette.floatingPill, border: LibraryPalette.borderStrong, borderWidth: 1, cornerRadius: 10, topSpecular: true)
   private let bannerIcon = NSImageView()
   private let bannerText = NSTextField(labelWithString: "")
   private let bannerRevealBtn = OrbitPillButton(title: "Reveal", fontSize: 11.5, weight: .semibold, textColor: LibraryPalette.accent, fill: LibraryPalette.selectedFill, border: LibraryPalette.selectedBorder, cornerRadius: 6, horizontalPadding: 8)
   private var isBannerVisible = false
 
-  // Left 50%: search + feed table
-  private let searchBox = FlippedLayerView(fill: LibraryPalette.card, border: LibraryPalette.border, borderWidth: 1, cornerRadius: 10)
+  // Left 50%: smoked glass search + open borderless feed table
+  private let searchBox = FlippedLayerView(fill: LibraryPalette.card, border: LibraryPalette.border, borderWidth: 1, cornerRadius: 11, topSpecular: true)
   private let searchIcon = NSImageView()
   private let searchField = NSTextField()
-  private let searchHintPill = FlippedLayerView(fill: NSColor.white.withAlphaComponent(0.05), border: LibraryPalette.border, borderWidth: 0.75, cornerRadius: 5)
+  private let searchHintPill = FlippedLayerView(fill: LibraryPalette.cardElevated, border: LibraryPalette.border, borderWidth: 0.75, cornerRadius: 5)
   private let searchHintLabel = NSTextField(labelWithString: "⌘F")
   private let searchClearBtn = OrbitPillButton(title: "", symbol: "xmark.circle.fill", textColor: LibraryPalette.subtleText, fill: .clear, hoverFill: .clear, border: .clear, cornerRadius: 8, iconSize: 13, horizontalPadding: 0)
   private var isSearchEditing = false
+  private let feedBackdrop = FlippedLayerView(fill: LibraryPalette.feedGlass, border: LibraryPalette.border, borderWidth: 1, cornerRadius: 14, topSpecular: true)
   private let feedScroll = NSScrollView()
   private let feedTable = LibraryFeedTableView()
   private let feedEmptyView = FlippedLayerView()
   private let feedEmptyMark = OrbitBrandMarkView()
   private let feedEmptyLabel = NSTextField(labelWithString: "No saved clips in this view")
 
-  // Right 50%: full-height preview card
-  private let previewCard = FlippedLayerView(fill: LibraryPalette.card, border: LibraryPalette.border, borderWidth: 1, cornerRadius: 14)
-  private let previewHeader = FlippedLayerView()
+  // Right 50%: full-height smoked obsidian glass preview stage over Saturn's glowing rings
+  private let previewCard = FlippedLayerView(fill: LibraryPalette.card, border: LibraryPalette.borderStrong, borderWidth: 1, cornerRadius: 16, topSpecular: true)
+  private let previewHeader = FlippedLayerView(fill: LibraryPalette.previewFooter.withAlphaComponent(0.52))
   private let previewAccentDot = FlippedLayerView(fill: LibraryPalette.accent, cornerRadius: 3)
   private let previewTypeLabel = NSTextField(labelWithString: "Text Preview")
   private let previewCatPill = FlippedLayerView(fill: LibraryPalette.selectedFill, border: LibraryPalette.selectedBorder, borderWidth: 0.75, cornerRadius: 6)
@@ -2177,15 +2224,15 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let previewHeaderLine = FlippedLayerView(fill: LibraryPalette.border)
   private let previewTextScroll = NSScrollView()
   private let previewTextView = NSTextView(usingTextLayoutManager: false)
-  private let previewImageView = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 10, border: LibraryPalette.borderStrong)
+  private let previewImageView = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 10)
   private let previewSpinner = NSProgressIndicator()
   private let previewFooterLine = FlippedLayerView(fill: LibraryPalette.border)
-  private let previewFooter = FlippedLayerView(fill: LibraryPalette.sidebar.withAlphaComponent(0.55))
+  private let previewFooter = FlippedLayerView(fill: LibraryPalette.previewFooter)
   private let previewMetaLabel = NSTextField(labelWithString: "")
-  private let primarySaveBtn = OrbitPillButton(title: "Save Secure .txt", symbol: "lock.doc", fontSize: 12.5, weight: .semibold, textColor: LibraryPalette.darkInk, fill: .white, border: .clear, cornerRadius: 8, iconSize: 13, horizontalPadding: 14)
-  private let saveAsBtn = OrbitPillButton(title: "Save As…", fontSize: 12, weight: .medium)
-  private let copyPreviewBtn = OrbitPillButton(title: "Copy", fontSize: 12, weight: .medium)
-  private let plainTextBtn = OrbitPillButton(title: "Plain Text", fontSize: 12, weight: .medium)
+  private let primarySaveBtn = OrbitPillButton(title: "Save Secure .txt", symbol: "lock.doc", fontSize: 12.5, weight: .semibold, textColor: LibraryPalette.darkInk, fill: LibraryPalette.starlight, hoverFill: LibraryPalette.starlightHover, border: .clear, cornerRadius: 9, iconSize: 13, horizontalPadding: 14)
+  private let saveAsBtn = OrbitPillButton(title: "Save As…", fontSize: 12, weight: .medium, textColor: LibraryPalette.primaryText)
+  private let copyPreviewBtn = OrbitPillButton(title: "Copy", fontSize: 12, weight: .medium, textColor: LibraryPalette.primaryText)
+  private let plainTextBtn = OrbitPillButton(title: "Plain Text", fontSize: 12, weight: .medium, textColor: LibraryPalette.primaryText)
   private let folderIcon = NSImageView()
   private let folderPathLabel = NSTextField(labelWithString: "")
   private let folderChangeBtn = OrbitPillButton(title: "Change…", fontSize: 11, textColor: LibraryPalette.accent, fill: .clear, border: .clear, cornerRadius: 5, horizontalPadding: 6)
@@ -2223,9 +2270,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     view = root
 
+    root.addSubview(workspaceBackdrop)
     root.addSubview(sidebarView)
     root.addSubview(sidebarDivider)
-    root.addSubview(workspaceBackdrop)
 
     setupSidebar()
     setupLibraryWorkspace()
@@ -2265,7 +2312,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     headingLabel.usesSingleLineMode = true
     headingLabel.lineBreakMode = .byTruncatingTail
-    headingLabel.attributedStringValue = OrbitMotion.headingAttributed("All Clipboard History", size: 24, weight: .semibold)
+    headingLabel.attributedStringValue = OrbitMotion.headingAttributed("All Clipboard History", size: 26, weight: .semibold)
     libraryContainer.addSubview(headingLabel)
 
     statsLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
@@ -2329,12 +2376,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     feedTable.onContextMenuForRow = { [weak self] row in self?.contextMenu(forRow: row) }
     feedTable.onArrowStep = { [weak self] delta in self?.stepSelectionByKeyboard(delta) }
 
+    libraryContainer.addSubview(feedBackdrop)
     feedScroll.drawsBackground = false
     feedScroll.hasVerticalScroller = true
     feedScroll.autohidesScrollers = true
     feedScroll.borderType = .noBorder
     feedScroll.documentView = feedTable
-    libraryContainer.addSubview(feedScroll)
+    feedBackdrop.addSubview(feedScroll)
 
     feedEmptyView.isHidden = true
     feedEmptyMark.alphaValue = 0.55
@@ -2378,8 +2426,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     previewTextView.isSelectable = true
     previewTextView.drawsBackground = false
     previewTextView.isRichText = false
-    previewTextView.textColor = NSColor.white.withAlphaComponent(0.92)
-    previewTextView.textContainerInset = NSSize(width: 16, height: 16)
+    previewTextView.textColor = LibraryPalette.primaryText
+    previewTextView.textContainerInset = NSSize(width: 20, height: 18)
     previewTextView.minSize = .zero
     previewTextView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
     previewTextView.isVerticallyResizable = true
@@ -2565,7 +2613,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     sidebarFooter.subviews.forEach { $0.removeFromSuperview() }
 
-    let w: CGFloat = 204
+    let w: CGFloat = 198
     var y: CGFloat = 0
     var activeRect: NSRect?
 
@@ -2670,7 +2718,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
 
   private func syncHeaderStats() {
-    headingLabel.attributedStringValue = OrbitMotion.headingAttributed(model.scopeHeading, size: 24, weight: .semibold)
+    headingLabel.attributedStringValue = OrbitMotion.headingAttributed(model.scopeHeading, size: 26, weight: .semibold)
     let total = model.stats?.totalItems ?? 0
     let today = model.stats?.todayItems ?? 0
     let pinned = model.stats?.pinnedItems ?? 0
@@ -2815,14 +2863,14 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       let text = model.selectedTextPreview ?? item.title
       let font: NSFont = category == .code
         ? .monospacedSystemFont(ofSize: 13, weight: .regular)
-        : .systemFont(ofSize: 13.5)
+        : .systemFont(ofSize: 14, weight: .regular)
       let paragraph = NSMutableParagraphStyle()
-      paragraph.lineSpacing = 4.5
+      paragraph.lineSpacing = category == .code ? 4.5 : 5.5
       previewTextView.textStorage?.setAttributedString(NSAttributedString(
         string: text,
         attributes: [
           .font: font,
-          .foregroundColor: NSColor.white.withAlphaComponent(0.92),
+          .foregroundColor: LibraryPalette.primaryText,
           .paragraphStyle: paragraph,
         ]
       ))
@@ -2892,10 +2940,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   private func layoutAll() {
     let bounds = view.bounds
-    let sidebarW: CGFloat = 224
+    let sidebarW: CGFloat = 218
+    workspaceBackdrop.frame = bounds
     sidebarView.frame = NSRect(x: 0, y: 0, width: sidebarW, height: bounds.height)
     sidebarDivider.frame = NSRect(x: sidebarW, y: 0, width: 1, height: bounds.height)
-    workspaceBackdrop.frame = NSRect(x: sidebarW + 1, y: 0, width: max(0, bounds.width - sidebarW - 1), height: bounds.height)
 
     // Sidebar internal layout (leaves top room for macOS traffic lights)
     brandMark.frame = NSRect(x: 16, y: 38, width: 28, height: 19)
@@ -2909,54 +2957,56 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let scrollTop: CGFloat = 74
     sidebarScroll.frame = NSRect(x: 10, y: scrollTop, width: sidebarW - 20, height: max(0, bounds.height - scrollTop - footerH - 8))
 
-    // Settings child layout
-    let padX: CGFloat = 24
+    // Workspace content area sits to the right of the smoked translucent sidebar rail
+    let padX: CGFloat = 26
     let padTop: CGFloat = 26
-    let padBottom: CGFloat = 20
-    let workBounds = workspaceBackdrop.bounds
+    let padBottom: CGFloat = 22
+    let workX = sidebarW + 1
+    let workW = max(0, bounds.width - workX)
     if let settingsVC {
       settingsVC.view.frame = NSRect(
-        x: padX + 4,
+        x: workX + padX,
         y: padTop,
-        width: max(0, workBounds.width - (padX + 4) * 2),
-        height: max(0, workBounds.height - padTop - padBottom)
+        width: max(0, workW - padX * 2),
+        height: max(0, bounds.height - padTop - padBottom)
       )
     }
 
     // Library workspace layout
     libraryContainer.frame = NSRect(
-      x: padX,
+      x: workX + padX,
       y: padTop,
-      width: max(0, workBounds.width - padX * 2),
-      height: max(0, workBounds.height - padTop - padBottom)
+      width: max(0, workW - padX * 2),
+      height: max(0, bounds.height - padTop - padBottom)
     )
     let lw = libraryContainer.bounds.width
     let lh = libraryContainer.bounds.height
 
     let exportW = max(106, ceil(exportViewBtn.fittingWidth))
     exportViewBtn.frame = NSRect(x: max(0, lw - exportW), y: 6, width: exportW, height: 32)
-    headingLabel.frame = NSRect(x: 0, y: 0, width: max(120, lw - exportW - 14), height: 30)
-    statsLabel.frame = NSRect(x: 0, y: 33, width: max(120, lw - exportW - 14), height: 17)
+    headingLabel.frame = NSRect(x: 0, y: 0, width: max(120, lw - exportW - 14), height: 32)
+    statsLabel.frame = NSRect(x: 0, y: 35, width: max(120, lw - exportW - 14), height: 17)
 
     // Exact 50/50 split between feed (left) and preview (right) — invariant to toast visibility!
-    let splitTop: CGFloat = 64
-    let gutter: CGFloat = 18
+    let splitTop: CGFloat = 68
+    let gutter: CGFloat = 20
     let splitH = max(120, lh - splitTop)
     let leftW = max(320, floor((lw - gutter) / 2))
     let rightX = leftW + gutter
     let rightW = max(320, lw - rightX)
 
-    searchBox.frame = NSRect(x: 0, y: splitTop, width: leftW, height: 36)
-    searchIcon.frame = NSRect(x: 12, y: 10, width: 15, height: 15)
-    searchHintPill.frame = NSRect(x: leftW - 36, y: 8, width: 26, height: 20)
+    searchBox.frame = NSRect(x: 0, y: splitTop, width: leftW, height: 38)
+    searchIcon.frame = NSRect(x: 13, y: 11, width: 15, height: 15)
+    searchHintPill.frame = NSRect(x: leftW - 38, y: 9, width: 26, height: 20)
     searchHintLabel.frame = NSRect(x: 0, y: 3, width: 26, height: 14)
-    searchClearBtn.frame = NSRect(x: leftW - 28, y: 8, width: 20, height: 20)
-    searchField.frame = NSRect(x: 34, y: 9, width: max(80, leftW - 74), height: 19)
+    searchClearBtn.frame = NSRect(x: leftW - 29, y: 9, width: 20, height: 20)
+    searchField.frame = NSRect(x: 36, y: 10, width: max(80, leftW - 78), height: 19)
 
-    let feedTop = splitTop + 48
+    let feedTop = splitTop + 50
     let feedRect = NSRect(x: 0, y: feedTop, width: leftW, height: max(80, lh - feedTop))
-    feedScroll.frame = feedRect
-    feedTable.tableColumns.first?.width = max(120, leftW - 2)
+    feedBackdrop.frame = feedRect
+    feedScroll.frame = NSRect(x: 4, y: 6, width: max(80, feedRect.width - 8), height: max(60, feedRect.height - 12))
+    feedTable.tableColumns.first?.width = max(120, feedScroll.bounds.width - 2)
     feedEmptyView.frame = feedRect
     feedEmptyMark.frame = NSRect(x: floor((feedRect.width - 42) / 2), y: floor(feedRect.height / 2) - 34, width: 42, height: 28)
     feedEmptyLabel.frame = NSRect(x: 16, y: floor(feedRect.height / 2) + 4, width: max(0, feedRect.width - 32), height: 20)
@@ -3076,8 +3126,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
     switch feedRows[row] {
-    case .header: return 28
-    case .item(let item, _): return item.panel == .images ? 70 : 62
+    case .header: return 30
+    case .item(let item, _): return item.panel == .images ? 74 : 64
     case .loadMore: return 46
     }
   }
@@ -3245,6 +3295,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       button.cancelFeedback()
     }
     feedRows.removeAll()
+    workspaceBackdrop.clearBackdrop()
     previewImageView.setImage(nil)
     previewAppIcon.setImage(nil)
     previewTextView.string = ""

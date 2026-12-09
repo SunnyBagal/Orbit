@@ -83,16 +83,30 @@ final class OrbitSettingsViewController: NSViewController {
     private let fillColor: NSColor
     private let strokeColor: NSColor
     private let radius: CGFloat
+    private let topSpecularLayer: CAGradientLayer?
 
     override var isFlipped: Bool { true }
 
-    init(fill: NSColor, border: NSColor, cornerRadius: CGFloat = 12) {
+    init(fill: NSColor, border: NSColor, cornerRadius: CGFloat = 13, topSpecular: Bool = false) {
       self.fillColor = fill
       self.strokeColor = border
       self.radius = cornerRadius
+      self.topSpecularLayer = topSpecular ? CAGradientLayer() : nil
       super.init(frame: .zero)
       wantsLayer = true
       layerContentsRedrawPolicy = .never
+      if let topSpecularLayer {
+        topSpecularLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
+        topSpecularLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
+        topSpecularLayer.colors = [
+          NSColor.clear.cgColor,
+          LibraryPalette.specular.cgColor,
+          LibraryPalette.specular.withAlphaComponent(0.14).cgColor,
+          NSColor.clear.cgColor,
+        ]
+        topSpecularLayer.locations = [0.0, 0.25, 0.72, 1.0]
+        layer?.addSublayer(topSpecularLayer)
+      }
       applyAppearance()
     }
 
@@ -104,12 +118,24 @@ final class OrbitSettingsViewController: NSViewController {
       applyAppearance()
     }
 
+    override func layout() {
+      super.layout()
+      if let topSpecularLayer {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let inset = min(radius, 12)
+        topSpecularLayer.frame = CGRect(x: inset, y: 0, width: max(0, bounds.width - inset * 2), height: 1)
+        CATransaction.commit()
+      }
+    }
+
     private func applyAppearance() {
       layer?.backgroundColor = fillColor.cgColor
       layer?.borderColor = strokeColor.cgColor
       layer?.borderWidth = 1
       layer?.cornerRadius = radius
       layer?.cornerCurve = .continuous
+      layer?.masksToBounds = radius > 0
     }
   }
 
@@ -178,7 +204,7 @@ final class OrbitSettingsViewController: NSViewController {
 
   private let titleLabel = NSTextField(labelWithString: "Settings")
   private let subtitleLabel = NSTextField(labelWithString: "Changes apply immediately to clipboard capture, retention, and export folders")
-  private let tabBar = LayerCardView(fill: LibraryPalette.card, border: LibraryPalette.border, cornerRadius: 11)
+  private let tabBar = LayerCardView(fill: LibraryPalette.settingsCard, border: LibraryPalette.borderStrong, cornerRadius: 11, topSpecular: true)
   private let tabActivePill = LayerCardView(fill: LibraryPalette.selectedFill, border: LibraryPalette.selectedBorder, cornerRadius: 8)
   private var tabButtons: [Tab: OrbitPillButton] = [:]
   private var hasPositionedTabPill = false
@@ -335,14 +361,14 @@ final class OrbitSettingsViewController: NSViewController {
     var y: CGFloat = 0
 
     func addCard(title: String, subtitle: String, rows: [NSView]) {
-      let card = LayerCardView(fill: LibraryPalette.card, border: LibraryPalette.border, cornerRadius: 12)
-      let pad: CGFloat = 16
+      let card = LayerCardView(fill: LibraryPalette.settingsCard, border: LibraryPalette.borderStrong, cornerRadius: 14, topSpecular: true)
+      let pad: CGFloat = 18
       let innerW = contentWidth - pad * 2
       var cy: CGFloat = pad
 
       let heading = NSTextField(labelWithString: title)
       heading.font = .systemFont(ofSize: 14, weight: .semibold)
-      heading.textColor = .white
+      heading.textColor = LibraryPalette.primaryText
       heading.frame = NSRect(x: pad, y: cy, width: innerW, height: 18)
       card.addSubview(heading)
       cy += 20
@@ -372,7 +398,7 @@ final class OrbitSettingsViewController: NSViewController {
       y += cy + 14
     }
 
-    let innerW = contentWidth - 32
+    let innerW = contentWidth - 36
     switch selectedTab {
     case .general:
       var kbRows: [NSView] = []
