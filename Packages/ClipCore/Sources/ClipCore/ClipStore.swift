@@ -307,9 +307,10 @@ public final class ClipStore: @unchecked Sendable {
                         arguments: [itemID])
   }
 
+  /// Called once per file by scans; the prepared statement is reused rather than recompiled.
   private static func blobIsReferenced(_ db: GRDB.Database, hash: String) throws -> Bool {
-    try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM representation WHERE blobHash = ?)",
-                      arguments: [hash]) ?? false
+    let statement = try db.cachedStatement(sql: "SELECT EXISTS(SELECT 1 FROM representation WHERE blobHash = ?)")
+    return try Bool.fetchOne(statement, arguments: [hash]) ?? false
   }
 
   /// Unlink after commit, rechecking references under the writer lock in case a newer
@@ -767,7 +768,8 @@ public final class ClipStore: @unchecked Sendable {
     let historyLimit = max(0, limits.historyLimit)
     let diskBudget = max(0, limits.diskBudgetBytes)
     let ageCutoff = limits.ageLimit.map { now.timeIntervalSince1970 - max(0, $0) }
-    _ = try sweepOrphans()
+    // No orphan sweep here: this runs after every capture, and a sweep holds the writer
+    // for a scan of every file. Orphans are swept at launch and on Clear (SPEC pipeline 10).
 
     var evicted: [ItemID] = []
     let maximumBatch = 128
@@ -847,17 +849,19 @@ public final class ClipStore: @unchecked Sendable {
     return vacuumed && checkpointed
   }
 
+  /// Lists the blob folders outside the database queue and checks references in short
+  /// batched reads, so panel reads wait for one batch at most, never for the whole scan.
   public func diskUsage() throws -> DiskUsage {
-    try db.read { db in
-      func bytes(_ file: String) throws -> Int {
-        let url = directory.appendingPathComponent(file)
-        guard blobs.exists(url) else { return 0 }
-        return (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
-      }
-      let usage = try blobs.usage { hash in try Self.blobIsReferenced(db, hash: hash) }
-      return try DiskUsage(databaseBytes: bytes("orbit.sqlite"), walBytes: bytes("orbit.sqlite-wal"),
-                           blobBytes: usage.bytes, blobFileCount: usage.count, orphanBlobCount: usage.orphans)
+    func bytes(_ file: String) throws -> Int {
+      let url = directory.appendingPathComponent(file)
+      guard blobs.exists(url) else { return 0 }
+      return (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
     }
+    let usage = try blobs.usage { hashes in
+      try db.read { db in try hashes.map { try Self.blobIsReferenced(db, hash: $0) } }
+    }
+    return try DiskUsage(databaseBytes: bytes("orbit.sqlite"), walBytes: bytes("orbit.sqlite-wal"),
+                         blobBytes: usage.bytes, blobFileCount: usage.count, orphanBlobCount: usage.orphans)
   }
 
   /// `PRAGMA` values as the store's connection reports them (e.g. "auto_vacuum", "secure_delete").

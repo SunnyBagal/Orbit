@@ -74,18 +74,29 @@ struct BlobStore: Sendable {
     }
   }
 
-  /// Counts on-disk payloads and thumbnail bytes without retaining a list of the files.
-  func usage(isReferenced: (String) throws -> Bool) throws -> (bytes: Int, count: Int, orphans: Int) {
+  /// Counts on-disk payloads and thumbnail bytes, holding at most one batch of names.
+  /// Meant to run outside the database queue: `areReferenced` gets payload hashes in
+  /// batches and returns one flag per hash. A file removed during the scan is skipped.
+  func usage(
+    batchSize: Int = 256, areReferenced: ([String]) throws -> [Bool]
+  ) throws -> (bytes: Int, count: Int, orphans: Int) {
     var bytes = 0
     var count = 0
     var orphans = 0
-    try forEachPublishedFile { file, isPayload, size in
-      bytes += size
-      if isPayload {
-        count += 1
-        if try !isReferenced(file.lastPathComponent) { orphans += 1 }
-      }
+    var batch: [String] = []
+    func checkBatch() throws {
+      guard !batch.isEmpty else { return }
+      orphans += try areReferenced(batch).lazy.filter { !$0 }.count
+      batch.removeAll(keepingCapacity: true)
     }
+    try forEachPublishedFile(skippingRemoved: true) { file, isPayload, size in
+      bytes += size
+      guard isPayload else { return }
+      count += 1
+      batch.append(file.lastPathComponent)
+      if batch.count >= batchSize { try checkBatch() }
+    }
+    try checkBatch()
     return (bytes, count, orphans)
   }
 
@@ -101,7 +112,9 @@ struct BlobStore: Sendable {
     return removed
   }
 
-  private func forEachPublishedFile(_ visit: (URL, Bool, Int) throws -> Void) throws {
+  /// `skippingRemoved`: for scans outside the writer lock, where a concurrent delete can
+  /// unlink a listed file before its attributes are read.
+  private func forEachPublishedFile(skippingRemoved: Bool = false, _ visit: (URL, Bool, Int) throws -> Void) throws {
     let keys: Set<URLResourceKey> = [.isRegularFileKey, .fileSizeKey]
     for directory in [payloads, thumbnails] {
       guard let entries = FileManager.default.enumerator(
@@ -109,7 +122,12 @@ struct BlobStore: Sendable {
         options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
       ) else { continue }
       for case let file as URL in entries where Self.isHash(file.lastPathComponent) {
-        let values = try file.resourceValues(forKeys: keys)
+        let values: URLResourceValues
+        do {
+          values = try file.resourceValues(forKeys: keys)
+        } catch where skippingRemoved && !exists(file) {
+          continue
+        }
         guard values.isRegularFile == true else { continue }
         try visit(file, directory == payloads, values.fileSize ?? 0)
       }
