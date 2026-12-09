@@ -167,11 +167,15 @@ enum MemoryRetentionAppProbe {
     var previous = footprint()
     var stableCount = 0
     for step in 0..<20 {
-      autoreleasepool {}
+      autoreleasepool {
+        // Pump the main CFRunLoop so RunLoop timers (such as ImageGridController's
+        // thumbnail eviction timer) and AppKit's deferred backing-store teardown actually fire.
+        _ = CFRunLoopRunInMode(.defaultMode, 0.05, false)
+      }
       // Ask libmalloc to return already-freed magazines so before/after deltas measure
       // true retained allocations instead of random deferred-reclaim timing jitter.
       malloc_zone_pressure_relief(nil, 0)
-      try await Task.sleep(for: .milliseconds(250))
+      try await Task.sleep(for: .milliseconds(200))
       let current = footprint()
       let delta = current > previous ? current - previous : previous - current
       if step >= 5 && delta < 512 * 1024 {
