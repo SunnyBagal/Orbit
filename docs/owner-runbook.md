@@ -30,6 +30,11 @@ Sources: `CLAUDE.md`, `Config/Signing.local.xcconfig.example`, `scripts/mem-gate
    - **Accessibility:** granted to **Orbit** (`/Applications/Orbit.app`) and to the **terminal app** running the scripts.
    - **Input Monitoring:** granted to the **terminal app** running the scripts.
    - **Automation:** allow your terminal app to control **TextEdit**, **Safari**, and **Terminal** when macOS prompts on the first run.
+4. Run the read-only preflight check from the repository root to verify signed `/Applications/Orbit.app`, AC power, single running Orbit process, data folder permissions/Spotlight/Time Machine metadata, and `scripts/mem-gate.sh` status:
+   ```sh
+   scripts/preflight-check.sh
+   ```
+   *(Pass `--json` for shape-only JSON. Exit `0` means no failing checks; warnings such as the issue 124 `mem-gate.sh` placeholder still exit `0`.)*
 
 ---
 
@@ -231,6 +236,18 @@ Compares Orbit's idle `phys_footprint` at 1,000 rows vs 100,000 rows against `B1
    - Optional flags: `--runs N` (default `5`; fewer than `5` reports `status: "incomplete"`), `--idle-seconds S` (default `120`; shorter reports `"incomplete"`), `--allow-battery` (recorded; never produces a passing gate verdict).
 3. **What to paste back (on issue 94):** the shape-only JSON in `/tmp/orbit-b10.json` and the installed build SHA. Exit status `0` means `B10.status == "within"`; `1` means over budget or incomplete; `2` means the trial could not complete.
 
+### 3H. Image capture burst footprint (`scripts/burst-footprint.sh`, B03, issue 84)
+
+Measures peak `phys_footprint` during the frozen `bench/workload/burst-5k-v1.json` 20 × 5K PNG capture burst (1 s apart) against `B3_burst_peak_footprint_mb` (≤ B1 + 120 MiB, absolute ≤ 148 MiB):
+
+1. Quit Orbit, seed a fresh disposable synthetic store (`fixture_store` from Step 3C), launch `/Applications/Orbit.app` with `-OrbitBenchHooks YES -OrbitStoreDirectory "$fixture_store"`, and let Orbit idle for 120 seconds on AC power with both panels closed.
+2. Run from the repository root and leave the keyboard, pointer, and clipboard alone (this replaces the general pasteboard with synthetic PNGs and leaves the last one there):
+   ```sh
+   scripts/burst-footprint.sh --owner-run --b1-median-mib "$B1_MEDIAN_MIB" > /tmp/orbit-b03.json
+   ```
+   *(Omit `--b1-median-mib` if the loaded-fixture B1 median from Step 3B is still pending to record the absolute and pre-burst delta comparisons.)*
+3. **What to paste back (on issue 84):** the shape-only JSON in `/tmp/orbit-b03.json` and the installed build SHA. Exit status `0` means `sampling_valid == true` (check `peak_within_limit` and `b1_median_delta_within_limit` in the JSON); `1` means sampling was invalid or the trial failed.
+
 ---
 
 ## Step 4 — Remaining manual checks across open owner issues
@@ -243,7 +260,7 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 | **134** | `A026` — Black text contrast ≥ 4.5:1 on rendered pixels of both panels | **covered by driver ID `A026`** (Slice 3; needs Screen Recording; measured in the current appearance). **manual:** repeat in the other light/dark appearance if wanted. |
 | **134** | `A027` — Empty states (`"No images"`, `"No text matches"`) and image placeholders while thumbnails load | **covered by driver ID `A027`** (Slice 3; empty states on a search miss). **manual:** `"No images"` in a fully empty history, on a disposable store only. |
 | **134** | `A028` — Rows and tiles deallocate when scrolled away and on close | Driver ID `A028` reports `skipped` (no outside hook in a Release build). Step 3C records process-wide leak totals. Use Instruments Allocations to inspect row and tile lifetimes locally. |
-| **127** | `A025` — Settings window & persistence across relaunch (global shortcut recorder, default paste mode, limits, filters, regex rules, Time Machine exclusion switch, launch-at-login / Login Items approval, clear-on-quit including pins) | **partly covered by driver ID `A025`** (Slice 3: plain-text default, both hover toggles, dwell, ignored types, regex rules; the rest checked unchanged only, so it reports `skipped`). **manual:** hotkey recorder, limits, Time Machine switch, launch at login, and clear-on-quit (including pins) only against a disposable/synthetic store. |
+| **127** | `A025` — Settings window & persistence across relaunch (global shortcut recorder + `⌘`/`⌃` modifier rule, app picker for ignore list, default paste mode, limits, filters, regex rules, Time Machine exclusion switch, launch-at-login / Login Items approval, clear-on-quit including pins) | **partly covered by driver ID `A025`** (Slice 3: plain-text default, both hover toggles, dwell, ignored types, regex rules; the rest checked unchanged only, so it reports `skipped`). **manual:** hotkey recorder (verify non-`⌘`/`⌃` shortcuts revert with notice), `Choose App…` app picker, limits, Time Machine switch, launch at login, and clear-on-quit (including pins) only against a disposable/synthetic store. |
 | **127** | Independent hover toggles per screen type & configured hover dwell | Default per screen type: **covered by driver ID `A012`** (Slice 2). **manual:** toggle Open on Hover independently on notch and non-notch screens, adjust dwell time, relaunch, and verify persistence. |
 | **116** | `B13` — 1 GB storage retention on installed app (DB + WAL + blobs under budget, oldest unpinned evicted first, pins intact, zero orphan blobs, incremental vacuum shrinks DB) | Run `scripts/retention-check.sh --owner-run` in **Step 3D** and attach the JSON report. |
 | **96** | `A003` — With 3 pins, hotkey → Return pastes newest unpinned item | **covered by driver ID `A003`** (Slice 1). |
@@ -265,8 +282,9 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 | **85** | `A021` — Panels over a full-screen app and on a second Space | **covered by driver ID `A021`** (Slice 2; requires a second Space and `⌃←`/`⌃→` enabled). |
 | **85** | `A022` — Panels hang top-centre on a screen without a notch | **covered by driver ID `A022`** (Slice 2; requires non-notch screen). |
 | **85** | `B05` — Hover dwell-to-visible latency (`HoverPanelsVisible` p50, p95) | **manual:** collect via Step 2 signpost trace (`scripts/signpost-report.sh` reports `HoverPanelsVisible` `outcome=visible` against the 50 ms p95 budget). |
-| **84** | `B03` — Peak `phys_footprint` during 20 × 5K PNG capture burst (`bench/workload/burst-5k-v1.json`) | **manual:** sample `footprint -p $(pgrep -x Orbit)` during the 20 × 5K PNG burst (1 s apart), or wire the burst into `scripts/mem-gate.sh` in issue 124. |
+| **84** | `B03` — Peak `phys_footprint` during 20 × 5K PNG capture burst (`bench/workload/burst-5k-v1.json`) | Run `scripts/burst-footprint.sh --owner-run` in **Step 3H** and attach `/tmp/orbit-b03.json`. |
 | **84** | `B06` — `VisibleThumbnails` p50, p95 from panel appearance until visible thumbnails fill | **manual:** open the images panel repeatedly during the Step 2 `os_signpost` trace and paste the `VisibleThumbnails` row printed by `scripts/signpost-report.sh`. |
+| **30** | Layout-aware `⌘V` paste on Dvorak and Dvorak–QWERTY ⌘ (story 42, copy-exactly #12, PR 183) | **manual:** switch macOS input source to plain Dvorak and to `Dvorak - QWERTY ⌘`, paste one synthetic text copy in TextEdit under each layout, and confirm the text arrives cleanly. |
 
 ### What to paste back for manual checks
 Post a short comment on each verified issue (or one combined summary referencing the issue numbers) containing only:

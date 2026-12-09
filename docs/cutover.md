@@ -12,7 +12,7 @@ Step-by-step owner guide for moving from Maccy 2.8.0 to Orbit across the three c
 
 Do not start the shadow week until all of the following are complete on the signed Release build installed in `/Applications/Orbit.app` (`SPEC.md:371`):
 
-1. **Owner runbook complete:** every applicable check in `docs/owner-runbook.md` has been run against `/Applications/Orbit.app` (acceptance driver `tools/acceptance-driver/run.sh`, separate `A020` check, `scripts/signpost-report.sh`, `scripts/paste-trials.sh`, `scripts/mem-gate.sh --mode full`, B02 panel churn and B12 leak reporting via `scripts/churn-leaks.sh` in runbook Step 3C (`docs/owner-runbook.md:164–183`, PR 164), and remaining manual checks).
+1. **Owner runbook complete:** `scripts/preflight-check.sh` passes with zero failures, and every applicable check in `docs/owner-runbook.md` has been run against `/Applications/Orbit.app` (acceptance driver `tools/acceptance-driver/run.sh`, separate `A020` check, `scripts/signpost-report.sh` for B04–B08, and Step 3A–3H owner scripts: `scripts/paste-trials.sh`, `scripts/mem-gate.sh --mode full`, `scripts/churn-leaks.sh` for B02/B12, `scripts/retention-check.sh` for B13, `scripts/cpu-wakeups.sh` for B11, `scripts/copy-latency.sh` for B09, `scripts/scale-footprint.sh` for B10, `scripts/burst-footprint.sh` for B03, plus remaining Step 4 manual checks).
 2. **Accessibility permission granted** to `/Applications/Orbit.app` in **System Settings → Privacy & Security → Accessibility** (`SPEC.md:251–255`).
 3. **All frozen budgets B1–B13 within limits** (`SPEC.md:368–393`, `bench/budgets.json`). Pass rule: **median across n ≥ 5 fresh launches on AC power ≤ budget, with no single run more than 10 % over** (`SPEC.md:370–372`, `bench/budgets.json`):
 
@@ -67,7 +67,11 @@ Only the owner runs `tools/parity-recorder` (`tools/parity-recorder/README.md:15
 
 ### What to Watch During the Shadow Week
 1. **`⌃⌘V` shortcut conflicts (`SPEC.md:459`):** note any app where `⌃⌘V` conflicts with an existing binding. (If an app conflicts, you can temporarily pick another `⌘`/`⌃` combo in Orbit's **Settings… → General → Keyboard → Open history** without touching Maccy.)
-2. **Per-type read times (`SPEC.md:459`):** watch for pasteboard types whose `data(forType:)` reads are noticeably slow so they can be evaluated for the deny-list (`SPEC.md:195`). Record UTI and duration only — never payload bytes.
+2. **Per-type read times (`SPEC.md:218, 459`):** Orbit logs shape-only per-type read durations (`read type=<UTI> ms=<duration>`, only for stored/merged copies) at `.debug` level under subsystem `com.sunnybagal.orbit` / category `capture` (PR 187). Summarize the past week's unified logs into paste-safe per-UTI `p50_ms`/`p95_ms`/`max_ms` and `slow_candidates` (default threshold `50 ms`) to evaluate slow types for the deny-list (`SPEC.md:195`):
+   ```sh
+   scripts/read-timings-report.sh --last 7d
+   ```
+   *(Never paste raw unified logs; paste only the shape-only JSON printed by `scripts/read-timings-report.sh`.)*
 3. **Parity diff records (`SPEC.md:464`, `replacement-parity-testing` §3–§6):**
    - Compare Orbit against Maccy (the oracle for capture, dedup, ordering, and skipped types, `SPEC.md:49, 309–330`) across the five capture stages: (1) types offered, (2) skip/keep decision and reason, (3) stored representation, (4) dedup decision, (5) position in the list.
    - Store any parity diff records as **shape only** in a `0600`-permission rotating log (`SPEC.md:464`):
