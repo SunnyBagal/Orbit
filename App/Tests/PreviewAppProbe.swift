@@ -20,6 +20,8 @@ enum PreviewAppProbe {
       print("Preview dwell: quick passes don't open it, a rest does, then it follows the pointer passed.")
       try await verifyPanel()
       print("Preview panel: placement, never key, hover union, live retarget, footer and release passed.")
+      try await verifyLongTextSettles()
+      print("Preview text: long and wrapping text at every card width settles without a layout loop passed.")
     } catch {
       print("Preview probe failed: \(error)")
       exit(1)
@@ -178,6 +180,129 @@ enum PreviewAppProbe {
                 "With no room on the right the preview did not flip to the left of the image panel")
     preview.close()
     try require(!preview.isOpen && (textPanel.childWindows ?? []).isEmpty, "Close left the preview window")
+  }
+
+  /// A real preview of long, wrapping text once spun the main thread in an endless
+  /// text-view / scroll-view resize loop, freezing Orbit with its panels on screen.
+  /// A watchdog thread fails the probe instead of letting it hang.
+  static func verifyLongTextSettles() async throws {
+    let folder = try makeTemporaryStoreDirectory("preview-long-text-probe")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try ClipStore(directory: folder)
+    let sentence = "Synthetic wrapping words fill this preview line across the card width. "
+    var ids: [ItemID] = []
+    // Lengths step across the point where the text first overflows the visible body.
+    let lineCounts = Array(1...30) + [45, 60, 120, 400]
+    for (index, lines) in lineCounts.enumerated() {
+      let text = (0..<lines).map { "\($0) " + String(repeating: sentence, count: 1 + $0 % 4) }
+        .joined(separator: "\n")
+      guard case .stored(let id) = try store.ingest(
+        RecordingSnapshot(changeCount: index + 1, [(PasteboardTypes.plainText, .text(text))]),
+        context: CaptureContext(now: Date(timeIntervalSince1970: Double(index + 1) * 100))) else {
+        throw Failure(description: "A synthetic long text was not captured")
+      }
+      ids.append(id)
+    }
+    // One unbroken line wider than any card.
+    guard case .stored(let wide) = try store.ingest(
+      RecordingSnapshot(changeCount: 99, [(PasteboardTypes.plainText,
+                                          .text(String(repeating: "x", count: 5_000)))]),
+      context: CaptureContext(now: Date(timeIntervalSince1970: 99_999))) else {
+      throw Failure(description: "A synthetic wide text was not captured")
+    }
+    ids.append(wide)
+    // One 60 KB paragraph with spaces but no line breaks (minified JSON, long log lines).
+    let paragraph = (0..<6_000).map { "w\($0 % 97)," }.joined(separator: " ")
+    guard case .stored(let huge) = try store.ingest(
+      RecordingSnapshot(changeCount: 100, [(PasteboardTypes.plainText, .text(paragraph))]),
+      context: CaptureContext(now: Date(timeIntervalSince1970: 100_000))) else {
+      throw Failure(description: "A synthetic paragraph was not captured")
+    }
+    ids.insert(huge, at: 0)
+    try await store.drainBackgroundWork()
+
+    let finished = Watchdog()
+    DispatchQueue.global().asyncAfter(deadline: .now() + 30) {
+      guard !finished.isSet else { return }
+      print("Preview probe failed: the preview never settled (layout loop on the main thread)")
+      exit(1)
+    }
+    defer { finished.set() }
+
+    guard let screen = NSScreen.main else { throw Failure(description: "No screen") }
+    let geometry = NotchGeometry(screen: screen)
+    let textPanel = OrbitPanel.make(frame: geometry.rightPanelRect, color: .systemBlue, grain: 0, edge: .right)
+    textPanel.orderFrontRegardless()
+    defer { textPanel.orderOut(nil) }
+    let preview = PreviewPopover(store: store)
+    func content() -> PreviewContentController? { preview.hostedController as? PreviewContentController }
+
+    var slow: [Duration] = []
+    // Full width (fresh open per item) and in-place retargets on a narrowed card.
+    for (round, textFrame) in [geometry.rightPanelRect,
+                               NSRect(x: screen.visibleFrame.maxX - 440 - 8 - 248 - 8,
+                                      y: geometry.rightPanelRect.minY, width: 440,
+                                      height: geometry.rightPanelRect.height)].enumerated() {
+      textPanel.setFrame(textFrame, display: false)
+      for id in ids {
+        if round == 0 { preview.close() }
+        let started = ContinuousClock.now
+        preview.show(id, beside: textPanel, imagePanel: geometry.leftPanelRect)
+        defer {
+          let elapsed = ContinuousClock.now - started
+          if elapsed > .milliseconds(500) { slow.append(elapsed) }
+        }
+        try await eventually("A long text preview did not load") {
+          preview.target == id && content()?.isEmpty == false && !preview.isLoading
+        }
+        // Let queued run-loop blocks (layout, display) run; a loop never yields back here.
+        for _ in 0..<5 {
+          content()?.view.layoutSubtreeIfNeeded()
+          content()?.view.displayIfNeeded()
+          try await Task.sleep(for: .milliseconds(5))
+        }
+        if let card = content()?.view, let scroll = content()?.textScrollView,
+           let text = scroll.documentView as? NSTextView {
+          // Guards for the layout loop that froze Orbit: frame layout only, an exact TextKit 1
+          // height, a scroller that never toggles, and the body above the footer.
+          // AppKit's own frame-translated constraints (NSAutoresizingMaskLayoutConstraint) are fine.
+          let tiedToCard = card.constraints.contains { constraint in
+            !String(describing: type(of: constraint)).contains("Autoresizing") &&
+              [constraint.firstItem, constraint.secondItem].contains { $0 === scroll || $0 === text }
+          }
+          try require(scroll.translatesAutoresizingMaskIntoConstraints && text.translatesAutoresizingMaskIntoConstraints &&
+                      !tiedToCard, "The preview body is laid out with Auto Layout again " +
+                      "(scroll \(scroll.translatesAutoresizingMaskIntoConstraints), " +
+                      "text \(text.translatesAutoresizingMaskIntoConstraints), tied \(tiedToCard))")
+          try require(text.textLayoutManager == nil && text.layoutManager?.allowsNonContiguousLayout == false,
+                      "The preview text view uses estimated (non-contiguous or TextKit 2) layout")
+          try require(!scroll.autohidesScrollers, "The preview scroller auto-hides and can change the text width")
+          try require(card.bounds.contains(scroll.frame) && scroll.frame.minY > 0 && scroll.frame.height > 100,
+                      "The preview body is outside the card or squeezed by the footer")
+        }
+        // Scroll through the text the way a pointer resting on the card does.
+        if let scroll = content()?.textScrollView, let clip = Optional(scroll.contentView) {
+          for step in 0..<12 {
+            let height = scroll.documentView?.frame.height ?? 0
+            var origin = clip.bounds.origin
+            origin.y = height * CGFloat(step) / 11
+            clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin)
+            scroll.reflectScrolledClipView(clip)
+            content()?.view.displayIfNeeded()
+            try await Task.sleep(for: .milliseconds(5))
+          }
+        }
+      }
+    }
+    preview.close()
+    try require(slow.isEmpty, "A long text preview took over 500 ms to settle: \(slow)")
+  }
+
+  final class Watchdog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+    var isSet: Bool { lock.withLock { flag } }
+    func set() { lock.withLock { flag = true } }
   }
 
   static func require(_ condition: Bool, _ message: String) throws {
