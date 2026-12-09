@@ -117,14 +117,27 @@ enum LibraryWindowAppProbe {
       try require(fullTypes.contains(PasteboardTypes.plainText) && fullTypes.contains(PasteboardTypes.html),
                   "Paster.copy(plainText: false) did not keep HTML")
 
-      // One-click secure .txt export creates 0700 non-indexed folder and 0600 file.
-      let savedTextURL = try requireValue(await model.saveTextToSecureFolder(codeItem), "Secure .txt export failed")
+      // One-click secure .txt export writes into Orbit-owned subdirectory and leaves the
+      // user-chosen parent folder untouched (permissions, Spotlight, Time Machine).
       let fm = FileManager.default
-      let dirMode = (try fm.attributesOfItem(atPath: textExportDir.path)[.posixPermissions] as? NSNumber)?.intValue
+      try fm.createDirectory(at: textExportDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+      try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: textExportDir.path)
+      let savedTextURL = try requireValue(await model.saveTextToSecureFolder(codeItem), "Secure .txt export failed")
+      let ownedDir = ClipboardExporter.ownedSecureDirectory(for: textExportDir)
+      try require(savedTextURL.deletingLastPathComponent().standardizedFileURL == ownedDir.standardizedFileURL,
+                  "Secure .txt was not written inside Orbit-owned subdirectory")
+      let parentMode = (try fm.attributesOfItem(atPath: textExportDir.path)[.posixPermissions] as? NSNumber)?.intValue
+      try require(parentMode == 0o755, "User parent folder permissions changed to \(String(describing: parentMode))")
+      try require(!fm.fileExists(atPath: textExportDir.appendingPathComponent(".metadata_never_index").path),
+                  "User parent folder unexpectedly received .metadata_never_index")
+      let parentBackupExcluded = try textExportDir.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup
+      try require(parentBackupExcluded != true, "User parent folder was unexpectedly excluded from Time Machine")
+
+      let dirMode = (try fm.attributesOfItem(atPath: ownedDir.path)[.posixPermissions] as? NSNumber)?.intValue
       let fileMode = (try fm.attributesOfItem(atPath: savedTextURL.path)[.posixPermissions] as? NSNumber)?.intValue
       try require(dirMode == 0o700, "Secure export folder mode was \(String(describing: dirMode)), expected 0700")
       try require(fileMode == 0o600, "Secure .txt file mode was \(String(describing: fileMode)), expected 0600")
-      try require(fm.fileExists(atPath: textExportDir.appendingPathComponent(".metadata_never_index").path),
+      try require(fm.fileExists(atPath: ownedDir.appendingPathComponent(".metadata_never_index").path),
                   "Secure export folder missed .metadata_never_index")
       try require(try String(contentsOf: savedTextURL, encoding: .utf8) == "git log --oneline -n 5",
                   "Exported .txt content did not match")

@@ -161,7 +161,7 @@ final class AppSettings {
 
   var resolvedSecureTextExportDirectory: URL {
     if let path = values.secureTextExportDirectory?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty {
-      return URL(fileURLWithPath: path, isDirectory: true)
+      return ClipboardExporter.ownedSecureDirectory(for: URL(fileURLWithPath: path, isDirectory: true))
     }
     return ClipboardExporter.defaultSecureTextDirectory()
   }

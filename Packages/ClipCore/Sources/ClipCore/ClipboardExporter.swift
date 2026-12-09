@@ -15,13 +15,28 @@ public enum ClipboardExporter {
     case writeFailed(Int32)
   }
 
+  /// Subdirectory owned by Orbit when locking down a user-chosen export parent folder
+  /// so Orbit never changes permissions, Spotlight indexing, or Time Machine backup on
+  /// folders like `~/Documents` or `~/Desktop`.
+  public static let secureSubdirectoryName = "Orbit Secure Texts"
+
+  /// Resolves the Orbit-owned secure folder inside `chosenDirectory` without double-nesting
+  /// when `chosenDirectory` is already named `Orbit Secure Texts`.
+  public static func ownedSecureDirectory(for chosenDirectory: URL) -> URL {
+    let standardized = chosenDirectory.standardizedFileURL
+    if standardized.lastPathComponent == secureSubdirectoryName {
+      return standardized
+    }
+    return standardized.appendingPathComponent(secureSubdirectoryName, isDirectory: true)
+  }
+
   /// Default private folder for one-click secure `.txt` exports.
   public static func defaultSecureTextDirectory(
     homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
   ) -> URL {
     homeDirectory
       .appendingPathComponent("Documents", isDirectory: true)
-      .appendingPathComponent("Orbit Secure Texts", isDirectory: true)
+      .appendingPathComponent(secureSubdirectoryName, isDirectory: true)
   }
 
   /// Resolves macOS's configured screenshot folder (`com.apple.screencapture location`),
@@ -75,7 +90,9 @@ public enum ClipboardExporter {
     return destinationURL
   }
 
-  /// Writes `text` into a prepared secure folder using a collision-free timestamped `.txt` filename.
+  /// Writes `text` into an Orbit-owned secure folder inside `directory` using a
+  /// collision-free timestamped `.txt` filename. Never modifies permissions, Spotlight
+  /// indexing, or Time Machine settings on a parent folder chosen by the user.
   @discardableResult
   public static func exportSecureText(
     _ text: String,
@@ -83,13 +100,15 @@ public enum ClipboardExporter {
     itemDate: Date = Date(),
     prefix: String = "Orbit-Clip"
   ) throws -> URL {
-    try prepareSecureTextDirectory(directory)
+    let secureDir = ownedSecureDirectory(for: directory)
+    try prepareSecureTextDirectory(secureDir)
     let stem = "\(sanitizePrefix(prefix))-\(filenameTimestamp(for: itemDate))"
-    let destination = uniqueFileURL(in: directory, stem: stem, extension: "txt")
+    let destination = uniqueFileURL(in: secureDir, stem: stem, extension: "txt")
     return try exportSecureText(text, to: destination)
   }
 
-  /// Bulk-exports a list of items into one `0600` owner-only `.txt` document inside `directory`.
+  /// Bulk-exports a list of items into one `0600` owner-only `.txt` document inside
+  /// an Orbit-owned secure folder within `directory`.
   @discardableResult
   public static func exportSecureTextBundle(
     _ entries: [(summary: ItemSummary, text: String)],
@@ -97,7 +116,8 @@ public enum ClipboardExporter {
     label: String,
     now: Date = Date()
   ) throws -> URL {
-    try prepareSecureTextDirectory(directory)
+    let secureDir = ownedSecureDirectory(for: directory)
+    try prepareSecureTextDirectory(secureDir)
     let formatter = ISO8601DateFormatter()
     formatter.formatOptions = [.withInternetDateTime]
 
@@ -110,7 +130,7 @@ public enum ClipboardExporter {
     }
     let body = sections.joined(separator: "\n\n---\n\n") + (sections.isEmpty ? "" : "\n")
     let stem = "Orbit-\(sanitizePrefix(label))-\(filenameTimestamp(for: now))"
-    let destination = uniqueFileURL(in: directory, stem: stem, extension: "txt")
+    let destination = uniqueFileURL(in: secureDir, stem: stem, extension: "txt")
     return try exportSecureText(body, to: destination)
   }
 
