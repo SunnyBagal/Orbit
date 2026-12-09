@@ -14,8 +14,15 @@ public struct WindowInfo: Sendable, Equatable {
   }
 }
 
-/// Orbit's two history panels: images on the left of the notch, text on the right.
+/// Orbit's two history panels: images on the left, text on the right, hanging flush
+/// side by side from the menu bar (440 pt wide each; 720 pt tall by default, clamped
+/// down to 240 pt on shorter displays).
 public struct PanelFrames: Sendable, Equatable {
+  public static let panelWidth: CGFloat = 440
+  public static let minimumHeight: CGFloat = 240
+  public static let maximumHeight: CGFloat = 720
+  public static let tolerance: CGFloat = 4
+
   public let images: CGRect
   public let text: CGRect
 
@@ -24,14 +31,27 @@ public struct PanelFrames: Sendable, Equatable {
     self.text = text
   }
 
-  /// The two panel windows among Orbit's on-screen windows at the status-bar level.
-  /// The notch tracking window, the search pill and the status item are far smaller.
+  /// Whether a window frame matches one of Orbit's 440 pt panels (any valid clamped height).
+  public static func isPanelFrame(_ frame: CGRect) -> Bool {
+    abs(frame.width - panelWidth) <= tolerance
+      && frame.height >= minimumHeight - tolerance
+      && frame.height <= maximumHeight + tolerance
+  }
+
+  /// The two panel windows among Orbit's on-screen windows at the status-bar level,
+  /// matched by their 440 pt width, valid height (240–720 pt), matching top edge/height,
+  /// and side-by-side placement (excluding notch trackers, alerts, and the narrower side preview).
   public static func find(in windows: [WindowInfo], statusLayer: Int) -> PanelFrames? {
     let panels = windows
-      .filter { $0.layer == statusLayer && $0.bounds.width >= 300 && $0.bounds.height >= 200 }
+      .filter { $0.layer == statusLayer && isPanelFrame($0.bounds) }
       .sorted { $0.bounds.minX < $1.bounds.minX }
     guard panels.count == 2 else { return nil }
-    return PanelFrames(images: panels[0].bounds, text: panels[1].bounds)
+    let left = panels[0].bounds
+    let right = panels[1].bounds
+    guard abs(left.minY - right.minY) <= tolerance,
+          abs(left.height - right.height) <= tolerance,
+          right.minX >= left.maxX - tolerance else { return nil }
+    return PanelFrames(images: left, text: right)
   }
 }
 

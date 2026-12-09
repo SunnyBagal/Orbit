@@ -3,10 +3,11 @@ import CoreGraphics
 
 /// Reads Orbit's state from its on-screen windows (window-server frames only, no content).
 ///
-/// Orbit's windows: the two history panels (~440×360), the search pill hanging between them
-/// (30 pt tall: a 30 pt magnifier in hover mode, a wider "Type to search" field in keyboard
-/// mode), a notch-sized hover window per hover screen (spanning the gap too while hover panels
-/// are open), and the preview (~420×320).
+/// Orbit's windows: the two flush history panels (440 pt wide each; 720 pt tall by default,
+/// clamped down to 240 pt on shorter screens, with the search bar embedded at the top of the
+/// text panel), a notch-sized hover window per hover screen, and the side preview card
+/// (240–380 pt wide, top-aligned beside the panels).
+/// Legacy 30 pt search-pill helpers remain for older slice fixtures until updated.
 public enum OrbitWindows {
   public static let pillHeight: CGFloat = 30
   public static let hoverPillMaxWidth: CGFloat = 60
