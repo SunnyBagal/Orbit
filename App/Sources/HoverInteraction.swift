@@ -25,6 +25,8 @@ final class HoverInteraction {
   private var timer: Timer?
   private var pendingNotch: NSRect?
   private var activeGeometry: NotchGeometry?
+  /// Extra screen area that counts as inside the hover union, such as the open side preview.
+  var extraRegion: NSRect?
 
   init(dwell: TimeInterval = 0.2, leaveDelay: TimeInterval = 0.3,
        pointerLocation: @escaping () -> NSPoint = { NSEvent.mouseLocation },
@@ -56,16 +58,20 @@ final class HoverInteraction {
       if let pendingNotch, !pendingNotch.contains(point) { cancelTimer() }
       return
     }
-    if geometry.containsHoverPoint(point) {
+    if contains(point, in: geometry) {
       cancelTimer()
     } else if timer == nil {
       schedule(after: leaveDelay) { interaction in
         interaction.cancelTimer()
-        guard !geometry.containsHoverPoint(interaction.pointerLocation()) else { return }
+        guard !interaction.contains(interaction.pointerLocation(), in: geometry) else { return }
         interaction.stop()
         interaction.onLeave()
       }
     }
+  }
+
+  private func contains(_ point: NSPoint, in geometry: NotchGeometry) -> Bool {
+    geometry.containsHoverPoint(point) || extraRegion?.contains(point) == true
   }
 
   func beginHover(in geometry: NotchGeometry) {

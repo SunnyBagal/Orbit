@@ -184,9 +184,58 @@ final class HistoryCell: NSTableCellView {
 /// Captures a click's item ID before AppKit enters its tracking loop.
 final class HistoryTableView: NSTableView {
   var onContextMenu: ((ItemID) -> NSMenu?)?
+  /// The item row under the pointer changed; `nil` for a heading or off the list.
+  var onHoverItem: ((ItemID?) -> Void)?
   fileprivate private(set) var pressedItem: (id: ItemID, flags: NSEvent.ModifierFlags)?
+  private var rowTracking: NSTrackingArea?
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let rowTracking { removeTrackingArea(rowTracking) }
+    // Events arrive only while the pointer moves over the list: no idle cost.
+    let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways,
+                                                     .inVisibleRect], owner: self, userInfo: nil)
+    rowTracking = area
+    addTrackingArea(area)
+  }
+
+  override func mouseMoved(with event: NSEvent) {
+    super.mouseMoved(with: event)
+    reportHover(at: event.locationInWindow)
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    super.mouseEntered(with: event)
+    reportHover(at: event.locationInWindow)
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    super.mouseExited(with: event)
+    onHoverItem?(nil)
+  }
+
+  override func scrollWheel(with event: NSEvent) {
+    super.scrollWheel(with: event)
+    // Scrolling moves a different row under a still pointer.
+    if let window { reportHover(at: window.mouseLocationOutsideOfEventStream) }
+  }
+
+  /// The item ID of the row at `point` (window coordinates), if it is an item row.
+  func itemID(atWindowPoint point: NSPoint) -> ItemID? {
+    let row = row(at: convert(point, from: nil))
+    guard row >= 0, let cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? HistoryCell else {
+      return nil
+    }
+    return cell.itemID
+  }
+
+  private func reportHover(at point: NSPoint) {
+    guard let onHoverItem else { return }
+    let local = convert(point, from: nil)
+    onHoverItem(visibleRect.contains(local) ? itemID(atWindowPoint: point) : nil)
+  }
 
   override func menu(for event: NSEvent) -> NSMenu? {
     let row = row(at: convert(event.locationInWindow, from: nil))

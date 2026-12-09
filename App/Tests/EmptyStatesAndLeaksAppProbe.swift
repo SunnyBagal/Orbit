@@ -245,13 +245,13 @@ enum EmptyStatesAndLeaksAppProbe {
           }
         }
 
-        preview.toggle(previewTextID, anchoredTo: anchorView)
+        preview.toggle(previewTextID, beside: anchorWindow, imagePanel: leftWindow.frame)
         if let controller = preview.hostedController {
           trackedPreviews.append(WeakBox(controller))
         }
         preview.close()
 
-        preview.toggle(previewImageID, anchoredTo: anchorView)
+        preview.toggle(previewImageID, beside: anchorWindow, imagePanel: leftWindow.frame)
         if let controller = preview.hostedController {
           trackedPreviews.append(WeakBox(controller))
         }
