@@ -333,6 +333,7 @@ final class PreviewContentController: NSViewController {
     divider.boxType = .separator
     footer.rowSpacing = 3
     footer.columnSpacing = 8
+    footer.yPlacement = .center
 
     for view in [textScroll, imageView, message, spinner, divider, footer] as [NSView] {
       view.translatesAutoresizingMaskIntoConstraints = true
