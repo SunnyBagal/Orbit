@@ -333,3 +333,15 @@ jobs:
         run: |
           (cd AcceptanceTests && swift test)
           (cd tools/acceptance-driver && swift build && swift test)
+
+      # Shadow-week parity recorder (issues 162, 168, 178): offline unit and privacy tests only.
+      - name: Parity recorder unit tests
+        if: steps.scope.outputs.docs_only != 'true'
+        run: |
+          (cd tools/parity-recorder && swift build && swift test)
+
+      # Owner-run benchmark and reporting script unit tests (issue 178): offline fixture tests only.
+      - name: Owner-run script unit tests
+        if: steps.scope.outputs.docs_only != 'true'
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_*.py' -v
