@@ -235,6 +235,47 @@ enum LibraryWindowAppProbe {
                   boundedPreview.contains("Orbit bounded HTML preview check."),
                   "Large HTML hover preview was not bounded via TextExtraction.previewText (bytes=\(boundedPreview.utf8.count))")
 
+      // Long-text layout-loop watchdog: previewing ~32 KB of wrapping text across multiple
+      // window widths and scrolling through it must settle quickly without scroller oscillation.
+      final class WatchdogFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var done = false
+        func finish() { lock.lock(); done = true; lock.unlock() }
+        var isFinished: Bool { lock.lock(); defer { lock.unlock() }; return done }
+      }
+      let watchdog = WatchdogFlag()
+      DispatchQueue.global().asyncAfter(deadline: .now() + 8) {
+        guard !watchdog.isFinished else { return }
+        print("Library window probe failed: long-text preview never settled (layout loop on main thread)")
+        exit(1)
+      }
+      defer { watchdog.finish() }
+
+      let scroll = try requireValue(controller.previewTextScrollView, "Missing preview text scroll view")
+      let textView = try requireValue(scroll.documentView as? NSTextView, "Missing preview NSTextView")
+      try require(!scroll.autohidesScrollers, "Library preview scroller auto-hides and can oscillate text width")
+      try require(textView.textLayoutManager == nil && textView.layoutManager?.allowsNonContiguousLayout == false,
+                  "Library preview text view must use contiguous TextKit 1 layout")
+
+      for width in [CGFloat(1020), 1140, 1260, 1340] {
+        window.setContentSize(NSSize(width: width, height: 740))
+        window.layoutIfNeeded()
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        try require(abs(textView.frame.width - scroll.contentSize.width) <= 1,
+                    "Preview text width \(textView.frame.width) drifted from scroll contentSize \(scroll.contentSize.width)")
+        let clip = scroll.contentView
+        for step in 0..<8 {
+          let height = scroll.documentView?.frame.height ?? 0
+          var origin = clip.bounds.origin
+          origin.y = height * CGFloat(step) / 7
+          clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: origin, size: clip.bounds.size)).origin)
+          scroll.reflectScrolledClipView(clip)
+          window.displayIfNeeded()
+        }
+      }
+      watchdog.finish()
+
       // Close must release the window and view model cleanly so idle RAM stays low.
       controller.close()
     }

@@ -47,6 +47,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   var isOpen: Bool { window?.isVisible == true }
   var activeWindow: NSWindow? { window }
   var activeModel: LibraryViewModel? { model }
+  /// The preview text scroll view (probes verify layout-loop guards).
+  var previewTextScrollView: NSScrollView? { viewController?.previewTextScrollView }
 
   func show(
     store: ClipStore,
@@ -1664,6 +1666,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   // Embedded Settings child VC (created lazily on demand, torn down on close)
   private var settingsVC: OrbitSettingsViewController?
+  var previewTextScrollView: NSScrollView { previewTextScroll }
 
   private var feedRows: [FeedRow] = []
   private var hoveredRowIndex: Int?
@@ -1831,9 +1834,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     previewCard.addSubview(previewHeader)
     previewCard.addSubview(previewHeaderLine)
 
+    // Plain TextKit 1 contiguous layout + non-auto-hiding scroller prevents the scroller-width
+    // oscillation loop (issue 220) when previewing long wrapping text.
     previewTextScroll.drawsBackground = false
     previewTextScroll.hasVerticalScroller = true
-    previewTextScroll.autohidesScrollers = true
+    previewTextScroll.hasHorizontalScroller = false
+    previewTextScroll.autohidesScrollers = false
     previewTextScroll.borderType = .noBorder
     previewTextView.isEditable = false
     previewTextView.isSelectable = true
@@ -1847,6 +1853,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     previewTextView.isHorizontallyResizable = false
     previewTextView.autoresizingMask = [.width]
     previewTextView.textContainer?.widthTracksTextView = true
+    previewTextView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+    previewTextView.layoutManager?.allowsNonContiguousLayout = false
     previewTextScroll.documentView = previewTextView
     previewCard.addSubview(previewTextScroll)
 
@@ -2345,8 +2353,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     let bodyY = headerH + 1
     let bodyH = max(80, ph - bodyY - footerH - 1)
-    previewTextScroll.frame = NSRect(x: 0, y: bodyY, width: pw, height: bodyH)
-    previewTextView.frame.size.width = pw
+    let bodyRect = NSRect(x: 0, y: bodyY, width: pw, height: bodyH)
+    if previewTextScroll.frame != bodyRect { previewTextScroll.frame = bodyRect }
+    let contentWidth = previewTextScroll.contentSize.width
+    if previewTextView.frame.width != contentWidth {
+      previewTextView.setFrameSize(NSSize(width: contentWidth, height: previewTextView.frame.height))
+      previewTextView.textContainer?.containerSize = NSSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude)
+    }
     previewImageView.frame = NSRect(x: 18, y: bodyY + 18, width: max(40, pw - 36), height: max(40, bodyH - 36))
     previewSpinner.frame = NSRect(x: floor((pw - 16) / 2), y: bodyY + floor((bodyH - 16) / 2), width: 16, height: 16)
 
