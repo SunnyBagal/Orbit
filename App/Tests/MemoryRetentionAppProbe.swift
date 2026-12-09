@@ -168,6 +168,9 @@ enum MemoryRetentionAppProbe {
     var stableCount = 0
     for step in 0..<20 {
       autoreleasepool {}
+      // Ask libmalloc to return already-freed magazines so before/after deltas measure
+      // true retained allocations instead of random deferred-reclaim timing jitter.
+      malloc_zone_pressure_relief(nil, 0)
       try await Task.sleep(for: .milliseconds(250))
       let current = footprint()
       let delta = current > previous ? current - previous : previous - current

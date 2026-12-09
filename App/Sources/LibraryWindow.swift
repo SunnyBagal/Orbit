@@ -1100,7 +1100,7 @@ private final class OrbitalBackdropView: NSView {
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceCreateThumbnailWithTransform: true,
         kCGImageSourceShouldCacheImmediately: true,
-        kCGImageSourceThumbnailMaxPixelSize: 1_600,
+        kCGImageSourceThumbnailMaxPixelSize: 1_280,
       ] as CFDictionary
       return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
     }
