@@ -222,7 +222,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     historyMenu.onTracking = { [weak self] tracking in self?.trackHistoryMenu(tracking) }
     rebuildHoverWindows()
 
-    let capture = CaptureService(store: store)
+    let capture = CaptureService(store: store, captureCurrentOnStart: benchStore == nil)
     capture.onChange = { [weak self] in
       guard let self else { return }
       if isOpen { refreshPins() }

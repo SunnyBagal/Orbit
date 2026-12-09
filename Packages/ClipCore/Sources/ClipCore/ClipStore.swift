@@ -100,17 +100,33 @@ public final class ClipStore: @unchecked Sendable {
   /// Order matters: every decision that can be made from the type list is made
   /// before any `data(forType:)` call (SPEC capture pipeline 2–3).
   public func ingest(_ snapshot: any PasteboardSnapshot, context: CaptureContext) throws -> IngestOutcome {
+    try ingest(snapshot, context: context, skipExistingHash: false) ?? .skipped(.noUsableRepresentation)
+  }
+
+  /// Captures the current pasteboard once at app launch without duplicating or bumping
+  /// timestamps/counts when the same allow-listed content is already stored.
+  /// Returns `nil` when the content is already present, unhashed, or an own write.
+  public func ingestInitial(_ snapshot: any PasteboardSnapshot, context: CaptureContext) throws -> IngestOutcome? {
+    try ingest(snapshot, context: context, skipExistingHash: true)
+  }
+
+  private func ingest(
+    _ snapshot: any PasteboardSnapshot,
+    context: CaptureContext,
+    skipExistingHash: Bool
+  ) throws -> IngestOutcome? {
     let types = snapshot.allTypes
     lock.withLock { _lastDropped = [] }
 
     // 2. Own write: marker on the type list, or the recorded changeCount. Nothing is read.
     switch ownWrite(snapshot: snapshot, types: types) {
     case .item(let ownID):
+      if skipExistingHash { return nil }
       guard try exists(ownID) else { return .skipped(.ownWriteUnknownItem) }
       try touch(ownID, at: context.now)
       return .ownWriteTouched(ownID)
     case .unknownItem:
-      return .skipped(.ownWriteUnknownItem)
+      return skipExistingHash ? nil : .skipped(.ownWriteUnknownItem)
     case .notOwnWrite:
       break
     }
@@ -123,7 +139,9 @@ public final class ClipStore: @unchecked Sendable {
     if !types.isDisjoint(with: current.ignoredTypes) { return .skipped(.ignoredType) }
     if current.paused { return .skipped(.paused) }
     if current.ignoreNextCopy {
-      lock.withLock { _settings.ignoreNextCopy = false }
+      if !skipExistingHash {
+        lock.withLock { _settings.ignoreNextCopy = false }
+      }
       return .skipped(.ignoreNext)
     }
     // App check: the source marker (an app bundle ID, not content) wins over the frontmost app.
@@ -140,6 +158,7 @@ public final class ClipStore: @unchecked Sendable {
     // markers, and unchosen images are never read.
     let chosenImage = RepresentationKind.imageTypes.first(where: types.contains)
     var readImage = false
+    var imageOverCap = false
     var representations: [(item: Int, type: String, data: Data)] = []
     var dropped: [DroppedRepresentation] = []
     var unknownBytes = 0
@@ -156,13 +175,17 @@ public final class ClipStore: @unchecked Sendable {
         case .allowListed, .unknown:
           break
         }
-        if RepresentationKind.imageTypes.contains(type) {
+        let isImage = RepresentationKind.imageTypes.contains(type)
+        if isImage {
           guard type == chosenImage, !readImage else { continue }
-          readImage = true
         }
         guard let data = item.data(forType: type), !data.isEmpty else { continue }
         let typeCap = kind == .unknown ? RepresentationKind.unknownTypeCap : RepresentationKind.allowListedCap
         if data.count > typeCap {
+          if isImage {
+            readImage = true
+            imageOverCap = true
+          }
           dropped.append(DroppedRepresentation(type: type, byteCount: data.count, reason: .overTypeCap))
           continue
         }
@@ -173,6 +196,7 @@ public final class ClipStore: @unchecked Sendable {
           }
           unknownBytes += data.count
         }
+        if isImage { readImage = true }
         representations.append((index, type, data))
       }
     }
@@ -189,12 +213,46 @@ public final class ClipStore: @unchecked Sendable {
           image = preparedImage
           representations.insert((original.item, preparedImage.type, preparedImage.data), at: index)
         } else {
+          imageOverCap = true
           dropped.append(DroppedRepresentation(type: chosenImage, byteCount: preparedImage.data.count, reason: .overTypeCap))
           lock.withLock { _lastDropped = dropped }
         }
       } else {
         dropped.append(DroppedRepresentation(type: chosenImage, byteCount: original.data.count, reason: .conversionFailed))
         lock.withLock { _lastDropped = dropped }
+      }
+    }
+
+    // If the preferred image type returned empty/nil or failed conversion (not over-cap),
+    // fall back to the next offered image type so valid images aren't silently dropped.
+    if image == nil, !imageOverCap, let chosenImage {
+      let fallbacks = RepresentationKind.imageTypes.drop(while: { $0 != chosenImage }).dropFirst()
+      fallbackLoop: for imageType in fallbacks where types.contains(imageType) {
+        for (index, item) in snapshot.items.enumerated() where item.types.contains(imageType) {
+          guard let data = item.data(forType: imageType), !data.isEmpty else { continue }
+          if data.count > RepresentationKind.allowListedCap {
+            dropped.append(DroppedRepresentation(type: imageType, byteCount: data.count, reason: .overTypeCap))
+            lock.withLock { _lastDropped = dropped }
+            break fallbackLoop
+          }
+          guard snapshot.currentChangeCount == snapshot.changeCount else {
+            lock.withLock { _lastDropped = dropped }
+            return .skipped(.changedDuringCapture)
+          }
+          if let preparedImage = ImageProcessor.prepare(type: imageType, data: data) {
+            if preparedImage.data.count <= RepresentationKind.allowListedCap {
+              image = preparedImage
+              representations.append((index, preparedImage.type, preparedImage.data))
+            } else {
+              dropped.append(DroppedRepresentation(type: imageType, byteCount: preparedImage.data.count, reason: .overTypeCap))
+              lock.withLock { _lastDropped = dropped }
+            }
+            break fallbackLoop
+          } else {
+            dropped.append(DroppedRepresentation(type: imageType, byteCount: data.count, reason: .conversionFailed))
+            lock.withLock { _lastDropped = dropped }
+          }
+        }
       }
     }
     guard !representations.isEmpty else { return .skipped(.noUsableRepresentation) }
@@ -215,6 +273,13 @@ public final class ClipStore: @unchecked Sendable {
     // Unknown-only items have no allow-listed identity and do not share an empty hash.
     let hash = representations.contains { RepresentationKind($0.type) == .allowListed }
       ? ContentHash.of(representations) : nil
+    if skipExistingHash {
+      guard let hash else { return nil }
+      let alreadyStored = try db.read { db in
+        try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM item WHERE contentHash = ?)", arguments: [hash]) ?? false
+      }
+      if alreadyStored { return nil }
+    }
     let titlePlain = decodedPlainTexts.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
       ?? decodedPlainTexts.first
     let title = image?.title ?? Self.fileTitle(files.map(\.data)) ?? Self.title(plain: titlePlain, hasRich: hasRich)
@@ -231,7 +296,7 @@ public final class ClipStore: @unchecked Sendable {
     }
 
     let now = context.now.timeIntervalSince1970
-    let outcome: IngestOutcome
+    let outcome: IngestOutcome?
     let replaced: [String]
     let discardedRepresentation: Bool
     do {
@@ -239,6 +304,9 @@ public final class ClipStore: @unchecked Sendable {
         if let hash, let existing = try String.fetchOne(
           db, sql: "SELECT id FROM item WHERE contentHash = ? LIMIT 1", arguments: [hash]
         ) {
+          if skipExistingHash {
+            return (nil, [], false)
+          }
           // The newest set replaces the stored one, keeping firstCopiedAt and the pin.
           let old = try Self.blobHashes(db, itemID: existing)
           let discarded = try Self.discardsUnhashedRepresentation(db, itemID: existing, replacingWith: prepared)
@@ -265,6 +333,7 @@ public final class ClipStore: @unchecked Sendable {
       removeUnreferenced(prepared.compactMap { $0.blob?.hash })
       throw error
     }
+    guard let outcome else { return nil }
     removeUnreferenced(replaced)
     if let image, let hash = prepared.first(where: { $0.type == image.type })?.blob?.hash {
       enqueueThumbnail(hash)

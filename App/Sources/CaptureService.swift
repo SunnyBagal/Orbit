@@ -3,6 +3,23 @@ import ClipCore
 import CoreGraphics
 import os
 
+private final class InitialCaptureTracker: @unchecked Sendable {
+  private let lock = NSLock()
+  private var armedChangeCount: Int?
+
+  func arm(changeCount: Int) {
+    lock.withLock { armedChangeCount = changeCount }
+  }
+
+  func consume(changeCount: Int) -> Bool {
+    lock.withLock {
+      guard armedChangeCount == changeCount else { return false }
+      armedChangeCount = nil
+      return true
+    }
+  }
+}
+
 /// Polls `changeCount` adaptively (SPEC capture pipeline 1, DD-26, F043) and hands changes
 /// to ClipCore off the main thread.
 ///
@@ -13,6 +30,8 @@ import os
 final class CaptureService {
   private let scheduler: PollScheduler
   private let coordinator: CaptureRetentionCoordinator
+  private let captureCurrentOnStart: Bool
+  private let initialTracker = InitialCaptureTracker()
   private var timer: Timer?
   private var scheduledInterval: TimeInterval?
   private var workspaceObservers: [NSObjectProtocol] = []
@@ -31,14 +50,22 @@ final class CaptureService {
   // Privacy: log outcomes, counts, and per-type read timings (UTI + ms) only; never content (CLAUDE.md).
   private let log: Logger
 
-  init(store: ClipStore) {
+  init(store: ClipStore, captureCurrentOnStart: Bool = false) {
     let captureLog = Logger(subsystem: "com.sunnybagal.orbit", category: "capture")
     self.log = captureLog
+    self.captureCurrentOnStart = captureCurrentOnStart
     self.scheduler = PollScheduler(idleSeconds: Self.hidIdleSeconds)
+    let tracker = self.initialTracker
     self.coordinator = CaptureRetentionCoordinator(
       store: store,
       ingest: { snapshot, polled in
-        let outcome = try store.ingest(snapshot, polled: polled)
+        let outcome: IngestOutcome?
+        if tracker.consume(changeCount: polled.changeCount) {
+          guard polled.matches(snapshot) else { return nil }
+          outcome = try store.ingestInitial(snapshot, context: polled.context)
+        } else {
+          outcome = try store.ingest(snapshot, polled: polled)
+        }
         if PasteboardReadTimingPolicy.shouldLog(outcome: outcome),
            let live = snapshot as? LivePasteboardSnapshot {
           for timing in live.drainReadTimings() {
@@ -58,6 +85,9 @@ final class CaptureService {
     installObservers()
     apply(scheduler.start())
     coordinator.scheduleLaunchRetention()
+    if captureCurrentOnStart {
+      captureInitialClipboard()
+    }
   }
 
   func stop() {
@@ -68,7 +98,13 @@ final class CaptureService {
   func drain() async { await coordinator.drain() }
 
   /// Opening the panel: capture a pending change now instead of waiting for the timer.
-  func captureNow() { poll() }
+  /// Also clears any stuck sleep/lock pause state if macOS dropped a wake/unlock pair.
+  func captureNow() {
+    if scheduler.isPaused {
+      clearPauseReasons([.screenLocked, .displayAsleep, .systemAsleep, .sessionInactive])
+    }
+    poll()
+  }
 
   private static func hidIdleSeconds() -> TimeInterval {
     guard let anyInput = CGEventType(rawValue: ~0) else { return 0 }
@@ -77,20 +113,23 @@ final class CaptureService {
 
   private func installObservers() {
     let workspace = NSWorkspace.shared.notificationCenter
-    let workspaceEvents: [(Notification.Name, Bool, PollScheduler.PauseReasons)] = [
-      (NSWorkspace.screensDidSleepNotification, true, .displayAsleep),
-      (NSWorkspace.screensDidWakeNotification, false, .displayAsleep),
-      (NSWorkspace.willSleepNotification, true, .systemAsleep),
-      (NSWorkspace.didWakeNotification, false, .systemAsleep),
-      (NSWorkspace.sessionDidResignActiveNotification, true, .sessionInactive),
-      (NSWorkspace.sessionDidBecomeActiveNotification, false, .sessionInactive),
+    let workspaceEvents: [(Notification.Name, Bool, [PollScheduler.PauseReasons])] = [
+      (NSWorkspace.screensDidSleepNotification, true, [.displayAsleep]),
+      (NSWorkspace.screensDidWakeNotification, false, [.displayAsleep, .systemAsleep]),
+      (NSWorkspace.willSleepNotification, true, [.systemAsleep]),
+      (NSWorkspace.didWakeNotification, false, [.systemAsleep, .displayAsleep]),
+      (NSWorkspace.sessionDidResignActiveNotification, true, [.sessionInactive]),
+      (NSWorkspace.sessionDidBecomeActiveNotification, false, [.sessionInactive, .screenLocked, .displayAsleep, .systemAsleep]),
     ]
-    workspaceObservers = workspaceEvents.map { name, shouldPause, reason in
+    workspaceObservers = workspaceEvents.map { name, shouldPause, reasons in
       workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated {
           guard let self else { return }
-          let action = shouldPause ? self.scheduler.pause(reason: reason) : self.scheduler.resume(reason: reason)
-          self.apply(action)
+          if shouldPause, let reason = reasons.first {
+            self.apply(self.scheduler.pause(reason: reason))
+          } else {
+            self.clearPauseReasons(reasons)
+          }
         }
       }
     }
@@ -104,11 +143,25 @@ final class CaptureService {
       distributed.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
         MainActor.assumeIsolated {
           guard let self else { return }
-          let action = shouldPause ? self.scheduler.pause(reason: .screenLocked) : self.scheduler.resume(reason: .screenLocked)
-          self.apply(action)
+          if shouldPause {
+            self.apply(self.scheduler.pause(reason: .screenLocked))
+          } else {
+            self.clearPauseReasons([.screenLocked, .sessionInactive, .displayAsleep, .systemAsleep])
+          }
         }
       }
     }
+  }
+
+  private func clearPauseReasons(_ reasons: [PollScheduler.PauseReasons]) {
+    var pollNow = false
+    var schedule: PollScheduler.Schedule = .paused
+    for reason in reasons {
+      let action = scheduler.resume(reason: reason)
+      pollNow = pollNow || action.pollNow
+      schedule = action.schedule
+    }
+    apply(PollScheduler.Action(pollNow: pollNow, schedule: schedule))
   }
 
   private func removeObservers() {
@@ -160,8 +213,9 @@ final class CaptureService {
     coordinator.onStaleCapture = { [weak self] in
       MainActor.assumeIsolated {
         guard let self else { return }
-        // The pasteboard moved on during this capture: capture the newer copy right away,
-        // before this one finishes, so a waiting Return waits for it too.
+        // Only log and re-poll when the pasteboard actually advanced; an initial launch
+        // check returning nil for already-stored content leaves changeCount unchanged.
+        guard NSPasteboard.general.changeCount != self.lastChangeCount else { return }
         self.log.debug("dropped: pasteboard changed during capture")
         self.poll()
       }
@@ -180,6 +234,18 @@ final class CaptureService {
       MainActor.assumeIsolated {
         self?.log.error("retention failed: \(String(describing: type(of: error)), privacy: .public)")
       }
+    }
+  }
+
+  private func captureInitialClipboard() {
+    let count = NSPasteboard.general.changeCount
+    lastChangeCount = count
+    initialTracker.arm(changeCount: count)
+    let polled = PolledCapture(
+      changeCount: count,
+      context: CaptureContext(frontmostAppBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, now: Date()))
+    coordinator.submitCapture(polled: polled) {
+      LivePasteboardSnapshot(NSPasteboard.general)
     }
   }
 
