@@ -1,3 +1,42 @@
 # Orbit
 
-Orbit is a free, open-source (MIT) clipboard manager for macOS 15+. It lives in the menu bar and aims for a very small idle memory footprint, a panel that opens instantly, and pasting any history item with one keystroke or one click. It is built in Swift/AppKit with paged SQLite storage and on-disk image blobs, so history size doesn't grow RAM. **Status: pre-alpha.** There is no app code yet; the project is in research and specification.
+Orbit is a free, open-source (MIT) clipboard manager for macOS 15+. It lives in the menu bar and hangs two non-activating panels either side of the notch (images on the left, text on the right), built in Swift 6 / AppKit with paged SQLite storage (GRDB + FTS5 trigram search) and content-addressed on-disk image blobs so history size does not grow idle RAM.
+
+**Status:** v1 core (`ClipCore`), AppKit app, acceptance driver, shadow-week parity recorder, and owner verification tooling are on `main`, awaiting owner installed-app verification and phased cutover. See `STATE.md` for current status and `SPEC.md` for the approved v1 specification.
+
+## Highlights
+
+- **Low, flat memory:** paged keyset queries, content-addressed on-disk blobs (`0600`), 256 px serial background thumbnails, and a bounded `NSCache` emptied 60 s after panels close and on memory pressure.
+- **Instant open & one-action paste:** hover the notch (mouse-only, never steals keystrokes) or press the hotkey (`⌃⌘V` default during shadow week, configurable) for keyboard mode; Return or single-click pastes directly into the frontmost app (`⇧` plain text, `⌘` copy only).
+- **Privacy by design:** concealed/transient/auto-generated pasteboard markers, ignored apps, pause/ignore-next controls, and regex rules are enforced without logging clipboard content; history is stored at `~/Library/Application Support/Orbit` (`0700`), marked `.metadata_never_index`, and excluded from Time Machine by default.
+
+## Building and testing
+
+Requires macOS 15+, Xcode with Swift 6, and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+
+```sh
+# 1. Install the pre-commit guard hook
+./init.sh
+
+# 2. Configure local Apple Development signing (git-ignored)
+cp Config/Signing.local.xcconfig.example Config/Signing.local.xcconfig
+# Set DEVELOPMENT_TEAM in Config/Signing.local.xcconfig
+
+# 3. Run ClipCore unit and harness tests
+(cd Packages/ClipCore && swift test)
+
+# 4. Generate Orbit.xcodeproj and build Release
+xcodegen generate
+xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release build
+```
+
+Install the signed Release `Orbit.app` into `/Applications/Orbit.app` and grant Accessibility permission in **System Settings → Privacy & Security → Accessibility** for auto-paste (without Accessibility, Orbit copies and shows a `"Copied. Press ⌘V to paste"` hint).
+
+## Documentation
+
+- `SPEC.md` — approved v1 specification, deliberate differences, and budgets (`B1`–`B13`)
+- `STATE.md` — current build status and open verification items
+- `docs/owner-runbook.md` — installed-app verification runbook (acceptance suite and budgets)
+- `docs/cutover.md` — three-phase Maccy → Orbit cutover guide
+- `docs/adr/` — architecture decision records (`0001-stack.md`, `0002-open-source-distribution.md`)
+- `LICENSE` — MIT
