@@ -49,6 +49,8 @@ final class PreviewPopover {
   private var apps: [String: PreviewContentController.AppInfo] = [:]
   private(set) var placement: PanelPresentationHelpers.PreviewPlacement?
   var isOpen: Bool { target != nil }
+  /// A load for `target` is still running.
+  var isLoading: Bool { loadTask != nil }
   var hostedController: NSViewController? { controller }
   /// The preview window's frame while open (card plus the gap to the panels), `nil` when closed.
   var onRegionChange: ((NSRect?) -> Void)?
@@ -257,8 +259,19 @@ final class PreviewContentController: NSViewController {
     let icon: NSImage?
   }
 
-  private let card = NSVisualEffectView()
-  private let textScroll = NSTextView.scrollableTextView()
+  /// Lays its subviews out by frame. The card uses no Auto Layout: an Auto Layout scroll view
+  /// once fought the text view over its height and spun the main thread forever.
+  private final class CardView: NSVisualEffectView {
+    var onLayout: (() -> Void)?
+    override func layout() {
+      super.layout()
+      onLayout?()
+    }
+  }
+
+  private let card = CardView()
+  private let textScroll = NSScrollView()
+  private let textView = NSTextView(usingTextLayoutManager: false)
   private let imageView = NSImageView()
   private let message = NSTextField(labelWithString: "")
   private let spinner = NSProgressIndicator()
@@ -266,7 +279,8 @@ final class PreviewContentController: NSViewController {
   private let footer = NSGridView()
   private(set) var isEmpty = true
   private(set) var footerLabels: [String] = []
-  private var textView: NSTextView? { textScroll.documentView as? NSTextView }
+  /// The text body's scroll view (probes scroll it).
+  var textScrollView: NSScrollView { textScroll }
 
   override func loadView() {
     card.frame = NSRect(origin: .zero, size: PreviewPopover.cardSize)
@@ -280,21 +294,35 @@ final class PreviewContentController: NSViewController {
     card.layer?.borderWidth = 1
     card.layer?.borderColor = NSColor.separatorColor.cgColor
     card.setAccessibilityLabel("Preview")
+    card.onLayout = { [weak self] in self?.layoutCard() }
     view = card
 
+    // A plain TextKit 1 text view with contiguous layout: its height is exact, so it never
+    // re-estimates itself while scrolling. The scroller never auto-hides, so the text width
+    // can't flip as it appears and disappears.
     textScroll.drawsBackground = false
     textScroll.hasVerticalScroller = true
-    textScroll.autohidesScrollers = true
-    if let textView {
-      textView.isEditable = false
-      textView.isSelectable = false
-      textView.drawsBackground = false
-      textView.font = .systemFont(ofSize: 13)
-      textView.textColor = .labelColor
-      textView.textContainerInset = NSSize(width: 8, height: 10)
-      textView.layoutManager?.allowsNonContiguousLayout = true
-      textView.setAccessibilityLabel("Text preview")
-    }
+    textScroll.hasHorizontalScroller = false
+    textScroll.autohidesScrollers = false
+    textScroll.borderType = .noBorder
+    textView.isEditable = false
+    textView.isSelectable = false
+    textView.drawsBackground = false
+    textView.isRichText = false
+    textView.font = .systemFont(ofSize: 13)
+    textView.textColor = .labelColor
+    textView.textContainerInset = NSSize(width: 8, height: 10)
+    textView.minSize = .zero
+    textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+    textView.isVerticallyResizable = true
+    textView.isHorizontallyResizable = false
+    textView.autoresizingMask = [.width]
+    textView.textContainer?.widthTracksTextView = true
+    textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+    textView.layoutManager?.allowsNonContiguousLayout = false
+    textView.setAccessibilityLabel("Text preview")
+    textScroll.documentView = textView
+
     imageView.imageScaling = .scaleProportionallyDown
     imageView.setAccessibilityLabel("Image preview")
     message.textColor = .secondaryLabelColor
@@ -305,41 +333,38 @@ final class PreviewContentController: NSViewController {
     divider.boxType = .separator
     footer.rowSpacing = 3
     footer.columnSpacing = 8
-    footer.setContentHuggingPriority(.required, for: .vertical)
+    footer.yPlacement = .center
 
     for view in [textScroll, imageView, message, spinner, divider, footer] as [NSView] {
-      view.translatesAutoresizingMaskIntoConstraints = false
+      view.translatesAutoresizingMaskIntoConstraints = true
+      view.autoresizingMask = []
       card.addSubview(view)
     }
-    let body = NSLayoutGuide()
-    card.addLayoutGuide(body)
-    NSLayoutConstraint.activate([
-      body.topAnchor.constraint(equalTo: card.topAnchor, constant: 4),
-      body.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 4),
-      body.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -4),
-      body.bottomAnchor.constraint(equalTo: divider.topAnchor, constant: -6),
-      divider.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-      divider.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-      divider.bottomAnchor.constraint(equalTo: footer.topAnchor, constant: -8),
-      footer.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-      footer.trailingAnchor.constraint(lessThanOrEqualTo: card.trailingAnchor, constant: -12),
-      footer.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -10),
-    ])
-    for view in [textScroll, imageView] as [NSView] {
-      NSLayoutConstraint.activate([
-        view.topAnchor.constraint(equalTo: body.topAnchor),
-        view.leadingAnchor.constraint(equalTo: body.leadingAnchor),
-        view.trailingAnchor.constraint(equalTo: body.trailingAnchor),
-        view.bottomAnchor.constraint(equalTo: body.bottomAnchor),
-      ])
-    }
-    NSLayoutConstraint.activate([
-      message.centerXAnchor.constraint(equalTo: body.centerXAnchor),
-      message.centerYAnchor.constraint(equalTo: body.centerYAnchor),
-      spinner.centerXAnchor.constraint(equalTo: body.centerXAnchor),
-      spinner.centerYAnchor.constraint(equalTo: body.centerYAnchor),
-    ])
     showLoading()
+  }
+
+  /// Footer at the bottom, a divider above it, the body filling the rest. Frames only.
+  private func layoutCard() {
+    let bounds = card.bounds
+    var bodyBottom: CGFloat = 4
+    if !footer.isHidden {
+      let size = footer.fittingSize
+      footer.frame = NSRect(x: 12, y: 10, width: min(size.width, max(0, bounds.width - 24)), height: size.height)
+      divider.frame = NSRect(x: 12, y: footer.frame.maxY + 8, width: max(0, bounds.width - 24), height: 1)
+      bodyBottom = divider.frame.maxY + 6
+    }
+    let body = NSRect(x: 4, y: bodyBottom, width: max(0, bounds.width - 8),
+                      height: max(0, bounds.height - 4 - bodyBottom))
+    if textScroll.frame != body { textScroll.frame = body }
+    let contentWidth = textScroll.contentSize.width
+    if textView.frame.width != contentWidth {
+      textView.setFrameSize(NSSize(width: contentWidth, height: textView.frame.height))
+    }
+    if imageView.frame != body { imageView.frame = body }
+    message.sizeToFit()
+    message.setFrameOrigin(NSPoint(x: (body.midX - message.frame.width / 2).rounded(),
+                                   y: (body.midY - message.frame.height / 2).rounded()))
+    spinner.frame = NSRect(x: (body.midX - 8).rounded(), y: (body.midY - 8).rounded(), width: 16, height: 16)
   }
 
   private func showLoading() {
@@ -357,27 +382,29 @@ final class PreviewContentController: NSViewController {
     isEmpty = false
     spinner.stopAnimation(nil)
     spinner.isHidden = true
+    // Size the footer and body first, so the text is laid out once at its final width.
+    showFooter(loaded.metadata, app: app)
+    layoutCard()
     textScroll.isHidden = true
     imageView.isHidden = true
     message.isHidden = true
     switch loaded.contents {
     case .text(let text):
-      textView?.string = text
-      textView?.scrollToBeginningOfDocument(nil)
+      textView.string = text
+      textView.scrollToBeginningOfDocument(nil)
       textScroll.isHidden = false
       imageView.image = nil
     case .image(let image):
       imageView.image = NSImage(cgImage: image, size: NSSize(width: CGFloat(image.width) / scale,
                                                              height: CGFloat(image.height) / scale))
       imageView.isHidden = false
-      textView?.string = ""
+      textView.string = ""
     case .unavailable:
       message.stringValue = "Preview unavailable"
       message.isHidden = false
-      textView?.string = ""
+      textView.string = ""
       imageView.image = nil
     }
-    showFooter(loaded.metadata, app: app)
   }
 
   private func showFooter(_ metadata: PreviewPopover.Metadata?, app: AppInfo?) {
