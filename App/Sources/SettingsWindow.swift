@@ -27,7 +27,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     settings.refreshLoginPreference()
     if window == nil {
       let vc = Self.makeController(settings: settings)
-      let window = NSWindow(
+      let window = OrbitCueWindow(
         contentRect: NSRect(x: 0, y: 0, width: 640, height: 560),
         styleMask: [.titled, .closable, .resizable],
         backing: .buffered,
@@ -155,7 +155,7 @@ final class OrbitSettingsViewController: NSViewController {
     override var wantsUpdateLayer: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { NSApp.isFullKeyboardAccessEnabled }
-    override var focusRingMaskBounds: NSRect { bounds }
+    override var focusRingMaskBounds: NSRect { KeyboardFocusCue.ringBounds(for: self) }
     override func drawFocusRingMask() {
       let r = LibraryTokens.radii.panel
       NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
@@ -287,6 +287,19 @@ final class OrbitSettingsViewController: NSViewController {
     }
     required init?(coder: NSCoder) { nil }
     @objc private func changed() { onToggle?(state == .on) }
+  }
+
+  private final class CallbackSegmentedControl: NSSegmentedControl {
+    private var onSelect: ((Int) -> Void)?
+    convenience init(labels: [String], selected: Int, onSelect: @escaping (Int) -> Void) {
+      self.init(labels: labels, trackingMode: .selectOne, target: nil, action: nil)
+      self.onSelect = onSelect
+      selectedSegment = selected
+      controlSize = .small
+      target = self
+      action = #selector(changed)
+    }
+    @objc private func changed() { onSelect?(selectedSegment) }
   }
 
   private final class NumericField: NSTextField, NSTextFieldDelegate {
@@ -604,6 +617,18 @@ final class OrbitSettingsViewController: NSViewController {
         tiles.addSubview(tile)
       }
       addCard(title: "Design", subtitle: "How the Library and Settings look. Switches right away.", rows: [tiles])
+
+      let modes = HoverPreviewMode.allCases
+      let picker = CallbackSegmentedControl(labels: modes.map(\.title), selected: modes.firstIndex(of: .current) ?? 1) { index in
+        HoverPreviewMode.current = modes[index]
+      }
+      picker.setAccessibilityLabel("Hover preview")
+      picker.sizeToFit()
+      addCard(
+        title: "Hover Preview",
+        subtitle: "Gentle previews a clip after the pointer rests on it and ignores rows crossed on the way to the preview",
+        rows: [makeControlRow(title: "Preview on hover", control: picker, width: innerW)]
+      )
 
     case .history:
       var limitRows: [NSView] = [

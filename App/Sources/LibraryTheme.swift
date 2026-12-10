@@ -138,17 +138,18 @@ struct LibraryTheme: @unchecked Sendable {
 
   /// The backdrop's colors, from this design's tokens: the canvas as base, the accent as key
   /// light, ink for hairlines, and a quiet counter-tone so the glow never reads as one flat wash.
+  /// Round 2 (owner): the orbit a little more visible, about a third stronger in every design.
   var backdropPalette: BackdropPalette {
     func rgb(_ hex: UInt32) -> NSColor {
       NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }
     switch design {
     case .graphite:
-      return BackdropPalette(base: colors.canvas, accent: colors.accent, line: colors.primaryText, glow: rgb(0xF2D7A8), secondary: rgb(0x8AA4C8), intensity: 0.9)
+      return BackdropPalette(base: colors.canvas, accent: colors.accent, line: colors.primaryText, glow: rgb(0xF2D7A8), secondary: rgb(0x8AA4C8), intensity: 1.2)
     case .paper:
-      return BackdropPalette(base: colors.canvas, accent: colors.accent, line: rgb(0x3A332B), glow: rgb(0xE9A27A), secondary: rgb(0x7FA08A), intensity: 0.85, isLight: true)
+      return BackdropPalette(base: colors.canvas, accent: colors.accent, line: rgb(0x3A332B), glow: rgb(0xE9A27A), secondary: rgb(0x7FA08A), intensity: 1.1, isLight: true)
     case .slate:
-      return BackdropPalette(base: colors.canvas, accent: colors.accent, line: colors.primaryText, glow: rgb(0xA8E0C8), secondary: rgb(0x7E9CC4), intensity: 0.8)
+      return BackdropPalette(base: colors.canvas, accent: colors.accent, line: colors.primaryText, glow: rgb(0xA8E0C8), secondary: rgb(0x7E9CC4), intensity: 1.05)
     }
   }
 
@@ -225,7 +226,7 @@ struct LibraryTheme: @unchecked Sendable {
         borderFocus: accent.withAlphaComponent(0.60),
         primaryText: ink,
         subtleText: ink.withAlphaComponent(0.74),
-        mutedText: ink.withAlphaComponent(0.63),
+        mutedText: ink.withAlphaComponent(0.68),
         sidebarText: ink.withAlphaComponent(0.74),
         sidebarIcon: ink.withAlphaComponent(0.58),
         sidebarSelectedFill: ink.withAlphaComponent(0.075),
@@ -319,7 +320,7 @@ struct LibraryTheme: @unchecked Sendable {
         borderFocus: accent.withAlphaComponent(0.60),
         primaryText: ink,
         subtleText: ink.withAlphaComponent(0.74),
-        mutedText: ink.withAlphaComponent(0.65),
+        mutedText: ink.withAlphaComponent(0.68),
         sidebarText: ink.withAlphaComponent(0.74),
         sidebarIcon: ink.withAlphaComponent(0.58),
         sidebarSelectedFill: ink.withAlphaComponent(0.075),

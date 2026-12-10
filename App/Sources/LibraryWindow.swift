@@ -12,6 +12,13 @@ enum LibrarySection: Equatable {
 
 /// Library colors, read from the current design's tokens (`LibraryTheme.current`), so every view
 /// built after a design switch picks up the new palette. Names kept from the first Library.
+/// What the details section shows about a clip besides its summary row: shape only, never content.
+struct ClipFacts: Equatable, Sendable {
+  var byteCount: Int
+  var formatName: String? = nil
+  var colorProfile: String? = nil
+}
+
 enum LibraryPalette {
   private static var c: LibraryColors { LibraryTheme.current.colors }
   static var canvas: NSColor { c.canvas }
@@ -198,6 +205,14 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   var feedScrollFrame: NSRect? { viewController?.feedScrollFrame }
   /// Current preview card frame (probes verify 50/50 split and zero layout shift).
   var previewCardFrame: NSRect? { viewController?.previewCardFrame }
+  /// The preview's content (image or text sheet) and details frames, in the card's coordinates.
+  var previewGeometry: (content: NSRect, details: NSRect, textWidth: CGFloat, textScrollWidth: CGFloat)? {
+    viewController?.previewGeometry
+  }
+  /// What the feed reports when the pointer moves onto a row (nil: off the rows).
+  func probeHoverRow(_ row: Int?) { viewController?.probeHoverRow(row) }
+  /// The feed row index of an item, for `probeHoverRow`.
+  func probeRow(of id: ItemID) -> Int? { viewController?.probeRow(of: id) }
 
   func show(
     store: ClipStore,
@@ -218,7 +233,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
       )
       let vc = OrbitLibraryViewController(model: viewModel)
       let initialSize = Self.defaultWindowSize()
-      let window = NSWindow(
+      let window = OrbitCueWindow(
         contentRect: NSRect(origin: .zero, size: initialSize),
         styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
         backing: .buffered,
@@ -339,6 +354,15 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
       viewController?.benchForceBackdrop(state == "on" ? true : state == "off" ? false : nil)
     case ("zoom", let factor):
       viewController?.benchZoom(CGFloat(Double(factor) ?? 1))
+    case ("item", let index):
+      viewController?.benchSelect(index: Int(index) ?? 0)
+    case ("details", let state):
+      viewController?.benchExpandDetails(state == "more")
+    case ("size", let raw):
+      let parts = raw.split(separator: "x").compactMap { Double($0) }
+      if parts.count == 2 { window?.setContentSize(NSSize(width: parts[0], height: parts[1])) }
+    case ("render", let path):
+      benchRender(to: URL(fileURLWithPath: path))
     default:
       break
     }
@@ -346,6 +370,33 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
 
   func close() {
     window?.close()
+  }
+
+  /// Bench-only: draws the Library's layer tree into a PNG, so design review needs nothing on
+  /// screen (an offscreen window is transparent, and a window capture of it is blank).
+  private func benchRender(to url: URL) {
+    guard let window, let view = window.contentView, let layer = view.layer,
+          url.pathExtension.lowercased() == "png" else { return }
+    view.layoutSubtreeIfNeeded()
+    view.displayIfNeeded()
+    let scale = window.backingScaleFactor
+    let width = Int(view.bounds.width * scale)
+    let height = Int(view.bounds.height * scale)
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    else { return }
+    context.scaleBy(x: scale, y: scale)
+    if view.isFlipped {
+      context.translateBy(x: 0, y: view.bounds.height)
+      context.scaleBy(x: 1, y: -1)
+    }
+    layer.render(in: context)
+    guard let image = context.makeImage(),
+          let destination = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)
+    else { return }
+    CGImageDestinationAddImage(destination, image, nil)
+    CGImageDestinationFinalize(destination)
   }
 
   func windowDidResize(_ notification: Notification) {
@@ -450,6 +501,8 @@ final class LibraryViewModel {
   var selectedImagePreview: CGImage?
   /// The selected image's original, oriented size (from ImageIO properties; never a full decode).
   var selectedImagePixelSize: CGSize = .zero
+  /// Shape-only facts about the selected clip for the details section (sizes, format, profile).
+  var selectedFacts: ClipFacts? { selectedID.flatMap { factsCache[$0] } }
   var isLoadingPage = false
   var isLoadingMore = false
   var isLoadingDetail = false
@@ -469,6 +522,8 @@ final class LibraryViewModel {
   }()
   /// Original sizes of recently previewed images, so a cached preview still zooms to true pixels.
   private var imagePixelSizes: [ItemID: CGSize] = [:]
+  /// Filled by the preview loads (which already read the stored payload); a few bytes per clip.
+  private var factsCache: [ItemID: ClipFacts] = [:]
   /// One slot: the zoom-sized decode for the selected image. Never cached; replaced or dropped
   /// on the next request, selection change or close.
   private var resolutionTask: Task<Void, Never>?
@@ -724,7 +779,47 @@ final class LibraryViewModel {
     loadPreview(for: item, atomicSwapOnLoad: false)
   }
 
+  private func rememberFacts(_ facts: ClipFacts, for id: ItemID) {
+    if factsCache.count > 256 { factsCache.removeAll() }
+    factsCache[id] = facts
+  }
+
+  /// A cached preview can outlive its facts (the facts table is cleared when it grows); this
+  /// reads them again without decoding anything.
+  private func ensureFacts(for item: ItemSummary) {
+    guard factsCache[item.id] == nil else { return }
+    let store = self.store
+    let id = item.id
+    let isImage = item.panel == .images
+    Task { [weak self] in
+      let facts = await Task.detached(priority: .utility) { Self.readFacts(store: store, id: id, isImage: isImage) }.value
+      guard let self, let facts else { return }
+      self.rememberFacts(facts, for: id)
+      if self.selectedID == id { self.onChange?(.preview) }
+    }
+  }
+
+  private nonisolated static func readFacts(store: ClipStore, id: ItemID, isImage: Bool) -> ClipFacts? {
+    autoreleasepool {
+      guard let preview = try? store.previewSource(id) else { return nil }
+      guard isImage else { return ClipFacts(byteCount: preview.byteCount) }
+      let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+      let source: CGImageSource? = preview.imageURL.map { CGImageSourceCreateWithURL($0 as CFURL, uncached) }
+        ?? preview.imageData.flatMap { CGImageSourceCreateWithData($0 as CFData, uncached) }
+      guard let source else { return ClipFacts(byteCount: preview.byteCount) }
+      return imageFacts(source, byteCount: preview.byteCount)
+    }
+  }
+
+  private nonisolated static func imageFacts(_ source: CGImageSource, byteCount: Int) -> ClipFacts {
+    let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+    let format = (CGImageSourceGetType(source) as String?).flatMap { UTType($0)?.localizedDescription }
+    let profile = props?[kCGImagePropertyProfileName] as? String ?? props?[kCGImagePropertyColorModel] as? String
+    return ClipFacts(byteCount: byteCount, formatName: format, colorProfile: profile)
+  }
+
   private func applyCachedPreview(for item: ItemSummary) -> Bool {
+    defer { if selectedID == item.id { ensureFacts(for: item) } }
     let key = item.id.rawValue as NSString
     if item.panel == .images {
       if let cached = imagePreviewCache.object(forKey: key) {
@@ -758,7 +853,7 @@ final class LibraryViewModel {
     let isImage = item.panel == .images
     detailTask = Task { [weak self] in
       if isImage {
-        let decoded: (CGImage, CGSize)? = await Task.detached(priority: .userInitiated) {
+        let decoded: (CGImage, CGSize, ClipFacts)? = await Task.detached(priority: .userInitiated) {
           // Decode from the payload file: the multi-MB original is never loaded into memory.
           Self.decodeImage(store: store, id: id, maxPixelSize: 1_200)
         }.value
@@ -769,6 +864,7 @@ final class LibraryViewModel {
         selectedID = id
         selectedTextPreview = nil
         if let cgImage {
+          if let facts = decoded?.2 { rememberFacts(facts, for: id) }
           imagePreviewCache.setObject(cgImage, forKey: key, cost: cgImage.width * cgImage.height * 4)
           selectedImagePreview = cgImage
           let size = decoded?.1 ?? CGSize(width: cgImage.width, height: cgImage.height)
@@ -781,11 +877,12 @@ final class LibraryViewModel {
         onChange?(.preview)
       } else {
         let fallbackTitle = item.title
-        let resolved: String = await Task.detached(priority: .userInitiated) {
+        let (resolved, byteCount): (String, Int?) = await Task.detached(priority: .userInitiated) {
           autoreleasepool {
-            guard let source = try? store.previewSource(id) else { return fallbackTitle }
-            return TextExtraction.previewText(
-              from: source.textRepresentations, fallbackTitle: fallbackTitle, limit: 32_768)
+            guard let source = try? store.previewSource(id) else { return (fallbackTitle, nil) }
+            let text = TextExtraction.previewText(
+              from: source.textRepresentations, fallbackTitle: fallbackTitle, limit: Self.textPreviewLimit)
+            return (text, source.byteCount)
           }
         }.value
         guard !Task.isCancelled, let self else { return }
@@ -793,6 +890,7 @@ final class LibraryViewModel {
         isLoadingDetail = false
         selectedID = id
         selectedImagePreview = nil
+        if let byteCount { rememberFacts(ClipFacts(byteCount: byteCount), for: id) }
         textPreviewCache.setObject(resolved as NSString, forKey: key)
         selectedTextPreview = resolved
         onChange?(.preview)
@@ -1177,7 +1275,10 @@ final class LibraryViewModel {
   }
 
   /// Downsampled image plus the original's oriented pixel size, read from ImageIO properties.
-  private nonisolated static func decodeImage(store: ClipStore, id: ItemID, maxPixelSize: Int) -> (CGImage, CGSize)? {
+  /// The text preview's bound (TextExtraction appends an ellipsis past it).
+  nonisolated static let textPreviewLimit = 32_768
+
+  private nonisolated static func decodeImage(store: ClipStore, id: ItemID, maxPixelSize: Int) -> (CGImage, CGSize, ClipFacts)? {
     guard let preview = try? store.previewSource(id) else { return nil }
     let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
     let source: CGImageSource?
@@ -1195,7 +1296,7 @@ final class LibraryViewModel {
       let orientation = props[kCGImagePropertyOrientation] as? Int ?? 1
       size = (5...8).contains(orientation) ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
     }
-    return (image, size)
+    return (image, size, imageFacts(source, byteCount: preview.byteCount))
   }
 
   private nonisolated static func downsampleImage(at url: URL, maxPixelSize: Int) -> CGImage? {
@@ -1224,6 +1325,72 @@ final class LibraryViewModel {
 }
 
 // MARK: - Pure AppKit Views (CALayer-driven, zero full-window CPU bitmaps)
+
+/// One Information row in the preview's details: label left in the secondary colour, value right,
+/// a hairline under it (Finder's column-view preview).
+private final class PreviewDetailRowView: NSView {
+  private let keyLabel = NSTextField(labelWithString: "")
+  private let valueLabel = NSTextField(labelWithString: "")
+  private let iconView = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 3)
+  private let separator = FlippedLayerView(fill: LibraryPalette.border)
+  private var hasIcon = false
+
+  override var isFlipped: Bool { true }
+
+  init() {
+    super.init(frame: .zero)
+    keyLabel.font = .systemFont(ofSize: LibraryTokens.type.meta + 0.5)
+    keyLabel.textColor = LibraryPalette.subtleText
+    valueLabel.font = .monospacedDigitSystemFont(ofSize: LibraryTokens.type.meta + 0.5, weight: .regular)
+    valueLabel.textColor = LibraryPalette.primaryText
+    valueLabel.alignment = .right
+    for label in [keyLabel, valueLabel] {
+      label.usesSingleLineMode = true
+      label.lineBreakMode = .byTruncatingMiddle
+      addSubview(label)
+    }
+    addSubview(iconView)
+    addSubview(separator)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.staticText)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    needsLayout = true
+  }
+
+  func configure(label: String, value: String, icon: CGImage?, showsSeparator: Bool) {
+    keyLabel.stringValue = label
+    valueLabel.stringValue = value
+    hasIcon = icon != nil
+    iconView.isHidden = !hasIcon
+    iconView.setImage(icon)
+    separator.isHidden = !showsSeparator
+    setAccessibilityLabel("\(label): \(value)")
+    needsLayout = true
+  }
+
+  func clear() {
+    iconView.setImage(nil)
+  }
+
+  override func layout() {
+    super.layout()
+    let w = bounds.width
+    let h = bounds.height
+    // Truncating labels report no intrinsic width; measure the strings themselves.
+    let keyW = min(ceil(keyLabel.attributedStringValue.size().width) + 4, floor(w * 0.45))
+    keyLabel.frame = NSRect(x: 0, y: floor((h - 16) / 2), width: keyW, height: 16)
+    let available = max(20, w - keyW - 12 - (hasIcon ? 18 : 0))
+    let valueW = min(ceil(valueLabel.attributedStringValue.size().width) + 4, available)
+    valueLabel.frame = NSRect(x: w - valueW, y: floor((h - 16) / 2), width: valueW, height: 16)
+    iconView.frame = NSRect(x: w - valueW - 18, y: floor((h - 14) / 2), width: 14, height: 14)
+    separator.frame = NSRect(x: 0, y: h - 1, width: w, height: 1)
+  }
+}
 
 private final class FlippedLayerView: NSView {
   var fillColor: NSColor?
@@ -1446,6 +1613,10 @@ final class OrbitPillButton: NSView {
   private var isPressed = false
   private var trackingAreaRef: NSTrackingArea?
   private var successResetTask: Task<Void, Never>?
+  /// Icon above a small label, like Finder's preview actions ("Rotate Left", "Markup").
+  var isStacked = false {
+    didSet { needsLayout = true }
+  }
 
   override var isFlipped: Bool { true }
   override var wantsUpdateLayer: Bool { true }
@@ -1499,6 +1670,7 @@ final class OrbitPillButton: NSView {
     let hasIcon = iconView.image != nil
     let hasText = !labelField.stringValue.isEmpty
     let textW = hasText ? ceil(labelField.fittingSize.width) : 0
+    if isStacked { return horizontalPadding * 2 + max(hasIcon ? iconSize : 0, textW) }
     let gap: CGFloat = (hasIcon && hasText) ? 6 : 0
     let iconW: CGFloat = hasIcon ? iconSize : 0
     return horizontalPadding * 2 + iconW + gap + textW
@@ -1520,7 +1692,7 @@ final class OrbitPillButton: NSView {
 
   override var acceptsFirstResponder: Bool { isEnabled }
   override var canBecomeKeyView: Bool { isEnabled && NSApp.isFullKeyboardAccessEnabled }
-  override var focusRingMaskBounds: NSRect { bounds }
+  override var focusRingMaskBounds: NSRect { KeyboardFocusCue.ringBounds(for: self) }
   override func drawFocusRingMask() {
     NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius).fill()
   }
@@ -1714,6 +1886,18 @@ final class OrbitPillButton: NSView {
     guard w > 0, h > 0 else { return }
     let hasIcon = !iconView.isHidden
     let hasText = !labelField.isHidden
+    if isStacked {
+      let textW = hasText ? min(w - 4, ceil(labelField.fittingSize.width) + 2) : 0
+      let textH = hasText ? ceil(labelField.fittingSize.height) : 0
+      let groupH = (hasIcon ? iconSize : 0) + (hasIcon && hasText ? 3 : 0) + textH
+      var y = floor((h - groupH) / 2)
+      if hasIcon {
+        iconView.frame = NSRect(x: floor((w - iconSize) / 2), y: y, width: iconSize, height: iconSize)
+        y += iconSize + 3
+      }
+      if hasText { labelField.frame = NSRect(x: floor((w - textW) / 2), y: y, width: textW, height: textH) }
+      return
+    }
     let pad = min(horizontalPadding, 6)
     let textW = hasText ? min(max(0, w - (hasIcon ? iconSize + pad * 2 + 6 : pad * 2)), ceil(labelField.fittingSize.width) + 2) : 0
     let textH = hasText ? ceil(labelField.fittingSize.height) : 0
@@ -1855,7 +2039,7 @@ private final class SidebarNavButton: NSView {
   override var canBecomeKeyView: Bool {
     isListTabStop || (isButtonTabStop && NSApp.isFullKeyboardAccessEnabled)
   }
-  override var focusRingMaskBounds: NSRect { bounds }
+  override var focusRingMaskBounds: NSRect { KeyboardFocusCue.ringBounds(for: self) }
   override func drawFocusRingMask() {
     let radius = LibraryTokens.radii.row
     NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
@@ -2502,24 +2686,31 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   // Right: preview card
   private let previewCard = FlippedLayerView(fill: LibraryPalette.card, border: LibraryPalette.border, borderWidth: 1, cornerRadius: LibraryTokens.radii.panel)
-  private let previewHeader = FlippedLayerView()
-  private let previewTypeIcon = NSImageView()
-  private let previewTypeLabel = NSTextField(labelWithString: "")
-  private let previewAppIcon = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 3)
-  private let previewAppLabel = NSTextField(labelWithString: "")
-  private let previewHeaderLine = FlippedLayerView(fill: LibraryPalette.border)
+  /// The quiet sheet a text preview sits on; sized to the text like Finder sizes a preview.
+  private let previewTextSheet = FlippedLayerView(fill: LibraryPalette.previewFooter, border: LibraryPalette.border, borderWidth: 1, cornerRadius: LibraryTokens.radii.small)
   private let previewTextScroll = NSScrollView()
   private let previewTextView = NSTextView(usingTextLayoutManager: false)
   private let previewImageView = ZoomableImageView()
   private var shownImageItemID: ItemID?
   private let previewSpinner = NSProgressIndicator()
-  private let previewFooterLine = FlippedLayerView(fill: LibraryPalette.border)
-  private let previewFooter = FlippedLayerView(fill: LibraryPalette.previewFooter)
-  private let previewMetaLabel = NSTextField(labelWithString: "")
-  private let copyPreviewBtn = OrbitPillButton(title: "Copy", symbol: "doc.on.doc", fontSize: 12, weight: .semibold, textColor: LibraryPalette.accent, fill: LibraryPalette.accentFill, hoverFill: LibraryPalette.accentFillHover, iconSize: 12, horizontalPadding: 12)
-  private let plainTextBtn = OrbitPillButton(title: "Plain Text", fontSize: 12, horizontalPadding: 12)
-  private let primarySaveBtn = OrbitPillButton(title: "Save .txt", symbol: "lock.doc", fontSize: 12, iconSize: 12, horizontalPadding: 12)
-  private let saveAsBtn = OrbitPillButton(title: "Save As…", fontSize: 12, horizontalPadding: 12)
+  // Details (Finder column-view style): name, kind line, Information rows, quiet actions.
+  private let previewDetails = FlippedLayerView()
+  private let detailsDivider = FlippedLayerView(fill: LibraryPalette.border)
+  private let detailsNameLabel = NSTextField(labelWithString: "")
+  private let detailsKindLabel = NSTextField(labelWithString: "")
+  private let detailsHeading = NSTextField(labelWithString: "Information")
+  private let detailsMoreBtn = OrbitPillButton(title: "Show More", fontSize: 11.5, weight: .medium, textColor: LibraryPalette.accent, fill: .clear, cornerRadius: LibraryTokens.radii.small, horizontalPadding: 5)
+  private let detailsRowsScroll = NSScrollView()
+  private let detailsRowsDoc = FlippedLayerView()
+  private var detailRowViews: [PreviewDetailRowView] = []
+  private var detailsExpanded = false
+  private var detailsRowCount = 0
+  private static let detailRowHeight: CGFloat = 23
+  private static let collapsedDetailRows = 4
+  private let copyPreviewBtn = OrbitPillButton(title: "Copy", symbol: "doc.on.doc", fontSize: 11, weight: .semibold, textColor: LibraryPalette.accent, fill: .clear, iconSize: 15, horizontalPadding: 8)
+  private let plainTextBtn = OrbitPillButton(title: "Plain Text", symbol: "textformat", fontSize: 11, textColor: LibraryPalette.subtleText, fill: .clear, iconSize: 15, horizontalPadding: 8)
+  private let primarySaveBtn = OrbitPillButton(title: "Save .txt", symbol: "lock.doc", fontSize: 11, textColor: LibraryPalette.subtleText, fill: .clear, iconSize: 15, horizontalPadding: 8)
+  private let saveAsBtn = OrbitPillButton(title: "Save As…", symbol: "square.and.pencil", fontSize: 11, textColor: LibraryPalette.subtleText, fill: .clear, iconSize: 15, horizontalPadding: 8)
   private let folderIcon = NSImageView()
   private let folderPathLabel = NSTextField(labelWithString: "")
   private let folderChangeBtn = OrbitPillButton(title: "Change…", fontSize: 11, textColor: LibraryPalette.accent, fill: .clear, cornerRadius: LibraryTokens.radii.small, horizontalPadding: 6)
@@ -2536,11 +2727,25 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   var previewTextScrollView: NSScrollView { previewTextScroll }
   var feedScrollFrame: NSRect { feedScroll.frame }
   var previewCardFrame: NSRect { previewCard.frame }
+  var previewGeometry: (content: NSRect, details: NSRect, textWidth: CGFloat, textScrollWidth: CGFloat) {
+    let content = previewImageView.isHidden ? previewTextSheet.frame : previewImageView.frame
+    return (content, previewDetails.frame, previewTextView.frame.width, previewTextScroll.contentSize.width)
+  }
+  func probeHoverRow(_ row: Int?) { handleFeedHover(row) }
+  func probeRow(of id: ItemID) -> Int? {
+    feedRows.firstIndex { if case .item(let item) = $0 { return item.id == id } else { return false } }
+  }
 
   private var feedRows: [FeedRow] = []
   private var hoveredRowIndex: Int?
   private var lastPreviewItemID: ItemID?
   private var lastPreviewFromHover = false
+  /// A click or key chose the previewed clip: hover leaves it alone until the pointer leaves the
+  /// feed and comes back.
+  private var selectionLockedByClick = false
+  /// Where the pointer last settled in the feed (window coordinates), for `HoverAim`.
+  private var hoverAimAnchor: CGPoint?
+  private var hoverIntentTask: Task<Void, Never>?
   private var windowObservers: [NSObjectProtocol] = []
   private weak var observedWindow: NSWindow?
 
@@ -2761,23 +2966,6 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     // Preview card
     libraryContainer.addSubview(previewCard)
-    previewTypeIcon.imageScaling = .scaleProportionallyDown
-    previewTypeIcon.contentTintColor = LibraryPalette.accent
-    previewHeader.addSubview(previewTypeIcon)
-    previewTypeLabel.font = .systemFont(ofSize: LibraryTokens.type.body, weight: .semibold)
-    previewTypeLabel.textColor = LibraryPalette.primaryText
-    previewTypeLabel.usesSingleLineMode = true
-    previewHeader.addSubview(previewTypeLabel)
-    previewHeader.addSubview(previewAppIcon)
-    previewAppLabel.font = .systemFont(ofSize: LibraryTokens.type.meta + 0.5)
-    previewAppLabel.textColor = LibraryPalette.subtleText
-    previewAppLabel.alignment = .right
-    previewAppLabel.usesSingleLineMode = true
-    previewAppLabel.lineBreakMode = .byTruncatingTail
-    previewHeader.addSubview(previewAppLabel)
-    previewCard.addSubview(previewHeader)
-    previewCard.addSubview(previewHeaderLine)
-
     // Plain TextKit 1 contiguous layout + a non-auto-hiding (overlay) scroller prevents the
     // scroller-width oscillation loop (issue 220) when previewing long wrapping text. Overlay
     // scrollers take no width, and the 20 pt text inset keeps the knob off the text.
@@ -2805,6 +2993,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     previewTextView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
     previewTextView.layoutManager?.allowsNonContiguousLayout = false
     previewTextScroll.documentView = previewTextView
+    previewCard.addSubview(previewTextSheet)
     previewCard.addSubview(previewTextScroll)
 
     previewImageView.cornerRadius = LibraryTokens.radii.small
@@ -2823,14 +3012,35 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     previewSpinner.isDisplayedWhenStopped = false
     previewCard.addSubview(previewSpinner)
 
-    previewCard.addSubview(previewFooterLine)
-    previewCard.addSubview(previewFooter)
-
-    previewMetaLabel.font = .monospacedDigitSystemFont(ofSize: LibraryTokens.type.meta, weight: .regular)
-    previewMetaLabel.textColor = LibraryPalette.mutedText
-    previewMetaLabel.usesSingleLineMode = true
-    previewMetaLabel.lineBreakMode = .byTruncatingTail
-    previewFooter.addSubview(previewMetaLabel)
+    previewCard.addSubview(detailsDivider)
+    previewCard.addSubview(previewDetails)
+    detailsNameLabel.font = .systemFont(ofSize: LibraryTokens.type.body + 1, weight: .semibold)
+    detailsNameLabel.textColor = LibraryPalette.primaryText
+    detailsKindLabel.font = .systemFont(ofSize: LibraryTokens.type.meta + 0.5)
+    detailsKindLabel.textColor = LibraryPalette.subtleText
+    detailsHeading.font = .systemFont(ofSize: LibraryTokens.type.meta + 0.5, weight: .semibold)
+    detailsHeading.textColor = LibraryPalette.primaryText
+    for label in [detailsNameLabel, detailsKindLabel, detailsHeading] {
+      label.usesSingleLineMode = true
+      label.lineBreakMode = .byTruncatingTail
+      previewDetails.addSubview(label)
+    }
+    detailsHeading.setAccessibilityRole(.staticText)
+    detailsMoreBtn.onPress = { [weak self] in
+      guard let self else { return }
+      self.detailsExpanded.toggle()
+      self.syncPreviewPane()
+    }
+    previewDetails.addSubview(detailsMoreBtn)
+    // Same issue-220 rules as the text preview: overlay scroller, never auto-hiding.
+    detailsRowsScroll.drawsBackground = false
+    detailsRowsScroll.hasVerticalScroller = true
+    detailsRowsScroll.hasHorizontalScroller = false
+    detailsRowsScroll.autohidesScrollers = false
+    detailsRowsScroll.borderType = .noBorder
+    LibraryTokens.styleOverlayScroller(detailsRowsScroll)
+    detailsRowsScroll.documentView = detailsRowsDoc
+    previewDetails.addSubview(detailsRowsScroll)
 
     copyPreviewBtn.toolTip = "Copy to the clipboard (Return)"
     copyPreviewBtn.onPress = { [weak self] in
@@ -2860,7 +3070,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       if item.panel == .images { self.model.saveImageAs(item) } else { self.model.saveTextAs(item) }
     }
     for b in [copyPreviewBtn, plainTextBtn, primarySaveBtn, saveAsBtn] {
-      previewFooter.addSubview(b)
+      b.isStacked = true
+      previewDetails.addSubview(b)
     }
 
     folderIcon.imageScaling = .scaleProportionallyDown
@@ -2881,10 +3092,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         : ClipboardExporter.ownedSecureDirectory(for: self.model.settings.resolvedSecureTextExportDirectory)
       self.model.revealInFinder(url)
     }
-    previewFooter.addSubview(folderIcon)
-    previewFooter.addSubview(folderPathLabel)
-    previewFooter.addSubview(folderChangeBtn)
-    previewFooter.addSubview(folderRevealBtn)
+    previewDetails.addSubview(folderIcon)
+    previewDetails.addSubview(folderPathLabel)
+    previewDetails.addSubview(folderChangeBtn)
+    previewDetails.addSubview(folderRevealBtn)
 
     previewEmptyMark.alphaValue = 0.45
     previewEmptyTitle.font = .systemFont(ofSize: LibraryTokens.type.body + 1, weight: .semibold)
@@ -3230,14 +3441,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     guard let item = model.selectedItem else {
       lastPreviewItemID = nil
       previewEmptyView.isHidden = false
-      previewHeader.isHidden = true
-      previewHeaderLine.isHidden = true
+      previewDetails.isHidden = true
+      detailsDivider.isHidden = true
+      previewTextSheet.isHidden = true
       previewTextScroll.isHidden = true
       previewImageView.isHidden = true
       clearZoomImage()
       previewSpinner.stopAnimation(nil)
-      previewFooterLine.isHidden = true
-      previewFooter.isHidden = true
       return
     }
 
@@ -3247,35 +3457,20 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     lastPreviewItemID = item.id
 
     previewEmptyView.isHidden = true
-    previewHeader.isHidden = false
-    previewHeaderLine.isHidden = false
-    previewFooterLine.isHidden = false
-    previewFooter.isHidden = false
+    previewDetails.isHidden = false
+    detailsDivider.isHidden = false
 
     let isImage = item.panel == .images
     let category = LibraryCategory.classify(item)
-    // The type is the header itself (symbol + word), not a badge beside a "Preview" label.
-    previewTypeIcon.image = NSImage(systemSymbolName: category.symbolName, accessibilityDescription: nil)?
-      .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
-    previewTypeLabel.stringValue = category.displayName
-
-    if let bundleID = item.sourceApp {
-      previewAppIcon.isHidden = model.appInfos[bundleID]?.icon == nil
-      previewAppIcon.setImage(model.appInfos[bundleID]?.icon)
-      previewAppLabel.isHidden = false
-      previewAppLabel.stringValue = model.appDisplayName(for: bundleID)
-    } else {
-      previewAppIcon.isHidden = true
-      previewAppIcon.setImage(nil)
-      previewAppLabel.isHidden = true
-    }
 
     if model.isLoadingDetail && model.selectedTextPreview == nil && model.selectedImagePreview == nil {
+      previewTextSheet.isHidden = true
       previewTextScroll.isHidden = true
       previewImageView.isHidden = true
       clearZoomImage()
       previewSpinner.startAnimation(nil)
     } else if isImage {
+      previewTextSheet.isHidden = true
       previewTextScroll.isHidden = true
       previewTextView.string = ""
       if let cgImage = model.selectedImagePreview {
@@ -3301,6 +3496,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       previewSpinner.stopAnimation(nil)
       previewImageView.isHidden = true
       clearZoomImage()
+      previewTextSheet.isHidden = false
       previewTextScroll.isHidden = false
       let text = model.selectedTextPreview ?? item.title
       let t = LibraryTokens.type
@@ -3309,28 +3505,23 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         : .systemFont(ofSize: t.preview, weight: .regular)
       let paragraph = NSMutableParagraphStyle()
       paragraph.lineSpacing = category == .code ? 3 : 4
-      previewTextView.textStorage?.setAttributedString(NSAttributedString(
-        string: text,
-        attributes: [
-          .font: font,
-          .foregroundColor: LibraryPalette.primaryText,
-          .paragraphStyle: paragraph,
-        ]
-      ))
-      previewTextScroll.contentView.scroll(to: .zero)
+      if itemChanged || previewTextView.string != text {
+        previewTextView.textStorage?.setAttributedString(NSAttributedString(
+          string: text,
+          attributes: [
+            .font: font,
+            .foregroundColor: LibraryPalette.primaryText,
+            .paragraphStyle: paragraph,
+          ]
+        ))
+        previewTextScroll.contentView.scroll(to: .zero)
+      }
       if shouldSubtleTransition {
         OrbitMotion.animateEntrance(previewTextScroll.layer, fromOpacity: 0.6, duration: 0.12, timing: OrbitMotion.easeOut)
       }
     }
 
-    var metaParts = [
-      item.lastCopiedAt.formatted(date: .abbreviated, time: .shortened),
-      item.numberOfCopies == 1 ? "copied once" : "copied \(item.numberOfCopies)×",
-    ]
-    if !isImage, let text = model.selectedTextPreview {
-      metaParts.append("\(text.count.formatted(.number)) characters")
-    }
-    previewMetaLabel.stringValue = metaParts.joined(separator: "  ·  ")
+    syncDetails(item: item, category: category, isImage: isImage)
 
     primarySaveBtn.setTitleText(
       isImage ? "Save Image" : "Save .txt",
@@ -3343,10 +3534,96 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       ? model.settings.resolvedImageExportDirectory
       : ClipboardExporter.ownedSecureDirectory(for: model.settings.resolvedSecureTextExportDirectory)
     folderIcon.image = NSImage(systemSymbolName: isImage ? "folder" : "lock", accessibilityDescription: nil)?
-      .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
+      .withSymbolConfiguration(.init(pointSize: 10, weight: .regular))
     folderPathLabel.stringValue = "Saves to " + (folderURL.path as NSString).abbreviatingWithTildeInPath
 
     layoutPreviewCard()
+  }
+
+  /// Counts for the text details; the preview text is bounded, so a capped count reads "32,768+".
+  private struct TextStats { let characters: String; let words: String; let lines: String }
+  private var textStatsCache: (id: ItemID, length: Int, stats: TextStats)?
+
+  private func textStats(for id: ItemID, text: String) -> TextStats {
+    let length = text.utf16.count
+    if let cached = textStatsCache, cached.id == id, cached.length == length { return cached.stats }
+    let capped = text.count >= LibraryViewModel.textPreviewLimit
+    let suffix = capped ? "+" : ""
+    var words = 0
+    var lines = text.isEmpty ? 0 : 1
+    var inWord = false
+    for scalar in text.unicodeScalars {
+      if scalar == "\n" { lines += 1 }
+      let isSpace = CharacterSet.whitespacesAndNewlines.contains(scalar)
+      if !isSpace, !inWord { words += 1 }
+      inWord = !isSpace
+    }
+    let stats = TextStats(
+      characters: text.count.formatted(.number) + suffix,
+      words: words.formatted(.number) + suffix,
+      lines: lines.formatted(.number) + suffix
+    )
+    textStatsCache = (id, length, stats)
+    return stats
+  }
+
+  /// Name, kind line and the Information rows (shape only: counts, sizes, dates, app).
+  private func syncDetails(item: ItemSummary, category: LibraryCategory, isImage: Bool) {
+    let facts = model.selectedFacts
+    let size = facts.map { ByteCountFormatter.string(fromByteCount: Int64($0.byteCount), countStyle: .file) }
+    // Like a file name, without repeating the content shown right above it.
+    let noun = isImage ? "Image" : "Text"
+    detailsNameLabel.stringValue = item.sourceApp.map { "\(noun) from \(model.appDisplayName(for: $0))" } ?? noun
+    let kind = isImage ? (facts?.formatName ?? "Image") : category.displayName
+    detailsKindLabel.stringValue = ([kind] + [size].compactMap { $0 }).joined(separator: " · ")
+
+    func date(_ value: Date) -> String { value.formatted(date: .abbreviated, time: .shortened) }
+    var rows: [(String, String, CGImage?)] = []
+    if let bundleID = item.sourceApp {
+      rows.append(("Source", model.appDisplayName(for: bundleID), model.appInfos[bundleID]?.icon))
+    } else {
+      rows.append(("Source", "Unknown app", nil))
+    }
+    var stats: TextStats?
+    if isImage {
+      let px = model.selectedImagePixelSize
+      if px.width > 0, px.height > 0 { rows.append(("Dimensions", "\(Int(px.width)) × \(Int(px.height))", nil)) }
+    } else if let text = model.selectedTextPreview {
+      let computed = textStats(for: item.id, text: text)
+      stats = computed
+      rows.append(("Characters", computed.characters, nil))
+    }
+    rows.append(("Last copied", date(item.lastCopiedAt), nil))
+    rows.append(("Times copied", item.numberOfCopies.formatted(.number), nil))
+    // Show More
+    rows.append(("First copied", date(item.firstCopiedAt), nil))
+    rows.append(("Category", category.displayName, nil))
+    if let stats {
+      rows.append(("Words", stats.words, nil))
+      rows.append(("Lines", stats.lines, nil))
+    }
+    if isImage, let profile = facts?.colorProfile { rows.append(("Colour profile", profile, nil)) }
+
+    let collapsed = Self.collapsedDetailRows
+    detailsMoreBtn.isHidden = rows.count <= collapsed
+    detailsMoreBtn.setTitleText(detailsExpanded ? "Show Less" : "Show More")
+    let shown = detailsExpanded ? rows.count : min(collapsed, rows.count)
+    while detailRowViews.count < shown {
+      let row = PreviewDetailRowView()
+      detailsRowsDoc.addSubview(row)
+      detailRowViews.append(row)
+    }
+    for (index, row) in detailRowViews.enumerated() {
+      if index < shown {
+        let (label, value, icon) = rows[index]
+        row.configure(label: label, value: value, icon: icon, showsSeparator: index < shown - 1)
+        row.isHidden = false
+      } else {
+        row.isHidden = true
+        row.clear()
+      }
+    }
+    detailsRowCount = shown
   }
 
   private func refreshFeedSelectionHighlights() {
@@ -3520,68 +3797,130 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let subW = min(300, pw - 48)
     previewEmptySubtitle.frame = NSRect(x: floor((pw - subW) / 2), y: midY, width: subW, height: 36)
 
+    // Finder column-view preview: the content on top, sized to itself; the details right under it,
+    // taking at most about a third of the pane (their rows scroll past that).
     let pad: CGFloat = 16
-    let headerH: CGFloat = 44
-    previewHeader.frame = NSRect(x: 0, y: 0, width: pw, height: headerH)
-    previewTypeIcon.frame = NSRect(x: pad, y: 14, width: 16, height: 16)
-    let typeW = ceil(previewTypeLabel.intrinsicContentSize.width) + 2
-    previewTypeLabel.frame = NSRect(x: pad + 24, y: 13, width: typeW, height: 18)
-    let availableAppW = max(0, pw - pad - (previewTypeLabel.frame.maxX + 40))
-    let appNameW = min(availableAppW, min(180, ceil(previewAppLabel.intrinsicContentSize.width) + 4))
-    previewAppLabel.frame = NSRect(x: pw - pad - appNameW, y: 14, width: appNameW, height: 16)
-    previewAppIcon.frame = NSRect(x: previewAppLabel.frame.minX - 20, y: 14, width: 16, height: 16)
-    previewHeaderLine.frame = NSRect(x: 0, y: headerH, width: pw, height: 1)
+    let rowH = Self.detailRowHeight
+    let detailsFixedH: CGFloat = 12 + 18 + 2 + 16 + 12 + 18 + 4 + 8 + 44 + 2 + 18 + 10
+    let detailsWanted = detailsFixedH + CGFloat(detailsRowCount) * rowH
+    let detailsCap = max(floor(ph / 3), detailsFixedH + rowH * 2)
 
-    // Footer: meta line, one row of actions (Copy is primary), then the save-folder line.
-    let btnH: CGFloat = 28
-    let gap: CGFloat = 8
+    let contentW = max(40, pw - pad * 2)
+    // The preview may use everything but the capped details; whatever it leaves, the details
+    // may use (a short preview never squeezes the Information rows).
+    let maxContentH = max(80, ph - pad - 12 - min(detailsWanted, detailsCap))
+    let contentH = previewContentHeight(width: contentW, maxHeight: maxContentH)
+    let detailsH = min(detailsWanted, max(detailsCap, ph - pad - 12 - contentH))
+    let rowsH = max(0, detailsH - detailsFixedH)
+    let contentRect = NSRect(x: pad, y: pad, width: contentW, height: contentH)
+
+    // Text: a sheet sized to the text (short text stays compact; long text takes the space).
+    previewTextSheet.frame = contentRect
+    let scrollRect = contentRect.insetBy(dx: 1, dy: 1)
+    if previewTextScroll.frame != scrollRect { previewTextScroll.frame = scrollRect }
+    let textWidth = previewTextScroll.contentSize.width
+    if previewTextView.frame.width != textWidth {
+      // widthTracksTextView keeps the container inside the text insets.
+      previewTextView.setFrameSize(NSSize(width: textWidth, height: previewTextView.frame.height))
+    }
+
+    // Image: a frame with the image's own proportions, never larger than its actual size.
+    previewImageView.frame = imageFrame(in: contentRect)
+    previewSpinner.frame = NSRect(x: floor((pw - 16) / 2), y: contentRect.midY - 8, width: 16, height: 16)
+
+    let detailsY = contentRect.maxY + 12
+    detailsDivider.frame = NSRect(x: pad, y: detailsY, width: contentW, height: 1)
+    previewDetails.frame = NSRect(x: 0, y: detailsY, width: pw, height: detailsH)
+
+    detailsNameLabel.frame = NSRect(x: pad, y: 12, width: contentW, height: 18)
+    detailsKindLabel.frame = NSRect(x: pad, y: 32, width: contentW, height: 16)
+    let headingY: CGFloat = 60
+    let moreW = ceil(detailsMoreBtn.fittingWidth)
+    detailsMoreBtn.frame = NSRect(x: pw - pad - moreW + 5, y: headingY - 2, width: moreW, height: 20)
+    detailsHeading.frame = NSRect(x: pad, y: headingY, width: max(60, contentW - moreW - 8), height: 18)
+
+    let rowsRect = NSRect(x: pad, y: headingY + 22, width: contentW, height: rowsH)
+    if detailsRowsScroll.frame != rowsRect { detailsRowsScroll.frame = rowsRect }
+    let docW = detailsRowsScroll.contentSize.width
+    let docH = max(rowsH, CGFloat(detailsRowCount) * rowH)
+    if detailsRowsDoc.frame.size != NSSize(width: docW, height: docH) {
+      detailsRowsDoc.setFrameSize(NSSize(width: docW, height: docH))
+    }
+    for (index, row) in detailRowViews.enumerated() where !row.isHidden {
+      row.frame = NSRect(x: 0, y: CGFloat(index) * rowH, width: docW, height: rowH)
+    }
+
+    // Quiet icon-over-label actions, centred, then the save location as one line.
+    let actionsY = rowsRect.maxY + 8
     let buttons = [copyPreviewBtn, plainTextBtn, primarySaveBtn, saveAsBtn].filter { !$0.isHidden }
-    let widths = buttons.map { max(64, ceil($0.fittingWidth)) }
-    let rowW = widths.reduce(0, +) + gap * CGFloat(max(0, buttons.count - 1))
-    let available = pw - pad * 2
-    let twoRows = rowW > available
-    let footerH: CGFloat = twoRows ? 136 : 100
-    let metaY: CGFloat = 12
-    let btnY: CGFloat = 34
-    if twoRows {
-      // Copy takes the first row; the rest share the second.
-      copyPreviewBtn.frame = NSRect(x: pad, y: btnY, width: available, height: btnH)
-      let rest = buttons.dropFirst()
-      let cellW = floor((available - gap * CGFloat(max(0, rest.count - 1))) / CGFloat(max(1, rest.count)))
-      for (idx, b) in rest.enumerated() {
-        b.frame = NSRect(x: pad + CGFloat(idx) * (cellW + gap), y: btnY + btnH + 8, width: cellW, height: btnH)
-      }
-    } else {
-      var x = pad
-      for (b, w) in zip(buttons, widths) {
-        b.frame = NSRect(x: x, y: btnY, width: w, height: btnH)
-        x += w + gap
-      }
+    let gap: CGFloat = 4
+    var widths = buttons.map { max(66, ceil($0.fittingWidth)) }
+    let total = widths.reduce(0, +) + gap * CGFloat(max(0, buttons.count - 1))
+    if total > contentW {
+      let each = floor((contentW - gap * CGFloat(max(0, buttons.count - 1))) / CGFloat(max(1, buttons.count)))
+      widths = widths.map { _ in each }
     }
-    let folderY: CGFloat = footerH - 30
-
-    let bodyY = headerH + 1
-    let bodyH = max(80, ph - bodyY - footerH - 1)
-    let bodyRect = NSRect(x: 0, y: bodyY, width: pw, height: bodyH)
-    if previewTextScroll.frame != bodyRect { previewTextScroll.frame = bodyRect }
-    let contentWidth = previewTextScroll.contentSize.width
-    if previewTextView.frame.width != contentWidth {
-      previewTextView.setFrameSize(NSSize(width: contentWidth, height: previewTextView.frame.height))
-      previewTextView.textContainer?.containerSize = NSSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude)
+    var x = floor((pw - min(total, contentW)) / 2)
+    for (button, width) in zip(buttons, widths) {
+      button.frame = NSRect(x: x, y: actionsY, width: width, height: 44)
+      x += width + gap
     }
-    previewImageView.frame = NSRect(x: pad, y: bodyY + pad, width: max(40, pw - pad * 2), height: max(40, bodyH - pad * 2))
-    previewSpinner.frame = NSRect(x: floor((pw - 16) / 2), y: bodyY + floor((bodyH - 16) / 2), width: 16, height: 16)
 
-    previewFooterLine.frame = NSRect(x: 0, y: ph - footerH - 1, width: pw, height: 1)
-    previewFooter.frame = NSRect(x: 0, y: ph - footerH, width: pw, height: footerH)
-    previewMetaLabel.frame = NSRect(x: pad, y: metaY, width: max(80, pw - pad * 2), height: 15)
+    let folderY = actionsY + 44 + 2
+    let revealW = max(44, ceil(folderRevealBtn.fittingWidth))
+    let changeW = max(56, ceil(folderChangeBtn.fittingWidth))
+    let pathW = min(ceil(folderPathLabel.attributedStringValue.size().width) + 4, max(60, contentW - revealW - changeW - 18))
+    let lineW = 14 + pathW + changeW + revealW
+    var lx = max(pad, floor((pw - lineW) / 2))
+    folderIcon.frame = NSRect(x: lx, y: folderY + 3, width: 11, height: 11)
+    lx += 14
+    folderPathLabel.frame = NSRect(x: lx, y: folderY + 1, width: pathW, height: 16)
+    lx += pathW
+    folderChangeBtn.frame = NSRect(x: lx, y: folderY - 1, width: changeW, height: 20)
+    folderRevealBtn.frame = NSRect(x: lx + changeW, y: folderY - 1, width: revealW, height: 20)
+  }
 
-    folderIcon.frame = NSRect(x: pad, y: folderY + 3, width: 12, height: 12)
-    let revealBtnW = max(48, ceil(folderRevealBtn.fittingWidth))
-    let changeBtnW = max(60, ceil(folderChangeBtn.fittingWidth))
-    folderRevealBtn.frame = NSRect(x: pw - pad + 6 - revealBtnW, y: folderY - 1, width: revealBtnW, height: 20)
-    folderChangeBtn.frame = NSRect(x: folderRevealBtn.frame.minX - changeBtnW, y: folderY - 1, width: changeBtnW, height: 20)
-    folderPathLabel.frame = NSRect(x: pad + 18, y: folderY + 1, width: max(60, folderChangeBtn.frame.minX - pad - 24), height: 16)
+  /// The height the shown content wants (Finder sizes its preview to the file).
+  private func previewContentHeight(width: CGFloat, maxHeight: CGFloat) -> CGFloat {
+    if !previewImageView.isHidden {
+      let natural = naturalImageSize()
+      guard natural.width > 0, natural.height > 0 else { return min(maxHeight, 220) }
+      let fit = min(1, width / natural.width, maxHeight / natural.height)
+      return max(min(maxHeight, 120), floor(natural.height * fit))
+    }
+    if !previewTextScroll.isHidden {
+      // Long text fills the space without measuring all of it.
+      if previewTextView.string.utf16.count > 6_000 { return maxHeight }
+      guard let manager = previewTextView.layoutManager, let container = previewTextView.textContainer else { return maxHeight }
+      // Measure at the width the text will have (overlay scrollers take none of it).
+      let textWidth = width - 2
+      if previewTextView.frame.width != textWidth {
+        previewTextView.setFrameSize(NSSize(width: textWidth, height: previewTextView.frame.height))
+      }
+      manager.ensureLayout(for: container)
+      let used = manager.usedRect(for: container).height + previewTextView.textContainerInset.height * 2 + 2
+      return min(maxHeight, max(64, ceil(used)))
+    }
+    return min(maxHeight, 180)
+  }
+
+  /// The image's actual size in points: its pixels at the display's scale.
+  private func naturalImageSize() -> CGSize {
+    var px = model.selectedImagePixelSize
+    if px.width <= 0 || px.height <= 0, let image = model.selectedImagePreview {
+      px = CGSize(width: image.width, height: image.height)
+    }
+    let scale = view.window?.backingScaleFactor ?? 2
+    return CGSize(width: px.width / scale, height: px.height / scale)
+  }
+
+  private func imageFrame(in rect: NSRect) -> NSRect {
+    let natural = naturalImageSize()
+    guard natural.width > 0, natural.height > 0 else { return rect }
+    let fit = min(1, rect.width / natural.width, rect.height / natural.height)
+    let w = max(min(rect.width, 160), floor(natural.width * fit))
+    let h = rect.height
+    return NSRect(x: rect.minX + floor((rect.width - w) / 2), y: rect.minY, width: w, height: h)
   }
 
   // MARK: - Search Field Delegate
@@ -3696,8 +4035,23 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     guard row >= 0, row < feedRows.count else { return }
     if case .item(let item) = feedRows[row] {
       lastPreviewFromHover = false
+      lockSelection()
       model.selectItem(item)
     }
+  }
+
+  private func lockSelection() {
+    hoverIntentTask?.cancel()
+    selectionLockedByClick = true
+    hoverAimAnchor = pointerInWindow()
+  }
+
+  private func pointerInWindow() -> CGPoint? {
+    view.window?.mouseLocationOutsideOfEventStream
+  }
+
+  private var previewCardInWindow: CGRect {
+    previewCard.convert(previewCard.bounds, to: nil)
   }
 
   private func stepSelectionByKeyboard(_ delta: Int) {
@@ -3720,6 +4074,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     if case .item(let item) = feedRows[rowIdx] {
       // Keyboard navigation stays instant with zero animation (emil-design-eng).
       lastPreviewFromHover = false
+      lockSelection()
       model.selectItem(item)
       feedTable.scrollRowToVisible(rowIdx)
     }
@@ -3734,10 +4089,53 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         cell.updateInteraction(selected: model.selectedID == item.id, hovered: hoveredRowIndex == idx)
       }
     }
-    if let row, row >= 0, row < feedRows.count, case .item(let item) = feedRows[row] {
-      lastPreviewFromHover = true
-      model.hoverItem(item)
+    hoverIntentTask?.cancel()
+    guard let row, row >= 0, row < feedRows.count else {
+      // The pointer left the rows: the next hover may preview again.
+      if row == nil { selectionLockedByClick = false }
+      return
     }
+    guard case .item(let item) = feedRows[row], model.selectedID != item.id else {
+      hoverAimAnchor = pointerInWindow()
+      return
+    }
+    guard !selectionLockedByClick else { return }
+    switch HoverPreviewMode.current {
+    case .off:
+      return
+    case .instant:
+      previewFromHover(item)
+    case .gentle:
+      let point = pointerInWindow()
+      // Not heading for the preview: this is where the pointer settles next.
+      if let point, !isAimingAtPreview(point) { hoverAimAnchor = point }
+      hoverIntentTask = Task { [weak self] in
+        var last = point
+        while true {
+          try? await Task.sleep(for: HoverPreviewMode.restDelay)
+          guard !Task.isCancelled, let self, self.hoveredRowIndex == row else { return }
+          let now = self.pointerInWindow()
+          // Still travelling toward the preview pane: keep waiting for it to rest.
+          if let now, let previous = last, hypot(now.x - previous.x, now.y - previous.y) > 2, self.isAimingAtPreview(now) {
+            last = now
+            continue
+          }
+          self.hoverAimAnchor = now
+          self.previewFromHover(item)
+          return
+        }
+      }
+    }
+  }
+
+  private func isAimingAtPreview(_ point: CGPoint) -> Bool {
+    guard lastPreviewFromHover || model.selectedID != nil, let anchor = hoverAimAnchor else { return false }
+    return HoverAim.isAiming(from: anchor, to: point, target: previewCardInWindow)
+  }
+
+  private func previewFromHover(_ item: ItemSummary) {
+    lastPreviewFromHover = true
+    model.hoverItem(item)
   }
 
   private func contextMenu(forRow row: Int) -> NSMenu? {
@@ -3791,9 +4189,22 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     for _ in 0..<max(0, Int(steps)) { _ = previewImageView.accessibilityPerformIncrement() }
   }
 
+  func benchSelect(index: Int) {
+    guard model.items.indices.contains(index) else { return }
+    lastPreviewFromHover = false
+    lockSelection()
+    model.selectItem(model.items[index])
+  }
+
+  func benchExpandDetails(_ expanded: Bool) {
+    detailsExpanded = expanded
+    syncPreviewPane()
+  }
+
   func benchSelectFirst(images: Bool) {
     guard let item = model.items.first(where: { ($0.panel == .images) == images }) else { return }
     lastPreviewFromHover = false
+    lockSelection()
     model.selectItem(item)
   }
 
@@ -3803,6 +4214,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     windowObservers.removeAll()
     (view as? LibraryRootKeyView)?.onWindowChange = nil
     backdrop.setActive(false)
+    hoverIntentTask?.cancel()
     model.onChange = nil
     feedTable.onHoverRow = nil
     feedTable.onContextMenuForRow = nil
@@ -3820,7 +4232,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     backdrop.removeFromSuperview()
     previewImageView.onNeedsResolution = nil
     clearZoomImage()
-    previewAppIcon.setImage(nil)
+    detailRowViews.forEach { $0.clear() }
     previewTextView.string = ""
     sidebarDoc.subviews.forEach { $0.removeFromSuperview() }
     sidebarFooter.subviews.forEach { $0.removeFromSuperview() }
