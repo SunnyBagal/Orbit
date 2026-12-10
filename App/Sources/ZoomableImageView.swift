@@ -255,7 +255,7 @@ final class ZoomableImageView: NSView {
   }
 
   override var acceptsFirstResponder: Bool { hasImage }
-  override var focusRingMaskBounds: NSRect { bounds }
+  override var focusRingMaskBounds: NSRect { KeyboardFocusCue.ringBounds(for: self) }
   override func drawFocusRingMask() {
     NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius).fill()
   }
