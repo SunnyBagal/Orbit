@@ -1,0 +1,299 @@
+import AppKit
+
+/// The Orbit Library's switchable design versions. Stored in the `OrbitLibraryDesign` default
+/// (`defaults write com.sunnybagal.orbit OrbitLibraryDesign -string A|B|C`) and picked live in
+/// Settings → Appearance. Each version is a set of tokens (`LibraryTheme`), not a copy of the window.
+enum LibraryDesign: String, CaseIterable, Sendable {
+  case graphite = "A"
+  case paper = "B"
+  case slate = "C"
+
+  static let defaultsKey = "OrbitLibraryDesign"
+  static let fallback: LibraryDesign = .graphite
+  static let didChangeNotification = Notification.Name("com.sunnybagal.orbit.libraryDesignDidChange")
+
+  var displayName: String {
+    switch self {
+    case .graphite: "Graphite"
+    case .paper: "Paper"
+    case .slate: "Slate"
+    }
+  }
+
+  var summary: String {
+    switch self {
+    case .graphite: "Warm soft dark with the orbit"
+    case .paper: "Light and quiet, for daylight"
+    case .slate: "Cool, compact, focused"
+    }
+  }
+
+  static func stored(in defaults: UserDefaults = .standard) -> LibraryDesign {
+    guard let raw = defaults.string(forKey: defaultsKey)?.trimmingCharacters(in: .whitespaces).uppercased() else {
+      return fallback
+    }
+    return LibraryDesign(rawValue: raw) ?? fallback
+  }
+}
+
+/// Which ambient background a design uses (implementations live in `LibraryBackdrops.swift`).
+enum LibraryBackdropKind: Sendable {
+  case orbit
+  case light
+  case grid
+}
+
+/// Corner radii, from the outermost surface in. Smaller than the first Library (14–16 / 11 / 9).
+struct LibraryRadii: Sendable {
+  let panel: CGFloat
+  let row: CGFloat
+  let control: CGFloat
+  let small: CGFloat
+}
+
+/// At most five sizes per design; hierarchy comes from weight, tracking only on caps labels.
+struct LibraryTypeScale: Sendable {
+  let title: CGFloat
+  let body: CGFloat
+  let preview: CGFloat
+  let code: CGFloat
+  let meta: CGFloat
+  let caps: CGFloat
+  let capsTracking: CGFloat
+}
+
+struct LibraryMetrics: Sendable {
+  let textRowHeight: CGFloat
+  let imageRowHeight: CGFloat
+  let headerRowHeight: CGFloat
+  let sidebarRowHeight: CGFloat
+  let thumbSize: CGSize
+  /// Right gutter reserved in scroll views so an overlay scroller never covers content.
+  let scrollerGutter: CGFloat
+}
+
+/// Every color the Library and its embedded Settings use. Translucent values are composited over
+/// `canvas` (or the surface named in the comment) when checked for WCAG contrast.
+struct LibraryColors: @unchecked Sendable {
+  let canvas: NSColor
+  let sidebar: NSColor
+  /// Feed and preview surfaces.
+  let surface: NSColor
+  let surfaceFooter: NSColor
+  let settingsCard: NSColor
+  let inputFill: NSColor
+  let controlFill: NSColor
+  let controlFillHover: NSColor
+  let floating: NSColor
+  let border: NSColor
+  let borderStrong: NSColor
+  let borderFocus: NSColor
+  let primaryText: NSColor
+  let subtleText: NSColor
+  let mutedText: NSColor
+  let sidebarText: NSColor
+  let sidebarIcon: NSColor
+  let sidebarSelectedFill: NSColor
+  let selectedFill: NSColor
+  let hoverFill: NSColor
+  let accent: NSColor
+  let accentFill: NSColor
+  let accentFillHover: NSColor
+  let success: NSColor
+  let warning: NSColor
+  let shadowOpacity: Float
+}
+
+struct LibraryTheme: @unchecked Sendable {
+  let design: LibraryDesign
+  let isLight: Bool
+  let colors: LibraryColors
+  let radii: LibraryRadii
+  let type: LibraryTypeScale
+  let metrics: LibraryMetrics
+  let backdrop: LibraryBackdropKind
+  /// A 2 pt accent bar marks the selected sidebar row and feed row.
+  let showsSelectionBar: Bool
+
+  var appearance: NSAppearance? { NSAppearance(named: isLight ? .aqua : .darkAqua) }
+  var scrollerKnobStyle: NSScroller.KnobStyle { isLight ? .dark : .light }
+
+  /// Read on the main thread only (all Library and Settings views are main-actor).
+  nonisolated(unsafe) private(set) static var current = LibraryTheme.make(LibraryDesign.stored())
+
+  /// Switches the design for every open Library/Settings window and persists it.
+  @MainActor
+  static func select(_ design: LibraryDesign, defaults: UserDefaults = .standard) {
+    defaults.set(design.rawValue, forKey: LibraryDesign.defaultsKey)
+    guard design != current.design else { return }
+    current = make(design)
+    NotificationCenter.default.post(name: LibraryDesign.didChangeNotification, object: nil)
+  }
+
+  /// Re-reads the default (the argument domain wins, so `-OrbitLibraryDesign B` works for a launch).
+  @MainActor
+  static func reloadFromDefaults(_ defaults: UserDefaults = .standard) {
+    let design = LibraryDesign.stored(in: defaults)
+    guard design != current.design else { return }
+    current = make(design)
+    NotificationCenter.default.post(name: LibraryDesign.didChangeNotification, object: nil)
+  }
+
+  static func make(_ design: LibraryDesign) -> LibraryTheme {
+    switch design {
+    case .graphite: graphite
+    case .paper: paper
+    case .slate: slate
+    }
+  }
+
+  // MARK: - A · Graphite
+
+  private static let graphite: LibraryTheme = {
+    let ink = rgb(0xEEECE7)
+    let accent = rgb(0xE3C99A)
+    return LibraryTheme(
+      design: .graphite,
+      isLight: false,
+      colors: LibraryColors(
+        canvas: rgb(0x1C1D20),
+        sidebar: rgb(0x18191C),
+        surface: rgb(0x232428, 0.94),
+        surfaceFooter: rgb(0x202124, 0.96),
+        settingsCard: rgb(0x232428, 0.96),
+        inputFill: rgb(0x2A2B30),
+        controlFill: ink.withAlphaComponent(0.07),
+        controlFillHover: ink.withAlphaComponent(0.12),
+        floating: rgb(0x2C2D32),
+        border: ink.withAlphaComponent(0.075),
+        borderStrong: ink.withAlphaComponent(0.13),
+        borderFocus: accent.withAlphaComponent(0.60),
+        primaryText: ink,
+        subtleText: ink.withAlphaComponent(0.74),
+        mutedText: ink.withAlphaComponent(0.58),
+        sidebarText: ink.withAlphaComponent(0.74),
+        sidebarIcon: ink.withAlphaComponent(0.58),
+        sidebarSelectedFill: ink.withAlphaComponent(0.075),
+        selectedFill: accent.withAlphaComponent(0.12),
+        hoverFill: ink.withAlphaComponent(0.045),
+        accent: accent,
+        accentFill: accent.withAlphaComponent(0.16),
+        accentFillHover: accent.withAlphaComponent(0.24),
+        success: rgb(0x5FD38D),
+        warning: rgb(0xF2B84B),
+        shadowOpacity: 0.32
+      ),
+      radii: LibraryRadii(panel: 10, row: 7, control: 6, small: 4),
+      type: LibraryTypeScale(title: 22, body: 13, preview: 14, code: 13, meta: 11, caps: 10.5, capsTracking: 0.8),
+      metrics: LibraryMetrics(
+        textRowHeight: 56, imageRowHeight: 72, headerRowHeight: 30, sidebarRowHeight: 32,
+        thumbSize: CGSize(width: 64, height: 44), scrollerGutter: 12
+      ),
+      backdrop: .orbit,
+      showsSelectionBar: true
+    )
+  }()
+
+  // MARK: - B · Paper
+
+  private static let paper: LibraryTheme = {
+    let ink = rgb(0x1F1E1B)
+    let accent = rgb(0xA94F2A)
+    return LibraryTheme(
+      design: .paper,
+      isLight: true,
+      colors: LibraryColors(
+        canvas: rgb(0xF2F0EB),
+        sidebar: rgb(0xEAE7E0),
+        surface: rgb(0xFCFBF8, 0.96),
+        surfaceFooter: rgb(0xF7F5F1, 0.98),
+        settingsCard: rgb(0xFCFBF8),
+        inputFill: rgb(0xFFFFFF),
+        controlFill: ink.withAlphaComponent(0.05),
+        controlFillHover: ink.withAlphaComponent(0.09),
+        floating: rgb(0xFFFFFF),
+        border: ink.withAlphaComponent(0.085),
+        borderStrong: ink.withAlphaComponent(0.14),
+        borderFocus: accent.withAlphaComponent(0.65),
+        primaryText: ink,
+        subtleText: ink.withAlphaComponent(0.74),
+        mutedText: ink.withAlphaComponent(0.66),
+        sidebarText: ink.withAlphaComponent(0.78),
+        sidebarIcon: ink.withAlphaComponent(0.62),
+        sidebarSelectedFill: ink.withAlphaComponent(0.065),
+        selectedFill: accent.withAlphaComponent(0.09),
+        hoverFill: ink.withAlphaComponent(0.04),
+        accent: accent,
+        accentFill: accent.withAlphaComponent(0.10),
+        accentFillHover: accent.withAlphaComponent(0.16),
+        success: rgb(0x1E7F49),
+        warning: rgb(0x9A5B00),
+        shadowOpacity: 0.12
+      ),
+      radii: LibraryRadii(panel: 8, row: 6, control: 6, small: 4),
+      type: LibraryTypeScale(title: 22, body: 13, preview: 14, code: 13, meta: 11, caps: 10.5, capsTracking: 0.9),
+      metrics: LibraryMetrics(
+        textRowHeight: 58, imageRowHeight: 74, headerRowHeight: 30, sidebarRowHeight: 32,
+        thumbSize: CGSize(width: 64, height: 44), scrollerGutter: 12
+      ),
+      backdrop: .light,
+      showsSelectionBar: false
+    )
+  }()
+
+  // MARK: - C · Slate
+
+  private static let slate: LibraryTheme = {
+    let ink = rgb(0xE6E9EF)
+    let accent = rgb(0x8CCFB4)
+    return LibraryTheme(
+      design: .slate,
+      isLight: false,
+      colors: LibraryColors(
+        canvas: rgb(0x20232A),
+        sidebar: rgb(0x1C1F25),
+        surface: rgb(0x272A31, 0.95),
+        surfaceFooter: rgb(0x24272D, 0.97),
+        settingsCard: rgb(0x272A31, 0.96),
+        inputFill: rgb(0x2D3038),
+        controlFill: ink.withAlphaComponent(0.07),
+        controlFillHover: ink.withAlphaComponent(0.12),
+        floating: rgb(0x30333B),
+        border: ink.withAlphaComponent(0.075),
+        borderStrong: ink.withAlphaComponent(0.13),
+        borderFocus: accent.withAlphaComponent(0.60),
+        primaryText: ink,
+        subtleText: ink.withAlphaComponent(0.74),
+        mutedText: ink.withAlphaComponent(0.60),
+        sidebarText: ink.withAlphaComponent(0.74),
+        sidebarIcon: ink.withAlphaComponent(0.58),
+        sidebarSelectedFill: ink.withAlphaComponent(0.075),
+        selectedFill: accent.withAlphaComponent(0.11),
+        hoverFill: ink.withAlphaComponent(0.045),
+        accent: accent,
+        accentFill: accent.withAlphaComponent(0.15),
+        accentFillHover: accent.withAlphaComponent(0.23),
+        success: rgb(0x6FD39A),
+        warning: rgb(0xF0B65A),
+        shadowOpacity: 0.30
+      ),
+      radii: LibraryRadii(panel: 6, row: 5, control: 5, small: 3),
+      type: LibraryTypeScale(title: 20, body: 12.5, preview: 13.5, code: 12.5, meta: 11, caps: 10, capsTracking: 0.9),
+      metrics: LibraryMetrics(
+        textRowHeight: 48, imageRowHeight: 64, headerRowHeight: 26, sidebarRowHeight: 30,
+        thumbSize: CGSize(width: 56, height: 40), scrollerGutter: 12
+      ),
+      backdrop: .grid,
+      showsSelectionBar: true
+    )
+  }()
+
+  private static func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
+    NSColor(
+      srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+      green: CGFloat((hex >> 8) & 0xFF) / 255,
+      blue: CGFloat(hex & 0xFF) / 255,
+      alpha: alpha
+    )
+  }
+}

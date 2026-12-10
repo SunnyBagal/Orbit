@@ -255,7 +255,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       NSSound.beep()
     }
     capture.onRegexTimeout = { [weak settings] in settings?.refreshRuleStatuses() }
-    capture.start()
+    // A bench screenshot run (`-OrbitBenchNoCapture YES`) must never pick up a live copy.
+    if !(benchStore != nil && UserDefaults.standard.bool(forKey: "OrbitBenchNoCapture")) {
+      capture.start()
+    }
     self.capture = capture
     if benchStore == nil {
       let drop = DropToNotchController(store: store)
@@ -287,6 +290,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if UserDefaults.standard.bool(forKey: "OrbitBenchHooks") {
       DistributedNotificationCenter.default().addObserver(
         self, selector: #selector(benchToggle), name: Notification.Name("com.sunnybagal.orbit.bench.toggle"), object: nil)
+      // Library screenshots of the synthetic store: `object` is a `LibraryWindow.benchDrive` command.
+      DistributedNotificationCenter.default().addObserver(
+        self, selector: #selector(benchLibrary(_:)), name: Notification.Name("com.sunnybagal.orbit.bench.library"), object: nil)
     }
   }
 
@@ -779,6 +785,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       hover.beginHover(in: panelGeometry)
       hover.pointerCrossedBoundary(at: NSEvent.mouseLocation)
     }
+  }
+
+  @objc private func benchLibrary(_ note: Notification) {
+    guard benchStore != nil, let command = note.object as? String else { return }
+    if !libraryWindow.isOpen { openLibrary(section: .library) }
+    libraryWindow.benchDrive(command)
   }
 
   @objc private func benchToggle() {
