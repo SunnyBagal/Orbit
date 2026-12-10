@@ -258,7 +258,7 @@ extension ClipStore {
       )
     }
 
-    let storageBytes = (try? diskUsage().totalBytes) ?? 0
+    let storageBytes = (try? libraryStorageBytes()) ?? 0
     return LibraryStats(
       totalItems: snapshot.total,
       textItems: snapshot.text,
@@ -272,13 +272,26 @@ extension ClipStore {
     )
   }
 
+  /// Bytes on disk (database, WAL, payloads, thumbnails) for the stats card. Unlike
+  /// `diskUsage()`, it doesn't check each blob against the database for orphans: the
+  /// Library reloads stats after every capture while it is open, and that check costs one
+  /// read per stored file for a number the card never shows.
+  func libraryStorageBytes() throws -> Int {
+    func bytes(_ file: String) -> Int {
+      let url = directory.appendingPathComponent(file)
+      return (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+    }
+    let usage = try blobs.usage { hashes in Array(repeating: true, count: hashes.count) }
+    return bytes("orbit.sqlite") + bytes("orbit.sqlite-wal") + usage.bytes
+  }
+
   /// Extracts full readable plain text for exporting a saved item to a `.txt` file.
   public func exportableText(for id: ItemID) throws -> String {
     let summary = try summary(id)
     let reps = try representations(id)
-    if let plain = reps.first(where: { $0.type == PasteboardTypes.plainText }),
-       let text = String(data: plain.data, encoding: .utf8), !text.isEmpty {
-      return text
+    if let plain = reps.first(where: { $0.type == PasteboardTypes.plainText }), !plain.data.isEmpty {
+      // Lossy decode: a stray invalid byte must not drop the whole text for the title.
+      return String(decoding: plain.data, as: UTF8.self)
     }
     if let rich = reps.first(where: { $0.type == PasteboardTypes.rtf }) {
       let extracted = TextExtraction.rtf(rich.data)
@@ -334,9 +347,17 @@ extension ClipStore {
     var collected: [ItemSummary] = []
     var scanCursor = cursor
     let batchSize = max(limit * 2, 100)
-    let maxBatches = 10
+    // After `softBatchLimit` batches a partial page is returned with a cursor. An empty page
+    // is never returned while rows remain: the Library loads the next page when its last row
+    // appears, so an empty page with a cursor would strand a rare category as "no clips".
+    let softBatchLimit = 10
+    var batches = 0
 
-    for _ in 0..<maxBatches {
+    while true {
+      if batches >= softBatchLimit, !collected.isEmpty {
+        return LibraryPage(items: collected, next: scanCursor)
+      }
+      batches += 1
       let batch = try db.read { db in
         try fetchLibrarySQLPage(
           db,
@@ -365,8 +386,22 @@ extension ClipStore {
       }
       scanCursor = nextCursor
     }
+  }
 
-    return LibraryPage(items: collected, next: scanCursor)
+  /// Representation types for a page of items in one query (pages hold at most 201 ids,
+  /// far below SQLite's bound-parameter limit), in `ord` order per item.
+  static func typesByItem(_ db: GRDB.Database, _ ids: [String]) throws -> [String: [String]] {
+    guard !ids.isEmpty else { return [:] }
+    let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ", ")
+    var result: [String: [String]] = [:]
+    result.reserveCapacity(ids.count)
+    let rows = try Row.fetchCursor(db, sql: """
+      SELECT itemId, type FROM representation WHERE itemId IN (\(placeholders)) ORDER BY itemId, ord
+      """, arguments: StatementArguments(ids))
+    while let row = try rows.next() {
+      result[row["itemId"] as String, default: []].append(row["type"])
+    }
+    return result
   }
 
   private func fetchLibrarySQLPage(
@@ -423,7 +458,10 @@ extension ClipStore {
 
     let rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
     let pageRows = Array(rows.prefix(limit))
-    let items = try pageRows.map { ItemSummary(row: $0, representationTypes: try Self.types(db, $0["id"])) }
+    let typesByItem = try Self.typesByItem(db, pageRows.map { $0["id"] as String })
+    let items = pageRows.map { row in
+      ItemSummary(row: row, representationTypes: typesByItem[row["id"] as String] ?? [])
+    }
     let next = rows.count > limit ? items.last.map { PageCursor(lastCopiedAt: $0.lastCopiedAt, id: $0.id) } : nil
     return LibraryPage(items: items, next: next)
   }

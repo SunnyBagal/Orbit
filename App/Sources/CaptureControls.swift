@@ -166,6 +166,13 @@ final class CaptureControls: NSObject {
     rebuildNotchIndicators()
   }
 
+  /// After a Space change: an indicator the window server pinned to another Space is rebuilt
+  /// (a fresh `.canJoinAllSpaces` window joins every Space again).
+  func repairSpaces() {
+    guard indicatorWindows.contains(where: { $0.isVisible && !$0.isOnActiveSpace }) else { return }
+    rebuildNotchIndicators()
+  }
+
   private func rebuildNotchIndicators() {
     indicatorWindows.forEach { $0.orderOut(nil) }
     indicatorWindows.removeAll()
@@ -199,9 +206,7 @@ final class CaptureControls: NSObject {
     panel.backgroundColor = .clear
     panel.ignoresMouseEvents = true
     panel.level = .statusBar
-    panel.collectionBehavior = [
-      .canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications, .stationary, .ignoresCycle,
-    ]
+    panel.collectionBehavior = OrbitPanel.persistentSpaces
     panel.hidesOnDeactivate = false
     panel.isMovable = false
 
