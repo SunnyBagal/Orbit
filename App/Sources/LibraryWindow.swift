@@ -303,13 +303,17 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     let parts = command.split(separator: ":", maxSplits: 1).map(String.init)
     switch (parts.first ?? "", parts.count > 1 ? parts[1] : "") {
     case ("design", let raw):
-      if let design = LibraryDesign(rawValue: raw.uppercased()) { LibraryTheme.select(design) }
-    case ("settings", _):
+      // In memory only: a bench instance shares the bundle's defaults with the real app.
+      if let design = LibraryDesign(rawValue: raw.uppercased()) { LibraryTheme.select(design, persist: false) }
+    case ("settings", let tab):
+      if tab == "appearance" { OrbitSettingsViewController.lastSelectedTab = .appearance }
       model?.openSettingsSection()
     case ("library", _):
       model?.selectScope(.all)
     case ("select", let kind):
       viewController?.benchSelectFirst(images: kind == "image")
+    case ("backdrop", let state):
+      viewController?.benchForceBackdrop(state == "on" ? true : state == "off" ? false : nil)
     case ("zoom", let factor):
       viewController?.benchZoom(CGFloat(Double(factor) ?? 1))
     default:
@@ -419,6 +423,8 @@ final class LibraryViewModel {
   var selectedID: ItemID?
   var selectedTextPreview: String?
   var selectedImagePreview: CGImage?
+  /// The selected image's original, oriented size (from ImageIO properties; never a full decode).
+  var selectedImagePixelSize: CGSize = .zero
   var isLoadingPage = false
   var isLoadingMore = false
   var isLoadingDetail = false
@@ -436,6 +442,15 @@ final class LibraryViewModel {
     cache.countLimit = 24
     return cache
   }()
+  /// Original sizes of recently previewed images, so a cached preview still zooms to true pixels.
+  private var imagePixelSizes: [ItemID: CGSize] = [:]
+  /// One slot: the zoom-sized decode for the selected image. Never cached; replaced or dropped
+  /// on the next request, selection change or close.
+  private var resolutionTask: Task<Void, Never>?
+  /// Largest decode the zoom view may ask for. Past this, 100% shows a slightly soft copy rather
+  /// than holding a full-size original (a 6000 x 4000 photo would be ~96 MB resident).
+  static let maxZoomDecodePixels = 2_880
+
   private let imagePreviewCache: NSCache<NSString, CGImage> = {
     let cache = NSCache<NSString, CGImage>()
     cache.countLimit = 6
@@ -691,6 +706,7 @@ final class LibraryViewModel {
         selectedID = item.id
         selectedTextPreview = nil
         selectedImagePreview = cached
+        selectedImagePixelSize = imagePixelSizes[item.id] ?? CGSize(width: cached.width, height: cached.height)
         return true
       }
     } else if let cached = textPreviewCache.object(forKey: key) {
@@ -717,12 +733,11 @@ final class LibraryViewModel {
     let isImage = item.panel == .images
     detailTask = Task { [weak self] in
       if isImage {
-        let cgImage: CGImage? = await Task.detached(priority: .userInitiated) {
+        let decoded: (CGImage, CGSize)? = await Task.detached(priority: .userInitiated) {
           // Decode from the payload file: the multi-MB original is never loaded into memory.
-          guard let source = try? store.previewSource(id) else { return nil }
-          if let url = source.imageURL { return Self.downsampleImage(at: url, maxPixelSize: 1_200) }
-          return source.imageData.flatMap { Self.downsampleImage($0, maxPixelSize: 1_200) }
+          Self.decodeImage(store: store, id: id, maxPixelSize: 1_200)
         }.value
+        let cgImage = decoded?.0
         guard !Task.isCancelled, let self else { return }
         if !atomicSwapOnLoad, self.selectedID != id { return }
         isLoadingDetail = false
@@ -731,6 +746,10 @@ final class LibraryViewModel {
         if let cgImage {
           imagePreviewCache.setObject(cgImage, forKey: key, cost: cgImage.width * cgImage.height * 4)
           selectedImagePreview = cgImage
+          let size = decoded?.1 ?? CGSize(width: cgImage.width, height: cgImage.height)
+          selectedImagePixelSize = size
+          if imagePixelSizes.count > 64 { imagePixelSizes.removeAll() }
+          imagePixelSizes[id] = size
         } else {
           selectedImagePreview = nil
         }
@@ -1024,6 +1043,9 @@ final class LibraryViewModel {
     thumbnailCache.removeAllObjects()
     textPreviewCache.removeAllObjects()
     imagePreviewCache.removeAllObjects()
+    imagePixelSizes.removeAll()
+    resolutionTask?.cancel()
+    resolutionTask = nil
     appInfos.removeAll()
     items.removeAll()
     selectedTextPreview = nil
@@ -1105,6 +1127,50 @@ final class LibraryViewModel {
       ] as CFDictionary
       return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
     }
+  }
+
+  /// Decodes the selected image at the size the zoom view asks for (capped), off the main thread.
+  /// Only the newest request survives; `completion` runs on the main actor and only while the
+  /// same item is still selected, so a stale decode never lands on a newer selection.
+  func decodeSelectedImage(maxPixelSize: Int, completion: @escaping @MainActor (ItemID, CGImage) -> Void) {
+    resolutionTask?.cancel()
+    guard let id = selectedID else { return }
+    let store = self.store
+    let pixels = max(64, min(maxPixelSize, Self.maxZoomDecodePixels))
+    resolutionTask = Task { [weak self] in
+      let decoded = await Task.detached(priority: .userInitiated) {
+        Self.decodeImage(store: store, id: id, maxPixelSize: pixels)
+      }.value
+      guard !Task.isCancelled, let self, self.selectedID == id, let image = decoded?.0 else { return }
+      completion(id, image)
+    }
+  }
+
+  func cancelImageResolution() {
+    resolutionTask?.cancel()
+    resolutionTask = nil
+  }
+
+  /// Downsampled image plus the original's oriented pixel size, read from ImageIO properties.
+  private nonisolated static func decodeImage(store: ClipStore, id: ItemID, maxPixelSize: Int) -> (CGImage, CGSize)? {
+    guard let preview = try? store.previewSource(id) else { return nil }
+    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+    let source: CGImageSource?
+    if let url = preview.imageURL {
+      source = CGImageSourceCreateWithURL(url as CFURL, uncached)
+    } else if let data = preview.imageData {
+      source = CGImageSourceCreateWithData(data as CFData, uncached)
+    } else {
+      source = nil
+    }
+    guard let source, let image = downsampleImage(source, maxPixelSize: maxPixelSize) else { return nil }
+    var size = CGSize(width: image.width, height: image.height)
+    if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+       let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int {
+      let orientation = props[kCGImagePropertyOrientation] as? Int ?? 1
+      size = (5...8).contains(orientation) ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
+    }
+    return (image, size)
   }
 
   private nonisolated static func downsampleImage(at url: URL, maxPixelSize: Int) -> CGImage? {
@@ -2072,7 +2138,8 @@ private final class FeedClipCellView: NSTableCellView {
     let time = item.lastCopiedAt.formatted(date: .omitted, time: .shortened)
     timeLabel.stringValue = time
 
-    let titleText = isImageItem ? item.title : item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+    // One line: a multi-line clip shows its words joined, never a tall label that pushes the row.
+    let titleText = isImageItem ? item.title : item.title.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     titleLabel.stringValue = titleText
 
     thumbView.isHidden = !isImageItem
@@ -2179,7 +2246,8 @@ private final class FeedClipCellView: NSTableCellView {
     rowHighlight.frame = NSRect(x: 4, y: 2, width: max(0, right - 4), height: max(0, h - 4))
     selectionBar.frame = NSRect(x: 4, y: 12, width: 2, height: max(12, h - 24))
 
-    let titleH = ceil(titleLabel.fittingSize.height)
+    let titleFont = titleLabel.font ?? .systemFont(ofSize: LibraryTokens.type.body)
+    let titleH = ceil(titleFont.ascender - titleFont.descender + titleFont.leading) + 1
     let metaH: CGFloat = 15
     let blockH = titleH + 3 + metaH
     let titleY = floor((h - blockH) / 2)
@@ -2381,7 +2449,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let previewHeaderLine = FlippedLayerView(fill: LibraryPalette.border)
   private let previewTextScroll = NSScrollView()
   private let previewTextView = NSTextView(usingTextLayoutManager: false)
-  private let previewImageView = CGImageLayerView(gravity: .resizeAspect, cornerRadius: LibraryTokens.radii.small)
+  private let previewImageView = ZoomableImageView()
+  private var shownImageItemID: ItemID?
   private let previewSpinner = NSProgressIndicator()
   private let previewFooterLine = FlippedLayerView(fill: LibraryPalette.border)
   private let previewFooter = FlippedLayerView(fill: LibraryPalette.previewFooter)
@@ -2474,7 +2543,19 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     updateBackdropActivity()
   }
 
+  /// Bench-only override so backdrop cost can be measured without activating the app.
+  private var benchBackdropOverride: Bool?
+
+  func benchForceBackdrop(_ on: Bool?) {
+    benchBackdropOverride = on
+    updateBackdropActivity()
+  }
+
   private func updateBackdropActivity() {
+    if let benchBackdropOverride {
+      backdrop.setActive(benchBackdropOverride)
+      return
+    }
     guard let window = view.window else {
       backdrop.setActive(false)
       return
@@ -2654,6 +2735,15 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     previewTextScroll.documentView = previewTextView
     previewCard.addSubview(previewTextScroll)
 
+    previewImageView.cornerRadius = LibraryTokens.radii.small
+    previewImageView.onNeedsResolution = { [weak self] pixels in
+      guard let self else { return }
+      // Zoom in: decode bigger (capped). Back to fit: decode smaller, which retires the big copy.
+      self.model.decodeSelectedImage(maxPixelSize: pixels) { [weak self] id, image in
+        guard let self, self.shownImageItemID == id else { return }
+        self.previewImageView.setImage(image, pixelSize: self.model.selectedImagePixelSize)
+      }
+    }
     previewCard.addSubview(previewImageView)
 
     previewSpinner.style = .spinning
@@ -3038,7 +3128,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       previewHeaderLine.isHidden = true
       previewTextScroll.isHidden = true
       previewImageView.isHidden = true
-      previewImageView.setImage(nil)
+      clearZoomImage()
       previewSpinner.stopAnimation(nil)
       previewFooterLine.isHidden = true
       previewFooter.isHidden = true
@@ -3077,7 +3167,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     if model.isLoadingDetail && model.selectedTextPreview == nil && model.selectedImagePreview == nil {
       previewTextScroll.isHidden = true
       previewImageView.isHidden = true
-      previewImageView.setImage(nil)
+      clearZoomImage()
       previewSpinner.startAnimation(nil)
     } else if isImage {
       previewTextScroll.isHidden = true
@@ -3085,19 +3175,26 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       if let cgImage = model.selectedImagePreview {
         previewSpinner.stopAnimation(nil)
         previewImageView.isHidden = false
-        previewImageView.setImage(cgImage)
-        if shouldSubtleTransition {
+        let isNewItem = shownImageItemID != item.id
+        if isNewItem {
+          // A new selection always opens at fit, even when it has the same size as the last one.
+          model.cancelImageResolution()
+          previewImageView.setImage(cgImage, pixelSize: model.selectedImagePixelSize)
+          previewImageView.resetToFit()
+          shownImageItemID = item.id
+        }
+        if isNewItem, shouldSubtleTransition {
           OrbitMotion.animateEntrance(previewImageView.layer, fromOpacity: 0.6, duration: 0.12, timing: OrbitMotion.easeOut)
         }
       } else {
         previewImageView.isHidden = true
-        previewImageView.setImage(nil)
+        clearZoomImage()
         previewSpinner.startAnimation(nil)
       }
     } else {
       previewSpinner.stopAnimation(nil)
       previewImageView.isHidden = true
-      previewImageView.setImage(nil)
+      clearZoomImage()
       previewTextScroll.isHidden = false
       let text = model.selectedTextPreview ?? item.title
       let t = LibraryTokens.type
@@ -3577,8 +3674,15 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   // MARK: - Bench-only driving (screenshots of synthetic data; see `LibraryWindow.benchDrive`)
 
-  func benchZoom(_ factor: CGFloat) {
-    // Wired to the zoomable image view once it lands (Codex, `ZoomableImageView`).
+  /// Drops the shown image and any pending zoom decode, so nothing image-sized stays resident.
+  private func clearZoomImage() {
+    model.cancelImageResolution()
+    previewImageView.setImage(nil, pixelSize: .zero)
+    shownImageItemID = nil
+  }
+
+  func benchZoom(_ steps: CGFloat) {
+    for _ in 0..<max(0, Int(steps)) { _ = previewImageView.accessibilityPerformIncrement() }
   }
 
   func benchSelectFirst(images: Bool) {
@@ -3608,7 +3712,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     feedRows.removeAll()
     backdrop.removeFromSuperview()
-    previewImageView.setImage(nil)
+    previewImageView.onNeedsResolution = nil
+    clearZoomImage()
     previewAppIcon.setImage(nil)
     previewTextView.string = ""
     sidebarDoc.subviews.forEach { $0.removeFromSuperview() }
