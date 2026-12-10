@@ -22,6 +22,9 @@ final class AppPresence {
   private(set) var policy: NSApplication.ActivationPolicy = .accessory
   private var closeObservers: [ObjectIdentifier: NSObjectProtocol] = [:]
   private var previousApp: NSRunningApplication?
+  /// The app focus was last handed back to. Reopening right after ⌘W can find Orbit still
+  /// frontmost (the hand-back is asynchronous); the next close then returns there again.
+  private var lastReturnedTo: NSRunningApplication?
 
   var openWindowCount: Int { closeObservers.count }
 
@@ -29,7 +32,8 @@ final class AppPresence {
   /// `frontmost` is the app the user is in now; focus goes back to it when Orbit is done.
   func willOpenWindow(frontmost: NSRunningApplication?) {
     if policy != .regular, closeObservers.isEmpty {
-      previousApp = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
+      let isOrbit = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+      previousApp = isOrbit || frontmost == nil ? lastReturnedTo : frontmost
     }
     set(.regular)
   }
@@ -49,6 +53,19 @@ final class AppPresence {
     }
   }
 
+  /// The order every app-window entry point uses: policy first, then show, then track the window
+  /// and bring it forward. `activation` is nil in a bench off-screen run, which never fronts anything.
+  func openWindow(
+    frontmost: NSRunningApplication?,
+    activation: AppActivation?,
+    show: () -> NSWindow?
+  ) {
+    willOpenWindow(frontmost: frontmost)
+    let window = show()
+    didOpenWindow(window)
+    activation?.bringForward(window)
+  }
+
   private func windowWillClose(_ key: ObjectIdentifier) {
     if let observer = closeObservers.removeValue(forKey: key) {
       NotificationCenter.default.removeObserver(observer)
@@ -64,6 +81,7 @@ final class AppPresence {
     set(.accessory)
     let previous = previousApp
     previousApp = nil
+    lastReturnedTo = previous
     returnFocus(previous)
   }
 
@@ -74,15 +92,18 @@ final class AppPresence {
   }
 
   /// The real effects, for the app delegate.
-  static func applyToApp(_ policy: NSApplication.ActivationPolicy, menu: NSMenu) {
+  /// Returns whether AppKit accepted the policy.
+  @discardableResult
+  static func applyToApp(_ policy: NSApplication.ActivationPolicy, menu: NSMenu) -> Bool {
     if policy == .regular {
       NSApp.mainMenu = menu
       NSApp.windowsMenu = menu.item(withTitle: "Window")?.submenu
     }
-    NSApp.setActivationPolicy(policy)
+    let accepted = NSApp.setActivationPolicy(policy)
     // Menu-bar only again: no main menu, exactly as before the Library opened. The notch panels'
     // own key handling (⌘1–9, ⌘P, ⌘Y, ⌘⌫) then never meets a menu key equivalent.
     if policy == .accessory { NSApp.mainMenu = nil }
+    return accepted
   }
 
   static func returnFocusToApp(_ previous: NSRunningApplication?) {
@@ -90,6 +111,83 @@ final class AppPresence {
     guard NSApp.isActive, let previous, !previous.isTerminated else { return }
     NSApp.yieldActivation(to: previous)
     previous.activate(from: .current, options: [])
+  }
+}
+
+/// Brings a just-opened app window to the front and makes sure Orbit really became the active app.
+///
+/// Switching an accessory app to `.regular` and activating it in the same turn is unreliable: the
+/// cooperative `NSApp.activate()` can be refused (the request comes from the status-item menu while
+/// another app is active), which leaves the window behind the current app and Orbit missing from
+/// ⌘-Tab until the user clicks into it. So, in order:
+/// 1. now: order the window front regardless of activation, so it never opens behind;
+/// 2. next run-loop turn, once the policy switch has landed: activate, then make the window key;
+/// 3. after `retryDelay`: if Orbit still isn't active, activate forcibly and front the window again (once).
+@MainActor
+final class AppActivation {
+  struct Effects {
+    var isActive: () -> Bool
+    /// Cooperative activation (`NSApp.activate()`).
+    var activate: () -> Void
+    /// The fallback when the cooperative request was refused.
+    var forceActivate: () -> Void
+    /// `makeKeyAndOrderFront` (`key: true`) or `orderFrontRegardless` (`key: false`).
+    var front: (NSWindow, _ key: Bool) -> Void
+    var after: (TimeInterval, @escaping @MainActor () -> Void) -> Void
+    var log: (String) -> Void = { _ in }
+  }
+
+  static let retryDelay: TimeInterval = 0.25
+  private let effects: Effects
+  /// Bumped on every request, so an older request's pending steps stand down.
+  private var generation = 0
+
+  init(effects: Effects) { self.effects = effects }
+
+  func bringForward(_ window: NSWindow?) {
+    guard let window, window.isVisible else { return }
+    generation += 1
+    let request = generation
+    effects.front(window, false)
+    effects.after(0) { [weak self, weak window] in
+      guard let self, let window, request == generation, window.isVisible else { return }
+      effects.activate()
+      effects.front(window, true)
+      effects.after(Self.retryDelay) { [weak self, weak window] in
+        guard let self, let window, request == generation, window.isVisible else { return }
+        guard !effects.isActive() else {
+          effects.log("library activation: active")
+          return
+        }
+        effects.log("library activation: refused, retrying")
+        effects.forceActivate()
+        effects.front(window, true)
+        effects.after(Self.retryDelay) { [weak self] in
+          guard let self, request == generation else { return }
+          effects.log(effects.isActive() ? "library activation: active after retry" : "library activation: still inactive")
+        }
+      }
+    }
+  }
+
+  static func live(log: @escaping (String) -> Void) -> AppActivation {
+    AppActivation(effects: Effects(
+      isActive: { NSApp.isActive },
+      activate: { NSApp.activate() },
+      forceActivate: {
+        NSRunningApplication.current.activate(options: [.activateAllWindows])
+        // Deprecated since macOS 14, but still honoured when the cooperative request is refused.
+        NSApp.activate(ignoringOtherApps: true)
+      },
+      front: { window, key in
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        if key { window.makeKeyAndOrderFront(nil) } else { window.orderFrontRegardless() }
+      },
+      after: { delay, block in
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { block() } }
+      },
+      log: log
+    ))
   }
 }
 
