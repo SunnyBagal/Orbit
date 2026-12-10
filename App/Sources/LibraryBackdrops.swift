@@ -130,6 +130,8 @@ class BaseLibraryBackdropView: NSView, LibraryBackdrop {
 
   private var lastLaidOutSize: CGSize = .zero
   private var hadWindow = false
+  /// Size the attached animations were built for; nil when none are attached.
+  private var animatedSize: CGSize?
 
   override var isFlipped: Bool { true }
   override var wantsUpdateLayer: Bool { true }
@@ -174,7 +176,7 @@ class BaseLibraryBackdropView: NSView, LibraryBackdrop {
       syncAnimationState()
     } else if hadWindow {
       // Detached after being hosted in a window: stop animations so nothing runs offscreen.
-      removeAllBackdropAnimations()
+      removeAnimations()
     }
   }
 
@@ -235,23 +237,45 @@ class BaseLibraryBackdropView: NSView, LibraryBackdrop {
     refreshReduceMotion()
   }
 
+  /// Pausing freezes the layer clock in place (speed 0 + timeOffset) instead of removing the
+  /// animations: removal snapped every moon and light pool back to its rest pose each time the
+  /// app lost focus while the window stayed on screen, and resuming restarted from phase 0.
+  /// Animations are removed only for Reduce Motion and on detach.
   private func syncAnimationState() {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
+    guard let root = layer else { return }
 
-    guard isActive else {
-      layer?.speed = 0
-      removeAllBackdropAnimations()
+    if isReducedMotion {
+      removeAnimations()
+      root.speed = isActive ? 1 : 0
+      root.timeOffset = 0
+      root.beginTime = 0
       return
     }
-
-    layer?.speed = 1
-    if isReducedMotion {
-      removeAllBackdropAnimations()
-    } else if bounds.width > 0, bounds.height > 0 {
+    if bounds.width > 0, bounds.height > 0, animatedSize != bounds.size {
       installBackdropAnimations(for: bounds.size)
+      animatedSize = bounds.size
     }
+    if isActive {
+      guard root.speed == 0 else { return }
+      let pausedAt = root.timeOffset
+      root.speed = 1
+      root.timeOffset = 0
+      root.beginTime = 0
+      root.beginTime = root.convertTime(CACurrentMediaTime(), from: nil) - pausedAt
+    } else {
+      guard root.speed != 0 else { return }
+      let now = root.convertTime(CACurrentMediaTime(), from: nil)
+      root.speed = 0
+      root.timeOffset = now
+    }
+  }
+
+  private func removeAnimations() {
+    removeAllBackdropAnimations()
+    animatedSize = nil
   }
 }
 
@@ -370,6 +394,8 @@ final class OrbitBackdropView: BaseLibraryBackdropView {
         moon.cornerRadius = diameter / 2
         moon.shadowOffset = .zero
         moon.shadowRadius = spec.moonGlowRadius
+        // An explicit path keeps the glow from needing an offscreen alpha pass every frame.
+        moon.shadowPath = CGPath(ellipseIn: moon.bounds, transform: nil)
         layer?.addSublayer(moon)
         moonLayers.append(moon)
       } else {

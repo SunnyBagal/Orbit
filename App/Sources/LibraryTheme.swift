@@ -98,6 +98,30 @@ struct LibraryColors: @unchecked Sendable {
   let shadowOpacity: Float
 }
 
+extension LibraryColors {
+  /// Increase Contrast lifts secondary text, icons and hairlines toward full ink and makes the
+  /// focus border opaque; Reduce Transparency makes the translucent surfaces opaque, so the
+  /// animated backdrop no longer shows through the feed, preview and Settings cards.
+  func adjusted(increaseContrast: Bool, reduceTransparency: Bool) -> LibraryColors {
+    func opaque(_ c: NSColor) -> NSColor { reduceTransparency ? c.withAlphaComponent(1) : c }
+    func lift(_ c: NSColor, _ alpha: CGFloat) -> NSColor {
+      increaseContrast ? c.withAlphaComponent(max(c.alphaComponent, alpha)) : c
+    }
+    return LibraryColors(
+      canvas: canvas, sidebar: sidebar,
+      surface: opaque(surface), surfaceFooter: opaque(surfaceFooter), settingsCard: opaque(settingsCard),
+      inputFill: inputFill, controlFill: lift(controlFill, 0.12), controlFillHover: lift(controlFillHover, 0.18),
+      floating: floating,
+      border: lift(border, 0.28), borderStrong: lift(borderStrong, 0.40), borderFocus: lift(borderFocus, 1),
+      primaryText: primaryText, subtleText: lift(subtleText, 0.88), mutedText: lift(mutedText, 0.80),
+      sidebarText: lift(sidebarText, 0.88), sidebarIcon: lift(sidebarIcon, 0.80),
+      sidebarSelectedFill: lift(sidebarSelectedFill, 0.14), selectedFill: lift(selectedFill, 0.20),
+      hoverFill: hoverFill, accent: accent, accentFill: lift(accentFill, 0.24), accentFillHover: lift(accentFillHover, 0.32),
+      success: success, warning: warning, shadowOpacity: shadowOpacity
+    )
+  }
+}
+
 struct LibraryTheme: @unchecked Sendable {
   let design: LibraryDesign
   let isLight: Bool
@@ -150,11 +174,32 @@ struct LibraryTheme: @unchecked Sendable {
   }
 
   static func make(_ design: LibraryDesign) -> LibraryTheme {
-    switch design {
+    let base: LibraryTheme = switch design {
     case .graphite: graphite
     case .paper: paper
     case .slate: slate
     }
+    let workspace = NSWorkspace.shared
+    return base.adjusted(increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast,
+                         reduceTransparency: workspace.accessibilityDisplayShouldReduceTransparency)
+  }
+
+  /// System Settings → Accessibility → Display. The palette is custom, so AppKit's own
+  /// Increase Contrast / Reduce Transparency handling never reaches it.
+  func adjusted(increaseContrast: Bool, reduceTransparency: Bool) -> LibraryTheme {
+    guard increaseContrast || reduceTransparency else { return self }
+    return LibraryTheme(
+      design: design, isLight: isLight,
+      colors: colors.adjusted(increaseContrast: increaseContrast, reduceTransparency: reduceTransparency),
+      radii: radii, type: type, metrics: metrics, backdrop: backdrop, showsSelectionBar: showsSelectionBar
+    )
+  }
+
+  /// Rebuilds open Library/Settings windows when the display accessibility options change.
+  @MainActor
+  static func refreshForDisplayOptions() {
+    current = make(current.design)
+    NotificationCenter.default.post(name: LibraryDesign.didChangeNotification, object: nil)
   }
 
   // MARK: - A · Graphite

@@ -230,6 +230,9 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
       window.appearance = LibraryTheme.current.appearance
       window.backgroundColor = LibraryPalette.canvas
       window.contentMinSize = Self.minimumContentSize
+      // The views are built in code and rebuilt (sidebar rows, design switches), so let AppKit
+      // derive Tab order from geometry. Without it, Tab from the search field went nowhere.
+      window.autorecalculatesKeyViewLoop = true
       window.collectionBehavior.insert(.fullScreenPrimary)
       window.isReleasedWhenClosed = false
       window.delegate = self
@@ -267,9 +270,15 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   }
 
   private var designObserver: NSObjectProtocol?
+  private var displayOptionsObserver: NSObjectProtocol?
 
   private func observeDesignChanges() {
     guard designObserver == nil else { return }
+    displayOptionsObserver = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+    ) { _ in
+      MainActor.assumeIsolated { LibraryTheme.refreshForDisplayOptions() }
+    }
     designObserver = NotificationCenter.default.addObserver(
       forName: LibraryDesign.didChangeNotification, object: nil, queue: .main
     ) { [weak self] _ in
@@ -312,6 +321,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
       model?.selectScope(.all)
     case ("select", let kind):
       viewController?.benchSelectFirst(images: kind == "image")
+    case ("close", _):
+      close()
     case ("backdrop", let state):
       viewController?.benchForceBackdrop(state == "on" ? true : state == "off" ? false : nil)
     case ("zoom", let factor):
@@ -341,6 +352,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     }
     if let designObserver { NotificationCenter.default.removeObserver(designObserver) }
     designObserver = nil
+    if let displayOptionsObserver { NSWorkspace.shared.notificationCenter.removeObserver(displayOptionsObserver) }
+    displayOptionsObserver = nil
     viewController?.teardown()
     model?.teardown()
     window?.contentViewController = nil
@@ -1745,6 +1758,14 @@ private final class SidebarActivePillView: NSView {
 
 private final class SidebarNavButton: NSView {
   var onPress: (() -> Void)?
+  /// Up/Down arrow while focused: move the selection by one row (selection follows focus).
+  var onMove: ((Int) -> Void)?
+  /// The scope this row selects, so focus can return to it after the sidebar is rebuilt.
+  var scopeTarget: LibraryScope?
+  /// Roving Tab stop: the sidebar list is one Tab stop (its selected row), like a source list.
+  var isListTabStop = false
+  /// A standalone row (Settings) is a Tab stop under Full Keyboard Access, like a button.
+  var isButtonTabStop = false
   private let iconView = NSImageView()
   private let appIconLayer = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 3)
   private let titleField = NSTextField(labelWithString: "")
@@ -1811,6 +1832,34 @@ private final class SidebarNavButton: NSView {
 
   required init?(coder: NSCoder) { nil }
   override func updateLayer() { applyStyle(animated: false) }
+
+  // MARK: Keyboard
+
+  // A click selects without moving keyboard focus (and its ring) off the search field or feed.
+  override var acceptsFirstResponder: Bool {
+    let type = NSApp.currentEvent?.type
+    return type != .leftMouseDown && type != .rightMouseDown && type != .otherMouseDown
+  }
+  override var canBecomeKeyView: Bool {
+    isListTabStop || (isButtonTabStop && NSApp.isFullKeyboardAccessEnabled)
+  }
+  override var focusRingMaskBounds: NSRect { bounds }
+  override func drawFocusRingMask() {
+    let radius = LibraryTokens.radii.row
+    NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+  }
+
+  override func keyDown(with event: NSEvent) {
+    guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
+      return super.keyDown(with: event)
+    }
+    switch event.keyCode {
+    case 49, 36, 76: onPress?() // Space, Return, keypad Enter
+    case 125: onMove?(1)        // Down arrow
+    case 126: onMove?(-1)       // Up arrow
+    default: super.keyDown(with: event)
+    }
+  }
 
   // MARK: Accessibility
 
@@ -2540,6 +2589,15 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         MainActor.assumeIsolated { self?.updateBackdropActivity() }
       })
     }
+    // AppKit resets every scroll view to the system style when "Show scroll bars" changes; keep
+    // ours overlay so a legacy scroller never takes width from the feed or the preview text.
+    windowObservers.append(center.addObserver(forName: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        LibraryTokens.styleOverlayScroller(self.feedScroll)
+        LibraryTokens.styleOverlayScroller(self.previewTextScroll)
+      }
+    })
     updateBackdropActivity()
   }
 
@@ -2561,7 +2619,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       return
     }
     let visible = window.isVisible && window.occlusionState.contains(.visible) && !window.isMiniaturized
-    backdrop.setActive(visible && NSApp.isActive && !OrbitMotion.reduceMotion)
+    // Reduce Motion is the backdrop's own concern: it observes the setting live. Folding it in
+    // here left the backdrop paused after Reduce Motion was turned off until the next focus change.
+    backdrop.setActive(visible && NSApp.isActive)
   }
 
   // MARK: Setup
@@ -2917,6 +2977,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
 
   private func rebuildSidebar(animatedPill: Bool) {
+    // Rows are rebuilt on every change; keyboard focus on a row moves to its replacement.
+    let focusedRow = view.window?.firstResponder as? SidebarNavButton
+    let refocusTarget = focusedRow?.scopeTarget
+    let refocusSettings = focusedRow != nil && focusedRow?.scopeTarget == nil
     sidebarDoc.subviews.forEach { if $0 !== sidebarActivePill { $0.removeFromSuperview() } }
     if sidebarActivePill.superview !== sidebarDoc {
       sidebarDoc.addSubview(sidebarActivePill)
@@ -2935,6 +2999,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       row.frame = frame
       if model.activeSection == .library && model.scope == target { activeRect = frame }
       row.onPress = { [weak self] in self?.model.selectScope(target) }
+      row.scopeTarget = target
+      row.isListTabStop = model.activeSection == .library && model.scope == target
+      row.onMove = { [weak self, weak row] step in
+        guard let self, let row else { return }
+        self.moveSidebarSelection(from: row, by: step)
+      }
       sidebarDoc.addSubview(row)
       y += rowH + 2
     }
@@ -2948,6 +3018,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       y += 16
       let lbl = NSTextField(labelWithString: "")
       lbl.attributedStringValue = LibraryTokens.capsLabel(title)
+      lbl.setAccessibilityLabel(title) // spoken as a word, not the drawn capitals
       lbl.frame = NSRect(x: 10, y: y, width: w - 20, height: 14)
       sidebarDoc.addSubview(lbl)
       y += 22
@@ -3010,7 +3081,30 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     )
     settingsRow.frame = NSRect(x: insetX, y: 10, width: w, height: rowH)
     settingsRow.onPress = { [weak self] in self?.model.openSettingsSection() }
+    settingsRow.isButtonTabStop = true
     sidebarFooter.addSubview(settingsRow)
+
+    let rows = sidebarRows
+    if !rows.contains(where: \.isListTabStop) { rows.first?.isListTabStop = true }
+    if let refocusTarget, let row = rows.first(where: { $0.scopeTarget == refocusTarget }) {
+      view.window?.makeFirstResponder(row)
+      row.scrollToVisible(row.bounds)
+    } else if refocusSettings {
+      view.window?.makeFirstResponder(settingsRow)
+    }
+  }
+
+  private var sidebarRows: [SidebarNavButton] {
+    sidebarDoc.subviews.compactMap { $0 as? SidebarNavButton }.sorted { $0.frame.minY < $1.frame.minY }
+  }
+
+  private func moveSidebarSelection(from row: SidebarNavButton, by step: Int) {
+    let rows = sidebarRows
+    guard let index = rows.firstIndex(where: { $0 === row }) else { return }
+    let next = rows[min(max(index + step, 0), rows.count - 1)]
+    guard next !== row else { return }
+    view.window?.makeFirstResponder(next)
+    next.onPress?() // rebuilds the sidebar; focus follows to the new row for this scope
   }
 
   private func syncHeaderStats() {

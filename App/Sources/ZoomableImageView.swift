@@ -15,6 +15,9 @@ final class ZoomableImageView: NSView {
   private var lastBackingScale: CGFloat = 1
   private var resolutionTask: Task<Void, Never>?
   private var lastRequestedPixels = 0
+  /// The displayed bitmap is a larger replacement delivered for zoom, not the
+  /// owner's first downsample. Only such a bitmap is retired on return to fit.
+  private var holdsZoomDecode = false
   private struct Feedback: Equatable {
     let value: String
     let wanted: Int
@@ -109,6 +112,13 @@ final class ZoomableImageView: NSView {
     CATransaction.commit()
     scrollView.allowsMagnification = hasImage
     if hasImage, let image {
+      let newLongest = CGFloat(max(image.width, image.height))
+      let oldLongest = max(decodedSize.width, decodedSize.height)
+      if changedGeometry || newLongest < oldLongest {
+        holdsZoomDecode = false
+      } else if newLongest > oldLongest {
+        holdsZoomDecode = true
+      }
       originalSize = pixelSize
       decodedSize = CGSize(width: image.width, height: image.height)
       if changedGeometry {
@@ -119,6 +129,7 @@ final class ZoomableImageView: NSView {
     } else {
       originalSize = .zero
       decodedSize = .zero
+      holdsZoomDecode = false
       followsFit = true
       lastRequestedPixels = 0
       imageView.setFrameSize(.zero)
@@ -128,8 +139,12 @@ final class ZoomableImageView: NSView {
     scheduleFeedback()
   }
 
+  /// Also forgets the last request, so a new selection with the same dimensions (or a
+  /// decode the owner dropped as stale) can ask for the same pixel size again.
   func resetToFit() {
     followsFit = true
+    lastRequestedPixels = 0
+    feedback = nil
     needsLayout = true
     layoutSubtreeIfNeeded()
   }
@@ -157,7 +172,6 @@ final class ZoomableImageView: NSView {
     guard viewport.width > 0, viewport.height > 0 else { return }
     let fit = min(actualMagnification, viewport.width / originalSize.width, viewport.height / originalSize.height)
     let previousZoom = scrollView.magnification * lastBackingScale / backingScale
-    if fit < scrollView.minMagnification { scrollView.minMagnification = fit }
     if scrollView.maxMagnification != actualMagnification * 8 {
       scrollView.maxMagnification = actualMagnification * 8
     }
@@ -323,9 +337,10 @@ final class ZoomableImageView: NSView {
       guard !Task.isCancelled, let self else { return }
       self.resolutionTask = nil
       NSAccessibility.post(element: self, notification: .valueChanged)
-      let originalPixels = Int(ceil(max(self.originalSize.width, self.originalSize.height)))
-      let retireOriginal = self.followsFit && next.decoded >= originalPixels && next.wanted < next.decoded
-      guard next.wanted > next.decoded || retireOriginal,
+      // Retire a zoom bitmap at fit whether or not the owner capped it below the original;
+      // a first downsample (or a small original delivered whole) is never re-decoded.
+      let retireZoomDecode = self.followsFit && self.holdsZoomDecode && next.wanted < next.decoded
+      guard next.wanted > next.decoded || retireZoomDecode,
             next.wanted != self.lastRequestedPixels, let callback = self.onNeedsResolution else { return }
       self.lastRequestedPixels = next.wanted
       callback(next.wanted)
