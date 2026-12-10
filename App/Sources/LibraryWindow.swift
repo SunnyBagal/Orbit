@@ -236,7 +236,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
 
   func refreshIfOpen() {
     guard window != nil else { return }
-    model?.reloadAll()
+    model?.scheduleRefresh()
   }
 
   func close() {
@@ -366,6 +366,7 @@ final class LibraryViewModel {
 
   private var pageTask: Task<Void, Never>?
   private var statsTask: Task<Void, Never>?
+  private var refreshTask: Task<Void, Never>?
   private var detailTask: Task<Void, Never>?
   private var hoverDebounceTask: Task<Void, Never>?
   private var searchDebounceTask: Task<Void, Never>?
@@ -445,6 +446,19 @@ final class LibraryViewModel {
     activeSection = section
   }
 
+  /// A capture, eviction or clear while the window is open. Coalesced, so a burst of copies
+  /// reloads once instead of re-running the stats scan and the page query per copy, and the
+  /// reload keeps as many rows as were loaded, so the list doesn't snap back to the first page.
+  func scheduleRefresh() {
+    refreshTask?.cancel()
+    refreshTask = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(300))
+      guard !Task.isCancelled, let self else { return }
+      loadStats()
+      loadFirstPage(keepingLoadedCount: true)
+    }
+  }
+
   func openSettingsSection() {
     settings.refreshRuleStatuses()
     settings.refreshLoginPreference()
@@ -478,16 +492,18 @@ final class LibraryViewModel {
     }
   }
 
-  func loadFirstPage() {
+  func loadFirstPage(keepingLoadedCount: Bool = false) {
     pageTask?.cancel()
     isLoadingPage = true
     isLoadingMore = false
     onChange?(.feed)
     let filter = LibraryFilter(scope: scope, query: query)
     let store = self.store
+    // libraryPage clamps to 200 rows; beyond that the reload keeps the first 200.
+    let limit = keepingLoadedCount ? min(max(50, items.count), 200) : 50
     pageTask = Task { [weak self] in
       let loaded: LibraryPage? = await Task.detached(priority: .userInitiated) {
-        try? store.libraryPage(filter: filter, after: nil, limit: 50)
+        try? store.libraryPage(filter: filter, after: nil, limit: limit)
       }.value
       guard !Task.isCancelled, let self else { return }
       isLoadingPage = false
@@ -622,8 +638,10 @@ final class LibraryViewModel {
     detailTask = Task { [weak self] in
       if isImage {
         let cgImage: CGImage? = await Task.detached(priority: .userInitiated) {
-          guard let exportable = try? store.exportableImage(for: id) else { return nil }
-          return Self.downsampleImage(exportable.data, maxPixelSize: 1_200)
+          // Decode from the payload file: the multi-MB original is never loaded into memory.
+          guard let source = try? store.previewSource(id) else { return nil }
+          if let url = source.imageURL { return Self.downsampleImage(at: url, maxPixelSize: 1_200) }
+          return source.imageData.flatMap { Self.downsampleImage($0, maxPixelSize: 1_200) }
         }.value
         guard !Task.isCancelled, let self else { return }
         if !atomicSwapOnLoad, self.selectedID != id { return }
@@ -641,8 +659,9 @@ final class LibraryViewModel {
         let fallbackTitle = item.title
         let resolved: String = await Task.detached(priority: .userInitiated) {
           autoreleasepool {
-            guard let representations = try? store.representations(id) else { return fallbackTitle }
-            return TextExtraction.previewText(from: representations, fallbackTitle: fallbackTitle, limit: 32_768)
+            guard let source = try? store.previewSource(id) else { return fallbackTitle }
+            return TextExtraction.previewText(
+              from: source.textRepresentations, fallbackTitle: fallbackTitle, limit: 32_768)
           }
         }.value
         guard !Task.isCancelled, let self else { return }
@@ -914,6 +933,7 @@ final class LibraryViewModel {
     onChange = nil
     pageTask?.cancel()
     statsTask?.cancel()
+    refreshTask?.cancel()
     detailTask?.cancel()
     hoverDebounceTask?.cancel()
     searchDebounceTask?.cancel()
@@ -1007,10 +1027,20 @@ final class LibraryViewModel {
     }
   }
 
+  private nonisolated static func downsampleImage(at url: URL, maxPixelSize: Int) -> CGImage? {
+    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, uncached) else { return nil }
+    return downsampleImage(source, maxPixelSize: maxPixelSize)
+  }
+
   private nonisolated static func downsampleImage(_ data: Data, maxPixelSize: Int) -> CGImage? {
+    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithData(data as CFData, uncached) else { return nil }
+    return downsampleImage(source, maxPixelSize: maxPixelSize)
+  }
+
+  private nonisolated static func downsampleImage(_ source: CGImageSource, maxPixelSize: Int) -> CGImage? {
     autoreleasepool {
-      let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
-      guard let source = CGImageSourceCreateWithData(data as CFData, uncached) else { return nil }
       let options = [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceCreateThumbnailWithTransform: true,

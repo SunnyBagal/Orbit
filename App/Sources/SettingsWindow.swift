@@ -521,8 +521,18 @@ final class OrbitSettingsViewController: NSViewController {
     case .filters:
       var appRows: [NSView] = [
         makeToggleRow("Ignore all apps except those listed", isOn: settings.values.ignoreAllAppsExceptListed, width: innerW) { [weak self] on in
-          self?.settings.values.ignoreAllAppsExceptListed = on
+          self?.toggleAllowListMode(on)
         },
+      ]
+      if settings.values.ignoreAllAppsExceptListed {
+        appRows.append(
+          makeWarningRow(
+            "Orbit captures only from the apps below. Copies from every other app are skipped.",
+            width: innerW
+          )
+        )
+      }
+      appRows.append(
         makeFilterBlock(
           placeholder: "App bundle identifier",
           entries: settings.values.ignoredApps,
@@ -538,8 +548,8 @@ final class OrbitSettingsViewController: NSViewController {
             self.settings.values.ignoredApps.remove(at: idx)
             self.rebuildTabContent()
           }
-        ),
-      ]
+        )
+      )
       let chooseAppRow = FlippedView(frame: NSRect(x: 0, y: 0, width: innerW, height: 28))
       let chooseBtn = OrbitPillButton(title: "Choose App…", fontSize: 12, weight: .medium, cornerRadius: 7)
       chooseBtn.frame = NSRect(x: innerW - 110, y: 0, width: 110, height: 26)
@@ -628,6 +638,60 @@ final class OrbitSettingsViewController: NSViewController {
     field.frame = NSRect(x: 8, y: 4, width: 76, height: 18)
     box.addSubview(field)
     return makeControlRow(title: title, control: box, width: width)
+  }
+
+  /// Allowlist mode turns the ignore list inside out: the listed apps become the only ones
+  /// captured. One stray click on a plain switch (with a list like Passwords and Keychain
+  /// Access) silently stopped all capture, so turning it on asks first and names the apps.
+  private func toggleAllowListMode(_ enable: Bool) {
+    guard enable else {
+      settings.values.ignoreAllAppsExceptListed = false
+      rebuildTabContent()
+      return
+    }
+    let apps = settings.values.ignoredApps
+    let alert = NSAlert()
+    if apps.isEmpty {
+      alert.messageText = "Add apps to the list first"
+      alert.informativeText = "With no apps listed, Orbit would capture nothing."
+      alert.addButton(withTitle: "OK")
+      alert.runModal()
+      rebuildTabContent()
+      return
+    }
+    alert.messageText = "Capture only from the listed apps?"
+    alert.informativeText = "Orbit will skip every copy except those made in:\n\n"
+      + apps.joined(separator: "\n")
+      + "\n\nTo skip only these apps instead, leave this off."
+    alert.alertStyle = .warning
+    alert.addButton(withTitle: "Cancel")
+    alert.addButton(withTitle: "Capture Only These Apps")
+    if alert.runModal() == .alertSecondButtonReturn {
+      settings.values.ignoreAllAppsExceptListed = true
+    }
+    rebuildTabContent()
+  }
+
+  private func makeWarningRow(_ text: String, width: CGFloat) -> NSView {
+    let amber = NSColor(srgbRed: 0.98, green: 0.72, blue: 0.25, alpha: 1)
+    let row = FlippedView(frame: NSRect(x: 0, y: 0, width: width, height: 20))
+    let icon = NSImageView()
+    let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+    icon.image = NSImage(systemSymbolName: "exclamationmark.triangle.fill", accessibilityDescription: nil)?
+      .withSymbolConfiguration(config)
+    icon.contentTintColor = amber
+    icon.frame = NSRect(x: 0, y: 2, width: 14, height: 14)
+    let label = NSTextField(wrappingLabelWithString: text)
+    label.font = .systemFont(ofSize: 11.5, weight: .medium)
+    label.textColor = amber
+    let labelWidth = max(0, width - 20)
+    let measured = label.sizeThatFits(NSSize(width: labelWidth, height: .greatestFiniteMagnitude))
+    let rowHeight = max(18, ceil(measured.height) + 2)
+    label.frame = NSRect(x: 20, y: 1, width: labelWidth, height: rowHeight - 2)
+    row.frame.size.height = rowHeight
+    row.addSubview(icon)
+    row.addSubview(label)
+    return row
   }
 
   private func makeNoticeRow(_ text: String, width: CGFloat) -> NSView {

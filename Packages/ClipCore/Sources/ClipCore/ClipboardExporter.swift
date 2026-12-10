@@ -64,17 +64,30 @@ public enum ClipboardExporter {
 
   /// Ensures `directory` exists with owner-only `0700` permissions, a `.metadata_never_index`
   /// marker (`0600`) to opt out of Spotlight indexing, and Time Machine backup exclusion.
+  ///
+  /// The folder itself must be a real directory owned by the current user: a symlink or a
+  /// folder owned by someone else is refused, so Orbit never re-permissions or writes
+  /// clipboard text through a link it doesn't own. Permissions and the marker are set
+  /// through a no-follow descriptor, so the checked folder is the one that gets changed.
   public static func prepareSecureTextDirectory(_ directory: URL) throws {
-    let fm = FileManager.default
-    try fm.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+    try FileManager.default.createDirectory(
+      at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
 
-    let neverIndex = directory.appendingPathComponent(".metadata_never_index")
-    if !fm.fileExists(atPath: neverIndex.path) {
-      fm.createFile(atPath: neverIndex.path, contents: Data(), attributes: [.posixPermissions: 0o600])
-    } else {
-      try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: neverIndex.path)
+    let dirFD = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard dirFD >= 0 else {
+      throw errno == ELOOP || errno == ENOTDIR ? ExportError.invalidDestination : ExportError.writeFailed(errno)
     }
+    defer { _ = close(dirFD) }
+    var info = stat()
+    guard fstat(dirFD, &info) == 0 else { throw ExportError.writeFailed(errno) }
+    guard info.st_uid == getuid() else { throw ExportError.invalidDestination }
+    guard fchmod(dirFD, 0o700) == 0 else { throw ExportError.writeFailed(errno) }
+
+    let markerFD = openat(dirFD, ".metadata_never_index", O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    guard markerFD >= 0 else { throw ExportError.writeFailed(errno) }
+    let markerChmod = fchmod(markerFD, 0o600)
+    _ = close(markerFD)
+    guard markerChmod == 0 else { throw ExportError.writeFailed(errno) }
 
     var mutableDir = directory
     var values = URLResourceValues()
@@ -103,8 +116,7 @@ public enum ClipboardExporter {
     let secureDir = ownedSecureDirectory(for: directory)
     try prepareSecureTextDirectory(secureDir)
     let stem = "\(sanitizePrefix(prefix))-\(filenameTimestamp(for: itemDate))"
-    let destination = uniqueFileURL(in: secureDir, stem: stem, extension: "txt")
-    return try exportSecureText(text, to: destination)
+    return try writeNewFile(Data(text.utf8), in: secureDir, stem: stem, extension: "txt", permissions: 0o600)
   }
 
   /// Bulk-exports a list of items into one `0600` owner-only `.txt` document inside
@@ -130,8 +142,7 @@ public enum ClipboardExporter {
     }
     let body = sections.joined(separator: "\n\n---\n\n") + (sections.isEmpty ? "" : "\n")
     let stem = "Orbit-\(sanitizePrefix(label))-\(filenameTimestamp(for: now))"
-    let destination = uniqueFileURL(in: secureDir, stem: stem, extension: "txt")
-    return try exportSecureText(body, to: destination)
+    return try writeNewFile(Data(body.utf8), in: secureDir, stem: stem, extension: "txt", permissions: 0o600)
   }
 
   /// Writes an exported image atomically to `destinationURL`.
@@ -150,27 +161,26 @@ public enum ClipboardExporter {
   ) throws -> URL {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let stem = "Orbit Image \(filenameTimestamp(for: itemDate))"
-    let destination = uniqueFileURL(in: directory, stem: stem, extension: image.fileExtension)
-    return try exportImage(image, to: destination)
+    return try writeNewFile(image.data, in: directory, stem: stem, extension: image.fileExtension, permissions: 0o644)
   }
 
-  /// Generates a non-colliding file URL (`<stem>.<ext>`, `<stem>-2.<ext>`, ...).
-  static func uniqueFileURL(in directory: URL, stem: String, extension ext: String) -> URL {
-    let fm = FileManager.default
-    var candidate = directory.appendingPathComponent("\(stem).\(ext)")
-    var suffix = 2
-    while fm.fileExists(atPath: candidate.path) {
-      candidate = directory.appendingPathComponent("\(stem)-\(suffix).\(ext)")
-      suffix += 1
-    }
-    return candidate
+  /// Candidate names for an auto-named export: `<stem>.<ext>`, `<stem>-2.<ext>`, ...
+  static func candidateFileURL(in directory: URL, stem: String, extension ext: String, attempt: Int) -> URL {
+    directory.appendingPathComponent(attempt <= 1 ? "\(stem).\(ext)" : "\(stem)-\(attempt).\(ext)")
   }
 
-  private static func filenameTimestamp(for date: Date) -> String {
+  private static let maxNameAttempts = 10_000
+
+  // `en_US_POSIX` fixed-format formatter; DateFormatter is thread-safe on macOS 10.9+.
+  private static let timestampFormatter: DateFormatter = {
     let formatter = DateFormatter()
     formatter.locale = Locale(identifier: "en_US_POSIX")
     formatter.dateFormat = "yyyy-MM-dd-HHmmss"
-    return formatter.string(from: date)
+    return formatter
+  }()
+
+  private static func filenameTimestamp(for date: Date) -> String {
+    timestampFormatter.string(from: date)
   }
 
   private static func sanitizePrefix(_ raw: String) -> String {
@@ -182,22 +192,48 @@ public enum ClipboardExporter {
     return collapsed.isEmpty ? "Orbit" : String(collapsed.prefix(40))
   }
 
+  /// Writes `data` to a fresh, auto-named file in `directory` and never replaces an existing
+  /// file: the rename is exclusive (`RENAME_EXCL`), so a file that appears between choosing a
+  /// name and publishing it makes Orbit pick the next name instead of overwriting it.
+  private static func writeNewFile(
+    _ data: Data, in directory: URL, stem: String, extension ext: String, permissions: mode_t
+  ) throws -> URL {
+    let tempURL = try writeTemporaryFile(data, in: directory, permissions: permissions)
+    var committed = false
+    defer { if !committed { _ = unlink(tempURL.path) } }
+    for attempt in 1...maxNameAttempts {
+      let candidate = candidateFileURL(in: directory, stem: stem, extension: ext, attempt: attempt)
+      if renamex_np(tempURL.path, candidate.path, UInt32(RENAME_EXCL)) == 0 {
+        committed = true
+        return candidate
+      }
+      guard errno == EEXIST else { throw ExportError.writeFailed(errno) }
+    }
+    throw ExportError.writeFailed(EEXIST)
+  }
+
+  /// Writes `data` atomically to a path the user picked in a save panel (which already
+  /// confirmed any replacement), so here an existing file is replaced.
   private static func writeAtomically(_ data: Data, to destinationURL: URL, permissions: mode_t) throws {
     let parent = destinationURL.deletingLastPathComponent()
     guard !parent.path.isEmpty else { throw ExportError.invalidDestination }
-    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-
-    let tempURL = parent.appendingPathComponent(".orbit-export-\(UUID().uuidString).tmp")
-    let fd = open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, permissions)
-    guard fd >= 0 else { throw ExportError.writeFailed(errno) }
-
+    let tempURL = try writeTemporaryFile(data, in: parent, permissions: permissions)
     var committed = false
-    defer {
-      if !committed {
-        _ = unlink(tempURL.path)
-      }
+    defer { if !committed { _ = unlink(tempURL.path) } }
+    if rename(tempURL.path, destinationURL.path) != 0 {
+      throw ExportError.writeFailed(errno)
     }
+    committed = true
+  }
 
+  /// Creates a hidden temporary file with `O_EXCL` (never follows or reuses an existing
+  /// path), writes all of `data`, and sets `permissions` before anything can read it.
+  private static func writeTemporaryFile(_ data: Data, in directory: URL, permissions: mode_t) throws -> URL {
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let tempURL = directory.appendingPathComponent(".orbit-export-\(UUID().uuidString).tmp")
+    let fd = open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, permissions)
+    guard fd >= 0 else { throw ExportError.writeFailed(errno) }
+    var closed = false
     do {
       try data.withUnsafeBytes { rawBuffer in
         guard let base = rawBuffer.baseAddress else { return }
@@ -213,20 +249,15 @@ public enum ClipboardExporter {
           remaining -= written
         }
       }
-      if fchmod(fd, permissions) != 0 {
-        throw ExportError.writeFailed(errno)
-      }
-      if close(fd) != 0 {
-        throw ExportError.writeFailed(errno)
-      }
+      if fchmod(fd, permissions) != 0 { throw ExportError.writeFailed(errno) }
+      // close() releases the descriptor even when it reports an error: never close it twice.
+      closed = true
+      if close(fd) != 0 { throw ExportError.writeFailed(errno) }
     } catch {
-      _ = close(fd)
+      if !closed { _ = close(fd) }
+      _ = unlink(tempURL.path)
       throw error
     }
-
-    if rename(tempURL.path, destinationURL.path) != 0 {
-      throw ExportError.writeFailed(errno)
-    }
-    committed = true
+    return tempURL
   }
 }

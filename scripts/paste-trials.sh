@@ -23,7 +23,8 @@ trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 if ! xcrun swiftc -swift-version 6 -module-cache-path "$SCRATCH/modules" \
-    "$HERE/paste-trials.swift" "$HERE/paste-trial-types.swift" -o "$SCRATCH/runner" > /dev/null 2>&1; then
+    "$HERE/paste-trials.swift" "$HERE/paste-trial-types.swift" \
+    "$HERE/paste-key-code.swift" "$HERE/../Packages/ClipCore/Sources/ClipCore/PasteKeyCode.swift" -o "$SCRATCH/runner" > /dev/null 2>&1; then
   printf 'Abort: could not build the trial runner.\n' >> "$LOG"
   exit 1
 fi

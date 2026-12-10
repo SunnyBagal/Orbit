@@ -70,6 +70,17 @@ final class CaptureService {
         } else {
           outcome = try store.ingest(snapshot, polled: polled)
         }
+        // Why a copy was not stored: the reason (and, for app rules, the app's bundle ID), never
+        // content. Persisted at notice level so a silent capture stop can be diagnosed later.
+        if case .skipped(let reason)? = outcome {
+          switch reason {
+          case .ignoredApp:
+            let app = polled.context.frontmostAppBundleID ?? "unknown"
+            captureLog.notice("skipped reason=ignoredApp app=\(app, privacy: .public)")
+          default:
+            captureLog.notice("skipped reason=\(reason.rawValue, privacy: .public)")
+          }
+        }
         if PasteboardReadTimingPolicy.shouldLog(outcome: outcome),
            let live = snapshot as? LivePasteboardSnapshot {
           for timing in live.drainReadTimings() {
