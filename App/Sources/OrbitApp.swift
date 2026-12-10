@@ -44,13 +44,21 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private lazy var presence = AppPresence(
     apply: { [weak self] policy in
       guard let self, !LibraryWindow.benchOffscreen else { return }
-      AppPresence.applyToApp(policy, menu: mainMenu.menu)
+      let accepted = AppPresence.applyToApp(policy, menu: mainMenu.menu)
+      log.notice("""
+        activation policy \(policy.rawValue, privacy: .public): accepted \(accepted, privacy: .public), \
+        now \(NSRunningApplication.current.activationPolicy.rawValue, privacy: .public)
+        """)
     },
     returnFocus: { previous in
       guard !LibraryWindow.benchOffscreen else { return }
       AppPresence.returnFocusToApp(previous)
     }
   )
+  /// Fronts the Library and checks Orbit really became active (one forced retry if not).
+  private lazy var activation = AppActivation.live { [log] message in
+    log.notice("\(message, privacy: .public)")
+  }
   private lazy var hover = HoverInteraction { [weak self] in self?.close() }
   private var hoverWindows: [OrbitPanel] = []
   private var leftPanel: OrbitPanel?
@@ -383,15 +391,27 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       openLibrary(section: .settings)
     } else {
       if isOpen { close() }
-      settingsWindow.show(settings: settings)
+      // No store: Settings is the only app window. It gets the same Dock icon, menu bar and ⌘W.
+      presence.openWindow(frontmost: NSWorkspace.shared.frontmostApplication, activation: windowActivation) {
+        settingsWindow.show(settings: settings)
+        return NSApp.windows.first { $0.title == "Orbit Settings" && $0.isVisible }
+      }
     }
   }
+
+  /// Nil in a bench off-screen run, which never activates or fronts anything.
+  private var windowActivation: AppActivation? { LibraryWindow.benchOffscreen ? nil : activation }
 
   private func openLibrary(section: LibrarySection) {
     guard let store else { return }
     if isOpen { close() }
-    presence.willOpenWindow(frontmost: NSWorkspace.shared.frontmostApplication)
-    defer { presence.didOpenWindow(libraryWindow.activeWindow) }
+    presence.openWindow(frontmost: NSWorkspace.shared.frontmostApplication, activation: windowActivation) {
+      showLibraryWindow(store: store, section: section)
+      return libraryWindow.activeWindow
+    }
+  }
+
+  private func showLibraryWindow(store: ClipStore, section: LibrarySection) {
     libraryWindow.show(
       store: store,
       settings: settings,

@@ -98,7 +98,147 @@ enum AppPresenceAppProbe {
     presence.willOpenWindow(frontmost: NSRunningApplication.current)
     presence.didOpenWindow(nil)
     try require(applied == [.regular, .accessory], "a failed open left \(applied.map(\.rawValue))")
-    try require(focused.count == 1 && focused[0] == nil, "Orbit itself was remembered as the app to return to")
+    // Orbit was frontmost, so it isn't remembered; the app focus last went back to is.
+    try require(focused.count == 1 && focused[0] === other,
+                "a failed open from Orbit itself handed focus to \(String(describing: focused))")
+  }
+
+  /// Fake activation effects with a manual clock: records each step and runs scheduled steps on demand.
+  final class FakeActivation {
+    var events: [String] = []
+    var logs: [String] = []
+    var active = false
+    var queue: [(TimeInterval, @MainActor () -> Void)] = []
+
+    func effects() -> AppActivation.Effects {
+      AppActivation.Effects(
+        isActive: { [unowned self] in active },
+        activate: { [unowned self] in events.append("activate") },
+        forceActivate: { [unowned self] in events.append("force") },
+        front: { [unowned self] _, key in events.append(key ? "key" : "front") },
+        after: { [unowned self] delay, block in queue.append((delay, block)) },
+        log: { [unowned self] in logs.append($0) }
+      )
+    }
+
+    /// Runs the next scheduled step; returns its delay.
+    @MainActor @discardableResult
+    func step() -> TimeInterval? {
+      guard !queue.isEmpty else { return nil }
+      let (delay, block) = queue.removeFirst()
+      block()
+      return delay
+    }
+  }
+
+  static func activationSequence() throws {
+    // Accepted on the first try: front now, activate + key on the next turn, no retry.
+    var fake = FakeActivation()
+    var activation = AppActivation(effects: fake.effects())
+    let window = makeWindow()
+    activation.bringForward(window)
+    try require(fake.events == ["front"], "opening fronted \(fake.events) before the policy switch landed")
+    try require(fake.step() == 0, "activation was not deferred to the next run-loop turn")
+    try require(fake.events == ["front", "activate", "key"], "deferred step ran \(fake.events)")
+    fake.active = true
+    try require(fake.step() == AppActivation.retryDelay, "no activation check after the retry delay")
+    try require(fake.events == ["front", "activate", "key"] && fake.queue.isEmpty,
+                "an accepted activation was retried: \(fake.events)")
+
+    // Refused (opened from the status-item menu while another app is active): one forced retry.
+    fake = FakeActivation()
+    activation = AppActivation(effects: fake.effects())
+    activation.bringForward(window)
+    while fake.step() != nil {}
+    try require(fake.events == ["front", "activate", "key", "force", "key"],
+                "a refused activation ran \(fake.events), not one forced retry")
+    try require(fake.logs.last == "library activation: still inactive", "no log for a failed retry: \(fake.logs)")
+
+    // A second request (reopen, ⌘, while opening) supersedes the first: one activation, not two.
+    fake = FakeActivation()
+    activation = AppActivation(effects: fake.effects())
+    activation.bringForward(window)
+    activation.bringForward(window)
+    fake.active = true
+    while fake.step() != nil {}
+    try require(fake.events.filter { $0 == "activate" }.count == 1, "two quick requests activated \(fake.events)")
+
+    // Closed before the deferred step (⌘W straight away): nothing activates a closed window.
+    fake = FakeActivation()
+    activation = AppActivation(effects: fake.effects())
+    activation.bringForward(window)
+    window.close()
+    while fake.step() != nil {}
+    try require(fake.events == ["front"], "a closed window was still activated: \(fake.events)")
+    activation.bringForward(nil)
+    activation.bringForward(window)
+    try require(fake.queue.isEmpty, "a missing or closed window scheduled activation")
+  }
+
+  /// The entry points' shared order: policy, then show, then front; the deferred activation after.
+  static func openOrder() throws {
+    var events: [String] = []
+    let fake = FakeActivation()
+    let activation = AppActivation(effects: fake.effects())
+    let presence = AppPresence(apply: { events.append("policy \($0 == .regular ? "regular" : "accessory")") },
+                               returnFocus: { _ in })
+    var window: NSWindow?
+    presence.openWindow(frontmost: nil, activation: activation) {
+      events.append("show")
+      window = makeWindow()
+      return window
+    }
+    events += fake.events
+    try require(events == ["policy regular", "show", "front"], "opening ran \(events)")
+    fake.step()
+    try require(fake.events == ["front", "activate", "key"], "the next turn ran \(fake.events)")
+    window?.close()
+    spin()
+
+    // A bench off-screen run passes no activation: tracked, but nothing fronted or activated.
+    events = []
+    presence.openWindow(frontmost: nil, activation: nil) {
+      events.append("show")
+      return makeWindow()
+    }
+    try require(events == ["policy regular", "show"] && fake.events == ["front", "activate", "key"] && presence.openWindowCount == 1,
+                "a bench open ran \(events)")
+  }
+
+  /// Reopening around ⌘W: during the pending switch back, and right after it.
+  static func reopenRace() throws {
+    var applied: [NSApplication.ActivationPolicy] = []
+    var focused: [NSRunningApplication?] = []
+    let presence = AppPresence(apply: { applied.append($0) }, returnFocus: { focused.append($0) })
+    let other = NSWorkspace.shared.runningApplications.first {
+      $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
+    }
+
+    presence.willOpenWindow(frontmost: other)
+    let first = makeWindow()
+    presence.didOpenWindow(first)
+    // ⌘W, then reopen before the deferred switch back has run.
+    first.close()
+    presence.willOpenWindow(frontmost: NSRunningApplication.current)
+    let second = makeWindow()
+    presence.didOpenWindow(second)
+    spin()
+    try require(applied == [.regular], "reopening during the switch back applied \(applied.map(\.rawValue))")
+    try require(focused.isEmpty, "reopening during the switch back handed focus away")
+
+    // Close for real, then reopen while Orbit is still frontmost (the hand-back is asynchronous):
+    // the next close must return to the same app, not forget it.
+    second.close()
+    spin()
+    try require(applied == [.regular, .accessory] && focused.count == 1 && focused[0] === other,
+                "closing after a reopen applied \(applied.map(\.rawValue)), focus \(focused)")
+    presence.willOpenWindow(frontmost: NSRunningApplication.current)
+    let third = makeWindow()
+    presence.didOpenWindow(third)
+    third.close()
+    spin()
+    try require(focused.count == 2 && focused[1] === other,
+                "reopening right after ⌘W lost the app to return to: \(focused)")
   }
 
   static func mainMenu() throws {
@@ -134,8 +274,11 @@ enum AppPresenceAppProbe {
     do {
       try statusItem()
       try activationPolicy()
+      try activationSequence()
+      try openOrder()
+      try reopenRace()
       try mainMenu()
-      print("PASS AppPresenceAppProbe: status item autosave + bench guard, activation policy, main menu")
+      print("PASS AppPresenceAppProbe: status item, activation policy, activation sequence, open order, reopen races, main menu")
       exit(EXIT_SUCCESS)
     } catch {
       print("FAIL AppPresenceAppProbe: \(error)")
