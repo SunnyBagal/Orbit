@@ -115,7 +115,12 @@ public final class BenchStoreLease {
     self.fd = fd
   }
 
-  deinit { Darwin.close(fd) }
+  deinit {
+    // Explicit unlock releases the open-file-description flock immediately even if a sibling
+    // thread is mid-posix_spawn and briefly holds an O_CLOEXEC copy of fd before exec.
+    _ = flock(fd, LOCK_UN)
+    Darwin.close(fd)
+  }
 
   private func readSeal() -> Seal? {
     let url = directory.appendingPathComponent(Self.sealName)
