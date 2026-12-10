@@ -1,6 +1,7 @@
 import AppKit
 import ClipCore
 import ImageIO
+import QuartzCore
 import UniformTypeIdentifiers
 
 /// The side preview: a non-activating card beside the flush panels (issue 216).
@@ -56,8 +57,7 @@ final class PreviewPopover {
     return NSSize(width: cardSize.width, height: min(cardSize.height, textPanel.height, availableHeight))
   }
 
-  private let panel = PreviewPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
-                                   backing: .buffered, defer: true)
+  private var panel: PreviewPanel?
   private let store: ClipStore
   private(set) var target: ItemID?
   private var loadTask: Task<Void, Never>?
@@ -74,14 +74,21 @@ final class PreviewPopover {
 
   init(store: ClipStore) {
     self.store = store
+  }
+
+  private static func makePanel(frame: NSRect) -> PreviewPanel {
+    let panel = PreviewPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                             backing: .buffered, defer: true)
     panel.title = "Preview"
     panel.isOpaque = false
     panel.backgroundColor = .clear
     panel.hasShadow = true
+    panel.isReleasedWhenClosed = false
     panel.hidesOnDeactivate = false
     panel.level = .statusBar
     panel.isMovable = false
     panel.collectionBehavior = OrbitPanel.transientSpaces
+    return panel
   }
 
   /// Space, ⌘Y and the context menu: the same item again closes the preview.
@@ -101,6 +108,8 @@ final class PreviewPopover {
     let placement = PanelPresentationHelpers.previewPlacement(
       textPanel: textPanel.frame, imagePanel: imagePanel, visibleFrame: screen, size: targetSize)
     self.placement = placement
+    let panel = Self.makePanel(frame: placement.window)
+    self.panel = panel
     let controller = PreviewContentController()
     self.controller = controller
     let container = NSView(frame: NSRect(origin: .zero, size: placement.window.size))
@@ -125,7 +134,7 @@ final class PreviewPopover {
     guard controller != nil, target != id else { return }
     target = id
     loadTask?.cancel()
-    let scale = panel.parent?.backingScaleFactor ?? 2
+    let scale = panel?.parent?.backingScaleFactor ?? 2
     let cardSize = placement?.card.size ?? Self.cardSize
     let pixels = NSSize(width: cardSize.width * scale, height: cardSize.height * scale)
     let store = self.store
@@ -144,7 +153,7 @@ final class PreviewPopover {
       PreviewContentController.AppInfo(
         name: app.name, icon: app.icon.map { NSImage(cgImage: $0, size: NSSize(width: 14, height: 14)) })
     } ?? loaded.metadata?.sourceApp.map { PreviewContentController.AppInfo(name: $0, icon: nil) }
-    controller.show(loaded, app: app, scale: panel.parent?.backingScaleFactor ?? 2)
+    controller.show(loaded, app: app, scale: panel?.parent?.backingScaleFactor ?? 2)
   }
 
   func close() {
@@ -153,9 +162,14 @@ final class PreviewPopover {
     placement = nil
     loadTask?.cancel()
     loadTask = nil
-    panel.parent?.removeChildWindow(panel)
-    panel.orderOut(nil)
-    panel.contentView = nil
+    controller?.clearImage()
+    if let panel {
+      panel.parent?.removeChildWindow(panel)
+      panel.orderOut(nil)
+      panel.contentView = nil
+      panel.close()
+    }
+    panel = nil
     controller = nil
     if wasOpen { onRegionChange?(nil) }
   }
@@ -408,10 +422,32 @@ final class PreviewContentController: NSViewController {
     }
   }
 
+  /// Renders a `CGImage` directly via `CALayer.contents` so CoreGraphics RIP software
+  /// rasterization (`ripc_AcquireRIPImageData`) never caches multi-MB copies per retarget.
+  private final class ImageLayerView: NSView {
+    override var wantsUpdateLayer: Bool { true }
+    override init(frame frameRect: NSRect) {
+      super.init(frame: frameRect)
+      wantsLayer = true
+      layerContentsRedrawPolicy = .never
+      layer?.contentsGravity = .resizeAspect
+      layer?.masksToBounds = true
+    }
+    required init?(coder: NSCoder) { nil }
+    func setImage(_ cgImage: CGImage?, scale: CGFloat = 2) {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      layer?.contentsScale = scale
+      layer?.contents = cgImage
+      layer?.contentsGravity = .resizeAspect
+      CATransaction.commit()
+    }
+  }
+
   private let card = CardView()
   private let textScroll = NSScrollView()
   private let textView = NSTextView(usingTextLayoutManager: false)
-  private let imageView = NSImageView()
+  private let imageView = ImageLayerView()
   private let message = NSTextField(labelWithString: "")
   private let spinner = NSProgressIndicator()
   private let divider = NSBox()
@@ -464,7 +500,6 @@ final class PreviewContentController: NSViewController {
     textView.setAccessibilityLabel("Text preview")
     textScroll.documentView = textView
 
-    imageView.imageScaling = .scaleProportionallyDown
     imageView.setAccessibilityLabel("Image preview")
     message.textColor = .secondaryLabelColor
     message.alignment = .center
@@ -518,6 +553,10 @@ final class PreviewContentController: NSViewController {
     spinner.startAnimation(nil)
   }
 
+  func clearImage() {
+    imageView.setImage(nil)
+  }
+
   func show(_ loaded: PreviewPopover.Loaded, app: AppInfo?, scale: CGFloat) {
     _ = view
     isEmpty = false
@@ -534,17 +573,16 @@ final class PreviewContentController: NSViewController {
       textView.string = text
       textView.scrollToBeginningOfDocument(nil)
       textScroll.isHidden = false
-      imageView.image = nil
+      imageView.setImage(nil)
     case .image(let image):
-      imageView.image = NSImage(cgImage: image, size: NSSize(width: CGFloat(image.width) / scale,
-                                                             height: CGFloat(image.height) / scale))
+      imageView.setImage(image, scale: scale)
       imageView.isHidden = false
       textView.string = ""
     case .unavailable:
       message.stringValue = "Preview unavailable"
       message.isHidden = false
       textView.string = ""
-      imageView.image = nil
+      imageView.setImage(nil)
     }
   }
 
