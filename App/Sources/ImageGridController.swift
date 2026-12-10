@@ -121,7 +121,8 @@ private final class ImageGridHeading: NSCollectionViewItem {
 
   override func loadView() {
     let label = NSTextField(labelWithString: "")
-    label.textColor = NSColor(PanelPalette.primaryText)
+    applyPanelLabelScrim(label)
+    label.textColor = NSColor(PanelBackgroundPalette.primary)
     label.font = .systemFont(ofSize: 13, weight: .semibold)
     view = label
     textField = label
@@ -147,10 +148,10 @@ final class ImageGridItem: NSCollectionViewItem {
   override func loadView() {
     view = NSView(frame: .zero)
     view.wantsLayer = true
-    view.layer?.backgroundColor = NSColor(PanelPalette.imageTileOverlay).cgColor
+    view.layer?.backgroundColor = NSColor(PanelBackgroundPalette.imagePlaceholder).cgColor
     view.layer?.cornerRadius = 10
     view.layer?.cornerCurve = .continuous
-    view.layer?.borderColor = NSColor(PanelPalette.primaryText).cgColor
+    view.layer?.borderColor = NSColor(PanelBackgroundPalette.primary).cgColor
     view.layer?.masksToBounds = true
 
     thumbnail.translatesAutoresizingMaskIntoConstraints = false
@@ -158,7 +159,7 @@ final class ImageGridItem: NSCollectionViewItem {
     view.addSubview(thumbnail)
 
     placeholder.image = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
-    placeholder.contentTintColor = NSColor(PanelPalette.imagePlaceholderForeground)
+    placeholder.contentTintColor = NSColor(PanelBackgroundPalette.primary)
     placeholder.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(placeholder)
     view.addSubview(badge)
@@ -184,6 +185,8 @@ final class ImageGridItem: NSCollectionViewItem {
   func showThumbnail(_ image: NSImage?) {
     thumbnail.image = image
     placeholder.isHidden = image != nil
+    view.layer?.backgroundColor = NSColor(image == nil ? PanelBackgroundPalette.imagePlaceholder
+                                                     : PanelBackgroundPalette.imageTile).cgColor
   }
 
   override func prepareForReuse() {
@@ -250,7 +253,8 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     scrollView.hasVerticalScroller = true
     scrollView.autohidesScrollers = true
 
-    emptyLabel.textColor = NSColor(PanelPalette.emptyStateText)
+    applyPanelLabelScrim(emptyLabel)
+    emptyLabel.textColor = NSColor(PanelBackgroundPalette.secondary)
     emptyLabel.translatesAutoresizingMaskIntoConstraints = false
     emptyLabel.isHidden = true
     scrollView.addSubview(emptyLabel)

@@ -32,16 +32,16 @@ final class SearchBar: NSView, NSTextFieldDelegate {
     wantsLayer = true
     layer?.cornerCurve = .continuous
     layer?.cornerRadius = Self.height / 2
-    layer?.backgroundColor = NSColor(PanelPalette.searchBarBackdrop).cgColor
+    layer?.backgroundColor = NSColor(PanelBackgroundPalette.search).cgColor
     setAccessibilityElement(false)
 
     icon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
       .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
-    icon.contentTintColor = NSColor(PanelPalette.searchPlaceholderText)
+    icon.contentTintColor = NSColor(PanelBackgroundPalette.placeholder)
     addSubview(icon)
 
     field.placeholderAttributedString = NSAttributedString(string: "Type to search…", attributes: [
-      .foregroundColor: NSColor(PanelPalette.searchPlaceholderText),
+      .foregroundColor: NSColor(PanelBackgroundPalette.placeholder),
       .font: NSFont.systemFont(ofSize: 13),
     ])
     field.setAccessibilityLabel("Search clipboard history")
@@ -51,7 +51,7 @@ final class SearchBar: NSView, NSTextFieldDelegate {
     field.focusRingType = .none
     field.usesSingleLineMode = true
     field.lineBreakMode = .byTruncatingTail
-    field.textColor = NSColor(PanelPalette.primaryText)
+    field.textColor = NSColor(PanelBackgroundPalette.primary)
     field.font = .systemFont(ofSize: 13)
     (field.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
     addSubview(field)
@@ -194,7 +194,7 @@ final class SearchBar: NSView, NSTextFieldDelegate {
     button.setAccessibilityLabel(label)
     button.toolTip = label
     button.isBordered = false
-    button.contentTintColor = NSColor(PanelPalette.primaryText)
+    button.contentTintColor = NSColor(PanelBackgroundPalette.primary)
     button.target = self
     button.action = action
     addSubview(button)

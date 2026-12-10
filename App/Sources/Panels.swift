@@ -120,6 +120,18 @@ final class OrbitPanel: NSPanel {
     return panel
   }
 
+  static func make(frame: NSRect, background: PanelBackgroundStyle, union: NSRect, edge: Edge) -> OrbitPanel {
+    let panel = make(frame: frame, color: .clear, grain: 0, edge: edge)
+    panel.applyBackground(background, union: union)
+    return panel
+  }
+
+  func applyBackground(_ style: PanelBackgroundStyle, union: NSRect) {
+    (contentView as? PanelSurface)?.configureBackground(style, panel: frame, union: union)
+    contentView?.subviews.first { $0.identifier?.rawValue == "seam" }?.layer?.backgroundColor =
+      NSColor.white.withAlphaComponent(0.035).cgColor
+  }
+
   static func trackingWindow(frame: NSRect) -> OrbitPanel {
     let panel = overlay(frame: frame, spaces: persistentSpaces)
     panel.contentView = HoverTrackingView(frame: NSRect(origin: .zero, size: frame.size))
@@ -164,10 +176,11 @@ private final class PanelSurface: NSView {
   private let fill: NSColor
   private let grainLayer = CALayer()
   private let pattern: NSColor?
+  private var backdrop: PanelBackgroundLayers?
 
   init(frame: NSRect, fill: NSColor, grain: UInt8) {
     self.fill = fill
-    pattern = Self.noiseTile(grain: grain).map { NSColor(patternImage: $0) }
+    pattern = grain == 0 ? nil : Self.noiseTile(grain: grain).map { NSColor(patternImage: $0) }
     super.init(frame: frame)
     wantsLayer = true
     layerContentsRedrawPolicy = .never
@@ -190,7 +203,20 @@ private final class PanelSurface: NSView {
     applyColors()
   }
 
+  func configureBackground(_ style: PanelBackgroundStyle, panel: NSRect, union: NSRect) {
+    if backdrop?.style != style {
+      backdrop?.root.removeFromSuperlayer()
+      grainLayer.removeFromSuperlayer()
+      let next = PanelBackgroundLayers(style: style)
+      backdrop = next
+      layer?.insertSublayer(next.root, at: 0)
+    }
+    backdrop?.layout(panel: panel, union: union)
+    applyColors()
+  }
+
   private func applyColors() {
+    if backdrop != nil { layer?.backgroundColor = NSColor.clear.cgColor; return }
     layer?.backgroundColor = fill.cgColor
     grainLayer.backgroundColor = pattern?.cgColor
     if grainLayer.superlayer == nil { layer?.addSublayer(grainLayer) }
@@ -334,6 +360,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     table.allowsEmptySelection = false
     table.backgroundColor = .clear
     table.style = .plain
+    table.selectionHighlightStyle = .none
     table.intercellSpacing = NSSize(width: 0, height: 0)
     table.dataSource = self
     table.delegate = self
@@ -344,7 +371,8 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     scrollView.drawsBackground = false
     scrollView.autohidesScrollers = true
     noMatches.isHidden = true
-    noMatches.textColor = NSColor(PanelPalette.emptyStateText)
+    applyPanelLabelScrim(noMatches)
+    noMatches.textColor = NSColor(PanelBackgroundPalette.secondary)
     noMatches.translatesAutoresizingMaskIntoConstraints = false
     scrollView.addSubview(noMatches)
     NSLayoutConstraint.activate([
@@ -519,7 +547,13 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
       let field = NSTextField(labelWithString: "")
       field.lineBreakMode = .byTruncatingTail
       field.maximumNumberOfLines = 1
-      field.textColor = NSColor(PanelPalette.primaryText)
+      field.textColor = NSColor(PanelBackgroundPalette.primary)
+      field.wantsLayer = true
+      let shadow = NSShadow()
+      shadow.shadowColor = NSColor.black.withAlphaComponent(0.45)
+      shadow.shadowBlurRadius = 2
+      shadow.shadowOffset = NSSize(width: 0, height: -1)
+      field.shadow = shadow
       field.font = .systemFont(ofSize: 13, weight: .medium)
       field.translatesAutoresizingMaskIntoConstraints = false
       cell.addSubview(field)

@@ -29,6 +29,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private enum PanelMode { case hover, keyboard }
   private var panelMode: PanelMode?
   private var statusItem: NSStatusItem?
+  private let panelBackgrounds = PanelBackgroundController()
   private var hoverMenuItem: NSMenuItem?
   private var clearHistoryMenuItem: NSMenuItem?
   private var clearAllMenuItem: NSMenuItem?
@@ -82,6 +83,24 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var isOpen: Bool { rightPanel?.isVisible ?? false }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    if PanelBackgroundPreview.requested {
+      Task {
+        do {
+          let fixture = try PanelBackgroundPreview.makeStore()
+          let store = try ClipStore(directory: fixture.directory, settings: fixture.settings)
+          try await Task.detached { try PanelBackgroundPreview.seed(store) }.value
+          try await store.drainBackgroundWork()
+          guard let path = UserDefaults.standard.string(forKey: "OrbitPanelBackgroundSnapshot") else {
+            NSApp.terminate(nil); return
+          }
+          try await PanelBackgroundPreview.render(store: store, style: panelBackgrounds.style,
+                                                   to: URL(fileURLWithPath: path))
+        } catch { log.error("synthetic off-screen panel render failed") }
+        NSApp.terminate(nil)
+      }
+      return
+    }
+
     let arguments = Array(CommandLine.arguments.dropFirst())
     if arguments.first == "--retention-check" {
       startRetentionCheck(arguments)
@@ -113,6 +132,14 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let hoverItem = menu.addItem(withTitle: "Open on Hover", action: #selector(toggleHover), keyEquivalent: "")
     hoverItem.target = self
     hoverMenuItem = hoverItem
+    let backgroundItem = menu.addItem(withTitle: "Panel Background", action: nil, keyEquivalent: "")
+    backgroundItem.submenu = panelBackgrounds.menu
+    panelBackgrounds.onChange = { [weak self] style in
+      guard let self, let left = self.leftPanel, let right = self.rightPanel else { return }
+      let union = left.frame.union(right.frame)
+      left.applyBackground(style, union: union)
+      right.applyBackground(style, union: union)
+    }
     let clearSeparator = NSMenuItem.separator()
     menu.addItem(clearSeparator)
     let clearHistoryItem = menu.addItem(
@@ -171,14 +198,14 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let geometry = NotchGeometry(screen: screen)
     let left = OrbitPanel.make(
       frame: geometry.leftPanelRect,
-      color: NSColor(PanelPalette.imagesFill),
-      grain: PanelPalette.imagesGrain,
+      background: panelBackgrounds.style,
+      union: geometry.panelsRect,
       edge: .left
     )
     let right = OrbitPanel.make(
       frame: geometry.rightPanelRect,
-      color: NSColor(PanelPalette.textFill),
-      grain: PanelPalette.textGrain,
+      background: panelBackgrounds.style,
+      union: geometry.panelsRect,
       edge: .right
     )
     leftPanel = left
@@ -437,12 +464,15 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     hoverInterval: SignpostCoordinator.HoverOpen? = nil,
     hotkeyInterval: OSSignpostIntervalState? = nil
   ) {
-    capture?.captureNow()  // a copy made just before the hotkey is captured now, not at the next poll
+    capture?.captureNow() // Capture a copy made just before the hotkey.
     accessibilityHint.dismiss()
     panelMode = mode
     panelGeometry = geometry
     leftPanel?.setFrame(geometry.leftPanelRect, display: false)
     rightPanel?.setFrame(geometry.rightPanelRect, display: false)
+    panelBackgrounds.refresh()
+    leftPanel?.applyBackground(panelBackgrounds.style, union: geometry.panelsRect)
+    rightPanel?.applyBackground(panelBackgrounds.style, union: geometry.panelsRect)
     if let contentBounds = rightPanel?.contentView?.bounds {
       let layout = TextPanelLayout(bounds: contentBounds)
       searchBar?.frame = layout.searchBar
@@ -837,6 +867,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func menuNeedsUpdate(_ menu: NSMenu) {
+    panelBackgrounds.refresh()
     captureControls?.updateMenu()
     let canClear = clearDispatcher.map { !$0.isClearing } ?? false
     clearHistoryMenuItem?.isEnabled = canClear
