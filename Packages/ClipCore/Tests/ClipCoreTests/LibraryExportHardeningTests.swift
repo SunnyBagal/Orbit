@@ -121,4 +121,41 @@ struct LibraryExportHardeningTests {
     #expect(stats.storageBytes == (try store.diskUsage()).totalBytes)
     #expect(stats.storageBytes > 0)
   }
+
+  @Test("previewSource reads only the text formats of a text item and reports total stored bytes")
+  func previewSourceText() throws {
+    let store = try freshStore()
+    let outcome = try store.ingest(
+      RecordingSnapshot(changeCount: 1, [(T.plainText, .text("alpha")), (T.html, .text("<b>alpha</b>")),
+                                         (T.png, .bytes(Synthetic.image(width: 8, height: 8, format: .png, seed: 2)))]),
+      context: CaptureContext(frontmostAppBundleID: "com.example.a", now: Date(timeIntervalSince1970: 100)))
+    let id = try #require(outcome.itemID)
+    let all = try store.representations(id)
+    let source = try store.previewSource(id)
+    if try store.summary(id).panel == .text {
+      #expect(Set(source.textRepresentations.map(\.type)).isSubset(of: [T.plainText, T.rtf, T.html]))
+      #expect(source.textRepresentations.contains { $0.type == T.plainText && $0.data == Data("alpha".utf8) })
+      #expect(source.imageURL == nil && source.imageData == nil)
+    }
+    #expect(source.byteCount == all.reduce(0) { $0 + $1.data.count })
+  }
+
+  @Test("previewSource hands back an image's file (or inline bytes) without text, with total stored bytes")
+  func previewSourceImage() throws {
+    let store = try freshStore()
+    let png = Synthetic.image(width: 900, height: 700, format: .png, seed: 6)
+    let outcome = try store.ingest(
+      RecordingSnapshot(changeCount: 1, [(T.png, .bytes(png))]),
+      context: CaptureContext(frontmostAppBundleID: "com.example.a", now: Date(timeIntervalSince1970: 100)))
+    let id = try #require(outcome.itemID)
+    let source = try store.previewSource(id)
+    let exportable = try #require(try store.exportableImage(for: id))
+    #expect(source.textRepresentations.isEmpty)
+    if let url = source.imageURL {
+      #expect(try Data(contentsOf: url) == exportable.data)
+    } else {
+      #expect(source.imageData == exportable.data)
+    }
+    #expect(source.byteCount == (try store.representations(id)).reduce(0) { $0 + $1.data.count })
+  }
 }

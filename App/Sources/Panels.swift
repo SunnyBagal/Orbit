@@ -121,18 +121,34 @@ final class OrbitPanel: NSPanel {
   }
 
   static func trackingWindow(frame: NSRect) -> OrbitPanel {
-    let panel = overlay(frame: frame)
+    let panel = overlay(frame: frame, spaces: persistentSpaces)
     panel.contentView = HoverTrackingView(frame: NSRect(origin: .zero, size: frame.size))
     return panel
   }
 
-  private static func overlay(frame: NSRect) -> OrbitPanel {
+  /// Windows that are shown for a moment (the two history panels, the preview): they open on
+  /// the Space the user is on. With `.canJoinAllSpaces`, a display reconfiguration (sleep,
+  /// wake, an external display coming back) can leave the window server pinning a long-lived
+  /// window to one Space for good; the panels then "opened" on that Space, out of sight, and
+  /// flashed past on every Space switch. `.moveToActiveSpace` brings them back on each show.
+  static let transientSpaces: NSWindow.CollectionBehavior = [
+    .moveToActiveSpace, .fullScreenAuxiliary, .canJoinAllApplications, .stationary, .ignoresCycle,
+  ]
+
+  /// Windows that stay on screen (the notch hover trigger, the Paused indicator): on every
+  /// Space at once. They can still be pinned by the same window-server behavior, so their
+  /// owners rebuild them when a Space change finds one off the active Space.
+  static let persistentSpaces: NSWindow.CollectionBehavior = [
+    .canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications, .stationary, .ignoresCycle,
+  ]
+
+  private static func overlay(frame: NSRect, spaces: NSWindow.CollectionBehavior = transientSpaces) -> OrbitPanel {
     let panel = OrbitPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
     panel.isOpaque = false
     panel.hasShadow = false
     panel.backgroundColor = .clear
     panel.level = .statusBar
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications, .stationary, .ignoresCycle]
+    panel.collectionBehavior = spaces
     panel.hidesOnDeactivate = false
     panel.isMovable = false
     return panel

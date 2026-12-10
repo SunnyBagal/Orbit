@@ -120,9 +120,15 @@ enum HoverAppProbe {
     for window in [panel, leftPanel, tracker] {
       try require(!window.canBecomeKey && !window.canBecomeMain, "A hover window can acquire focus")
       try require(window.styleMask.contains(.nonactivatingPanel), "A hover window can activate the app")
-      try require(window.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]),
-                  "A hover window is missing its Spaces or full-screen behavior")
+      try require(window.collectionBehavior.contains([.fullScreenAuxiliary, .canJoinAllApplications]),
+                  "A hover window is missing its full-screen behavior")
     }
+    // Panels follow the user to the active Space on every open; the notch trigger is on every Space.
+    for window in [panel, leftPanel] {
+      try require(window.collectionBehavior.contains(.moveToActiveSpace) && !window.collectionBehavior.contains(.canJoinAllSpaces),
+                  "A history panel can be left pinned to another Space")
+    }
+    try require(tracker.collectionBehavior.contains(.canJoinAllSpaces), "The notch trigger is not on every Space")
     panel.acceptsKeyboard = true
     try require(panel.canBecomeKey && !tracker.canBecomeKey, "Keyboard promotion changed the wrong window")
     try verifyTrackingView(in: tracker)

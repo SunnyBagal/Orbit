@@ -88,7 +88,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
 
   func refreshIfOpen() {
     guard window != nil else { return }
-    model?.reloadAll()
+    model?.scheduleRefresh()
   }
 
   func close() {
@@ -178,6 +178,7 @@ final class LibraryViewModel {
 
   @ObservationIgnored private var pageTask: Task<Void, Never>?
   @ObservationIgnored private var statsTask: Task<Void, Never>?
+  @ObservationIgnored private var refreshTask: Task<Void, Never>?
   @ObservationIgnored private var detailTask: Task<Void, Never>?
   @ObservationIgnored private var hoverDebounceTask: Task<Void, Never>?
   @ObservationIgnored private var searchDebounceTask: Task<Void, Never>?
@@ -253,6 +254,19 @@ final class LibraryViewModel {
     loadFirstPage()
   }
 
+  /// A capture, eviction or clear while the window is open. Coalesced, so a burst of copies
+  /// reloads once instead of re-running the stats scan and the page query per copy, and the
+  /// reload keeps as many rows as were loaded, so the list doesn't snap back to the first page.
+  func scheduleRefresh() {
+    refreshTask?.cancel()
+    refreshTask = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(300))
+      guard !Task.isCancelled, let self else { return }
+      loadStats()
+      loadFirstPage(keepingLoadedCount: true)
+    }
+  }
+
   func openSettingsSection() {
     activeSection = .settings
     settings.refreshRuleStatuses()
@@ -284,15 +298,17 @@ final class LibraryViewModel {
     }
   }
 
-  func loadFirstPage() {
+  func loadFirstPage(keepingLoadedCount: Bool = false) {
     pageTask?.cancel()
     isLoadingPage = true
     isLoadingMore = false
     let filter = LibraryFilter(scope: scope, query: query)
     let store = self.store
+    // libraryPage clamps to 200 rows; beyond that the reload keeps the first 200.
+    let limit = keepingLoadedCount ? min(max(50, items.count), 200) : 50
     pageTask = Task { [weak self] in
       let loaded: LibraryPage? = await Task.detached(priority: .userInitiated) {
-        try? store.libraryPage(filter: filter, after: nil, limit: 50)
+        try? store.libraryPage(filter: filter, after: nil, limit: limit)
       }.value
       guard !Task.isCancelled, let self else { return }
       isLoadingPage = false
@@ -416,8 +432,10 @@ final class LibraryViewModel {
     detailTask = Task { [weak self] in
       if isImage {
         let cgImage: CGImage? = await Task.detached(priority: .userInitiated) {
-          guard let exportable = try? store.exportableImage(for: id) else { return nil }
-          return Self.downsampleImage(exportable.data, maxPixelSize: 1_200)
+          // Decode from the payload file: the multi-MB original is never loaded into memory.
+          guard let source = try? store.previewSource(id) else { return nil }
+          if let url = source.imageURL { return Self.downsampleImage(at: url, maxPixelSize: 1_200) }
+          return source.imageData.flatMap { Self.downsampleImage($0, maxPixelSize: 1_200) }
         }.value
         guard !Task.isCancelled, let self else { return }
         if !atomicSwapOnLoad, self.selectedID != id { return }
@@ -438,8 +456,9 @@ final class LibraryViewModel {
         let fallbackTitle = item.title
         let resolved: String = await Task.detached(priority: .userInitiated) {
           autoreleasepool {
-            guard let representations = try? store.representations(id) else { return fallbackTitle }
-            return TextExtraction.previewText(from: representations, fallbackTitle: fallbackTitle, limit: 32_768)
+            guard let source = try? store.previewSource(id) else { return fallbackTitle }
+            return TextExtraction.previewText(
+              from: source.textRepresentations, fallbackTitle: fallbackTitle, limit: 32_768)
           }
         }.value
         guard !Task.isCancelled, let self else { return }
@@ -710,6 +729,7 @@ final class LibraryViewModel {
   func teardown() {
     pageTask?.cancel()
     statsTask?.cancel()
+    refreshTask?.cancel()
     detailTask?.cancel()
     hoverDebounceTask?.cancel()
     searchDebounceTask?.cancel()
@@ -803,10 +823,20 @@ final class LibraryViewModel {
     }
   }
 
+  private nonisolated static func downsampleImage(at url: URL, maxPixelSize: Int) -> CGImage? {
+    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, uncached) else { return nil }
+    return downsampleImage(source, maxPixelSize: maxPixelSize)
+  }
+
   private nonisolated static func downsampleImage(_ data: Data, maxPixelSize: Int) -> CGImage? {
+    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithData(data as CFData, uncached) else { return nil }
+    return downsampleImage(source, maxPixelSize: maxPixelSize)
+  }
+
+  private nonisolated static func downsampleImage(_ source: CGImageSource, maxPixelSize: Int) -> CGImage? {
     autoreleasepool {
-      let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
-      guard let source = CGImageSourceCreateWithData(data as CFData, uncached) else { return nil }
       let options = [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceCreateThumbnailWithTransform: true,
@@ -1365,29 +1395,25 @@ private struct LibraryFeedColumn: View {
         Spacer()
       } else {
         ScrollView {
-          LazyVStack(alignment: .leading, spacing: 18) {
-            ForEach(model.groupedItems) { group in
-              VStack(alignment: .leading, spacing: 7) {
-                Text(group.title)
-                  .font(.system(size: 10.5, weight: .semibold))
-                  .tracking(1.0)
-                  .foregroundStyle(LibraryTheme.mutedText)
-                  .padding(.leading, 4)
+          // Rows sit directly in the lazy stack (each draws its own segment of the group's
+          // rounded card), so only visible rows are built and only they request thumbnails.
+          // A nested VStack per group built every row of a large group, e.g. all of "Older".
+          LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(model.groupedItems.enumerated()), id: \.element.id) { groupIndex, group in
+              Text(group.title)
+                .font(.system(size: 10.5, weight: .semibold))
+                .tracking(1.0)
+                .foregroundStyle(LibraryTheme.mutedText)
+                .padding(.leading, 4)
+                .padding(.top, groupIndex == 0 ? 0 : 18)
+                .padding(.bottom, 7)
 
-                VStack(spacing: 0) {
-                  ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
-                    LibraryFeedRow(model: model, item: item)
-                    if index + 1 < group.items.count {
-                      Rectangle()
-                        .fill(LibraryTheme.border)
-                        .frame(height: 1)
-                        .padding(.leading, 14)
-                    }
-                  }
-                }
-                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(LibraryTheme.card))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(LibraryTheme.border, lineWidth: 1))
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+              ForEach(Array(group.items.enumerated()), id: \.element.id) { index, item in
+                let segment = Self.cardSegment(isFirst: index == 0, isLast: index + 1 == group.items.count)
+                LibraryFeedRow(model: model, item: item)
+                  .background(segment.fill(LibraryTheme.card))
+                  .clipShape(segment)
+                  .overlay(segment.stroke(LibraryTheme.border, lineWidth: 1))
               }
             }
 
@@ -1419,6 +1445,16 @@ private struct LibraryFeedColumn: View {
         }
       }
     }
+  }
+}
+
+extension LibraryFeedColumn {
+  /// One row's slice of a group card: outer corners rounded on the first and last rows.
+  static func cardSegment(isFirst: Bool, isLast: Bool) -> UnevenRoundedRectangle {
+    UnevenRoundedRectangle(
+      topLeadingRadius: isFirst ? 12 : 0, bottomLeadingRadius: isLast ? 12 : 0,
+      bottomTrailingRadius: isLast ? 12 : 0, topTrailingRadius: isFirst ? 12 : 0,
+      style: .continuous)
   }
 }
 
