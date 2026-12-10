@@ -499,8 +499,8 @@ final class PreviewContentController: NSViewController {
     let contentWidth = textScroll.contentSize.width
     if textView.frame.width != contentWidth {
       textView.setFrameSize(NSSize(width: contentWidth, height: textView.frame.height))
+      textView.textContainer?.containerSize = NSSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude)
     }
-    textView.textContainer?.containerSize = NSSize(width: contentWidth, height: CGFloat.greatestFiniteMagnitude)
     if imageView.frame != body { imageView.frame = body }
     message.sizeToFit()
     message.setFrameOrigin(NSPoint(x: (body.midX - message.frame.width / 2).rounded(),
