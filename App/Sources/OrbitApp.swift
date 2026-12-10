@@ -44,6 +44,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var panelGeometry: NotchGeometry?
   private var searchBar: SearchBar?
   private let accessibilityHint = AccessibilityHintController()
+  private var dropToNotch: DropToNotchController?
   private var search: SearchInteraction?
   private var searchSelectionAfterPinAction: ItemID?
   private var preview: PreviewPopover?
@@ -256,6 +257,24 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     capture.onRegexTimeout = { [weak settings] in settings?.refreshRuleStatuses() }
     capture.start()
     self.capture = capture
+    if benchStore == nil {
+      let drop = DropToNotchController(store: store)
+      drop.onSaved = { [weak self] _, _ in
+        guard let self else { return }
+        self.capture?.scheduleRetention()
+        self.libraryWindow.refreshIfOpen()
+        if self.isOpen { self.refreshPins() }
+        else {
+          self.pinsCacheValid = false
+          self.pinsTask?.cancel()
+        }
+      }
+      drop.onDragActiveChange = { [weak self] active in
+        if active { self?.hover.stop() }
+      }
+      drop.start()
+      dropToNotch = drop
+    }
     refreshPins()
 
     Hotkey.register { [weak self] in self?.hotkeyPressed() }
@@ -347,6 +366,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    dropToNotch?.stop()
     accessibilityHint.dismiss()
     perfSignposts.endSearch(.cancelled)
     guard benchStore == nil, settings.values.clearOnQuit else { return }
@@ -856,6 +876,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func applicationDidChangeScreenParameters(_ notification: Notification) {
     guard leftPanel != nil else { return }
+    dropToNotch?.cancel()
     accessibilityHint.dismiss()
     if isOpen { close() }
     rebuildHoverWindows()
@@ -883,10 +904,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let window = OrbitPanel.trackingWindow(frame: geometry.notchRect)
       (window.contentView as? HoverTrackingView)?.onBoundary = { [weak self] point, entered in
         guard let self else { return }
+        if dropToNotch?.isDragActive == true { return }
         hover.pointerCrossedBoundary(at: point)
         guard entered, !isOpen, geometry.notchRect.contains(point) else { return }
         hover.enterNotch(geometry.notchRect) { [weak self] in
-          guard let self, !isOpen else { return }
+          guard let self, !isOpen, dropToNotch?.isDragActive != true else { return }
           openOnHover(in: geometry)
         }
       }
@@ -896,6 +918,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func openOnHover(in geometry: NotchGeometry) {
+    guard dropToNotch?.isDragActive != true else { return }
     let interval = perfSignposts.beginHoverOpen()
     hover.beginHover(in: geometry)
     // The panels hang flush under the notch, so the notch window and the two panels'
