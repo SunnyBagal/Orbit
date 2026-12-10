@@ -125,6 +125,11 @@ final class CaptureService {
 
   func drain() async { await coordinator.drain() }
 
+  /// Enqueues an off-main retention pass after an out-of-band save such as drop-to-notch.
+  func scheduleRetention(at date: Date = Date()) {
+    coordinator.scheduleRetention(at: date)
+  }
+
   /// Opening the panel: capture a pending change now instead of waiting for the timer.
   /// Also clears any stuck sleep/lock pause state if macOS dropped a wake/unlock pair.
   func captureNow() {
