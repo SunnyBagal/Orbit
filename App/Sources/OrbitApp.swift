@@ -37,6 +37,19 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private lazy var settings = AppSettings()
   private lazy var settingsWindow = SettingsWindow()
   private lazy var libraryWindow = LibraryWindow()
+  private lazy var mainMenu = OrbitMainMenu(openSettings: { [weak self] in self?.showSettings() })
+  /// Regular app (Dock icon, menu bar) while the Library is open; menu-bar only otherwise.
+  /// A bench off-screen run never changes the policy: a Dock icon would be on the owner's screen.
+  private lazy var presence = AppPresence(
+    apply: { [weak self] policy in
+      guard let self, !LibraryWindow.benchOffscreen else { return }
+      AppPresence.applyToApp(policy, menu: mainMenu.menu)
+    },
+    returnFocus: { previous in
+      guard !LibraryWindow.benchOffscreen else { return }
+      AppPresence.returnFocusToApp(previous)
+    }
+  )
   private lazy var hover = HoverInteraction { [weak self] in self?.close() }
   private var hoverWindows: [OrbitPanel] = []
   private var leftPanel: OrbitPanel?
@@ -75,14 +88,23 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     // Bench-only (`-OrbitBenchHooks YES -OrbitBenchOffscreen YES`): measurement runs must not put
-    // anything on the owner's screen, so no menu-bar item is created at all. (Hiding one instead
-    // persisted `NSStatusItem Visible` in the shared defaults and hid the real app's icon.)
-    let defaults = UserDefaults.standard
-    let benchOffscreen = defaults.bool(forKey: "OrbitBenchHooks") && defaults.bool(forKey: "OrbitBenchOffscreen")
-    LibraryWindow.benchOffscreen = benchOffscreen
-    let item: NSStatusItem? = benchOffscreen ? nil : NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    item?.button?.image = BrandIcons.menuBar(accessibilityDescription: "Orbit")
-      ?? NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: "Orbit")
+    // anything on the owner's screen. They create no status item at all: hiding one persisted the
+    // hidden state into the defaults the owner's Orbit shares.
+    if OrbitStatusItem.isBenchOffscreen(.standard) { LibraryWindow.benchOffscreen = true }
+    let item = OrbitStatusItem.make()
+    if let item {
+      let image = BrandIcons.menuBar(accessibilityDescription: "Orbit")
+      if image == nil { log.error("status item: brand glyph missing, using the fallback symbol") }
+      item.button?.image = image ?? NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: "Orbit")
+      let size = item.button?.image?.size ?? .zero
+      log.notice("""
+        status item: created, autosave \(item.autosaveName ?? "", privacy: .public), \
+        visible \(item.isVisible, privacy: .public), button \(item.button != nil, privacy: .public), \
+        image \(Int(size.width), privacy: .public)x\(Int(size.height), privacy: .public)
+        """)
+    } else {
+      log.notice("status item: not created (bench off-screen run)")
+    }
     let menu = NSMenu()
     let libraryItem = menu.addItem(withTitle: "Open Orbit Library…", action: #selector(showLibrary), keyEquivalent: "o")
     libraryItem.target = self
@@ -341,6 +363,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func openLibrary(section: LibrarySection) {
     guard let store else { return }
     if isOpen { close() }
+    presence.willOpenWindow(frontmost: NSWorkspace.shared.frontmostApplication)
+    defer { presence.didOpenWindow(libraryWindow.activeWindow) }
     libraryWindow.show(
       store: store,
       settings: settings,
