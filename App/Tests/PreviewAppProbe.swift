@@ -124,7 +124,7 @@ enum PreviewAppProbe {
                 "The preview is not beside the panels where the placement rule puts it")
     try require(placement.card.maxY == geometry.rightPanelRect.maxY, "The preview is not top-aligned")
     try require(!window.canBecomeKey && !window.canBecomeMain && window.styleMask.contains(.nonactivatingPanel) &&
-                window.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary]),
+                window.collectionBehavior.contains([.moveToActiveSpace, .fullScreenAuxiliary]),
                 "The preview can take focus or misses Spaces and full screen")
     hover.extraRegion = region
     let gapPoint = NSPoint(x: placement.side == .left ? placement.card.maxX + 2 : placement.card.minX - 2,

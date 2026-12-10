@@ -246,7 +246,15 @@ struct OrbitSettingsSectionView: View {
   private var filtersCards: some View {
     VStack(alignment: .leading, spacing: 14) {
       settingsCard(title: "Applications", subtitle: "Skip sensitive apps or capture only from an allowlist") {
-        settingToggle("Ignore all apps except those listed", isOn: $settings.values.ignoreAllAppsExceptListed)
+        settingToggle("Ignore all apps except those listed", isOn: allowListBinding)
+        if settings.values.ignoreAllAppsExceptListed {
+          Label(
+            "Orbit captures only from the apps below. Copies from every other app are skipped.",
+            systemImage: "exclamationmark.triangle.fill"
+          )
+          .font(.system(size: 11.5, weight: .medium))
+          .foregroundStyle(Color(red: 0.98, green: 0.72, blue: 0.25))
+        }
         cardDivider
         EmbeddedFilterList(fieldLabel: "App bundle identifier", entries: $settings.values.ignoredApps)
         HStack {
@@ -315,6 +323,40 @@ struct OrbitSettingsSectionView: View {
       Spacer()
       control()
     }
+  }
+
+  /// Allowlist mode turns the ignore list inside out: the listed apps become the only ones
+  /// captured. One stray click on a plain switch (with a list like Passwords and Keychain
+  /// Access) silently stopped all capture, so turning it on asks first and names the apps.
+  private var allowListBinding: Binding<Bool> {
+    Binding(
+      get: { settings.values.ignoreAllAppsExceptListed },
+      set: { enable in
+        guard enable else {
+          settings.values.ignoreAllAppsExceptListed = false
+          return
+        }
+        let apps = settings.values.ignoredApps
+        let alert = NSAlert()
+        if apps.isEmpty {
+          alert.messageText = "Add apps to the list first"
+          alert.informativeText = "With no apps listed, Orbit would capture nothing."
+          alert.addButton(withTitle: "OK")
+          alert.runModal()
+          return
+        }
+        alert.messageText = "Capture only from the listed apps?"
+        alert.informativeText = "Orbit will skip every copy except those made in:\n\n"
+          + apps.joined(separator: "\n")
+          + "\n\nTo skip only these apps instead, leave this off."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: "Capture Only These Apps")
+        if alert.runModal() == .alertSecondButtonReturn {
+          settings.values.ignoreAllAppsExceptListed = true
+        }
+      }
+    )
   }
 
   private func settingToggle(_ title: String, isOn: Binding<Bool>) -> some View {

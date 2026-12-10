@@ -261,6 +261,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     Hotkey.register { [weak self] in self?.hotkeyPressed() }
     if !AXIsProcessTrusted() { Paster.requestAccessibilityIfNeeded() }
 
+    NSWorkspace.shared.notificationCenter.addObserver(
+      self, selector: #selector(activeSpaceDidChange), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+
     // Bench hook for scripts/mem-gate.sh, only with `-OrbitBenchHooks YES`.
     if UserDefaults.standard.bool(forKey: "OrbitBenchHooks") {
       DistributedNotificationCenter.default().addObserver(
@@ -856,6 +859,19 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     accessibilityHint.dismiss()
     if isOpen { close() }
     rebuildHoverWindows()
+  }
+
+  /// Panels never stay open across a Space switch (they belong to the Space they opened on,
+  /// and a hover session there can't see the pointer any more). Always-on windows that the
+  /// window server pinned to one Space are rebuilt so the notch keeps working everywhere.
+  @objc private func activeSpaceDidChange() {
+    guard leftPanel != nil else { return }
+    if isOpen { close() }
+    if hoverWindows.contains(where: { $0.isVisible && !$0.isOnActiveSpace }) {
+      log.notice("hover window was off the active Space; rebuilding")
+      rebuildHoverWindows()
+    }
+    captureControls?.repairSpaces()
   }
 
   private func rebuildHoverWindows() {

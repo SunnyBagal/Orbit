@@ -81,8 +81,7 @@ final class PreviewPopover {
     panel.hidesOnDeactivate = false
     panel.level = .statusBar
     panel.isMovable = false
-    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications, .stationary,
-                                .ignoresCycle]
+    panel.collectionBehavior = OrbitPanel.transientSpaces
   }
 
   /// Space, ⌘Y and the context menu: the same item again closes the preview.
@@ -182,33 +181,41 @@ final class PreviewPopover {
 
   nonisolated static func load(store: ClipStore, id: ItemID, pixels: NSSize) -> Loaded {
     autoreleasepool {
-      guard let summary = try? store.summary(id), let representations = try? store.representations(id),
+      // Reads only the formats the preview shows; an image is decoded from its file on disk.
+      guard let summary = try? store.summary(id), let source = try? store.previewSource(id),
             !Task.isCancelled else { return Loaded(contents: .unavailable, metadata: nil) }
       var metadata = Metadata(
         sourceApp: summary.sourceApp, dimensions: nil,
-        byteCount: representations.reduce(0) { $0 + $1.data.count },
+        byteCount: source.byteCount,
         firstCopiedAt: summary.firstCopiedAt, lastCopiedAt: summary.lastCopiedAt,
         numberOfCopies: summary.numberOfCopies)
       let app = summary.sourceApp.flatMap(sourceApp)
       if summary.panel == .images {
-        guard let original = representations.first(where: { UTType($0.type)?.conforms(to: .image) == true }),
-              let decoded = downsample(original.data, to: pixels) else {
+        let imageSource: CGImageSource?
+        let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+        if let url = source.imageURL {
+          imageSource = CGImageSourceCreateWithURL(url as CFURL, uncached)
+        } else if let data = source.imageData {
+          imageSource = CGImageSourceCreateWithData(data as CFData, uncached)
+        } else {
+          imageSource = nil
+        }
+        guard let imageSource, let decoded = downsample(imageSource, to: pixels) else {
           return Loaded(contents: .unavailable, metadata: metadata, app: app)
         }
         metadata.dimensions = decoded.original
         return Loaded(contents: .image(decoded.image), metadata: metadata, app: app)
       }
       guard !Task.isCancelled else { return Loaded(contents: .unavailable, metadata: nil) }
-      let text = TextExtraction.previewText(from: representations, fallbackTitle: summary.title, limit: textLimit)
+      let text = TextExtraction.previewText(from: source.textRepresentations, fallbackTitle: summary.title, limit: textLimit)
       return Loaded(contents: .text(text), metadata: metadata, app: app)
     }
   }
 
   /// The image scaled to fit `pixels`, and its original oriented size in pixels.
-  private nonisolated static func downsample(_ data: Data, to pixels: NSSize)
+  private nonisolated static func downsample(_ source: CGImageSource, to pixels: NSSize)
     -> (image: CGImage, original: CGSize?)? {
     let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
-    guard let source = CGImageSourceCreateWithData(data as CFData, uncached) else { return nil }
     let props = CGImageSourceCopyPropertiesAtIndex(source, 0, uncached) as? [CFString: Any]
     var maxSize = max(pixels.width, pixels.height)
     var original: CGSize?
