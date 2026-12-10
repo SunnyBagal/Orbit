@@ -74,8 +74,14 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       startRetentionCheck(arguments)
       return
     }
-    let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    item.button?.image = BrandIcons.menuBar(accessibilityDescription: "Orbit")
+    // Bench-only (`-OrbitBenchHooks YES -OrbitBenchOffscreen YES`): measurement runs must not put
+    // anything on the owner's screen, so no menu-bar item is created at all. (Hiding one instead
+    // persisted `NSStatusItem Visible` in the shared defaults and hid the real app's icon.)
+    let defaults = UserDefaults.standard
+    let benchOffscreen = defaults.bool(forKey: "OrbitBenchHooks") && defaults.bool(forKey: "OrbitBenchOffscreen")
+    LibraryWindow.benchOffscreen = benchOffscreen
+    let item: NSStatusItem? = benchOffscreen ? nil : NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    item?.button?.image = BrandIcons.menuBar(accessibilityDescription: "Orbit")
       ?? NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: "Orbit")
     let menu = NSMenu()
     let libraryItem = menu.addItem(withTitle: "Open Orbit Library…", action: #selector(showLibrary), keyEquivalent: "o")
@@ -104,7 +110,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     menu.addItem(.separator())
     menu.delegate = self
     menu.addItem(withTitle: "Quit Orbit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    item.menu = menu
+    item?.menu = menu
     statusItem = item
 
     do {

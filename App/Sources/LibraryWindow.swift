@@ -260,9 +260,21 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
         model?.reloadAll()
       }
     }
+    if Self.benchOffscreen, let window {
+      // Bench measurement run: the window really lays out and draws, but is fully transparent,
+      // takes no clicks, casts no shadow and never activates the app.
+      window.alphaValue = 0
+      window.ignoresMouseEvents = true
+      window.hasShadow = false
+      window.orderFront(nil)
+      return
+    }
     NSApp.activate()
     window?.makeKeyAndOrderFront(nil)
   }
+
+  /// Set only by the app delegate under `-OrbitBenchHooks YES -OrbitBenchOffscreen YES`.
+  nonisolated(unsafe) static var benchOffscreen = false
 
   func refreshIfOpen() {
     guard window != nil else { return }
