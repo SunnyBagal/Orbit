@@ -13,8 +13,12 @@ public enum TextExtraction {
     limit: Int = 64 * 1024
   ) -> String {
     if let plain = representations.first(where: { $0.type == PasteboardTypes.plainText }) {
-      let text = String(decoding: plain.data.prefix(limit), as: UTF8.self)
-      return plain.data.count > limit ? text + "\n…" : text
+      guard plain.data.count > limit else { return String(decoding: plain.data, as: UTF8.self) }
+      // Back off from `limit` past UTF-8 continuation bytes (10xxxxxx) so the cut never
+      // splits a scalar into a trailing U+FFFD.
+      var end = plain.data.startIndex + max(0, limit)
+      while end > plain.data.startIndex, plain.data[end] & 0xC0 == 0x80 { end -= 1 }
+      return String(decoding: plain.data[plain.data.startIndex..<end], as: UTF8.self) + "\n…"
     }
     if let rich = representations.first(where: { $0.type == PasteboardTypes.rtf }) {
       let extracted = rtf(rich.data, limit: limit)
