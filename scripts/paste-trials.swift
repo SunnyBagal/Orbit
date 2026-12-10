@@ -395,8 +395,7 @@ final class Trials {
       return false
     }
     guard event.getIntegerValueField(.eventSourceUnixProcessID) == orbit.processIdentifier,
-          event.getIntegerValueField(.keyboardEventKeycode) == kVK_ANSI_V,
-          event.flags.contains(.maskCommand) else { return true }
+          PasteTrialKeyCode.isCommandV(event) else { return true }
 
     guard !interrupted, let window,
           let expectedPasteCount, board.changeCount == expectedPasteCount,
