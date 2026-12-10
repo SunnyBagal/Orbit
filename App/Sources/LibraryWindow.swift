@@ -10,34 +10,39 @@ enum LibrarySection: Equatable {
   case settings
 }
 
-/// Shared Observatory dark palette derived from Saturn's warm champagne rings & deep obsidian space.
-/// Used by both the Library window and embedded Settings (zero violet, zero generic SaaS blue).
+/// Shared Orbit dark palette: crisp obsidian graphite surfaces paired with warm champagne
+/// accents and subtle GPU-animated orbital rings (zero violet, zero generic SaaS blue).
 enum LibraryPalette {
-  static let canvas = NSColor(srgbRed: 0.024, green: 0.021, blue: 0.017, alpha: 1)
-  static let sidebar = NSColor(srgbRed: 0.036, green: 0.032, blue: 0.027, alpha: 0.78)
-  static let feedGlass = NSColor(srgbRed: 0.040, green: 0.036, blue: 0.031, alpha: 0.42)
-  static let card = NSColor(srgbRed: 0.044, green: 0.039, blue: 0.033, alpha: 0.56)
-  static let settingsCard = NSColor(srgbRed: 0.050, green: 0.045, blue: 0.038, alpha: 0.70)
-  static let previewFooter = NSColor(srgbRed: 0.028, green: 0.025, blue: 0.021, alpha: 0.80)
-  static let cardElevated = NSColor(srgbRed: 0.96, green: 0.92, blue: 0.84, alpha: 0.075)
-  static let cardHover = NSColor(srgbRed: 0.96, green: 0.92, blue: 0.84, alpha: 0.135)
-  static let floatingPill = NSColor(srgbRed: 0.055, green: 0.049, blue: 0.041, alpha: 0.92)
-  static let border = NSColor(srgbRed: 0.95, green: 0.90, blue: 0.80, alpha: 0.095)
-  static let borderStrong = NSColor(srgbRed: 0.95, green: 0.90, blue: 0.80, alpha: 0.18)
+  static let canvas = NSColor(srgbRed: 0.035, green: 0.036, blue: 0.043, alpha: 1)
+  static let sidebar = NSColor(srgbRed: 0.052, green: 0.054, blue: 0.064, alpha: 0.94)
+  static let feedGlass = NSColor(srgbRed: 0.055, green: 0.057, blue: 0.068, alpha: 0.68)
+  static let card = NSColor(srgbRed: 0.062, green: 0.064, blue: 0.076, alpha: 0.72)
+  static let settingsCard = NSColor(srgbRed: 0.066, green: 0.068, blue: 0.080, alpha: 0.84)
+  static let previewFooter = NSColor(srgbRed: 0.044, green: 0.046, blue: 0.055, alpha: 0.90)
+  static let cardElevated = NSColor(srgbRed: 0.96, green: 0.95, blue: 0.93, alpha: 0.065)
+  static let cardHover = NSColor(srgbRed: 0.96, green: 0.95, blue: 0.93, alpha: 0.115)
+  static let floatingPill = NSColor(srgbRed: 0.075, green: 0.077, blue: 0.090, alpha: 0.95)
+  static let border = NSColor(srgbRed: 0.96, green: 0.95, blue: 0.92, alpha: 0.080)
+  static let borderStrong = NSColor(srgbRed: 0.96, green: 0.95, blue: 0.92, alpha: 0.15)
   static let borderFocus = NSColor(srgbRed: 0.91, green: 0.82, blue: 0.65, alpha: 0.50)
-  static let specular = NSColor(srgbRed: 0.97, green: 0.93, blue: 0.85, alpha: 0.24)
-  static let primaryText = NSColor(srgbRed: 0.969, green: 0.953, blue: 0.922, alpha: 1)
-  static let subtleText = NSColor(srgbRed: 0.93, green: 0.89, blue: 0.82, alpha: 0.64)
-  static let mutedText = NSColor(srgbRed: 0.88, green: 0.83, blue: 0.75, alpha: 0.44)
+  static let specular = NSColor(srgbRed: 0.98, green: 0.96, blue: 0.92, alpha: 0.18)
+  static let primaryText = NSColor(srgbRed: 0.965, green: 0.960, blue: 0.948, alpha: 1)
+  static let subtleText = NSColor(srgbRed: 0.93, green: 0.92, blue: 0.90, alpha: 0.64)
+  static let mutedText = NSColor(srgbRed: 0.88, green: 0.87, blue: 0.85, alpha: 0.42)
+  static let sidebarInactiveText = NSColor(srgbRed: 0.94, green: 0.94, blue: 0.95, alpha: 0.60)
+  static let sidebarInactiveIcon = NSColor(srgbRed: 0.94, green: 0.94, blue: 0.95, alpha: 0.42)
+  static let sidebarHoverText = NSColor(srgbRed: 0.98, green: 0.97, blue: 0.95, alpha: 0.94)
+  static let sidebarSelectedFill = NSColor(srgbRed: 0.95, green: 0.91, blue: 0.83, alpha: 0.088)
+  static let sidebarSelectedBorder = NSColor(srgbRed: 0.96, green: 0.93, blue: 0.86, alpha: 0.11)
   static let selectedFill = NSColor(srgbRed: 0.91, green: 0.82, blue: 0.65, alpha: 0.125)
-  static let selectedBorder = NSColor(srgbRed: 0.91, green: 0.82, blue: 0.65, alpha: 0.30)
-  static let hoverFill = NSColor(srgbRed: 0.96, green: 0.92, blue: 0.84, alpha: 0.055)
+  static let selectedBorder = NSColor(srgbRed: 0.91, green: 0.82, blue: 0.65, alpha: 0.28)
+  static let hoverFill = NSColor(srgbRed: 0.96, green: 0.95, blue: 0.93, alpha: 0.048)
   static let accent = NSColor(srgbRed: 0.910, green: 0.820, blue: 0.655, alpha: 1)
   static let starlight = NSColor(srgbRed: 0.960, green: 0.918, blue: 0.835, alpha: 1)
   static let starlightHover = NSColor(srgbRed: 1.0, green: 0.970, blue: 0.905, alpha: 1)
   static let success = NSColor(srgbRed: 0.29, green: 0.87, blue: 0.50, alpha: 1)
   static let warning = NSColor(srgbRed: 0.98, green: 0.75, blue: 0.24, alpha: 1)
-  static let darkInk = NSColor(srgbRed: 0.050, green: 0.043, blue: 0.034, alpha: 1)
+  static let darkInk = NSColor(srgbRed: 0.050, green: 0.048, blue: 0.044, alpha: 1)
 }
 
 /// Shared CoreAnimation motion tokens aligned with transitions.dev + Apple / Emil craft rules.
@@ -144,12 +149,19 @@ enum OrbitMotion {
 /// `windowWillClose` so Orbit keeps its low idle footprint when closed.
 @MainActor
 final class LibraryWindow: NSObject, NSWindowDelegate {
-  static let minimumContentSize = NSSize(width: 1020, height: 640)
+  /// Minimum size the user can freely drag-resize the Library window down to.
+  static let minimumContentSize = NSSize(width: 860, height: 540)
+  /// Floor used when computing the default launch size on compact screens.
+  static let defaultFloorSize = NSSize(width: 1020, height: 640)
+  /// Default opening content size when the application starts.
   static let targetContentSize = NSSize(width: 1340, height: 820)
 
   private var window: NSWindow?
   private var model: LibraryViewModel?
   private var viewController: OrbitLibraryViewController?
+  /// In-memory preferred frame for the current app session only (not persisted across restarts,
+  /// so a fresh launch always opens at the default size while reopen keeps the user's resize).
+  private var sessionPreferredFrame: NSRect?
 
   var isOpen: Bool { window?.isVisible == true }
   var activeWindow: NSWindow? { window }
@@ -192,11 +204,16 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
       window.appearance = NSAppearance(named: .darkAqua)
       window.backgroundColor = LibraryPalette.canvas
       window.contentMinSize = Self.minimumContentSize
+      window.collectionBehavior.insert(.fullScreenPrimary)
       window.isReleasedWhenClosed = false
       window.delegate = self
       window.contentViewController = vc
-      window.setContentSize(initialSize)
-      window.center()
+      if let saved = sessionPreferredFrame, let clamped = Self.clampedFrame(saved) {
+        window.setFrame(clamped, display: false)
+      } else {
+        window.setContentSize(initialSize)
+        window.center()
+      }
 
       self.model = viewModel
       self.viewController = vc
@@ -226,7 +243,20 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     window?.close()
   }
 
+  func windowDidResize(_ notification: Notification) {
+    guard let window, !window.styleMask.contains(.fullScreen) else { return }
+    sessionPreferredFrame = window.frame
+  }
+
+  func windowDidMove(_ notification: Notification) {
+    guard let window, !window.styleMask.contains(.fullScreen) else { return }
+    sessionPreferredFrame = window.frame
+  }
+
   func windowWillClose(_ notification: Notification) {
+    if let window, !window.styleMask.contains(.fullScreen) {
+      sessionPreferredFrame = window.frame
+    }
     viewController?.teardown()
     model?.teardown()
     window?.contentViewController = nil
@@ -240,9 +270,22 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     guard let visible = visibleFrame, visible.width > 0, visible.height > 0 else {
       return targetContentSize
     }
-    let width = min(targetContentSize.width, max(minimumContentSize.width, floor(visible.width - 80)))
-    let height = min(targetContentSize.height, max(minimumContentSize.height, floor(visible.height - 80)))
+    let width = min(targetContentSize.width, max(defaultFloorSize.width, floor(visible.width - 80)))
+    let height = min(targetContentSize.height, max(defaultFloorSize.height, floor(visible.height - 80)))
     return NSSize(width: width, height: height)
+  }
+
+  private static func clampedFrame(_ frame: NSRect) -> NSRect? {
+    let screens = NSScreen.screens
+    guard let targetScreen = screens.first(where: { $0.visibleFrame.intersects(frame) }) ?? NSScreen.main ?? screens.first else {
+      return nil
+    }
+    let visible = targetScreen.visibleFrame
+    let width = min(visible.width, max(minimumContentSize.width, frame.width))
+    let height = min(visible.height, max(minimumContentSize.height, frame.height))
+    let x = min(max(visible.minX, frame.origin.x), visible.maxX - width)
+    let y = min(max(visible.minY, frame.origin.y), visible.maxY - height)
+    return NSRect(x: floor(x), y: floor(y), width: floor(width), height: floor(height))
   }
 }
 
@@ -1053,13 +1096,35 @@ private final class FlippedLayerView: NSView {
   }
 }
 
-/// Full-window Observatory backdrop hosting the seamlessly extended photographic Saturn cosmos
-/// (`App/Resources/LibraryBackdrop.jpg`) directly on `CALayer.contents` (bypassing CoreGraphics
-/// RIP image cache, loaded lazily on open, cleared to `nil` on close for 0 B idle RAM).
+/// Full-window Orbit backdrop rendered purely with GPU `CAGradientLayer` + `CAShapeLayer`
+/// orbital tracks and `CAKeyframeAnimation` satellites (0 B image bitmaps, ~0% CPU, honors
+/// macOS Reduce Motion, and stops/clears all animations immediately on window close).
 private final class OrbitalBackdropView: NSView {
-  private let imageLayer = CALayer()
-  private let scrimLayer = CAGradientLayer()
-  private let fallbackGlow = CAGradientLayer()
+  private struct OrbitSpec {
+    let radiusFactor: CGFloat
+    let minRadius: CGFloat
+    let trackAlpha: CGFloat
+    let dotDiameter: CGFloat
+    let dotAlpha: CGFloat
+    let glowRadius: CGFloat
+    let period: CFTimeInterval
+    let startPhase: CGFloat
+    let clockwise: Bool
+  }
+
+  private static let specs: [OrbitSpec] = [
+    OrbitSpec(radiusFactor: 0.19, minRadius: 190, trackAlpha: 0.135, dotDiameter: 6.0, dotAlpha: 0.96, glowRadius: 10, period: 46, startPhase: 0.10, clockwise: true),
+    OrbitSpec(radiusFactor: 0.32, minRadius: 310, trackAlpha: 0.088, dotDiameter: 4.5, dotAlpha: 0.80, glowRadius: 6, period: 84, startPhase: 0.61, clockwise: false),
+    OrbitSpec(radiusFactor: 0.46, minRadius: 440, trackAlpha: 0.056, dotDiameter: 3.5, dotAlpha: 0.64, glowRadius: 4, period: 132, startPhase: 0.34, clockwise: true),
+  ]
+
+  private let primaryGlow = CAGradientLayer()
+  private let secondaryGlow = CAGradientLayer()
+  private let coreGlow = CAGradientLayer()
+  private var trackLayers: [CAShapeLayer] = []
+  private var satelliteLayers: [CALayer] = []
+  private var lastLaidOutSize: CGSize = .zero
+  private var isCleared = false
 
   override var isFlipped: Bool { true }
   override var wantsUpdateLayer: Bool { true }
@@ -1070,85 +1135,61 @@ private final class OrbitalBackdropView: NSView {
     layerContentsRedrawPolicy = .never
     layer?.masksToBounds = true
 
-    fallbackGlow.type = .radial
-    fallbackGlow.startPoint = CGPoint(x: 0.86, y: 0.34)
-    fallbackGlow.endPoint = CGPoint(x: 0.22, y: 0.90)
-    layer?.addSublayer(fallbackGlow)
+    primaryGlow.type = .radial
+    primaryGlow.startPoint = CGPoint(x: 0.78, y: 0.34)
+    primaryGlow.endPoint = CGPoint(x: 0.24, y: 0.92)
+    layer?.addSublayer(primaryGlow)
 
-    imageLayer.contentsGravity = .resizeAspectFill
-    imageLayer.masksToBounds = true
-    layer?.addSublayer(imageLayer)
+    secondaryGlow.type = .radial
+    secondaryGlow.startPoint = CGPoint(x: 0.16, y: 0.88)
+    secondaryGlow.endPoint = CGPoint(x: 0.68, y: 0.25)
+    layer?.addSublayer(secondaryGlow)
 
-    // Left-to-right reading scrim keeps sidebar & clip feed effortless to scan while
-    // allowing Saturn's glowing crown, rings, and moon to shine cleanly across the right half.
-    scrimLayer.startPoint = CGPoint(x: 0.0, y: 0.5)
-    scrimLayer.endPoint = CGPoint(x: 1.0, y: 0.5)
-    layer?.addSublayer(scrimLayer)
+    coreGlow.type = .radial
+    coreGlow.startPoint = CGPoint(x: 0.5, y: 0.5)
+    coreGlow.endPoint = CGPoint(x: 1.0, y: 1.0)
+    layer?.addSublayer(coreGlow)
+
+    for spec in Self.specs {
+      let track = CAShapeLayer()
+      track.fillColor = NSColor.clear.cgColor
+      track.lineWidth = 1
+      track.lineCap = .round
+      layer?.addSublayer(track)
+      trackLayers.append(track)
+
+      let dot = CALayer()
+      dot.bounds = CGRect(x: 0, y: 0, width: spec.dotDiameter, height: spec.dotDiameter)
+      dot.cornerRadius = spec.dotDiameter / 2
+      dot.shadowOffset = .zero
+      dot.shadowRadius = spec.glowRadius
+      dot.shadowOpacity = 0.85
+      layer?.addSublayer(dot)
+      satelliteLayers.append(dot)
+    }
 
     applyColors()
-    loadBackdropIfAvailable()
   }
 
   required init?(coder: NSCoder) { nil }
 
-  func loadBackdropIfAvailable() {
-    guard imageLayer.contents == nil, let url = Self.resolveBackdropURL() else { return }
-    let cgImage: CGImage? = autoreleasepool {
-      let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
-      guard let source = CGImageSourceCreateWithURL(url as CFURL, uncached),
-            let full = CGImageSourceCreateImageAtIndex(source, 0, uncached) else { return nil }
-      let maxSide: CGFloat = 1_280
-      let width = CGFloat(full.width)
-      let height = CGFloat(full.height)
-      let scale = min(1, maxSide / max(1, max(width, height)))
-      let outW = max(1, Int((width * scale).rounded()))
-      let outH = max(1, Int((height * scale).rounded()))
-      guard let ctx = CGContext(
-        data: nil,
-        width: outW,
-        height: outH,
-        bitsPerComponent: 8,
-        bytesPerRow: 0,
-        space: CGColorSpace(name: CGColorSpace.sRGB)!,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-      ) else { return full }
-      ctx.interpolationQuality = .high
-      ctx.draw(full, in: CGRect(x: 0, y: 0, width: outW, height: outH))
-      return ctx.makeImage() ?? full
-    }
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    imageLayer.contents = cgImage
-    CATransaction.commit()
-  }
-
   func clearBackdrop() {
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    imageLayer.contents = nil
-    CATransaction.commit()
-  }
-
-  private static func resolveBackdropURL() -> URL? {
-    if let bundled = Bundle.main.url(forResource: "LibraryBackdrop", withExtension: "jpg") {
-      return bundled
+    isCleared = true
+    for dot in satelliteLayers {
+      dot.removeAllAnimations()
     }
-    // Support standalone dev probes/renderers that compile App/Sources outside an .app bundle.
-    if let overridePath = ProcessInfo.processInfo.environment["ORBIT_LIBRARY_BACKDROP"],
-       FileManager.default.fileExists(atPath: overridePath) {
-      return URL(fileURLWithPath: overridePath)
+    for track in trackLayers {
+      track.path = nil
     }
-    return nil
+    lastLaidOutSize = .zero
   }
 
   override func layout() {
     super.layout()
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    fallbackGlow.frame = bounds
-    imageLayer.frame = bounds
-    scrimLayer.frame = bounds
-    CATransaction.commit()
+    guard !isCleared, bounds.width > 0, bounds.height > 0 else { return }
+    guard bounds.size != lastLaidOutSize else { return }
+    lastLaidOutSize = bounds.size
+    rebuildOrbits()
   }
 
   override func updateLayer() { applyColors() }
@@ -1157,21 +1198,91 @@ private final class OrbitalBackdropView: NSView {
     applyColors()
   }
 
+  private func rebuildOrbits() {
+    let w = bounds.width
+    let h = bounds.height
+    let center = CGPoint(x: w * 0.78, y: h * 0.35)
+    let tilt: CGFloat = -17 * .pi / 180
+    let aspect: CGFloat = 0.48
+    let baseSpan = max(w, h)
+
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    primaryGlow.frame = bounds
+    secondaryGlow.frame = bounds
+    let coreSize: CGFloat = 140
+    coreGlow.frame = CGRect(x: center.x - coreSize / 2, y: center.y - coreSize / 2, width: coreSize, height: coreSize)
+
+    for (index, spec) in Self.specs.enumerated() {
+      let rx = max(spec.minRadius, baseSpan * spec.radiusFactor)
+      let ry = rx * aspect
+      var transform = CGAffineTransform(translationX: center.x, y: center.y).rotated(by: tilt)
+      let rect = CGRect(x: -rx, y: -ry, width: rx * 2, height: ry * 2)
+      let path = CGPath(ellipseIn: rect, transform: &transform)
+
+      let track = trackLayers[index]
+      track.frame = bounds
+      track.path = path
+
+      // Place each satellite precisely on its ellipse at its staggered starting phase.
+      let angle = spec.startPhase * 2 * .pi
+      let startPoint = CGPoint(x: rx * cos(angle), y: ry * sin(angle)).applying(transform)
+      let dot = satelliteLayers[index]
+      dot.removeAnimation(forKey: "orbit.motion")
+      dot.position = startPoint
+
+      if !OrbitMotion.reduceMotion {
+        // Construct a smooth elliptical loop starting at `startPhase` so the initial frame
+        // and animated orbit match seamlessly with constant GPU-paced velocity.
+        let loop = CGMutablePath()
+        let steps = 96
+        let dir: CGFloat = spec.clockwise ? 1 : -1
+        for step in 0...steps {
+          let theta = angle + dir * (CGFloat(step) / CGFloat(steps)) * 2 * .pi
+          let pt = CGPoint(x: rx * cos(theta), y: ry * sin(theta)).applying(transform)
+          if step == 0 { loop.move(to: pt) } else { loop.addLine(to: pt) }
+        }
+        loop.closeSubpath()
+
+        let anim = CAKeyframeAnimation(keyPath: "position")
+        anim.path = loop
+        anim.duration = spec.period
+        anim.calculationMode = .paced
+        anim.repeatCount = .infinity
+        anim.isRemovedOnCompletion = false
+        dot.add(anim, forKey: "orbit.motion")
+      }
+    }
+    CATransaction.commit()
+  }
+
   private func applyColors() {
     layer?.backgroundColor = LibraryPalette.canvas.cgColor
-    fallbackGlow.colors = [
-      LibraryPalette.accent.withAlphaComponent(0.09).cgColor,
+    primaryGlow.colors = [
+      LibraryPalette.accent.withAlphaComponent(0.082).cgColor,
       LibraryPalette.accent.withAlphaComponent(0.025).cgColor,
       NSColor.clear.cgColor,
     ]
-    fallbackGlow.locations = [0.0, 0.45, 1.0]
-    scrimLayer.colors = [
-      LibraryPalette.canvas.withAlphaComponent(0.56).cgColor,
-      LibraryPalette.canvas.withAlphaComponent(0.32).cgColor,
-      LibraryPalette.canvas.withAlphaComponent(0.14).cgColor,
-      LibraryPalette.canvas.withAlphaComponent(0.10).cgColor,
+    primaryGlow.locations = [0.0, 0.45, 1.0]
+
+    secondaryGlow.colors = [
+      LibraryPalette.starlight.withAlphaComponent(0.030).cgColor,
+      NSColor.clear.cgColor,
     ]
-    scrimLayer.locations = [0.0, 0.34, 0.68, 1.0]
+    secondaryGlow.locations = [0.0, 1.0]
+
+    coreGlow.colors = [
+      LibraryPalette.accent.withAlphaComponent(0.14).cgColor,
+      LibraryPalette.accent.withAlphaComponent(0.035).cgColor,
+      NSColor.clear.cgColor,
+    ]
+    coreGlow.locations = [0.0, 0.45, 1.0]
+
+    for (index, spec) in Self.specs.enumerated() {
+      trackLayers[index].strokeColor = LibraryPalette.accent.withAlphaComponent(spec.trackAlpha).cgColor
+      satelliteLayers[index].backgroundColor = LibraryPalette.starlight.withAlphaComponent(spec.dotAlpha).cgColor
+      satelliteLayers[index].shadowColor = LibraryPalette.accent.cgColor
+    }
   }
 }
 
@@ -1597,14 +1708,65 @@ final class OrbitPillButton: NSView {
   }
 }
 
+/// Gliding active selection pill for the sidebar: subtle smoked glass fill paired with
+/// a crisp 2.5 pt rounded champagne left accent bar.
+private final class SidebarActivePillView: NSView {
+  private let accentBar = CALayer()
+
+  override var isFlipped: Bool { true }
+  override var wantsUpdateLayer: Bool { true }
+
+  override init(frame frameRect: NSRect) {
+    super.init(frame: frameRect)
+    wantsLayer = true
+    layerContentsRedrawPolicy = .never
+    accentBar.cornerRadius = 1.25
+    layer?.addSublayer(accentBar)
+    applyColors()
+  }
+
+  required init?(coder: NSCoder) { nil }
+  override func updateLayer() { applyColors() }
+
+  override func layout() {
+    super.layout()
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    let barH = min(18, max(12, bounds.height - 16))
+    accentBar.frame = CGRect(x: 3.0, y: floor((bounds.height - barH) / 2), width: 2.5, height: barH)
+    CATransaction.commit()
+  }
+
+  private func applyColors() {
+    layer?.backgroundColor = LibraryPalette.sidebarSelectedFill.cgColor
+    layer?.borderColor = LibraryPalette.sidebarSelectedBorder.cgColor
+    layer?.borderWidth = 0.75
+    layer?.cornerRadius = 9
+    layer?.cornerCurve = .continuous
+    accentBar.backgroundColor = LibraryPalette.accent.cgColor
+  }
+}
+
 private final class SidebarNavButton: NSView {
+  enum Tier {
+    case primary
+    case secondary
+  }
+
   var onPress: (() -> Void)?
   private let iconView = NSImageView()
-  private let appIconLayer = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 3)
+  private let appIconLayer = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 4)
   private let titleField = NSTextField(labelWithString: "")
+  private let countBadge = FlippedLayerView(fill: LibraryPalette.selectedFill, cornerRadius: 9)
   private let countField = NSTextField(labelWithString: "")
+  private let shortcutField = NSTextField(labelWithString: "")
+  private let selfAccentBar = CALayer()
+  private let tier: Tier
+  private let titleText: String
   private var isSelected = false
   private var usesSharedPill = false
+  private var hasCountBadge = false
+  private var hasShortcut = false
   private var isHovered = false
   private var isPressed = false
   private var trackingAreaRef: NSTrackingArea?
@@ -1618,39 +1780,61 @@ private final class SidebarNavButton: NSView {
     symbol: String? = nil,
     appIcon: CGImage? = nil,
     count: Int? = nil,
+    shortcutHint: String? = nil,
+    tier: Tier = .secondary,
     selected: Bool,
     usesSharedPill: Bool = false
   ) {
+    self.tier = tier
+    self.titleText = title
     self.isSelected = selected
     self.usesSharedPill = usesSharedPill
     super.init(frame: .zero)
     wantsLayer = true
     layerContentsRedrawPolicy = .never
 
+    selfAccentBar.cornerRadius = 1.25
+    selfAccentBar.backgroundColor = LibraryPalette.accent.cgColor
+    selfAccentBar.isHidden = !(selected && !usesSharedPill)
+    layer?.addSublayer(selfAccentBar)
+
     if let appIcon {
       appIconLayer.setImage(appIcon)
       addSubview(appIconLayer)
     } else if let symbol, let raw = NSImage(systemSymbolName: symbol, accessibilityDescription: title) {
-      let config = NSImage.SymbolConfiguration(pointSize: 12.5, weight: selected ? .semibold : .regular)
+      let ptSize: CGFloat = tier == .primary ? 14 : 13.5
+      let weight: NSFont.Weight = selected ? .semibold : .medium
+      let config = NSImage.SymbolConfiguration(pointSize: ptSize, weight: weight)
       iconView.image = raw.withSymbolConfiguration(config) ?? raw
-      iconView.contentTintColor = selected ? LibraryPalette.accent : LibraryPalette.subtleText
+      iconView.contentTintColor = selected ? LibraryPalette.accent : LibraryPalette.sidebarInactiveIcon
       iconView.imageScaling = .scaleProportionallyDown
       addSubview(iconView)
     }
 
-    titleField.stringValue = title
-    titleField.font = .systemFont(ofSize: 13, weight: selected ? .semibold : .regular)
-    titleField.textColor = selected ? .white : NSColor.white.withAlphaComponent(0.78)
     titleField.lineBreakMode = .byTruncatingTail
     titleField.usesSingleLineMode = true
     addSubview(titleField)
+    applyTitleAttributes(hovered: false)
 
     if let count, count > 0 {
+      hasCountBadge = true
       countField.stringValue = "\(count)"
-      countField.font = .monospacedDigitSystemFont(ofSize: 11, weight: selected ? .medium : .regular)
+      countField.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: selected ? .semibold : .medium)
       countField.textColor = selected ? LibraryPalette.accent : LibraryPalette.mutedText
-      countField.alignment = .right
-      addSubview(countField)
+      countField.alignment = selected ? .center : .right
+      if selected {
+        countBadge.addSubview(countField)
+        addSubview(countBadge)
+      } else {
+        addSubview(countField)
+      }
+    } else if let shortcutHint, !shortcutHint.isEmpty {
+      hasShortcut = true
+      shortcutField.stringValue = shortcutHint
+      shortcutField.font = .monospacedSystemFont(ofSize: 10.5, weight: .medium)
+      shortcutField.textColor = selected ? LibraryPalette.accent.withAlphaComponent(0.85) : LibraryPalette.mutedText
+      shortcutField.alignment = .right
+      addSubview(shortcutField)
     }
 
     applyStyle(animated: false)
@@ -1658,6 +1842,25 @@ private final class SidebarNavButton: NSView {
 
   required init?(coder: NSCoder) { nil }
   override func updateLayer() { applyStyle(animated: false) }
+
+  private func applyTitleAttributes(hovered: Bool) {
+    let size: CGFloat = tier == .primary ? 14 : 13.5
+    let weight: NSFont.Weight = isSelected
+      ? (tier == .primary ? .semibold : .medium)
+      : (tier == .primary ? .medium : .regular)
+    let color: NSColor = isSelected
+      ? LibraryPalette.primaryText
+      : (hovered ? LibraryPalette.sidebarHoverText : LibraryPalette.sidebarInactiveText)
+    let kern: CGFloat = tier == .primary ? -0.18 : -0.12
+    titleField.attributedStringValue = NSAttributedString(
+      string: titleText,
+      attributes: [
+        .font: NSFont.systemFont(ofSize: size, weight: weight),
+        .foregroundColor: color,
+        .kern: kern,
+      ]
+    )
+  }
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
@@ -1674,17 +1877,20 @@ private final class SidebarNavButton: NSView {
 
   private func applyStyle(animated: Bool) {
     let showSelfPill = isSelected && !usesSharedPill
-    let bg: NSColor = showSelfPill ? LibraryPalette.selectedFill : (isHovered && !isSelected ? LibraryPalette.hoverFill : .clear)
-    let border: NSColor = showSelfPill ? LibraryPalette.selectedBorder : .clear
+    let bg: NSColor = showSelfPill
+      ? LibraryPalette.sidebarSelectedFill
+      : (isHovered && !isSelected ? LibraryPalette.hoverFill : .clear)
+    let border: NSColor = showSelfPill ? LibraryPalette.sidebarSelectedBorder : .clear
     CATransaction.begin()
     CATransaction.setDisableActions(!animated || OrbitMotion.reduceMotion)
     CATransaction.setAnimationDuration(0.12)
     CATransaction.setAnimationTimingFunction(OrbitMotion.easeOut)
     layer?.backgroundColor = bg.cgColor
     layer?.borderColor = border.cgColor
-    layer?.borderWidth = showSelfPill ? 1 : 0
-    layer?.cornerRadius = 8
+    layer?.borderWidth = showSelfPill ? 0.75 : 0
+    layer?.cornerRadius = 9
     layer?.cornerCurve = .continuous
+    selfAccentBar.isHidden = !showSelfPill
     CATransaction.commit()
   }
 
@@ -1692,18 +1898,44 @@ private final class SidebarNavButton: NSView {
     super.layout()
     let w = bounds.width
     let h = bounds.height
-    iconView.frame = NSRect(x: 10, y: floor((h - 15) / 2), width: 15, height: 15)
-    appIconLayer.frame = NSRect(x: 10, y: floor((h - 15) / 2), width: 15, height: 15)
-    let countW: CGFloat = countField.superview != nil ? 38 : 0
-    if countW > 0 {
-      countField.frame = NSRect(x: w - 10 - countW, y: floor((h - 14) / 2), width: countW, height: 14)
+    let barH = min(18, max(12, h - 16))
+    selfAccentBar.frame = CGRect(x: 3.0, y: floor((h - barH) / 2), width: 2.5, height: barH)
+
+    let iconSide: CGFloat = appIconLayer.superview != nil ? 16 : 16
+    iconView.frame = NSRect(x: 12, y: floor((h - iconSide) / 2), width: iconSide, height: iconSide)
+    appIconLayer.frame = NSRect(x: 12, y: floor((h - iconSide) / 2), width: iconSide, height: iconSide)
+
+    var trailingReserved: CGFloat = 10
+    if hasCountBadge {
+      if isSelected {
+        let badgeW = max(24, ceil(countField.fittingSize.width) + 12)
+        let badgeH: CGFloat = 19
+        countBadge.frame = NSRect(x: w - 10 - badgeW, y: floor((h - badgeH) / 2), width: badgeW, height: badgeH)
+        countField.frame = NSRect(x: 0, y: 2, width: badgeW, height: 15)
+        trailingReserved = badgeW + 16
+      } else {
+        let countW: CGFloat = max(24, ceil(countField.fittingSize.width) + 4)
+        countField.frame = NSRect(x: w - 12 - countW, y: floor((h - 15) / 2), width: countW, height: 15)
+        trailingReserved = countW + 18
+      }
+    } else if hasShortcut {
+      let scW: CGFloat = 28
+      shortcutField.frame = NSRect(x: w - 12 - scW, y: floor((h - 14) / 2), width: scW, height: 14)
+      trailingReserved = scW + 16
     }
-    titleField.frame = NSRect(x: 34, y: floor((h - 17) / 2), width: max(40, w - 44 - countW), height: 17)
+
+    let titleH: CGFloat = 19
+    titleField.frame = NSRect(x: 38, y: floor((h - titleH) / 2), width: max(40, w - 38 - trailingReserved), height: titleH)
   }
 
   override func mouseEntered(with event: NSEvent) {
     isHovered = true
-    if !isSelected { titleField.textColor = NSColor.white.withAlphaComponent(0.94) }
+    if !isSelected {
+      applyTitleAttributes(hovered: true)
+      if iconView.superview != nil {
+        iconView.contentTintColor = LibraryPalette.sidebarHoverText.withAlphaComponent(0.82)
+      }
+    }
     applyStyle(animated: true)
   }
 
@@ -1713,7 +1945,12 @@ private final class SidebarNavButton: NSView {
       isPressed = false
       OrbitMotion.animateScale(layer, to: 1.0, duration: OrbitMotion.durationQuick)
     }
-    if !isSelected { titleField.textColor = NSColor.white.withAlphaComponent(0.78) }
+    if !isSelected {
+      applyTitleAttributes(hovered: false)
+      if iconView.superview != nil {
+        iconView.contentTintColor = LibraryPalette.sidebarInactiveIcon
+      }
+    }
     applyStyle(animated: true)
   }
 
@@ -2062,22 +2299,27 @@ private final class FeedClipCellView: NSTableCellView {
       appIconView.frame = NSRect(x: mx, y: metaY + 2, width: 12, height: 12)
       mx += 17
     }
-    let metaMaxW = max(60, w - mx - (isSelectedRow || isHoveredRow ? 136 : 34))
-    let metaW = min(metaMaxW, ceil(metaLineLabel.fittingSize.width) + 4)
-    metaLineLabel.frame = NSRect(x: mx, y: metaY + 1, width: metaW, height: 15)
-    mx += metaW + 6
-
-    if isPinnedItem {
-      pinIcon.frame = NSRect(x: mx, y: metaY + 3, width: 10.5, height: 10.5)
-    }
-
     let barW: CGFloat = 114
     let barH: CGFloat = 28
-    actionBar.frame = NSRect(x: max(contentX, w - barW - 12), y: h - barH - 8, width: barW, height: barH)
+    let barX = max(contentX, w - barW - 12)
+    let showBar = isSelectedRow || isHoveredRow
+    actionBar.frame = NSRect(x: barX, y: h - barH - 8, width: barW, height: barH)
     copyBtn.frame = NSRect(x: 4, y: 2, width: 24, height: 24)
     saveBtn.frame = NSRect(x: 31, y: 2, width: 24, height: 24)
     pinBtn.frame = NSRect(x: 58, y: 2, width: 24, height: 24)
     moreBtn.frame = NSRect(x: 85, y: 2, width: 24, height: 24)
+
+    let metaRightLimit = showBar ? (barX - 8) : (w - 20)
+    let metaMaxW = max(32, metaRightLimit - mx - (isPinnedItem && !showBar ? 16 : 0))
+    let metaW = min(metaMaxW, ceil(metaLineLabel.fittingSize.width) + 4)
+    metaLineLabel.frame = NSRect(x: mx, y: metaY + 1, width: metaW, height: 15)
+    mx += metaW + 6
+
+    let showPin = isPinnedItem && (!showBar || mx + 11 <= barX - 6)
+    pinIcon.isHidden = !showPin
+    if showPin {
+      pinIcon.frame = NSRect(x: mx, y: metaY + 3, width: 10.5, height: 10.5)
+    }
 
     separator.frame = NSRect(x: 18, y: h - 1, width: max(0, w - 36), height: 1)
   }
@@ -2145,6 +2387,7 @@ private final class FeedLoadMoreCellView: NSTableCellView {
 
 private final class LibraryRootKeyView: NSView {
   var onCommandFind: (() -> Void)?
+  var onCommandSettings: (() -> Void)?
   override var isFlipped: Bool { true }
   override var wantsUpdateLayer: Bool { true }
 
@@ -2162,10 +2405,16 @@ private final class LibraryRootKeyView: NSView {
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-       event.charactersIgnoringModifiers?.lowercased() == "f" {
-      onCommandFind?()
-      return true
+    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+      let key = event.charactersIgnoringModifiers?.lowercased()
+      if key == "f" {
+        onCommandFind?()
+        return true
+      }
+      if key == "," {
+        onCommandSettings?()
+        return true
+      }
     }
     return super.performKeyEquivalent(with: event)
   }
@@ -2181,7 +2430,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   private let model: LibraryViewModel
 
-  // Root containers — full-window Saturn backdrop sits behind BOTH sidebar and workspace!
+  // Root containers — subtle GPU-animated orbital backdrop spans behind the whole window.
   private let workspaceBackdrop = OrbitalBackdropView()
   private let sidebarView = FlippedLayerView(fill: LibraryPalette.sidebar)
   private let sidebarDivider = FlippedLayerView(fill: LibraryPalette.border)
@@ -2189,12 +2438,11 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   // Sidebar controls + gliding active indicator (`transitions-dev` tabs-sliding)
   private let brandMark = OrbitBrandMarkView()
   private let brandTitle = NSTextField(labelWithString: "Orbit")
-  private let brandBadge = FlippedLayerView(fill: LibraryPalette.selectedFill, border: LibraryPalette.selectedBorder, borderWidth: 1, cornerRadius: 9)
-  private let brandBadgeLabel = NSTextField(labelWithString: "Library")
   private let sidebarScroll = NSScrollView()
   private let sidebarDoc = FlippedLayerView()
-  private let sidebarActivePill = FlippedLayerView(fill: LibraryPalette.selectedFill, border: LibraryPalette.selectedBorder, borderWidth: 1, cornerRadius: 8)
+  private let sidebarActivePill = SidebarActivePillView()
   private var lastSidebarPillFrame: NSRect?
+  private var lastSidebarWidth: CGFloat = 244
   private let sidebarFooterDivider = FlippedLayerView(fill: LibraryPalette.border)
   private let sidebarFooter = FlippedLayerView()
 
@@ -2280,6 +2528,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       guard let self, self.model.activeSection == .library else { return }
       self.view.window?.makeFirstResponder(self.searchField)
     }
+    root.onCommandSettings = { [weak self] in
+      self?.model.openSettingsSection()
+    }
     view = root
 
     root.addSubview(workspaceBackdrop)
@@ -2299,14 +2550,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func setupSidebar() {
     sidebarView.addSubview(brandMark)
 
-    brandTitle.attributedStringValue = OrbitMotion.headingAttributed("Orbit", size: 17, weight: .bold)
+    brandTitle.attributedStringValue = OrbitMotion.headingAttributed("Orbit", size: 19, weight: .semibold)
     sidebarView.addSubview(brandTitle)
-
-    brandBadgeLabel.font = .systemFont(ofSize: 10.5, weight: .semibold)
-    brandBadgeLabel.textColor = LibraryPalette.accent
-    brandBadgeLabel.alignment = .center
-    brandBadge.addSubview(brandBadgeLabel)
-    sidebarView.addSubview(brandBadge)
 
     sidebarScroll.drawsBackground = false
     sidebarScroll.hasVerticalScroller = true
@@ -2618,6 +2863,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
   }
 
+  private func currentSidebarWidth(for totalWidth: CGFloat) -> CGFloat {
+    totalWidth < 1040 ? 216 : 244
+  }
+
   private func rebuildSidebar(animatedPill: Bool) {
     sidebarDoc.subviews.forEach { if $0 !== sidebarActivePill { $0.removeFromSuperview() } }
     if sidebarActivePill.superview !== sidebarDoc {
@@ -2625,45 +2874,55 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     sidebarFooter.subviews.forEach { $0.removeFromSuperview() }
 
-    let w: CGFloat = 198
-    var y: CGFloat = 0
+    let sidebarW = lastSidebarWidth
+    let insetX: CGFloat = 12
+    let w: CGFloat = max(160, sidebarW - insetX * 2)
+    var y: CGFloat = 2
     var activeRect: NSRect?
 
-    func addNav(_ title: String, symbol: String, count: Int?, target: LibraryScope) {
+    func addNav(_ title: String, symbol: String, count: Int?, target: LibraryScope, tier: SidebarNavButton.Tier) {
       let selected = model.activeSection == .library && model.scope == target
-      let row = SidebarNavButton(title: title, symbol: symbol, count: count, selected: selected, usesSharedPill: true)
-      let frame = NSRect(x: 0, y: y, width: w, height: 30)
+      let rowH: CGFloat = tier == .primary ? 36 : 33
+      let row = SidebarNavButton(
+        title: title,
+        symbol: symbol,
+        count: count,
+        tier: tier,
+        selected: selected,
+        usesSharedPill: true
+      )
+      let frame = NSRect(x: 0, y: y, width: w, height: rowH)
       row.frame = frame
       if selected { activeRect = frame }
       row.onPress = { [weak self] in self?.model.selectScope(target) }
       sidebarDoc.addSubview(row)
-      y += 32
+      y += rowH + 3
     }
 
     func addSectionHeading(_ title: String) {
-      y += 12
+      y += 18
       let lbl = NSTextField(labelWithString: title)
       lbl.attributedStringValue = NSAttributedString(
         string: title,
         attributes: [
-          .font: NSFont.systemFont(ofSize: 10, weight: .semibold),
+          .font: NSFont.systemFont(ofSize: 10.5, weight: .semibold),
           .foregroundColor: LibraryPalette.mutedText,
-          .kern: 1.0,
+          .kern: 1.15,
         ]
       )
-      lbl.frame = NSRect(x: 10, y: y, width: w - 20, height: 14)
+      lbl.frame = NSRect(x: 12, y: y, width: w - 24, height: 14)
       sidebarDoc.addSubview(lbl)
-      y += 18
+      y += 22
     }
 
-    addNav("Home", symbol: "square.grid.2x2", count: model.stats?.totalItems, target: .all)
-    addNav("Texts", symbol: "doc.text", count: model.stats?.textItems, target: .texts)
-    addNav("Images", symbol: "photo", count: model.stats?.imageItems, target: .images)
-    addNav("Pinned", symbol: "pin", count: model.stats?.pinnedItems, target: .pinned)
+    addNav("Home", symbol: "square.grid.2x2", count: model.stats?.totalItems, target: .all, tier: .primary)
+    addNav("Texts", symbol: "doc.text", count: model.stats?.textItems, target: .texts, tier: .primary)
+    addNav("Images", symbol: "photo", count: model.stats?.imageItems, target: .images, tier: .primary)
+    addNav("Pinned", symbol: "pin", count: model.stats?.pinnedItems, target: .pinned, tier: .primary)
 
     addSectionHeading("CATEGORIES")
     for category in LibraryCategory.allCases where category != .images {
-      addNav(category.displayName, symbol: category.symbolName, count: nil, target: .category(category))
+      addNav(category.displayName, symbol: category.symbolName, count: nil, target: .category(category), tier: .secondary)
     }
 
     if let apps = model.stats?.topApps, !apps.isEmpty {
@@ -2676,15 +2935,16 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
           symbol: "app",
           appIcon: model.appInfos[bucket.bundleID]?.icon,
           count: bucket.count,
+          tier: .secondary,
           selected: selected,
           usesSharedPill: true
         )
-        let frame = NSRect(x: 0, y: y, width: w, height: 29)
+        let frame = NSRect(x: 0, y: y, width: w, height: 33)
         row.frame = frame
         if selected { activeRect = frame }
         row.onPress = { [weak self] in self?.model.selectScope(target) }
         sidebarDoc.addSubview(row)
-        y += 31
+        y += 36
       }
     }
 
@@ -2707,26 +2967,70 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       lastSidebarPillFrame = nil
     }
 
-    sidebarDoc.frame = NSRect(x: 0, y: 0, width: w, height: max(y + 12, sidebarScroll.bounds.height))
+    sidebarDoc.frame = NSRect(x: 0, y: 0, width: w, height: max(y + 14, sidebarScroll.bounds.height))
 
-    var fy: CGFloat = 10
-    func addFooter(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) {
-      let row = SidebarNavButton(title: title, symbol: symbol, selected: selected, usesSharedPill: false)
-      row.frame = NSRect(x: 10, y: fy, width: w, height: 29)
-      row.onPress = action
-      sidebarFooter.addSubview(row)
-      fy += 32
-    }
+    // Refined footer dock: clear EXPORT FOLDERS micro-label + two compact pills + dedicated Settings row with ⌘, hint.
+    let foldersHeader = NSTextField(labelWithString: "EXPORT FOLDERS")
+    foldersHeader.attributedStringValue = NSAttributedString(
+      string: "EXPORT FOLDERS",
+      attributes: [
+        .font: NSFont.systemFont(ofSize: 9.5, weight: .semibold),
+        .foregroundColor: LibraryPalette.mutedText.withAlphaComponent(0.36),
+        .kern: 1.05,
+      ]
+    )
+    foldersHeader.frame = NSRect(x: insetX + 4, y: 10, width: w - 8, height: 12)
+    sidebarFooter.addSubview(foldersHeader)
 
-    addFooter("Secure Text Folder…", symbol: "lock.doc", selected: false) { [weak self] in
-      self?.model.chooseFolder(isImages: false)
-    }
-    addFooter("Saved Images Folder…", symbol: "folder.badge.plus", selected: false) { [weak self] in
-      self?.model.chooseFolder(isImages: true)
-    }
-    addFooter("Settings", symbol: "gearshape", selected: model.activeSection == .settings) { [weak self] in
-      self?.model.openSettingsSection()
-    }
+    let gap: CGFloat = 8
+    let halfW = floor((w - gap) / 2)
+    let textFolderBtn = OrbitPillButton(
+      title: "Texts",
+      symbol: "lock.doc",
+      fontSize: 11.5,
+      weight: .medium,
+      textColor: LibraryPalette.sidebarInactiveText,
+      fill: LibraryPalette.cardElevated,
+      hoverFill: LibraryPalette.cardHover,
+      border: LibraryPalette.border,
+      cornerRadius: 8,
+      iconSize: 12,
+      horizontalPadding: 8
+    )
+    textFolderBtn.toolTip = "Secure Text Folder: \(ClipboardExporter.ownedSecureDirectory(for: model.settings.resolvedSecureTextExportDirectory).path)"
+    textFolderBtn.frame = NSRect(x: insetX, y: 28, width: halfW, height: 30)
+    textFolderBtn.onPress = { [weak self] in self?.model.chooseFolder(isImages: false) }
+    sidebarFooter.addSubview(textFolderBtn)
+
+    let imagesFolderBtn = OrbitPillButton(
+      title: "Images",
+      symbol: "folder",
+      fontSize: 11.5,
+      weight: .medium,
+      textColor: LibraryPalette.sidebarInactiveText,
+      fill: LibraryPalette.cardElevated,
+      hoverFill: LibraryPalette.cardHover,
+      border: LibraryPalette.border,
+      cornerRadius: 8,
+      iconSize: 12,
+      horizontalPadding: 8
+    )
+    imagesFolderBtn.toolTip = "Saved Images Folder: \(model.settings.resolvedImageExportDirectory.path)"
+    imagesFolderBtn.frame = NSRect(x: insetX + halfW + gap, y: 28, width: w - halfW - gap, height: 30)
+    imagesFolderBtn.onPress = { [weak self] in self?.model.chooseFolder(isImages: true) }
+    sidebarFooter.addSubview(imagesFolderBtn)
+
+    let settingsRow = SidebarNavButton(
+      title: "Settings",
+      symbol: "gearshape",
+      shortcutHint: "⌘,",
+      tier: .primary,
+      selected: model.activeSection == .settings,
+      usesSharedPill: false
+    )
+    settingsRow.frame = NSRect(x: insetX, y: 66, width: w, height: 36)
+    settingsRow.onPress = { [weak self] in self?.model.openSettingsSection() }
+    sidebarFooter.addSubview(settingsRow)
   }
 
   private func syncHeaderStats() {
@@ -2952,27 +3256,41 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   private func layoutAll() {
     let bounds = view.bounds
-    let sidebarW: CGFloat = 218
+    guard bounds.width > 0, bounds.height > 0 else { return }
+    let sidebarW = currentSidebarWidth(for: bounds.width)
+    if sidebarW != lastSidebarWidth {
+      lastSidebarWidth = sidebarW
+      rebuildSidebar(animatedPill: false)
+    }
     workspaceBackdrop.frame = bounds
     sidebarView.frame = NSRect(x: 0, y: 0, width: sidebarW, height: bounds.height)
     sidebarDivider.frame = NSRect(x: sidebarW, y: 0, width: 1, height: bounds.height)
 
-    // Sidebar internal layout (leaves top room for macOS traffic lights)
-    brandMark.frame = NSRect(x: 16, y: 38, width: 28, height: 19)
-    brandTitle.frame = NSRect(x: 50, y: 36, width: 52, height: 22)
-    brandBadge.frame = NSRect(x: 105, y: 38, width: 54, height: 19)
-    brandBadgeLabel.frame = NSRect(x: 0, y: 2, width: 54, height: 15)
+    // Sidebar internal layout (leaves comfortable top room for macOS traffic lights)
+    brandMark.frame = NSRect(x: 18, y: 40, width: 31, height: 21)
+    brandTitle.frame = NSRect(x: 56, y: 37, width: max(60, sidebarW - 72), height: 24)
 
-    let footerH: CGFloat = 116
+    let footerH: CGFloat = 114
     sidebarFooter.frame = NSRect(x: 0, y: bounds.height - footerH, width: sidebarW, height: footerH)
     sidebarFooterDivider.frame = NSRect(x: 0, y: bounds.height - footerH - 1, width: sidebarW, height: 1)
-    let scrollTop: CGFloat = 74
-    sidebarScroll.frame = NSRect(x: 10, y: scrollTop, width: sidebarW - 20, height: max(0, bounds.height - scrollTop - footerH - 8))
+    let scrollTop: CGFloat = 78
+    let scrollInsetX: CGFloat = 12
+    sidebarScroll.frame = NSRect(
+      x: scrollInsetX,
+      y: scrollTop,
+      width: max(120, sidebarW - scrollInsetX * 2),
+      height: max(0, bounds.height - scrollTop - footerH - 8)
+    )
+    let docW = max(120, sidebarW - scrollInsetX * 2)
+    if sidebarDoc.frame.width != docW || sidebarDoc.frame.height < sidebarScroll.bounds.height {
+      sidebarDoc.frame = NSRect(x: 0, y: 0, width: docW, height: max(sidebarDoc.frame.height, sidebarScroll.bounds.height))
+    }
 
     // Workspace content area sits to the right of the smoked translucent sidebar rail
-    let padX: CGFloat = 26
-    let padTop: CGFloat = 26
-    let padBottom: CGFloat = 22
+    let compact = bounds.width < 1040
+    let padX: CGFloat = compact ? 18 : 26
+    let padTop: CGFloat = compact ? 20 : 26
+    let padBottom: CGFloat = compact ? 18 : 22
     let workX = sidebarW + 1
     let workW = max(0, bounds.width - workX)
     if let settingsVC {
@@ -2999,13 +3317,14 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     headingLabel.frame = NSRect(x: 0, y: 0, width: max(120, lw - exportW - 14), height: 32)
     statsLabel.frame = NSRect(x: 0, y: 35, width: max(120, lw - exportW - 14), height: 17)
 
-    // Exact 50/50 split between feed (left) and preview (right) — invariant to toast visibility!
+    // Exact 50/50 split between feed (left) and preview (right) — invariant to toast visibility
+    // and cleanly responsive from 860 pt up to ultrawide displays!
     let splitTop: CGFloat = 68
-    let gutter: CGFloat = 20
+    let gutter: CGFloat = compact ? 14 : 20
     let splitH = max(120, lh - splitTop)
-    let leftW = max(320, floor((lw - gutter) / 2))
+    let leftW = max(240, floor((lw - gutter) / 2))
     let rightX = leftW + gutter
-    let rightW = max(320, lw - rightX)
+    let rightW = max(240, lw - rightX)
 
     searchBox.frame = NSRect(x: 0, y: splitTop, width: leftW, height: 38)
     searchIcon.frame = NSRect(x: 13, y: 11, width: 15, height: 15)
@@ -3055,7 +3374,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     previewEmptySubtitle.frame = NSRect(x: 40, y: floor(ph / 2) + 22, width: max(80, pw - 80), height: 40)
 
     let headerH: CGFloat = 48
-    let footerH: CGFloat = 114
+    let twoRowFooter = pw < 430
+    let footerH: CGFloat = twoRowFooter ? 152 : 114
     previewHeader.frame = NSRect(x: 0, y: 0, width: pw, height: headerH)
     previewAccentDot.frame = NSRect(x: 18, y: 21, width: 6, height: 6)
     let typeW = ceil(previewTypeLabel.intrinsicContentSize.width) + 2
@@ -3064,7 +3384,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     previewCatPill.frame = NSRect(x: 31 + typeW + 10, y: 15, width: catW, height: 18)
     previewCatLabel.frame = NSRect(x: 0, y: 2, width: catW, height: 14)
 
-    let appNameW = min(160, ceil(previewAppLabel.intrinsicContentSize.width) + 4)
+    let availableAppW = max(0, pw - 18 - (previewCatPill.frame.maxX + 26))
+    let appNameW = min(availableAppW, min(160, ceil(previewAppLabel.intrinsicContentSize.width) + 4))
     previewAppLabel.frame = NSRect(x: pw - 18 - appNameW, y: 16, width: appNameW, height: 16)
     previewAppIcon.frame = NSRect(x: previewAppLabel.frame.minX - 19, y: 17, width: 14, height: 14)
 
@@ -3087,24 +3408,42 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     previewMetaLabel.frame = NSRect(x: 18, y: 13, width: max(80, pw - 36), height: 16)
 
-    let btnY: CGFloat = 39
     let btnH: CGFloat = 34
     let spacing: CGFloat = 8
-    var rightEdge = pw - 18
-    if !plainTextBtn.isHidden {
-      let w: CGFloat = 86
-      plainTextBtn.frame = NSRect(x: rightEdge - w, y: btnY, width: w, height: btnH)
-      rightEdge -= w + spacing
+    let folderY: CGFloat
+    if twoRowFooter {
+      let row1Y: CGFloat = 38
+      let row2Y: CGFloat = 78
+      primarySaveBtn.frame = NSRect(x: 18, y: row1Y, width: max(120, pw - 36), height: btnH)
+      let secondary: [OrbitPillButton] = plainTextBtn.isHidden
+        ? [saveAsBtn, copyPreviewBtn]
+        : [saveAsBtn, copyPreviewBtn, plainTextBtn]
+      let totalW = max(120, pw - 36)
+      let cellW = floor((totalW - spacing * CGFloat(secondary.count - 1)) / CGFloat(secondary.count))
+      for (idx, btn) in secondary.enumerated() {
+        let bx = 18 + CGFloat(idx) * (cellW + spacing)
+        let bw = idx + 1 == secondary.count ? (18 + totalW - bx) : cellW
+        btn.frame = NSRect(x: bx, y: row2Y, width: max(44, bw), height: 32)
+      }
+      folderY = 122
+    } else {
+      let btnY: CGFloat = 39
+      var rightEdge = pw - 18
+      if !plainTextBtn.isHidden {
+        let w: CGFloat = 86
+        plainTextBtn.frame = NSRect(x: rightEdge - w, y: btnY, width: w, height: btnH)
+        rightEdge -= w + spacing
+      }
+      let copyW: CGFloat = 68
+      copyPreviewBtn.frame = NSRect(x: rightEdge - copyW, y: btnY, width: copyW, height: btnH)
+      rightEdge -= copyW + spacing
+      let saveAsW: CGFloat = 82
+      saveAsBtn.frame = NSRect(x: rightEdge - saveAsW, y: btnY, width: saveAsW, height: btnH)
+      rightEdge -= saveAsW + spacing
+      primarySaveBtn.frame = NSRect(x: 18, y: btnY, width: max(120, rightEdge - 18), height: btnH)
+      folderY = 85
     }
-    let copyW: CGFloat = 68
-    copyPreviewBtn.frame = NSRect(x: rightEdge - copyW, y: btnY, width: copyW, height: btnH)
-    rightEdge -= copyW + spacing
-    let saveAsW: CGFloat = 82
-    saveAsBtn.frame = NSRect(x: rightEdge - saveAsW, y: btnY, width: saveAsW, height: btnH)
-    rightEdge -= saveAsW + spacing
-    primarySaveBtn.frame = NSRect(x: 18, y: btnY, width: max(120, rightEdge - 18), height: btnH)
 
-    let folderY: CGFloat = 85
     folderIcon.frame = NSRect(x: 18, y: folderY + 2, width: 13, height: 13)
     let revealBtnW = max(50, ceil(folderRevealBtn.fittingWidth))
     let changeBtnW = max(62, ceil(folderChangeBtn.fittingWidth))
