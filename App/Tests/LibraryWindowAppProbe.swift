@@ -211,6 +211,19 @@ enum LibraryWindowAppProbe {
       try require(savedImageURL.pathExtension == "png" && (try Data(contentsOf: savedImageURL)) == png,
                   "Exported image bytes did not match original PNG")
 
+      // Floating toast overlay must cause zero layout shift on the 50/50 feed/preview split.
+      window.layoutIfNeeded()
+      window.contentView?.layoutSubtreeIfNeeded()
+      let feedBeforeToast = try requireValue(controller.feedScrollFrame, "Missing feed frame before toast")
+      let previewBeforeToast = try requireValue(controller.previewCardFrame, "Missing preview frame before toast")
+      model.copy(imageItem)
+      window.layoutIfNeeded()
+      window.contentView?.layoutSubtreeIfNeeded()
+      let feedAfterToast = try requireValue(controller.feedScrollFrame, "Missing feed frame after toast")
+      let previewAfterToast = try requireValue(controller.previewCardFrame, "Missing preview frame after toast")
+      try require(feedBeforeToast == feedAfterToast && previewBeforeToast == previewAfterToast,
+                  "Status toast shifted feed/preview layout (\(feedBeforeToast) -> \(feedAfterToast))")
+
       // Hovering a large HTML-only clip uses bounded TextExtraction.previewText (32 KB cap + ellipsis)
       // rather than extracting the entire rich document before trimming.
       let largeHTML = "<p>" + String(repeating: "Orbit bounded HTML preview check. ", count: 2_000) + "</p>"
@@ -257,13 +270,18 @@ enum LibraryWindowAppProbe {
       try require(textView.textLayoutManager == nil && textView.layoutManager?.allowsNonContiguousLayout == false,
                   "Library preview text view must use contiguous TextKit 1 layout")
 
-      for width in [CGFloat(1020), 1140, 1260, 1340] {
-        window.setContentSize(NSSize(width: width, height: 740))
+      for width in [CGFloat(860), 960, 1020, 1140, 1260, 1340] {
+        let height: CGFloat = width < 1000 ? 580 : 740
+        window.setContentSize(NSSize(width: width, height: height))
         window.layoutIfNeeded()
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         try require(abs(textView.frame.width - scroll.contentSize.width) <= 1,
                     "Preview text width \(textView.frame.width) drifted from scroll contentSize \(scroll.contentSize.width)")
+        if let feedFrame = controller.feedScrollFrame, let previewFrame = controller.previewCardFrame {
+          try require(feedFrame.width >= 200 && previewFrame.width >= 240,
+                      "Split columns collapsed at \(width)x\(height): feed=\(feedFrame) preview=\(previewFrame)")
+        }
         let clip = scroll.contentView
         for step in 0..<8 {
           let height = scroll.documentView?.frame.height ?? 0
@@ -276,6 +294,10 @@ enum LibraryWindowAppProbe {
       }
       watchdog.finish()
 
+      // Resizing to a user preference is preserved across close/reopen in the same app session.
+      window.setContentSize(NSSize(width: 960, height: 620))
+      window.layoutIfNeeded()
+
       // Close must release the window and view model cleanly so idle RAM stays low.
       controller.close()
     }
@@ -283,6 +305,27 @@ enum LibraryWindowAppProbe {
     try require(controller.activeWindow == nil && controller.activeModel == nil,
                 "LibraryWindow kept references after close")
     try await eventually("LibraryWindow or LibraryViewModel leaked after close") {
+      weakWindow == nil && weakModel == nil
+    }
+
+    // Reopening in the same session keeps the user's adjusted size, then still releases cleanly on close.
+    do {
+      controller.show(
+        store: store,
+        settings: settings,
+        onCopy: { _, _ in },
+        onStoreMutated: {},
+        onOpenSettings: {}
+      )
+      weakWindow = controller.activeWindow
+      weakModel = controller.activeModel
+      let reopenedSize = try requireValue(controller.activeWindow, "Library did not reopen")
+        .contentRect(forFrameRect: controller.activeWindow!.frame).size
+      try require(abs(reopenedSize.width - 960) <= 2 && abs(reopenedSize.height - 620) <= 2,
+                  "Reopened Library size \(reopenedSize) did not preserve session resize 960x620")
+      controller.close()
+    }
+    try await eventually("Reopened LibraryWindow or LibraryViewModel leaked after close") {
       weakWindow == nil && weakModel == nil
     }
   }

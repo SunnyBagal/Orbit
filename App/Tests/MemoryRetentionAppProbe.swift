@@ -2,6 +2,7 @@ import AppKit
 import ClipCore
 import ClipCoreTestSupport
 import Darwin
+import QuartzCore
 
 /// What each surface leaves behind after it closes: the panels (with scrolling), the side
 /// preview (text and image items) and the Library window. Windows really draw (accessory
@@ -162,16 +163,24 @@ enum MemoryRetentionAppProbe {
   }
 
   /// Waits for autorelease pools, WindowServer teardown and deferred reclaim to settle
-  /// (stops early once footprint stays within 0.5 MiB for 1.5 s, capped at 5 s).
+  /// (stops early once footprint stays within 0.5 MiB for 1.5 s after an initial 2.5 s window, capped at 6 s).
   static func settle() async throws {
+    CATransaction.flush()
     var previous = footprint()
     var stableCount = 0
-    for step in 0..<20 {
-      autoreleasepool {}
-      try await Task.sleep(for: .milliseconds(250))
+    for step in 0..<24 {
+      autoreleasepool {
+        // Pump the main CFRunLoop so RunLoop timers (such as ImageGridController's
+        // thumbnail eviction timer) and AppKit's deferred backing-store teardown actually fire.
+        _ = CFRunLoopRunInMode(.defaultMode, 0.05, false)
+      }
+      // Ask libmalloc to return already-freed magazines so before/after deltas measure
+      // true retained allocations instead of random deferred-reclaim timing jitter.
+      malloc_zone_pressure_relief(nil, 0)
+      try await Task.sleep(for: .milliseconds(200))
       let current = footprint()
       let delta = current > previous ? current - previous : previous - current
-      if step >= 5 && delta < 512 * 1024 {
+      if step >= 10 && delta < 512 * 1024 {
         stableCount += 1
         if stableCount >= 6 { break }
       } else {
