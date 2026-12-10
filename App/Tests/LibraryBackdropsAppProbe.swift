@@ -97,17 +97,31 @@ enum LibraryBackdropsAppProbe {
                         "\(style.rawValue): layer background did not update for palette retint")
           }
 
-          // 3. setActive(false) pauses completely (speed 0 + zero running animations).
+          // 3. setActive(false) freezes in place: the layer clock stops (speed 0) and the
+          //    animations stay attached, so nothing snaps back to its rest pose while the
+          //    window is still on screen (app inactive) and nothing advances.
+          let moving = animatedLayers(in: backdrop.layer!)
+          try require(!moving.isEmpty, "\(style.rawValue): no animated layer found")
+          CATransaction.flush()
+          RunLoop.current.run(until: Date().addingTimeInterval(0.3)) // let the animations run
           backdrop.setActive(false)
+          CATransaction.flush()
           try require(backdrop.layer?.speed == 0, "\(style.rawValue): setActive(false) did not set layer.speed = 0")
-          try require(backdrop.runningAnimationCount() == 0,
-                      "\(style.rawValue): setActive(false) left \(backdrop.runningAnimationCount()) running animations")
+          try require(backdrop.runningAnimationCount() > 0,
+                      "\(style.rawValue): setActive(false) removed the animations (moons/pools snap to rest)")
+          let frozen = moving.map(presentationState)
+          RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+          try require(moving.map(presentationState) == frozen,
+                      "\(style.rawValue): paused backdrop kept advancing")
 
-          // 4. setActive(true) resumes cleanly.
+          // 4. setActive(true) resumes from the frozen pose, without restarting.
           backdrop.setActive(true)
           try require(backdrop.layer?.speed == 1, "\(style.rawValue): setActive(true) did not restore layer.speed = 1")
           try require(backdrop.runningAnimationCount() > 0,
-                      "\(style.rawValue): setActive(true) did not reinstall animations")
+                      "\(style.rawValue): setActive(true) left no animations")
+          let resumed = moving.map(presentationState)
+          try require(zip(resumed, frozen).allSatisfy { $0.isClose(to: $1) },
+                      "\(style.rawValue): resume jumped away from the paused pose")
 
           // 5. Reduce Motion ON -> completely static (zero running animations).
           reduced = true
@@ -190,6 +204,25 @@ enum LibraryBackdropsAppProbe {
       }
       try png.write(to: directory.appendingPathComponent(filename))
     }
+  }
+
+  private struct PresentationState: Equatable {
+    let x: CGFloat, y: CGFloat, opacity: Float
+    func isClose(to other: PresentationState) -> Bool {
+      abs(x - other.x) < 1 && abs(y - other.y) < 1 && abs(opacity - other.opacity) < 0.01
+    }
+  }
+
+  private static func animatedLayers(in layer: CALayer) -> [CALayer] {
+    var found = (layer.animationKeys()?.isEmpty == false) ? [layer] : []
+    for child in layer.sublayers ?? [] { found += animatedLayers(in: child) }
+    if let mask = layer.mask { found += animatedLayers(in: mask) }
+    return found
+  }
+
+  private static func presentationState(_ layer: CALayer) -> PresentationState {
+    let p = layer.presentation() ?? layer
+    return PresentationState(x: p.position.x, y: p.position.y, opacity: p.opacity)
   }
 
   // MARK: - Live CPU Measurement Harness (No Clipboard Data)
