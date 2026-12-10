@@ -47,6 +47,7 @@ Sources: `tools/acceptance-driver/README.md`, `tools/acceptance-driver/run.sh`, 
 - **Slice 2 (on `main`, PR 149):** `A002`, `A009`–`A022` (includes `--accessibility-denied` for `A020`).
 - **Slice 3 (on `main`, PR 159):** `A023`–`A028`. `A024` and `A025` quit Orbit through its own menu and launch it again; `A025` changes six harmless settings and puts them back (see below).
 - All three slices (`A001`–`A028`) are on `main`. The driver never edits `features.json`.
+- **Owner note (issue 228):** With 720 pt panels (PR 223), frozen `HoverPlan.away` in `AcceptanceTests` lands inside the panels; update that frozen away-point before expecting hover-dismiss checks (`A011`) to pass cleanly.
 
 ### Prerequisites & hands-off rule
 - `/Applications/Orbit.app` running with Accessibility granted.
@@ -272,7 +273,7 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 | **94** | `A013` — Search query + Return paste into TextEdit, Safari, Terminal keeping target frontmost | **covered by driver ID `A013`** (Slice 2). **manual:** also spot-check one inline editor (e.g. Safari address bar or Notes). |
 | **94** | `A014` — `Space` preview (empty query), typed space in query, `⌘Y` preview | **covered by driver ID `A014`** (Slice 2). |
 | **94** | `A015` — `Esc` clears query then closes; Return with no matches does nothing | **covered by driver ID `A015`** (Slice 2). |
-| **94** | Hover magnifier promotes hover mode to keyboard mode | **manual:** open panels by hover, click the magnifier pill under the notch, and confirm typing filters results without activating Orbit. |
+| **94** | In-panel search bar promotes hover mode to keyboard mode | **manual:** open panels by hover, click the search bar at the top of the text panel, and confirm typing filters results without activating Orbit. |
 | **94** | `B07` — Search latency (`SearchResultsShown` p50, p95) | **manual:** collect via Step 2 signpost trace (`scripts/signpost-report.sh` reports `SearchResultsShown` `outcome=shown` against the 50 ms p95 budget). |
 | **94** | `B10` — 1,000-item vs 100,000-item footprint & latency comparison | Run `scripts/scale-footprint.sh --owner-run` in **Step 3G** and attach `/tmp/orbit-b10.json` for the footprint delta; collect 100,000-row `B07` search latency via Step 2 signpost trace. |
 | **85** | `A009` — Notch hover dwell opens panels; fast pass stays closed | **covered by driver ID `A009`** (Slice 2; requires notch screen). |
