@@ -337,7 +337,7 @@ final class OrbitSettingsViewController: NSViewController {
   private let settings: AppSettings
   private let onRevealFolder: (URL) -> Void
   /// Kept across a live design switch, which rebuilds this view controller.
-  private static var lastSelectedTab: Tab = .general
+  static var lastSelectedTab: Tab = .general
   private var selectedTab: Tab = OrbitSettingsViewController.lastSelectedTab {
     didSet { Self.lastSelectedTab = selectedTab }
   }

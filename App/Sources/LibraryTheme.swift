@@ -133,8 +133,8 @@ struct LibraryTheme: @unchecked Sendable {
 
   /// Switches the design for every open Library/Settings window and persists it.
   @MainActor
-  static func select(_ design: LibraryDesign, defaults: UserDefaults = .standard) {
-    defaults.set(design.rawValue, forKey: LibraryDesign.defaultsKey)
+  static func select(_ design: LibraryDesign, defaults: UserDefaults = .standard, persist: Bool = true) {
+    if persist { defaults.set(design.rawValue, forKey: LibraryDesign.defaultsKey) }
     guard design != current.design else { return }
     current = make(design)
     NotificationCenter.default.post(name: LibraryDesign.didChangeNotification, object: nil)
