@@ -1183,218 +1183,6 @@ private final class FlippedLayerView: NSView {
   }
 }
 
-/// Full-window Orbit backdrop rendered purely with GPU `CAGradientLayer` + `CAShapeLayer`
-/// orbital tracks and `CAKeyframeAnimation` satellites (0 B image bitmaps, ~0% CPU, honors
-/// macOS Reduce Motion, and stops/clears all animations immediately on window close).
-private final class OrbitalBackdropView: NSView {
-  private struct OrbitSpec {
-    let radiusFactor: CGFloat
-    let minRadius: CGFloat
-    let trackAlpha: CGFloat
-    let dotDiameter: CGFloat
-    let dotAlpha: CGFloat
-    let glowRadius: CGFloat
-    let period: CFTimeInterval
-    let startPhase: CGFloat
-    let clockwise: Bool
-  }
-
-  private static let specs: [OrbitSpec] = [
-    OrbitSpec(radiusFactor: 0.19, minRadius: 190, trackAlpha: 0.135, dotDiameter: 6.0, dotAlpha: 0.96, glowRadius: 10, period: 46, startPhase: 0.10, clockwise: true),
-    OrbitSpec(radiusFactor: 0.32, minRadius: 310, trackAlpha: 0.088, dotDiameter: 4.5, dotAlpha: 0.80, glowRadius: 6, period: 84, startPhase: 0.61, clockwise: false),
-    OrbitSpec(radiusFactor: 0.46, minRadius: 440, trackAlpha: 0.056, dotDiameter: 3.5, dotAlpha: 0.64, glowRadius: 4, period: 132, startPhase: 0.34, clockwise: true),
-  ]
-
-  private let primaryGlow = CAGradientLayer()
-  private let secondaryGlow = CAGradientLayer()
-  private let coreGlow = CAGradientLayer()
-  private var trackLayers: [CAShapeLayer] = []
-  private var satelliteLayers: [CALayer] = []
-  private var lastLaidOutSize: CGSize = .zero
-  private var isCleared = false
-
-  override var isFlipped: Bool { true }
-  override var wantsUpdateLayer: Bool { true }
-
-  override init(frame frameRect: NSRect) {
-    super.init(frame: frameRect)
-    wantsLayer = true
-    layerContentsRedrawPolicy = .never
-    layer?.masksToBounds = true
-
-    primaryGlow.type = .radial
-    primaryGlow.startPoint = CGPoint(x: 0.78, y: 0.34)
-    primaryGlow.endPoint = CGPoint(x: 0.24, y: 0.92)
-    layer?.addSublayer(primaryGlow)
-
-    secondaryGlow.type = .radial
-    secondaryGlow.startPoint = CGPoint(x: 0.16, y: 0.88)
-    secondaryGlow.endPoint = CGPoint(x: 0.68, y: 0.25)
-    layer?.addSublayer(secondaryGlow)
-
-    coreGlow.type = .radial
-    coreGlow.startPoint = CGPoint(x: 0.5, y: 0.5)
-    coreGlow.endPoint = CGPoint(x: 1.0, y: 1.0)
-    layer?.addSublayer(coreGlow)
-
-    for spec in Self.specs {
-      let track = CAShapeLayer()
-      track.fillColor = NSColor.clear.cgColor
-      track.lineWidth = 1
-      track.lineCap = .round
-      layer?.addSublayer(track)
-      trackLayers.append(track)
-
-      let dot = CALayer()
-      dot.bounds = CGRect(x: 0, y: 0, width: spec.dotDiameter, height: spec.dotDiameter)
-      dot.cornerRadius = spec.dotDiameter / 2
-      // An explicit shadow path keeps the glow off the offscreen-render path every frame.
-      dot.shadowPath = CGPath(ellipseIn: dot.bounds, transform: nil)
-      dot.shadowOffset = .zero
-      dot.shadowRadius = spec.glowRadius
-      dot.shadowOpacity = 0.85
-      layer?.addSublayer(dot)
-      satelliteLayers.append(dot)
-    }
-
-    applyColors()
-  }
-
-  required init?(coder: NSCoder) { nil }
-
-  /// Pauses (speed 0, render server stops producing frames) while hidden, occluded, minimized or
-  /// the app is inactive; resumes from the same phase.
-  func setActive(_ active: Bool) {
-    guard let layer else { return }
-    if active {
-      guard layer.speed == 0 else { return }
-      let paused = layer.timeOffset
-      layer.speed = 1
-      layer.timeOffset = 0
-      layer.beginTime = 0
-      layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - paused
-    } else {
-      guard layer.speed != 0 else { return }
-      let paused = layer.convertTime(CACurrentMediaTime(), from: nil)
-      layer.speed = 0
-      layer.timeOffset = paused
-    }
-  }
-
-  func clearBackdrop() {
-    isCleared = true
-    for dot in satelliteLayers {
-      dot.removeAllAnimations()
-    }
-    for track in trackLayers {
-      track.path = nil
-    }
-    lastLaidOutSize = .zero
-  }
-
-  override func layout() {
-    super.layout()
-    guard !isCleared, bounds.width > 0, bounds.height > 0 else { return }
-    guard bounds.size != lastLaidOutSize else { return }
-    lastLaidOutSize = bounds.size
-    rebuildOrbits()
-  }
-
-  override func updateLayer() { applyColors() }
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    applyColors()
-  }
-
-  private func rebuildOrbits() {
-    let w = bounds.width
-    let h = bounds.height
-    let center = CGPoint(x: w * 0.78, y: h * 0.35)
-    let tilt: CGFloat = -17 * .pi / 180
-    let aspect: CGFloat = 0.48
-    let baseSpan = max(w, h)
-
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    primaryGlow.frame = bounds
-    secondaryGlow.frame = bounds
-    let coreSize: CGFloat = 140
-    coreGlow.frame = CGRect(x: center.x - coreSize / 2, y: center.y - coreSize / 2, width: coreSize, height: coreSize)
-
-    for (index, spec) in Self.specs.enumerated() {
-      let rx = max(spec.minRadius, baseSpan * spec.radiusFactor)
-      let ry = rx * aspect
-      var transform = CGAffineTransform(translationX: center.x, y: center.y).rotated(by: tilt)
-      let rect = CGRect(x: -rx, y: -ry, width: rx * 2, height: ry * 2)
-      let path = CGPath(ellipseIn: rect, transform: &transform)
-
-      let track = trackLayers[index]
-      track.frame = bounds
-      track.path = path
-
-      // Place each satellite precisely on its ellipse at its staggered starting phase.
-      let angle = spec.startPhase * 2 * .pi
-      let startPoint = CGPoint(x: rx * cos(angle), y: ry * sin(angle)).applying(transform)
-      let dot = satelliteLayers[index]
-      dot.removeAnimation(forKey: "orbit.motion")
-      dot.position = startPoint
-
-      if !OrbitMotion.reduceMotion {
-        // Construct a smooth elliptical loop starting at `startPhase` so the initial frame
-        // and animated orbit match seamlessly with constant GPU-paced velocity.
-        let loop = CGMutablePath()
-        let steps = 96
-        let dir: CGFloat = spec.clockwise ? 1 : -1
-        for step in 0...steps {
-          let theta = angle + dir * (CGFloat(step) / CGFloat(steps)) * 2 * .pi
-          let pt = CGPoint(x: rx * cos(theta), y: ry * sin(theta)).applying(transform)
-          if step == 0 { loop.move(to: pt) } else { loop.addLine(to: pt) }
-        }
-        loop.closeSubpath()
-
-        let anim = CAKeyframeAnimation(keyPath: "position")
-        anim.path = loop
-        anim.duration = spec.period
-        anim.calculationMode = .paced
-        anim.repeatCount = .infinity
-        anim.isRemovedOnCompletion = false
-        // Ambient motion at ~20 px/s needs no more than 24 fps.
-        anim.preferredFrameRateRange = CAFrameRateRange(minimum: 8, maximum: 30, preferred: 24)
-        dot.add(anim, forKey: "orbit.motion")
-      }
-    }
-    CATransaction.commit()
-  }
-
-  private func applyColors() {
-    layer?.backgroundColor = LibraryPalette.canvas.cgColor
-    primaryGlow.colors = [
-      LibraryPalette.accent.withAlphaComponent(0.082).cgColor,
-      LibraryPalette.accent.withAlphaComponent(0.025).cgColor,
-      NSColor.clear.cgColor,
-    ]
-    primaryGlow.locations = [0.0, 0.45, 1.0]
-
-    secondaryGlow.colors = [
-      LibraryPalette.primaryText.withAlphaComponent(0.030).cgColor,
-      NSColor.clear.cgColor,
-    ]
-    secondaryGlow.locations = [0.0, 1.0]
-
-    coreGlow.colors = [
-      LibraryPalette.accent.withAlphaComponent(0.14).cgColor,
-      LibraryPalette.accent.withAlphaComponent(0.035).cgColor,
-      NSColor.clear.cgColor,
-    ]
-    coreGlow.locations = [0.0, 0.45, 1.0]
-
-    for (index, spec) in Self.specs.enumerated() {
-      trackLayers[index].strokeColor = LibraryPalette.accent.withAlphaComponent(spec.trackAlpha).cgColor
-      satelliteLayers[index].backgroundColor = LibraryPalette.primaryText.withAlphaComponent(spec.dotAlpha).cgColor
-      satelliteLayers[index].shadowColor = LibraryPalette.accent.cgColor
-    }
-  }
-}
 
 /// Displays a `CGImage` directly via `CALayer.contents` so CoreGraphics RIP software rasterization
 /// (`ripc_AcquireRIPImageData`) is bypassed completely. Uses an inner sublayer so subtle hover zoom
@@ -2540,7 +2328,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let theme = LibraryTheme.current
 
   // Root layers: ambient backdrop, sidebar rail, and the workspace (library or settings).
-  private let backdrop = OrbitalBackdropView()
+  private let backdrop: any LibraryBackdrop = LibraryTheme.current.backdrop.makeView(palette: LibraryTheme.current.backdropPalette)
   private let workspace = FlippedLayerView()
   private let sidebarView = FlippedLayerView(fill: LibraryPalette.sidebar)
   private let sidebarDivider = FlippedLayerView(fill: LibraryPalette.border)
@@ -3142,8 +2930,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       return
     }
     var parts = ["\(stats.totalItems.formatted(.number)) clips", "\(stats.todayItems.formatted(.number)) today"]
-    if let bytes = stats.storageBytes {
-      parts.append(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
+    if stats.storageBytes > 0 {
+      parts.append(ByteCountFormatter.string(fromByteCount: Int64(stats.storageBytes), countStyle: .file))
     }
     statsLabel.stringValue = parts.joined(separator: "  ·  ")
   }
@@ -3819,7 +3607,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       button.cancelFeedback()
     }
     feedRows.removeAll()
-    backdrop.clearBackdrop()
+    backdrop.removeFromSuperview()
     previewImageView.setImage(nil)
     previewAppIcon.setImage(nil)
     previewTextView.string = ""

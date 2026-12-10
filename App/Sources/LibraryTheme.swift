@@ -36,12 +36,6 @@ enum LibraryDesign: String, CaseIterable, Sendable {
   }
 }
 
-/// Which ambient background a design uses (implementations live in `LibraryBackdrops.swift`).
-enum LibraryBackdropKind: Sendable {
-  case orbit
-  case light
-  case grid
-}
 
 /// Corner radii, from the outermost surface in. Smaller than the first Library (14–16 / 11 / 9).
 struct LibraryRadii: Sendable {
@@ -111,12 +105,28 @@ struct LibraryTheme: @unchecked Sendable {
   let radii: LibraryRadii
   let type: LibraryTypeScale
   let metrics: LibraryMetrics
-  let backdrop: LibraryBackdropKind
+  let backdrop: LibraryBackdropStyle
   /// A 2 pt accent bar marks the selected sidebar row and feed row.
   let showsSelectionBar: Bool
 
   var appearance: NSAppearance? { NSAppearance(named: isLight ? .aqua : .darkAqua) }
   var scrollerKnobStyle: NSScroller.KnobStyle { isLight ? .dark : .light }
+
+  /// The backdrop's colors, from this design's tokens: the canvas as base, the accent as key
+  /// light, ink for hairlines, and a quiet counter-tone so the glow never reads as one flat wash.
+  var backdropPalette: BackdropPalette {
+    func rgb(_ hex: UInt32) -> NSColor {
+      NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+    }
+    switch design {
+    case .graphite:
+      return BackdropPalette(base: colors.canvas, accent: colors.accent, line: colors.primaryText, glow: rgb(0xF2D7A8), secondary: rgb(0x8AA4C8), intensity: 0.9)
+    case .paper:
+      return BackdropPalette(base: colors.canvas, accent: colors.accent, line: rgb(0x3A332B), glow: rgb(0xE9A27A), secondary: rgb(0x7FA08A), intensity: 0.85, isLight: true)
+    case .slate:
+      return BackdropPalette(base: colors.canvas, accent: colors.accent, line: colors.primaryText, glow: rgb(0xA8E0C8), secondary: rgb(0x7E9CC4), intensity: 0.8)
+    }
+  }
 
   /// Read on the main thread only (all Library and Settings views are main-actor).
   nonisolated(unsafe) private(set) static var current = LibraryTheme.make(LibraryDesign.stored())
@@ -170,7 +180,7 @@ struct LibraryTheme: @unchecked Sendable {
         borderFocus: accent.withAlphaComponent(0.60),
         primaryText: ink,
         subtleText: ink.withAlphaComponent(0.74),
-        mutedText: ink.withAlphaComponent(0.58),
+        mutedText: ink.withAlphaComponent(0.63),
         sidebarText: ink.withAlphaComponent(0.74),
         sidebarIcon: ink.withAlphaComponent(0.58),
         sidebarSelectedFill: ink.withAlphaComponent(0.075),
@@ -198,7 +208,7 @@ struct LibraryTheme: @unchecked Sendable {
 
   private static let paper: LibraryTheme = {
     let ink = rgb(0x1F1E1B)
-    let accent = rgb(0xA94F2A)
+    let accent = rgb(0x9C4622)
     return LibraryTheme(
       design: .paper,
       isLight: true,
@@ -214,7 +224,7 @@ struct LibraryTheme: @unchecked Sendable {
         floating: rgb(0xFFFFFF),
         border: ink.withAlphaComponent(0.085),
         borderStrong: ink.withAlphaComponent(0.14),
-        borderFocus: accent.withAlphaComponent(0.65),
+        borderFocus: accent.withAlphaComponent(0.85),
         primaryText: ink,
         subtleText: ink.withAlphaComponent(0.74),
         mutedText: ink.withAlphaComponent(0.66),
@@ -225,7 +235,7 @@ struct LibraryTheme: @unchecked Sendable {
         hoverFill: ink.withAlphaComponent(0.04),
         accent: accent,
         accentFill: accent.withAlphaComponent(0.10),
-        accentFillHover: accent.withAlphaComponent(0.16),
+        accentFillHover: accent.withAlphaComponent(0.13),
         success: rgb(0x1E7F49),
         warning: rgb(0x9A5B00),
         shadowOpacity: 0.12
@@ -236,7 +246,7 @@ struct LibraryTheme: @unchecked Sendable {
         textRowHeight: 58, imageRowHeight: 74, headerRowHeight: 30, sidebarRowHeight: 32,
         thumbSize: CGSize(width: 64, height: 44), scrollerGutter: 12
       ),
-      backdrop: .light,
+      backdrop: .lightField,
       showsSelectionBar: false
     )
   }()
@@ -264,7 +274,7 @@ struct LibraryTheme: @unchecked Sendable {
         borderFocus: accent.withAlphaComponent(0.60),
         primaryText: ink,
         subtleText: ink.withAlphaComponent(0.74),
-        mutedText: ink.withAlphaComponent(0.60),
+        mutedText: ink.withAlphaComponent(0.65),
         sidebarText: ink.withAlphaComponent(0.74),
         sidebarIcon: ink.withAlphaComponent(0.58),
         sidebarSelectedFill: ink.withAlphaComponent(0.075),
@@ -283,7 +293,7 @@ struct LibraryTheme: @unchecked Sendable {
         textRowHeight: 48, imageRowHeight: 64, headerRowHeight: 26, sidebarRowHeight: 30,
         thumbSize: CGSize(width: 56, height: 40), scrollerGutter: 12
       ),
-      backdrop: .grid,
+      backdrop: .dotMatrix,
       showsSelectionBar: true
     )
   }()
