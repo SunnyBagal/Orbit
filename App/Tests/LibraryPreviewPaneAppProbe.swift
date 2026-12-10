@@ -2,13 +2,14 @@ import AppKit
 import ClipCore
 import ClipCoreTestSupport
 
-/// Round 2 of the Library preview (synthetic store, disposable defaults, window kept off-screen):
-/// - Finder-style layout: the content on top sized to itself, the details right under it and
-///   never more than about a third of the pane when the content wants the room.
+/// The Library preview (synthetic store, disposable defaults, window kept off-screen):
+/// - Round 3 distribution: the details own the bottom third of the pane under a hairline, and
+///   short content (short text, a wide image) is centred in the top two thirds; tall images and
+///   long text take more room (the details get less than a third, about a quarter).
 /// - Dynamic preview: a tall image gets a tall frame, a wide one a wide short frame, short text a
 ///   compact sheet, long text the full height; the text keeps the issue-220 width rule.
-/// - Gentle hover: a click locks the preview until the pointer leaves the rows; a hovered row is
-///   previewed only after the pointer rests on it.
+/// - Gentle hover: a hovered row is previewed only after the pointer rests on it, and resting on
+///   another row ends a click lock (round 3; `LibraryHoverIntentAppProbe` covers the rest).
 /// - Aim geometry: moving toward the preview pane is recognised, other moves are not.
 @main
 @MainActor
@@ -21,7 +22,7 @@ enum LibraryPreviewPaneAppProbe {
     do {
       try verifyAim()
       try await verify()
-      print("Library preview pane: dynamic layout, 1/3 details cap, gentle hover with click-lock and aim geometry passed.")
+      print("Library preview pane: two-thirds/one-third layout, large-content split, gentle hover and aim geometry passed.")
     } catch {
       print("Library preview pane probe failed: \(error)")
       exit(1)
@@ -102,38 +103,47 @@ enum LibraryPreviewPaneAppProbe {
       window.displayIfNeeded()
       let g = try requireValue(controller.previewGeometry, "No preview geometry")
       let card = try requireValue(controller.previewCardFrame, "No preview card")
-      try require(abs(g.details.minY - g.content.maxY - 12) <= 1,
-                  "Details do not follow the content: content \(g.content), details \(g.details)")
-      try require(g.details.maxY <= card.height + 1, "Details run past the card: \(g.details) in \(card)")
+      try require(abs(g.details.maxY - card.height) <= 1, "Details are not anchored to the bottom: \(g.details) in \(card)")
+      try require(g.content.maxY <= g.details.minY - 11, "Content runs into the details: content \(g.content), details \(g.details)")
       try require(abs(g.textWidth - g.textScrollWidth) <= 1, "Text width drifted from its scroll view (issue 220)")
       return (g.content, g.details, card)
     }
 
+    /// Short content: the standard third, and the content centred in the space above it.
+    func requireStandard(_ g: (content: NSRect, details: NSRect, card: NSRect), _ what: String) throws {
+      try require(g.details.height >= floor(g.card.height / 3) - 1,
+                  "\(what): details took less than the standard third: \(g.details.height) of \(g.card.height)")
+      let areaMid = (16 + (g.details.minY - 12)) / 2
+      try require(abs(g.content.midY - areaMid) <= 2, "\(what): content is not centred above the details: \(g.content)")
+    }
+    /// Large content: more room for it, a smaller (about a quarter) details block.
+    func requireLarge(_ g: (content: NSRect, details: NSRect, card: NSRect), _ what: String) throws {
+      try require(g.details.height < floor(g.card.height / 3),
+                  "\(what): details did not give way: \(g.details.height) of \(g.card.height)")
+      try require(g.content.height >= g.card.height * 0.6, "\(what): content did not take the room: \(g.content)")
+    }
+
     let tallG = try await show(tall)
     try require(tallG.content.height > tallG.content.width * 1.3, "Tall image frame is not tall: \(tallG.content)")
-    try require(tallG.details.height <= ceil(tallG.card.height / 3) + 1,
-                "Details took more than a third next to a tall image: \(tallG.details.height) of \(tallG.card.height)")
+    try requireLarge(tallG, "Tall image")
 
     let wideG = try await show(wide)
     try require(wideG.content.width > wideG.content.height * 2.5, "Wide image frame is not wide: \(wideG.content)")
     try require(wideG.content.height < tallG.content.height / 2, "Wide image did not get a shorter preview")
-    try require(wideG.details.minY < tallG.details.minY - 100, "Details did not move up under a wide image")
+    try requireStandard(wideG, "Wide image")
 
     let shortG = try await show(short)
     try require(shortG.content.height < 120, "Short text sheet is not compact: \(shortG.content)")
+    try requireStandard(shortG, "Short text")
+    try require(shortG.details == wideG.details, "Details moved between two short clips: \(wideG.details) → \(shortG.details)")
 
     let longG = try await show(long)
     try require(longG.content.height > shortG.content.height * 3, "Long text did not grow to use the space: \(longG.content)")
-    try require(longG.details.height <= ceil(longG.card.height / 3) + 1,
-                "Details took more than a third next to long text: \(longG.details.height) of \(longG.card.height)")
+    try requireLarge(longG, "Long text")
 
-    // Gentle hover with click-lock. `long` was just chosen by "click" (bench select locks it).
+    // Gentle hover. `long` was just chosen by "click" (bench select locks it); resting on another
+    // row ends the lock (round 3), but only after the rest.
     let shortRow = try requireValue(controller.probeRow(of: short.id), "No feed row for the short clip")
-    controller.probeHoverRow(shortRow)
-    try await Task.sleep(for: .milliseconds(600))
-    try require(model.selectedID == long.id, "Hover replaced a clicked selection while the lock was on")
-
-    controller.probeHoverRow(nil) // pointer leaves the rows: the lock lifts
     controller.probeHoverRow(shortRow)
     try await Task.sleep(for: .milliseconds(80))
     try require(model.selectedID == long.id, "Gentle hover previewed before the pointer rested")

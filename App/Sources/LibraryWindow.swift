@@ -56,18 +56,6 @@ enum LibraryTokens {
   static var type: LibraryTypeScale { LibraryTheme.current.type }
   static var metrics: LibraryMetrics { LibraryTheme.current.metrics }
 
-  /// Uppercase section label (sidebar groups, feed day headers): the only place tracking is used.
-  static func capsLabel(_ text: String, color: NSColor = LibraryPalette.mutedText) -> NSAttributedString {
-    NSAttributedString(
-      string: text.uppercased(),
-      attributes: [
-        .font: NSFont.systemFont(ofSize: type.caps, weight: .semibold),
-        .foregroundColor: color,
-        .kern: type.capsTracking,
-      ]
-    )
-  }
-
   /// Applies the design's thin overlay scroller. Overlay scrollers take no layout width, so the
   /// text width never depends on scroller visibility (issue 220); callers reserve a gutter.
   @MainActor
@@ -211,6 +199,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   }
   /// What the feed reports when the pointer moves onto a row (nil: off the rows).
   func probeHoverRow(_ row: Int?) { viewController?.probeHoverRow(row) }
+  func probePointer(atRow row: Int?, dx: CGFloat = 0) { viewController?.probePointer(atRow: row, dx: dx) }
+  func probeMovePointer(dx: CGFloat, dy: CGFloat) { viewController?.probeMovePointer(dx: dx, dy: dy) }
+  func probeReloadFeed() { viewController?.probeReloadFeed() }
+  /// The window point at the preview card's left edge, vertically centred.
+  var probePreviewEdge: CGPoint? { viewController?.probePreviewEdge }
   /// The feed row index of an item, for `probeHoverRow`.
   func probeRow(of id: ItemID) -> Int? { viewController?.probeRow(of: id) }
 
@@ -334,7 +327,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   }
 
   /// Bench-only (`-OrbitBenchHooks YES`, synthetic store): drives the window for screenshots.
-  /// Commands: `library`, `settings`, `design:A|B|C`, `select:text|image`, `zoom:<factor>`.
+  /// Commands: `library`, `settings`, `design:A|B|C`, `select:text|image`, `zoom:<factor>`, `feed:end`.
   func benchDrive(_ command: String) {
     let parts = command.split(separator: ":", maxSplits: 1).map(String.init)
     switch (parts.first ?? "", parts.count > 1 ? parts[1] : "") {
@@ -358,6 +351,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
       viewController?.benchSelect(index: Int(index) ?? 0)
     case ("details", let state):
       viewController?.benchExpandDetails(state == "more")
+    case ("feed", "end"):
+      viewController?.benchScrollFeedToEnd()
     case ("size", let raw):
       let parts = raw.split(separator: "x").compactMap { Double($0) }
       if parts.count == 2 { window?.setContentSize(NSSize(width: parts[0], height: parts[1])) }
@@ -544,6 +539,8 @@ final class LibraryViewModel {
   private var refreshTask: Task<Void, Never>?
   private var detailTask: Task<Void, Never>?
   private var hoverDebounceTask: Task<Void, Never>?
+  /// A hover preview is loading (the shown clip swaps only when it arrives).
+  private var hoverLoadPending = false
   private var searchDebounceTask: Task<Void, Never>?
   private var appLookupTask: Task<Void, Never>?
   private var bannerTask: Task<Void, Never>?
@@ -569,36 +566,51 @@ final class LibraryViewModel {
     return items.first { $0.id == selectedID }
   }
 
+  /// One group per calendar day, newest first: Today, Yesterday, weekday names for the rest of
+  /// the last week, then dates ("2 December", with the year when it isn't this year).
   var groupedItems: [DayGroup] {
-    let calendar = Calendar.current
-    let now = Date()
-    let startOfToday = calendar.startOfDay(for: now)
-    let startOfYesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday) ?? startOfToday.addingTimeInterval(-86_400)
-    let startOfWeek = calendar.date(byAdding: .day, value: -7, to: startOfToday) ?? startOfToday.addingTimeInterval(-7 * 86_400)
+    Self.dayGroups(items, now: Date(), calendar: .current)
+  }
 
-    var today: [ItemSummary] = []
-    var yesterday: [ItemSummary] = []
-    var thisWeek: [ItemSummary] = []
-    var older: [ItemSummary] = []
-
-    for item in items {
-      if item.lastCopiedAt >= startOfToday {
-        today.append(item)
-      } else if item.lastCopiedAt >= startOfYesterday {
-        yesterday.append(item)
-      } else if item.lastCopiedAt >= startOfWeek {
-        thisWeek.append(item)
-      } else {
-        older.append(item)
-      }
-    }
-
+  static func dayGroups(_ items: [ItemSummary], now: Date, calendar: Calendar, locale: Locale = .current) -> [DayGroup] {
     var result: [DayGroup] = []
-    if !today.isEmpty { result.append(DayGroup(id: "today", title: "TODAY", items: today)) }
-    if !yesterday.isEmpty { result.append(DayGroup(id: "yesterday", title: "YESTERDAY", items: yesterday)) }
-    if !thisWeek.isEmpty { result.append(DayGroup(id: "week", title: "THIS WEEK", items: thisWeek)) }
-    if !older.isEmpty { result.append(DayGroup(id: "older", title: "OLDER", items: older)) }
+    var currentDay: Date?
+    var bucket: [ItemSummary] = []
+    func flush() {
+      guard let day = currentDay, !bucket.isEmpty else { return }
+      let title = dayTitle(for: day, now: now, calendar: calendar, locale: locale)
+      result.append(DayGroup(id: "day-\(Int(day.timeIntervalSince1970))", title: title, items: bucket))
+    }
+    for item in items {
+      let day = calendar.startOfDay(for: item.lastCopiedAt)
+      if day != currentDay {
+        flush()
+        currentDay = day
+        bucket = []
+      }
+      bucket.append(item)
+    }
+    flush()
     return result
+  }
+
+  static func dayTitle(for day: Date, now: Date, calendar: Calendar, locale: Locale = .current) -> String {
+    let today = calendar.startOfDay(for: now)
+    let daysAgo = calendar.dateComponents([.day], from: calendar.startOfDay(for: day), to: today).day ?? 0
+    let formatter = DateFormatter()
+    formatter.calendar = calendar
+    formatter.locale = locale
+    formatter.timeZone = calendar.timeZone
+    switch daysAgo {
+    case ...0: return "Today"
+    case 1: return "Yesterday"
+    case 2...6:
+      formatter.setLocalizedDateFormatFromTemplate("EEEE")
+    default:
+      let sameYear = calendar.component(.year, from: day) == calendar.component(.year, from: now)
+      formatter.setLocalizedDateFormatFromTemplate(sameYear ? "dMMMM" : "dMMMMy")
+    }
+    return formatter.string(from: day)
   }
 
   var scopeHeading: String {
@@ -760,9 +772,19 @@ final class LibraryViewModel {
     }
   }
 
+  /// The pointer came back to the shown clip before a hover preview arrived: drop that preview,
+  /// or it would replace the clip under a resting pointer and hover would look stuck.
+  func cancelPendingHoverPreview() {
+    hoverDebounceTask?.cancel()
+    guard hoverLoadPending else { return }
+    detailTask?.cancel()
+    hoverLoadPending = false
+  }
+
   func selectItem(_ item: ItemSummary?) {
     hoverDebounceTask?.cancel()
     detailTask?.cancel()
+    hoverLoadPending = false
     guard let item else {
       selectedID = nil
       selectedTextPreview = nil
@@ -840,6 +862,7 @@ final class LibraryViewModel {
 
   private func loadPreview(for item: ItemSummary, atomicSwapOnLoad: Bool) {
     detailTask?.cancel()
+    hoverLoadPending = atomicSwapOnLoad
     if !atomicSwapOnLoad {
       selectedID = item.id
       selectedTextPreview = nil
@@ -860,6 +883,7 @@ final class LibraryViewModel {
         let cgImage = decoded?.0
         guard !Task.isCancelled, let self else { return }
         if !atomicSwapOnLoad, self.selectedID != id { return }
+        hoverLoadPending = false
         isLoadingDetail = false
         selectedID = id
         selectedTextPreview = nil
@@ -887,6 +911,7 @@ final class LibraryViewModel {
         }.value
         guard !Task.isCancelled, let self else { return }
         if !atomicSwapOnLoad, self.selectedID != id { return }
+        hoverLoadPending = false
         isLoadingDetail = false
         selectedID = id
         selectedImagePreview = nil
@@ -1963,7 +1988,7 @@ private final class SidebarNavButton: NSView {
   /// A standalone row (Settings) is a Tab stop under Full Keyboard Access, like a button.
   var isButtonTabStop = false
   private let iconView = NSImageView()
-  private let appIconLayer = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 3)
+  private let appIconLayer = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 4)
   private let titleField = NSTextField(labelWithString: "")
   private let countField = NSTextField(labelWithString: "")
   private let shortcutField = NSTextField(labelWithString: "")
@@ -1999,7 +2024,8 @@ private final class SidebarNavButton: NSView {
       appIconLayer.setImage(appIcon)
       addSubview(appIconLayer)
     } else if let symbol, let raw = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
-      let config = NSImage.SymbolConfiguration(pointSize: 13, weight: selected ? .semibold : .regular)
+      // Notion-sized icons: a clear glyph with some weight, not a hairline.
+      let config = NSImage.SymbolConfiguration(pointSize: Self.symbolPointSize, weight: selected ? .semibold : .medium)
       iconView.image = raw.withSymbolConfiguration(config) ?? raw
       iconView.imageScaling = .scaleProportionallyDown
       addSubview(iconView)
@@ -2071,18 +2097,23 @@ private final class SidebarNavButton: NSView {
     return true
   }
 
+  /// Sidebar proportions after Notion's: ~14–15 pt labels, ~20 pt icons, 30–32 pt rows.
+  static var labelSize: CGFloat { LibraryTokens.type.body + 1.5 }
+  static let symbolPointSize: CGFloat = 15
+  static let iconSide: CGFloat = 20
+  static let iconX: CGFloat = 10
+
   private func applyTextColors() {
-    let body = LibraryTokens.type.body
     let color: NSColor = isSelected || isHovered ? LibraryPalette.primaryText : LibraryPalette.sidebarInactiveText
     titleField.attributedStringValue = NSAttributedString(
       string: titleText,
       attributes: [
-        .font: NSFont.systemFont(ofSize: body, weight: isSelected ? .semibold : .regular),
+        .font: NSFont.systemFont(ofSize: Self.labelSize, weight: isSelected ? .medium : .regular),
         .foregroundColor: color,
       ]
     )
     iconView.contentTintColor = isSelected ? LibraryPalette.accent : (isHovered ? LibraryPalette.subtleText : LibraryPalette.sidebarInactiveIcon)
-    countField.textColor = isSelected ? LibraryPalette.subtleText : LibraryPalette.mutedText
+    countField.textColor = LibraryPalette.mutedText
   }
 
   override func updateTrackingAreas() {
@@ -2117,8 +2148,8 @@ private final class SidebarNavButton: NSView {
     super.layout()
     let w = bounds.width
     let h = bounds.height
-    let iconSide: CGFloat = 16
-    let iconX: CGFloat = 10
+    let iconSide = Self.iconSide
+    let iconX = Self.iconX
     iconView.frame = NSRect(x: iconX, y: floor((h - iconSide) / 2), width: iconSide, height: iconSide)
     appIconLayer.frame = NSRect(x: iconX, y: floor((h - iconSide) / 2), width: iconSide, height: iconSide)
 
@@ -2200,7 +2231,7 @@ private final class LibraryFeedTableView: NSTableView {
     if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
     let area = NSTrackingArea(
       rect: .zero,
-      options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+      options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
       owner: self,
       userInfo: nil
     )
@@ -2237,6 +2268,14 @@ private final class LibraryFeedTableView: NSTableView {
     let row = row(at: convert(event.locationInWindow, from: nil))
     guard row >= 0 else { return nil }
     return onContextMenuForRow?(row)
+  }
+
+  /// After a reload the same row index can hold another clip: forget the last row and report
+  /// the one under the pointer again, so a resting pointer re-arms the hover preview.
+  func refreshHover(atWindowPoint point: NSPoint?) {
+    lastHoveredRow = nil
+    guard let point = point ?? window?.mouseLocationOutsideOfEventStream else { return }
+    updateHover(atWindowPoint: point)
   }
 
   private func updateHover(atWindowPoint point: NSPoint) {
@@ -2533,14 +2572,20 @@ private final class FeedClipCellView: NSTableCellView {
   }
 }
 
+/// A day heading in the feed: "Today", "Wednesday", "2 December", in Title case, with a hairline
+/// running from the label to the right edge.
 private final class FeedHeaderCellView: NSTableCellView {
   private let label = NSTextField(labelWithString: "")
+  private let rule = FlippedLayerView(fill: LibraryPalette.border)
+  static let fontSize: CGFloat = 15
 
   override var isFlipped: Bool { true }
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
+    label.lineBreakMode = .byTruncatingTail
     addSubview(label)
+    addSubview(rule)
   }
 
   required init?(coder: NSCoder) { nil }
@@ -2548,13 +2593,22 @@ private final class FeedHeaderCellView: NSTableCellView {
   override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
 
   func configure(title: String) {
-    label.attributedStringValue = LibraryTokens.capsLabel(title)
-    setAccessibilityLabel(title.capitalized)
+    label.attributedStringValue = NSAttributedString(string: title, attributes: [
+      .font: NSFont.systemFont(ofSize: Self.fontSize, weight: .semibold),
+      .foregroundColor: LibraryPalette.primaryText,
+    ])
+    setAccessibilityLabel(title)
+    needsLayout = true
   }
 
   override func layout() {
     super.layout()
-    label.frame = NSRect(x: 16, y: bounds.height - 18, width: max(0, bounds.width - 32), height: 14)
+    let h: CGFloat = 20
+    let y = bounds.height - h - 6
+    let textW = min(ceil(label.attributedStringValue.size().width) + 4, max(0, bounds.width - 48))
+    label.frame = NSRect(x: 16, y: y, width: textW, height: h)
+    let ruleX = label.frame.maxX + 8
+    rule.frame = NSRect(x: ruleX, y: floor(y + h / 2) + 1, width: max(0, bounds.width - 16 - ruleX), height: 1)
   }
 }
 
@@ -2732,6 +2786,18 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     return (content, previewDetails.frame, previewTextView.frame.width, previewTextScroll.contentSize.width)
   }
   func probeHoverRow(_ row: Int?) { handleFeedHover(row) }
+  /// Probes: the pointer at the middle of a feed row (window coordinates), or nil.
+  func probePointer(atRow row: Int?, dx: CGFloat = 0) {
+    guard let row else { probePointer = nil; return }
+    let rect = feedTable.rect(ofRow: row)
+    probePointer = feedTable.convert(NSPoint(x: rect.midX + dx, y: rect.midY), to: nil)
+  }
+  func probeMovePointer(dx: CGFloat, dy: CGFloat) {
+    guard let p = probePointer else { return }
+    probePointer = CGPoint(x: p.x + dx, y: p.y + dy)
+  }
+  func probeReloadFeed() { rebuildFeedRows() }
+  var probePreviewEdge: CGPoint { CGPoint(x: previewCardInWindow.minX, y: previewCardInWindow.midY) }
   func probeRow(of id: ItemID) -> Int? {
     feedRows.firstIndex { if case .item(let item) = $0 { return item.id == id } else { return false } }
   }
@@ -2743,9 +2809,14 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   /// A click or key chose the previewed clip: hover leaves it alone until the pointer leaves the
   /// feed and comes back.
   private var selectionLockedByClick = false
-  /// Where the pointer last settled in the feed (window coordinates), for `HoverAim`.
-  private var hoverAimAnchor: CGPoint?
+  /// The pointer's last sample in the feed (window coordinates), for `HoverAim`.
+  private var aimSample: (point: CGPoint, time: ContinuousClock.Instant)?
+  /// Probes only: stands in for the real pointer.
+  var probePointer: CGPoint?
   private var hoverIntentTask: Task<Void, Never>?
+  /// The feed was reloaded under a resting pointer: that re-arms hover, but is not a pointer move,
+  /// so it never ends a click lock.
+  private var isRefreshingHoverAfterReload = false
   private var windowObservers: [NSObjectProtocol] = []
   private weak var observedWindow: NSWindow?
 
@@ -2845,7 +2916,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   private func setupSidebar() {
     sidebarView.addSubview(brandMark)
-    brandTitle.attributedStringValue = OrbitMotion.headingAttributed("Orbit", size: 15, weight: .semibold)
+    brandTitle.attributedStringValue = OrbitMotion.headingAttributed("Orbit", size: 21, weight: .bold)
     sidebarView.addSubview(brandTitle)
 
     // No scroller at all in the sidebar; trackpad and wheel scrolling still work.
@@ -3237,12 +3308,15 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       addRow(SidebarNavButton(title: title, symbol: symbol, count: count, selected: selected, usesSharedPill: true), target: target)
     }
 
+    // Title-case section headings, small and secondary (Notion's "Private", "Shared").
     func addSectionHeading(_ title: String) {
-      y += 16
+      y += 18
       let lbl = NSTextField(labelWithString: "")
-      lbl.attributedStringValue = LibraryTokens.capsLabel(title)
-      lbl.setAccessibilityLabel(title) // spoken as a word, not the drawn capitals
-      lbl.frame = NSRect(x: 10, y: y, width: w - 20, height: 14)
+      lbl.attributedStringValue = NSAttributedString(string: title, attributes: [
+        .font: NSFont.systemFont(ofSize: 12, weight: .medium),
+        .foregroundColor: LibraryPalette.mutedText,
+      ])
+      lbl.frame = NSRect(x: SidebarNavButton.iconX, y: y, width: w - 20, height: 16)
       sidebarDoc.addSubview(lbl)
       y += 22
     }
@@ -3412,6 +3486,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     feedScroll.isHidden = isEmpty
     if isEmpty { syncFeedEmptyState() }
     feedTable.reloadData()
+    hoveredRowIndex = nil
+    isRefreshingHoverAfterReload = true
+    feedTable.refreshHover(atWindowPoint: pointerInWindow())
+    isRefreshingHoverAfterReload = false
   }
 
   private func syncFeedEmptyState() {
@@ -3517,7 +3595,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         previewTextScroll.contentView.scroll(to: .zero)
       }
       if shouldSubtleTransition {
-        OrbitMotion.animateEntrance(previewTextScroll.layer, fromOpacity: 0.6, duration: 0.12, timing: OrbitMotion.easeOut)
+        for layer in [previewTextSheet.layer, previewTextScroll.layer] {
+          OrbitMotion.animateEntrance(layer, fromOpacity: 0.6, duration: 0.12, timing: OrbitMotion.easeOut)
+        }
       }
     }
 
@@ -3578,12 +3658,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     detailsKindLabel.stringValue = ([kind] + [size].compactMap { $0 }).joined(separator: " · ")
 
     func date(_ value: Date) -> String { value.formatted(date: .abbreviated, time: .shortened) }
-    var rows: [(String, String, CGImage?)] = []
-    if let bundleID = item.sourceApp {
-      rows.append(("Source", model.appDisplayName(for: bundleID), model.appInfos[bundleID]?.icon))
-    } else {
-      rows.append(("Source", "Unknown app", nil))
-    }
+    // Finder's order: dates, then properties, then provenance.
+    var rows: [(String, String, CGImage?)] = [
+      ("First copied", date(item.firstCopiedAt), nil),
+      ("Last copied", date(item.lastCopiedAt), nil),
+      ("Times copied", item.numberOfCopies.formatted(.number), nil),
+    ]
     var stats: TextStats?
     if isImage {
       let px = model.selectedImagePixelSize
@@ -3593,16 +3673,19 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       stats = computed
       rows.append(("Characters", computed.characters, nil))
     }
-    rows.append(("Last copied", date(item.lastCopiedAt), nil))
-    rows.append(("Times copied", item.numberOfCopies.formatted(.number), nil))
     // Show More
-    rows.append(("First copied", date(item.firstCopiedAt), nil))
-    rows.append(("Category", category.displayName, nil))
     if let stats {
       rows.append(("Words", stats.words, nil))
       rows.append(("Lines", stats.lines, nil))
     }
     if isImage, let profile = facts?.colorProfile { rows.append(("Colour profile", profile, nil)) }
+    if let size { rows.append(("Size", size, nil)) }
+    if let bundleID = item.sourceApp {
+      rows.append(("Source", model.appDisplayName(for: bundleID), model.appInfos[bundleID]?.icon))
+    } else {
+      rows.append(("Source", "Unknown app", nil))
+    }
+    rows.append(("Category", category.displayName, nil))
 
     let collapsed = Self.collapsedDetailRows
     detailsMoreBtn.isHidden = rows.count <= collapsed
@@ -3686,14 +3769,17 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     sidebarView.frame = NSRect(x: 0, y: 0, width: sidebarW, height: bounds.height)
     sidebarDivider.frame = NSRect(x: sidebarW, y: 0, width: 1, height: bounds.height)
 
-    // Sidebar: leaves room for the traffic lights above the brand.
-    brandMark.frame = NSRect(x: 20, y: 46, width: 26, height: 18)
-    brandTitle.frame = NSRect(x: 52, y: 45, width: max(60, sidebarW - 68), height: 20)
+    // Sidebar: a clear brand row under the traffic lights; the mark matches the 21 pt name.
+    let brandRowY: CGFloat = 42
+    let brandRowH: CGFloat = 28
+    brandMark.frame = NSRect(x: 18, y: brandRowY + 2, width: 38, height: 24)
+    let titleH = ceil(brandTitle.attributedStringValue.size().height)
+    brandTitle.frame = NSRect(x: 62, y: brandRowY + floor((brandRowH - titleH) / 2), width: max(60, sidebarW - 78), height: titleH)
 
     let footerH: CGFloat = LibraryTokens.metrics.sidebarRowHeight + 20
     sidebarFooter.frame = NSRect(x: 0, y: bounds.height - footerH, width: sidebarW, height: footerH)
     sidebarFooterDivider.frame = NSRect(x: 12, y: bounds.height - footerH - 1, width: sidebarW - 24, height: 1)
-    let scrollTop: CGFloat = 80
+    let scrollTop: CGFloat = 88
     let scrollInsetX: CGFloat = 12
     sidebarScroll.frame = NSRect(
       x: scrollInsetX,
@@ -3797,22 +3883,28 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let subW = min(300, pw - 48)
     previewEmptySubtitle.frame = NSRect(x: floor((pw - subW) / 2), y: midY, width: subW, height: 36)
 
-    // Finder column-view preview: the content on top, sized to itself; the details right under it,
-    // taking at most about a third of the pane (their rows scroll past that).
+    // Finder column-view preview. Standard: the content centred in the top two thirds, the
+    // details in the bottom third under a hairline. Tall images and long text take up to ~74%;
+    // the details then keep their fixed parts and the Information rows scroll.
     let pad: CGFloat = 16
+    let gap: CGFloat = 12
     let rowH = Self.detailRowHeight
-    let detailsFixedH: CGFloat = 12 + 18 + 2 + 16 + 12 + 18 + 4 + 8 + 44 + 2 + 18 + 10
-    let detailsWanted = detailsFixedH + CGFloat(detailsRowCount) * rowH
-    let detailsCap = max(floor(ph / 3), detailsFixedH + rowH * 2)
-
+    let detailsHeadH: CGFloat = 12 + 18 + 2 + 16 + 12 + 18 + 4
+    let detailsFootH: CGFloat = 8 + 44 + 2 + 18 + 10
+    let detailsMinH = detailsHeadH + detailsFootH + rowH * 2
+    // The standard third always shows the collapsed Information rows whole.
+    let collapsedRowsH = rowH * CGFloat(min(max(detailsRowCount, 2), Self.collapsedDetailRows))
+    let standardDetailsH = max(floor(ph / 3), detailsHeadH + detailsFootH + collapsedRowsH + 4)
     let contentW = max(40, pw - pad * 2)
-    // The preview may use everything but the capped details; whatever it leaves, the details
-    // may use (a short preview never squeezes the Information rows).
-    let maxContentH = max(80, ph - pad - 12 - min(detailsWanted, detailsCap))
-    let contentH = previewContentHeight(width: contentW, maxHeight: maxContentH)
-    let detailsH = min(detailsWanted, max(detailsCap, ph - pad - 12 - contentH))
-    let rowsH = max(0, detailsH - detailsFixedH)
-    let contentRect = NSRect(x: pad, y: pad, width: contentW, height: contentH)
+    let standardAreaH = max(80, ph - pad - gap - standardDetailsH)
+    let naturalH = previewContentHeight(width: contentW, maxHeight: .greatestFiniteMagnitude)
+    let isLarge = naturalH > standardAreaH
+    let detailsH = isLarge ? max(detailsMinH, floor(ph * 0.26)) : standardDetailsH
+    let areaH = max(80, ph - pad - gap - detailsH)
+    let contentH = min(naturalH, areaH)
+    // Short content sits in the middle of its area, not glued to the top.
+    let contentRect = NSRect(x: pad, y: pad + floor((areaH - contentH) / 2), width: contentW, height: contentH)
+    let rowsH = max(0, detailsH - detailsHeadH - detailsFootH)
 
     // Text: a sheet sized to the text (short text stays compact; long text takes the space).
     previewTextSheet.frame = contentRect
@@ -3828,7 +3920,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     previewImageView.frame = imageFrame(in: contentRect)
     previewSpinner.frame = NSRect(x: floor((pw - 16) / 2), y: contentRect.midY - 8, width: 16, height: 16)
 
-    let detailsY = contentRect.maxY + 12
+    // The details own the bottom of the pane; their top edge is a hairline.
+    let detailsY = ph - detailsH
     detailsDivider.frame = NSRect(x: pad, y: detailsY, width: contentW, height: 1)
     previewDetails.frame = NSRect(x: 0, y: detailsY, width: pw, height: detailsH)
 
@@ -3851,19 +3944,19 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
 
     // Quiet icon-over-label actions, centred, then the save location as one line.
-    let actionsY = rowsRect.maxY + 8
+    let actionsY = detailsH - detailsFootH + 8
     let buttons = [copyPreviewBtn, plainTextBtn, primarySaveBtn, saveAsBtn].filter { !$0.isHidden }
-    let gap: CGFloat = 4
+    let buttonGap: CGFloat = 4
     var widths = buttons.map { max(66, ceil($0.fittingWidth)) }
-    let total = widths.reduce(0, +) + gap * CGFloat(max(0, buttons.count - 1))
+    let total = widths.reduce(0, +) + buttonGap * CGFloat(max(0, buttons.count - 1))
     if total > contentW {
-      let each = floor((contentW - gap * CGFloat(max(0, buttons.count - 1))) / CGFloat(max(1, buttons.count)))
+      let each = floor((contentW - buttonGap * CGFloat(max(0, buttons.count - 1))) / CGFloat(max(1, buttons.count)))
       widths = widths.map { _ in each }
     }
     var x = floor((pw - min(total, contentW)) / 2)
     for (button, width) in zip(buttons, widths) {
       button.frame = NSRect(x: x, y: actionsY, width: width, height: 44)
-      x += width + gap
+      x += width + buttonGap
     }
 
     let folderY = actionsY + 44 + 2
@@ -3885,8 +3978,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     if !previewImageView.isHidden {
       let natural = naturalImageSize()
       guard natural.width > 0, natural.height > 0 else { return min(maxHeight, 220) }
-      let fit = min(1, width / natural.width, maxHeight / natural.height)
-      return max(min(maxHeight, 120), floor(natural.height * fit))
+      let fit = min(1, width / natural.width)
+      return min(maxHeight, max(120, floor(natural.height * fit)))
     }
     if !previewTextScroll.isHidden {
       // Long text fills the space without measuring all of it.
@@ -3919,8 +4012,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     guard natural.width > 0, natural.height > 0 else { return rect }
     let fit = min(1, rect.width / natural.width, rect.height / natural.height)
     let w = max(min(rect.width, 160), floor(natural.width * fit))
-    let h = rect.height
-    return NSRect(x: rect.minX + floor((rect.width - w) / 2), y: rect.minY, width: w, height: h)
+    return NSRect(x: rect.minX + floor((rect.width - w) / 2), y: rect.minY, width: w, height: rect.height)
   }
 
   // MARK: - Search Field Delegate
@@ -3963,7 +4055,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
     let m = LibraryTokens.metrics
     switch feedRows[row] {
-    case .header: return row == 0 ? m.headerRowHeight - 4 : m.headerRowHeight + 6
+    // Day headings: the first sits close to the top; later ones leave clear space between days.
+    case .header: return row == 0 ? m.headerRowHeight + 6 : m.headerRowHeight + 22
     case .item(let item): return item.panel == .images ? m.imageRowHeight : m.textRowHeight
     case .loadMore: return 48
     }
@@ -4043,11 +4136,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func lockSelection() {
     hoverIntentTask?.cancel()
     selectionLockedByClick = true
-    hoverAimAnchor = pointerInWindow()
+    if let point = pointerInWindow() { aimSample = (point, .now) }
   }
 
   private func pointerInWindow() -> CGPoint? {
-    view.window?.mouseLocationOutsideOfEventStream
+    if let probePointer { return probePointer }
+    return view.window?.mouseLocationOutsideOfEventStream
   }
 
   private var previewCardInWindow: CGRect {
@@ -4090,47 +4184,59 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       }
     }
     hoverIntentTask?.cancel()
+    let point = pointerInWindow()
     guard let row, row >= 0, row < feedRows.count else {
-      // The pointer left the rows: the next hover may preview again.
-      if row == nil { selectionLockedByClick = false }
+      // Off the rows: nothing to aim from when the pointer comes back.
+      aimSample = nil
       return
     }
     guard case .item(let item) = feedRows[row], model.selectedID != item.id else {
-      hoverAimAnchor = pointerInWindow()
+      if let point { aimSample = (point, .now) }
+      // Back on the shown clip: a hover preview still loading for another row must not land.
+      if case .item = feedRows[row] { model.cancelPendingHoverPreview() }
       return
     }
-    guard !selectionLockedByClick else { return }
-    switch HoverPreviewMode.current {
-    case .off:
+    let mode = HoverPreviewMode.current
+    guard mode != .off else { return }
+    guard !(isRefreshingHoverAfterReload && selectionLockedByClick) else {
+      if let point { aimSample = (point, .now) }
       return
-    case .instant:
+    }
+    // Instant previews at once unless a click chose the current clip; then, like Gentle, the
+    // pointer must rest on another row first (which ends the lock).
+    if mode == .instant, !selectionLockedByClick {
       previewFromHover(item)
-    case .gentle:
-      let point = pointerInWindow()
-      // Not heading for the preview: this is where the pointer settles next.
-      if let point, !isAimingAtPreview(point) { hoverAimAnchor = point }
-      hoverIntentTask = Task { [weak self] in
-        var last = point
-        while true {
-          try? await Task.sleep(for: HoverPreviewMode.restDelay)
-          guard !Task.isCancelled, let self, self.hoveredRowIndex == row else { return }
-          let now = self.pointerInWindow()
-          // Still travelling toward the preview pane: keep waiting for it to rest.
-          if let now, let previous = last, hypot(now.x - previous.x, now.y - previous.y) > 2, self.isAimingAtPreview(now) {
-            last = now
-            continue
-          }
-          self.hoverAimAnchor = now
-          self.previewFromHover(item)
-          return
+      return
+    }
+    // Rest timer, re-armed on every row change: rows crossed on the way to the preview pane are
+    // skipped, a row the pointer stays on is previewed.
+    if let point { _ = isAimingAtPreview(point) } // records this sample
+    hoverIntentTask = Task { [weak self] in
+      var last = point
+      while true {
+        try? await Task.sleep(for: HoverPreviewMode.restDelay)
+        guard !Task.isCancelled, let self, self.hoveredRowIndex == row,
+              row < self.feedRows.count, case .item(let current) = self.feedRows[row] else { return }
+        let now = self.pointerInWindow()
+        let moved = now.flatMap { n in last.map { hypot(n.x - $0.x, n.y - $0.y) } } ?? 0
+        if moved > 2, let now, self.isAimingAtPreview(now) {
+          last = now
+          continue
         }
+        self.selectionLockedByClick = false
+        self.previewFromHover(current)
+        return
       }
     }
   }
 
+  /// Aim is judged from the pointer's last sample (under half a second old), never from where it
+  /// settled long ago: a stale anchor made every rightward drift look like aiming, and hover
+  /// seemed stuck.
   private func isAimingAtPreview(_ point: CGPoint) -> Bool {
-    guard lastPreviewFromHover || model.selectedID != nil, let anchor = hoverAimAnchor else { return false }
-    return HoverAim.isAiming(from: anchor, to: point, target: previewCardInWindow)
+    defer { aimSample = (point, .now) }
+    guard let sample = aimSample, ContinuousClock.now - sample.time < .milliseconds(450) else { return false }
+    return HoverAim.isAiming(from: sample.point, to: point, target: previewCardInWindow)
   }
 
   private func previewFromHover(_ item: ItemSummary) {
@@ -4194,6 +4300,11 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     lastPreviewFromHover = false
     lockSelection()
     model.selectItem(model.items[index])
+  }
+
+  func benchScrollFeedToEnd() {
+    guard !feedRows.isEmpty else { return }
+    feedTable.scrollRowToVisible(feedRows.count - 1)
   }
 
   func benchExpandDetails(_ expanded: Bool) {
