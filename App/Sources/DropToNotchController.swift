@@ -1,0 +1,450 @@
+import AppKit
+import ClipCore
+import Dispatch
+import Foundation
+
+private struct SendableSnapshotBox: @unchecked Sendable {
+  let snapshot: any PasteboardSnapshot
+}
+
+/// Coordinates drag-only global monitoring, lazy notch highlight / drop card panels,
+/// `DropStateMachine`, and off-main `DropIngestor` ingestion (D001–D004, SPEC:284–301).
+///
+/// Zero idle cost: allocates no panels, views, or timers until a drag begins, and tears down
+/// every panel and timer immediately when the drag cancels or its completion banner dismisses.
+/// Never reads drag pasteboard contents before drop and never touches `NSPasteboard.general`.
+@MainActor
+final class DropToNotchController {
+  struct ScreenTarget: Equatable {
+    let geometry: NotchGeometry
+    let hasPhysicalNotch: Bool
+
+    static func == (lhs: ScreenTarget, rhs: ScreenTarget) -> Bool {
+      lhs.geometry.screenFrame == rhs.geometry.screenFrame &&
+        lhs.geometry.notchRect == rhs.geometry.notchRect &&
+        lhs.hasPhysicalNotch == rhs.hasPhysicalNotch
+    }
+  }
+
+  private let store: ClipStore
+  private let dragChangeCount: () -> Int
+  private let dragAdvertisedTypes: () -> [String]
+  private let screenForPoint: (NSPoint) -> ScreenTarget?
+  private let isMouseButtonDown: () -> Bool
+  private let frontmostAppBundleID: () -> String?
+  private let now: () -> Date
+  private let savedDismissDuration: TimeInterval
+  private let rejectedDismissDuration: TimeInterval
+  private let mouseUpGraceDuration: TimeInterval
+  private let watchdogInterval: TimeInterval
+  private let workQueue: DispatchQueue
+
+  private var eventMonitor: Any?
+  private var lastDragChangeCount: Int
+  private var stateMachine = DropStateMachine()
+  private var activeScreen: ScreenTarget?
+  private var dragConfirmedByChangeCount = false
+  private var isIngestingDrop = false
+  private var generation: UInt64 = 0
+
+  private(set) var highlightPanel: NotchHighlightPanel?
+  private(set) var cardPanel: DropCardPanel?
+  private var dismissTimer: Timer?
+  private var mouseUpGraceTimer: Timer?
+  private var watchdogTimer: Timer?
+
+  /// True while a drag session or drop-result banner is active (suppresses `openOnHover`).
+  private(set) var isDragActive = false
+
+  /// Current drop-to-notch feedback state.
+  var state: DropCardState { stateMachine.state }
+
+  /// Called on the main thread after a drop successfully saves an item to `store`.
+  var onSaved: ((ItemID, DropKind) -> Void)?
+  /// Called on the main thread when `isDragActive` toggles.
+  var onDragActiveChange: ((Bool) -> Void)?
+  /// Called on the main thread whenever `state` changes.
+  var onStateChange: ((DropCardState) -> Void)?
+
+  private var isTerminalState: Bool {
+    switch stateMachine.state {
+    case .dropped, .rejected: true
+    default: false
+    }
+  }
+
+  init(
+    store: ClipStore,
+    dragChangeCount: @escaping () -> Int = { NSPasteboard(name: .drag).changeCount },
+    dragAdvertisedTypes: @escaping () -> [String] = {
+      DropCardView.advertisedTypes(from: NSPasteboard(name: .drag))
+    },
+    screenForPoint: @escaping (NSPoint) -> ScreenTarget? = { point in
+      guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main else {
+        return nil
+      }
+      return ScreenTarget(geometry: NotchGeometry(screen: screen), hasPhysicalNotch: screen.safeAreaInsets.top > 0)
+    },
+    isMouseButtonDown: @escaping () -> Bool = { (NSEvent.pressedMouseButtons & 1) != 0 },
+    frontmostAppBundleID: @escaping () -> String? = {
+      NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+    },
+    now: @escaping () -> Date = { Date() },
+    savedDismissDuration: TimeInterval = 0.6,
+    rejectedDismissDuration: TimeInterval = 1.4,
+    mouseUpGraceDuration: TimeInterval = 0.14,
+    watchdogInterval: TimeInterval = 0.25,
+    workQueue: DispatchQueue = DispatchQueue(label: "com.sunnybagal.orbit.drop", qos: .userInitiated)
+  ) {
+    self.store = store
+    self.dragChangeCount = dragChangeCount
+    self.dragAdvertisedTypes = dragAdvertisedTypes
+    self.screenForPoint = screenForPoint
+    self.isMouseButtonDown = isMouseButtonDown
+    self.frontmostAppBundleID = frontmostAppBundleID
+    self.now = now
+    self.savedDismissDuration = savedDismissDuration
+    self.rejectedDismissDuration = rejectedDismissDuration
+    self.mouseUpGraceDuration = mouseUpGraceDuration
+    self.watchdogInterval = watchdogInterval
+    self.workQueue = workQueue
+    self.lastDragChangeCount = dragChangeCount()
+  }
+
+  func start() {
+    guard eventMonitor == nil else { return }
+    lastDragChangeCount = dragChangeCount()
+    eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
+      let type = event.type
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        switch type {
+        case .leftMouseDragged:
+          self.handleDragMoved(at: NSEvent.mouseLocation)
+        case .leftMouseUp:
+          self.handleDragEnded()
+        default:
+          break
+        }
+      }
+    }
+  }
+
+  func stop() {
+    if let monitor = eventMonitor {
+      NSEvent.removeMonitor(monitor)
+      eventMonitor = nil
+    }
+    cancel()
+  }
+
+  /// Processes a drag pointer sample in screen coordinates (called by the global drag monitor or probes).
+  func handleDragMoved(at point: NSPoint) {
+    guard !isIngestingDrop, !isTerminalState else { return }
+    guard let screen = screenForPoint(point) else { return }
+
+    let currentCount = dragChangeCount()
+    let hasPasteboardDrag = currentCount != lastDragChangeCount
+
+    if !isDragActive {
+      guard hasPasteboardDrag || DropToNotchGeometry.nearFallbackZone(in: screen.geometry).contains(point) else {
+        return
+      }
+      beginDragSession(on: screen, confirmedByChangeCount: hasPasteboardDrag)
+    } else {
+      if hasPasteboardDrag { dragConfirmedByChangeCount = true }
+      if activeScreen != screen {
+        updateActiveScreen(screen)
+      }
+    }
+
+    guard let activeScreen else { return }
+    let geometry = activeScreen.geometry
+
+    // While the pointer is hovering inside the drop card, AppKit's NSDraggingDestination owns transitions.
+    if case .hovering = stateMachine.state {
+      return
+    }
+
+    if cardPanel != nil {
+      if !DropToNotchGeometry.activeCardZone(in: geometry).contains(point) {
+        if dragConfirmedByChangeCount {
+          tearDownCardPanel()
+          transition(.near)
+        } else {
+          cancel()
+        }
+      }
+      return
+    }
+
+    let shouldOpenCard: Bool
+    if dragConfirmedByChangeCount {
+      shouldOpenCard = DropToNotchGeometry.reachZone(in: geometry).contains(point)
+    } else {
+      shouldOpenCard = geometry.notchRect.insetBy(dx: -16, dy: -16).contains(point)
+    }
+
+    if shouldOpenCard {
+      let kind = DropKind.classify(types: dragAdvertisedTypes())
+      showCardPanel(in: geometry, kind: kind)
+    } else if !dragConfirmedByChangeCount && !DropToNotchGeometry.nearFallbackZone(in: geometry).contains(point) {
+      cancel()
+    }
+  }
+
+  /// Processes mouse-up (or watchdog button release) at the end of a drag.
+  func handleDragEnded() {
+    guard isDragActive, !isIngestingDrop, !isTerminalState else { return }
+    if case .hovering = stateMachine.state {
+      // macOS can deliver global leftMouseUp a tick before performDragOperation; give the drop priority.
+      scheduleMouseUpGrace()
+    } else {
+      cancel()
+    }
+  }
+
+  /// Accepts a drop snapshot (only called after an actual drop) and ingests off the main thread.
+  @discardableResult
+  func handleDrop(snapshot: any PasteboardSnapshot) -> Bool {
+    guard !isIngestingDrop, !isTerminalState else { return false }
+    cancelMouseUpGrace()
+    stopWatchdog()
+    isIngestingDrop = true
+
+    if case .idle = stateMachine.state {
+      let kind = DropKind.classify(types: Array(snapshot.allTypes))
+      transition(.reach(kind))
+    } else if case .nearing = stateMachine.state {
+      let kind = DropKind.classify(types: Array(snapshot.allTypes))
+      transition(.reach(kind))
+    }
+
+    let targetGeneration = generation
+    let context = CaptureContext(frontmostAppBundleID: frontmostAppBundleID(), now: now())
+    let ingestor = DropIngestor(store: store)
+    let box = SendableSnapshotBox(snapshot: snapshot)
+
+    workQueue.async { [weak self] in
+      let outcome: DropIngestOutcome
+      do {
+        outcome = try ingestor.ingest(box.snapshot, context: context)
+      } catch {
+        outcome = .rejected(.unsupported)
+      }
+      DispatchQueue.main.async { [weak self] in
+        self?.finishDrop(outcome, generation: targetGeneration)
+      }
+    }
+    return true
+  }
+
+  /// Immediately cancels any active drag or completion banner and tears down every overlay and timer.
+  func cancel() {
+    tearDownSession(event: .cancel)
+  }
+
+  /// Dismisses a completed/rejected card and tears down every overlay and timer.
+  func dismiss() {
+    tearDownSession(event: .dismiss)
+  }
+
+  // MARK: - Private session helpers
+
+  private func beginDragSession(on screen: ScreenTarget, confirmedByChangeCount: Bool) {
+    generation &+= 1
+    isDragActive = true
+    dragConfirmedByChangeCount = confirmedByChangeCount
+    activeScreen = screen
+    transition(.near)
+    ensureHighlightPanel(on: screen)
+    startWatchdog()
+    onDragActiveChange?(true)
+  }
+
+  private func updateActiveScreen(_ screen: ScreenTarget) {
+    let notchChanged = activeScreen?.hasPhysicalNotch != screen.hasPhysicalNotch
+    activeScreen = screen
+    if notchChanged {
+      tearDownHighlightPanel()
+    }
+    ensureHighlightPanel(on: screen)
+    cardPanel?.updateGeometry(screen.geometry)
+  }
+
+  private func ensureHighlightPanel(on screen: ScreenTarget) {
+    if let highlightPanel {
+      highlightPanel.updateGeometry(screen.geometry)
+      highlightPanel.orderFrontRegardless()
+      return
+    }
+    let panel = NotchHighlightPanel(geometry: screen.geometry, hasPhysicalNotch: screen.hasPhysicalNotch)
+    highlightPanel = panel
+    panel.orderFrontRegardless()
+  }
+
+  private func showCardPanel(in geometry: NotchGeometry, kind: DropKind) {
+    transition(.reach(kind))
+    let panel: DropCardPanel
+    if let existing = cardPanel {
+      existing.updateGeometry(geometry)
+      panel = existing
+    } else {
+      panel = DropCardPanel(geometry: geometry)
+      wireCardCallbacks(panel.cardView)
+      cardPanel = panel
+    }
+    panel.cardView.apply(state: stateMachine.state, animated: false)
+    panel.orderFrontRegardless()
+  }
+
+  private func wireCardCallbacks(_ cardView: DropCardView) {
+    cardView.onDragEntered = { [weak self] kind in
+      guard let self, !self.isIngestingDrop, !self.isTerminalState else { return }
+      self.cancelMouseUpGrace()
+      self.transition(.hover(kind))
+      self.cardPanel?.cardView.apply(state: self.stateMachine.state)
+    }
+    cardView.onDragUpdated = { [weak self] kind in
+      guard let self, !self.isIngestingDrop, !self.isTerminalState else { return }
+      if self.stateMachine.state != .hovering(kind) {
+        self.transition(.hover(kind))
+        self.cardPanel?.cardView.apply(state: self.stateMachine.state)
+      }
+    }
+    cardView.onDragExited = { [weak self] in
+      guard let self, !self.isIngestingDrop, !self.isTerminalState else { return }
+      self.transition(.leaveCard)
+      self.cardPanel?.cardView.apply(state: self.stateMachine.state)
+    }
+    cardView.onPerformDrop = { [weak self] snapshot in
+      self?.handleDrop(snapshot: snapshot) ?? false
+    }
+    cardView.onDragEnded = { [weak self] in
+      guard let self, !self.isIngestingDrop, !self.isTerminalState else { return }
+      self.cancel()
+    }
+  }
+
+  private func finishDrop(_ outcome: DropIngestOutcome, generation targetGeneration: UInt64) {
+    guard generation == targetGeneration else { return }
+    isIngestingDrop = false
+    lastDragChangeCount = dragChangeCount()
+    transition(.complete(outcome))
+    tearDownHighlightPanel()
+
+    if let cardPanel {
+      cardPanel.cardView.apply(state: stateMachine.state)
+      cardPanel.orderFrontRegardless()
+    }
+
+    switch outcome {
+    case .saved(let id, let kind):
+      onSaved?(id, kind)
+      scheduleDismiss(after: savedDismissDuration, generation: targetGeneration)
+    case .rejected:
+      scheduleDismiss(after: rejectedDismissDuration, generation: targetGeneration)
+    }
+  }
+
+  private func tearDownSession(event: DropStateMachine.Event) {
+    let wasActive = isDragActive
+    let previousState = stateMachine.state
+    generation &+= 1
+    isDragActive = false
+    isIngestingDrop = false
+    dragConfirmedByChangeCount = false
+    activeScreen = nil
+    lastDragChangeCount = dragChangeCount()
+
+    invalidateTimers()
+    tearDownHighlightPanel()
+    tearDownCardPanel()
+
+    stateMachine.send(event)
+    if stateMachine.state != previousState {
+      onStateChange?(stateMachine.state)
+    }
+    if wasActive {
+      onDragActiveChange?(false)
+    }
+  }
+
+  private func transition(_ event: DropStateMachine.Event) {
+    let previous = stateMachine.state
+    stateMachine.send(event)
+    if stateMachine.state != previous {
+      onStateChange?(stateMachine.state)
+    }
+  }
+
+  private func tearDownHighlightPanel() {
+    highlightPanel?.tearDown()
+    highlightPanel = nil
+  }
+
+  private func tearDownCardPanel() {
+    cardPanel?.tearDown()
+    cardPanel = nil
+  }
+
+  private func startWatchdog() {
+    stopWatchdog()
+    guard watchdogInterval > 0 else { return }
+    let timer = Timer(timeInterval: watchdogInterval, repeats: true) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.isDragActive, !self.isIngestingDrop, !self.isTerminalState else { return }
+        if !self.isMouseButtonDown() {
+          self.handleDragEnded()
+        }
+      }
+    }
+    timer.tolerance = watchdogInterval * 0.2
+    RunLoop.main.add(timer, forMode: .common)
+    watchdogTimer = timer
+  }
+
+  private func stopWatchdog() {
+    watchdogTimer?.invalidate()
+    watchdogTimer = nil
+  }
+
+  private func scheduleMouseUpGrace() {
+    cancelMouseUpGrace()
+    let targetGeneration = generation
+    let timer = Timer(timeInterval: mouseUpGraceDuration, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.generation == targetGeneration, !self.isIngestingDrop, !self.isTerminalState else {
+          return
+        }
+        self.cancel()
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    mouseUpGraceTimer = timer
+  }
+
+  private func cancelMouseUpGrace() {
+    mouseUpGraceTimer?.invalidate()
+    mouseUpGraceTimer = nil
+  }
+
+  private func scheduleDismiss(after delay: TimeInterval, generation targetGeneration: UInt64) {
+    dismissTimer?.invalidate()
+    let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self, self.generation == targetGeneration else { return }
+        self.dismiss()
+      }
+    }
+    RunLoop.main.add(timer, forMode: .common)
+    dismissTimer = timer
+  }
+
+  private func invalidateTimers() {
+    dismissTimer?.invalidate()
+    dismissTimer = nil
+    cancelMouseUpGrace()
+    stopWatchdog()
+  }
+}
