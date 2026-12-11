@@ -115,10 +115,26 @@ enum PanelBackgroundAppProbe {
     row.frame = NSRect(x: 0, y: 0, width: 440, height: 32)
     row.layoutSubtreeIfNeeded()
     let scrim = row.layer!.sublayers!.first { $0.name == "row-contrast-scrim" } as! CAGradientLayer
+    let selection = row.layer!.sublayers!.first { $0.name == "row-selection" }!
+    // Graphite Slate (the default): rows sit on the surface with no scrim; selection is the
+    // accent border that follows the row radius, with the full-height left emphasis.
+    let panelRow = row as! PanelSelectionRowView
+    panelRow.setPanelStyle(.slate)
     row.isSelected = true
+    try require(scrim.isHidden, "Slate rows must not carry a dark scrim")
+    try require(!selection.isHidden && selection.borderWidth > 0 && selection.masksToBounds
+                && selection.cornerRadius == PanelGraphite.radii.row,
+                "Selected Slate row lost its rounded accent border")
+    let edge = selection.sublayers!.first { $0.name == "row-selection-edge" }!
+    try require(edge.frame.height == selection.bounds.height && edge.frame.minX == 0,
+                "Selected row's left emphasis must cover the full height")
+    // Vivid backdrops keep the translucent local scrim for contrast.
+    panelRow.setPanelStyle(.redBlue)
     let selected = (scrim.colors![1] as! CGColor).alpha
-    try require(selected > PanelBackgroundPalette.rowScrim.a && selected < 1,
+    try require(!scrim.isHidden && selected > PanelBackgroundPalette.rowScrim.a && selected < 1,
                 "Selected row lost the translucent local scrim")
+    row.isSelected = false
+    try require(selection.isHidden, "Unselected row must hide the selection border")
     try require(row.interiorBackgroundStyle == .normal, "Native selection changed foreground styling")
     row.isSelected = false
     try require(abs((scrim.colors![1] as! CGColor).alpha - PanelBackgroundPalette.rowScrim.a) < 0.0001,

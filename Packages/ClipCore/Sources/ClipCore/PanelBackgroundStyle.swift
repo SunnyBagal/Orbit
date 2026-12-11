@@ -8,7 +8,9 @@ public enum PanelBackgroundStyle: String, CaseIterable, Sendable {
   case aurora
 
   public static let defaultsKey = "OrbitPanelBackground"
-  public static let defaultStyle: Self = .redBlue
+  /// Used whenever the user never picked a background (no stored value, or an unknown one).
+  /// An explicit pick, `red-blue` included, is stored and always wins.
+  public static let defaultStyle: Self = .slate
   public var title: String {
     switch self {
     case .redBlue: "Blue / Crimson"
@@ -36,8 +38,9 @@ public enum PanelBackgroundStyle: String, CaseIterable, Sendable {
        .init(position: 0.48, color: .init(r: 106 / 255, g: 43 / 255, b: 217 / 255)),
        .init(position: 1, color: .init(r: 224 / 255, g: 25 / 255, b: 58 / 255))]
     case .slate:
-      [.init(position: 0, color: .init(r: 0.18, g: 0.22, b: 0.28)),
-       .init(position: 1, color: .init(r: 0.10, g: 0.13, b: 0.18))]
+      // Neutral graphite, the Library's Graphite surface (#232428) into its canvas (#1C1D20).
+      [.init(position: 0, color: .init(r: 0x25 / 255, g: 0x26 / 255, b: 0x2A / 255)),
+       .init(position: 1, color: .init(r: 0x1C / 255, g: 0x1D / 255, b: 0x20 / 255))]
     case .orbit:
       [.init(position: 0, color: .init(r: 27 / 255, g: 32 / 255, b: 31 / 255)),
        .init(position: 1, color: .init(r: 49 / 255, g: 36 / 255, b: 30 / 255))]
@@ -66,6 +69,18 @@ public enum PanelBackgroundStyle: String, CaseIterable, Sendable {
   /// Contrast belongs to text-bearing surfaces, never to the whole color field.
   public var ringColor: SRGBColor? {
     self == .orbit ? .init(r: 0.95, g: 0.74, b: 0.49, a: 0.28) : nil
+  }
+  /// Feathered backing under every row. The vivid fields need it for text contrast; the
+  /// graphite Slate field already gives the Library's ink more than 4.5:1, so its rows sit
+  /// directly on the surface, like the Library's feed.
+  public var rowScrim: SRGBColor {
+    self == .slate ? .black.withAlpha(0) : PanelBackgroundPalette.rowScrim
+  }
+  /// The row backing while selected, under the accent fill and border.
+  public var selectedRowScrim: SRGBColor {
+    let row = rowScrim
+    guard row.a > 0 else { return row }
+    return .black.withAlpha(1 - (1 - PanelBackgroundPalette.selection.a) * (1 - row.a))
   }
   public var grainOpacity: Double {
     switch self { case .redBlue: 0.24; case .slate: 0.035; case .orbit: 0.06; case .aurora: 0.15 }
@@ -129,16 +144,34 @@ public enum PanelBackgroundStyle: String, CaseIterable, Sendable {
 
 }
 
-/// The dark backdrops share a high-contrast foreground system. Pin badges retain
-/// their existing black-on-white palette; the Paused badge retains black-on-amber.
+/// The panel chrome, in the Library's Graphite tokens (`LibraryTheme.swift`, design A): its
+/// ink, surfaces and champagne accent. Every backdrop shares it. The App probe checks these
+/// values against the Library's own tokens so the two can't drift. Pin badges retain their
+/// existing black-on-white palette; the Paused badge retains black-on-amber.
 public enum PanelBackgroundPalette {
-  public static let primary = SRGBColor.white
-  public static let secondary = SRGBColor.white.withAlpha(0.90)
-  public static let placeholder = SRGBColor.white.withAlpha(0.90)
+  /// Graphite ink (`primaryText`, #EEECE7).
+  public static let ink = SRGBColor(r: 0xEE / 255, g: 0xEC / 255, b: 0xE7 / 255)
+  /// Graphite champagne accent (#E3C99A).
+  public static let accent = SRGBColor(r: 0xE3 / 255, g: 0xC9 / 255, b: 0x9A / 255)
+  public static let primary = ink
+  /// Graphite `subtleText`.
+  public static let secondary = ink.withAlpha(0.74)
+  /// Graphite `mutedText`.
+  public static let placeholder = ink.withAlpha(0.68)
   public static let rowScrim = SRGBColor.black.withAlpha(0.35)
-  public static let labelScrim = SRGBColor.black.withAlpha(0.80)
-  public static let search = SRGBColor.black.withAlpha(0.80)
+  /// Graphite surface (#232428), nearly opaque so labels read on every backdrop.
+  public static let labelScrim = SRGBColor(r: 0x23 / 255, g: 0x24 / 255, b: 0x28 / 255, a: 0.96)
+  /// Graphite input fill (#2A2B30).
+  public static let search = SRGBColor(r: 0x2A / 255, g: 0x2B / 255, b: 0x30 / 255, a: 0.96)
   public static let imageTile = SRGBColor.black.withAlpha(0.30)
-  public static let imagePlaceholder = SRGBColor.black.withAlpha(0.80)
+  /// Graphite floating surface (#2C2D32) behind a missing image's icon.
+  public static let imagePlaceholder = SRGBColor(r: 0x2C / 255, g: 0x2D / 255, b: 0x32 / 255, a: 0.96)
+  /// Extra darkening of a selected row's backing on the vivid backdrops.
   public static let selection = SRGBColor.black.withAlpha(0.30)
+  /// Graphite `selectedFill`: the selected row's tint.
+  public static let selectedFill = accent.withAlpha(0.12)
+  /// The selected row's border, and the selected image tile's.
+  public static let selectedBorder = accent
+  /// Graphite `borderFocus`: the search field while it takes the keyboard.
+  public static let focusBorder = accent.withAlpha(0.60)
 }
