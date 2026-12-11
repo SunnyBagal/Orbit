@@ -245,6 +245,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   var previewPathBarGeometry: (bar: NSRect, parts: [NSRect], actionsMaxY: CGFloat)? {
     viewController?.previewPathBarGeometry
   }
+  /// The icon's glyph box and the path text's cap-height band (round 7), in the card's coordinates.
+  var previewPathBarGlyphs: (icon: NSRect, text: NSRect)? { viewController?.previewPathBarGlyphs }
   /// The details title, its app + category badge and Show More (round 6), in the card's coordinates.
   var previewHeaderGeometry: (title: NSRect, badge: NSRect, more: NSRect)? {
     viewController?.previewHeaderGeometry
@@ -3020,6 +3022,25 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let actionsMaxY = actions.map { previewDetails.convert($0.frame, to: previewCard).maxY }.max() ?? 0
     return (pathBar.isHidden ? .zero : pathBar.frame, parts, actionsMaxY)
   }
+  /// The path bar's visible boxes in the preview card's coordinates (round 7): the icon's glyph
+  /// (the symbol's alignment rect where the image view draws it) and the path text's cap-height
+  /// band above the baseline AppKit reports for the label. Probes compare their centres.
+  var previewPathBarGlyphs: (icon: NSRect, text: NSRect) {
+    var icon = NSRect.zero
+    if let image = folderIcon.image {
+      let b = folderIcon.bounds
+      let origin = NSPoint(x: b.midX - image.size.width / 2, y: b.midY - image.size.height / 2)
+      var glyph = image.alignmentRect.offsetBy(dx: origin.x, dy: origin.y)
+      if folderIcon.isFlipped { glyph.origin.y = b.height - glyph.maxY }
+      icon = folderIcon.convert(glyph, to: previewCard)
+    }
+    let label = folderPathLabel
+    let capHeight = label.font?.capHeight ?? 0
+    let baseline = label.frame.minY + label.firstBaselineOffsetFromTop
+    let width = min(label.frame.width, ceil(label.attributedStringValue.size().width))
+    let text = pathBar.convert(NSRect(x: label.frame.minX, y: baseline - capHeight, width: width, height: capHeight), to: previewCard)
+    return (icon, text)
+  }
   /// The details header (round 6): the title, the app + category badge and Show More, in the
   /// preview card's coordinates.
   var previewHeaderGeometry: (title: NSRect, badge: NSRect, more: NSRect) {
@@ -4337,8 +4358,27 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let pathX = iconW + 6
     let pathW = max(0, min(ceil(folderPathLabel.attributedStringValue.size().width) + 4,
                            folderRevealBtn.frame.minX - 10 - pathX))
-    folderIcon.frame = NSRect(x: 0, y: floor((h - iconW) / 2), width: iconW, height: iconW)
-    folderPathLabel.frame = NSRect(x: pathX, y: floor((h - 16) / 2), width: pathW, height: 16)
+    // Round 7: the icon and the path text share the buttons' centre line. Each is placed by its
+    // visible box, not its view frame: the symbol by its alignment rect (SF Symbols carry baseline
+    // padding below the glyph), the text by its cap height above the baseline the label reports.
+    let centerY = folderChangeBtn.frame.midY
+    if let image = folderIcon.image {
+      let size = image.size
+      let glyph = image.alignmentRect
+      // The image view is exactly the image's size, so the image draws at its origin. The view is
+      // unflipped inside the flipped bar: the glyph's centre is `size.height - glyph.midY` from its top.
+      folderIcon.frame = pathBar.backingAlignedRect(
+        NSRect(x: iconW / 2 - glyph.midX, y: centerY - (size.height - glyph.midY), width: size.width, height: size.height),
+        options: .alignAllEdgesNearest)
+    } else {
+      folderIcon.frame = NSRect(x: 0, y: floor(centerY - iconW / 2), width: iconW, height: iconW)
+    }
+    let labelH = ceil(folderPathLabel.intrinsicContentSize.height)
+    folderPathLabel.frame = NSRect(x: pathX, y: 0, width: pathW, height: labelH)
+    let capHeight = folderPathLabel.font?.capHeight ?? 0
+    let capMidFromTop = folderPathLabel.firstBaselineOffsetFromTop - capHeight / 2
+    folderPathLabel.frame = pathBar.backingAlignedRect(
+      NSRect(x: pathX, y: centerY - capMidFromTop, width: pathW, height: labelH), options: .alignAllEdgesNearest)
   }
 
   /// The height the shown content wants (Finder sizes its preview to the file).

@@ -14,6 +14,8 @@ import ClipCoreTestSupport
 /// - Round 6: Reveal and Change keep the same frames in the pane's top-right corner across a text
 ///   clip, an image clip, a long and a short save path and a scrolled preview; the app + category
 ///   badge sits right of the details title, above Show More.
+/// - Round 7: the path bar's icon glyph, path text and both buttons share the buttons' centre line,
+///   for a text clip (lock) and an image clip (folder).
 @main
 @MainActor
 enum LibraryPreviewPaneAppProbe {
@@ -25,7 +27,7 @@ enum LibraryPreviewPaneAppProbe {
     do {
       try verifyAim()
       try await verify()
-      print("Library preview pane: two-thirds/one-third layout, large-content split, fixed Reveal/Change, header badge, gentle hover and aim geometry passed.")
+      print("Library preview pane: two-thirds/one-third layout, large-content split, fixed Reveal/Change, path bar centre line, header badge, gentle hover and aim geometry passed.")
     } catch {
       print("Library preview pane probe failed: \(error)")
       exit(1)
@@ -110,9 +112,29 @@ enum LibraryPreviewPaneAppProbe {
       try require(g.content.maxY <= g.details.minY - 11, "Content runs into the details: content \(g.content), details \(g.details)")
       try require(abs(g.textWidth - g.textScrollWidth) <= 1, "Text width drifted from its scroll view (issue 220)")
       try requirePathBar(g.content, card)
+      try requirePathBarCenterLine(item.panel == .images ? "image clip (folder)" : "text clip (lock)")
       try requireFixedCornerButtons(card, "\(item.panel)")
       try requireBadge()
       return (g.content, g.details, card)
+    }
+
+    /// Round 7: the icon's glyph, the path text's cap-height band and both buttons share one centre
+    /// line, the buttons' centre, within 1 pt. Glyph boxes, not view frames: a label draws its text
+    /// at the top of its frame, and an SF Symbol image carries padding below the glyph.
+    var centerLineChecked: Set<String> = []
+    func requirePathBarCenterLine(_ what: String) throws {
+      let parts = try requireValue(controller.previewPathBarGeometry, "No path bar").parts
+      let glyphs = try requireValue(controller.previewPathBarGlyphs, "No path bar glyph boxes")
+      try require(glyphs.icon.width > 4 && glyphs.icon.height > 4, "\(what): no icon glyph: \(glyphs.icon)")
+      try require(glyphs.text.width > 10 && glyphs.text.height > 4, "\(what): no path text glyph box: \(glyphs.text)")
+      let reveal = parts[2], change = parts[3]
+      try require(abs(reveal.midY - change.midY) <= 0.5, "\(what): Reveal and Change are not on one line: \(reveal), \(change)")
+      let line = change.midY
+      for (name, box) in [("icon", glyphs.icon), ("path text", glyphs.text), ("Reveal", reveal)] {
+        try require(abs(box.midY - line) <= 1,
+                    "\(what): the \(name) centre \(box.midY) is off the buttons' centre line \(line) (\(box))")
+      }
+      centerLineChecked.insert(what)
     }
 
     /// Round 6: Reveal and Change sit at one fixed spot in the pane's top-right corner.
@@ -186,6 +208,9 @@ enum LibraryPreviewPaneAppProbe {
     let longG = try await show(long)
     try require(longG.content.height > shortG.content.height * 3, "Long text did not grow to use the space: \(longG.content)")
     try requireLarge(longG, "Long text")
+
+    try require(centerLineChecked == ["image clip (folder)", "text clip (lock)"],
+                "The path bar centre line was not checked for both kinds: \(centerLineChecked)")
 
     // Round 6: scrolling the preview doesn't move the corner buttons.
     let textScroll = try requireValue(controller.previewTextScrollView, "No text preview scroll view")
