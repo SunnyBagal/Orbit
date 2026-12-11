@@ -6,8 +6,8 @@ import UniformTypeIdentifiers
 
 /// The side preview: a non-activating card beside the flush panels (issue 216).
 ///
-/// It opens on Space / ⌘Y / right-click Preview, or after a short hover dwell on a text row,
-/// and then retargets in place as the hovered row or the selection changes. One load runs at a
+/// It opens on Space / ⌘Y / right-click Preview, or after a short hover dwell on a history item,
+/// and then retargets in place as the hovered item or the selection changes. One load runs at a
 /// time off the main thread; the latest request wins. Everything it decoded or built is
 /// released on close.
 @MainActor
@@ -22,6 +22,7 @@ final class PreviewPopover {
   struct Metadata: Sendable, Equatable {
     var sourceApp: String?
     var dimensions: CGSize?
+    var imageFormat: String? = nil
     var byteCount: Int
     var firstCopiedAt: Date
     var lastCopiedAt: Date
@@ -61,11 +62,12 @@ final class PreviewPopover {
   private let store: ClipStore
   private(set) var target: ItemID?
   private var loadTask: Task<Void, Never>?
+  private var pendingLoad: (id: ItemID, pixels: NSSize)?
   private var controller: PreviewContentController?
   private(set) var placement: PanelPresentationHelpers.PreviewPlacement?
   var isOpen: Bool { target != nil }
   /// A load for `target` is still running.
-  var isLoading: Bool { loadTask != nil }
+  var isLoading: Bool { isOpen && loadTask != nil }
   var hostedController: NSViewController? { controller }
   /// The preview window's frame while open (card plus the gap to the panels), `nil` when closed.
   var onRegionChange: ((NSRect?) -> Void)?
@@ -92,21 +94,25 @@ final class PreviewPopover {
   }
 
   /// Space, ⌘Y and the context menu: the same item again closes the preview.
-  func toggle(_ id: ItemID, beside textPanel: NSWindow, imagePanel: NSRect) {
-    if target == id { close() } else { show(id, beside: textPanel, imagePanel: imagePanel) }
+  func toggle(_ id: ItemID, beside textPanel: NSWindow, imagePanel: NSRect, onLeftOf images: NSWindow? = nil) {
+    if target == id { close() } else { show(id, beside: textPanel, imagePanel: imagePanel, onLeftOf: images) }
   }
 
-  /// Opens the preview, or retargets an open one in place without closing it.
-  func show(_ id: ItemID, beside textPanel: NSWindow, imagePanel: NSRect) {
-    guard textPanel.isVisible else { return }
-    if isOpen {
+  /// Opens beside the originating panel, or retargets in place on the same side.
+  func show(_ id: ItemID, beside textPanel: NSWindow, imagePanel: NSRect, onLeftOf images: NSWindow? = nil) {
+    let origin = images ?? textPanel
+    guard origin.isVisible else { return }
+    if panel?.parent === origin {
       retarget(id)
       return
     }
-    let screen = (textPanel.screen ?? NSScreen.main)?.visibleFrame ?? textPanel.frame
-    let targetSize = Self.cardSize(for: textPanel.frame, visibleFrame: screen)
+    let screen = (origin.screen ?? NSScreen.main)?.visibleFrame ?? origin.frame
+    let targetSize = Self.cardSize(for: origin.frame, visibleFrame: screen)
     let placement = PanelPresentationHelpers.previewPlacement(
-      textPanel: textPanel.frame, imagePanel: imagePanel, visibleFrame: screen, size: targetSize)
+      textPanel: textPanel.frame, imagePanel: imagePanel, visibleFrame: screen,
+      size: targetSize, preferLeft: images != nil)
+    close()
+    guard images == nil || placement.side == .left else { return }
     self.placement = placement
     let panel = Self.makePanel(frame: placement.window)
     self.panel = panel
@@ -122,7 +128,7 @@ final class PreviewPopover {
     container.addSubview(tracker)
     panel.contentView = container
     panel.setFrame(placement.window, display: false)
-    textPanel.addChildWindow(panel, ordered: .above)
+    origin.addChildWindow(panel, ordered: .above)
     panel.orderFrontRegardless()
     panel.invalidateShadow()
     onRegionChange?(placement.window)
@@ -136,19 +142,28 @@ final class PreviewPopover {
     loadTask?.cancel()
     let scale = panel?.parent?.backingScaleFactor ?? 2
     let cardSize = placement?.card.size ?? Self.cardSize
-    let pixels = NSSize(width: cardSize.width * scale, height: cardSize.height * scale)
+    // Decode to the image body, inside the card padding and single-line image footer.
+    let pixels = NSSize(width: max(1, cardSize.width - 8) * scale,
+                        height: max(1, cardSize.height - 45) * scale)
+    pendingLoad = (id, pixels)
+    startLoadIfIdle()
+  }
+
+  private func startLoadIfIdle() {
+    guard loadTask == nil, let request = pendingLoad else { return }
+    pendingLoad = nil
     let store = self.store
+    // ImageIO cannot be interrupted mid-decode. Serialize loads and retain only the latest request.
     loadTask = Task.detached(priority: .userInitiated) { [weak self] in
-      guard !Task.isCancelled else { return }
-      let loaded = Self.load(store: store, id: id, pixels: pixels)
-      guard !Task.isCancelled else { return }
-      await self?.finish(loaded, for: id)
+      let loaded = Task.isCancelled ? nil : Self.load(store: store, id: request.id, pixels: request.pixels)
+      await self?.finish(loaded, for: request.id)
     }
   }
 
-  private func finish(_ loaded: Loaded, for id: ItemID) {
-    guard target == id, let controller else { return }
+  private func finish(_ loaded: Loaded?, for id: ItemID) {
     loadTask = nil
+    defer { startLoadIfIdle() }
+    guard !Task.isCancelled, target == id, let loaded, let controller else { return }
     let app = loaded.app.map { app in
       PreviewContentController.AppInfo(
         name: app.name, icon: app.icon.map { NSImage(cgImage: $0, size: NSSize(width: 14, height: 14)) })
@@ -161,7 +176,7 @@ final class PreviewPopover {
     target = nil
     placement = nil
     loadTask?.cancel()
-    loadTask = nil
+    pendingLoad = nil
     controller?.clearImage()
     if let panel {
       panel.parent?.removeChildWindow(panel)
@@ -203,8 +218,8 @@ final class PreviewPopover {
         byteCount: source.byteCount,
         firstCopiedAt: summary.firstCopiedAt, lastCopiedAt: summary.lastCopiedAt,
         numberOfCopies: summary.numberOfCopies)
-      let app = summary.sourceApp.flatMap(sourceApp)
       if summary.panel == .images {
+        metadata.imageFormat = "Image"
         let imageSource: CGImageSource?
         let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
         if let url = source.imageURL {
@@ -214,15 +229,19 @@ final class PreviewPopover {
         } else {
           imageSource = nil
         }
-        guard let imageSource, let decoded = downsample(imageSource, to: pixels) else {
-          return Loaded(contents: .unavailable, metadata: metadata, app: app)
+        guard let imageSource else { return Loaded(contents: .unavailable, metadata: metadata) }
+        if let type = CGImageSourceGetType(imageSource), let format = UTType(type as String)?.preferredFilenameExtension {
+          metadata.imageFormat = format.uppercased()
+        }
+        guard !Task.isCancelled, let decoded = downsample(imageSource, to: pixels) else {
+          return Loaded(contents: .unavailable, metadata: metadata)
         }
         metadata.dimensions = decoded.original
-        return Loaded(contents: .image(decoded.image), metadata: metadata, app: app)
+        return Loaded(contents: .image(decoded.image), metadata: metadata)
       }
       guard !Task.isCancelled else { return Loaded(contents: .unavailable, metadata: nil) }
       let text = TextExtraction.previewText(from: source.textRepresentations, fallbackTitle: summary.title, limit: textLimit)
-      return Loaded(contents: .text(text), metadata: metadata, app: app)
+      return Loaded(contents: .text(text), metadata: metadata, app: summary.sourceApp.flatMap(sourceApp))
     }
   }
 
@@ -233,40 +252,14 @@ final class PreviewPopover {
     let props = CGImageSourceCopyPropertiesAtIndex(source, 0, uncached) as? [CFString: Any]
     var maxSize = max(pixels.width, pixels.height)
     var original: CGSize?
-    var orientation = 1
     if let width = (props?[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
        let height = (props?[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue, width > 0, height > 0 {
-      orientation = (props?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+      let orientation = (props?[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
       let oriented = (5...8).contains(orientation) ? NSSize(width: height, height: width)
         : NSSize(width: width, height: height)
       original = oriented
       maxSize = min(1, pixels.width / oriented.width, pixels.height / oriented.height)
         * max(oriented.width, oriented.height)
-    }
-    // For standard upright images up to 4K (~16 MP), decode directly via CreateImageAtIndex
-    // and scale in a CGContext: CGImageSourceCreateThumbnailAtIndex leaves ~10-16 MiB of
-    // empty Malloc Small magazines in DefaultMallocZone across repeated PNG decodes, whereas
-    // CreateImageAtIndex + CGContext uses large buffers that unmap immediately on release.
-    if orientation == 1, let oriented = original, oriented.width * oriented.height <= 16_000_000,
-       let full = CGImageSourceCreateImageAtIndex(source, 0, uncached) {
-      let scale = min(1, pixels.width / oriented.width, pixels.height / oriented.height)
-      let outW = max(1, Int((oriented.width * scale).rounded()))
-      let outH = max(1, Int((oriented.height * scale).rounded()))
-      if let ctx = CGContext(
-        data: nil,
-        width: outW,
-        height: outH,
-        bitsPerComponent: 8,
-        bytesPerRow: 0,
-        space: CGColorSpace(name: CGColorSpace.sRGB)!,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-      ) {
-        ctx.interpolationQuality = .high
-        ctx.draw(full, in: CGRect(x: 0, y: 0, width: outW, height: outH))
-        if let scaled = ctx.makeImage() {
-          return (image: scaled, original: original)
-        }
-      }
     }
     let options = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -287,17 +280,19 @@ final class PreviewHoverDwell {
   private let retargetDelay: TimeInterval
   private let isOpen: () -> Bool
   private let show: (ItemID) -> Void
+  private let onLeave: (() -> Void)?
   private var timer: Timer?
   private(set) var hovered: ItemID?
 
   /// `retargetDelay`: once open, the preview follows a row the pointer stays on this long,
   /// so a fast sweep over many rows loads only where it stops.
   init(dwell: TimeInterval = 0.6, retargetDelay: TimeInterval = 0.08, isOpen: @escaping () -> Bool,
-       show: @escaping (ItemID) -> Void) {
+       onLeave: (() -> Void)? = nil, show: @escaping (ItemID) -> Void) {
     self.dwell = dwell
     self.retargetDelay = retargetDelay
     self.isOpen = isOpen
     self.show = show
+    self.onLeave = onLeave
   }
 
   /// The row under the pointer changed (`nil`: a heading, or off the list).
@@ -306,22 +301,23 @@ final class PreviewHoverDwell {
     hovered = id
     timer?.invalidate()
     timer = nil
-    guard let id else { return }
-    let timer = Timer(timeInterval: isOpen() ? retargetDelay : dwell, repeats: false) { [weak self] _ in
+    let open = isOpen()
+    guard id != nil || (open && onLeave != nil) else { return }
+    let timer = Timer(timeInterval: open ? retargetDelay : dwell, repeats: false) { [weak self] _ in
       MainActor.assumeIsolated {
         guard let self, self.hovered == id else { return }
         self.timer = nil
-        self.show(id)
+        if let id { self.show(id) } else { self.onLeave?() }
       }
     }
     self.timer = timer
     RunLoop.main.add(timer, forMode: .common)
   }
 
-  func cancel() {
+  func cancel(keepingHover: Bool = false) {
     timer?.invalidate()
     timer = nil
-    hovered = nil
+    if !keepingHover { hovered = nil }
   }
 }
 
@@ -405,7 +401,7 @@ final class PreviewContentController: NSViewController {
         max(partial, ceil(row.label.fittingSize.width))
       }
       let labelWidth = min(measuredLabelWidth, max(0, floor(totalWidth * 0.55)))
-      let baseValueX = labelWidth + Self.columnSpacing
+      let baseValueX = labelWidth > 0 ? labelWidth + Self.columnSpacing : 0
       for (index, row) in rows.enumerated() {
         let rowY = totalHeight - Self.rowHeight - CGFloat(index) * (Self.rowHeight + Self.rowSpacing)
         let labelHeight = min(Self.rowHeight, ceil(row.label.fittingSize.height))
@@ -621,21 +617,24 @@ final class PreviewContentController: NSViewController {
       footer.isHidden = true
       return
     }
-    let dates = Date.FormatStyle(date: .abbreviated, time: .standard)
-    var specs: [FooterView.RowSpec] = [
-      .init(label: "Application:", value: app?.name ?? "Unknown", icon: app?.icon),
-    ]
-    if let size = metadata.dimensions {
-      specs.append(.init(label: "Dimensions:", value: "\(Int(size.width))×\(Int(size.height))", icon: nil))
+    let byteSize = ByteCountFormatter.string(fromByteCount: Int64(metadata.byteCount), countStyle: .file)
+    if let format = metadata.imageFormat {
+      var facts = [format]
+      if let size = metadata.dimensions { facts.append("\(Int(size.width))×\(Int(size.height))") }
+      facts.append(byteSize)
+      footer.update([.init(label: "", value: facts.joined(separator: " · "), icon: nil)])
+      divider.isHidden = false
+      footer.isHidden = false
+      return
     }
-    specs.append(.init(
-      label: "Size:",
-      value: ByteCountFormatter.string(fromByteCount: Int64(metadata.byteCount), countStyle: .file),
-      icon: nil
-    ))
-    specs.append(.init(label: "First copy time:", value: metadata.firstCopiedAt.formatted(dates), icon: nil))
-    specs.append(.init(label: "Last copy time:", value: metadata.lastCopiedAt.formatted(dates), icon: nil))
-    specs.append(.init(label: "Number of copies:", value: "\(metadata.numberOfCopies)", icon: nil))
+    let dates = Date.FormatStyle(date: .abbreviated, time: .standard)
+    let specs: [FooterView.RowSpec] = [
+      .init(label: "Application:", value: app?.name ?? "Unknown", icon: app?.icon),
+      .init(label: "Size:", value: byteSize, icon: nil),
+      .init(label: "First copy time:", value: metadata.firstCopiedAt.formatted(dates), icon: nil),
+      .init(label: "Last copy time:", value: metadata.lastCopiedAt.formatted(dates), icon: nil),
+      .init(label: "Number of copies:", value: "\(metadata.numberOfCopies)", icon: nil),
+    ]
     footer.update(specs)
     footerLabels = specs.map(\.label)
     divider.isHidden = false

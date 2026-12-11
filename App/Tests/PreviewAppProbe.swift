@@ -165,13 +165,12 @@ enum PreviewAppProbe {
     try await eventually("The retargeted text preview did not finish") { !preview.isLoading }
     try verifyFooterLayout(in: content(), expectedRows: 5, expectsAppIcon: true)
     preview.show(imageID, beside: textPanel, imagePanel: geometry.leftPanelRect)
-    try await eventually("The image preview did not load") {
-      content()?.footerLabels.contains("Dimensions:") == true
-    }
-    try require(content()?.footerLabels == ["Application:", "Dimensions:", "Size:", "First copy time:",
-                                            "Last copy time:", "Number of copies:"],
-                "The image footer has the wrong fields")
-    try verifyFooterLayout(in: content(), expectedRows: 6, expectsAppIcon: false)
+    try await eventually("The image preview did not load") { !preview.isLoading }
+    let imageFields = content()?.footerView.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+      .filter { !$0.isEmpty }
+    try require(imageFields?.count == 1 && imageFields?.first?.hasPrefix("PNG · 300×600 · ") == true,
+                "The image footer must show only the format, dimensions, and size")
+    try verifyFooterLayout(in: content(), expectedRows: 1, expectsAppIcon: false)
 
     // The same item toggles closed; close releases everything and shrinks the union.
     preview.toggle(imageID, beside: textPanel, imagePanel: geometry.leftPanelRect)
