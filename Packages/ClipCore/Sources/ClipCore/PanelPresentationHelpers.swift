@@ -42,10 +42,11 @@ public enum PanelPresentationHelpers {
   /// Flips to the left of the image panel when the full card doesn't fit on the right. When it
   /// fits on neither side (a 1512 pt laptop screen leaves ~316 pt beside the 880 pt panels), it
   /// takes the roomier side and narrows to fit, down to `minimumWidth`; below that it stays on
-  /// screen at the right edge, over the text panel.
+  /// screen at the right edge, over the text panel. Image previews prefer the left edge,
+  /// narrowing on that side and using the overlapping result to signal no exterior room.
   public static func previewPlacement(textPanel: CGRect, imagePanel: CGRect, visibleFrame: CGRect,
                                       size: CGSize, gap: CGFloat = 8,
-                                      minimumWidth: CGFloat = 240) -> PreviewPlacement {
+                                      minimumWidth: CGFloat = 240, preferLeft: Bool = false) -> PreviewPlacement {
     let top = textPanel.maxY
     let rightRoom = visibleFrame.maxX - gap - (textPanel.maxX + gap)
     let leftRoom = (imagePanel.minX - gap) - (visibleFrame.minX + gap)
@@ -61,6 +62,14 @@ public enum PanelPresentationHelpers {
       return PreviewPlacement(card: card, window: window, side: .left)
     }
 
+    if preferLeft {
+      if leftRoom >= 1 {
+        return left(min(size.width, leftRoom.rounded(.down)))
+      }
+      let clamped = CGRect(x: visibleFrame.minX, y: top - size.height,
+                           width: min(size.width, visibleFrame.width), height: size.height)
+      return PreviewPlacement(card: clamped, window: clamped, side: .overlapping)
+    }
     if rightRoom >= size.width { return right(size.width) }
     if leftRoom >= size.width { return left(size.width) }
     if max(rightRoom, leftRoom) >= minimumWidth {
