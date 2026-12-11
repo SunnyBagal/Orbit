@@ -31,8 +31,9 @@ final class SearchBar: NSView, NSTextFieldDelegate {
     super.init(frame: frameRect)
     wantsLayer = true
     layer?.cornerCurve = .continuous
-    layer?.cornerRadius = Self.height / 2
+    layer?.cornerRadius = PanelGraphite.radii.control
     layer?.backgroundColor = NSColor(PanelBackgroundPalette.search).cgColor
+    layer?.borderColor = NSColor(PanelBackgroundPalette.focusBorder).cgColor
     setAccessibilityElement(false)
 
     icon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
@@ -98,6 +99,8 @@ final class SearchBar: NSView, NSTextFieldDelegate {
     self.keyboard = keyboard
     field.isEditable = keyboard
     field.isSelectable = keyboard
+    // Like the Library's search field: an accent border while it takes the keyboard.
+    layer?.borderWidth = keyboard ? 1 : 0
     updateControls()
   }
 

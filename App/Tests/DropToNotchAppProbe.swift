@@ -225,8 +225,9 @@ enum DropToNotchAppProbe {
     try require(abs(card.iconScale - 1.0) < 0.001, "Reaching icon must be unscaled")
     try require(card.titleText == "Drop to save image", "Unexpected reaching title: \(card.titleText)")
 
-    let expectedRed = NSColor(PanelPalette.imagesFill)
-    let expectedBlue = NSColor(PanelPalette.textFill)
+    // Graphite drop card: every supported kind hovers in the champagne accent.
+    let expectedRed = NSColor(DropCardPalette.hover.border)
+    let expectedBlue = expectedRed
 
     let cases: [(type: String, kind: DropKind, title: String, subtitle: String, color: NSColor)] = [
       (PasteboardTypes.png, .image, "Drop to save image", "PNG, JPEG, HEIC, GIF up to 50 MB", expectedRed),
@@ -252,7 +253,7 @@ enum DropToNotchAppProbe {
                   "Expected .hovering(\(testCase.kind)), got \(controller.state)")
       try require(!card.borderIsDashed, "Hover state must switch to a solid border")
       try require(colorsMatch(card.borderColor, testCase.color),
-                  "Hover border color did not match panel color for \(testCase.kind)")
+                  "Hover border color did not match the champagne accent for \(testCase.kind)")
       try require(abs(card.iconScale - DropCardView.hoverIconScale) < 0.001,
                   "Hover state must scale icon to \(DropCardView.hoverIconScale)x")
       try require(card.titleText == testCase.title,

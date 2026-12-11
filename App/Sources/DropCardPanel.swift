@@ -166,7 +166,7 @@ private final class NotchHighlightView: NSView {
     rimLayer.lineCap = .round
     rimLayer.lineJoin = .round
     rimLayer.strokeColor = NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.72).cgColor
-    rimLayer.shadowColor = NSColor(PanelPalette.textFill).cgColor
+    rimLayer.shadowColor = NSColor(PanelBackgroundPalette.accent).cgColor
     rimLayer.shadowOpacity = 0.7
     rimLayer.shadowRadius = 5
     rimLayer.shadowOffset = CGSize(width: 0, height: -2)
@@ -174,7 +174,7 @@ private final class NotchHighlightView: NSView {
   }
 
   private func configureTopCenterBar() {
-    barGlowLayer.shadowColor = NSColor(PanelPalette.textFill).cgColor
+    barGlowLayer.shadowColor = NSColor(PanelBackgroundPalette.accent).cgColor
     barGlowLayer.shadowOpacity = 0.65
     barGlowLayer.shadowRadius = 5
     barGlowLayer.shadowOffset = CGSize(width: 0, height: -2)
@@ -182,9 +182,9 @@ private final class NotchHighlightView: NSView {
     barGradientLayer.startPoint = CGPoint(x: 0, y: 0.5)
     barGradientLayer.endPoint = CGPoint(x: 1, y: 0.5)
     barGradientLayer.colors = [
-      NSColor(srgbRed: 98 / 255, green: 164 / 255, blue: 245 / 255, alpha: 0.18).cgColor,
+      NSColor(PanelBackgroundPalette.accent.withAlpha(0.18)).cgColor,
       NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.85).cgColor,
-      NSColor(srgbRed: 98 / 255, green: 164 / 255, blue: 245 / 255, alpha: 0.18).cgColor,
+      NSColor(PanelBackgroundPalette.accent.withAlpha(0.18)).cgColor,
     ]
     barGradientLayer.locations = [0, 0.5, 1]
     barGradientLayer.cornerRadius = 3
@@ -311,13 +311,14 @@ final class DropCardView: NSView {
     NSPasteboard.PasteboardType("public.item"),
   ]
 
-  static let outerCornerRadius: CGFloat = 20
+  // The Library's Graphite radii: panel outside, row for the drop area, control for the icon.
+  static let outerCornerRadius: CGFloat = PanelGraphite.radii.panel
   static let innerPadding: CGFloat = 12
-  static let innerCornerRadius: CGFloat = 13
+  static let innerCornerRadius: CGFloat = PanelGraphite.radii.row
   static let borderLineWidth: CGFloat = 2
   static let dotGridSpacing: CGFloat = 12
   static let iconBoxSize: CGFloat = 40
-  static let iconCornerRadius: CGFloat = 11
+  static let iconCornerRadius: CGFloat = PanelGraphite.radii.control
   static let hoverIconScale: CGFloat = 1.12
 
   var onDragEntered: ((DropKind) -> Void)?
@@ -329,7 +330,7 @@ final class DropCardView: NSView {
   private(set) var renderedState: DropCardState = .idle
   private(set) var iconScale: CGFloat = 1.0
   private(set) var borderIsDashed: Bool = true
-  private(set) var borderColor: NSColor = NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.26)
+  private(set) var borderColor: NSColor = NSColor(DropCardPalette.idle.border)
 
   var titleText: String { titleLabel.stringValue }
   var subtitleText: String { subtitleLabel.stringValue }
@@ -378,7 +379,9 @@ final class DropCardView: NSView {
 
   private func setupHierarchy() {
     wantsLayer = true
-    layer?.backgroundColor = NSColor.white.cgColor
+    layer?.backgroundColor = NSColor(DropCardPalette.card).cgColor
+    layer?.borderWidth = 1
+    layer?.borderColor = NSColor(PanelBackgroundPalette.ink.withAlpha(0.075)).cgColor
     layer?.cornerRadius = Self.outerCornerRadius
     layer?.cornerCurve = .continuous
     layer?.masksToBounds = true
@@ -605,14 +608,33 @@ private struct CardVisualStyle {
   let subtitleColor: NSColor
   let subtitleWeight: NSFont.Weight
 
-  // Exact WCAG AA (>= 4.5:1) palette from docs/design/drop-card/drop-card-states.html.
-  private static let redPanel = NSColor(PanelPalette.imagesFill)   // #EE5B53
-  private static let bluePanel = NSColor(PanelPalette.textFill)    // #62A4F5
-  private static let successGreen = NSColor(srgbRed: 22 / 255, green: 163 / 255, blue: 74 / 255, alpha: 1)    // #16A34A
-  private static let successInk = NSColor(srgbRed: 20 / 255, green: 83 / 255, blue: 45 / 255, alpha: 1)       // #14532D
-  private static let rejectCrimson = NSColor(srgbRed: 220 / 255, green: 38 / 255, blue: 38 / 255, alpha: 1)   // #DC2626
-  private static let rejectInk = NSColor(srgbRed: 153 / 255, green: 27 / 255, blue: 27 / 255, alpha: 1)       // #991B1B
-  private static let mutedInk = NSColor(srgbRed: 75 / 255, green: 85 / 255, blue: 99 / 255, alpha: 1)         // #4B5563
+  // Graphite surfaces and the champagne accent (`DropCardPalette`, contrast-tested in ClipCore):
+  // champagne while a drag hovers, green once saved, red when rejected.
+  private static func styled(
+    _ palette: DropCardPalette.State, dashed: Bool, iconScale: CGFloat = 1.0, symbolName: String,
+    symbolWeight: NSFont.Weight = .semibold, title: String, subtitle: String,
+    subtitleWeight: NSFont.Weight = .medium, shadowAlpha: CGFloat = 0.22
+  ) -> CardVisualStyle {
+    let border = NSColor(palette.border)
+    return CardVisualStyle(
+      innerBackground: NSColor(palette.inner),
+      dotColor: NSColor(palette.dots),
+      borderColor: border,
+      isDashed: dashed,
+      iconBackground: NSColor(palette.iconBackground),
+      iconBorder: NSColor(palette.iconBorder),
+      iconShadow: dashed ? NSColor.black.withAlphaComponent(0.25) : border.withAlphaComponent(shadowAlpha),
+      iconTint: NSColor(palette.iconTint),
+      iconScale: iconScale,
+      symbolName: symbolName,
+      symbolWeight: symbolWeight,
+      title: title,
+      titleColor: NSColor(palette.title),
+      subtitle: subtitle,
+      subtitleColor: NSColor(palette.subtitle),
+      subtitleWeight: subtitleWeight
+    )
+  }
 
   static func forState(_ state: DropCardState) -> CardVisualStyle {
     switch state {
@@ -626,72 +648,15 @@ private struct CardVisualStyle {
       return idleStyle(title: kind.cardTitle, subtitle: kind.cardSubtitle, symbolName: symbol(for: kind))
 
     case .hovering(let kind):
-      switch kind {
-      case .image:
-        return CardVisualStyle(
-          innerBackground: NSColor(srgbRed: 1, green: 246 / 255, blue: 245 / 255, alpha: 1),
-          dotColor: redPanel.withAlphaComponent(0.22),
-          borderColor: redPanel,
-          isDashed: false,
-          iconBackground: .white,
-          iconBorder: redPanel.withAlphaComponent(0.45),
-          iconShadow: redPanel.withAlphaComponent(0.22),
-          iconTint: NSColor(srgbRed: 185 / 255, green: 28 / 255, blue: 28 / 255, alpha: 1),
-          iconScale: DropCardView.hoverIconScale,
-          symbolName: symbol(for: .image),
-          symbolWeight: .semibold,
-          title: kind.cardTitle,
-          titleColor: .black,
-          subtitle: kind.cardSubtitle,
-          subtitleColor: mutedInk,
-          subtitleWeight: .medium
-        )
-      case .text, .file, .url:
-        return CardVisualStyle(
-          innerBackground: NSColor(srgbRed: 244 / 255, green: 249 / 255, blue: 1, alpha: 1),
-          dotColor: bluePanel.withAlphaComponent(0.24),
-          borderColor: bluePanel,
-          isDashed: false,
-          iconBackground: .white,
-          iconBorder: bluePanel.withAlphaComponent(0.55),
-          iconShadow: bluePanel.withAlphaComponent(0.24),
-          iconTint: NSColor(srgbRed: 29 / 255, green: 78 / 255, blue: 216 / 255, alpha: 1),
-          iconScale: DropCardView.hoverIconScale,
-          symbolName: symbol(for: kind),
-          symbolWeight: .semibold,
-          title: kind.cardTitle,
-          titleColor: .black,
-          subtitle: kind.cardSubtitle,
-          subtitleColor: mutedInk,
-          subtitleWeight: .medium
-        )
-      case .unsupported:
-        return rejectedStyle(
-          title: "Unsupported item type",
-          subtitle: "Cannot be saved to Orbit",
-          symbolName: "nosign"
-        )
+      if kind == .unsupported {
+        return rejectedStyle(title: "Unsupported item type", subtitle: "Cannot be saved to Orbit", symbolName: "nosign")
       }
+      return styled(DropCardPalette.hover, dashed: false, iconScale: DropCardView.hoverIconScale, symbolName: symbol(for: kind),
+                    title: kind.cardTitle, subtitle: kind.cardSubtitle)
 
     case .dropped:
-      return CardVisualStyle(
-        innerBackground: NSColor(srgbRed: 240 / 255, green: 253 / 255, blue: 244 / 255, alpha: 1),
-        dotColor: successGreen.withAlphaComponent(0.18),
-        borderColor: successGreen,
-        isDashed: false,
-        iconBackground: successGreen,
-        iconBorder: successGreen,
-        iconShadow: successGreen.withAlphaComponent(0.28),
-        iconTint: .white,
-        iconScale: 1.0,
-        symbolName: "checkmark",
-        symbolWeight: .bold,
-        title: "Saved to Orbit",
-        titleColor: .black,
-        subtitle: "Clipboard unchanged",
-        subtitleColor: successInk,
-        subtitleWeight: .medium
-      )
+      return styled(DropCardPalette.saved, dashed: false, symbolName: "checkmark", symbolWeight: .bold,
+                    title: "Saved to Orbit", subtitle: "Clipboard unchanged", shadowAlpha: 0.28)
 
     case .rejected(let reason):
       return rejectedStyle(
@@ -703,45 +668,12 @@ private struct CardVisualStyle {
   }
 
   private static func idleStyle(title: String, subtitle: String, symbolName: String) -> CardVisualStyle {
-    CardVisualStyle(
-      innerBackground: NSColor(srgbRed: 247 / 255, green: 248 / 255, blue: 250 / 255, alpha: 1),
-      dotColor: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.14),
-      borderColor: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.26),
-      isDashed: true,
-      iconBackground: .white,
-      iconBorder: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.12),
-      iconShadow: NSColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.08),
-      iconTint: NSColor(srgbRed: 17 / 255, green: 24 / 255, blue: 39 / 255, alpha: 1),
-      iconScale: 1.0,
-      symbolName: symbolName,
-      symbolWeight: .semibold,
-      title: title,
-      titleColor: .black,
-      subtitle: subtitle,
-      subtitleColor: mutedInk,
-      subtitleWeight: .medium
-    )
+    styled(DropCardPalette.idle, dashed: true, symbolName: symbolName, title: title, subtitle: subtitle)
   }
 
   private static func rejectedStyle(title: String, subtitle: String, symbolName: String) -> CardVisualStyle {
-    CardVisualStyle(
-      innerBackground: NSColor(srgbRed: 254 / 255, green: 242 / 255, blue: 242 / 255, alpha: 1),
-      dotColor: rejectCrimson.withAlphaComponent(0.18),
-      borderColor: rejectCrimson,
-      isDashed: false,
-      iconBackground: NSColor(srgbRed: 254 / 255, green: 226 / 255, blue: 226 / 255, alpha: 1),
-      iconBorder: rejectCrimson.withAlphaComponent(0.40),
-      iconShadow: rejectCrimson.withAlphaComponent(0.14),
-      iconTint: rejectInk,
-      iconScale: 1.0,
-      symbolName: symbolName,
-      symbolWeight: .semibold,
-      title: title,
-      titleColor: rejectInk,
-      subtitle: subtitle,
-      subtitleColor: rejectInk,
-      subtitleWeight: .semibold
-    )
+    styled(DropCardPalette.rejected, dashed: false, symbolName: symbolName, title: title, subtitle: subtitle,
+           subtitleWeight: .semibold, shadowAlpha: 0.14)
   }
 
   private static func symbol(for kind: DropKind) -> String {

@@ -100,7 +100,7 @@ final class OrbitPanel: NSPanel {
     let panel = overlay(frame: frame)
     let content = PanelSurface(frame: NSRect(origin: .zero, size: frame.size), fill: color, grain: grain)
     content.wantsLayer = true
-    content.layer?.cornerRadius = 20
+    content.layer?.cornerRadius = PanelGraphite.radii.panel
     content.layer?.cornerCurve = .continuous
     content.layer?.masksToBounds = true
     switch edge {
@@ -126,10 +126,23 @@ final class OrbitPanel: NSPanel {
     return panel
   }
 
+  /// The backdrop this panel shows; `nil` for a flat legacy fill.
+  private(set) var backgroundStyle: PanelBackgroundStyle?
+
   func applyBackground(_ style: PanelBackgroundStyle, union: NSRect) {
+    backgroundStyle = style
     (contentView as? PanelSurface)?.configureBackground(style, panel: frame, union: union)
     contentView?.subviews.first { $0.identifier?.rawValue == "seam" }?.layer?.backgroundColor =
       NSColor.white.withAlphaComponent(0.035).cgColor
+    if let contentView { Self.restyleRows(in: contentView, style) }
+  }
+
+  /// Rows pick the style up when they enter the window; a live switch restyles those on screen.
+  private static func restyleRows(in view: NSView, _ style: PanelBackgroundStyle) {
+    for subview in view.subviews {
+      if let row = subview as? PanelSelectionRowView { row.setPanelStyle(style) }
+      else { restyleRows(in: subview, style) }
+    }
   }
 
   static func trackingWindow(frame: NSRect) -> OrbitPanel {

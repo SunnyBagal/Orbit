@@ -149,9 +149,9 @@ final class ImageGridItem: NSCollectionViewItem {
     view = NSView(frame: .zero)
     view.wantsLayer = true
     view.layer?.backgroundColor = NSColor(PanelBackgroundPalette.imagePlaceholder).cgColor
-    view.layer?.cornerRadius = 10
+    view.layer?.cornerRadius = PanelGraphite.radii.row
     view.layer?.cornerCurve = .continuous
-    view.layer?.borderColor = NSColor(PanelBackgroundPalette.primary).cgColor
+    view.layer?.borderColor = NSColor(PanelBackgroundPalette.selectedBorder).cgColor
     view.layer?.masksToBounds = true
 
     thumbnail.translatesAutoresizingMaskIntoConstraints = false

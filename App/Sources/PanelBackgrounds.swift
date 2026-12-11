@@ -165,12 +165,25 @@ final class PanelBackgroundController: NSObject {
   }
 }
 
-/// White text keeps its contrast while selected instead of inheriting a system
-/// accent fill with an uncontrolled luminance. Only visible row views are allocated.
-private final class PanelSelectionRowView: NSTableRowView {
+/// The panel chrome's radii, from the Library's Graphite design (read, never edited here).
+enum PanelGraphite {
+  static let radii = LibraryTheme.make(.graphite).radii
+  /// The selected row's emphasized left side, inside its 1 pt accent border.
+  static let selectionEdgeWidth: CGFloat = 3
+}
+
+/// Rows own their selected look: the Library's selected-row treatment, a full accent border
+/// that follows the row's corner radius exactly with the left side emphasized over its full
+/// height, on a champagne tint. On the vivid backdrops a feathered dark backing keeps the
+/// text contrast; on graphite Slate there is none. Only visible row views are allocated.
+final class PanelSelectionRowView: NSTableRowView {
   static let identifier = NSUserInterfaceItemIdentifier("panel-selection-row")
   private let scrim = CAGradientLayer()
   private let feather = CAGradientLayer()
+  private let selection = CALayer()
+  private let selectionEdge = CALayer()
+  /// Follows the panel this row is in; rows outside a panel use the default style.
+  private(set) var panelStyle = PanelBackgroundStyle.defaultStyle
   override var wantsUpdateLayer: Bool { true }
   override var isSelected: Bool {
     get { super.isSelected }
@@ -193,30 +206,54 @@ private final class PanelSelectionRowView: NSTableRowView {
     feather.endPoint = CGPoint(x: 0.5, y: 1)
     scrim.mask = feather
     layer?.insertSublayer(scrim, at: 0)
+    selection.name = "row-selection"
+    selection.cornerRadius = PanelGraphite.radii.row
+    selection.cornerCurve = .continuous
+    // Clipping to the same rounded rect makes the left emphasis follow the corners exactly.
+    selection.masksToBounds = true
+    selection.borderWidth = 1
+    selection.backgroundColor = NSColor(PanelBackgroundPalette.selectedFill).cgColor
+    selection.borderColor = NSColor(PanelBackgroundPalette.selectedBorder).cgColor
+    selectionEdge.name = "row-selection-edge"
+    selectionEdge.backgroundColor = NSColor(PanelBackgroundPalette.selectedBorder).cgColor
+    selection.addSublayer(selectionEdge)
+    layer?.insertSublayer(selection, above: scrim)
     updateLayer()
   }
   required init?(coder: NSCoder) { nil }
   override func drawSelection(in dirtyRect: NSRect) {}
   override func drawBackground(in dirtyRect: NSRect) {}
   override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if let style = (window as? OrbitPanel)?.backgroundStyle { setPanelStyle(style) }
+  }
+  func setPanelStyle(_ style: PanelBackgroundStyle) {
+    guard style != panelStyle else { return }
+    panelStyle = style
+    updateLayer()
+  }
   override func layout() {
     super.layout()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     scrim.frame = bounds.insetBy(dx: -28, dy: 0)
     feather.frame = scrim.bounds
+    // The Library's highlight inset (4 pt in, 2 pt from each neighbour).
+    selection.frame = NSRect(x: 4, y: 2, width: max(0, bounds.width - 8), height: max(0, bounds.height - 4))
+    selectionEdge.frame = CGRect(x: 0, y: 0, width: PanelGraphite.selectionEdgeWidth, height: selection.bounds.height)
     CATransaction.commit()
   }
   override func updateLayer() {
     layer?.backgroundColor = NSColor.clear.cgColor
-    let color = isSelected
-      ? SRGBColor.black.withAlpha(1 - (1 - PanelBackgroundPalette.selection.a) * (1 - PanelBackgroundPalette.rowScrim.a))
-      : PanelBackgroundPalette.rowScrim
+    let color = isSelected ? panelStyle.selectedRowScrim : panelStyle.rowScrim
     let clear = NSColor.clear.cgColor
     let dark = NSColor(color).cgColor
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     scrim.colors = [clear, dark, dark, clear]
+    scrim.isHidden = color.a == 0
+    selection.isHidden = !isSelected
     CATransaction.commit()
   }
 }
@@ -234,6 +271,6 @@ func applyPanelLabelScrim(_ label: NSTextField) {
   label.drawsBackground = true
   label.backgroundColor = NSColor(PanelBackgroundPalette.labelScrim)
   label.wantsLayer = true
-  label.layer?.cornerRadius = 4
+  label.layer?.cornerRadius = PanelGraphite.radii.small
   label.layer?.masksToBounds = true
 }
