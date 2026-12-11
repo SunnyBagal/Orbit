@@ -240,7 +240,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   var previewGeometry: (content: NSRect, details: NSRect, textWidth: CGFloat, textScrollWidth: CGFloat)? {
     viewController?.previewGeometry
   }
-  /// The path bar and its parts (icon, path, Reveal, Change…) in the preview card's coordinates,
+  /// The path bar and its parts (icon, path, Reveal, Change) in the preview card's coordinates,
   /// plus the bottom of the details' action row (probes: the path bar replaced the footer line).
   var previewPathBarGeometry: (bar: NSRect, parts: [NSRect], actionsMaxY: CGFloat)? {
     viewController?.previewPathBarGeometry
@@ -2846,8 +2846,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let libraryContainer = FlippedLayerView()
   private let headingLabel = NSTextField(labelWithString: "All Clips")
   private let statsLabel = NSTextField(labelWithString: "")
-  // Round 5 buttons (the owner's picks, `OrbitButtons.swift`): Copy is the noise button (primary),
-  // Save the hover-border button, Reveal and Change… stateful, and the rest the simple style.
+  // Buttons (the owner's picks, `OrbitButtons.swift`): Copy is the noise button (primary), Save the
+  // hover-border button, and the rest the simple style; Reveal and Change are its stateful variant.
   private static var buttonPalette: OrbitButton.Palette { LibraryTheme.current.isLight ? .light : .dark }
   private let exportViewBtn = OrbitButton(title: "Export .txt", symbol: "square.and.arrow.up", kind: .simple, palette: OrbitLibraryViewController.buttonPalette)
   private let bannerView = FlippedLayerView(fill: LibraryPalette.floatingPill, border: LibraryPalette.borderStrong, borderWidth: 1, cornerRadius: LibraryTokens.radii.control + 2)
@@ -2908,7 +2908,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let pathBar = FlippedLayerView()
   private let folderIcon = NSImageView()
   private let folderPathLabel = NSTextField(labelWithString: "")
-  private let folderChangeBtn = OrbitButton(title: "Change…", kind: .stateful, palette: OrbitLibraryViewController.buttonPalette)
+  private let folderChangeBtn = OrbitButton(title: "Change", kind: .stateful, palette: OrbitLibraryViewController.buttonPalette)
   private let folderRevealBtn = OrbitButton(title: "Reveal", kind: .stateful, palette: OrbitLibraryViewController.buttonPalette)
 
   // Empty preview
@@ -4215,24 +4215,26 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   private func actionButtonGapTotal(_ count: Int) -> CGFloat { Self.actionButtonGap * CGFloat(max(0, count - 1)) }
 
-  /// Icon, abbreviated folder (middle-truncated; full path in the tooltip), then Reveal and Change….
+  /// Round 6: Reveal and Change sit at a fixed spot in the pane's top-right corner, anchored to its
+  /// edge, so no clip moves them. The icon and abbreviated folder (full path in the tooltip) take
+  /// the left and truncate in the middle before they reach the buttons.
   private func layoutPathBar(_ frame: NSRect) {
     pathBar.frame = frame
     let h = frame.height
-    let revealSize = folderRevealBtn.intrinsicContentSize
     let changeSize = folderChangeBtn.intrinsicContentSize
-    let revealW = ceil(revealSize.width)
+    let revealSize = folderRevealBtn.intrinsicContentSize
     let changeW = ceil(changeSize.width)
+    let revealW = ceil(revealSize.width)
+    folderChangeBtn.frame = NSRect(x: frame.width - changeW, y: floor((h - changeSize.height) / 2),
+                                   width: changeW, height: changeSize.height)
+    folderRevealBtn.frame = NSRect(x: folderChangeBtn.frame.minX - Self.actionButtonGap - revealW,
+                                   y: floor((h - revealSize.height) / 2), width: revealW, height: revealSize.height)
     let iconW: CGFloat = 14
-    let buttonsW = revealW + 4 + changeW
-    let pathW = min(ceil(folderPathLabel.attributedStringValue.size().width) + 4,
-                    max(40, frame.width - iconW - 6 - 8 - buttonsW))
+    let pathX = iconW + 6
+    let pathW = max(0, min(ceil(folderPathLabel.attributedStringValue.size().width) + 4,
+                           folderRevealBtn.frame.minX - 10 - pathX))
     folderIcon.frame = NSRect(x: 0, y: floor((h - iconW) / 2), width: iconW, height: iconW)
-    folderPathLabel.frame = NSRect(x: iconW + 6, y: floor((h - 16) / 2), width: pathW, height: 16)
-    var x = folderPathLabel.frame.maxX + 8
-    folderRevealBtn.frame = NSRect(x: x, y: floor((h - revealSize.height) / 2), width: revealW, height: revealSize.height)
-    x += revealW + 4
-    folderChangeBtn.frame = NSRect(x: x, y: floor((h - changeSize.height) / 2), width: changeW, height: changeSize.height)
+    folderPathLabel.frame = NSRect(x: pathX, y: floor((h - 16) / 2), width: pathW, height: 16)
   }
 
   /// The height the shown content wants (Finder sizes its preview to the file).
