@@ -3,8 +3,9 @@ import QuartzCore
 
 /// Create with `OrbitButton(title:symbol:kind:palette:)` and set AppKit's target/action.
 /// Use `.light` for Paper and `.dark` for Graphite or Slate. Set `palette` again on theme changes.
-/// A stateful button's action calls `run { await save() }`. Return false on failure or
-/// cancellation. It ignores additional runs during work and feedback. Set `minWidth` for compact bars.
+/// A stateful button looks like a simple one (a 6 pt rectangle) and adds work feedback: its action
+/// calls `run { await save() }`. Return false on failure or cancellation. It ignores additional
+/// runs during work and feedback. Set `minWidth` for compact bars.
 final class OrbitButton: NSButton {
   enum Kind { case noise, hoverBorder, stateful, simple }
   enum Palette { case light, dark }
@@ -17,7 +18,6 @@ final class OrbitButton: NSButton {
   private let face = CAGradientLayer()
   private let caption = CATextLayer()
   private lazy var decoration = CALayer()
-  private lazy var ring = CAShapeLayer()
   private lazy var edgeLight = CAGradientLayer()
   private lazy var status = CALayer()
   private lazy var spinner = CAShapeLayer()
@@ -37,11 +37,18 @@ final class OrbitButton: NSButton {
   private var feedbackTask: Task<Void, Never>?
   private var spinnerShownAt: CFTimeInterval = 0
 
-  private static let green = color(0x22C55E)
   private static let feedbackDuration = 0.2
   private static let ambientFrameRate = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 24)
-  private var fontForTitle: NSFont {
-    .systemFont(ofSize: 13, weight: kind == .stateful ? .medium : .regular)
+  private var fontForTitle: NSFont { .systemFont(ofSize: 13, weight: .regular) }
+  /// Simple and stateful buttons share one look: a 6 pt rectangle, a hairline border, a lift on hover.
+  private var looksSimple: Bool { kind == .simple || kind == .stateful }
+
+  /// The simple look's colours: white text and border on the dark themes, neutral-600 text on
+  /// Paper (7:1 on its fill). `fills` are rest, then pressed.
+  static func simpleColors(_ palette: Palette) -> (text: NSColor, border: NSColor, fills: [NSColor]) {
+    palette == .light
+      ? (color(0x525252), color(0xD4D4D4), [color(0xF5F5F5), color(0xE5E5E5)])
+      : (.white, .white, [color(0x262626), color(0x303030)])
   }
   private var inset: CGFloat { kind == .noise ? 5 : kind == .hoverBorder ? 1 : 0 }
   private var horizontalPadding: CGFloat { 16 + inset }
@@ -80,22 +87,18 @@ final class OrbitButton: NSButton {
       installGlows(Array(repeating: .white, count: 4))
       Self.configureGlow(edgeLight, color: Self.color(0x3275F8))
       decoration.addSublayer(edgeLight)
-    case .stateful:
-      body.insertSublayer(ring, below: face)
-      ring.fillColor = nil
-      ring.strokeColor = Self.green.cgColor
-      ring.lineWidth = 2
-      face.addSublayer(status)
-      status.addSublayer(spinner)
-      status.addSublayer(check)
-      for shape in [spinner, check] {
-        shape.fillColor = nil
-        shape.strokeColor = NSColor.white.cgColor
-        shape.lineWidth = 1.5
-        shape.lineCap = .round
-        shape.lineJoin = .round
+    case .stateful, .simple:
+      if kind == .stateful {
+        face.addSublayer(status)
+        status.addSublayer(spinner)
+        status.addSublayer(check)
+        for shape in [spinner, check] {
+          shape.fillColor = nil
+          shape.lineWidth = 1.5
+          shape.lineCap = .round
+          shape.lineJoin = .round
+        }
       }
-    case .simple:
       body.shadowColor = NSColor.black.cgColor
       body.shadowRadius = 5
       body.shadowOffset = CGSize(width: 0, height: -4)
@@ -214,8 +217,7 @@ final class OrbitButton: NSButton {
   private var ink: NSColor {
     switch kind {
     case .noise, .hoverBorder: palette == .light ? .black : .white
-    case .stateful: .white
-    case .simple: Self.color(palette == .light ? 0x737373 : 0xA3A3A3)
+    case .stateful, .simple: Self.simpleColors(palette).text
     }
   }
 
@@ -249,11 +251,11 @@ final class OrbitButton: NSButton {
       case .hoverBorder:
         face.backgroundColor = (light ? NSColor.white : .black).cgColor
         decoration.backgroundColor = Self.color(light ? 0xB8B8B8 : 0x454545).cgColor
-      case .stateful:
-        face.backgroundColor = Self.green.cgColor
-      case .simple:
+      case .stateful, .simple:
         face.borderWidth = 1
-        face.borderColor = Self.color(light ? 0xD4D4D4 : 0x404040).cgColor
+        face.borderColor = Self.simpleColors(palette).border.cgColor
+        // The spinner and check follow the text colour.
+        if kind == .stateful { for shape in [spinner, check] { shape.strokeColor = ink.cgColor } }
       }
       updateCaption()
     }
@@ -279,7 +281,7 @@ final class OrbitButton: NSButton {
   }
 
   private func cornerRadius(for rect: CGRect) -> CGFloat {
-    min(kind == .simple ? 6 : rect.height / 2, rect.width / 2)
+    min(looksSimple ? 6 : rect.height / 2, rect.width / 2)
   }
 
   private func installGlows(_ colors: [NSColor]) {
@@ -352,11 +354,7 @@ final class OrbitButton: NSButton {
         glow.position = center
       }
       edgeLight.frame = rect.insetBy(dx: -rect.width * 0.25, dy: -rect.height * 1.9)
-    case .stateful:
-      ring.frame = rect
-      ring.path = CGPath(roundedRect: rect.insetBy(dx: -3, dy: -3),
-                         cornerWidth: radius + 3, cornerHeight: radius + 3, transform: nil)
-    case .simple:
+    case .stateful, .simple:
       body.shadowPath = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
     }
   }
@@ -378,14 +376,11 @@ final class OrbitButton: NSButton {
       whiteGlows.opacity = hover ? 0 : 1
       edgeLight.opacity = hover ? 1 : 0
       face.opacity = down ? 0.89 : 1
-    case .stateful:
-      ring.opacity = hover ? 1 : 0
-      face.backgroundColor = (down ? Self.color(0x16A34A) : Self.green).cgColor
-    case .simple:
+    case .stateful, .simple:
       body.setAffineTransform(hover && !down && !reduceMotion ? CGAffineTransform(translationX: 0, y: -4) : .identity)
       body.shadowOpacity = hover && !down ? (palette == .light ? 0.18 : 0.42) : 0
-      let fill: UInt32 = palette == .light ? (down ? 0xE5E5E5 : 0xF5F5F5) : (down ? 0x303030 : 0x262626)
-      face.backgroundColor = Self.color(fill).cgColor
+      let fills = Self.simpleColors(palette).fills
+      face.backgroundColor = (down ? fills[1] : fills[0]).cgColor
     }
     CATransaction.commit()
     if kind == .hoverBorder { updateAmbient() }
@@ -490,7 +485,7 @@ final class OrbitButton: NSButton {
     switch kind {
     case .noise: effects = glows
     case .hoverBorder: effects = glows + [whiteGlows, edgeLight]
-    case .stateful: effects = [ring, status, spinner]
+    case .stateful: effects = [status, spinner]
     case .simple: effects = []
     }
     for layer in [body, face] + effects { layer.removeAllAnimations() }
