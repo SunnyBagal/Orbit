@@ -105,6 +105,8 @@ enum LibraryThemeContrastAppProbe {
     pairs.append(("accent on accent fill", c.accent, Ground(name: "accent fill", color: over(c.accentFill, surface.color))))
     pairs.append(("accent on accent hover", c.accent, Ground(name: "accent fill hover", color: over(c.accentFillHover, surface.color))))
     pairs.append(("accent on settings accent fill", c.accent, Ground(name: "settings accent fill", color: over(c.accentFill, settings.color))))
+    // Round 4: the Where / Source URL value is accent-coloured link text in the details.
+    pairs.append(("accent link text", c.accent, surface))
     pairs.append(("success text", c.success, settings))
     pairs.append(("warning text", c.warning, settings))
     return pairs
@@ -118,10 +120,15 @@ enum LibraryThemeContrastAppProbe {
     let surface = g.first { $0.name == "surface" }!
     let search = g.first { $0.name == "search field" }!
     let sidebarSelected = Ground(name: "sidebar selection", color: over(c.sidebarSelectedFill, sidebar.color))
+    let selectedRow = g.first { $0.name == "selected row" }!
     return [
       ("sidebar icon", c.sidebarIcon, sidebar),
       ("accent icon", c.accent, surface),
       ("accent selection bar", c.accent, sidebarSelected),
+      // Round 5: the selected row's border and left band, against the row fill inside and the
+      // feed surface outside.
+      ("selected row border", c.accent, selectedRow),
+      ("selected row border", c.accent, surface),
       ("focus border", c.borderFocus, search),
     ]
   }
