@@ -84,9 +84,51 @@ final class ImageGridLayout: NSCollectionViewLayout {
 final class ImageHistoryCollectionView: NSCollectionView {
   var onActivate: ((ItemID, NSEvent.ModifierFlags) -> Void)?
   var onContextMenu: ((ItemID) -> NSMenu?)?
+  var onHoverTile: (((path: IndexPath, id: ItemID)?, Bool) -> Void)?
+  private var tileTracking: NSTrackingArea?
   private var pressed: (id: ItemID, location: NSPoint, flags: NSEvent.ModifierFlags)?
 
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let tileTracking { removeTrackingArea(tileTracking) }
+    let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways,
+                                                     .inVisibleRect], owner: self, userInfo: nil)
+    tileTracking = area
+    addTrackingArea(area)
+  }
+
+  override func mouseMoved(with event: NSEvent) {
+    super.mouseMoved(with: event)
+    reportHover(at: event.locationInWindow)
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    super.mouseEntered(with: event)
+    reportHover(at: event.locationInWindow, selects: false)
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    super.mouseExited(with: event)
+    onHoverTile?(nil, false)
+  }
+
+  override func scrollWheel(with event: NSEvent) {
+    super.scrollWheel(with: event)
+    if let window { reportHover(at: window.mouseLocationOutsideOfEventStream) }
+  }
+
+  private func reportHover(at point: NSPoint, selects: Bool = true) {
+    guard let onHoverTile else { return }
+    let local = convert(point, from: nil)
+    if visibleRect.contains(local), let path = indexPathForItem(at: local),
+       let id = (item(at: path) as? ImageGridItem)?.itemID {
+      onHoverTile((path, id), selects)
+    } else {
+      onHoverTile(nil, false)
+    }
+  }
 
   override func menu(for event: NSEvent) -> NSMenu? {
     guard let path = indexPathForItem(at: convert(event.locationInWindow, from: nil)),
@@ -214,6 +256,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
   private var refreshScheduled = false
   /// Empty-state message currently visible in the images panel, or `nil` when hidden.
   var emptyStateText: String? { emptyLabel.isHidden ? nil : emptyLabel.stringValue }
+  var onHoverItem: ((ItemID?, Bool) -> Void)?
 
   private enum ThumbnailDecodeResult: Sendable {
     case decoded(CGImage)
@@ -242,6 +285,15 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     collectionView.collectionViewLayout = layout
     collectionView.dataSource = self
     collectionView.delegate = self
+    collectionView.onHoverTile = { [weak self] hit, selects in
+      guard let self, !applyingSnapshot else { return }
+      if selects, let hit, selectedIndex != hit.path.item || selectedItemID != hit.id {
+        selectedIndex = hit.path.item
+        selectedItemID = hit.id
+        showSelection()
+      }
+      onHoverItem?(hit?.id, selects)
+    }
     collectionView.isSelectable = true
     collectionView.allowsMultipleSelection = false
     collectionView.backgroundColors = [.clear]
@@ -422,6 +474,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
   }
 
   func setSelectionActive(_ active: Bool) {
+    guard selectionActive != active else { return }
     selectionActive = active
     showSelection()
   }

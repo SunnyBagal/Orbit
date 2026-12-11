@@ -16,6 +16,14 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     app.run()
   }
 
+  private let performPaste: (ItemID, WriteMode, ClipStore) -> Paster.Result
+
+  init(performPaste: @escaping (ItemID, WriteMode, ClipStore) -> Paster.Result = {
+    Paster.paste($0, mode: $1, store: $2)
+  }) {
+    self.performPaste = performPaste
+  }
+
   private let log = Logger(subsystem: "com.sunnybagal.orbit", category: "app")
   private let signposter = OSSignposter(
     subsystem: PerformanceSignposts.subsystem,
@@ -26,7 +34,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private lazy var perfSignposts = SignpostCoordinator(
     sink: OSSignpostPerformanceSink(signposter: signposter)
   )
-  private enum PanelMode { case hover, keyboard }
+  enum PanelMode { case hover, keyboard }
   private var panelMode: PanelMode?
   private var statusItem: NSStatusItem?
   private let panelBackgrounds = PanelBackgroundController()
@@ -71,6 +79,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var searchSelectionAfterPinAction: ItemID?
   private var preview: PreviewPopover?
   private var previewDwell: PreviewHoverDwell?
+  private var hoveredPanel: Panel?
+  private var imagePreviewFromHover = false
   private var store: ClipStore?
   private var benchStore: BenchStore?
   private var retentionCheck: CaptureRetentionCoordinator?
@@ -204,90 +214,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     guard let screen = screenUnderPointer else { return }
     let geometry = NotchGeometry(screen: screen)
-    let left = OrbitPanel.make(
-      frame: geometry.leftPanelRect,
-      background: panelBackgrounds.style,
-      union: geometry.panelsRect,
-      edge: .left
-    )
-    let right = OrbitPanel.make(
-      frame: geometry.rightPanelRect,
-      background: panelBackgrounds.style,
-      union: geometry.panelsRect,
-      edge: .right
-    )
-    leftPanel = left
-    rightPanel = right
-
-    let grid = ImageGridController(store: store)
-    grid.scrollView.frame = left.contentView!.bounds
-    grid.scrollView.autoresizingMask = [.width, .height]
-    left.contentView?.addSubview(grid.scrollView)
-    grid.collectionView.onActivate = { [weak self] id, flags in
-      guard let self else { return }
-      let activation = perfSignposts.beginPaste()
-      activate(id, flags: flags, activation: activation)
-    }
-    grid.collectionView.onContextMenu = { [weak self] id in self?.menu(for: id) }
-    imageGrid = grid
-
-    let layout = TextPanelLayout(bounds: right.contentView!.bounds)
-    let bar = SearchBar(frame: layout.searchBar)
-    bar.autoresizingMask = [.width, .minYMargin]
-    right.contentView?.addSubview(bar)
-    let list = TextListController(store: store)
-    list.scrollView.frame = layout.list
-    list.scrollView.autoresizingMask = [.width, .height]
-    right.contentView?.addSubview(list.scrollView)
-    list.onActivate = { [weak self] id, flags in
-      guard let self else { return }
-      let activation = perfSignposts.beginPaste()
-      activate(id, flags: flags, activation: activation)
-    }
-    list.table.onContextMenu = { [weak self] id in self?.menu(for: id) }
-    textList = list
-
-    bar.onAction = { [weak self] action in self?.handleSearchAction(action) }
-    bar.onQuery = { [weak self] query in self?.editSearch(query) }
-    bar.onPromote = { [weak self] in
-      if self?.panelMode == .hover { self?.enterKeyboardMode() }
-    }
-    right.keyInterceptor = { [weak bar] event in bar?.handleKeyDown(event) ?? false }
-    right.onResignKey = { [weak self] in
-      if self?.panelMode == .keyboard, self?.historyMenu.isTracking != true { self?.close() }
-    }
-    searchBar = bar
-    bar.setPaused(captureControls?.controller.isPaused == true)
-    captureControls?.onPausedChange = { [weak bar] paused in bar?.setPaused(paused) }
-
-    let search = SearchInteraction(store: store)
-    search.onUpdate = { [weak self] update in self?.showSearch(update) }
-    self.search = search
-    let preview = PreviewPopover(store: store)
-    preview.onRegionChange = { [weak self] region in self?.previewRegionChanged(region) }
-    preview.onHoverBoundary = { [weak self] point in
-      if self?.panelMode == .hover { self?.hover.pointerCrossedBoundary(at: point) }
-    }
-    self.preview = preview
-    previewDwell = PreviewHoverDwell(
-      isOpen: { [weak preview] in preview?.isOpen == true },
-      show: { [weak self] id in self?.showPreview(id) }
-    )
-    list.table.onHoverItem = { [weak self] id in
-      guard let self, isOpen else { return }
-      previewDwell?.hover(id)
-    }
-    for panel in [left, right] {
-      guard let content = panel.contentView else { continue }
-      let tracker = HoverTrackingView(frame: content.bounds)
-      tracker.autoresizingMask = [.width, .height]
-      tracker.onBoundary = { [weak self] point, _ in
-        if self?.panelMode == .hover { self?.hover.pointerCrossedBoundary(at: point) }
-      }
-      content.addSubview(tracker)
-    }
-    historyMenu.onAction = { [weak self] id, action in self?.handleMenuAction(action, id: id) }
-    historyMenu.onTracking = { [weak self] tracking in self?.trackHistoryMenu(tracking) }
+    configureHistoryPanels(store: store, geometry: geometry)
     rebuildHoverWindows()
 
     let capture = CaptureService(store: store, captureCurrentOnStart: benchStore == nil)
@@ -357,6 +284,101 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       DistributedNotificationCenter.default().addObserver(
         self, selector: #selector(benchLibrary(_:)), name: Notification.Name("com.sunnybagal.orbit.bench.library"), object: nil)
     }
+  }
+
+  func configureHistoryPanels(store: ClipStore, geometry: NotchGeometry) {
+    self.store = store
+    let left = OrbitPanel.make(
+      frame: geometry.leftPanelRect,
+      background: panelBackgrounds.style,
+      union: geometry.panelsRect,
+      edge: .left
+    )
+    let right = OrbitPanel.make(
+      frame: geometry.rightPanelRect,
+      background: panelBackgrounds.style,
+      union: geometry.panelsRect,
+      edge: .right
+    )
+    left.acceptsMouseMovedEvents = true
+    right.acceptsMouseMovedEvents = true
+    leftPanel = left
+    rightPanel = right
+
+    let grid = ImageGridController(store: store)
+    grid.scrollView.frame = left.contentView!.bounds
+    grid.scrollView.autoresizingMask = [.width, .height]
+    left.contentView?.addSubview(grid.scrollView)
+    grid.collectionView.onActivate = { [weak self] id, flags in
+      guard let self else { return }
+      let activation = perfSignposts.beginPaste()
+      activate(id, flags: flags, activation: activation)
+    }
+    grid.collectionView.onContextMenu = { [weak self] id in self?.menu(for: id) }
+    imageGrid = grid
+
+    let layout = TextPanelLayout(bounds: right.contentView!.bounds)
+    let bar = SearchBar(frame: layout.searchBar)
+    bar.autoresizingMask = [.width, .minYMargin]
+    right.contentView?.addSubview(bar)
+    let list = TextListController(store: store)
+    list.scrollView.frame = layout.list
+    list.scrollView.autoresizingMask = [.width, .height]
+    right.contentView?.addSubview(list.scrollView)
+    list.onActivate = { [weak self] id, flags in
+      guard let self else { return }
+      let activation = perfSignposts.beginPaste()
+      activate(id, flags: flags, activation: activation)
+    }
+    list.table.onContextMenu = { [weak self] id in self?.menu(for: id) }
+    textList = list
+
+    bar.onAction = { [weak self] action in self?.handleSearchAction(action) }
+    bar.onQuery = { [weak self] query in self?.editSearch(query) }
+    bar.onPromote = { [weak self] in
+      if self?.panelMode == .hover { self?.enterKeyboardMode() }
+    }
+    right.keyInterceptor = { [weak bar] event in bar?.handleKeyDown(event) ?? false }
+    right.onResignKey = { [weak self] in
+      if self?.panelMode == .keyboard, self?.historyMenu.isTracking != true { self?.close() }
+    }
+    searchBar = bar
+    bar.setPaused(captureControls?.controller.isPaused == true)
+    captureControls?.onPausedChange = { [weak bar] paused in bar?.setPaused(paused) }
+
+    let search = SearchInteraction(store: store)
+    search.onUpdate = { [weak self] update in self?.showSearch(update) }
+    self.search = search
+    let preview = PreviewPopover(store: store)
+    preview.onRegionChange = { [weak self] region in self?.previewRegionChanged(region) }
+    preview.onHoverBoundary = { [weak self] point in
+      if self?.panelMode == .hover { self?.hover.pointerCrossedBoundary(at: point) }
+    }
+    self.preview = preview
+    previewDwell = PreviewHoverDwell(
+      isOpen: { [weak preview] in preview?.isOpen == true },
+      onLeave: { [weak self] in
+        if self?.imagePreviewFromHover == true { self?.preview?.close() }
+      },
+      show: { [weak self, weak preview] id in
+        guard let self, let hoveredPanel else { return }
+        showPreview(id, in: hoveredPanel)
+        imagePreviewFromHover = hoveredPanel == .images && preview?.isOpen == true
+      }
+    )
+    list.onHoverItem = { [weak self] id, selects in self?.hoverHistoryItem(id, in: .text, selects: selects) }
+    grid.onHoverItem = { [weak self] id, selects in self?.hoverHistoryItem(id, in: .images, selects: selects) }
+    for panel in [left, right] {
+      guard let content = panel.contentView else { continue }
+      let tracker = HoverTrackingView(frame: content.bounds)
+      tracker.autoresizingMask = [.width, .height]
+      tracker.onBoundary = { [weak self] point, _ in
+        if self?.panelMode == .hover { self?.hover.pointerCrossedBoundary(at: point) }
+      }
+      content.addSubview(tracker)
+    }
+    historyMenu.onAction = { [weak self] id, action in self?.handleMenuAction(action, id: id) }
+    historyMenu.onTracking = { [weak self] tracking in self?.trackHistoryMenu(tracking) }
   }
 
   private func startRetentionCheck(_ arguments: [String]) {
@@ -478,6 +500,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
 
+  func open(_ mode: PanelMode, in geometry: NotchGeometry) {
+    open(mode, in: geometry, hoverInterval: nil)
+  }
+
   private func open(
     _ mode: PanelMode,
     in geometry: NotchGeometry,
@@ -577,10 +603,25 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private func selectPanel(_ panel: Panel) {
     activePanel = panel
-    let keyboard = panelMode == .keyboard
-    imageGrid?.setSelectionActive(keyboard && panel == .images)
-    textList?.table.selectionHighlightStyle = keyboard && panel == .text ? .regular : .none
+    imageGrid?.setSelectionActive(panel == .images)
     updateSearchPaging()
+  }
+
+  private func hoverHistoryItem(_ id: ItemID?, in panel: Panel, selects: Bool) {
+    guard isOpen else { return }
+    if id != nil {
+      hoveredPanel = panel
+      // Tracking areas can synthesize an enter when the window opens under a stationary pointer.
+      // Only movement overrides the initial selection and the wait for a pending capture.
+      if selects {
+        chosePanel = true
+        if activePanel != panel { selectPanel(panel) }
+      }
+    } else {
+      guard hoveredPanel == panel else { return }
+      hoveredPanel = nil
+    }
+    previewDwell?.hover(id)
   }
 
   private func navigate(_ key: Int) {
@@ -626,6 +667,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       case .slot: return
       }
       chosePanel = true
+      previewDwell?.cancel()
       preview?.close()
       refreshPins()
       if search?.query.isEmpty == false {
@@ -643,18 +685,22 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       if search?.query.isEmpty == false {
         editSearch("")
         searchBar?.clearField()
-      } else if preview?.isOpen == true { preview?.close() }
-      else { close() }
+      } else if preview?.isOpen == true {
+        previewDwell?.cancel()
+        preview?.close()
+      } else { close() }
     case .preview:
       guard let id = selectedItemID, search?.isLoading != true else { return }
-      togglePreview(id)
+      togglePreview(id, in: activePanel)
     case .navigate(let key):
+      previewDwell?.cancel(keepingHover: true)
       navigate(key)
       // An open preview follows the selection in place.
       if preview?.isOpen == true {
-        if let id = selectedItemID { showPreview(id) } else { preview?.close() }
+        if let id = selectedItemID { showPreview(id, in: activePanel) } else { preview?.close() }
       }
     case .page(let forward):
+      previewDwell?.cancel()
       preview?.close()
       search?.turnPage(activePanel, forward: forward)
     case .paste(let flags): returnPressed(flags)
@@ -667,6 +713,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     perfSignposts.beginSearch()
     returnWaitTimer?.invalidate()
     perfSignposts.cancelWaitingReturn(gate: capture?.gate)
+    previewDwell?.cancel()
     preview?.close()
     searchSelectionAfterPinAction = nil
     search.setQuery(query)
@@ -725,6 +772,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     stopHoverTracking()
     returnWaitTimer?.invalidate()
     perfSignposts.cancelWaitingReturn(gate: capture?.gate)  // Esc or closing never pastes later
+    hoveredPanel = nil
     previewDwell?.cancel()
     preview?.close()
     textList?.releaseWindow()
@@ -752,10 +800,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case .ignore: return
     case .history: break
     }
-    guard let capture, let list = textList else { return }
+    guard let list = textList else { return }
+    let gate = capture?.gate ?? PasteGate()
     returnWaitTimer?.invalidate()
     let decision = perfSignposts.returnPressed(
-      gate: capture.gate,
+      gate: gate,
       userHasMoved: chosePanel || list.userHasMoved
     ) { [weak self] activation in
       guard let self else {
@@ -803,7 +852,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     close()
-    let result = Paster.paste(id, mode: mode, store: store)
+    let result = performPaste(id, mode, store)
     if result != .failed {
       capture?.recordHandledChangeCount(NSPasteboard.general.changeCount)
     }
@@ -832,25 +881,28 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       activate(id, mode: mode, activation: activation)
     case .togglePin: handlePins(.toggle, item: id)
     case .preview:
-      if (try? store?.summary(id)) != nil { togglePreview(id) }
+      if let item = try? store?.summary(id) { togglePreview(id, in: item.panel) }
     case .delete: handlePins(.delete, item: id)
     }
   }
 
-  private func togglePreview(_ id: ItemID) {
+  private func togglePreview(_ id: ItemID, in panel: Panel) {
     guard let rightPanel, let leftPanel else { return }
-    preview?.toggle(id, beside: rightPanel, imagePanel: leftPanel.frame)
+    previewDwell?.cancel()
+    imagePreviewFromHover = false
+    preview?.toggle(id, beside: rightPanel, imagePanel: leftPanel.frame, onLeftOf: panel == .images ? leftPanel : nil)
   }
 
-  /// Opens the side preview on `id`, or moves an open one to `id` in place.
-  private func showPreview(_ id: ItemID) {
+  /// Opens the side preview on the item's panel, or retargets it in place.
+  private func showPreview(_ id: ItemID, in panel: Panel) {
     guard isOpen, let rightPanel, let leftPanel, search?.returnAction(selected: id) != .ignore else { return }
-    preview?.show(id, beside: rightPanel, imagePanel: leftPanel.frame)
+    preview?.show(id, beside: rightPanel, imagePanel: leftPanel.frame, onLeftOf: panel == .images ? leftPanel : nil)
   }
 
   /// The open preview (and the gap beside it) counts as inside the hover union.
   private func previewRegionChanged(_ region: NSRect?) {
     hover.extraRegion = region
+    if region == nil { imagePreviewFromHover = false }
     if region == nil, panelMode == .hover {
       // A preview closing under the pointer must not leave the panels open forever.
       hover.pointerCrossedBoundary(at: NSEvent.mouseLocation)
@@ -924,6 +976,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// SQLite row deletes before sweeping blobs and checkpointing WAL.
   private func didFinishClearAttempt(_ command: ClearCommand) {
     perfSignposts.endSearch(.cancelled)
+    previewDwell?.cancel()
     preview?.close()
     returnWaitTimer?.invalidate()
     returnWaitTimer = nil
