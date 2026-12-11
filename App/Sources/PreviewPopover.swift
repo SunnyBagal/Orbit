@@ -321,7 +321,8 @@ final class PreviewHoverDwell {
   }
 }
 
-/// The card: frosted material, scrollable body, a divider and the metadata footer.
+/// The card: the Graphite surface the notch panels use, a scrollable body, a divider and the
+/// metadata footer.
 @MainActor
 final class PreviewContentController: NSViewController {
   struct AppInfo {
@@ -331,7 +332,7 @@ final class PreviewContentController: NSViewController {
 
   /// Lays its subviews out by frame. The card uses no Auto Layout: an Auto Layout scroll view
   /// once fought the text view over its height and spun the main thread forever.
-  private final class CardView: NSVisualEffectView {
+  private final class CardView: NSView {
     var onLayout: (() -> Void)?
     override func layout() {
       super.layout()
@@ -371,8 +372,8 @@ final class PreviewContentController: NSViewController {
       subviews.forEach { $0.removeFromSuperview() }
       rows.removeAll(keepingCapacity: true)
       for spec in specs {
-        let label = Self.makeField(spec.label, color: .secondaryLabelColor)
-        let value = Self.makeField(spec.value, color: .labelColor)
+        let label = Self.makeField(spec.label, color: NSColor(PanelBackgroundPalette.secondary))
+        let value = Self.makeField(spec.value, color: NSColor(PanelBackgroundPalette.primary))
         let iconView: NSImageView? = spec.icon.map { icon in
           let view = NSImageView(image: icon)
           view.imageScaling = .scaleProportionallyDown
@@ -484,15 +485,16 @@ final class PreviewContentController: NSViewController {
 
   override func loadView() {
     card.frame = NSRect(origin: .zero, size: PreviewPopover.cardSize)
-    card.material = .popover
-    card.blendingMode = .behindWindow
-    card.state = .active
+    // Graphite, like the panels and the drop card: an opaque graphite surface, the panels'
+    // radius, a faint ink border, and the dark appearance so system controls match.
+    card.appearance = NSAppearance(named: .darkAqua)
     card.wantsLayer = true
-    card.layer?.cornerRadius = 14
+    card.layer?.backgroundColor = NSColor(DropCardPalette.card).cgColor
+    card.layer?.cornerRadius = PanelGraphite.radii.panel
     card.layer?.cornerCurve = .continuous
     card.layer?.masksToBounds = true
     card.layer?.borderWidth = 1
-    card.layer?.borderColor = NSColor.separatorColor.cgColor
+    card.layer?.borderColor = NSColor(PanelBackgroundPalette.ink.withAlpha(0.10)).cgColor
     card.setAccessibilityLabel("Preview")
     card.onLayout = { [weak self] in self?.layoutCard() }
     view = card
@@ -510,7 +512,7 @@ final class PreviewContentController: NSViewController {
     textView.drawsBackground = false
     textView.isRichText = false
     textView.font = .systemFont(ofSize: 13)
-    textView.textColor = .labelColor
+    textView.textColor = NSColor(PanelBackgroundPalette.primary)
     textView.textContainerInset = NSSize(width: 8, height: 10)
     textView.minSize = .zero
     textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
@@ -524,7 +526,7 @@ final class PreviewContentController: NSViewController {
     textScroll.documentView = textView
 
     imageView.setAccessibilityLabel("Image preview")
-    message.textColor = .secondaryLabelColor
+    message.textColor = NSColor(PanelBackgroundPalette.secondary)
     message.alignment = .center
     spinner.style = .spinning
     spinner.controlSize = .small
