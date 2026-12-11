@@ -47,7 +47,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private lazy var settingsWindow = SettingsWindow()
   private lazy var libraryWindow = LibraryWindow()
   private lazy var mainMenu = OrbitMainMenu(openSettings: { [weak self] in self?.showSettings() })
-  /// Regular app (Dock icon, menu bar) while the Library is open; menu-bar only otherwise.
+  /// Regular app (Dock icon, menu bar) while the Library is open, and after it closes until the
+  /// user is in another app; menu-bar only otherwise.
   /// A bench off-screen run never changes the policy: a Dock icon would be on the owner's screen.
   private lazy var presence = AppPresence(
     apply: { [weak self] policy in
@@ -61,7 +62,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     returnFocus: { previous in
       guard !LibraryWindow.benchOffscreen else { return }
       AppPresence.returnFocusToApp(previous)
-    }
+    },
+    isActive: { NSApp.isActive }
   )
   /// Fronts the Library and checks Orbit really became active (one forced retry if not).
   private lazy var activation = AppActivation.live { [log] message in
@@ -457,6 +459,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     guard store != nil, benchStore == nil else { return false }
     openLibrary(section: .library)
     return true
+  }
+
+  /// After the Library's last window has closed, this is when Orbit goes back to menu-bar only:
+  /// the user is in another app, so leaving ⌘-Tab and the Dock takes nothing from them.
+  func applicationDidResignActive(_ notification: Notification) {
+    presence.appDidResignActive()
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

@@ -2,8 +2,9 @@ import AppKit
 
 /// App-level behaviour, checked without touching the real menu bar, Dock or activation:
 /// - the status item has a fixed autosave name, and a bench off-screen run creates none at all;
-/// - the activation policy goes regular when the Library opens and back to accessory (handing
-///   focus back) only when the last app window has closed;
+/// - the activation policy goes regular when the Library opens; closing the last app window hands
+///   focus back, and the policy goes back to accessory only once Orbit has resigned active
+///   (round 7: it never leaves ⌘-Tab while frontmost, or while a window exists, even minimized);
 /// - the main menu has ⌘Q, ⌘W, ⌘M, ⌘, and Edit, and none of the notch panels' own shortcuts.
 /// The policy and focus effects are recorded by fakes; the test window sits off-screen.
 @main
@@ -51,56 +52,155 @@ enum AppPresenceAppProbe {
     try require(item == nil && created == 0, "a bench off-screen run created a status item")
   }
 
-  static func activationPolicy() throws {
+  /// Records what `AppPresence` asks for; `active` stands in for `NSApp.isActive`.
+  @MainActor
+  final class FakePresence {
     var applied: [NSApplication.ActivationPolicy] = []
     var focused: [NSRunningApplication?] = []
-    let presence = AppPresence(apply: { applied.append($0) }, returnFocus: { focused.append($0) })
-    let other = NSWorkspace.shared.runningApplications.first {
-      $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
-    }
+    var active = true
+    lazy var presence = AppPresence(apply: { [unowned self] in applied.append($0) },
+                                    returnFocus: { [unowned self] in focused.append($0) },
+                                    isActive: { [unowned self] in active })
+    func reset() { applied = []; focused = [] }
+  }
+
+  static var otherApp: NSRunningApplication? {
+    NSWorkspace.shared.runningApplications.first { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }
+  }
+
+  /// A window that reports itself minimized, without animating anything into the real Dock.
+  final class MinimizedWindow: NSWindow {
+    override var isMiniaturized: Bool { true }
+  }
+
+  static func activationPolicy() throws {
+    let fake = FakePresence()
+    let presence = fake.presence
+    let other = otherApp
     try require(presence.policy == .accessory, "starts as \(presence.policy.rawValue), not accessory")
 
-    // Open, then close: regular, then accessory with focus handed back to where the user was.
+    // Open, then ⌘W while Orbit is active: regular, focus handed back, and still regular (in
+    // ⌘-Tab, in place) until Orbit resigns active. Then accessory, and nothing else.
     presence.willOpenWindow(frontmost: other)
-    try require(applied == [.regular], "opening the Library applied \(applied.map(\.rawValue))")
+    try require(fake.applied == [.regular], "opening the Library applied \(fake.applied.map(\.rawValue))")
     let first = makeWindow()
     presence.didOpenWindow(first)
     presence.didOpenWindow(first)
     try require(presence.openWindowCount == 1, "the same window was tracked \(presence.openWindowCount) times")
     first.close()
     spin()
-    try require(applied == [.regular, .accessory], "closing the Library applied \(applied.map(\.rawValue))")
-    try require(focused.count == 1 && focused[0] === other, "focus did not go back to the previous app")
+    try require(fake.focused.count == 1 && fake.focused[0] === other, "focus did not go back to the previous app")
+    try require(fake.applied == [.regular] && presence.awaitingResign,
+                "closing while active left ⌘-Tab before Orbit resigned: \(fake.applied.map(\.rawValue))")
+    presence.appDidResignActive()
+    try require(fake.applied == [.regular, .accessory], "resigning after the close applied \(fake.applied.map(\.rawValue))")
+    presence.appDidResignActive()
+    try require(fake.applied == [.regular, .accessory] && fake.focused.count == 1 && !presence.awaitingResign,
+                "a second resign changed something: \(fake.applied.map(\.rawValue)), \(fake.focused)")
 
-    // Reopen while open (⌘O again, a Dock click): no extra switches, and still regular until the
+    // Reopen while open (a Dock click, Settings): no extra switches, and still regular until the
     // last window is gone.
-    applied = []
-    focused = []
+    fake.reset()
     let second = makeWindow()
     presence.willOpenWindow(frontmost: other)
     presence.didOpenWindow(second)
     let third = makeWindow()
     presence.willOpenWindow(frontmost: NSRunningApplication.current)
     presence.didOpenWindow(third)
-    try require(applied == [.regular], "a second window re-applied \(applied.map(\.rawValue))")
+    try require(fake.applied == [.regular], "a second window re-applied \(fake.applied.map(\.rawValue))")
     second.close()
     spin()
-    try require(applied == [.regular], "closing one of two windows left regular: \(applied.map(\.rawValue))")
+    presence.appDidResignActive()
+    try require(fake.applied == [.regular] && fake.focused.isEmpty,
+                "closing one of two windows changed \(fake.applied.map(\.rawValue)), \(fake.focused)")
     third.close()
     spin()
-    try require(applied == [.regular, .accessory], "closing the last window applied \(applied.map(\.rawValue))")
-    try require(focused.count == 1 && focused[0] === other,
-                "focus went to \(String(describing: focused)), not the app the user first came from")
+    presence.appDidResignActive()
+    try require(fake.applied == [.regular, .accessory], "closing the last window applied \(fake.applied.map(\.rawValue))")
+    try require(fake.focused.count == 1 && fake.focused[0] === other,
+                "focus went to \(String(describing: fake.focused)), not the app the user first came from")
+
+    // Closed from behind another app (Orbit isn't active): accessory at once, no hand-back.
+    fake.reset()
+    presence.willOpenWindow(frontmost: other)
+    let behind = makeWindow()
+    presence.didOpenWindow(behind)
+    fake.active = false
+    behind.close()
+    spin()
+    try require(fake.applied == [.regular, .accessory] && fake.focused.isEmpty && !presence.awaitingResign,
+                "closing while inactive applied \(fake.applied.map(\.rawValue)), focus \(fake.focused)")
 
     // A window that never opened (no store) must not leave a Dock icon behind.
-    applied = []
-    focused = []
+    fake.reset()
     presence.willOpenWindow(frontmost: NSRunningApplication.current)
     presence.didOpenWindow(nil)
-    try require(applied == [.regular, .accessory], "a failed open left \(applied.map(\.rawValue))")
+    try require(fake.applied == [.regular, .accessory], "a failed open while inactive left \(fake.applied.map(\.rawValue))")
+    fake.reset()
+    fake.active = true
+    presence.willOpenWindow(frontmost: NSRunningApplication.current)
+    presence.didOpenWindow(nil)
+    presence.appDidResignActive()
+    try require(fake.applied == [.regular, .accessory], "a failed open while active left \(fake.applied.map(\.rawValue))")
     // Orbit was frontmost, so it isn't remembered; the app focus last went back to is.
-    try require(focused.count == 1 && focused[0] === other,
-                "a failed open from Orbit itself handed focus to \(String(describing: focused))")
+    try require(fake.focused.count == 1 && fake.focused[0] === other,
+                "a failed open from Orbit itself handed focus to \(String(describing: fake.focused))")
+  }
+
+  /// While a window exists Orbit never leaves `.regular`, however inactive: behind other apps,
+  /// not key, occluded or minimized. Resign-active only matters after the last close.
+  static func staysRegularWhileWindowExists() throws {
+    let fake = FakePresence()
+    let presence = fake.presence
+    presence.willOpenWindow(frontmost: otherApp)
+    let window = makeWindow()
+    presence.didOpenWindow(window)
+    for active in [false, true, false] {
+      fake.active = active
+      presence.appDidResignActive()
+    }
+    try require(fake.applied == [.regular] && fake.focused.isEmpty,
+                "an inactive Library changed \(fake.applied.map(\.rawValue)), focus \(fake.focused)")
+
+    // Minimized: not visible, but still the user's window. Reopening it (Dock click, menu) is
+    // tracked, not taken for a failed open, and it is brought forward.
+    let minimized = MinimizedWindow(contentRect: NSRect(x: -5000, y: -5000, width: 300, height: 200),
+                                    styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+    minimized.isReleasedWhenClosed = false
+    try require(!minimized.isVisible && AppPresence.exists(minimized), "the minimized stand-in is not minimized")
+    window.close()
+    presence.willOpenWindow(frontmost: otherApp)
+    presence.didOpenWindow(minimized)
+    spin()
+    fake.active = false
+    presence.appDidResignActive()
+    try require(fake.applied == [.regular] && fake.focused.isEmpty && presence.openWindowCount == 1,
+                "a minimized Library changed \(fake.applied.map(\.rawValue)), focus \(fake.focused)")
+    let activationFake = FakeActivation()
+    let activation = AppActivation(effects: activationFake.effects())
+    activation.bringForward(minimized)
+    activationFake.step()
+    try require(activationFake.events == ["front", "activate", "key"],
+                "reopening a minimized Library ran \(activationFake.events), not a full activation")
+    minimized.close()
+    spin()
+    try require(fake.applied == [.regular, .accessory], "closing the minimized Library applied \(fake.applied.map(\.rawValue))")
+  }
+
+  /// ⌘Q with the Library open: the app quits; presence neither switches the policy nor hands focus
+  /// away on the way out (the resign-active that quitting sends finds a window still open).
+  static func quitWhileOpen() throws {
+    let fake = FakePresence()
+    let presence = fake.presence
+    presence.willOpenWindow(frontmost: otherApp)
+    let window = makeWindow()
+    presence.didOpenWindow(window)
+    presence.appDidResignActive()
+    spin()
+    try require(fake.applied == [.regular] && fake.focused.isEmpty,
+                "⌘Q with the Library open applied \(fake.applied.map(\.rawValue)), focus \(fake.focused)")
+    window.close()
+    spin()
   }
 
   /// Fake activation effects with a manual clock: records each step and runs scheduled steps on demand.
@@ -181,7 +281,7 @@ enum AppPresenceAppProbe {
     let fake = FakeActivation()
     let activation = AppActivation(effects: fake.effects())
     let presence = AppPresence(apply: { events.append("policy \($0 == .regular ? "regular" : "accessory")") },
-                               returnFocus: { _ in })
+                               returnFocus: { _ in }, isActive: { false })
     var window: NSWindow?
     presence.openWindow(frontmost: nil, activation: activation) {
       events.append("show")
@@ -205,40 +305,55 @@ enum AppPresenceAppProbe {
                 "a bench open ran \(events)")
   }
 
-  /// Reopening around ⌘W: during the pending switch back, and right after it.
+  /// Reopening around ⌘W: before the deferred close has run, and after it but before Orbit has
+  /// resigned active (still in ⌘-Tab).
   static func reopenRace() throws {
-    var applied: [NSApplication.ActivationPolicy] = []
-    var focused: [NSRunningApplication?] = []
-    let presence = AppPresence(apply: { applied.append($0) }, returnFocus: { focused.append($0) })
-    let other = NSWorkspace.shared.runningApplications.first {
-      $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
-    }
+    let fake = FakePresence()
+    let presence = fake.presence
+    let other = otherApp
 
     presence.willOpenWindow(frontmost: other)
     let first = makeWindow()
     presence.didOpenWindow(first)
-    // ⌘W, then reopen before the deferred switch back has run.
+    // ⌘W, then reopen before the deferred close has run.
     first.close()
     presence.willOpenWindow(frontmost: NSRunningApplication.current)
     let second = makeWindow()
     presence.didOpenWindow(second)
     spin()
-    try require(applied == [.regular], "reopening during the switch back applied \(applied.map(\.rawValue))")
-    try require(focused.isEmpty, "reopening during the switch back handed focus away")
+    try require(fake.applied == [.regular], "reopening during the close applied \(fake.applied.map(\.rawValue))")
+    try require(fake.focused.isEmpty, "reopening during the close handed focus away")
 
-    // Close for real, then reopen while Orbit is still frontmost (the hand-back is asynchronous):
-    // the next close must return to the same app, not forget it.
+    // Close, then reopen before resigning (Orbit is still frontmost: the hand-back is
+    // asynchronous): no flip at all, and the next close returns to the same app.
     second.close()
     spin()
-    try require(applied == [.regular, .accessory] && focused.count == 1 && focused[0] === other,
-                "closing after a reopen applied \(applied.map(\.rawValue)), focus \(focused)")
+    try require(fake.applied == [.regular] && presence.awaitingResign && fake.focused.count == 1 && fake.focused[0] === other,
+                "closing after a reopen applied \(fake.applied.map(\.rawValue)), focus \(fake.focused)")
     presence.willOpenWindow(frontmost: NSRunningApplication.current)
+    try require(!presence.awaitingResign, "a reopen before resigning left the switch to accessory pending")
     let third = makeWindow()
     presence.didOpenWindow(third)
+    presence.appDidResignActive()
+    try require(fake.applied == [.regular], "reopening before resigning flipped the policy: \(fake.applied.map(\.rawValue))")
     third.close()
     spin()
-    try require(focused.count == 2 && focused[1] === other,
-                "reopening right after ⌘W lost the app to return to: \(focused)")
+    try require(fake.focused.count == 2 && fake.focused[1] === other,
+                "reopening right after ⌘W lost the app to return to: \(fake.focused)")
+    presence.appDidResignActive()
+    try require(fake.applied == [.regular, .accessory], "the final close and resign applied \(fake.applied.map(\.rawValue))")
+
+    // Resign before the deferred close has run (⌘W, then ⌘-Tab at once): accessory, no hand-back.
+    fake.reset()
+    presence.willOpenWindow(frontmost: other)
+    let fourth = makeWindow()
+    presence.didOpenWindow(fourth)
+    fourth.close()
+    fake.active = false
+    presence.appDidResignActive()
+    spin()
+    try require(fake.applied == [.regular, .accessory] && fake.focused.isEmpty && !presence.awaitingResign,
+                "⌘W then an immediate switch applied \(fake.applied.map(\.rawValue)), focus \(fake.focused)")
   }
 
   static func mainMenu() throws {
@@ -276,9 +391,11 @@ enum AppPresenceAppProbe {
       try activationPolicy()
       try activationSequence()
       try openOrder()
+      try staysRegularWhileWindowExists()
+      try quitWhileOpen()
       try reopenRace()
       try mainMenu()
-      print("PASS AppPresenceAppProbe: status item, activation policy, activation sequence, open order, reopen races, main menu")
+      print("PASS AppPresenceAppProbe: status item, activation policy (close → resign → accessory), stays regular while a window exists (inactive, minimized), ⌘Q, activation sequence, open order, reopen races, main menu")
       exit(EXIT_SUCCESS)
     } catch {
       print("FAIL AppPresenceAppProbe: \(error)")

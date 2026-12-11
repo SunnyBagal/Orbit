@@ -1,47 +1,63 @@
 import AppKit
 
 /// While the Library is open Orbit is a regular app: Dock icon, its own menu bar, ⌘W and ⌘Q.
-/// When the last such window closes it goes back to menu-bar only (`.accessory`) and hands focus
-/// back to the app the user came from.
+/// It stays one for as long as an app window exists, minimized, behind other apps or not key.
+///
+/// Closing the last window hands focus back to the app the user came from, but Orbit only goes
+/// back to menu-bar only (`.accessory`) once it is no longer the active app: on resign-active
+/// after the close, or straight away if it wasn't active when the window closed. Switching the
+/// policy while Orbit is frontmost made it vanish from ⌘-Tab mid-switch, and the next open then
+/// had to re-add it, at the end of the switcher's order until it was activated (round 7).
 ///
 /// The notch panels never come through here: they are non-activating and never change the policy.
 @MainActor
 final class AppPresence {
   /// `apply` sets the activation policy (and the main menu that goes with it). `returnFocus` gets
   /// the app that was frontmost when the first window opened, once the last one has closed.
+  /// `isActive` says whether Orbit is the active app (`NSApp.isActive`).
   init(
     apply: @escaping (NSApplication.ActivationPolicy) -> Void,
-    returnFocus: @escaping (NSRunningApplication?) -> Void
+    returnFocus: @escaping (NSRunningApplication?) -> Void,
+    isActive: @escaping () -> Bool
   ) {
     self.apply = apply
     self.returnFocus = returnFocus
+    self.isActive = isActive
   }
 
   private let apply: (NSApplication.ActivationPolicy) -> Void
   private let returnFocus: (NSRunningApplication?) -> Void
+  private let isActive: () -> Bool
   private(set) var policy: NSApplication.ActivationPolicy = .accessory
   private var closeObservers: [ObjectIdentifier: NSObjectProtocol] = [:]
   private var previousApp: NSRunningApplication?
   /// The app focus was last handed back to. Reopening right after ⌘W can find Orbit still
   /// frontmost (the hand-back is asynchronous); the next close then returns there again.
   private var lastReturnedTo: NSRunningApplication?
+  /// The last window has closed while Orbit was active: still regular, until it resigns active.
+  private(set) var awaitingResign = false
 
   var openWindowCount: Int { closeObservers.count }
+
+  /// A window the user still has: on screen, or minimized to the Dock (which `isVisible` says isn't).
+  static func exists(_ window: NSWindow) -> Bool { window.isVisible || window.isMiniaturized }
 
   /// Call before showing an app window, so it opens frontmost with Orbit's menu bar.
   /// `frontmost` is the app the user is in now; focus goes back to it when Orbit is done.
   func willOpenWindow(frontmost: NSRunningApplication?) {
-    if policy != .regular, closeObservers.isEmpty {
+    if closeObservers.isEmpty, policy != .regular || awaitingResign {
       let isOrbit = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier
       previousApp = isOrbit || frontmost == nil ? lastReturnedTo : frontmost
     }
+    // Reopened before Orbit resigned active: it never left ⌘-Tab, so there is nothing to undo.
+    awaitingResign = false
     set(.regular)
   }
 
-  /// Call after showing it. A window that didn't open (`nil` or not visible) leaves Orbit as it was.
+  /// Call after showing it. A window that didn't open (`nil` or gone) leaves Orbit as it was.
   func didOpenWindow(_ window: NSWindow?) {
-    guard let window, window.isVisible else {
-      settle()
+    guard let window, Self.exists(window) else {
+      lastWindowClosed()
       return
     }
     let key = ObjectIdentifier(window)
@@ -66,22 +82,36 @@ final class AppPresence {
     activation?.bringForward(window)
   }
 
+  /// Call on `applicationDidResignActive`: the user is in another app now. If the last window has
+  /// closed, Orbit goes back to menu-bar only; this can't take focus from anyone.
+  func appDidResignActive() {
+    guard awaitingResign, closeObservers.isEmpty else { return }
+    awaitingResign = false
+    set(.accessory)
+  }
+
   private func windowWillClose(_ key: ObjectIdentifier) {
     if let observer = closeObservers.removeValue(forKey: key) {
       NotificationCenter.default.removeObserver(observer)
     }
-    // Let the close finish (key window, ordering) before the menu bar and Dock icon go away.
+    // Let the close finish (key window, ordering) before handing focus back.
     DispatchQueue.main.async { [weak self] in
-      MainActor.assumeIsolated { self?.settle() }
+      MainActor.assumeIsolated { self?.lastWindowClosed() }
     }
   }
 
-  private func settle() {
-    guard closeObservers.isEmpty, policy != .accessory else { return }
-    set(.accessory)
+  private func lastWindowClosed() {
+    guard closeObservers.isEmpty, policy != .accessory, !awaitingResign else { return }
     let previous = previousApp
     previousApp = nil
     lastReturnedTo = previous
+    guard isActive() else {
+      // Not frontmost (closed from behind another app): leaving ⌘-Tab now takes nothing away.
+      set(.accessory)
+      return
+    }
+    // Frontmost: hand focus back and stay regular until Orbit has resigned active.
+    awaitingResign = true
     returnFocus(previous)
   }
 
@@ -145,16 +175,16 @@ final class AppActivation {
   init(effects: Effects) { self.effects = effects }
 
   func bringForward(_ window: NSWindow?) {
-    guard let window, window.isVisible else { return }
+    guard let window, AppPresence.exists(window) else { return }
     generation += 1
     let request = generation
     effects.front(window, false)
     effects.after(0) { [weak self, weak window] in
-      guard let self, let window, request == generation, window.isVisible else { return }
+      guard let self, let window, request == generation, AppPresence.exists(window) else { return }
       effects.activate()
       effects.front(window, true)
       effects.after(Self.retryDelay) { [weak self, weak window] in
-        guard let self, let window, request == generation, window.isVisible else { return }
+        guard let self, let window, request == generation, AppPresence.exists(window) else { return }
         guard !effects.isActive() else {
           effects.log("library activation: active")
           return
