@@ -107,6 +107,14 @@ enum LibraryThemeContrastAppProbe {
     pairs.append(("accent on settings accent fill", c.accent, Ground(name: "settings accent fill", color: over(c.accentFill, settings.color))))
     // Round 4: the Where / Source URL value is accent-coloured link text in the details.
     pairs.append(("accent link text", c.accent, surface))
+    // Round 6: the details header's app + category badge, and the simple buttons' text (Plain Text,
+    // Save As, Export .txt, Reveal, Change) on their rest and pressed fills.
+    let badge = LibraryCategoryBadgeStyle.colors(c)
+    pairs.append(("category badge text", badge.text, Ground(name: "category badge", color: over(badge.fill, surface.color))))
+    let button = OrbitButton.simpleColors(theme.isLight ? .light : .dark)
+    for (index, fill) in button.fills.enumerated() {
+      pairs.append(("simple button text", button.text, Ground(name: index == 0 ? "simple button" : "simple button pressed", color: srgb(fill))))
+    }
     pairs.append(("success text", c.success, settings))
     pairs.append(("warning text", c.warning, settings))
     return pairs

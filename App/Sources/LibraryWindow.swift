@@ -245,6 +245,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   var previewPathBarGeometry: (bar: NSRect, parts: [NSRect], actionsMaxY: CGFloat)? {
     viewController?.previewPathBarGeometry
   }
+  /// The details title, its app + category badge and Show More (round 6), in the card's coordinates.
+  var previewHeaderGeometry: (title: NSRect, badge: NSRect, more: NSRect)? {
+    viewController?.previewHeaderGeometry
+  }
   /// What the feed reports when the pointer moves onto a row (nil: off the rows).
   func probeHoverRow(_ row: Int?) { viewController?.probeHoverRow(row) }
   func probePointer(atRow row: Int?, dx: CGFloat = 0) { viewController?.probePointer(atRow: row, dx: dx) }
@@ -1521,6 +1525,103 @@ private final class PreviewDetailRowView: NSView {
     valueLabel.frame = NSRect(x: w - valueW, y: floor((h - 16) / 2), width: valueW, height: 16)
     iconView.frame = NSRect(x: w - valueW - 18, y: floor((h - 14) / 2), width: 14, height: 14)
     separator.frame = NSRect(x: 0, y: h - 1, width: w, height: 1)
+  }
+}
+
+/// The details header's app + category chip (round 6). Its colours, shared with the contrast probe.
+enum LibraryCategoryBadgeStyle {
+  static func colors(_ c: LibraryColors) -> (fill: NSColor, border: NSColor, text: NSColor) {
+    (c.controlFill, c.border, c.subtleText)
+  }
+}
+
+/// Round 6: the source app's icon and the clip's category in the feed's small caps, as a quiet
+/// chip on the details title line. A click shows that category in the feed.
+private final class CategoryBadgeView: NSView {
+  private let iconView = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 3)
+  private let label = NSTextField(labelWithString: "")
+  private var hasIcon = false
+  var onPress: (() -> Void)?
+
+  private static let height: CGFloat = 20
+  private static let padding: CGFloat = 7
+  private static let iconSize: CGFloat = 12
+
+  override var isFlipped: Bool { true }
+  override var wantsUpdateLayer: Bool { true }
+
+  init() {
+    super.init(frame: .zero)
+    wantsLayer = true
+    layerContentsRedrawPolicy = .never
+    label.usesSingleLineMode = true
+    label.lineBreakMode = .byTruncatingTail
+    addSubview(iconView)
+    addSubview(label)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.button)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func updateLayer() {
+    let style = LibraryCategoryBadgeStyle.colors(LibraryTheme.current.colors)
+    layer?.backgroundColor = style.fill.cgColor
+    layer?.borderColor = style.border.cgColor
+    layer?.borderWidth = 1
+    layer?.cornerRadius = LibraryTokens.radii.small
+    layer?.cornerCurve = .continuous
+  }
+
+  func configure(category: LibraryCategory, appName: String?, appIcon: CGImage?) {
+    label.attributedStringValue = NSAttributedString(string: category.displayName.lowercased(), attributes: [
+      .font: librarySmallCapsFont(size: LibraryTokens.type.meta + 0.5, weight: .medium),
+      .foregroundColor: LibraryCategoryBadgeStyle.colors(LibraryTheme.current.colors).text,
+      .kern: 0.3,
+    ])
+    hasIcon = appIcon != nil
+    iconView.isHidden = !hasIcon
+    iconView.setImage(appIcon)
+    let source = appName.map { ", from \($0)" } ?? ""
+    setAccessibilityLabel("\(category.displayName)\(source). Show this category")
+    toolTip = "Show \(category.displayName) clips"
+    window?.invalidateCursorRects(for: self)
+    needsLayout = true
+  }
+
+  var fittingWidth: CGFloat {
+    ceil(Self.padding * 2 + (hasIcon ? Self.iconSize + 5 : 0) + label.attributedStringValue.size().width + 2)
+  }
+  static var fittingHeight: CGFloat { height }
+
+  override func layout() {
+    super.layout()
+    let h = bounds.height
+    iconView.frame = NSRect(x: Self.padding, y: floor((h - Self.iconSize) / 2), width: Self.iconSize, height: Self.iconSize)
+    let x = Self.padding + (hasIcon ? Self.iconSize + 5 : 0)
+    label.frame = NSRect(x: x, y: floor((h - 15) / 2), width: max(0, bounds.width - x - Self.padding + 2), height: 15)
+  }
+
+  override func resetCursorRects() {
+    if onPress != nil { addCursorRect(bounds, cursor: .pointingHand) }
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    guard let onPress else { return false }
+    onPress()
+    return true
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    if onPress == nil { super.mouseDown(with: event) }
+  }
+
+  override func mouseUp(with event: NSEvent) {
+    guard let onPress, bounds.contains(convert(event.locationInWindow, from: nil)) else {
+      super.mouseUp(with: event)
+      return
+    }
+    onPress()
   }
 }
 
@@ -2885,6 +2986,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let previewDetails = FlippedLayerView()
   private let detailsDivider = FlippedLayerView(fill: LibraryPalette.border)
   private let detailsNameLabel = NSTextField(labelWithString: "")
+  private let detailsBadge = CategoryBadgeView()
   private let detailsKindLabel = NSTextField(labelWithString: "")
   private let detailsHeading = NSTextField(labelWithString: "Information")
   private let detailsMoreBtn = OrbitPillButton(title: "Show More", fontSize: 11.5, weight: .medium, textColor: LibraryPalette.accent, fill: .clear, cornerRadius: LibraryTokens.radii.small, horizontalPadding: 5)
@@ -2931,6 +3033,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let actions = [copyPreviewBtn, plainTextBtn, primarySaveBtn, saveAsBtn].filter { !$0.isHidden }
     let actionsMaxY = actions.map { previewDetails.convert($0.frame, to: previewCard).maxY }.max() ?? 0
     return (pathBar.isHidden ? .zero : pathBar.frame, parts, actionsMaxY)
+  }
+  /// The details header (round 6): the title, the app + category badge and Show More, in the
+  /// preview card's coordinates.
+  var previewHeaderGeometry: (title: NSRect, badge: NSRect, more: NSRect) {
+    let convert = { (v: NSView) in self.previewDetails.convert(v.frame, to: self.previewCard) }
+    return (convert(detailsNameLabel), detailsBadge.isHidden ? .zero : convert(detailsBadge), convert(detailsMoreBtn))
   }
   func probeHoverRow(_ row: Int?) { handleFeedHover(row) }
   /// Probes: the pointer at the middle of a feed row (window coordinates), or nil.
@@ -3245,6 +3353,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       previewDetails.addSubview(label)
     }
     detailsHeading.setAccessibilityRole(.staticText)
+    previewDetails.addSubview(detailsBadge)
     detailsMoreBtn.onPress = { [weak self] in
       guard let self else { return }
       self.detailsExpanded.toggle()
@@ -3854,6 +3963,11 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     // Like a file name, without repeating the content shown right above it.
     let noun = isImage ? "Image" : "Text"
     detailsNameLabel.stringValue = item.sourceApp.map { "\(noun) from \(model.appDisplayName(for: $0))" } ?? noun
+    detailsBadge.configure(category: category, appName: item.sourceApp.map { model.appDisplayName(for: $0) },
+                           appIcon: item.sourceApp.flatMap { model.appInfos[$0]?.icon })
+    detailsBadge.onPress = { [weak self] in
+      self?.model.selectScope(category == .images ? .images : .category(category))
+    }
     let kind = isImage ? (facts?.formatName ?? "Image") : category.displayName
     detailsKindLabel.stringValue = ([kind] + [size].compactMap { $0 }).joined(separator: " · ")
 
@@ -4163,7 +4277,11 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     detailsDivider.frame = NSRect(x: pad, y: detailsY, width: contentW, height: 1)
     previewDetails.frame = NSRect(x: 0, y: detailsY, width: pw, height: detailsH)
 
-    detailsNameLabel.frame = NSRect(x: pad, y: 12, width: contentW, height: 18)
+    // Round 6: the badge sits at the title line's right, above Show More; the title truncates first.
+    let badgeW = min(detailsBadge.fittingWidth, floor(contentW * 0.6))
+    let badgeH = CategoryBadgeView.fittingHeight
+    detailsBadge.frame = NSRect(x: pw - pad - badgeW, y: 12 + floor((18 - badgeH) / 2), width: badgeW, height: badgeH)
+    detailsNameLabel.frame = NSRect(x: pad, y: 12, width: max(40, contentW - badgeW - 10), height: 18)
     detailsKindLabel.frame = NSRect(x: pad, y: 32, width: contentW, height: 16)
     let headingY: CGFloat = 60
     let moreW = ceil(detailsMoreBtn.fittingWidth)
