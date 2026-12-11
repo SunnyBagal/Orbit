@@ -70,16 +70,9 @@ final class CaptureService {
         } else {
           outcome = try store.ingest(snapshot, polled: polled)
         }
-        // Why a copy was not stored: the reason (and, for app rules, the app's bundle ID), never
-        // content. Persisted at notice level so a silent capture stop can be diagnosed later.
-        if case .skipped(let reason)? = outcome {
-          switch reason {
-          case .ignoredApp:
-            let app = polled.context.frontmostAppBundleID ?? "unknown"
-            captureLog.notice("skipped reason=ignoredApp app=\(app, privacy: .public)")
-          default:
-            captureLog.notice("skipped reason=\(reason.rawValue, privacy: .public)")
-          }
+        // Persisted at notice level so a silent capture stop can be diagnosed later.
+        if let notice = CaptureService.skipNotice(for: outcome) {
+          captureLog.notice("\(notice, privacy: .public)")
         }
         if PasteboardReadTimingPolicy.shouldLog(outcome: outcome),
            let live = snapshot as? LivePasteboardSnapshot {
@@ -93,6 +86,14 @@ final class CaptureService {
     )
     lastChangeCount = NSPasteboard.general.changeCount
     wireCoordinator()
+  }
+
+  /// The public notice for a copy that wasn't stored: the reason only. Never content, and no app
+  /// bundle ID: the frontmost app isn't necessarily the one an app rule matched (the source
+  /// marker wins), and which apps the user works in isn't Orbit's to log.
+  nonisolated static func skipNotice(for outcome: IngestOutcome?) -> String? {
+    guard case .skipped(let reason)? = outcome else { return nil }
+    return "skipped reason=\(reason.rawValue)"
   }
 
   func start() {
