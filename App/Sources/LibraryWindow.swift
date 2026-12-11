@@ -2846,7 +2846,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let libraryContainer = FlippedLayerView()
   private let headingLabel = NSTextField(labelWithString: "All Clips")
   private let statsLabel = NSTextField(labelWithString: "")
-  private let exportViewBtn = OrbitPillButton(title: "Export .txt", symbol: "square.and.arrow.up", textColor: LibraryPalette.subtleText, fill: LibraryPalette.cardElevated, iconSize: 12, horizontalPadding: 12)
+  // Round 5 buttons (the owner's picks, `OrbitButtons.swift`): Copy is the noise button (primary),
+  // Save the hover-border button, Reveal and Change… stateful, and the rest the simple style.
+  private static var buttonPalette: OrbitButton.Palette { LibraryTheme.current.isLight ? .light : .dark }
+  private let exportViewBtn = OrbitButton(title: "Export .txt", symbol: "square.and.arrow.up", kind: .simple, palette: OrbitLibraryViewController.buttonPalette)
   private let bannerView = FlippedLayerView(fill: LibraryPalette.floatingPill, border: LibraryPalette.borderStrong, borderWidth: 1, cornerRadius: LibraryTokens.radii.control + 2)
   private let bannerIcon = NSImageView()
   private let bannerText = NSTextField(labelWithString: "")
@@ -2894,16 +2897,19 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private static let collapsedDetailRows = 4
   /// Collapsed rows for the shown clip: four, plus Where / Source URL when it has one.
   private var collapsedRowLimit = 4
-  private let copyPreviewBtn = OrbitPillButton(title: "Copy", symbol: "doc.on.doc", fontSize: 11, weight: .semibold, textColor: LibraryPalette.accent, fill: .clear, iconSize: 15, horizontalPadding: 8)
-  private let plainTextBtn = OrbitPillButton(title: "Plain Text", symbol: "textformat", fontSize: 11, textColor: LibraryPalette.subtleText, fill: .clear, iconSize: 15, horizontalPadding: 8)
-  private let primarySaveBtn = OrbitPillButton(title: "Save .txt", symbol: "lock.doc", fontSize: 11, textColor: LibraryPalette.subtleText, fill: .clear, iconSize: 15, horizontalPadding: 8)
-  private let saveAsBtn = OrbitPillButton(title: "Save As…", symbol: "square.and.pencil", fontSize: 11, textColor: LibraryPalette.subtleText, fill: .clear, iconSize: 15, horizontalPadding: 8)
+  private let copyPreviewBtn = OrbitButton(title: "Copy", symbol: "doc.on.doc", kind: .noise, palette: OrbitLibraryViewController.buttonPalette)
+  private let plainTextBtn = OrbitButton(title: "Plain Text", kind: .simple, palette: OrbitLibraryViewController.buttonPalette)
+  private let primarySaveBtn = OrbitButton(title: "Save .txt", symbol: "square.and.arrow.down", kind: .hoverBorder, palette: OrbitLibraryViewController.buttonPalette)
+  private let saveAsBtn = OrbitButton(title: "Save As…", kind: .simple, palette: OrbitLibraryViewController.buttonPalette)
+  /// Target/action boxes for the `OrbitButton`s, and their short "Copied" / "Saved" title swaps.
+  private var buttonActions: [MenuActionBox] = []
+  private var titleFlashTasks: [ObjectIdentifier: (original: String, task: Task<Void, Never>)] = [:]
   /// Round 5: the save folder for the selected clip's kind, one line at the top-left of the pane.
   private let pathBar = FlippedLayerView()
   private let folderIcon = NSImageView()
   private let folderPathLabel = NSTextField(labelWithString: "")
-  private let folderChangeBtn = OrbitPillButton(title: "Change…", fontSize: 11, textColor: LibraryPalette.accent, fill: .clear, cornerRadius: LibraryTokens.radii.small, horizontalPadding: 8)
-  private let folderRevealBtn = OrbitPillButton(title: "Reveal", fontSize: 11, textColor: LibraryPalette.subtleText, fill: .clear, cornerRadius: LibraryTokens.radii.small, horizontalPadding: 8)
+  private let folderChangeBtn = OrbitButton(title: "Change…", kind: .stateful, palette: OrbitLibraryViewController.buttonPalette)
+  private let folderRevealBtn = OrbitButton(title: "Reveal", kind: .stateful, palette: OrbitLibraryViewController.buttonPalette)
 
   // Empty preview
   private let previewEmptyView = FlippedLayerView()
@@ -3086,11 +3092,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     libraryContainer.addSubview(statsLabel)
 
     exportViewBtn.toolTip = "Export the text clips in this view to one private .txt file"
-    exportViewBtn.onPress = { [weak self] in
+    reserveWidth(exportViewBtn, for: ["Exported"])
+    onPress(exportViewBtn) { [weak self] in
       guard let self else { return }
       Task {
         if await self.model.exportCurrentViewToSecureText() != nil {
-          self.exportViewBtn.flashSuccess(title: "Exported")
+          self.flashTitle(self.exportViewBtn, "Exported")
         }
       }
     }
@@ -3255,34 +3262,38 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     previewDetails.addSubview(detailsRowsScroll)
 
     copyPreviewBtn.toolTip = "Copy to the clipboard (Return)"
-    copyPreviewBtn.onPress = { [weak self] in
+    onPress(copyPreviewBtn) { [weak self] in
       guard let self, let item = self.model.selectedItem else { return }
-      self.copyPreviewBtn.flashSuccess(title: "Copied")
+      self.flashTitle(self.copyPreviewBtn, "Copied")
       self.model.copy(item)
     }
     plainTextBtn.toolTip = "Copy without formatting"
-    plainTextBtn.onPress = { [weak self] in
+    onPress(plainTextBtn) { [weak self] in
       guard let self, let item = self.model.selectedItem else { return }
-      self.plainTextBtn.flashSuccess(title: "Copied")
+      self.flashTitle(self.plainTextBtn, "Copied")
       self.model.copy(item, plainText: true)
     }
-    primarySaveBtn.onPress = { [weak self] in
+    onPress(primarySaveBtn) { [weak self] in
       guard let self, let item = self.model.selectedItem else { return }
       Task {
         let saved: URL? = item.panel == .images
           ? await self.model.saveImageToFolder(item)
           : await self.model.saveTextToSecureFolder(item)
         if saved != nil {
-          self.primarySaveBtn.flashSuccess(title: "Saved")
+          self.flashTitle(self.primarySaveBtn, "Saved")
         }
       }
     }
-    saveAsBtn.onPress = { [weak self] in
+    saveAsBtn.toolTip = "Choose where to save it"
+    onPress(saveAsBtn) { [weak self] in
       guard let self, let item = self.model.selectedItem else { return }
       if item.panel == .images { self.model.saveImageAs(item) } else { self.model.saveTextAs(item) }
     }
+    // Widths fixed for every title a button shows, so a title swap never moves the row.
+    reserveWidth(copyPreviewBtn, for: ["Copied"])
+    reserveWidth(plainTextBtn, for: ["Copied"])
+    reserveWidth(primarySaveBtn, for: ["Save Image", "Saved"])
     for b in [copyPreviewBtn, plainTextBtn, primarySaveBtn, saveAsBtn] {
-      b.isStacked = true
       previewDetails.addSubview(b)
     }
 
@@ -3293,19 +3304,32 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     folderPathLabel.usesSingleLineMode = true
     folderPathLabel.lineBreakMode = .byTruncatingMiddle
     folderChangeBtn.toolTip = "Choose the folder this kind of clip saves to"
-    folderChangeBtn.onPress = { [weak self] in
+    // Stateful: the spinner runs while the folder chooser is open; the check shows only when a
+    // folder was picked (cancel shows nothing).
+    onPress(folderChangeBtn) { [weak self] in
       guard let self else { return }
-      self.model.chooseFolder(isImages: self.model.selectedItem?.panel == .images)
+      let isImages = self.model.selectedItem?.panel == .images
+      self.folderChangeBtn.run { [weak self] in
+        // Let the spinner's first frame commit before the modal chooser takes the run loop.
+        try? await Task.sleep(for: .milliseconds(60))
+        guard let self else { return false }
+        return self.model.chooseFolder(isImages: isImages)
+      }
     }
     folderRevealBtn.toolTip = "Show the folder in Finder"
-    folderRevealBtn.onPress = { [weak self] in
+    onPress(folderRevealBtn) { [weak self] in
       guard let self else { return }
       let isImages = self.model.selectedItem?.panel == .images
       let url = isImages
         ? self.model.settings.resolvedImageExportDirectory
         : ClipboardExporter.ownedSecureDirectory(for: self.model.settings.resolvedSecureTextExportDirectory)
-      self.model.revealInFinder(url)
+      self.folderRevealBtn.run { [weak self] in
+        self?.model.revealInFinder(url)
+        return self != nil
+      }
     }
+    // The path bar is compact: no 120 pt stateful minimum.
+    for b in [folderRevealBtn, folderChangeBtn] { b.minWidth = 0 }
     for v in [folderIcon, folderPathLabel, folderRevealBtn, folderChangeBtn] as [NSView] { pathBar.addSubview(v) }
     previewCard.addSubview(pathBar)
 
@@ -3346,6 +3370,42 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   override func viewDidLayout() {
     super.viewDidLayout()
     layoutAll()
+  }
+
+  private func onPress(_ button: OrbitButton, _ block: @escaping () -> Void) {
+    let box = MenuActionBox(block)
+    buttonActions.append(box)
+    button.target = box
+    button.action = #selector(MenuActionBox.invoke)
+  }
+
+  /// Sizes a button for the widest of its titles, so swapping titles never changes the layout.
+  private func reserveWidth(_ button: OrbitButton, for titles: [String]) {
+    let original = button.title
+    var width = button.intrinsicContentSize.width
+    for title in titles {
+      button.title = title
+      width = max(width, button.intrinsicContentSize.width)
+    }
+    button.title = original
+    button.minWidth = width
+  }
+
+  /// Shows a short confirmation title ("Copied", "Saved") for 1.15 s, then the button's own.
+  private func flashTitle(_ button: OrbitButton, _ title: String) {
+    let key = ObjectIdentifier(button)
+    // A flash during a flash keeps the button's own title to restore, never the flash title.
+    let restore = titleFlashTasks[key]?.original ?? button.title
+    titleFlashTasks[key]?.task.cancel()
+    button.title = title
+    let task = Task { [weak self, weak button] in
+      try? await Task.sleep(for: .milliseconds(1_150))
+      guard !Task.isCancelled, let self, let button else { return }
+      self.titleFlashTasks[key] = nil
+      button.title = restore
+      if button === self.primarySaveBtn { self.syncPreviewPane() }
+    }
+    titleFlashTasks[key] = (restore, task)
   }
 
   private func handleModelChange(_ kind: LibraryViewModel.ChangeKind) {
@@ -3741,10 +3801,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     syncDetails(item: item, category: category, isImage: isImage)
 
-    primarySaveBtn.setTitleText(
-      isImage ? "Save Image" : "Save .txt",
-      symbol: isImage ? "square.and.arrow.down" : "lock.doc"
-    )
+    let saveTitle = isImage ? "Save Image" : "Save .txt"
+    if titleFlashTasks[ObjectIdentifier(primarySaveBtn)] == nil, primarySaveBtn.title != saveTitle {
+      primarySaveBtn.title = saveTitle
+    }
     primarySaveBtn.toolTip = isImage ? "Save to your images folder" : "Save to a private .txt in your secure folder"
     plainTextBtn.isHidden = isImage
 
@@ -3980,8 +4040,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let lw = libraryContainer.bounds.width
     let lh = libraryContainer.bounds.height
 
-    let exportW = max(100, ceil(exportViewBtn.fittingWidth))
-    exportViewBtn.frame = NSRect(x: max(0, lw - exportW), y: 2, width: exportW, height: 28)
+    let exportSize = exportViewBtn.intrinsicContentSize
+    let exportW = ceil(exportSize.width)
+    exportViewBtn.frame = NSRect(x: max(0, lw - exportW), y: 0, width: exportW, height: exportSize.height)
     headingLabel.frame = NSRect(x: 0, y: 0, width: max(120, lw - exportW - 16), height: 28)
     statsLabel.frame = NSRect(x: 0, y: 32, width: max(120, lw - exportW - 16), height: 16)
 
@@ -4060,15 +4121,18 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let gap: CGFloat = 12
     let rowH = Self.detailRowHeight
     // Round 5: the save-folder path bar sits at the top-left; the content starts under it.
-    let pathBarH: CGFloat = 26
-    let top: CGFloat = 12 + pathBarH + 8
+    let pathBarH: CGFloat = 32
+    let top: CGFloat = 10 + pathBarH + 8
     let detailsHeadH: CGFloat = 12 + 18 + 2 + 16 + 12 + 18 + 4
-    let detailsFootH: CGFloat = 8 + 44 + 12
+    let contentW = max(40, pw - pad * 2)
+    let actionRows = actionButtonRows(width: contentW)
+    let actionsH = actionRows.map { row in row.map { $0.intrinsicContentSize.height }.max() ?? 0 }.reduce(0, +)
+      + Self.actionRowGap * CGFloat(max(0, actionRows.count - 1))
+    let detailsFootH: CGFloat = 8 + actionsH + 12
     let detailsMinH = detailsHeadH + detailsFootH + rowH * 2
     // The standard third always shows the collapsed Information rows whole.
     let collapsedRowsH = rowH * CGFloat(min(max(detailsRowCount, 2), collapsedRowLimit))
     let standardDetailsH = max(floor(ph / 3), detailsHeadH + detailsFootH + collapsedRowsH + 4)
-    let contentW = max(40, pw - pad * 2)
     let standardAreaH = max(80, ph - top - gap - standardDetailsH)
     let naturalH = previewContentHeight(width: contentW, maxHeight: .greatestFiniteMagnitude)
     let isLarge = naturalH > standardAreaH
@@ -4077,7 +4141,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let contentH = min(naturalH, areaH)
     // Short content sits in the middle of its area, not glued to the top.
     let contentRect = NSRect(x: pad, y: top + floor((areaH - contentH) / 2), width: contentW, height: contentH)
-    layoutPathBar(NSRect(x: pad, y: 12, width: contentW, height: pathBarH))
+    layoutPathBar(NSRect(x: pad, y: 10, width: contentW, height: pathBarH))
     let rowsH = max(0, detailsH - detailsHeadH - detailsFootH)
 
     // Text: a sheet sized to the text (short text stays compact; long text takes the space).
@@ -4117,29 +4181,48 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       row.frame = NSRect(x: 0, y: CGFloat(index) * rowH, width: docW, height: rowH)
     }
 
-    // The actions row (the save folder moved to the path bar at the top, round 5).
-    let actionsY = detailsH - detailsFootH + 8
-    let buttons = [copyPreviewBtn, plainTextBtn, primarySaveBtn, saveAsBtn].filter { !$0.isHidden }
-    let buttonGap: CGFloat = 4
-    var widths = buttons.map { max(66, ceil($0.fittingWidth)) }
-    let total = widths.reduce(0, +) + buttonGap * CGFloat(max(0, buttons.count - 1))
-    if total > contentW {
-      let each = floor((contentW - buttonGap * CGFloat(max(0, buttons.count - 1))) / CGFloat(max(1, buttons.count)))
-      widths = widths.map { _ in each }
-    }
-    var x = floor((pw - min(total, contentW)) / 2)
-    for (button, width) in zip(buttons, widths) {
-      button.frame = NSRect(x: x, y: actionsY, width: width, height: 44)
-      x += width + buttonGap
+    // The actions (the save folder moved to the path bar at the top, round 5): Copy, the noise
+    // button, leads as the primary action; each row is centred on the pane.
+    var y = detailsH - detailsFootH + 8
+    for row in actionRows {
+      let rowH = row.map { $0.intrinsicContentSize.height }.max() ?? 0
+      let widths = row.map { ceil($0.intrinsicContentSize.width) }
+      let total = widths.reduce(0, +) + Self.actionButtonGap * CGFloat(max(0, row.count - 1))
+      var x = floor((pw - total) / 2)
+      for (button, width) in zip(row, widths) {
+        let h = button.intrinsicContentSize.height
+        button.frame = NSRect(x: x, y: y + floor((rowH - h) / 2), width: width, height: h)
+        x += width + Self.actionButtonGap
+      }
+      y += rowH + Self.actionRowGap
     }
   }
+
+  private static let actionButtonGap: CGFloat = 8
+  private static let actionRowGap: CGFloat = 6
+
+  /// One row when everything fits; otherwise Copy and Save first, then the simple buttons.
+  private func actionButtonRows(width: CGFloat) -> [[OrbitButton]] {
+    let all = [copyPreviewBtn, primarySaveBtn, plainTextBtn, saveAsBtn].filter { !$0.isHidden }
+    func rowWidth(_ row: [OrbitButton]) -> CGFloat {
+      row.map { ceil($0.intrinsicContentSize.width) }.reduce(0, +) + actionButtonGapTotal(row.count)
+    }
+    if rowWidth(all) <= width { return [all] }
+    let first = all.filter { $0 === copyPreviewBtn || $0 === primarySaveBtn }
+    let rest = all.filter { $0 !== copyPreviewBtn && $0 !== primarySaveBtn }
+    return [first, rest].filter { !$0.isEmpty }
+  }
+
+  private func actionButtonGapTotal(_ count: Int) -> CGFloat { Self.actionButtonGap * CGFloat(max(0, count - 1)) }
 
   /// Icon, abbreviated folder (middle-truncated; full path in the tooltip), then Reveal and Change….
   private func layoutPathBar(_ frame: NSRect) {
     pathBar.frame = frame
     let h = frame.height
-    let revealW = max(52, ceil(folderRevealBtn.fittingWidth))
-    let changeW = max(64, ceil(folderChangeBtn.fittingWidth))
+    let revealSize = folderRevealBtn.intrinsicContentSize
+    let changeSize = folderChangeBtn.intrinsicContentSize
+    let revealW = ceil(revealSize.width)
+    let changeW = ceil(changeSize.width)
     let iconW: CGFloat = 14
     let buttonsW = revealW + 4 + changeW
     let pathW = min(ceil(folderPathLabel.attributedStringValue.size().width) + 4,
@@ -4147,9 +4230,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     folderIcon.frame = NSRect(x: 0, y: floor((h - iconW) / 2), width: iconW, height: iconW)
     folderPathLabel.frame = NSRect(x: iconW + 6, y: floor((h - 16) / 2), width: pathW, height: 16)
     var x = folderPathLabel.frame.maxX + 8
-    folderRevealBtn.frame = NSRect(x: x, y: floor((h - 24) / 2), width: revealW, height: 24)
+    folderRevealBtn.frame = NSRect(x: x, y: floor((h - revealSize.height) / 2), width: revealW, height: revealSize.height)
     x += revealW + 4
-    folderChangeBtn.frame = NSRect(x: x, y: floor((h - 24) / 2), width: changeW, height: 24)
+    folderChangeBtn.frame = NSRect(x: x, y: floor((h - changeSize.height) / 2), width: changeW, height: changeSize.height)
   }
 
   /// The height the shown content wants (Finder sizes its preview to the file).
@@ -4505,9 +4588,16 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     feedTable.enumerateAvailableRowViews { rowView, _ in
       (rowView.view(atColumn: 0) as? FeedClipCellView)?.clearResources()
     }
-    for button in [exportViewBtn, primarySaveBtn, saveAsBtn, copyPreviewBtn, plainTextBtn, bannerRevealBtn, searchClearBtn, folderChangeBtn, folderRevealBtn] {
+    for button in [bannerRevealBtn, searchClearBtn] {
       button.cancelFeedback()
     }
+    titleFlashTasks.values.forEach { $0.task.cancel() }
+    titleFlashTasks.removeAll()
+    for button in [exportViewBtn, primarySaveBtn, saveAsBtn, copyPreviewBtn, plainTextBtn, folderChangeBtn, folderRevealBtn] {
+      button.target = nil
+      button.action = nil
+    }
+    buttonActions.removeAll()
     feedRows.removeAll()
     backdrop.removeFromSuperview()
     previewImageView.onNeedsResolution = nil

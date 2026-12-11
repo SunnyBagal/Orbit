@@ -151,6 +151,9 @@ final class OrbitButton: NSButton {
 
   override func layout() {
     super.layout()
+    // The caption layer draws the title. NSButton also lays out its own title label as a
+    // subview; it shows through, offset, beside a symbol or after a title change. Keep it hidden.
+    for case let label as NSTextField in subviews where !label.isHidden { label.isHidden = true }
     withoutLayerActions {
       let size = bounds.size
       body.bounds = CGRect(origin: .zero, size: size)
