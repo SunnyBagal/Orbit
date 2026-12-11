@@ -11,6 +11,9 @@ import ClipCoreTestSupport
 /// - Gentle hover: a hovered row is previewed only after the pointer rests on it, and resting on
 ///   another row ends a click lock (round 3; `LibraryHoverIntentAppProbe` covers the rest).
 /// - Aim geometry: moving toward the preview pane is recognised, other moves are not.
+/// - Round 6: Reveal and Change keep the same frames in the pane's top-right corner across a text
+///   clip, an image clip, a long and a short save path and a scrolled preview; the app + category
+///   badge sits right of the details title, above Show More.
 @main
 @MainActor
 enum LibraryPreviewPaneAppProbe {
@@ -22,7 +25,7 @@ enum LibraryPreviewPaneAppProbe {
     do {
       try verifyAim()
       try await verify()
-      print("Library preview pane: two-thirds/one-third layout, large-content split, gentle hover and aim geometry passed.")
+      print("Library preview pane: two-thirds/one-third layout, large-content split, fixed Reveal/Change, header badge, gentle hover and aim geometry passed.")
     } catch {
       print("Library preview pane probe failed: \(error)")
       exit(1)
@@ -107,11 +110,36 @@ enum LibraryPreviewPaneAppProbe {
       try require(g.content.maxY <= g.details.minY - 11, "Content runs into the details: content \(g.content), details \(g.details)")
       try require(abs(g.textWidth - g.textScrollWidth) <= 1, "Text width drifted from its scroll view (issue 220)")
       try requirePathBar(g.content, card)
+      try requireFixedCornerButtons(card, "\(item.panel)")
+      try requireBadge()
       return (g.content, g.details, card)
     }
 
-    /// Round 5: one line at the top-left of the pane: icon, folder, then Reveal and Change… to its
-    /// right, in that order, all on the line and above the content; nothing under the actions.
+    /// Round 6: Reveal and Change sit at one fixed spot in the pane's top-right corner.
+    var cornerButtons: [NSRect]?
+    func requireFixedCornerButtons(_ card: NSRect, _ what: String) throws {
+      let parts = try requireValue(controller.previewPathBarGeometry, "No path bar").parts
+      let buttons = Array(parts.suffix(2))
+      try require(abs(buttons[1].maxX - (card.width - 16)) <= 0.5 && buttons[0].minY <= 16,
+                  "\(what): Change is not anchored to the pane's top-right corner: \(buttons[1]) in \(card)")
+      if let cornerButtons {
+        try require(buttons == cornerButtons, "\(what): Reveal/Change moved: \(cornerButtons) → \(buttons)")
+      } else {
+        cornerButtons = buttons
+      }
+    }
+    /// Round 6: the badge is on the title line's right, the title ends before it, Show More is under it.
+    func requireBadge() throws {
+      let h = try requireValue(controller.previewHeaderGeometry, "No details header")
+      try require(h.badge.width > 0 && h.badge.height > 0, "No app + category badge in the details header")
+      try require(h.title.maxX <= h.badge.minX - 4, "The details title runs into the badge: \(h.title), \(h.badge)")
+      try require(abs(h.title.midY - h.badge.midY) <= 2, "The badge is not on the title line: \(h.title), \(h.badge)")
+      try require(h.badge.maxY <= h.more.minY && abs(h.badge.maxX - h.more.maxX) <= 6,
+                  "The badge is not above Show More at the right: \(h.badge), \(h.more)")
+    }
+
+    /// Round 5: one line at the top of the pane: icon, folder, then Reveal and Change to its right,
+    /// in that order, all on the line and above the content; nothing under the actions.
     func requirePathBar(_ content: NSRect, _ card: NSRect) throws {
       let p = try requireValue(controller.previewPathBarGeometry, "No path bar")
       try require(p.bar.width > 0 && p.bar.minY <= 16 && p.bar.minX <= 17, "Path bar is not at the top-left: \(p.bar)")
@@ -158,6 +186,25 @@ enum LibraryPreviewPaneAppProbe {
     let longG = try await show(long)
     try require(longG.content.height > shortG.content.height * 3, "Long text did not grow to use the space: \(longG.content)")
     try requireLarge(longG, "Long text")
+
+    // Round 6: scrolling the preview doesn't move the corner buttons.
+    let textScroll = try requireValue(controller.previewTextScrollView, "No text preview scroll view")
+    textScroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, (textScroll.documentView?.frame.height ?? 0) - textScroll.contentSize.height)))
+    textScroll.reflectScrolledClipView(textScroll.contentView)
+    try require(textScroll.contentView.bounds.minY > 100, "The long text preview did not scroll")
+    window.contentView?.layoutSubtreeIfNeeded()
+    try requireFixedCornerButtons(longG.card, "Scrolled long text")
+
+    // Round 6: a long save path truncates before the buttons and moves nothing; a short one neither.
+    settings.values.imageExportDirectory = "/Users/example/Documents/Clients/Northwind Traders/Quarterly Reports/2026/Exports/Images/Screenshots/Archive"
+    _ = try await show(tall)
+    let longPath = try requireValue(controller.previewPathBarGeometry, "No path bar").parts[1]
+    settings.values.imageExportDirectory = "/tmp/o"
+    _ = try await show(wide)
+    let shortPath = try requireValue(controller.previewPathBarGeometry, "No path bar").parts[1]
+    try require(longPath.width > shortPath.width * 3, "The path label did not follow the path's length: \(longPath) vs \(shortPath)")
+    try require(longPath.maxX <= cornerButtons![0].minX - 8, "The long path reaches the buttons: \(longPath), \(cornerButtons!)")
+    _ = try await show(long)
 
     // Gentle hover. `long` was just chosen by "click" (bench select locks it); resting on another
     // row ends the lock (round 3), but only after the rest.
