@@ -59,7 +59,6 @@ struct LibraryTypeScale: Sendable {
 struct LibraryMetrics: Sendable {
   let textRowHeight: CGFloat
   let imageRowHeight: CGFloat
-  let headerRowHeight: CGFloat
   let sidebarRowHeight: CGFloat
   let thumbSize: CGSize
   /// Right gutter reserved in scroll views so an overlay scroller never covers content.
@@ -130,7 +129,8 @@ struct LibraryTheme: @unchecked Sendable {
   let type: LibraryTypeScale
   let metrics: LibraryMetrics
   let backdrop: LibraryBackdropStyle
-  /// A 2 pt accent bar marks the selected sidebar row and feed row.
+  /// The selected feed row and sidebar row carry an accent band down their whole left side,
+  /// clipped by the row's own rounded shape (round 5: every design uses it).
   let showsSelectionBar: Bool
 
   var appearance: NSAppearance? { NSAppearance(named: isLight ? .aqua : .darkAqua) }
@@ -242,7 +242,7 @@ struct LibraryTheme: @unchecked Sendable {
       radii: LibraryRadii(panel: 10, row: 7, control: 6, small: 4),
       type: LibraryTypeScale(title: 22, body: 13, preview: 14, code: 13, meta: 11, caps: 10.5, capsTracking: 0.8),
       metrics: LibraryMetrics(
-        textRowHeight: 56, imageRowHeight: 72, headerRowHeight: 30, sidebarRowHeight: 32,
+        textRowHeight: 56, imageRowHeight: 72, sidebarRowHeight: 32,
         thumbSize: CGSize(width: 64, height: 44), scrollerGutter: 12
       ),
       backdrop: .orbit,
@@ -289,11 +289,11 @@ struct LibraryTheme: @unchecked Sendable {
       radii: LibraryRadii(panel: 8, row: 6, control: 6, small: 4),
       type: LibraryTypeScale(title: 22, body: 13, preview: 14, code: 13, meta: 11, caps: 10.5, capsTracking: 0.9),
       metrics: LibraryMetrics(
-        textRowHeight: 58, imageRowHeight: 74, headerRowHeight: 30, sidebarRowHeight: 32,
+        textRowHeight: 58, imageRowHeight: 74, sidebarRowHeight: 32,
         thumbSize: CGSize(width: 64, height: 44), scrollerGutter: 12
       ),
       backdrop: .lightField,
-      showsSelectionBar: false
+      showsSelectionBar: true
     )
   }()
 
@@ -336,7 +336,7 @@ struct LibraryTheme: @unchecked Sendable {
       radii: LibraryRadii(panel: 6, row: 5, control: 5, small: 3),
       type: LibraryTypeScale(title: 20, body: 12.5, preview: 13.5, code: 12.5, meta: 11, caps: 10, capsTracking: 0.9),
       metrics: LibraryMetrics(
-        textRowHeight: 48, imageRowHeight: 64, headerRowHeight: 26, sidebarRowHeight: 30,
+        textRowHeight: 48, imageRowHeight: 64, sidebarRowHeight: 30,
         thumbSize: CGSize(width: 56, height: 40), scrollerGutter: 12
       ),
       backdrop: .dotMatrix,

@@ -106,14 +106,32 @@ enum LibraryPreviewPaneAppProbe {
       try require(abs(g.details.maxY - card.height) <= 1, "Details are not anchored to the bottom: \(g.details) in \(card)")
       try require(g.content.maxY <= g.details.minY - 11, "Content runs into the details: content \(g.content), details \(g.details)")
       try require(abs(g.textWidth - g.textScrollWidth) <= 1, "Text width drifted from its scroll view (issue 220)")
+      try requirePathBar(g.content, card)
       return (g.content, g.details, card)
     }
 
+    /// Round 5: one line at the top-left of the pane: icon, folder, then Reveal and Change… to its
+    /// right, in that order, all on the line and above the content; nothing under the actions.
+    func requirePathBar(_ content: NSRect, _ card: NSRect) throws {
+      let p = try requireValue(controller.previewPathBarGeometry, "No path bar")
+      try require(p.bar.width > 0 && p.bar.minY <= 16 && p.bar.minX <= 17, "Path bar is not at the top-left: \(p.bar)")
+      try require(p.bar.maxY <= content.minY, "Path bar overlaps the content: \(p.bar), \(content)")
+      for (a, b) in zip(p.parts, p.parts.dropFirst()) {
+        try require(b.minX >= a.maxX - 0.5, "Path bar parts are out of order: \(p.parts)")
+      }
+      for part in p.parts {
+        try require(part.minY >= p.bar.minY - 0.5 && part.maxY <= p.bar.maxY + 0.5 && part.maxX <= p.bar.maxX + 0.5,
+                    "A path bar part leaves its line: \(part) in \(p.bar)")
+      }
+      try require(card.height - p.actionsMaxY <= 16, "Something sits under the action buttons: actions end at \(p.actionsMaxY) of \(card.height)")
+    }
     /// Short content: the standard third, and the content centred in the space above it.
     func requireStandard(_ g: (content: NSRect, details: NSRect, card: NSRect), _ what: String) throws {
       try require(g.details.height >= floor(g.card.height / 3) - 1,
                   "\(what): details took less than the standard third: \(g.details.height) of \(g.card.height)")
-      let areaMid = (16 + (g.details.minY - 12)) / 2
+      // Round 5: the content area starts under the path bar.
+      let bar = try requireValue(controller.previewPathBarGeometry, "No path bar").bar
+      let areaMid = (bar.maxY + 8 + (g.details.minY - 12)) / 2
       try require(abs(g.content.midY - areaMid) <= 2, "\(what): content is not centred above the details: \(g.content)")
     }
     /// Large content: more room for it, a smaller (about a quarter) details block.
