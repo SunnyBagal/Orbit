@@ -1535,71 +1535,57 @@ enum LibraryCategoryBadgeStyle {
   }
 }
 
-/// Round 6: the source app's icon and the clip's category in the feed's small caps, as a quiet
-/// chip on the details title line. A click shows that category in the feed.
+/// The details title line's logo: the source app's icon, or the category's symbol when the clip
+/// has no source app. No text; the category is in the tooltip and the accessibility label. A
+/// click shows that category in the feed.
 private final class CategoryBadgeView: NSView {
   private let iconView = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 3)
-  private let label = NSTextField(labelWithString: "")
+  private let symbolView = NSImageView()
   private var hasIcon = false
   var onPress: (() -> Void)?
 
-  private static let height: CGFloat = 20
-  private static let padding: CGFloat = 7
-  private static let iconSize: CGFloat = 12
+  private static let size: CGFloat = 18
 
   override var isFlipped: Bool { true }
-  override var wantsUpdateLayer: Bool { true }
 
   init() {
     super.init(frame: .zero)
-    wantsLayer = true
-    layerContentsRedrawPolicy = .never
-    label.usesSingleLineMode = true
-    label.lineBreakMode = .byTruncatingTail
+    symbolView.imageScaling = .scaleProportionallyUpOrDown
     addSubview(iconView)
-    addSubview(label)
+    addSubview(symbolView)
     setAccessibilityElement(true)
     setAccessibilityRole(.button)
   }
 
   required init?(coder: NSCoder) { nil }
 
-  override func updateLayer() {
-    let style = LibraryCategoryBadgeStyle.colors(LibraryTheme.current.colors)
-    layer?.backgroundColor = style.fill.cgColor
-    layer?.borderColor = style.border.cgColor
-    layer?.borderWidth = 1
-    layer?.cornerRadius = LibraryTokens.radii.small
-    layer?.cornerCurve = .continuous
-  }
-
   func configure(category: LibraryCategory, appName: String?, appIcon: CGImage?) {
-    label.attributedStringValue = NSAttributedString(string: category.displayName.lowercased(), attributes: [
-      .font: librarySmallCapsFont(size: LibraryTokens.type.meta + 0.5, weight: .medium),
-      .foregroundColor: LibraryCategoryBadgeStyle.colors(LibraryTheme.current.colors).text,
-      .kern: 0.3,
-    ])
     hasIcon = appIcon != nil
     iconView.isHidden = !hasIcon
     iconView.setImage(appIcon)
+    symbolView.isHidden = hasIcon
+    if !hasIcon {
+      let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+      symbolView.image = NSImage(systemSymbolName: category.symbolName, accessibilityDescription: nil)?
+        .withSymbolConfiguration(config)
+      symbolView.contentTintColor = LibraryCategoryBadgeStyle.colors(LibraryTheme.current.colors).text
+    }
     let source = appName.map { ", from \($0)" } ?? ""
     setAccessibilityLabel("\(category.displayName)\(source). Show this category")
-    toolTip = "Show \(category.displayName) clips"
+    toolTip = appName.map { "\($0) · \(category.displayName)" } ?? category.displayName
     window?.invalidateCursorRects(for: self)
     needsLayout = true
   }
 
-  var fittingWidth: CGFloat {
-    ceil(Self.padding * 2 + (hasIcon ? Self.iconSize + 5 : 0) + label.attributedStringValue.size().width + 2)
-  }
-  static var fittingHeight: CGFloat { height }
+  var fittingWidth: CGFloat { Self.size }
+  static var fittingHeight: CGFloat { size }
 
   override func layout() {
     super.layout()
-    let h = bounds.height
-    iconView.frame = NSRect(x: Self.padding, y: floor((h - Self.iconSize) / 2), width: Self.iconSize, height: Self.iconSize)
-    let x = Self.padding + (hasIcon ? Self.iconSize + 5 : 0)
-    label.frame = NSRect(x: x, y: floor((h - 15) / 2), width: max(0, bounds.width - x - Self.padding + 2), height: 15)
+    let side = min(bounds.width, bounds.height)
+    let box = NSRect(x: bounds.maxX - side, y: floor((bounds.height - side) / 2), width: side, height: side)
+    iconView.frame = box
+    symbolView.frame = box
   }
 
   override func resetCursorRects() {
