@@ -42,9 +42,11 @@ enum Paster {
     _ id: ItemID,
     mode: WriteMode,
     store: ClipStore,
-    decision: PasteDecision = PasteDecision { AXIsProcessTrusted() }
+    decision: PasteDecision = PasteDecision { AXIsProcessTrusted() },
+    pasteboard: NSPasteboard = .general,
+    postCommandV: @MainActor () -> Void = Paster.postCommandV
   ) -> Result {
-    guard writeToPasteboard(id, mode: mode, store: store, pasteboard: .general) else {
+    guard writeToPasteboard(id, mode: mode, store: store, pasteboard: pasteboard) else {
       return .failed
     }
 

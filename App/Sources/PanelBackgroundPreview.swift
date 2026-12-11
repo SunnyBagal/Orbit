@@ -81,29 +81,44 @@ enum PanelBackgroundPreview {
       }
     }
     guard !left.isVisible && !right.isVisible else { throw PreviewError.visibleWindow }
-    try save(left: left, right: right, to: url)
+    try save(windows: [left, right], to: url)
     grid.panelDidClose(); list.releaseWindow()
   }
 
-  /// Capture only these two synthetic view trees, never the desktop or other apps.
+  /// Capture only the synthetic view trees, never the desktop or other apps.
   /// Full-size bitmaps exist only while writing this explicit screenshot artifact.
-  static func save(left: OrbitPanel, right: OrbitPanel, to url: URL) throws {
-    let union = left.frame.union(right.frame)
-    let scale = left.backingScaleFactor
+  static func save(windows: [NSWindow], to url: URL) throws {
+    guard let first = windows.first else { throw PreviewError.encoding }
+    let union = windows.reduce(first.frame) { $0.union($1.frame) }
+    let scale = first.backingScaleFactor
     let context = CGContext(data: nil, width: Int(union.width * scale), height: Int(union.height * scale),
                             bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     context.setFillColor(CGColor(gray: 0.035, alpha: 1))
     context.fill(CGRect(x: 0, y: 0, width: union.width * scale, height: union.height * scale))
     context.scaleBy(x: scale, y: scale)
-    for panel in [left, right] {
+    for panel in windows {
       panel.displayIfNeeded()
       guard let view = panel.contentView else { throw PreviewError.encoding }
       view.layoutSubtreeIfNeeded()
       view.displayIfNeeded()
       context.saveGState()
       context.translateBy(x: panel.frame.minX - union.minX, y: panel.frame.minY - union.minY)
-      view.layer?.render(in: context)
+      if let layer = view.layer {
+        layer.render(in: context)
+      } else {
+        // The preview's transparent host contains a layer-backed card offset by the gap.
+        for child in view.subviews {
+          child.layoutSubtreeIfNeeded()
+          child.displayIfNeeded()
+          if let layer = child.layer {
+            context.saveGState()
+            context.translateBy(x: child.frame.minX, y: child.frame.minY)
+            layer.render(in: context)
+            context.restoreGState()
+          }
+        }
+      }
       context.restoreGState()
     }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -267,7 +267,7 @@ final class HistoryCell: NSTableCellView {
 final class HistoryTableView: NSTableView {
   var onContextMenu: ((ItemID) -> NSMenu?)?
   /// The item row under the pointer changed; `nil` for a heading or off the list.
-  var onHoverItem: ((ItemID?) -> Void)?
+  var onHoverRow: (((row: Int, id: ItemID)?, Bool) -> Void)?
   fileprivate private(set) var pressedItem: (id: ItemID, flags: NSEvent.ModifierFlags)?
   private var rowTracking: NSTrackingArea?
 
@@ -290,12 +290,12 @@ final class HistoryTableView: NSTableView {
 
   override func mouseEntered(with event: NSEvent) {
     super.mouseEntered(with: event)
-    reportHover(at: event.locationInWindow)
+    reportHover(at: event.locationInWindow, selects: false)
   }
 
   override func mouseExited(with event: NSEvent) {
     super.mouseExited(with: event)
-    onHoverItem?(nil)
+    onHoverRow?(nil, false)
   }
 
   override func scrollWheel(with event: NSEvent) {
@@ -304,19 +304,16 @@ final class HistoryTableView: NSTableView {
     if let window { reportHover(at: window.mouseLocationOutsideOfEventStream) }
   }
 
-  /// The item ID of the row at `point` (window coordinates), if it is an item row.
-  func itemID(atWindowPoint point: NSPoint) -> ItemID? {
-    let row = row(at: convert(point, from: nil))
-    guard row >= 0, let cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? HistoryCell else {
-      return nil
-    }
-    return cell.itemID
-  }
-
-  private func reportHover(at point: NSPoint) {
-    guard let onHoverItem else { return }
+  private func reportHover(at point: NSPoint, selects: Bool = true) {
+    guard let onHoverRow else { return }
     let local = convert(point, from: nil)
-    onHoverItem(visibleRect.contains(local) ? itemID(atWindowPoint: point) : nil)
+    let row = row(at: local)
+    if visibleRect.contains(local), row >= 0,
+       let cell = view(atColumn: 0, row: row, makeIfNecessary: false) as? HistoryCell, let id = cell.itemID {
+      onHoverRow((row, id), selects)
+    } else {
+      onHoverRow(nil, false)
+    }
   }
 
   override func menu(for event: NSEvent) -> NSMenu? {
@@ -354,12 +351,13 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   /// Empty-state message currently visible in the text panel, or `nil` when hidden.
   var emptyStateText: String? { noMatches.isHidden ? nil : noMatches.stringValue }
   private var selectedID: ItemID?
-  /// The user chose a row (arrow keys, hotkey again, click) since the panel opened.
+  /// The user chose a row with the keyboard or pointer since the panel opened.
   private(set) var userHasMoved = false
   private var applyingSnapshot = false
   private var scrollRefreshScheduled = false
   /// Click on a row: an explicit choice, activated at once.
   var onActivate: ((ItemID, NSEvent.ModifierFlags) -> Void)?
+  var onHoverItem: ((ItemID?, Bool) -> Void)?
 
   init(store: ClipStore) {
     history = HistoryPanelRows(store: store, panel: .text)
@@ -379,6 +377,13 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     table.delegate = self
     table.target = self
     table.action = #selector(clicked)
+    table.onHoverRow = { [weak self] hit, selects in
+      guard let self, !applyingSnapshot else { return }
+      if selects, let hit, table.selectedRow != hit.row {
+        table.selectRowIndexes(IndexSet(integer: hit.row), byExtendingSelection: false)
+      }
+      onHoverItem?(hit?.id, selects)
+    }
     scrollView.documentView = table
     scrollView.hasVerticalScroller = true
     scrollView.drawsBackground = false
