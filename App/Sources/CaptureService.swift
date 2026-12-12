@@ -43,6 +43,11 @@ final class CaptureService {
   private var lastChangeCount: Int
   /// Called on the main thread after an item was stored, merged, or touched.
   var onChange: (() -> Void)?
+  /// Called on the main thread when a copy was saved (stored or merged).
+  var onSaved: (() -> Void)?
+  /// Called on the main thread when a copy couldn't be saved. It is not retried: by then the
+  /// clipboard may hold something else.
+  var onSaveFailed: ((StorageFailure) -> Void)?
   /// Called on the main thread after background retention evicted one or more items.
   var onEviction: (() -> Void)?
   /// Captures in flight, for Return to wait on (user story 28).
@@ -54,9 +59,10 @@ final class CaptureService {
   // Privacy: log outcomes, counts, and per-type read timings (UTI + ms) only; never content (CLAUDE.md).
   private let log: Logger
 
-  /// `pasteboard` is only ever replaced by probes, which must stay off the real clipboard.
+  /// Only probes pass `pasteboard` (they must stay off the real clipboard) and `beforeIngest`
+  /// (it throws to stand in for a full disk).
   init(store: ClipStore, captureCurrentOnStart: Bool = false, defaults: UserDefaults = .standard,
-       pasteboard: NSPasteboard = .general) {
+       pasteboard: NSPasteboard = .general, beforeIngest: (@Sendable () throws -> Void)? = nil) {
     let captureLog = Logger(subsystem: "com.sunnybagal.orbit", category: "capture")
     self.log = captureLog
     self.captureCurrentOnStart = captureCurrentOnStart
@@ -67,6 +73,7 @@ final class CaptureService {
     self.coordinator = CaptureRetentionCoordinator(
       store: store,
       ingest: { snapshot, polled in
+        try beforeIngest?()
         let outcome: IngestOutcome?
         if tracker.consume(changeCount: polled.changeCount) {
           guard polled.matches(snapshot) else { return nil }
@@ -242,6 +249,9 @@ final class CaptureService {
     coordinator.onChange = { [weak self] in
       MainActor.assumeIsolated { self?.onChange?() }
     }
+    coordinator.onSaved = { [weak self] in
+      MainActor.assumeIsolated { self?.onSaved?() }
+    }
     coordinator.onEviction = { [weak self] _ in
       MainActor.assumeIsolated { self?.onEviction?() }
     }
@@ -265,7 +275,9 @@ final class CaptureService {
     }
     coordinator.onIngestError = { [weak self] error in
       MainActor.assumeIsolated {
-        self?.log.error("ingest failed: \(String(describing: type(of: error)), privacy: .public)")
+        let failure = StorageFailure(error)
+        self?.log.error("ingest failed: \(failure.rawValue, privacy: .public)")
+        self?.onSaveFailed?(failure)
       }
     }
     coordinator.onRetentionError = { [weak self] error in

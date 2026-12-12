@@ -17,6 +17,7 @@ struct LaunchEnvironment {
   var isBenchLaunch: () -> Bool = { UserDefaults.standard.bool(forKey: "OrbitBenchHooks") }
   var makeCapture: (ClipStore, Bool) -> CaptureService = { CaptureService(store: $0, captureCurrentOnStart: $1) }
   var startCapture: (CaptureService) -> Void = { $0.start() }
+  var makeDrops: (ClipStore) -> DropToNotchController = { DropToNotchController(store: $0) }
   var startDrops: (DropToNotchController) -> Void = { $0.start() }
   var registerHotkey: (@escaping () -> Void) -> Void = { Hotkey.register(action: $0) }
   var requestAccessibility: () -> Void = { if !AXIsProcessTrusted() { Paster.requestAccessibilityIfNeeded() } }
@@ -247,6 +248,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     return store != nil
   }
 
+  private func saveSucceeded() {
+    if case .notSaved? = indicator.problem { indicator.problem = nil }
+  }
+
   /// Items that act on history or the panels are hidden while there is no history.
   private func updateMenuAvailability() {
     for item in historyMenuItems { item.isHidden = store == nil }
@@ -317,6 +322,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       self?.perfSignposts.failWaitingReturn()
       NSSound.beep()
     }
+    capture.onSaved = { [weak self] in self?.saveSucceeded() }
+    capture.onSaveFailed = { [weak self] failure in self?.indicator.problem = .notSaved(.copy, failure) }
     capture.onRegexTimeout = { [weak settings] in settings?.refreshRuleStatuses() }
     // A bench screenshot run (`-OrbitBenchNoCapture YES`) must never pick up a live copy.
     if !(benchStore != nil && UserDefaults.standard.bool(forKey: "OrbitBenchNoCapture")) {
@@ -324,9 +331,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     self.capture = capture
     if benchStore == nil {
-      let drop = DropToNotchController(store: store)
+      let drop = environment.makeDrops(store)
+      drop.onSaveFailed = { [weak self] failure in self?.indicator.problem = .notSaved(.drop, failure) }
       drop.onSaved = { [weak self] _, _ in
         guard let self else { return }
+        saveSucceeded()
         self.capture?.scheduleRetention()
         self.libraryWindow.refreshIfOpen()
         if self.isOpen { self.refreshPins() }

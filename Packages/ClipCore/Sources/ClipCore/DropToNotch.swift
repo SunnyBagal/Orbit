@@ -44,6 +44,8 @@ public enum DropKind: Sendable, Equatable {
 
 public enum DropRejection: Sendable, Equatable {
   case tooLarge, unsupported, privacyFiltered, paused
+  /// The item was fine, but history couldn't be written.
+  case saveFailed(StorageFailure)
 
   public var message: String {
     switch self {
@@ -51,6 +53,9 @@ public enum DropRejection: Sendable, Equatable {
     case .unsupported: "Unsupported item type"
     case .privacyFiltered: "Filtered by privacy settings"
     case .paused: "Capture is paused"
+    case .saveFailed(.diskFull): "The disk is full"
+    case .saveFailed(.noPermission): "No permission to write history"
+    case .saveFailed(.other): "Unexpected error. Try again"
     }
   }
 }
