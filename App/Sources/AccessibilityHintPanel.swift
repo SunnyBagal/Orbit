@@ -3,7 +3,8 @@ import ClipCore
 
 /// Non-activating hint shown briefly under the notch (or top centre on non-notch screens)
 /// when a paste falls back to copy-only because Accessibility permission is missing
-/// (SPEC story 43b, `SPEC.md:254`, `SPEC.md:418`, A020, issue 154).
+/// (SPEC story 43b, `SPEC.md:254`, `SPEC.md:418`, A020, issue 154), or when a clip's files
+/// aren't there any more.
 ///
 /// Zero idle cost: allocates no window, views, or timers until `show(...)` is called, and
 /// releases the panel and timer completely once faded out or dismissed.
@@ -19,16 +20,41 @@ final class AccessibilityHintController {
   }
 
   func show(message: String = AccessibilityPasteHint.message, in geometry: NotchGeometry) {
+    present(title: message, accessibilityLabel: AccessibilityPasteHint.messageAccessibilityLabel,
+            footer: settingsFooter(), duration: AccessibilityPasteHint.displayDuration, in: geometry)
+  }
+
+  /// A message with its explanation under it, and nothing to click.
+  func show(_ notice: PasteNotice, in geometry: NotchGeometry) {
+    present(title: notice.title, accessibilityLabel: "\(notice.title) \(notice.detail)",
+            footer: secondaryLabel(notice.detail), duration: Self.noticeDuration, in: geometry)
+  }
+
+  /// Two short lines to read, with no warning that they are coming.
+  private static let noticeDuration: TimeInterval = 2.5
+
+  private func present(title: String, accessibilityLabel: String, footer: NSView, duration: TimeInterval,
+                       in geometry: NotchGeometry) {
     dismiss()
     generation &+= 1
     let current = generation
 
-    let frame = AccessibilityPasteHint.frame(underNotch: geometry.notchRect, within: geometry.screenFrame)
-    let panel = makePanel(frame: frame, message: message)
+    let titleLabel = NSTextField(labelWithString: title)
+    titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
+    titleLabel.textColor = .white
+    titleLabel.alignment = .center
+    titleLabel.lineBreakMode = .byTruncatingTail
+    titleLabel.setAccessibilityLabel(accessibilityLabel)
+    titleLabel.translatesAutoresizingMaskIntoConstraints = false
+    var size = AccessibilityPasteHint.panelSize
+    size.width = max(size.width, ceil(max(titleLabel.fittingSize.width, footer.fittingSize.width)) + 32)
+
+    let frame = AccessibilityPasteHint.frame(underNotch: geometry.notchRect, within: geometry.screenFrame, size: size)
+    let panel = makePanel(frame: frame, titleLabel: titleLabel, accessibilityLabel: accessibilityLabel, footer: footer)
     self.panel = panel
     panel.orderFrontRegardless()
 
-    let timer = Timer(timeInterval: AccessibilityPasteHint.displayDuration, repeats: false) { [weak self] _ in
+    let timer = Timer(timeInterval: duration, repeats: false) { [weak self] _ in
       MainActor.assumeIsolated {
         self?.beginFadeOut(generation: current)
       }
@@ -61,7 +87,7 @@ final class AccessibilityHintController {
     })
   }
 
-  private func makePanel(frame: NSRect, message: String) -> NonActivatingHintPanel {
+  private func makePanel(frame: NSRect, titleLabel: NSTextField, accessibilityLabel: String, footer: NSView) -> NonActivatingHintPanel {
     let panel = NonActivatingHintPanel(
       contentRect: frame,
       styleMask: [.borderless, .nonactivatingPanel],
@@ -77,7 +103,7 @@ final class AccessibilityHintController {
     ]
     panel.hidesOnDeactivate = false
     panel.isMovable = false
-    panel.setAccessibilityLabel(AccessibilityPasteHint.messageAccessibilityLabel)
+    panel.setAccessibilityLabel(accessibilityLabel)
 
     let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
     container.wantsLayer = true
@@ -87,19 +113,34 @@ final class AccessibilityHintController {
     container.layer?.borderWidth = 1
     container.layer?.borderColor = NSColor.white.withAlphaComponent(0.16).cgColor
 
-    let titleLabel = NSTextField(labelWithString: message)
-    titleLabel.font = .systemFont(ofSize: 12.5, weight: .semibold)
-    titleLabel.textColor = .white
-    titleLabel.alignment = .center
-    titleLabel.lineBreakMode = .byTruncatingTail
-    titleLabel.setAccessibilityLabel(AccessibilityPasteHint.messageAccessibilityLabel)
-    titleLabel.translatesAutoresizingMaskIntoConstraints = false
+    let stack = NSStackView(views: [titleLabel, footer])
+    stack.orientation = .vertical
+    stack.alignment = .centerX
+    stack.spacing = 4
+    stack.translatesAutoresizingMaskIntoConstraints = false
 
-    let explanationLabel = NSTextField(labelWithString: AccessibilityPasteHint.explanation)
-    explanationLabel.font = .systemFont(ofSize: 11, weight: .regular)
-    explanationLabel.textColor = NSColor.white.withAlphaComponent(0.82)
-    explanationLabel.translatesAutoresizingMaskIntoConstraints = false
+    container.addSubview(stack)
+    NSLayoutConstraint.activate([
+      stack.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+      stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
+      stack.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 12),
+      stack.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -12),
+    ])
 
+    panel.contentView = container
+    return panel
+  }
+
+  private func secondaryLabel(_ text: String) -> NSTextField {
+    let label = NSTextField(labelWithString: text)
+    label.font = .systemFont(ofSize: 11, weight: .regular)
+    label.textColor = NSColor.white.withAlphaComponent(0.82)
+    label.translatesAutoresizingMaskIntoConstraints = false
+    return label
+  }
+
+  private func settingsFooter() -> NSView {
+    let explanationLabel = secondaryLabel(AccessibilityPasteHint.explanation)
     let settingsButton = FirstClickHintButton(
       title: AccessibilityPasteHint.settingsButtonTitle,
       target: self,
@@ -124,23 +165,7 @@ final class AccessibilityHintController {
     footer.alignment = .firstBaseline
     footer.spacing = 4
     footer.translatesAutoresizingMaskIntoConstraints = false
-
-    let stack = NSStackView(views: [titleLabel, footer])
-    stack.orientation = .vertical
-    stack.alignment = .centerX
-    stack.spacing = 4
-    stack.translatesAutoresizingMaskIntoConstraints = false
-
-    container.addSubview(stack)
-    NSLayoutConstraint.activate([
-      stack.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-      stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-      stack.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 12),
-      stack.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -12),
-    ])
-
-    panel.contentView = container
-    return panel
+    return footer
   }
 
   @objc private func openAccessibilitySettings() {

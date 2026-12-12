@@ -87,6 +87,11 @@ public struct WritePlan: Equatable, Sendable {
   /// One dictionary per pasteboard item. File URLs get one item each.
   public let items: [[String: Value]]
   public let itemID: ItemID
+
+  public init(items: [[String: Value]], itemID: ItemID) {
+    self.items = items
+    self.itemID = itemID
+  }
 }
 
 public struct DiskUsage: Equatable, Sendable {

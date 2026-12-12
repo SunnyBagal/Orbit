@@ -270,7 +270,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     store: ClipStore,
     settings: AppSettings,
     section: LibrarySection = .library,
-    onCopy: @escaping (ItemID, Bool) -> Void,
+    onCopy: @escaping LibraryViewModel.CopyAction,
     onStoreMutated: @escaping () -> Void,
     onOpenSettings: @escaping () -> Void = {}
   ) {
@@ -530,7 +530,9 @@ final class LibraryViewModel {
 
   private let store: ClipStore
   let settings: AppSettings
-  private let onCopy: (ItemID, Bool) -> Void
+  /// Copies a clip (as plain text or not) and reports what reached the clipboard.
+  typealias CopyAction = (ItemID, Bool, @escaping @MainActor (Paster.Outcome) -> Void) -> Void
+  private let onCopy: CopyAction
   private let onStoreMutated: () -> Void
   let onOpenSettings: () -> Void
 
@@ -605,7 +607,7 @@ final class LibraryViewModel {
     store: ClipStore,
     settings: AppSettings,
     initialSection: LibrarySection = .library,
-    onCopy: @escaping (ItemID, Bool) -> Void,
+    onCopy: @escaping LibraryViewModel.CopyAction,
     onStoreMutated: @escaping () -> Void,
     onOpenSettings: @escaping () -> Void
   ) {
@@ -1022,9 +1024,19 @@ final class LibraryViewModel {
     return nil
   }
 
-  func copy(_ item: ItemSummary, plainText: Bool = false) {
-    onCopy(item.id, plainText)
-    showBanner(plainText ? "Copied as plain text" : "Copied to clipboard", revealURL: nil, isError: false)
+  /// `onCopied` runs only if something was copied.
+  func copy(_ item: ItemSummary, plainText: Bool = false, onCopied: @escaping @MainActor () -> Void = {}) {
+    onCopy(item.id, plainText) { [weak self] outcome in
+      if outcome.didWrite { onCopied() }
+      let message = if let notice = outcome.notice {
+        "\(notice.title) \(notice.detail)"
+      } else if outcome.didWrite {
+        plainText ? "Copied as plain text" : "Copied to clipboard"
+      } else {
+        "Couldn’t copy this clip"
+      }
+      self?.showBanner(message, revealURL: nil, isError: outcome.notice != nil || !outcome.didWrite)
+    }
   }
 
   func togglePin(_ item: ItemSummary) {
@@ -2612,7 +2624,8 @@ private final class FeedClipCellView: NSTableCellView {
   private var isHoveredRow = false
   private var accessibilitySummary = ""
 
-  var onCopy: (() -> Void)?
+  /// Copies the clip, then calls back if something was copied.
+  var onCopy: ((@escaping @MainActor () -> Void) -> Void)?
   var onMoreMenu: ((NSView) -> Void)?
 
   override var isFlipped: Bool { true }
@@ -2669,8 +2682,7 @@ private final class FeedClipCellView: NSTableCellView {
     addSubview(pinIcon)
 
     copyBtn.onPress = { [weak self] in
-      self?.copyBtn.flashSuccess()
-      self?.onCopy?()
+      self?.onCopy? { self?.copyBtn.flashSuccess() }
     }
     moreBtn.onPress = { [weak self] in
       guard let self else { return }
@@ -3457,14 +3469,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     copyPreviewBtn.toolTip = "Copy to the clipboard (Return)"
     onPress(copyPreviewBtn) { [weak self] in
       guard let self, let item = self.model.selectedItem else { return }
-      self.flashTitle(self.copyPreviewBtn, "Copied")
-      self.model.copy(item)
+      self.model.copy(item) { [weak self] in self.map { $0.flashTitle($0.copyPreviewBtn, "Copied") } }
     }
     plainTextBtn.toolTip = "Copy without formatting"
     onPress(plainTextBtn) { [weak self] in
       guard let self, let item = self.model.selectedItem else { return }
-      self.flashTitle(self.plainTextBtn, "Copied")
-      self.model.copy(item, plainText: true)
+      self.model.copy(item, plainText: true) { [weak self] in self.map { $0.flashTitle($0.plainTextBtn, "Copied") } }
     }
     onPress(primarySaveBtn) { [weak self] in
       guard let self, let item = self.model.selectedItem else { return }
@@ -4566,7 +4576,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         selected: model.selectedID == item.id,
         hovered: hoveredRowIndex == row
       )
-      cell.onCopy = { [weak self] in self?.model.copy(item) }
+      cell.onCopy = { [weak self] copied in self?.model.copy(item, onCopied: copied) }
       cell.onMoreMenu = { [weak self] anchor in
         guard let self else { return }
         let menu = self.buildMenu(for: item)

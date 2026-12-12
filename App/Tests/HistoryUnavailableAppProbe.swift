@@ -123,7 +123,7 @@ enum HistoryUnavailableAppProbe {
     defer { captures.forEach { $0.stop() } }
 
     copy("Synthetic copy made while history is unavailable", to: pasteboard)
-    let app = OrbitApp(environment: environment, performPaste: { _, _, _ in .failed })
+    let app = OrbitApp(environment: environment, performPaste: { _, _, _, _ in })
     app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     let menu = app.statusMenu
     let healthyImage = BrandIcons.menuBar(accessibilityDescription: "Orbit")

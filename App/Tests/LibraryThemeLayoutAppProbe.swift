@@ -57,7 +57,7 @@ enum LibraryThemeLayoutAppProbe {
 
     let library = LibraryWindow()
     LibraryTheme.select(.graphite, defaults: defaults)
-    library.show(store: store, settings: AppSettings(defaults: defaults), onCopy: { _, _ in }, onStoreMutated: {})
+    library.show(store: store, settings: AppSettings(defaults: defaults), onCopy: { _, _, _ in }, onStoreMutated: {})
     defer { library.close() }
     guard let window = library.activeWindow, let model = library.activeModel else { throw Failure(description: "No Library") }
     for _ in 0..<150 where model.items.count != clips.count { try await Task.sleep(for: .milliseconds(20)) }

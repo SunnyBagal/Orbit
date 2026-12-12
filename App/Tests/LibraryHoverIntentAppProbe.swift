@@ -60,7 +60,7 @@ enum LibraryHoverIntentAppProbe {
     try await store.drainBackgroundWork()
 
     let controller = LibraryWindow()
-    controller.show(store: store, settings: settings, onCopy: { _, _ in }, onStoreMutated: {}, onOpenSettings: {})
+    controller.show(store: store, settings: settings, onCopy: { _, _, _ in }, onStoreMutated: {}, onOpenSettings: {})
     defer { controller.close() }
     guard let window = controller.activeWindow, let model = controller.activeModel else {
       throw Failure(description: "Library did not open")
