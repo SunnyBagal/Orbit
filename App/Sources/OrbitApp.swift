@@ -5,6 +5,25 @@ import ClipCore
 import Darwin
 import os
 
+/// What launch touches outside Orbit's own windows. Probes replace these to fail the store on
+/// purpose, keep off the real clipboard, and count what starts.
+@MainActor
+struct LaunchEnvironment {
+  var makeStatusItem: () -> NSStatusItem? = { OrbitStatusItem.make() }
+  var makeSettings: () -> AppSettings = { AppSettings() }
+  var ordinaryStore = BenchStoreLease.ordinaryStore
+  var openBenchStore: () throws -> BenchStore? = { try BenchStore.configuration() }
+  var openStore: (URL, Settings) throws -> ClipStore = { try ClipStore(directory: $0, settings: $1) }
+  var isBenchLaunch: () -> Bool = { UserDefaults.standard.bool(forKey: "OrbitBenchHooks") }
+  var makeCapture: (ClipStore, Bool) -> CaptureService = { CaptureService(store: $0, captureCurrentOnStart: $1) }
+  var startCapture: (CaptureService) -> Void = { $0.start() }
+  var startDrops: (DropToNotchController) -> Void = { $0.start() }
+  var registerHotkey: (@escaping () -> Void) -> Void = { Hotkey.register(action: $0) }
+  var requestAccessibility: () -> Void = { if !AXIsProcessTrusted() { Paster.requestAccessibilityIfNeeded() } }
+  /// Returns true for Try Again.
+  var explainUnavailable: (HistoryUnavailableAlert) -> Bool = { $0.run() }
+}
+
 @main
 @MainActor
 final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -18,9 +37,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private let performPaste: (ItemID, WriteMode, ClipStore) -> Paster.Result
 
-  init(performPaste: @escaping (ItemID, WriteMode, ClipStore) -> Paster.Result = {
+  private let environment: LaunchEnvironment
+
+  init(environment: LaunchEnvironment = LaunchEnvironment(),
+       performPaste: @escaping (ItemID, WriteMode, ClipStore) -> Paster.Result = {
     Paster.paste($0, mode: $1, store: $2)
   }) {
+    self.environment = environment
     self.performPaste = performPaste
   }
 
@@ -38,12 +61,19 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var panelMode: PanelMode?
   private var statusItem: NSStatusItem?
   private let panelBackgrounds = PanelBackgroundController()
+  private(set) lazy var indicator = StatusIndicator(statusItem: statusItem) { [weak self] in
+    self?.retryFromMenu()
+  }
+  private(set) var statusMenu = NSMenu()
+  private var isExplainingUnavailable = false
   private var hoverMenuItem: NSMenuItem?
   private var clearHistoryMenuItem: NSMenuItem?
   private var clearAllMenuItem: NSMenuItem?
+  private let clearSeparator = NSMenuItem.separator()
+  private var historyMenuItems: [NSMenuItem] = []
   private var clearDispatcher: ClearHistoryDispatcher?
   private var captureControls: CaptureControls?
-  private lazy var settings = AppSettings()
+  private lazy var settings = environment.makeSettings()
   private lazy var settingsWindow = SettingsWindow()
   private lazy var libraryWindow = LibraryWindow()
   private lazy var mainMenu = OrbitMainMenu(openSettings: { [weak self] in self?.showSettings() })
@@ -130,7 +160,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // anything on the owner's screen. They create no status item at all: hiding one persisted the
     // hidden state into the defaults the owner's Orbit shares.
     if OrbitStatusItem.isBenchOffscreen(.standard) { LibraryWindow.benchOffscreen = true }
-    let item = OrbitStatusItem.make()
+    let item = environment.makeStatusItem()
+    statusItem = item
     if let item {
       let image = BrandIcons.menuBar(accessibilityDescription: "Orbit")
       if image == nil { log.error("status item: brand glyph missing, using the fallback symbol") }
@@ -144,7 +175,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     } else {
       log.notice("status item: not created (bench off-screen run)")
     }
-    let menu = NSMenu()
+    let menu = statusMenu
+    indicator.insertMenuItems(into: menu)
     let libraryItem = menu.addItem(withTitle: "Open Orbit Library…", action: #selector(showLibrary), keyEquivalent: "o")
     libraryItem.target = self
     let settingsItem = menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
@@ -160,7 +192,6 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       left.applyBackground(style, union: union)
       right.applyBackground(style, union: union)
     }
-    let clearSeparator = NSMenuItem.separator()
     menu.addItem(clearSeparator)
     let clearHistoryItem = menu.addItem(
       withTitle: ClearCommand.clearHistory.menuTitle,
@@ -176,28 +207,70 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     )
     clearAllItem.target = self
     clearAllMenuItem = clearAllItem
+    historyMenuItems = [hoverItem, backgroundItem, clearSeparator, clearHistoryItem, clearAllItem]
     menu.addItem(.separator())
     menu.delegate = self
     menu.addItem(withTitle: "Quit Orbit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     item?.menu = menu
-    statusItem = item
 
+    openHistory()
+  }
+
+  /// Opens history and starts everything that needs it, at launch and from Try Again. Nothing
+  /// starts before the store is open, and an open store ends the retries, so nothing starts twice.
+  /// A failure never deletes, moves or replaces the store, and never opens another one.
+  @discardableResult
+  private func openHistory() -> Bool {
+    guard store == nil else { return true }
     do {
-      // A bad benchmark destination must never fall back to the ordinary store.
-      benchStore = try BenchStore.configuration()
-      let directory = benchStore?.directory ?? BenchStoreLease.ordinaryStore
-      let opened = try ClipStore(directory: directory, settings: benchStore?.settings ?? settings.initialStoreSettings)
+      // Without a display there is nowhere to put the panels.
+      guard let screen = screenUnderPointer else { throw StorageFailure.other }
+      // A bad benchmark destination must never fall back to the ordinary store. A lease that
+      // opened is kept: taking it again would find it in use.
+      if benchStore == nil { benchStore = try environment.openBenchStore() }
+      let opened = try environment.openStore(benchStore?.directory ?? environment.ordinaryStore,
+                                             benchStore?.settings ?? settings.initialStoreSettings)
       if let pause = try CapturePauseController.forLaunch(store: opened, benchmark: benchStore != nil) {
-        let controls = CaptureControls(controller: pause, statusItem: item)
-        controls.insertMenuItems(into: menu, before: clearSeparator)
+        let controls = CaptureControls(controller: pause, indicator: indicator)
+        controls.insertMenuItems(into: statusMenu, before: clearSeparator)
         captureControls = controls
       }
       store = opened
+      indicator.problem = nil
+      startServices(store: opened, geometry: NotchGeometry(screen: screen))
     } catch {
-      log.fault("cannot open store: \(String(describing: type(of: error)), privacy: .public)")
-      return
+      let failure = StorageFailure(error)
+      log.fault("cannot open store: \(failure.rawValue, privacy: .public)")
+      indicator.problem = .historyUnavailable(failure)
     }
-    guard let store else { return }
+    updateMenuAvailability()
+    return store != nil
+  }
+
+  /// Items that act on history or the panels are hidden while there is no history.
+  private func updateMenuAvailability() {
+    for item in historyMenuItems { item.isHidden = store == nil }
+  }
+
+  private func retryFromMenu() {
+    if !openHistory() { explainUnavailableHistory() }
+  }
+
+  /// Says why history isn't open and offers Try Again until it opens or the user closes it.
+  /// Returns true once history is open.
+  @discardableResult
+  private func explainUnavailableHistory() -> Bool {
+    guard !isExplainingUnavailable, !environment.isBenchLaunch() else { return false }
+    isExplainingUnavailable = true
+    defer { isExplainingUnavailable = false }
+    while case .historyUnavailable(let failure)? = indicator.problem {
+      guard environment.explainUnavailable(HistoryUnavailableAlert(failure)) else { return false }
+      openHistory()
+    }
+    return store != nil
+  }
+
+  private func startServices(store: ClipStore, geometry: NotchGeometry) {
     if benchStore == nil { settings.connect(store: store, hover: hover) }
     settings.onHoverPreferenceChange = { [weak self] in self?.updateHoverPreference() }
     settings.refreshLoginPreference()
@@ -214,12 +287,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
     )
 
-    guard let screen = screenUnderPointer else { return }
-    let geometry = NotchGeometry(screen: screen)
     configureHistoryPanels(store: store, geometry: geometry)
     rebuildHoverWindows()
 
-    let capture = CaptureService(store: store, captureCurrentOnStart: benchStore == nil)
+    let capture = environment.makeCapture(store, benchStore == nil)
     capture.onChange = { [weak self] in
       guard let self else { return }
       libraryWindow.refreshIfOpen()
@@ -249,7 +320,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     capture.onRegexTimeout = { [weak settings] in settings?.refreshRuleStatuses() }
     // A bench screenshot run (`-OrbitBenchNoCapture YES`) must never pick up a live copy.
     if !(benchStore != nil && UserDefaults.standard.bool(forKey: "OrbitBenchNoCapture")) {
-      capture.start()
+      environment.startCapture(capture)
     }
     self.capture = capture
     if benchStore == nil {
@@ -267,13 +338,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       drop.onDragActiveChange = { [weak self] active in
         if active { self?.hover.stop() }
       }
-      drop.start()
+      environment.startDrops(drop)
       dropToNotch = drop
     }
     refreshPins()
 
-    Hotkey.register { [weak self] in self?.hotkeyPressed() }
-    if !AXIsProcessTrusted() { Paster.requestAccessibilityIfNeeded() }
+    environment.registerHotkey { [weak self] in self?.hotkeyPressed() }
+    environment.requestAccessibility()
 
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(activeSpaceDidChange), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
@@ -427,7 +498,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var windowActivation: AppActivation? { LibraryWindow.benchOffscreen ? nil : activation }
 
   private func openLibrary(section: LibrarySection) {
-    guard let store else { return }
+    guard store != nil || explainUnavailableHistory(), let store else { return }
     if isOpen { close() }
     presence.openWindow(frontmost: NSWorkspace.shared.frontmostApplication, activation: windowActivation) {
       showLibraryWindow(store: store, section: section)
@@ -456,7 +527,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-    guard store != nil, benchStore == nil else { return false }
+    guard !environment.isBenchLaunch(), benchStore == nil else { return false }
     openLibrary(section: .library)
     return true
   }
