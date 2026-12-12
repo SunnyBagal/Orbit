@@ -1,6 +1,6 @@
 # STATE
 
-_Last updated: 2026-12-10, through PRs #213–#242 (`6d8ceb8`); v1 core, flush 720 pt panels with in-panel search and hover side preview, Orbit Library with category/app browsing, secure exports, embedded Settings, brand icons, owner-run budget scripts (B02–B13), CI parity/script tests, and AppKit probes are on `main`, awaiting owner merges, installed-app runs, frozen-gate edits, and phased cutover._
+_Last updated: 2026-12-12, through PR #267 (`1284d18`) plus the round 9 reliability changes. v1, the redesigned Library and notch panels, and drop-to-notch are built. Still to do: the owner's installed-app runs (no A, B or D check has a recorded pass), the frozen-gate edit in issue 124, the open SPEC questions, and the Maccy cutover._
 
 ## Mode
 
@@ -78,6 +78,20 @@ _Last updated: 2026-12-10, through PRs #213–#242 (`6d8ceb8`); v1 core, flush 7
     - PR #233 & PR #235 (issues 232, 234): Orbit Library core & UI with category/app keyset browsing, stats, and one-click `0600` secure `.txt` (inside an Orbit-owned subfolder) and image exports.
     - PR #238 & PR #240 (issues 237, 239): 50/50 split Library layout, atomic hover-to-preview using bounded `TextExtraction.previewText`, embedded Settings section, and Spotlight/Dock reopen.
     - PR #242: Orbit menu-bar template glyph and app icon (`App/Resources/Assets.xcassets`, `App/Sources/BrandIcons.swift`).
+  - Memory, drop-to-notch, redesign & reliability (PR #244–#267, then round 9):
+    - PR #244 (issue 243): Cut the memory left after using the panels, side preview and Library (B02, not yet measured on the installed app).
+    - PR #245 (issue 236): `BenchStoreLease` unlocks its lock explicitly when released.
+    - PR #247 (issue 246): Library visual pass, sidebar overhaul, and compact window sizes.
+    - PR #250 (issue 248): `STATE.md`, `README.md` and `docs/owner-runbook.md` through PR #242.
+    - PR #251 (issue 249): Layout-aware paste trials and preview width updates.
+    - PR #253 & PR #255 (issues 252, 254): Drop-to-notch: core states and safe ingestion, then the AppKit UI, drag monitor and probe.
+    - PR #256: Panels stuck on one Space, capture stopping silently, and Library and export hardening.
+    - PR #257–#261: UI rounds 1–7. Switchable Library designs and panel backgrounds, zoomable image preview, hover previews, new buttons, keyboard and accessibility work, and Orbit's place in ⌘-Tab.
+    - PR #263 (issue 262): Harbor design; Slate and Graphite refreshed.
+    - PR #265 (issue 264): The ignored-app notice no longer logs a bundle ID.
+    - PR #266: Harbor's layout in every theme, and one hover highlight in the Library sidebar.
+    - PR #267: App icon uses the menu bar's ringed planet.
+    - Round 9: a visible state and Try Again when history won't open; the cause shown when a copy or drop can't be saved; no dead links when a clip's file is gone; exported images `0600`.
 - **Test rule (issue 71):** a test that needs an own write gets it the way the app does (`writePlan` or `recordOwnWrite` first), never by putting an item ID in the marker's data.
 - **Test rule (issue 81):** a new test never asserts that something isn't built yet (e.g. "images aren't stored"): once merged it's frozen and blocks the slice that builds it. Say such limits in the PR text instead.
 
@@ -90,7 +104,7 @@ _Last updated: 2026-12-10, through PRs #213–#242 (`6d8ceb8`); v1 core, flush 7
 - **Phase 3 (verifiers before features): built and merged.**
   - Guard (pre-commit hook via `init.sh`) and CI (verifier-integrity guard on `ubuntu-latest` since PR #137 + `touches-protected` reporting + ClipCore feature ratchet on `xcode-27`).
   - Empty-shell baseline: idle **13.09 MiB**, after use 14.47, peak 15.64, CPU 0.020 %, 0 wakeups/s (n=5). See `docs/research/orbit-shell-baseline.md`.
-- **v1 core & app implementation: complete on `main` through `6d8ceb8`** (`44/89` entries passing in `features.json`: `44/44` `F`, `0/28` `A`, `0/13` `B`, `0/4` `D`).
+- **v1 core & app implementation, and v1.1 drop-to-notch: built, through `1284d18`** (`44/89` entries passing in `features.json`: `44/44` `F`, `0/28` `A`, `0/13` `B`, `0/4` `D`).
 
 ## Done
 
@@ -100,11 +114,11 @@ _Last updated: 2026-12-10, through PRs #213–#242 (`6d8ceb8`); v1 core, flush 7
 - `docs/research/maccy-baseline.md`: single snapshot (n=1), `phys_footprint` 185 MB after clearing history, peak 1.6 GB before clearing, 2 days uptime.
 - `docs/research/competitors.md` (PR #50): competitor study.
 - `docs/design/notch-ui/`: notch panel design options (`option-a`, `option-b`, `option-c`).
-- `docs/design/drop-card/`: v1.1 drop card and notch highlight mockups (`D001–D004`, Phase 6).
+- `docs/design/drop-card/`: v1.1 drop card and notch highlight mockups (`D001–D004`, Phase 6; built in PRs #253 and #255).
 - `docs/owner-runbook.md` (PR #153, updated PRs #164, #167, #173, #175, #177, #181): one-sitting installed-app verification runbook (Steps 0–4, including Steps 3A–3G).
 - `docs/cutover.md` (PR #166, updated PR #172): owner phased Maccy-to-Orbit cutover guide.
 - `AcceptanceTests/` + `tools/acceptance-driver/` (PRs #143, #149, #159): complete acceptance driver covering slices 1–3 (`A001`–`A028`).
-- Owner-run budget & diagnostic scripts: `scripts/signpost-report.sh` (B04–B08), `scripts/burst-footprint.sh` (B03), `scripts/churn-leaks.sh` (B02/B12), `scripts/retention-check.sh` (B13, PR #173), `scripts/cpu-wakeups.sh` (B11, PR #175), `scripts/copy-latency.sh` (B09, PR #177), `scripts/scale-footprint.sh` (B10, PR #181), `scripts/read-timings-report.sh` (shadow week, PR #192), `scripts/preflight-check.sh` (PR #196), and `scripts/run-app-probes.sh` (7 standalone AppKit probes, PRs #193, #197).
+- Owner-run budget & diagnostic scripts: `scripts/signpost-report.sh` (B04–B08), `scripts/burst-footprint.sh` (B03), `scripts/churn-leaks.sh` (B02/B12), `scripts/retention-check.sh` (B13, PR #173), `scripts/cpu-wakeups.sh` (B11, PR #175), `scripts/copy-latency.sh` (B09, PR #177), `scripts/scale-footprint.sh` (B10, PR #181), `scripts/read-timings-report.sh` (shadow week, PR #192), `scripts/preflight-check.sh` (PR #196), and `scripts/run-app-probes.sh` (every standalone AppKit probe in `App/Tests/`, 31 after round 9; PRs #193, #197).
 - `tools/parity-recorder/` (PRs #165, #171): shadow-week shape-only parity recorder + `summarize` subcommand (`CODEOWNERS` and `scripts/guard.sh` protected).
 - `scripts/maccy-db-structure.sh`: read-only, structure-only database query for later use.
 
@@ -115,19 +129,19 @@ _Last updated: 2026-12-10, through PRs #213–#242 (`6d8ceb8`); v1 core, flush 7
 
 ## Status
 
-- **`features.json` on `main` (`6d8ceb8`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B01–B13`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false` pending owner installed-app runs, gate wiring, and v1.1 work.
-- **App slices:** Capture (with pause/sleep recovery and saved-`changeCount` startup gating), dedup, images + lazy paste, flush 720 pt panels with in-panel search + Maccy-style hover side preview (bounded RTF/HTML extraction), pins + quick slots, hover mode, Orbit Library window (50/50 split hover-to-preview, category/app browsing, `0600` secure `.txt` & image exports, embedded Settings, Spotlight reopen), brand icons, background retention (non-blocking blob scans), confirmed Clear History / Clear All, Pause Capture / Ignore Next Copy, layout-aware ⌘V paste, contrast/empty-state/leak checks, isolated benchmark-store seeding, B04–B08 signposts, shadow-week per-type read timings, and the A020 missing-Accessibility hint panel are all on `main`.
+- **`features.json` on `main` (`1284d18`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B01–B13`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false`. The code for them is built; they wait for owner installed-app runs and the gate wiring in issue 124.
+- **App slices:** Capture (with pause/sleep recovery and saved-`changeCount` startup gating), dedup, images + lazy paste, flush 720 pt panels with in-panel search + Maccy-style hover side preview (bounded RTF/HTML extraction), pins + quick slots, hover mode, Orbit Library window (four themes with one layout, hover-to-preview, zoomable images, category/app browsing, `0600` `.txt` and image exports, embedded Settings, Dock and Spotlight reopen), switchable panel backgrounds, drop-to-notch, brand icons, background retention (non-blocking blob scans), confirmed Clear History / Clear All, Pause Capture / Ignore Next Copy, layout-aware ⌘V paste, contrast/empty-state/leak checks, isolated benchmark-store seeding, B04–B08 signposts, shadow-week per-type read timings, and the A020 missing-Accessibility hint panel are all on `main`.
 - **Acceptance driver:** complete on `main` across slices 1–3 (`A001`–`A028`; PRs #143, #149, #159). Only the owner runs `tools/acceptance-driver/run.sh`.
 - **Paste trials:** issue 9 merged (PR #16, updated PR #210). Agents never run `scripts/paste-trials.sh` (needs Accessibility); tracked for the owner in issue 30.
 - **Infra & approval:** Review-based approval via `.github/CODEOWNERS` (PR #11); verifier-integrity guard runs on `ubuntu-latest` (PR #137) and is taken from the base commit in CI, while ClipCore (plus acceptance-driver, `tools/parity-recorder`, and `scripts/test_*.py` unit tests since PR #179) runs on `xcode-27`; `SPEC.md`, `ClipCoreTestSupport/`, `HarnessTests/`, `bench/budgets.json`, `bench/workload/`, `scripts/mem-gate.sh`, `tools/acceptance-driver`, and `tools/parity-recorder` protected, other ClipCore tests append-only.
 
 ## What's left
 
-1. **Agent-buildable v1 work:** complete on `main` (pending owner/Artu merges for ready PRs #244 B02 memory reduction, #245 `BenchStoreLease` unlock, and #247 Library UI craft & resizing). See pinned issue 136 for the latest handoff.
+1. **Agent-buildable v1 and v1.1 work:** built; round 9 is the latest. See pinned issue 136 for the latest handoff.
 2. **Owner's frozen-path edits:**
    - Issue 124: wire `scripts/bench-seed.sh` into frozen `scripts/mem-gate.sh --mode full`.
    - Issue 228: adjust frozen `HoverPlan.away` in `AcceptanceTests` so the away point sits outside the 720 pt panels.
-3. **Owner installed-app runs (`ready-for-human`, flips `A` / `B` IDs; see `docs/owner-runbook.md`):**
+3. **Owner installed-app runs (`ready-for-human`, flips `A` / `B` / `D` IDs; see `docs/owner-runbook.md`):**
    - Issue 30: paste-trials script on installed app (plus live Dvorak / Dvorak–QWERTY ⌘ spot check from PR #183).
    - Issue 84: B03 image capture footprint (`scripts/burst-footprint.sh`) and B06 thumbnail latency.
    - Issue 85: hover activation, focus, Spaces, and latency.
@@ -138,4 +152,5 @@ _Last updated: 2026-12-10, through PRs #213–#242 (`6d8ceb8`); v1 core, flush 7
    - Issue 134: menu bar, contrast, empty states, and leaks (`scripts/churn-leaks.sh`) on installed app (A024, A026, A027, A028).
    - Plus B09 (`scripts/copy-latency.sh`, Step 3F) and B11 (`scripts/cpu-wakeups.sh`, Step 3E), and phased cutover (`docs/cutover.md`).
 4. **SPEC open questions (`ready-for-human`):** Issues 51 (Universal Clipboard temp file URLs), 53 (single-key OFFSET lookup for scrollbar jumps), 77 (formatted text merge vs plain text), 83 (dedup for unknown-types-only copies), 205 (age-limit eviction when idle for days), 217 (SPEC update for flush 720 pt panels, in-panel search bar, and hover side preview), and 226 (reading fallback image type when preferred type is empty/unusable). Also parked frozen-test/owner items (issues 15, 38, 52, 54, 56, 57, 71, 81).
-5. **v1.1 drop-to-notch:** `D001–D004` (after v1 cutover; Phase 6 drop card and notch highlight mockups in `docs/design/drop-card/`).
+5. **v1.1 drop-to-notch:** built ahead of the cutover (PRs #253, #255). `D001–D004` are still unverified on the installed app.
+6. **Maccy cutover:** not started; phases in `docs/cutover.md`.
