@@ -8,7 +8,7 @@ import QuartzCore
 /// runs during work and feedback. Set `minWidth` for compact bars.
 final class OrbitButton: NSButton {
   enum Kind { case noise, hoverBorder, stateful, simple }
-  enum Palette { case light, dark, harbor, harborPrimary }
+  enum Palette { case light, dark, harbor }
 
   let kind: Kind
   var palette: Palette { didSet { updateColors() } }
@@ -53,8 +53,6 @@ final class OrbitButton: NSButton {
       (.white, .white, [color(0x262626), color(0x303030)])
     case .harbor:
       (LibraryPalette.primaryText, LibraryPalette.borderStrong, [color(0x2B3C50), color(0x354E63)])
-    case .harborPrimary:
-      (color(0x0E292A), .clear, [LibraryPalette.accent, color(0x69C6B6)])
     }
   }
   private var inset: CGFloat { kind == .noise ? 5 : kind == .hoverBorder ? 1 : 0 }
@@ -384,11 +382,11 @@ final class OrbitButton: NSButton {
       edgeLight.opacity = hover ? 1 : 0
       face.opacity = down ? 0.89 : 1
     case .stateful, .simple:
-      let lift = hover && !down && !reduceMotion && palette != .harbor && palette != .harborPrimary
+      let lift = hover && !down && !reduceMotion && palette != .harbor
       body.setAffineTransform(lift ? CGAffineTransform(translationX: 0, y: -4) : .identity)
       body.shadowOpacity = hover && !down ? (palette == .light ? 0.18 : 0.42) : 0
       let fills = Self.simpleColors(palette).fills
-      let highlight = down || (hover && (palette == .harbor || palette == .harborPrimary))
+      let highlight = down || (hover && palette == .harbor)
       face.backgroundColor = (highlight ? fills[1] : fills[0]).cgColor
     }
     CATransaction.commit()

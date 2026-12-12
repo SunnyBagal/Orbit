@@ -3038,8 +3038,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   /// Collapsed rows for the shown clip: four, plus Where / Source URL when it has one.
   private var collapsedRowLimit = 4
   private let copyPreviewBtn = OrbitButton(
-    title: "Copy", symbol: "doc.on.doc", kind: LibraryTheme.current.isHarbor ? .simple : .noise,
-    palette: LibraryTheme.current.isHarbor ? .harborPrimary : OrbitLibraryViewController.buttonPalette
+    title: "Copy", symbol: "doc.on.doc", kind: .noise,
+    palette: OrbitLibraryViewController.buttonPalette
   )
   private let plainTextBtn = OrbitButton(title: "Plain Text", kind: .simple, palette: OrbitLibraryViewController.buttonPalette)
   private let primarySaveBtn = OrbitButton(
