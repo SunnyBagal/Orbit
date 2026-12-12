@@ -8,7 +8,7 @@ import QuartzCore
 /// calls `run { await save() }`. Return false on failure or cancellation. It ignores additional
 /// runs during work and feedback. Set `minWidth` for compact bars.
 final class OrbitButton: NSButton {
-  enum Kind { case noise, hoverBorder, stateful, simple }
+  enum Kind { case noise, stateful, simple }
   enum Palette { case light, dark }
 
   let kind: Kind
@@ -25,7 +25,6 @@ final class OrbitButton: NSButton {
   private lazy var check = CAShapeLayer()
   private let symbolImage: NSImage?
   private lazy var symbolLayer = CALayer()
-  private lazy var whiteGlows = CALayer()
   private var glows: [CAGradientLayer] = []
   private var tracking: NSTrackingArea?
   private var hovered = false
@@ -49,7 +48,7 @@ final class OrbitButton: NSButton {
     let c = theme.colors
     return (c.primaryText, c.borderStrong, [c.buttonFill, c.buttonFillHover])
   }
-  private var inset: CGFloat { kind == .noise ? 5 : kind == .hoverBorder ? 1 : 0 }
+  private var inset: CGFloat { kind == .noise ? 5 : 0 }
   private var horizontalPadding: CGFloat { 16 + inset }
   private var symbolSpace: CGFloat { symbolImage == nil ? 0 : 20 }
 
@@ -82,10 +81,6 @@ final class OrbitButton: NSButton {
       edgeLight.startPoint = CGPoint(x: 0.5, y: 0)
       edgeLight.endPoint = CGPoint(x: 0.5, y: 1)
       face.insertSublayer(edgeLight, at: 0)
-    case .hoverBorder:
-      installGlows(Array(repeating: .white, count: 4))
-      Self.configureGlow(edgeLight, color: Self.color(0x3275F8))
-      decoration.addSublayer(edgeLight)
     case .stateful, .simple:
       if kind == .stateful {
         face.addSublayer(status)
@@ -215,7 +210,7 @@ final class OrbitButton: NSButton {
 
   private var ink: NSColor {
     switch kind {
-    case .noise, .hoverBorder: palette == .light ? .black : .white
+    case .noise: palette == .light ? .black : .white
     case .stateful, .simple: Self.simpleColors(.current).text
     }
   }
@@ -247,9 +242,6 @@ final class OrbitButton: NSButton {
         decoration.backgroundColor = Self.color(light ? 0xE5E5E5 : 0x262626).cgColor
         edgeLight.colors = [(light ? NSColor.white : Self.color(0x343434)).cgColor,
                             NSColor.clear.cgColor]
-      case .hoverBorder:
-        face.backgroundColor = (light ? NSColor.white : .black).cgColor
-        decoration.backgroundColor = Self.color(light ? 0xB8B8B8 : 0x454545).cgColor
       case .stateful, .simple:
         face.borderWidth = 1
         face.borderColor = Self.simpleColors(.current).border.cgColor
@@ -286,12 +278,10 @@ final class OrbitButton: NSButton {
   private func installGlows(_ colors: [NSColor]) {
     body.insertSublayer(decoration, below: face)
     decoration.masksToBounds = true
-    let host = kind == .hoverBorder ? whiteGlows : decoration
-    if kind == .hoverBorder { decoration.addSublayer(host) }
     glows = colors.map { color in
       let glow = CAGradientLayer()
       Self.configureGlow(glow, color: color)
-      host.addSublayer(glow)
+      decoration.addSublayer(glow)
       return glow
     }
   }
@@ -329,7 +319,7 @@ final class OrbitButton: NSButton {
   private func layoutDecoration() {
     let rect = body.bounds
     let radius = cornerRadius(for: rect)
-    if kind == .noise || kind == .hoverBorder {
+    if kind == .noise {
       decoration.frame = rect
       decoration.cornerRadius = radius
     }
@@ -344,15 +334,6 @@ final class OrbitButton: NSButton {
       edgeLight.frame = CGRect(x: 0, y: 0, width: face.bounds.width, height: face.bounds.height)
       edgeLight.cornerRadius = face.cornerRadius
       edgeLight.locations = [0, 0.10]
-    case .hoverBorder:
-      whiteGlows.frame = rect
-      let centers = [CGPoint(x: rect.midX, y: rect.minY), CGPoint(x: rect.minX, y: rect.midY),
-                     CGPoint(x: rect.midX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.midY)]
-      for (glow, center) in zip(glows, centers) {
-        glow.bounds = CGRect(x: 0, y: 0, width: rect.width * 0.75, height: rect.height * 1.8)
-        glow.position = center
-      }
-      edgeLight.frame = rect.insetBy(dx: -rect.width * 0.25, dy: -rect.height * 1.9)
     case .stateful, .simple:
       body.shadowPath = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
     }
@@ -364,24 +345,19 @@ final class OrbitButton: NSButton {
     CATransaction.begin()
     CATransaction.setDisableActions(!animated || !onScreen || reduceMotion)
     // Only the visual properties listed here receive actions. Geometry and visibility changes are immediate.
-    CATransaction.setAnimationDuration(kind == .hoverBorder ? 0.5 : kind == .noise ? 0.1 : 0.2)
+    CATransaction.setAnimationDuration(kind == .noise ? 0.1 : 0.2)
     CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
     body.opacity = isEnabled ? 1 : 0.48
     switch kind {
     case .noise:
       face.setAffineTransform(down && !reduceMotion ? CGAffineTransform(scaleX: 0.98, y: 0.98) : .identity)
       face.opacity = down ? 0.88 : 1
-    case .hoverBorder:
-      whiteGlows.opacity = hover ? 0 : 1
-      edgeLight.opacity = hover ? 1 : 0
-      face.opacity = down ? 0.89 : 1
     case .stateful, .simple:
       body.shadowOpacity = hover && !down ? (palette == .light ? 0.18 : 0.42) : 0
       let fills = Self.simpleColors(.current).fills
       face.backgroundColor = (hover || down ? fills[1] : fills[0]).cgColor
     }
     CATransaction.commit()
-    if kind == .hoverBorder { updateAmbient() }
   }
 
   // MARK: - Animation lifetime
@@ -482,7 +458,6 @@ final class OrbitButton: NSButton {
     let effects: [CALayer]
     switch kind {
     case .noise: effects = glows
-    case .hoverBorder: effects = glows + [whiteGlows, edgeLight]
     case .stateful: effects = [status, spinner]
     case .simple: effects = []
     }
@@ -508,32 +483,6 @@ final class OrbitButton: NSButton {
           glow.add(drift, forKey: "drift")
         } else if !active {
           glow.removeAnimation(forKey: "drift")
-        }
-      }
-    case .hoverBorder:
-      let stepping = active && !hovered
-      for (index, glow) in glows.enumerated() {
-        if stepping, glow.animation(forKey: "step") == nil {
-          // Fade between TOP, LEFT, BOTTOM and RIGHT, arriving at one position each second.
-          let step = CAKeyframeAnimation(keyPath: "opacity")
-          step.keyTimes = [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1]
-          step.values = [0, 0, 1, 1, 2, 2, 3, 3, 0].map { $0 == index ? 1 : 0 }
-          step.duration = 4
-          step.repeatCount = .infinity
-          step.isRemovedOnCompletion = false
-          step.preferredFrameRateRange = Self.ambientFrameRate
-          glow.add(step, forKey: "step")
-        } else if !stepping {
-          let current = glow.presentation()?.opacity
-          let wasStepping = glow.animation(forKey: "step") != nil
-          glow.removeAnimation(forKey: "step")
-          withoutLayerActions {
-            if hovered && active {
-              if wasStepping, let current { glow.opacity = current }
-            } else {
-              glow.opacity = index == 0 ? 1 : 0
-            }
-          }
         }
       }
     case .stateful, .simple:
