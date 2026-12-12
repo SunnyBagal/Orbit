@@ -1,6 +1,6 @@
 // Renders the app icon sizes from the glyph master, off-screen (no window).
 //   swiftc -O docs/brand/make-app-icon.swift -o /tmp/make-app-icon
-//   /tmp/make-app-icon docs/brand/orbit-app-glyph.svg squircle App/Resources/Assets.xcassets/AppIcon.appiconset
+//   /tmp/make-app-icon docs/brand/orbit-menubar.svg squircle App/Resources/Assets.xcassets/AppIcon.appiconset
 // `squircle` (shipped): light glyph on a dark continuous-corner body on the macOS grid (824 of 1024,
 // with the standard drop shadow), so the system doesn't put it in a grey container on macOS 26+.
 // `bare`: the black glyph alone at 824 px wide, for comparison; it disappears on a dark Dock.
