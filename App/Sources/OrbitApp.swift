@@ -36,14 +36,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     app.run()
   }
 
-  private let performPaste: (ItemID, WriteMode, ClipStore) -> Paster.Result
+  typealias PerformPaste = (ItemID, WriteMode, ClipStore, @escaping @MainActor (Paster.Outcome) -> Void) -> Void
+  private let performPaste: PerformPaste
 
   private let environment: LaunchEnvironment
 
   init(environment: LaunchEnvironment = LaunchEnvironment(),
-       performPaste: @escaping (ItemID, WriteMode, ClipStore) -> Paster.Result = {
-    Paster.paste($0, mode: $1, store: $2)
-  }) {
+       performPaste: @escaping PerformPaste = { Paster.paste($0, mode: $1, store: $2, completion: $3) }) {
     self.environment = environment
     self.performPaste = performPaste
   }
@@ -520,10 +519,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       store: store,
       settings: settings,
       section: section,
-      onCopy: { [weak self] id, plainText in
+      onCopy: { [weak self] id, plainText, completion in
         guard let self, let store = self.store else { return }
-        if Paster.copy(id, plainText: plainText, store: store) {
-          self.capture?.recordHandledChangeCount(NSPasteboard.general.changeCount)
+        Paster.copy(id, plainText: plainText, store: store) { [weak self] outcome in
+          if outcome.didWrite { self?.capture?.recordHandledChangeCount(NSPasteboard.general.changeCount) }
+          completion(outcome)
         }
       },
       onStoreMutated: { [weak self] in
@@ -940,20 +940,25 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     close()
-    let result = performPaste(id, mode, store)
-    if result != .failed {
+    performPaste(id, mode, store) { [weak self] outcome in self?.finishPaste(outcome, activation: activation) }
+  }
+
+  private func finishPaste(_ outcome: Paster.Outcome, activation: PasteActivation) {
+    if outcome.didWrite {
       capture?.recordHandledChangeCount(NSPasteboard.general.changeCount)
     }
-    let outcome: PerformanceSignposts.PasteOutcome = switch result {
+    let signpost: PerformanceSignposts.PasteOutcome = switch outcome.result {
     case .pasted: .posted
     case .copiedOnly: .copiedOnly
     case .copiedOnlyWithHint: .copiedOnlyMissingAccessibility
-    case .failed: .failed
+    case .filesMissing, .failed: .failed
     }
-    activation.end(outcome)
-    if case .copiedOnlyWithHint(let message) = result,
-       let geometry = panelGeometry ?? screenUnderPointer.map({ NotchGeometry(screen: $0) }) {
-      accessibilityHint.show(message: message, in: geometry)
+    activation.end(signpost)
+    guard let geometry = panelGeometry ?? screenUnderPointer.map({ NotchGeometry(screen: $0) }) else { return }
+    if case .copiedOnlyWithHint(let message) = outcome.result {
+      accessibilityHint.show(message: outcome.notice.map { "\($0.title) Press ⌘V to paste" } ?? message, in: geometry)
+    } else if let notice = outcome.notice {
+      accessibilityHint.show(notice, in: geometry)
     }
   }
 

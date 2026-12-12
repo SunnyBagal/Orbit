@@ -106,7 +106,7 @@ enum LibrarySidebarHoverAppProbe {
     }
 
     let library = LibraryWindow()
-    library.show(store: store, settings: AppSettings(defaults: defaults), onCopy: { _, _ in }, onStoreMutated: {})
+    library.show(store: store, settings: AppSettings(defaults: defaults), onCopy: { _, _, _ in }, onStoreMutated: {})
     defer { library.close() }
     guard let window = library.activeWindow, let model = library.activeModel else { throw Failure(description: "No Library") }
     for _ in 0..<150 where model.items.count != 12 || (model.stats?.topApps.isEmpty ?? true) {

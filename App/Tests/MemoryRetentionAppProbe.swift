@@ -130,7 +130,7 @@ enum MemoryRetentionAppProbe {
     let settings = AppSettings(defaults: defaults)
     let library = LibraryWindow()
     func libraryCycle() async throws {
-      library.show(store: store, settings: settings, onCopy: { _, _ in }, onStoreMutated: {})
+      library.show(store: store, settings: settings, onCopy: { _, _, _ in }, onStoreMutated: {})
       library.activeWindow?.alphaValue = 0.02
       for _ in 0..<10 {
         library.activeWindow?.displayIfNeeded()

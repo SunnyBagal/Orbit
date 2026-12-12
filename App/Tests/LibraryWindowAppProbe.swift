@@ -72,7 +72,7 @@ enum LibraryWindowAppProbe {
       controller.show(
         store: store,
         settings: settings,
-        onCopy: { copied.append(($0, $1)) },
+        onCopy: { copied.append(($0, $1)); $2(Paster.Outcome(result: .copiedOnly)) },
         onStoreMutated: {},
         onOpenSettings: {}
       )
@@ -136,7 +136,7 @@ enum LibraryWindowAppProbe {
         store: store,
         settings: settings,
         section: .settings,
-        onCopy: { copied.append(($0, $1)) },
+        onCopy: { copied.append(($0, $1)); $2(Paster.Outcome(result: .copiedOnly)) },
         onStoreMutated: {}
       )
       try require(controller.activeWindow === window && model.activeSection == .settings,
@@ -165,12 +165,16 @@ enum LibraryWindowAppProbe {
                   "Library copy actions did not pass the expected plainText flags")
       let scratchPB = NSPasteboard.withUniqueName()
       defer { scratchPB.releaseGlobally() }
-      try require(Paster.copy(codeID, plainText: true, store: store, pasteboard: scratchPB),
+      var copyOutcome: Paster.Outcome?
+      Paster.copy(codeID, plainText: true, store: store, pasteboard: scratchPB) { copyOutcome = $0 }
+      try require(copyOutcome == Paster.Outcome(result: .copiedOnly),
                   "Paster.copy(plainText: true) failed on private pasteboard")
       let plainTypes = Set((scratchPB.pasteboardItems ?? []).flatMap { $0.types.map(\.rawValue) })
       try require(plainTypes.contains(PasteboardTypes.plainText) && !plainTypes.contains(PasteboardTypes.html),
                   "Paster.copy(plainText: true) did not strip HTML")
-      try require(Paster.copy(codeID, plainText: false, store: store, pasteboard: scratchPB),
+      copyOutcome = nil
+      Paster.copy(codeID, plainText: false, store: store, pasteboard: scratchPB) { copyOutcome = $0 }
+      try require(copyOutcome == Paster.Outcome(result: .copiedOnly),
                   "Paster.copy(plainText: false) failed on private pasteboard")
       let fullTypes = Set((scratchPB.pasteboardItems ?? []).flatMap { $0.types.map(\.rawValue) })
       try require(fullTypes.contains(PasteboardTypes.plainText) && fullTypes.contains(PasteboardTypes.html),
@@ -313,7 +317,7 @@ enum LibraryWindowAppProbe {
       controller.show(
         store: store,
         settings: settings,
-        onCopy: { _, _ in },
+        onCopy: { _, _, _ in },
         onStoreMutated: {},
         onOpenSettings: {}
       )

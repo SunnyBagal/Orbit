@@ -86,7 +86,7 @@ enum SaveFailureAppProbe {
     environment.registerHotkey = { _ in }
     environment.requestAccessibility = {}
     environment.explainUnavailable = { _ in explained += 1; return false }
-    let app = OrbitApp(environment: environment, performPaste: { _, _, _ in .failed })
+    let app = OrbitApp(environment: environment, performPaste: { _, _, _, _ in })
     app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     defer { capture?.stop(); drops?.stop() }
     guard let capture, let drops else { throw Failure(description: "Capture and drops did not start") }

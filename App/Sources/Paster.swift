@@ -14,6 +14,8 @@ enum Paster {
     case pasted
     case copiedOnly
     case copiedOnlyWithHint(String)
+    /// Nothing was written: the clip's files aren't there.
+    case filesMissing
     case failed
   }
 
@@ -23,54 +25,108 @@ enum Paster {
     return .normal
   }
 
+  /// What happened, and what to tell the user about files that weren't there.
+  struct Outcome: Equatable {
+    var result: Result
+    var notice: PasteNotice?
+    var didWrite: Bool { result != .failed && result != .filesMissing }
+  }
+
+  /// Counts requests, so a newer one replaces one that is still waiting for a disk.
+  private static var latestRequest = 0
+
   /// Writes `id` to the pasteboard without posting ⌘V (used by the Library window's
   /// Copy and Copy as Plain Text actions).
-  @discardableResult
   static func copy(
     _ id: ItemID,
     plainText: Bool,
     store: ClipStore,
-    pasteboard: NSPasteboard = .general
-  ) -> Bool {
-    writeToPasteboard(id, mode: plainText ? .plainText : .copyOnly, store: store, pasteboard: pasteboard)
+    pasteboard: NSPasteboard = .general,
+    files: FileLinkChecker = FileLinkChecker(),
+    completion: @escaping @MainActor (Outcome) -> Void
+  ) {
+    prepare(id, mode: plainText ? .plainText : .copyOnly, pastes: false, store: store, pasteboard: pasteboard, files: files) { plan, notice in
+      guard let plan else { return completion(Outcome(result: notice == nil ? .failed : .filesMissing, notice: notice)) }
+      let wrote = write(plan, store: store, pasteboard: pasteboard)
+      completion(Outcome(result: wrote ? .copiedOnly : .failed, notice: wrote ? notice : nil))
+    }
   }
 
   /// Writes `id` to the pasteboard and resolves whether to post ⌘V through `PasteDecision`
   /// (SPEC: F044). The panels never activate Orbit, so there's no focus-return delay.
-  @discardableResult
+  ///
+  /// `completion` runs before this returns, unless the clip links to files: those are checked off
+  /// the main thread first, and a link to a file that isn't there is never written.
   static func paste(
     _ id: ItemID,
     mode: WriteMode,
     store: ClipStore,
     decision: PasteDecision = PasteDecision { AXIsProcessTrusted() },
     pasteboard: NSPasteboard = .general,
-    postCommandV: @MainActor () -> Void = Paster.postCommandV
-  ) -> Result {
-    guard writeToPasteboard(id, mode: mode, store: store, pasteboard: pasteboard) else {
-      return .failed
-    }
-
-    switch decision.resolve(mode: mode) {
-    case .postCommandV:
-      postCommandV()
-      return .pasted
-    case .copyOnly:
-      return .copiedOnly
-    case .copyOnlyWithHint(let hint):
-      log.notice("accessibility not granted: copied only")
-      return .copiedOnlyWithHint(hint)
+    files: FileLinkChecker = FileLinkChecker(),
+    frontmostApp: @escaping @MainActor () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+    postCommandV: @escaping @MainActor () -> Void = Paster.postCommandV,
+    completion: @escaping @MainActor (Outcome) -> Void
+  ) {
+    let resolved = decision.resolve(mode: mode)
+    var target: pid_t??
+    prepare(id, mode: mode, pastes: resolved == .postCommandV, store: store, pasteboard: pasteboard, files: files,
+            willWait: { target = .some(frontmostApp()) }) { plan, notice in
+      guard let plan else { return completion(Outcome(result: notice == nil ? .failed : .filesMissing, notice: notice)) }
+      guard write(plan, store: store, pasteboard: pasteboard) else { return completion(Outcome(result: .failed)) }
+      switch resolved {
+      case .postCommandV:
+        // The user went to another app while a slow disk was checked: don't paste into it.
+        if let target, target != frontmostApp() {
+          return completion(Outcome(result: .copiedOnly, notice: PasteNotice(title: "Copied.", detail: "Press ⌘V to paste.")))
+        }
+        postCommandV()
+        completion(Outcome(result: .pasted, notice: notice))
+      case .copyOnly:
+        completion(Outcome(result: .copiedOnly, notice: notice))
+      case .copyOnlyWithHint(let hint):
+        log.notice("accessibility not granted: copied only")
+        completion(Outcome(result: .copiedOnlyWithHint(hint), notice: notice))
+      }
     }
   }
 
-  private static func writeToPasteboard(
+  /// Hands over what to write. No plan and no notice: it failed, or no longer applies.
+  private static func prepare(
     _ id: ItemID,
     mode: WriteMode,
+    pastes: Bool,
     store: ClipStore,
-    pasteboard: NSPasteboard
-  ) -> Bool {
+    pasteboard: NSPasteboard,
+    files: FileLinkChecker,
+    willWait: () -> Void = {},
+    then: @escaping @MainActor (WritePlan?, PasteNotice?) -> Void
+  ) {
+    latestRequest += 1
+    let request = latestRequest
+    let plan: WritePlan
+    do {
+      plan = try store.writePlan(for: id, mode: mode)
+    } catch {
+      log.error("write plan failed: \(String(describing: type(of: error)), privacy: .public)")
+      return then(nil, nil)
+    }
+    let links = FileLinkFilter.links(in: plan)
+    guard !links.isEmpty else { return then(plan, nil) }
+    let changeCount = pasteboard.changeCount
+    willWait()
+    files.check(links) { statuses in
+      // A newer paste, or something copied meanwhile, wins over this one.
+      guard request == latestRequest, pasteboard.changeCount == changeCount else { return then(nil, nil) }
+      let filtered = FileLinkFilter(plan, statuses: statuses, mode: mode, pastes: pastes)
+      then(filtered.plan, filtered.notice)
+    }
+  }
+
+  private static func write(_ plan: WritePlan, store: ClipStore, pasteboard: NSPasteboard) -> Bool {
     let items: [NSPasteboardItem]
     do {
-      items = try pasteboardItems(for: store.writePlan(for: id, mode: mode))
+      items = try pasteboardItems(for: plan)
     } catch {
       log.error("write plan failed: \(String(describing: type(of: error)), privacy: .public)")
       return false
@@ -78,7 +134,7 @@ enum Paster {
     pasteboard.clearContents()
     guard pasteboard.writeObjects(items) else { return false }
     // Backup own-write guard for apps that strip private types (Q5).
-    try? store.recordOwnWrite(itemID: id, changeCount: pasteboard.changeCount)
+    try? store.recordOwnWrite(itemID: plan.itemID, changeCount: pasteboard.changeCount)
     return true
   }
 
