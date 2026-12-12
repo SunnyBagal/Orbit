@@ -144,7 +144,7 @@ final class OrbitSettingsViewController: NSViewController {
     let design: LibraryDesign
     var onSelect: (() -> Void)?
     private let isCurrent: Bool
-    private let preview = NSView()
+    private let preview = FlippedView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let summaryLabel = NSTextField(labelWithString: "")
     private let check = NSImageView()
@@ -211,7 +211,6 @@ final class OrbitSettingsViewController: NSViewController {
       root.masksToBounds = true
       root.borderWidth = 1
       root.borderColor = (t.isLight ? NSColor.black.withAlphaComponent(0.10) : NSColor.white.withAlphaComponent(0.08)).cgColor
-      root.isGeometryFlipped = true
       func box(_ frame: CGRect, _ color: NSColor, radius: CGFloat = 0) {
         let l = CALayer()
         l.frame = frame
@@ -228,8 +227,13 @@ final class OrbitSettingsViewController: NSViewController {
       box(CGRect(x: 48, y: 8, width: 40, height: 5), c.primaryText.withAlphaComponent(0.85), radius: 1)
       box(CGRect(x: 48, y: 20, width: 46, height: 66), c.surface, radius: t.radii.panel / 3)
       box(CGRect(x: 51, y: 24, width: 40, height: 10), c.selectedFill, radius: 2)
-      for i in 0..<4 { box(CGRect(x: 54, y: 27 + CGFloat(i) * 13, width: 30 - CGFloat(i % 2) * 8, height: 3), c.primaryText.withAlphaComponent(0.55), radius: 1) }
-      box(CGRect(x: 98, y: 20, width: 52, height: 66), c.surface, radius: t.radii.panel / 3)
+      for i in 0..<4 {
+        let y = 27 + CGFloat(i) * 13
+        if t.isHarbor { box(CGRect(x: 53, y: y - 1, width: 5, height: 5), c.accent, radius: 1.5) }
+        box(CGRect(x: t.isHarbor ? 60 : 54, y: y, width: (t.isHarbor ? 24 : 30) - CGFloat(i % 2) * 8, height: 3),
+            c.primaryText.withAlphaComponent(0.55), radius: 1)
+      }
+      box(CGRect(x: 98, y: 20, width: 52, height: 66), t.previewSurface, radius: t.radii.panel / 3)
       for i in 0..<5 { box(CGRect(x: 103, y: 28 + CGFloat(i) * 7, width: 40 - CGFloat(i % 3) * 7, height: 2.5), c.primaryText.withAlphaComponent(0.45), radius: 1) }
       box(CGRect(x: 103, y: 74, width: 16, height: 6), c.accentFill, radius: 1.5)
       box(CGRect(x: 105, y: 76, width: 12, height: 2), c.accent, radius: 1)
@@ -606,13 +610,15 @@ final class OrbitSettingsViewController: NSViewController {
     case .appearance:
       let tileGap: CGFloat = 12
       let designs = LibraryDesign.allCases
-      let tileW = floor((innerW - tileGap * CGFloat(designs.count - 1)) / CGFloat(designs.count))
-      let tileH = floor((tileW - 16) * 92 / 156) + 8 + 10 + 38
-      let tiles = FlippedView(frame: NSRect(x: 0, y: 0, width: innerW, height: tileH))
+      let columns = innerW >= 500 ? designs.count : 2
+      let rows = (designs.count + columns - 1) / columns
+      let tileW = floor((innerW - tileGap * CGFloat(columns - 1)) / CGFloat(columns))
+      let tileH = floor((tileW - 16) * 92 / 156) + 8 + 10 + 44
+      let tiles = FlippedView(frame: NSRect(x: 0, y: 0, width: innerW, height: CGFloat(rows) * tileH + CGFloat(rows - 1) * tileGap))
       let current = LibraryTheme.current.design
       for (index, design) in designs.enumerated() {
         let tile = DesignTileView(design: design, isCurrent: design == current)
-        tile.frame = NSRect(x: CGFloat(index) * (tileW + tileGap), y: 0, width: tileW, height: tileH)
+        tile.frame = NSRect(x: CGFloat(index % columns) * (tileW + tileGap), y: CGFloat(index / columns) * (tileH + tileGap), width: tileW, height: tileH)
         tile.onSelect = { LibraryTheme.select(design) }
         tiles.addSubview(tile)
       }

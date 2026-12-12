@@ -8,7 +8,7 @@ import QuartzCore
 /// runs during work and feedback. Set `minWidth` for compact bars.
 final class OrbitButton: NSButton {
   enum Kind { case noise, hoverBorder, stateful, simple }
-  enum Palette { case light, dark }
+  enum Palette { case light, dark, harbor, harborPrimary }
 
   let kind: Kind
   var palette: Palette { didSet { updateColors() } }
@@ -46,9 +46,16 @@ final class OrbitButton: NSButton {
   /// The simple look's colours: white text and border on the dark themes, neutral-600 text on
   /// Paper (7:1 on its fill). `fills` are rest, then pressed.
   static func simpleColors(_ palette: Palette) -> (text: NSColor, border: NSColor, fills: [NSColor]) {
-    palette == .light
-      ? (color(0x525252), color(0xD4D4D4), [color(0xF5F5F5), color(0xE5E5E5)])
-      : (.white, .white, [color(0x262626), color(0x303030)])
+    switch palette {
+    case .light:
+      (color(0x525252), color(0xD4D4D4), [color(0xF5F5F5), color(0xE5E5E5)])
+    case .dark:
+      (.white, .white, [color(0x262626), color(0x303030)])
+    case .harbor:
+      (LibraryPalette.primaryText, LibraryPalette.borderStrong, [color(0x2B3C50), color(0x354E63)])
+    case .harborPrimary:
+      (color(0x0E292A), .clear, [LibraryPalette.accent, color(0x69C6B6)])
+    }
   }
   private var inset: CGFloat { kind == .noise ? 5 : kind == .hoverBorder ? 1 : 0 }
   private var horizontalPadding: CGFloat { 16 + inset }
@@ -377,10 +384,12 @@ final class OrbitButton: NSButton {
       edgeLight.opacity = hover ? 1 : 0
       face.opacity = down ? 0.89 : 1
     case .stateful, .simple:
-      body.setAffineTransform(hover && !down && !reduceMotion ? CGAffineTransform(translationX: 0, y: -4) : .identity)
+      let lift = hover && !down && !reduceMotion && palette != .harbor && palette != .harborPrimary
+      body.setAffineTransform(lift ? CGAffineTransform(translationX: 0, y: -4) : .identity)
       body.shadowOpacity = hover && !down ? (palette == .light ? 0.18 : 0.42) : 0
       let fills = Self.simpleColors(palette).fills
-      face.backgroundColor = (down ? fills[1] : fills[0]).cgColor
+      let highlight = down || (hover && (palette == .harbor || palette == .harborPrimary))
+      face.backgroundColor = (highlight ? fills[1] : fills[0]).cgColor
     }
     CATransaction.commit()
     if kind == .hoverBorder { updateAmbient() }
