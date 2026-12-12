@@ -4,8 +4,9 @@ import Foundation
 /// Exports saved clipboard items to disk:
 /// - Text items go to `0600` owner-only `.txt` files inside a `0700`, Spotlight-excluded,
 ///   Time-Machine-excluded folder (or any path explicitly picked by the user).
-/// - Image items go to original-format files in the user's chosen directory (defaulting to
-///   macOS's `com.apple.screencapture` location or `~/Desktop`).
+/// - Image items go to `0600` owner-only, original-format files in the user's chosen directory
+///   (defaulting to macOS's `com.apple.screencapture` location or `~/Desktop`), whose own
+///   permissions, Spotlight indexing and backups Orbit leaves alone.
 ///
 /// Privacy: never logs exported text or filenames derived from clipboard content.
 public enum ClipboardExporter {
@@ -145,14 +146,14 @@ public enum ClipboardExporter {
     return try writeNewFile(Data(body.utf8), in: secureDir, stem: stem, extension: "txt", permissions: 0o600)
   }
 
-  /// Writes an exported image atomically to `destinationURL`.
+  /// Writes an exported image atomically to `destinationURL` with `0600` owner-only permissions.
   @discardableResult
   public static func exportImage(_ image: ExportableImage, to destinationURL: URL) throws -> URL {
-    try writeAtomically(image.data, to: destinationURL, permissions: 0o644)
+    try writeAtomically(image.data, to: destinationURL, permissions: 0o600)
     return destinationURL
   }
 
-  /// Writes an exported image into `directory` with a collision-free timestamped filename.
+  /// Writes a `0600` owner-only image into `directory` with a collision-free timestamped filename.
   @discardableResult
   public static func exportImage(
     _ image: ExportableImage,
@@ -161,7 +162,7 @@ public enum ClipboardExporter {
   ) throws -> URL {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let stem = "Orbit Image \(filenameTimestamp(for: itemDate))"
-    return try writeNewFile(image.data, in: directory, stem: stem, extension: image.fileExtension, permissions: 0o644)
+    return try writeNewFile(image.data, in: directory, stem: stem, extension: image.fileExtension, permissions: 0o600)
   }
 
   /// Candidate names for an auto-named export: `<stem>.<ext>`, `<stem>-2.<ext>`, ...
