@@ -5,22 +5,29 @@ import ClipCore
 enum StatusProblem: Equatable {
   /// History didn't open, so nothing is captured.
   case historyUnavailable(StorageFailure)
+  /// The last copy or drop was lost. Cleared by the next one that is saved.
+  case notSaved(Source, StorageFailure)
+
+  enum Source: String { case copy, drop }
 
   var menuTitle: String {
     switch self {
     case .historyUnavailable: "History unavailable. Orbit isn’t saving copies."
+    case .notSaved(let source, let failure): "Last \(source.rawValue) wasn’t saved: \(failure.reason)"
     }
   }
 
   fileprivate var symbolName: String {
     switch self {
     case .historyUnavailable: "exclamationmark.triangle"
+    case .notSaved: "exclamationmark.circle"
     }
   }
 
   fileprivate var label: String {
     switch self {
     case .historyUnavailable: "Orbit (History Unavailable)"
+    case .notSaved(let source, _): "Orbit (Last \(source.rawValue.capitalized) Not Saved)"
     }
   }
 }
@@ -57,18 +64,21 @@ final class StatusIndicator: NSObject {
   private func update() {
     let symbol: String?
     let label: String
+    let tip: String
     switch problem {
-    case .historyUnavailable?:
-      symbol = problem?.symbolName
-      label = problem?.label ?? "Orbit"
+    // Paused keeps its own symbol after a failed save: it says what Orbit is doing now. The menu
+    // still has the line about the save.
+    case .notSaved? where isPaused, nil where isPaused:
+      (symbol, label, tip) = ("pause.circle", "Orbit (Paused)", "Orbit — Capture Paused")
+    case let problem?:
+      (symbol, label, tip) = (problem.symbolName, problem.label, problem.menuTitle)
     case nil:
-      symbol = isPaused ? "pause.circle" : nil
-      label = isPaused ? "Orbit (Paused)" : "Orbit"
+      (symbol, label, tip) = (nil, "Orbit", "Orbit")
     }
     image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: label) }
       ?? BrandIcons.menuBar(accessibilityDescription: label)
       ?? NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: label)
-    toolTip = problem?.menuTitle ?? (isPaused ? "Orbit — Capture Paused" : "Orbit")
+    toolTip = tip
     statusItem?.button?.image = image
     statusItem?.button?.toolTip = toolTip
 

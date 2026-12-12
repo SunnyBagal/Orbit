@@ -45,6 +45,8 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
 
   /// Called on `deliver` when a capture stored, merged, or touched an item.
   public var onChange: (@Sendable () -> Void)?
+  /// Called on `deliver` when a capture was saved (stored or merged), so writing works again.
+  public var onSaved: (@Sendable () -> Void)?
   /// Called on `deliver` when background retention removed one or more items (evicted count only).
   public var onEviction: (@Sendable (Int) -> Void)?
   /// Called on `deliver` when a failed capture dropped a waiting Return.
@@ -120,6 +122,7 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
           case .ownWriteTouched?:
             self.onChange?()
           case .stored?, .merged?:
+            self.onSaved?()
             self.onChange?()
             self.recordPendingRetention(at: polled.context.now)
           }

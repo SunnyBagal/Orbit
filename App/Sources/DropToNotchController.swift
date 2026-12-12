@@ -2,6 +2,7 @@ import AppKit
 import ClipCore
 import Dispatch
 import Foundation
+import os
 
 private struct SendableSnapshotBox: @unchecked Sendable {
   let snapshot: any PasteboardSnapshot
@@ -38,6 +39,8 @@ final class DropToNotchController {
   private let mouseUpGraceDuration: TimeInterval
   private let watchdogInterval: TimeInterval
   private let workQueue: DispatchQueue
+  private let ingest: @Sendable (DropIngestor, any PasteboardSnapshot, CaptureContext) throws -> DropIngestOutcome
+  private let log = Logger(subsystem: "com.sunnybagal.orbit", category: "drop")
 
   private var eventMonitor: Any?
   private var lastDragChangeCount: Int
@@ -61,6 +64,8 @@ final class DropToNotchController {
 
   /// Called on the main thread after a drop successfully saves an item to `store`.
   var onSaved: ((ItemID, DropKind) -> Void)?
+  /// Called on the main thread when a drop couldn't be written to `store`.
+  var onSaveFailed: ((StorageFailure) -> Void)?
   /// Called on the main thread when `isDragActive` toggles.
   var onDragActiveChange: ((Bool) -> Void)?
   /// Called on the main thread whenever `state` changes.
@@ -94,7 +99,10 @@ final class DropToNotchController {
     rejectedDismissDuration: TimeInterval = 1.4,
     mouseUpGraceDuration: TimeInterval = 0.14,
     watchdogInterval: TimeInterval = 0.25,
-    workQueue: DispatchQueue = DispatchQueue(label: "com.sunnybagal.orbit.drop", qos: .userInitiated)
+    workQueue: DispatchQueue = DispatchQueue(label: "com.sunnybagal.orbit.drop", qos: .userInitiated),
+    ingest: @escaping @Sendable (DropIngestor, any PasteboardSnapshot, CaptureContext) throws -> DropIngestOutcome = {
+      try $0.ingest($1, context: $2)
+    }
   ) {
     self.store = store
     self.dragChangeCount = dragChangeCount
@@ -108,6 +116,7 @@ final class DropToNotchController {
     self.mouseUpGraceDuration = mouseUpGraceDuration
     self.watchdogInterval = watchdogInterval
     self.workQueue = workQueue
+    self.ingest = ingest
     self.lastDragChangeCount = dragChangeCount()
   }
 
@@ -225,12 +234,14 @@ final class DropToNotchController {
     let ingestor = DropIngestor(store: store)
     let box = SendableSnapshotBox(snapshot: snapshot)
 
-    workQueue.async { [weak self] in
+    workQueue.async { [weak self, ingest, log] in
       let outcome: DropIngestOutcome
       do {
-        outcome = try ingestor.ingest(box.snapshot, context: context)
+        outcome = try ingest(ingestor, box.snapshot, context)
       } catch {
-        outcome = .rejected(.unsupported)
+        let failure = StorageFailure(error)
+        log.error("drop not saved: \(failure.rawValue, privacy: .public)")
+        outcome = .rejected(.saveFailed(failure))
       }
       DispatchQueue.main.async { [weak self] in
         self?.finishDrop(outcome, generation: targetGeneration)
@@ -327,6 +338,8 @@ final class DropToNotchController {
   }
 
   private func finishDrop(_ outcome: DropIngestOutcome, generation targetGeneration: UInt64) {
+    // The card may be gone by now, but the failure still has to show.
+    if case .rejected(.saveFailed(let failure)) = outcome { onSaveFailed?(failure) }
     guard generation == targetGeneration else { return }
     isIngestingDrop = false
     lastDragChangeCount = dragChangeCount()

@@ -659,11 +659,11 @@ private struct CardVisualStyle {
                     title: "Saved to Orbit", subtitle: "Clipboard unchanged", shadowAlpha: 0.28)
 
     case .rejected(let reason):
-      return rejectedStyle(
-        title: "Couldn't save drop",
-        subtitle: reason.message,
-        symbolName: reason == .tooLarge ? "exclamationmark.circle" : "nosign"
-      )
+      let symbolName = switch reason {
+      case .tooLarge, .saveFailed: "exclamationmark.circle"
+      case .unsupported, .privacyFiltered, .paused: "nosign"
+      }
+      return rejectedStyle(title: "Couldn't save drop", subtitle: reason.message, symbolName: symbolName)
     }
   }
 
