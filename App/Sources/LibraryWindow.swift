@@ -259,6 +259,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   /// The window point at the preview card's left edge, vertically centred.
   var probePreviewEdge: CGPoint? { viewController?.probePreviewEdge }
   func probeRowLayout(_ row: Int) -> LibraryRowLayout? { viewController?.probeRowLayout(row) }
+  /// The sidebar's rows (Settings included), in window coordinates, and which are drawn as hovered.
+  var probeSidebarRows: [(title: String, frame: NSRect, hovered: Bool, selected: Bool)] { viewController?.probeSidebarRows ?? [] }
+  var probeSidebarScroll: NSScrollView? { viewController?.probeSidebarScroll }
+  func probePointer(atWindowPoint point: NSPoint?) { viewController?.probePointer = point }
   /// The feed row index of an item, for `probeHoverRow`.
   func probeRow(of id: ItemID) -> Int? { viewController?.probeRow(of: id) }
 
@@ -2175,6 +2179,15 @@ private final class SidebarActivePillView: NSView {
   }
 }
 
+/// Receives a tracking area's pointer events and reports the position, or nil once it has left.
+private final class PointerTracker: NSResponder {
+  var onPointer: ((NSPoint?) -> Void)?
+
+  override func mouseMoved(with event: NSEvent) { onPointer?(event.locationInWindow) }
+  override func mouseEntered(with event: NSEvent) { onPointer?(event.locationInWindow) }
+  override func mouseExited(with event: NSEvent) { onPointer?(nil) }
+}
+
 private final class SidebarNavButton: NSView {
   var onPress: (() -> Void)?
   /// Up/Down arrow while focused: move the selection by one row (selection follows focus).
@@ -2190,12 +2203,11 @@ private final class SidebarNavButton: NSView {
   private let titleField = NSTextField(labelWithString: "")
   private let countField = NSTextField(labelWithString: "")
   private let shortcutField = NSTextField(labelWithString: "")
-  private let titleText: String
+  let titleText: String
   private let countValue: Int?
   private var isSelected = false
   private var usesSharedPill = false
   private var isHovered = false
-  private var trackingAreaRef: NSTrackingArea?
 
   override var isFlipped: Bool { true }
   override var wantsUpdateLayer: Bool { true }
@@ -2314,18 +2326,8 @@ private final class SidebarNavButton: NSView {
     countField.textColor = LibraryPalette.mutedText
   }
 
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
-    let area = NSTrackingArea(
-      rect: .zero,
-      options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-      owner: self,
-      userInfo: nil
-    )
-    trackingAreaRef = area
-    addTrackingArea(area)
-  }
+  /// Whether the row is drawn with the hover fill (probes).
+  var showsHoverFill: Bool { layer?.backgroundColor == LibraryPalette.hoverFill.cgColor }
 
   private func applyStyle(animated: Bool) {
     let showSelfFill = isSelected && !usesSharedPill
@@ -2366,16 +2368,13 @@ private final class SidebarNavButton: NSView {
     titleField.frame = NSRect(x: titleX, y: floor((h - titleH) / 2), width: max(40, w - titleX - trailing), height: titleH)
   }
 
-  override func mouseEntered(with event: NSEvent) {
-    isHovered = true
+  /// Set only by the sidebar, which owns the one hovered row. A row doesn't track the pointer itself:
+  /// it missed its exit when scrolling replaced its tracking area, and stayed lit.
+  func setHovered(_ hovered: Bool, animated: Bool) {
+    guard hovered != isHovered else { return }
+    isHovered = hovered
     applyTextColors()
-    applyStyle(animated: true)
-  }
-
-  override func mouseExited(with event: NSEvent) {
-    isHovered = false
-    applyTextColors()
-    applyStyle(animated: true)
+    applyStyle(animated: animated)
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -2946,6 +2945,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private var lastSidebarWidth: CGFloat = 232
   private let sidebarFooterDivider = FlippedLayerView(fill: LibraryPalette.border)
   private let sidebarFooter = FlippedLayerView()
+  private let sidebarPointer = PointerTracker()
+  private weak var hoveredSidebarRow: SidebarNavButton?
 
   // Header + floating toast (zero layout shift)
   private let libraryContainer = FlippedLayerView()
@@ -3084,6 +3085,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
   func probeReloadFeed() { rebuildFeedRows() }
   var probePreviewEdge: CGPoint { CGPoint(x: previewCardInWindow.minX, y: previewCardInWindow.midY) }
+  var probeSidebarScroll: NSScrollView { sidebarScroll }
+  var probeSidebarRows: [(title: String, frame: NSRect, hovered: Bool, selected: Bool)] {
+    (sidebarDoc.subviews + sidebarFooter.subviews).compactMap { $0 as? SidebarNavButton }.map {
+      ($0.titleText, $0.convert($0.visibleRect.intersection($0.bounds), to: nil), $0.showsHoverFill, $0.isAccessibilitySelected())
+    }
+  }
   func probeRowLayout(_ row: Int) -> LibraryRowLayout? {
     feedTable.layoutSubtreeIfNeeded()
     guard let cell = feedTable.view(atColumn: 0, row: row, makeIfNecessary: true) as? FeedClipCellView else { return nil }
@@ -3178,6 +3185,16 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         LibraryTokens.styleOverlayScroller(self.previewTextScroll)
       }
     })
+    // Sidebar hover: rows move under a resting pointer on scroll, and only a key window tracks it.
+    windowObservers.append(center.addObserver(forName: NSView.boundsDidChangeNotification, object: sidebarScroll.contentView, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.refreshSidebarHover() }
+    })
+    windowObservers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.refreshSidebarHover() }
+    })
+    windowObservers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.updateSidebarHover(atWindowPoint: nil) }
+    })
     updateBackdropActivity()
   }
 
@@ -3222,6 +3239,36 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     sidebarView.addSubview(sidebarFooterDivider)
     sidebarView.addSubview(sidebarFooter)
+
+    // One tracking area for the whole sidebar, never replaced, so no row can miss its exit.
+    sidebarPointer.onPointer = { [weak self] point in self?.updateSidebarHover(atWindowPoint: point) }
+    sidebarView.addTrackingArea(NSTrackingArea(
+      rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+      owner: sidebarPointer, userInfo: nil
+    ))
+    sidebarScroll.contentView.postsBoundsChangedNotifications = true
+  }
+
+  // MARK: Sidebar hover
+
+  /// Highlights the sidebar row at `point`, and only that one.
+  private func updateSidebarHover(atWindowPoint point: NSPoint?, animated: Bool = true) {
+    let row = point.flatMap { point in
+      (sidebarDoc.subviews + sidebarFooter.subviews).lazy.compactMap { $0 as? SidebarNavButton }.first {
+        // `visibleRect` leaves out what is scrolled away, but reaches past the row's own bounds.
+        $0.visibleRect.intersection($0.bounds).contains($0.convert(point, from: nil))
+      }
+    }
+    guard row !== hoveredSidebarRow else { return }
+    hoveredSidebarRow?.setHovered(false, animated: animated)
+    row?.setHovered(true, animated: animated)
+    hoveredSidebarRow = row
+  }
+
+  /// The rows moved or were replaced under a pointer that may be resting on them.
+  private func refreshSidebarHover() {
+    let tracking = probePointer != nil || view.window?.isKeyWindow == true
+    updateSidebarHover(atWindowPoint: tracking ? pointerInWindow() : nil, animated: false)
   }
 
   private func setupLibraryWorkspace() {
@@ -3736,6 +3783,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     } else if refocusSettings {
       view.window?.makeFirstResponder(settingsRow)
     }
+    refreshSidebarHover()
   }
 
   private var sidebarRows: [SidebarNavButton] {
@@ -4172,6 +4220,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     if sidebarDoc.frame.width != docW || sidebarDoc.frame.height < sidebarScroll.bounds.height {
       sidebarDoc.frame = NSRect(x: 0, y: 0, width: docW, height: max(sidebarDoc.frame.height, sidebarScroll.bounds.height))
     }
+    refreshSidebarHover()
 
     let compact = bounds.width < 1040
     let padX: CGFloat = compact ? 16 : 24
@@ -4742,6 +4791,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     windowObservers.removeAll()
     (view as? LibraryRootKeyView)?.onWindowChange = nil
     backdrop.setActive(false)
+    sidebarPointer.onPointer = nil
     hoverIntentTask?.cancel()
     model.onChange = nil
     feedTable.onHoverRow = nil
