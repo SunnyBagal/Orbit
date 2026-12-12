@@ -1,8 +1,10 @@
 import AppKit
+import ClipCore
 
 /// The Orbit Library's switchable design versions. Stored in the `OrbitLibraryDesign` default
 /// (`defaults write com.sunnybagal.orbit OrbitLibraryDesign -string A|B|C|D`) and picked live in
-/// Settings → Appearance. Each version is a set of tokens (`LibraryTheme`), not a copy of the window.
+/// Settings → Appearance. Each version is a palette and a backdrop; the layout, type and corner
+/// radii are Harbor's in every version (owner, round 8).
 enum LibraryDesign: String, CaseIterable, Sendable {
   case graphite = "A"
   case paper = "B"
@@ -26,8 +28,8 @@ enum LibraryDesign: String, CaseIterable, Sendable {
     switch self {
     case .graphite: "Warm charcoal"
     case .paper: "Soft daylight"
-    case .slate: "Compact blue-gray"
-    case .harbor: "Spacious teal"
+    case .slate: "Cool blue-gray"
+    case .harbor: "Deep teal"
     }
   }
 
@@ -48,7 +50,7 @@ struct LibraryRadii: Sendable {
   let small: CGFloat
 }
 
-/// At most five sizes per design; hierarchy comes from weight, tracking only on caps labels.
+/// At most five sizes; hierarchy comes from weight, tracking only on caps labels.
 struct LibraryTypeScale: Sendable {
   let title: CGFloat
   let body: CGFloat
@@ -95,6 +97,9 @@ struct LibraryColors: @unchecked Sendable {
   let accent: NSColor
   let accentFill: NSColor
   let accentFillHover: NSColor
+  /// Simple and stateful buttons (opaque): at rest, then hovered or pressed.
+  let buttonFill: NSColor
+  let buttonFillHover: NSColor
   let success: NSColor
   let warning: NSColor
   let shadowOpacity: Float
@@ -119,6 +124,7 @@ extension LibraryColors {
       sidebarText: lift(sidebarText, 0.88), sidebarIcon: lift(sidebarIcon, 0.80),
       sidebarSelectedFill: lift(sidebarSelectedFill, 0.14), selectedFill: lift(selectedFill, 0.20),
       hoverFill: hoverFill, accent: accent, accentFill: lift(accentFill, 0.24), accentFillHover: lift(accentFillHover, 0.32),
+      buttonFill: buttonFill, buttonFillHover: buttonFillHover,
       success: success, warning: warning, shadowOpacity: shadowOpacity
     )
   }
@@ -128,18 +134,41 @@ struct LibraryTheme: @unchecked Sendable {
   let design: LibraryDesign
   let isLight: Bool
   let colors: LibraryColors
-  let radii: LibraryRadii
-  let type: LibraryTypeScale
-  let metrics: LibraryMetrics
+  // One layout for every design: Harbor's. Tiles and thumbnails share `thumbSize`, so the feed's
+  // leading column lines up.
+  let radii = LibraryRadii(panel: 14, row: 10, control: 8, small: 7)
+  let type = LibraryTypeScale(title: 23, body: 14, preview: 15, code: 13, meta: 11.5, caps: 11, capsTracking: 0.4)
+  let metrics = LibraryMetrics(
+    textRowHeight: 66, imageRowHeight: 66, sidebarRowHeight: 35,
+    thumbSize: CGSize(width: 40, height: 40), scrollerGutter: 12
+  )
   let backdrop: LibraryBackdropStyle
   /// The selected feed row and sidebar row carry an accent band down their whole left side,
   /// clipped by the row's own rounded shape (round 5: every design uses it).
   let showsSelectionBar: Bool
 
-  var isHarbor: Bool { design == .harbor }
-
   // Use the quieter reading surface behind the inspector, away from the scrolling list.
-  var previewSurface: NSColor { isHarbor ? colors.settingsCard : colors.surface }
+  var previewSurface: NSColor { colors.settingsCard }
+
+  /// A feed row's category symbol; its tile is the same ink at 10%. Resolved in this design's own
+  /// appearance, so the system tints don't follow whatever appearance is current.
+  func categoryInk(_ category: LibraryCategory) -> NSColor {
+    let tint: NSColor = switch category {
+    case .links: .systemTeal
+    case .files: .systemOrange
+    case .code: .systemPurple
+    case .notes: .systemBlue
+    case .snippets: colors.accent
+    case .images: colors.subtleText
+    }
+    var ink = colors.primaryText
+    appearance?.performAsCurrentDrawingAppearance {
+      ink = tint.usingColorSpace(.sRGB)?.blended(withFraction: 0.48, of: colors.primaryText) ?? ink
+    }
+    return ink
+  }
+
+  static let categoryTileAlpha: CGFloat = 0.10
 
   var appearance: NSAppearance? { NSAppearance(named: isLight ? .aqua : .darkAqua) }
   var scrollerKnobStyle: NSScroller.KnobStyle { isLight ? .dark : .light }
@@ -203,7 +232,7 @@ struct LibraryTheme: @unchecked Sendable {
     return LibraryTheme(
       design: design, isLight: isLight,
       colors: colors.adjusted(increaseContrast: increaseContrast, reduceTransparency: reduceTransparency),
-      radii: radii, type: type, metrics: metrics, backdrop: backdrop, showsSelectionBar: showsSelectionBar
+      backdrop: backdrop, showsSelectionBar: showsSelectionBar
     )
   }
 
@@ -246,15 +275,11 @@ struct LibraryTheme: @unchecked Sendable {
         accent: accent,
         accentFill: accent.withAlphaComponent(0.16),
         accentFillHover: accent.withAlphaComponent(0.24),
+        buttonFill: rgb(0x3F3833),
+        buttonFillHover: rgb(0x50473F),
         success: rgb(0x5FD38D),
         warning: rgb(0xF2B84B),
         shadowOpacity: 0.32
-      ),
-      radii: LibraryRadii(panel: 10, row: 7, control: 6, small: 4),
-      type: LibraryTypeScale(title: 22, body: 13, preview: 14, code: 13, meta: 11, caps: 10.5, capsTracking: 0.8),
-      metrics: LibraryMetrics(
-        textRowHeight: 56, imageRowHeight: 72, sidebarRowHeight: 32,
-        thumbSize: CGSize(width: 64, height: 44), scrollerGutter: 12
       ),
       backdrop: .orbit,
       showsSelectionBar: true
@@ -293,15 +318,11 @@ struct LibraryTheme: @unchecked Sendable {
         accent: accent,
         accentFill: accent.withAlphaComponent(0.10),
         accentFillHover: accent.withAlphaComponent(0.13),
+        buttonFill: rgb(0xEFECE5),
+        buttonFillHover: rgb(0xE2DDD3),
         success: rgb(0x1E7F49),
         warning: rgb(0x9A5B00),
         shadowOpacity: 0.12
-      ),
-      radii: LibraryRadii(panel: 8, row: 6, control: 6, small: 4),
-      type: LibraryTypeScale(title: 22, body: 13, preview: 14, code: 13, meta: 11, caps: 10.5, capsTracking: 0.9),
-      metrics: LibraryMetrics(
-        textRowHeight: 58, imageRowHeight: 74, sidebarRowHeight: 32,
-        thumbSize: CGSize(width: 64, height: 44), scrollerGutter: 12
       ),
       backdrop: .lightField,
       showsSelectionBar: true
@@ -340,15 +361,11 @@ struct LibraryTheme: @unchecked Sendable {
         accent: accent,
         accentFill: accent.withAlphaComponent(0.15),
         accentFillHover: accent.withAlphaComponent(0.23),
+        buttonFill: rgb(0x2D3E5B),
+        buttonFillHover: rgb(0x3A4F71),
         success: rgb(0x6FD39A),
         warning: rgb(0xF0B65A),
         shadowOpacity: 0.30
-      ),
-      radii: LibraryRadii(panel: 6, row: 5, control: 5, small: 3),
-      type: LibraryTypeScale(title: 20, body: 12.5, preview: 13.5, code: 12.5, meta: 11, caps: 10, capsTracking: 0.9),
-      metrics: LibraryMetrics(
-        textRowHeight: 48, imageRowHeight: 64, sidebarRowHeight: 30,
-        thumbSize: CGSize(width: 56, height: 40), scrollerGutter: 12
       ),
       backdrop: .dotMatrix,
       showsSelectionBar: true
@@ -387,15 +404,11 @@ struct LibraryTheme: @unchecked Sendable {
         accent: accent,
         accentFill: accent.withAlphaComponent(0.16),
         accentFillHover: accent.withAlphaComponent(0.24),
+        buttonFill: rgb(0x2B3C50),
+        buttonFillHover: rgb(0x354E63),
         success: accent,
         warning: rgb(0xFFCB89),
         shadowOpacity: 0.25
-      ),
-      radii: LibraryRadii(panel: 14, row: 10, control: 8, small: 7),
-      type: LibraryTypeScale(title: 23, body: 14, preview: 15, code: 13, meta: 11.5, caps: 11, capsTracking: 0.4),
-      metrics: LibraryMetrics(
-        textRowHeight: 66, imageRowHeight: 66, sidebarRowHeight: 35,
-        thumbSize: CGSize(width: 40, height: 40), scrollerGutter: 12
       ),
       backdrop: .lightField,
       showsSelectionBar: true

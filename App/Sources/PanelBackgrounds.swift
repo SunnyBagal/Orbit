@@ -165,9 +165,9 @@ final class PanelBackgroundController: NSObject {
   }
 }
 
-/// The panel chrome's radii, from the Library's Graphite design (read, never edited here).
+/// The panel chrome's radii. The panels keep these tighter corners; the Library's are its own.
 enum PanelGraphite {
-  static let radii = LibraryTheme.make(.graphite).radii
+  static let radii = LibraryRadii(panel: 10, row: 7, control: 6, small: 4)
   /// The selected row's emphasized left side, inside its 1 pt accent border.
   static let selectionEdgeWidth: CGFloat = 3
 }

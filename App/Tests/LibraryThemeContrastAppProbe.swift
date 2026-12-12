@@ -23,7 +23,8 @@ enum LibraryThemeContrastAppProbe {
       checked += count
       failures += misses
       let worst = worstTextRatio(theme)
-      print("  \(misses.isEmpty ? "PASS" : "FAIL") \(design.rawValue) \(design.displayName): \(count) pairs, lowest text ratio \(String(format: "%.2f", worst))")
+      let worstMark = markPairs(theme).map { ratio($0.1, $0.2) }.min() ?? 0
+      print("  \(misses.isEmpty ? "PASS" : "FAIL") \(design.rawValue) \(design.displayName): \(count) pairs, lowest text ratio \(String(format: "%.2f", worst)), lowest icon ratio \(String(format: "%.2f", worstMark))")
     }
     do {
       try verifySelectionRoundTrip()
@@ -111,7 +112,7 @@ enum LibraryThemeContrastAppProbe {
     // Save As, Export .txt, Reveal, Change) on their rest and pressed fills.
     let badge = LibraryCategoryBadgeStyle.colors(c)
     pairs.append(("category badge text", badge.text, Ground(name: "category badge", color: over(badge.fill, surface.color))))
-    let button = OrbitButton.simpleColors(theme.isLight ? .light : .dark)
+    let button = OrbitButton.simpleColors(theme)
     for (index, fill) in button.fills.enumerated() {
       pairs.append(("simple button text", button.text, Ground(name: index == 0 ? "simple button" : "simple button pressed", color: srgb(fill))))
     }
@@ -129,14 +130,22 @@ enum LibraryThemeContrastAppProbe {
     let search = g.first { $0.name == "search field" }!
     let sidebarSelected = Ground(name: "sidebar selection", color: over(c.sidebarSelectedFill, sidebar.color))
     let selectedRow = g.first { $0.name == "selected row" }!
-    return [
+    // Round 8: each category symbol on its 10% tile, over the row at rest, hovered and selected.
+    let tiles: [(String, NSColor, Ground)] = LibraryCategory.allCases.filter { $0 != .images }.flatMap { category in
+      let ink = theme.categoryInk(category)
+      return [surface, g.first { $0.name == "hovered row" }!, selectedRow].map { row in
+        ("\(category.displayName) tile symbol", ink,
+         Ground(name: "its tile, \(row.name)", color: over(ink.withAlphaComponent(LibraryTheme.categoryTileAlpha), row.color)))
+      }
+    }
+    return tiles + [
       ("sidebar icon", c.sidebarIcon, sidebar),
       ("accent icon", c.accent, surface),
       ("accent selection bar", c.accent, sidebarSelected),
-      // Round 5: the selected row's border and left band, against the row fill inside and the
-      // feed surface outside.
-      ("selected row border", c.accent, selectedRow),
-      ("selected row border", c.accent, surface),
+      // The selected row's left band (and its border under Increase Contrast), against the row fill
+      // inside and the feed surface outside.
+      ("selected row band", c.accent, selectedRow),
+      ("selected row band", c.accent, surface),
       ("focus border", c.borderFocus, search),
     ]
   }
