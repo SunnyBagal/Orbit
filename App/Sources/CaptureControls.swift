@@ -10,7 +10,7 @@ import ClipCore
 final class CaptureControls: NSObject {
   let controller: CapturePauseController
 
-  private weak var statusItem: NSStatusItem?
+  private let indicator: StatusIndicator
   private var pauseMenuItem: NSMenuItem?
   private var durationItems: [PauseDuration: NSMenuItem] = [:]
   private var resumeMenuItem: NSMenuItem?
@@ -24,9 +24,9 @@ final class CaptureControls: NSObject {
   var onPausedChange: ((Bool) -> Void)?
   nonisolated(unsafe) private var notificationObservers: [(NotificationCenter, NSObjectProtocol)] = []
 
-  init(controller: CapturePauseController, statusItem: NSStatusItem?) {
+  init(controller: CapturePauseController, indicator: StatusIndicator) {
     self.controller = controller
-    self.statusItem = statusItem
+    self.indicator = indicator
     super.init()
 
     controller.onStateChange = { [weak self] _ in
@@ -155,14 +155,7 @@ final class CaptureControls: NSObject {
   private func syncIndicators() {
     let paused = controller.isPaused
     onPausedChange?(paused)
-    if let button = statusItem?.button {
-      let description = paused ? "Orbit (Paused)" : "Orbit"
-      button.image = paused
-        ? NSImage(systemSymbolName: "pause.circle", accessibilityDescription: description)
-        : BrandIcons.menuBar(accessibilityDescription: description)
-          ?? NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: description)
-      button.toolTip = paused ? "Orbit — Capture Paused" : "Orbit"
-    }
+    indicator.isPaused = paused
     rebuildNotchIndicators()
   }
 

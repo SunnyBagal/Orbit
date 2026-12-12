@@ -34,6 +34,7 @@ final class CaptureService {
   private let coordinator: CaptureRetentionCoordinator
   private let captureCurrentOnStart: Bool
   private let defaults: UserDefaults
+  private let pasteboard: NSPasteboard
   private let initialTracker = InitialCaptureTracker()
   private var timer: Timer?
   private var scheduledInterval: TimeInterval?
@@ -53,11 +54,14 @@ final class CaptureService {
   // Privacy: log outcomes, counts, and per-type read timings (UTI + ms) only; never content (CLAUDE.md).
   private let log: Logger
 
-  init(store: ClipStore, captureCurrentOnStart: Bool = false, defaults: UserDefaults = .standard) {
+  /// `pasteboard` is only ever replaced by probes, which must stay off the real clipboard.
+  init(store: ClipStore, captureCurrentOnStart: Bool = false, defaults: UserDefaults = .standard,
+       pasteboard: NSPasteboard = .general) {
     let captureLog = Logger(subsystem: "com.sunnybagal.orbit", category: "capture")
     self.log = captureLog
     self.captureCurrentOnStart = captureCurrentOnStart
     self.defaults = defaults
+    self.pasteboard = pasteboard
     self.scheduler = PollScheduler(idleSeconds: Self.hidIdleSeconds)
     let tracker = self.initialTracker
     self.coordinator = CaptureRetentionCoordinator(
@@ -84,7 +88,7 @@ final class CaptureService {
         return outcome
       }
     )
-    lastChangeCount = NSPasteboard.general.changeCount
+    lastChangeCount = pasteboard.changeCount
     wireCoordinator()
   }
 
@@ -102,7 +106,7 @@ final class CaptureService {
     apply(scheduler.start())
     coordinator.scheduleLaunchRetention()
     if captureCurrentOnStart {
-      let current = NSPasteboard.general.changeCount
+      let current = pasteboard.changeCount
       let saved = defaults.object(forKey: Self.lastHandledChangeCountKey) as? Int
       lastChangeCount = current
       persistHandledChangeCount(current)
@@ -249,7 +253,7 @@ final class CaptureService {
         guard let self else { return }
         // Only log and re-poll when the pasteboard actually advanced; an initial launch
         // check returning nil for already-stored content leaves changeCount unchanged.
-        guard NSPasteboard.general.changeCount != self.lastChangeCount else { return }
+        guard self.pasteboard.changeCount != self.lastChangeCount else { return }
         self.log.debug("dropped: pasteboard changed during capture")
         self.poll()
       }
@@ -275,19 +279,23 @@ final class CaptureService {
     defaults.set(changeCount, forKey: Self.lastHandledChangeCountKey)
   }
 
+  private func submit(_ polled: PolledCapture) {
+    let name = pasteboard.name
+    coordinator.submitCapture(polled: polled) {
+      LivePasteboardSnapshot(NSPasteboard(name: name))
+    }
+  }
+
   private func captureInitialClipboard(changeCount count: Int) {
     initialTracker.arm(changeCount: count)
     let polled = PolledCapture(
       changeCount: count,
       context: CaptureContext(frontmostAppBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, now: Date()))
-    coordinator.submitCapture(polled: polled) {
-      LivePasteboardSnapshot(NSPasteboard.general)
-    }
+    submit(polled)
   }
 
   private func poll() {
     guard scheduler.isStarted else { return }
-    let pasteboard = NSPasteboard.general
     let count = pasteboard.changeCount
     guard count != lastChangeCount else { return }
     lastChangeCount = count
@@ -300,8 +308,6 @@ final class CaptureService {
     let polled = PolledCapture(
       changeCount: count,
       context: CaptureContext(frontmostAppBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, now: Date()))
-    coordinator.submitCapture(polled: polled) {
-      LivePasteboardSnapshot(NSPasteboard.general)
-    }
+    submit(polled)
   }
 }
