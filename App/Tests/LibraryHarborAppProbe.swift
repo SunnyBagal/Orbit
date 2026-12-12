@@ -52,12 +52,10 @@ enum LibraryHarborAppProbe {
       let rgb = color.usingColorSpace(.sRGB) ?? color
       return SRGBColor(r: rgb.redComponent, g: rgb.greenComponent, b: rgb.blueComponent)
     }
-    for palette in [OrbitButton.Palette.harbor, .harborPrimary] {
-      let colors = OrbitButton.simpleColors(palette)
-      for fill in colors.fills {
-        guard SRGBColor.contrastRatio(foreground: srgb(colors.text), over: srgb(fill)) >= PanelPalette.minimumContrastRatio
-        else { throw Failure("Harbor button contrast below AA") }
-      }
+    let colors = OrbitButton.simpleColors(.harbor)
+    for fill in colors.fills {
+      guard SRGBColor.contrastRatio(foreground: srgb(colors.text), over: srgb(fill)) >= PanelPalette.minimumContrastRatio
+      else { throw Failure("Harbor button contrast below AA") }
     }
 
     for size in [LibraryWindow.minimumContentSize, NSSize(width: 1340, height: 820)] {
@@ -76,6 +74,9 @@ enum LibraryHarborAppProbe {
       }
     }
     library.benchDrive("library")
+    guard let root = window.contentView,
+          descendants(of: root).compactMap({ $0 as? OrbitButton }).contains(where: { $0.title == "Copy" && $0.kind == .noise })
+    else { throw Failure("Harbor Copy should use the shared noise button") }
     LibraryTheme.select(.graphite, defaults: defaults)
     guard model.selectedID == selected.id, library.activeModel === model, model.activeSection == .library
     else { throw Failure("Selection did not survive switching back") }
