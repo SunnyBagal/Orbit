@@ -38,12 +38,12 @@ public enum PanelBackgroundStyle: String, CaseIterable, Sendable {
        .init(position: 0.48, color: .init(r: 106 / 255, g: 43 / 255, b: 217 / 255)),
        .init(position: 1, color: .init(r: 224 / 255, g: 25 / 255, b: 58 / 255))]
     case .slate:
-      // Neutral graphite, the Library's Graphite surface (#232428) into its canvas (#1C1D20).
-      [.init(position: 0, color: .init(r: 0x25 / 255, g: 0x26 / 255, b: 0x2A / 255)),
-       .init(position: 1, color: .init(r: 0x1C / 255, g: 0x1D / 255, b: 0x20 / 255))]
+      // Slate fades from the Library feed to the blue-gray canvas.
+      [.init(position: 0, color: .init(r: 0x1E / 255, g: 0x2A / 255, b: 0x40 / 255)),
+       .init(position: 1, color: .init(r: 0x15 / 255, g: 0x1E / 255, b: 0x30 / 255))]
     case .orbit:
-      [.init(position: 0, color: .init(r: 27 / 255, g: 32 / 255, b: 31 / 255)),
-       .init(position: 1, color: .init(r: 49 / 255, g: 36 / 255, b: 30 / 255))]
+      [.init(position: 0, color: .init(r: 33 / 255, g: 30 / 255, b: 29 / 255)),
+       .init(position: 1, color: .init(r: 43 / 255, g: 39 / 255, b: 37 / 255))]
     case .aurora:
       [.init(position: 0, color: .init(r: 0.025, g: 0.07, b: 0.15)),
        .init(position: 1, color: .init(r: 0.14, g: 0.055, b: 0.13))]
@@ -71,7 +71,7 @@ public enum PanelBackgroundStyle: String, CaseIterable, Sendable {
     self == .orbit ? .init(r: 0.95, g: 0.74, b: 0.49, a: 0.28) : nil
   }
   /// Feathered backing under every row. The vivid fields need it for text contrast; the
-  /// graphite Slate field already gives the Library's ink more than 4.5:1, so its rows sit
+  /// blue-gray Slate field already gives the Library's ink more than 4.5:1, so its rows sit
   /// directly on the surface, like the Library's feed.
   public var rowScrim: SRGBColor {
     self == .slate ? .black.withAlpha(0) : PanelBackgroundPalette.rowScrim
