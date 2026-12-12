@@ -229,8 +229,8 @@ final class OrbitSettingsViewController: NSViewController {
       box(CGRect(x: 51, y: 24, width: 40, height: 10), c.selectedFill, radius: 2)
       for i in 0..<4 {
         let y = 27 + CGFloat(i) * 13
-        if t.isHarbor { box(CGRect(x: 53, y: y - 1, width: 5, height: 5), c.accent, radius: 1.5) }
-        box(CGRect(x: t.isHarbor ? 60 : 54, y: y, width: (t.isHarbor ? 24 : 30) - CGFloat(i % 2) * 8, height: 3),
+        box(CGRect(x: 53, y: y - 1, width: 5, height: 5), c.accent, radius: 1.5)
+        box(CGRect(x: 60, y: y, width: 24 - CGFloat(i % 2) * 8, height: 3),
             c.primaryText.withAlphaComponent(0.55), radius: 1)
       }
       box(CGRect(x: 98, y: 20, width: 52, height: 66), t.previewSurface, radius: t.radii.panel / 3)

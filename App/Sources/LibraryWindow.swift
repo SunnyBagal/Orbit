@@ -258,6 +258,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   func probeReloadFeed() { viewController?.probeReloadFeed() }
   /// The window point at the preview card's left edge, vertically centred.
   var probePreviewEdge: CGPoint? { viewController?.probePreviewEdge }
+  func probeRowLayout(_ row: Int) -> LibraryRowLayout? { viewController?.probeRowLayout(row) }
   /// The feed row index of an item, for `probeHoverRow`.
   func probeRow(of id: ItemID) -> Int? { viewController?.probeRow(of: id) }
 
@@ -2295,7 +2296,7 @@ private final class SidebarNavButton: NSView {
   }
 
   /// Sidebar proportions after Notion's: ~14–15 pt labels, ~20 pt icons, 30–32 pt rows.
-  static var labelSize: CGFloat { LibraryTheme.current.isHarbor ? 14 : LibraryTokens.type.body + 1.5 }
+  static let labelSize: CGFloat = 14
   static let symbolPointSize: CGFloat = 15
   static let iconSide: CGFloat = 20
   static let iconX: CGFloat = 10
@@ -2488,25 +2489,13 @@ private final class LibraryFeedTableView: NSTableView {
   }
 }
 
-/// Small caps of the system font: used for the clip type in meta lines, so the type reads as
-/// typography rather than as a chip.
-@MainActor
-func librarySmallCapsFont(size: CGFloat, weight: NSFont.Weight = .medium) -> NSFont {
-  let base = NSFont.systemFont(ofSize: size, weight: weight)
-  let descriptor = base.fontDescriptor.addingAttributes([
-    .featureSettings: [
-      [NSFontDescriptor.FeatureKey.typeIdentifier: kLowerCaseType,
-       NSFontDescriptor.FeatureKey.selectorIdentifier: kLowerCaseSmallCapsSelector],
-    ],
-  ])
-  return NSFont(descriptor: descriptor, size: size) ?? base
-}
-
 /// The selected (and hovered) row's shape (round 5). One rounded rect at exactly the row radius:
-/// the fill, an inset accent border (CALayer borders are drawn inside the bounds along the same
-/// corner radius and curve), and an accent band down the whole left side, clipped by that same
-/// rounded shape so its corners follow the row's. Never a separate floating bar.
+/// the fill, and an accent band down the whole left side, clipped by that same rounded shape so its
+/// corners follow the row's. Never a separate floating bar. Increase Contrast adds an inset accent
+/// border (CALayer borders are drawn inside the bounds along the same corner radius and curve).
 final class RowSelectionView: NSView {
+  /// The band's frame while it shows (probes).
+  var visibleBand: CGRect? { band.opacity > 0 ? band.frame : nil }
   enum State: Equatable { case none, hovered, selected }
   static let borderWidth: CGFloat = 1.25
   static let bandWidth: CGFloat = 3
@@ -2563,8 +2552,8 @@ final class RowSelectionView: NSView {
     layer?.cornerRadius = LibraryTokens.radii.row
     layer?.cornerCurve = .continuous
     layer?.borderColor = LibraryPalette.accent.cgColor
-    // Harbor identifies selection by fill and band. Keep the outline for increased contrast.
-    let showOutline = !LibraryTheme.current.isHarbor || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+    // The fill and band identify the selection. Keep the outline for increased contrast.
+    let showOutline = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     layer?.borderWidth = selected && showOutline ? Self.borderWidth : 0
     band.backgroundColor = LibraryPalette.accent.cgColor
     band.opacity = selected && LibraryTheme.current.showsSelectionBar ? 1 : 0
@@ -2572,10 +2561,28 @@ final class RowSelectionView: NSView {
   }
 }
 
+/// What a feed row looks like once laid out, for probes.
+struct LibraryRowLayout {
+  let isImage: Bool
+  /// The thumbnail or category tile, and whether the other one is hidden.
+  let leading: NSRect
+  let otherLeadingHidden: Bool
+  let title: NSRect
+  let meta: NSRect
+  let time: NSRect
+  let timeHidden: Bool
+  let timeText: String
+  let actionBar: NSRect?
+  let actionCount: Int
+  let selection: NSRect
+  let bounds: NSRect
+  let outlineWidth: CGFloat
+  let band: NSRect?
+}
+
 private final class FeedClipCellView: NSTableCellView {
   private let rowHighlight = RowSelectionView()
-  private let harbor = LibraryTheme.current.isHarbor
-  private lazy var categoryIcon = NSImageView()
+  private let categoryIcon = NSImageView()
   private let timeLabel = NSTextField(labelWithString: "")
   private let thumbView = CGImageLayerView(gravity: .resizeAspectFill, cornerRadius: LibraryTokens.radii.small, border: LibraryPalette.border)
   private let titleLabel = NSTextField(labelWithString: "")
@@ -2584,9 +2591,19 @@ private final class FeedClipCellView: NSTableCellView {
   private let pinIcon = NSImageView()
   private let actionBar = FlippedLayerView()
   private let copyBtn = FeedClipCellView.iconButton("doc.on.doc", tip: "Copy")
-  private let saveBtn = FeedClipCellView.iconButton("lock.doc", tip: "Save to secure .txt")
-  private let pinBtn = FeedClipCellView.iconButton("pin", tip: "Pin")
   private let moreBtn = FeedClipCellView.iconButton("ellipsis", tip: "More")
+
+  /// A laid-out row for probes; frames are in the cell's coordinates.
+  var probeLayout: LibraryRowLayout {
+    LibraryRowLayout(
+      isImage: isImageItem, leading: (isImageItem ? thumbView : categoryIcon).frame,
+      otherLeadingHidden: (isImageItem ? categoryIcon : thumbView).isHidden,
+      title: titleLabel.frame, meta: metaLineLabel.frame, time: timeLabel.frame, timeHidden: timeLabel.isHidden,
+      timeText: timeLabel.stringValue, actionBar: actionBar.isHidden ? nil : actionBar.frame,
+      actionCount: actionBar.subviews.count, selection: rowHighlight.frame, bounds: bounds,
+      outlineWidth: rowHighlight.layer?.borderWidth ?? 0, band: rowHighlight.visibleBand
+    )
+  }
 
   var itemID: ItemID?
   private var isImageItem = false
@@ -2597,8 +2614,6 @@ private final class FeedClipCellView: NSTableCellView {
   private var accessibilitySummary = ""
 
   var onCopy: (() -> Void)?
-  var onSave: (() -> Void)?
-  var onTogglePin: (() -> Void)?
   var onMoreMenu: ((NSView) -> Void)?
 
   override var isFlipped: Bool { true }
@@ -2621,15 +2636,13 @@ private final class FeedClipCellView: NSTableCellView {
 
     addSubview(rowHighlight)
 
-    if harbor {
-      categoryIcon.wantsLayer = true
-      categoryIcon.layer?.cornerRadius = LibraryTokens.radii.small
-      categoryIcon.layer?.cornerCurve = .continuous
-      categoryIcon.imageScaling = .scaleProportionallyDown
-      addSubview(categoryIcon)
-      timeLabel.alignment = .right
-    }
+    categoryIcon.wantsLayer = true
+    categoryIcon.layer?.cornerRadius = LibraryTokens.radii.small
+    categoryIcon.layer?.cornerCurve = .continuous
+    categoryIcon.imageScaling = .scaleProportionallyDown
+    addSubview(categoryIcon)
 
+    timeLabel.alignment = .right
     timeLabel.font = .monospacedDigitSystemFont(ofSize: LibraryTokens.type.meta, weight: .regular)
     timeLabel.usesSingleLineMode = true
     timeLabel.lineBreakMode = .byTruncatingTail
@@ -2645,6 +2658,8 @@ private final class FeedClipCellView: NSTableCellView {
 
     addSubview(appIconView)
 
+    metaLineLabel.font = .systemFont(ofSize: LibraryTokens.type.meta)
+    metaLineLabel.textColor = LibraryPalette.mutedText
     metaLineLabel.usesSingleLineMode = true
     metaLineLabel.lineBreakMode = .byTruncatingTail
     addSubview(metaLineLabel)
@@ -2658,16 +2673,11 @@ private final class FeedClipCellView: NSTableCellView {
       self?.copyBtn.flashSuccess()
       self?.onCopy?()
     }
-    saveBtn.onPress = { [weak self] in
-      self?.saveBtn.flashSuccess()
-      self?.onSave?()
-    }
-    pinBtn.onPress = { [weak self] in self?.onTogglePin?() }
     moreBtn.onPress = { [weak self] in
       guard let self else { return }
       self.onMoreMenu?(self.moreBtn)
     }
-    for b in [copyBtn, saveBtn, pinBtn, moreBtn] {
+    for b in [copyBtn, moreBtn] {
       actionBar.addSubview(b)
     }
     addSubview(actionBar)
@@ -2716,50 +2726,19 @@ private final class FeedClipCellView: NSTableCellView {
     appIconView.setImage(appIcon)
 
     let category = LibraryCategory.classify(item)
-    if harbor {
-      // The leading column conveys type without repeating a category heading under every title.
-      categoryIcon.isHidden = isImageItem
-      if !isImageItem {
-        let tint: NSColor = switch category {
-        case .links: .systemTeal
-        case .files: .systemOrange
-        case .code: .systemPurple
-        case .notes: .systemBlue
-        case .snippets: LibraryPalette.accent
-        case .images: LibraryPalette.subtleText
-        }
-        let ink = tint.blended(withFraction: 0.48, of: LibraryPalette.primaryText) ?? LibraryPalette.primaryText
-        categoryIcon.contentTintColor = ink
-        categoryIcon.layer?.backgroundColor = ink.withAlphaComponent(0.10).cgColor
-        categoryIcon.image = NSImage(systemSymbolName: category.symbolName, accessibilityDescription: nil)?
-          .withSymbolConfiguration(.init(pointSize: 16, weight: .medium))
-        categoryIcon.toolTip = category.displayName
-      }
-      metaLineLabel.font = .systemFont(ofSize: LibraryTokens.type.meta)
-      metaLineLabel.textColor = LibraryPalette.mutedText
-      metaLineLabel.stringValue = appName.flatMap { $0.isEmpty ? nil : $0 } ?? category.displayName
-    } else {
-      let meta = NSMutableAttributedString()
-      if let appName, !appName.isEmpty {
-        meta.append(NSAttributedString(string: appName + "  ·  ", attributes: [
-          .font: NSFont.systemFont(ofSize: LibraryTokens.type.meta),
-          .foregroundColor: LibraryPalette.mutedText,
-        ]))
-      }
-      meta.append(NSAttributedString(string: category.displayName.lowercased(), attributes: [
-        .font: librarySmallCapsFont(size: LibraryTokens.type.meta + 0.5, weight: .medium),
-        .foregroundColor: LibraryPalette.mutedText,
-        .kern: 0.3,
-      ]))
-      metaLineLabel.attributedStringValue = meta
+    // The leading column conveys type without repeating a category heading under every title.
+    categoryIcon.isHidden = isImageItem
+    if !isImageItem {
+      let ink = LibraryTheme.current.categoryInk(category)
+      categoryIcon.contentTintColor = ink
+      categoryIcon.layer?.backgroundColor = ink.withAlphaComponent(LibraryTheme.categoryTileAlpha).cgColor
+      categoryIcon.image = NSImage(systemSymbolName: category.symbolName, accessibilityDescription: nil)?
+        .withSymbolConfiguration(.init(pointSize: 16, weight: .medium))
+      categoryIcon.toolTip = category.displayName
     }
+    metaLineLabel.stringValue = appName.flatMap { $0.isEmpty ? nil : $0 } ?? category.displayName
     accessibilitySummary = [titleText, category.displayName, appName ?? "", "copied \(time)", item.isPinned ? "pinned" : ""]
       .filter { !$0.isEmpty }.joined(separator: ", ")
-
-    saveBtn.setTitleText("", symbol: isImageItem ? "square.and.arrow.down" : "lock.doc")
-    saveBtn.toolTip = isImageItem ? "Save image to folder" : "Save text to secure .txt"
-    pinBtn.setTitleText("", symbol: item.isPinned ? "pin.fill" : "pin")
-    pinBtn.toolTip = item.isPinned ? "Unpin" : "Pin"
 
     let showBar = selected || hovered
     actionBar.isHidden = !showBar
@@ -2798,7 +2777,6 @@ private final class FeedClipCellView: NSTableCellView {
 
   func clearResources() {
     copyBtn.cancelFeedback()
-    saveBtn.cancelFeedback()
     thumbView.setImage(nil)
     appIconView.setImage(nil)
   }
@@ -2823,37 +2801,28 @@ private final class FeedClipCellView: NSTableCellView {
     let titleFont = titleLabel.font ?? .systemFont(ofSize: LibraryTokens.type.body)
     let titleH = ceil(titleFont.ascender - titleFont.descender + titleFont.leading) + 1
     let metaH: CGFloat = 15
-    let gap: CGFloat = harbor ? 5 : 3
+    let gap: CGFloat = 5
     let blockH = titleH + gap + metaH
     let titleY = floor((h - blockH) / 2)
     let metaY = titleY + titleH + gap
 
-    // On narrow Harbor rows move the time down so the title can use the full line.
-    let narrow = harbor && right < 390
-    var contentX: CGFloat = harbor ? 16 : 102
-    if harbor {
-      timeLabel.frame = NSRect(x: right - 96, y: narrow ? metaY : floor((h - metaH) / 2), width: 82, height: metaH)
-      timeLabel.isHidden = !actionBar.isHidden
-    } else {
-      timeLabel.frame = NSRect(x: 16, y: titleY + 1, width: 80, height: 15)
-    }
-    if isImageItem || harbor {
-      let t = m.thumbSize
-      let frame = NSRect(x: contentX, y: floor((h - t.height) / 2), width: t.width, height: t.height)
-      if isImageItem { thumbView.frame = frame } else { categoryIcon.frame = frame }
-      contentX += t.width + 12
-    }
+    // On narrow rows move the time down so the title can use the full line.
+    let narrow = right < 390
+    timeLabel.frame = NSRect(x: right - 96, y: narrow ? metaY : floor((h - metaH) / 2), width: 82, height: metaH)
+    timeLabel.isHidden = !actionBar.isHidden
+
+    // Thumbnails and category tiles share one leading column.
+    let leading = NSRect(x: 16, y: floor((h - m.thumbSize.height) / 2), width: m.thumbSize.width, height: m.thumbSize.height)
+    thumbView.frame = leading
+    categoryIcon.frame = leading
+    let contentX = leading.maxX + 12
 
     // Round 5: 16 pt medium symbols in 28 × 28 pt targets, evenly spaced, centred on the row.
     let showBar = isSelectedRow || isHoveredRow
-    // A narrow row (small window) keeps Copy and More only; Save and Pin stay in the More menu,
-    // so the title keeps room to read.
+    // Copy and More only; Save and Pin stay in the More menu, so the title keeps room to read.
     let btn: CGFloat = 28
     let btnGap: CGFloat = 4
-    let compactBar = harbor || right - contentX < 340
-    let shown = compactBar ? [copyBtn, moreBtn] : [copyBtn, saveBtn, pinBtn, moreBtn]
-    saveBtn.isHidden = compactBar
-    pinBtn.isHidden = compactBar
+    let shown = [copyBtn, moreBtn]
     let barW = btn * CGFloat(shown.count) + btnGap * CGFloat(shown.count - 1)
     let barX = right - 8 - barW
     actionBar.frame = NSRect(x: barX, y: floor((h - btn) / 2), width: barW, height: btn)
@@ -2862,8 +2831,8 @@ private final class FeedClipCellView: NSTableCellView {
     }
 
     let textRight = showBar ? barX - 10 : right - 12
-    let metadataRight = harbor && !showBar ? timeLabel.frame.minX - 8 : textRight
-    let titleRight = harbor && !narrow ? timeLabel.frame.minX - 8 : textRight
+    let metadataRight = showBar ? textRight : timeLabel.frame.minX - 8
+    let titleRight = narrow ? textRight : timeLabel.frame.minX - 8
     let pinW: CGFloat = isPinnedItem ? 16 : 0
     titleLabel.frame = NSRect(x: contentX, y: titleY, width: max(40, titleRight - contentX - pinW), height: titleH)
     pinIcon.isHidden = !isPinnedItem
@@ -2982,11 +2951,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let libraryContainer = FlippedLayerView()
   private let headingLabel = NSTextField(labelWithString: "All Clips")
   private let statsLabel = NSTextField(labelWithString: "")
-  // Buttons (the owner's picks, `OrbitButtons.swift`): Copy is the noise button (primary), Save the
-  // hover-border button, and the rest the simple style; Reveal and Change are its stateful variant.
+  // Buttons (the owner's picks, `OrbitButtons.swift`): Copy is the noise button (primary) and the
+  // rest the simple style; Reveal and Change are its stateful variant.
   private static var buttonPalette: OrbitButton.Palette {
-    let theme = LibraryTheme.current
-    return theme.isHarbor ? .harbor : (theme.isLight ? .light : .dark)
+    LibraryTheme.current.isLight ? .light : .dark
   }
   private let exportViewBtn = OrbitButton(title: "Export .txt", symbol: "square.and.arrow.up", kind: .simple, palette: OrbitLibraryViewController.buttonPalette)
   private let bannerView = FlippedLayerView(fill: LibraryPalette.floatingPill, border: LibraryPalette.borderStrong, borderWidth: 1, cornerRadius: LibraryTokens.radii.control + 2)
@@ -3043,7 +3011,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   )
   private let plainTextBtn = OrbitButton(title: "Plain Text", kind: .simple, palette: OrbitLibraryViewController.buttonPalette)
   private let primarySaveBtn = OrbitButton(
-    title: "Save .txt", symbol: "square.and.arrow.down", kind: LibraryTheme.current.isHarbor ? .simple : .hoverBorder,
+    title: "Save .txt", symbol: "square.and.arrow.down", kind: .simple,
     palette: OrbitLibraryViewController.buttonPalette
   )
   private let saveAsBtn = OrbitButton(title: "Save As…", kind: .simple, palette: OrbitLibraryViewController.buttonPalette)
@@ -3116,6 +3084,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
   func probeReloadFeed() { rebuildFeedRows() }
   var probePreviewEdge: CGPoint { CGPoint(x: previewCardInWindow.minX, y: previewCardInWindow.midY) }
+  func probeRowLayout(_ row: Int) -> LibraryRowLayout? {
+    feedTable.layoutSubtreeIfNeeded()
+    guard let cell = feedTable.view(atColumn: 0, row: row, makeIfNecessary: true) as? FeedClipCellView else { return nil }
+    cell.layoutSubtreeIfNeeded()
+    return cell.probeLayout
+  }
   func probeRow(of id: ItemID) -> Int? {
     feedRows.firstIndex { if case .item(let item) = $0 { return item.id == id } else { return false } }
   }
@@ -4544,17 +4518,6 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         hovered: hoveredRowIndex == row
       )
       cell.onCopy = { [weak self] in self?.model.copy(item) }
-      cell.onSave = { [weak self] in
-        guard let self else { return }
-        Task {
-          if item.panel == .images {
-            _ = await self.model.saveImageToFolder(item)
-          } else {
-            _ = await self.model.saveTextToSecureFolder(item)
-          }
-        }
-      }
-      cell.onTogglePin = { [weak self] in self?.model.togglePin(item) }
       cell.onMoreMenu = { [weak self] anchor in
         guard let self else { return }
         let menu = self.buildMenu(for: item)

@@ -2,13 +2,14 @@ import AppKit
 import QuartzCore
 
 /// Create with `OrbitButton(title:symbol:kind:palette:)` and set AppKit's target/action.
-/// Use `.light` for Paper and `.dark` for Graphite or Slate. Set `palette` again on theme changes.
+/// Use `.light` for Paper and `.dark` for the dark themes; simple and stateful buttons take their
+/// colours from the current `LibraryTheme`. Set `palette` again on theme changes.
 /// A stateful button looks like a simple one (a 6 pt rectangle) and adds work feedback: its action
 /// calls `run { await save() }`. Return false on failure or cancellation. It ignores additional
 /// runs during work and feedback. Set `minWidth` for compact bars.
 final class OrbitButton: NSButton {
   enum Kind { case noise, hoverBorder, stateful, simple }
-  enum Palette { case light, dark, harbor }
+  enum Palette { case light, dark }
 
   let kind: Kind
   var palette: Palette { didSet { updateColors() } }
@@ -40,20 +41,13 @@ final class OrbitButton: NSButton {
   private static let feedbackDuration = 0.2
   private static let ambientFrameRate = CAFrameRateRange(minimum: 15, maximum: 30, preferred: 24)
   private var fontForTitle: NSFont { .systemFont(ofSize: 13, weight: .regular) }
-  /// Simple and stateful buttons share one look: a 6 pt rectangle, a hairline border, a lift on hover.
+  /// Simple and stateful buttons share one look: a 6 pt rectangle, a hairline border, a brighter fill on hover.
   private var looksSimple: Bool { kind == .simple || kind == .stateful }
 
-  /// The simple look's colours: white text and border on the dark themes, neutral-600 text on
-  /// Paper (7:1 on its fill). `fills` are rest, then pressed.
-  static func simpleColors(_ palette: Palette) -> (text: NSColor, border: NSColor, fills: [NSColor]) {
-    switch palette {
-    case .light:
-      (color(0x525252), color(0xD4D4D4), [color(0xF5F5F5), color(0xE5E5E5)])
-    case .dark:
-      (.white, .white, [color(0x262626), color(0x303030)])
-    case .harbor:
-      (LibraryPalette.primaryText, LibraryPalette.borderStrong, [color(0x2B3C50), color(0x354E63)])
-    }
+  /// The simple look's colours, from the design's own tokens. `fills` are rest, then hovered or pressed.
+  static func simpleColors(_ theme: LibraryTheme) -> (text: NSColor, border: NSColor, fills: [NSColor]) {
+    let c = theme.colors
+    return (c.primaryText, c.borderStrong, [c.buttonFill, c.buttonFillHover])
   }
   private var inset: CGFloat { kind == .noise ? 5 : kind == .hoverBorder ? 1 : 0 }
   private var horizontalPadding: CGFloat { 16 + inset }
@@ -222,7 +216,7 @@ final class OrbitButton: NSButton {
   private var ink: NSColor {
     switch kind {
     case .noise, .hoverBorder: palette == .light ? .black : .white
-    case .stateful, .simple: Self.simpleColors(palette).text
+    case .stateful, .simple: Self.simpleColors(.current).text
     }
   }
 
@@ -258,7 +252,7 @@ final class OrbitButton: NSButton {
         decoration.backgroundColor = Self.color(light ? 0xB8B8B8 : 0x454545).cgColor
       case .stateful, .simple:
         face.borderWidth = 1
-        face.borderColor = Self.simpleColors(palette).border.cgColor
+        face.borderColor = Self.simpleColors(.current).border.cgColor
         // The spinner and check follow the text colour.
         if kind == .stateful { for shape in [spinner, check] { shape.strokeColor = ink.cgColor } }
       }
@@ -382,12 +376,9 @@ final class OrbitButton: NSButton {
       edgeLight.opacity = hover ? 1 : 0
       face.opacity = down ? 0.89 : 1
     case .stateful, .simple:
-      let lift = hover && !down && !reduceMotion && palette != .harbor
-      body.setAffineTransform(lift ? CGAffineTransform(translationX: 0, y: -4) : .identity)
       body.shadowOpacity = hover && !down ? (palette == .light ? 0.18 : 0.42) : 0
-      let fills = Self.simpleColors(palette).fills
-      let highlight = down || (hover && palette == .harbor)
-      face.backgroundColor = (highlight ? fills[1] : fills[0]).cgColor
+      let fills = Self.simpleColors(.current).fills
+      face.backgroundColor = (hover || down ? fills[1] : fills[0]).cgColor
     }
     CATransaction.commit()
     if kind == .hoverBorder { updateAmbient() }

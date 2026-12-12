@@ -1,0 +1,180 @@
+import AppKit
+import ClipCore
+import ClipCoreTestSupport
+
+/// Every Library design shares one layout (round 8): category tiles and thumbnails in one column,
+/// the time at the right (on the metadata line in narrow rows), a selection without an outline,
+/// and the same buttons. Runs the real window and picker across live switches, off-screen, on a
+/// synthetic store. No general pasteboard.
+@main
+@MainActor
+enum LibraryThemeLayoutAppProbe {
+  struct Failure: Error, CustomStringConvertible {
+    let description: String
+  }
+
+  static func main() async {
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.prohibited)
+    LibraryWindow.benchOffscreen = true
+    do {
+      try await verify()
+      print("Library layout: one layout in \(LibraryDesign.allCases.count) designs at both widths, shared buttons, accessible picker and live switching passed.")
+    } catch {
+      print("Library layout probe failed: \(error)")
+      exit(1)
+    }
+  }
+
+  static func require(_ condition: Bool, _ message: String) throws {
+    guard condition else { throw Failure(description: message) }
+  }
+
+  static func descendants(of view: NSView) -> [NSView] {
+    view.subviews.flatMap { [$0] + descendants(of: $0) }
+  }
+
+  static func verify() async throws {
+    let directory = try makeTemporaryStoreDirectory("library-theme-layout")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let suite = "theme-layout-probe-" + UUID().uuidString
+    guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(description: "No test defaults") }
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    let store = try ClipStore(directory: directory)
+    let clips: [(String, Provider)] = [
+      (PasteboardTypes.plainText, .text("Sample note number one")),
+      (PasteboardTypes.png, .bytes(Synthetic.image(width: 300, height: 200, format: .png, seed: 5))),
+      (PasteboardTypes.plainText, .text("Sample note number two")),
+      (PasteboardTypes.plainText, .text("https://example.org/sample")),
+    ]
+    for (n, clip) in clips.enumerated() {
+      _ = try store.ingest(
+        RecordingSnapshot(changeCount: n + 1, [clip]),
+        context: CaptureContext(frontmostAppBundleID: "com.example.notes")
+      )
+    }
+
+    let library = LibraryWindow()
+    LibraryTheme.select(.graphite, defaults: defaults)
+    library.show(store: store, settings: AppSettings(defaults: defaults), onCopy: { _, _ in }, onStoreMutated: {})
+    defer { library.close() }
+    guard let window = library.activeWindow, let model = library.activeModel else { throw Failure(description: "No Library") }
+    for _ in 0..<150 where model.items.count != clips.count { try await Task.sleep(for: .milliseconds(20)) }
+    try require(model.items.count == clips.count, "Fixture did not load")
+    guard let selected = model.items.first(where: { $0.panel == .text }) else { throw Failure(description: "No text clip") }
+    model.selectItem(selected)
+
+    // The same numbers in every design, so a design can't drift into its own layout.
+    var reference: [CGFloat: [NSRect]] = [:]
+    for design in Array(LibraryDesign.allCases.reversed()) + [.graphite] {
+      LibraryTheme.select(design, defaults: defaults)
+      try require(LibraryDesign.stored(in: defaults) == design, "\(design.displayName) was not stored")
+      try require(library.activeWindow === window && library.activeModel === model && model.activeSection == .library
+                    && model.selectedID == selected.id, "Switching to \(design.displayName) lost the window, section or selection")
+      for size in [LibraryWindow.minimumContentSize, LibraryWindow.targetContentSize] {
+        window.setContentSize(size)
+        window.contentView?.layoutSubtreeIfNeeded()
+        let frames = try checkRows(library, model: model, selected: selected.id, design: design, narrow: size.width < 1000)
+        if let expected = reference[size.width] {
+          try require(frames == expected, "\(design.displayName) lays rows out differently at width \(size.width)")
+        } else {
+          reference[size.width] = frames
+        }
+      }
+      try checkButtons(window, design: design)
+    }
+
+    try checkPicker(library, window: window, defaults: defaults)
+  }
+
+  static func checkRows(_ library: LibraryWindow, model: LibraryViewModel, selected: ItemID, design: LibraryDesign,
+                        narrow: Bool) throws -> [NSRect] {
+    let name = "\(design.displayName) (\(narrow ? "narrow" : "wide"))"
+    var frames: [NSRect] = []
+    var leadingX: Set<CGFloat> = [], leadingSizes: Set<CGFloat> = []
+    var sawImage = false, sawTile = false
+    for item in model.items {
+      guard let index = library.probeRow(of: item.id), let row = library.probeRowLayout(index) else {
+        throw Failure(description: "\(name): a row is missing")
+      }
+      let isSelected = item.id == selected
+      sawImage = sawImage || row.isImage
+      sawTile = sawTile || !row.isImage
+      leadingX.insert(row.leading.minX)
+      leadingSizes.formUnion([row.leading.width, row.leading.height])
+      try require(row.otherLeadingHidden, "\(name): a row shows both a thumbnail and a tile")
+      try require(abs(row.leading.midY - row.bounds.midY) <= 1, "\(name): the tile is not centred in its row")
+      try require(row.title.minX == row.leading.maxX + 12 && row.meta.minY > row.title.minY && row.meta.minX >= row.title.minX,
+                  "\(name): the title and app lines are not stacked beside the tile")
+
+      try require(row.timeHidden == isSelected && (row.actionBar != nil) == isSelected,
+                  "\(name): the time and the action bar must take turns")
+      try require(row.actionCount == 2, "\(name): the action bar is not the compact one")
+      let right = row.bounds.width - LibraryTokens.metrics.scrollerGutter
+      try require((right < 390) == narrow, "\(name): the window width does not give the intended row width")
+      try require(row.time.maxX == right - 14, "\(name): the time is not at the right edge")
+      if narrow {
+        try require(row.time.minY == row.meta.minY, "\(name): the time is not on the app line")
+        try require(row.title.maxX > row.time.minX || isSelected, "\(name): the title does not use the full line")
+      } else {
+        try require(abs(row.time.midY - row.bounds.midY) <= 1, "\(name): the time is not centred in its row")
+        try require(row.title.maxX <= row.time.minX, "\(name): the title runs under the time")
+      }
+      if !isSelected { try require(row.meta.maxX <= row.time.minX, "\(name): the app name runs under the time") }
+      if let bar = row.actionBar {
+        try require(!bar.intersects(row.title) && !bar.intersects(row.meta), "\(name): text runs under the action bar")
+      }
+
+      let outline = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? RowSelectionView.borderWidth : 0
+      try require(row.outlineWidth == (isSelected ? outline : 0), "\(name): unexpected outline, \(row.outlineWidth) pt")
+      if isSelected {
+        try require(row.band?.height == row.selection.height && row.band?.minX == 0, "\(name): the band is not full height")
+      } else {
+        try require(row.band == nil, "\(name): an unselected row shows the band")
+      }
+      frames += [row.leading, row.title, row.meta, row.time, row.actionBar ?? .zero, row.selection]
+    }
+    try require(sawImage && sawTile, "\(name): the fixture needs an image and a text row")
+    try require(leadingX.count == 1 && leadingSizes.count == 1, "\(name): thumbnails and tiles don't share a column")
+    return frames
+  }
+
+  static func checkButtons(_ window: NSWindow, design: LibraryDesign) throws {
+    guard let root = window.contentView else { throw Failure(description: "No content view") }
+    let buttons = descendants(of: root).compactMap { $0 as? OrbitButton }
+    let expected: [(String, OrbitButton.Kind)] = [
+      ("Copy", .noise), ("Save .txt", .simple), ("Save As…", .simple), ("Plain Text", .simple), ("Export .txt", .simple),
+      ("Reveal", .stateful), ("Change", .stateful),
+    ]
+    for (title, kind) in expected {
+      try require(buttons.contains { $0.title == title && $0.kind == kind }, "\(design.displayName): no \(title) button in its shared style")
+    }
+    try require(buttons.allSatisfy { $0.palette == (LibraryTheme.make(design).isLight ? .light : .dark) },
+                "\(design.displayName): a button kept another design's palette")
+  }
+
+  /// The picker in Settings: every design has an unclipped, correctly selected tile at both widths,
+  /// and a switch made there keeps the open Settings section.
+  static func checkPicker(_ library: LibraryWindow, window: NSWindow, defaults: UserDefaults) throws {
+    library.benchDrive("settings:appearance")
+    LibraryTheme.select(.harbor, defaults: defaults)
+    try require(library.activeWindow === window && library.activeModel?.activeSection == .settings,
+                "Design switch lost the open settings session")
+    for size in [LibraryWindow.minimumContentSize, LibraryWindow.targetContentSize] {
+      window.setContentSize(size)
+      window.layoutIfNeeded()
+      guard let root = window.contentView else { throw Failure(description: "No content view") }
+      root.layoutSubtreeIfNeeded()
+      let tiles = descendants(of: root).filter { $0.accessibilityRole() == .radioButton }
+      for design in LibraryDesign.allCases {
+        guard let tile = tiles.first(where: { $0.accessibilityLabel()?.hasPrefix(design.displayName + " design") == true }),
+              let parent = tile.superview, parent.bounds.contains(tile.frame),
+              (tile.accessibilityValue() as? Int) == (design == .harbor ? 1 : 0)
+        else { throw Failure(description: "Missing, clipped or incorrectly selected design at width \(size.width)") }
+        try require(!tiles.contains { $0 !== tile && $0.superview === parent && $0.frame.intersects(tile.frame) },
+                    "Overlapping design tiles")
+      }
+    }
+  }
+}
