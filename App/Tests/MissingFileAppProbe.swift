@@ -313,7 +313,7 @@ private final class Probe {
       _ = reset()
       var outcome: Paster.Outcome?
       Paster.paste(id, mode: .normal, store: store, decision: PasteDecision { true }, pasteboard: pasteboard, files: unused,
-                   postCommandV: { [weak self] in self?.posts += 1 }) { outcome = $0 }
+                   frontmostApp: { 1 }, postCommandV: { [weak self] in self?.posts += 1 }) { outcome = $0 }
       try require(outcome == .init(result: .pasted) && posts == 1, "A clip without file links didn't paste at once")
     }
   }
@@ -329,7 +329,7 @@ private final class Probe {
     let app = OrbitApp { [store, pasteboard] id, mode, _, completion in
       asked.append(id)
       Paster.paste(id, mode: mode, store: store, decision: PasteDecision { true }, pasteboard: pasteboard,
-                   postCommandV: { [weak self] in self?.posts += 1 }, completion: completion)
+                   frontmostApp: { 1 }, postCommandV: { [weak self] in self?.posts += 1 }, completion: completion)
     }
     app.configureHistoryPanels(store: store, geometry: geometry)
     app.open(.keyboard, in: geometry)

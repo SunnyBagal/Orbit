@@ -62,7 +62,7 @@ enum NotchHoverSelectionAppProbe {
     let app = OrbitApp { id, mode, store, completion in
       pasted.append(id)
       Paster.paste(id, mode: mode, store: store, decision: PasteDecision { true },
-                   pasteboard: pasteboard, postCommandV: { posts += 1 }, completion: completion)
+                   pasteboard: pasteboard, frontmostApp: { 1 }, postCommandV: { posts += 1 }, completion: completion)
     }
 
     app.configureHistoryPanels(store: store, geometry: geometry)
