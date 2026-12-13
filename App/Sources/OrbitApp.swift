@@ -112,7 +112,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var preview: PreviewPopover?
   private var previewDwell: PreviewHoverDwell?
   private var hoveredPanel: Panel?
-  private var imagePreviewFromHover = false
+  private var previewOrigin: PreviewOrigin = .selection
   private var store: ClipStore?
   private var benchStore: BenchStore?
   private var retentionCheck: CaptureRetentionCoordinator?
@@ -439,12 +439,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     previewDwell = PreviewHoverDwell(
       isOpen: { [weak preview] in preview?.isOpen == true },
       onLeave: { [weak self] in
-        if self?.imagePreviewFromHover == true { self?.preview?.close() }
+        if self?.previewOrigin == .hover(.images) { self?.preview?.close() }
       },
-      show: { [weak self, weak preview] id in
+      show: { [weak self] id in
         guard let self, let hoveredPanel else { return }
-        showPreview(id, in: hoveredPanel)
-        imagePreviewFromHover = hoveredPanel == .images && preview?.isOpen == true
+        showPreview(id, in: hoveredPanel, origin: .hover(hoveredPanel))
       }
     )
     list.onHoverItem = { [weak self] id, selects in self?.hoverHistoryItem(id, in: .text, selects: selects) }
@@ -575,9 +574,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if panelMode == .hover {
       enterKeyboardMode()
     } else if isOpen {
-      chosePanel = true
-      if activePanel == .images { imageGrid?.moveSelection(by: 1) }
-      else { textList?.moveSelection(by: 1) }
+      let previous = selectedItemID
+      navigate(kVK_DownArrow)
+      followSelection(from: previous)
     } else if let screen = screenUnderPointer {
       let interval = perfSignposts.beginHotkeyOpenIfNeeded(
         panelIsOpen: isOpen,
@@ -675,6 +674,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       imageGrid?.updateSlots(snapshot.slots)
       return
     }
+    let previous = selectedItemID
     if historyApplied {
       textList?.reloadAfterCapture(keepSelection: chosePanel && activePanel == .text,
                                    pins: snapshot.text, slots: snapshot.slots)
@@ -686,6 +686,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       historyApplied = true
     }
     selectNewestPanelIfNeeded()
+    followSelection(from: previous)
     finishSearch(.shown)
   }
 
@@ -728,6 +729,32 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private var selectedItemID: ItemID? {
     activePanel == .images ? imageGrid?.selectedItemID : textList?.selectedItemID
+  }
+
+  // A context menu or hover can preview even the selected row without following selection.
+  enum PreviewOrigin: Equatable {
+    case selection, hover(Panel), contextMenu
+
+    enum Update: Equatable {
+      case keep, close, show(ItemID, Panel)
+    }
+
+    func update(target: ItemID?, from previous: ItemID?, to current: ItemID?, in panel: Panel) -> Update {
+      guard self == .selection, let previous, target == previous, previous != current else { return .keep }
+      guard let current else { return .close }
+      return .show(current, panel)
+    }
+  }
+
+  private func followSelection(from previous: ItemID?) {
+    let current = selectedItemID
+    // Discard a dwell queued for the old rows, but let an image hover's leave timer fire.
+    if previous != current, previewDwell?.hovered != nil { previewDwell?.cancel(keepingHover: true) }
+    switch previewOrigin.update(target: preview?.target, from: previous, to: current, in: activePanel) {
+    case .keep: break
+    case .close: preview?.close()
+    case .show(let id, let panel): showPreview(id, in: panel)
+    }
   }
 
   private func handlePins(_ action: PinShortcuts.Action, item: ItemID? = nil) {
@@ -1003,28 +1030,29 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       activate(id, mode: mode, activation: activation)
     case .togglePin: handlePins(.toggle, item: id)
     case .preview:
-      if let item = try? store?.summary(id) { togglePreview(id, in: item.panel) }
+      if let item = try? store?.summary(id) { togglePreview(id, in: item.panel, origin: .contextMenu) }
     case .delete: handlePins(.delete, item: id)
     }
   }
 
-  private func togglePreview(_ id: ItemID, in panel: Panel) {
+  private func togglePreview(_ id: ItemID, in panel: Panel, origin: PreviewOrigin = .selection) {
     guard let rightPanel, let leftPanel else { return }
     previewDwell?.cancel()
-    imagePreviewFromHover = false
     preview?.toggle(id, beside: rightPanel, imagePanel: leftPanel.frame, onLeftOf: panel == .images ? leftPanel : nil)
+    if preview?.isOpen == true { previewOrigin = origin }
   }
 
   /// Opens the side preview on the item's panel, or retargets it in place.
-  private func showPreview(_ id: ItemID, in panel: Panel) {
+  private func showPreview(_ id: ItemID, in panel: Panel, origin: PreviewOrigin = .selection) {
     guard isOpen, let rightPanel, let leftPanel, search?.returnAction(selected: id) != .ignore else { return }
     preview?.show(id, beside: rightPanel, imagePanel: leftPanel.frame, onLeftOf: panel == .images ? leftPanel : nil)
+    if preview?.target == id { previewOrigin = origin }
   }
 
   /// The open preview (and the gap beside it) counts as inside the hover union.
   private func previewRegionChanged(_ region: NSRect?) {
     hover.extraRegion = region
-    if region == nil { imagePreviewFromHover = false }
+    if region == nil { previewOrigin = .selection }
     if region == nil, panelMode == .hover {
       // A preview closing under the pointer must not leave the panels open forever.
       hover.pointerCrossedBoundary(at: NSEvent.mouseLocation)

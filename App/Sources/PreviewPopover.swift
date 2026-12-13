@@ -135,9 +135,10 @@ final class PreviewPopover {
     retarget(id)
   }
 
-  /// Loads `id` into the open preview. The previous content stays until the new one arrives.
+  /// Loads `id` into the open preview, hiding previous content while it loads.
   func retarget(_ id: ItemID) {
-    guard controller != nil, target != id else { return }
+    guard let controller, target != id else { return }
+    if !controller.isEmpty { controller.showLoading() }
     target = id
     loadTask?.cancel()
     let scale = panel?.parent?.backingScaleFactor ?? 2
@@ -472,7 +473,7 @@ final class PreviewContentController: NSViewController {
   private let textScroll = NSScrollView()
   private let textView = NSTextView(usingTextLayoutManager: false)
   private let imageView = ImageLayerView()
-  private let message = NSTextField(labelWithString: "")
+  private let message = NSTextField(labelWithString: "Preview unavailable")
   private let spinner = NSProgressIndicator()
   private let divider = NSBox()
   private let footer = FooterView()
@@ -568,7 +569,8 @@ final class PreviewContentController: NSViewController {
     spinner.frame = NSRect(x: (body.midX - 8).rounded(), y: (body.midY - 8).rounded(), width: 16, height: 16)
   }
 
-  private func showLoading() {
+  func showLoading() {
+    isEmpty = true
     textScroll.isHidden = true
     imageView.isHidden = true
     message.isHidden = true
@@ -596,7 +598,10 @@ final class PreviewContentController: NSViewController {
     switch loaded.contents {
     case .text(let text):
       textView.string = text
-      textView.scrollToBeginningOfDocument(nil)
+      textScroll.contentView.scroll(to: .zero)
+      textScroll.reflectScrolledClipView(textScroll.contentView)
+      // Redraw all of it: when the document keeps its height, AppKit can leave the last clip's lines.
+      textView.needsDisplay = true
       textScroll.isHidden = false
       imageView.setImage(nil)
     case .image(let image):
@@ -604,7 +609,6 @@ final class PreviewContentController: NSViewController {
       imageView.isHidden = false
       textView.string = ""
     case .unavailable:
-      message.stringValue = "Preview unavailable"
       message.isHidden = false
       textView.string = ""
       imageView.setImage(nil)
