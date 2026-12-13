@@ -37,12 +37,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   typealias PerformPaste = (ItemID, WriteMode, ClipStore, @escaping @MainActor (Paster.Outcome) -> Void) -> Void
-  private let performPaste: PerformPaste
+  private let performPaste: PerformPaste?
 
   private let environment: LaunchEnvironment
 
   init(environment: LaunchEnvironment = LaunchEnvironment(),
-       performPaste: @escaping PerformPaste = { Paster.paste($0, mode: $1, store: $2, completion: $3) }) {
+       performPaste: PerformPaste? = nil) {
     self.environment = environment
     self.performPaste = performPaste
   }
@@ -736,11 +736,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       // An explicit numbered chord uses the same global slot as its badge.
       if let id = pinsSnapshot?.slots.item(at: number) {
         let activation = perfSignposts.beginPaste()
+        let mode: WriteMode = settings.values.plainTextDefault ? .plainText : .normal
+        let destination = snapshotDestination(for: mode)
         guard (try? store.summary(id).isPinned) == false else {
           activation.end(with: .cancelled)
           return
         }
-        paste(id, mode: settings.values.plainTextDefault ? .plainText : .normal, activation: activation)
+        paste(id, mode: mode, activation: activation, destination: destination)
       }
       return
     }
@@ -880,10 +882,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   /// without blocking. If it hasn't landed after `returnWaitLimit`, or it failed, nothing is
   /// pasted: Orbit beeps and the panel stays open (Return again, or Esc).
   private func returnPressed(_ flags: NSEvent.ModifierFlags) {
+    // Captured before any lookup and retained by this Return's callback.
+    let destination = snapshotDestination(for: Paster.writeMode(
+      flags: flags, plainTextByDefault: settings.values.plainTextDefault))
     switch search?.returnAction(selected: selectedItemID) ?? .history {
     case .paste(let id):
       let activation = perfSignposts.beginPaste()
-      activate(id, flags: flags, activation: activation)
+      activate(id, flags: flags, activation: activation, destination: destination)
       return
     case .ignore: return
     case .history: break
@@ -905,7 +910,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         activation.end(with: activation.waitedForCapture ? .failedAfterCaptureWait : .cancelled)
         return
       }
-      activate(id, flags: flags, activation: activation)
+      activate(id, flags: flags, activation: activation, destination: destination)
     }
     guard decision == .waiting else { return }
     let timer = Timer(timeInterval: Self.returnWaitLimit, repeats: false) { [weak self] _ in
@@ -917,30 +922,52 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     returnWaitTimer = timer
   }
 
+  private func snapshotDestination(for mode: WriteMode) -> Paster.Destination? {
+    mode == .copyOnly ? nil :
+      Paster.Destination(pid: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+  }
+
   /// Shift reverses the paste default. Command copies without pasting.
-  private func activate(_ id: ItemID, flags: NSEvent.ModifierFlags, activation: PasteActivation) {
+  private func activate(_ id: ItemID, flags: NSEvent.ModifierFlags, activation: PasteActivation,
+                        destination: Paster.Destination? = nil) {
     activate(
       id,
       mode: Paster.writeMode(flags: flags, plainTextByDefault: settings.values.plainTextDefault),
-      activation: activation
+      activation: activation,
+      destination: destination
     )
   }
 
-  private func activate(_ id: ItemID, mode: WriteMode, activation: PasteActivation) {
+  private func activate(_ id: ItemID, mode: WriteMode, activation: PasteActivation,
+                        destination: Paster.Destination? = nil) {
+    // A wrapped nil PID is an unknown target and must not be sampled again.
+    let destination = destination ?? snapshotDestination(for: mode)
     guard search?.returnAction(selected: id) != .ignore, (try? store?.summary(id)) != nil else {
       activation.end(with: activation.waitedForCapture ? .failedAfterCaptureWait : .cancelled)
       return
     }
-    paste(id, mode: mode, activation: activation)
+    paste(id, mode: mode, activation: activation, destination: destination)
   }
 
-  private func paste(_ id: ItemID, mode: WriteMode, activation: PasteActivation) {
+  private func paste(_ id: ItemID, mode: WriteMode, activation: PasteActivation,
+                     destination: Paster.Destination?) {
     guard let store else {
       activation.end(.failed)
       return
     }
     close()
-    performPaste(id, mode, store) { [weak self] outcome in self?.finishPaste(outcome, activation: activation) }
+    let completion: @MainActor (Paster.Outcome) -> Void = { [weak self] outcome in
+      self?.finishPaste(outcome, activation: activation)
+    }
+    if let performPaste {
+      performPaste(id, mode, store, completion)
+    } else {
+      Paster.paste(id, mode: mode, store: store, destination: destination,
+                   frontmostApp: { [weak self] in
+                     guard let self, self.panelMode != .keyboard else { return nil }
+                     return NSWorkspace.shared.frontmostApplication?.processIdentifier
+                   }, completion: completion)
+    }
   }
 
   private func finishPaste(_ outcome: Paster.Outcome, activation: PasteActivation) {

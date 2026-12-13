@@ -10,6 +10,10 @@ import os
 enum Paster {
   private static let log = Logger(subsystem: "com.sunnybagal.orbit", category: "paste")
 
+  struct Destination: Sendable {
+    let pid: pid_t?
+  }
+
   enum Result: Equatable {
     case pasted
     case copiedOnly
@@ -61,6 +65,7 @@ enum Paster {
     _ id: ItemID,
     mode: WriteMode,
     store: ClipStore,
+    destination: Destination? = nil,
     decision: PasteDecision = PasteDecision { AXIsProcessTrusted() },
     pasteboard: NSPasteboard = .general,
     files: FileLinkChecker = FileLinkChecker(),
@@ -69,16 +74,16 @@ enum Paster {
     completion: @escaping @MainActor (Outcome) -> Void
   ) {
     let resolved = decision.resolve(mode: mode)
-    var target: pid_t??
-    prepare(id, mode: mode, pastes: resolved == .postCommandV, store: store, pasteboard: pasteboard, files: files,
-            willWait: { target = .some(frontmostApp()) }) { plan, notice in
+    let target = resolved == .postCommandV ? (destination ?? Destination(pid: frontmostApp())).pid : nil
+    prepare(id, mode: mode, pastes: resolved == .postCommandV, store: store, pasteboard: pasteboard, files: files) { plan, notice in
       guard let plan else { return completion(Outcome(result: notice == nil ? .failed : .filesMissing, notice: notice)) }
       guard write(plan, store: store, pasteboard: pasteboard) else { return completion(Outcome(result: .failed)) }
       switch resolved {
       case .postCommandV:
-        // The user went to another app while a slow disk was checked: don't paste into it.
-        if let target, target != frontmostApp() {
-          return completion(Outcome(result: .copiedOnly, notice: PasteNotice(title: "Copied.", detail: "Press ⌘V to paste.")))
+        // Preparation and writing can outlast the intended paste destination.
+        guard let target, target > 0, target != ProcessInfo.processInfo.processIdentifier,
+              frontmostApp() == target else {
+          return completion(Outcome(result: .copiedOnly, notice: PasteNotice(title: notice?.title ?? "Copied.", detail: "Press ⌘V to paste.")))
         }
         postCommandV()
         completion(Outcome(result: .pasted, notice: notice))
@@ -99,7 +104,6 @@ enum Paster {
     store: ClipStore,
     pasteboard: NSPasteboard,
     files: FileLinkChecker,
-    willWait: () -> Void = {},
     then: @escaping @MainActor (WritePlan?, PasteNotice?) -> Void
   ) {
     latestRequest += 1
@@ -114,7 +118,6 @@ enum Paster {
     let links = FileLinkFilter.links(in: plan)
     guard !links.isEmpty else { return then(plan, nil) }
     let changeCount = pasteboard.changeCount
-    willWait()
     files.check(links) { statuses in
       // A newer paste, or something copied meanwhile, wins over this one.
       guard request == latestRequest, pasteboard.changeCount == changeCount else { return then(nil, nil) }
