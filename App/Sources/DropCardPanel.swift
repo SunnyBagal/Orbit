@@ -340,6 +340,9 @@ final class DropCardView: NSView {
   private let dotRowReplicator = CAReplicatorLayer()
   private let dotGridReplicator = CAReplicatorLayer()
   private let borderLayer = CAShapeLayer()
+  /// Holds the badge and carries its hover scale as a `sublayerTransform`. AppKit resets the
+  /// `transform` of a view's own layer when layout moves the view, which dropped the scale.
+  private let iconHost = NSView()
   private let iconBadge = NSView()
   private let iconImageView = NSImageView()
   private let titleLabel = NSTextField(labelWithString: "")
@@ -409,6 +412,10 @@ final class DropCardView: NSView {
     borderLayer.lineJoin = .round
     innerContainer.layer?.addSublayer(borderLayer)
 
+    iconHost.wantsLayer = true
+    iconHost.translatesAutoresizingMaskIntoConstraints = false
+    iconHost.addSubview(iconBadge)
+
     iconBadge.wantsLayer = true
     iconBadge.layer?.cornerRadius = Self.iconCornerRadius
     iconBadge.layer?.cornerCurve = .continuous
@@ -435,7 +442,7 @@ final class DropCardView: NSView {
     subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     subtitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-    let stack = NSStackView(views: [iconBadge, titleLabel, subtitleLabel])
+    let stack = NSStackView(views: [iconHost, titleLabel, subtitleLabel])
     stack.orientation = .vertical
     stack.alignment = .centerX
     stack.spacing = 7
@@ -448,8 +455,12 @@ final class DropCardView: NSView {
       innerContainer.topAnchor.constraint(equalTo: topAnchor, constant: Self.innerPadding),
       innerContainer.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.innerPadding),
 
-      iconBadge.widthAnchor.constraint(equalToConstant: Self.iconBoxSize),
-      iconBadge.heightAnchor.constraint(equalToConstant: Self.iconBoxSize),
+      iconHost.widthAnchor.constraint(equalToConstant: Self.iconBoxSize),
+      iconHost.heightAnchor.constraint(equalToConstant: Self.iconBoxSize),
+      iconBadge.leadingAnchor.constraint(equalTo: iconHost.leadingAnchor),
+      iconBadge.trailingAnchor.constraint(equalTo: iconHost.trailingAnchor),
+      iconBadge.topAnchor.constraint(equalTo: iconHost.topAnchor),
+      iconBadge.bottomAnchor.constraint(equalTo: iconHost.bottomAnchor),
       iconImageView.centerXAnchor.constraint(equalTo: iconBadge.centerXAnchor),
       iconImageView.centerYAnchor.constraint(equalTo: iconBadge.centerYAnchor),
       iconImageView.widthAnchor.constraint(equalToConstant: 20),
@@ -521,7 +532,7 @@ final class DropCardView: NSView {
   }
 
   private func applyIconScale(_ scale: CGFloat, animated: Bool) {
-    guard let badgeLayer = iconBadge.layer else { return }
+    guard let hostLayer = iconHost.layer else { return }
     let w = Self.iconBoxSize
     let h = Self.iconBoxSize
     // Scale around the badge's visual center without mutating anchorPoint / Auto Layout position.
@@ -537,18 +548,18 @@ final class DropCardView: NSView {
 
     let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     if animated && !reduceMotion {
-      let anim = CABasicAnimation(keyPath: "transform")
-      anim.fromValue = badgeLayer.presentation()?.transform ?? badgeLayer.transform
+      let anim = CABasicAnimation(keyPath: "sublayerTransform")
+      anim.fromValue = hostLayer.presentation()?.sublayerTransform ?? hostLayer.sublayerTransform
       anim.toValue = targetTransform
       anim.duration = 0.14
       anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
-      badgeLayer.add(anim, forKey: "orbit.iconScale")
+      hostLayer.add(anim, forKey: "orbit.iconScale")
     } else {
-      badgeLayer.removeAnimation(forKey: "orbit.iconScale")
+      hostLayer.removeAnimation(forKey: "orbit.iconScale")
     }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    badgeLayer.transform = targetTransform
+    hostLayer.sublayerTransform = targetTransform
     CATransaction.commit()
   }
 
