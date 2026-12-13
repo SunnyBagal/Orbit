@@ -1,5 +1,4 @@
 import AppKit
-import ApplicationServices
 import Carbon.HIToolbox
 import ClipCore
 import Darwin
@@ -20,7 +19,8 @@ struct LaunchEnvironment {
   var makeDrops: (ClipStore) -> DropToNotchController = { DropToNotchController(store: $0) }
   var startDrops: (DropToNotchController) -> Void = { $0.start() }
   var registerHotkey: (@escaping () -> Void) -> Void = { Hotkey.register(action: $0) }
-  var requestAccessibility: () -> Void = { if !AXIsProcessTrusted() { Paster.requestAccessibilityIfNeeded() } }
+  var requestAccessibility: () -> Void = { AccessibilityWelcome.live.showIfNeeded() }
+  var dismissAccessibilityWelcome: () -> Void = { AccessibilityWelcome.live.dismiss() }
   /// Returns true for Try Again.
   var explainUnavailable: (HistoryUnavailableAlert) -> Bool = { $0.run() }
 }
@@ -352,7 +352,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     refreshPins()
 
     environment.registerHotkey { [weak self] in self?.hotkeyPressed() }
-    environment.requestAccessibility()
+    if benchStore == nil, !environment.isBenchLaunch() { environment.requestAccessibility() }
 
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(activeSpaceDidChange), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
@@ -955,6 +955,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       activation.end(.failed)
       return
     }
+    // The welcome panel can be key, and would receive the ⌘V.
+    environment.dismissAccessibilityWelcome()
     close()
     let completion: @MainActor (Paster.Outcome) -> Void = { [weak self] outcome in
       self?.finishPaste(outcome, activation: activation)
