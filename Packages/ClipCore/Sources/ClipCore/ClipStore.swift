@@ -1,6 +1,15 @@
 import Foundation
 import GRDB
 
+extension Settings {
+  /// The app rule for one source; nil means the app is unknown.
+  func permitsCapture(from app: String?) -> Bool {
+    guard let app else { return !ignoreAllAppsExceptListed }
+    let listed = ignoredApps.contains(app)
+    return ignoreAllAppsExceptListed ? listed : !listed
+  }
+}
+
 /// ClipCore's single public entry point (test seam 1 in SPEC.md).
 ///
 /// Walking-skeleton scope: capture policy (marker, ignored-type, pause, app checks),
@@ -140,17 +149,29 @@ public final class ClipStore: @unchecked Sendable {
     if current.paused { return .skipped(.paused) }
     if current.ignoreNextCopy {
       if !skipExistingHash {
-        lock.withLock { _settings.ignoreNextCopy = false }
+        // A drop may have spent it since `current` was read; then this copy is captured.
+        let consumed = lock.withLock {
+          guard _settings.ignoreNextCopy else { return false }
+          _settings.ignoreNextCopy = false
+          return true
+        }
+        if consumed { return .skipped(.ignoreNext) }
+      } else {
+        return .skipped(.ignoreNext)
       }
-      return .skipped(.ignoreNext)
     }
-    // App check: the source marker (an app bundle ID, not content) wins over the frontmost app.
-    let sourceApp = sourceMarker(snapshot) ?? context.frontmostAppBundleID
-    if let app = sourceApp {
-      let listed = current.ignoredApps.contains(app)
-      if current.ignoreAllAppsExceptListed ? !listed : listed { return .skipped(.ignoredApp) }
-    } else if current.ignoreAllAppsExceptListed {
-      return .skipped(.ignoredApp)
+    // App check: source markers (app bundle IDs, not content) win over the frontmost app. One
+    // denied source anywhere rejects the whole batch; the first usable one names the item.
+    var sourceApp: String?
+    for item in snapshot.items where item.types.contains(PasteboardTypes.source) {
+      guard let bytes = item.data(forType: PasteboardTypes.source),
+            let app = String(data: bytes, encoding: .utf8), !app.isEmpty else { continue }
+      guard current.permitsCapture(from: app) else { return .skipped(.ignoredApp) }
+      if sourceApp == nil { sourceApp = app }
+    }
+    if sourceApp == nil {
+      sourceApp = context.frontmostAppBundleID
+      guard current.permitsCapture(from: sourceApp) else { return .skipped(.ignoredApp) }
     }
 
     // 4–5. Choose representations, capping each as it is read. Multiple pasteboard items
@@ -401,16 +422,6 @@ public final class ClipStore: @unchecked Sendable {
       if let last = lastOwnWrite, last.changeCount == snapshot.changeCount { return .item(last.itemID) }
       return .notOwnWrite
     }
-  }
-
-  private func sourceMarker(_ snapshot: any PasteboardSnapshot) -> String? {
-    for item in snapshot.items where item.types.contains(PasteboardTypes.source) {
-      if let data = item.data(forType: PasteboardTypes.source),
-         let app = String(data: data, encoding: .utf8), !app.isEmpty {
-        return app
-      }
-    }
-    return nil
   }
 
   private func exists(_ id: ItemID) throws -> Bool {

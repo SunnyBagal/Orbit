@@ -146,22 +146,19 @@ public struct DropIngestor: Sendable {
       if ignored { return .rejected(.privacyFiltered) }
     }
     let prepared = DropSnapshot(snapshot)
-    // Mirror the pipeline's source-app check before preflighting payload sizes.
+    // Mirror the pipeline's source-app check (every usable source) before preflighting payload sizes.
     // Each provider is memoized, so capture cannot ask a lazy source to render twice.
-    var sourceApp = context.frontmostAppBundleID
+    var hasUsableSource = false
     for item in prepared.dropItems where item.types.contains(PasteboardTypes.source) {
       if let data = item.data(forType: PasteboardTypes.source) {
         guard data.count <= Self.maxBytes else { return .rejected(.tooLarge) }
         if let app = String(data: data, encoding: .utf8), !app.isEmpty {
-          sourceApp = app
-          break
+          guard settings.permitsCapture(from: app) else { return .rejected(.privacyFiltered) }
+          hasUsableSource = true
         }
       }
     }
-    if let app = sourceApp {
-      let listed = settings.ignoredApps.contains(app)
-      if settings.ignoreAllAppsExceptListed ? !listed : listed { return .rejected(.privacyFiltered) }
-    } else if settings.ignoreAllAppsExceptListed {
+    if !hasUsableSource, !settings.permitsCapture(from: context.frontmostAppBundleID) {
       return .rejected(.privacyFiltered)
     }
 
