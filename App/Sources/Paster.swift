@@ -242,12 +242,6 @@ enum Paster {
       return nil
     }
   }
-
-  /// Asks macOS to show the Accessibility prompt (first run / missing permission).
-  static func requestAccessibilityIfNeeded() {
-    let key = "AXTrustedCheckOptionPrompt" as CFString
-    _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
-  }
 }
 
 /// Uses the bytes retained by the plan, with no read from the pasteboard.

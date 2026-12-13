@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import ClipCore
 import KeyboardShortcuts
 import UniformTypeIdentifiers
@@ -64,6 +65,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     window?.contentView = nil
     window = nil
   }
+}
+
+/// Reads the Accessibility permission and opens its System Settings pane. Tests replace both.
+@MainActor
+struct DirectPasteAccess {
+  var isTrusted: @MainActor () -> Bool = { AXIsProcessTrusted() }
+  var openSettings: @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }
 }
 
 /// Pure AppKit embedded Settings section rendered inside the Orbit Library window (and the
@@ -369,9 +377,17 @@ final class OrbitSettingsViewController: NSViewController {
   private let scrollView = NSScrollView()
   private let documentView = FlippedView()
 
-  init(settings: AppSettings, onRevealFolder: @escaping (URL) -> Void) {
+  private let directPaste: DirectPasteAccess
+  private weak var directPasteStatusLabel: NSTextField?
+
+  init(
+    settings: AppSettings,
+    onRevealFolder: @escaping (URL) -> Void,
+    directPaste: DirectPasteAccess = DirectPasteAccess()
+  ) {
     self.settings = settings
     self.onRevealFolder = onRevealFolder
+    self.directPaste = directPaste
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -421,7 +437,30 @@ final class OrbitSettingsViewController: NSViewController {
     scrollView.documentView = documentView
     root.addSubview(scrollView)
 
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(appDidBecomeActive(_:)),
+      name: NSApplication.didBecomeActiveNotification, object: nil
+    )
     refresh()
+  }
+
+  @objc private func appDidBecomeActive(_ notification: Notification) {
+    refreshDirectPasteStatus()
+  }
+
+  /// Updates only the status label, so a shortcut being recorded or a number being typed survives.
+  func refreshDirectPasteStatus() {
+    guard selectedTab == .general, let label = directPasteStatusLabel else { return }
+    setDirectPasteStatus(label, trusted: directPaste.isTrusted())
+  }
+
+  private func directPasteStatusText(trusted: Bool) -> String {
+    trusted ? "On. Orbit pastes for you." : "Off. Orbit copies, and you press ⌘V."
+  }
+
+  private func setDirectPasteStatus(_ label: NSTextField, trusted: Bool) {
+    label.stringValue = directPasteStatusText(trusted: trusted)
+    label.setAccessibilityLabel("Accessibility permission: " + label.stringValue)
   }
 
   override func viewDidLayout() {
@@ -582,6 +621,12 @@ final class OrbitSettingsViewController: NSViewController {
         self?.settings.values.plainTextDefault = on
       })
       addCard(title: "Keyboard", subtitle: "Global shortcut and default paste formatting", rows: kbRows)
+
+      addCard(title: "Direct Paste", subtitle: "Optional. Orbit can press ⌘V for you.", rows: [
+        makeTextRow("With the Accessibility permission, Orbit sends ⌘V to the app you are using. That is all it uses the permission for. Capture, history and search work without it.", width: innerW),
+        makeTextRow("Without it, press Return or click a clip to copy it, then press ⌘V yourself.", width: innerW),
+        makeDirectPasteStatusRow(width: innerW),
+      ])
 
       addCard(title: "Notch Hover", subtitle: "Open the notch panels by resting the pointer at the top edge", rows: [
         makeToggleRow("Open on hover on displays with a notch", isOn: settings.hoverOnNotchedDisplay, width: innerW) { [weak self] on in
@@ -887,6 +932,66 @@ final class OrbitSettingsViewController: NSViewController {
     label.textColor = LibraryPalette.accent
     label.frame = NSRect(x: 0, y: 0, width: width, height: 18)
     return label
+  }
+
+  private func wrappedLabel(_ text: String, size: CGFloat, color: NSColor, width: CGFloat) -> NSTextField {
+    let label = NSTextField(wrappingLabelWithString: text)
+    label.font = .systemFont(ofSize: size)
+    label.textColor = color
+    let measured = label.sizeThatFits(NSSize(width: width, height: .greatestFiniteMagnitude))
+    label.frame = NSRect(x: 0, y: 0, width: width, height: ceil(measured.height))
+    return label
+  }
+
+  private func makeTextRow(_ text: String, width: CGFloat) -> NSView {
+    let label = wrappedLabel(text, size: 12, color: LibraryPalette.subtleText, width: width)
+    let row = FlippedView(frame: label.frame)
+    row.addSubview(label)
+    return row
+  }
+
+  private func makeDirectPasteStatusRow(width: CGFloat) -> NSView {
+    let button = OrbitPillButton(
+      title: AccessibilityPasteHint.settingsButtonTitle,
+      fontSize: 12,
+      weight: .semibold,
+      textColor: LibraryPalette.accent,
+      fill: LibraryPalette.accentFill,
+      hoverFill: LibraryPalette.accentFillHover
+    )
+    button.toolTip = "Opens System Settings"
+    button.onPress = { [weak self] in
+      self?.directPaste.openSettings(AccessibilityPasteHint.accessibilitySettingsURL)
+    }
+    let buttonW = ceil(button.fittingWidth)
+    let below = width - buttonW - 12 < 190
+    let textW = below ? width : width - buttonW - 12
+
+    let title = NSTextField(labelWithString: "Accessibility permission")
+    title.font = .systemFont(ofSize: 13, weight: .medium)
+    title.textColor = LibraryPalette.primaryText
+    title.frame = NSRect(x: 0, y: 0, width: textW, height: 18)
+
+    // Sized for the taller of the two texts, so a later update never clips.
+    let trusted = directPaste.isTrusted()
+    let status = wrappedLabel(directPasteStatusText(trusted: !trusted), size: 12, color: LibraryPalette.subtleText, width: textW)
+    let otherHeight = status.frame.height
+    setDirectPasteStatus(status, trusted: trusted)
+    let height = ceil(status.sizeThatFits(NSSize(width: textW, height: .greatestFiniteMagnitude)).height)
+    status.frame = NSRect(x: 0, y: 20, width: textW, height: max(height, otherHeight))
+    directPasteStatusLabel = status
+
+    let hint = wrappedLabel("Change it in System Settings under Privacy & Security, then Accessibility.", size: 11, color: LibraryPalette.mutedText, width: textW)
+    hint.frame.origin.y = status.frame.maxY + 4
+
+    let textH = hint.frame.maxY
+    button.frame = below
+      ? NSRect(x: 0, y: textH + 8, width: buttonW, height: 26)
+      : NSRect(x: width - buttonW, y: floor((textH - 26) / 2), width: buttonW, height: 26)
+
+    let row = FlippedView(frame: NSRect(x: 0, y: 0, width: width, height: below ? button.frame.maxY : textH))
+    [title, status, hint, button].forEach { row.addSubview($0) }
+    return row
   }
 
   private func makeExportRow(
