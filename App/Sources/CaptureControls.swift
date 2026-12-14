@@ -22,6 +22,8 @@ final class CaptureControls: NSObject {
   private var panelsOpen = false
   /// Called with the new paused state whenever it changes.
   var onPausedChange: ((Bool) -> Void)?
+  /// Called after the pause state or Ignore Next Copy may have changed.
+  var onCaptureStatusChange: (() -> Void)?
   nonisolated(unsafe) private var notificationObservers: [(NotificationCenter, NSObjectProtocol)] = []
 
   init(controller: CapturePauseController, indicator: StatusIndicator) {
@@ -143,6 +145,7 @@ final class CaptureControls: NSObject {
 
   @objc private func toggleIgnoreNext() {
     controller.toggleIgnoreNextCopy()
+    onCaptureStatusChange?()
   }
 
   /// Hides the notch mark while the panels are open and restores it when they close.
@@ -157,6 +160,7 @@ final class CaptureControls: NSObject {
     onPausedChange?(paused)
     indicator.isPaused = paused
     rebuildNotchIndicators()
+    onCaptureStatusChange?()
   }
 
   /// After a Space change: an indicator the window server pinned to another Space is rebuilt
