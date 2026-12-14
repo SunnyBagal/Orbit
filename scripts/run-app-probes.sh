@@ -71,29 +71,22 @@ KS_VERSION="$(awk '/^  KeyboardShortcuts:/{f=1; next} f && /exactVersion:/{gsub(
 # RUN is this run's own folder: the probes' working directory, removed on exit.
 # The package and its build live in one shared cache folder that every run reuses, so a run
 # rebuilds only what changed and there is a single build on disk however many runs happen.
-# A symlink whose target is the owner's PID locks the cache. If a live run holds it, this
-# run builds in a private folder under RUN instead. A lock left by a killed run is taken over.
+# A kernel lock (flock) on $CACHE.lock guards the cache. The open descriptor is held by this
+# shell and inherited by its children, so the lock lasts while any of them still runs and the
+# kernel drops it when the last one exits, even after SIGKILL: there is no stale lock to take
+# over. If another run holds it, this run builds in a private folder under RUN instead.
 CACHE="${ORBIT_PROBE_CACHE:-${TMPDIR:-/tmp}/orbit-app-probes-cache}"
 LOCK="$CACHE.lock"
 RUN="$(mktemp -d "${TMPDIR:-/tmp}/orbit-app-probes.XXXXXXXX")"
-OWN_LOCK=0
-take_lock() {
-  ln -s "$$" "$LOCK" 2>/dev/null && return 0
-  local holder
-  holder="$(readlink "$LOCK" 2>/dev/null || true)"
-  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then return 1; fi
-  rm -f -- "$LOCK"
-  ln -s "$$" "$LOCK" 2>/dev/null
-}
-if take_lock; then
-  OWN_LOCK=1
+mkdir -p "$(dirname "$CACHE")"
+exec 9>>"$LOCK"
+if perl -MFcntl=:flock -e 'open(my $fh, ">&=", 9) or exit 2; flock($fh, LOCK_EX | LOCK_NB) or exit 1'; then
   WORK="$CACHE"
 else
-  echo "run-app-probes: build cache in use by PID $(readlink "$LOCK" 2>/dev/null || echo '?'); building privately"
+  echo "run-app-probes: build cache in use by another run; building privately"
   WORK="$RUN/private"
 fi
 cleanup() {
-  if [ "$OWN_LOCK" -eq 1 ] && [ "$(readlink "$LOCK" 2>/dev/null)" = "$$" ]; then rm -f -- "$LOCK"; fi
   if [ "$KEEP" -eq 1 ]; then echo "Kept: $RUN (build: $WORK)"; else rm -rf -- "$RUN"; fi
 }
 trap cleanup EXIT
