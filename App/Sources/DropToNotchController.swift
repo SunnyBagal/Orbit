@@ -66,6 +66,8 @@ final class DropToNotchController {
   var onSaved: ((ItemID, DropKind) -> Void)?
   /// Called on the main thread when a drop couldn't be written to `store`.
   var onSaveFailed: ((StorageFailure) -> Void)?
+  /// Called on the main thread when a privacy rule, Ignore Next Copy included, rejected a drop.
+  var onPrivacyFiltered: (() -> Void)?
   /// Called on the main thread when `isDragActive` toggles.
   var onDragActiveChange: ((Bool) -> Void)?
   /// Called on the main thread whenever `state` changes.
@@ -340,6 +342,7 @@ final class DropToNotchController {
   private func finishDrop(_ outcome: DropIngestOutcome, generation targetGeneration: UInt64) {
     // The card may be gone by now, but the failure still has to show.
     if case .rejected(.saveFailed(let failure)) = outcome { onSaveFailed?(failure) }
+    if case .rejected(.privacyFiltered) = outcome { onPrivacyFiltered?() }
     guard generation == targetGeneration else { return }
     isIngestingDrop = false
     lastDragChangeCount = dragChangeCount()
