@@ -2,19 +2,21 @@
 # Builds and runs the standalone AppKit probes in App/Tests/*AppProbe.swift.
 #
 # Each probe has its own @main and uses App/Sources' internal types, so it is compiled into
-# one module with those sources. The build happens in a disposable SwiftPM package under
-# $TMPDIR: one executable target per probe, App sources symlinked in, OrbitApp.swift copied
-# without its @main, ClipCore as a path dependency and KeyboardShortcuts at project.yml's pin.
-# Nothing is written inside the checkout; the temp directory is removed on exit.
+# one module with those sources. The build happens in a generated SwiftPM package: one
+# executable target per probe, App sources symlinked in, OrbitApp.swift copied without its
+# @main, ClipCore as a path dependency and KeyboardShortcuts at project.yml's pin. The package
+# and its build are cached in $TMPDIR/orbit-app-probes-cache (or $ORBIT_PROBE_CACHE) and
+# reused by later runs. Nothing is written inside the checkout; the run's own temp directory
+# is removed on exit.
 #
 # Usage: scripts/run-app-probes.sh [--list] [--filter <text>] [--keep]
 #   --list           print the probe names and exit
 #   --filter <text>  run only probes whose name contains <text> (case-sensitive)
-#   --keep           keep the temp package and print its path (for debugging a build)
+#   --keep           keep this run's temp directory and print its path (the build cache stays)
 set -euo pipefail
 
 usage() {
-  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 LIST=0
@@ -66,29 +68,77 @@ KS_VERSION="$(awk '/^  KeyboardShortcuts:/{f=1; next} f && /exactVersion:/{gsub(
   "$ROOT/project.yml")"
 [ -n "$KS_VERSION" ] || { echo "run-app-probes: no KeyboardShortcuts exactVersion in project.yml" >&2; exit 1; }
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/orbit-app-probes.XXXXXXXX")"
+# RUN is this run's own folder: the probes' working directory, removed on exit.
+# The package and its build live in one shared cache folder that every run reuses, so a run
+# rebuilds only what changed and there is a single build on disk however many runs happen.
+# A symlink whose target is the owner's PID locks the cache. If a live run holds it, this
+# run builds in a private folder under RUN instead. A lock left by a killed run is taken over.
+CACHE="${ORBIT_PROBE_CACHE:-${TMPDIR:-/tmp}/orbit-app-probes-cache}"
+LOCK="$CACHE.lock"
+RUN="$(mktemp -d "${TMPDIR:-/tmp}/orbit-app-probes.XXXXXXXX")"
+OWN_LOCK=0
+take_lock() {
+  ln -s "$$" "$LOCK" 2>/dev/null && return 0
+  local holder
+  holder="$(readlink "$LOCK" 2>/dev/null || true)"
+  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then return 1; fi
+  rm -f -- "$LOCK"
+  ln -s "$$" "$LOCK" 2>/dev/null
+}
+if take_lock; then
+  OWN_LOCK=1
+  WORK="$CACHE"
+else
+  echo "run-app-probes: build cache in use by PID $(readlink "$LOCK" 2>/dev/null || echo '?'); building privately"
+  WORK="$RUN/private"
+fi
 cleanup() {
-  if [ "$KEEP" -eq 1 ]; then echo "Kept: $WORK"; else rm -rf -- "$WORK"; fi
+  if [ "$OWN_LOCK" -eq 1 ] && [ "$(readlink "$LOCK" 2>/dev/null)" = "$$" ]; then rm -f -- "$LOCK"; fi
+  if [ "$KEEP" -eq 1 ]; then echo "Kept: $RUN (build: $WORK)"; else rm -rf -- "$RUN"; fi
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# Write a generated file only when its content changes, so the build stays incremental.
+put_file() { # put_file <tmp> <dest>
+  if cmp -s "$1" "$2"; then rm -f -- "$1"; else mv -f -- "$1" "$2"; fi
+}
+put_link() { # put_link <target> <link>
+  [ -L "$2" ] && [ "$(readlink "$2")" = "$1" ] && return 0
+  rm -f -- "$2"
+  ln -s "$1" "$2"
+}
+
 PKG="$WORK/package"
 mkdir -p "$PKG/Sources"
+# Drop probe targets this run doesn't build (a filter, or a probe that was removed).
+for existing in "$PKG/Sources"/*; do
+  [ -e "$existing" ] || continue
+  case " ${PROBES[*]} " in *" $(basename "$existing") "*) ;; *) rm -rf -- "$existing" ;; esac
+done
 TARGETS=""
 for probe in "${PROBES[@]}"; do
   dir="$PKG/Sources/$probe"
   mkdir -p "$dir"
+  expected=" $probe.swift "
   for source in "$APP_SOURCES"/*.swift; do
-    if [ "$(basename "$source")" = "OrbitApp.swift" ]; then
+    name="$(basename "$source")"
+    expected="$expected$name "
+    if [ "$name" = "OrbitApp.swift" ]; then
       # Only one @main per module: the probe's. Drop the app's attribute line.
-      grep -v '^@main[[:space:]]*$' "$source" > "$dir/OrbitApp.swift"
+      grep -v '^@main[[:space:]]*$' "$source" > "$dir/.OrbitApp.swift.tmp"
+      put_file "$dir/.OrbitApp.swift.tmp" "$dir/OrbitApp.swift"
     else
-      ln -s "$source" "$dir/$(basename "$source")"
+      put_link "$source" "$dir/$name"
     fi
   done
-  ln -s "$PROBE_DIR/$probe.swift" "$dir/$probe.swift"
+  put_link "$PROBE_DIR/$probe.swift" "$dir/$probe.swift"
+  # Remove files for app sources that no longer exist.
+  for existing in "$dir"/*; do
+    [ -e "$existing" ] || [ -L "$existing" ] || continue
+    case "$expected" in *" $(basename "$existing") "*) ;; *) rm -f -- "$existing" ;; esac
+  done
   TARGETS="$TARGETS
     .executableTarget(name: \"$probe\", dependencies: [
       .product(name: \"ClipCore\", package: \"ClipCore\"),
@@ -97,7 +147,7 @@ for probe in "${PROBES[@]}"; do
     ]),"
 done
 
-cat > "$PKG/Package.swift" <<EOF
+cat > "$PKG/.Package.swift.tmp" <<EOF
 // swift-tools-version: 6.0
 // Generated by scripts/run-app-probes.sh. Disposable.
 import PackageDescription
@@ -113,6 +163,7 @@ let package = Package(
   ]
 )
 EOF
+put_file "$PKG/.Package.swift.tmp" "$PKG/Package.swift"
 
 echo "Building ${#PROBES[@]} probe(s) in $WORK"
 if ! swift build --package-path "$PKG" --scratch-path "$WORK/build" -c debug; then
@@ -124,8 +175,8 @@ BIN="$(swift build --package-path "$PKG" --scratch-path "$WORK/build" -c debug -
 FAILED=()
 for probe in "${PROBES[@]}"; do
   echo "== $probe"
-  # Run from the temp directory so nothing a probe writes lands in the checkout.
-  if (cd "$WORK" && "$BIN/$probe"); then
+  # Run from this run's own folder so nothing a probe writes lands in the checkout or the cache.
+  if (cd "$RUN" && "$BIN/$probe"); then
     echo "PASS $probe"
   else
     echo "FAIL $probe (exit $?)"
