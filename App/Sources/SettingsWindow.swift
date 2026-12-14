@@ -379,6 +379,9 @@ final class OrbitSettingsViewController: NSViewController {
 
   private let directPaste: DirectPasteAccess
   private weak var directPasteStatusLabel: NSTextField?
+  private weak var captureStatusLabel: NSTextField?
+  private weak var capturePauseButton: NSPopUpButton?
+  private weak var ignoreNextCopyButton: NSButton?
 
   init(
     settings: AppSettings,
@@ -441,11 +444,57 @@ final class OrbitSettingsViewController: NSViewController {
       self, selector: #selector(appDidBecomeActive(_:)),
       name: NSApplication.didBecomeActiveNotification, object: nil
     )
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(captureStatusDidChange(_:)),
+      name: AppSettings.captureStatusDidChange, object: nil
+    )
     refresh()
   }
 
   @objc private func appDidBecomeActive(_ notification: Notification) {
     refreshDirectPasteStatus()
+    refreshCaptureStatus()
+  }
+
+  @objc private func captureStatusDidChange(_ notification: Notification) {
+    guard let source = notification.object as? AppSettings, source === settings else { return }
+    refreshCaptureStatus()
+  }
+
+  func refreshCaptureStatus() {
+    let controller = settings.capturePause
+    let status: String
+    switch controller?.state {
+    case .active?: status = "Capture active"
+    case .pausedIndefinitely?: status = "Paused until resumed"
+    case .pausedUntil(let end)?:
+      status = "Paused until " + DateFormatter.localizedString(from: end, dateStyle: .none, timeStyle: .short)
+    case nil: status = "Capture unavailable"
+    }
+    captureStatusLabel?.stringValue = status
+    captureStatusLabel?.setAccessibilityValue(status)
+    capturePauseButton?.isEnabled = controller != nil
+    capturePauseButton?.selectItem(at: 0)
+    ignoreNextCopyButton?.isEnabled = controller != nil
+    let ignoring = controller?.isIgnoringNextCopy == true
+    ignoreNextCopyButton?.state = ignoring ? .on : .off
+    ignoreNextCopyButton?.setAccessibilityValue(NSNumber(value: ignoring))
+  }
+
+  @objc private func changeCapturePause(_ sender: NSPopUpButton) {
+    guard let controller = settings.capturePause,
+      let value = sender.selectedItem?.representedObject as? String else { return }
+    if value == "resume" { controller.resume() }
+    else if let duration = PauseDuration(rawValue: value) { controller.pause(duration) }
+    settings.notifyCaptureStatus()
+    refreshCaptureStatus()
+  }
+
+  @objc private func changeIgnoreNextCopy(_ sender: NSButton) {
+    guard let controller = settings.capturePause else { return }
+    controller.setIgnoreNextCopy(sender.state == .on)
+    settings.notifyCaptureStatus()
+    refreshCaptureStatus()
   }
 
   /// Updates only the status label, so a shortcut being recorded or a number being typed survives.
@@ -751,6 +800,40 @@ final class OrbitSettingsViewController: NSViewController {
       )
 
     case .filters:
+      let status = NSTextField(labelWithString: "")
+      status.font = .systemFont(ofSize: 13)
+      status.textColor = LibraryPalette.primaryText
+      status.lineBreakMode = .byTruncatingTail
+      status.frame.size = NSSize(width: max(0, innerW - 62), height: 18)
+      status.identifier = NSUserInterfaceItemIdentifier("privacy.status")
+      status.setAccessibilityLabel("Capture status")
+      captureStatusLabel = status
+      let pause = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: min(164, innerW), height: 26), pullsDown: true)
+      pause.addItem(withTitle: "Pause Capture")
+      pause.addItem(withTitle: "Resume Capture")
+      pause.lastItem?.representedObject = "resume"
+      for duration in PauseDuration.allCases {
+        pause.addItem(withTitle: duration.menuTitle)
+        pause.lastItem?.representedObject = duration.rawValue
+      }
+      pause.identifier = NSUserInterfaceItemIdentifier("privacy.pause")
+      pause.setAccessibilityLabel("Pause Capture")
+      pause.target = self
+      pause.action = #selector(changeCapturePause(_:))
+      capturePauseButton = pause
+      let ignore = NSButton(checkboxWithTitle: "Ignore Next Copy", target: self, action: #selector(changeIgnoreNextCopy(_:)))
+      ignore.sizeToFit()
+      ignore.frame.size.width = min(ignore.frame.width, innerW)
+      ignore.identifier = NSUserInterfaceItemIdentifier("privacy.ignoreNext")
+      ignore.setAccessibilityLabel("Ignore Next Copy")
+      ignoreNextCopyButton = ignore
+      addCard(title: "Capture & Privacy", subtitle: "Manage copies and notch drops", rows: [
+        makeControlRow(title: "Status", control: status, width: innerW),
+        makeControlRow(title: "Capture", control: pause, width: innerW),
+        makeControlRow(title: "", control: ignore, width: innerW),
+        makeTextRow("Ignore Next Copy skips the next eligible copy or notch drop.", width: innerW),
+      ])
+      refreshCaptureStatus()
       var appRows: [NSView] = [
         makeToggleRow("Ignore all apps except those listed", isOn: settings.values.ignoreAllAppsExceptListed, width: innerW) { [weak self] on in
           self?.toggleAllowListMode(on)
@@ -783,12 +866,14 @@ final class OrbitSettingsViewController: NSViewController {
         )
       )
       let chooseAppRow = FlippedView(frame: NSRect(x: 0, y: 0, width: innerW, height: 28))
-      let chooseBtn = OrbitPillButton(title: "Choose App…", fontSize: 12, weight: .medium, cornerRadius: LibraryTokens.radii.control)
-      chooseBtn.frame = NSRect(x: innerW - 110, y: 0, width: 110, height: 26)
+      let chooseTitle = settings.values.ignoreAllAppsExceptListed ? "Choose Allowed Applications" : "Choose App…"
+      let chooseBtn = OrbitPillButton(title: chooseTitle, fontSize: 12, weight: .medium, cornerRadius: LibraryTokens.radii.control)
+      let chooseWidth: CGFloat = settings.values.ignoreAllAppsExceptListed ? min(210, innerW) : 110
+      chooseBtn.frame = NSRect(x: innerW - chooseWidth, y: 0, width: chooseWidth, height: 26)
       chooseBtn.onPress = { [weak self] in self?.chooseIgnoredApps() }
       chooseAppRow.addSubview(chooseBtn)
       appRows.append(chooseAppRow)
-      addCard(title: "Applications", subtitle: "Skip sensitive apps or capture only from an allowlist", rows: appRows)
+      addCard(title: settings.values.ignoreAllAppsExceptListed ? "Allowed Applications" : "Ignored Applications", subtitle: "Skip sensitive apps or capture only from an allowlist", rows: appRows)
 
       addCard(title: "Ignored Pasteboard Types", subtitle: "UTI types that Orbit will ignore during capture", rows: [
         makeFilterBlock(
@@ -1165,7 +1250,7 @@ final class OrbitSettingsViewController: NSViewController {
 
   private func chooseIgnoredApps() {
     let panel = NSOpenPanel()
-    panel.title = "Choose Applications to Ignore"
+    panel.title = settings.values.ignoreAllAppsExceptListed ? "Choose Allowed Applications" : "Choose Applications to Ignore"
     panel.prompt = "Add"
     panel.allowedContentTypes = [.application]
     panel.allowsMultipleSelection = true
