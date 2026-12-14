@@ -55,6 +55,8 @@ final class CaptureService {
   /// Called on the main thread when a failed capture dropped a waiting Return.
   var onWaitingReturnDropped: (() -> Void)?
   var onRegexTimeout: (() -> Void)?
+  /// Called on the main thread after Ignore Next Copy skipped a copy.
+  var onIgnoreNextSkipped: (() -> Void)?
 
   // Privacy: log outcomes, counts, and per-type read timings (UTI + ms) only; never content (CLAUDE.md).
   private let log: Logger
@@ -270,6 +272,7 @@ final class CaptureService {
     }
     // Privacy (SPEC required tests / issue 122): nothing about a skipped copy is logged.
     coordinator.onSkipped = { [weak self] reason in
+      if reason == .ignoreNext { MainActor.assumeIsolated { self?.onIgnoreNextSkipped?() } }
       guard reason == .regexTimeout else { return }
       MainActor.assumeIsolated { self?.onRegexTimeout?() }
     }

@@ -234,6 +234,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let controls = CaptureControls(controller: pause, indicator: indicator)
         controls.insertMenuItems(into: statusMenu, before: clearSeparator)
         captureControls = controls
+        controls.onCaptureStatusChange = { [weak settings] in settings?.notifyCaptureStatus() }
+        settings.capturePause = pause
       }
       store = opened
       indicator.problem = nil
@@ -324,6 +326,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     capture.onSaved = { [weak self] in self?.saveSucceeded() }
     capture.onSaveFailed = { [weak self] failure in self?.indicator.problem = .notSaved(.copy, failure) }
     capture.onRegexTimeout = { [weak settings] in settings?.refreshRuleStatuses() }
+    capture.onIgnoreNextSkipped = { [weak settings] in settings?.notifyCaptureStatus() }
     // A bench screenshot run (`-OrbitBenchNoCapture YES`) must never pick up a live copy.
     if !(benchStore != nil && UserDefaults.standard.bool(forKey: "OrbitBenchNoCapture")) {
       environment.startCapture(capture)
@@ -332,6 +335,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if benchStore == nil {
       let drop = environment.makeDrops(store)
       drop.onSaveFailed = { [weak self] failure in self?.indicator.problem = .notSaved(.drop, failure) }
+      drop.onPrivacyFiltered = { [weak settings] in settings?.notifyCaptureStatus() }
       drop.onSaved = { [weak self] _, _ in
         guard let self else { return }
         saveSucceeded()

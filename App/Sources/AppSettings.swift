@@ -85,6 +85,9 @@ final class AppSettings {
     var dwell: TimeInterval { Double(hoverDwellMilliseconds) / 1_000 }
   }
 
+  /// No payload: observers reread `capturePause`.
+  static let captureStatusDidChange = Notification.Name("OrbitCaptureStatusDidChange")
+
   private static let valuesKey = "OrbitSettings"
   private let defaults: UserDefaults
   private let hoverPreferences: HoverPreferences
@@ -92,6 +95,10 @@ final class AppSettings {
   private var stored: Values
   @ObservationIgnored private weak var store: ClipStore?
   @ObservationIgnored private weak var hover: HoverInteraction?
+  /// The app's one pause controller; nil until history opens and in benchmark runs. Never saved.
+  @ObservationIgnored weak var capturePause: CapturePauseController? {
+    didSet { notifyCaptureStatus() }
+  }
   @ObservationIgnored var onHoverPreferenceChange: (() -> Void)?
   @ObservationIgnored private var lastValidShortcut: KeyboardShortcuts.Shortcut?
   private(set) var regexStatuses: [String: RegexRuleStatus] = [:]
@@ -208,6 +215,10 @@ final class AppSettings {
   func toggleHover(hasNotch: Bool) {
     if hasNotch { hoverOnNotchedDisplay.toggle() }
     else { hoverOnUnnotchedDisplay.toggle() }
+  }
+
+  func notifyCaptureStatus() {
+    NotificationCenter.default.post(name: Self.captureStatusDidChange, object: self)
   }
 
   func refreshRuleStatuses() {
