@@ -959,19 +959,34 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
   }
 
+  enum QuickSlotOutcome: Equatable {
+    case paste(ItemID)
+    case ignore
+    case beep
+  }
+
+  static func resolveQuickSlot(_ number: Int, snapshot: PinsPanelSnapshot?, store: ClipStore) -> QuickSlotOutcome {
+    guard let snapshot else { return .beep }
+    guard let id = snapshot.slots.item(at: number) else { return .ignore }
+    guard let summary = try? store.summary(id) else { return .beep }
+    return summary.isPinned ? .ignore : .paste(id)
+  }
+
   private func handlePins(_ action: PinShortcuts.Action, item: ItemID? = nil) {
     guard let store else { return }
     if case .slot(let number) = action {
       // An explicit numbered chord uses the same global slot as its badge.
-      if let id = pinsSnapshot?.slots.item(at: number) {
-        let activation = perfSignposts.beginPaste()
+      let activation = pinsSnapshot?.slots.item(at: number) != nil ? perfSignposts.beginPaste() : nil
+      switch Self.resolveQuickSlot(number, snapshot: pinsSnapshot, store: store) {
+      case .paste(let id):
         let mode: WriteMode = settings.values.plainTextDefault ? .plainText : .normal
         let destination = snapshotDestination(for: mode)
-        guard (try? store.summary(id).isPinned) == false else {
-          activation.end(with: .cancelled)
-          return
-        }
-        paste(id, mode: mode, activation: activation, destination: destination)
+        paste(id, mode: mode, activation: activation ?? perfSignposts.beginPaste(), destination: destination)
+      case .beep:
+        activation?.end(with: .cancelled)
+        NSSound.beep()
+      case .ignore:
+        activation?.end(with: .cancelled)
       }
       return
     }
