@@ -577,7 +577,7 @@ final class OrbitButton: NSButton {
     scale.fromValue = growing ? 0.001 : 1
     scale.toValue = size
     scale.duration = Self.feedbackDuration
-    scale.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+    scale.timingFunction = OrbitMotion.easeOut
     status.add(scale, forKey: "scale")
   }
 

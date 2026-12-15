@@ -53,6 +53,11 @@ final class AccessibilityHintController {
     let panel = makePanel(frame: frame, titleLabel: titleLabel, accessibilityLabel: accessibilityLabel, footer: footer)
     self.panel = panel
     panel.orderFrontRegardless()
+    // The panel never becomes key, so VoiceOver would not read it unprompted.
+    NSAccessibility.post(element: panel, notification: .announcementRequested, userInfo: [
+      .announcement: accessibilityLabel,
+      .priority: NSAccessibilityPriorityLevel.high.rawValue,
+    ])
 
     let timer = Timer(timeInterval: duration, repeats: false) { [weak self] _ in
       MainActor.assumeIsolated {

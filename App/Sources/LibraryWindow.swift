@@ -1166,7 +1166,7 @@ final class LibraryViewModel {
         reloadAll()
         showBanner(currentlyPinned ? "Unpinned clip" : "Pinned clip", revealURL: nil, isError: false)
       } else {
-        showBanner("Couldn't update pin state", revealURL: nil, isError: true)
+        showBanner("Couldn't update the pin. Try again.", revealURL: nil, isError: true)
       }
     }
   }
@@ -1207,7 +1207,7 @@ final class LibraryViewModel {
       if ok {
         showBanner("Deleted clip", revealURL: nil, isError: false)
       } else if !deferred {
-        showBanner("Couldn't delete clip", revealURL: nil, isError: true)
+        showBanner("Couldn't delete the clip. Try again.", revealURL: nil, isError: true)
       }
     }
   }
@@ -1233,7 +1233,7 @@ final class LibraryViewModel {
       showBanner("Saved secure .txt (\(url.lastPathComponent))", revealURL: url, isError: false)
       return url
     case .failure:
-      showBanner("Couldn't save secure .txt file", revealURL: nil, isError: true)
+      showBanner("Couldn't save the file. Try another folder.", revealURL: nil, isError: true)
       return nil
     }
   }
@@ -1258,7 +1258,7 @@ final class LibraryViewModel {
       if ok {
         showBanner("Saved \(destination.lastPathComponent)", revealURL: destination, isError: false)
       } else {
-        showBanner("Couldn't write .txt file", revealURL: nil, isError: true)
+        showBanner("Couldn't write the file. Try another folder.", revealURL: nil, isError: true)
       }
     }
   }
@@ -1268,7 +1268,7 @@ final class LibraryViewModel {
   func exportCurrentViewToSecureText() async -> URL? {
     let textItems = items.filter { $0.panel == .text }
     guard !textItems.isEmpty else {
-      showBanner("No text clips in this view to export", revealURL: nil, isError: true)
+      showBanner("No text clips here. Pick a view with some.", revealURL: nil, isError: true)
       return nil
     }
     let directory = settings.resolvedSecureTextExportDirectory
@@ -1293,7 +1293,7 @@ final class LibraryViewModel {
       showBanner("Exported \(textItems.count) clips to \(url.lastPathComponent)", revealURL: url, isError: false)
       return url
     case .failure:
-      showBanner("Couldn't export text bundle", revealURL: nil, isError: true)
+      showBanner("Couldn't export. Try another folder.", revealURL: nil, isError: true)
       return nil
     }
   }
@@ -1321,7 +1321,7 @@ final class LibraryViewModel {
       showBanner("Saved image (\(url.lastPathComponent))", revealURL: url, isError: false)
       return url
     case .failure:
-      showBanner("Couldn't save image file", revealURL: nil, isError: true)
+      showBanner("Couldn't save the image. Try another folder.", revealURL: nil, isError: true)
       return nil
     }
   }
@@ -1353,7 +1353,7 @@ final class LibraryViewModel {
       if ok {
         showBanner("Saved \(destination.lastPathComponent)", revealURL: destination, isError: false)
       } else {
-        showBanner("Couldn't save image", revealURL: nil, isError: true)
+        showBanner("Couldn't save the image. Try another folder.", revealURL: nil, isError: true)
       }
     }
   }
@@ -2733,8 +2733,8 @@ private final class FeedClipCellView: NSTableCellView {
   /// A laid-out row for probes; frames are in the cell's coordinates.
   var probeLayout: LibraryRowLayout {
     LibraryRowLayout(
-      isImage: isImageItem, leading: (isImageItem ? thumbView : categoryIcon).frame,
-      otherLeadingHidden: (isImageItem ? categoryIcon : thumbView).isHidden,
+      isImage: isImageItem, leading: (thumbView.isHidden ? categoryIcon : thumbView).frame,
+      otherLeadingHidden: (thumbView.isHidden ? thumbView : categoryIcon).isHidden,
       title: titleLabel.frame, meta: metaLineLabel.frame, time: timeLabel.frame, timeHidden: timeLabel.isHidden,
       timeText: timeLabel.stringValue, actionBar: actionBar.isHidden ? nil : actionBar.frame,
       actionCount: actionBar.subviews.count, selection: rowHighlight.frame, bounds: bounds,
@@ -2849,7 +2849,8 @@ private final class FeedClipCellView: NSTableCellView {
     let titleText = isImageItem ? item.title : item.title.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     titleLabel.stringValue = titleText
 
-    thumbView.isHidden = !isImageItem
+    let hasThumbnail = isImageItem && thumbnail != nil
+    thumbView.isHidden = !hasThumbnail
     if isImageItem {
       thumbView.setImage(thumbnail, background: LibraryPalette.cardElevated)
       thumbView.setHoveredZoom(hovered)
@@ -2864,11 +2865,13 @@ private final class FeedClipCellView: NSTableCellView {
 
     let category = LibraryCategory.classify(item)
     // The leading column conveys type without repeating a category heading under every title.
-    categoryIcon.isHidden = isImageItem
-    if !isImageItem {
+    categoryIcon.isHidden = hasThumbnail
+    if !hasThumbnail {
       let ink = LibraryTheme.current.categoryInk(category)
       categoryIcon.contentTintColor = ink
       categoryIcon.layer?.backgroundColor = ink.withAlphaComponent(LibraryTheme.categoryTileAlpha).cgColor
+      categoryIcon.layer?.borderColor = ink.withAlphaComponent(0.22).cgColor
+      categoryIcon.layer?.borderWidth = 1
       categoryIcon.image = NSImage(systemSymbolName: category.symbolName, accessibilityDescription: nil)?
         .withSymbolConfiguration(.init(pointSize: 16, weight: .medium))
       categoryIcon.toolTip = category.displayName
@@ -3079,6 +3082,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let sidebarScroll = NSScrollView()
   private let sidebarDoc = FlippedLayerView()
   private let sidebarActivePill = SidebarActivePillView()
+  private let categoryDisclosure = SidebarSectionButton(section: "Categories")
+  private let appsDisclosure = SidebarSectionButton(section: "Apps")
   private var lastSidebarPillFrame: NSRect?
   private var lastSidebarWidth: CGFloat = 232
   private let sidebarFooterDivider = FlippedLayerView(fill: LibraryPalette.border)
@@ -3800,7 +3805,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     totalWidth < 1040 ? 208 : 232
   }
 
-  private func rebuildSidebar(animatedPill: Bool) {
+  private func rebuildSidebar(animatedPill: Bool, animatedSections: Bool = false) {
+    let previousFrames = Dictionary(uniqueKeysWithValues: sidebarRows.compactMap { row in
+      row.scopeTarget.map { ($0, row.frame) }
+    })
+    let previousAppsFrame = appsDisclosure.frame
+    let focusedHeader = view.window?.firstResponder as? SidebarSectionButton
     // Rows are rebuilt on every change; keyboard focus on a row moves to its replacement.
     let focusedRow = view.window?.firstResponder as? SidebarNavButton
     let refocusTarget = focusedRow?.scopeTarget
@@ -3830,6 +3840,19 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         self.moveSidebarSelection(from: row, by: step)
       }
       sidebarDoc.addSubview(row)
+      if animatedSections && !OrbitMotion.reduceMotion {
+        if let previous = previousFrames[target] {
+          row.frame = previous
+        } else {
+          row.alphaValue = 0
+        }
+        NSAnimationContext.runAnimationGroup { context in
+          context.duration = SidebarSectionButton.animationDuration
+          context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+          row.animator().frame = frame
+          row.animator().alphaValue = 1
+        }
+      }
       y += rowH + 2
     }
 
@@ -3838,17 +3861,29 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       addRow(SidebarNavButton(title: title, symbol: symbol, count: count, selected: selected, usesSharedPill: true), target: target)
     }
 
-    // Title-case section headings, small and secondary (Notion's "Private", "Shared").
-    func addSectionHeading(_ title: String) {
-      y += 18
-      let lbl = NSTextField(labelWithString: "")
-      lbl.attributedStringValue = NSAttributedString(string: title, attributes: [
-        .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-        .foregroundColor: LibraryPalette.mutedText,
-      ])
-      lbl.frame = NSRect(x: SidebarNavButton.iconX, y: y, width: w - 20, height: 16)
-      sidebarDoc.addSubview(lbl)
-      y += 22
+    func addSectionHeading(_ header: SidebarSectionButton) -> Bool {
+      y += 12
+      let expanded = !model.settings.librarySectionCollapsed(header.section)
+      header.setExpanded(expanded, animated: animatedSections)
+      let frame = NSRect(x: 0, y: y, width: w, height: 28)
+      header.frame = frame
+      sidebarDoc.addSubview(header)
+      if header === appsDisclosure && animatedSections && !OrbitMotion.reduceMotion {
+        header.frame = previousAppsFrame
+        NSAnimationContext.runAnimationGroup { context in
+          context.duration = SidebarSectionButton.animationDuration
+          context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+          header.animator().frame = frame
+        }
+      }
+      header.onSetExpanded = { [weak self, weak header] expanded in
+        guard let self, let header else { return }
+        self.model.settings.setLibrarySectionCollapsed(!expanded, section: header.section)
+        if !expanded { self.view.window?.makeFirstResponder(header) }
+        self.rebuildSidebar(animatedPill: false, animatedSections: true)
+      }
+      y += 28
+      return expanded
     }
 
     addNav("All Clips", symbol: "square.stack", count: model.stats?.totalItems, target: .all)
@@ -3856,13 +3891,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     addNav("Images", symbol: "photo", count: model.stats?.imageItems, target: .images)
     addNav("Pinned", symbol: "pin", count: model.stats?.pinnedItems, target: .pinned)
 
-    addSectionHeading("Categories")
-    for category in LibraryCategory.allCases where category != .images {
-      addNav(category.displayName, symbol: category.symbolName, count: nil, target: .category(category))
+    if addSectionHeading(categoryDisclosure) {
+      for category in LibraryCategory.allCases where category != .images {
+        addNav(category.displayName, symbol: category.symbolName, count: nil, target: .category(category))
+      }
     }
 
-    if let apps = model.stats?.topApps, !apps.isEmpty {
-      addSectionHeading("Apps")
+    if let apps = model.stats?.topApps, !apps.isEmpty, addSectionHeading(appsDisclosure) {
       for bucket in apps {
         let target = LibraryScope.app(bucket.bundleID)
         let selected = model.activeSection == .library && model.scope == target
@@ -3913,7 +3948,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     let rows = sidebarRows
     if !rows.contains(where: \.isListTabStop) { rows.first?.isListTabStop = true }
-    if let refocusTarget, let row = rows.first(where: { $0.scopeTarget == refocusTarget }) {
+    if let focusedHeader {
+      view.window?.makeFirstResponder(focusedHeader)
+    } else if let refocusTarget, let row = rows.first(where: { $0.scopeTarget == refocusTarget }) {
       view.window?.makeFirstResponder(row)
       row.scrollToVisible(row.bounds)
     } else if refocusSettings {
