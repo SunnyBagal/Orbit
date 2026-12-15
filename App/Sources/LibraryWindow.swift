@@ -1130,19 +1130,26 @@ final class LibraryViewModel {
     return nil
   }
 
-  /// `onCopied` runs only if something was copied.
-  func copy(_ item: ItemSummary, plainText: Bool = false, onCopied: @escaping @MainActor () -> Void = {}) {
+  /// `onCopied` runs only if something was copied. When the caller shows its own confirmation
+  /// (a check flash) and the write succeeded with no notice, no toast is raised on top of it.
+  /// Menu and keyboard copies pass nil and still get the short toast.
+  func copy(_ item: ItemSummary, plainText: Bool = false, onCopied: (@MainActor () -> Void)? = nil) {
     guard items.contains(where: { $0.id == item.id }) else { return }
     onCopy(item.id, plainText) { [weak self] outcome in
-      if outcome.didWrite { onCopied() }
+      if outcome.didWrite { onCopied?() }
+      if outcome.didWrite, outcome.notice == nil {
+        if onCopied == nil {
+          self?.showBanner(plainText ? "Copied as plain text" : "Copied to clipboard", revealURL: nil, isError: false,
+                           hold: AccessibilityPasteHint.displayDuration)
+        }
+        return
+      }
       let message = if let notice = outcome.notice {
         "\(notice.title) \(notice.detail)"
-      } else if outcome.didWrite {
-        plainText ? "Copied as plain text" : "Copied to clipboard"
       } else {
         "Couldn’t copy this clip"
       }
-      self?.showBanner(message, revealURL: nil, isError: outcome.notice != nil || !outcome.didWrite)
+      self?.showBanner(message, revealURL: nil, isError: true)
     }
   }
 
