@@ -1164,7 +1164,8 @@ final class LibraryViewModel {
       if ok {
         onStoreMutated()
         reloadAll()
-        showBanner(currentlyPinned ? "Unpinned clip" : "Pinned clip", revealURL: nil, isError: false)
+        showBanner(currentlyPinned ? "Unpinned clip" : "Pinned clip", revealURL: nil, isError: false,
+                   hold: AccessibilityPasteHint.displayDuration)
       } else {
         showBanner("Couldn't update the pin. Try again.", revealURL: nil, isError: true)
       }
@@ -1421,12 +1422,14 @@ final class LibraryViewModel {
     stats = nil
   }
 
-  private func showBanner(_ message: String, revealURL: URL?, isError: Bool) {
+  /// `hold` is how long the toast stays. Quick confirmations pass a short hold; deletes, errors,
+  /// notices and Reveal toasts keep the 5 s default so the person has time to read or act.
+  private func showBanner(_ message: String, revealURL: URL?, isError: Bool, hold: TimeInterval = 5) {
     bannerTask?.cancel()
     statusBanner = StatusBanner(message: message, revealURL: revealURL, isError: isError)
     onChange?(.banner)
     bannerTask = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(5))
+      try? await Task.sleep(for: .seconds(hold))
       guard !Task.isCancelled else { return }
       self?.statusBanner = nil
       self?.onChange?(.banner)
