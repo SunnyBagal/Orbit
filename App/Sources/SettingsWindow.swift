@@ -32,9 +32,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
         MainActor.assumeIsolated {
           guard let self, let window = self.window else { return }
           let size = window.contentLayoutRect.size
-          window.appearance = LibraryTheme.current.appearance
-          window.backgroundColor = LibraryPalette.canvas
           window.contentViewController = self.makeController(settings: settings)
+          LibraryTheme.current.style(window, glassUnderContent: true)
           window.setContentSize(size)
           self.syncToolbar()
         }
@@ -42,6 +41,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     }
     settings.refreshRuleStatuses()
     settings.refreshLoginPreference()
+    LibraryTheme.followSystemAppearance()
     if window == nil {
       let vc = makeController(settings: settings)
       let window = OrbitCueWindow(
@@ -51,8 +51,6 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
         defer: false
       )
       window.title = "Orbit Settings"
-      window.appearance = LibraryTheme.current.appearance
-      window.backgroundColor = LibraryPalette.canvas
       window.contentMinSize = NSSize(width: 540, height: 420)
       window.isReleasedWhenClosed = false
       window.delegate = self
@@ -64,6 +62,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
       toolbar.autosavesConfiguration = false
       window.toolbarStyle = .preference
       window.toolbar = toolbar
+      LibraryTheme.current.style(window, glassUnderContent: true)
       window.center()
       self.window = window
       syncToolbar()
@@ -289,11 +288,27 @@ final class OrbitSettingsViewController: NSViewController {
     /// The miniature: canvas, sidebar rail with a selected row, feed rows and a preview card,
     /// all drawn with plain layers in the tile's own design.
     private func buildPreview() {
-      let t = LibraryTheme.make(design)
+      let t = LibraryTheme.make(design, light: design.isNaturallyLight)
       let c = t.colors
       preview.wantsLayer = true
       guard let root = preview.layer else { return }
       root.backgroundColor = c.canvas.cgColor
+      if t.isGlass {
+        // A stand-in desktop under the tint, so the tile reads as glass.
+        root.backgroundColor = NSColor.clear.cgColor
+        let wall = CAGradientLayer()
+        wall.frame = CGRect(x: 0, y: 0, width: 156, height: 92)
+        wall.startPoint = CGPoint(x: 0, y: 0)
+        wall.endPoint = CGPoint(x: 1, y: 1)
+        wall.colors = [0x16324F, 0x5B4377, 0xC9786A, 0xF0BF86].map {
+          NSColor(srgbRed: CGFloat(($0 >> 16) & 0xFF) / 255, green: CGFloat(($0 >> 8) & 0xFF) / 255, blue: CGFloat($0 & 0xFF) / 255, alpha: 1).cgColor
+        }
+        root.addSublayer(wall)
+        let tint = CALayer()
+        tint.frame = wall.frame
+        tint.backgroundColor = c.canvas.cgColor
+        root.addSublayer(tint)
+      }
       root.cornerRadius = 6
       root.cornerCurve = .continuous
       root.masksToBounds = true
@@ -828,7 +843,8 @@ final class OrbitSettingsViewController: NSViewController {
     case .appearance:
       let tileGap: CGFloat = 12
       let designs = LibraryDesign.allCases
-      let columns = innerW >= 500 ? designs.count : 2
+      // Five tiles in a row only when each keeps room for its one-line summary.
+      let columns = innerW >= CGFloat(designs.count) * 128 ? designs.count : 3
       let rows = (designs.count + columns - 1) / columns
       let tileW = floor((innerW - tileGap * CGFloat(columns - 1)) / CGFloat(columns))
       let tileH = floor((tileW - 16) * 92 / 156) + 8 + 10 + 44
@@ -840,7 +856,11 @@ final class OrbitSettingsViewController: NSViewController {
         tile.onSelect = { LibraryTheme.select(design) }
         tiles.addSubview(tile)
       }
-      addCard(title: "Design", subtitle: "How the Library and Settings look. Switches right away.", rows: [tiles])
+      let matchRow = makeToggleRow("Match system light and dark", isOn: LibraryDesign.matchesSystem(), width: innerW) { on in
+        LibraryTheme.setMatchesSystem(on)
+      }
+      let pairsRow = makeTextRow("Each design follows macOS: Graphite and Paper swap, and Slate, Harbor and Frosted use their own light and dark versions.", width: innerW)
+      addCard(title: "Design", subtitle: "How the Library and Settings look. Switches right away.", rows: [tiles, matchRow, pairsRow])
 
       let modes = HoverPreviewMode.allCases
       let picker = CallbackSegmentedControl(labels: modes.map(\.title), selected: modes.firstIndex(of: .current) ?? 1) { index in

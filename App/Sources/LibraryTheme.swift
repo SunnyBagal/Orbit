@@ -2,14 +2,17 @@ import AppKit
 import ClipCore
 
 /// The Orbit Library's switchable design versions. Stored in the `OrbitLibraryDesign` default
-/// (`defaults write com.sunnybagal.orbit OrbitLibraryDesign -string A|B|C|D`) and picked live in
+/// (`defaults write com.sunnybagal.orbit OrbitLibraryDesign -string A|B|C|D|E`) and picked live in
 /// Settings → Appearance. Each version is a palette and a backdrop; the layout, type and corner
-/// radii are Harbor's in every version (owner, round 8).
+/// radii are Harbor's in every version (owner, round 8). With "Match system light and dark" on
+/// (the default), each design shows its light or dark variant with macOS (`LibraryVariant`).
 enum LibraryDesign: String, CaseIterable, Sendable {
   case graphite = "A"
   case paper = "B"
   case slate = "C"
   case harbor = "D"
+  /// Glass over the desktop: behind-window blur with a contrast-safe tint (T81).
+  case frosted = "E"
 
   static let defaultsKey = "OrbitLibraryDesign"
   static let fallback: LibraryDesign = .graphite
@@ -21,6 +24,7 @@ enum LibraryDesign: String, CaseIterable, Sendable {
     case .paper: "Paper"
     case .slate: "Slate"
     case .harbor: "Harbor"
+    case .frosted: "Frosted"
     }
   }
 
@@ -30,6 +34,21 @@ enum LibraryDesign: String, CaseIterable, Sendable {
     case .paper: "Soft daylight"
     case .slate: "Cool blue-gray"
     case .harbor: "Deep teal"
+    case .frosted: "Glass over desktop"
+    }
+  }
+
+  /// The variant a design shows when it does not follow the system: Paper is light, the rest dark.
+  var isNaturallyLight: Bool { self == .paper }
+
+  /// Light and dark pairs (owner decision, T81): Graphite and Paper are each other's pair; Slate,
+  /// Harbor and Frosted each have a light and a dark variant of their own.
+  func variant(light: Bool) -> LibraryVariant {
+    switch self {
+    case .graphite, .paper: light ? .paper : .graphite
+    case .slate: light ? .slateLight : .slate
+    case .harbor: light ? .harborLight : .harbor
+    case .frosted: light ? .frostedLight : .frostedDark
     }
   }
 
@@ -39,6 +58,18 @@ enum LibraryDesign: String, CaseIterable, Sendable {
     }
     return LibraryDesign(rawValue: raw) ?? fallback
   }
+
+  /// "Match system light and dark" in Settings → Appearance; on unless turned off.
+  static let matchSystemKey = "OrbitLibraryMatchSystemAppearance"
+
+  static func matchesSystem(in defaults: UserDefaults = .standard) -> Bool {
+    defaults.object(forKey: matchSystemKey) as? Bool ?? true
+  }
+}
+
+/// One palette and backdrop. A design shows one or two of these (see `LibraryDesign.variant`).
+enum LibraryVariant: String, CaseIterable, Sendable {
+  case graphite, paper, slate, slateLight, harbor, harborLight, frostedDark, frostedLight
 }
 
 
@@ -130,8 +161,38 @@ extension LibraryColors {
   }
 }
 
+extension LibraryColors {
+  /// Frosted without glass: every layer composited onto the opaque tint, so nothing shows through.
+  func flattenedGlass() -> LibraryColors {
+    func on(_ top: NSColor, _ under: NSColor) -> NSColor {
+      let t = top.usingColorSpace(.sRGB) ?? top, u = under.usingColorSpace(.sRGB) ?? under
+      let a = t.alphaComponent
+      return NSColor(srgbRed: t.redComponent * a + u.redComponent * (1 - a),
+                     green: t.greenComponent * a + u.greenComponent * (1 - a),
+                     blue: t.blueComponent * a + u.blueComponent * (1 - a), alpha: 1)
+    }
+    let tint = canvas.withAlphaComponent(1)
+    let flatSurface = on(surface, tint)
+    return LibraryColors(
+      canvas: tint, sidebar: on(sidebar, tint),
+      surface: flatSurface, surfaceFooter: on(surfaceFooter, flatSurface), settingsCard: on(settingsCard, tint),
+      inputFill: on(inputFill, tint), controlFill: controlFill, controlFillHover: controlFillHover,
+      floating: floating, border: border, borderStrong: borderStrong, borderFocus: borderFocus,
+      primaryText: primaryText, subtleText: subtleText, mutedText: mutedText,
+      sidebarText: sidebarText, sidebarIcon: sidebarIcon,
+      sidebarSelectedFill: sidebarSelectedFill, selectedFill: selectedFill, hoverFill: hoverFill,
+      accent: accent, accentFill: accentFill, accentFillHover: accentFillHover,
+      buttonFill: buttonFill, buttonFillHover: buttonFillHover,
+      success: success, warning: warning, shadowOpacity: shadowOpacity
+    )
+  }
+}
+
 struct LibraryTheme: @unchecked Sendable {
+  /// The design picked in Settings (its tile carries the checkmark).
   let design: LibraryDesign
+  /// The palette shown: the design's light or dark variant.
+  let variant: LibraryVariant
   let isLight: Bool
   let colors: LibraryColors
   // One layout for every design: Harbor's. Tiles and thumbnails share `thumbSize`, so the feed's
@@ -146,9 +207,53 @@ struct LibraryTheme: @unchecked Sendable {
   /// The selected feed row and sidebar row carry an accent band down their whole left side,
   /// clipped by the row's own rounded shape (round 5: every design uses it).
   let showsSelectionBar: Bool
+  /// Frosted: the window is clear and the desktop shows through a behind-window blur. `canvas`
+  /// is then the tint laid over the blur, and every surface is a lighter translucent layer.
+  /// False under Reduce Transparency or Increase Contrast, which show Frosted flattened onto its
+  /// opaque tint with Graphite's (dark) or Paper's (light) backdrop.
+  let isGlass: Bool
+
+  init(design: LibraryDesign, variant: LibraryVariant, isLight: Bool, colors: LibraryColors,
+       backdrop: LibraryBackdropStyle, showsSelectionBar: Bool, isGlass: Bool = false) {
+    self.design = design
+    self.variant = variant
+    self.isLight = isLight
+    self.colors = colors
+    self.backdrop = backdrop
+    self.showsSelectionBar = showsSelectionBar
+    self.isGlass = isGlass
+  }
 
   // Use the quieter reading surface behind the inspector, away from the scrolling list.
   var previewSurface: NSColor { colors.settingsCard }
+
+  /// What the window and the Library's root view paint: clear over glass, else the canvas.
+  var windowFill: NSColor { isGlass ? .clear : colors.canvas }
+
+  /// The Library's backdrop: the animated one, or over glass the blur and its tint.
+  @MainActor
+  func makeBackdropView() -> any LibraryBackdrop {
+    isGlass ? FrostedBackdropView(tint: colors.canvas, palette: backdropPalette)
+      : backdrop.makeView(palette: backdropPalette)
+  }
+
+  /// Applies this design to a Library or Settings window. With `glassUnderContent`, a Frosted
+  /// design also puts its blur under the window's content view (the stand-alone Settings window;
+  /// the Library brings its own backdrop).
+  @MainActor
+  func style(_ window: NSWindow, glassUnderContent: Bool = false) {
+    window.appearance = appearance
+    window.isOpaque = !isGlass
+    window.backgroundColor = windowFill
+    guard glassUnderContent, let content = window.contentView else { return }
+    content.subviews.filter { $0 is FrostedBackdropView }.forEach { $0.removeFromSuperview() }
+    if isGlass {
+      let glass = FrostedBackdropView(tint: colors.canvas, palette: backdropPalette)
+      glass.frame = content.bounds
+      glass.autoresizingMask = [.width, .height]
+      content.addSubview(glass, positioned: .below, relativeTo: nil)
+    }
+  }
 
   /// Full-strength category hues, with darker counterparts for the daylight design.
   func categoryInk(_ category: LibraryCategory) -> NSColor {
@@ -177,15 +282,23 @@ struct LibraryTheme: @unchecked Sendable {
     func rgb(_ hex: UInt32) -> NSColor {
       NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }
-    switch design {
+    switch variant {
     case .graphite:
       return BackdropPalette(base: colors.canvas, accent: colors.accent, line: colors.primaryText, glow: rgb(0xF2D7A8), secondary: rgb(0xA77A66), intensity: 0.85)
     case .paper:
       return BackdropPalette(base: colors.canvas, accent: colors.accent, line: rgb(0x3A332B), glow: rgb(0xE9A27A), secondary: rgb(0x7FA08A), intensity: 1.1, isLight: true)
     case .slate:
       return BackdropPalette(base: colors.canvas, accent: colors.accent, line: colors.primaryText, glow: rgb(0x94CFFF), secondary: rgb(0x778FE0), intensity: 0.66)
+    case .slateLight:
+      return BackdropPalette(base: colors.canvas, accent: colors.accent, line: rgb(0x2A3A55), glow: rgb(0x8DB4EA), secondary: rgb(0x9A92D8), intensity: 0.9, isLight: true)
     case .harbor:
       return BackdropPalette(base: colors.canvas, accent: colors.accent, line: colors.primaryText, glow: rgb(0x337B80), secondary: rgb(0x56539A), intensity: 0.55)
+    case .harborLight:
+      return BackdropPalette(base: colors.canvas, accent: colors.accent, line: rgb(0x1F3A40), glow: rgb(0x7CC6BE), secondary: rgb(0x8E8BC8), intensity: 0.9, isLight: true)
+    case .frostedDark, .frostedLight:
+      // No animated backdrop over glass: the desktop is the backdrop. Glow = canvas, so contrast
+      // checks see the tint itself.
+      return BackdropPalette(base: colors.canvas, accent: colors.accent, line: colors.primaryText, glow: colors.canvas.withAlphaComponent(1), intensity: 0.2, isLight: isLight)
     }
   }
 
@@ -196,47 +309,113 @@ struct LibraryTheme: @unchecked Sendable {
   @MainActor
   static func select(_ design: LibraryDesign, defaults: UserDefaults = .standard, persist: Bool = true) {
     if persist { defaults.set(design.rawValue, forKey: LibraryDesign.defaultsKey) }
-    guard design != current.design else { return }
-    current = make(design)
-    NotificationCenter.default.post(name: LibraryDesign.didChangeNotification, object: nil)
+    apply(resolve(design, defaults: defaults))
+  }
+
+  /// Turns "Match system light and dark" on or off and shows the result right away.
+  @MainActor
+  static func setMatchesSystem(_ on: Bool, defaults: UserDefaults = .standard) {
+    defaults.set(on, forKey: LibraryDesign.matchSystemKey)
+    apply(resolve(current.design, defaults: defaults))
   }
 
   /// Re-reads the default (the argument domain wins, so `-OrbitLibraryDesign B` works for a launch).
   @MainActor
   static func reloadFromDefaults(_ defaults: UserDefaults = .standard) {
-    let design = LibraryDesign.stored(in: defaults)
-    guard design != current.design else { return }
-    current = make(design)
+    apply(resolve(LibraryDesign.stored(in: defaults), defaults: defaults))
+  }
+
+  /// The theme for a design under the current system appearance and display options.
+  @MainActor
+  static func resolve(_ design: LibraryDesign, defaults: UserDefaults = .standard) -> LibraryTheme {
+    make(design, light: LibraryDesign.matchesSystem(in: defaults) ? systemIsLight : design.isNaturallyLight)
+  }
+
+  /// Posts only when what is shown changes: another design, or another variant of it.
+  @MainActor
+  private static func apply(_ theme: LibraryTheme) {
+    guard theme.design != current.design || theme.variant != current.variant || theme.isGlass != current.isGlass else { return }
+    current = theme
     NotificationCenter.default.post(name: LibraryDesign.didChangeNotification, object: nil)
   }
 
-  static func make(_ design: LibraryDesign) -> LibraryTheme {
-    let base: LibraryTheme = switch design {
+  /// macOS light or dark, from the app's effective appearance (the app never sets its own).
+  @MainActor
+  static var systemIsLight: Bool {
+    guard let app = NSApp else { return UserDefaults.standard.string(forKey: "AppleInterfaceStyle") != "Dark" }
+    return app.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) != .darkAqua
+  }
+
+  /// `systemIsLight` from any thread: off the main thread, from the global default.
+  nonisolated static var systemIsLightNow: Bool {
+    guard Thread.isMainThread else { return UserDefaults.standard.string(forKey: "AppleInterfaceStyle") != "Dark" }
+    return MainActor.assumeIsolated { systemIsLight }
+  }
+
+  @MainActor private static var systemAppearanceObservation: NSKeyValueObservation?
+
+  /// Follows macOS light and dark while the app runs. Idempotent; called when a Library or
+  /// Settings window opens. A change re-resolves the current design (no-op when matching is off).
+  @MainActor
+  static func followSystemAppearance(_ defaults: UserDefaults = .standard) {
+    if systemAppearanceObservation == nil, let app = NSApp {
+      systemAppearanceObservation = app.observe(\.effectiveAppearance, options: [.new]) { _, _ in
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated { LibraryTheme.apply(LibraryTheme.resolve(LibraryTheme.current.design)) }
+        }
+      }
+    }
+    apply(resolve(current.design, defaults: defaults))
+  }
+
+  /// The theme for a design: its light or dark variant, or with `light` nil the one it shows
+  /// now (the system's when matching is on, else its natural one). Tiles pass
+  /// `design.isNaturallyLight` to draw each design as itself.
+  static func make(_ design: LibraryDesign, light: Bool? = nil) -> LibraryTheme {
+    let shown = LibraryDesign.matchesSystem() ? systemIsLightNow : design.isNaturallyLight
+    let variant = design.variant(light: light ?? shown)
+    let base: LibraryTheme = switch variant {
     case .graphite: graphite
     case .paper: paper
     case .slate: slate
+    case .slateLight: slateLight
     case .harbor: harbor
+    case .harborLight: harborLight
+    case .frostedDark: frostedDark
+    case .frostedLight: frostedLight
     }
     let workspace = NSWorkspace.shared
-    return base.adjusted(increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast,
-                         reduceTransparency: workspace.accessibilityDisplayShouldReduceTransparency)
+    return base.retagged(design)
+      .adjusted(increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast,
+                reduceTransparency: workspace.accessibilityDisplayShouldReduceTransparency)
+  }
+
+  private func retagged(_ design: LibraryDesign) -> LibraryTheme {
+    LibraryTheme(design: design, variant: variant, isLight: isLight, colors: colors,
+                 backdrop: backdrop, showsSelectionBar: showsSelectionBar, isGlass: isGlass)
   }
 
   /// System Settings → Accessibility → Display. The palette is custom, so AppKit's own
-  /// Increase Contrast / Reduce Transparency handling never reaches it.
+  /// Increase Contrast / Reduce Transparency handling never reaches it. Frosted turns opaque
+  /// under either option: glass can promise neither.
   func adjusted(increaseContrast: Bool, reduceTransparency: Bool) -> LibraryTheme {
     guard increaseContrast || reduceTransparency else { return self }
+    // Glass falls back to its own layers flattened onto its opaque tint (warm charcoal or paper,
+    // within a few levels of Graphite's and Paper's canvas) with their backdrop: opaque, and its
+    // text never weaker than over glass.
+    let fallback = isLight ? Self.paper : Self.graphite
     return LibraryTheme(
-      design: design, isLight: isLight,
-      colors: colors.adjusted(increaseContrast: increaseContrast, reduceTransparency: reduceTransparency),
-      backdrop: backdrop, showsSelectionBar: showsSelectionBar
+      design: design, variant: isGlass ? fallback.variant : variant, isLight: isLight,
+      colors: (isGlass ? colors.flattenedGlass() : colors)
+        .adjusted(increaseContrast: increaseContrast, reduceTransparency: reduceTransparency),
+      backdrop: isGlass ? fallback.backdrop : backdrop, showsSelectionBar: showsSelectionBar
     )
   }
 
   /// Rebuilds open Library/Settings windows when the display accessibility options change.
   @MainActor
   static func refreshForDisplayOptions() {
-    current = make(current.design)
+    current = resolve(current.design)
     NotificationCenter.default.post(name: LibraryDesign.didChangeNotification, object: nil)
   }
 
@@ -247,6 +426,7 @@ struct LibraryTheme: @unchecked Sendable {
     let accent = rgb(0xF2C489)
     return LibraryTheme(
       design: .graphite,
+      variant: .graphite,
       isLight: false,
       colors: LibraryColors(
         canvas: rgb(0x211E1D),
@@ -290,6 +470,7 @@ struct LibraryTheme: @unchecked Sendable {
     let accent = rgb(0x9C4622)
     return LibraryTheme(
       design: .paper,
+      variant: .paper,
       isLight: true,
       colors: LibraryColors(
         canvas: rgb(0xF2F0EB),
@@ -333,6 +514,7 @@ struct LibraryTheme: @unchecked Sendable {
     let accent = rgb(0x9FCBFF)
     return LibraryTheme(
       design: .slate,
+      variant: .slate,
       isLight: false,
       colors: LibraryColors(
         canvas: rgb(0x151E30),
@@ -376,6 +558,7 @@ struct LibraryTheme: @unchecked Sendable {
     let accent = rgb(0x80E0CF)
     return LibraryTheme(
       design: .harbor,
+      variant: .harbor,
       isLight: false,
       colors: LibraryColors(
         canvas: rgb(0x0D171F),
@@ -412,6 +595,190 @@ struct LibraryTheme: @unchecked Sendable {
     )
   }()
 
+  // MARK: - Light pairs (T81): Slate and Harbor in daylight
+
+  private static let slateLight: LibraryTheme = {
+    let ink = rgb(0x17202E)
+    let accent = rgb(0x2F5E9E)
+    return LibraryTheme(
+      design: .slate,
+      variant: .slateLight,
+      isLight: true,
+      colors: LibraryColors(
+        canvas: rgb(0xEEF2F7),
+        sidebar: rgb(0xE4E9F1),
+        surface: rgb(0xFAFBFD, 0.96),
+        surfaceFooter: rgb(0xF4F6FA, 0.98),
+        settingsCard: rgb(0xFAFBFD),
+        inputFill: rgb(0xFFFFFF),
+        controlFill: ink.withAlphaComponent(0.05),
+        controlFillHover: ink.withAlphaComponent(0.09),
+        floating: rgb(0xFFFFFF),
+        border: ink.withAlphaComponent(0.085),
+        borderStrong: ink.withAlphaComponent(0.14),
+        borderFocus: accent.withAlphaComponent(0.85),
+        primaryText: ink,
+        subtleText: ink.withAlphaComponent(0.74),
+        mutedText: ink.withAlphaComponent(0.66),
+        sidebarText: ink.withAlphaComponent(0.78),
+        sidebarIcon: ink.withAlphaComponent(0.62),
+        sidebarSelectedFill: ink.withAlphaComponent(0.065),
+        selectedFill: accent.withAlphaComponent(0.09),
+        hoverFill: ink.withAlphaComponent(0.04),
+        accent: accent,
+        accentFill: accent.withAlphaComponent(0.10),
+        accentFillHover: accent.withAlphaComponent(0.13),
+        buttonFill: rgb(0xE6EBF2),
+        buttonFillHover: rgb(0xD8DFEA),
+        success: rgb(0x1D7A4A),
+        warning: rgb(0x94580A),
+        shadowOpacity: 0.12
+      ),
+      backdrop: .dotMatrix,
+      showsSelectionBar: true
+    )
+  }()
+
+  private static let harborLight: LibraryTheme = {
+    let ink = rgb(0x0F2328)
+    let accent = rgb(0x0B6B60)
+    return LibraryTheme(
+      design: .harbor,
+      variant: .harborLight,
+      isLight: true,
+      colors: LibraryColors(
+        canvas: rgb(0xEAF2F2),
+        sidebar: rgb(0xDEEBEB),
+        surface: rgb(0xF8FBFB),
+        surfaceFooter: rgb(0xF1F6F6),
+        settingsCard: rgb(0xF6F9FA),
+        inputFill: rgb(0xFFFFFF),
+        controlFill: ink.withAlphaComponent(0.05),
+        controlFillHover: ink.withAlphaComponent(0.09),
+        floating: rgb(0xFFFFFF),
+        border: ink.withAlphaComponent(0.085),
+        borderStrong: ink.withAlphaComponent(0.15),
+        borderFocus: accent.withAlphaComponent(0.80),
+        primaryText: ink,
+        subtleText: ink.withAlphaComponent(0.76),
+        mutedText: ink.withAlphaComponent(0.68),
+        sidebarText: ink.withAlphaComponent(0.78),
+        sidebarIcon: ink.withAlphaComponent(0.62),
+        sidebarSelectedFill: accent.withAlphaComponent(0.10),
+        selectedFill: accent.withAlphaComponent(0.10),
+        hoverFill: ink.withAlphaComponent(0.04),
+        accent: accent,
+        accentFill: accent.withAlphaComponent(0.10),
+        accentFillHover: accent.withAlphaComponent(0.14),
+        buttonFill: rgb(0xE1EBEC),
+        buttonFillHover: rgb(0xD2E1E2),
+        success: accent,
+        warning: rgb(0x8F5600),
+        shadowOpacity: 0.12
+      ),
+      backdrop: .lightField,
+      showsSelectionBar: true
+    )
+  }()
+
+  // MARK: - E · Frosted (T81)
+  //
+  // `canvas` is the tint over the behind-window blur; surfaces are lighter translucent layers.
+  // The tint is the least that keeps every text pair at 4.5:1 with the material ignored and the
+  // desktop behind at its worst: pure white for the dark variant (0.82), pure black for the light
+  // one (0.76). Lowest pairs 4.53 and 4.52 in FrostedThemeAppProbe.
+
+  static let frostedDarkTintAlpha: CGFloat = 0.82
+  static let frostedLightTintAlpha: CGFloat = 0.76
+
+  private static let frostedDark: LibraryTheme = {
+    let ink = rgb(0xF7F1E9)
+    let accent = rgb(0xF6D2A2)
+    let layer = rgb(0xFFFFFF)
+    return LibraryTheme(
+      design: .frosted,
+      variant: .frostedDark,
+      isLight: false,
+      colors: LibraryColors(
+        canvas: rgb(0x1E1A18, frostedDarkTintAlpha),
+        sidebar: layer.withAlphaComponent(0.035),
+        surface: layer.withAlphaComponent(0.05),
+        surfaceFooter: layer.withAlphaComponent(0.04),
+        settingsCard: layer.withAlphaComponent(0.06),
+        inputFill: layer.withAlphaComponent(0.07),
+        controlFill: ink.withAlphaComponent(0.07),
+        controlFillHover: ink.withAlphaComponent(0.10),
+        floating: rgb(0x39312B),
+        border: layer.withAlphaComponent(0.09),
+        borderStrong: layer.withAlphaComponent(0.14),
+        borderFocus: accent.withAlphaComponent(0.60),
+        primaryText: ink,
+        subtleText: ink.withAlphaComponent(0.86),
+        mutedText: ink.withAlphaComponent(0.82),
+        sidebarText: ink.withAlphaComponent(0.86),
+        sidebarIcon: ink.withAlphaComponent(0.66),
+        sidebarSelectedFill: layer.withAlphaComponent(0.07),
+        selectedFill: accent.withAlphaComponent(0.10),
+        hoverFill: layer.withAlphaComponent(0.05),
+        accent: accent,
+        accentFill: accent.withAlphaComponent(0.08),
+        accentFillHover: accent.withAlphaComponent(0.11),
+        buttonFill: rgb(0x3F3833),
+        buttonFillHover: rgb(0x50473F),
+        success: rgb(0x6FDB9A),
+        warning: rgb(0xF5C25E),
+        shadowOpacity: 0.30
+      ),
+      backdrop: .orbit,
+      showsSelectionBar: true,
+      isGlass: true
+    )
+  }()
+
+  private static let frostedLight: LibraryTheme = {
+    let ink = rgb(0x1C1B1A)
+    let accent = rgb(0x7A3316)
+    let layer = rgb(0xFFFFFF)
+    return LibraryTheme(
+      design: .frosted,
+      variant: .frostedLight,
+      isLight: true,
+      colors: LibraryColors(
+        canvas: rgb(0xF4F2EE, frostedLightTintAlpha),
+        sidebar: layer.withAlphaComponent(0.20),
+        surface: layer.withAlphaComponent(0.34),
+        surfaceFooter: layer.withAlphaComponent(0.25),
+        settingsCard: layer.withAlphaComponent(0.42),
+        inputFill: layer.withAlphaComponent(0.55),
+        controlFill: ink.withAlphaComponent(0.05),
+        controlFillHover: ink.withAlphaComponent(0.09),
+        floating: rgb(0xFFFFFF),
+        border: ink.withAlphaComponent(0.10),
+        borderStrong: ink.withAlphaComponent(0.16),
+        borderFocus: accent.withAlphaComponent(0.85),
+        primaryText: ink,
+        subtleText: ink.withAlphaComponent(0.78),
+        mutedText: ink.withAlphaComponent(0.72),
+        sidebarText: ink.withAlphaComponent(0.80),
+        sidebarIcon: ink.withAlphaComponent(0.64),
+        sidebarSelectedFill: ink.withAlphaComponent(0.06),
+        selectedFill: accent.withAlphaComponent(0.09),
+        hoverFill: ink.withAlphaComponent(0.04),
+        accent: accent,
+        accentFill: accent.withAlphaComponent(0.10),
+        accentFillHover: accent.withAlphaComponent(0.13),
+        buttonFill: rgb(0xEFECE5),
+        buttonFillHover: rgb(0xE2DDD3),
+        success: rgb(0x146B3A),
+        warning: rgb(0x7A4600),
+        shadowOpacity: 0.12
+      ),
+      backdrop: .lightField,
+      showsSelectionBar: true,
+      isGlass: true
+    )
+  }()
+
   private static func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> NSColor {
     NSColor(
       srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
@@ -420,4 +787,52 @@ struct LibraryTheme: @unchecked Sendable {
       alpha: alpha
     )
   }
+}
+
+/// Frosted's backdrop: a behind-window blur of the desktop with the design's tint on top. Nothing
+/// animates, so `setActive` has nothing to pause; the WindowServer does the blur.
+@MainActor
+final class FrostedBackdropView: NSView, LibraryBackdrop {
+  var palette: BackdropPalette
+  private let blur = NSVisualEffectView()
+  private let tint: TintView
+
+  /// The tint sets its layer in `updateLayer`, like the Library's other surfaces, so it is also
+  /// drawn by `cacheDisplay` renders.
+  private final class TintView: NSView {
+    let color: NSColor
+    init(_ color: NSColor) {
+      self.color = color
+      super.init(frame: .zero)
+      wantsLayer = true
+      layerContentsRedrawPolicy = .never
+    }
+    required init?(coder: NSCoder) { nil }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { layer?.backgroundColor = color.cgColor }
+  }
+
+  init(tint color: NSColor, palette: BackdropPalette) {
+    self.palette = palette
+    self.tint = TintView(color)
+    super.init(frame: .zero)
+    blur.material = .underWindowBackground
+    blur.blendingMode = .behindWindow
+    blur.state = .active
+    blur.autoresizingMask = [.width, .height]
+    tint.autoresizingMask = [.width, .height]
+    addSubview(blur)
+    addSubview(tint)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func layout() {
+    super.layout()
+    blur.frame = bounds
+    tint.frame = bounds
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  func setActive(_ active: Bool) {}
 }

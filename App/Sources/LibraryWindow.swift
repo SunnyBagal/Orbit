@@ -310,6 +310,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     userDeletes: PendingUserDeletes? = nil,
     onDeleted: @escaping (ItemID) -> Void = { _ in }
   ) {
+    // Before any view reads the theme: macOS may have switched light/dark while it was closed.
+    LibraryTheme.followSystemAppearance()
     if window == nil {
       let viewModel = LibraryViewModel(
         store: store,
@@ -332,8 +334,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
       window.title = "Orbit"
       window.titleVisibility = .hidden
       window.titlebarAppearsTransparent = true
-      window.appearance = LibraryTheme.current.appearance
-      window.backgroundColor = LibraryPalette.canvas
+      LibraryTheme.current.style(window)
       window.contentMinSize = Self.minimumContentSize
       // The views are built in code and rebuilt (sidebar rows, design switches), so let AppKit
       // derive Tab order from geometry. Without it, Tab from the search field went nowhere.
@@ -421,8 +422,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     old.teardown()
     let vc = OrbitLibraryViewController(model: model)
     vc.view.frame = NSRect(origin: .zero, size: size)
-    window.appearance = LibraryTheme.current.appearance
-    window.backgroundColor = LibraryPalette.canvas
+    LibraryTheme.current.style(window)
     window.contentViewController = vc
     window.setContentSize(size)
     viewController = vc
@@ -434,7 +434,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   }
 
   /// Bench-only (`-OrbitBenchHooks YES`, synthetic store): drives the window for screenshots.
-  /// Commands: `library`, `settings`, `design:A|B|C|D`, `select:text|image`, `zoom:<factor>`, `feed:end`.
+  /// Commands: `library`, `settings`, `design:A|B|C|D|E`, `select:text|image`, `zoom:<factor>`, `feed:end`.
   func benchDrive(_ command: String) {
     let parts = command.split(separator: ":", maxSplits: 1).map(String.init)
     switch (parts.first ?? "", parts.count > 1 ? parts[1] : "") {
@@ -3109,13 +3109,13 @@ private final class LibraryRootKeyView: NSView {
     super.init(frame: frameRect)
     wantsLayer = true
     layerContentsRedrawPolicy = .never
-    layer?.backgroundColor = LibraryPalette.canvas.cgColor
+    layer?.backgroundColor = LibraryTheme.current.windowFill.cgColor
   }
 
   required init?(coder: NSCoder) { nil }
 
   override func updateLayer() {
-    layer?.backgroundColor = LibraryPalette.canvas.cgColor
+    layer?.backgroundColor = LibraryTheme.current.windowFill.cgColor
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -3145,7 +3145,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let theme = LibraryTheme.current
 
   // Root layers: ambient backdrop, sidebar rail, and the workspace (library or settings).
-  private let backdrop: any LibraryBackdrop = LibraryTheme.current.backdrop.makeView(palette: LibraryTheme.current.backdropPalette)
+  private let backdrop: any LibraryBackdrop = LibraryTheme.current.makeBackdropView()
   private let workspace = FlippedLayerView()
   private let sidebarView = FlippedLayerView(fill: LibraryPalette.sidebar)
   private let sidebarDivider = FlippedLayerView(fill: LibraryPalette.border)
