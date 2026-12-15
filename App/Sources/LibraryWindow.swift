@@ -1263,19 +1263,31 @@ final class LibraryViewModel {
     }
   }
 
-  /// Exports all loaded text clips in the current view (category / app / search) to one `0600` `.txt` file.
+  /// Exports the current view's text clips, including pages not loaded yet, to one `0600` `.txt` file.
   @discardableResult
   func exportCurrentViewToSecureText() async -> URL? {
-    let textItems = items.filter { $0.panel == .text }
-    guard !textItems.isEmpty else {
-      showBanner("No text clips here. Pick a view with some.", revealURL: nil, isError: true)
-      return nil
-    }
+    let filter = LibraryFilter(scope: scope, query: query)
     let directory = settings.resolvedSecureTextExportDirectory
     let label = scopeHeading
     let store = self.store
-    let result: Result<URL, Error> = await Task.detached(priority: .userInitiated) {
+    enum ExportOutcome: Sendable {
+      case empty
+      case exported(URL, Int)
+      case failed
+    }
+    let outcome: ExportOutcome = await Task.detached(priority: .userInitiated) {
       do {
+        var textItems: [ItemSummary] = []
+        var cursor: PageCursor?
+        repeat {
+          let page = try store.libraryPage(filter: filter, after: cursor, limit: 200)
+          let remaining = 5_000 - textItems.count
+          if remaining > 0 {
+            textItems.append(contentsOf: page.items.lazy.filter { $0.panel == .text }.prefix(remaining))
+          }
+          cursor = page.next
+        } while cursor != nil && textItems.count < 5_000
+        guard !textItems.isEmpty else { return .empty }
         var entries: [(summary: ItemSummary, text: String)] = []
         entries.reserveCapacity(textItems.count)
         for summary in textItems {
@@ -1283,16 +1295,19 @@ final class LibraryViewModel {
           entries.append((summary: summary, text: text))
         }
         let url = try ClipboardExporter.exportSecureTextBundle(entries, into: directory, label: label)
-        return .success(url)
+        return .exported(url, textItems.count)
       } catch {
-        return .failure(error)
+        return .failed
       }
     }.value
-    switch result {
-    case .success(let url):
-      showBanner("Exported \(textItems.count) clips to \(url.lastPathComponent)", revealURL: url, isError: false)
+    switch outcome {
+    case .empty:
+      showBanner("No text clips here. Pick a view with some.", revealURL: nil, isError: true)
+      return nil
+    case .exported(let url, let count):
+      showBanner("Exported \(count) clips to \(url.lastPathComponent)", revealURL: url, isError: false)
       return url
-    case .failure:
+    case .failed:
       showBanner("Couldn't export. Try another folder.", revealURL: nil, isError: true)
       return nil
     }
