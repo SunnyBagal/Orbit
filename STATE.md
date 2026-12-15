@@ -1,6 +1,6 @@
 # STATE
 
-_Last updated: 2026-12-12, through PR #267 (`1284d18`) plus the round 9 reliability changes. v1, the redesigned Library and notch panels, and drop-to-notch are built. Still to do: the owner's installed-app runs (no A, B or D check has a recorded pass), the frozen-gate edit in issue 124, the open SPEC questions, and the Maccy cutover._
+_Last updated: 2026-12-15, through PR #277 (`37cef45`). v1, the redesigned Library and notch panels, drop-to-notch, the live privacy dashboard, and deletion/quit reliability changes are built. Still to do: the owner's installed-app runs (including deletion and quit; no A, B or D check has a recorded pass), the frozen-gate edit in issue 124, the open SPEC questions, and the Maccy cutover._
 
 ## Mode
 
@@ -92,6 +92,12 @@ _Last updated: 2026-12-12, through PR #267 (`1284d18`) plus the round 9 reliabil
     - PR #266: Harbor's layout in every theme, and one hover highlight in the Library sidebar.
     - PR #267: App icon uses the menu bar's ringed planet.
     - Round 9: a visible state and Try Again when history won't open; the cause shown when a copy or drop can't be saved; no dead links when a clip's file is gone; exported images `0600`.
+  - Preview, capture controls, probe tooling & deletion reliability (PR #271–#277):
+    - PR #271 (issue 270): Preview follows the current selection; the drop hover icon keeps its scale after layout; preserve the intended paste destination, explain optional Accessibility access, reject mixed-source batches consistently, and consume Ignore Next Copy once across an overlapping copy and drop.
+    - PR #272: Settings privacy dashboard with live capture status, pause/resume and Ignore Next Copy controls, updated by notifications.
+    - PR #273: Reuse one AppKit probe build cache, guarded by a kernel lock, with a private build when the cache is busy.
+    - PR #275 (issue 274): Confirmed Delete Last Hour keeps pins and older items; serialize history writes, batch single-delete search-index rewrites with a persisted rebuild marker, wait for requested panel/chord/Library deletes at quit, and defer termination failures to a category-only next-launch notice.
+    - PR #277 (issue 276): Suppress that notice when Clear on Quit's only failure was a search-index rewrite repaired by the final quit drain; retain notices for other failures.
 - **Test rule (issue 71):** a test that needs an own write gets it the way the app does (`writePlan` or `recordOwnWrite` first), never by putting an item ID in the marker's data.
 - **Test rule (issue 81):** a new test never asserts that something isn't built yet (e.g. "images aren't stored"): once merged it's frozen and blocks the slice that builds it. Say such limits in the PR text instead.
 
@@ -104,7 +110,7 @@ _Last updated: 2026-12-12, through PR #267 (`1284d18`) plus the round 9 reliabil
 - **Phase 3 (verifiers before features): built and merged.**
   - Guard (pre-commit hook via `init.sh`) and CI (verifier-integrity guard on `ubuntu-latest` since PR #137 + `touches-protected` reporting + ClipCore feature ratchet on `xcode-27`).
   - Empty-shell baseline: idle **13.09 MiB**, after use 14.47, peak 15.64, CPU 0.020 %, 0 wakeups/s (n=5). See `docs/research/orbit-shell-baseline.md`.
-- **v1 core & app implementation, and v1.1 drop-to-notch: built, through `1284d18`** (`44/89` entries passing in `features.json`: `44/44` `F`, `0/28` `A`, `0/13` `B`, `0/4` `D`).
+- **v1 core & app implementation, and v1.1 drop-to-notch: built, through `37cef45`** (`44/89` entries passing in `features.json`: `44/44` `F`, `0/28` `A`, `0/13` `B`, `0/4` `D`).
 
 ## Done
 
@@ -115,10 +121,10 @@ _Last updated: 2026-12-12, through PR #267 (`1284d18`) plus the round 9 reliabil
 - `docs/research/competitors.md` (PR #50): competitor study.
 - `docs/design/notch-ui/`: notch panel design options (`option-a`, `option-b`, `option-c`).
 - `docs/design/drop-card/`: v1.1 drop card and notch highlight mockups (`D001–D004`, Phase 6; built in PRs #253 and #255).
-- `docs/owner-runbook.md` (PR #153, updated PRs #164, #167, #173, #175, #177, #181): one-sitting installed-app verification runbook (Steps 0–4, including Steps 3A–3G).
+- `docs/owner-runbook.md` (PR #153, updated PRs #164, #167, #173, #175, #177, #181): one-sitting installed-app verification runbook (Steps 0–5, including Steps 3A–3H and manual deletion/quit checks).
 - `docs/cutover.md` (PR #166, updated PR #172): owner phased Maccy-to-Orbit cutover guide.
 - `AcceptanceTests/` + `tools/acceptance-driver/` (PRs #143, #149, #159): complete acceptance driver covering slices 1–3 (`A001`–`A028`).
-- Owner-run budget & diagnostic scripts: `scripts/signpost-report.sh` (B04–B08), `scripts/burst-footprint.sh` (B03), `scripts/churn-leaks.sh` (B02/B12), `scripts/retention-check.sh` (B13, PR #173), `scripts/cpu-wakeups.sh` (B11, PR #175), `scripts/copy-latency.sh` (B09, PR #177), `scripts/scale-footprint.sh` (B10, PR #181), `scripts/read-timings-report.sh` (shadow week, PR #192), `scripts/preflight-check.sh` (PR #196), and `scripts/run-app-probes.sh` (every standalone AppKit probe in `App/Tests/`, 31 after round 9; PRs #193, #197).
+- Owner-run budget & diagnostic scripts: `scripts/signpost-report.sh` (B04–B08), `scripts/burst-footprint.sh` (B03), `scripts/churn-leaks.sh` (B02/B12), `scripts/retention-check.sh` (B13, PR #173), `scripts/cpu-wakeups.sh` (B11, PR #175), `scripts/copy-latency.sh` (B09, PR #177), `scripts/scale-footprint.sh` (B10, PR #181), `scripts/read-timings-report.sh` (shadow week, PR #192), `scripts/preflight-check.sh` (PR #196), and `scripts/run-app-probes.sh` (every standalone AppKit probe in `App/Tests/`, PRs #193, #197, #273).
 - `tools/parity-recorder/` (PRs #165, #171): shadow-week shape-only parity recorder + `summarize` subcommand (`CODEOWNERS` and `scripts/guard.sh` protected).
 - `scripts/maccy-db-structure.sh`: read-only, structure-only database query for later use.
 
@@ -129,15 +135,16 @@ _Last updated: 2026-12-12, through PR #267 (`1284d18`) plus the round 9 reliabil
 
 ## Status
 
-- **`features.json` on `main` (`1284d18`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B01–B13`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false`. The code for them is built; they wait for owner installed-app runs and the gate wiring in issue 124.
-- **App slices:** Capture (with pause/sleep recovery and saved-`changeCount` startup gating), dedup, images + lazy paste, flush 720 pt panels with in-panel search + Maccy-style hover side preview (bounded RTF/HTML extraction), pins + quick slots, hover mode, Orbit Library window (four themes with one layout, hover-to-preview, zoomable images, category/app browsing, `0600` `.txt` and image exports, embedded Settings, Dock and Spotlight reopen), switchable panel backgrounds, drop-to-notch, brand icons, background retention (non-blocking blob scans), confirmed Clear History / Clear All, Pause Capture / Ignore Next Copy, layout-aware ⌘V paste, contrast/empty-state/leak checks, isolated benchmark-store seeding, B04–B08 signposts, shadow-week per-type read timings, and the A020 missing-Accessibility hint panel are all on `main`.
+- **`features.json` on `main` (`37cef45`):** **44/89 passing** — all **44/44** ClipCore `F` IDs pass (`F001–F044`); acceptance (`A001–A028`, `0/28`), budgets (`B01–B13`, `0/13`), and v1.1 drop-to-notch (`D001–D004`, `0/4`) remain `false`. The code for them is built; they wait for owner installed-app runs and the gate wiring in issue 124.
+- **App slices:** Capture (with pause/sleep recovery and saved-`changeCount` startup gating), dedup, images + lazy paste, flush 720 pt panels with in-panel search + Maccy-style hover side preview (bounded RTF/HTML extraction), pins + quick slots, hover mode, Orbit Library window (four themes with one layout, hover-to-preview, zoomable images, category/app browsing, `0600` `.txt` and image exports, embedded Settings, Dock and Spotlight reopen), switchable panel backgrounds, drop-to-notch, brand icons, background retention (non-blocking blob scans), confirmed Delete Last Hour / Clear History / Clear All, Clear on Quit, the live Settings privacy dashboard, Pause Capture / Ignore Next Copy, layout-aware ⌘V paste, contrast/empty-state/leak checks, isolated benchmark-store seeding, B04–B08 signposts, shadow-week per-type read timings, and the A020 missing-Accessibility hint panel are all on `main`.
+- **Deletion and quit:** Delete Last Hour uses the hour ending when confirmed, based on last-copy time (both bounds included); pins stay, and an older item copied again in that hour is deleted entirely. Single deletes rewrite the search index after about two seconds without another single delete; the rebuild marker is persisted with the deletion and retried at launch or drained at quit. Delete Last Hour and both clears rewrite immediately; failed rewrites keep the marker for retry. Capture and retention do not trigger these rewrites. Normal quit waits for requested panel, keyboard-chord and Library deletes, including requests accepted while it waits. Failures during termination show no error UI then; a category-only notice is persisted before the quit reply and shown once at next launch. PR #277 omits only a Clear on Quit rewrite failure repaired by the final drain; transaction, sweep, unrepaired rewrite and other deletion failures retain their notices. These paths still need installed-app checks (runbook Step 5).
 - **Acceptance driver:** complete on `main` across slices 1–3 (`A001`–`A028`; PRs #143, #149, #159). Only the owner runs `tools/acceptance-driver/run.sh`.
 - **Paste trials:** issue 9 merged (PR #16, updated PR #210). Agents never run `scripts/paste-trials.sh` (needs Accessibility); tracked for the owner in issue 30.
 - **Infra & approval:** Review-based approval via `.github/CODEOWNERS` (PR #11); verifier-integrity guard runs on `ubuntu-latest` (PR #137) and is taken from the base commit in CI, while ClipCore (plus acceptance-driver, `tools/parity-recorder`, and `scripts/test_*.py` unit tests since PR #179) runs on `xcode-27`; `SPEC.md`, `ClipCoreTestSupport/`, `HarnessTests/`, `bench/budgets.json`, `bench/workload/`, `scripts/mem-gate.sh`, `tools/acceptance-driver`, and `tools/parity-recorder` protected, other ClipCore tests append-only.
 
 ## What's left
 
-1. **Agent-buildable v1 and v1.1 work:** built; round 9 is the latest. See pinned issue 136 for the latest handoff.
+1. **Agent-buildable v1 and v1.1 work:** built through PR #277; deletion/quit gates used offscreen synthetic checks, not installed-app acceptance. See pinned issue 136 for the latest handoff.
 2. **Owner's frozen-path edits:**
    - Issue 124: wire `scripts/bench-seed.sh` into frozen `scripts/mem-gate.sh --mode full`.
    - Issue 228: adjust frozen `HoverPlan.away` in `AcceptanceTests` so the away point sits outside the 720 pt panels.
@@ -150,6 +157,7 @@ _Last updated: 2026-12-12, through PR #267 (`1284d18`) plus the round 9 reliabil
    - Issue 116: B13 storage retention (`scripts/retention-check.sh`) on installed app.
    - Issue 127: Settings (including app picker & `⌘`/`⌃` hotkey rule) and login preferences on installed app.
    - Issue 134: menu bar, contrast, empty states, and leaks (`scripts/churn-leaks.sh`) on installed app (A024, A026, A027, A028).
+   - Deletion and quit: runbook Step 5 on test-only history in a normal launch, including Delete Last Hour, all three single-delete routes, both clears, Clear on Quit and next-launch notices.
    - Plus B09 (`scripts/copy-latency.sh`, Step 3F) and B11 (`scripts/cpu-wakeups.sh`, Step 3E), and phased cutover (`docs/cutover.md`).
 4. **SPEC open questions (`ready-for-human`):** Issues 51 (Universal Clipboard temp file URLs), 53 (single-key OFFSET lookup for scrollbar jumps), 77 (formatted text merge vs plain text), 83 (dedup for unknown-types-only copies), 205 (age-limit eviction when idle for days), 217 (SPEC update for flush 720 pt panels, in-panel search bar, and hover side preview), and 226 (reading fallback image type when preferred type is empty/unusable). Also parked frozen-test/owner items (issues 15, 38, 52, 54, 56, 57, 71, 81).
 5. **v1.1 drop-to-notch:** built ahead of the cutover (PRs #253, #255). `D001–D004` are still unverified on the installed app.
