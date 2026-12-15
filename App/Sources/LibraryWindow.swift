@@ -3172,6 +3172,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let previewImageView = ZoomableImageView()
   private var shownImageItemID: ItemID?
   private let previewSpinner = NSProgressIndicator()
+  /// The spinner and the cold-feed "Loading…" notice start only after `OrbitMotion.durationQuick`,
+  /// so a fast load never flashes either.
+  private var spinnerDelayTask: Task<Void, Never>?
+  private var coldLoadingTask: Task<Void, Never>?
+  private var coldLoadingShown = false
+  private var previewSpinnerRunning = false
   // Details (Finder column-view style): name, kind line, Information rows, quiet actions.
   private let previewDetails = FlippedLayerView()
   private let detailsDivider = FlippedLayerView(fill: LibraryPalette.border)
@@ -4087,14 +4093,44 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     feedRows = rows
     let isEmpty = model.items.isEmpty && !model.isLoadingPage
-    feedEmptyView.isHidden = !isEmpty
-    feedScroll.isHidden = isEmpty
+    // A cold, still-empty feed says "Loading…" once the load has run for the spinner delay.
+    if model.items.isEmpty && model.isLoadingPage {
+      scheduleColdLoadingNotice()
+    } else {
+      cancelColdLoadingNotice()
+    }
+    let showEmpty = isEmpty || coldLoadingShown
+    feedEmptyView.isHidden = !showEmpty
+    feedScroll.isHidden = showEmpty
     if isEmpty { syncFeedEmptyState() }
     feedTable.reloadData()
     hoveredRowIndex = nil
     isRefreshingHoverAfterReload = true
     feedTable.refreshHover(atWindowPoint: pointerInWindow())
     isRefreshingHoverAfterReload = false
+  }
+
+  private func scheduleColdLoadingNotice() {
+    guard coldLoadingTask == nil, !coldLoadingShown else { return }
+    coldLoadingTask = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(OrbitMotion.durationQuick))
+      guard !Task.isCancelled, let self else { return }
+      coldLoadingTask = nil
+      guard model.items.isEmpty, model.isLoadingPage else { return }
+      coldLoadingShown = true
+      feedEmptyTitle.stringValue = "Loading…"
+      feedEmptySubtitle.stringValue = ""
+      feedEmptyClearBtn.isHidden = true
+      feedEmptyView.isHidden = false
+      feedScroll.isHidden = true
+      layoutFeedEmptyState()
+    }
+  }
+
+  private func cancelColdLoadingNotice() {
+    coldLoadingTask?.cancel()
+    coldLoadingTask = nil
+    coldLoadingShown = false
   }
 
   private func syncFeedEmptyState() {
@@ -4120,6 +4156,24 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     layoutFeedEmptyState()
   }
 
+  private func startPreviewSpinnerAfterDelay() {
+    guard spinnerDelayTask == nil, !previewSpinnerRunning else { return }
+    spinnerDelayTask = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(OrbitMotion.durationQuick))
+      guard !Task.isCancelled, let self else { return }
+      spinnerDelayTask = nil
+      previewSpinnerRunning = true
+      previewSpinner.startAnimation(nil)
+    }
+  }
+
+  private func stopPreviewSpinner() {
+    spinnerDelayTask?.cancel()
+    spinnerDelayTask = nil
+    previewSpinnerRunning = false
+    previewSpinner.stopAnimation(nil)
+  }
+
   private func syncPreviewPane() {
     guard let item = model.selectedItem else {
       lastPreviewItemID = nil
@@ -4136,7 +4190,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       previewTextScroll.isHidden = true
       previewImageView.isHidden = true
       clearZoomImage()
-      previewSpinner.stopAnimation(nil)
+      stopPreviewSpinner()
       return
     }
 
@@ -4158,13 +4212,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       previewTextScroll.isHidden = true
       previewImageView.isHidden = true
       clearZoomImage()
-      previewSpinner.startAnimation(nil)
+      startPreviewSpinnerAfterDelay()
     } else if isImage {
       previewTextSheet.isHidden = true
       previewTextScroll.isHidden = true
       previewTextView.string = ""
       if let cgImage = model.selectedImagePreview {
-        previewSpinner.stopAnimation(nil)
+        stopPreviewSpinner()
         previewImageView.isHidden = false
         let isNewItem = shownImageItemID != item.id
         if isNewItem {
@@ -4180,10 +4234,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       } else {
         previewImageView.isHidden = true
         clearZoomImage()
-        previewSpinner.startAnimation(nil)
+        startPreviewSpinnerAfterDelay()
       }
     } else {
-      previewSpinner.stopAnimation(nil)
+      stopPreviewSpinner()
       previewImageView.isHidden = true
       clearZoomImage()
       previewTextSheet.isHidden = false
