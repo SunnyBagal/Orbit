@@ -2049,8 +2049,13 @@ final class OrbitPillButton: NSView {
 
   // MARK: Accessibility + keyboard
 
+  /// For a button that is one choice of several (a section bar): VoiceOver reads it as a radio
+  /// button with its selected state. Nil leaves an ordinary button.
+  var accessibilitySelection: Bool?
+
   override func isAccessibilityElement() -> Bool { true }
-  override func accessibilityRole() -> NSAccessibility.Role? { .button }
+  override func accessibilityRole() -> NSAccessibility.Role? { accessibilitySelection == nil ? .button : .radioButton }
+  override func accessibilityValue() -> Any? { accessibilitySelection.map { $0 ? 1 : 0 } }
   override func accessibilityLabel() -> String? {
     baseTitle.isEmpty ? (toolTip ?? baseSymbol) : baseTitle
   }
