@@ -3093,6 +3093,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   // Header + floating toast (zero layout shift)
   private let libraryContainer = FlippedLayerView()
+  /// Over Frosted glass the heading, stats and Export button sit on their own plate (the surface
+  /// layer) so their text doesn't ride on the light window tint. Other designs have no plate.
+  private let headerPlate = FlippedLayerView(fill: LibraryPalette.feedGlass, border: LibraryPalette.border, borderWidth: 1, cornerRadius: LibraryTokens.radii.panel)
   private let headingLabel = NSTextField(labelWithString: "All Clips")
   private let statsLabel = NSTextField(labelWithString: "")
   // Buttons (the owner's picks, `OrbitButtons.swift`): Copy is the noise button (primary) and the
@@ -3416,6 +3419,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   private func setupLibraryWorkspace() {
     workspace.addSubview(libraryContainer)
+
+    headerPlate.isHidden = !theme.isGlass
+    libraryContainer.addSubview(headerPlate)
 
     headingLabel.usesSingleLineMode = true
     headingLabel.lineBreakMode = .byTruncatingTail
@@ -4421,6 +4427,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let exportSize = exportViewBtn.intrinsicContentSize
     let exportW = ceil(exportSize.width)
     exportViewBtn.frame = NSRect(x: max(0, lw - exportW), y: 0, width: exportW, height: exportSize.height)
+    headerPlate.frame = NSRect(x: -12, y: -14, width: lw + 24, height: 70)
     headingLabel.frame = NSRect(x: 0, y: 0, width: max(120, lw - exportW - 16), height: 28)
     statsLabel.frame = NSRect(x: 0, y: 32, width: max(120, lw - exportW - 16), height: 16)
 
