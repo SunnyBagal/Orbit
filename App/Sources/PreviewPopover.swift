@@ -62,6 +62,7 @@ final class PreviewPopover {
   private let store: ClipStore
   private(set) var target: ItemID?
   private var loadTask: Task<Void, Never>?
+  private var loadingGateTask: Task<Void, Never>?
   private var pendingLoad: (id: ItemID, pixels: NSSize)?
   private var controller: PreviewContentController?
   private(set) var placement: PanelPresentationHelpers.PreviewPlacement?
@@ -138,8 +139,18 @@ final class PreviewPopover {
   /// Loads `id` into the open preview, hiding previous content while it loads.
   func retarget(_ id: ItemID) {
     guard let controller, target != id else { return }
-    if !controller.isEmpty { controller.showLoading() }
     target = id
+    // Keep the current card for a short wait. Blank it and show the spinner only if the load is
+    // still running then; if `finish` wins, it swaps once and cancels this wait.
+    loadingGateTask?.cancel()
+    if !controller.isEmpty {
+      loadingGateTask = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(OrbitMotion.durationQuick))
+        guard !Task.isCancelled, let self, target == id else { return }
+        loadingGateTask = nil
+        self.controller?.showLoading()
+      }
+    }
     loadTask?.cancel()
     let scale = panel?.parent?.backingScaleFactor ?? 2
     let cardSize = placement?.card.size ?? Self.cardSize
@@ -165,6 +176,8 @@ final class PreviewPopover {
     loadTask = nil
     defer { startLoadIfIdle() }
     guard !Task.isCancelled, target == id, let loaded, let controller else { return }
+    loadingGateTask?.cancel()
+    loadingGateTask = nil
     let app = loaded.app.map { app in
       PreviewContentController.AppInfo(
         name: app.name, icon: app.icon.map { NSImage(cgImage: $0, size: NSSize(width: 14, height: 14)) })
@@ -177,6 +190,8 @@ final class PreviewPopover {
     target = nil
     placement = nil
     loadTask?.cancel()
+    loadingGateTask?.cancel()
+    loadingGateTask = nil
     pendingLoad = nil
     controller?.clearImage()
     if let panel {
