@@ -104,6 +104,8 @@ enum FrostedThemeAppProbe {
         ("search field", over(c.inputFill, lift)), ("settings card", card), ("floating toast", over(c.floating, surface)),
         // The Library header sits on a plate of the surface layer; the preview's text sheet on the preview card.
         ("header plate", surface), ("preview text sheet", over(c.surfaceFooter, card)),
+        // The standalone Settings window's title bar and toolbar labels sit on this plate.
+        ("settings toolbar plate", over(theme.toolbarPlate, lift)),
       ]
       for (name, ground) in grounds {
         text("primary text", c.primaryText, ground, name + at)

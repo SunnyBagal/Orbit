@@ -227,6 +227,10 @@ struct LibraryTheme: @unchecked Sendable {
   // Use the quieter reading surface behind the inspector, away from the scrolling list.
   var previewSurface: NSColor { colors.settingsCard }
 
+  /// The plate behind the stand-alone Settings window's title and toolbar labels over glass:
+  /// the Settings card layer, so that text meets the same contrast as the cards.
+  var toolbarPlate: NSColor { colors.settingsCard }
+
   /// What the window and the Library's root view paint: clear over glass, else the canvas.
   var windowFill: NSColor { isGlass ? .clear : colors.canvas }
 
@@ -247,6 +251,18 @@ struct LibraryTheme: @unchecked Sendable {
     window.backgroundColor = windowFill
     guard glassUnderContent, let content = window.contentView else { return }
     content.subviews.filter { $0 is FrostedBackdropView }.forEach { $0.removeFromSuperview() }
+    if let frame = content.superview {
+      frame.subviews.filter { $0 is FrostedToolbarPlateView }.forEach { $0.removeFromSuperview() }
+      if isGlass {
+        // The title bar and toolbar sit above the content view, on the bare tint. Plate them.
+        let top = window.contentLayoutRect.maxY
+        let plate = FrostedToolbarPlateView(frame: NSRect(x: 0, y: top, width: frame.bounds.width,
+                                                          height: max(0, frame.bounds.height - top)))
+        plate.install(tint: colors.canvas, palette: backdropPalette, plate: toolbarPlate)
+        plate.autoresizingMask = [.width, .minYMargin]
+        frame.addSubview(plate, positioned: .below, relativeTo: content)
+      }
+    }
     if isGlass {
       let glass = FrostedBackdropView(tint: colors.canvas, palette: backdropPalette)
       glass.frame = content.bounds
@@ -839,4 +855,21 @@ final class FrostedBackdropView: NSView, LibraryBackdrop {
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   func setActive(_ active: Bool) {}
+}
+
+/// The plate behind the Settings window's title bar and toolbar over Frosted glass.
+/// Same glass as the content below (blur, then tint), with the plate layer on top.
+final class FrostedToolbarPlateView: NSView {
+  @MainActor
+  func install(tint: NSColor, palette: BackdropPalette, plate: NSColor) {
+    let glass = FrostedBackdropView(tint: tint, palette: palette)
+    glass.frame = bounds
+    glass.autoresizingMask = [.width, .height]
+    addSubview(glass)
+    let layer = NSView(frame: bounds)
+    layer.wantsLayer = true
+    layer.layer?.backgroundColor = plate.cgColor
+    layer.autoresizingMask = [.width, .height]
+    addSubview(layer)
+  }
 }
