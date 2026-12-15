@@ -701,6 +701,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         self.refreshPins()
       },
       onOpenSettings: { [weak self] in self?.showSettings() },
+      onOpenSettingsWindow: { [weak self] tab in
+        guard let self else { return }
+        self.settingsWindow.show(settings: self.settings, tab: tab)
+      },
       userDeletes: userDeletes,
       onDeleted: { [weak self] id in self?.didDeleteItem(id) }
     )

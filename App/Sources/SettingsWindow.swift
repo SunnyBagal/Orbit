@@ -17,8 +17,11 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
   }
   private var designObserver: NSObjectProtocol?
 
-  func show(settings: AppSettings) {
+  /// With `tab`, an already open window moves to that section too (a new one opens at the last
+  /// selected section, which the Library's embedded Settings keeps in step).
+  func show(settings: AppSettings, tab: OrbitSettingsViewController.Tab? = nil) {
     prepareWindow(settings: settings)
+    if let tab { controller?.select(tab) }
     NSApp.activate()
     window?.makeKeyAndOrderFront(nil)
   }
@@ -185,6 +188,10 @@ final class OrbitSettingsViewController: NSViewController {
   /// The Library's embedded Settings keeps its own header and tab bar.
   var usesWindowToolbar = false
   var onTabChange: ((Tab) -> Void)?
+  /// The embedded page's "Open in Window" button: opens the stand-alone window at this section.
+  /// The button is hidden while this is nil, and always in the stand-alone window.
+  var onOpenInWindow: ((Tab) -> Void)? { didSet { if isViewLoaded { openInWindowButton.isHidden = !showsOpenInWindow; layoutChrome(animatedPill: false) } } }
+  private var showsOpenInWindow: Bool { !usesWindowToolbar && onOpenInWindow != nil }
 
   func select(_ tab: Tab) { selectTab(tab) }
 
@@ -481,6 +488,20 @@ final class OrbitSettingsViewController: NSViewController {
   private let tabBar = LayerCardView(fill: LibraryPalette.settingsCard, border: LibraryPalette.border, cornerRadius: LibraryTokens.radii.control + 2)
   private let tabActivePill = LayerCardView(fill: LibraryPalette.sidebarSelectedFill, border: .clear, cornerRadius: LibraryTokens.radii.control)
   private var tabButtons: [Tab: OrbitPillButton] = [:]
+  private let openInWindowButton = OrbitPillButton(
+    title: "Open in Window",
+    symbol: "arrow.up.forward.app",
+    fontSize: 12.5,
+    weight: .medium,
+    textColor: LibraryPalette.subtleText,
+    fill: .clear,
+    hoverFill: LibraryPalette.hoverFill,
+    border: .clear,
+    hoverBorder: .clear,
+    cornerRadius: LibraryTokens.radii.control,
+    iconSize: 12.5,
+    horizontalPadding: 14
+  )
   private var hasPositionedTabPill = false
   private var lastRenderedContentWidth: CGFloat = 0
   private let scrollView = NSScrollView()
@@ -546,6 +567,13 @@ final class OrbitSettingsViewController: NSViewController {
       tabBar.addSubview(btn)
       tabButtons[tab] = btn
     }
+    openInWindowButton.toolTip = "Open these settings in their own window"
+    openInWindowButton.onPress = { [weak self] in
+      guard let self else { return }
+      self.onOpenInWindow?(self.selectedTab)
+    }
+    openInWindowButton.isHidden = !showsOpenInWindow
+    tabBar.addSubview(openInWindowButton)
 
     scrollView.drawsBackground = false
     scrollView.hasVerticalScroller = true
@@ -708,7 +736,13 @@ final class OrbitSettingsViewController: NSViewController {
       if tab == selectedTab { activeFrame = frame }
       tx += bw + 4
     }
-    let barW = min(w, tx)
+    // The bar spans the cards' width; "Open in Window" sits at its trailing edge.
+    var barW = min(w, tx)
+    if showsOpenInWindow {
+      let bw = ceil(openInWindowButton.fittingWidth)
+      barW = min(w, max(min(max(320, w - 14), 760), tx + bw + 4))
+      openInWindowButton.frame = NSRect(x: barW - bw - 4, y: 4, width: bw, height: 28)
+    }
     tabBar.frame = NSRect(x: 0, y: tabBarY, width: barW, height: tabBarH)
 
     if animatedPill && hasPositionedTabPill && !OrbitMotion.reduceMotion {
