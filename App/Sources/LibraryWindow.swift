@@ -4817,6 +4817,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       if case .item(let item) = feedRows[idx] { return item.id == model.selectedID }
       return false
     }
+    if delta > 0, let currentPos, currentPos == itemIndices.count - 1, model.nextCursor != nil {
+      model.loadMore()
+      return
+    }
     let nextPos: Int
     if let currentPos {
       nextPos = max(0, min(itemIndices.count - 1, currentPos + delta))

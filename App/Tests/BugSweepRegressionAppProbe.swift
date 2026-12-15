@@ -21,6 +21,7 @@ enum BugSweepRegressionAppProbe {
       ("T75-04-empty-text", emptyTextHistory),
       ("T75-06-wake-pause", independentWakeReasons),
       ("T78-01-settings-number", settingsNumericField),
+      ("T78-02-library-page-keys", libraryPageKeyboard),
     ]
     for (name, check) in checks {
       do {
@@ -185,5 +186,69 @@ enum BugSweepRegressionAppProbe {
     endEditing(field)
     try require(settings.values.hoverDwellMilliseconds == 350)
     try require(dwellField()?.stringValue == "350")
+  }
+
+  static func libraryPageKeyboard() async throws {
+    let folder = try makeTemporaryStoreDirectory("t89-lib-keys")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try ClipStore(directory: folder.appendingPathComponent("store"))
+    let suite = "orbit-t89-lib-keys-\(UUID())"
+    guard let defaults = UserDefaults(suiteName: suite) else { throw Failure() }
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = AppSettings(defaults: defaults)
+    for index in 1...51 {
+      _ = try store.ingest(
+        RecordingSnapshot(changeCount: index, [(PasteboardTypes.plainText, .text("synthetic-page-row-\(index)"))]),
+        context: CaptureContext(now: Date(timeIntervalSince1970: Double(index))))
+    }
+
+    LibraryWindow.benchOffscreen = true
+    defer { LibraryWindow.benchOffscreen = false }
+    let model = LibraryViewModel(
+      store: store, settings: settings,
+      onCopy: { _, _, _ in }, onStoreMutated: {}, onOpenSettings: {})
+    defer { model.teardown() }
+    let controller = OrbitLibraryViewController(model: model)
+    let window = NSWindow(
+      contentRect: NSRect(x: -10000, y: -10000, width: 960, height: 640),
+      styleMask: [.borderless], backing: .buffered, defer: false
+    )
+    window.isReleasedWhenClosed = false
+    window.contentViewController = controller
+    window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+    defer {
+      window.contentViewController = nil
+      window.contentView = nil
+    }
+    controller.view.layoutSubtreeIfNeeded()
+    try require(!window.isVisible)
+
+    model.reloadAll()
+    for _ in 0..<200 {
+      if model.items.count == 50 && !model.isLoadingPage && model.nextCursor != nil { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try require(model.items.count == 50 && model.nextCursor != nil)
+    let firstPageIDs = Set(model.items.map(\.id))
+
+    model.selectItem(model.items[49])
+    guard let feedTable = findViews(NSTableView.self, in: controller.view).first,
+          let down = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, characters: "\u{F701}",
+            charactersIgnoringModifiers: "\u{F701}", isARepeat: false, keyCode: 125
+          ) else { throw Failure() }
+
+    feedTable.keyDown(with: down)
+    for _ in 0..<100 {
+      if model.items.count > 50 && !model.isLoadingMore { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try require(model.items.count == 51)
+
+    feedTable.keyDown(with: down)
+    guard let selected = model.selectedID else { throw Failure() }
+    try require(!firstPageIDs.contains(selected))
+    try require(!window.isVisible)
   }
 }
