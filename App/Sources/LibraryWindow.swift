@@ -1124,7 +1124,7 @@ final class LibraryViewModel {
         reloadAll()
         showBanner(currentlyPinned ? "Unpinned clip" : "Pinned clip", revealURL: nil, isError: false)
       } else {
-        showBanner("Couldn't update pin state", revealURL: nil, isError: true)
+        showBanner("Couldn't update the pin. Try again.", revealURL: nil, isError: true)
       }
     }
   }
@@ -1155,7 +1155,7 @@ final class LibraryViewModel {
       if ok {
         showBanner("Deleted clip", revealURL: nil, isError: false)
       } else if !deferred {
-        showBanner("Couldn't delete clip", revealURL: nil, isError: true)
+        showBanner("Couldn't delete the clip. Try again.", revealURL: nil, isError: true)
       }
     }
   }
@@ -1181,7 +1181,7 @@ final class LibraryViewModel {
       showBanner("Saved secure .txt (\(url.lastPathComponent))", revealURL: url, isError: false)
       return url
     case .failure:
-      showBanner("Couldn't save secure .txt file", revealURL: nil, isError: true)
+      showBanner("Couldn't save the file. Try another folder.", revealURL: nil, isError: true)
       return nil
     }
   }
@@ -1206,7 +1206,7 @@ final class LibraryViewModel {
       if ok {
         showBanner("Saved \(destination.lastPathComponent)", revealURL: destination, isError: false)
       } else {
-        showBanner("Couldn't write .txt file", revealURL: nil, isError: true)
+        showBanner("Couldn't write the file. Try another folder.", revealURL: nil, isError: true)
       }
     }
   }
@@ -1216,7 +1216,7 @@ final class LibraryViewModel {
   func exportCurrentViewToSecureText() async -> URL? {
     let textItems = items.filter { $0.panel == .text }
     guard !textItems.isEmpty else {
-      showBanner("No text clips in this view to export", revealURL: nil, isError: true)
+      showBanner("No text clips here. Pick a view with some.", revealURL: nil, isError: true)
       return nil
     }
     let directory = settings.resolvedSecureTextExportDirectory
@@ -1241,7 +1241,7 @@ final class LibraryViewModel {
       showBanner("Exported \(textItems.count) clips to \(url.lastPathComponent)", revealURL: url, isError: false)
       return url
     case .failure:
-      showBanner("Couldn't export text bundle", revealURL: nil, isError: true)
+      showBanner("Couldn't export. Try another folder.", revealURL: nil, isError: true)
       return nil
     }
   }
@@ -1269,7 +1269,7 @@ final class LibraryViewModel {
       showBanner("Saved image (\(url.lastPathComponent))", revealURL: url, isError: false)
       return url
     case .failure:
-      showBanner("Couldn't save image file", revealURL: nil, isError: true)
+      showBanner("Couldn't save the image. Try another folder.", revealURL: nil, isError: true)
       return nil
     }
   }
@@ -1301,7 +1301,7 @@ final class LibraryViewModel {
       if ok {
         showBanner("Saved \(destination.lastPathComponent)", revealURL: destination, isError: false)
       } else {
-        showBanner("Couldn't save image", revealURL: nil, isError: true)
+        showBanner("Couldn't save the image. Try another folder.", revealURL: nil, isError: true)
       }
     }
   }
