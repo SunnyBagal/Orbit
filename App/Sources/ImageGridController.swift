@@ -743,9 +743,10 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     switch (try? store.thumbnailLookup(id)) ?? .unavailable {
     case .ready(let file):
       let image = autoreleasepool { () -> CGImage? in
-        let options = [kCGImageSourceShouldCache: true, kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, options)
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        let decodeOptions = [kCGImageSourceShouldCache: false, kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, sourceOptions) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, decodeOptions)
       }
       return image.map(ThumbnailDecodeResult.decoded) ?? .unavailable
     case .pending:
