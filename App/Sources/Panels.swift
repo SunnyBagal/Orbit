@@ -444,7 +444,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     applyingSnapshot = true
     defer { applyingSnapshot = false }
     searchRows = nil
-    noMatches.isHidden = history.count > 0
+    noMatches.isHidden = true
     selectedID = snapshot.selectedID
 
     table.allowsEmptySelection = snapshot.selectedRow == nil

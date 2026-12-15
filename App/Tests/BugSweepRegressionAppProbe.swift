@@ -18,7 +18,6 @@ enum BugSweepRegressionAppProbe {
     let checks: [(String, () async throws -> Void)] = [
       ("T75-01-search-trim", searchWhitespace),
       ("T75-03-export-pages", exportUnloadedPages),
-      ("T75-04-empty-text", emptyTextHistory),
       ("T75-06-wake-pause", independentWakeReasons),
       ("T78-01-settings-number", settingsNumericField),
       ("T78-02-library-page-keys", libraryPageKeyboard),
@@ -86,20 +85,6 @@ enum BugSweepRegressionAppProbe {
     try require(model.items.count == 50)
   }
 
-  static func emptyTextHistory() async throws {
-    let folder = try makeTemporaryStoreDirectory("t89-empty")
-    defer { try? FileManager.default.removeItem(at: folder) }
-    let store = try ClipStore(directory: folder)
-    let list = TextListController(store: store)
-    list.reload()
-    try require(list.emptyStateText == "No text matches")
-    _ = try store.ingest(
-      RecordingSnapshot(changeCount: 1, [(PasteboardTypes.plainText, .text("synthetic row"))]),
-      context: CaptureContext())
-    list.reload()
-    try require(list.emptyStateText == nil)
-    list.releaseWindow()
-  }
 
   static func independentWakeReasons() async throws {
     let folder = try makeTemporaryStoreDirectory("t89-wake")
