@@ -295,6 +295,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   func probePointer(atWindowPoint point: NSPoint?) { viewController?.probePointer = point }
   /// The feed row index of an item, for `probeHoverRow`.
   func probeRow(of id: ItemID) -> Int? { viewController?.probeRow(of: id) }
+  /// Motion probes: whether the feed row is mid stagger-in, scroll to a row, and toast hit testing.
+  func probeRowIsStaggering(_ row: Int) -> Bool { viewController?.probeRowIsStaggering(row) ?? false }
+  func probeScrollFeed(toRow row: Int) { viewController?.probeScrollFeed(toRow: row) }
+  var probeToastBodyTakesClicks: Bool? { viewController?.probeToastBodyTakesClicks }
 
   func show(
     store: ClipStore,
@@ -3317,6 +3321,19 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     guard let cell = feedTable.view(atColumn: 0, row: row, makeIfNecessary: true) as? FeedClipCellView else { return nil }
     cell.layoutSubtreeIfNeeded()
     return cell.probeLayout
+  }
+  func probeRowIsStaggering(_ row: Int) -> Bool {
+    feedTable.view(atColumn: 0, row: row, makeIfNecessary: false)?.layer?.animation(forKey: "orbit.enter.opacity") != nil
+  }
+  func probeScrollFeed(toRow row: Int) {
+    feedTable.scrollRowToVisible(row)
+    feedScroll.layoutSubtreeIfNeeded()
+  }
+  /// nil while no toast is showing.
+  var probeToastBodyTakesClicks: Bool? {
+    guard !bannerView.isHidden, let host = bannerView.superview else { return nil }
+    let center = NSPoint(x: bannerView.frame.midX, y: bannerView.frame.midY)
+    return bannerView.hitTest(center) != nil && host.hitTest(center) === bannerView
   }
   func probeRow(of id: ItemID) -> Int? {
     feedRows.firstIndex { if case .item(let item) = $0 { return item.id == id } else { return false } }
