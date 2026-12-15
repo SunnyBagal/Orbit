@@ -152,8 +152,9 @@ enum SearchIndex {
     case fts(phrase: String)
 
     init(_ query: String) {
-      let length = query.trimmingCharacters(in: .whitespacesAndNewlines).count
-      let folded = SearchIndex.fold(query)
+      let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+      let length = trimmed.count
+      let folded = SearchIndex.fold(trimmed)
       if length == 0 {
         self = .all
       } else if length < 3 {
