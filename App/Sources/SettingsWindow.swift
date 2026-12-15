@@ -488,6 +488,10 @@ final class OrbitSettingsViewController: NSViewController {
   private let tabBar = LayerCardView(fill: LibraryPalette.settingsCard, border: LibraryPalette.border, cornerRadius: LibraryTokens.radii.control + 2)
   private let tabActivePill = LayerCardView(fill: LibraryPalette.sidebarSelectedFill, border: .clear, cornerRadius: LibraryTokens.radii.control)
   private var tabButtons: [Tab: OrbitPillButton] = [:]
+  /// Frosted only: the bar's own blur of the desktop under its translucent card fill, so the bar
+  /// reads as a separate glass layer above the page. Absent in every other design, and in
+  /// Frosted's opaque fallback (Reduce Transparency, Increase Contrast).
+  private let tabGlass = NSVisualEffectView()
   private let openInWindowButton = OrbitPillButton(
     title: "Open in Window",
     symbol: "arrow.up.forward.app",
@@ -546,6 +550,16 @@ final class OrbitSettingsViewController: NSViewController {
     subtitleLabel.textColor = LibraryPalette.subtleText
     root.addSubview(subtitleLabel)
 
+    if LibraryTheme.current.isGlass {
+      tabGlass.material = .hudWindow
+      tabGlass.blendingMode = .behindWindow
+      tabGlass.state = .active
+      tabGlass.wantsLayer = true
+      tabGlass.layer?.cornerRadius = LibraryTokens.radii.control + 2
+      tabGlass.layer?.cornerCurve = .continuous
+      tabGlass.layer?.masksToBounds = true
+      root.addSubview(tabGlass)
+    }
     root.addSubview(tabBar)
     tabBar.setAccessibilityElement(true)
     tabBar.setAccessibilityRole(.tabGroup)
@@ -599,6 +613,7 @@ final class OrbitSettingsViewController: NSViewController {
       titleLabel.isHidden = true
       subtitleLabel.isHidden = true
       tabBar.isHidden = true
+      tabGlass.isHidden = true
     }
     refresh()
   }
@@ -748,6 +763,7 @@ final class OrbitSettingsViewController: NSViewController {
       openInWindowButton.frame = NSRect(x: barW - bw - 4, y: 4, width: bw, height: 28)
     }
     tabBar.frame = NSRect(x: 0, y: tabBarY, width: barW, height: tabBarH)
+    tabGlass.frame = tabBar.frame
 
     if animatedPill && hasPositionedTabPill && !OrbitMotion.reduceMotion {
       NSAnimationContext.runAnimationGroup { ctx in
