@@ -5,11 +5,26 @@ import KeyboardShortcuts
 import UniformTypeIdentifiers
 
 @MainActor
-final class SettingsWindow: NSObject, NSWindowDelegate {
-  private var window: NSWindow?
+final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
+  private(set) var window: NSWindow?
+  private weak var controller: OrbitSettingsViewController?
+  private static let toolbarID = NSToolbar.Identifier("OrbitSettingsToolbar")
+  private static func itemID(_ tab: OrbitSettingsViewController.Tab) -> NSToolbarItem.Identifier {
+    NSToolbarItem.Identifier("orbit.settings.\(tab.title.lowercased())")
+  }
+  private static func tab(for id: NSToolbarItem.Identifier) -> OrbitSettingsViewController.Tab? {
+    OrbitSettingsViewController.Tab.allCases.first { itemID($0) == id }
+  }
   private var designObserver: NSObjectProtocol?
 
   func show(settings: AppSettings) {
+    prepareWindow(settings: settings)
+    NSApp.activate()
+    window?.makeKeyAndOrderFront(nil)
+  }
+
+  /// Builds the window without ordering it in, so probes can inspect it offscreen.
+  func prepareWindow(settings: AppSettings) {
     if designObserver == nil {
       designObserver = NotificationCenter.default.addObserver(
         forName: LibraryDesign.didChangeNotification, object: nil, queue: .main
@@ -19,18 +34,19 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
           let size = window.contentLayoutRect.size
           window.appearance = LibraryTheme.current.appearance
           window.backgroundColor = LibraryPalette.canvas
-          window.contentViewController = Self.makeController(settings: settings)
+          window.contentViewController = self.makeController(settings: settings)
           window.setContentSize(size)
+          self.syncToolbar()
         }
       }
     }
     settings.refreshRuleStatuses()
     settings.refreshLoginPreference()
     if window == nil {
-      let vc = Self.makeController(settings: settings)
+      let vc = makeController(settings: settings)
       let window = OrbitCueWindow(
         contentRect: NSRect(x: 0, y: 0, width: 640, height: 560),
-        styleMask: [.titled, .closable, .resizable],
+        styleMask: [.titled, .closable, .miniaturizable, .resizable],
         backing: .buffered,
         defer: false
       )
@@ -41,21 +57,68 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
       window.isReleasedWhenClosed = false
       window.delegate = self
       window.contentViewController = vc
+      let toolbar = NSToolbar(identifier: Self.toolbarID)
+      toolbar.delegate = self
+      toolbar.displayMode = .iconAndLabel
+      toolbar.allowsUserCustomization = false
+      toolbar.autosavesConfiguration = false
+      window.toolbarStyle = .preference
+      window.toolbar = toolbar
       window.center()
       self.window = window
+      syncToolbar()
     }
-    NSApp.activate()
-    window?.makeKeyAndOrderFront(nil)
   }
 
-  private static func makeController(settings: AppSettings) -> OrbitSettingsViewController {
-    OrbitSettingsViewController(settings: settings, onRevealFolder: { url in
+  private func makeController(settings: AppSettings) -> OrbitSettingsViewController {
+    let vc = OrbitSettingsViewController(settings: settings, onRevealFolder: { url in
       if FileManager.default.fileExists(atPath: url.path) {
         NSWorkspace.shared.activateFileViewerSelecting([url])
       } else {
         NSWorkspace.shared.open(url.deletingLastPathComponent())
       }
     })
+    vc.usesWindowToolbar = true
+    vc.onTabChange = { [weak self] _ in self?.syncToolbar() }
+    controller = vc
+    return vc
+  }
+
+  /// Keeps the toolbar selection and the window title on the current section.
+  private func syncToolbar() {
+    let tab = OrbitSettingsViewController.lastSelectedTab
+    window?.toolbar?.selectedItemIdentifier = Self.itemID(tab)
+    window?.title = tab.title
+  }
+
+  @objc private func toolbarItemPressed(_ sender: NSToolbarItem) {
+    guard let tab = Self.tab(for: sender.itemIdentifier) else { return }
+    controller?.select(tab)
+  }
+
+  func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+    OrbitSettingsViewController.Tab.allCases.map(Self.itemID)
+  }
+  func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+    [.flexibleSpace] + OrbitSettingsViewController.Tab.allCases.map(Self.itemID) + [.flexibleSpace]
+  }
+  func toolbarSelectableItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+    OrbitSettingsViewController.Tab.allCases.map(Self.itemID)
+  }
+  func toolbar(
+    _ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+    willBeInsertedIntoToolbar flag: Bool
+  ) -> NSToolbarItem? {
+    guard let tab = Self.tab(for: itemIdentifier) else { return nil }
+    let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+    item.label = tab.title
+    item.paletteLabel = tab.title
+    item.toolTip = tab.title
+    item.image = NSImage(systemSymbolName: tab.symbol, accessibilityDescription: tab.title)
+    item.target = self
+    item.action = #selector(toolbarItemPressed(_:))
+    item.isBordered = true
+    return item
   }
 
   func windowWillClose(_ notification: Notification) {
@@ -109,7 +172,22 @@ final class OrbitSettingsViewController: NSViewController {
 
   private final class FlippedView: NSView {
     override var isFlipped: Bool { true }
+    var onCommandNumber: ((Int) -> Bool)?
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+      let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+      if flags == .command, let n = Int(event.charactersIgnoringModifiers ?? ""), onCommandNumber?(n) == true {
+        return true
+      }
+      return super.performKeyEquivalent(with: event)
+    }
   }
+
+  /// True in the standalone window, where an `NSToolbar` replaces the title and the tab bar.
+  /// The Library's embedded Settings keeps its own header and tab bar.
+  var usesWindowToolbar = false
+  var onTabChange: ((Tab) -> Void)?
+
+  func select(_ tab: Tab) { selectTab(tab) }
 
   private final class LayerCardView: NSView {
     private let fillColor: NSColor
@@ -398,6 +476,13 @@ final class OrbitSettingsViewController: NSViewController {
 
   override func loadView() {
     let root = FlippedView(frame: NSRect(x: 0, y: 0, width: 820, height: 640))
+    if usesWindowToolbar {
+      root.onCommandNumber = { [weak self] n in
+        guard let self, let tab = Tab(rawValue: n - 1) else { return false }
+        self.selectTab(tab)
+        return true
+      }
+    }
     root.wantsLayer = true
     root.layerContentsRedrawPolicy = .never
     view = root
@@ -448,6 +533,11 @@ final class OrbitSettingsViewController: NSViewController {
       self, selector: #selector(captureStatusDidChange(_:)),
       name: AppSettings.captureStatusDidChange, object: nil
     )
+    if usesWindowToolbar {
+      titleLabel.isHidden = true
+      subtitleLabel.isHidden = true
+      tabBar.isHidden = true
+    }
     refresh()
   }
 
@@ -533,6 +623,7 @@ final class OrbitSettingsViewController: NSViewController {
     guard selectedTab != tab else { return }
     let direction: CGFloat = tab.rawValue > selectedTab.rawValue ? 10 : -10
     selectedTab = tab
+    onTabChange?(tab)
     updateTabStyles()
     layoutChrome(animatedPill: true)
     rebuildTabContent()
@@ -570,6 +661,10 @@ final class OrbitSettingsViewController: NSViewController {
     titleLabel.frame = NSRect(x: 0, y: 0, width: w, height: 30)
     subtitleLabel.frame = NSRect(x: 0, y: 33, width: w, height: 18)
 
+    if usesWindowToolbar {
+      scrollView.frame = NSRect(x: 0, y: 8, width: w, height: max(0, h - 8))
+      return
+    }
     let tabBarY: CGFloat = 64
     let tabBarH: CGFloat = 36
     var tx: CGFloat = 4
