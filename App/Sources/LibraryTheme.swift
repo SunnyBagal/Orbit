@@ -150,25 +150,22 @@ struct LibraryTheme: @unchecked Sendable {
   // Use the quieter reading surface behind the inspector, away from the scrolling list.
   var previewSurface: NSColor { colors.settingsCard }
 
-  /// A feed row's category symbol; its tile is the same ink at 10%. Resolved in this design's own
-  /// appearance, so the system tints don't follow whatever appearance is current.
+  /// Full-strength category hues, with darker counterparts for the daylight design.
   func categoryInk(_ category: LibraryCategory) -> NSColor {
-    let tint: NSColor = switch category {
-    case .links: .systemTeal
-    case .files: .systemOrange
-    case .code: .systemPurple
-    case .notes: .systemBlue
-    case .snippets: colors.accent
-    case .images: colors.subtleText
+    // Increase Contrast raises the selected fill to 20%; retain legibility on that tile.
+    let stronger = !isLight && colors.selectedFill.alphaComponent >= 0.20
+    let hex: UInt32 = switch category {
+    case .links: isLight ? 0x007184 : 0x5AD2E6
+    case .files: isLight ? 0xA14200 : 0xFFA25C
+    case .code: isLight ? 0x6530A5 : (stronger ? 0xC6A4FF : 0xB88CFF)
+    case .notes: isLight ? 0x0050B5 : (stronger ? 0x80B8FF : 0x64A8FF)
+    case .snippets: isLight ? 0x8F370D : 0xF2C489
+    case .images: isLight ? 0x286B2D : 0x8FD18A
     }
-    var ink = colors.primaryText
-    appearance?.performAsCurrentDrawingAppearance {
-      ink = tint.usingColorSpace(.sRGB)?.blended(withFraction: 0.48, of: colors.primaryText) ?? ink
-    }
-    return ink
+    return Self.rgb(hex)
   }
 
-  static let categoryTileAlpha: CGFloat = 0.10
+  static let categoryTileAlpha: CGFloat = 0.18
 
   var appearance: NSAppearance? { NSAppearance(named: isLight ? .aqua : .darkAqua) }
   var scrollerKnobStyle: NSScroller.KnobStyle { isLight ? .dark : .light }
