@@ -644,26 +644,116 @@ public final class ClipStore: @unchecked Sendable {
   /// Newest first, keyset-paged; matching pins in their own section (first page only, in
   /// pin order). An empty query matches everything. See `SearchIndex` for the paths.
   public func search(_ query: String, in panel: Panel, after cursor: PageCursor? = nil, limit: Int = 50) throws -> SearchPage {
-    let (from, condition, filterArguments) = SearchIndex.Filter(query).clauses
+    let filter = SearchIndex.Filter(query)
     return try db.read { db in
-      var pins: [ItemSummary] = []
+      let pins: [ItemSummary]
       if cursor == nil {
-        let rows = try Row.fetchAll(db, sql: """
-          SELECT item.* FROM \(from) WHERE \(condition) AND item.panel = ? AND item.pinOrder IS NOT NULL
-          ORDER BY item.pinOrder LIMIT ?
-          """, arguments: filterArguments + [panel.rawValue, SearchIndex.pinLimit])
-        pins = try rows.map { ItemSummary(row: $0, representationTypes: try Self.types(db, $0["id"])) }
+        // Pins are always a small bounded set; drive from the partial `item_pins` index
+        // instead of scanning tens of thousands of unpinned FTS matches.
+        let hasPins = try Bool.fetchOne(
+          db,
+          sql: "SELECT EXISTS(SELECT 1 FROM item INDEXED BY item_pins WHERE panel = ? AND pinOrder IS NOT NULL)",
+          arguments: [panel.rawValue]
+        ) ?? false
+        if hasPins {
+          let pinRows: [Row]
+          switch filter {
+          case .all:
+            pinRows = try Row.fetchAll(db, sql: """
+              SELECT item.* FROM item INDEXED BY item_pins
+              WHERE item.panel = ? AND item.pinOrder IS NOT NULL
+              ORDER BY item.pinOrder LIMIT ?
+              """, arguments: [panel.rawValue, SearchIndex.pinLimit])
+          case .preview(let pattern):
+            pinRows = try Row.fetchAll(db, sql: """
+              SELECT item.* FROM item INDEXED BY item_pins
+              CROSS JOIN item_search s ON s.itemId = item.id
+              WHERE item.panel = ? AND item.pinOrder IS NOT NULL AND s.foldedPreview LIKE ? ESCAPE '\\'
+              ORDER BY item.pinOrder LIMIT ?
+              """, arguments: [panel.rawValue, pattern, SearchIndex.pinLimit])
+          case .fts(let phrase, let folded):
+            pinRows = try Row.fetchAll(db, sql: """
+              SELECT item.* FROM item INDEXED BY item_pins
+              CROSS JOIN item_search s ON s.itemId = item.id
+              WHERE item.panel = ? AND item.pinOrder IS NOT NULL
+                AND (instr(s.foldedPreview, ?) > 0
+                     OR EXISTS (SELECT 1 FROM item_fts WHERE item_fts.rowid = s.ftsRowid AND item_fts MATCH ?))
+              ORDER BY item.pinOrder LIMIT ?
+              """, arguments: [panel.rawValue, folded, phrase, SearchIndex.pinLimit])
+          }
+          pins = try pinRows.map { ItemSummary(row: $0, representationTypes: try Self.types(db, $0["id"])) }
+        } else {
+          pins = []
+        }
+      } else {
+        pins = []
       }
-      var sql = "SELECT item.* FROM \(from) WHERE \(condition) AND item.panel = ? AND item.pinOrder IS NULL"
-      var arguments = filterArguments + [panel.rawValue]
-      if let cursor {
-        sql += " AND (item.lastCopiedAt < ? OR (item.lastCopiedAt = ? AND item.id < ?))"
-        let t = cursor.lastCopiedAt.timeIntervalSince1970
-        arguments += [t, t, cursor.id.rawValue]
+
+      let rows: [Row]
+      switch filter {
+      case .all, .preview:
+        let (from, condition, filterArguments) = filter.clauses
+        var sql = "SELECT item.* FROM \(from) WHERE \(condition) AND item.panel = ? AND item.pinOrder IS NULL"
+        var arguments = filterArguments + [panel.rawValue]
+        if let cursor {
+          sql += " AND (item.lastCopiedAt < ? OR (item.lastCopiedAt = ? AND item.id < ?))"
+          let t = cursor.lastCopiedAt.timeIntervalSince1970
+          arguments += [t, t, cursor.id.rawValue]
+        }
+        sql += " ORDER BY item.lastCopiedAt DESC, item.id DESC LIMIT ?"
+        arguments += [limit + 1]
+        rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
+
+      case .fts(let phrase, let folded):
+        // Probe whether the FTS term is selective (<= 2,000 hits) or high-frequency (> 2,000 hits).
+        // For rare terms, driving from FTS5 avoids scanning `item`; for common terms (or tiny panels),
+        // walking `item_page` newest-first with a preview short-circuit avoids sorting 100k FTS hits.
+        let probeLimit = 2_000
+        let probeCount = try Int.fetchOne(
+          db,
+          sql: "SELECT COUNT(*) FROM (SELECT rowid FROM item_fts WHERE item_fts MATCH ? LIMIT ?)",
+          arguments: [phrase, probeLimit + 1]
+        ) ?? 0
+        if probeCount == 0 {
+          rows = []
+        } else if probeCount > probeLimit {
+          var sql = """
+            SELECT item.* FROM item INDEXED BY item_page
+            CROSS JOIN item_search s ON s.itemId = item.id
+            WHERE item.panel = ? AND item.pinOrder IS NULL
+            """
+          var arguments: StatementArguments = [panel.rawValue]
+          if let cursor {
+            sql += " AND (item.lastCopiedAt < ? OR (item.lastCopiedAt = ? AND item.id < ?))"
+            let t = cursor.lastCopiedAt.timeIntervalSince1970
+            arguments += [t, t, cursor.id.rawValue]
+          }
+          sql += """
+             AND (instr(s.foldedPreview, ?) > 0
+                  OR EXISTS (SELECT 1 FROM item_fts WHERE item_fts.rowid = s.ftsRowid AND item_fts MATCH ?))
+            ORDER BY item.lastCopiedAt DESC, item.id DESC LIMIT ?
+            """
+          arguments += [folded, phrase, limit + 1]
+          rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
+        } else {
+          var sql = """
+            SELECT item.* FROM item_fts
+            CROSS JOIN item_search s ON s.ftsRowid = item_fts.rowid
+            CROSS JOIN item ON item.id = s.itemId
+            WHERE item_fts MATCH ? AND item.panel = ? AND item.pinOrder IS NULL
+            """
+          var arguments: StatementArguments = [phrase, panel.rawValue]
+          if let cursor {
+            sql += " AND (item.lastCopiedAt < ? OR (item.lastCopiedAt = ? AND item.id < ?))"
+            let t = cursor.lastCopiedAt.timeIntervalSince1970
+            arguments += [t, t, cursor.id.rawValue]
+          }
+          sql += " ORDER BY item.lastCopiedAt DESC, item.id DESC LIMIT ?"
+          arguments += [limit + 1]
+          rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
+        }
       }
-      sql += " ORDER BY item.lastCopiedAt DESC, item.id DESC LIMIT ?"
-      arguments += [limit + 1]
-      let rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
+
       let items = try rows.prefix(limit).map { ItemSummary(row: $0, representationTypes: try Self.types(db, $0["id"])) }
       let next = rows.count > limit ? items.last.map { PageCursor(lastCopiedAt: $0.lastCopiedAt, id: $0.id) } : nil
       return SearchPage(pins: pins, unpinned: Page(items: items, next: next))
