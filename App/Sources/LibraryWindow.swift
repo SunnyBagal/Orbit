@@ -143,6 +143,9 @@ enum OrbitMotion {
     timing: CAMediaTimingFunction = easeOut
   ) {
     guard let layer else { return }
+    // Read the on-screen value first, then drop the in-flight animation so the new one replaces it.
+    let current = (layer.presentation()?.transform) ?? layer.transform
+    layer.removeAnimation(forKey: "orbit.scale")
     let target = reduceMotion ? CATransform3DIdentity : centeredScaleTransform(for: layer.bounds, scale: scale)
     if reduceMotion {
       CATransaction.begin()
@@ -151,7 +154,6 @@ enum OrbitMotion {
       CATransaction.commit()
       return
     }
-    let current = (layer.presentation()?.transform) ?? layer.transform
     let anim = CABasicAnimation(keyPath: "transform")
     anim.fromValue = NSValue(caTransform3D: current)
     anim.toValue = NSValue(caTransform3D: target)
@@ -173,6 +175,7 @@ enum OrbitMotion {
     timing: CAMediaTimingFunction = easeSmoothOut
   ) {
     guard let layer else { return }
+    for key in ["orbit.enter.opacity", "orbit.enter.transform"] { layer.removeAnimation(forKey: key) }
     let opacity = CABasicAnimation(keyPath: "opacity")
     opacity.fromValue = fromOpacity
     opacity.toValue = layer.opacity
@@ -3940,8 +3943,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     if let targetFrame = activeRect {
       sidebarActivePill.isHidden = false
       let shouldGlide = animatedPill && !OrbitMotion.reduceMotion && lastSidebarPillFrame != nil && lastSidebarPillFrame != targetFrame
-      if shouldGlide, let fromFrame = lastSidebarPillFrame {
-        sidebarActivePill.frame = fromFrame
+      if shouldGlide {
+        // No write to the previous target first: a glide already in flight carries on from where
+        // the pill is on screen instead of jumping back.
         NSAnimationContext.runAnimationGroup { ctx in
           ctx.duration = 0.22
           ctx.timingFunction = OrbitMotion.easeSmoothOut
