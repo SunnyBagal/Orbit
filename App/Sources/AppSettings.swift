@@ -185,6 +185,14 @@ final class AppSettings {
     values.ignoredApps = SettingsValidation.mergeIgnoredApps(existing: values.ignoredApps, adding: bundleIDs)
   }
 
+  func librarySectionCollapsed(_ section: String) -> Bool {
+    defaults.bool(forKey: "OrbitLibraryCollapsed." + section)
+  }
+
+  func setLibrarySectionCollapsed(_ collapsed: Bool, section: String) {
+    defaults.set(collapsed, forKey: "OrbitLibraryCollapsed." + section)
+  }
+
   var initialStoreSettings: Settings { stored.storeSettings }
 
   init(defaults: UserDefaults = .standard, shortcutName: KeyboardShortcuts.Name = Hotkey.name) {

@@ -26,11 +26,11 @@ public enum LibraryCategory: String, CaseIterable, Codable, Sendable, Identifiab
 
   public var symbolName: String {
     switch self {
-    case .links: "link"
-    case .code: "chevron.left.forwardslash.chevron.right"
-    case .notes: "doc.text"
-    case .snippets: "text.quote"
-    case .files: "folder"
+    case .links: "globe"
+    case .code: "terminal"
+    case .notes: "text.alignleft"
+    case .snippets: "text.bubble"
+    case .files: "doc"
     case .images: "photo"
     }
   }
