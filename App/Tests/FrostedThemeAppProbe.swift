@@ -94,11 +94,16 @@ enum FrostedThemeAppProbe {
       let sidebar = over(c.sidebar, canvas)
       let surface = over(c.surface, lift)
       let card = over(c.settingsCard, lift)
-      let grounds: [(String, SRGBColor)] = [
-        ("canvas", lift), ("surface", surface), ("surface footer", over(c.surfaceFooter, surface)),
+      // Over glass no text sits on the bare tint (the window background, gaps and edges): every
+      // surface that carries text has its own plate, checked below. Opaque designs keep the canvas.
+      let bareCanvas: [(String, SRGBColor)] = theme.isGlass ? [] : [("canvas", lift)]
+      let grounds: [(String, SRGBColor)] = bareCanvas + [
+        ("surface", surface), ("surface footer", over(c.surfaceFooter, surface)),
         ("selected row", over(c.selectedFill, surface)), ("hovered row", over(c.hoverFill, surface)),
         ("control", over(c.controlFill, surface)), ("control hover", over(c.controlFillHover, surface)),
         ("search field", over(c.inputFill, lift)), ("settings card", card), ("floating toast", over(c.floating, surface)),
+        // The Library header sits on a plate of the surface layer; the preview's text sheet on the preview card.
+        ("header plate", surface), ("preview text sheet", over(c.surfaceFooter, card)),
       ]
       for (name, ground) in grounds {
         text("primary text", c.primaryText, ground, name + at)
