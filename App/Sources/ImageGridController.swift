@@ -283,7 +283,7 @@ final class ImageGridItem: NSCollectionViewItem {
 
 @MainActor
 final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollectionViewDelegate {
-  let collectionView = ImageHistoryCollectionView()
+  private(set) var collectionView = ImageHistoryCollectionView()
   let scrollView = NSScrollView()
   private let layout = ImageGridLayout()
   private let emptyLabel = NSTextField(labelWithString: "No images")
@@ -301,6 +301,8 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
   /// Empty-state message currently visible in the images panel, or `nil` when hidden.
   var emptyStateText: String? { emptyLabel.isHidden ? nil : emptyLabel.stringValue }
   var onHoverItem: ((ItemID?, Bool) -> Void)?
+  /// Fires after the idle eviction timer clears thumbnails and recycled tiles while closed.
+  var onIdleEviction: (() -> Void)?
 
   private enum ThumbnailDecodeResult: Sendable {
     case decoded(CGImage)
@@ -326,24 +328,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     history = HistoryPanelRows(store: store, panel: .images)
     super.init()
     thumbnails.totalCostLimit = 20 * 1_024 * 1_024
-    collectionView.collectionViewLayout = layout
-    collectionView.dataSource = self
-    collectionView.delegate = self
-    collectionView.onHoverTile = { [weak self] hit, selects in
-      guard let self, !applyingSnapshot else { return }
-      if selects, let hit, selectedIndex != hit.path.item || selectedItemID != hit.id {
-        selectedIndex = hit.path.item
-        selectedItemID = hit.id
-        showSelection()
-      }
-      onHoverItem?(hit?.id, selects)
-    }
-    collectionView.isSelectable = true
-    collectionView.allowsMultipleSelection = false
-    collectionView.backgroundColors = [.clear]
-    collectionView.autoresizingMask = [.width]
-    collectionView.register(ImageGridItem.self, forItemWithIdentifier: ImageGridItem.identifier)
-    collectionView.register(ImageGridHeading.self, forItemWithIdentifier: ImageGridHeading.identifier)
+    configureCollectionView(collectionView)
     scrollView.documentView = collectionView
     scrollView.drawsBackground = false
     scrollView.hasVerticalScroller = true
@@ -481,12 +466,55 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     selectedItemID = nil
     emptyLabel.isHidden = true
     collectionView.reloadData()
+    collectionView.layoutSubtreeIfNeeded()
     evictionTimer?.invalidate()
     let timer = Timer(timeInterval: thumbnailEvictionDelay, repeats: false) { [weak self] _ in
-      MainActor.assumeIsolated { self?.clearThumbnails() }
+      MainActor.assumeIsolated { self?.evictIdleResources() }
     }
     RunLoop.main.add(timer, forMode: .common)
     evictionTimer = timer
+  }
+
+  private func configureCollectionView(_ view: ImageHistoryCollectionView) {
+    view.collectionViewLayout = layout
+    view.dataSource = self
+    view.delegate = self
+    view.onHoverTile = { [weak self] hit, selects in
+      guard let self, !applyingSnapshot else { return }
+      if selects, let hit, selectedIndex != hit.path.item || selectedItemID != hit.id {
+        selectedIndex = hit.path.item
+        selectedItemID = hit.id
+        showSelection()
+      }
+      onHoverItem?(hit?.id, selects)
+    }
+    view.isSelectable = true
+    view.allowsMultipleSelection = false
+    view.backgroundColors = [.clear]
+    view.autoresizingMask = [.width]
+    view.register(ImageGridItem.self, forItemWithIdentifier: ImageGridItem.identifier)
+    view.register(ImageGridHeading.self, forItemWithIdentifier: ImageGridHeading.identifier)
+  }
+
+  /// Drops the thumbnail cache, and while closed replaces the idle collection view so
+  /// AppKit's internal reuse pool releases all recycled `ImageGridItem` views.
+  private func evictIdleResources() {
+    clearThumbnails()
+    if !showing {
+      let old = collectionView
+      let fresh = ImageHistoryCollectionView(frame: NSRect(origin: .zero, size: scrollView.contentSize))
+      fresh.onActivate = old.onActivate
+      fresh.onContextMenu = old.onContextMenu
+      old.onActivate = nil
+      old.onContextMenu = nil
+      old.onHoverTile = nil
+      old.dataSource = nil
+      old.delegate = nil
+      configureCollectionView(fresh)
+      collectionView = fresh
+      scrollView.documentView = fresh
+    }
+    onIdleEviction?()
   }
 
   func handleMemoryPressure() {

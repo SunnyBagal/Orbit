@@ -1,5 +1,6 @@
 import AppKit
 import ClipCore
+import Darwin
 import ImageIO
 import QuartzCore
 import UniformTypeIdentifiers
@@ -492,6 +493,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     viewController = nil
     model = nil
     window = nil
+    DispatchQueue.main.async {
+      CATransaction.flush()
+      malloc_zone_pressure_relief(nil, 0)
+    }
   }
 
   static func defaultWindowSize(for visibleFrame: NSRect? = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame) -> NSSize {
