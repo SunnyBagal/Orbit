@@ -18,4 +18,24 @@ struct BugSweepRegressionTests {
       }
     }
   }
+
+  @Test("T75-02: Common prose prefixes remain snippets while SQL and shell commands remain code")
+  func proseCategories() throws {
+    let store = try freshStore()
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let clock = Clock()
+    let cases: [(String, LibraryCategory)] = [
+      ("For the record", .snippets), ("If you need help", .snippets),
+      ("Go to the meeting", .snippets), ("With the team", .snippets),
+      ("Let me know", .snippets), ("Make a reminder", .snippets),
+      ("Select the file", .snippets), ("Return the book", .snippets),
+      ("SELECT COUNT(*) FROM samples;", .code), ("git status --short", .code),
+      ("for value in values { print(value) }", .code),
+    ]
+    for (text, expected) in cases {
+      let id = try #require(try store.copyText(text, clock: clock).itemID)
+      let classified = LibraryCategory.classify(try store.summary(id)) == expected
+      #expect(classified)
+    }
+  }
 }
