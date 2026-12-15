@@ -10,6 +10,10 @@ public enum StorageFailure: String, Error, Equatable, Sendable, CaseIterable {
 
   /// Classifies SQLite, POSIX and Cocoa errors, looking through wrapped errors.
   public init(_ error: any Error) {
+    if let rewrite = error as? ClearSearchRewriteFailure {
+      self = rewrite.failure
+      return
+    }
     if let failure = error as? StorageFailure {
       self = failure
       return
