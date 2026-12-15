@@ -528,12 +528,12 @@ final class OrbitSettingsViewController: NSViewController {
 
   override func loadView() {
     let root = FlippedView(frame: NSRect(x: 0, y: 0, width: 820, height: 640))
-    if usesWindowToolbar {
-      root.onCommandNumber = { [weak self] n in
-        guard let self, let tab = Tab(rawValue: n - 1) else { return false }
-        self.selectTab(tab)
-        return true
-      }
+    // ⌘1…⌘5 pick a section here and in the toolbar window; the Library's page answers only while
+    // Settings is the section shown.
+    root.onCommandNumber = { [weak self] n in
+      guard let self, !self.view.isHidden, let tab = Tab(rawValue: n - 1) else { return false }
+      self.selectTab(tab)
+      return true
     }
     root.wantsLayer = true
     root.layerContentsRedrawPolicy = .never
