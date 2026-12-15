@@ -564,6 +564,13 @@ final class OrbitSettingsViewController: NSViewController {
   }
 
   @objc private func appDidBecomeActive(_ notification: Notification) {
+    let previousLogin = settings.values.launchAtLogin
+    let previousNotice = settings.loginNotice
+    settings.refreshLoginPreference()
+    if selectedTab == .general,
+       settings.values.launchAtLogin != previousLogin || settings.loginNotice != previousNotice {
+      rebuildTabContent()
+    }
     refreshDirectPasteStatus()
     refreshCaptureStatus()
   }
