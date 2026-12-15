@@ -41,6 +41,7 @@ enum ImageProcessor {
     let options = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCache: false,
       kCGImageSourceThumbnailMaxPixelSize: 256,
     ] as CFDictionary
     guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
