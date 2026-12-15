@@ -196,6 +196,33 @@ enum OrbitMotion {
     layer.add(move, forKey: "orbit.enter.transform")
   }
 
+  /// Feed-row stagger: opacity + a small rise, one row `index` steps after the first.
+  /// Interruptible (replaces its own keys) and a no-op under Reduce Motion.
+  static let staggerRise: CGFloat = 8
+  static let staggerStep: CFTimeInterval = 0.03
+  static let staggerDuration: CFTimeInterval = 0.18
+  static let staggerMaxBurst = 6
+
+  static func animateStagger(_ layer: CALayer?, index: Int) {
+    guard let layer, !reduceMotion else { return }
+    for key in ["orbit.enter.opacity", "orbit.enter.transform"] { layer.removeAnimation(forKey: key) }
+    let begin = CACurrentMediaTime() + staggerStep * Double(index)
+    let opacity = CABasicAnimation(keyPath: "opacity")
+    opacity.fromValue = 0
+    opacity.toValue = layer.opacity
+    let move = CABasicAnimation(keyPath: "transform")
+    // The row's layer is flipped (+y is down), so a positive offset starts below and rises.
+    move.fromValue = NSValue(caTransform3D: CATransform3DMakeTranslation(0, staggerRise, 0))
+    move.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+    for (anim, key) in [(opacity, "orbit.enter.opacity"), (move, "orbit.enter.transform")] {
+      anim.duration = staggerDuration
+      anim.beginTime = begin
+      anim.fillMode = .backwards
+      anim.timingFunction = easeSmoothOut
+      layer.add(anim, forKey: key)
+    }
+  }
+
   static func headingAttributed(_ text: String, size: CGFloat, weight: NSFont.Weight = .semibold) -> NSAttributedString {
     NSAttributedString(
       string: text,
@@ -565,6 +592,8 @@ final class LibraryViewModel {
   var query = ""
   var items: [ItemSummary] = []
   var nextCursor: PageCursor?
+  /// Rows the last `loadMore` added; the feed staggers them in once, then clears this.
+  var appendedByLoadMore: Set<ItemID> = []
   var stats: LibraryStats?
   var selectedID: ItemID?
   var selectedTextPreview: String?
@@ -872,6 +901,7 @@ final class LibraryViewModel {
         let existing = Set(items.map(\.id))
         let appended = loaded.items.filter { !existing.contains($0.id) }
         items.append(contentsOf: appended)
+        appendedByLoadMore = Set(appended.map(\.id))
         nextCursor = loaded.next
         resolveApps(for: appended.compactMap(\.sourceApp))
       }
@@ -3177,6 +3207,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private var spinnerDelayTask: Task<Void, Never>?
   private var coldLoadingTask: Task<Void, Never>?
   private var coldLoadingShown = false
+  /// Rows already shown (or deliberately not staggered). Only rows outside it stagger in.
+  private var staggerSeen: Set<ItemID> = []
   private var previewSpinnerRunning = false
   // Details (Finder column-view style): name, kind line, Information rows, quiet actions.
   private let previewDetails = FlippedLayerView()
@@ -3378,6 +3410,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     windowObservers.append(center.addObserver(forName: NSView.boundsDidChangeNotification, object: sidebarScroll.contentView, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.refreshSidebarHover() }
     })
+    windowObservers.append(center.addObserver(forName: NSView.boundsDidChangeNotification, object: feedScroll.contentView, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.staggerNewlyVisibleRows() }
+    })
     windowObservers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.refreshSidebarHover() }
     })
@@ -3436,6 +3471,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       owner: sidebarPointer, userInfo: nil
     ))
     sidebarScroll.contentView.postsBoundsChangedNotifications = true
+    feedScroll.contentView.postsBoundsChangedNotifications = true
   }
 
   // MARK: Sidebar hover
@@ -4104,10 +4140,49 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     feedScroll.isHidden = showEmpty
     if isEmpty { syncFeedEmptyState() }
     feedTable.reloadData()
+    markFeedRowsSeen()
     hoveredRowIndex = nil
     isRefreshingHoverAfterReload = true
     feedTable.refreshHover(atWindowPoint: pointerInWindow())
     isRefreshingHoverAfterReload = false
+  }
+
+  // MARK: Feed stagger
+
+  private func feedVisibleItems() -> [(row: Int, id: ItemID)] {
+    let range = feedTable.rows(in: feedTable.visibleRect)
+    guard range.length > 0 else { return [] }
+    return (range.location..<(range.location + range.length)).compactMap { row in
+      guard row < feedRows.count, case .item(let item) = feedRows[row] else { return nil }
+      return (row, item.id)
+    }
+  }
+
+  /// After a reload (first page, search, scope change, refresh) what is on screen just appears.
+  /// Rows added by `loadMore` stay unseen so they stagger in; rows below the fold stagger in
+  /// when they are first scrolled into view.
+  private func markFeedRowsSeen() {
+    feedScroll.layoutSubtreeIfNeeded()  // settle any scroll clamp from a shorter list before sampling
+    let appended = model.appendedByLoadMore
+    let current = Set(model.items.map(\.id))
+    staggerSeen.formIntersection(current)
+    for entry in feedVisibleItems() where !appended.contains(entry.id) { staggerSeen.insert(entry.id) }
+    if !appended.isEmpty {
+      // Layout of the new rows happens on the next turn; animate them once their views exist.
+      Task { @MainActor [weak self] in self?.staggerNewlyVisibleRows() }
+    }
+  }
+
+  private func staggerNewlyVisibleRows() {
+    model.appendedByLoadMore = []
+    var burst = 0
+    for entry in feedVisibleItems() where !staggerSeen.contains(entry.id) {
+      staggerSeen.insert(entry.id)
+      guard burst < OrbitMotion.staggerMaxBurst,
+            let cell = feedTable.view(atColumn: 0, row: entry.row, makeIfNecessary: true) else { continue }
+      OrbitMotion.animateStagger(cell.layer, index: burst)
+      burst += 1
+    }
   }
 
   private func scheduleColdLoadingNotice() {
@@ -4840,6 +4915,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         selected: model.selectedID == item.id,
         hovered: hoveredRowIndex == row
       )
+      for key in ["orbit.enter.opacity", "orbit.enter.transform"] { cell.layer?.removeAnimation(forKey: key) }
       cell.onCopy = { [weak self] copied in self?.model.copy(item, onCopied: copied) }
       cell.onMoreMenu = { [weak self] anchor in
         guard let self else { return }
