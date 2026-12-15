@@ -22,6 +22,7 @@ enum BugSweepRegressionAppProbe {
       ("T75-06-wake-pause", independentWakeReasons),
       ("T78-01-settings-number", settingsNumericField),
       ("T78-02-library-page-keys", libraryPageKeyboard),
+      ("T78-03-login-stale", loginPreferenceRefresh),
     ]
     for (name, check) in checks {
       do {
@@ -250,5 +251,79 @@ enum BugSweepRegressionAppProbe {
     guard let selected = model.selectedID else { throw Failure() }
     try require(!firstPageIDs.contains(selected))
     try require(!window.isVisible)
+  }
+
+  static func loginPreferenceRefresh() async throws {
+    let suite = "orbit-t89-login-\(UUID())"
+    guard let defaults = UserDefaults(suiteName: suite) else { throw Failure() }
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let shortcutName = KeyboardShortcuts.Name(suite)
+    defer { KeyboardShortcuts.reset(shortcutName) }
+
+    var currentStatus: SMAppService.Status = .notRegistered
+    let settings = AppSettings(defaults: defaults, shortcutName: shortcutName, loginStatus: { currentStatus })
+    OrbitSettingsViewController.lastSelectedTab = .general
+    let controller = OrbitSettingsViewController(
+      settings: settings,
+      onRevealFolder: { _ in },
+      directPaste: DirectPasteAccess(isTrusted: { false }, openSettings: { _ in })
+    )
+    let window = NSWindow(
+      contentRect: NSRect(x: -10000, y: -10000, width: 640, height: 640),
+      styleMask: [.borderless], backing: .buffered, defer: false
+    )
+    window.isReleasedWhenClosed = false
+    window.contentViewController = controller
+    window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+    defer {
+      window.contentViewController = nil
+      window.contentView = nil
+    }
+    controller.view.layoutSubtreeIfNeeded()
+    try require(!window.isVisible)
+
+    func recorder() -> KeyboardShortcuts.RecorderCocoa? {
+      findViews(KeyboardShortcuts.RecorderCocoa.self, in: controller.view).first
+    }
+    func loginSwitch() -> NSSwitch? {
+      findViews(NSSwitch.self, in: controller.view).first { $0.accessibilityLabel() == "Launch at login" }
+    }
+    func postActive() {
+      NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+    }
+
+    try require(!settings.values.launchAtLogin && settings.loginNotice == nil)
+    try require(loginSwitch()?.state == .off)
+
+    // Unchanged status on activation does not rebuild the General tab.
+    let initialRecorder = recorder()
+    try require(initialRecorder != nil)
+    postActive()
+    try require(recorder() === initialRecorder)
+
+    // System Settings transition to requiresApproval updates toggle, notice, and rebuilds General.
+    currentStatus = .requiresApproval
+    postActive()
+    try require(settings.values.launchAtLogin)
+    try require(settings.loginNotice == "Allow Orbit in System Settings under General → Login Items.")
+    try require(loginSwitch()?.state == .on)
+    let noticeShown = findViews(NSTextField.self, in: controller.view)
+      .contains { $0.stringValue == "Allow Orbit in System Settings under General → Login Items." }
+    try require(noticeShown)
+
+    // Repeated activation with the same status does not rebuild again.
+    let afterApprovalRecorder = recorder()
+    try require(afterApprovalRecorder != nil && afterApprovalRecorder !== initialRecorder)
+    postActive()
+    try require(recorder() === afterApprovalRecorder)
+
+    // Transition back to notRegistered clears the notice and turns the switch off.
+    currentStatus = .notRegistered
+    postActive()
+    try require(!settings.values.launchAtLogin && settings.loginNotice == nil)
+    try require(loginSwitch()?.state == .off)
+    let noticeCleared = !findViews(NSTextField.self, in: controller.view)
+      .contains { $0.stringValue == "Allow Orbit in System Settings under General → Login Items." }
+    try require(noticeCleared)
   }
 }
