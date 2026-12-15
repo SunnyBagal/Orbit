@@ -1025,7 +1025,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     pinsSnapshot = nil
     pinsCacheValid = false
     historyApplied = false
-    textList?.releaseWindow()
+    textList?.releaseWindow(keepingScroll: true)
     imageGrid?.clearAfterHistoryReset()
     libraryWindow.removeDeletedItemIfOpen(id)
     if search?.query.isEmpty == false { search?.refresh() }
