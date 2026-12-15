@@ -19,6 +19,7 @@ enum BugSweepRegressionAppProbe {
       ("T75-01-search-trim", searchWhitespace),
       ("T75-03-export-pages", exportUnloadedPages),
       ("T75-04-empty-text", emptyTextHistory),
+      ("T75-06-wake-pause", independentWakeReasons),
     ]
     for (name, check) in checks {
       do {
@@ -94,5 +95,28 @@ enum BugSweepRegressionAppProbe {
     list.reload()
     try require(list.emptyStateText == nil)
     list.releaseWindow()
+  }
+
+  static func independentWakeReasons() async throws {
+    let folder = try makeTemporaryStoreDirectory("t89-wake")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try ClipStore(directory: folder)
+    let suite = "orbit-t89-wake-\(UUID())"
+    guard let defaults = UserDefaults(suiteName: suite) else { throw Failure() }
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let board = NSPasteboard(name: .init("orbit-t89-wake-\(UUID())"))
+    defer { board.releaseGlobally() }
+    let capture = CaptureService(store: store, defaults: defaults, pasteboard: board)
+    guard let scheduler = Mirror(reflecting: capture).children.first(where: { $0.label == "scheduler" })?.value as? PollScheduler
+    else { throw Failure() }
+    capture.start()
+    defer { capture.stop() }
+    _ = scheduler.pause(reason: [.displayAsleep, .systemAsleep])
+    NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
+    try require(scheduler.pauseReasons == .displayAsleep)
+    _ = scheduler.pause(reason: [.screenLocked, .sessionInactive, .systemAsleep])
+    NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+    try require(scheduler.pauseReasons == [.displayAsleep, .screenLocked, .systemAsleep])
+    await capture.drain()
   }
 }
