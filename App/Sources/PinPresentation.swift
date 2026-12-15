@@ -44,33 +44,46 @@ struct QuickSlots: Sendable {
 }
 
 final class PinSlotBadge: NSView {
+  static let badgeSize = NSSize(width: 27, height: 18)
   private let label = NSTextField(labelWithString: "")
-  private lazy var badgeWidth = widthAnchor.constraint(equalToConstant: 0)
 
   init() {
     super.init(frame: .zero)
-    translatesAutoresizingMaskIntoConstraints = false
     wantsLayer = true
+    layerContentsRedrawPolicy = .never
     layer?.cornerRadius = 4
     layer?.backgroundColor = NSColor(PanelPalette.pinBadgeBackdrop).cgColor
     label.textColor = NSColor(PanelPalette.primaryText)
     label.font = .systemFont(ofSize: 11, weight: .semibold)
-    label.translatesAutoresizingMaskIntoConstraints = false
+    label.alignment = .center
+    label.usesSingleLineMode = true
     addSubview(label)
-    NSLayoutConstraint.activate([
-      badgeWidth, heightAnchor.constraint(equalToConstant: 18),
-      label.centerXAnchor.constraint(equalTo: centerXAnchor),
-      label.centerYAnchor.constraint(equalTo: centerYAnchor),
-    ])
     isHidden = true
   }
 
   required init?(coder: NSCoder) { nil }
 
+  override var intrinsicContentSize: NSSize {
+    isHidden ? NSSize(width: 0, height: Self.badgeSize.height) : Self.badgeSize
+  }
+
+  override func layout() {
+    super.layout()
+    let size = label.fittingSize
+    let h = min(bounds.height, ceil(size.height))
+    let w = min(bounds.width, ceil(size.width))
+    label.frame = NSRect(
+      x: floor((bounds.width - w) / 2),
+      y: floor((bounds.height - h) / 2),
+      width: w,
+      height: h
+    )
+  }
+
   func show(_ title: String?) {
     label.stringValue = title ?? ""
-    badgeWidth.constant = title == nil ? 0 : 27
     isHidden = title == nil
+    needsLayout = true
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }

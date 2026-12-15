@@ -173,13 +173,49 @@ private final class ImageGridHeading: NSCollectionViewItem {
 
 final class ImageGridItem: NSCollectionViewItem {
   static let identifier = NSUserInterfaceItemIdentifier("image-tile")
-  private let thumbnail = NSImageView()
+  private static let placeholderSymbol = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
+
+  /// Renders a decoded thumbnail directly via `CALayer.contents` so tiles avoid per-tile
+  /// `NSImageView`/`NSImageCell`/`NSControlGestureRecognizer` and RIP backing retention.
+  private final class ThumbnailLayerView: NSView {
+    override var wantsUpdateLayer: Bool { true }
+    override init(frame frameRect: NSRect) {
+      super.init(frame: frameRect)
+      wantsLayer = true
+      layerContentsRedrawPolicy = .never
+      layer?.contentsGravity = .resizeAspect
+      layer?.masksToBounds = true
+    }
+    required init?(coder: NSCoder) { nil }
+    func setImage(_ image: NSImage?) {
+      CATransaction.begin()
+      CATransaction.setDisableActions(true)
+      if let image {
+        let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        layer?.contents = cg ?? image
+      } else {
+        layer?.contents = nil
+      }
+      CATransaction.commit()
+    }
+  }
+
+  private final class TileRootView: NSView {
+    var onLayout: (() -> Void)?
+    override func layout() {
+      super.layout()
+      onLayout?()
+    }
+  }
+
+  private let thumbnail = ThumbnailLayerView()
   private let placeholder = NSImageView()
   private let badge = PinSlotBadge()
+  private var currentImage: NSImage?
   private(set) var itemID: ItemID?
-  var hasThumbnail: Bool { thumbnail.image != nil }
+  var hasThumbnail: Bool { currentImage != nil }
   var isShowingPlaceholder: Bool { !placeholder.isHidden }
-  var thumbnailImage: NSImage? { thumbnail.image }
+  var thumbnailImage: NSImage? { currentImage }
 
   override var isSelected: Bool {
     didSet {
@@ -188,44 +224,52 @@ final class ImageGridItem: NSCollectionViewItem {
   }
 
   override func loadView() {
-    view = NSView(frame: .zero)
-    view.wantsLayer = true
-    view.layer?.backgroundColor = NSColor(PanelBackgroundPalette.imagePlaceholder).cgColor
-    view.layer?.cornerRadius = PanelGraphite.radii.row
-    view.layer?.cornerCurve = .continuous
-    view.layer?.borderColor = NSColor(PanelBackgroundPalette.selectedBorder).cgColor
-    view.layer?.masksToBounds = true
+    let root = TileRootView(frame: .zero)
+    root.wantsLayer = true
+    root.layerContentsRedrawPolicy = .never
+    root.layer?.backgroundColor = NSColor(PanelBackgroundPalette.imagePlaceholder).cgColor
+    root.layer?.cornerRadius = PanelGraphite.radii.row
+    root.layer?.cornerCurve = .continuous
+    root.layer?.borderColor = NSColor(PanelBackgroundPalette.selectedBorder).cgColor
+    root.layer?.masksToBounds = true
+    root.onLayout = { [weak self] in self?.layoutSubviews() }
+    view = root
 
-    thumbnail.translatesAutoresizingMaskIntoConstraints = false
-    thumbnail.imageScaling = .scaleProportionallyUpOrDown
-    view.addSubview(thumbnail)
+    root.addSubview(thumbnail)
 
-    placeholder.image = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
+    placeholder.image = Self.placeholderSymbol
     placeholder.contentTintColor = NSColor(PanelBackgroundPalette.primary)
-    placeholder.translatesAutoresizingMaskIntoConstraints = false
-    view.addSubview(placeholder)
-    view.addSubview(badge)
-    NSLayoutConstraint.activate([
-      thumbnail.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 4),
-      thumbnail.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -4),
-      thumbnail.topAnchor.constraint(equalTo: view.topAnchor, constant: 4),
-      thumbnail.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -4),
-      placeholder.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-      placeholder.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-      badge.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 6),
-      badge.topAnchor.constraint(equalTo: view.topAnchor, constant: 6),
-    ])
+    placeholder.sizeToFit()
+    root.addSubview(placeholder)
+    root.addSubview(badge)
+  }
+
+  private func layoutSubviews() {
+    let bounds = view.bounds
+    thumbnail.frame = bounds.insetBy(dx: 4, dy: 4)
+    let pSize = placeholder.frame.size
+    placeholder.frame = NSRect(
+      x: floor((bounds.width - pSize.width) / 2),
+      y: floor((bounds.height - pSize.height) / 2),
+      width: pSize.width,
+      height: pSize.height
+    )
+    let badgeW: CGFloat = badge.isHidden ? 0 : PinSlotBadge.badgeSize.width
+    let badgeH = PinSlotBadge.badgeSize.height
+    badge.frame = NSRect(x: 6, y: max(0, bounds.height - 6 - badgeH), width: badgeW, height: badgeH)
   }
 
   func show(id: ItemID?, title: String?, badge titleBadge: String? = nil) {
     itemID = id
     view.setAccessibilityLabel(title)
     badge.show(titleBadge)
+    view.needsLayout = true
     showThumbnail(nil)
   }
 
   func showThumbnail(_ image: NSImage?) {
-    thumbnail.image = image
+    currentImage = image
+    thumbnail.setImage(image)
     placeholder.isHidden = image != nil
     view.layer?.backgroundColor = NSColor(image == nil ? PanelBackgroundPalette.imagePlaceholder
                                                      : PanelBackgroundPalette.imageTile).cgColor

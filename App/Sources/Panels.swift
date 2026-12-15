@@ -261,6 +261,28 @@ private final class PanelSurface: NSView {
 final class HistoryCell: NSTableCellView {
   var itemID: ItemID?
   let badge = PinSlotBadge()
+
+  override func layout() {
+    super.layout()
+    let badgeWidth: CGFloat = badge.isHidden ? 0 : PinSlotBadge.badgeSize.width
+    let badgeHeight = PinSlotBadge.badgeSize.height
+    badge.frame = NSRect(
+      x: 14,
+      y: floor((bounds.height - badgeHeight) / 2),
+      width: badgeWidth,
+      height: badgeHeight
+    )
+    if let field = textField {
+      let fieldX = 14 + badgeWidth + 4
+      let fieldHeight = min(bounds.height, max(16, ceil(field.fittingSize.height)))
+      field.frame = NSRect(
+        x: fieldX,
+        y: floor((bounds.height - fieldHeight) / 2),
+        width: max(0, bounds.width - fieldX - 14),
+        height: fieldHeight
+      )
+    }
+  }
 }
 
 /// Captures a click's item ID before AppKit enters its tracking loop.
@@ -609,17 +631,9 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
       shadow.shadowOffset = NSSize(width: 0, height: -1)
       field.shadow = shadow
       field.font = .systemFont(ofSize: 13, weight: .medium)
-      field.translatesAutoresizingMaskIntoConstraints = false
       cell.addSubview(field)
       cell.addSubview(cell.badge)
       cell.textField = field
-      NSLayoutConstraint.activate([
-        cell.badge.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 14),
-        cell.badge.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-        field.leadingAnchor.constraint(equalTo: cell.badge.trailingAnchor, constant: 4),
-        field.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -14),
-        field.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
-      ])
       return cell
     }()
     cell.itemID = item.id
@@ -627,6 +641,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     cell.textField?.font = .systemFont(ofSize: 13, weight: item.id == nil ? .semibold : .medium)
     // One line: collapse CR, LF, and tabs so rows stay fixed-height.
     cell.textField?.stringValue = PanelPresentationHelpers.singleLineRowTitle(item.title)
+    cell.needsLayout = true
     return cell
   }
 }
