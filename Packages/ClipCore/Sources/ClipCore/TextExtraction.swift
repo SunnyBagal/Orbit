@@ -176,21 +176,31 @@ public enum TextExtraction {
     while index < source.endIndex, out.utf8.count <= stopAfter {
       let c = source[index]
       if c == "<", hasClosingAngle {
-        if let close = source[index...].firstIndex(of: ">") {
-          let tag = source[source.index(after: index)..<close].lowercased()
-          let name = String(tag.drop { $0 == "/" }.prefix { $0.isLetter || $0.isNumber })
-          let closing = tag.hasPrefix("/")
-          if let skip = skipUntil {
-            if closing, name == skip { skipUntil = nil }
-          } else if !closing, ["script", "style", "head", "title"].contains(name), !tag.hasSuffix("/") {
-            skipUntil = name
-          } else if name == "br" || (closing && Self.blockTags.contains(name)) {
-            out.append("\n")
+        let afterOpen = source.index(after: index)
+        let afterSlash = afterOpen < source.endIndex && source[afterOpen] == "/"
+          ? source.index(after: afterOpen) : afterOpen
+        let startsMarkup = afterSlash < source.endIndex && (
+          source[afterSlash].isLetter
+            || (afterSlash == afterOpen && (source[afterOpen] == "!" || source[afterOpen] == "?"))
+        )
+        // "a < b > c" does not start a tag name. Keep the "<" without scanning ahead for ">".
+        if startsMarkup {
+          if let close = source[index...].firstIndex(of: ">") {
+            let tag = source[afterOpen..<close].lowercased()
+            let name = String(tag.drop { $0 == "/" }.prefix { $0.isLetter || $0.isNumber })
+            let closing = tag.hasPrefix("/")
+            if let skip = skipUntil {
+              if closing, name == skip { skipUntil = nil }
+            } else if !closing, ["script", "style", "head", "title"].contains(name), !tag.hasSuffix("/") {
+              skipUntil = name
+            } else if name == "br" || (closing && Self.blockTags.contains(name)) {
+              out.append("\n")
+            }
+            index = source.index(after: close)
+            continue
           }
-          index = source.index(after: close)
-          continue
+          hasClosingAngle = false
         }
-        hasClosingAngle = false
       }
       if skipUntil == nil {
         if c == "&", let semicolon = source[index...].prefix(12).firstIndex(of: ";"),
