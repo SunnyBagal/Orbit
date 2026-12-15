@@ -683,10 +683,13 @@ struct LibraryTheme: @unchecked Sendable {
 
   // MARK: - E · Frosted (T81)
   //
-  // `canvas` is the tint over the behind-window blur; surfaces are lighter translucent layers.
-  // The tint is the least that keeps every text pair at 4.5:1 with the material ignored and the
-  // desktop behind at its worst: pure white for the dark variant (0.82), pure black for the light
-  // one (0.76). Lowest pairs 4.53 and 4.52 in FrostedThemeAppProbe.
+  // The glass stays light: `canvas`, the tint over the behind-window blur, is all the window
+  // background, the gaps between cards and the edges get, so the desktop clearly shows. Every
+  // surface that carries text (sidebar, feed and preview cards, the Library header, search field,
+  // Settings cards) is its own denser "plate" of the tint's colour (the paper white in the light
+  // variant) laid over the blur. Each plate is the lowest alpha that keeps its text at 4.5:1 and
+  // its marks at 3:1 in FrostedThemeAppProbe with the material ignored and the desktop behind at
+  // its worst (white, black, orange, navy and others); the lowest pair is 4.50:1 in each variant.
 
   static let frostedDarkTintAlpha: CGFloat = 0.45
   static let frostedLightTintAlpha: CGFloat = 0.40
@@ -695,17 +698,18 @@ struct LibraryTheme: @unchecked Sendable {
     let ink = rgb(0xF7F1E9)
     let accent = rgb(0xF6D2A2)
     let layer = rgb(0xFFFFFF)
+    let plate = rgb(0x1E1A18)
     return LibraryTheme(
       design: .frosted,
       variant: .frostedDark,
       isLight: false,
       colors: LibraryColors(
         canvas: rgb(0x1E1A18, frostedDarkTintAlpha),
-        sidebar: layer.withAlphaComponent(0.035),
-        surface: layer.withAlphaComponent(0.05),
-        surfaceFooter: layer.withAlphaComponent(0.04),
-        settingsCard: layer.withAlphaComponent(0.06),
-        inputFill: layer.withAlphaComponent(0.07),
+        sidebar: plate.withAlphaComponent(0.56),
+        surface: plate.withAlphaComponent(0.60),
+        surfaceFooter: plate.withAlphaComponent(0.20),
+        settingsCard: plate.withAlphaComponent(0.56),
+        inputFill: plate.withAlphaComponent(0.55),
         controlFill: ink.withAlphaComponent(0.07),
         controlFillHover: ink.withAlphaComponent(0.10),
         floating: rgb(0x39312B),
@@ -745,11 +749,11 @@ struct LibraryTheme: @unchecked Sendable {
       isLight: true,
       colors: LibraryColors(
         canvas: rgb(0xF4F2EE, frostedLightTintAlpha),
-        sidebar: layer.withAlphaComponent(0.20),
-        surface: layer.withAlphaComponent(0.34),
+        sidebar: layer.withAlphaComponent(0.58),
+        surface: layer.withAlphaComponent(0.66),
         surfaceFooter: layer.withAlphaComponent(0.25),
-        settingsCard: layer.withAlphaComponent(0.42),
-        inputFill: layer.withAlphaComponent(0.55),
+        settingsCard: layer.withAlphaComponent(0.74),
+        inputFill: layer.withAlphaComponent(0.52),
         controlFill: ink.withAlphaComponent(0.05),
         controlFillHover: ink.withAlphaComponent(0.09),
         floating: rgb(0xFFFFFF),
