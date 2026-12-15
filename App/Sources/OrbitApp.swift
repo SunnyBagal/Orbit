@@ -23,11 +23,145 @@ struct LaunchEnvironment {
   var dismissAccessibilityWelcome: () -> Void = { AccessibilityWelcome.live.dismiss() }
   /// Returns true for Try Again.
   var explainUnavailable: (HistoryUnavailableAlert) -> Bool = { $0.run() }
+  /// Shows a clear command's prompt or error.
+  var runClearAlert: (NSAlert) -> NSApplication.ModalResponse = { NSApp.activate(); return $0.runModal() }
+  /// Read once per confirmed Delete Last Hour: the end of that hour.
+  var now: @Sendable () -> Date = { Date() }
+}
+
+/// Single deletes the user asked for (panel Delete, the keyboard chord, the Library) that have
+/// not yet committed or failed. Each is registered on the main thread when it is requested,
+/// before it is queued, so a quit right after it still waits for it.
+@MainActor
+final class PendingUserDeletes {
+  private var tokens = Set<Int>()
+  private var nextToken = 0
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+  /// Set by the app: during a quit, records a failed delete's category for the next launch and
+  /// returns true; otherwise returns false and the caller reports the failure as usual.
+  var deferFailure: (StorageFailure) -> Bool = { _ in false }
+
+  var isEmpty: Bool { tokens.isEmpty }
+
+  /// Call when the user asks, before the delete is queued.
+  func begin() -> Int {
+    nextToken += 1
+    tokens.insert(nextToken)
+    return nextToken
+  }
+
+  /// Call once, on the main thread, after the delete committed (`failure` nil) or failed.
+  /// Returns true when the quit took over reporting the failure, so no error UI is shown now.
+  func end(_ token: Int, failure: StorageFailure?) -> Bool {
+    let deferred = failure.map(deferFailure) ?? false
+    guard tokens.remove(token) != nil, tokens.isEmpty else { return deferred }
+    let resumed = waiters
+    waiters = []
+    resumed.forEach { $0.resume() }
+    return deferred
+  }
+
+  /// Returns once every delete requested so far, and any requested meanwhile, has ended.
+  func drain() async {
+    while !tokens.isEmpty {
+      await withCheckedContinuation { waiters.append($0) }
+    }
+  }
+}
+
+/// The normal quit boundary for opted-in clearing or an already confirmed deletion.
+@MainActor
+final class NormalQuitCoordinator {
+  private var requested = false
+  private var completed = false
+  private(set) var didAttemptClear = false
+  /// What this quit decided about clearing; nil if it was never asked. Later setting changes wait for the next quit.
+  private var clearsHistory: Bool?
+
+  /// Returns true when AppKit must await the single eventual reply.
+  func request(
+    isBench: Bool, clearOnQuit: @autoclosure () -> Bool,
+    confirmedDeletion: ClearHistoryDispatcher? = nil,
+    searchRebuild: SearchIndexRebuilder? = nil,
+    userDeletes: PendingUserDeletes? = nil,
+    stop: () -> Void,
+    drain: @escaping @MainActor () async -> Void,
+    clear: @escaping @Sendable () throws -> Void,
+    onClearFailure: @escaping @MainActor (any Error) -> Void,
+    reply: @escaping @MainActor () -> Void
+  ) -> Bool {
+    if requested { return !completed }
+    guard !isBench else { return false }
+    let shouldClear = clearOnQuit()
+    clearsHistory = shouldClear
+    // A batched index rewrite still pending from single deletes runs in the drain too, and so
+    // does one that a single delete requested but not yet committed will leave pending.
+    let hasDeletes = userDeletes?.isEmpty == false
+    guard shouldClear || confirmedDeletion?.isClearing == true || searchRebuild?.isPending == true || hasDeletes else { return false }
+    requested = true
+    if shouldClear { stop() }
+    Task {
+      // Await the queue and its delivery callbacks without occupying either queue.
+      await confirmedDeletion?.drain()
+      await userDeletes?.drain()
+      if shouldClear {
+        await drain()
+        do {
+          try await Task.detached(priority: .userInitiated, operation: clear).value
+        } catch {
+          onClearFailure(error)
+        }
+        didAttemptClear = true
+      }
+      // Admission stays open while quit waits. A delete accepted during any await must
+      // finish, including its failure notice and rewrite, before the single reply.
+      repeat {
+        await userDeletes?.drain()
+        await searchRebuild?.drainForQuit()
+      } while userDeletes?.isEmpty == false || searchRebuild?.isPending == true
+      completed = true
+      reply()
+    }
+    return true
+  }
+
+  /// Whether `applicationWillTerminate` still has to clear. Never after an attempt, even a failed one.
+  func needsFallbackClear(isBench: Bool, clearOnQuit: @autoclosure () -> Bool) -> Bool {
+    !didAttemptClear && !isBench && (clearsHistory ?? clearOnQuit())
+  }
+}
+
+/// The background work that adds to or clears one app instance's history, all on one serial queue.
+///
+/// Captures, drops and confirmed clears are all submitted from the main thread, so they run in
+/// the order the main thread saw them: whatever was submitted before the user's yes is stored
+/// before the clear starts, and whatever comes after it is stored after. A copy that hasn't been
+/// polled yet counts as after. Nothing waits on the main thread.
+@MainActor
+struct HistoryWriters {
+  let capture: CaptureService
+  /// Nil in a bench launch.
+  let drops: DropToNotchController?
+  let clears: ClearHistoryDispatcher
+
+  init(environment: LaunchEnvironment, store: ClipStore, isBench: Bool,
+       confirm: @escaping (ClearCommand.Confirmation) -> Bool,
+       onRefresh: @escaping @Sendable (ClearCommand) -> Void,
+       onError: @escaping @Sendable (ClearCommand, String) -> Void,
+       onFailureCategory: @escaping @Sendable (StorageFailure) -> Void = { _ in }) {
+    capture = environment.makeCapture(store, !isBench)
+    drops = isBench ? nil : environment.makeDrops(store)
+    drops?.workQueue = capture.workQueue
+    clears = ClearHistoryDispatcher(
+      store: store, workQueue: capture.workQueue, confirm: confirm, onRefresh: onRefresh, onError: onError,
+      onFailureCategory: onFailureCategory,
+      now: environment.now)
+  }
 }
 
 @main
 @MainActor
-final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
+final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
   static func main() {
     let app = NSApplication.shared
     let delegate = OrbitApp()
@@ -67,11 +201,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private(set) var statusMenu = NSMenu()
   private var isExplainingUnavailable = false
   private var hoverMenuItem: NSMenuItem?
-  private var clearHistoryMenuItem: NSMenuItem?
-  private var clearAllMenuItem: NSMenuItem?
+  private var clearMenuItems: [NSMenuItem] = []
+  private var isConfirmingClear = false
+  private var isTerminating = false
   private let clearSeparator = NSMenuItem.separator()
   private var historyMenuItems: [NSMenuItem] = []
   private var clearDispatcher: ClearHistoryDispatcher?
+  private var searchRebuild: SearchIndexRebuilder?
   private var captureControls: CaptureControls?
   private lazy var settings = environment.makeSettings()
   private lazy var settingsWindow = SettingsWindow()
@@ -107,6 +243,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var searchBar: SearchBar?
   private let accessibilityHint = AccessibilityHintController()
   private var dropToNotch: DropToNotchController?
+  private let normalQuit = NormalQuitCoordinator()
+  private let userDeletes = PendingUserDeletes()
   private var search: SearchInteraction?
   private var searchSelectionAfterPinAction: ItemID?
   private var preview: PreviewPopover?
@@ -193,27 +331,33 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       right.applyBackground(style, union: union)
     }
     menu.addItem(clearSeparator)
+    let deleteLastHourItem = menu.addItem(
+      withTitle: ClearCommand.deleteLastHour.menuTitle,
+      action: #selector(deleteLastHourMenuAction),
+      keyEquivalent: ""
+    )
+    deleteLastHourItem.target = self
     let clearHistoryItem = menu.addItem(
       withTitle: ClearCommand.clearHistory.menuTitle,
       action: #selector(clearHistoryMenuAction),
       keyEquivalent: ""
     )
     clearHistoryItem.target = self
-    clearHistoryMenuItem = clearHistoryItem
     let clearAllItem = menu.addItem(
       withTitle: ClearCommand.clearAll.menuTitle,
       action: #selector(clearAllMenuAction),
       keyEquivalent: ""
     )
     clearAllItem.target = self
-    clearAllMenuItem = clearAllItem
-    historyMenuItems = [hoverItem, backgroundItem, clearSeparator, clearHistoryItem, clearAllItem]
+    clearMenuItems = [deleteLastHourItem, clearHistoryItem, clearAllItem]
+    historyMenuItems = [hoverItem, backgroundItem, clearSeparator] + clearMenuItems
     menu.addItem(.separator())
     menu.delegate = self
     menu.addItem(withTitle: "Quit Orbit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     item?.menu = menu
 
     openHistory()
+    if benchStore == nil, !environment.isBenchLaunch() { showQuitDeletionFailureIfNeeded() }
   }
 
   /// Opens history and starts everything that needs it, at launch and from Try Again. Nothing
@@ -280,8 +424,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if benchStore == nil { settings.connect(store: store, hover: hover) }
     settings.onHoverPreferenceChange = { [weak self] in self?.updateHoverPreference() }
     settings.refreshLoginPreference()
-    clearDispatcher = ClearHistoryDispatcher(
-      store: store,
+    let writers = HistoryWriters(
+      environment: environment, store: store, isBench: benchStore != nil,
       confirm: { [weak self] confirmation in
         self?.confirmClear(confirmation) ?? false
       },
@@ -290,13 +434,32 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       },
       onError: { [weak self] command, errorType in
         MainActor.assumeIsolated { self?.reportClearError(command, errorType: errorType) }
+      },
+      onFailureCategory: { [weak self] failure in
+        MainActor.assumeIsolated {
+          guard let self, self.isTerminating else { return }
+          self.rememberQuitDeletionFailure(failure)
+        }
       }
     )
+    clearDispatcher = writers.clears
+    userDeletes.deferFailure = { [weak self] failure in
+      guard let self, self.isTerminating else { return false }
+      self.rememberQuitDeletionFailure(failure)
+      return true
+    }
+    // Single deletes (panel and Library) batch their index rewrite on the writers' queue.
+    let rebuild = SearchIndexRebuilder(
+      store: store, queue: writers.capture.workQueue,
+      onError: { [log] errorType in log.error("search index rebuild failed: \(errorType, privacy: .public)") })
+    store.setSingleDeleteHandler { [rebuild] in rebuild.singleDeleteCommitted() }
+    rebuild.launch()
+    searchRebuild = rebuild
 
     configureHistoryPanels(store: store, geometry: geometry)
     rebuildHoverWindows()
 
-    let capture = environment.makeCapture(store, benchStore == nil)
+    let capture = writers.capture
     capture.onChange = { [weak self] in
       guard let self else { return }
       libraryWindow.refreshIfOpen()
@@ -332,8 +495,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
       environment.startCapture(capture)
     }
     self.capture = capture
-    if benchStore == nil {
-      let drop = environment.makeDrops(store)
+    if let drop = writers.drops {
       drop.onSaveFailed = { [weak self] failure in self?.indicator.problem = .notSaved(.drop, failure) }
       drop.onPrivacyFiltered = { [weak settings] in settings?.notifyCaptureStatus() }
       drop.onSaved = { [weak self] _, _ in
@@ -534,7 +696,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.pinsCacheValid = false
         self.refreshPins()
       },
-      onOpenSettings: { [weak self] in self?.showSettings() }
+      onOpenSettings: { [weak self] in self?.showSettings() },
+      userDeletes: userDeletes
     )
   }
 
@@ -551,25 +714,44 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    guard benchStore == nil, settings.values.clearOnQuit, let capture else { return .terminateNow }
-    close()
-    capture.stop()
-    Task {
-      await capture.drain()
-      sender.reply(toApplicationShouldTerminate: true)
-    }
-    return .terminateLater
+    isTerminating = true
+    let capture = self.capture
+    let drops = dropToNotch
+    let store = self.store
+    let pending = normalQuit.request(
+      isBench: benchStore != nil, clearOnQuit: settings.values.clearOnQuit,
+      confirmedDeletion: clearDispatcher,
+      searchRebuild: searchRebuild,
+      userDeletes: userDeletes,
+      stop: { [self] in
+        close()
+        capture?.stop()
+        drops?.stopForQuit()
+      },
+      drain: {
+        await drops?.drainForQuit()
+        await capture?.drain()
+      },
+      clear: { try store?.clearAll() },
+      onClearFailure: { [weak self] error in
+        self?.rememberQuitDeletionFailure(StorageFailure(error))
+      },
+      reply: { sender.reply(toApplicationShouldTerminate: true) }
+    )
+    return pending ? .terminateLater : .terminateNow
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    isTerminating = true
     dropToNotch?.stop()
     accessibilityHint.dismiss()
     perfSignposts.endSearch(.cancelled)
-    guard benchStore == nil, settings.values.clearOnQuit else { return }
+    guard normalQuit.needsFallbackClear(
+      isBench: benchStore != nil, clearOnQuit: settings.values.clearOnQuit) else { return }
     do {
       try store?.clearAll()
     } catch {
-      log.error("clear on quit failed: \(String(describing: type(of: error)), privacy: .public)")
+      rememberQuitDeletionFailure(StorageFailure(error))
     }
   }
 
@@ -784,19 +966,46 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if try store.summary(id).isPinned { try store.unpin(id) }
         else { try store.pin(id) }
       case .move(let offset): try store.movePin(id, by: offset)
-      case .delete: try store.delete(id)
+      case .delete:
+        delete(id, from: store)
+        return
       case .slot: return
       }
-      chosePanel = true
-      previewDwell?.cancel()
-      preview?.close()
-      refreshPins()
-      if search?.query.isEmpty == false {
-        searchSelectionAfterPinAction = action == .delete ? nil : id
-        search?.refresh()
-      }
+      didChangePins(action, id)
     } catch {
       NSSound.beep()
+    }
+  }
+
+  /// A delete runs on the history writers' queue at user-initiated priority, never on the main
+  /// thread, so it can wait behind a capture. It is registered with `userDeletes` first, so a
+  /// quit meanwhile waits for it. The panels refresh on both outcomes, then an error beeps,
+  /// unless a quit is under way: then the failure becomes the next launch's notice.
+  private func delete(_ id: ItemID, from store: ClipStore) {
+    let token = userDeletes.begin()
+    let queue = capture?.workQueue ?? DispatchQueue.global(qos: .userInitiated)
+    queue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
+      var failure: StorageFailure?
+      do { try store.delete(id) } catch { failure = StorageFailure(error) }
+      DispatchQueue.main.async { [self, failure] in
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          let deferred = self.userDeletes.end(token, failure: failure)
+          self.didChangePins(.delete, id)
+          if failure != nil, !deferred { NSSound.beep() }
+        }
+      }
+    }
+  }
+
+  private func didChangePins(_ action: PinShortcuts.Action, _ id: ItemID) {
+    chosePanel = true
+    previewDwell?.cancel()
+    preview?.close()
+    refreshPins()
+    if search?.query.isEmpty == false {
+      searchSelectionAfterPinAction = action == .delete ? nil : id
+      search?.refresh()
     }
   }
 
@@ -1095,21 +1304,29 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
   func menuNeedsUpdate(_ menu: NSMenu) {
     panelBackgrounds.refresh()
     captureControls?.updateMenu()
-    let canClear = clearDispatcher.map { !$0.isClearing } ?? false
-    clearHistoryMenuItem?.isEnabled = canClear
-    clearAllMenuItem?.isEnabled = canClear
     guard let screen = screenUnderPointer else { return }
     hoverMenuItem?.state = settings.hoverEnabled(hasNotch: screen.safeAreaInsets.top > 0) ? .on : .off
   }
 
-  @objc private func clearHistoryMenuAction() {
-    guard let clearDispatcher, !clearDispatcher.isClearing else { return }
-    clearDispatcher.run(.clearHistory)
+  /// The menu enables its own items, so setting `isEnabled` on a clear command would not last.
+  func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    !clearMenuItems.contains(item) || canClear
   }
 
-  @objc private func clearAllMenuAction() {
-    guard let clearDispatcher, !clearDispatcher.isClearing else { return }
-    clearDispatcher.run(.clearAll)
+  private var canClear: Bool {
+    guard let clearDispatcher else { return false }
+    return !clearDispatcher.isClearing && !isConfirmingClear
+  }
+
+  @objc private func deleteLastHourMenuAction() { runClear(.deleteLastHour) }
+  @objc private func clearHistoryMenuAction() { runClear(.clearHistory) }
+  @objc private func clearAllMenuAction() { runClear(.clearAll) }
+
+  private func runClear(_ command: ClearCommand) {
+    guard canClear else { return }
+    isConfirmingClear = true
+    defer { isConfirmingClear = false }
+    clearDispatcher?.run(command)
   }
 
   private func confirmClear(_ confirmation: ClearCommand.Confirmation) -> Bool {
@@ -1122,8 +1339,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     confirmButton.keyEquivalent = ""
     let cancelButton = alert.addButton(withTitle: confirmation.cancelButtonTitle)
     cancelButton.keyEquivalent = "\u{1b}"
-    NSApp.activate()
-    return alert.runModal() == .alertFirstButtonReturn
+    return environment.runClearAlert(alert) == .alertFirstButtonReturn
   }
 
   /// Runs on both success and failure of a confirmed clear, because `ClipStore.clear*` commits
@@ -1144,7 +1360,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     historyApplied = false
     textList?.releaseWindow()
     imageGrid?.clearAfterHistoryReset()
-    libraryWindow.refreshIfOpen()
+    libraryWindow.invalidateAfterDestructiveAttemptIfOpen()
     if isOpen {
       refreshPins()
       if search?.query.isEmpty == false { search?.refresh() }
@@ -1153,13 +1369,31 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private func reportClearError(_ command: ClearCommand, errorType: String) {
     log.error("clear failed: \(command.rawValue, privacy: .public), \(errorType, privacy: .public)")
+    guard !isTerminating else { return }
     let alert = NSAlert()
     alert.alertStyle = .warning
     alert.messageText = command.failureTitle
     alert.informativeText = "Orbit could not finish clearing clipboard storage (\(errorType))."
     alert.addButton(withTitle: "OK")
-    NSApp.activate()
-    alert.runModal()
+    _ = environment.runClearAlert(alert)
+  }
+
+  private func rememberQuitDeletionFailure(_ failure: StorageFailure) {
+    log.error("quit deletion failed: \(failure.rawValue, privacy: .public)")
+    if !settings.recordQuitDeletionFailure(failure) {
+      log.error("could not persist quit deletion failure notice")
+    }
+  }
+
+  private func showQuitDeletionFailureIfNeeded() {
+    guard let failure = settings.quitDeletionFailure else { return }
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = "History Cleanup Did Not Finish"
+    alert.informativeText = "Orbit could not finish clearing history while quitting: \(failure.reason). Some history or clipboard storage may remain."
+    alert.addButton(withTitle: "OK")
+    _ = environment.runClearAlert(alert)
+    settings.clearQuitDeletionFailure()
   }
 
   @objc private func toggleHover() {

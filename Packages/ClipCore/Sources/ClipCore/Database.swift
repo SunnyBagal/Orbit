@@ -17,6 +17,7 @@ enum Schema {
     }
     let queue = try DatabaseQueue(path: url.path, configuration: config)
     try migrator(blobs: blobs).migrate(queue)
+    try SearchIndex.ensureSecureDelete(queue)
     return queue
   }
 

@@ -38,7 +38,8 @@ final class DropToNotchController {
   private let rejectedDismissDuration: TimeInterval
   private let mouseUpGraceDuration: TimeInterval
   private let watchdogInterval: TimeInterval
-  private let workQueue: DispatchQueue
+  /// Where accepted drops are stored. `HistoryWriters` replaces it before `start()`.
+  var workQueue: DispatchQueue
   private let ingest: @Sendable (DropIngestor, any PasteboardSnapshot, CaptureContext) throws -> DropIngestOutcome
   private let log = Logger(subsystem: "com.sunnybagal.orbit", category: "drop")
 
@@ -49,6 +50,9 @@ final class DropToNotchController {
   private var dragConfirmedByChangeCount = false
   private var isIngestingDrop = false
   private var generation: UInt64 = 0
+  private var acceptingDrops = true
+  private var quitGeneration: UInt64 = 0
+  private let pendingWrites = DispatchGroup()
 
   private(set) var highlightPanel: NotchHighlightPanel?
   private(set) var cardPanel: DropCardPanel?
@@ -123,6 +127,7 @@ final class DropToNotchController {
   }
 
   func start() {
+    acceptingDrops = true
     guard eventMonitor == nil else { return }
     lastDragChangeCount = dragChangeCount()
     eventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDragged, .leftMouseUp]) { [weak self] event in
@@ -149,9 +154,24 @@ final class DropToNotchController {
     cancel()
   }
 
+  /// Stop admission synchronously; ordinary cancel/stop still permit a later drop.
+  func stopForQuit() {
+    guard acceptingDrops else { return }
+    acceptingDrops = false
+    quitGeneration &+= 1
+    stop()
+  }
+
+  /// Includes every admitted write, even one whose UI session was already cancelled.
+  func drainForQuit() async {
+    await withCheckedContinuation { continuation in
+      pendingWrites.notify(queue: .main) { continuation.resume() }
+    }
+  }
+
   /// Processes a drag pointer sample in screen coordinates (called by the global drag monitor or probes).
   func handleDragMoved(at point: NSPoint) {
-    guard !isIngestingDrop, !isTerminalState else { return }
+    guard acceptingDrops, !isIngestingDrop, !isTerminalState else { return }
     guard let screen = screenForPoint(point) else { return }
 
     let currentCount = dragChangeCount()
@@ -206,7 +226,7 @@ final class DropToNotchController {
 
   /// Processes mouse-up (or watchdog button release) at the end of a drag.
   func handleDragEnded() {
-    guard isDragActive, !isIngestingDrop, !isTerminalState else { return }
+    guard acceptingDrops, isDragActive, !isIngestingDrop, !isTerminalState else { return }
     if case .hovering = stateMachine.state {
       // macOS can deliver global leftMouseUp a tick before performDragOperation; give the drop priority.
       scheduleMouseUpGrace()
@@ -218,7 +238,7 @@ final class DropToNotchController {
   /// Accepts a drop snapshot (only called after an actual drop) and ingests off the main thread.
   @discardableResult
   func handleDrop(snapshot: any PasteboardSnapshot) -> Bool {
-    guard !isIngestingDrop, !isTerminalState else { return false }
+    guard acceptingDrops, !isIngestingDrop, !isTerminalState else { return false }
     cancelMouseUpGrace()
     stopWatchdog()
     isIngestingDrop = true
@@ -232,11 +252,15 @@ final class DropToNotchController {
     }
 
     let targetGeneration = generation
+    let targetQuitGeneration = quitGeneration
     let context = CaptureContext(frontmostAppBundleID: frontmostAppBundleID(), now: now())
     let ingestor = DropIngestor(store: store)
     let box = SendableSnapshotBox(snapshot: snapshot)
 
-    workQueue.async { [weak self, ingest, log] in
+    pendingWrites.enter()
+    // The shared queue is `.utility`; the card is waiting, so keep the drop's own priority.
+    workQueue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self, ingest, log, pendingWrites] in
+      defer { pendingWrites.leave() }
       let outcome: DropIngestOutcome
       do {
         outcome = try ingest(ingestor, box.snapshot, context)
@@ -246,7 +270,7 @@ final class DropToNotchController {
         outcome = .rejected(.saveFailed(failure))
       }
       DispatchQueue.main.async { [weak self] in
-        self?.finishDrop(outcome, generation: targetGeneration)
+        self?.finishDrop(outcome, generation: targetGeneration, quitGeneration: targetQuitGeneration)
       }
     }
     return true
@@ -339,7 +363,10 @@ final class DropToNotchController {
     }
   }
 
-  private func finishDrop(_ outcome: DropIngestOutcome, generation targetGeneration: UInt64) {
+  private func finishDrop(
+    _ outcome: DropIngestOutcome, generation targetGeneration: UInt64, quitGeneration acceptedQuitGeneration: UInt64
+  ) {
+    guard quitGeneration == acceptedQuitGeneration else { return }
     // The card may be gone by now, but the failure still has to show.
     if case .rejected(.saveFailed(let failure)) = outcome { onSaveFailed?(failure) }
     if case .rejected(.privacyFiltered) = outcome { onPrivacyFiltered?() }

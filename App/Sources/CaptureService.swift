@@ -30,6 +30,9 @@ private final class InitialCaptureTracker: @unchecked Sendable {
 final class CaptureService {
   private static let lastHandledChangeCountKey = "OrbitLastHandledPasteboardChangeCount"
 
+  /// This app instance's one serial queue for history writes. Captures and their retention run
+  /// here; `HistoryWriters` puts drops and confirmed clears on it too.
+  let workQueue = DispatchQueue(label: "com.sunnybagal.orbit.capture", qos: .utility)
   private let scheduler: PollScheduler
   private let coordinator: CaptureRetentionCoordinator
   private let captureCurrentOnStart: Bool
@@ -74,6 +77,7 @@ final class CaptureService {
     let tracker = self.initialTracker
     self.coordinator = CaptureRetentionCoordinator(
       store: store,
+      workQueue: workQueue,
       ingest: { snapshot, polled in
         try beforeIngest?()
         let outcome: IngestOutcome?
@@ -294,7 +298,8 @@ final class CaptureService {
     defaults.set(changeCount, forKey: Self.lastHandledChangeCountKey)
   }
 
-  private func submit(_ polled: PolledCapture) {
+  /// Every clipboard capture enters here. Not private so a probe can submit one without polling.
+  func submit(_ polled: PolledCapture) {
     let name = pasteboard.name
     coordinator.submitCapture(polled: polled) {
       LivePasteboardSnapshot(NSPasteboard(name: name))
