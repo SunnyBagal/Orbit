@@ -1001,6 +1001,12 @@ public final class ClipStore: @unchecked Sendable {
   public func clearHistory() throws { try clear(preservingPins: true) }
   public func clearAll() throws { try clear(preservingPins: false) }
 
+  /// Same clear and cleanup ordering as `clearAll`, but distinguishes a rewrite-only failure
+  /// so quit can check whether its existing final drain repaired that failure before replying.
+  public func clearAllForQuit() throws {
+    try clear(preservingPins: false, reportRewriteFailure: true)
+  }
+
   /// Removes every unpinned item last copied in the hour ending at `instant`, both ends
   /// included. An older item copied again in that hour goes as a whole. Pins and items dated
   /// after `instant` stay. The caller fixes `instant` once; pins and copy times are read in
@@ -1012,7 +1018,8 @@ public final class ClipStore: @unchecked Sendable {
     try clear(preservingPins: true, hourEnding: instant.timeIntervalSince1970)
   }
 
-  private func clear(preservingPins: Bool, hourEnding end: TimeInterval? = nil) throws {
+  private func clear(preservingPins: Bool, hourEnding end: TimeInterval? = nil,
+                     reportRewriteFailure: Bool = false) throws {
     let deleted = try db.write { db in
       if let end {
         // Compared as stored (seconds since 1970), so the bounds round like the copy times.
@@ -1033,7 +1040,12 @@ public final class ClipStore: @unchecked Sendable {
     // Both cleanups run even if one fails; either error is reported after the commit.
     let rewritten = Result { try removeDeletedSearchTerms(deleted: deleted) }
     _ = try sweepOrphans()
-    try rewritten.get()
+    do { try rewritten.get() }
+    catch {
+      // Reached only after the sweep succeeded. A transaction or sweep error stays unchanged.
+      guard reportRewriteFailure else { throw error }
+      throw ClearSearchRewriteFailure(failure: StorageFailure(error))
+    }
   }
 
   // MARK: Retention and storage

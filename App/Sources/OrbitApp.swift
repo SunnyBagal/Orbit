@@ -204,6 +204,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private var clearMenuItems: [NSMenuItem] = []
   private var isConfirmingClear = false
   private var isTerminating = false
+  /// Provisional until the existing quit drain finishes; no underlying error or item details.
+  private var quitClearRewriteFailure: StorageFailure?
   private let clearSeparator = NSMenuItem.separator()
   private var historyMenuItems: [NSMenuItem] = []
   private var clearDispatcher: ClearHistoryDispatcher?
@@ -732,11 +734,22 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         await drops?.drainForQuit()
         await capture?.drain()
       },
-      clear: { try store?.clearAll() },
+      clear: { try store?.clearAllForQuit() },
       onClearFailure: { [weak self] error in
-        self?.rememberQuitDeletionFailure(StorageFailure(error))
+        if let rewrite = error as? ClearSearchRewriteFailure {
+          self?.quitClearRewriteFailure = rewrite.failure
+        } else {
+          self?.rememberQuitDeletionFailure(StorageFailure(error))
+        }
       },
-      reply: { sender.reply(toApplicationShouldTerminate: true) }
+      reply: { [weak self] in
+        if let failure = self?.quitClearRewriteFailure,
+           (try? store?.isSearchRebuildPending()) != false {
+          self?.rememberQuitDeletionFailure(failure)
+        }
+        self?.quitClearRewriteFailure = nil
+        sender.reply(toApplicationShouldTerminate: true)
+      }
     )
     return pending ? .terminateLater : .terminateNow
   }
@@ -1379,6 +1392,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   }
 
   private func rememberQuitDeletionFailure(_ failure: StorageFailure) {
+    // A later genuine failure keeps its own category even if the clear's rewrite is retried.
+    quitClearRewriteFailure = nil
     log.error("quit deletion failed: \(failure.rawValue, privacy: .public)")
     if !settings.recordQuitDeletionFailure(failure) {
       log.error("could not persist quit deletion failure notice")
