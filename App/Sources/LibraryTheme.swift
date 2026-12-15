@@ -691,8 +691,8 @@ struct LibraryTheme: @unchecked Sendable {
   // desktop behind at its worst: pure white for the dark variant (0.82), pure black for the light
   // one (0.76). Lowest pairs 4.53 and 4.52 in FrostedThemeAppProbe.
 
-  static let frostedDarkTintAlpha: CGFloat = 0.82
-  static let frostedLightTintAlpha: CGFloat = 0.76
+  static let frostedDarkTintAlpha: CGFloat = 0.45
+  static let frostedLightTintAlpha: CGFloat = 0.40
 
   private static let frostedDark: LibraryTheme = {
     let ink = rgb(0xF7F1E9)
@@ -819,7 +819,7 @@ final class FrostedBackdropView: NSView, LibraryBackdrop {
     self.palette = palette
     self.tint = TintView(color)
     super.init(frame: .zero)
-    blur.material = .underWindowBackground
+    blur.material = .hudWindow
     blur.blendingMode = .behindWindow
     blur.state = .active
     blur.autoresizingMask = [.width, .height]
