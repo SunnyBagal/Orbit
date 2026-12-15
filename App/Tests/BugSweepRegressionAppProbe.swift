@@ -20,6 +20,7 @@ enum BugSweepRegressionAppProbe {
       ("T75-03-export-pages", exportUnloadedPages),
       ("T75-04-empty-text", emptyTextHistory),
       ("T75-06-wake-pause", independentWakeReasons),
+      ("T78-01-settings-number", settingsNumericField),
     ]
     for (name, check) in checks {
       do {
@@ -118,5 +119,71 @@ enum BugSweepRegressionAppProbe {
     NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
     try require(scheduler.pauseReasons == [.displayAsleep, .screenLocked, .systemAsleep])
     await capture.drain()
+  }
+
+  static func findViews<T: NSView>(_ type: T.Type, in root: NSView) -> [T] {
+    var result: [T] = []
+    if let match = root as? T { result.append(match) }
+    for child in root.subviews { result.append(contentsOf: findViews(type, in: child)) }
+    return result
+  }
+
+  static func settingsNumericField() async throws {
+    let suite = "orbit-t89-settings-num-\(UUID())"
+    guard let defaults = UserDefaults(suiteName: suite) else { throw Failure() }
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let shortcutName = KeyboardShortcuts.Name(suite)
+    defer { KeyboardShortcuts.reset(shortcutName) }
+
+    let settings = AppSettings(defaults: defaults, shortcutName: shortcutName)
+    OrbitSettingsViewController.lastSelectedTab = .general
+    let controller = OrbitSettingsViewController(
+      settings: settings,
+      onRevealFolder: { _ in },
+      directPaste: DirectPasteAccess(isTrusted: { false }, openSettings: { _ in })
+    )
+    let window = NSWindow(
+      contentRect: NSRect(x: -10000, y: -10000, width: 640, height: 640),
+      styleMask: [.borderless], backing: .buffered, defer: false
+    )
+    window.isReleasedWhenClosed = false
+    window.contentViewController = controller
+    window.setFrameOrigin(NSPoint(x: -10000, y: -10000))
+    defer {
+      window.contentViewController = nil
+      window.contentView = nil
+    }
+    controller.view.layoutSubtreeIfNeeded()
+    try require(!window.isVisible)
+
+    func dwellField() -> NSTextField? {
+      findViews(NSTextField.self, in: controller.view).first { $0.accessibilityLabel() == "Hover dwell (ms)" }
+    }
+    func endEditing(_ field: NSTextField) {
+      let note = Notification(name: NSControl.textDidEndEditingNotification, object: field)
+      field.delegate?.controlTextDidEndEditing?(note)
+    }
+
+    guard let field = dwellField() else { throw Failure() }
+    try require(field.stringValue == "200")
+
+    // Invalid input restores last committed digits without rebuilding the tab.
+    field.stringValue = "abc"
+    endEditing(field)
+    try require(field.stringValue == "200")
+    try require(settings.values.hoverDwellMilliseconds == 200)
+    try require(dwellField() === field)
+
+    // Unchanged integer normalizes display without rebuilding the tab.
+    field.stringValue = " 200 "
+    endEditing(field)
+    try require(field.stringValue == "200")
+    try require(dwellField() === field)
+
+    // Different integer commits and updates the setting.
+    field.stringValue = "350"
+    endEditing(field)
+    try require(settings.values.hoverDwellMilliseconds == 350)
+    try require(dwellField()?.stringValue == "350")
   }
 }
