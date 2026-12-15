@@ -149,7 +149,7 @@ enum SearchIndex {
   enum Filter {
     case all
     case preview(pattern: String)
-    case fts(phrase: String)
+    case fts(phrase: String, folded: String)
 
     init(_ query: String) {
       let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -162,7 +162,7 @@ enum SearchIndex {
           .replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
         self = .preview(pattern: "%\(escaped)%")
       } else {
-        self = .fts(phrase: "\"" + folded.replacingOccurrences(of: "\"", with: "\"\"") + "\"")
+        self = .fts(phrase: "\"" + folded.replacingOccurrences(of: "\"", with: "\"\"") + "\"", folded: folded)
       }
     }
 
@@ -175,7 +175,7 @@ enum SearchIndex {
       case .preview(let pattern):
         return ("item CROSS JOIN item_search s ON s.itemId = item.id",
                 "s.foldedPreview LIKE ? ESCAPE '\\'", [pattern])
-      case .fts(let phrase):
+      case .fts(let phrase, _):
         return ("item_fts CROSS JOIN item_search s ON s.ftsRowid = item_fts.rowid CROSS JOIN item ON item.id = s.itemId",
                 "item_fts MATCH ?", [phrase])
       }
