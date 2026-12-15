@@ -317,8 +317,6 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
     let menu = statusMenu
     indicator.insertMenuItems(into: menu)
-    let aboutItem = menu.addItem(withTitle: "About Orbit", action: #selector(showAbout), keyEquivalent: "")
-    aboutItem.target = self
     let libraryItem = menu.addItem(withTitle: "Open Orbit Library…", action: #selector(showLibrary), keyEquivalent: "o")
     libraryItem.target = self
     let settingsItem = menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
@@ -357,6 +355,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     historyMenuItems = [hoverItem, backgroundItem, clearSeparator] + clearMenuItems
     menu.addItem(.separator())
     menu.delegate = self
+    let aboutItem = menu.addItem(withTitle: "About Orbit", action: #selector(showAbout), keyEquivalent: "")
+    aboutItem.target = self
     menu.addItem(withTitle: "Quit Orbit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     item?.menu = menu
 
