@@ -928,7 +928,8 @@ public final class ClipStore: @unchecked Sendable {
   /// The search index keeps the item's terms until a batched rewrite (owner decision
   /// 2026-12-15): the delete persists a "rebuild pending" flag in its own transaction, then
   /// tells the handler set with `setSingleDeleteHandler`, which schedules the rewrite.
-  public func delete(_ id: ItemID) throws {
+  /// `onCommit` runs on the deleting thread after the transaction, before blob cleanup.
+  public func delete(_ id: ItemID, onCommit: @Sendable () -> Void = {}) throws {
     let (removed, deleted) = try db.write { db in
       let hashes = try Self.blobHashes(db, itemID: id.rawValue)
       try db.execute(sql: "DELETE FROM item WHERE id = ?", arguments: [id.rawValue])
@@ -936,6 +937,7 @@ public final class ClipStore: @unchecked Sendable {
       if deleted { try SearchIndex.setRebuildPending(db, true) }
       return (hashes, deleted)
     }
+    if deleted { onCommit() }
     removeUnreferenced(removed)
     checkpointAfterRemoval()
     if deleted { lock.withLock { singleDeleteHandler }?() }
