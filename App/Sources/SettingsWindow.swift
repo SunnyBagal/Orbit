@@ -115,6 +115,8 @@ final class OrbitSettingsViewController: NSViewController {
     private let fillColor: NSColor
     private let strokeColor: NSColor
     private let radius: CGFloat
+    /// A text field inside shows keyboard focus here, as the Library's search field does.
+    var isFocused = false { didSet { if isFocused != oldValue { applyAppearance() } } }
 
     override var isFlipped: Bool { true }
 
@@ -138,8 +140,8 @@ final class OrbitSettingsViewController: NSViewController {
 
     private func applyAppearance() {
       layer?.backgroundColor = fillColor.cgColor
-      layer?.borderColor = strokeColor.cgColor
-      layer?.borderWidth = strokeColor == .clear ? 0 : 1
+      layer?.borderColor = (isFocused ? LibraryPalette.borderFocus : strokeColor).cgColor
+      layer?.borderWidth = isFocused || strokeColor != .clear ? 1 : 0
       layer?.cornerRadius = radius
       layer?.cornerCurve = .continuous
       layer?.masksToBounds = radius > 0
@@ -316,6 +318,12 @@ final class OrbitSettingsViewController: NSViewController {
 
   private final class NumericField: NSTextField, NSTextFieldDelegate {
     var onCommit: ((Int) -> Void)?
+    var onFocusChange: ((Bool) -> Void)?
+    override func becomeFirstResponder() -> Bool {
+      let ok = super.becomeFirstResponder()
+      if ok { onFocusChange?(true) }
+      return ok
+    }
     init(value: Int, onCommit: @escaping (Int) -> Void) {
       self.onCommit = onCommit
       super.init(frame: .zero)
@@ -330,6 +338,7 @@ final class OrbitSettingsViewController: NSViewController {
     }
     required init?(coder: NSCoder) { nil }
     func controlTextDidEndEditing(_ obj: Notification) {
+      onFocusChange?(false)
       if let v = Int(stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) {
         onCommit?(v)
       }
@@ -338,6 +347,13 @@ final class OrbitSettingsViewController: NSViewController {
 
   private final class InputTextField: NSTextField, NSTextFieldDelegate {
     var onSubmit: (() -> Void)?
+    var onFocusChange: ((Bool) -> Void)?
+    override func becomeFirstResponder() -> Bool {
+      let ok = super.becomeFirstResponder()
+      if ok { onFocusChange?(true) }
+      return ok
+    }
+    func controlTextDidEndEditing(_ obj: Notification) { onFocusChange?(false) }
     init(placeholder: String, onSubmit: @escaping () -> Void) {
       self.onSubmit = onSubmit
       super.init(frame: .zero)
@@ -961,6 +977,7 @@ final class OrbitSettingsViewController: NSViewController {
     box.frame = NSRect(x: 0, y: 0, width: 92, height: 26)
     let field = NumericField(value: value, onCommit: onCommit)
     field.setAccessibilityLabel(title)
+    field.onFocusChange = { [weak box] focused in box?.isFocused = focused }
     field.frame = NSRect(x: 8, y: 4, width: 76, height: 18)
     box.addSubview(field)
     return makeControlRow(title: title, control: box, width: width)
@@ -1243,6 +1260,7 @@ final class OrbitSettingsViewController: NSViewController {
     }
     let field = InputTextField(placeholder: placeholder, onSubmit: commit)
     fieldRef = field
+    field.onFocusChange = { [weak inputBox] focused in inputBox?.isFocused = focused }
     field.frame = NSRect(x: 10, y: 6, width: max(100, inputBox.frame.width - 20), height: 18)
     inputBox.addSubview(field)
     container.addSubview(inputBox)
