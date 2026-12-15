@@ -272,7 +272,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     section: LibrarySection = .library,
     onCopy: @escaping LibraryViewModel.CopyAction,
     onStoreMutated: @escaping () -> Void,
-    onOpenSettings: @escaping () -> Void = {}
+    onOpenSettings: @escaping () -> Void = {},
+    userDeletes: PendingUserDeletes? = nil
   ) {
     if window == nil {
       let viewModel = LibraryViewModel(
@@ -281,7 +282,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
         initialSection: section,
         onCopy: onCopy,
         onStoreMutated: onStoreMutated,
-        onOpenSettings: onOpenSettings
+        onOpenSettings: onOpenSettings,
+        userDeletes: userDeletes
       )
       let vc = OrbitLibraryViewController(model: viewModel)
       let initialSize = Self.defaultWindowSize()
@@ -346,6 +348,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   func refreshIfOpen() {
     guard window != nil else { return }
     model?.scheduleRefresh()
+  }
+
+  func invalidateAfterDestructiveAttemptIfOpen() {
+    guard window != nil else { return }
+    model?.invalidateAfterDestructiveAttempt()
   }
 
   private var designObserver: NSObjectProtocol?
@@ -535,6 +542,8 @@ final class LibraryViewModel {
   private let onCopy: CopyAction
   private let onStoreMutated: () -> Void
   let onOpenSettings: () -> Void
+  /// The app's record of deletes not yet ended, so a quit waits for this window's too.
+  private let userDeletes: PendingUserDeletes?
 
   var onChange: ((ChangeKind) -> Void)?
 
@@ -574,6 +583,8 @@ final class LibraryViewModel {
   private var imagePixelSizes: [ItemID: CGSize] = [:]
   /// Filled by the preview loads (which already read the stored payload); a few bytes per clip.
   private var factsCache: [ItemID: ClipFacts] = [:]
+  /// Invalidates facts reads that are not owned by a cancellable task slot.
+  private var destructiveGeneration: UInt64 = 0
   /// Where / Source URL per clip (`.some(nil)`: read, and the clip has none). In memory only.
   private var locationCache: [ItemID: ClipLocation?] = [:]
   private var locationTasks: [ItemID: Task<Void, Never>] = [:]
@@ -609,7 +620,8 @@ final class LibraryViewModel {
     initialSection: LibrarySection = .library,
     onCopy: @escaping LibraryViewModel.CopyAction,
     onStoreMutated: @escaping () -> Void,
-    onOpenSettings: @escaping () -> Void
+    onOpenSettings: @escaping () -> Void,
+    userDeletes: PendingUserDeletes? = nil
   ) {
     self.store = store
     self.settings = settings
@@ -617,6 +629,7 @@ final class LibraryViewModel {
     self.onCopy = onCopy
     self.onStoreMutated = onStoreMutated
     self.onOpenSettings = onOpenSettings
+    self.userDeletes = userDeletes
   }
 
   var selectedItem: ItemSummary? {
@@ -686,6 +699,49 @@ final class LibraryViewModel {
       loadStats()
       loadFirstPage(keepingLoadedCount: true)
     }
+  }
+
+  /// A confirmed clear can commit before reporting a cleanup error. Drop all old state
+  /// synchronously, then read survivors asynchronously through the normal refresh path.
+  func invalidateAfterDestructiveAttempt() {
+    destructiveGeneration &+= 1
+    pageTask?.cancel()
+    statsTask?.cancel()
+    refreshTask?.cancel()
+    detailTask?.cancel()
+    hoverDebounceTask?.cancel()
+    searchDebounceTask?.cancel()
+    appLookupTask?.cancel()
+    bannerTask?.cancel()
+    cancelImageResolution()
+    thumbnailTasks.values.forEach { $0.cancel() }
+    thumbnailTasks.removeAll()
+    locationTasks.values.forEach { $0.cancel() }
+    locationTasks.removeAll()
+    thumbnailCache.removeAllObjects()
+    textPreviewCache.removeAllObjects()
+    imagePreviewCache.removeAllObjects()
+    imagePixelSizes.removeAll()
+    factsCache.removeAll()
+    locationCache.removeAll()
+    appInfos.removeAll()
+    statusBanner = nil
+    items.removeAll()
+    nextCursor = nil
+    stats = nil
+    selectedID = nil
+    selectedTextPreview = nil
+    selectedImagePreview = nil
+    selectedImagePixelSize = .zero
+    hoverLoadPending = false
+    isLoadingPage = false
+    isLoadingMore = false
+    isLoadingDetail = false
+    onChange?(.feed)
+    onChange?(.preview)
+    onChange?(.sidebar)
+    onChange?(.banner)
+    scheduleRefresh()
   }
 
   func openSettingsSection() {
@@ -799,6 +855,7 @@ final class LibraryViewModel {
   /// previous item until the fetched preview is ready, then swap atomically so header, body,
   /// and export actions never refer to different clips.
   func hoverItem(_ item: ItemSummary) {
+    guard items.contains(where: { $0.id == item.id }) else { return }
     guard selectedID != item.id else { return }
     hoverDebounceTask?.cancel()
     if applyCachedPreview(for: item) {
@@ -824,6 +881,7 @@ final class LibraryViewModel {
   }
 
   func selectItem(_ item: ItemSummary?) {
+    if let item, !items.contains(where: { $0.id == item.id }) { return }
     hoverDebounceTask?.cancel()
     detailTask?.cancel()
     hoverLoadPending = false
@@ -855,9 +913,10 @@ final class LibraryViewModel {
     let store = self.store
     let id = item.id
     let isImage = item.panel == .images
+    let generation = destructiveGeneration
     Task { [weak self] in
       let facts = await Task.detached(priority: .utility) { Self.readFacts(store: store, id: id, isImage: isImage) }.value
-      guard let self, let facts else { return }
+      guard let self, self.destructiveGeneration == generation, let facts else { return }
       self.rememberFacts(facts, for: id)
       if self.selectedID == id { self.onChange?(.preview) }
     }
@@ -903,6 +962,7 @@ final class LibraryViewModel {
   }
 
   private func loadPreview(for item: ItemSummary, atomicSwapOnLoad: Bool) {
+    guard items.contains(where: { $0.id == item.id }) else { return }
     detailTask?.cancel()
     hoverLoadPending = atomicSwapOnLoad
     if !atomicSwapOnLoad {
@@ -943,9 +1003,9 @@ final class LibraryViewModel {
         onChange?(.preview)
       } else {
         let fallbackTitle = item.title
-        let (resolved, byteCount): (String, Int?) = await Task.detached(priority: .userInitiated) {
+        let (resolved, byteCount): (String?, Int?) = await Task.detached(priority: .userInitiated) {
           autoreleasepool {
-            guard let source = try? store.previewSource(id) else { return (fallbackTitle, nil) }
+            guard let source = try? store.previewSource(id) else { return (nil, nil) }
             let text = TextExtraction.previewText(
               from: source.textRepresentations, fallbackTitle: fallbackTitle, limit: Self.textPreviewLimit)
             return (text, source.byteCount)
@@ -953,6 +1013,10 @@ final class LibraryViewModel {
         }.value
         guard !Task.isCancelled, let self else { return }
         if !atomicSwapOnLoad, self.selectedID != id { return }
+        guard let resolved else {
+          selectItem(nil)
+          return
+        }
         hoverLoadPending = false
         isLoadingDetail = false
         selectedID = id
@@ -968,6 +1032,7 @@ final class LibraryViewModel {
   /// The clip's Where / Source URL, or nil. Read once per clip, off the main thread, only for a
   /// clip whose summary says it can have one; the preview refreshes when it arrives.
   func location(for item: ItemSummary) -> ClipLocation? {
+    guard items.contains(where: { $0.id == item.id }) else { return nil }
     guard ClipLocation.mayExist(for: item) else { return nil }
     if let cached = locationCache[item.id] { return cached }
     guard locationTasks[item.id] == nil else { return nil }
@@ -1002,6 +1067,7 @@ final class LibraryViewModel {
   }
 
   func thumbnail(for item: ItemSummary) -> CGImage? {
+    guard items.contains(where: { $0.id == item.id }) else { return nil }
     guard item.panel == .images else { return nil }
     let key = item.id.rawValue as NSString
     if let cached = thumbnailCache.object(forKey: key) { return cached }
@@ -1067,20 +1133,28 @@ final class LibraryViewModel {
     let store = self.store
     let id = item.id
     let key = id.rawValue as NSString
+    // Registered now, before the delete starts, so a quit in the same instant waits for it.
+    let deletes = userDeletes
+    let token = deletes?.begin()
     Task { [weak self] in
-      let ok = await Task.detached(priority: .userInitiated) {
-        (try? store.delete(id)) != nil
+      let failure: StorageFailure? = await Task.detached(priority: .userInitiated) {
+        do { try store.delete(id); return nil } catch { return StorageFailure(error) }
       }.value
+      let ok = failure == nil
+      // During a quit a failure becomes the next launch's notice instead of a banner.
+      let deferred = token.map { deletes?.end($0, failure: failure) ?? false } ?? false
       guard let self else { return }
+      // The clip can be gone even when the call fails (the search index rewrite runs after
+      // the delete commits), so refresh on both outcomes before reporting.
+      textPreviewCache.removeObject(forKey: key)
+      imagePreviewCache.removeObject(forKey: key)
+      thumbnailCache.removeObject(forKey: key)
+      if ok, selectedID == id { selectItem(nil) }
+      onStoreMutated()
+      reloadAll()
       if ok {
-        textPreviewCache.removeObject(forKey: key)
-        imagePreviewCache.removeObject(forKey: key)
-        thumbnailCache.removeObject(forKey: key)
-        if selectedID == id { selectItem(nil) }
-        onStoreMutated()
-        reloadAll()
         showBanner("Deleted clip", revealURL: nil, isError: false)
-      } else {
+      } else if !deferred {
         showBanner("Couldn't delete clip", revealURL: nil, isError: true)
       }
     }
@@ -3918,6 +3992,11 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func syncPreviewPane() {
     guard let item = model.selectedItem else {
       lastPreviewItemID = nil
+      previewTextView.string = ""
+      textStatsCache = nil
+      detailRowViews.forEach { $0.clear() }
+      folderPathLabel.stringValue = ""
+      folderIcon.image = nil
       previewEmptyView.isHidden = false
       pathBar.isHidden = true
       previewDetails.isHidden = true

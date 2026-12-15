@@ -89,6 +89,7 @@ final class AppSettings {
   static let captureStatusDidChange = Notification.Name("OrbitCaptureStatusDidChange")
 
   private static let valuesKey = "OrbitSettings"
+  private static let quitDeletionFailureKey = "OrbitQuitDeletionFailure"
   private let defaults: UserDefaults
   private let hoverPreferences: HoverPreferences
   let shortcutName: KeyboardShortcuts.Name
@@ -282,5 +283,21 @@ final class AppSettings {
   private func persist() {
     guard let data = try? PropertyListEncoder().encode(stored) else { return }
     defaults.set(data, forKey: Self.valuesKey)
+  }
+
+  /// Only the existing storage category survives quitting, never the error or item details.
+  var quitDeletionFailure: StorageFailure? {
+    defaults.string(forKey: Self.quitDeletionFailureKey).flatMap(StorageFailure.init(rawValue:))
+  }
+
+  func recordQuitDeletionFailure(_ failure: StorageFailure) -> Bool {
+    defaults.set(failure.rawValue, forKey: Self.quitDeletionFailureKey)
+    // Flush before granting termination; no later run-loop turn is guaranteed.
+    return defaults.synchronize()
+  }
+
+  func clearQuitDeletionFailure() {
+    defaults.removeObject(forKey: Self.quitDeletionFailureKey)
+    _ = defaults.synchronize()
   }
 }

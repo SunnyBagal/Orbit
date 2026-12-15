@@ -12,8 +12,9 @@ import GRDB
 ///
 /// The index is written in the same transaction as ingest and dedup replacement, and a
 /// trigger removes it with the item, so every delete path (delete, clear, eviction) takes
-/// the text out too. FTS5 `secure-delete` is on, so deleted text doesn't linger in its
-/// segments. Searchable: plain text (or text extracted from RTF/HTML), file names and
+/// the text out too. FTS5 `secure-delete` is checked on every open (`ensureSecureDelete`);
+/// it is a setting, not proof that deleted terms have left the index segments.
+/// Searchable: plain text (or text extracted from RTF/HTML), file names and
 /// image metadata titles, the first ~64 KB. Not searchable: the source app, unknown types.
 enum SearchIndex {
   static let textLimit = 65_536
@@ -71,14 +72,62 @@ enum SearchIndex {
       }
     }
     if !created { try db.execute(sql: "CREATE VIRTUAL TABLE item_fts USING fts5(text)") }
-    // Deleted text is removed from the FTS segments, not just marked deleted.
-    try? db.execute(sql: "INSERT INTO item_fts(item_fts, rank) VALUES ('secure-delete', 1)")
+    // On before the migration indexes existing items.
+    if supportsSecureDelete() { try enableSecureDelete(db) }
     try db.execute(sql: """
       CREATE TRIGGER item_search_delete BEFORE DELETE ON item BEGIN
         DELETE FROM item_fts WHERE rowid IN (SELECT ftsRowid FROM item_search WHERE itemId = OLD.id);
         DELETE FROM item_search WHERE itemId = OLD.id;
       END;
       """)
+  }
+
+  /// FTS5 added the `secure-delete` option in SQLite 3.42.0.
+  static func supportsSecureDelete(sqliteVersion: CInt = GRDB.Database.sqliteLibVersionNumber) -> Bool {
+    sqliteVersion >= 3_042_000
+  }
+
+  /// Turns FTS5 `secure-delete` back on if the index has it off or unset. Call after migrating.
+  /// Writes nothing when it is already on. An older SQLite can't have the option, so the
+  /// store opens without it; anywhere else, failing to set it is an error.
+  static func ensureSecureDelete(
+    _ queue: DatabaseQueue, sqliteVersion: CInt = GRDB.Database.sqliteLibVersionNumber
+  ) throws {
+    guard supportsSecureDelete(sqliteVersion: sqliteVersion) else { return }
+    if try queue.read(isSecureDeleteOn) { return }
+    try queue.write(enableSecureDelete)
+  }
+
+  private static func isSecureDeleteOn(_ db: GRDB.Database) throws -> Bool {
+    try Bool.fetchOne(
+      db, sql: "SELECT EXISTS(SELECT 1 FROM item_fts_config WHERE k = 'secure-delete' AND v = 1)") ?? false
+  }
+
+  private static func enableSecureDelete(_ db: GRDB.Database) throws {
+    try db.execute(sql: "INSERT INTO item_fts(item_fts, rank) VALUES ('secure-delete', 1)")
+    guard try isSecureDeleteOn(db) else {
+      throw DatabaseError(message: "FTS5 secure-delete did not turn on")
+    }
+  }
+
+  /// Merges the index into one segment (FTS5 `optimize`), which drops the terms of deleted
+  /// rows from its segments. It rewrites about the whole index, so only user-initiated
+  /// deletions run it, never capture or retention.
+  static func optimize(_ db: GRDB.Database) throws {
+    try db.execute(sql: "INSERT INTO item_fts(item_fts) VALUES ('optimize')")
+  }
+
+  /// A single delete leaves its terms in the index until a batched rewrite. The flag is bit 0
+  /// of the database header's `user_version`, which nothing else uses (GRDB's migrator keeps
+  /// its own table): it commits and rolls back with the transaction, with no schema change.
+  static func isRebuildPending(_ db: GRDB.Database) throws -> Bool {
+    (try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0) & 1 == 1
+  }
+
+  static func setRebuildPending(_ db: GRDB.Database, _ pending: Bool) throws {
+    let version = try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0
+    let updated = pending ? version | 1 : version & ~1
+    if updated != version { try db.execute(sql: "PRAGMA user_version = \(updated)") }
   }
 
   /// Writes (or replaces) an item's index rows. Call inside the item's write transaction.

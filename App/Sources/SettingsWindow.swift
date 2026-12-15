@@ -753,10 +753,17 @@ final class OrbitSettingsViewController: NSViewController {
       }
       addCard(title: "Retention Limits", subtitle: "Pinned clips are always kept regardless of limits", rows: limitRows)
 
+      addCard(title: "Deleting History", subtitle: "Commands in Orbit’s menu bar menu", rows: [
+        makeTextRow("Delete Last Hour deletes clips last copied in the hour before you confirm. An older clip copied again in that hour is deleted entirely. Pinned clips stay.", width: innerW),
+        makeTextRow("Clear History deletes every unpinned clip. Clear All also deletes pinned clips.", width: innerW),
+        makeTextRow("These commands change only Orbit’s history. The current clipboard, original files and exports stay.", width: innerW),
+      ])
+
       var privacyRows: [NSView] = [
         makeToggleRow("Clear all history when quitting", isOn: settings.values.clearOnQuit, width: innerW) { [weak self] on in
           self?.settings.values.clearOnQuit = on
         },
+        makeTextRow("When this is on, a normal quit deletes all of Orbit’s history, including pinned clips. The choice is fixed when you first ask to quit. A change made while Orbit is quitting applies to the next quit.", width: innerW),
         makeToggleRow("Exclude clipboard history from Time Machine", isOn: settings.values.excludeFromBackup, width: innerW) { [weak self] on in
           self?.settings.values.excludeFromBackup = on
           self?.rebuildTabContent()
@@ -944,6 +951,7 @@ final class OrbitSettingsViewController: NSViewController {
 
   private func makeToggleRow(_ title: String, isOn: Bool, width: CGFloat, onToggle: @escaping (Bool) -> Void) -> NSView {
     let toggle = CallbackSwitch(isOn: isOn, onToggle: onToggle)
+    toggle.setAccessibilityLabel(title)
     toggle.sizeToFit()
     return makeControlRow(title: title, control: toggle, width: width)
   }
@@ -952,6 +960,7 @@ final class OrbitSettingsViewController: NSViewController {
     let box = LayerCardView(fill: LibraryPalette.inputFill, border: LibraryPalette.border, cornerRadius: LibraryTokens.radii.control)
     box.frame = NSRect(x: 0, y: 0, width: 92, height: 26)
     let field = NumericField(value: value, onCommit: onCommit)
+    field.setAccessibilityLabel(title)
     field.frame = NSRect(x: 8, y: 4, width: 76, height: 18)
     box.addSubview(field)
     return makeControlRow(title: title, control: box, width: width)

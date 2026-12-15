@@ -38,6 +38,7 @@ public final class ClipStore: @unchecked Sendable {
   private var queuedThumbnails: [String] = []
   private var inFlightThumbnail: String?
   private var failedThumbnails: Set<String> = []
+  private var singleDeleteHandler: (@Sendable () -> Void)?
   private var thumbnailWaiters: [String: [ThumbnailWaiter]] = [:]
 
   public var settings: Settings { lock.withLock { _settings } }
@@ -924,14 +925,58 @@ public final class ClipStore: @unchecked Sendable {
     }
   }
 
+  /// The search index keeps the item's terms until a batched rewrite (owner decision
+  /// 2026-12-15): the delete persists a "rebuild pending" flag in its own transaction, then
+  /// tells the handler set with `setSingleDeleteHandler`, which schedules the rewrite.
   public func delete(_ id: ItemID) throws {
-    let removed = try db.write { db in
+    let (removed, deleted) = try db.write { db in
       let hashes = try Self.blobHashes(db, itemID: id.rawValue)
       try db.execute(sql: "DELETE FROM item WHERE id = ?", arguments: [id.rawValue])
-      return hashes
+      let deleted = db.changesCount > 0
+      if deleted { try SearchIndex.setRebuildPending(db, true) }
+      return (hashes, deleted)
     }
     removeUnreferenced(removed)
     checkpointAfterRemoval()
+    if deleted { lock.withLock { singleDeleteHandler }?() }
+  }
+
+  /// Called after each committed single delete, on the deleting thread.
+  public func setSingleDeleteHandler(_ handler: (@Sendable () -> Void)?) {
+    lock.withLock { singleDeleteHandler = handler }
+  }
+
+  /// Whether a single delete is still waiting for its index rewrite (persisted).
+  public func isSearchRebuildPending() throws -> Bool {
+    try db.read(SearchIndex.isRebuildPending)
+  }
+
+  /// Rewrites the search index if a single delete left the flag set, and clears the flag in
+  /// the same transaction. A failure leaves both as they were. Returns whether it rewrote.
+  @discardableResult
+  public func rebuildSearchIndexIfPending() throws -> Bool {
+    guard try isSearchRebuildPending() else { return false }
+    let rewrote = try db.write { db in
+      guard try SearchIndex.isRebuildPending(db) else { return false }
+      try SearchIndex.optimize(db)
+      try SearchIndex.setRebuildPending(db, false)
+      return true
+    }
+    if rewrote { checkpointAfterRemoval() }
+    return rewrote
+  }
+
+  /// Run after a committed Delete Last Hour or clear, on the caller's queue: the app calls
+  /// these off the main thread. The trigger only marks the index rows deleted; the rewrite
+  /// takes their terms out of the index segments, at about the cost of one copy of the
+  /// index, and also settles a pending single-delete rewrite. Capture and retention never
+  /// run it.
+  private func removeDeletedSearchTerms(deleted: Bool) throws {
+    try db.write { db in
+      guard try deleted || SearchIndex.isRebuildPending(db) else { return }
+      try SearchIndex.optimize(db)
+      try SearchIndex.setRebuildPending(db, false)
+    }
   }
 
   /// Run after a committed removal so secure-deleted pages replace older WAL frames.
@@ -956,15 +1001,39 @@ public final class ClipStore: @unchecked Sendable {
   public func clearHistory() throws { try clear(preservingPins: true) }
   public func clearAll() throws { try clear(preservingPins: false) }
 
-  private func clear(preservingPins: Bool) throws {
-    try db.write { db in
-      try db.execute(sql: preservingPins ? "DELETE FROM item WHERE pinOrder IS NULL" : "DELETE FROM item")
+  /// Removes every unpinned item last copied in the hour ending at `instant`, both ends
+  /// included. An older item copied again in that hour goes as a whole. Pins and items dated
+  /// after `instant` stay. The caller fixes `instant` once; pins and copy times are read in
+  /// the serialized write, so anything committed before it counts.
+  ///
+  /// This is not a capture barrier: a copy still being captured can be stored afterwards.
+  /// Like the clears above, it can throw after the items are gone if a file can't be removed.
+  public func deleteLastHour(endingAt instant: Date) throws {
+    try clear(preservingPins: true, hourEnding: instant.timeIntervalSince1970)
+  }
+
+  private func clear(preservingPins: Bool, hourEnding end: TimeInterval? = nil) throws {
+    let deleted = try db.write { db in
+      if let end {
+        // Compared as stored (seconds since 1970), so the bounds round like the copy times.
+        try db.execute(sql: "DELETE FROM item WHERE pinOrder IS NULL AND lastCopiedAt BETWEEN ? AND ?",
+                       arguments: [end - 3_600, end])
+      } else {
+        try db.execute(sql: preservingPins ? "DELETE FROM item WHERE pinOrder IS NULL" : "DELETE FROM item")
+      }
+      let deleted = db.changesCount > 0
+      // Persisted with the deletion, so a rewrite below that fails is retried at the next launch.
+      if deleted { try SearchIndex.setRebuildPending(db, true) }
+      return deleted
     }
     if !preservingPins {
       lock.withLock { failedThumbnails.removeAll() }
     }
     defer { checkpointAfterRemoval() }
+    // Both cleanups run even if one fails; either error is reported after the commit.
+    let rewritten = Result { try removeDeletedSearchTerms(deleted: deleted) }
     _ = try sweepOrphans()
+    try rewritten.get()
   }
 
   // MARK: Retention and storage
