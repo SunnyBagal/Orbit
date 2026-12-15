@@ -363,7 +363,7 @@ final class HistoryTableView: NSTableView {
 /// Fixed-height rows backed by one display window around the viewport.
 @MainActor
 final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-  let table = HistoryTableView()
+  private(set) var table = HistoryTableView()
   let scrollView = NSScrollView()
   private let history: HistoryPanelRows
   private var slots = QuickSlots()
@@ -407,28 +407,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   init(store: ClipStore) {
     history = HistoryPanelRows(store: store, panel: .text)
     super.init()
-    let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("title"))
-    table.addTableColumn(column)
-    table.headerView = nil
-    table.rowHeight = 32
-    table.usesAutomaticRowHeights = false
-    table.allowsMultipleSelection = false  // ⌘/⇧-click keep their meaning (review fix 6)
-    table.allowsEmptySelection = false
-    table.backgroundColor = .clear
-    table.style = .plain
-    table.selectionHighlightStyle = .none
-    table.intercellSpacing = NSSize(width: 0, height: 0)
-    table.dataSource = self
-    table.delegate = self
-    table.target = self
-    table.action = #selector(clicked)
-    table.onHoverRow = { [weak self] hit, selects in
-      guard let self, !applyingSnapshot else { return }
-      if selects, let hit, table.selectedRow != hit.row {
-        table.selectRowIndexes(IndexSet(integer: hit.row), byExtendingSelection: false)
-      }
-      onHoverItem?(hit?.id, selects)
-    }
+    configureTable(table)
     scrollView.documentView = table
     scrollView.hasVerticalScroller = true
     scrollView.drawsBackground = false
@@ -545,6 +524,49 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     noMatches.isHidden = true
     selectedID = nil
     table.reloadData()
+    table.layoutSubtreeIfNeeded()
+  }
+
+  private func configureTable(_ view: HistoryTableView) {
+    let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("title"))
+    view.addTableColumn(column)
+    view.headerView = nil
+    view.rowHeight = 32
+    view.usesAutomaticRowHeights = false
+    view.allowsMultipleSelection = false  // ⌘/⇧-click keep their meaning (review fix 6)
+    view.allowsEmptySelection = false
+    view.backgroundColor = .clear
+    view.style = .plain
+    view.selectionHighlightStyle = .none
+    view.intercellSpacing = NSSize(width: 0, height: 0)
+    view.dataSource = self
+    view.delegate = self
+    view.target = self
+    view.action = #selector(clicked)
+    view.onHoverRow = { [weak self] hit, selects in
+      guard let self, !applyingSnapshot else { return }
+      if selects, let hit, table.selectedRow != hit.row {
+        table.selectRowIndexes(IndexSet(integer: hit.row), byExtendingSelection: false)
+      }
+      onHoverItem?(hit?.id, selects)
+    }
+  }
+
+  /// Replaces the idle table view after prolonged close so AppKit's internal row/cell reuse
+  /// pools deallocate cleanly instead of pinning fragmented malloc pages.
+  func purgeIdleViews() {
+    guard rowCount == 0 else { return }
+    let old = table
+    let fresh = HistoryTableView(frame: NSRect(origin: .zero, size: scrollView.contentSize))
+    fresh.onContextMenu = old.onContextMenu
+    old.onContextMenu = nil
+    old.onHoverRow = nil
+    old.dataSource = nil
+    old.delegate = nil
+    old.target = nil
+    configureTable(fresh)
+    table = fresh
+    scrollView.documentView = fresh
   }
 
   func moveSelection(by offset: Int) {

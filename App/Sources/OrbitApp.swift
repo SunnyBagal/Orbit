@@ -3,6 +3,7 @@ import Carbon.HIToolbox
 import ClipCore
 import Darwin
 import os
+import QuartzCore
 
 /// What launch touches outside Orbit's own windows. Probes replace these to fail the store on
 /// purpose, keep off the real clipboard, and count what starts.
@@ -566,6 +567,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       activate(id, flags: flags, activation: activation)
     }
     grid.collectionView.onContextMenu = { [weak self] id in self?.menu(for: id) }
+    grid.onIdleEviction = { [weak self] in self?.releaseIdleMemory() }
     imageGrid = grid
 
     let layout = TextPanelLayout(bounds: right.contentView!.bounds)
@@ -1196,6 +1198,20 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     captureControls?.setPanelsOpen(false)
     searchSelectionAfterPinAction = nil
     search?.clearQuery()
+  }
+
+  private func releaseIdleMemory() {
+    if !isOpen {
+      textList?.purgeIdleViews()
+    }
+    store?.releaseIdleMemory()
+    CATransaction.flush()
+    // Run pressure relief on the next main-queue turn after AppKit's autoreleasepool
+    // and CoreAnimation's transaction commit have actually freed the detached view pools.
+    DispatchQueue.main.async {
+      CATransaction.flush()
+      malloc_zone_pressure_relief(nil, 0)
+    }
   }
 
   /// Return: paste the selection, which is the newest item unless the user chose a row.

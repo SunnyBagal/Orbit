@@ -451,6 +451,13 @@ public final class ClipStore: @unchecked Sendable {
     }
   }
 
+  /// Releases SQLite's idle page cache when the UI has been closed for a while.
+  public func releaseIdleMemory() {
+    try? db.read { db in
+      try db.execute(sql: "PRAGMA shrink_memory")
+    }
+  }
+
   /// Waits for background work started by capture (thumbnails, eviction) to finish.
   public func drainBackgroundWork() async throws {
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
