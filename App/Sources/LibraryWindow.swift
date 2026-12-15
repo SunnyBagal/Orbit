@@ -1785,7 +1785,19 @@ private final class CategoryBadgeView: NSView {
   }
 }
 
-private final class FlippedLayerView: NSView {
+/// The Library toast: only its Reveal button takes clicks. The rest of the toast is transparent to
+/// hit testing so a click aimed at what is under it still reaches that control.
+private final class ToastView: FlippedLayerView {
+  weak var revealButton: NSView?
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let button = revealButton, !button.isHidden, !isHidden, alphaValue > 0 else { return nil }
+    let local = convert(point, from: superview)
+    return button.frame.contains(local) ? button : nil
+  }
+}
+
+private class FlippedLayerView: NSView {
   var fillColor: NSColor?
   var borderColor: NSColor?
   var borderWidth: CGFloat = 0
@@ -3129,7 +3141,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     LibraryTheme.current.isLight ? .light : .dark
   }
   private let exportViewBtn = OrbitButton(title: "Export .txt", symbol: "square.and.arrow.up", kind: .simple, palette: OrbitLibraryViewController.buttonPalette)
-  private let bannerView = FlippedLayerView(fill: LibraryPalette.floatingPill, border: LibraryPalette.borderStrong, borderWidth: 1, cornerRadius: LibraryTokens.radii.control + 2)
+  private let bannerView = ToastView(fill: LibraryPalette.floatingPill, border: LibraryPalette.borderStrong, borderWidth: 1, cornerRadius: LibraryTokens.radii.control + 2)
   private let bannerIcon = NSImageView()
   private let bannerText = NSTextField(labelWithString: "")
   private let bannerRevealBtn = OrbitPillButton(title: "Reveal", fontSize: 11.5, weight: .semibold, textColor: LibraryPalette.accent, fill: .clear, hoverFill: LibraryPalette.accentFill, cornerRadius: LibraryTokens.radii.small, horizontalPadding: 8)
@@ -3726,6 +3738,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     bannerView.addSubview(bannerIcon)
     bannerView.addSubview(bannerText)
     bannerView.addSubview(bannerRevealBtn)
+    bannerView.revealButton = bannerRevealBtn
     libraryContainer.addSubview(bannerView)
   }
 
