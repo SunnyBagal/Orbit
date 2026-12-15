@@ -292,3 +292,22 @@ Post a short comment on each verified issue (or one combined summary referencing
 - Installed build SHA (`git rev-parse --short HEAD`), macOS version, machine model, and power source.
 - Pass/fail per `A*` / `B*` ID, plus numeric counts, byte sizes, and timings (p50/p95/max ms, footprint MiB).
 - **Zero** clipboard content, item titles, or raw trace files.
+
+---
+
+## Step 5 — Deletion and quit checks on the installed app
+
+Use a normal launch of the signed installed build that includes PR 277, with **test-only history and non-sensitive copies** (use a separate macOS test account if your usual history must be kept). Benchmark launches from Step 3C skip normal quit handling, so do not use them for this step. Start with Clear on Quit off, a recent unpinned test clip, a pinned test clip, and an older unpinned test clip last copied more than an hour ago. If no older test clip is available, mark that check pending rather than waiting an hour. Replenish test copies between destructive checks; restore your Clear on Quit preference afterwards.
+
+| Check | Expected result |
+|---|---|
+| Menu bar → Delete Last Hour… → Cancel | Confirmation explains the last-copy window and pin preservation; cancelling changes no history. |
+| Delete Last Hour… → confirm | Unpinned clips last copied in the hour ending at confirmation disappear; pins and clips last copied before that hour remain. An older clip copied again within the hour is deleted entirely. |
+| Delete one test clip via a panel's context-menu Delete; repeat on another using `⌘⌫`, then on another via Library → context-menu Delete | Each deleted clip disappears from its view. Searching for its unique test text returns no deleted clip; repeat after a few seconds without further deletes and after relaunch. Other test clips remain. |
+| Clear History… → Cancel, then confirm with pinned and unpinned test clips present | Cancel preserves both; confirm removes unpinned history and keeps pins. |
+| Clear All… → Cancel, then confirm with both kinds present | Cancel preserves both; confirm removes history including pins. |
+| With Clear on Quit off, request a panel, keyboard-chord or Library delete and immediately Quit; repeat for each route and for a confirmed menu deletion | After relaunch, the requested deletion is complete and its test text yields no deleted clip in search. Quit waits for requested work; items outside the chosen deletion’s scope remain. |
+| Settings → “Clear all history when quitting” on; add pinned and unpinned test clips, then Quit normally and relaunch | Both kinds are gone, with no next-launch failure notice after success. |
+| Next-launch notice, if a genuine deletion/cleanup failure occurred while quitting | “History Cleanup Did Not Finish” appears once, gives only a storage category (disk full, no permission or unexpected error), and warns that history or clipboard storage may remain. Dismiss it; it does not repeat on the following launch. It contains no clipboard text, item titles, file paths, app identifiers or raw error details. No error dialog appears during termination. A Clear on Quit index-rewrite failure repaired by the final quit drain leaves no notice; other failures retain theirs. |
+
+These are expected results, not recorded passes. Do not induce disk-full or permission failures for this quick check; mark the failure-notice case untested unless it occurs naturally. Report only the installed build SHA, pass/fail/pending per row and counts, never the test text or clipboard content.

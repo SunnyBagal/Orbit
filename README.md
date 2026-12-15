@@ -10,6 +10,7 @@ Orbit is a free, open-source (MIT) clipboard manager for macOS 15+. It lives in 
 - **Instant open & one-action paste:** hover the notch (mouse-only, never steals keystrokes) or press the hotkey (`⌃⌘V` default during shadow week, configurable) for keyboard mode; flush 720 pt panels with an integrated in-panel search bar and a hover side preview card let you inspect and paste with Return or a single click (`⇧` plain text, `⌘` copy only).
 - **Orbit Library & secure exports:** open the full-window Orbit Library (from the menu bar or Spotlight/Dock reopen) to browse clipboard history by category or source app with a 50/50 hover-to-preview stage, embedded Settings, and one-click exports that only your account can read (`0600`): `.txt` files go in an Orbit-owned private folder, and images go in your screenshot folder or one you choose.
 - **Privacy by design:** concealed/transient/auto-generated pasteboard markers, ignored apps, pause/ignore-next controls, and regex rules are enforced without logging clipboard content; history is stored at `~/Library/Application Support/Orbit` (`0700`), marked `.metadata_never_index`, and excluded from Time Machine by default.
+- **Deletion controls:** confirmed Delete Last Hour keeps pins and clips last copied before the hour; Clear History keeps pins, Clear All removes them, and optional Clear on Quit removes all history including pins. See the owner runbook for installed-app deletion and quit checks.
 
 ## Building and testing
 
