@@ -23,6 +23,7 @@ enum BugSweepRegressionAppProbe {
       ("T78-01-settings-number", settingsNumericField),
       ("T78-02-library-page-keys", libraryPageKeyboard),
       ("T78-03-login-stale", loginPreferenceRefresh),
+      ("T78-04-slot-silent", quickSlotMiss),
     ]
     for (name, check) in checks {
       do {
@@ -325,5 +326,32 @@ enum BugSweepRegressionAppProbe {
     let noticeCleared = !findViews(NSTextField.self, in: controller.view)
       .contains { $0.stringValue == "Allow Orbit in System Settings under General → Login Items." }
     try require(noticeCleared)
+  }
+
+  static func quickSlotMiss() async throws {
+    let folder = try makeTemporaryStoreDirectory("t89-slot")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try ClipStore(directory: folder)
+    guard case .stored(let id) = try store.ingest(
+      RecordingSnapshot(changeCount: 1, [(PasteboardTypes.plainText, .text("synthetic slot clip"))]),
+      context: CaptureContext()
+    ) else { throw Failure() }
+
+    // Missing snapshot beeps (slot chord arrived before snapshot loaded or after failure).
+    try require(OrbitApp.resolveQuickSlot(1, snapshot: nil, store: store) == .beep)
+
+    let snapshot = try PinsPanelSnapshot(store: store, previous: nil)
+    // Valid unpinned slot pastes.
+    try require(OrbitApp.resolveQuickSlot(1, snapshot: snapshot, store: store) == .paste(id))
+    // Empty slot stays silent.
+    try require(OrbitApp.resolveQuickSlot(9, snapshot: snapshot, store: store) == .ignore)
+
+    // Pinned item stays silent (not treated as an error).
+    try store.pin(id)
+    try require(OrbitApp.resolveQuickSlot(1, snapshot: snapshot, store: store) == .ignore)
+
+    // Deleted item throws summary(id) and must beep rather than silently cancelling like a pin.
+    try store.delete(id)
+    try require(OrbitApp.resolveQuickSlot(1, snapshot: snapshot, store: store) == .beep)
   }
 }
