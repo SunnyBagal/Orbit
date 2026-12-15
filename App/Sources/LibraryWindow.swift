@@ -273,7 +273,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     onCopy: @escaping LibraryViewModel.CopyAction,
     onStoreMutated: @escaping () -> Void,
     onOpenSettings: @escaping () -> Void = {},
-    userDeletes: PendingUserDeletes? = nil
+    userDeletes: PendingUserDeletes? = nil,
+    onDeleted: @escaping (ItemID) -> Void = { _ in }
   ) {
     if window == nil {
       let viewModel = LibraryViewModel(
@@ -283,7 +284,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
         onCopy: onCopy,
         onStoreMutated: onStoreMutated,
         onOpenSettings: onOpenSettings,
-        userDeletes: userDeletes
+        userDeletes: userDeletes,
+        onDeleted: onDeleted
       )
       let vc = OrbitLibraryViewController(model: viewModel)
       let initialSize = Self.defaultWindowSize()
@@ -353,6 +355,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   func invalidateAfterDestructiveAttemptIfOpen() {
     guard window != nil else { return }
     model?.invalidateAfterDestructiveAttempt()
+  }
+
+  func removeDeletedItemIfOpen(_ id: ItemID) {
+    model?.removeDeletedItem(id)
+    refreshIfOpen()
   }
 
   private var designObserver: NSObjectProtocol?
@@ -541,6 +548,7 @@ final class LibraryViewModel {
   typealias CopyAction = (ItemID, Bool, @escaping @MainActor (Paster.Outcome) -> Void) -> Void
   private let onCopy: CopyAction
   private let onStoreMutated: () -> Void
+  private let onDeleted: (ItemID) -> Void
   let onOpenSettings: () -> Void
   /// The app's record of deletes not yet ended, so a quit waits for this window's too.
   private let userDeletes: PendingUserDeletes?
@@ -621,7 +629,8 @@ final class LibraryViewModel {
     onCopy: @escaping LibraryViewModel.CopyAction,
     onStoreMutated: @escaping () -> Void,
     onOpenSettings: @escaping () -> Void,
-    userDeletes: PendingUserDeletes? = nil
+    userDeletes: PendingUserDeletes? = nil,
+    onDeleted: @escaping (ItemID) -> Void = { _ in }
   ) {
     self.store = store
     self.settings = settings
@@ -630,6 +639,7 @@ final class LibraryViewModel {
     self.onStoreMutated = onStoreMutated
     self.onOpenSettings = onOpenSettings
     self.userDeletes = userDeletes
+    self.onDeleted = onDeleted
   }
 
   var selectedItem: ItemSummary? {
@@ -682,6 +692,36 @@ final class LibraryViewModel {
   func reloadAll() {
     loadStats()
     loadFirstPage()
+  }
+
+  /// A successful single delete must not depend on the next page read succeeding.
+  func removeDeletedItem(_ id: ItemID) {
+    destructiveGeneration &+= 1
+    pageTask?.cancel()
+    hoverDebounceTask?.cancel()
+    if selectedID == id || hoverLoadPending {
+      detailTask?.cancel()
+      hoverLoadPending = false
+      isLoadingDetail = false
+    }
+    isLoadingPage = false
+    isLoadingMore = false
+    thumbnailTasks.removeValue(forKey: id)?.cancel()
+    locationTasks.removeValue(forKey: id)?.cancel()
+    let key = id.rawValue as NSString
+    textPreviewCache.removeObject(forKey: key)
+    imagePreviewCache.removeObject(forKey: key)
+    thumbnailCache.removeObject(forKey: key)
+    imagePixelSizes.removeValue(forKey: id)
+    factsCache.removeValue(forKey: id)
+    locationCache.removeValue(forKey: id)
+    items.removeAll { $0.id == id }
+    if selectedID == id {
+      cancelImageResolution()
+      selectedImagePixelSize = .zero
+      selectItem(nil)
+    }
+    onChange?(.feed)
   }
 
   func selectSection(_ section: LibrarySection) {
@@ -1092,6 +1132,7 @@ final class LibraryViewModel {
 
   /// `onCopied` runs only if something was copied.
   func copy(_ item: ItemSummary, plainText: Bool = false, onCopied: @escaping @MainActor () -> Void = {}) {
+    guard items.contains(where: { $0.id == item.id }) else { return }
     onCopy(item.id, plainText) { [weak self] outcome in
       if outcome.didWrite { onCopied() }
       let message = if let notice = outcome.notice {
@@ -1106,6 +1147,7 @@ final class LibraryViewModel {
   }
 
   func togglePin(_ item: ItemSummary) {
+    guard items.contains(where: { $0.id == item.id }) else { return }
     let store = self.store
     let id = item.id
     let currentlyPinned = item.isPinned
@@ -1136,20 +1178,30 @@ final class LibraryViewModel {
     // Registered now, before the delete starts, so a quit in the same instant waits for it.
     let deletes = userDeletes
     let token = deletes?.begin()
+    var invalidated = false
+    let committed: @MainActor @Sendable () -> Void = { [weak self] in
+      guard let self, !invalidated else { return }
+      invalidated = true
+      self.removeDeletedItem(id)
+      self.onDeleted(id)
+    }
     Task { [weak self] in
       let failure: StorageFailure? = await Task.detached(priority: .userInitiated) {
-        do { try store.delete(id); return nil } catch { return StorageFailure(error) }
+        do {
+          try store.delete(id, onCommit: { DispatchQueue.main.async { committed() } })
+          return nil
+        } catch { return StorageFailure(error) }
       }.value
       let ok = failure == nil
       // During a quit a failure becomes the next launch's notice instead of a banner.
       let deferred = token.map { deletes?.end($0, failure: failure) ?? false } ?? false
       guard let self else { return }
-      // The clip can be gone even when the call fails (the search index rewrite runs after
-      // the delete commits), so refresh on both outcomes before reporting.
+      // A thrown single delete did not commit. Rewrites are batched separately; only
+      // success removes the row locally, before either refresh can fail.
       textPreviewCache.removeObject(forKey: key)
       imagePreviewCache.removeObject(forKey: key)
       thumbnailCache.removeObject(forKey: key)
-      if ok, selectedID == id { selectItem(nil) }
+      if ok { committed() }
       onStoreMutated()
       reloadAll()
       if ok {

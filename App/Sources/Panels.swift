@@ -354,6 +354,8 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   /// The user chose a row with the keyboard or pointer since the panel opened.
   private(set) var userHasMoved = false
   private var applyingSnapshot = false
+  /// Scroll position kept across a release that a successful delete caused.
+  private var pendingScrollY: CGFloat?
   private var scrollRefreshScheduled = false
   /// Click on a row: an explicit choice, activated at once.
   var onActivate: ((ItemID, NSEvent.ModifierFlags) -> Void)?
@@ -407,11 +409,20 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   func reload(pins: PinHistoryProjection = PinHistoryProjection(), slots: QuickSlots = QuickSlots()) {
     userHasMoved = false
     self.slots = slots
+    let keptScrollY = pendingScrollY
+    pendingScrollY = nil
     guard let snapshot = try? history.reload(using: pins) else {
       releaseWindow()
       return
     }
     apply(snapshot, offset: 0)
+    if let keptScrollY, history.count > 0 {
+      let clip = scrollView.contentView
+      var bounds = clip.bounds
+      bounds.origin.y = keptScrollY
+      clip.scroll(to: clip.constrainBoundsRect(bounds).origin)
+      scrollView.reflectScrolledClipView(clip)
+    }
   }
 
   func reloadAfterCapture(keepSelection: Bool = false, pins: PinHistoryProjection? = nil, slots: QuickSlots? = nil) {
@@ -457,6 +468,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     applyingSnapshot = true
     defer { applyingSnapshot = false }
     if let slots { self.slots = slots }
+    pendingScrollY = nil
     history.reset()
     let rows = page.rows
     searchRows = rows
@@ -479,7 +491,10 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     }
   }
 
-  func releaseWindow() {
+  /// `keepingScroll` keeps the scroll position for the next `reload(pins:)`,
+  /// so deleting one row does not jump the list back to the top.
+  func releaseWindow(keepingScroll: Bool = false) {
+    pendingScrollY = keepingScroll && searchRows == nil ? scrollView.contentView.bounds.origin.y : nil
     applyingSnapshot = true
     defer { applyingSnapshot = false }
     history.reset()

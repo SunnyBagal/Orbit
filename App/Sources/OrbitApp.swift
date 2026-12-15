@@ -699,7 +699,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         self.refreshPins()
       },
       onOpenSettings: { [weak self] in self?.showSettings() },
-      userDeletes: userDeletes
+      userDeletes: userDeletes,
+      onDeleted: { [weak self] id in self?.didDeleteItem(id) }
     )
   }
 
@@ -999,7 +1000,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     let queue = capture?.workQueue ?? DispatchQueue.global(qos: .userInitiated)
     queue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
       var failure: StorageFailure?
-      do { try store.delete(id) } catch { failure = StorageFailure(error) }
+      do {
+        try store.delete(id, onCommit: { [weak self] in
+          DispatchQueue.main.async { [weak self] in self?.didDeleteItem(id) }
+        })
+      } catch { failure = StorageFailure(error) }
       DispatchQueue.main.async { [self, failure] in
         MainActor.assumeIsolated {
           guard let self else { return }
@@ -1009,6 +1014,21 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         }
       }
     }
+  }
+
+  /// Discard the old panel windows before asking storage for a replacement snapshot.
+  /// If that read fails, no deleted selection, row or preview remains actionable.
+  private func didDeleteItem(_ id: ItemID) {
+    previewDwell?.cancel()
+    preview?.close()
+    pinsTask?.cancel()
+    pinsSnapshot = nil
+    pinsCacheValid = false
+    historyApplied = false
+    textList?.releaseWindow(keepingScroll: true)
+    imageGrid?.clearAfterHistoryReset()
+    libraryWindow.removeDeletedItemIfOpen(id)
+    if search?.query.isEmpty == false { search?.refresh() }
   }
 
   private func didChangePins(_ action: PinShortcuts.Action, _ id: ItemID) {
