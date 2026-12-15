@@ -17,6 +17,7 @@ enum BugSweepRegressionAppProbe {
     var passed = 0
     let checks: [(String, () async throws -> Void)] = [
       ("T75-01-search-trim", searchWhitespace),
+      ("T75-03-export-pages", exportUnloadedPages),
     ]
     for (name, check) in checks {
       do {
@@ -48,5 +49,34 @@ enum BugSweepRegressionAppProbe {
     try require(trimmedSearch.query == "alpha")
     trimmedSearch.setQuery("alpha ")
     try require(trimmedSearch.query == "alpha")
+  }
+
+  static func exportUnloadedPages() async throws {
+    let folder = try makeTemporaryStoreDirectory("t89-export")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try ClipStore(directory: folder.appendingPathComponent("store"))
+    let suite = "orbit-t89-export-\(UUID())"
+    guard let defaults = UserDefaults(suiteName: suite) else { throw Failure() }
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = AppSettings(defaults: defaults)
+    settings.values.secureTextExportDirectory = folder.appendingPathComponent("export").path
+    for index in 1...60 {
+      _ = try store.ingest(
+        RecordingSnapshot(changeCount: index, [(PasteboardTypes.plainText, .text("synthetic-export-row-\(index)"))]),
+        context: CaptureContext(now: Date(timeIntervalSince1970: Double(index))))
+    }
+    let model = LibraryViewModel(store: store, settings: settings,
+      onCopy: { _, _, _ in }, onStoreMutated: {}, onOpenSettings: {})
+    defer { model.teardown() }
+    model.loadFirstPage()
+    for _ in 0..<500 {
+      if !model.isLoadingPage { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try require(model.items.count == 50)
+    guard let url = await model.exportCurrentViewToSecureText() else { throw Failure() }
+    let text = try String(contentsOf: url, encoding: .utf8)
+    try require(text.components(separatedBy: "synthetic-export-row-").count - 1 == 60)
+    try require(model.items.count == 50)
   }
 }
