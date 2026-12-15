@@ -60,4 +60,19 @@ struct BugSweepRegressionTests {
     #expect(matchedMany)
     #expect(elapsedMs < 1_000)
   }
+
+  @Test("T75-06: Clearing one pause reason preserves display sleep and screen lock")
+  func independentPauseReasons() {
+    let scheduler = PollScheduler(idleSeconds: { 0 })
+    _ = scheduler.start()
+    _ = scheduler.pause(reason: [.displayAsleep, .systemAsleep])
+    let wake = scheduler.resume(reason: .systemAsleep)
+    #expect(wake.schedule == .paused)
+    #expect(!wake.pollNow)
+    _ = scheduler.pause(reason: [.screenLocked, .sessionInactive])
+    let activate = scheduler.resume(reason: .sessionInactive)
+    #expect(activate.schedule == .paused)
+    #expect(!activate.pollNow)
+    #expect(scheduler.pauseReasons == [.displayAsleep, .screenLocked])
+  }
 }
