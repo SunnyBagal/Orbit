@@ -38,4 +38,26 @@ struct BugSweepRegressionTests {
       #expect(classified)
     }
   }
+
+  @Test("T75-05: A raw less-than with no tag name keeps following text in linear time")
+  func htmlLessThan() {
+    let cases = [
+      ("<p>a < b > c</p>", "a < b > c\n"),
+      ("<p>a < b</p>", "a < b\n"),
+      ("a < b", "a < b"),
+      ("<p>a &lt; b</p>", "a < b\n"),
+      ("<!--StartFragment--><p>a < b</p><!--EndFragment-->", "a < b\n"),
+    ]
+    for (html, expected) in cases {
+      let preserved = TextExtraction.html(Data(html.utf8)) == expected
+      #expect(preserved)
+    }
+    let many = String(repeating: "<", count: 50_000) + ">"
+    let start = DispatchTime.now().uptimeNanoseconds
+    let extracted = TextExtraction.html(Data(many.utf8))
+    let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000
+    let matchedMany = extracted == many
+    #expect(matchedMany)
+    #expect(elapsedMs < 1_000)
+  }
 }
