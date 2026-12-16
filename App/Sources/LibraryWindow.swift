@@ -110,6 +110,29 @@ enum LibraryTokens {
   }
 }
 
+/// Bounded cache of configured SF Symbol `NSImage`s so repeated cell/sidebar draws never re-parse
+/// CoreSVG glyphs on every row or scope switch.
+@MainActor
+private enum LibrarySymbolCache {
+  private struct Key: Hashable {
+    let name: String
+    let pointSizeTenths: Int
+    let weightRaw: CGFloat
+  }
+  private static var cache: [Key: NSImage] = [:]
+
+  static func image(named name: String, pointSize: CGFloat, weight: NSFont.Weight) -> NSImage? {
+    let key = Key(name: name, pointSizeTenths: Int((pointSize * 10).rounded()), weightRaw: weight.rawValue)
+    if let hit = cache[key] { return hit }
+    guard let raw = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
+    let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
+    let configured = raw.withSymbolConfiguration(config) ?? raw
+    if cache.count >= 64 { cache.removeAll() }
+    cache[key] = configured
+    return configured
+  }
+}
+
 /// Shared CoreAnimation motion tokens aligned with transitions.dev + Apple / Emil craft rules.
 /// Pure GPU transform/opacity transitions only; honors macOS Reduce Motion automatically.
 @MainActor
@@ -530,6 +553,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     designObserver = nil
     if let displayOptionsObserver { NSWorkspace.shared.notificationCenter.removeObserver(displayOptionsObserver) }
     displayOptionsObserver = nil
+    let storeForIdleRelease = model?.storeForIdleRelease
     viewController?.teardown()
     model?.teardown()
     window?.contentViewController = nil
@@ -540,6 +564,15 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     DispatchQueue.main.async {
       CATransaction.flush()
       malloc_zone_pressure_relief(nil, 0)
+    }
+    if let storeForIdleRelease {
+      Task.detached(priority: .utility) {
+        storeForIdleRelease.releaseIdleMemory()
+        await MainActor.run {
+          CATransaction.flush()
+          malloc_zone_pressure_relief(nil, 0)
+        }
+      }
     }
   }
 
@@ -628,13 +661,18 @@ final class LibraryViewModel {
   enum ChangeKind {
     case layout
     case feed
+    case feedLoadingStarted
+    case feedAppended(addedCount: Int)
+    case loadMoreState
     case preview
     case sidebar
+    case sidebarSelection
     case banner
     case thumbnail(ItemID)
   }
 
   private let store: ClipStore
+  var storeForIdleRelease: ClipStore { store }
   let settings: AppSettings
   /// Copies a clip (as plain text or not) and reports what reached the clipboard.
   typealias CopyAction = (ItemID, Bool, @escaping @MainActor (Paster.Outcome) -> Void) -> Void
@@ -659,7 +697,19 @@ final class LibraryViewModel {
   }
   var scope: LibraryScope = .all
   var query = ""
-  var items: [ItemSummary] = []
+  var items: [ItemSummary] = [] {
+    didSet { rebuildItemIndex() }
+  }
+  private var itemIndexByID: [ItemID: Int] = [:]
+  var itemIDs: Set<ItemID> { Set(itemIndexByID.keys) }
+  func containsItem(_ id: ItemID) -> Bool { itemIndexByID[id] != nil }
+  private func rebuildItemIndex() {
+    itemIndexByID.removeAll(keepingCapacity: true)
+    itemIndexByID.reserveCapacity(items.count)
+    for (index, item) in items.enumerated() {
+      itemIndexByID[item.id] = index
+    }
+  }
   var nextCursor: PageCursor?
   /// Rows the last `loadMore` added; the feed staggers them in once, then clears this.
   var appendedByLoadMore: Set<ItemID> = []
@@ -748,8 +798,75 @@ final class LibraryViewModel {
   }
 
   var selectedItem: ItemSummary? {
-    guard let selectedID else { return nil }
-    return items.first { $0.id == selectedID }
+    guard let selectedID, let index = itemIndexByID[selectedID], index < items.count else { return nil }
+    return items[index]
+  }
+
+  private struct TimeColumnFormatterKey: Hashable {
+    let calendarIdentifier: Calendar.Identifier
+    let timeZoneIdentifier: String
+    let timeZoneSecondsFromGMT: Int
+    let firstWeekday: Int
+    let localeIdentifier: String
+  }
+
+  private struct TimeColumnFormatters {
+    let shortTime: DateFormatter
+    let weekday: DateFormatter
+    let sameYear: DateFormatter
+    let otherYear: DateFormatter
+    let yesterdayLabel: String
+
+    init(calendar: Calendar, locale: Locale) {
+      func makeFormatter() -> DateFormatter {
+        let f = DateFormatter()
+        f.calendar = calendar
+        f.locale = locale
+        f.timeZone = calendar.timeZone
+        return f
+      }
+      let short = makeFormatter()
+      short.dateStyle = .none
+      short.timeStyle = .short
+      self.shortTime = short
+
+      let weekday = makeFormatter()
+      weekday.setLocalizedDateFormatFromTemplate("EEEE")
+      self.weekday = weekday
+
+      let sameYear = makeFormatter()
+      sameYear.setLocalizedDateFormatFromTemplate("dMMM")
+      self.sameYear = sameYear
+
+      let otherYear = makeFormatter()
+      otherYear.setLocalizedDateFormatFromTemplate("dMMMy")
+      self.otherYear = otherYear
+
+      // DateFormatter's relative mode compares to the wall clock, ignoring the feed's reference day.
+      let relative = RelativeDateTimeFormatter()
+      relative.locale = locale
+      relative.calendar = calendar
+      relative.dateTimeStyle = .named
+      let label = relative.localizedString(from: DateComponents(day: -1))
+      self.yesterdayLabel = label.prefix(1).uppercased(with: locale) + label.dropFirst()
+    }
+  }
+
+  private static var timeColumnFormatterCache: [TimeColumnFormatterKey: TimeColumnFormatters] = [:]
+
+  private static func cachedTimeColumnFormatters(calendar: Calendar, locale: Locale) -> TimeColumnFormatters {
+    let key = TimeColumnFormatterKey(
+      calendarIdentifier: calendar.identifier,
+      timeZoneIdentifier: calendar.timeZone.identifier,
+      timeZoneSecondsFromGMT: calendar.timeZone.secondsFromGMT(),
+      firstWeekday: calendar.firstWeekday,
+      localeIdentifier: locale.identifier
+    )
+    if let cached = timeColumnFormatterCache[key] { return cached }
+    if timeColumnFormatterCache.count >= 8 { timeColumnFormatterCache.removeAll() }
+    let created = TimeColumnFormatters(calendar: calendar, locale: locale)
+    timeColumnFormatterCache[key] = created
+    return created
   }
 
   /// The feed's time column, unambiguous without day headings (owner, round 4): the time for
@@ -758,29 +875,18 @@ final class LibraryViewModel {
   static func timeColumnText(for date: Date, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String {
     let today = calendar.startOfDay(for: now)
     let daysAgo = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: today).day ?? 0
-    let formatter = DateFormatter()
-    formatter.calendar = calendar
-    formatter.locale = locale
-    formatter.timeZone = calendar.timeZone
+    let formatters = cachedTimeColumnFormatters(calendar: calendar, locale: locale)
     switch daysAgo {
     case ...0:
-      formatter.dateStyle = .none
-      formatter.timeStyle = .short
+      return formatters.shortTime.string(from: date)
     case 1:
-      // DateFormatter's relative mode compares to the wall clock, ignoring the feed's reference day.
-      let relative = RelativeDateTimeFormatter()
-      relative.locale = locale
-      relative.calendar = calendar
-      relative.dateTimeStyle = .named
-      let label = relative.localizedString(from: DateComponents(day: -1))
-      return label.prefix(1).uppercased(with: locale) + label.dropFirst()
+      return formatters.yesterdayLabel
     case 2...6:
-      formatter.setLocalizedDateFormatFromTemplate("EEEE")
+      return formatters.weekday.string(from: date)
     default:
       let sameYear = calendar.component(.year, from: date) == calendar.component(.year, from: now)
-      formatter.setLocalizedDateFormatFromTemplate(sameYear ? "dMMM" : "dMMMy")
+      return (sameYear ? formatters.sameYear : formatters.otherYear).string(from: date)
     }
-    return formatter.string(from: date)
   }
 
   var scopeHeading: String {
@@ -795,33 +901,42 @@ final class LibraryViewModel {
   }
 
   func reloadAll() {
-    loadStats()
-    loadFirstPage()
+    // Load the first visible page before stats so open-to-first-rows never queues behind a cold stats scan.
+    loadFirstPage(reloadStatsAfter: true)
   }
 
   /// A successful single delete must not depend on the next page read succeeding.
   func removeDeletedItem(_ id: ItemID) {
+    removeDeletedItems([id])
+  }
+
+  func removeDeletedItems(_ ids: [ItemID]) {
+    guard !ids.isEmpty else { return }
+    let removedSet = Set(ids)
     destructiveGeneration &+= 1
     pageTask?.cancel()
     hoverDebounceTask?.cancel()
-    if selectedID == id || hoverLoadPending {
+    let selectedRemoved = selectedID.map { removedSet.contains($0) } ?? false
+    if selectedRemoved || hoverLoadPending {
       detailTask?.cancel()
       hoverLoadPending = false
       isLoadingDetail = false
     }
     isLoadingPage = false
     isLoadingMore = false
-    thumbnailTasks.removeValue(forKey: id)?.cancel()
-    locationTasks.removeValue(forKey: id)?.cancel()
-    let key = id.rawValue as NSString
-    textPreviewCache.removeObject(forKey: key)
-    imagePreviewCache.removeObject(forKey: key)
-    thumbnailCache.removeObject(forKey: key)
-    imagePixelSizes.removeValue(forKey: id)
-    factsCache.removeValue(forKey: id)
-    locationCache.removeValue(forKey: id)
-    items.removeAll { $0.id == id }
-    if selectedID == id {
+    for id in removedSet {
+      thumbnailTasks.removeValue(forKey: id)?.cancel()
+      locationTasks.removeValue(forKey: id)?.cancel()
+      let key = id.rawValue as NSString
+      textPreviewCache.removeObject(forKey: key)
+      imagePreviewCache.removeObject(forKey: key)
+      thumbnailCache.removeObject(forKey: key)
+      imagePixelSizes.removeValue(forKey: id)
+      factsCache.removeValue(forKey: id)
+      locationCache.removeValue(forKey: id)
+    }
+    items.removeAll { removedSet.contains($0.id) }
+    if selectedRemoved {
       cancelImageResolution()
       selectedImagePixelSize = .zero
       selectItem(nil)
@@ -841,8 +956,7 @@ final class LibraryViewModel {
     refreshTask = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(300))
       guard !Task.isCancelled, let self else { return }
-      loadStats()
-      loadFirstPage(keepingLoadedCount: true)
+      loadFirstPage(keepingLoadedCount: true, reloadStatsAfter: true)
     }
   }
 
@@ -909,7 +1023,7 @@ final class LibraryViewModel {
       selectedID = nil
       selectedTextPreview = nil
       selectedImagePreview = nil
-      onChange?(.sidebar)
+      onChange?(.sidebarSelection)
       onChange?(.preview)
       loadFirstPage()
     }
@@ -925,11 +1039,15 @@ final class LibraryViewModel {
     }
   }
 
-  func loadFirstPage(keepingLoadedCount: Bool = false) {
+  func loadFirstPage(keepingLoadedCount: Bool = false, reloadStatsAfter: Bool = false) {
     pageTask?.cancel()
     isLoadingPage = true
     isLoadingMore = false
-    onChange?(.feed)
+    // Only schedule the cold-loading notice when the feed is currently empty; avoiding a
+    // redundant full `reloadData()` keeps warm open and scope switches single-pass.
+    if items.isEmpty {
+      onChange?(.feedLoadingStarted)
+    }
     let filter = LibraryFilter(scope: scope, query: query)
     let store = self.store
     // libraryPage clamps to 200 rows; beyond that the reload keeps the first 200.
@@ -944,7 +1062,7 @@ final class LibraryViewModel {
         items = loaded.items
         nextCursor = loaded.next
         resolveApps(for: loaded.items.compactMap(\.sourceApp))
-        if let selectedID, !items.contains(where: { $0.id == selectedID }) {
+        if let selectedID, !containsItem(selectedID) {
           self.selectedID = nil
           selectedTextPreview = nil
           selectedImagePreview = nil
@@ -958,13 +1076,16 @@ final class LibraryViewModel {
       } else {
         onChange?(.feed)
       }
+      if reloadStatsAfter || stats == nil {
+        loadStats()
+      }
     }
   }
 
   func loadMore() {
     guard !isLoadingPage, !isLoadingMore, let cursor = nextCursor else { return }
     isLoadingMore = true
-    onChange?(.feed)
+    onChange?(.loadMoreState)
     let filter = LibraryFilter(scope: scope, query: query)
     let store = self.store
     pageTask = Task { [weak self] in
@@ -973,15 +1094,18 @@ final class LibraryViewModel {
       }.value
       guard !Task.isCancelled, let self else { return }
       isLoadingMore = false
+      var addedCount = 0
       if let loaded {
-        let existing = Set(items.map(\.id))
-        let appended = loaded.items.filter { !existing.contains($0.id) }
-        items.append(contentsOf: appended)
+        let appended = loaded.items.filter { !containsItem($0.id) }
+        if !appended.isEmpty {
+          items.append(contentsOf: appended)
+          addedCount = appended.count
+        }
         appendedByLoadMore = Set(appended.map(\.id))
         nextCursor = loaded.next
         resolveApps(for: appended.compactMap(\.sourceApp))
       }
-      onChange?(.feed)
+      onChange?(.feedAppended(addedCount: addedCount))
     }
   }
 
@@ -1004,7 +1128,7 @@ final class LibraryViewModel {
   /// previous item until the fetched preview is ready, then swap atomically so header, body,
   /// and export actions never refer to different clips.
   func hoverItem(_ item: ItemSummary) {
-    guard items.contains(where: { $0.id == item.id }) else { return }
+    guard containsItem(item.id) else { return }
     guard selectedID != item.id else { return }
     hoverDebounceTask?.cancel()
     if applyCachedPreview(for: item) {
@@ -1030,7 +1154,7 @@ final class LibraryViewModel {
   }
 
   func selectItem(_ item: ItemSummary?) {
-    if let item, !items.contains(where: { $0.id == item.id }) { return }
+    if let item, !containsItem(item.id) { return }
     hoverDebounceTask?.cancel()
     detailTask?.cancel()
     hoverLoadPending = false
@@ -1111,7 +1235,7 @@ final class LibraryViewModel {
   }
 
   private func loadPreview(for item: ItemSummary, atomicSwapOnLoad: Bool) {
-    guard items.contains(where: { $0.id == item.id }) else { return }
+    guard containsItem(item.id) else { return }
     detailTask?.cancel()
     hoverLoadPending = atomicSwapOnLoad
     if !atomicSwapOnLoad {
@@ -1181,7 +1305,7 @@ final class LibraryViewModel {
   /// The clip's Where / Source URL, or nil. Read once per clip, off the main thread, only for a
   /// clip whose summary says it can have one; the preview refreshes when it arrives.
   func location(for item: ItemSummary) -> ClipLocation? {
-    guard items.contains(where: { $0.id == item.id }) else { return nil }
+    guard containsItem(item.id) else { return nil }
     guard ClipLocation.mayExist(for: item) else { return nil }
     if let cached = locationCache[item.id] { return cached }
     guard locationTasks[item.id] == nil else { return nil }
@@ -1216,7 +1340,7 @@ final class LibraryViewModel {
   }
 
   func thumbnail(for item: ItemSummary) -> CGImage? {
-    guard items.contains(where: { $0.id == item.id }) else { return nil }
+    guard containsItem(item.id) else { return nil }
     guard item.panel == .images else { return nil }
     let key = item.id.rawValue as NSString
     if let cached = thumbnailCache.object(forKey: key) { return cached }
@@ -1243,7 +1367,7 @@ final class LibraryViewModel {
   /// (a check flash) and the write succeeded with no notice, no toast is raised on top of it.
   /// Menu and keyboard copies pass nil and still get the short toast.
   func copy(_ item: ItemSummary, plainText: Bool = false, onCopied: (@MainActor () -> Void)? = nil) {
-    guard items.contains(where: { $0.id == item.id }) else { return }
+    guard containsItem(item.id) else { return }
     onCopy(item.id, plainText) { [weak self] outcome in
       if outcome.didWrite { onCopied?() }
       if outcome.didWrite, outcome.notice == nil {
@@ -1263,7 +1387,7 @@ final class LibraryViewModel {
   }
 
   func togglePin(_ item: ItemSummary) {
-    guard items.contains(where: { $0.id == item.id }) else { return }
+    guard containsItem(item.id) else { return }
     let store = self.store
     let id = item.id
     let currentlyPinned = item.isPinned
@@ -1299,9 +1423,7 @@ final class LibraryViewModel {
 
     // Direct component callers without a window commit immediately (preserving DeletedRowAppProbe.component).
     if deleteUndoWindow <= 0 {
-      for item in uniqueItems {
-        commitImmediateDelete(item)
-      }
+      commitImmediateDelete(uniqueItems)
       return
     }
 
@@ -1320,9 +1442,7 @@ final class LibraryViewModel {
       storeToken = try store.stageDelete(ids)
     } catch {
       // Never swallow a persist error: fall back to immediate delete (which either commits or surfaces the error).
-      for item in uniqueItems {
-        commitImmediateDelete(item)
-      }
+      commitImmediateDelete(uniqueItems)
       return
     }
     let deletes = userDeletes
@@ -1342,12 +1462,8 @@ final class LibraryViewModel {
     }
 
     // Hide immediately from Library, preview caches, panels, and side preview.
+    removeDeletedItems(ids)
     for id in ids {
-      let key = id.rawValue as NSString
-      textPreviewCache.removeObject(forKey: key)
-      imagePreviewCache.removeObject(forKey: key)
-      thumbnailCache.removeObject(forKey: key)
-      removeDeletedItem(id)
       onDeleted(id)
     }
     loadStats()
@@ -1455,10 +1571,12 @@ final class LibraryViewModel {
     }
   }
 
-  private func commitImmediateDelete(_ item: ItemSummary) {
+  /// Deletes one or more clips immediately in a single store transaction, updating local rows on commit.
+  private func commitImmediateDelete(_ targets: [ItemSummary]) {
+    guard !targets.isEmpty else { return }
     let store = self.store
-    let id = item.id
-    let key = id.rawValue as NSString
+    let ids = targets.map(\.id)
+    let isSingle = ids.count == 1
     // Registered now, before the delete starts, so a quit in the same instant waits for it.
     let deletes = userDeletes
     let token = deletes?.begin()
@@ -1466,13 +1584,17 @@ final class LibraryViewModel {
     let committed: @MainActor @Sendable () -> Void = { [weak self] in
       guard let self, !invalidated else { return }
       invalidated = true
-      self.removeDeletedItem(id)
-      self.onDeleted(id)
+      self.removeDeletedItems(ids)
+      for id in ids { self.onDeleted(id) }
     }
     Task { [weak self] in
       let failure: StorageFailure? = await Task.detached(priority: .userInitiated) {
         do {
-          try store.delete(id, onCommit: { DispatchQueue.main.async { committed() } })
+          if isSingle {
+            try store.delete(ids[0], onCommit: { DispatchQueue.main.async { committed() } })
+          } else {
+            try store.delete(ids, onCommit: { DispatchQueue.main.async { committed() } })
+          }
           return nil
         } catch { return StorageFailure(error) }
       }.value
@@ -1480,18 +1602,25 @@ final class LibraryViewModel {
       // During a quit a failure becomes the next launch's notice instead of a banner.
       let deferred = token.map { deletes?.end($0, failure: failure) ?? false } ?? false
       guard let self else { return }
-      // A thrown single delete did not commit. Rewrites are batched separately; only
-      // success removes the row locally, before either refresh can fail.
-      textPreviewCache.removeObject(forKey: key)
-      imagePreviewCache.removeObject(forKey: key)
-      thumbnailCache.removeObject(forKey: key)
+      // A thrown delete did not commit. Rewrites are batched separately; only
+      // success removes the rows locally, before either refresh can fail.
+      for id in ids {
+        let key = id.rawValue as NSString
+        textPreviewCache.removeObject(forKey: key)
+        imagePreviewCache.removeObject(forKey: key)
+        thumbnailCache.removeObject(forKey: key)
+      }
       if ok { committed() }
       onStoreMutated()
       reloadAll()
       if ok {
-        showBanner("Deleted clip", revealURL: nil, isError: false)
+        showBanner(isSingle ? "Deleted clip" : "Deleted \(ids.count) clips", revealURL: nil, isError: false)
       } else if !deferred {
-        showBanner("Couldn't delete the clip. Try again.", revealURL: nil, isError: true)
+        showBanner(
+          isSingle ? "Couldn't delete the clip. Try again." : "Couldn't delete the clips. Try again.",
+          revealURL: nil,
+          isError: true
+        )
       }
     }
   }
@@ -1572,10 +1701,11 @@ final class LibraryViewModel {
           cursor = page.next
         } while cursor != nil && textItems.count < 5_000
         guard !textItems.isEmpty else { return .empty }
+        let textsByID = try store.exportableTexts(for: textItems.map(\.id))
         var entries: [(summary: ItemSummary, text: String)] = []
         entries.reserveCapacity(textItems.count)
         for summary in textItems {
-          let text = try store.exportableText(for: summary.id)
+          let text = textsByID[summary.id] ?? summary.title
           entries.append((summary: summary, text: text))
         }
         let url = try ClipboardExporter.exportSecureTextBundle(entries, into: directory, label: label)
@@ -1711,6 +1841,7 @@ final class LibraryViewModel {
     locationTasks.values.forEach { $0.cancel() }
     locationTasks.removeAll()
     locationCache.removeAll()
+    factsCache.removeAll()
     thumbnailCache.removeAllObjects()
     textPreviewCache.removeAllObjects()
     imagePreviewCache.removeAllObjects()
@@ -1719,6 +1850,7 @@ final class LibraryViewModel {
     resolutionTask = nil
     appInfos.removeAll()
     items.removeAll()
+    itemIndexByID.removeAll()
     selectedTextPreview = nil
     selectedImagePreview = nil
     stats = nil
@@ -1810,11 +1942,14 @@ final class LibraryViewModel {
 
   private nonisolated static func decodeRowThumbnail(at url: URL, maxPixelSize: Int) -> CGImage? {
     autoreleasepool {
-      let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
-      guard let source = CGImageSourceCreateWithURL(url as CFURL, uncached) else { return nil }
+      // Keep kCGImageSourceShouldCache: true alongside ShouldCacheImmediately so ImageIO decodes
+      // into a standard releasable CPU bitmap rather than leaving uncached owned-unmapped
+      // CoreAnimation surfaces attributed to footprint after window close.
+      guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
       let options = [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceShouldCache: true,
         kCGImageSourceShouldCacheImmediately: true,
         kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
       ] as CFDictionary
@@ -1850,12 +1985,11 @@ final class LibraryViewModel {
 
   private nonisolated static func decodeImage(store: ClipStore, id: ItemID, maxPixelSize: Int) -> (CGImage, CGSize, ClipFacts)? {
     guard let preview = try? store.previewSource(id) else { return nil }
-    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
     let source: CGImageSource?
     if let url = preview.imageURL {
-      source = CGImageSourceCreateWithURL(url as CFURL, uncached)
+      source = CGImageSourceCreateWithURL(url as CFURL, nil)
     } else if let data = preview.imageData {
-      source = CGImageSourceCreateWithData(data as CFData, uncached)
+      source = CGImageSourceCreateWithData(data as CFData, nil)
     } else {
       source = nil
     }
@@ -1870,14 +2004,12 @@ final class LibraryViewModel {
   }
 
   private nonisolated static func downsampleImage(at url: URL, maxPixelSize: Int) -> CGImage? {
-    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, uncached) else { return nil }
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
     return downsampleImage(source, maxPixelSize: maxPixelSize)
   }
 
   private nonisolated static func downsampleImage(_ data: Data, maxPixelSize: Int) -> CGImage? {
-    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
-    guard let source = CGImageSourceCreateWithData(data as CFData, uncached) else { return nil }
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
     return downsampleImage(source, maxPixelSize: maxPixelSize)
   }
 
@@ -1886,6 +2018,7 @@ final class LibraryViewModel {
       let options = [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceShouldCache: true,
         kCGImageSourceShouldCacheImmediately: true,
         kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
       ] as CFDictionary
@@ -2488,9 +2621,8 @@ final class OrbitPillButton: NSView {
     iconTint: NSColor? = nil,
     font: NSFont
   ) {
-    if let symbol, let raw = NSImage(systemSymbolName: symbol, accessibilityDescription: title.isEmpty ? symbol : title) {
-      let config = NSImage.SymbolConfiguration(pointSize: max(11, iconSize - 1), weight: .medium)
-      iconView.image = raw.withSymbolConfiguration(config) ?? raw
+    if let symbol, let img = LibrarySymbolCache.image(named: symbol, pointSize: max(11, iconSize - 1), weight: .medium) {
+      iconView.image = img
       iconView.contentTintColor = iconTint ?? textColor
       iconView.isHidden = false
     } else {
@@ -2689,6 +2821,8 @@ private final class SidebarNavButton: NSView {
   private let countField = NSTextField(labelWithString: "")
   private let shortcutField = NSTextField(labelWithString: "")
   let titleText: String
+  private let symbolName: String?
+  private let hasAppIcon: Bool
   private let countValue: Int?
   private var isSelected = false
   private var usesSharedPill = false
@@ -2708,6 +2842,8 @@ private final class SidebarNavButton: NSView {
     usesSharedPill: Bool = false
   ) {
     self.titleText = title
+    self.symbolName = symbol
+    self.hasAppIcon = appIcon != nil
     self.countValue = count
     self.isSelected = selected
     self.usesSharedPill = usesSharedPill
@@ -2718,10 +2854,9 @@ private final class SidebarNavButton: NSView {
     if let appIcon {
       appIconLayer.setImage(appIcon)
       addSubview(appIconLayer)
-    } else if let symbol, let raw = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
+    } else if let symbol, let img = LibrarySymbolCache.image(named: symbol, pointSize: Self.symbolPointSize, weight: selected ? .semibold : .medium) {
       // Notion-sized icons: a clear glyph with some weight, not a hairline.
-      let config = NSImage.SymbolConfiguration(pointSize: Self.symbolPointSize, weight: selected ? .semibold : .medium)
-      iconView.image = raw.withSymbolConfiguration(config) ?? raw
+      iconView.image = img
       iconView.imageScaling = .scaleProportionallyDown
       addSubview(iconView)
     }
@@ -2851,6 +2986,18 @@ private final class SidebarNavButton: NSView {
     let titleX = iconX + iconSide + 10
     let titleH = ceil(titleField.fittingSize.height)
     titleField.frame = NSRect(x: titleX, y: floor((h - titleH) / 2), width: max(40, w - titleX - trailing), height: titleH)
+  }
+
+  /// Updates selection styling in place so scope switches glide the shared pill without
+  /// tearing down and recreating every sidebar row.
+  func setSelected(_ selected: Bool) {
+    guard selected != isSelected else { return }
+    isSelected = selected
+    if !hasAppIcon, let symbolName {
+      iconView.image = LibrarySymbolCache.image(named: symbolName, pointSize: Self.symbolPointSize, weight: selected ? .semibold : .medium)
+    }
+    applyTextColors()
+    applyStyle(animated: false)
   }
 
   /// Set only by the sidebar, which owns the one hovered row. A row doesn't track the pointer itself:
@@ -3156,7 +3303,8 @@ private final class FeedClipCellView: NSTableCellView {
     metaLineLabel.lineBreakMode = .byTruncatingTail
     addSubview(metaLineLabel)
 
-    pinIcon.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")
+    pinIcon.image = LibrarySymbolCache.image(named: "pin.fill", pointSize: 12, weight: .regular)
+      ?? NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")
     pinIcon.contentTintColor = LibraryPalette.accent
     pinIcon.imageScaling = .scaleProportionallyDown
     addSubview(pinIcon)
@@ -3204,7 +3352,7 @@ private final class FeedClipCellView: NSTableCellView {
     timeLabel.stringValue = time
 
     // One line: a multi-line clip shows its words joined, never a tall label that pushes the row.
-    let titleText = isImageItem ? item.title : item.title.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    let titleText = isImageItem ? item.title : Self.singleLineTitle(item.title)
     titleLabel.stringValue = titleText
 
     let hasThumbnail = isImageItem && thumbnail != nil
@@ -3230,8 +3378,7 @@ private final class FeedClipCellView: NSTableCellView {
       categoryIcon.layer?.backgroundColor = ink.withAlphaComponent(LibraryTheme.categoryTileAlpha).cgColor
       categoryIcon.layer?.borderColor = ink.withAlphaComponent(0.22).cgColor
       categoryIcon.layer?.borderWidth = 1
-      categoryIcon.image = NSImage(systemSymbolName: category.symbolName, accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: 16, weight: .medium))
+      categoryIcon.image = LibrarySymbolCache.image(named: category.symbolName, pointSize: 16, weight: .medium)
       categoryIcon.toolTip = category.displayName
     }
     metaLineLabel.stringValue = appName.flatMap { $0.isEmpty ? nil : $0 } ?? category.displayName
@@ -3243,6 +3390,32 @@ private final class FeedClipCellView: NSTableCellView {
     actionBar.layer?.opacity = showBar ? 1 : 0
     applySelectionStyle(animated: false)
     needsLayout = true
+  }
+
+  /// Collapses whitespace runs to single spaces for a single-line row without allocating an
+  /// intermediate `[Substring]` array on 1,000-character clip titles.
+  private static func singleLineTitle(_ raw: String) -> String {
+    var out = ""
+    out.reserveCapacity(min(raw.utf8.count, 256))
+    var inWhitespace = true
+    var emitted = 0
+    for ch in raw {
+      if ch.isWhitespace {
+        if !inWhitespace {
+          out.append(" ")
+          inWhitespace = true
+          emitted += 1
+          if emitted >= 256 { break }
+        }
+      } else {
+        out.append(ch)
+        inWhitespace = false
+        emitted += 1
+        if emitted >= 256 { break }
+      }
+    }
+    if out.last == " " { out.removeLast() }
+    return out
   }
 
   func updateThumbnail(_ image: CGImage?) {
@@ -4179,9 +4352,20 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     case .sidebar:
       rebuildSidebar(animatedPill: true)
       syncHeaderStats()
+    case .sidebarSelection:
+      updateSidebarSelection(animatedPill: true)
+      syncHeaderStats()
     case .feed:
       rebuildFeedRows()
       syncHeaderStats()
+    case .feedLoadingStarted:
+      if model.items.isEmpty && model.isLoadingPage {
+        scheduleColdLoadingNotice()
+      }
+    case .feedAppended(let addedCount):
+      appendFeedRows(addedCount: addedCount)
+    case .loadMoreState:
+      updateLoadMoreCellState()
     case .preview:
       syncPreviewPane()
       refreshFeedSelectionHighlights()
@@ -4389,6 +4573,43 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     refreshSidebarHover()
   }
 
+  private func updateSidebarSelection(animatedPill: Bool) {
+    let rows = sidebarRows
+    guard !rows.isEmpty else {
+      rebuildSidebar(animatedPill: animatedPill)
+      return
+    }
+    var activeRect: NSRect?
+    for row in rows {
+      let selected = model.activeSection == .library && row.scopeTarget == model.scope
+      row.setSelected(selected)
+      row.isListTabStop = selected
+      if selected { activeRect = row.frame }
+    }
+    if !rows.contains(where: \.isListTabStop) { rows.first?.isListTabStop = true }
+    if let settingsRow = sidebarFooter.subviews.first(where: { $0 is SidebarNavButton }) as? SidebarNavButton {
+      settingsRow.setSelected(model.activeSection == .settings)
+    }
+    if let targetFrame = activeRect {
+      sidebarActivePill.isHidden = false
+      let shouldGlide = animatedPill && !OrbitMotion.reduceMotion && lastSidebarPillFrame != nil && lastSidebarPillFrame != targetFrame
+      if shouldGlide {
+        NSAnimationContext.runAnimationGroup { ctx in
+          ctx.duration = 0.22
+          ctx.timingFunction = OrbitMotion.easeSmoothOut
+          sidebarActivePill.animator().frame = targetFrame
+        }
+      } else {
+        sidebarActivePill.frame = targetFrame
+      }
+      lastSidebarPillFrame = targetFrame
+    } else {
+      sidebarActivePill.isHidden = true
+      lastSidebarPillFrame = nil
+    }
+    refreshSidebarHover()
+  }
+
   private var sidebarRows: [SidebarNavButton] {
     sidebarDoc.subviews.compactMap { $0 as? SidebarNavButton }.sorted { $0.frame.minY < $1.frame.minY }
   }
@@ -4483,6 +4704,58 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
   }
 
+  private func updateLoadMoreCellState() {
+    guard let lastIdx = feedRows.indices.last, case .loadMore = feedRows[lastIdx],
+          let cell = feedTable.view(atColumn: 0, row: lastIdx, makeIfNecessary: false) as? FeedLoadMoreCellView
+    else { return }
+    cell.configure(loading: model.isLoadingMore)
+  }
+
+  private func appendFeedRows(addedCount: Int) {
+    let hadLoadMore: Bool
+    if let last = feedRows.last, case .loadMore = last {
+      hadLoadMore = true
+    } else {
+      hadLoadMore = false
+    }
+    let oldItemCount = hadLoadMore ? feedRows.count - 1 : feedRows.count
+    // Fall back to a full reload if the table fell out of sync with the model.
+    guard oldItemCount + addedCount == model.items.count else {
+      rebuildFeedRows()
+      return
+    }
+    let needsLoadMore = model.nextCursor != nil
+    if addedCount == 0 && hadLoadMore == needsLoadMore {
+      updateLoadMoreCellState()
+      return
+    }
+
+    var newRows = feedRows
+    if hadLoadMore { newRows.removeLast() }
+    if addedCount > 0 {
+      for item in model.items[oldItemCount..<model.items.count] {
+        newRows.append(.item(item))
+      }
+    }
+    if needsLoadMore { newRows.append(.loadMore) }
+    feedRows = newRows
+
+    feedTable.beginUpdates()
+    if hadLoadMore && !needsLoadMore {
+      feedTable.removeRows(at: IndexSet(integer: oldItemCount), withAnimation: [])
+    }
+    if addedCount > 0 {
+      feedTable.insertRows(at: IndexSet(integersIn: oldItemCount..<(oldItemCount + addedCount)), withAnimation: [])
+    }
+    if !hadLoadMore && needsLoadMore {
+      feedTable.insertRows(at: IndexSet(integer: model.items.count), withAnimation: [])
+    }
+    feedTable.endUpdates()
+
+    if needsLoadMore { updateLoadMoreCellState() }
+    markFeedRowsSeen()
+  }
+
   private func rebuildFeedRows() {
     // One continuous list (owner, round 4): the time column says when, without day headings.
     var rows: [FeedRow] = model.items.map { .item($0) }
@@ -4529,8 +4802,11 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func markFeedRowsSeen() {
     feedScroll.layoutSubtreeIfNeeded()  // settle any scroll clamp from a shorter list before sampling
     let appended = model.appendedByLoadMore
-    let current = Set(model.items.map(\.id))
-    staggerSeen.formIntersection(current)
+    if staggerSeen.count > 256 {
+      staggerSeen.formIntersection(model.itemIDs)
+    } else if !staggerSeen.isEmpty {
+      staggerSeen = staggerSeen.filter { model.containsItem($0) }
+    }
     for entry in feedVisibleItems() where !appended.contains(entry.id) { staggerSeen.insert(entry.id) }
     if !appended.isEmpty {
       // Layout of the new rows happens on the next turn; animate them once their views exist.
@@ -5521,6 +5797,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     backdrop.setActive(false)
     sidebarPointer.onPointer = nil
     hoverIntentTask?.cancel()
+    coldLoadingTask?.cancel()
+    coldLoadingTask = nil
+    staggerSeen.removeAll()
     model.onChange = nil
     feedTable.onHoverRow = nil
     feedTable.onContextMenuForRow = nil
