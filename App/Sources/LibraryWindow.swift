@@ -341,6 +341,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     userDeletes: PendingUserDeletes? = nil,
     onDeleted: @escaping (ItemID) -> Void = { _ in }
   ) {
+    idleReleaseTask?.cancel()
+    idleReleaseTask = nil
     // Before any view reads the theme: macOS may have switched light/dark while it was closed.
     LibraryTheme.followSystemAppearance()
     if window == nil {
@@ -426,13 +428,14 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   }
 
   func removeDeletedItemIfOpen(_ id: ItemID) {
-    let hadItem = model?.items.contains { $0.id == id } == true || model?.selectedID == id
+    let hadItem = model?.containsItem(id) == true || model?.selectedID == id
     model?.removeDeletedItem(id)
     if hadItem { refreshIfOpen() }
   }
 
   private var designObserver: NSObjectProtocol?
   private var displayOptionsObserver: NSObjectProtocol?
+  private var idleReleaseTask: Task<Void, Never>?
 
   private func observeDesignChanges() {
     guard designObserver == nil else { return }
@@ -565,14 +568,19 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
       CATransaction.flush()
       malloc_zone_pressure_relief(nil, 0)
     }
+    idleReleaseTask?.cancel()
     if let storeForIdleRelease {
-      Task.detached(priority: .utility) {
+      idleReleaseTask = Task.detached(priority: .utility) {
+        guard !Task.isCancelled else { return }
         storeForIdleRelease.releaseIdleMemory()
+        guard !Task.isCancelled else { return }
         await MainActor.run {
           CATransaction.flush()
           malloc_zone_pressure_relief(nil, 0)
         }
       }
+    } else {
+      idleReleaseTask = nil
     }
   }
 
@@ -853,8 +861,21 @@ final class LibraryViewModel {
   }
 
   private static var timeColumnFormatterCache: [TimeColumnFormatterKey: TimeColumnFormatters] = [:]
+  private static var timeColumnObserversInstalled = false
+
+  private static func ensureTimeColumnLocaleObservers() {
+    guard !timeColumnObserversInstalled else { return }
+    timeColumnObserversInstalled = true
+    let center = NotificationCenter.default
+    let clear: @Sendable (Notification) -> Void = { _ in
+      Task { @MainActor in LibraryViewModel.timeColumnFormatterCache.removeAll() }
+    }
+    center.addObserver(forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: .main, using: clear)
+    center.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main, using: clear)
+  }
 
   private static func cachedTimeColumnFormatters(calendar: Calendar, locale: Locale) -> TimeColumnFormatters {
+    ensureTimeColumnLocaleObservers()
     let key = TimeColumnFormatterKey(
       calendarIdentifier: calendar.identifier,
       timeZoneIdentifier: calendar.timeZone.identifier,
