@@ -491,6 +491,9 @@ final class OrbitSettingsViewController: NSViewController {
 
   private let titleLabel = NSTextField(labelWithString: "Settings")
   private let subtitleLabel = NSTextField(labelWithString: "Changes apply right away")
+  /// Frosted, embedded page only: the title and subtitle sit on a plate in the Settings card
+  /// layer, so their text meets the same contrast as the cards instead of riding on the bare tint.
+  private let headerPlate = LayerCardView(fill: LibraryPalette.settingsCard, border: LibraryPalette.border, cornerRadius: LibraryTokens.radii.control + 2)
   private let tabBar = LayerCardView(fill: LibraryPalette.settingsCard, border: LibraryPalette.border, cornerRadius: LibraryTokens.radii.control + 2)
   private let tabActivePill = LayerCardView(fill: LibraryPalette.sidebarSelectedFill, border: .clear, cornerRadius: LibraryTokens.radii.control)
   private var tabButtons: [Tab: OrbitPillButton] = [:]
@@ -549,6 +552,7 @@ final class OrbitSettingsViewController: NSViewController {
     root.layerContentsRedrawPolicy = .never
     view = root
 
+    if LibraryTheme.current.isGlass && !usesWindowToolbar { root.addSubview(headerPlate) }
     titleLabel.attributedStringValue = OrbitMotion.headingAttributed("Settings", size: LibraryTokens.type.title, weight: .semibold)
     root.addSubview(titleLabel)
 
@@ -751,6 +755,10 @@ final class OrbitSettingsViewController: NSViewController {
     let h = max(240, view.bounds.height)
     titleLabel.frame = NSRect(x: 0, y: 0, width: w, height: 30)
     subtitleLabel.frame = NSRect(x: 0, y: 33, width: w, height: 18)
+    if headerPlate.superview != nil {
+      let textW = max(ceil(titleLabel.attributedStringValue.size().width), ceil(subtitleLabel.attributedStringValue.size().width))
+      headerPlate.frame = NSRect(x: -12, y: -8, width: min(w + 12, textW + 36), height: 62)
+    }
 
     if usesWindowToolbar {
       scrollView.frame = NSRect(x: 0, y: 8, width: w, height: max(0, h - 8))
