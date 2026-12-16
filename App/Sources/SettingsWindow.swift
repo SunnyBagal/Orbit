@@ -553,6 +553,9 @@ final class OrbitSettingsViewController: NSViewController {
     root.addSubview(subtitleLabel)
 
     root.addSubview(tabBar)
+    tabBar.setAccessibilityElement(true)
+    tabBar.setAccessibilityRole(.tabGroup)
+    tabBar.setAccessibilityLabel("Settings sections")
     tabBar.addSubview(tabActivePill)
     for tab in Tab.allCases {
       let btn = OrbitPillButton(
@@ -724,6 +727,7 @@ final class OrbitSettingsViewController: NSViewController {
         border: .clear,
         hoverBorder: .clear
       )
+      btn.accessibilitySelection = active
     }
   }
 
