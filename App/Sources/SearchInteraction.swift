@@ -111,7 +111,10 @@ final class SearchInteraction {
   }
 
   func refresh() {
-    pages.removeAll()
+    // A search keeps the rows on screen until its answer replaces them (no empty flash, no jump
+    // to the top); `isLoading` stays true meanwhile, so nothing acts on them. Clearing the query
+    // drops them: the panel returns to history.
+    if query.isEmpty { pages.removeAll() }
     pageStarts.removeAll()
     active?.cancel()
     pending = nil
