@@ -2559,6 +2559,7 @@ private final class OrbitBrandMarkView: NSView {
     let bundled = NSImage(named: NSImage.Name("MenuBarIcon"))
     self.useBundledAsset = bundled != nil
     super.init(frame: frameRect)
+    setAccessibilityElement(false)
     wantsLayer = true
     layerContentsRedrawPolicy = .never
 

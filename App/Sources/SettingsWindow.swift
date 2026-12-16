@@ -328,12 +328,13 @@ final class OrbitSettingsViewController: NSViewController {
 
     /// Radio-group container for the 5 Design tiles: one key view reached by Tab with FKA off or
     /// on, with Left/Right/Up/Down arrows (mirrored in RTL) switching the design live.
-    final class GroupView: FlippedView {
+    final class GroupView: NSView {
       private let designs: [LibraryDesign]
       private var selectedIndex: Int
       private let columns: Int
       private let onSelect: (LibraryDesign) -> Void
 
+      override var isFlipped: Bool { true }
       override var acceptsFirstResponder: Bool { true }
       override var canBecomeKeyView: Bool { true }
       override var focusRingMaskBounds: NSRect { KeyboardFocusCue.ringBounds(for: self) }
@@ -1012,6 +1013,11 @@ final class OrbitSettingsViewController: NSViewController {
             let responder = window.firstResponder as? NSView,
             responder.isDescendant(of: documentView)
       else { return nil }
+      if let editor = responder as? NSTextView,
+         let field = editor.delegate as? NSTextField,
+         field.isDescendant(of: documentView) {
+        return field.accessibilityLabel()
+      }
       if let field = responder.superview?.superview as? NSTextField, field.isDescendant(of: documentView) {
         return field.accessibilityLabel()
       }
