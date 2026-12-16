@@ -2148,8 +2148,10 @@ final class OrbitPillButton: NSView {
     return true
   }
 
-  override var acceptsFirstResponder: Bool { isEnabled }
-  override var canBecomeKeyView: Bool { isEnabled && NSApp.isFullKeyboardAccessEnabled }
+  /// A button inside a group that owns the keyboard (a segmented control) is not a key view itself.
+  var ownedByKeyGroup = false
+  override var acceptsFirstResponder: Bool { isEnabled && !ownedByKeyGroup }
+  override var canBecomeKeyView: Bool { isEnabled && !ownedByKeyGroup && NSApp.isFullKeyboardAccessEnabled }
   override var focusRingMaskBounds: NSRect { KeyboardFocusCue.ringBounds(for: self) }
   override func drawFocusRingMask() {
     NSBezierPath(roundedRect: bounds, xRadius: cornerRadius, yRadius: cornerRadius).fill()
