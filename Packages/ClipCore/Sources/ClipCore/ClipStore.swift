@@ -1610,8 +1610,11 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Runs one bounded FTS5 incremental merge chunk (~15–45 ms on a 100k-row store) if a rebuild
   /// is pending (first draining any persisted Delete Last Hour batches left by a crash),
-  /// releasing the database queue after each chunk so captures and reads never wait behind a
-  /// multi-second monolithic rewrite.
+  /// releasing the database queue after each chunk so captures and reads do not wait behind a
+  /// multi-second monolithic rewrite. The exception is a rewrite pending past
+  /// `defaultSearchRebuildDeadline` (steady capture keeps the chunks from converging): its last
+  /// step merges everything at once and holds the queue for 1.6-3.3 s on a 100k store. Polled
+  /// copies made meanwhile are read at the poll (see `SealedCapture`), so they wait but are not lost.
   ///
   /// The persisted pending flag is cleared only inside the final chunk's transaction once all
   /// deleted terms have left the index segments. A crash or error mid-merge leaves the flag set
