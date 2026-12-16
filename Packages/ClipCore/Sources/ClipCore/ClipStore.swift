@@ -705,18 +705,11 @@ public final class ClipStore: @unchecked Sendable {
         rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
 
       case .fts(let phrase, let folded):
-        // Probe whether the FTS term is selective (<= 2,000 hits) or high-frequency (> 2,000 hits).
-        // For rare terms, driving from FTS5 avoids scanning `item`; for common terms (or tiny panels),
-        // walking `item_page` newest-first with a preview short-circuit avoids sorting 100k FTS hits.
-        let probeLimit = 2_000
-        let probeCount = try Int.fetchOne(
-          db,
-          sql: "SELECT COUNT(*) FROM (SELECT rowid FROM item_fts WHERE item_fts MATCH ? LIMIT ?)",
-          arguments: [phrase, probeLimit + 1]
-        ) ?? 0
-        if probeCount == 0 {
+        let plan = try Self.chooseFTSPlan(db, panel: panel, phrase: phrase)
+        switch plan {
+        case .empty:
           rows = []
-        } else if probeCount > probeLimit {
+        case .itemPage:
           var sql = """
             SELECT item.* FROM item INDEXED BY item_page
             CROSS JOIN item_search s ON s.itemId = item.id
@@ -730,12 +723,13 @@ public final class ClipStore: @unchecked Sendable {
           }
           sql += """
              AND (instr(s.foldedPreview, ?) > 0
-                  OR EXISTS (SELECT 1 FROM item_fts WHERE item_fts.rowid = s.ftsRowid AND item_fts MATCH ?))
+                  OR (length(s.foldedPreview) >= ?
+                      AND EXISTS (SELECT 1 FROM item_fts WHERE item_fts.rowid = s.ftsRowid AND item_fts MATCH ?)))
             ORDER BY item.lastCopiedAt DESC, item.id DESC LIMIT ?
             """
-          arguments += [folded, phrase, limit + 1]
+          arguments += [folded, SearchIndex.previewLimit, phrase, limit + 1]
           rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
-        } else {
+        case .fts:
           var sql = """
             SELECT item.* FROM item_fts
             CROSS JOIN item_search s ON s.ftsRowid = item_fts.rowid
@@ -758,6 +752,52 @@ public final class ClipStore: @unchecked Sendable {
       let next = rows.count > limit ? items.last.map { PageCursor(lastCopiedAt: $0.lastCopiedAt, id: $0.id) } : nil
       return SearchPage(pins: pins, unpinned: Page(items: items, next: next))
     }
+  }
+
+  /// Execution plan chosen for an FTS search on a given panel (exposed internally for tests).
+  enum FTSSearchPlan: Equatable {
+    case empty
+    case fts
+    case itemPage
+  }
+
+  /// Chooses between FTS-driven join and `item_page` scan by counting unpinned FTS hits in the
+  /// requested panel only, bounded so cross-panel skew never scans all 100k rows.
+  static func chooseFTSPlan(
+    _ db: GRDB.Database,
+    panel: Panel,
+    phrase: String,
+    probeLimit: Int = 2_000,
+    maxFTSScan: Int = 10_000
+  ) throws -> FTSSearchPlan {
+    let panelCount = try Int.fetchOne(
+      db, sql: "SELECT itemCount FROM panel_stats WHERE panel = ?", arguments: [panel.rawValue]
+    ) ?? 0
+    if panelCount == 0 { return .empty }
+    if panelCount <= probeLimit { return .itemPage }
+
+    let scanLimit = min(panelCount, maxFTSScan)
+    var scanned = 0
+    var panelHits = 0
+    let cursor = try Row.fetchCursor(
+      db,
+      sql: """
+        SELECT item.panel, item.pinOrder FROM item_fts
+        CROSS JOIN item_search s ON s.ftsRowid = item_fts.rowid
+        CROSS JOIN item ON item.id = s.itemId
+        WHERE item_fts MATCH ?
+        """,
+      arguments: [phrase]
+    )
+    while let row = try cursor.next() {
+      scanned += 1
+      if (row["panel"] as String?) == panel.rawValue && (row["pinOrder"] as Int?) == nil {
+        panelHits += 1
+        if panelHits > probeLimit { return .itemPage }
+      }
+      if scanned > scanLimit { return .itemPage }
+    }
+    return panelHits == 0 ? .empty : .fts
   }
 
   /// The nine newest unpinned items across both panels (⌘1–9), newest first.
