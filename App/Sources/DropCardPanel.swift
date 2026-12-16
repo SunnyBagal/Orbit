@@ -357,6 +357,9 @@ final class DropCardView: NSView {
 
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
+    setAccessibilityElement(true)
+    setAccessibilityRole(.group)
+    setAccessibilityLabel("Drop target")
     setupHierarchy()
     registerForDraggedTypes(Self.acceptedDraggedTypes)
     apply(state: .reaching(.unsupported), animated: false)
@@ -529,6 +532,15 @@ final class DropCardView: NSView {
 
     applyIconScale(style.iconScale, animated: animated)
     setAccessibilityValue("\(style.title). \(style.subtitle)")
+    switch state {
+    case .dropped, .rejected:
+      NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [
+        .announcement: "\(style.title). \(style.subtitle)",
+        .priority: NSAccessibilityPriorityLevel.high.rawValue,
+      ])
+    default:
+      break
+    }
   }
 
   private func applyIconScale(_ scale: CGFloat, animated: Bool) {
