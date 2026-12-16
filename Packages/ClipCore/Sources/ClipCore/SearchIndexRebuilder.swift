@@ -61,21 +61,28 @@ public final class SearchIndexRebuilder: @unchecked Sendable {
     }
   }
 
-  /// Call once after the store opens: runs a rewrite a quit or crash left pending, off the
-  /// caller's thread, yielding between incremental chunks so captures stay responsive. Does
-  /// nothing if the flag is clear. A quit before this check runs leaves the flag for the next
-  /// launch.
+  /// Call once after the store opens: runs any interrupted Delete Last Hour remainder and/or
+  /// search-index rewrite a quit or crash left pending, off the caller's thread, yielding between
+  /// incremental chunks so captures stay responsive. Does nothing if no flags are set. A quit
+  /// before this check runs leaves an FTS-only flag for the next launch, while a persisted
+  /// Delete Last Hour remainder marks `isPending` immediately so quit drains it before replying.
   public func launch() {
-    let current = lock.withLock { generation }
+    let hasPendingDelete = (try? store.hasPendingDeleteLastHour()) ?? false
+    let current = lock.withLock {
+      if hasPendingDelete { pending = true }
+      return generation
+    }
     queue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
       self?.runStep(expectedGeneration: current)
     }
   }
 
   /// For the quit drain: cancels any debounce wait or incremental continuation and finishes
-  /// any pending rewrite to completion on `queue`, after work already queued there.
+  /// any pending Delete Last Hour remainder and search-index rewrite to completion on `queue`,
+  /// after work already queued there.
   public func drainForQuit() async {
-    guard isPending else { return }
+    let hasPendingDelete = (try? store.hasPendingDeleteLastHour()) ?? false
+    guard isPending || hasPendingDelete else { return }
     let drainGeneration = lock.withLock {
       generation += 1
       return generation

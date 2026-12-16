@@ -967,15 +967,129 @@ public final class ClipStore: @unchecked Sendable {
   /// Default FTS5 page budget merged per incremental chunk (~15–45 ms on 100k rows).
   public static let defaultSearchRebuildPages = SearchIndex.mergePagesPerStep
 
+  /// Bit 1 of `PRAGMA user_version`: set while a multi-batch Delete Last Hour still has
+  /// persisted remaining IDs in `pending_delete_hour` (bit 0 is `SearchIndex.isRebuildPending`).
+  private static let deleteLastHourPendingFlag = 2
+
+  /// Whether a chunked Delete Last Hour was interrupted before all target batches committed.
+  public func hasPendingDeleteLastHour() throws -> Bool {
+    try db.read { try Self.isDeleteLastHourPending($0) }
+  }
+
+  private static func isDeleteLastHourPending(_ db: Database) throws -> Bool {
+    ((try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0) & deleteLastHourPendingFlag) != 0
+  }
+
+  private static func setDeleteLastHourPending(_ db: Database, _ pending: Bool) throws {
+    let version = try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0
+    let updated = pending ? (version | deleteLastHourPendingFlag) : (version & ~deleteLastHourPendingFlag)
+    if updated != version { try db.execute(sql: "PRAGMA user_version = \(updated)") }
+  }
+
+  private static func persistPendingDeleteIds(_ db: Database, ids: [String], hourEnding end: TimeInterval) throws {
+    guard !ids.isEmpty else { return }
+    try db.execute(sql: """
+      CREATE TABLE IF NOT EXISTS pending_delete_hour (
+        itemId TEXT PRIMARY KEY NOT NULL,
+        hourEnd DOUBLE NOT NULL
+      ) WITHOUT ROWID
+      """)
+    let statement = try db.makeStatement(
+      sql: "INSERT OR REPLACE INTO pending_delete_hour (itemId, hourEnd) VALUES (?, ?)"
+    )
+    for id in ids {
+      try statement.execute(arguments: [id, end])
+    }
+    try setDeleteLastHourPending(db, true)
+  }
+
+  private static func consumePendingDeleteIds(_ db: Database, ids: [String]) throws {
+    guard try isDeleteLastHourPending(db) else { return }
+    if !ids.isEmpty {
+      let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+      try db.execute(
+        sql: "DELETE FROM pending_delete_hour WHERE itemId IN (\(placeholders))",
+        arguments: StatementArguments(ids)
+      )
+    }
+    let hasMore = try Int.fetchOne(db, sql: "SELECT 1 FROM pending_delete_hour LIMIT 1") != nil
+    if !hasMore {
+      try db.execute(sql: "DROP TABLE IF EXISTS pending_delete_hour")
+      try setDeleteLastHourPending(db, false)
+    }
+  }
+
+  private static func clearPendingDeleteHour(_ db: Database) throws {
+    guard try isDeleteLastHourPending(db) else { return }
+    try db.execute(sql: "DROP TABLE IF EXISTS pending_delete_hour")
+    try setDeleteLastHourPending(db, false)
+  }
+
+  /// Deletes one bounded batch of rows persisted by an interrupted multi-batch Delete Last Hour.
+  /// Returns `true` while more persisted rows remain, or `false` once the remainder is cleared
+  /// (dropping `pending_delete_hour`, clearing the header bit, and sweeping orphan blobs).
+  @discardableResult
+  public func stepPendingDeleteLastHour(batchSize: Int = ClipStore.defaultClearDeleteBatchSize) throws -> Bool {
+    guard try hasPendingDeleteLastHour() else { return false }
+    let batchLimit = min(max(1, batchSize), 500)
+    let (didWork, morePending): (Bool, Bool) = try db.write { db in
+      guard try Self.isDeleteLastHourPending(db) else { return (false, false) }
+      let tableExists = try Int.fetchOne(
+        db,
+        sql: "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pending_delete_hour'"
+      ) != nil
+      guard tableExists else {
+        try Self.setDeleteLastHourPending(db, false)
+        return (false, false)
+      }
+      let rows = try Row.fetchAll(
+        db,
+        sql: "SELECT itemId, hourEnd FROM pending_delete_hour LIMIT ?",
+        arguments: [batchLimit]
+      )
+      guard !rows.isEmpty else {
+        try Self.clearPendingDeleteHour(db)
+        return (true, false)
+      }
+      var grouped: [TimeInterval: [String]] = [:]
+      var consumed: [String] = []
+      consumed.reserveCapacity(rows.count)
+      for row in rows {
+        let id: String = row["itemId"]
+        let end: TimeInterval = row["hourEnd"]
+        grouped[end, default: []].append(id)
+        consumed.append(id)
+      }
+      for (end, ids) in grouped {
+        _ = try Self.deleteItemBatch(db: db, ids: ids, hourEnding: end)
+      }
+      try Self.consumePendingDeleteIds(db, ids: consumed)
+      return (true, try Self.isDeleteLastHourPending(db))
+    }
+    if didWork && !morePending {
+      _ = try? sweepOrphans()
+      checkpointAfterRemoval()
+    }
+    return morePending
+  }
+
   /// Runs one bounded FTS5 incremental merge chunk (~15–45 ms on a 100k-row store) if a rebuild
-  /// is pending, releasing the database queue after each chunk so captures and reads never wait
-  /// behind a multi-second monolithic rewrite.
+  /// is pending (first draining any persisted Delete Last Hour batches left by a crash),
+  /// releasing the database queue after each chunk so captures and reads never wait behind a
+  /// multi-second monolithic rewrite.
   ///
   /// The persisted pending flag is cleared only inside the final chunk's transaction once all
   /// deleted terms have left the index segments. A crash or error mid-merge leaves the flag set
   /// so the next launch resumes cleanly.
   @discardableResult
   public func stepSearchIndexRebuild(pages: Int = ClipStore.defaultSearchRebuildPages) throws -> SearchRebuildStepResult {
+    if try hasPendingDeleteLastHour() {
+      _ = try stepPendingDeleteLastHour()
+      if try hasPendingDeleteLastHour() || isSearchRebuildPending() {
+        return .moreWork
+      }
+      return .completed
+    }
     guard try isSearchRebuildPending() else { return .idle }
     let outcome: SearchRebuildStepResult = try db.write { db in
       guard try SearchIndex.isRebuildPending(db) else { return .idle }
@@ -1128,8 +1242,10 @@ public final class ClipStore: @unchecked Sendable {
         } else {
           // Snapshot matching IDs once inside chunk 1's write transaction so:
           // (1) items captured after Delete Last Hour starts can never be deleted by later chunks,
-          //     even under a frozen clock, and
-          // (2) subsequent chunks use indexed primary-key lookups instead of re-scanning `item`.
+          //     even under a frozen clock,
+          // (2) subsequent chunks use indexed primary-key lookups instead of re-scanning `item`, and
+          // (3) any remaining IDs are persisted atomically with batch 1 so a crash mid-delete
+          //     resumes cleanly on next launch or in the quit drain.
           let (count, remaining): (Int, [String]) = try db.write { db in
             var ids = try String.fetchAll(
               db,
@@ -1141,6 +1257,9 @@ public final class ClipStore: @unchecked Sendable {
             let batch = Array(ids[(ids.count - take)...])
             ids.removeLast(take)
             let deleted = try Self.deleteItemBatch(db: db, ids: batch, hourEnding: end)
+            if !ids.isEmpty {
+              try Self.persistPendingDeleteIds(db, ids: ids, hourEnding: end)
+            }
             return (deleted, ids)
           }
           deletedCount = count
@@ -1154,6 +1273,7 @@ public final class ClipStore: @unchecked Sendable {
           try db.execute(sql: preservingPins ? "DELETE FROM item WHERE pinOrder IS NULL" : "DELETE FROM item")
           let count = db.changesCount
           if count > 0 { try SearchIndex.setRebuildPending(db, true) }
+          try Self.clearPendingDeleteHour(db)
           return count
         }
         hasMoreRowBatches = false
@@ -1202,7 +1322,9 @@ public final class ClipStore: @unchecked Sendable {
   private func deleteItemBatch(ids: [String], hourEnding end: TimeInterval) throws -> Int {
     guard !ids.isEmpty else { return 0 }
     return try db.write { db in
-      try Self.deleteItemBatch(db: db, ids: ids, hourEnding: end)
+      let count = try Self.deleteItemBatch(db: db, ids: ids, hourEnding: end)
+      try Self.consumePendingDeleteIds(db, ids: ids)
+      return count
     }
   }
 
