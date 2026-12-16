@@ -100,6 +100,40 @@ struct BlobStore: Sendable {
     return (bytes, count, orphans)
   }
 
+  /// Fast POSIX total byte count of published payload and thumbnail files without allocating
+  /// Foundation `URL` or attribute dictionaries per file. Matches `usage(...).bytes`.
+  func totalBytes() -> Int {
+    var total = 0
+    for folder in [payloads, thumbnails] {
+      guard let dir = opendir(folder.path) else { continue }
+      defer { closedir(dir) }
+      let fd = dirfd(dir)
+      while let entry = readdir(dir) {
+        let nameLen = Int(entry.pointee.d_namlen)
+        guard nameLen == 64 else { continue }
+        let isHex = withUnsafePointer(to: &entry.pointee.d_name) { ptr in
+          ptr.withMemoryRebound(to: UInt8.self, capacity: 64) { bytes in
+            for i in 0..<64 {
+              let b = bytes[i]
+              if !((b >= 48 && b <= 57) || (b >= 97 && b <= 102)) { return false }
+            }
+            return true
+          }
+        }
+        guard isHex else { continue }
+        var st = stat()
+        let ok = withUnsafePointer(to: &entry.pointee.d_name) { ptr in
+          ptr.withMemoryRebound(to: CChar.self, capacity: 65) { cstr in
+            fstatat(fd, cstr, &st, AT_SYMLINK_NOFOLLOW) == 0
+          }
+        }
+        guard ok, (st.st_mode & S_IFMT) == S_IFREG else { continue }
+        total += Int(st.st_size)
+      }
+    }
+    return total
+  }
+
   /// Remove published payloads and previews whose hash has no database reference.
   /// Pending files are staged outside the writer lock and belong to their ingest.
   func sweepOrphans(isReferenced: (String) throws -> Bool) throws -> Int {
