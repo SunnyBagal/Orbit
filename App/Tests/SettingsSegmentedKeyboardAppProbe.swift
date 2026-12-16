@@ -101,5 +101,39 @@ enum SettingsSegmentedKeyboardAppProbe {
     try require(titles == modes.reversed().map(\.title), "RTL order is not mirrored: \(titles)")
     key(window, 123); try require(HoverPreviewMode.current == modes[1], "RTL Left did not advance")
     key(window, 124); try require(HoverPreviewMode.current == modes[0], "RTL Right did not go back")
+
+    // 4. Section bar: one key view reached by Tab; Left/Right move the section (mirrored in RTL).
+    guard let bar = all(root).first(where: { $0.accessibilityRole() == .tabGroup && $0.accessibilityLabel() == "Settings sections" })
+    else { throw Failure(message: "Settings sections bar not found") }
+    try require(bar.canBecomeKeyView && bar.acceptsFirstResponder, "section bar is not a key view")
+    let barInner = all(bar).filter { $0 !== bar && $0.canBecomeKeyView || ($0 as? OrbitPillButton).map { $0.ownedByKeyGroup && $0.acceptsFirstResponder } == true }
+    try require(barInner.isEmpty, "\(barInner.count) section buttons are separate key views")
+    window.recalculateKeyViewLoop()
+    var barReached = false
+    var cursor: NSView? = root
+    for _ in 0..<120 {
+      cursor = cursor?.nextValidKeyView
+      if cursor === bar { barReached = true; break }
+      if cursor == nil { break }
+    }
+    try require(barReached, "Tab never reached the section bar")
+    try require(window.makeFirstResponder(bar), "section bar refused first responder")
+    let tabs = OrbitSettingsViewController.Tab.allCases
+    OrbitSettingsViewController.Tab.allCases.first.map { controller.select($0) }
+    try require(OrbitSettingsViewController.lastSelectedTab == tabs[0], "could not start at the first section")
+    key(window, 124); try require(OrbitSettingsViewController.lastSelectedTab == tabs[1], "Right did not move to the next section")
+    key(window, 123); try require(OrbitSettingsViewController.lastSelectedTab == tabs[0], "Left did not move back")
+    key(window, 123); try require(OrbitSettingsViewController.lastSelectedTab == tabs[0], "Left did not clamp")
+    key(window, 49); key(window, 36)
+    try require(OrbitSettingsViewController.lastSelectedTab == tabs[0], "Space/Return changed the section")
+    controller.view.userInterfaceLayoutDirection = .rightToLeft
+    bar.userInterfaceLayoutDirection = .rightToLeft
+    key(window, 123); try require(OrbitSettingsViewController.lastSelectedTab == tabs[1], "RTL Left did not advance")
+    key(window, 124); try require(OrbitSettingsViewController.lastSelectedTab == tabs[0], "RTL Right did not go back")
+    controller.view.needsLayout = true
+    controller.view.layoutSubtreeIfNeeded()
+    let sections = all(bar).compactMap { $0 as? OrbitPillButton }.filter { $0.accessibilityLabel() != "Open in Window" && $0.frame.width > 0 }
+      .sorted { $0.frame.minX < $1.frame.minX }.prefix(tabs.count).map { $0.accessibilityLabel() ?? "" }
+    try require(Array(sections) == tabs.reversed().map(\.title), "RTL section order is not mirrored: \(sections)")
   }
 }

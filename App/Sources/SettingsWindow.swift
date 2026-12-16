@@ -204,6 +204,26 @@ final class OrbitSettingsViewController: NSViewController {
 
     override var isFlipped: Bool { true }
 
+    /// Set on the section bar: the bar becomes one key view and Left/Right call this with a step
+    /// in visual order (already flipped for right-to-left). Space and Return keep the selection.
+    var onKeyStep: ((Int) -> Void)?
+    override var acceptsFirstResponder: Bool { onKeyStep != nil }
+    override var canBecomeKeyView: Bool { onKeyStep != nil }
+    override var focusRingMaskBounds: NSRect { onKeyStep == nil ? .zero : KeyboardFocusCue.ringBounds(for: self) }
+    override func drawFocusRingMask() {
+      NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+    }
+    override func keyDown(with event: NSEvent) {
+      guard let onKeyStep else { return super.keyDown(with: event) }
+      let rtl = userInterfaceLayoutDirection == .rightToLeft
+      switch event.keyCode {
+      case 123: onKeyStep(rtl ? 1 : -1)
+      case 124: onKeyStep(rtl ? -1 : 1)
+      case 49, 36, 76: break
+      default: super.keyDown(with: event)
+      }
+    }
+
     init(fill: NSColor, border: NSColor, cornerRadius: CGFloat = LibraryTokens.radii.panel, topSpecular: Bool = false) {
       self.fillColor = fill
       self.strokeColor = border
@@ -686,6 +706,7 @@ final class OrbitSettingsViewController: NSViewController {
         horizontalPadding: 14
       )
       btn.onPress = { [weak self] in self?.selectTab(tab) }
+      btn.ownedByKeyGroup = true
       tabBar.addSubview(btn)
       tabButtons[tab] = btn
     }
@@ -696,6 +717,10 @@ final class OrbitSettingsViewController: NSViewController {
     }
     openInWindowButton.isHidden = !showsOpenInWindow
     tabBar.addSubview(openInWindowButton)
+    tabBar.onKeyStep = { [weak self] step in
+      guard let self, let next = Tab(rawValue: self.selectedTab.rawValue + step) else { return }
+      self.selectTab(next)
+    }
 
     scrollView.drawsBackground = false
     scrollView.hasVerticalScroller = true
