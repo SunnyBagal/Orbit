@@ -379,9 +379,12 @@ private final class Probe {
     try require(model.statusBanner == .init(message: "File not found. It was moved or deleted.", revealURL: nil, isError: true)
                   && copy.title == "Copy", "The Library claims it copied: \(String(describing: model.statusBanner)), button \(copy.title)")
     try requireUntouched(count, "Library Copy button")
+    // A copy that worked confirms with the button's own "Copied" flash and raises no toast on top
+    // of it (a toast is for notices and failures); wait for that flash, then check the clipboard.
     _ = try press(keptID)
-    try await eventually("A present file was not copied") { model.statusBanner?.message == "Copied to clipboard" }
-    try require(copy.title == "Copied" && links() == ["Library kept.txt"], "A present file was not copied from the Library")
+    try await eventually("A present file was not copied") { copy.title == "Copied" }
+    try require(links() == ["Library kept.txt"], "A present file was not copied from the Library")
+    try require(model.statusBanner?.message != "Copied to clipboard", "A successful Copy raised a toast on top of the flash")
   }
 
   private func buttons(in view: NSView) -> [OrbitButton] {
