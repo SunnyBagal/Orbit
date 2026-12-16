@@ -1112,6 +1112,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         imageGrid?.showSearch(SearchResultPage(), loading: true)
         refreshPins()
       }
+    case .query where search.isLoading:
+      // Keep the rows on screen until the answer arrives; the lists are replaced in one reload.
+      break
     case .query(let failed):
       let preferred = search.isLoading ? nil : searchSelectionAfterPinAction
       textList?.showSearch(search.page(in: .text), loading: search.isLoading,
