@@ -254,6 +254,27 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
   private var applyingSnapshot = false
   private var showing = false
   private var refreshScheduled = false
+  /// True while the rows on screen are the previous answer of a search that is still running.
+  private(set) var isStale = false
+  private var labelBeforeStale: String?
+
+  /// Dims the kept rows to 0.55 and labels the list for VoiceOver; `false` restores both.
+  /// Nothing happens for an empty list. Opacity only: no animation, so Reduce Motion is the same.
+  func setStale(_ stale: Bool) {
+    guard stale != isStale else { return }
+    if stale {
+      guard itemCount > 0 else { return }
+      labelBeforeStale = scrollView.accessibilityLabel()
+      scrollView.alphaValue = 0.55
+      scrollView.setAccessibilityLabel("Search still running")
+    } else {
+      scrollView.alphaValue = 1
+      scrollView.setAccessibilityLabel(labelBeforeStale)
+      labelBeforeStale = nil
+    }
+    isStale = stale
+  }
+
   /// Empty-state message currently visible in the images panel, or `nil` when hidden.
   var emptyStateText: String? { emptyLabel.isHidden ? nil : emptyLabel.stringValue }
   var onHoverItem: ((ItemID?, Bool) -> Void)?

@@ -348,6 +348,27 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   private var searchRows: [SearchDisplayRow]?
   private let noMatches = NSTextField(labelWithString: "No text matches")
   private var rowCount: Int { searchRows?.count ?? history.count }
+  /// True while the rows on screen are the previous answer of a search that is still running.
+  private(set) var isStale = false
+  private var labelBeforeStale: String?
+
+  /// Dims the kept rows to 0.55 and labels the list for VoiceOver; `false` restores both.
+  /// Nothing happens for an empty list. Opacity only: no animation, so Reduce Motion is the same.
+  func setStale(_ stale: Bool) {
+    guard stale != isStale else { return }
+    if stale {
+      guard rowCount > 0 else { return }
+      labelBeforeStale = scrollView.accessibilityLabel()
+      scrollView.alphaValue = 0.55
+      scrollView.setAccessibilityLabel("Search still running")
+    } else {
+      scrollView.alphaValue = 1
+      scrollView.setAccessibilityLabel(labelBeforeStale)
+      labelBeforeStale = nil
+    }
+    isStale = stale
+  }
+
   /// Empty-state message currently visible in the text panel, or `nil` when hidden.
   var emptyStateText: String? { noMatches.isHidden ? nil : noMatches.stringValue }
   private var selectedID: ItemID?
