@@ -259,19 +259,49 @@ private final class PanelSurface: NSView {
 }
 
 final class HistoryCell: NSTableCellView {
+  static let sharedShadow: NSShadow = {
+    let shadow = NSShadow()
+    shadow.shadowColor = NSColor.black.withAlphaComponent(0.45)
+    shadow.shadowBlurRadius = 2
+    shadow.shadowOffset = NSSize(width: 0, height: -1)
+    return shadow
+  }()
+
   var itemID: ItemID?
-  let badge = PinSlotBadge()
+  private var lazyBadge: PinSlotBadge?
+  /// Exposed for tests verifying unpinned rows allocate no `PinSlotBadge` subview.
+  var hasAllocatedBadge: Bool { lazyBadge != nil }
+
+  /// Lazily creates the badge view on demand (for probes reading `cell.badge.isHidden`).
+  /// Production row binding calls `showBadge(_:)` so unpinned rows never allocate one.
+  var badge: PinSlotBadge {
+    if let existing = lazyBadge { return existing }
+    let created = PinSlotBadge()
+    addSubview(created)
+    lazyBadge = created
+    return created
+  }
+
+  func showBadge(_ title: String?) {
+    if let title {
+      badge.show(title)
+    } else {
+      lazyBadge?.show(nil)
+    }
+  }
 
   override func layout() {
     super.layout()
-    let badgeWidth: CGFloat = badge.isHidden ? 0 : PinSlotBadge.badgeSize.width
-    let badgeHeight = PinSlotBadge.badgeSize.height
-    badge.frame = NSRect(
-      x: 14,
-      y: floor((bounds.height - badgeHeight) / 2),
-      width: badgeWidth,
-      height: badgeHeight
-    )
+    let badgeWidth: CGFloat = (lazyBadge?.isHidden ?? true) ? 0 : PinSlotBadge.badgeSize.width
+    if let badge = lazyBadge {
+      let badgeHeight = PinSlotBadge.badgeSize.height
+      badge.frame = NSRect(
+        x: 14,
+        y: floor((bounds.height - badgeHeight) / 2),
+        width: badgeWidth,
+        height: badgeHeight
+      )
+    }
     if let field = textField {
       let fieldX = 14 + badgeWidth + 4
       let fieldHeight = min(bounds.height, max(16, ceil(field.fittingSize.height)))
@@ -647,19 +677,14 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
       field.maximumNumberOfLines = 1
       field.textColor = NSColor(PanelBackgroundPalette.primary)
       field.wantsLayer = true
-      let shadow = NSShadow()
-      shadow.shadowColor = NSColor.black.withAlphaComponent(0.45)
-      shadow.shadowBlurRadius = 2
-      shadow.shadowOffset = NSSize(width: 0, height: -1)
-      field.shadow = shadow
+      field.shadow = HistoryCell.sharedShadow
       field.font = .systemFont(ofSize: 13, weight: .medium)
       cell.addSubview(field)
-      cell.addSubview(cell.badge)
       cell.textField = field
       return cell
     }()
     cell.itemID = item.id
-    cell.badge.show(item.id.flatMap(slots.badge(for:)))
+    cell.showBadge(item.id.flatMap(slots.badge(for:)))
     cell.textField?.font = .systemFont(ofSize: 13, weight: item.id == nil ? .semibold : .medium)
     // One line: collapse CR, LF, and tabs so rows stay fixed-height.
     cell.textField?.stringValue = PanelPresentationHelpers.singleLineRowTitle(item.title)
