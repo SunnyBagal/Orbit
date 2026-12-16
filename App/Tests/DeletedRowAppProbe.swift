@@ -168,7 +168,11 @@ enum DeletedRowAppProbe {
       try! execute(folder, "ALTER TABLE item RENAME TO t71_held_item")
       hold.block()
     } }
-    if path == "library" { model.delete(item) }
+    if path == "library" {
+      model.delete(item)
+      // Library delete holds for the shared undo window before committing; measure handler/drain bounds from then.
+      try await Task.sleep(for: .seconds(LibraryWindow.deleteUndoWindow))
+    }
     else if path == "chord" { try rig.commandDelete() }
     else { menu.performActionForItem(at: menu.indexOfItem(withTitle: "Delete")) }
     if !fails {
