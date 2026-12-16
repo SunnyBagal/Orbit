@@ -173,7 +173,16 @@ private final class ImageGridHeading: NSCollectionViewItem {
 
 final class ImageGridItem: NSCollectionViewItem {
   static let identifier = NSUserInterfaceItemIdentifier("image-tile")
-  private static let placeholderSymbol = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)
+  /// Single pre-tinted 2x Retina CGImage of the "photo" SF Symbol shared across all tiles,
+  /// avoiding per-tile `NSImageView`/`NSImageCell` and CoreSVG allocations during scroll.
+  private static let placeholderCGImage: CGImage? = {
+    let config = NSImage.SymbolConfiguration(pointSize: 16, weight: .regular)
+      .applying(.init(paletteColors: [NSColor(PanelBackgroundPalette.primary)]))
+    guard let symbol = NSImage(systemSymbolName: "photo", accessibilityDescription: nil)?
+      .withSymbolConfiguration(config) else { return nil }
+    var rect = NSRect(origin: .zero, size: NSSize(width: 36, height: 36))
+    return symbol.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+  }()
 
   /// Renders a decoded thumbnail directly via `CALayer.contents` so tiles avoid per-tile
   /// `NSImageView`/`NSImageCell`/`NSControlGestureRecognizer` and RIP backing retention.
@@ -209,13 +218,15 @@ final class ImageGridItem: NSCollectionViewItem {
   }
 
   private let thumbnail = ThumbnailLayerView()
-  private let placeholder = NSImageView()
-  private let badge = PinSlotBadge()
+  private let placeholderLayer = CALayer()
+  private var lazyBadge: PinSlotBadge?
   private var currentImage: NSImage?
   private(set) var itemID: ItemID?
   var hasThumbnail: Bool { currentImage != nil }
-  var isShowingPlaceholder: Bool { !placeholder.isHidden }
+  var isShowingPlaceholder: Bool { !placeholderLayer.isHidden }
   var thumbnailImage: NSImage? { currentImage }
+  /// Exposed for tests verifying unpinned tiles allocate no `PinSlotBadge` subview.
+  var hasAllocatedBadge: Bool { lazyBadge != nil }
 
   override var isSelected: Bool {
     didSet {
@@ -237,32 +248,46 @@ final class ImageGridItem: NSCollectionViewItem {
 
     root.addSubview(thumbnail)
 
-    placeholder.image = Self.placeholderSymbol
-    placeholder.contentTintColor = NSColor(PanelBackgroundPalette.primary)
-    placeholder.sizeToFit()
-    root.addSubview(placeholder)
-    root.addSubview(badge)
+    placeholderLayer.contents = Self.placeholderCGImage
+    placeholderLayer.contentsGravity = .resizeAspect
+    placeholderLayer.contentsScale = 2
+    root.layer?.addSublayer(placeholderLayer)
   }
 
   private func layoutSubviews() {
     let bounds = view.bounds
     thumbnail.frame = bounds.insetBy(dx: 4, dy: 4)
-    let pSize = placeholder.frame.size
-    placeholder.frame = NSRect(
+    let pSize = NSSize(width: 18, height: 18)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    placeholderLayer.frame = NSRect(
       x: floor((bounds.width - pSize.width) / 2),
       y: floor((bounds.height - pSize.height) / 2),
       width: pSize.width,
       height: pSize.height
     )
-    let badgeW: CGFloat = badge.isHidden ? 0 : PinSlotBadge.badgeSize.width
-    let badgeH = PinSlotBadge.badgeSize.height
-    badge.frame = NSRect(x: 6, y: max(0, bounds.height - 6 - badgeH), width: badgeW, height: badgeH)
+    CATransaction.commit()
+    if let badge = lazyBadge {
+      let badgeW: CGFloat = badge.isHidden ? 0 : PinSlotBadge.badgeSize.width
+      let badgeH = PinSlotBadge.badgeSize.height
+      badge.frame = NSRect(x: 6, y: max(0, bounds.height - 6 - badgeH), width: badgeW, height: badgeH)
+    }
   }
 
   func show(id: ItemID?, title: String?, badge titleBadge: String? = nil) {
     itemID = id
     view.setAccessibilityLabel(title)
-    badge.show(titleBadge)
+    if let titleBadge {
+      let b = lazyBadge ?? {
+        let created = PinSlotBadge()
+        view.addSubview(created)
+        lazyBadge = created
+        return created
+      }()
+      b.show(titleBadge)
+    } else {
+      lazyBadge?.show(nil)
+    }
     view.needsLayout = true
     showThumbnail(nil)
   }
@@ -270,7 +295,10 @@ final class ImageGridItem: NSCollectionViewItem {
   func showThumbnail(_ image: NSImage?) {
     currentImage = image
     thumbnail.setImage(image)
-    placeholder.isHidden = image != nil
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    placeholderLayer.isHidden = image != nil
+    CATransaction.commit()
     view.layer?.backgroundColor = NSColor(image == nil ? PanelBackgroundPalette.imagePlaceholder
                                                      : PanelBackgroundPalette.imageTile).cgColor
   }
