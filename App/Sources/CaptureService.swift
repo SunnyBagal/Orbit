@@ -39,7 +39,7 @@ final class CaptureService {
   private let defaults: UserDefaults
   private let pasteboard: NSPasteboard
   private let store: ClipStore
-  private let sealBudget = SealedSnapshotBudget()
+  let sealBudget = SealedSnapshotBudget()
   /// Reads each polled pasteboard in poll order, right away, ahead of any work queued on `workQueue`.
   private let sealQueue = DispatchQueue(label: "com.sunnybagal.orbit.capture-seal", qos: .userInitiated)
   private let initialTracker = InitialCaptureTracker()
@@ -334,9 +334,9 @@ final class CaptureService {
     if captureCurrentOnStart {
       persistHandledChangeCount(count)
     }
-    // The frontmost app is only true for this changeCount. The snapshot is taken later on
-    // the queue; if the pasteboard changed by then, ClipStore drops it and the next poll
-    // captures the newer copy with its own frontmost app.
+    // The frontmost app is only true for this changeCount. Text is read at the poll (on `sealQueue`);
+    // an image, or a copy too large to hold, is read later on the queue. If the pasteboard changed
+    // by then, ClipStore drops it and the next poll captures the newer copy with its own frontmost app.
     let polled = PolledCapture(
       changeCount: count,
       context: CaptureContext(frontmostAppBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, now: Date()))
