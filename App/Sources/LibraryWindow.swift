@@ -1909,6 +1909,16 @@ private final class PreviewDetailRowView: NSView {
   private var actionName: String?
 
   override var isFlipped: Bool { true }
+  override var acceptsFirstResponder: Bool { action != nil }
+  override var canBecomeKeyView: Bool { action != nil }
+  override var focusRingMaskBounds: NSRect {
+    action != nil ? KeyboardFocusCue.ringBounds(for: self) : .zero
+  }
+  override func drawFocusRingMask() {
+    guard action != nil else { return }
+    let r = LibraryTokens.radii.small
+    NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
+  }
 
   init() {
     super.init(frame: .zero)
@@ -1972,6 +1982,14 @@ private final class PreviewDetailRowView: NSView {
     return true
   }
 
+  override func keyDown(with event: NSEvent) {
+    if let action, [49, 36, 76].contains(event.keyCode) {
+      action()
+    } else {
+      super.keyDown(with: event)
+    }
+  }
+
   override func mouseUp(with event: NSEvent) {
     guard let action, bounds.contains(convert(event.locationInWindow, from: nil)) else {
       super.mouseUp(with: event)
@@ -2019,6 +2037,16 @@ private final class CategoryBadgeView: NSView {
   private static let size: CGFloat = 18
 
   override var isFlipped: Bool { true }
+  override var acceptsFirstResponder: Bool { onPress != nil }
+  override var canBecomeKeyView: Bool { onPress != nil }
+  override var focusRingMaskBounds: NSRect {
+    onPress != nil ? KeyboardFocusCue.ringBounds(for: self) : .zero
+  }
+  override func drawFocusRingMask() {
+    guard onPress != nil else { return }
+    let r = LibraryTokens.radii.small
+    NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
+  }
 
   init() {
     super.init(frame: .zero)
@@ -2068,6 +2096,14 @@ private final class CategoryBadgeView: NSView {
     guard let onPress else { return false }
     onPress()
     return true
+  }
+
+  override func keyDown(with event: NSEvent) {
+    if let onPress, [49, 36, 76].contains(event.keyCode) {
+      onPress()
+    } else {
+      super.keyDown(with: event)
+    }
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -4526,6 +4562,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let showEmpty = isEmpty || coldLoadingShown
     feedEmptyView.isHidden = !showEmpty
     feedScroll.isHidden = showEmpty
+    if showEmpty, let window = view.window,
+       let responder = window.firstResponder as? NSView, responder.isDescendant(of: feedScroll) {
+      window.makeFirstResponder(searchField)
+    }
     if isEmpty { syncFeedEmptyState() }
     let restingBeforeReload = restingHoverItemID()
     feedTable.reloadData()
