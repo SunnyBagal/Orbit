@@ -16,6 +16,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     OrbitSettingsViewController.Tab.allCases.first { itemID($0) == id }
   }
   private var designObserver: NSObjectProtocol?
+  private var displayOptionsObserver: NSObjectProtocol?
 
   /// With `tab`, an already open window moves to that section too (a new one opens at the last
   /// selected section, which the Library's embedded Settings keeps in step).
@@ -43,6 +44,13 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
           self.syncToolbar()
           if let focusedLabel { fresh.restoreFocus(matchingLabel: focusedLabel, in: window) }
         }
+      }
+    }
+    if displayOptionsObserver == nil {
+      displayOptionsObserver = NSWorkspace.shared.notificationCenter.addObserver(
+        forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+      ) { _ in
+        MainActor.assumeIsolated { LibraryTheme.refreshForDisplayOptions() }
       }
     }
     settings.refreshRuleStatuses()
@@ -130,6 +138,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
   func windowWillClose(_ notification: Notification) {
     if let designObserver { NotificationCenter.default.removeObserver(designObserver) }
     designObserver = nil
+    if let displayOptionsObserver { NSWorkspace.shared.notificationCenter.removeObserver(displayOptionsObserver) }
+    displayOptionsObserver = nil
     window?.contentViewController = nil
     window?.contentView = nil
     window = nil
