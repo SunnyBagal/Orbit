@@ -4032,6 +4032,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     previewTextView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
     previewTextView.layoutManager?.allowsNonContiguousLayout = false
     previewTextScroll.documentView = previewTextView
+    previewCard.addSubview(pathBar)
     previewCard.addSubview(previewTextSheet)
     previewCard.addSubview(previewTextScroll)
 
@@ -4113,7 +4114,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     reserveWidth(copyPreviewBtn, for: ["Copied"])
     reserveWidth(plainTextBtn, for: ["Copied"])
     reserveWidth(primarySaveBtn, for: ["Save Image", "Saved"])
-    for b in [copyPreviewBtn, plainTextBtn, primarySaveBtn, saveAsBtn] {
+    for b in [copyPreviewBtn, primarySaveBtn, plainTextBtn, saveAsBtn] {
       previewDetails.addSubview(b)
     }
 
@@ -4151,7 +4152,6 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     // The path bar is compact: no 120 pt stateful minimum.
     for b in [folderRevealBtn, folderChangeBtn] { b.minWidth = 0 }
     for v in [folderIcon, folderPathLabel, folderRevealBtn, folderChangeBtn] as [NSView] { pathBar.addSubview(v) }
-    previewCard.addSubview(pathBar)
 
     previewEmptyMark.alphaValue = 0.45
     previewEmptyTitle.font = .systemFont(ofSize: LibraryTokens.type.body + 1, weight: .semibold)
