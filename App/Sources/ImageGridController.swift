@@ -750,10 +750,12 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     switch (try? store.thumbnailLookup(id)) ?? .unavailable {
     case .ready(let file):
       let image = autoreleasepool { () -> CGImage? in
-        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-        let decodeOptions = [kCGImageSourceShouldCache: false, kCGImageSourceShouldCacheImmediately: true] as CFDictionary
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, sourceOptions) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, decodeOptions)
+        // Keep kCGImageSourceShouldCache: true alongside ShouldCacheImmediately so ImageIO decodes
+        // into a standard releasable CPU bitmap rather than leaving uncached owned-unmapped
+        // CoreAnimation surfaces (~160 KiB/tile) attributed to footprint after close and eviction.
+        let options = [kCGImageSourceShouldCache: true, kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, options)
       }
       return image.map(ThumbnailDecodeResult.decoded) ?? .unavailable
     case .pending:
