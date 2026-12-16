@@ -156,16 +156,13 @@ private enum LibraryAppInfoCache {
 /// Non-blocking handoff for a background first-page fetch launched at the start of `LibraryWindow.show`
 /// so warm SQLite reads (~0.5 ms) overlap with `NSWindow` and view-controller construction.
 final class InitialPagePrefetch: @unchecked Sendable {
-  let task: Task<LibraryPage?, Never>
-  private let holder: ResultBox
+  private let holder = ResultBox()
 
   init(store: ClipStore, filter: LibraryFilter, limit: Int) {
-    let holder = ResultBox()
-    self.holder = holder
-    self.task = Task.detached(priority: .userInitiated) {
+    let holder = self.holder
+    DispatchQueue.global(qos: .userInteractive).async {
       let page = try? store.libraryPage(filter: filter, after: nil, limit: limit)
       holder.complete(with: page)
-      return page
     }
   }
 
@@ -173,11 +170,18 @@ final class InitialPagePrefetch: @unchecked Sendable {
     private let lock = NSLock()
     private var completed = false
     private var page: LibraryPage?
+    private var waiters: [CheckedContinuation<LibraryPage?, Never>] = []
 
     func complete(with page: LibraryPage?) {
-      lock.withLock {
+      let toResume: [CheckedContinuation<LibraryPage?, Never>] = lock.withLock {
         self.page = page
         self.completed = true
+        let list = waiters
+        waiters.removeAll()
+        return list
+      }
+      for continuation in toResume {
+        continuation.resume(returning: page)
       }
     }
 
@@ -186,11 +190,29 @@ final class InitialPagePrefetch: @unchecked Sendable {
         completed ? .some(page) : nil
       }
     }
+
+    func awaitPage() async -> LibraryPage? {
+      if let ready = readyPage() { return ready }
+      return await withCheckedContinuation { continuation in
+        let immediate: LibraryPage?? = lock.withLock {
+          if completed { return .some(page) }
+          waiters.append(continuation)
+          return nil
+        }
+        if let immediate {
+          continuation.resume(returning: immediate)
+        }
+      }
+    }
   }
 
   /// Returns `.some(page)` if the background query has already finished, or `nil` if still in flight.
   func readyPage() -> LibraryPage?? {
     holder.readyPage()
+  }
+
+  func value() async -> LibraryPage? {
+    await holder.awaitPage()
   }
 }
 
@@ -402,6 +424,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     userDeletes: PendingUserDeletes? = nil,
     onDeleted: @escaping (ItemID) -> Void = { _ in }
   ) {
+    idleReleaseTask?.cancel()
+    idleReleaseTask = nil
     // Before any view reads the theme: macOS may have switched light/dark while it was closed.
     LibraryTheme.followSystemAppearance()
     if window == nil {
@@ -1183,14 +1207,23 @@ final class LibraryViewModel {
     // libraryPage clamps to 200 rows; beyond that the reload keeps the first 200.
     let limit = keepingLoadedCount ? min(max(50, items.count), 200) : 50
     // Start SQLite work immediately off-main without waiting for a MainActor task hop.
-    let fetchTask = prefetch?.task ?? Task.detached(priority: .userInitiated) {
-      try? store.libraryPage(filter: filter, after: nil, limit: limit)
-    }
+    let fetchTask: Task<LibraryPage?, Never>? = prefetch == nil
+      ? Task.detached(priority: .userInitiated) {
+          try? store.libraryPage(filter: filter, after: nil, limit: limit)
+        }
+      : nil
     pageTask = Task { [weak self] in
-      let loaded: LibraryPage? = await withTaskCancellationHandler {
-        await fetchTask.value
-      } onCancel: {
-        fetchTask.cancel()
+      let loaded: LibraryPage?
+      if let prefetch {
+        loaded = await prefetch.value()
+      } else if let fetchTask {
+        loaded = await withTaskCancellationHandler {
+          await fetchTask.value
+        } onCancel: {
+          fetchTask.cancel()
+        }
+      } else {
+        loaded = nil
       }
       guard !Task.isCancelled, let self else { return }
       isLoadingPage = false
