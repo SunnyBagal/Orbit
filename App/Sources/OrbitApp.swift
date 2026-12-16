@@ -1099,8 +1099,31 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     search.setQuery(query)
   }
 
+  private var staleDimTask: Task<Void, Never>?
+
+  /// After 150 ms of a search that is still running, dims the kept rows. A newer keystroke does
+  /// not restart a dim already shown; a load that ends first never dims.
+  private func scheduleStaleDim() {
+    guard textList?.isStale != true, imageGrid?.isStale != true else { return }
+    staleDimTask?.cancel()
+    staleDimTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(150))
+      guard !Task.isCancelled, let self, self.search?.isLoading == true else { return }
+      self.textList?.setStale(true)
+      self.imageGrid?.setStale(true)
+    }
+  }
+
+  private func clearStaleDim() {
+    staleDimTask?.cancel()
+    staleDimTask = nil
+    textList?.setStale(false)
+    imageGrid?.setStale(false)
+  }
+
   private func showSearch(_ update: SearchInteraction.Update) {
     guard isOpen, let search else { return }
+    if search.isLoading { if !search.query.isEmpty { scheduleStaleDim() } } else { clearStaleDim() }
     switch update {
     case .query where search.query.isEmpty:
       searchSelectionAfterPinAction = nil
@@ -1149,6 +1172,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   }
 
   private func close() {
+    clearStaleDim()
     perfSignposts.endSearch(.cancelled)
     panelMode = nil
     historyApplied = false
