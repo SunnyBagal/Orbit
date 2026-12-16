@@ -38,6 +38,10 @@ final class CaptureService {
   private let captureCurrentOnStart: Bool
   private let defaults: UserDefaults
   private let pasteboard: NSPasteboard
+  private let store: ClipStore
+  private let sealBudget = SealedSnapshotBudget()
+  /// Reads each polled pasteboard in poll order, right away, ahead of any work queued on `workQueue`.
+  private let sealQueue = DispatchQueue(label: "com.sunnybagal.orbit.capture-seal", qos: .userInitiated)
   private let initialTracker = InitialCaptureTracker()
   private var timer: Timer?
   private var scheduledInterval: TimeInterval?
@@ -73,6 +77,7 @@ final class CaptureService {
     self.captureCurrentOnStart = captureCurrentOnStart
     self.defaults = defaults
     self.pasteboard = pasteboard
+    self.store = store
     self.scheduler = PollScheduler(idleSeconds: Self.hidIdleSeconds)
     let tracker = self.initialTracker
     self.coordinator = CaptureRetentionCoordinator(
@@ -92,7 +97,7 @@ final class CaptureService {
           captureLog.notice("\(notice, privacy: .public)")
         }
         if PasteboardReadTimingPolicy.shouldLog(outcome: outcome),
-           let live = snapshot as? LivePasteboardSnapshot {
+           let live = snapshot as? any TimedPasteboardSnapshot {
           for timing in live.drainReadTimings() {
             let ms = String(format: "%.2f", timing.durationMilliseconds)
             captureLog.debug("read type=\(timing.type, privacy: .public) ms=\(ms, privacy: .public)")
@@ -299,11 +304,18 @@ final class CaptureService {
   }
 
   /// Every clipboard capture enters here. Not private so a probe can submit one without polling.
+  /// The pasteboard is read at the poll, on `sealQueue`, not later on `workQueue`: a held capture
+  /// queue (a long index rewrite) would otherwise read it seconds later and keep only the newest
+  /// copy. Not the main thread: a source that renders its data lazily would stall the UI.
   func submit(_ polled: PolledCapture) {
-    let name = pasteboard.name
-    coordinator.submitCapture(polled: polled) {
-      LivePasteboardSnapshot(NSPasteboard(name: name))
+    let sealed = SealedSnapshotFuture()
+    let board = pasteboard, store = store, budget = sealBudget
+    sealQueue.async {
+      sealed.set(SealedPasteboardSnapshot.take(
+        board, polledChangeCount: polled.changeCount, settings: store.settings,
+        frontmostApp: polled.context.frontmostAppBundleID, budget: budget))
     }
+    coordinator.submitCapture(polled: polled) { sealed.value }
   }
 
   private func captureInitialClipboard(changeCount count: Int) {

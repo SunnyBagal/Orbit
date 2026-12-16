@@ -41,7 +41,12 @@ final class LivePasteboardItem: PasteboardItemSnapshot, @unchecked Sendable {
   }
 }
 
-final class LivePasteboardSnapshot: PasteboardSnapshot, @unchecked Sendable {
+/// A snapshot that records how long each type read took (UTI and ms, never content).
+protocol TimedPasteboardSnapshot: PasteboardSnapshot {
+  func drainReadTimings() -> [PasteboardReadTiming]
+}
+
+final class LivePasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapshot, @unchecked Sendable {
   let changeCount: Int
   let items: [any PasteboardItemSnapshot]
   private let pasteboard: NSPasteboard
@@ -61,5 +66,156 @@ final class LivePasteboardSnapshot: PasteboardSnapshot, @unchecked Sendable {
   /// Returns and clears recorded per-type read durations (UTI and ms only, never content).
   func drainReadTimings() -> [PasteboardReadTiming] {
     timings.drain()
+  }
+}
+
+/// Bounds the sealed snapshots waiting on the capture queue: how many and how many bytes.
+/// Past either limit a poll falls back to a live read at capture time, as before sealing.
+final class SealedSnapshotBudget: @unchecked Sendable {
+  static let maxQueued = 8
+  static let maxQueuedBytes = 32_000_000
+  /// One snapshot stops sealing further types once it holds this much.
+  static let maxSnapshotBytes = 8_000_000
+
+  private let lock = NSLock()
+  private var queued = 0
+  private var bytes = 0
+
+  func reserve() -> Bool {
+    lock.withLock {
+      guard queued < Self.maxQueued, bytes < Self.maxQueuedBytes else { return false }
+      queued += 1
+      return true
+    }
+  }
+
+  func add(bytes count: Int) { lock.withLock { bytes += count } }
+
+  func release(bytes count: Int) {
+    lock.withLock {
+      queued -= 1
+      bytes -= count
+    }
+  }
+}
+
+/// One pasteboard item with its text, file URLs and other kept types read already.
+/// Images and anything not sealed are still read from the live item when asked.
+private final class SealedPasteboardItem: PasteboardItemSnapshot, @unchecked Sendable {
+  let types: [String]
+  private let sealed: [String: Data]
+  private let live: any PasteboardItemSnapshot
+
+  init(live: any PasteboardItemSnapshot, sealed: [String: Data]) {
+    self.live = live
+    self.sealed = sealed
+    types = live.types
+  }
+
+  func data(forType type: String) -> Data? {
+    if let data = sealed[type] { return data }
+    return live.data(forType: type)
+  }
+}
+
+/// The pasteboard as one poll saw it, read on the main thread at that moment. Capture can
+/// run seconds later behind a long rewrite; the copy still stores in poll order, once.
+///
+/// A read that straddles a change still drops: `currentChangeCount` follows the live
+/// pasteboard, so a snapshot whose reads may have mixed two copies (or that left an image
+/// to read later) is stored only if the pasteboard is still at the polled count.
+final class SealedPasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapshot, @unchecked Sendable {
+  let changeCount: Int
+  let items: [any PasteboardItemSnapshot]
+  private let pasteboard: NSPasteboard
+  private let live: LivePasteboardSnapshot
+  private let followsLive: Bool
+  private let budget: SealedSnapshotBudget
+  private let sealedBytes: Int
+
+  var currentChangeCount: Int { followsLive ? pasteboard.changeCount : changeCount }
+
+  private init(changeCount: Int, items: [any PasteboardItemSnapshot], pasteboard: NSPasteboard,
+               live: LivePasteboardSnapshot, followsLive: Bool, budget: SealedSnapshotBudget, sealedBytes: Int) {
+    self.changeCount = changeCount
+    self.items = items
+    self.pasteboard = pasteboard
+    self.live = live
+    self.followsLive = followsLive
+    self.budget = budget
+    self.sealedBytes = sealedBytes
+  }
+
+  deinit { budget.release(bytes: sealedBytes) }
+
+  func drainReadTimings() -> [PasteboardReadTiming] { live.drainReadTimings() }
+
+  /// Reads what capture would keep now, or returns the plain live snapshot when capture would
+  /// skip this copy anyway, the queue is over its budget, or nothing needs sealing.
+  static func take(
+    _ pasteboard: NSPasteboard, polledChangeCount: Int, settings: Settings, frontmostApp: String?,
+    budget: SealedSnapshotBudget
+  ) -> any PasteboardSnapshot {
+    let live = LivePasteboardSnapshot(pasteboard)
+    let types = live.allTypes
+    guard SealedCapture.mayRead(types: types, settings: settings), budget.reserve() else { return live }
+
+    // The source marker names the app; a denied source or frontmost app means nothing is read.
+    var sealedByItem: [[String: Data]] = Array(repeating: [:], count: live.items.count)
+    var total = 0
+    var sourceApp: String?
+    for (index, item) in live.items.enumerated() where item.types.contains(PasteboardTypes.source) {
+      let data = item.data(forType: PasteboardTypes.source) ?? Data()
+      sealedByItem[index][PasteboardTypes.source] = data
+      total += data.count
+      guard let app = String(data: data, encoding: .utf8), !app.isEmpty else { continue }
+      guard settings.permitsCapture(from: app) else { budget.release(bytes: 0); return live }
+      if sourceApp == nil { sourceApp = app }
+    }
+    if sourceApp == nil, !settings.permitsCapture(from: frontmostApp) { budget.release(bytes: 0); return live }
+
+    for (index, item) in live.items.enumerated() {
+      var seen: Set<String> = []
+      for type in item.types where seen.insert(type).inserted {
+        guard total < SealedSnapshotBudget.maxSnapshotBytes,
+              SealedCapture.isSealable(type, allTypes: types) else { continue }
+        let data = item.data(forType: type) ?? Data()
+        sealedByItem[index][type] = data
+        total += data.count
+      }
+    }
+    budget.add(bytes: total)
+    let sealedItems: [any PasteboardItemSnapshot] = zip(live.items, sealedByItem).map {
+      SealedPasteboardItem(live: $0, sealed: $1)
+    }
+    // Follow the live count while anything is still read later (an image, or types left
+    // unsealed by the size limit) or the reads ran across a change.
+    let unsealedLeft = live.items.enumerated().contains { index, item in
+      item.types.contains { type in
+        SealedCapture.isSealable(type, allTypes: types) && sealedByItem[index][type] == nil
+      }
+    }
+    let followsLive = SealedCapture.offersImage(types: types) || unsealedLeft
+      || pasteboard.changeCount != polledChangeCount
+    return SealedPasteboardSnapshot(
+      changeCount: polledChangeCount, items: sealedItems, pasteboard: pasteboard, live: live,
+      followsLive: followsLive, budget: budget, sealedBytes: total)
+  }
+}
+
+/// The sealed snapshot of one poll, handed from `sealQueue` to the capture queue.
+final class SealedSnapshotFuture: @unchecked Sendable {
+  private let ready = DispatchSemaphore(value: 0)
+  private var snapshot: (any PasteboardSnapshot)?
+
+  func set(_ snapshot: any PasteboardSnapshot) {
+    self.snapshot = snapshot
+    ready.signal()
+  }
+
+  /// Waits for the read to finish, which does not depend on the capture queue's backlog.
+  var value: any PasteboardSnapshot {
+    ready.wait()
+    return snapshot!
   }
 }
