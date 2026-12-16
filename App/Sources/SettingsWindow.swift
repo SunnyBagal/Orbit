@@ -403,17 +403,71 @@ final class OrbitSettingsViewController: NSViewController {
     @objc private func changed() { onToggle?(state == .on) }
   }
 
-  private final class CallbackSegmentedControl: NSSegmentedControl {
-    private var onSelect: ((Int) -> Void)?
-    convenience init(labels: [String], selected: Int, onSelect: @escaping (Int) -> Void) {
-      self.init(labels: labels, trackingMode: .selectOne, target: nil, action: nil)
+  /// A one-of-several choice drawn from the design's own tokens, like the section bar. AppKit's
+  /// segmented control draws its selected segment as mid gray under white text in dark designs
+  /// (about 3:1), which no palette value reaches.
+  private final class PillSegmentedControl: NSView {
+    private let track = LayerCardView(fill: LibraryPalette.inputFill, border: LibraryPalette.border, cornerRadius: LibraryTokens.radii.control + 2)
+    private let pill = LayerCardView(fill: LibraryPalette.sidebarSelectedFill, border: .clear, cornerRadius: LibraryTokens.radii.control)
+    private var buttons: [OrbitPillButton] = []
+    private let labels: [String]
+    private let onSelect: (Int) -> Void
+    private(set) var selectedIndex: Int
+
+    override var isFlipped: Bool { true }
+
+    init(labels: [String], selected: Int, onSelect: @escaping (Int) -> Void) {
+      self.labels = labels
+      self.selectedIndex = selected
       self.onSelect = onSelect
-      selectedSegment = selected
-      controlSize = .small
-      target = self
-      action = #selector(changed)
+      super.init(frame: .zero)
+      addSubview(track)
+      track.addSubview(pill)
+      for (index, label) in labels.enumerated() {
+        let button = OrbitPillButton(
+          title: label, fontSize: 12.5, weight: .medium, textColor: LibraryPalette.subtleText, fill: .clear,
+          hoverFill: LibraryPalette.hoverFill, border: .clear, hoverBorder: .clear,
+          cornerRadius: LibraryTokens.radii.control, horizontalPadding: 12)
+        button.onPress = { [weak self] in self?.choose(index) }
+        track.addSubview(button)
+        buttons.append(button)
+      }
+      setAccessibilityElement(true)
+      setAccessibilityRole(.radioGroup)
+      applySelection()
+      fitToContent()
     }
-    @objc private func changed() { onSelect?(selectedSegment) }
+    required init?(coder: NSCoder) { nil }
+
+    func fitToContent() {
+      var x: CGFloat = 3
+      for (index, button) in buttons.enumerated() {
+        let width = ceil(button.fittingWidth)
+        let frame = NSRect(x: x, y: 3, width: width, height: 22)
+        button.frame = frame
+        if index == selectedIndex { pill.frame = frame }
+        x += width + 2
+      }
+      frame.size = NSSize(width: x + 1, height: 28)
+      track.frame = bounds
+    }
+
+    private func choose(_ index: Int) {
+      guard index != selectedIndex else { return }
+      selectedIndex = index
+      applySelection()
+      fitToContent()
+      onSelect(index)
+    }
+
+    private func applySelection() {
+      for (index, button) in buttons.enumerated() {
+        let active = index == selectedIndex
+        button.setTitleText(labels[index], textColor: active ? LibraryPalette.primaryText : LibraryPalette.subtleText, weight: active ? .semibold : .medium)
+        button.setColors(fill: .clear, hoverFill: active ? .clear : LibraryPalette.hoverFill, border: .clear, hoverBorder: .clear)
+        button.accessibilitySelection = active
+      }
+    }
   }
 
   private final class NumericField: NSTextField, NSTextFieldDelegate {
@@ -925,11 +979,10 @@ final class OrbitSettingsViewController: NSViewController {
       addCard(title: "Design", subtitle: "How the Library and Settings look. Switches right away.", rows: [tiles, matchRow, pairsRow])
 
       let modes = HoverPreviewMode.allCases
-      let picker = CallbackSegmentedControl(labels: modes.map(\.title), selected: modes.firstIndex(of: .current) ?? 1) { index in
+      let picker = PillSegmentedControl(labels: modes.map(\.title), selected: modes.firstIndex(of: .current) ?? 1) { index in
         HoverPreviewMode.current = modes[index]
       }
       picker.setAccessibilityLabel("Hover preview")
-      picker.sizeToFit()
       addCard(
         title: "Hover Preview",
         subtitle: "Gentle previews a clip after the pointer rests on it and ignores rows crossed on the way to the preview",
