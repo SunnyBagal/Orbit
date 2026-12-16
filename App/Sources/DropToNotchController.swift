@@ -331,6 +331,11 @@ final class DropToNotchController {
       wireCardCallbacks(panel.cardView)
       cardPanel = panel
     }
+    // A new drag during the previous card's fade-out brings it back at full opacity.
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = 0
+      panel.animator().alphaValue = 1
+    }
     panel.cardView.apply(state: stateMachine.state, animated: false)
     panel.orderFrontRegardless()
   }
@@ -377,7 +382,8 @@ final class DropToNotchController {
     tearDownHighlightPanel()
 
     if let cardPanel {
-      cardPanel.cardView.apply(state: stateMachine.state)
+      // The check is the peak: it snaps to full size instead of shrinking from the hover scale.
+      cardPanel.cardView.apply(state: stateMachine.state, animated: false)
       cardPanel.orderFrontRegardless()
     }
 
@@ -477,11 +483,31 @@ final class DropToNotchController {
     let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
       MainActor.assumeIsolated {
         guard let self, self.generation == targetGeneration else { return }
-        self.dismiss()
+        self.fadeOutAndDismiss(generation: targetGeneration)
       }
     }
     RunLoop.main.add(timer, forMode: .common)
     dismissTimer = timer
+  }
+
+  /// The ending after the hold: the card fades out over `OrbitMotion.durationQuick`, then the
+  /// session is dismissed. Reduce Motion keeps the instant dismiss. A cancel, a teardown or a new
+  /// drag during the fade changes the generation or drops the panel, so the stale completion does nothing.
+  private func fadeOutAndDismiss(generation targetGeneration: UInt64) {
+    guard let panel = cardPanel, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+      dismiss()
+      return
+    }
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = OrbitMotion.durationQuick
+      context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      panel.animator().alphaValue = 0
+    } completionHandler: { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, self.generation == targetGeneration, self.cardPanel === panel else { return }
+        self.dismiss()
+      }
+    }
   }
 
   private func invalidateTimers() {
