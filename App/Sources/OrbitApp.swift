@@ -38,6 +38,9 @@ final class PendingUserDeletes {
   private var tokens = Set<Int>()
   private var nextToken = 0
   private var waiters: [CheckedContinuation<Void, Never>] = []
+  /// Callbacks registered by staged undo deletes so quit, clear, or a second delete can cancel
+  /// their undo window and commit immediately.
+  private var flushers: [Int: () -> Void] = [:]
   /// Set by the app: during a quit, records a failed delete's category for the next launch and
   /// returns true; otherwise returns false and the caller reports the failure as usual.
   var deferFailure: (StorageFailure) -> Bool = { _ in false }
@@ -51,9 +54,27 @@ final class PendingUserDeletes {
     return nextToken
   }
 
+  func registerFlusher(_ token: Int, _ flush: @escaping () -> Void) {
+    guard tokens.contains(token) else { return }
+    flushers[token] = flush
+  }
+
+  func clearFlusher(_ token: Int) {
+    flushers.removeValue(forKey: token)
+  }
+
+  /// Cancels any active undo windows so their deletes commit immediately.
+  func flushStaged() {
+    guard !flushers.isEmpty else { return }
+    let pending = Array(flushers.values)
+    flushers.removeAll()
+    pending.forEach { $0() }
+  }
+
   /// Call once, on the main thread, after the delete committed (`failure` nil) or failed.
   /// Returns true when the quit took over reporting the failure, so no error UI is shown now.
   func end(_ token: Int, failure: StorageFailure?) -> Bool {
+    flushers.removeValue(forKey: token)
     let deferred = failure.map(deferFailure) ?? false
     guard tokens.remove(token) != nil, tokens.isEmpty else { return deferred }
     let resumed = waiters
@@ -101,6 +122,7 @@ final class NormalQuitCoordinator {
     guard shouldClear || confirmedDeletion?.isClearing == true || searchRebuild?.isPending == true || hasDeletes else { return false }
     requested = true
     if shouldClear { stop() }
+    userDeletes?.flushStaged()
     Task {
       // Await the queue and its delivery callbacks without occupying either queue.
       await confirmedDeletion?.drain()
@@ -117,6 +139,7 @@ final class NormalQuitCoordinator {
       // Admission stays open while quit waits. A delete accepted during any await must
       // finish, including its failure notice and rewrite, before the single reply.
       repeat {
+        userDeletes?.flushStaged()
         await userDeletes?.drain()
         await searchRebuild?.drainForQuit()
       } while userDeletes?.isEmpty == false || searchRebuild?.isPending == true
@@ -699,8 +722,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       },
       onStoreMutated: { [weak self] in
         guard let self else { return }
+        self.historyApplied = false
         self.pinsCacheValid = false
         self.refreshPins()
+        if self.search?.query.isEmpty == false { self.search?.refresh() }
       },
       onOpenSettings: { [weak self] in self?.showSettings() },
       onOpenSettingsWindow: { [weak self] tab in
@@ -1019,6 +1044,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   /// quit meanwhile waits for it. The panels refresh on both outcomes, then an error beeps,
   /// unless a quit is under way: then the failure becomes the next launch's notice.
   private func delete(_ id: ItemID, from store: ClipStore) {
+    userDeletes.flushStaged()
     let token = userDeletes.begin()
     let queue = capture?.workQueue ?? DispatchQueue.global(qos: .userInitiated)
     queue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
@@ -1436,7 +1462,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     confirmButton.keyEquivalent = ""
     let cancelButton = alert.addButton(withTitle: confirmation.cancelButtonTitle)
     cancelButton.keyEquivalent = "\u{1b}"
-    return environment.runClearAlert(alert) == .alertFirstButtonReturn
+    let confirmed = environment.runClearAlert(alert) == .alertFirstButtonReturn
+    if confirmed { userDeletes.flushStaged() }
+    return confirmed
   }
 
   /// Runs on both success and failure of a confirmed clear, because `ClipStore.clear*` commits
