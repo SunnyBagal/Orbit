@@ -198,7 +198,7 @@ enum LibraryUndoDeleteAppProbe {
     // 1. Delete via Library -> hides immediately across ALL surfaces & shows "Deleted · Undo" toast.
     model.delete(targetSummary)
     try await until(3, "toast-visible") {
-      lib.probeToastActionButton != nil && lib.probeToastText == "Deleted ·" && model.stats?.totalItems == 3 && model.stats?.pinnedItems == 2
+      lib.probeToastActionButton != nil && lib.probeToastText == "Deleted" && model.stats?.totalItems == 3 && model.stats?.pinnedItems == 2
     }
     captureWindowPNG(win, name: "library-deleted-undo-toast.png")
 
@@ -248,7 +248,7 @@ enum LibraryUndoDeleteAppProbe {
     }
     model.delete([s4, s3])
     try await until(3, "multi-toast") {
-      lib.probeToastText == "Deleted 2 clips ·" && model.items.count == 2 && model.stats?.totalItems == 2
+      lib.probeToastText == "Deleted 2 clips" && model.items.count == 2 && model.stats?.totalItems == 2
     }
     captureWindowPNG(win, name: "library-multi-deleted-undo-toast.png")
 
