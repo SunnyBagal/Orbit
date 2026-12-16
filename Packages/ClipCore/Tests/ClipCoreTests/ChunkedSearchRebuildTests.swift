@@ -375,4 +375,146 @@ struct ChunkedSearchRebuildTests {
     #expect(try hits(store, evictedToken) == 0)
     #expect(try hits(store, keptToken) == 1)
   }
+
+  private func pendingDeleteTableCount(_ store: ClipStore) throws -> Int {
+    try store.db.read { db in
+      try Int.fetchOne(
+        db,
+        sql: "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'pending_delete_hour'"
+      ) ?? -1
+    }
+  }
+
+  @Test("Crash after Delete Last Hour batch 1 resumes on relaunch and clears every remaining item and marker")
+  func crashMidDeleteLastHourResumesOnLaunch() async throws {
+    let directory = try makeTemporaryStoreDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let endTimestamp = Self.baseTime + 3_600
+    let endDate = Date(timeIntervalSince1970: endTimestamp)
+    let olderToken = "qaa"
+    let pinnedToken = "qbb"
+    var deletedTokens: [String] = []
+
+    weak var closedStore: ClipStore?
+    do {
+      let store = try ClipStore(directory: directory)
+      closedStore = store
+      _ = try ingest(store, olderToken, change: 1, at: endTimestamp - 7_200)
+      let pinnedID = try ingest(store, pinnedToken, change: 2, at: endTimestamp - 100)
+      try store.pin(pinnedID)
+      for i in 0..<25 {
+        let token = i < Self.sentinelTerms.count ? Self.sentinelTerms[i] : nil
+        if let token { deletedTokens.append(token) }
+        let body = token ?? String(format: "%04X_%04X", i, i + 200)
+        _ = try ingest(store, body, change: 10 + i, at: endTimestamp - Double(25 - i))
+      }
+      try #require(try segments(store, deletedTokens).allSatisfy { $0 > 0 })
+
+      // Commit ONLY batch 1 (5 of 25 items), then drop the store to simulate a crash/kill.
+      var batch = store.makeClearBatch(preservingPins: true, hourEnding: endDate)
+      let more = try store.stepClear(&batch, deleteBatchSize: 5, mergePagesPerStep: 1)
+      #expect(more)
+      #expect(try store.hasPendingDeleteLastHour())
+      #expect(try pendingDeleteTableCount(store) == 1)
+      #expect(try itemCount(store) == 22)  // 20 remaining in hour + older + pinned
+    }
+    try #require(closedStore == nil, "Store must close to simulate process death")
+
+    // Reopen and run launch recovery via SearchIndexRebuilder.
+    let reopened = try ClipStore(directory: directory)
+    #expect(try reopened.hasPendingDeleteLastHour())
+    #expect(try itemCount(reopened) == 22)
+
+    let queue = DispatchQueue(label: "t95b.crash.resume", qos: .utility)
+    let rebuilder = SearchIndexRebuilder(store: reopened, queue: queue, pagesPerStep: 1)
+    rebuilder.launch()
+    #expect(rebuilder.isPending)
+
+    // Wait for launch's yielding chunks to finish naturally without calling drainForQuit.
+    let deadline = ContinuousClock.now + .seconds(10)
+    while rebuilder.isPending && ContinuousClock.now < deadline {
+      try? await Task.sleep(for: .milliseconds(10))
+    }
+    await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+      queue.async { c.resume() }
+    }
+
+    #expect(!rebuilder.isPending)
+    #expect(try !reopened.hasPendingDeleteLastHour())
+    #expect(try !reopened.isSearchRebuildPending())
+    #expect(try pendingDeleteTableCount(reopened) == 0)
+    #expect(try itemCount(reopened) == 2)
+    #expect(try hits(reopened, olderToken) == 1)
+    #expect(try hits(reopened, pinnedToken) == 1)
+    #expect(try segments(reopened, deletedTokens) == Array(repeating: 0, count: deletedTokens.count))
+  }
+
+  @Test("Quit drain finishes a persisted Delete Last Hour remainder even before launch completes")
+  func crashMidDeleteLastHourDrainsInQuit() async throws {
+    let directory = try makeTemporaryStoreDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let endTimestamp = Self.baseTime + 3_600
+    let endDate = Date(timeIntervalSince1970: endTimestamp)
+    weak var closedStore: ClipStore?
+    do {
+      let store = try ClipStore(directory: directory)
+      closedStore = store
+      _ = try ingest(store, "qaa", change: 1, at: endTimestamp - 7_200)
+      let pinnedID = try ingest(store, "qbb", change: 2, at: endTimestamp - 100)
+      try store.pin(pinnedID)
+      for i in 0..<20 {
+        _ = try ingest(store, String(format: "%04X_%04X", i, i + 300), change: 10 + i, at: endTimestamp - Double(20 - i))
+      }
+      var batch = store.makeClearBatch(preservingPins: true, hourEnding: endDate)
+      let more = try store.stepClear(&batch, deleteBatchSize: 5, mergePagesPerStep: 1)
+      #expect(more)
+      #expect(try store.hasPendingDeleteLastHour())
+    }
+    try #require(closedStore == nil)
+
+    let reopened = try ClipStore(directory: directory)
+    let queue = DispatchQueue(label: "t95b.crash.quit", qos: .utility)
+    let rebuilder = SearchIndexRebuilder(store: reopened, queue: queue, pagesPerStep: 1)
+    // Quit immediately without waiting for launch() to finish.
+    await rebuilder.drainForQuit()
+
+    #expect(!rebuilder.isPending)
+    #expect(try !reopened.hasPendingDeleteLastHour())
+    #expect(try !reopened.isSearchRebuildPending())
+    #expect(try pendingDeleteTableCount(reopened) == 0)
+    #expect(try itemCount(reopened) == 2)
+  }
+
+  @Test("Normal multi-batch Delete Last Hour leaves no persisted marker or helper table behind")
+  func normalMultiBatchDeleteLastHourLeavesNoMarker() async throws {
+    let directory = try makeTemporaryStoreDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    let store = try ClipStore(directory: directory)
+    let endTimestamp = Self.baseTime + 3_600
+    let endDate = Date(timeIntervalSince1970: endTimestamp)
+    for i in 0..<18 {
+      _ = try ingest(store, String(format: "%04X_%04X", i, i + 400), change: i + 1, at: endTimestamp - Double(18 - i))
+    }
+
+    let queue = DispatchQueue(label: "t95b.normal.dlh", qos: .utility)
+    let dispatcher = ClearHistoryDispatcher(
+      store: store,
+      workQueue: queue,
+      deliver: { $0() },
+      confirm: { _ in true },
+      now: { endDate },
+      deleteBatchSize: 5,
+      mergePagesPerStep: 1
+    )
+    #expect(dispatcher.run(.deleteLastHour) == .started(.deleteLastHour))
+    await dispatcher.drain()
+
+    #expect(try itemCount(store) == 0)
+    #expect(try !store.hasPendingDeleteLastHour())
+    #expect(try !store.isSearchRebuildPending())
+    #expect(try pendingDeleteTableCount(store) == 0)
+  }
 }
