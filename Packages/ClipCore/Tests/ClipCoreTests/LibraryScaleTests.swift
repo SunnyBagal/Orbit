@@ -283,4 +283,110 @@ struct LibraryScaleTests {
       #expect(batched[id] == single, "mismatch for \(id)")
     }
   }
+
+  @Test("Staged pending_delete items stay excluded from every Library query, stats cache, exportableTexts, and flush on batched delete(ids)")
+  func pendingDeleteExcludedFromAllScalePaths() throws {
+    let (store, dir) = try freshStore()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let now = Date(timeIntervalSince1970: 1_765_450_000)
+    let fileURLData = Data(URL(fileURLWithPath: "/tmp/orbit-staged-file.txt").absoluteString.utf8)
+    let blobBody = "staged-blob-token " + String(repeating: "b", count: 5_000)
+
+    func storeText(_ text: String, cc: Int, app: String, at date: Date) throws -> ItemID {
+      guard case .stored(let id) = try store.ingest(
+        RecordingSnapshot(changeCount: cc, [(PasteboardTypes.plainText, .text(text))]),
+        context: CaptureContext(frontmostAppBundleID: app, now: date)
+      ) else { throw ClipCoreError.notImplemented("expected stored") }
+      return id
+    }
+
+    let keptSnippet = try storeText("kept snippet alpha", cc: 1, app: "com.example.kept", at: now.addingTimeInterval(-86_400))
+    let stagedLink = try storeText("https://staged.example.com/path", cc: 2, app: "com.example.staged", at: now.addingTimeInterval(-60))
+    let stagedCode = try storeText("git status --staged-marker", cc: 3, app: "com.example.staged", at: now.addingTimeInterval(-50))
+    let stagedNote = try storeText(blobBody, cc: 4, app: "com.example.staged", at: now.addingTimeInterval(-40))
+    guard case .stored(let stagedFile) = try store.ingest(
+      RecordingSnapshot(changeCount: 5, [(PasteboardTypes.fileURL, .bytes(fileURLData))]),
+      context: CaptureContext(frontmostAppBundleID: "com.example.staged", now: now.addingTimeInterval(-30))
+    ) else {
+      Issue.record("expected stored file item")
+      return
+    }
+    let png = Synthetic.image(width: 24, height: 24, format: .png, seed: 77)
+    guard case .stored(let stagedImage) = try store.ingest(
+      RecordingSnapshot(changeCount: 6, [(PasteboardTypes.png, .bytes(png))]),
+      context: CaptureContext(frontmostAppBundleID: "com.example.staged", now: now.addingTimeInterval(-20))
+    ) else {
+      Issue.record("expected stored image item")
+      return
+    }
+    let anotherKept = try storeText("another kept clip", cc: 7, app: "com.example.kept", at: now.addingTimeInterval(-10))
+    try store.pin(stagedLink)
+    try store.pin(keptSnippet)
+
+    // Warm the libraryStats cache before staging.
+    let before = try store.libraryStats(now: now)
+    #expect(before.totalItems == 7)
+    #expect(before.textItems == 6)
+    #expect(before.imageItems == 1)
+    #expect(before.pinnedItems == 2)
+
+    let stagedIDs = [stagedLink, stagedCode, stagedNote, stagedFile, stagedImage]
+    let token = try store.stageDelete(stagedIDs)
+
+    // Every scope & category excludes staged rows.
+    #expect(try allPages(store, filter: LibraryFilter(scope: .all)).map(\.id) == [anotherKept, keptSnippet])
+    #expect(try allPages(store, filter: LibraryFilter(scope: .texts)).map(\.id) == [anotherKept, keptSnippet])
+    #expect(try allPages(store, filter: LibraryFilter(scope: .images)).isEmpty)
+    #expect(try allPages(store, filter: LibraryFilter(scope: .pinned)).map(\.id) == [keptSnippet])
+    #expect(try allPages(store, filter: LibraryFilter(scope: .category(.links))).isEmpty)
+    #expect(try allPages(store, filter: LibraryFilter(scope: .category(.code))).isEmpty)
+    #expect(try allPages(store, filter: LibraryFilter(scope: .category(.notes))).isEmpty)
+    #expect(try allPages(store, filter: LibraryFilter(scope: .category(.files))).isEmpty)
+    #expect(try allPages(store, filter: LibraryFilter(scope: .app("com.example.staged"))).isEmpty)
+    #expect(try allPages(store, filter: LibraryFilter(scope: .all, query: "s")).map(\.id) == [keptSnippet])
+    #expect(try allPages(store, filter: LibraryFilter(scope: .all, query: "st")).isEmpty)
+    #expect(try allPages(store, filter: LibraryFilter(scope: .all, query: "staged-marker")).isEmpty)
+    #expect(try allPages(store, filter: LibraryFilter(scope: .category(.code), query: "staged-marker")).isEmpty)
+
+    // Stats cache invalidates immediately on staging and excludes staged rows from every count & topApps.
+    let duringStage = try store.libraryStats(now: now)
+    #expect(duringStage.totalItems == 2)
+    #expect(duringStage.textItems == 2)
+    #expect(duringStage.imageItems == 0)
+    #expect(duringStage.pinnedItems == 1)
+    #expect(duringStage.todayItems == 1)
+    #expect(duringStage.yesterdayItems == 1)
+    #expect(duringStage.totalCopies == 2)
+    #expect(duringStage.topApps == [LibraryAppBucket(bundleID: "com.example.kept", count: 2)])
+
+    // Batched exportableTexts excludes staged rows.
+    let exported = try store.exportableTexts(for: stagedIDs + [keptSnippet])
+    #expect(Array(exported.keys) == [keptSnippet])
+
+    // Undo restores all counts and rows.
+    _ = try store.undoStagedDelete(token: token)
+    let afterUndo = try store.libraryStats(now: now)
+    #expect(afterUndo.totalItems == 7)
+    #expect(afterUndo.pinnedItems == 2)
+    #expect(afterUndo.topApps.count == 2)
+
+    // Re-stage, then commit via batched commitStagedDelete; verify storageBytes reflects unlinked blobs
+    // even if libraryStats() runs inside onCommit before removeUnreferenced completes.
+    let token2 = try store.stageDelete([stagedNote, stagedImage])
+    let committed = try store.commitStagedDelete(token: token2, onCommit: {
+      _ = try? store.libraryStats(now: now)
+    })
+    #expect(committed)
+    let afterCommitStats = try store.libraryStats(now: now)
+    let usage = try store.diskUsage()
+    #expect(afterCommitStats.storageBytes == usage.totalBytes)
+
+    // Batched delete(ids) flushes any active staged delete too.
+    let token3 = try store.stageDelete([stagedCode])
+    try store.delete([stagedFile, stagedLink])
+    #expect(!store.hasPendingDeletes)
+    #expect(try store.undoStagedDelete(token: token3).isEmpty)
+    #expect(try allPages(store, filter: LibraryFilter(scope: .all)).map(\.id) == [anotherKept, keptSnippet])
+  }
 }
