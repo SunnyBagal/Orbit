@@ -43,8 +43,49 @@ public final class ClipStore: @unchecked Sendable {
   private var failedThumbnails: Set<String> = []
   private var singleDeleteHandler: (@Sendable () -> Void)?
   private var thumbnailWaiters: [String: [ThumbnailWaiter]] = [:]
+  /// Bit 2 of `PRAGMA user_version` (bit 0 = SearchIndex FTS rebuild pending,
+  /// bit 1 = chunked Delete Last Hour resume, bit 2 = staged Library undo delete).
+  private static let pendingDeleteVersionBit = 4
+  /// Staged Library deletes awaiting the undo window, keyed by staging token.
+  private var pendingDeleteTokens: [Int: Set<String>] = [:]
+  private var nextPendingDeleteToken = 0
+  private var pendingDeleteVersion = 0
 
   public var settings: Settings { lock.withLock { _settings } }
+  public var hasPendingDeletes: Bool { lock.withLock { !pendingDeleteTokens.isEmpty } }
+  public var pendingDeleteIDs: Set<ItemID> {
+    lock.withLock {
+      var all = Set<ItemID>()
+      for ids in pendingDeleteTokens.values {
+        for raw in ids { all.insert(ItemID(raw)) }
+      }
+      return all
+    }
+  }
+
+  internal func pendingDeleteSnapshot() -> (ids: [String], version: Int) {
+    lock.withLock {
+      guard !pendingDeleteTokens.isEmpty else { return ([], pendingDeleteVersion) }
+      var all = Set<String>()
+      for ids in pendingDeleteTokens.values { all.formUnion(ids) }
+      return (all.sorted(), pendingDeleteVersion)
+    }
+  }
+
+  internal func isPendingDelete(_ id: ItemID) -> Bool {
+    lock.withLock {
+      guard !pendingDeleteTokens.isEmpty else { return false }
+      return pendingDeleteTokens.values.contains { $0.contains(id.rawValue) }
+    }
+  }
+
+  internal static func pendingExclusionClause(
+    column: String = "id", pending: [String]
+  ) -> (sql: String, arguments: StatementArguments)? {
+    guard !pending.isEmpty else { return nil }
+    let placeholders = Array(repeating: "?", count: pending.count).joined(separator: ", ")
+    return ("\(column) NOT IN (\(placeholders))", StatementArguments(pending))
+  }
 
   /// Opens (or creates) the store in `directory`.
   public convenience init(directory: URL, settings: Settings = Settings()) throws {
@@ -64,6 +105,7 @@ public final class ClipStore: @unchecked Sendable {
     blobs = try BlobStore(directory: directory)
     let dbURL = directory.appendingPathComponent("orbit.sqlite")
     db = try Schema.makeQueue(at: dbURL, blobs: blobs)
+    try recoverStagedDeletesOnLaunch()
     _ = try sweepOrphans()
   }
 
@@ -258,10 +300,18 @@ public final class ClipStore: @unchecked Sendable {
     // Unknown-only items have no allow-listed identity and do not share an empty hash.
     let hash = representations.contains { RepresentationKind($0.type) == .allowListed }
       ? ContentHash.of(representations) : nil
+    let pending = pendingDeleteSnapshot().ids
     if skipExistingHash {
       guard let hash else { return nil }
       let alreadyStored = try db.read { db in
-        try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM item WHERE contentHash = ?)", arguments: [hash]) ?? false
+        var sql = "SELECT EXISTS(SELECT 1 FROM item WHERE contentHash = ?"
+        var args: StatementArguments = [hash]
+        if let excl = Self.pendingExclusionClause(pending: pending) {
+          sql += " AND \(excl.sql)"
+          args += excl.arguments
+        }
+        sql += ")"
+        return try Bool.fetchOne(db, sql: sql, arguments: args) ?? false
       }
       if alreadyStored { return nil }
     }
@@ -286,8 +336,16 @@ public final class ClipStore: @unchecked Sendable {
     let discardedRepresentation: Bool
     do {
       (outcome, replaced, discardedRepresentation) = try db.write { db in
-        if let hash, let existing = try String.fetchOne(
-          db, sql: "SELECT id FROM item WHERE contentHash = ? LIMIT 1", arguments: [hash]
+        let writePending = pendingDeleteSnapshot().ids
+        var lookupSQL = "SELECT id FROM item WHERE contentHash = ?"
+        var lookupArgs: StatementArguments = hash.map { [$0] } ?? []
+        if let excl = Self.pendingExclusionClause(pending: writePending) {
+          lookupSQL += " AND \(excl.sql)"
+          lookupArgs += excl.arguments
+        }
+        lookupSQL += " LIMIT 1"
+        if hash != nil, let existing = try String.fetchOne(
+          db, sql: lookupSQL, arguments: lookupArgs
         ) {
           if skipExistingHash {
             return (nil, [], false)
@@ -429,7 +487,8 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   private func exists(_ id: ItemID) throws -> Bool {
-    try db.read { db in
+    if isPendingDelete(id) { return false }
+    return try db.read { db in
       try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM item WHERE id = ?)", arguments: [id.rawValue]) ?? false
     }
   }
@@ -476,9 +535,14 @@ public final class ClipStore: @unchecked Sendable {
 
   /// One page of a panel, newest first, keyset-paged on (lastCopiedAt, id). Includes pins.
   public func page(_ panel: Panel, after cursor: PageCursor? = nil, limit: Int = 50) throws -> Page {
-    try db.read { db in
+    let pending = pendingDeleteSnapshot().ids
+    return try db.read { db in
       var sql = "SELECT * FROM item WHERE panel = ?"
       var arguments: StatementArguments = [panel.rawValue]
+      if let excl = Self.pendingExclusionClause(pending: pending) {
+        sql += " AND \(excl.sql)"
+        arguments += excl.arguments
+      }
       if let cursor {
         sql += " AND (lastCopiedAt < ? OR (lastCopiedAt = ? AND id < ?))"
         let t = cursor.lastCopiedAt.timeIntervalSince1970
@@ -499,70 +563,85 @@ public final class ClipStore: @unchecked Sendable {
     _ panel: Panel, startingAt index: Int, neighboring window: PanelDisplayWindow? = nil
   ) throws -> PanelDisplayWindow {
     precondition(index >= 0)
+    let pending = pendingDeleteSnapshot()
     return try db.read { db in
-      let version = try Self.displayStats(db, panel).version
-      return try Self.displayWindow(db, panel, startingAt: index, version: version, neighboring: window)
+      let version = try Self.displayStats(db, panel, excluding: pending.ids, pendingVersion: pending.version).version
+      return try Self.displayWindow(db, panel, startingAt: index, version: version, neighboring: window, excluding: pending.ids)
     }
   }
 
   /// The ID at an absolute index when keyboard navigation jumps outside the window.
   public func panelDisplayID(_ panel: Panel, at index: Int) throws -> ItemID? {
     precondition(index >= 0)
-    return try db.read { db in try Self.displayCursor(db, panel, at: index)?.id }
+    let pending = pendingDeleteSnapshot().ids
+    return try db.read { db in try Self.displayCursor(db, panel, at: index, excluding: pending)?.id }
   }
 
   public func panelDisplaySnapshot(
     _ panel: Panel, firstVisibleRow: Int, restoring state: PanelReloadState, selectedRowHint: Int? = nil
   ) throws -> PanelDisplaySnapshot {
-    try db.read { db in
-      let stats = try Self.displayStats(db, panel)
+    let pending = pendingDeleteSnapshot()
+    return try db.read { db in
+      let stats = try Self.displayStats(db, panel, excluding: pending.ids, pendingVersion: pending.version)
       let selection = try state.selection.flatMap {
-        try Self.locateDisplayItem(db, panel, id: $0, near: selectedRowHint ?? firstVisibleRow, count: stats.count)
+        try Self.locateDisplayItem(db, panel, id: $0, near: selectedRowHint ?? firstVisibleRow, count: stats.count, excluding: pending.ids)
       }
       let anchor = try state.firstVisible.flatMap {
-        try Self.locateDisplayItem(db, panel, id: $0, near: firstVisibleRow, count: stats.count)
+        try Self.locateDisplayItem(db, panel, id: $0, near: firstVisibleRow, count: stats.count, excluding: pending.ids)
       }
       let visible = min(max(0, anchor?.index ?? firstVisibleRow), max(0, stats.count - 1))
       let window: PanelDisplayWindow
       if let anchor {
-        let before = try Self.newerPreviews(db, panel, than: anchor.cursor, limit: PanelDisplayWindow.leadingBuffer)
+        let before = try Self.newerPreviews(db, panel, than: anchor.cursor, limit: PanelDisplayWindow.leadingBuffer, excluding: pending.ids)
         let after = try Self.olderPreviews(db, panel, from: anchor.cursor, includingCursor: true,
-                                           limit: PanelDisplayWindow.capacity - before.count)
+                                           limit: PanelDisplayWindow.capacity - before.count, excluding: pending.ids)
         window = PanelDisplayWindow(panel: panel, version: stats.version, start: visible - before.count,
                                     rows: before + after)
       } else {
         window = try Self.displayWindow(db, panel, startingAt: PanelDisplayWindow.start(near: visible),
-                                         version: stats.version, neighboring: nil)
+                                         version: stats.version, neighboring: nil, excluding: pending.ids)
       }
-      let chosen = try selection?.cursor.id ?? window[0]?.id ?? Self.displayCursor(db, panel, at: 0)?.id
+      let chosen = try selection?.cursor.id ?? window[0]?.id ?? Self.displayCursor(db, panel, at: 0, excluding: pending.ids)?.id
       return PanelDisplaySnapshot(window: window, totalRows: stats.count, selectedID: chosen,
                                   selectedRow: chosen == nil ? nil : selection?.index ?? 0, firstVisibleRow: visible)
     }
   }
 
-  private static func displayStats(_ db: GRDB.Database, _ panel: Panel) throws -> (count: Int, version: Int) {
+  private static func displayStats(
+    _ db: GRDB.Database, _ panel: Panel, excluding pending: [String], pendingVersion: Int
+  ) throws -> (count: Int, version: Int) {
     let row = try Row.fetchOne(db, sql: "SELECT itemCount, version FROM panel_stats WHERE panel = ?",
                                arguments: [panel.rawValue])
-    return row.map { ($0["itemCount"], $0["version"]) } ?? (0, 0)
+    var count: Int = row?["itemCount"] ?? 0
+    let version: Int = (row?["version"] ?? 0) &+ pendingVersion
+    if !pending.isEmpty {
+      let placeholders = Array(repeating: "?", count: pending.count).joined(separator: ", ")
+      let hidden = try Int.fetchOne(
+        db, sql: "SELECT COUNT(*) FROM item WHERE panel = ? AND id IN (\(placeholders))",
+        arguments: StatementArguments([panel.rawValue] + pending)
+      ) ?? 0
+      count = max(0, count - hidden)
+    }
+    return (count, version)
   }
 
   private static func displayWindow(
     _ db: GRDB.Database, _ panel: Panel, startingAt index: Int, version: Int,
-    neighboring window: PanelDisplayWindow?
+    neighboring window: PanelDisplayWindow?, excluding pending: [String]
   ) throws -> PanelDisplayWindow {
     let capacity = PanelDisplayWindow.capacity
     let rows: [PanelDisplayRow]
     if index == 0 {
-      rows = try olderPreviews(db, panel, from: nil, limit: capacity)
+      rows = try olderPreviews(db, panel, from: nil, limit: capacity, excluding: pending)
     } else if let window, window.panel == panel, window.version == version,
               let previous = window[index - 1] {
-      rows = try olderPreviews(db, panel, from: previous.cursor, limit: capacity)
+      rows = try olderPreviews(db, panel, from: previous.cursor, limit: capacity, excluding: pending)
     } else if let window, window.panel == panel, window.version == version,
               let first = window.rows.first, (0..<capacity).contains(window.start - index) {
-      let before = try newerPreviews(db, panel, than: first.cursor, limit: window.start - index)
+      let before = try newerPreviews(db, panel, than: first.cursor, limit: window.start - index, excluding: pending)
       rows = before + window.rows.prefix(capacity - before.count)
-    } else if let cursor = try displayCursor(db, panel, at: index - 1) {
-      rows = try olderPreviews(db, panel, from: cursor, limit: capacity)
+    } else if let cursor = try displayCursor(db, panel, at: index - 1, excluding: pending) {
+      rows = try olderPreviews(db, panel, from: cursor, limit: capacity, excluding: pending)
     } else {
       rows = []
     }
@@ -570,10 +649,15 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   private static func olderPreviews(
-    _ db: GRDB.Database, _ panel: Panel, from cursor: PageCursor?, includingCursor: Bool = false, limit: Int
+    _ db: GRDB.Database, _ panel: Panel, from cursor: PageCursor?, includingCursor: Bool = false,
+    limit: Int, excluding pending: [String]
   ) throws -> [PanelDisplayRow] {
     var sql = "SELECT id, lastCopiedAt, substr(title, 1, 120) AS preview FROM item WHERE panel = ?"
     var arguments: StatementArguments = [panel.rawValue]
+    if let excl = pendingExclusionClause(pending: pending) {
+      sql += " AND \(excl.sql)"
+      arguments += excl.arguments
+    }
     if let cursor {
       sql += includingCursor ? " AND (lastCopiedAt, id) <= (?, ?)" : " AND (lastCopiedAt, id) < (?, ?)"
       arguments += [cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue]
@@ -584,13 +668,17 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   private static func newerPreviews(
-    _ db: GRDB.Database, _ panel: Panel, than cursor: PageCursor, limit: Int
+    _ db: GRDB.Database, _ panel: Panel, than cursor: PageCursor, limit: Int, excluding pending: [String]
   ) throws -> [PanelDisplayRow] {
-    try Row.fetchAll(db, sql: """
-      SELECT id, lastCopiedAt, substr(title, 1, 120) AS preview FROM item
-      WHERE panel = ? AND (lastCopiedAt, id) > (?, ?)
-      ORDER BY lastCopiedAt ASC, id ASC LIMIT ?
-      """, arguments: [panel.rawValue, cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue, limit])
+    var sql = "SELECT id, lastCopiedAt, substr(title, 1, 120) AS preview FROM item WHERE panel = ? AND (lastCopiedAt, id) > (?, ?)"
+    var arguments: StatementArguments = [panel.rawValue, cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue]
+    if let excl = pendingExclusionClause(pending: pending) {
+      sql += " AND \(excl.sql)"
+      arguments += excl.arguments
+    }
+    sql += " ORDER BY lastCopiedAt ASC, id ASC LIMIT ?"
+    arguments += [limit]
+    return try Row.fetchAll(db, sql: sql, arguments: arguments)
       .reversed().map(displayRow)
   }
 
@@ -604,17 +692,23 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Absolute jumps seek one key using the covering page index.
   private static func displayCursor(
-    _ db: GRDB.Database, _ panel: Panel, at index: Int
+    _ db: GRDB.Database, _ panel: Panel, at index: Int, excluding pending: [String]
   ) throws -> PageCursor? {
-    try Row.fetchOne(db, sql: """
-      SELECT lastCopiedAt, id FROM item WHERE panel = ?
-      ORDER BY lastCopiedAt DESC, id DESC LIMIT 1 OFFSET ?
-      """, arguments: [panel.rawValue, index]).map(pageCursor)
+    var sql = "SELECT lastCopiedAt, id FROM item WHERE panel = ?"
+    var arguments: StatementArguments = [panel.rawValue]
+    if let excl = pendingExclusionClause(pending: pending) {
+      sql += " AND \(excl.sql)"
+      arguments += excl.arguments
+    }
+    sql += " ORDER BY lastCopiedAt DESC, id DESC LIMIT 1 OFFSET ?"
+    arguments += [index]
+    return try Row.fetchOne(db, sql: sql, arguments: arguments).map(pageCursor)
   }
 
   private static func locateDisplayItem(
-    _ db: GRDB.Database, _ panel: Panel, id: ItemID, near index: Int, count: Int
+    _ db: GRDB.Database, _ panel: Panel, id: ItemID, near index: Int, count: Int, excluding pending: [String]
   ) throws -> (cursor: PageCursor, index: Int)? {
+    if pending.contains(id.rawValue) { return nil }
     guard let row = try Row.fetchOne(db, sql: "SELECT id, lastCopiedAt FROM item WHERE panel = ? AND id = ?",
                                      arguments: [panel.rawValue, id.rawValue]) else { return nil }
     let cursor = pageCursor(row)
@@ -622,9 +716,13 @@ public final class ClipStore: @unchecked Sendable {
     // end of the covering index to count from.
     let fromOldest = index >= count / 2
     let comparison = fromOldest ? "<" : ">"
-    let distance = try Int.fetchOne(db, sql: """
-      SELECT COUNT(*) FROM item WHERE panel = ? AND (lastCopiedAt, id) \(comparison) (?, ?)
-      """, arguments: [panel.rawValue, cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue]) ?? 0
+    var sql = "SELECT COUNT(*) FROM item WHERE panel = ? AND (lastCopiedAt, id) \(comparison) (?, ?)"
+    var arguments: StatementArguments = [panel.rawValue, cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue]
+    if let excl = pendingExclusionClause(pending: pending) {
+      sql += " AND \(excl.sql)"
+      arguments += excl.arguments
+    }
+    let distance = try Int.fetchOne(db, sql: sql, arguments: arguments) ?? 0
     return (cursor, fromOldest ? count - 1 - distance : distance)
   }
 
@@ -635,10 +733,17 @@ public final class ClipStore: @unchecked Sendable {
   /// A panel's pins in pin order (oldest pin first unless reordered). Capped, like every
   /// list read; the cap is far above any real pin count.
   public func pins(_ panel: Panel) throws -> [ItemSummary] {
-    try db.read { db in
-      try Row.fetchAll(db, sql: """
-        SELECT * FROM item WHERE panel = ? AND pinOrder IS NOT NULL ORDER BY pinOrder LIMIT ?
-        """, arguments: [panel.rawValue, SearchIndex.pinLimit])
+    let pending = pendingDeleteSnapshot().ids
+    return try db.read { db in
+      var sql = "SELECT * FROM item WHERE panel = ? AND pinOrder IS NOT NULL"
+      var args: StatementArguments = [panel.rawValue]
+      if let excl = Self.pendingExclusionClause(pending: pending) {
+        sql += " AND \(excl.sql)"
+        args += excl.arguments
+      }
+      sql += " ORDER BY pinOrder LIMIT ?"
+      args += [SearchIndex.pinLimit]
+      return try Row.fetchAll(db, sql: sql, arguments: args)
         .map { ItemSummary(row: $0, representationTypes: try Self.types(db, $0["id"])) }
     }
   }
@@ -647,6 +752,8 @@ public final class ClipStore: @unchecked Sendable {
   /// pin order). An empty query matches everything. See `SearchIndex` for the paths.
   public func search(_ query: String, in panel: Panel, after cursor: PageCursor? = nil, limit: Int = 50) throws -> SearchPage {
     let filter = SearchIndex.Filter(query)
+    let pending = pendingDeleteSnapshot().ids
+    let pendingClause = Self.pendingExclusionClause(column: "item.id", pending: pending)
     return try db.read { db in
       let pins: [ItemSummary]
       if cursor == nil {
@@ -661,27 +768,36 @@ public final class ClipStore: @unchecked Sendable {
           let pinRows: [Row]
           switch filter {
           case .all:
-            pinRows = try Row.fetchAll(db, sql: """
-              SELECT item.* FROM item INDEXED BY item_pins
-              WHERE item.panel = ? AND item.pinOrder IS NOT NULL
-              ORDER BY item.pinOrder LIMIT ?
-              """, arguments: [panel.rawValue, SearchIndex.pinLimit])
+            var sql = "SELECT item.* FROM item INDEXED BY item_pins WHERE item.panel = ? AND item.pinOrder IS NOT NULL"
+            var args: StatementArguments = [panel.rawValue]
+            if let pendingClause { sql += " AND \(pendingClause.sql)"; args += pendingClause.arguments }
+            sql += " ORDER BY item.pinOrder LIMIT ?"
+            args += [SearchIndex.pinLimit]
+            pinRows = try Row.fetchAll(db, sql: sql, arguments: args)
           case .preview(let pattern):
-            pinRows = try Row.fetchAll(db, sql: """
+            var sql = """
               SELECT item.* FROM item INDEXED BY item_pins
               CROSS JOIN item_search s ON s.itemId = item.id
               WHERE item.panel = ? AND item.pinOrder IS NOT NULL AND s.foldedPreview LIKE ? ESCAPE '\\'
-              ORDER BY item.pinOrder LIMIT ?
-              """, arguments: [panel.rawValue, pattern, SearchIndex.pinLimit])
+              """
+            var args: StatementArguments = [panel.rawValue, pattern]
+            if let pendingClause { sql += " AND \(pendingClause.sql)"; args += pendingClause.arguments }
+            sql += " ORDER BY item.pinOrder LIMIT ?"
+            args += [SearchIndex.pinLimit]
+            pinRows = try Row.fetchAll(db, sql: sql, arguments: args)
           case .fts(let phrase, let folded):
-            pinRows = try Row.fetchAll(db, sql: """
+            var sql = """
               SELECT item.* FROM item INDEXED BY item_pins
               CROSS JOIN item_search s ON s.itemId = item.id
               WHERE item.panel = ? AND item.pinOrder IS NOT NULL
                 AND (instr(s.foldedPreview, ?) > 0
                      OR EXISTS (SELECT 1 FROM item_fts WHERE item_fts.rowid = s.ftsRowid AND item_fts MATCH ?))
-              ORDER BY item.pinOrder LIMIT ?
-              """, arguments: [panel.rawValue, folded, phrase, SearchIndex.pinLimit])
+              """
+            var args: StatementArguments = [panel.rawValue, folded, phrase]
+            if let pendingClause { sql += " AND \(pendingClause.sql)"; args += pendingClause.arguments }
+            sql += " ORDER BY item.pinOrder LIMIT ?"
+            args += [SearchIndex.pinLimit]
+            pinRows = try Row.fetchAll(db, sql: sql, arguments: args)
           }
           pins = try pinRows.map { ItemSummary(row: $0, representationTypes: try Self.types(db, $0["id"])) }
         } else {
@@ -697,6 +813,7 @@ public final class ClipStore: @unchecked Sendable {
         let (from, condition, filterArguments) = filter.clauses
         var sql = "SELECT item.* FROM \(from) WHERE \(condition) AND item.panel = ? AND item.pinOrder IS NULL"
         var arguments = filterArguments + [panel.rawValue]
+        if let pendingClause { sql += " AND \(pendingClause.sql)"; arguments += pendingClause.arguments }
         if let cursor {
           sql += " AND (item.lastCopiedAt < ? OR (item.lastCopiedAt = ? AND item.id < ?))"
           let t = cursor.lastCopiedAt.timeIntervalSince1970
@@ -718,6 +835,7 @@ public final class ClipStore: @unchecked Sendable {
             WHERE item.panel = ? AND item.pinOrder IS NULL
             """
           var arguments: StatementArguments = [panel.rawValue]
+          if let pendingClause { sql += " AND \(pendingClause.sql)"; arguments += pendingClause.arguments }
           if let cursor {
             sql += " AND (item.lastCopiedAt < ? OR (item.lastCopiedAt = ? AND item.id < ?))"
             let t = cursor.lastCopiedAt.timeIntervalSince1970
@@ -739,6 +857,7 @@ public final class ClipStore: @unchecked Sendable {
             WHERE item_fts MATCH ? AND item.panel = ? AND item.pinOrder IS NULL
             """
           var arguments: StatementArguments = [phrase, panel.rawValue]
+          if let pendingClause { sql += " AND \(pendingClause.sql)"; arguments += pendingClause.arguments }
           if let cursor {
             sql += " AND (item.lastCopiedAt < ? OR (item.lastCopiedAt = ? AND item.id < ?))"
             let t = cursor.lastCopiedAt.timeIntervalSince1970
@@ -815,16 +934,24 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   private func newestUnpinned(limit: Int) throws -> [ItemSummary] {
-    try db.read { db in
-      try Row.fetchAll(db, sql: """
-        SELECT * FROM item WHERE pinOrder IS NULL ORDER BY lastCopiedAt DESC, id DESC LIMIT ?
-        """, arguments: [limit])
+    let pending = pendingDeleteSnapshot().ids
+    return try db.read { db in
+      var sql = "SELECT * FROM item WHERE pinOrder IS NULL"
+      var args: StatementArguments = []
+      if let excl = Self.pendingExclusionClause(pending: pending) {
+        sql += " AND \(excl.sql)"
+        args += excl.arguments
+      }
+      sql += " ORDER BY lastCopiedAt DESC, id DESC LIMIT ?"
+      args += [limit]
+      return try Row.fetchAll(db, sql: sql, arguments: args)
         .map { ItemSummary(row: $0, representationTypes: try Self.types(db, $0["id"])) }
     }
   }
 
   public func summary(_ id: ItemID) throws -> ItemSummary {
-    try db.read { db in
+    if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
+    return try db.read { db in
       guard let row = try Row.fetchOne(db, sql: "SELECT * FROM item WHERE id = ?", arguments: [id.rawValue]) else {
         throw ClipCoreError.unknownItem(id)
       }
@@ -833,7 +960,8 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   public func representations(_ id: ItemID) throws -> [Representation] {
-    try db.read { db in
+    if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
+    return try db.read { db in
       try storedRepresentations(db, itemID: id).map { Representation(type: $0.type, data: $0.data) }
     }
   }
@@ -852,6 +980,7 @@ public final class ClipStore: @unchecked Sendable {
   /// Current state of an image item's on-disk thumbnail. Enqueues recovery at most once
   /// if missing and not previously failed; never blocks on thumbnail generation.
   public func thumbnailLookup(_ id: ItemID) throws -> ThumbnailLookup {
+    if isPendingDelete(id) { return .unavailable }
     guard let hash = try imageBlobHash(for: id), BlobStore.isHash(hash) else { return .unavailable }
     let url = blobs.thumbnailURL(hash)
     if blobs.exists(url) { return .ready(url) }
@@ -878,6 +1007,7 @@ public final class ClipStore: @unchecked Sendable {
   /// Waits for a single item's thumbnail to finish generating, prioritizing it ahead of
   /// queued burst work. Returns immediately if already on disk, previously failed, or not an image.
   public func waitForThumbnail(_ id: ItemID) async throws -> URL? {
+    if isPendingDelete(id) { return nil }
     guard let hash = try imageBlobHash(for: id), BlobStore.isHash(hash) else { return nil }
     let url = blobs.thumbnailURL(hash)
     if blobs.exists(url) { return url }
@@ -1024,6 +1154,7 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Pin storage only (issue 19). Reordering, the pin list and quick slots come with F038.
   public func pin(_ id: ItemID) throws {
+    if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
     try db.write { db in
       guard try Self.itemExists(db, id) else { throw ClipCoreError.unknownItem(id) }
       try db.execute(
@@ -1033,6 +1164,7 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   public func unpin(_ id: ItemID) throws {
+    if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
     try db.write { db in
       guard try Self.itemExists(db, id) else { throw ClipCoreError.unknownItem(id) }
       try db.execute(sql: "UPDATE item SET pinOrder = NULL WHERE id = ?", arguments: [id.rawValue])
@@ -1046,13 +1178,21 @@ public final class ClipStore: @unchecked Sendable {
   /// ends. The panel's existing pin orders are reassigned in the new sequence, so the
   /// other panel's pins don't move. An unpinned item is left alone.
   public func movePin(_ id: ItemID, by offset: Int) throws {
+    if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
+    let pending = pendingDeleteSnapshot().ids
     try db.write { db in
       guard let row = try Row.fetchOne(db, sql: "SELECT panel, pinOrder FROM item WHERE id = ?", arguments: [id.rawValue])
       else { throw ClipCoreError.unknownItem(id) }
       guard (row["pinOrder"] as Int?) != nil else { return }
-      let pinned = try Row.fetchAll(db, sql: """
-        SELECT id, pinOrder FROM item WHERE panel = ? AND pinOrder IS NOT NULL ORDER BY pinOrder LIMIT ?
-        """, arguments: [row["panel"] as String, SearchIndex.pinLimit])
+      var sql = "SELECT id, pinOrder FROM item WHERE panel = ? AND pinOrder IS NOT NULL"
+      var args: StatementArguments = [row["panel"] as String]
+      if let excl = Self.pendingExclusionClause(pending: pending) {
+        sql += " AND \(excl.sql)"
+        args += excl.arguments
+      }
+      sql += " ORDER BY pinOrder LIMIT ?"
+      args += [SearchIndex.pinLimit]
+      let pinned = try Row.fetchAll(db, sql: sql, arguments: args)
       var ids: [String] = pinned.map { $0["id"] }
       let orders: [Int] = pinned.map { $0["pinOrder"] }
       guard let from = ids.firstIndex(of: id.rawValue) else { return }
@@ -1065,17 +1205,251 @@ public final class ClipStore: @unchecked Sendable {
     }
   }
 
+  // MARK: Crash-safe pending delete (Library undo window)
+
+  /// Immediately hides `ids` from every read, search, panel, Library, and paste surface in
+  /// memory without blocking the caller on SQLite. Follow with `persistStagedDelete(token:)`
+  /// so a crash during the undo window still commits the delete on relaunch.
+  public func beginStagingDelete(_ ids: [ItemID]) -> Int {
+    let rawIDs = Set(ids.map(\.rawValue))
+    return lock.withLock {
+      nextPendingDeleteToken += 1
+      let token = nextPendingDeleteToken
+      if !rawIDs.isEmpty {
+        pendingDeleteTokens[token] = rawIDs
+        pendingDeleteVersion &+= 1
+      }
+      return token
+    }
+  }
+
+  /// Persists a staged delete batch in SQLite (`pending_delete` + `user_version` bit 2) so a
+  /// crash mid-window deletes the item(s) on next launch instead of resurrecting them.
+  public func persistStagedDelete(token: Int) throws {
+    let ids: [String]? = lock.withLock {
+      pendingDeleteTokens[token].map { Array($0) }
+    }
+    guard let ids, !ids.isEmpty else { return }
+    try db.write { db in
+      // Re-check inside serialized writer in case undo or commit raced before db.write acquired.
+      let active: [String]? = lock.withLock { pendingDeleteTokens[token].map { Array($0) } }
+      guard let active, !active.isEmpty else { return }
+      try Self.ensurePendingDeleteTable(db)
+      var stagedAny = false
+      for raw in active {
+        let present = try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM item WHERE id = ?)", arguments: [raw]) ?? false
+        if present {
+          try db.execute(sql: "INSERT OR IGNORE INTO pending_delete (itemID) VALUES (?)", arguments: [raw])
+          stagedAny = true
+        }
+      }
+      if stagedAny {
+        try Self.setPendingDeleteBit(db, true)
+      } else {
+        try Self.cleanupPendingDeleteTableIfEmpty(db)
+      }
+    }
+  }
+
+  /// Convenience for staging and persisting in one call (used by ClipCore tests and sync callers).
+  @discardableResult
+  public func stageDelete(_ ids: [ItemID]) throws -> Int {
+    let token = beginStagingDelete(ids)
+    do {
+      try persistStagedDelete(token: token)
+      return token
+    } catch {
+      lock.withLock {
+        if pendingDeleteTokens.removeValue(forKey: token) != nil {
+          pendingDeleteVersion &+= 1
+        }
+      }
+      throw error
+    }
+  }
+
+  /// Cancels a staged delete batch during its undo window, restoring exact original rows
+  /// (position, pinOrder, panel, representations, FTS) with zero content copying.
+  /// Clears `pending_delete` and bit 2 inside one write transaction BEFORE dropping the
+  /// in-memory token, so a write failure never leaves memory and disk inconsistent and a
+  /// quit/kill right after Undo returns never re-deletes the restored rows on launch.
+  /// Returns the item IDs that were still present and restored (empty if already committed).
+  @discardableResult
+  public func undoStagedDelete(token: Int) throws -> [ItemID] {
+    let restored: [ItemID] = try db.write { db in
+      let (tokenIDs, stillStagedElsewhere): ([String], Set<String>) = lock.withLock {
+        guard let ids = pendingDeleteTokens[token] else { return ([], []) }
+        var other = Set<String>()
+        for (otherToken, otherIDs) in pendingDeleteTokens where otherToken != token {
+          other.formUnion(otherIDs)
+        }
+        return (Array(ids), other)
+      }
+      guard !tokenIDs.isEmpty else { return [] }
+      let toClear = tokenIDs.filter { !stillStagedElsewhere.contains($0) }
+      if !toClear.isEmpty, try Self.hasPendingDeleteBit(db) {
+        let placeholders = Array(repeating: "?", count: toClear.count).joined(separator: ", ")
+        try db.execute(sql: "DELETE FROM pending_delete WHERE itemID IN (\(placeholders))",
+                       arguments: StatementArguments(toClear))
+        try Self.cleanupPendingDeleteTableIfEmpty(db)
+      }
+      guard !toClear.isEmpty else { return [] }
+      let placeholders = Array(repeating: "?", count: toClear.count).joined(separator: ", ")
+      let present = try String.fetchAll(
+        db, sql: "SELECT id FROM item WHERE id IN (\(placeholders))",
+        arguments: StatementArguments(toClear)
+      )
+      return present.map(ItemID.init)
+    }
+    lock.withLock {
+      if pendingDeleteTokens.removeValue(forKey: token) != nil {
+        pendingDeleteVersion &+= 1
+      }
+    }
+    return restored
+  }
+
+  /// Commits a staged delete batch permanently (secure_delete, blob cleanup, FTS rebuild flag,
+  /// checkpoint, and `singleDeleteHandler`). Safe no-op if Undo already cancelled `token`.
+  @discardableResult
+  public func commitStagedDelete(token: Int, onCommit: @Sendable () -> Void = {}) throws -> Bool {
+    let (removed, deleted): ([String], Bool) = try db.write { db in
+      let ids: [String]? = lock.withLock { pendingDeleteTokens[token].map { Array($0) } }
+      guard let ids, !ids.isEmpty else { return ([], false) }
+      var hashes: [String] = []
+      var deletedAny = false
+      for raw in ids {
+        hashes.append(contentsOf: try Self.blobHashes(db, itemID: raw))
+        try db.execute(sql: "DELETE FROM item WHERE id = ?", arguments: [raw])
+        if db.changesCount > 0 { deletedAny = true }
+      }
+      if try Self.hasPendingDeleteBit(db) {
+        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ", ")
+        try db.execute(sql: "DELETE FROM pending_delete WHERE itemID IN (\(placeholders))",
+                       arguments: StatementArguments(ids))
+        try Self.cleanupPendingDeleteTableIfEmpty(db)
+      }
+      if deletedAny { try SearchIndex.setRebuildPending(db, true) }
+      return (hashes, deletedAny)
+    }
+    lock.withLock {
+      if pendingDeleteTokens.removeValue(forKey: token) != nil {
+        pendingDeleteVersion &+= 1
+      }
+    }
+    if deleted { onCommit() }
+    if !removed.isEmpty { removeUnreferenced(removed) }
+    if deleted {
+      checkpointAfterRemoval()
+      lock.withLock { singleDeleteHandler }?()
+    }
+    return deleted
+  }
+
+  /// Crash recovery on launch: if the previous process died mid-undo-window (`user_version` bit 2
+  /// set), permanently delete every staged item and scrub FTS before returning from `init`.
+  private func recoverStagedDeletesOnLaunch() throws {
+    let needsRecovery = try db.read(Self.hasPendingDeleteBit)
+    guard needsRecovery else { return }
+    let (removed, deleted): ([String], Bool) = try db.write { db in
+      let tableExists = try Bool.fetchOne(
+        db, sql: "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pending_delete')"
+      ) ?? false
+      var hashes: [String] = []
+      var deletedAny = false
+      if tableExists {
+        let ids = try String.fetchAll(db, sql: "SELECT itemID FROM pending_delete")
+        for raw in ids {
+          hashes.append(contentsOf: try Self.blobHashes(db, itemID: raw))
+          try db.execute(sql: "DELETE FROM item WHERE id = ?", arguments: [raw])
+          if db.changesCount > 0 { deletedAny = true }
+        }
+        try db.execute(sql: "DROP TABLE IF EXISTS pending_delete")
+      }
+      try Self.setPendingDeleteBit(db, false)
+      if deletedAny { try SearchIndex.setRebuildPending(db, true) }
+      return (hashes, deletedAny)
+    }
+    if !removed.isEmpty { removeUnreferenced(removed) }
+    if deleted {
+      _ = try rebuildSearchIndexIfPending()
+      checkpointAfterRemoval()
+    }
+  }
+
+  private static func hasPendingDeleteBit(_ db: GRDB.Database) throws -> Bool {
+    (try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0) & pendingDeleteVersionBit != 0
+  }
+
+  private static func setPendingDeleteBit(_ db: GRDB.Database, _ pending: Bool) throws {
+    let version = try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0
+    let updated = pending ? (version | pendingDeleteVersionBit) : (version & ~pendingDeleteVersionBit)
+    if updated != version { try db.execute(sql: "PRAGMA user_version = \(updated)") }
+  }
+
+  private static func ensurePendingDeleteTable(_ db: GRDB.Database) throws {
+    try db.execute(sql: "CREATE TABLE IF NOT EXISTS pending_delete (itemID TEXT NOT NULL PRIMARY KEY)")
+  }
+
+  private static func cleanupPendingDeleteTableIfEmpty(_ db: GRDB.Database) throws {
+    let tableExists = try Bool.fetchOne(
+      db, sql: "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pending_delete')"
+    ) ?? false
+    if tableExists {
+      let remaining = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM pending_delete") ?? 0
+      guard remaining == 0 else { return }
+      try db.execute(sql: "DROP TABLE IF EXISTS pending_delete")
+    }
+    try setPendingDeleteBit(db, false)
+  }
+
+  /// Deletes any staged items inside an already-open `db.write` transaction (used by direct
+  /// `delete(_:)` and clear/delete-last-hour commands so staged items are never resurrected).
+  private func deleteAllStagedLockedInWrite(_ db: GRDB.Database) throws -> (hashes: [String], deleted: Bool) {
+    let memoryIDs = pendingDeleteSnapshot().ids
+    var allIDs = Set(memoryIDs)
+    if try Self.hasPendingDeleteBit(db) {
+      let tableExists = try Bool.fetchOne(
+        db, sql: "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pending_delete')"
+      ) ?? false
+      if tableExists {
+        let diskIDs = try String.fetchAll(db, sql: "SELECT itemID FROM pending_delete")
+        allIDs.formUnion(diskIDs)
+        try db.execute(sql: "DROP TABLE IF EXISTS pending_delete")
+      }
+      try Self.setPendingDeleteBit(db, false)
+    }
+    guard !allIDs.isEmpty else { return ([], false) }
+    var hashes: [String] = []
+    var deletedAny = false
+    for raw in allIDs {
+      hashes.append(contentsOf: try Self.blobHashes(db, itemID: raw))
+      try db.execute(sql: "DELETE FROM item WHERE id = ?", arguments: [raw])
+      if db.changesCount > 0 { deletedAny = true }
+    }
+    return (hashes, deletedAny)
+  }
+
   /// The search index keeps the item's terms until a batched rewrite (owner decision
   /// 2026-12-15): the delete persists a "rebuild pending" flag in its own transaction, then
   /// tells the handler set with `setSingleDeleteHandler`, which schedules the rewrite.
   /// `onCommit` runs on the deleting thread after the transaction, before blob cleanup.
   public func delete(_ id: ItemID, onCommit: @Sendable () -> Void = {}) throws {
     let (removed, deleted) = try db.write { db in
-      let hashes = try Self.blobHashes(db, itemID: id.rawValue)
+      var hashes = try Self.blobHashes(db, itemID: id.rawValue)
       try db.execute(sql: "DELETE FROM item WHERE id = ?", arguments: [id.rawValue])
-      let deleted = db.changesCount > 0
+      var deleted = db.changesCount > 0
+      let staged = try deleteAllStagedLockedInWrite(db)
+      hashes.append(contentsOf: staged.hashes)
+      if staged.deleted { deleted = true }
       if deleted { try SearchIndex.setRebuildPending(db, true) }
       return (hashes, deleted)
+    }
+    lock.withLock {
+      if !pendingDeleteTokens.isEmpty {
+        pendingDeleteTokens.removeAll()
+        pendingDeleteVersion &+= 1
+      }
     }
     if deleted { onCommit() }
     removeUnreferenced(removed)
@@ -1128,7 +1502,8 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   /// Bit 1 of `PRAGMA user_version`: set while a multi-batch Delete Last Hour still has
-  /// persisted remaining IDs in `pending_delete_hour` (bit 0 is `SearchIndex.isRebuildPending`).
+  /// persisted remaining IDs in `pending_delete_hour` (bit 0 = SearchIndex FTS rebuild
+  /// pending, bit 1 = chunked Delete Last Hour resume, bit 2 = staged Library undo delete).
   private static let deleteLastHourPendingFlag = 2
 
   /// Whether a chunked Delete Last Hour was interrupted before all target batches committed.
@@ -1404,9 +1779,10 @@ public final class ClipStore: @unchecked Sendable {
           let take = min(batchLimit, remaining.count)
           let batch = Array(remaining[(remaining.count - take)...])
           remaining.removeLast(take)
-          deletedCount = try deleteItemBatch(ids: batch, hourEnding: end)
+          let finishing = remaining.isEmpty
+          deletedCount = try deleteItemBatch(ids: batch, hourEnding: end, commitStaged: finishing)
           state.pendingDeleteIds = remaining
-          hasMoreRowBatches = !remaining.isEmpty
+          hasMoreRowBatches = !finishing
         } else {
           // Snapshot matching IDs once inside chunk 1's write transaction so:
           // (1) items captured after Delete Last Hour starts can never be deleted by later chunks,
@@ -1420,16 +1796,26 @@ public final class ClipStore: @unchecked Sendable {
               sql: "SELECT id FROM item WHERE pinOrder IS NULL AND lastCopiedAt BETWEEN ? AND ?",
               arguments: [end - 3_600, end]
             )
-            guard !ids.isEmpty else { return (0, []) }
-            let take = min(batchLimit, ids.count)
-            let batch = Array(ids[(ids.count - take)...])
-            ids.removeLast(take)
-            let deleted = try Self.deleteItemBatch(db: db, ids: batch, hourEnding: end)
+            var deleted = 0
+            if !ids.isEmpty {
+              let take = min(batchLimit, ids.count)
+              let batch = Array(ids[(ids.count - take)...])
+              ids.removeLast(take)
+              deleted = try Self.deleteItemBatch(db: db, ids: batch, hourEnding: end)
+            }
             if !ids.isEmpty {
               try Self.persistPendingDeleteIds(db, ids: ids, hourEnding: end)
+            } else {
+              // Finishing the hour in this write: commit any staged Library deletes too (even if out-of-hour or pinned).
+              let staged = try deleteAllStagedLockedInWrite(db)
+              if staged.deleted {
+                deleted += 1
+                try SearchIndex.setRebuildPending(db, true)
+              }
             }
             return (deleted, ids)
           }
+          if remaining.isEmpty { clearInMemoryPendingDeletes() }
           deletedCount = count
           state.pendingDeleteIds = remaining
           hasMoreRowBatches = !remaining.isEmpty
@@ -1439,11 +1825,14 @@ public final class ClipStore: @unchecked Sendable {
         // hundreds of commits triggers repeated FTS5 segment flushes (4x slower).
         deletedCount = try db.write { db in
           try db.execute(sql: preservingPins ? "DELETE FROM item WHERE pinOrder IS NULL" : "DELETE FROM item")
-          let count = db.changesCount
+          var count = db.changesCount
+          let staged = try deleteAllStagedLockedInWrite(db)
+          if staged.deleted { count += 1 }
           if count > 0 { try SearchIndex.setRebuildPending(db, true) }
           try Self.clearPendingDeleteHour(db)
           return count
         }
+        clearInMemoryPendingDeletes()
         hasMoreRowBatches = false
       }
       if deletedCount > 0 { state.anyDeleted = true }
@@ -1487,13 +1876,31 @@ public final class ClipStore: @unchecked Sendable {
     return false
   }
 
-  private func deleteItemBatch(ids: [String], hourEnding end: TimeInterval) throws -> Int {
-    guard !ids.isEmpty else { return 0 }
-    return try db.write { db in
-      let count = try Self.deleteItemBatch(db: db, ids: ids, hourEnding: end)
-      try Self.consumePendingDeleteIds(db, ids: ids)
-      return count
+  private func clearInMemoryPendingDeletes() {
+    lock.withLock {
+      if !pendingDeleteTokens.isEmpty {
+        pendingDeleteTokens.removeAll()
+        pendingDeleteVersion &+= 1
+      }
     }
+  }
+
+  private func deleteItemBatch(ids: [String], hourEnding end: TimeInterval, commitStaged: Bool = false) throws -> Int {
+    guard !ids.isEmpty || commitStaged else { return 0 }
+    let count = try db.write { db in
+      var total = try Self.deleteItemBatch(db: db, ids: ids, hourEnding: end)
+      try Self.consumePendingDeleteIds(db, ids: ids)
+      if commitStaged {
+        let staged = try deleteAllStagedLockedInWrite(db)
+        if staged.deleted {
+          total += 1
+          try SearchIndex.setRebuildPending(db, true)
+        }
+      }
+      return total
+    }
+    if commitStaged { clearInMemoryPendingDeletes() }
+    return count
   }
 
   private static func deleteItemBatch(db: Database, ids: [String], hourEnding end: TimeInterval) throws -> Int {
@@ -1662,6 +2069,7 @@ public final class ClipStore: @unchecked Sendable {
   /// What to put on the pasteboard for `id`. Every plan carries the item-id marker and
   /// the original source app.
   public func writePlan(for id: ItemID, mode: WriteMode) throws -> WritePlan {
+    if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
     let (sourceApp, reps): (String?, [StoredRepresentation]) = try db.read { db in
       guard let row = try Row.fetchOne(db, sql: "SELECT sourceApp FROM item WHERE id = ?", arguments: [id.rawValue])
       else { throw ClipCoreError.unknownItem(id) }

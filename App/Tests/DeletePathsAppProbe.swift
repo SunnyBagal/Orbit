@@ -208,7 +208,12 @@ enum DeletePathsAppProbe {
         let list = try rig.child("textList", TextListController.self), target = try find(rig.store, "v")
         try await until(5, "selection") { list.selectedItemID == target }
         try rig.commandDelete()
-      } else if name == "panel" { try rig.panelDelete("v") } else { try await rig.libraryDelete("v") }
+      } else if name == "panel" { try rig.panelDelete("v") } else {
+        try await rig.libraryDelete("v")
+        // Library delete holds for the shared undo window before committing; measure commit/settle bounds from then.
+        try need(try find(rig.store, "v") == nil, "window-search-hit")
+        try await Task.sleep(for: .seconds(LibraryWindow.deleteUndoWindow))
+      }
       let begun = Date()
       try await until(5, "row-stays") { try disk(folder).rows == 1 }
       let commit = try disk(folder)

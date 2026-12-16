@@ -299,7 +299,13 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   /// Motion probes: whether the feed row is mid stagger-in, scroll to a row, and toast hit testing.
   func probeRowIsStaggering(_ row: Int) -> Bool { viewController?.probeRowIsStaggering(row) ?? false }
   func probeScrollFeed(toRow row: Int) { viewController?.probeScrollFeed(toRow: row) }
+  /// Undo window for Library deletes before the real SQLite delete commits.
+  /// Shared between LibraryWindow and the deletion probes so bounds stay in lockstep.
+  static let deleteUndoWindow: TimeInterval = 5.0
+
   var probeToastBodyTakesClicks: Bool? { viewController?.probeToastBodyTakesClicks }
+  var probeToastActionButton: NSView? { viewController?.probeToastActionButton }
+  var probeToastText: String? { viewController?.probeToastText }
 
   func show(
     store: ClipStore,
@@ -324,7 +330,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
         onOpenSettings: onOpenSettings,
         onOpenSettingsWindow: onOpenSettingsWindow,
         userDeletes: userDeletes,
-        onDeleted: onDeleted
+        onDeleted: onDeleted,
+        deleteUndoWindow: Self.deleteUndoWindow
       )
       let vc = OrbitLibraryViewController(model: viewModel)
       let initialSize = Self.defaultWindowSize()
@@ -396,8 +403,9 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   }
 
   func removeDeletedItemIfOpen(_ id: ItemID) {
+    let hadItem = model?.items.contains { $0.id == id } == true || model?.selectedID == id
     model?.removeDeletedItem(id)
-    refreshIfOpen()
+    if hadItem { refreshIfOpen() }
   }
 
   private var designObserver: NSObjectProtocol?
@@ -568,10 +576,53 @@ final class LibraryViewModel {
     let icon: CGImage?
   }
 
+  enum BannerAction: Equatable {
+    case reveal(URL)
+    case undoDelete
+  }
+
   struct StatusBanner: Equatable {
     let message: String
-    let revealURL: URL?
+    let action: BannerAction?
     let isError: Bool
+    let announcement: String?
+
+    init(message: String, revealURL: URL?, isError: Bool, announcement: String? = nil) {
+      self.message = message
+      self.action = revealURL.map(BannerAction.reveal)
+      self.isError = isError
+      self.announcement = announcement
+    }
+
+    init(message: String, action: BannerAction?, isError: Bool, announcement: String? = nil) {
+      self.message = message
+      self.action = action
+      self.isError = isError
+      self.announcement = announcement
+    }
+
+    var revealURL: URL? {
+      if case .reveal(let url) = action { return url }
+      return nil
+    }
+
+    var isUndoDelete: Bool { action == .undoDelete }
+  }
+
+  private final class PendingLibraryDelete {
+    let ids: [ItemID]
+    let storeToken: Int
+    let userDeleteToken: Int?
+    let previousSelectedID: ItemID?
+    var timerTask: Task<Void, Never>?
+    var finalized = false
+
+    init(ids: [ItemID], storeToken: Int, userDeleteToken: Int?, previousSelectedID: ItemID?) {
+      self.ids = ids
+      self.storeToken = storeToken
+      self.userDeleteToken = userDeleteToken
+      self.previousSelectedID = previousSelectedID
+    }
   }
 
   enum ChangeKind {
@@ -595,6 +646,11 @@ final class LibraryViewModel {
   let onOpenSettingsWindow: (OrbitSettingsViewController.Tab) -> Void
   /// The app's record of deletes not yet ended, so a quit waits for this window's too.
   private let userDeletes: PendingUserDeletes?
+  /// Undo hold before a Library delete commits (`0` for direct component callers without a window).
+  private let deleteUndoWindow: TimeInterval
+  private var pendingDelete: PendingLibraryDelete?
+  var canUndoDelete: Bool { pendingDelete.map { !$0.finalized } ?? false }
+  var onUndoAnnouncement: ((String) -> Void)?
 
   var onChange: ((ChangeKind) -> Void)?
 
@@ -676,7 +732,8 @@ final class LibraryViewModel {
     onOpenSettings: @escaping () -> Void,
     onOpenSettingsWindow: @escaping (OrbitSettingsViewController.Tab) -> Void = { _ in },
     userDeletes: PendingUserDeletes? = nil,
-    onDeleted: @escaping (ItemID) -> Void = { _ in }
+    onDeleted: @escaping (ItemID) -> Void = { _ in },
+    deleteUndoWindow: TimeInterval = 0
   ) {
     self.store = store
     self.settings = settings
@@ -687,6 +744,7 @@ final class LibraryViewModel {
     self.onOpenSettingsWindow = onOpenSettingsWindow
     self.userDeletes = userDeletes
     self.onDeleted = onDeleted
+    self.deleteUndoWindow = deleteUndoWindow
   }
 
   var selectedItem: ItemSummary? {
@@ -791,6 +849,9 @@ final class LibraryViewModel {
   /// A confirmed clear can commit before reporting a cleanup error. Drop all old state
   /// synchronously, then read survivors asynchronously through the normal refresh path.
   func invalidateAfterDestructiveAttempt() {
+    if let pending = pendingDelete, !pending.finalized {
+      commitPendingDeleteNow(pending)
+    }
     destructiveGeneration &+= 1
     pageTask?.cancel()
     statsTask?.cancel()
@@ -1228,6 +1289,173 @@ final class LibraryViewModel {
   }
 
   func delete(_ item: ItemSummary) {
+    delete([item])
+  }
+
+  func delete(_ itemsToDelete: [ItemSummary]) {
+    var seen = Set<ItemID>()
+    let uniqueItems = itemsToDelete.filter { seen.insert($0.id).inserted }
+    guard !uniqueItems.isEmpty else { return }
+
+    // Direct component callers without a window commit immediately (preserving DeletedRowAppProbe.component).
+    if deleteUndoWindow <= 0 {
+      for item in uniqueItems {
+        commitImmediateDelete(item)
+      }
+      return
+    }
+
+    // A second Library delete during an active undo window commits the first immediately.
+    if let existing = pendingDelete, !existing.finalized {
+      commitPendingDeleteNow(existing)
+    }
+
+    let ids = uniqueItems.map(\.id)
+    let previousSelectedID = selectedID
+    let store = self.store
+    // Persist `pending_delete` and PRAGMA user_version bit 2 BEFORE the delete becomes undoable
+    // or shows the toast, so a kill/crash immediately after delete returns always commits on launch.
+    let storeToken: Int
+    do {
+      storeToken = try store.stageDelete(ids)
+    } catch {
+      // Never swallow a persist error: fall back to immediate delete (which either commits or surfaces the error).
+      for item in uniqueItems {
+        commitImmediateDelete(item)
+      }
+      return
+    }
+    let deletes = userDeletes
+    let userDeleteToken = deletes?.begin()
+    let pending = PendingLibraryDelete(
+      ids: ids,
+      storeToken: storeToken,
+      userDeleteToken: userDeleteToken,
+      previousSelectedID: previousSelectedID
+    )
+    pendingDelete = pending
+    if let userDeleteToken {
+      deletes?.registerFlusher(userDeleteToken) { [weak self, weak pending] in
+        guard let self, let pending else { return }
+        self.commitPendingDeleteNow(pending)
+      }
+    }
+
+    // Hide immediately from Library, preview caches, panels, and side preview.
+    for id in ids {
+      let key = id.rawValue as NSString
+      textPreviewCache.removeObject(forKey: key)
+      imagePreviewCache.removeObject(forKey: key)
+      thumbnailCache.removeObject(forKey: key)
+      removeDeletedItem(id)
+      onDeleted(id)
+    }
+    loadStats()
+
+    let message = ids.count == 1 ? "Deleted ·" : "Deleted \(ids.count) clips ·"
+    let announcement = ids.count == 1
+      ? "Deleted · Undo. Press Command-Z or Undo to restore."
+      : "Deleted \(ids.count) clips · Undo. Press Command-Z or Undo to restore."
+    showBanner(message, action: .undoDelete, isError: false, hold: nil, announcement: announcement)
+
+    let hold = deleteUndoWindow
+    pending.timerTask = Task { [weak self, weak pending] in
+      try? await Task.sleep(for: .seconds(hold))
+      guard !Task.isCancelled, let self, let pending else { return }
+      self.commitPendingDeleteNow(pending)
+    }
+  }
+
+  /// Restores the currently staged Library delete batch if its undo window is still open.
+  /// Clears `pending_delete` and bit 2 in SQLite BEFORE ending the quit token so a quit or
+  /// kill immediately after Undo returns never re-deletes the restored item on launch.
+  @discardableResult
+  func undoPendingDelete() -> Bool {
+    guard let pending = pendingDelete, !pending.finalized else { return false }
+    pending.finalized = true
+    pending.timerTask?.cancel()
+    pending.timerTask = nil
+    pendingDelete = nil
+    if let token = pending.userDeleteToken {
+      userDeletes?.clearFlusher(token)
+    }
+    if statusBanner?.isUndoDelete == true { clearBanner() }
+
+    let restored: [ItemID]
+    do {
+      restored = try store.undoStagedDelete(token: pending.storeToken)
+    } catch {
+      let failure = StorageFailure(error)
+      let deferred = pending.userDeleteToken.map { userDeletes?.end($0, failure: failure) ?? false } ?? false
+      if !deferred {
+        showBanner("Couldn't undo the delete. Try again.", revealURL: nil, isError: true)
+      }
+      return false
+    }
+    if let token = pending.userDeleteToken {
+      _ = userDeletes?.end(token, failure: nil)
+    }
+    guard !restored.isEmpty else { return false }
+    selectedID = pending.previousSelectedID ?? pending.ids.first
+    onStoreMutated()
+    reloadAll()
+    let notice = restored.count == 1 ? "Restored clip" : "Restored \(restored.count) clips"
+    onUndoAnnouncement?(notice)
+    return true
+  }
+
+  private func commitPendingDeleteNow(_ pending: PendingLibraryDelete) {
+    guard !pending.finalized else { return }
+    pending.finalized = true
+    pending.timerTask?.cancel()
+    pending.timerTask = nil
+    if pendingDelete === pending { pendingDelete = nil }
+    if let token = pending.userDeleteToken {
+      userDeletes?.clearFlusher(token)
+    }
+    if statusBanner?.isUndoDelete == true { clearBanner() }
+
+    let store = self.store
+    let deletes = self.userDeletes
+    let onStoreMutated = self.onStoreMutated
+    let onDeleted = self.onDeleted
+    let storeToken = pending.storeToken
+    let ids = pending.ids
+    let userDeleteToken = pending.userDeleteToken
+    let previousSelectedID = pending.previousSelectedID
+    let committed: @MainActor @Sendable () -> Void = {
+      for id in ids { onDeleted(id) }
+    }
+    // Keep commit alive even if the Library window closes before SQLite finishes.
+    Task { [weak self] in
+      let failure: StorageFailure? = await Task.detached(priority: .userInitiated) {
+        do {
+          _ = try store.commitStagedDelete(token: storeToken, onCommit: {
+            DispatchQueue.main.async { committed() }
+          })
+          return nil
+        } catch { return StorageFailure(error) }
+      }.value
+      let ok = failure == nil
+      let deferred = userDeleteToken.map { deletes?.end($0, failure: failure) ?? false } ?? false
+      if !ok && !deferred {
+        _ = await Task.detached(priority: .userInitiated) {
+          try? store.undoStagedDelete(token: storeToken)
+        }.value
+      }
+      onStoreMutated()
+      guard let self else { return }
+      if !ok && !deferred {
+        if let prev = previousSelectedID { self.selectedID = prev }
+        self.reloadAll()
+        self.showBanner("Couldn't delete the clip. Try again.", revealURL: nil, isError: true)
+      } else if ok {
+        self.reloadAll()
+      }
+    }
+  }
+
+  private func commitImmediateDelete(_ item: ItemSummary) {
     let store = self.store
     let id = item.id
     let key = id.rawValue as NSString
@@ -1465,7 +1693,11 @@ final class LibraryViewModel {
   }
 
   func teardown() {
+    if let pending = pendingDelete, !pending.finalized {
+      commitPendingDeleteNow(pending)
+    }
     onChange = nil
+    onUndoAnnouncement = nil
     pageTask?.cancel()
     statsTask?.cancel()
     refreshTask?.cancel()
@@ -1495,15 +1727,35 @@ final class LibraryViewModel {
   /// `hold` is how long the toast stays. Quick confirmations pass a short hold; deletes, errors,
   /// notices and Reveal toasts keep the 5 s default so the person has time to read or act.
   private func showBanner(_ message: String, revealURL: URL?, isError: Bool, hold: TimeInterval = 5) {
+    showBanner(message, action: revealURL.map(BannerAction.reveal), isError: isError, hold: hold, announcement: nil)
+  }
+
+  private func showBanner(
+    _ message: String,
+    action: BannerAction?,
+    isError: Bool,
+    hold: TimeInterval?,
+    announcement: String?
+  ) {
     bannerTask?.cancel()
-    statusBanner = StatusBanner(message: message, revealURL: revealURL, isError: isError)
+    statusBanner = StatusBanner(message: message, action: action, isError: isError, announcement: announcement)
     onChange?(.banner)
-    bannerTask = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(hold))
-      guard !Task.isCancelled else { return }
-      self?.statusBanner = nil
-      self?.onChange?(.banner)
+    if let hold {
+      bannerTask = Task { [weak self] in
+        try? await Task.sleep(for: .seconds(hold))
+        guard !Task.isCancelled else { return }
+        self?.statusBanner = nil
+        self?.onChange?(.banner)
+      }
     }
+  }
+
+  private func clearBanner() {
+    bannerTask?.cancel()
+    bannerTask = nil
+    guard statusBanner != nil else { return }
+    statusBanner = nil
+    onChange?(.banner)
   }
 
   private func resolveApps(for bundleIDs: [String]) {
@@ -2632,6 +2884,8 @@ private final class LibraryFeedTableView: NSTableView {
   var onArrowStep: ((Int) -> Void)?
   /// Return / Enter / ⌘C copy the selected clip (HIG: Return performs the default action).
   var onCopySelected: (() -> Void)?
+  /// ⌘⌫ deletes the selected clip with the Library undo toast.
+  var onDeleteSelected: (() -> Void)?
   private var trackingAreaRef: NSTrackingArea?
   private var lastHoveredRow: Int?
 
@@ -2648,10 +2902,15 @@ private final class LibraryFeedTableView: NSTableView {
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if window?.firstResponder === self,
-       event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-       event.charactersIgnoringModifiers == "c" {
-      onCopySelected?()
-      return true
+       event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+      if event.charactersIgnoringModifiers == "c" {
+        onCopySelected?()
+        return true
+      }
+      if event.keyCode == 51 || event.keyCode == 117 {
+        onDeleteSelected?()
+        return true
+      }
     }
     return super.performKeyEquivalent(with: event)
   }
@@ -3121,6 +3380,7 @@ private final class FeedLoadMoreCellView: NSTableCellView {
 private final class LibraryRootKeyView: NSView {
   var onCommandFind: (() -> Void)?
   var onCommandSettings: (() -> Void)?
+  var onCommandUndo: (() -> Bool)?
   var onWindowChange: (() -> Void)?
   override var isFlipped: Bool { true }
 
@@ -3152,6 +3412,9 @@ private final class LibraryRootKeyView: NSView {
       }
       if key == "," {
         onCommandSettings?()
+        return true
+      }
+      if key == "z", onCommandUndo?() == true {
         return true
       }
     }
@@ -3363,6 +3626,14 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let center = NSPoint(x: bannerView.frame.midX, y: bannerView.frame.midY)
     return bannerView.hitTest(center) != nil && host.hitTest(center) === bannerView
   }
+  var probeToastActionButton: NSView? {
+    guard !bannerView.isHidden, !bannerRevealBtn.isHidden else { return nil }
+    return bannerRevealBtn
+  }
+  var probeToastText: String? {
+    guard !bannerView.isHidden else { return nil }
+    return bannerText.stringValue
+  }
   func probeRow(of id: ItemID) -> Int? {
     feedRows.firstIndex { if case .item(let item) = $0 { return item.id == id } else { return false } }
   }
@@ -3404,6 +3675,15 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     root.onCommandSettings = { [weak self] in
       self?.model.openSettingsSection()
     }
+    root.onCommandUndo = { [weak self] in
+      guard let self, self.model.canUndoDelete else { return false }
+      if let editor = self.view.window?.firstResponder as? NSTextView,
+         editor.isFieldEditor,
+         editor.undoManager?.canUndo == true {
+        return false
+      }
+      return self.model.undoPendingDelete()
+    }
     root.onWindowChange = { [weak self] in self?.observeWindowActivity() }
     view = root
 
@@ -3417,6 +3697,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     model.onChange = { [weak self] kind in
       self?.handleModelChange(kind)
+    }
+    model.onUndoAnnouncement = { [weak self] notice in
+      guard let self else { return }
+      NSAccessibility.post(element: self.view, notification: .announcementRequested, userInfo: [
+        .announcement: notice,
+        .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+      ])
     }
 
     syncAll()
@@ -3624,6 +3911,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       guard let self, let item = self.model.selectedItem else { return }
       self.model.copy(item)
     }
+    feedTable.onDeleteSelected = { [weak self] in
+      guard let self, let item = self.model.selectedItem else { return }
+      self.model.delete(item)
+    }
 
     libraryContainer.addSubview(feedBackdrop)
     feedScroll.drawsBackground = false
@@ -3825,8 +4116,11 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     bannerText.usesSingleLineMode = true
     bannerText.lineBreakMode = .byTruncatingTail
     bannerRevealBtn.onPress = { [weak self] in
-      guard let url = self?.model.statusBanner?.revealURL else { return }
-      self?.model.revealInFinder(url)
+      guard let action = self?.model.statusBanner?.action else { return }
+      switch action {
+      case .reveal(let url): self?.model.revealInFinder(url)
+      case .undoDelete: self?.model.undoPendingDelete()
+      }
     }
     bannerView.addSubview(bannerIcon)
     bannerView.addSubview(bannerText)
@@ -4149,16 +4443,32 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     isBannerVisible = true
     bannerView.alphaValue = 1
     bannerView.isHidden = false
-    bannerIcon.image = NSImage(
-      systemSymbolName: banner.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
-      accessibilityDescription: banner.isError ? "Error" : "Done"
-    )
-    bannerIcon.contentTintColor = banner.isError ? LibraryPalette.warning : LibraryPalette.success
+    if banner.isUndoDelete {
+      bannerIcon.image = NSImage(systemSymbolName: "trash", accessibilityDescription: "Deleted")
+      bannerIcon.contentTintColor = LibraryPalette.subtleText
+    } else {
+      bannerIcon.image = NSImage(
+        systemSymbolName: banner.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill",
+        accessibilityDescription: banner.isError ? "Error" : "Done"
+      )
+      bannerIcon.contentTintColor = banner.isError ? LibraryPalette.warning : LibraryPalette.success
+    }
     bannerText.stringValue = banner.message
-    bannerRevealBtn.isHidden = banner.revealURL == nil
+    switch banner.action {
+    case .reveal:
+      bannerRevealBtn.setTitleText("Reveal")
+      bannerRevealBtn.toolTip = nil
+      bannerRevealBtn.isHidden = false
+    case .undoDelete:
+      bannerRevealBtn.setTitleText("Undo")
+      bannerRevealBtn.toolTip = "Undo delete (⌘Z)"
+      bannerRevealBtn.isHidden = false
+    case nil:
+      bannerRevealBtn.isHidden = true
+    }
     layoutToastOverlay()
     NSAccessibility.post(element: bannerView, notification: .announcementRequested, userInfo: [
-      .announcement: banner.message,
+      .announcement: banner.announcement ?? banner.message,
       .priority: NSAccessibilityPriorityLevel.medium.rawValue,
     ])
     if entering {
@@ -4694,9 +5004,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func layoutToastOverlay() {
     guard !bannerView.isHidden else { return }
     let lw = libraryContainer.bounds.width
-    let revealW: CGFloat = bannerRevealBtn.isHidden ? 0 : max(56, ceil(bannerRevealBtn.fittingWidth))
-    let textW = min(340, ceil(bannerText.fittingSize.width) + 6)
-    let toastW = min(lw - 24, 36 + textW + (revealW > 0 ? revealW + 14 : 12))
+    let revealW: CGFloat = bannerRevealBtn.isHidden ? 0 : max(44, ceil(bannerRevealBtn.fittingWidth))
+    let textW = min(340, ceil(bannerText.fittingSize.width) + 2)
+    let toastW = min(lw - 24, 34 + textW + (revealW > 0 ? revealW + 8 : 10))
     let toastH: CGFloat = 32
     let anchorRight = max(toastW, exportViewBtn.frame.minX - 12)
     bannerView.frame = NSRect(x: max(12, anchorRight - toastW), y: 0, width: toastW, height: toastH)
@@ -4704,7 +5014,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     if revealW > 0 {
       bannerRevealBtn.frame = NSRect(x: toastW - revealW - 4, y: 4, width: revealW, height: 24)
     }
-    bannerText.frame = NSRect(x: 32, y: 7, width: max(60, toastW - 42 - (revealW > 0 ? revealW + 6 : 0)), height: 18)
+    bannerText.frame = NSRect(x: 32, y: 7, width: max(56, toastW - 38 - (revealW > 0 ? revealW + 4 : 0)), height: 18)
   }
 
   private func layoutPreviewCard() {
