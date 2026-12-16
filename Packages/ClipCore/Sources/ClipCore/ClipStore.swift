@@ -1107,6 +1107,47 @@ public final class ClipStore: @unchecked Sendable {
     if deleted { lock.withLock { singleDeleteHandler }?() }
   }
 
+  /// Removes multiple items in one write transaction, followed by a single unreferenced-blob
+  /// sweep, one WAL checkpoint, and one `singleDeleteHandler` notification for the batched FTS
+  /// rewrite. Empty or all-missing lists are no-ops.
+  public func delete(_ ids: [ItemID], onCommit: @Sendable () -> Void = {}) throws {
+    var unique: [String] = []
+    var seen: Set<String> = []
+    unique.reserveCapacity(ids.count)
+    for id in ids where seen.insert(id.rawValue).inserted {
+      unique.append(id.rawValue)
+    }
+    guard !unique.isEmpty else { return }
+
+    let chunkSize = 500
+    let (removed, deleted) = try db.write { db -> ([String], Bool) in
+      var hashes: Set<String> = []
+      var deletedCount = 0
+      var offset = 0
+      while offset < unique.count {
+        let end = min(offset + chunkSize, unique.count)
+        let slice = Array(unique[offset..<end])
+        offset = end
+        let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+        let args = StatementArguments(slice)
+        let sliceHashes = try String.fetchAll(
+          db,
+          sql: "SELECT DISTINCT blobHash FROM representation WHERE itemId IN (\(placeholders)) AND blobHash IS NOT NULL",
+          arguments: args
+        )
+        hashes.formUnion(sliceHashes)
+        try db.execute(sql: "DELETE FROM item WHERE id IN (\(placeholders))", arguments: args)
+        deletedCount += db.changesCount
+      }
+      if deletedCount > 0 { try SearchIndex.setRebuildPending(db, true) }
+      return (Array(hashes), deletedCount > 0)
+    }
+    if deleted { onCommit() }
+    removeUnreferenced(removed)
+    checkpointAfterRemoval()
+    if deleted { lock.withLock { singleDeleteHandler }?() }
+  }
+
   /// Called after each committed single delete, on the deleting thread.
   public func setSingleDeleteHandler(_ handler: (@Sendable () -> Void)?) {
     lock.withLock { singleDeleteHandler = handler }
