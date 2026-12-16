@@ -1,6 +1,6 @@
 import Foundation
 
-/// What a poll may read from the pasteboard right away, on the main thread, so the copy
+/// What a poll may read from the pasteboard right away, off the capture queue, so the copy
 /// survives a held capture queue. It follows the same rules `ClipStore.ingest` applies before
 /// it reads anything, so nothing is read that capture would skip.
 public enum SealedCapture {

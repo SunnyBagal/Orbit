@@ -3,7 +3,8 @@ import Foundation
 /// What one poll saw: the pasteboard's `changeCount` and the context (frontmost app,
 /// time) recorded at that moment.
 ///
-/// Capture polls on the main thread and takes the snapshot later, off it. If the
+/// Capture polls on the main thread and reads text and other kept types at once on a
+/// separate queue; images are read later on the capture queue. If the
 /// pasteboard changed in between, this poll's frontmost app belongs to a different copy,
 /// and pairing them could store a copy from an ignored app. Such a snapshot is dropped;
 /// the next poll sees the newer `changeCount` and captures it with its own context.
