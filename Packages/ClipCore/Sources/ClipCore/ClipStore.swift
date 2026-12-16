@@ -43,7 +43,8 @@ public final class ClipStore: @unchecked Sendable {
   private var failedThumbnails: Set<String> = []
   private var singleDeleteHandler: (@Sendable () -> Void)?
   private var thumbnailWaiters: [String: [ThumbnailWaiter]] = [:]
-  /// Bit 2 of `PRAGMA user_version` (bit 0 = SearchIndex rebuild, bit 1 = reserved).
+  /// Bit 2 of `PRAGMA user_version` (bit 0 = SearchIndex FTS rebuild pending,
+  /// bit 1 = chunked Delete Last Hour resume, bit 2 = staged Library undo delete).
   private static let pendingDeleteVersionBit = 4
   /// Staged Library deletes awaiting the undo window, keyed by staging token.
   private var pendingDeleteTokens: [Int: Set<String>] = [:]
@@ -1494,7 +1495,8 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   /// Bit 1 of `PRAGMA user_version`: set while a multi-batch Delete Last Hour still has
-  /// persisted remaining IDs in `pending_delete_hour` (bit 0 is `SearchIndex.isRebuildPending`).
+  /// persisted remaining IDs in `pending_delete_hour` (bit 0 = SearchIndex FTS rebuild
+  /// pending, bit 1 = chunked Delete Last Hour resume, bit 2 = staged Library undo delete).
   private static let deleteLastHourPendingFlag = 2
 
   /// Whether a chunked Delete Last Hour was interrupted before all target batches committed.
