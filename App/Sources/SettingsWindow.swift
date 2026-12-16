@@ -416,6 +416,34 @@ final class OrbitSettingsViewController: NSViewController {
 
     override var isFlipped: Bool { true }
 
+    /// One key view for the whole group, like NSSegmentedControl: Tab reaches it with or without
+    /// Full Keyboard Access; arrows move the choice, Space and Return confirm the current one.
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { true }
+    override var focusRingMaskBounds: NSRect { KeyboardFocusCue.ringBounds(for: self) }
+    override func drawFocusRingMask() {
+      let r = LibraryTokens.radii.control + 2
+      NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
+    }
+
+    /// Moves the choice by `step` in visual order (right-to-left layouts flip Left and Right).
+    func step(by step: Int) {
+      let next = min(max(selectedIndex + step, 0), labels.count - 1)
+      choose(next)
+    }
+
+    override func keyDown(with event: NSEvent) {
+      let rtl = userInterfaceLayoutDirection == .rightToLeft
+      switch event.keyCode {
+      case 123: step(by: rtl ? 1 : -1) // Left
+      case 124: step(by: rtl ? -1 : 1) // Right
+      case 126: step(by: -1) // Up
+      case 125: step(by: 1) // Down
+      case 49, 36, 76: onSelect(selectedIndex) // Space, Return: confirm
+      default: super.keyDown(with: event)
+      }
+    }
+
     init(labels: [String], selected: Int, onSelect: @escaping (Int) -> Void) {
       self.labels = labels
       self.selectedIndex = selected
@@ -429,6 +457,7 @@ final class OrbitSettingsViewController: NSViewController {
           hoverFill: LibraryPalette.hoverFill, border: .clear, hoverBorder: .clear,
           cornerRadius: LibraryTokens.radii.control, horizontalPadding: 12)
         button.onPress = { [weak self] in self?.choose(index) }
+        button.ownedByKeyGroup = true
         track.addSubview(button)
         buttons.append(button)
       }
@@ -439,16 +468,28 @@ final class OrbitSettingsViewController: NSViewController {
     }
     required init?(coder: NSCoder) { nil }
 
+    override func layout() {
+      super.layout()
+      fitToContent() // follows a change of layout direction
+    }
+
     func fitToContent() {
       var x: CGFloat = 3
-      for (index, button) in buttons.enumerated() {
+      var frames: [NSRect] = []
+      for button in buttons {
         let width = ceil(button.fittingWidth)
-        let frame = NSRect(x: x, y: 3, width: width, height: 22)
-        button.frame = frame
-        if index == selectedIndex { pill.frame = frame }
+        frames.append(NSRect(x: x, y: 3, width: width, height: 22))
         x += width + 2
       }
-      frame.size = NSSize(width: x + 1, height: 28)
+      let total = x + 1
+      let rtl = userInterfaceLayoutDirection == .rightToLeft
+      for (index, button) in buttons.enumerated() {
+        var frame = frames[index]
+        if rtl { frame.origin.x = total - frame.maxX } // first option at the trailing edge
+        button.frame = frame
+        if index == selectedIndex { pill.frame = frame }
+      }
+      frame.size = NSSize(width: total, height: 28)
       track.frame = bounds
     }
 
@@ -822,11 +863,12 @@ final class OrbitSettingsViewController: NSViewController {
     let tabBarH: CGFloat = 36
     var tx: CGFloat = 4
     var activeFrame: NSRect = .zero
+    var tabFrames: [(OrbitPillButton, NSRect)] = []
     for tab in Tab.allCases {
       guard let btn = tabButtons[tab] else { continue }
       let bw = max(88, ceil(btn.fittingWidth))
       let frame = NSRect(x: tx, y: 4, width: bw, height: 28)
-      btn.frame = frame
+      tabFrames.append((btn, frame))
       if tab == selectedTab { activeFrame = frame }
       tx += bw + 4
     }
@@ -837,6 +879,16 @@ final class OrbitSettingsViewController: NSViewController {
       barW = min(w, max(min(max(320, w - 14), 760), tx + bw + 4))
       openInWindowButton.frame = NSRect(x: barW - bw - 4, y: 4, width: bw, height: 28)
     }
+    // Right-to-left: the first tab sits at the trailing (right) edge and "Open in Window" at the leading one.
+    let rtl = view.userInterfaceLayoutDirection == .rightToLeft
+    func placed(_ r: NSRect) -> NSRect {
+      var r = r
+      if rtl { r.origin.x = barW - r.maxX }
+      return r
+    }
+    for (btn, frame) in tabFrames { btn.frame = placed(frame) }
+    activeFrame = placed(activeFrame)
+    if showsOpenInWindow { openInWindowButton.frame = placed(openInWindowButton.frame) }
     tabBar.frame = NSRect(x: 0, y: tabBarY, width: barW, height: tabBarH)
     tabGlass.frame = tabBar.frame
 
