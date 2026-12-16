@@ -402,8 +402,9 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   }
 
   func removeDeletedItemIfOpen(_ id: ItemID) {
+    let hadItem = model?.items.contains { $0.id == id } == true || model?.selectedID == id
     model?.removeDeletedItem(id)
-    refreshIfOpen()
+    if hadItem { refreshIfOpen() }
   }
 
   private var designObserver: NSObjectProtocol?
