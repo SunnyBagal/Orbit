@@ -47,6 +47,7 @@ public final class ClipStore: @unchecked Sendable {
 
   struct LibraryAggregatesCache: Sendable {
     let signature: String
+    let pendingVersion: Int
     let totalItems: Int
     let totalCopies: Int
     let topApps: [LibraryAppBucket]
@@ -63,7 +64,7 @@ public final class ClipStore: @unchecked Sendable {
 
   func cachedAppDensity(for bundleID: String) -> (appCount: Int, totalItems: Int)? {
     lock.withLock {
-      guard let cached = cachedLibraryAggregates else { return nil }
+      guard let cached = cachedLibraryAggregates, cached.pendingVersion == pendingDeleteVersion else { return nil }
       return (cached.appCounts[bundleID] ?? 0, cached.totalItems)
     }
   }
@@ -479,11 +480,14 @@ public final class ClipStore: @unchecked Sendable {
   /// capture reused the hash. A failed unlink leaves an orphan, never a dangling reference.
   private func removeUnreferenced(_ hashes: [String]) {
     guard !hashes.isEmpty else { return }
+    var removedAny = false
     try? db.write { db in
       for hash in Set(hashes) where try !Self.blobIsReferenced(db, hash: hash) {
         try? blobs.remove(hash)
+        removedAny = true
       }
     }
+    if removedAny { invalidateLibraryAggregatesCache() }
   }
 
   /// Plain-text prefix for the row. Content: shown in the UI, never logged.
@@ -1347,24 +1351,37 @@ public final class ClipStore: @unchecked Sendable {
   /// checkpoint, and `singleDeleteHandler`). Safe no-op if Undo already cancelled `token`.
   @discardableResult
   public func commitStagedDelete(token: Int, onCommit: @Sendable () -> Void = {}) throws -> Bool {
+    let chunkSize = 500
     let (removed, deleted): ([String], Bool) = try db.write { db in
       let ids: [String]? = lock.withLock { pendingDeleteTokens[token].map { Array($0) } }
       guard let ids, !ids.isEmpty else { return ([], false) }
-      var hashes: [String] = []
+      var hashes: Set<String> = []
       var deletedAny = false
-      for raw in ids {
-        hashes.append(contentsOf: try Self.blobHashes(db, itemID: raw))
-        try db.execute(sql: "DELETE FROM item WHERE id = ?", arguments: [raw])
+      let hasBit = try Self.hasPendingDeleteBit(db)
+      var offset = 0
+      while offset < ids.count {
+        let end = min(offset + chunkSize, ids.count)
+        let slice = Array(ids[offset..<end])
+        offset = end
+        let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+        let args = StatementArguments(slice)
+        let sliceHashes = try String.fetchAll(
+          db,
+          sql: "SELECT DISTINCT blobHash FROM representation WHERE itemId IN (\(placeholders)) AND blobHash IS NOT NULL",
+          arguments: args
+        )
+        hashes.formUnion(sliceHashes)
+        try db.execute(sql: "DELETE FROM item WHERE id IN (\(placeholders))", arguments: args)
         if db.changesCount > 0 { deletedAny = true }
+        if hasBit {
+          try db.execute(sql: "DELETE FROM pending_delete WHERE itemID IN (\(placeholders))", arguments: args)
+        }
       }
-      if try Self.hasPendingDeleteBit(db) {
-        let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ", ")
-        try db.execute(sql: "DELETE FROM pending_delete WHERE itemID IN (\(placeholders))",
-                       arguments: StatementArguments(ids))
+      if hasBit {
         try Self.cleanupPendingDeleteTableIfEmpty(db)
       }
       if deletedAny { try SearchIndex.setRebuildPending(db, true) }
-      return (hashes, deletedAny)
+      return (Array(hashes), deletedAny)
     }
     lock.withLock {
       if pendingDeleteTokens.removeValue(forKey: token) != nil {

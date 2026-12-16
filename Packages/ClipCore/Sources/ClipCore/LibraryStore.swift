@@ -414,6 +414,7 @@ extension ClipStore {
       blobBytes = blobs.totalBytes()
       storeLibraryAggregates(LibraryAggregatesCache(
         signature: snapshot.signature,
+        pendingVersion: pendingSnapshot.version,
         totalItems: snapshot.total,
         totalCopies: snapshot.copies,
         topApps: snapshot.apps,
