@@ -112,14 +112,20 @@ enum LibraryFocusRingAppProbe {
     // 1. Settings tabs: keyboard focus on History shows its ring.
     OrbitSettingsViewController.lastSelectedTab = .general
     model.openSettingsSection()
-    try await eventually("Settings did not open") { (try? find(window, label: "History")) != nil }
+    func section(_ label: String) -> NSView? {
+      window.contentView.flatMap { allViews($0).first { $0.accessibilityLabel() == label && $0 is OrbitPillButton } }
+    }
+    try await eventually("Settings did not open") { section("History") != nil }
     window.contentView?.layoutSubtreeIfNeeded()
-    let history = try find(window, label: "History")
-    let filters = try find(window, label: "Filters")
+    // The section bar is one key view (arrows move the section), so keyboard focus and its ring live on the bar.
+    let bar = try requireValue(window.contentView.flatMap { allViews($0).first { $0.accessibilityLabel() == "Settings sections" } },
+                               "No Settings section bar")
+    let history = bar
+    let filters = try requireValue(section("Filters"), "No Filters tab")
     key(window, code: 48, chars: "\t") // Tab: keyboard navigation
-    try require(window.makeFirstResponder(history), "History tab cannot take keyboard focus")
+    try require(window.makeFirstResponder(bar), "The section bar cannot take keyboard focus")
     try require(KeyboardFocusCue.isKeyboardNavigating, "Tab did not turn keyboard focus rings on")
-    try require(ringShown(window), "The keyboard-focused History tab shows no ring")
+    try require(ringShown(window), "The keyboard-focused section bar shows no ring")
 
     // 2. A mouse click on Filters selects it and leaves no ring on History (or anywhere).
     click(window, on: filters)
