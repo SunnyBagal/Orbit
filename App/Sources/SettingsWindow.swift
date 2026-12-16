@@ -1467,7 +1467,8 @@ final class OrbitSettingsViewController: NSViewController {
     let label = NSTextField(wrappingLabelWithString: text)
     label.font = .systemFont(ofSize: 11.5)
     label.textColor = LibraryPalette.accent
-    label.frame = NSRect(x: 0, y: 0, width: width, height: 18)
+    let measured = label.sizeThatFits(NSSize(width: width, height: .greatestFiniteMagnitude))
+    label.frame = NSRect(x: 0, y: 0, width: width, height: max(18, ceil(measured.height)))
     return label
   }
 
@@ -1564,26 +1565,25 @@ final class OrbitSettingsViewController: NSViewController {
     var bx = width
     chooseBtn.frame = NSRect(x: bx - 78, y: 15, width: 78, height: 26)
     bx -= 84
-    row.addSubview(chooseBtn)
 
+    var resetBtn: OrbitPillButton?
     if hasCustomOverride {
-      let resetBtn = OrbitPillButton(
+      let btn = OrbitPillButton(
         title: "Reset",
         fontSize: 12,
         weight: .medium,
         textColor: LibraryPalette.subtleText,
         fill: LibraryPalette.cardElevated
       )
-      resetBtn.accessibilityName = "Reset \(title)"
-      resetBtn.onPress = onReset
-      resetBtn.frame = NSRect(x: bx - 58, y: 15, width: 58, height: 26)
+      btn.accessibilityName = "Reset \(title)"
+      btn.onPress = onReset
+      btn.frame = NSRect(x: bx - 58, y: 15, width: 58, height: 26)
       bx -= 64
-      row.addSubview(resetBtn)
+      resetBtn = btn
     }
 
     revealBtn.frame = NSRect(x: bx - 62, y: 15, width: 62, height: 26)
     bx -= 70
-    row.addSubview(revealBtn)
 
     let textW = max(120, bx)
     let titleLabel = NSTextField(labelWithString: title)
@@ -1603,9 +1603,13 @@ final class OrbitSettingsViewController: NSViewController {
     detailLabel.lineBreakMode = .byTruncatingTail
     detailLabel.frame = NSRect(x: 0, y: 39, width: textW, height: 15)
 
+    // Add in visual left-to-right reading order so VoiceOver announces the folder before its actions.
     row.addSubview(titleLabel)
     row.addSubview(pathLabel)
     row.addSubview(detailLabel)
+    row.addSubview(revealBtn)
+    if let resetBtn { row.addSubview(resetBtn) }
+    row.addSubview(chooseBtn)
     return row
   }
 
@@ -1649,9 +1653,9 @@ final class OrbitSettingsViewController: NSViewController {
         removeBtn.toolTip = "Remove \(entry)"
         removeBtn.frame = NSRect(x: width - 30, y: 3, width: 24, height: 24)
         removeBtn.onPress = { onRemove(idx) }
-        pill.addSubview(removeBtn)
 
         var rightX = width - 36
+        var statusLabel: NSTextField?
         if let status = statuses[entry] {
           let badgeText: String
           let badgeColor: NSColor
@@ -1660,12 +1664,12 @@ final class OrbitSettingsViewController: NSViewController {
           case .invalid: badgeText = "Invalid"; badgeColor = LibraryPalette.warning
           case .tooSlow: badgeText = "Too slow"; badgeColor = LibraryPalette.warning
           }
-          let statusLabel = NSTextField(labelWithString: badgeText)
-          statusLabel.font = .systemFont(ofSize: 11, weight: .medium)
-          statusLabel.textColor = badgeColor
-          statusLabel.alignment = .right
-          statusLabel.frame = NSRect(x: rightX - 64, y: 7, width: 60, height: 16)
-          pill.addSubview(statusLabel)
+          let label = NSTextField(labelWithString: badgeText)
+          label.font = .systemFont(ofSize: 11, weight: .medium)
+          label.textColor = badgeColor
+          label.alignment = .right
+          label.frame = NSRect(x: rightX - 64, y: 7, width: 60, height: 16)
+          statusLabel = label
           rightX -= 70
         }
 
@@ -1674,7 +1678,11 @@ final class OrbitSettingsViewController: NSViewController {
         entryLabel.textColor = LibraryPalette.primaryText
         entryLabel.lineBreakMode = .byTruncatingMiddle
         entryLabel.frame = NSRect(x: 10, y: 7, width: max(80, rightX - 14), height: 16)
+
+        // Add in visual left-to-right reading order: entry, optional status, then Remove button.
         pill.addSubview(entryLabel)
+        if let statusLabel { pill.addSubview(statusLabel) }
+        pill.addSubview(removeBtn)
 
         container.addSubview(pill)
         cy += 36
