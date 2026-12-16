@@ -89,6 +89,12 @@ final class SealedSnapshotBudget: @unchecked Sendable {
     }
   }
 
+  /// Whether a snapshot of `count` bytes keeps the queue within `maxQueuedBytes`.
+  func fits(_ count: Int) -> Bool { lock.withLock { bytes + count <= Self.maxQueuedBytes } }
+
+  /// Bytes held by sealed snapshots waiting on the capture queue.
+  var queuedBytes: Int { lock.withLock { bytes } }
+
   func add(bytes count: Int) { lock.withLock { bytes += count } }
 
   func release(bytes count: Int) {
@@ -118,7 +124,7 @@ private final class SealedPasteboardItem: PasteboardItemSnapshot, @unchecked Sen
   }
 }
 
-/// The pasteboard as one poll saw it, read on the main thread at that moment. Capture can
+/// The pasteboard as one poll saw it, read at that moment, off the main thread. Capture can
 /// run seconds later behind a long rewrite; the copy still stores in poll order, once.
 ///
 /// A read that straddles a change still drops: `currentChangeCount` follows the live
@@ -177,9 +183,14 @@ final class SealedPasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapsho
     for (index, item) in live.items.enumerated() {
       var seen: Set<String> = []
       for type in item.types where seen.insert(type).inserted {
-        guard total < SealedSnapshotBudget.maxSnapshotBytes,
-              SealedCapture.isSealable(type, allTypes: types) else { continue }
+        guard SealedCapture.isSealable(type, allTypes: types) else { continue }
         let data = item.data(forType: type) ?? Data()
+        // A type that would pass either limit is dropped, not truncated: this poll reads live.
+        guard total + data.count <= SealedSnapshotBudget.maxSnapshotBytes,
+              budget.fits(total + data.count) else {
+          budget.release(bytes: 0)
+          return live
+        }
         sealedByItem[index][type] = data
         total += data.count
       }
