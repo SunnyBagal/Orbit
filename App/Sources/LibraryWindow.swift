@@ -127,6 +127,7 @@ private enum LibrarySymbolCache {
     guard let raw = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
     let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
     let configured = raw.withSymbolConfiguration(config) ?? raw
+    configured.isTemplate = true
     if cache.count >= 64 { cache.removeAll() }
     cache[key] = configured
     return configured
@@ -3244,12 +3245,13 @@ private final class FeedClipCellView: NSTableCellView {
   private let metaLineLabel = NSTextField(labelWithString: "")
   private let pinIcon = NSImageView()
   private let actionBar = FlippedLayerView()
-  private let copyBtn = FeedClipCellView.iconButton("doc.on.doc", tip: "Copy")
-  private let moreBtn = FeedClipCellView.iconButton("ellipsis", tip: "More")
+  private var copyBtn: OrbitPillButton?
+  private var moreBtn: OrbitPillButton?
 
   /// A laid-out row for probes; frames are in the cell's coordinates.
   var probeLayout: LibraryRowLayout {
-    LibraryRowLayout(
+    ensureActionBar()
+    return LibraryRowLayout(
       isImage: isImageItem, leading: (thumbView.isHidden ? categoryIcon : thumbView).frame,
       otherLeadingHidden: (thumbView.isHidden ? thumbView : categoryIcon).isHidden,
       title: titleLabel.frame, meta: metaLineLabel.frame, time: timeLabel.frame, timeHidden: timeLabel.isHidden,
@@ -3257,6 +3259,27 @@ private final class FeedClipCellView: NSTableCellView {
       actionCount: actionBar.subviews.count, selection: rowHighlight.frame, bounds: bounds,
       outlineWidth: rowHighlight.layer?.borderWidth ?? 0, band: rowHighlight.visibleBand
     )
+  }
+
+  private func ensureActionBar() {
+    guard copyBtn == nil else { return }
+    let copy = FeedClipCellView.iconButton("doc.on.doc", tip: "Copy")
+    let more = FeedClipCellView.iconButton("ellipsis", tip: "More")
+    copy.onPress = { [weak self] in
+      self?.onCopy? { self?.copyBtn?.flashSuccess() }
+    }
+    more.onPress = { [weak self] in
+      guard let self, let btn = self.moreBtn else { return }
+      self.onMoreMenu?(btn)
+    }
+    actionBar.addSubview(copy)
+    actionBar.addSubview(more)
+    copyBtn = copy
+    moreBtn = more
+    let btn: CGFloat = 28
+    let btnGap: CGFloat = 4
+    copy.frame = NSRect(x: 0, y: 0, width: btn, height: btn)
+    more.frame = NSRect(x: btn + btnGap, y: 0, width: btn, height: btn)
   }
 
   var itemID: ItemID?
@@ -3325,16 +3348,7 @@ private final class FeedClipCellView: NSTableCellView {
     pinIcon.imageScaling = .scaleProportionallyDown
     addSubview(pinIcon)
 
-    copyBtn.onPress = { [weak self] in
-      self?.onCopy? { self?.copyBtn.flashSuccess() }
-    }
-    moreBtn.onPress = { [weak self] in
-      guard let self else { return }
-      self.onMoreMenu?(self.moreBtn)
-    }
-    for b in [copyBtn, moreBtn] {
-      actionBar.addSubview(b)
-    }
+    actionBar.isHidden = true
     addSubview(actionBar)
   }
 
@@ -3354,6 +3368,9 @@ private final class FeedClipCellView: NSTableCellView {
     selected: Bool,
     hovered: Bool
   ) {
+    if itemID != item.id {
+      copyBtn?.cancelFeedback()
+    }
     itemID = item.id
     isImageItem = item.panel == .images
     isPinnedItem = item.isPinned
@@ -3398,6 +3415,7 @@ private final class FeedClipCellView: NSTableCellView {
       .filter { !$0.isEmpty }.joined(separator: ", ")
 
     let showBar = selected || hovered
+    if showBar { ensureActionBar() }
     actionBar.isHidden = !showBar
     actionBar.layer?.opacity = showBar ? 1 : 0
     applySelectionStyle(animated: false)
@@ -3446,6 +3464,7 @@ private final class FeedClipCellView: NSTableCellView {
     }
 
     if shouldShowBar && !wasShowingBar {
+      ensureActionBar()
       actionBar.isHidden = false
       actionBar.layer?.opacity = 1
       // Fade only: hover happens tens of times a minute, so no movement (emil-design-eng).
@@ -3459,7 +3478,7 @@ private final class FeedClipCellView: NSTableCellView {
   }
 
   func clearResources() {
-    copyBtn.cancelFeedback()
+    copyBtn?.cancelFeedback()
     thumbView.setImage(nil)
     appIconView.setImage(nil)
   }
@@ -3505,12 +3524,12 @@ private final class FeedClipCellView: NSTableCellView {
     // Copy and More only; Save and Pin stay in the More menu, so the title keeps room to read.
     let btn: CGFloat = 28
     let btnGap: CGFloat = 4
-    let shown = [copyBtn, moreBtn]
-    let barW = btn * CGFloat(shown.count) + btnGap * CGFloat(shown.count - 1)
+    let barW = btn * 2 + btnGap
     let barX = right - 8 - barW
     actionBar.frame = NSRect(x: barX, y: floor((h - btn) / 2), width: barW, height: btn)
-    for (i, b) in shown.enumerated() {
-      b.frame = NSRect(x: CGFloat(i) * (btn + btnGap), y: 0, width: btn, height: btn)
+    if let copyBtn, let moreBtn {
+      copyBtn.frame = NSRect(x: 0, y: 0, width: btn, height: btn)
+      moreBtn.frame = NSRect(x: btn + btnGap, y: 0, width: btn, height: btn)
     }
 
     let textRight = showBar ? barX - 10 : right - 12
@@ -4768,13 +4787,41 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     markFeedRowsSeen()
   }
 
+  private func rowHeight(for feedRow: FeedRow) -> CGFloat {
+    let m = LibraryTokens.metrics
+    switch feedRow {
+    case .item(let item): return item.panel == .images ? m.imageRowHeight : m.textRowHeight
+    case .loadMore: return 48
+    }
+  }
+
+  private func configureFeedCell(_ cell: FeedClipCellView, item: ItemSummary, row: Int) {
+    let appInfo = item.sourceApp.flatMap { model.appInfos[$0] }
+    let appName = item.sourceApp.map { model.appDisplayName(for: $0) }
+    cell.configure(
+      item: item,
+      appName: appName,
+      appIcon: appInfo?.icon,
+      thumbnail: model.thumbnail(for: item),
+      selected: model.selectedID == item.id,
+      hovered: hoveredRowIndex == row
+    )
+    for key in ["orbit.enter.opacity", "orbit.enter.transform"] { cell.layer?.removeAnimation(forKey: key) }
+    cell.onCopy = { [weak self] copied in self?.model.copy(item, onCopied: copied) }
+    cell.onMoreMenu = { [weak self] anchor in
+      guard let self else { return }
+      let menu = self.buildMenu(for: item)
+      menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 2), in: anchor)
+    }
+  }
+
   private func rebuildFeedRows() {
     // One continuous list (owner, round 4): the time column says when, without day headings.
+    let oldRows = feedRows
     var rows: [FeedRow] = model.items.map { .item($0) }
     if model.nextCursor != nil {
       rows.append(.loadMore)
     }
-    feedRows = rows
     let isEmpty = model.items.isEmpty && !model.isLoadingPage
     // A cold, still-empty feed says "Loading…" once the load has run for the spinner delay.
     if model.items.isEmpty && model.isLoadingPage {
@@ -4787,9 +4834,67 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     feedScroll.isHidden = showEmpty
     if isEmpty { syncFeedEmptyState() }
     let restingBeforeReload = restingHoverItemID()
-    feedTable.reloadData()
-    markFeedRowsSeen()
-    hoveredRowIndex = nil
+
+    if !oldRows.isEmpty && !rows.isEmpty && !showEmpty && feedTable.numberOfRows == oldRows.count {
+      // Reuse existing visible FeedClipCellView instances in place rather than tearing down
+      // and reallocating all ~20 row views via NSTableView.reloadData() on every scope switch.
+      let oldCount = oldRows.count
+      let newCount = rows.count
+      let sharedCount = min(oldCount, newCount)
+      var heightChanged = IndexSet()
+      var kindChanged = IndexSet()
+      for r in 0..<sharedCount {
+        if rowHeight(for: oldRows[r]) != rowHeight(for: rows[r]) {
+          heightChanged.insert(r)
+        }
+        let oldIsLoadMore: Bool
+        if case .loadMore = oldRows[r] { oldIsLoadMore = true } else { oldIsLoadMore = false }
+        let newIsLoadMore: Bool
+        if case .loadMore = rows[r] { newIsLoadMore = true } else { newIsLoadMore = false }
+        if oldIsLoadMore != newIsLoadMore {
+          kindChanged.insert(r)
+        }
+      }
+
+      feedRows = rows
+      if oldCount != newCount || !heightChanged.isEmpty || !kindChanged.isEmpty {
+        feedTable.beginUpdates()
+        if newCount < oldCount {
+          feedTable.removeRows(at: IndexSet(integersIn: newCount..<oldCount), withAnimation: [])
+        } else if newCount > oldCount {
+          feedTable.insertRows(at: IndexSet(integersIn: oldCount..<newCount), withAnimation: [])
+        }
+        if !heightChanged.isEmpty {
+          feedTable.noteHeightOfRows(withIndexesChanged: heightChanged)
+        }
+        if !kindChanged.isEmpty {
+          feedTable.reloadData(forRowIndexes: kindChanged, columnIndexes: IndexSet(integer: 0))
+        }
+        feedTable.endUpdates()
+      }
+
+      hoveredRowIndex = nil
+      feedTable.enumerateAvailableRowViews { rowView, row in
+        guard row >= 0, row < self.feedRows.count, !kindChanged.contains(row) else { return }
+        switch self.feedRows[row] {
+        case .item(let item):
+          if let cell = rowView.view(atColumn: 0) as? FeedClipCellView {
+            self.configureFeedCell(cell, item: item, row: row)
+          }
+        case .loadMore:
+          if let cell = rowView.view(atColumn: 0) as? FeedLoadMoreCellView {
+            cell.configure(loading: self.model.isLoadingMore)
+            cell.onLoadMore = { [weak self] in self?.model.loadMore() }
+          }
+        }
+      }
+      markFeedRowsSeen()
+    } else {
+      feedRows = rows
+      feedTable.reloadData()
+      markFeedRowsSeen()
+      hoveredRowIndex = nil
+    }
     isRefreshingHoverAfterReload = true
     hoverRestingItemAtReload = restingBeforeReload
     feedTable.refreshHover(atWindowPoint: pointerInWindow())
@@ -5543,11 +5648,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
 
   func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-    let m = LibraryTokens.metrics
-    switch feedRows[row] {
-    case .item(let item): return item.panel == .images ? m.imageRowHeight : m.textRowHeight
-    case .loadMore: return 48
-    }
+    rowHeight(for: feedRows[row])
   }
 
   func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
@@ -5559,23 +5660,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         v.identifier = id
         return v
       }()
-      let appInfo = item.sourceApp.flatMap { model.appInfos[$0] }
-      let appName = item.sourceApp.map { model.appDisplayName(for: $0) }
-      cell.configure(
-        item: item,
-        appName: appName,
-        appIcon: appInfo?.icon,
-        thumbnail: model.thumbnail(for: item),
-        selected: model.selectedID == item.id,
-        hovered: hoveredRowIndex == row
-      )
-      for key in ["orbit.enter.opacity", "orbit.enter.transform"] { cell.layer?.removeAnimation(forKey: key) }
-      cell.onCopy = { [weak self] copied in self?.model.copy(item, onCopied: copied) }
-      cell.onMoreMenu = { [weak self] anchor in
-        guard let self else { return }
-        let menu = self.buildMenu(for: item)
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 2), in: anchor)
-      }
+      configureFeedCell(cell, item: item, row: row)
       return cell
 
     case .loadMore:
