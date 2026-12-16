@@ -1,0 +1,286 @@
+@testable import ClipCore
+import ClipCoreTestSupport
+import Foundation
+import Testing
+
+/// Scale and behavioral-parity tests for index-driven Library paging, search, stats caching,
+/// batched deletion, and batched text export. Synthetic data only.
+@Suite("Library scale optimizations")
+struct LibraryScaleTests {
+  private func freshStore() throws -> (ClipStore, URL) {
+    let dir = try makeTemporaryStoreDirectory("library-scale-tests")
+    let store = try ClipStore(directory: dir)
+    return (store, dir)
+  }
+
+  private func allPages(
+    _ store: ClipStore,
+    filter: LibraryFilter,
+    limit: Int = 7
+  ) throws -> [ItemSummary] {
+    var collected: [ItemSummary] = []
+    var cursor: PageCursor?
+    var guardLoops = 0
+    repeat {
+      guardLoops += 1
+      #expect(guardLoops <= 200, "pagination loop did not terminate")
+      let page = try store.libraryPage(filter: filter, after: cursor, limit: limit)
+      collected.append(contentsOf: page.items)
+      cursor = page.next
+    } while cursor != nil
+    return collected
+  }
+
+  @Test("Two-panel keyset pagination merges text and images cleanly in descending (lastCopiedAt, id) order")
+  func twoPanelPaginationOrderAndCompleteness() throws {
+    let (store, dir) = try freshStore()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let base = Date(timeIntervalSince1970: 1_765_400_000)
+    var inserted: [ItemID] = []
+    // Mix text and images, including shared timestamps to exercise (lastCopiedAt, id) tie-breaking.
+    for i in 0..<24 {
+      let ts = base.addingTimeInterval(Double((i / 2) * 10))
+      let app = i % 3 == 0 ? "com.example.alpha" : "com.example.beta"
+      let outcome: IngestOutcome
+      if i % 4 == 0 {
+        let png = Synthetic.image(width: 24 + i, height: 16, format: .png, seed: UInt64(i + 1))
+        outcome = try store.ingest(
+          RecordingSnapshot(changeCount: i + 1, [(PasteboardTypes.png, .bytes(png))]),
+          context: CaptureContext(frontmostAppBundleID: app, now: ts)
+        )
+      } else {
+        outcome = try store.ingest(
+          RecordingSnapshot(changeCount: i + 1, [(PasteboardTypes.plainText, .text("synthetic item \(i) token-\(i % 5)"))]),
+          context: CaptureContext(frontmostAppBundleID: app, now: ts)
+        )
+      }
+      if case .stored(let id) = outcome { inserted.append(id) }
+    }
+    try store.pin(inserted[0])
+    try store.pin(inserted[1])
+    try store.pin(inserted[4])
+
+    // .all: all 24 items, strictly descending by (lastCopiedAt, id), zero duplicates.
+    let allItems = try allPages(store, filter: LibraryFilter(scope: .all), limit: 5)
+    #expect(allItems.count == 24)
+    #expect(Set(allItems.map(\.id)) == Set(inserted))
+    for pair in zip(allItems, allItems.dropFirst()) {
+      let lhs = pair.0
+      let rhs = pair.1
+      let ordered = lhs.lastCopiedAt > rhs.lastCopiedAt
+        || (lhs.lastCopiedAt == rhs.lastCopiedAt && rhs.id.rawValue.utf8.lexicographicallyPrecedes(lhs.id.rawValue.utf8))
+      #expect(ordered, "items out of descending (lastCopiedAt, id) order")
+    }
+
+    // .pinned: 3 pins across both text and images in descending order.
+    let pinned = try allPages(store, filter: LibraryFilter(scope: .pinned), limit: 2)
+    #expect(pinned.count == 3)
+    #expect(Set(pinned.map(\.id)) == Set([inserted[0], inserted[1], inserted[4]]))
+
+    // .app: exact count for com.example.alpha (indices 0, 3, 6, 9, 12, 15, 18, 21 = 8 items).
+    let alphaItems = try allPages(store, filter: LibraryFilter(scope: .app("com.example.alpha")), limit: 3)
+    #expect(alphaItems.count == 8)
+    #expect(alphaItems.allSatisfy { $0.sourceApp == "com.example.alpha" })
+  }
+
+  @Test("Library 1-char, 2-char, and 3+-char search matches across scopes, categories, and tail text")
+  func librarySearchParity() throws {
+    let (store, dir) = try freshStore()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let base = Date(timeIntervalSince1970: 1_765_410_000)
+    let longTail = String(repeating: "a", count: 1_200) + " needleTailMarker"
+    let fixtures: [(String, String, Bool)] = [
+      ("https://example.com/orbit-link", "com.example.browser", false),
+      ("git status --short", "com.example.terminal", false),
+      ("Short snippet zeta", "com.example.notes", false),
+      (longTail, "com.example.notes", true),
+    ]
+    var ids: [ItemID] = []
+    for (idx, item) in fixtures.enumerated() {
+      let out = try store.ingest(
+        RecordingSnapshot(changeCount: idx + 1, [(PasteboardTypes.plainText, .text(item.0))]),
+        context: CaptureContext(frontmostAppBundleID: item.1, now: base.addingTimeInterval(Double(idx * 5)))
+      )
+      if case .stored(let id) = out {
+        ids.append(id)
+        if item.2 { try store.pin(id) }
+      }
+    }
+
+    // 1-char preview search
+    let oneChar = try allPages(store, filter: LibraryFilter(scope: .all, query: "z"))
+    #expect(oneChar.map(\.id) == [ids[2]])
+
+    // 2-char preview search (case-folded)
+    let twoChar = try allPages(store, filter: LibraryFilter(scope: .all, query: "GI"))
+    #expect(twoChar.map(\.id) == [ids[1]])
+
+    // 3+-char search hitting tail past 1,024 chars (FTS path) in .all, .texts, .pinned, and .category(.notes)
+    for scope: LibraryScope in [.all, .texts, .pinned, .category(.notes), .app("com.example.notes")] {
+      let hits = try allPages(store, filter: LibraryFilter(scope: scope, query: "needleTailMarker"))
+      #expect(hits.map(\.id) == [ids[3]], "failed tail search in scope \(scope)")
+    }
+
+    // Zero-hit 3+-char search returns empty cleanly
+    let none = try store.libraryPage(filter: LibraryFilter(scope: .all, query: "zzzznomatch"))
+    #expect(none.items.isEmpty)
+    #expect(none.next == nil)
+
+    // Category + search filter
+    let linkHits = try allPages(store, filter: LibraryFilter(scope: .category(.links), query: "orbit"))
+    #expect(linkHits.map(\.id) == [ids[0]])
+  }
+
+  @Test("libraryStats cache reflects pins immediately and invalidates on ingest, merge, and delete")
+  func libraryStatsCacheCoherence() throws {
+    let (store, dir) = try freshStore()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let now = Date(timeIntervalSince1970: 1_765_420_000)
+    let s0 = try store.libraryStats(now: now)
+    #expect(s0.totalItems == 0)
+    #expect(s0.totalCopies == 0)
+    #expect(s0.pinnedItems == 0)
+
+    guard case .stored(let id1) = try store.ingest(
+      RecordingSnapshot(changeCount: 1, [(PasteboardTypes.plainText, .text("first clip"))]),
+      context: CaptureContext(frontmostAppBundleID: "com.example.a", now: now)
+    ),
+    case .stored(let id2) = try store.ingest(
+      RecordingSnapshot(changeCount: 2, [(PasteboardTypes.plainText, .text("second clip"))]),
+      context: CaptureContext(frontmostAppBundleID: "com.example.b", now: now.addingTimeInterval(-86_400))
+    ) else {
+      Issue.record("expected stored items")
+      return
+    }
+
+    let s1 = try store.libraryStats(now: now)
+    #expect(s1.totalItems == 2)
+    #expect(s1.todayItems == 1)
+    #expect(s1.yesterdayItems == 1)
+    #expect(s1.totalCopies == 2)
+    #expect(s1.pinnedItems == 0)
+    #expect(s1.topApps.count == 2)
+
+    // Pin does not bump panel_stats.version, yet pinnedItems must stay immediately accurate.
+    try store.pin(id1)
+    let sPinned = try store.libraryStats(now: now)
+    #expect(sPinned.pinnedItems == 1)
+    #expect(sPinned.totalCopies == 2)
+
+    // Re-copy merges and bumps numberOfCopies -> cache must invalidate.
+    _ = try store.ingest(
+      RecordingSnapshot(changeCount: 3, [(PasteboardTypes.plainText, .text("first clip"))]),
+      context: CaptureContext(frontmostAppBundleID: "com.example.a", now: now.addingTimeInterval(5))
+    )
+    let sMerged = try store.libraryStats(now: now)
+    #expect(sMerged.totalCopies == 3)
+
+    // Delete invalidates cache.
+    try store.delete(id2)
+    let sDeleted = try store.libraryStats(now: now)
+    #expect(sDeleted.totalItems == 1)
+    #expect(sDeleted.topApps.map(\.bundleID) == ["com.example.a"])
+
+    // POSIX storageBytes matches diskUsage when no orphans exist.
+    let usage = try store.diskUsage()
+    #expect(sDeleted.storageBytes == usage.totalBytes)
+  }
+
+  @Test("Batched delete(ids) commits atomically, triggers single handler, sweeps blobs, and clears FTS markers")
+  func batchedDeleteBehavior() throws {
+    let (store, dir) = try freshStore()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    final class Counter: @unchecked Sendable {
+      let lock = NSLock()
+      var commits = 0
+      var handlers = 0
+    }
+    let counter = Counter()
+    store.setSingleDeleteHandler {
+      counter.lock.withLock { counter.handlers += 1 }
+    }
+
+    let base = Date(timeIntervalSince1970: 1_765_430_000)
+    var toDelete: [ItemID] = []
+    for i in 0..<12 {
+      let payload = "batch-delete-token-\(i) " + String(repeating: "x", count: 5_000) // externalized blob > 4KB
+      let out = try store.ingest(
+        RecordingSnapshot(changeCount: i + 1, [(PasteboardTypes.plainText, .text(payload))]),
+        context: CaptureContext(frontmostAppBundleID: "com.example.app", now: base.addingTimeInterval(Double(i)))
+      )
+      if case .stored(let id) = out { toDelete.append(id) }
+    }
+    guard case .stored(let survivorID) = try store.ingest(
+      RecordingSnapshot(changeCount: 100, [(PasteboardTypes.plainText, .text("keep-survivor-token"))]),
+      context: CaptureContext(frontmostAppBundleID: "com.example.app", now: base.addingTimeInterval(100))
+    ) else {
+      Issue.record("expected survivor")
+      return
+    }
+
+    let blobsBefore = try store.diskUsage().blobFileCount
+    #expect(blobsBefore == 12)
+
+    // Pass duplicates and a non-existent ID alongside the 12 real IDs.
+    let batch = toDelete + [toDelete[0], ItemID("non-existent-id")]
+    try store.delete(batch) {
+      counter.lock.withLock { counter.commits += 1 }
+    }
+
+    #expect(counter.commits == 1)
+    #expect(counter.handlers == 1)
+    #expect(try store.isSearchRebuildPending() == true)
+    #expect(try store.diskUsage().blobFileCount == 0)
+
+    let remaining = try allPages(store, filter: LibraryFilter(scope: .all))
+    #expect(remaining.map(\.id) == [survivorID])
+
+    _ = try store.rebuildSearchIndexIfPending()
+    #expect(try store.isSearchRebuildPending() == false)
+    let deletedSearch = try store.libraryPage(filter: LibraryFilter(scope: .all, query: "batch-delete-token"))
+    #expect(deletedSearch.items.isEmpty)
+    let survivorSearch = try store.libraryPage(filter: LibraryFilter(scope: .all, query: "keep-survivor-token"))
+    #expect(survivorSearch.items.map(\.id) == [survivorID])
+
+    // Empty / all-missing batch is a no-op and fires neither callback nor handler.
+    try store.delete([]) { counter.lock.withLock { counter.commits += 1 } }
+    try store.delete([ItemID("still-missing")]) { counter.lock.withLock { counter.commits += 1 } }
+    #expect(counter.commits == 1)
+    #expect(counter.handlers == 1)
+  }
+
+  @Test("Batched exportableTexts(for:) matches exportableText(for:) across inline, blob, HTML, and file URLs")
+  func batchedExportableTextsParity() throws {
+    let (store, dir) = try freshStore()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let base = Date(timeIntervalSince1970: 1_765_440_000)
+    let largePlain = "large-export-body-" + String(repeating: "z", count: 6_000)
+    let fileURLData = Data(URL(fileURLWithPath: "/tmp/orbit-synthetic-export.txt").absoluteString.utf8)
+
+    let snapshots: [RecordingSnapshot] = [
+      RecordingSnapshot(changeCount: 1, [(PasteboardTypes.plainText, .text("inline plain text"))]),
+      RecordingSnapshot(changeCount: 2, [(PasteboardTypes.plainText, .text(largePlain))]),
+      RecordingSnapshot(changeCount: 3, [(PasteboardTypes.html, .text("<p>Hello <b>Orbit</b></p>"))]),
+      RecordingSnapshot(changeCount: 4, [(PasteboardTypes.fileURL, .bytes(fileURLData))]),
+    ]
+    var ids: [ItemID] = []
+    for (idx, snap) in snapshots.enumerated() {
+      if case .stored(let id) = try store.ingest(snap, context: CaptureContext(now: base.addingTimeInterval(Double(idx)))) {
+        ids.append(id)
+      }
+    }
+
+    let batched = try store.exportableTexts(for: ids + [ItemID("missing-id")])
+    #expect(batched.count == ids.count)
+    #expect(batched[ItemID("missing-id")] == nil)
+    for id in ids {
+      let single = try store.exportableText(for: id)
+      #expect(batched[id] == single, "mismatch for \(id)")
+    }
+  }
+}
