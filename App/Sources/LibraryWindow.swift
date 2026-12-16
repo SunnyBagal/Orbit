@@ -1352,10 +1352,10 @@ final class LibraryViewModel {
     }
     loadStats()
 
-    let message = ids.count == 1 ? "Deleted ·" : "Deleted \(ids.count) clips ·"
+    let message = ids.count == 1 ? "Deleted" : "Deleted \(ids.count) clips"
     let announcement = ids.count == 1
-      ? "Deleted · Undo. Press Command-Z or Undo to restore."
-      : "Deleted \(ids.count) clips · Undo. Press Command-Z or Undo to restore."
+      ? "Deleted. Undo. Press Command-Z or Undo to restore."
+      : "Deleted \(ids.count) clips. Undo. Press Command-Z or Undo to restore."
     showBanner(message, action: .undoDelete, isError: false, hold: nil, announcement: announcement)
 
     let hold = deleteUndoWindow
