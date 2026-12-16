@@ -6,6 +6,23 @@ One sequential pass for the owner to run every installed-app check against a sig
 
 ---
 
+## Guided One-Sitting Session (`scripts/owner-session.sh`)
+
+To run the remaining owner-only release-readiness checks in one guided sitting (signed Release build & install, preflight, `B04`/`B05`/`B08` signposts, live paste trials, `B09` copy latency, pointer-moving `B11` CPU/wakeups, and Step 5 deletion/quit checks), use [`scripts/owner-session.sh`](../scripts/owner-session.sh):
+
+```sh
+# Preview every step, exact commands, output paths, and features.json IDs without running anything:
+scripts/owner-session.sh --dry-run
+
+# Run the guided interactive session (prompts before each step; supports --only, --skip-build, --allow-battery):
+scripts/owner-session.sh
+```
+
+- **Output layout:** shape-only summaries are written to `bench/results/owner-session-<sha>-<timestamp>/` (**not** git-ignored; `bench/` is owner-protected, so review before pasting or committing). Raw `.trace`, `.xml`, and build logs are written to `bench/results/raw/owner-session-<sha>-<timestamp>/` (**git-ignored** per `.gitignore`; keep strictly local).
+- **End-of-session summary:** prints pass/fail/skip status per step and lists which `features.json` IDs (`B04`, `B05`, `B08`, `B09`, `B11`, plus optional `B06`/`B07`) each passing result can flip. Full acceptance (`A001`–`A028`), `B01` (`scripts/mem-gate.sh --mode full`), `B02`/`B12`, `B03`, `B10`, `B13`, and `D001`–`D004` remain in Steps 1, 3B–3D, 3G–3H, and 4 below.
+
+---
+
 ## Step 0 — Prepare the signed Release build (~3 min)
 
 Sources: `CLAUDE.md`, `Config/Signing.local.xcconfig.example`, `scripts/mem-gate.sh`.
@@ -186,6 +203,7 @@ Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, issue 124, PR 130.
    ```
 
    The script runs 25 hotkey cycles followed by 25 hover cycles, scrolls both panels in each cycle, and samples footprint 90 seconds after the final close. It then records only the process-wide leak count and byte total. If the B1 median is pending, omit `--b1-median-mib` to collect the absolute comparison. A nonzero leak count requires local attribution to app code before B12 can be judged.
+   - **Dec 16 memory changes (PRs 301, 316):** Panels now pack displayed rows into a contiguous `CompactRowBuffer` with lazy `PinSlotBadge`s and purge idle view pools and SQLite page cache after 60 s closed. On macOS 27, `xzone_malloc` can keep freed empty slabs resident (~33 MiB settled even when 0 Orbit panel views remain live), so record both the settled footprint and the `leaks` totals in your report.
 4. Share the summary JSON and the installed build SHA. Use a new synthetic store and a fresh launch for each repeat.
 
 ### 3D. Storage retention (`scripts/retention-check.sh`, issue 116)
@@ -222,6 +240,7 @@ Measures B09 (`B9_copy_to_visible_s` ≤ 1.0 s while active, `HIDIdleTime < 60 s
    scripts/copy-latency.sh --owner-run --store-dir "$fixture_store" > /tmp/orbit-b09.json
    ```
    The script writes 20 alternating synthetic text and PNG copies across randomized poll-phase delays, polls `<store>/orbit.sqlite?mode=ro` using shape-only metadata queries (never selecting content), and checks every sample against `bench/budgets.json`.
+   - **Dec 16 sealed polls (PR 321):** Each pasteboard poll now seals eligible non-image types off the main thread at poll time (`SealedCapture`), so rapid back-to-back copies made while the capture queue is busy are still preserved in order.
 3. **What to paste back:** the shape-only JSON in `/tmp/orbit-b09.json` and the installed build SHA. Exit status `0` means `B09.status == "within"`; `1` means over budget, missed copy, invalid HID, or incomplete; `2` means the trial could not complete.
 
 ### 3G. Scale footprint comparison (`scripts/scale-footprint.sh`, B10, issue 94)
@@ -235,6 +254,7 @@ Compares Orbit's idle `phys_footprint` at 1,000 rows vs 100,000 rows against `B1
    ```
    The script verifies signed `/Applications/Orbit.app`, seeds fresh disposable 1,000-row and 100,000-row stores via `scripts/bench-seed.sh`, launches `/Applications/Orbit.app/Contents/MacOS/Orbit` with `-OrbitBenchHooks YES -OrbitStoreDirectory` in interleaved A/B order, samples `footprint`, cleans up the scratch stores, and checks both the median delta (≤ 2.0 MiB) and the 10% single-run ceiling (≤ 2.2 MiB).
    - Optional flags: `--runs N` (default `5`; fewer than `5` reports `status: "incomplete"`), `--idle-seconds S` (default `120`; shorter reports `"incomplete"`), `--allow-battery` (recorded; never produces a passing gate verdict).
+   - **Dec 16–17 scale improvements:** PR 301 added fast-path pin/FTS search for `B07` at 100,000 rows, and Library at scale (indexed category/app queries, in-place cell reuse, warm-open prefetch, batched delete/export) keeps warm Library opens and scope switches responsive on 100k-row stores.
 3. **What to paste back (on issue 94):** the shape-only JSON in `/tmp/orbit-b10.json` and the installed build SHA. Exit status `0` means `B10.status == "within"`; `1` means over budget or incomplete; `2` means the trial could not complete.
 
 ### 3H. Image capture burst footprint (`scripts/burst-footprint.sh`, B03, issue 84)
@@ -257,11 +277,11 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 
 | Issue | Check / Requirement | Status (`covered by driver ID X` or `manual: step`) |
 |---|---|---|
-| **134** | `A024` — Menu bar items (`Settings…`, `Pause Capture` Until Resumed / 15 Min / 1 Hour, paused symbol + under-notch mark not covering open panels, pause survives relaunch, `Resume`, `Ignore Next Copy` checked & skips 1 copy, `Clear History` & `Clear All` confirmations, `Quit`) | **covered by driver ID `A024`** (Slice 3; Quit part needs clear on quit off). **manual:** accept a Clear only on a disposable synthetic store, if wanted; the driver only cancels. |
-| **134** | `A026` — Black text contrast ≥ 4.5:1 on rendered pixels of both panels | **covered by driver ID `A026`** (Slice 3; needs Screen Recording; measured in the current appearance). **manual:** repeat in the other light/dark appearance if wanted. |
+| **134** | `A024` — Menu bar items (`Settings…`, `Pause Capture` Until Resumed / 15 Min / 1 Hour, paused symbol + under-notch mark not covering open panels, pause survives relaunch, `Resume`, `Ignore Next Copy` checked & skips 1 copy, `Delete Last Hour…`, `Clear History` & `Clear All` confirmations, `About Orbit` just above `Quit` [PR 298], `Quit`) | **covered by driver ID `A024`** (Slice 3; Quit part needs clear on quit off). **manual:** accept a Clear only on a disposable synthetic store, if wanted; the driver only cancels. Also spot-check `About Orbit` above `Quit`. |
+| **134** | `A026` — Text contrast ≥ 4.5:1 on rendered pixels of both panels, plus **Frosted** theme Light/Dark plates (PRs 299, 313, 325) | **covered by driver ID `A026`** (Slice 3; needs Screen Recording; measured in the current appearance). **manual:** switch Library to **Frosted** (follows system Light/Dark) and spot-check header/embedded-Settings title plate and secondary text legibility in both Light and Dark appearances; note Library row Copy flashes a checkmark rather than a toast (PR 296) and row Copy/More buttons announce clip kind only (PR 325). |
 | **134** | `A027` — Empty states (`"No images"`, `"No text matches"`) and image placeholders while thumbnails load | **covered by driver ID `A027`** (Slice 3; empty states on a search miss). **manual:** `"No images"` in a fully empty history, on a disposable store only. |
-| **134** | `A028` — Rows and tiles deallocate when scrolled away and on close | Driver ID `A028` reports `skipped` (no outside hook in a Release build). Step 3C records process-wide leak totals. Use Instruments Allocations to inspect row and tile lifetimes locally. |
-| **127** | `A025` — Settings window & persistence across relaunch (global shortcut recorder + `⌘`/`⌃` modifier rule, app picker for ignore list, default paste mode, limits, filters, regex rules, Time Machine exclusion switch, launch-at-login / Login Items approval, clear-on-quit including pins) | **partly covered by driver ID `A025`** (Slice 3: plain-text default, both hover toggles, dwell, ignored types, regex rules; the rest checked unchanged only, so it reports `skipped`). **manual:** hotkey recorder (verify non-`⌘`/`⌃` shortcuts revert with notice), `Choose App…` app picker, limits, Time Machine switch, launch at login, and clear-on-quit (including pins) only against a disposable/synthetic store. |
+| **134** | `A028` — Rows and tiles deallocate when scrolled away and on close (`CompactRowBuffer` + lazy `PinSlotBadge` + 60 s idle view-pool purge, PRs 301, 316) | Driver ID `A028` reports `skipped` (no outside hook in a Release build). Step 3C records process-wide leak totals. Use Instruments Allocations to inspect row and tile lifetimes locally. |
+| **127** | `A025` — Settings window (standard toolbar for sections [PR 285], keyboard-reachable Hover Preview group [PR 325]) & embedded **Library → Settings** section bar (`⌘1`–`⌘5` + **Open in Window** [PRs 309, 313]) + persistence across relaunch (global shortcut recorder + `⌘`/`⌃` modifier rule, app picker for ignore list, default paste mode, limits, filters, regex rules, Time Machine exclusion switch, launch-at-login / Login Items approval, clear-on-quit including pins) | **partly covered by driver ID `A025`** (Slice 3: plain-text default, both hover toggles, dwell, ignored types, regex rules; the rest checked unchanged only, so it reports `skipped`). **manual:** standalone Settings toolbar tabs and `Library → Settings` section bar (`⌘1`–`⌘5`, **Open in Window**), hotkey recorder (verify non-`⌘`/`⌃` shortcuts revert with notice), `Choose App…` app picker, limits, Time Machine switch, launch at login, and clear-on-quit (including pins) only against a disposable/synthetic store. |
 | **127** | Independent hover toggles per screen type & configured hover dwell | Default per screen type: **covered by driver ID `A012`** (Slice 2). **manual:** toggle Open on Hover independently on notch and non-notch screens, adjust dwell time, relaunch, and verify persistence. |
 | **116** | `B13` — 1 GB storage retention on installed app (DB + WAL + blobs under budget, oldest unpinned evicted first, pins intact, zero orphan blobs, incremental vacuum shrinks DB) | Run `scripts/retention-check.sh --owner-run` in **Step 3D** and attach the JSON report. |
 | **96** | `A003` — With 3 pins, hotkey → Return pastes newest unpinned item | **covered by driver ID `A003`** (Slice 1). |
@@ -295,19 +315,21 @@ Post a short comment on each verified issue (or one combined summary referencing
 
 ---
 
-## Step 5 — Deletion and quit checks on the installed app
+## Step 5 — Deletion, Undo Toast, and Quit Checks on the Installed App
 
-Use a normal launch of the signed installed build that includes PR 277, with **test-only history and non-sensitive copies** (use a separate macOS test account if your usual history must be kept). Benchmark launches from Step 3C skip normal quit handling, so do not use them for this step. Start with Clear on Quit off, a recent unpinned test clip, a pinned test clip, and an older unpinned test clip last copied more than an hour ago. If no older test clip is available, mark that check pending rather than waiting an hour. Replenish test copies between destructive checks; restore your Clear on Quit preference afterwards.
+Run this step interactively via `scripts/owner-session.sh --only delete-quit` or directly against a normal launch of the signed installed build (includes PRs 277, 281, 306, 320, 321, and 325), with **test-only history and non-sensitive copies** (use a separate macOS test account if your usual history must be kept). Benchmark launches from Step 3C (`-OrbitBenchHooks YES`) skip normal quit handling, so do not use them for this step. Start with Clear on Quit off, a recent unpinned test clip, a pinned test clip, and an older unpinned test clip last copied more than an hour ago. If no older test clip is available, mark that check pending rather than waiting an hour. Replenish test copies between destructive checks; restore your Clear on Quit preference afterwards.
 
 | Check | Expected result |
 |---|---|
 | Menu bar → Delete Last Hour… → Cancel | Confirmation explains the last-copy window and pin preservation; cancelling changes no history. |
-| Delete Last Hour… → confirm | Unpinned clips last copied in the hour ending at confirmation disappear; pins and clips last copied before that hour remain. An older clip copied again within the hour is deleted entirely. |
-| Delete one test clip via a panel's context-menu Delete; repeat on another using `⌘⌫`, then on another via Library → context-menu Delete | Each deleted clip disappears from its view. Searching for its unique test text returns no deleted clip; repeat after a few seconds without further deletes and after relaunch. Other test clips remain. |
-| Clear History… → Cancel, then confirm with pinned and unpinned test clips present | Cancel preserves both; confirm removes unpinned history and keeps pins. |
+| Delete Last Hour… → confirm | Unpinned clips last copied in the hour ending at confirmation disappear; pins and clips last copied before that hour remain. An older clip copied again within the hour is deleted entirely. Runs in yielding chunks (PR 306) so UI stays responsive on large histories, and resumes remaining IDs across crash/relaunch (`PRAGMA user_version` bit 1). |
+| Single delete via panel context-menu Delete and via `⌘⌫` | Each deleted clip disappears immediately from its panel (PR 281). Searching for its unique test text returns no deleted clip immediately, after ~2 s idle (or within the bounded **10 s deleted-terms window** even under continuous copying, PR 306), and after relaunch. Other test clips remain. |
+| Library delete (context-menu Delete or `⌘⌫`) and 5 s Undo toast (PRs 320, 325) | Deleted clip disappears from the Library feed immediately and shows a 5-second `"Deleted"` (or `"Deleted N clips"`) toast with an **Undo** button (no dangling `·`). Clicking **Undo** or pressing `⌘Z` within 5 s restores the clip and its search visibility. Letting the 5 s window expire — or starting a second delete, panel delete, or Clear History — commits the staged delete (`pending_delete`, `PRAGMA user_version` bit 2) permanently so it stays gone from search and after relaunch. |
+| Rapid back-to-back copies while busy (sealed polls, PR 321) | Copying two or three distinct synthetic snippets rapidly in succession (even right after a delete or large copy) preserves all of them in order without losing an earlier copy. |
+| Clear History… → Cancel, then confirm with pinned and unpinned test clips present | Cancel preserves both; confirm removes unpinned history (flushing any staged Library delete) and keeps pins. |
 | Clear All… → Cancel, then confirm with both kinds present | Cancel preserves both; confirm removes history including pins. |
-| With Clear on Quit off, request a panel, keyboard-chord or Library delete and immediately Quit; repeat for each route and for a confirmed menu deletion | After relaunch, the requested deletion is complete and its test text yields no deleted clip in search. Quit waits for requested work; items outside the chosen deletion’s scope remain. |
+| With Clear on Quit off, request a panel, keyboard-chord, or Library delete (including quitting **mid-5 s Undo window**) and immediately Quit; repeat for a confirmed menu deletion | After relaunch, the requested deletion is complete (a mid-window Library undo delete commits cleanly before exit) and its test text yields no deleted clip in search. Quit waits for requested work; items outside the chosen deletion’s scope remain. |
 | Settings → “Clear all history when quitting” on; add pinned and unpinned test clips, then Quit normally and relaunch | Both kinds are gone, with no next-launch failure notice after success. |
 | Next-launch notice, if a genuine deletion/cleanup failure occurred while quitting | “History Cleanup Did Not Finish” appears once, gives only a storage category (disk full, no permission or unexpected error), and warns that history or clipboard storage may remain. Dismiss it; it does not repeat on the following launch. It contains no clipboard text, item titles, file paths, app identifiers or raw error details. No error dialog appears during termination. A Clear on Quit index-rewrite failure repaired by the final quit drain leaves no notice; other failures retain theirs. |
 
-These are expected results, not recorded passes. Do not induce disk-full or permission failures for this quick check; mark the failure-notice case untested unless it occurs naturally. Report only the installed build SHA, pass/fail/pending per row and counts, never the test text or clipboard content.
+These are expected results, not recorded passes. Do not induce disk-full or permission failures for this quick check; mark the failure-notice case untested unless it occurs naturally. Report only the installed build SHA, pass/fail/pending per row and counts (or the shape-only `delete-quit-checklist.json` from `scripts/owner-session.sh`), never the test text or clipboard content.
