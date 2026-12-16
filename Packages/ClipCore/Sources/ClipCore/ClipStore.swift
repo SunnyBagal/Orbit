@@ -3,7 +3,7 @@ import GRDB
 
 extension Settings {
   /// The app rule for one source; nil means the app is unknown.
-  func permitsCapture(from app: String?) -> Bool {
+  public func permitsCapture(from app: String?) -> Bool {
     guard let app else { return !ignoreAllAppsExceptListed }
     let listed = ignoredApps.contains(app)
     return ignoreAllAppsExceptListed ? listed : !listed
