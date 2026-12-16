@@ -389,4 +389,74 @@ struct LibraryScaleTests {
     #expect(try store.undoStagedDelete(token: token3).isEmpty)
     #expect(try allPages(store, filter: LibraryFilter(scope: .all)).map(\.id) == [anotherKept, keptSnippet])
   }
+
+  @Test("T118-F1/F6: pinned + 1/2/3+-char search parity and pending-delete exclusion on pinned and FTS queries")
+  func pinnedSearchParityAndPendingExclusion() throws {
+    let (store, dir) = try freshStore()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let now = Date(timeIntervalSince1970: 1_765_460_000)
+    func storeText(_ text: String, cc: Int, at date: Date) throws -> ItemID {
+      guard case .stored(let id) = try store.ingest(
+        RecordingSnapshot(changeCount: cc, [(PasteboardTypes.plainText, .text(text))]),
+        context: CaptureContext(frontmostAppBundleID: "com.example.pin", now: date)
+      ) else { throw ClipCoreError.notImplemented("expected stored") }
+      return id
+    }
+
+    let pinMatch = try storeText("pinned quartz alpha", cc: 1, at: now.addingTimeInterval(-30))
+    let pinOther = try storeText("pinned cobalt beta", cc: 2, at: now.addingTimeInterval(-20))
+    let unpinnedMatch = try storeText("unpinned quartz gamma", cc: 3, at: now.addingTimeInterval(-10))
+    try store.pin(pinMatch)
+    try store.pin(pinOther)
+    _ = unpinnedMatch
+
+    // Pinned scope with 1-char, 2-char, and 3+-char search must match only matching pins.
+    #expect(try allPages(store, filter: LibraryFilter(scope: .pinned, query: "q")).map(\.id) == [pinMatch])
+    #expect(try allPages(store, filter: LibraryFilter(scope: .pinned, query: "qu")).map(\.id) == [pinMatch])
+    #expect(try allPages(store, filter: LibraryFilter(scope: .pinned, query: "quartz")).map(\.id) == [pinMatch])
+    #expect(try allPages(store, filter: LibraryFilter(scope: .pinned, query: "zzzznomatch")).isEmpty)
+
+    // Stage the matching pin: excluded from pinned scope, panel search pins, and FTS search; undo restores it.
+    let token = try store.stageDelete([pinMatch])
+    #expect(try allPages(store, filter: LibraryFilter(scope: .pinned, query: "q")).isEmpty)
+    #expect(try allPages(store, filter: LibraryFilter(scope: .pinned, query: "qu")).isEmpty)
+    #expect(try allPages(store, filter: LibraryFilter(scope: .pinned, query: "quartz")).isEmpty)
+    #expect(try store.search("qu", in: .text).pins.isEmpty)
+    #expect(try store.search("quartz", in: .text).pins.isEmpty)
+
+    _ = try store.undoStagedDelete(token: token)
+    #expect(try allPages(store, filter: LibraryFilter(scope: .pinned, query: "quartz")).map(\.id) == [pinMatch])
+    #expect(try store.search("qu", in: .text).pins.map(\.id) == [pinMatch])
+    #expect(try store.search("quartz", in: .text).pins.map(\.id) == [pinMatch])
+  }
+
+  @Test("Fast code classification preserves exact prefix, prose-stopword, path, and syntax-marker rules")
+  func codeClassificationParity() {
+    let cases: [(String, LibraryCategory)] = [
+      ("git status --short", .code),
+      ("SELECT COUNT(*) FROM item", .code),
+      ("select the file from disk", .snippets),
+      ("for the record", .snippets),
+      ("for item in list", .code),
+      ("  ~/Projects/Orbit", .code),
+      ("/usr/local/bin/tool", .code),
+      ("--verbose", .code),
+      ("foo -> bar", .code),
+      ("x => x + 1", .code),
+      ("std::vector<int>", .code),
+      ("run();", .code),
+      ("plain { braced }", .code),
+      ("only { open brace", .snippets),
+      ("```swift\nlet x = 1\n```", .code),
+      ("https://example.com/path", .links),
+      ("WWW.EXAMPLE.COM/test", .links),
+      ("Hello world snippet", .snippets),
+      (String(repeating: "a", count: 120), .notes),
+      ("line one\nline two", .notes),
+    ]
+    for (title, expected) in cases {
+      #expect(LibraryCategory.classifyTextTitle(title) == expected, "title mismatch: \(title)")
+    }
+  }
 }

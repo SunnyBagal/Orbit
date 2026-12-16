@@ -91,6 +91,16 @@ public enum LibraryCategory: String, CaseIterable, Codable, Sendable, Identifiab
     "enum ", "def ", "async def ", "return ", "if ", "for ", "while ", "#!/", "```",
   ]
 
+  private static let commandPrefixesByFirstByte: [UInt8: [String]] = {
+    var table: [UInt8: [String]] = [:]
+    for prefix in commandPrefixes {
+      if let b = prefix.utf8.first {
+        table[b, default: []].append(prefix)
+      }
+    }
+    return table
+  }()
+
   private static let prosePrefixes: Set<String> = [
     "if ", "for ", "while ", "with ", "go ", "make ", "let ", "return ",
     "select ", "update ", "class ", "export ", "import ", "cd ",
@@ -99,6 +109,59 @@ public enum LibraryCategory: String, CaseIterable, Codable, Sendable, Identifiab
   private static let proseStopWords: Set<String> = [
     "a", "an", "the", "to", "you", "your", "my", "our", "this", "that", "it", "me", "is", "of", "and",
   ]
+
+  /// Single-pass UTF-8 check for code syntax markers: "```", " -> ", " => ", "::", "();", or both "{" and "}".
+  private static func containsCodeSyntaxMarker(_ text: String) -> Bool {
+    let utf8 = text.utf8
+    let count = utf8.count
+    guard count >= 2 else { return false }
+    var hasOpenBrace = false
+    var hasCloseBrace = false
+    var i = utf8.startIndex
+    let end = utf8.endIndex
+    while i < end {
+      let b = utf8[i]
+      switch b {
+      case UInt8(ascii: "{"):
+        hasOpenBrace = true
+        if hasCloseBrace { return true }
+      case UInt8(ascii: "}"):
+        hasCloseBrace = true
+        if hasOpenBrace { return true }
+      case UInt8(ascii: ":"):
+        let n1 = utf8.index(after: i)
+        if n1 < end, utf8[n1] == UInt8(ascii: ":") { return true }
+      case UInt8(ascii: "`"):
+        let n1 = utf8.index(after: i)
+        if n1 < end, utf8[n1] == UInt8(ascii: "`") {
+          let n2 = utf8.index(after: n1)
+          if n2 < end, utf8[n2] == UInt8(ascii: "`") { return true }
+        }
+      case UInt8(ascii: "("):
+        let n1 = utf8.index(after: i)
+        if n1 < end, utf8[n1] == UInt8(ascii: ")") {
+          let n2 = utf8.index(after: n1)
+          if n2 < end, utf8[n2] == UInt8(ascii: ";") { return true }
+        }
+      case UInt8(ascii: " "):
+        let n1 = utf8.index(after: i)
+        if n1 < end {
+          let b1 = utf8[n1]
+          if b1 == UInt8(ascii: "-") || b1 == UInt8(ascii: "=") {
+            let n2 = utf8.index(after: n1)
+            if n2 < end, utf8[n2] == UInt8(ascii: ">") {
+              let n3 = utf8.index(after: n2)
+              if n3 < end, utf8[n3] == UInt8(ascii: " ") { return true }
+            }
+          }
+        }
+      default:
+        break
+      }
+      i = utf8.index(after: i)
+    }
+    return false
+  }
 
   private static func isCodeOrCommand(_ text: String) -> Bool {
     guard !text.isEmpty else { return false }
@@ -113,32 +176,35 @@ public enum LibraryCategory: String, CaseIterable, Codable, Sendable, Identifiab
     while start < end, firstLineSub[start].isWhitespace { start = firstLineSub.index(after: start) }
     while end > start, firstLineSub[firstLineSub.index(before: end)].isWhitespace { end = firstLineSub.index(before: end) }
     let trimmedFirst = firstLineSub[start..<end]
-    // Longest command prefix is 16 characters ("flush privileges" / "create database ").
-    let lowerPrefix = trimmedFirst.prefix(20).lowercased()
 
-    if let hit = commandPrefixes.first(where: { lowerPrefix.hasPrefix($0) }) {
-      // "for the record" and "select the file" are prose. "SELECT COUNT(*)" and "git status" are not.
-      if prosePrefixes.contains(hit) {
-        var idx = trimmedFirst.startIndex
-        while idx < trimmedFirst.endIndex && trimmedFirst[idx] != " " { idx = trimmedFirst.index(after: idx) }
-        while idx < trimmedFirst.endIndex && trimmedFirst[idx] == " " { idx = trimmedFirst.index(after: idx) }
-        let wordStart = idx
-        while idx < trimmedFirst.endIndex && trimmedFirst[idx] != " " { idx = trimmedFirst.index(after: idx) }
-        let second = trimmedFirst[wordStart..<idx].lowercased()
-        if !proseStopWords.contains(second) { return true }
-      } else {
-        return true
+    if let firstRaw = trimmedFirst.utf8.first {
+      let firstLower = (firstRaw >= 65 && firstRaw <= 90) ? (firstRaw + 32) : firstRaw
+      if let candidates = commandPrefixesByFirstByte[firstLower] {
+        // Longest command prefix is 16 characters ("flush privileges" / "create database ").
+        let lowerPrefix = trimmedFirst.prefix(20).lowercased()
+        if let hit = candidates.first(where: { lowerPrefix.hasPrefix($0) }) {
+          // "for the record" and "select the file" are prose. "SELECT COUNT(*)" and "git status" are not.
+          if prosePrefixes.contains(hit) {
+            var idx = trimmedFirst.startIndex
+            while idx < trimmedFirst.endIndex && trimmedFirst[idx] != " " { idx = trimmedFirst.index(after: idx) }
+            while idx < trimmedFirst.endIndex && trimmedFirst[idx] == " " { idx = trimmedFirst.index(after: idx) }
+            let wordStart = idx
+            while idx < trimmedFirst.endIndex && trimmedFirst[idx] != " " { idx = trimmedFirst.index(after: idx) }
+            let second = trimmedFirst[wordStart..<idx].lowercased()
+            if !proseStopWords.contains(second) { return true }
+          } else {
+            return true
+          }
+        }
+      }
+      if firstRaw == UInt8(ascii: "~") || firstRaw == UInt8(ascii: "/") || firstRaw == UInt8(ascii: "-") {
+        if trimmedFirst.hasPrefix("~/") || trimmedFirst.hasPrefix("/Users/") || trimmedFirst.hasPrefix("/usr/")
+          || trimmedFirst.hasPrefix("/var/") || trimmedFirst.hasPrefix("--") {
+          return true
+        }
       }
     }
-    if trimmedFirst.hasPrefix("~/") || trimmedFirst.hasPrefix("/Users/") || trimmedFirst.hasPrefix("/usr/")
-      || trimmedFirst.hasPrefix("/var/") || trimmedFirst.hasPrefix("--") {
-      return true
-    }
-    if text.contains("```") || text.contains(" -> ") || text.contains(" => ")
-      || text.contains("::") || text.contains("();") || (text.contains("{") && text.contains("}")) {
-      return true
-    }
-    return false
+    return containsCodeSyntaxMarker(text)
   }
 }
 
@@ -666,48 +732,58 @@ extension ClipStore {
       )
       let rowCursor = try Row.fetchCursor(db, sql: sqlSpec.sql, arguments: sqlSpec.arguments)
 
-      var matchedRows: [Row] = []
-      matchedRows.reserveCapacity(limit + 1)
+      var matchedIDs: [String] = []
+      matchedIDs.reserveCapacity(limit + 1)
       var scanned = 0
       var lastScannedCursor: PageCursor?
       var stoppedEarly = false
 
       while let row = try rowCursor.next() {
         scanned += 1
-        let itemID: String = row["id"]
-        let lastCopiedAt: Double = row["lastCopiedAt"]
+        let itemID: String = row[0]
+        let lastCopiedAt: Double = row[1]
         lastScannedCursor = PageCursor(lastCopiedAt: Date(timeIntervalSince1970: lastCopiedAt), id: ItemID(itemID))
 
         if category == .files {
           let isFile = try Bool.fetchOne(fileCheck, arguments: [itemID, PasteboardTypes.fileURL]) ?? false
           if isFile {
-            matchedRows.append(row.copy())
-            if matchedRows.count > limit { break }
+            matchedIDs.append(itemID)
+            if matchedIDs.count > limit { break }
           }
         } else {
-          let title: String = row["title"]
+          let title: String = row[2]
           if LibraryCategory.classifyTextTitle(title) == category {
             let isFile = try Bool.fetchOne(fileCheck, arguments: [itemID, PasteboardTypes.fileURL]) ?? false
             if !isFile {
-              matchedRows.append(row.copy())
-              if matchedRows.count > limit { break }
+              matchedIDs.append(itemID)
+              if matchedIDs.count > limit { break }
             }
           }
         }
 
-        if scanned >= softScanLimit, !matchedRows.isEmpty {
+        if scanned >= softScanLimit, !matchedIDs.isEmpty {
           stoppedEarly = true
           break
         }
       }
 
-      let pageRows = Array(matchedRows.prefix(limit))
-      let typesByItem = try Self.typesByItem(db, pageRows.map { $0["id"] as String })
-      let items = pageRows.map { row in
-        ItemSummary(row: row, representationTypes: typesByItem[row["id"] as String] ?? [])
+      let pageIDs = Array(matchedIDs.prefix(limit))
+      guard !pageIDs.isEmpty else {
+        return LibraryPage(items: [], next: stoppedEarly ? lastScannedCursor : nil)
+      }
+      let placeholders = Array(repeating: "?", count: pageIDs.count).joined(separator: ", ")
+      var rowsByID: [String: Row] = [:]
+      rowsByID.reserveCapacity(pageIDs.count)
+      for row in try Row.fetchAll(db, sql: "SELECT * FROM item WHERE id IN (\(placeholders))", arguments: StatementArguments(pageIDs)) {
+        rowsByID[row["id"] as String] = row
+      }
+      let typesByItem = try Self.typesByItem(db, pageIDs)
+      let items = pageIDs.compactMap { id -> ItemSummary? in
+        guard let row = rowsByID[id] else { return nil }
+        return ItemSummary(row: row, representationTypes: typesByItem[id] ?? [])
       }
       let next: PageCursor?
-      if matchedRows.count > limit {
+      if matchedIDs.count > limit {
         next = items.last.map { PageCursor(lastCopiedAt: $0.lastCopiedAt, id: $0.id) }
       } else if stoppedEarly {
         next = lastScannedCursor
@@ -786,8 +862,10 @@ extension ClipStore {
       break
     }
 
+    // `.files` needs only `(id, lastCopiedAt)` so `item_page` serves as a covering index scan.
+    let selectCols = category == .files ? "item.id, item.lastCopiedAt" : "item.id, item.lastCopiedAt, item.title"
     let sql = """
-      SELECT item.* FROM \(from)
+      SELECT \(selectCols) FROM \(from)
       WHERE \(conditions.joined(separator: " AND "))
       ORDER BY item.lastCopiedAt DESC, item.id DESC
       """
