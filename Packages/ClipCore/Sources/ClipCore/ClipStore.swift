@@ -47,8 +47,10 @@ public final class ClipStore: @unchecked Sendable {
 
   struct LibraryAggregatesCache: Sendable {
     let signature: String
+    let totalItems: Int
     let totalCopies: Int
     let topApps: [LibraryAppBucket]
+    let appCounts: [String: Int]
     let storageBytes: Int
   }
 
@@ -56,6 +58,13 @@ public final class ClipStore: @unchecked Sendable {
     lock.withLock {
       guard let cached = cachedLibraryAggregates, cached.signature == signature else { return nil }
       return cached
+    }
+  }
+
+  func cachedAppDensity(for bundleID: String) -> (appCount: Int, totalItems: Int)? {
+    lock.withLock {
+      guard let cached = cachedLibraryAggregates else { return nil }
+      return (cached.appCounts[bundleID] ?? 0, cached.totalItems)
     }
   }
 
