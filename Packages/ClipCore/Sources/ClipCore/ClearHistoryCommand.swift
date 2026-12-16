@@ -128,8 +128,8 @@ public final class ClearHistoryDispatcher: @unchecked Sendable {
 
   private let lock = NSLock()
   private var inFlightCount = 0
-  private var activeDeliveries = 0
-  private var drainWaiters: [CheckedContinuation<Void, Never>] = []
+  private var activeWorkChunks = 0
+  private var workDrainWaiters: [CheckedContinuation<Void, Never>] = []
 
   public var isClearing: Bool {
     lock.withLock { inFlightCount > 0 }
@@ -178,7 +178,7 @@ public final class ClearHistoryDispatcher: @unchecked Sendable {
     }
     lock.withLock {
       inFlightCount += 1
-      activeDeliveries += 1
+      activeWorkChunks += 1
     }
     let customAction: (@Sendable () throws -> Void)?
     let hourEnding: Date?
@@ -268,6 +268,8 @@ public final class ClearHistoryDispatcher: @unchecked Sendable {
   }
 
   private func finish(command: ClearCommand, outcome: Outcome, failure: StorageFailure?) {
+    // Enqueue the delivery callback BEFORE releasing workDrainWaiters so `drain()`'s own
+    // `deliver` barrier always runs after this callback (even when `deliver` is suspended).
     deliver { [weak self] in
       guard let self else { return }
       self.lock.withLock { self.inFlightCount = max(0, self.inFlightCount - 1) }
@@ -279,15 +281,15 @@ public final class ClearHistoryDispatcher: @unchecked Sendable {
         self.onError(failedCommand, errorType)
       }
       self.onCompleted(outcome)
-      let waiters: [CheckedContinuation<Void, Never>] = self.lock.withLock {
-        self.activeDeliveries = max(0, self.activeDeliveries - 1)
-        guard self.activeDeliveries == 0 else { return [] }
-        let ready = self.drainWaiters
-        self.drainWaiters.removeAll()
-        return ready
-      }
-      for waiter in waiters { waiter.resume() }
     }
+    let waiters: [CheckedContinuation<Void, Never>] = lock.withLock {
+      activeWorkChunks = max(0, activeWorkChunks - 1)
+      guard activeWorkChunks == 0 else { return [] }
+      let ready = workDrainWaiters
+      workDrainWaiters.removeAll()
+      return ready
+    }
+    for waiter in waiters { waiter.resume() }
   }
 
   /// Waits for any queued off-main clear operations (including all incremental chunks) and
@@ -295,8 +297,8 @@ public final class ClearHistoryDispatcher: @unchecked Sendable {
   public func drain() async {
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       let done = lock.withLock { () -> Bool in
-        if activeDeliveries == 0 { return true }
-        drainWaiters.append(continuation)
+        if activeWorkChunks == 0 { return true }
+        workDrainWaiters.append(continuation)
         return false
       }
       if done { continuation.resume() }
