@@ -134,6 +134,66 @@ private enum LibrarySymbolCache {
   }
 }
 
+/// Bounded cache of resolved app display names and tiny 32×32 CGImage icons (at most 64 entries,
+/// <= 256 KB total) so reopening the Library skips redundant LaunchServices/IconServices lookups
+/// and avoids a second full sidebar/feed reload right after open.
+@MainActor
+private enum LibraryAppInfoCache {
+  private static var cache: [String: LibraryViewModel.AppBadgeInfo] = [:]
+
+  static func lookup(_ bundleID: String) -> LibraryViewModel.AppBadgeInfo? {
+    cache[bundleID]
+  }
+
+  static func store(_ info: LibraryViewModel.AppBadgeInfo, for bundleID: String) {
+    if cache.count >= 64, cache[bundleID] == nil {
+      cache.removeAll()
+    }
+    cache[bundleID] = info
+  }
+}
+
+/// Non-blocking handoff for a background first-page fetch launched at the start of `LibraryWindow.show`
+/// so warm SQLite reads (~0.5 ms) overlap with `NSWindow` and view-controller construction.
+final class InitialPagePrefetch: @unchecked Sendable {
+  let task: Task<LibraryPage?, Never>
+  private let holder: ResultBox
+
+  init(store: ClipStore, filter: LibraryFilter, limit: Int) {
+    let holder = ResultBox()
+    self.holder = holder
+    self.task = Task.detached(priority: .userInitiated) {
+      let page = try? store.libraryPage(filter: filter, after: nil, limit: limit)
+      holder.complete(with: page)
+      return page
+    }
+  }
+
+  private final class ResultBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var completed = false
+    private var page: LibraryPage?
+
+    func complete(with page: LibraryPage?) {
+      lock.withLock {
+        self.page = page
+        self.completed = true
+      }
+    }
+
+    func readyPage() -> LibraryPage?? {
+      lock.withLock {
+        completed ? .some(page) : nil
+      }
+    }
+  }
+
+  /// Returns `.some(page)` if the background query has already finished, or `nil` if still in flight.
+  func readyPage() -> LibraryPage?? {
+    holder.readyPage()
+  }
+}
+
 /// Shared CoreAnimation motion tokens aligned with transitions.dev + Apple / Emil craft rules.
 /// Pure GPU transform/opacity transitions only; honors macOS Reduce Motion automatically.
 @MainActor
@@ -342,11 +402,13 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     userDeletes: PendingUserDeletes? = nil,
     onDeleted: @escaping (ItemID) -> Void = { _ in }
   ) {
-    idleReleaseTask?.cancel()
-    idleReleaseTask = nil
     // Before any view reads the theme: macOS may have switched light/dark while it was closed.
     LibraryTheme.followSystemAppearance()
     if window == nil {
+      // Overlap the warm ~0.5 ms SQLite first-page read with AppKit window & view construction.
+      let prefetch = section == .library
+        ? InitialPagePrefetch(store: store, filter: LibraryFilter(scope: .all), limit: 50)
+        : nil
       let viewModel = LibraryViewModel(
         store: store,
         settings: settings,
@@ -359,11 +421,21 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
         onDeleted: onDeleted,
         deleteUndoWindow: Self.deleteUndoWindow
       )
-      let vc = OrbitLibraryViewController(model: viewModel)
       let initialSize = Self.defaultWindowSize()
+      let styleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+      let targetFrame: NSRect?
+      let contentRect: NSRect
+      if let saved = sessionPreferredFrame, let clamped = Self.clampedFrame(saved) {
+        targetFrame = clamped
+        contentRect = NSWindow.contentRect(forFrameRect: clamped, styleMask: styleMask)
+      } else {
+        targetFrame = nil
+        contentRect = NSRect(origin: .zero, size: initialSize)
+      }
+      let vc = OrbitLibraryViewController(model: viewModel, initialSize: contentRect.size)
       let window = OrbitCueWindow(
-        contentRect: NSRect(origin: .zero, size: initialSize),
-        styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+        contentRect: contentRect,
+        styleMask: styleMask,
         backing: .buffered,
         defer: false
       )
@@ -378,11 +450,14 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
       window.collectionBehavior.insert(.fullScreenPrimary)
       window.isReleasedWhenClosed = false
       window.delegate = self
+
+      // If the background first-page fetch already completed during window init, seed the model
+      // before `loadView()` -> `syncAll()` so the window renders populated rows on the first pass.
+      let adoptedPrefetch = prefetch.map { viewModel.adoptReadyInitialPage($0) } ?? false
       window.contentViewController = vc
-      if let saved = sessionPreferredFrame, let clamped = Self.clampedFrame(saved) {
-        window.setFrame(clamped, display: false)
+      if let targetFrame {
+        window.setFrame(targetFrame, display: false)
       } else {
-        window.setContentSize(initialSize)
         window.center()
       }
 
@@ -392,8 +467,12 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
       observeDesignChanges()
       if section == .settings {
         viewModel.openSettingsSection()
+        viewModel.reloadAll()
+      } else if adoptedPrefetch {
+        viewModel.finishAdoptedInitialPage()
+      } else {
+        viewModel.reloadAll(joining: prefetch)
       }
-      viewModel.reloadAll()
     } else {
       if section == .settings {
         model?.openSettingsSection()
@@ -565,6 +644,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     viewController = nil
     model = nil
     window = nil
+    CATransaction.flush()
+    malloc_zone_pressure_relief(nil, 0)
     DispatchQueue.main.async {
       CATransaction.flush()
       malloc_zone_pressure_relief(nil, 0)
@@ -922,9 +1003,32 @@ final class LibraryViewModel {
     }
   }
 
-  func reloadAll() {
+  func reloadAll(joining prefetch: InitialPagePrefetch? = nil) {
     // Load the first visible page before stats so open-to-first-rows never queues behind a cold stats scan.
-    loadFirstPage(reloadStatsAfter: true)
+    loadFirstPage(reloadStatsAfter: true, joining: prefetch)
+  }
+
+  /// Synchronously adopts an already-completed initial page before `loadView()` -> `syncAll()`.
+  /// Never blocks: returns `false` if the background fetch is still running.
+  func adoptReadyInitialPage(_ prefetch: InitialPagePrefetch) -> Bool {
+    guard let completed = prefetch.readyPage() else { return false }
+    isLoadingPage = false
+    isLoadingMore = false
+    guard let loaded = completed else { return true }
+    items = loaded.items
+    nextCursor = loaded.next
+    seedCachedAppInfos(for: loaded.items.compactMap(\.sourceApp))
+    return true
+  }
+
+  /// Schedules post-open work (selected clip preview, stats, any uncached app icons) after an
+  /// adopted initial page has already been laid out by `syncAll()`.
+  func finishAdoptedInitialPage() {
+    resolveApps(for: items.compactMap(\.sourceApp))
+    if let first = items.first {
+      selectItem(first)
+    }
+    loadStats()
   }
 
   /// A successful single delete must not depend on the next page read succeeding.
@@ -1061,7 +1165,11 @@ final class LibraryViewModel {
     }
   }
 
-  func loadFirstPage(keepingLoadedCount: Bool = false, reloadStatsAfter: Bool = false) {
+  func loadFirstPage(
+    keepingLoadedCount: Bool = false,
+    reloadStatsAfter: Bool = false,
+    joining prefetch: InitialPagePrefetch? = nil
+  ) {
     pageTask?.cancel()
     isLoadingPage = true
     isLoadingMore = false
@@ -1074,15 +1182,22 @@ final class LibraryViewModel {
     let store = self.store
     // libraryPage clamps to 200 rows; beyond that the reload keeps the first 200.
     let limit = keepingLoadedCount ? min(max(50, items.count), 200) : 50
+    // Start SQLite work immediately off-main without waiting for a MainActor task hop.
+    let fetchTask = prefetch?.task ?? Task.detached(priority: .userInitiated) {
+      try? store.libraryPage(filter: filter, after: nil, limit: limit)
+    }
     pageTask = Task { [weak self] in
-      let loaded: LibraryPage? = await Task.detached(priority: .userInitiated) {
-        try? store.libraryPage(filter: filter, after: nil, limit: limit)
-      }.value
+      let loaded: LibraryPage? = await withTaskCancellationHandler {
+        await fetchTask.value
+      } onCancel: {
+        fetchTask.cancel()
+      }
       guard !Task.isCancelled, let self else { return }
       isLoadingPage = false
       if let loaded {
         items = loaded.items
         nextCursor = loaded.next
+        seedCachedAppInfos(for: loaded.items.compactMap(\.sourceApp))
         resolveApps(for: loaded.items.compactMap(\.sourceApp))
         if let selectedID, !containsItem(selectedID) {
           self.selectedID = nil
@@ -1912,7 +2027,16 @@ final class LibraryViewModel {
     onChange?(.banner)
   }
 
+  private func seedCachedAppInfos(for bundleIDs: [String]) {
+    for bundleID in bundleIDs where !bundleID.isEmpty && appInfos[bundleID] == nil {
+      if let cached = LibraryAppInfoCache.lookup(bundleID) {
+        appInfos[bundleID] = cached
+      }
+    }
+  }
+
   private func resolveApps(for bundleIDs: [String]) {
+    seedCachedAppInfos(for: bundleIDs)
     let missing = Array(Set(bundleIDs).filter { !$0.isEmpty && appInfos[$0] == nil })
     guard !missing.isEmpty else { return }
     appLookupTask = Task { [weak self] in
@@ -1926,6 +2050,7 @@ final class LibraryViewModel {
       guard !Task.isCancelled, let self else { return }
       for (key, value) in resolved {
         appInfos[key] = value
+        LibraryAppInfoCache.store(value, for: key)
       }
       onChange?(.sidebar)
       onChange?(.feed)
@@ -3857,15 +3982,18 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private var windowObservers: [NSObjectProtocol] = []
   private weak var observedWindow: NSWindow?
 
-  init(model: LibraryViewModel) {
+  private let initialSize: NSSize
+
+  init(model: LibraryViewModel, initialSize: NSSize = LibraryWindow.defaultWindowSize()) {
     self.model = model
+    self.initialSize = initialSize
     super.init(nibName: nil, bundle: nil)
   }
 
   required init?(coder: NSCoder) { nil }
 
   override func loadView() {
-    let root = LibraryRootKeyView(frame: NSRect(origin: .zero, size: LibraryWindow.defaultWindowSize()))
+    let root = LibraryRootKeyView(frame: NSRect(origin: .zero, size: initialSize))
     root.onCommandFind = { [weak self] in
       guard let self, self.model.activeSection == .library else { return }
       self.view.window?.makeFirstResponder(self.searchField)
@@ -5888,14 +6016,18 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     backdrop.setActive(false)
     sidebarPointer.onPointer = nil
     hoverIntentTask?.cancel()
+    spinnerDelayTask?.cancel()
+    spinnerDelayTask = nil
     coldLoadingTask?.cancel()
     coldLoadingTask = nil
     staggerSeen.removeAll()
     model.onChange = nil
+    model.onUndoAnnouncement = nil
     feedTable.onHoverRow = nil
     feedTable.onContextMenuForRow = nil
     feedTable.onArrowStep = nil
     feedTable.onCopySelected = nil
+    feedTable.onDeleteSelected = nil
     feedTable.dataSource = nil
     feedTable.delegate = nil
     feedTable.enumerateAvailableRowViews { rowView, _ in
