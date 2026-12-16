@@ -4979,9 +4979,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func layoutToastOverlay() {
     guard !bannerView.isHidden else { return }
     let lw = libraryContainer.bounds.width
-    let revealW: CGFloat = bannerRevealBtn.isHidden ? 0 : max(56, ceil(bannerRevealBtn.fittingWidth))
-    let textW = min(340, ceil(bannerText.fittingSize.width) + 6)
-    let toastW = min(lw - 24, 36 + textW + (revealW > 0 ? revealW + 14 : 12))
+    let revealW: CGFloat = bannerRevealBtn.isHidden ? 0 : max(44, ceil(bannerRevealBtn.fittingWidth))
+    let textW = min(340, ceil(bannerText.fittingSize.width) + 2)
+    let toastW = min(lw - 24, 34 + textW + (revealW > 0 ? revealW + 8 : 10))
     let toastH: CGFloat = 32
     let anchorRight = max(toastW, exportViewBtn.frame.minX - 12)
     bannerView.frame = NSRect(x: max(12, anchorRight - toastW), y: 0, width: toastW, height: toastH)
@@ -4989,7 +4989,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     if revealW > 0 {
       bannerRevealBtn.frame = NSRect(x: toastW - revealW - 4, y: 4, width: revealW, height: 24)
     }
-    bannerText.frame = NSRect(x: 32, y: 7, width: max(60, toastW - 42 - (revealW > 0 ? revealW + 6 : 0)), height: 18)
+    bannerText.frame = NSRect(x: 32, y: 7, width: max(56, toastW - 38 - (revealW > 0 ? revealW + 4 : 0)), height: 18)
   }
 
   private func layoutPreviewCard() {
