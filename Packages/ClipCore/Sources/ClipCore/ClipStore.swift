@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import GRDB
 
@@ -1001,24 +1000,20 @@ public final class ClipStore: @unchecked Sendable {
       return (nil, stillNeeded)
     }
 
-    let (waiters, queueDrained): ([CheckedContinuation<URL?, Never>], Bool) = lock.withLock {
+    let waiters: [CheckedContinuation<URL?, Never>] = lock.withLock {
       inFlightThumbnail = nil
       if failed { failedThumbnails.insert(hash) }
       let pending = thumbnailWaiters.removeValue(forKey: hash) ?? []
-      let continuations = pending.compactMap { waiter -> CheckedContinuation<URL?, Never>? in
+      return pending.compactMap { waiter in
         guard !waiter.settled else { return nil }
         waiter.settled = true
         let cont = waiter.continuation
         waiter.continuation = nil
         return cont
       }
-      return (continuations, queuedThumbnails.isEmpty)
     }
     for continuation in waiters {
       continuation.resume(returning: result)
-    }
-    if queueDrained {
-      malloc_zone_pressure_relief(nil, 0)
     }
   }
 
