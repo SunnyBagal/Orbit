@@ -231,11 +231,12 @@ extension ClipStore {
     let todayEpoch = startOfToday.timeIntervalSince1970
     let yesterdayEpoch = startOfYesterday.timeIntervalSince1970
 
+    let pending = pendingDeleteSnapshot().ids
     let snapshot = try db.read { db -> (
       total: Int, text: Int, images: Int, pinned: Int,
       today: Int, yesterday: Int, copies: Int, apps: [LibraryAppBucket]
     ) in
-      let row = try Row.fetchOne(db, sql: """
+      var statsSQL = """
         SELECT
           COUNT(*) AS total,
           COALESCE(SUM(CASE WHEN panel = 'text' THEN 1 ELSE 0 END), 0) AS textCount,
@@ -245,16 +246,22 @@ extension ClipStore {
           COALESCE(SUM(CASE WHEN lastCopiedAt >= ? AND lastCopiedAt < ? THEN 1 ELSE 0 END), 0) AS yesterdayCount,
           COALESCE(SUM(numberOfCopies), 0) AS totalCopies
         FROM item
-        """, arguments: [todayEpoch, yesterdayEpoch, todayEpoch])
+        """
+      var statsArgs: StatementArguments = [todayEpoch, yesterdayEpoch, todayEpoch]
+      if let excl = Self.pendingExclusionClause(pending: pending) {
+        statsSQL += " WHERE \(excl.sql)"
+        statsArgs += excl.arguments
+      }
+      let row = try Row.fetchOne(db, sql: statsSQL, arguments: statsArgs)
 
-      let appRows = try Row.fetchAll(db, sql: """
-        SELECT sourceApp, COUNT(*) AS cnt
-        FROM item
-        WHERE sourceApp IS NOT NULL AND sourceApp <> ''
-        GROUP BY sourceApp
-        ORDER BY cnt DESC, sourceApp ASC
-        LIMIT 20
-        """)
+      var appSQL = "SELECT sourceApp, COUNT(*) AS cnt FROM item WHERE sourceApp IS NOT NULL AND sourceApp <> ''"
+      var appArgs: StatementArguments = []
+      if let excl = Self.pendingExclusionClause(pending: pending) {
+        appSQL += " AND \(excl.sql)"
+        appArgs += excl.arguments
+      }
+      appSQL += " GROUP BY sourceApp ORDER BY cnt DESC, sourceApp ASC LIMIT 20"
+      let appRows = try Row.fetchAll(db, sql: appSQL, arguments: appArgs)
       let apps = appRows.map { LibraryAppBucket(bundleID: $0["sourceApp"], count: $0["cnt"]) }
 
       return (
@@ -450,6 +457,11 @@ extension ClipStore {
     case .category:
       conditions.append("item.panel = ?")
       arguments += [Panel.text.rawValue]
+    }
+
+    if let excl = Self.pendingExclusionClause(column: "item.id", pending: pendingDeleteSnapshot().ids) {
+      conditions.append(excl.sql)
+      arguments += excl.arguments
     }
 
     if let cursor {

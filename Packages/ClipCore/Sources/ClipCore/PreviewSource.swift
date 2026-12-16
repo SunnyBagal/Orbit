@@ -26,6 +26,7 @@ extension ClipStore {
 
   /// Reads only what a preview of `id` shows; see `PreviewSource`.
   public func previewSource(_ id: ItemID) throws -> PreviewSource {
+    if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
     struct StoredRow { let type: String; let hash: String?; let inlineBytes: Int; let data: Data? }
     let (panel, rows): (Panel, [StoredRow]) = try db.read { db in
       guard let panelRaw = try String.fetchOne(db, sql: "SELECT panel FROM item WHERE id = ?", arguments: [id.rawValue])
