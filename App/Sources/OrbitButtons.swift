@@ -33,7 +33,13 @@ final class OrbitButton: NSButton {
   private var reduceMotion = false
 
   private enum Feedback { case idle, working, finishing, success }
-  private var feedback = Feedback.idle
+  private var feedback = Feedback.idle {
+    didSet {
+      if feedback != oldValue {
+        NSAccessibility.post(element: self, notification: .valueChanged)
+      }
+    }
+  }
   private var feedbackTask: Task<Void, Never>?
   private var spinnerShownAt: CFTimeInterval = 0
 

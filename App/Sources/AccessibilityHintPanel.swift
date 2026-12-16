@@ -20,7 +20,8 @@ final class AccessibilityHintController {
   }
 
   func show(message: String = AccessibilityPasteHint.message, in geometry: NotchGeometry) {
-    present(title: message, accessibilityLabel: AccessibilityPasteHint.messageAccessibilityLabel,
+    let spoken = message == AccessibilityPasteHint.message ? AccessibilityPasteHint.messageAccessibilityLabel : message
+    present(title: message, accessibilityLabel: spoken,
             footer: settingsFooter(), duration: AccessibilityPasteHint.displayDuration, in: geometry)
   }
 
@@ -81,6 +82,10 @@ final class AccessibilityHintController {
     hideTimer?.invalidate()
     hideTimer = nil
     guard generation == target, let panel else { return }
+    if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      dismiss()
+      return
+    }
     NSAnimationContext.runAnimationGroup({ context in
       context.duration = AccessibilityPasteHint.fadeOutDuration
       panel.animator().alphaValue = 0

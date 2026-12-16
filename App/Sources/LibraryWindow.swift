@@ -2503,6 +2503,10 @@ final class OrbitPillButton: NSView {
     let displayTitle = title ?? baseTitle
     applyContent(title: displayTitle, symbol: "checkmark", textColor: title != nil ? checkColor : baseTextColor, iconTint: checkColor, font: baseFont)
     OrbitMotion.animateEntrance(iconView.layer, fromScale: 0.84, fromOpacity: 0.15, duration: OrbitMotion.durationFast)
+    NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [
+      .announcement: title ?? "Copied",
+      .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+    ])
     needsLayout = true
 
     successResetTask = Task { [weak self] in
@@ -4222,6 +4226,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let restore = titleFlashTasks[key]?.original ?? button.title
     titleFlashTasks[key]?.task.cancel()
     button.title = title
+    NSAccessibility.post(element: button, notification: .announcementRequested, userInfo: [
+      .announcement: title,
+      .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+    ])
     let task = Task { [weak self, weak button] in
       try? await Task.sleep(for: .milliseconds(1_150))
       guard !Task.isCancelled, let self, let button else { return }
