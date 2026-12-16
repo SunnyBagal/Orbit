@@ -2383,12 +2383,15 @@ final class OrbitPillButton: NSView {
   /// For a button that is one choice of several (a section bar): VoiceOver reads it as a radio
   /// button with its selected state. Nil leaves an ordinary button.
   var accessibilitySelection: Bool?
+  /// Spoken instead of the title or tooltip, for an icon button whose tooltip is too short to say
+  /// what it acts on.
+  var accessibilityName: String?
 
   override func isAccessibilityElement() -> Bool { true }
   override func accessibilityRole() -> NSAccessibility.Role? { accessibilitySelection == nil ? .button : .radioButton }
   override func accessibilityValue() -> Any? { accessibilitySelection.map { $0 ? 1 : 0 } }
   override func accessibilityLabel() -> String? {
-    baseTitle.isEmpty ? (toolTip ?? baseSymbol) : baseTitle
+    accessibilityName ?? (baseTitle.isEmpty ? (toolTip ?? baseSymbol) : baseTitle)
   }
   override func isAccessibilityEnabled() -> Bool { isEnabled }
   override func accessibilityPerformPress() -> Bool {
@@ -3187,6 +3190,10 @@ private final class FeedClipCellView: NSTableCellView {
   ) {
     itemID = item.id
     isImageItem = item.panel == .images
+    // Named by what they act on, never by the clip's content (a clip may hold anything).
+    let kind = isImageItem ? "image clip" : "text clip"
+    copyBtn.accessibilityName = "Copy \(kind)"
+    moreBtn.accessibilityName = "More actions for \(kind)"
     isPinnedItem = item.isPinned
     isSelectedRow = selected
     isHoveredRow = hovered
