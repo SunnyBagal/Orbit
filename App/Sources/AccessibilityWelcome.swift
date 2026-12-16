@@ -42,6 +42,10 @@ final class AccessibilityWelcome: NSObject, NSWindowDelegate {
     let panel = makePanel()
     self.panel = panel
     present(panel)
+    NSAccessibility.post(element: panel, notification: .announcementRequested, userInfo: [
+      .announcement: Self.texts[0],
+      .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+    ])
     defaults.set(true, forKey: Self.shownKey)
   }
 
@@ -67,6 +71,7 @@ final class AccessibilityWelcome: NSObject, NSWindowDelegate {
     panel.level = .floating
     panel.hidesOnDeactivate = false
     panel.isReleasedWhenClosed = false
+    panel.autorecalculatesKeyViewLoop = true
     panel.delegate = self
 
     let labels = Self.texts.map { text in

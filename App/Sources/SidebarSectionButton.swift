@@ -81,10 +81,13 @@ final class SidebarSectionButton: NSControl {
     guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else {
       return super.keyDown(with: event)
     }
+    let rtl = userInterfaceLayoutDirection == .rightToLeft
     switch event.keyCode {
     case 49, 36, 76: onSetExpanded?(!expanded)
-    case 123: if expanded { onSetExpanded?(false) }
-    case 124: if !expanded { onSetExpanded?(true) }
+    case 123: // Left collapses in LTR, expands in RTL
+      if rtl { if !expanded { onSetExpanded?(true) } } else { if expanded { onSetExpanded?(false) } }
+    case 124: // Right expands in LTR, collapses in RTL
+      if rtl { if expanded { onSetExpanded?(false) } } else { if !expanded { onSetExpanded?(true) } }
     default: super.keyDown(with: event)
     }
   }
