@@ -569,12 +569,14 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       union: geometry.panelsRect,
       edge: .left
     )
+    left.setAccessibilityLabel("Orbit Image History")
     let right = OrbitPanel.make(
       frame: geometry.rightPanelRect,
       background: panelBackgrounds.style,
       union: geometry.panelsRect,
       edge: .right
     )
+    right.setAccessibilityLabel("Orbit Text History")
     left.acceptsMouseMovedEvents = true
     right.acceptsMouseMovedEvents = true
     leftPanel = left

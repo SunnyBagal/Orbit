@@ -211,10 +211,20 @@ final class ImageGridItem: NSCollectionViewItem {
 
   private final class TileRootView: NSView {
     var onLayout: (() -> Void)?
+    var isSelectedProvider: (() -> Bool)?
+    var onPress: (() -> Bool)?
     override func layout() {
       super.layout()
       onLayout?()
     }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .button }
+    override func isAccessibilitySelected() -> Bool { isSelectedProvider?() ?? false }
+    override func accessibilityLabel() -> String? {
+      if let label = super.accessibilityLabel(), !label.isEmpty { return label }
+      return "Image clip"
+    }
+    override func accessibilityPerformPress() -> Bool { onPress?() ?? false }
   }
 
   private let thumbnail = ThumbnailLayerView()
@@ -222,6 +232,7 @@ final class ImageGridItem: NSCollectionViewItem {
   private var lazyBadge: PinSlotBadge?
   private var currentImage: NSImage?
   private(set) var itemID: ItemID?
+  var onActivateItem: ((ItemID) -> Void)?
   var hasThumbnail: Bool { currentImage != nil }
   var isShowingPlaceholder: Bool { !placeholderLayer.isHidden }
   var thumbnailImage: NSImage? { currentImage }
@@ -244,6 +255,12 @@ final class ImageGridItem: NSCollectionViewItem {
     root.layer?.borderColor = NSColor(PanelBackgroundPalette.selectedBorder).cgColor
     root.layer?.masksToBounds = true
     root.onLayout = { [weak self] in self?.layoutSubviews() }
+    root.isSelectedProvider = { [weak self] in self?.isSelected ?? false }
+    root.onPress = { [weak self] in
+      guard let self, let id = self.itemID else { return false }
+      self.onActivateItem?(id)
+      return true
+    }
     view = root
 
     root.addSubview(thumbnail)
@@ -305,6 +322,7 @@ final class ImageGridItem: NSCollectionViewItem {
 
   override func prepareForReuse() {
     super.prepareForReuse()
+    onActivateItem = nil
     show(id: nil, title: nil)
   }
 }
@@ -379,6 +397,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     thumbnails.totalCostLimit = 20 * 1_024 * 1_024
     configureCollectionView(collectionView)
     scrollView.documentView = collectionView
+    scrollView.setAccessibilityLabel("Image history")
     scrollView.drawsBackground = false
     scrollView.hasVerticalScroller = true
     scrollView.autohidesScrollers = true
@@ -540,6 +559,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     view.isSelectable = true
     view.allowsMultipleSelection = false
     view.backgroundColors = [.clear]
+    view.setAccessibilityLabel("Image history")
     view.autoresizingMask = [.width]
     view.register(ImageGridItem.self, forItemWithIdentifier: ImageGridItem.identifier)
     view.register(ImageGridHeading.self, forItemWithIdentifier: ImageGridHeading.identifier)
@@ -637,6 +657,9 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
       return heading
     }
     let item = collectionView.makeItem(withIdentifier: ImageGridItem.identifier, for: path) as! ImageGridItem
+    item.onActivateItem = { [weak self] id in
+      self?.collectionView.onActivate?(id, [])
+    }
     item.show(id: row?.id, title: row?.title, badge: row?.id.flatMap(slots.badge(for:)))
     if !suspendedForPressure, let id = row?.id {
       item.showThumbnail(thumbnails.object(forKey: id.rawValue as NSString))

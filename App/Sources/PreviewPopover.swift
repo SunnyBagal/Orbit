@@ -466,6 +466,8 @@ final class PreviewContentController: NSViewController {
   /// rasterization (`ripc_AcquireRIPImageData`) never caches multi-MB copies per retarget.
   private final class ImageLayerView: NSView {
     override var wantsUpdateLayer: Bool { true }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .image }
     override init(frame frameRect: NSRect) {
       super.init(frame: frameRect)
       wantsLayer = true

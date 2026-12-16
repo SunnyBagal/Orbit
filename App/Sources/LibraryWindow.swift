@@ -2254,7 +2254,8 @@ private final class PreviewDetailRowView: NSView {
     self.actionName = actionName
     toolTip = tooltip
     setAccessibilityRole(action != nil ? .button : .staticText)
-    setAccessibilityLabel(actionName.map { "\(label): \(value), \($0)" } ?? "\(label): \(value)")
+    setAccessibilityLabel(actionName.map { "\(label), \($0)" } ?? label)
+    setAccessibilityValue(value)
     window?.invalidateCursorRects(for: self)
     needsLayout = true
   }
@@ -2530,6 +2531,7 @@ private final class OrbitBrandMarkView: NSView {
       imageView.image = bundled
       imageView.contentTintColor = LibraryPalette.primaryText
       imageView.imageScaling = .scaleProportionallyDown
+      imageView.setAccessibilityElement(false)
       addSubview(imageView)
     } else {
       for sub in [backRing, cutout, planet, frontRing, moon] {
@@ -3432,6 +3434,7 @@ private final class FeedClipCellView: NSTableCellView {
   private var isHoveredRow = false
   private var lastCategorySymbol: String?
   private var accessibilitySummary = ""
+  private var accessibilityContentValue = ""
 
   /// Copies the clip, then calls back if something was copied.
   var onCopy: ((@escaping @MainActor () -> Void) -> Void)?
@@ -3504,11 +3507,31 @@ private final class FeedClipCellView: NSTableCellView {
 
   required init?(coder: NSCoder) { nil }
 
-  // One VoiceOver stop per clip: title, type, app and time, with Copy as the press action.
+  // One VoiceOver stop per clip: metadata label (no clip content), preview title as value,
+  // and Copy / More actions via press and custom accessibility actions.
   override func isAccessibilityElement() -> Bool { true }
   override func accessibilityRole() -> NSAccessibility.Role? { .cell }
   override func accessibilityLabel() -> String? { accessibilitySummary }
+  override func accessibilityValue() -> Any? { accessibilityContentValue }
   override func isAccessibilitySelected() -> Bool { isSelectedRow }
+  override func accessibilityPerformPress() -> Bool {
+    guard let onCopy else { return false }
+    onCopy { [weak self] in self?.copyBtn.flashSuccess() }
+    return true
+  }
+  override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+    let kind = isImageItem ? "image clip" : "text clip"
+    return [
+      NSAccessibilityCustomAction(name: "Copy \(kind)") { [weak self] in
+        self?.accessibilityPerformPress() ?? false
+      },
+      NSAccessibilityCustomAction(name: "More actions for \(kind)") { [weak self] in
+        guard let self, let onMoreMenu = self.onMoreMenu else { return false }
+        onMoreMenu(self.moreBtn)
+        return true
+      },
+    ]
+  }
 
   func configure(
     item: ItemSummary,
@@ -3572,8 +3595,10 @@ private final class FeedClipCellView: NSTableCellView {
       categoryIcon.toolTip = category.displayName
     }
     metaLineLabel.stringValue = appName.flatMap { $0.isEmpty ? nil : $0 } ?? category.displayName
-    accessibilitySummary = [titleText, category.displayName, appName ?? "", "copied \(time)", item.isPinned ? "pinned" : ""]
+    let clipKind = isImageItem ? "Image clip" : "Text clip"
+    accessibilitySummary = [clipKind, category.displayName, appName ?? "", "copied \(time)", item.isPinned ? "pinned" : ""]
       .filter { !$0.isEmpty }.joined(separator: ", ")
+    accessibilityContentValue = titleText
 
     let showBar = selected || hovered
     if showBar {
@@ -4366,6 +4391,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     previewSpinner.style = .spinning
     previewSpinner.controlSize = .small
     previewSpinner.isDisplayedWhenStopped = false
+    previewSpinner.setAccessibilityLabel("Loading preview")
     previewCard.addSubview(previewSpinner)
 
     previewCard.addSubview(detailsDivider)
@@ -5246,7 +5272,11 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       } else {
         previewImageView.isHidden = true
         clearZoomImage()
-        startPreviewSpinnerAfterDelay()
+        if model.isLoadingDetail {
+          startPreviewSpinnerAfterDelay()
+        } else {
+          stopPreviewSpinner()
+        }
       }
     } else {
       stopPreviewSpinner()
