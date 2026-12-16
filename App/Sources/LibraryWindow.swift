@@ -307,6 +307,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     onCopy: @escaping LibraryViewModel.CopyAction,
     onStoreMutated: @escaping () -> Void,
     onOpenSettings: @escaping () -> Void = {},
+    onOpenSettingsWindow: @escaping (OrbitSettingsViewController.Tab) -> Void = { _ in },
     userDeletes: PendingUserDeletes? = nil,
     onDeleted: @escaping (ItemID) -> Void = { _ in }
   ) {
@@ -320,6 +321,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
         onCopy: onCopy,
         onStoreMutated: onStoreMutated,
         onOpenSettings: onOpenSettings,
+        onOpenSettingsWindow: onOpenSettingsWindow,
         userDeletes: userDeletes,
         onDeleted: onDeleted
       )
@@ -584,6 +586,8 @@ final class LibraryViewModel {
   private let onStoreMutated: () -> Void
   private let onDeleted: (ItemID) -> Void
   let onOpenSettings: () -> Void
+  /// "Open in Window" on the embedded Settings page: the stand-alone Settings window, at a section.
+  let onOpenSettingsWindow: (OrbitSettingsViewController.Tab) -> Void
   /// The app's record of deletes not yet ended, so a quit waits for this window's too.
   private let userDeletes: PendingUserDeletes?
 
@@ -665,6 +669,7 @@ final class LibraryViewModel {
     onCopy: @escaping LibraryViewModel.CopyAction,
     onStoreMutated: @escaping () -> Void,
     onOpenSettings: @escaping () -> Void,
+    onOpenSettingsWindow: @escaping (OrbitSettingsViewController.Tab) -> Void = { _ in },
     userDeletes: PendingUserDeletes? = nil,
     onDeleted: @escaping (ItemID) -> Void = { _ in }
   ) {
@@ -674,6 +679,7 @@ final class LibraryViewModel {
     self.onCopy = onCopy
     self.onStoreMutated = onStoreMutated
     self.onOpenSettings = onOpenSettings
+    self.onOpenSettingsWindow = onOpenSettingsWindow
     self.userDeletes = userDeletes
     self.onDeleted = onDeleted
   }
@@ -3890,6 +3896,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         let vc = OrbitSettingsViewController(settings: model.settings) { [weak self] url in
           self?.model.revealInFinder(url)
         }
+        vc.onOpenInWindow = { [weak self] tab in self?.model.onOpenSettingsWindow(tab) }
         addChild(vc)
         workspace.addSubview(vc.view)
         settingsVC = vc
