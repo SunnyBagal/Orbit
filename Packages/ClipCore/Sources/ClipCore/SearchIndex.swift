@@ -141,8 +141,9 @@ enum SearchIndex {
   }
 
   /// A single delete leaves its terms in the index until a batched rewrite. The flag is bit 0
-  /// of the database header's `user_version`, which nothing else uses (GRDB's migrator keeps
-  /// its own table): it commits and rolls back with the transaction, with no schema change.
+  /// of the database header's `user_version` (bit 0 = FTS rebuild pending, bit 1 = chunked
+  /// Delete Last Hour resume, bit 2 = staged Library undo delete; GRDB's migrator keeps its
+  /// own table): it commits and rolls back with the transaction, with no schema change.
   static func isRebuildPending(_ db: GRDB.Database) throws -> Bool {
     (try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0) & 1 == 1
   }
