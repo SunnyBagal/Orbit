@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import GRDB
 
@@ -39,8 +40,12 @@ public enum LibraryCategory: String, CaseIterable, Codable, Sendable, Identifiab
   public static func classify(_ item: ItemSummary) -> LibraryCategory {
     if item.panel == .images { return .images }
     if item.representationTypes.contains(PasteboardTypes.fileURL) { return .files }
+    return classifyTextTitle(item.title)
+  }
 
-    let trimmed = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+  /// Classifies a non-image, non-file clip from its title alone.
+  static func classifyTextTitle(_ title: String) -> LibraryCategory {
+    let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
     if isLink(trimmed) { return .links }
     if isCodeOrCommand(trimmed) { return .code }
     if trimmed.count >= 120 || trimmed.contains("\n") || trimmed.contains("\r") { return .notes }
@@ -202,9 +207,9 @@ extension ClipStore {
     let clampedLimit = max(1, min(limit, 200))
     let trimmedQuery = filter.query.trimmingCharacters(in: .whitespacesAndNewlines)
 
-    // Category filters that depend on text/title heuristics scan bounded keyset batches
-    // so even a 100,000-row store stays fast and memory-bounded.
-    if case .category(let category) = filter.scope, category != .images {
+    // Category filters that depend on text/title heuristics scan bounded keyset ranges
+    // in a single read transaction, fetching representation types only for matched rows.
+    if case .category(let category) = filter.scope, category != .images, category != .files {
       return try libraryCategoryPage(
         category: category,
         query: trimmedQuery,
@@ -233,43 +238,88 @@ extension ClipStore {
 
     let snapshot = try db.read { db -> (
       total: Int, text: Int, images: Int, pinned: Int,
-      today: Int, yesterday: Int, copies: Int, apps: [LibraryAppBucket]
+      today: Int, yesterday: Int,
+      signature: String,
+      cached: LibraryAggregatesCache?,
+      copies: Int,
+      apps: [LibraryAppBucket]
     ) in
-      let row = try Row.fetchOne(db, sql: """
+      var textCount = 0
+      var textVersion = 0
+      var imageCount = 0
+      var imageVersion = 0
+      for row in try Row.fetchAll(db, sql: "SELECT panel, itemCount, version FROM panel_stats") {
+        let panel: String = row["panel"]
+        let count: Int = row["itemCount"]
+        let version: Int = row["version"]
+        if panel == Panel.text.rawValue {
+          textCount = count
+          textVersion = version
+        } else if panel == Panel.images.rawValue {
+          imageCount = count
+          imageVersion = version
+        }
+      }
+      let total = textCount + imageCount
+
+      let pinned = try Int.fetchOne(db, sql: """
         SELECT
-          COUNT(*) AS total,
-          COALESCE(SUM(CASE WHEN panel = 'text' THEN 1 ELSE 0 END), 0) AS textCount,
-          COALESCE(SUM(CASE WHEN panel = 'images' THEN 1 ELSE 0 END), 0) AS imageCount,
-          COALESCE(SUM(CASE WHEN pinOrder IS NOT NULL THEN 1 ELSE 0 END), 0) AS pinnedCount,
-          COALESCE(SUM(CASE WHEN lastCopiedAt >= ? THEN 1 ELSE 0 END), 0) AS todayCount,
-          COALESCE(SUM(CASE WHEN lastCopiedAt >= ? AND lastCopiedAt < ? THEN 1 ELSE 0 END), 0) AS yesterdayCount,
-          COALESCE(SUM(numberOfCopies), 0) AS totalCopies
-        FROM item
-        """, arguments: [todayEpoch, yesterdayEpoch, todayEpoch])
+          (SELECT COUNT(*) FROM item INDEXED BY item_pins WHERE panel = 'text' AND pinOrder IS NOT NULL)
+          + (SELECT COUNT(*) FROM item INDEXED BY item_pins WHERE panel = 'images' AND pinOrder IS NOT NULL)
+        """) ?? 0
 
-      let appRows = try Row.fetchAll(db, sql: """
-        SELECT sourceApp, COUNT(*) AS cnt
+      let dayRow = try Row.fetchOne(db, sql: """
+        SELECT
+          (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'text' AND lastCopiedAt >= ?)
+          + (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'images' AND lastCopiedAt >= ?) AS todayCount,
+          (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'text' AND lastCopiedAt >= ? AND lastCopiedAt < ?)
+          + (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'images' AND lastCopiedAt >= ? AND lastCopiedAt < ?) AS yesterdayCount
+        """, arguments: [todayEpoch, todayEpoch, yesterdayEpoch, todayEpoch, yesterdayEpoch, todayEpoch])
+      let today: Int = dayRow?["todayCount"] ?? 0
+      let yesterday: Int = dayRow?["yesterdayCount"] ?? 0
+
+      let signature = "\(textCount):\(textVersion)|\(imageCount):\(imageVersion)"
+      if let cached = self.cachedLibraryAggregates(for: signature) {
+        return (total, textCount, imageCount, pinned, today, yesterday, signature, cached, cached.totalCopies, cached.topApps)
+      }
+
+      // Single pass over `item` computes both `totalCopies` (including nil sourceApp) and `topApps`.
+      var totalCopies = 0
+      var buckets: [LibraryAppBucket] = []
+      let appCursor = try Row.fetchCursor(db, sql: """
+        SELECT sourceApp, COUNT(*) AS cnt, COALESCE(SUM(numberOfCopies), 0) AS copies
         FROM item
-        WHERE sourceApp IS NOT NULL AND sourceApp <> ''
         GROUP BY sourceApp
-        ORDER BY cnt DESC, sourceApp ASC
-        LIMIT 20
         """)
-      let apps = appRows.map { LibraryAppBucket(bundleID: $0["sourceApp"], count: $0["cnt"]) }
-
-      return (
-        total: row?["total"] ?? 0,
-        text: row?["textCount"] ?? 0,
-        images: row?["imageCount"] ?? 0,
-        pinned: row?["pinnedCount"] ?? 0,
-        today: row?["todayCount"] ?? 0,
-        yesterday: row?["yesterdayCount"] ?? 0,
-        copies: row?["totalCopies"] ?? 0,
-        apps: apps
-      )
+      while let row = try appCursor.next() {
+        let copies: Int = row["copies"]
+        totalCopies += copies
+        if let app: String = row["sourceApp"], !app.isEmpty {
+          buckets.append(LibraryAppBucket(bundleID: app, count: row["cnt"]))
+        }
+      }
+      buckets.sort { lhs, rhs in
+        if lhs.count != rhs.count { return lhs.count > rhs.count }
+        return lhs.bundleID < rhs.bundleID
+      }
+      let topApps = Array(buckets.prefix(20))
+      return (total, textCount, imageCount, pinned, today, yesterday, signature, nil, totalCopies, topApps)
     }
 
-    let storageBytes = (try? libraryStorageBytes()) ?? 0
+    let blobBytes: Int
+    if let cached = snapshot.cached {
+      blobBytes = cached.storageBytes
+    } else {
+      blobBytes = blobs.totalBytes()
+      storeLibraryAggregates(LibraryAggregatesCache(
+        signature: snapshot.signature,
+        totalCopies: snapshot.copies,
+        topApps: snapshot.apps,
+        storageBytes: blobBytes
+      ))
+    }
+
+    let storageBytes = Self.sqliteFilesBytes(in: directory) + blobBytes
     return LibraryStats(
       totalItems: snapshot.total,
       textItems: snapshot.text,
@@ -288,12 +338,16 @@ extension ClipStore {
   /// Library reloads stats after every capture while it is open, and that check costs one
   /// read per stored file for a number the card never shows.
   func libraryStorageBytes() throws -> Int {
-    func bytes(_ file: String) -> Int {
-      let url = directory.appendingPathComponent(file)
-      return (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.intValue ?? 0
+    Self.sqliteFilesBytes(in: directory) + blobs.totalBytes()
+  }
+
+  private static func sqliteFilesBytes(in directory: URL) -> Int {
+    func fileBytes(_ name: String) -> Int {
+      var st = stat()
+      let path = directory.appendingPathComponent(name).path
+      return stat(path, &st) == 0 ? Int(st.st_size) : 0
     }
-    let usage = try blobs.usage { hashes in Array(repeating: true, count: hashes.count) }
-    return bytes("orbit.sqlite") + bytes("orbit.sqlite-wal") + usage.bytes
+    return fileBytes("orbit.sqlite") + fileBytes("orbit.sqlite-wal")
   }
 
   /// Extracts full readable plain text for exporting a saved item to a `.txt` file.
@@ -355,48 +409,150 @@ extension ClipStore {
     after cursor: PageCursor?,
     limit: Int
   ) throws -> LibraryPage {
-    var collected: [ItemSummary] = []
-    var scanCursor = cursor
-    let batchSize = max(limit * 2, 100)
-    // After `softBatchLimit` batches a partial page is returned with a cursor. An empty page
+    let filter = SearchIndex.Filter(query)
+    // After `softScanLimit` examined rows a partial page is returned with a cursor. An empty page
     // is never returned while rows remain: the Library loads the next page when its last row
     // appears, so an empty page with a cursor would strand a rare category as "no clips".
-    let softBatchLimit = 10
-    var batches = 0
+    let softScanLimit = 1_000
 
-    while true {
-      if batches >= softBatchLimit, !collected.isEmpty {
-        return LibraryPage(items: collected, next: scanCursor)
+    return try db.read { db in
+      let sqlSpec: (sql: String, arguments: StatementArguments)?
+      switch filter {
+      case .all:
+        sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: false, after: cursor)
+      case .preview:
+        sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: false, after: cursor)
+      case .fts(let phrase, _):
+        let plan = try Self.chooseLibraryFTSPlan(db, panels: [.text], sourceApp: nil, phrase: phrase)
+        switch plan {
+        case .empty:
+          sqlSpec = nil
+        case .fts:
+          sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: true, after: cursor)
+        case .itemPage:
+          sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: false, after: cursor)
+        }
       }
-      batches += 1
-      let batch = try db.read { db in
-        try fetchLibrarySQLPage(
-          db,
-          scope: .texts,
-          query: query,
-          after: scanCursor,
-          limit: batchSize
-        )
-      }
-      if batch.items.isEmpty {
-        return LibraryPage(items: collected, next: nil)
-      }
-      for (index, item) in batch.items.enumerated() {
-        let itemCursor = PageCursor(lastCopiedAt: item.lastCopiedAt, id: item.id)
-        if LibraryCategory.classify(item) == category {
-          collected.append(item)
-          if collected.count == limit {
-            let hasMore = index + 1 < batch.items.count || batch.next != nil
-            return LibraryPage(items: collected, next: hasMore ? itemCursor : nil)
+
+      guard let sqlSpec else { return LibraryPage(items: [], next: nil) }
+
+      let fileCheck = try db.cachedStatement(
+        sql: "SELECT EXISTS(SELECT 1 FROM representation WHERE itemId = ? AND type = ?)"
+      )
+      let rowCursor = try Row.fetchCursor(db, sql: sqlSpec.sql, arguments: sqlSpec.arguments)
+
+      var matchedRows: [Row] = []
+      matchedRows.reserveCapacity(limit + 1)
+      var scanned = 0
+      var lastScannedCursor: PageCursor?
+      var stoppedEarly = false
+
+      while let row = try rowCursor.next() {
+        scanned += 1
+        let itemID: String = row["id"]
+        let lastCopiedAt: Double = row["lastCopiedAt"]
+        let title: String = row["title"]
+        lastScannedCursor = PageCursor(lastCopiedAt: Date(timeIntervalSince1970: lastCopiedAt), id: ItemID(itemID))
+
+        if LibraryCategory.classifyTextTitle(title) == category {
+          let isFile = try Bool.fetchOne(fileCheck, arguments: [itemID, PasteboardTypes.fileURL]) ?? false
+          if !isFile {
+            matchedRows.append(row.copy())
+            if matchedRows.count > limit { break }
           }
         }
-        scanCursor = itemCursor
+
+        if scanned >= softScanLimit, !matchedRows.isEmpty {
+          stoppedEarly = true
+          break
+        }
       }
-      guard let nextCursor = batch.next else {
-        return LibraryPage(items: collected, next: nil)
+
+      let pageRows = Array(matchedRows.prefix(limit))
+      let typesByItem = try Self.typesByItem(db, pageRows.map { $0["id"] as String })
+      let items = pageRows.map { row in
+        ItemSummary(row: row, representationTypes: typesByItem[row["id"] as String] ?? [])
       }
-      scanCursor = nextCursor
+      let next: PageCursor?
+      if matchedRows.count > limit {
+        next = items.last.map { PageCursor(lastCopiedAt: $0.lastCopiedAt, id: $0.id) }
+      } else if stoppedEarly {
+        next = lastScannedCursor
+      } else {
+        next = nil
+      }
+      return LibraryPage(items: items, next: next)
     }
+  }
+
+  /// Builds the streaming SQL query for text-heuristic categories (`.links`, `.code`, `.notes`, `.snippets`).
+  /// Prefilters for `.links` and `.notes` are sound supersets of `LibraryCategory.classifyTextTitle`.
+  private static func categoryScanSQL(
+    category: LibraryCategory,
+    filter: SearchIndex.Filter,
+    useFTS: Bool,
+    after cursor: PageCursor?
+  ) -> (sql: String, arguments: StatementArguments) {
+    var from: String
+    var conditions: [String] = []
+    var arguments: StatementArguments = []
+
+    if useFTS, case .fts(let phrase, _) = filter {
+      from = "item_fts CROSS JOIN item_search s ON s.ftsRowid = item_fts.rowid CROSS JOIN item ON item.id = s.itemId"
+      conditions.append("item_fts MATCH ?")
+      arguments += [phrase]
+      conditions.append("item.panel = ?")
+      arguments += [Panel.text.rawValue]
+    } else {
+      switch filter {
+      case .all:
+        from = "item INDEXED BY item_page"
+      case .preview, .fts:
+        from = "item INDEXED BY item_page CROSS JOIN item_search s ON s.itemId = item.id"
+      }
+      conditions.append("item.panel = ?")
+      arguments += [Panel.text.rawValue]
+    }
+
+    if let cursor {
+      conditions.append("(item.lastCopiedAt, item.id) < (?, ?)")
+      arguments += [cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue]
+    }
+
+    if !useFTS {
+      switch filter {
+      case .all:
+        break
+      case .preview(_, let folded):
+        conditions.append("instr(s.foldedPreview, ?) > 0")
+        arguments += [folded]
+      case .fts(let phrase, let folded):
+        conditions.append(
+          "(instr(s.foldedPreview, ?) > 0 OR (length(s.foldedPreview) >= ? AND EXISTS (SELECT 1 FROM item_fts WHERE item_fts.rowid = s.ftsRowid AND item_fts MATCH ?)))"
+        )
+        arguments += [folded, SearchIndex.previewLimit, phrase]
+      }
+    }
+
+    switch category {
+    case .links:
+      conditions.append(
+        "(item.title LIKE '%http://%' OR item.title LIKE '%https://%' OR item.title LIKE '%mailto:%' OR item.title LIKE '%www.%')"
+      )
+    case .notes:
+      conditions.append(
+        "(length(item.title) >= 120 OR instr(item.title, char(10)) > 0 OR instr(item.title, char(13)) > 0)"
+      )
+    case .code, .snippets, .files, .images:
+      break
+    }
+
+    let sql = """
+      SELECT item.* FROM \(from)
+      WHERE \(conditions.joined(separator: " AND "))
+      ORDER BY item.lastCopiedAt DESC, item.id DESC
+      """
+    return (sql, arguments)
   }
 
   /// Representation types for a page of items in one query (pages hold at most 201 ids,
@@ -415,6 +571,64 @@ extension ClipStore {
     return result
   }
 
+  /// Chooses between FTS-driven join and `item_page` scan for Library queries.
+  /// Mirrors `ClipStore.chooseFTSPlan`, generalized across one or both panels and optional `sourceApp`.
+  static func chooseLibraryFTSPlan(
+    _ db: GRDB.Database,
+    panels: [Panel],
+    sourceApp: String?,
+    phrase: String,
+    probeLimit: Int = 2_000,
+    maxFTSScan: Int = 10_000
+  ) throws -> FTSSearchPlan {
+    var totalPanelCount = 0
+    for panel in panels {
+      totalPanelCount += try Int.fetchOne(
+        db, sql: "SELECT itemCount FROM panel_stats WHERE panel = ?", arguments: [panel.rawValue]
+      ) ?? 0
+    }
+    if totalPanelCount == 0 { return .empty }
+    if totalPanelCount <= probeLimit { return .itemPage }
+
+    // Unfiltered `.all` scope can count FTS hits directly without touching `item_search` or `item`.
+    if panels.count == 2 && sourceApp == nil {
+      let hits = try Int.fetchOne(
+        db,
+        sql: "SELECT COUNT(*) FROM (SELECT rowid FROM item_fts WHERE item_fts MATCH ? LIMIT ?)",
+        arguments: [phrase, probeLimit + 1]
+      ) ?? 0
+      if hits == 0 { return .empty }
+      return hits > probeLimit ? .itemPage : .fts
+    }
+
+    let allowedPanels = Set(panels.map(\.rawValue))
+    let scanLimit = min(totalPanelCount, maxFTSScan)
+    var scanned = 0
+    var scopeHits = 0
+    let cursor = try Row.fetchCursor(
+      db,
+      sql: """
+        SELECT item.panel, item.sourceApp FROM item_fts
+        CROSS JOIN item_search s ON s.ftsRowid = item_fts.rowid
+        CROSS JOIN item ON item.id = s.itemId
+        WHERE item_fts MATCH ?
+        """,
+      arguments: [phrase]
+    )
+    while let row = try cursor.next() {
+      scanned += 1
+      let panel: String = row["panel"]
+      let matchesPanel = allowedPanels.contains(panel)
+      let matchesApp = sourceApp == nil || (row["sourceApp"] as String?) == sourceApp
+      if matchesPanel && matchesApp {
+        scopeHits += 1
+        if scopeHits > probeLimit { return .itemPage }
+      }
+      if scanned > scanLimit { return .itemPage }
+    }
+    return scopeHits == 0 ? .empty : .fts
+  }
+
   private func fetchLibrarySQLPage(
     _ db: GRDB.Database,
     scope: LibraryScope,
@@ -422,52 +636,33 @@ extension ClipStore {
     after cursor: PageCursor?,
     limit: Int
   ) throws -> LibraryPage {
-    var from = "item"
-    var conditions: [String] = []
-    var arguments: StatementArguments = []
-
-    if !query.isEmpty {
-      let filter = SearchIndex.Filter(query).clauses
-      from = filter.from
-      conditions.append("(\(filter.condition))")
-      arguments += filter.arguments
-    }
+    let filter = SearchIndex.Filter(query)
+    let fetchLimit = limit + 1
+    let rows: [Row]
 
     switch scope {
-    case .all:
-      break
     case .texts:
-      conditions.append("item.panel = ?")
-      arguments += [Panel.text.rawValue]
+      rows = try fetchPanelRows(db, panel: .text, sourceApp: nil, filesOnly: false, filter: filter, after: cursor, floor: nil, limit: fetchLimit)
+
     case .images, .category(.images):
-      conditions.append("item.panel = ?")
-      arguments += [Panel.images.rawValue]
-    case .pinned:
-      conditions.append("item.pinOrder IS NOT NULL")
-    case .app(let bundleID):
-      conditions.append("item.sourceApp = ?")
-      arguments += [bundleID]
+      rows = try fetchPanelRows(db, panel: .images, sourceApp: nil, filesOnly: false, filter: filter, after: cursor, floor: nil, limit: fetchLimit)
+
+    case .category(.files):
+      rows = try fetchPanelRows(db, panel: .text, sourceApp: nil, filesOnly: true, filter: filter, after: cursor, floor: nil, limit: fetchLimit)
+
     case .category:
-      conditions.append("item.panel = ?")
-      arguments += [Panel.text.rawValue]
+      rows = try fetchPanelRows(db, panel: .text, sourceApp: nil, filesOnly: false, filter: filter, after: cursor, floor: nil, limit: fetchLimit)
+
+    case .pinned:
+      rows = try fetchPinnedRows(db, filter: filter, after: cursor, limit: fetchLimit)
+
+    case .all:
+      rows = try fetchMultiPanelRows(db, sourceApp: nil, filter: filter, after: cursor, limit: fetchLimit)
+
+    case .app(let bundleID):
+      rows = try fetchMultiPanelRows(db, sourceApp: bundleID, filter: filter, after: cursor, limit: fetchLimit)
     }
 
-    if let cursor {
-      let t = cursor.lastCopiedAt.timeIntervalSince1970
-      conditions.append("(item.lastCopiedAt < ? OR (item.lastCopiedAt = ? AND item.id < ?))")
-      arguments += [t, t, cursor.id.rawValue]
-    }
-
-    let whereClause = conditions.isEmpty ? "" : "WHERE " + conditions.joined(separator: " AND ")
-    let sql = """
-      SELECT item.* FROM \(from)
-      \(whereClause)
-      ORDER BY item.lastCopiedAt DESC, item.id DESC
-      LIMIT ?
-      """
-    arguments += [limit + 1]
-
-    let rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
     let pageRows = Array(rows.prefix(limit))
     let typesByItem = try Self.typesByItem(db, pageRows.map { $0["id"] as String })
     let items = pageRows.map { row in
@@ -475,5 +670,254 @@ extension ClipStore {
     }
     let next = rows.count > limit ? items.last.map { PageCursor(lastCopiedAt: $0.lastCopiedAt, id: $0.id) } : nil
     return LibraryPage(items: items, next: next)
+  }
+
+  /// Fetches newest-first rows across both `.text` and `.images` using `item_page` (or `item_fts`
+  /// when a 3+ char query is selective). When scanning `item_page`, the `.text` branch runs first
+  /// and bounds the `.images` branch to rows strictly newer than `.text`'s `(limit+1)`-th row so
+  /// a sparse predicate never scans the full `.images` panel unnecessarily.
+  private func fetchMultiPanelRows(
+    _ db: GRDB.Database,
+    sourceApp: String?,
+    filter: SearchIndex.Filter,
+    after cursor: PageCursor?,
+    limit: Int
+  ) throws -> [Row] {
+    if case .fts(let phrase, _) = filter {
+      let plan = try Self.chooseLibraryFTSPlan(db, panels: [.text, .images], sourceApp: sourceApp, phrase: phrase)
+      switch plan {
+      case .empty:
+        return []
+      case .fts:
+        return try fetchFTSDrivenRows(db, panel: nil, sourceApp: sourceApp, filesOnly: false, phrase: phrase, after: cursor, limit: limit)
+      case .itemPage:
+        break
+      }
+    }
+
+    let textRows = try fetchItemPageRows(
+      db, panel: .text, sourceApp: sourceApp, filesOnly: false, filter: filter, after: cursor, floor: nil, limit: limit
+    )
+    let floor: PageCursor?
+    if textRows.count >= limit, let last = textRows.last {
+      floor = PageCursor(lastCopiedAt: Date(timeIntervalSince1970: last["lastCopiedAt"]), id: ItemID(last["id"]))
+    } else {
+      floor = nil
+    }
+    let imageRows = try fetchItemPageRows(
+      db, panel: .images, sourceApp: sourceApp, filesOnly: false, filter: filter, after: cursor, floor: floor, limit: limit
+    )
+    return Self.mergeDescending(textRows, imageRows, limit: limit)
+  }
+
+  private func fetchPanelRows(
+    _ db: GRDB.Database,
+    panel: Panel,
+    sourceApp: String?,
+    filesOnly: Bool,
+    filter: SearchIndex.Filter,
+    after cursor: PageCursor?,
+    floor: PageCursor?,
+    limit: Int
+  ) throws -> [Row] {
+    if case .fts(let phrase, _) = filter {
+      let plan = try Self.chooseLibraryFTSPlan(db, panels: [panel], sourceApp: sourceApp, phrase: phrase)
+      switch plan {
+      case .empty:
+        return []
+      case .fts:
+        return try fetchFTSDrivenRows(db, panel: panel, sourceApp: sourceApp, filesOnly: filesOnly, phrase: phrase, after: cursor, limit: limit)
+      case .itemPage:
+        break
+      }
+    }
+    return try fetchItemPageRows(
+      db, panel: panel, sourceApp: sourceApp, filesOnly: filesOnly, filter: filter, after: cursor, floor: floor, limit: limit
+    )
+  }
+
+  private func fetchItemPageRows(
+    _ db: GRDB.Database,
+    panel: Panel,
+    sourceApp: String?,
+    filesOnly: Bool,
+    filter: SearchIndex.Filter,
+    after cursor: PageCursor?,
+    floor: PageCursor?,
+    limit: Int
+  ) throws -> [Row] {
+    let from: String
+    switch filter {
+    case .all:
+      from = "item INDEXED BY item_page"
+    case .preview, .fts:
+      from = "item INDEXED BY item_page CROSS JOIN item_search s ON s.itemId = item.id"
+    }
+
+    var conditions: [String] = ["item.panel = ?"]
+    var arguments: StatementArguments = [panel.rawValue]
+
+    if let cursor {
+      conditions.append("(item.lastCopiedAt, item.id) < (?, ?)")
+      arguments += [cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue]
+    }
+    if let floor {
+      conditions.append("(item.lastCopiedAt, item.id) > (?, ?)")
+      arguments += [floor.lastCopiedAt.timeIntervalSince1970, floor.id.rawValue]
+    }
+    if let sourceApp {
+      conditions.append("item.sourceApp = ?")
+      arguments += [sourceApp]
+    }
+    if filesOnly {
+      conditions.append("EXISTS (SELECT 1 FROM representation r WHERE r.itemId = item.id AND r.type = ?)")
+      arguments += [PasteboardTypes.fileURL]
+    }
+
+    switch filter {
+    case .all:
+      break
+    case .preview(_, let folded):
+      conditions.append("instr(s.foldedPreview, ?) > 0")
+      arguments += [folded]
+    case .fts(let phrase, let folded):
+      conditions.append(
+        "(instr(s.foldedPreview, ?) > 0 OR (length(s.foldedPreview) >= ? AND EXISTS (SELECT 1 FROM item_fts WHERE item_fts.rowid = s.ftsRowid AND item_fts MATCH ?)))"
+      )
+      arguments += [folded, SearchIndex.previewLimit, phrase]
+    }
+
+    let sql = """
+      SELECT item.* FROM \(from)
+      WHERE \(conditions.joined(separator: " AND "))
+      ORDER BY item.lastCopiedAt DESC, item.id DESC
+      LIMIT ?
+      """
+    arguments += [limit]
+    return try Row.fetchAll(db, sql: sql, arguments: arguments)
+  }
+
+  private func fetchFTSDrivenRows(
+    _ db: GRDB.Database,
+    panel: Panel?,
+    sourceApp: String?,
+    filesOnly: Bool,
+    phrase: String,
+    after cursor: PageCursor?,
+    limit: Int
+  ) throws -> [Row] {
+    var conditions: [String] = ["item_fts MATCH ?"]
+    var arguments: StatementArguments = [phrase]
+    if let panel {
+      conditions.append("item.panel = ?")
+      arguments += [panel.rawValue]
+    }
+    if let sourceApp {
+      conditions.append("item.sourceApp = ?")
+      arguments += [sourceApp]
+    }
+    if filesOnly {
+      conditions.append("EXISTS (SELECT 1 FROM representation r WHERE r.itemId = item.id AND r.type = ?)")
+      arguments += [PasteboardTypes.fileURL]
+    }
+    if let cursor {
+      conditions.append("(item.lastCopiedAt, item.id) < (?, ?)")
+      arguments += [cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue]
+    }
+    let sql = """
+      SELECT item.* FROM item_fts
+      CROSS JOIN item_search s ON s.ftsRowid = item_fts.rowid
+      CROSS JOIN item ON item.id = s.itemId
+      WHERE \(conditions.joined(separator: " AND "))
+      ORDER BY item.lastCopiedAt DESC, item.id DESC
+      LIMIT ?
+      """
+    arguments += [limit]
+    return try Row.fetchAll(db, sql: sql, arguments: arguments)
+  }
+
+  private func fetchPinnedRows(
+    _ db: GRDB.Database,
+    filter: SearchIndex.Filter,
+    after cursor: PageCursor?,
+    limit: Int
+  ) throws -> [Row] {
+    func fetchForPanel(_ panel: Panel) throws -> [Row] {
+      let from: String
+      switch filter {
+      case .all:
+        from = "item INDEXED BY item_pins"
+      case .preview, .fts:
+        from = "item INDEXED BY item_pins CROSS JOIN item_search s ON s.itemId = item.id"
+      }
+      var conditions: [String] = ["item.panel = ?", "item.pinOrder IS NOT NULL"]
+      var arguments: StatementArguments = [panel.rawValue]
+      if let cursor {
+        conditions.append("(item.lastCopiedAt, item.id) < (?, ?)")
+        arguments += [cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue]
+      }
+      switch filter {
+      case .all:
+        break
+      case .preview(_, let folded):
+        conditions.append("instr(s.foldedPreview, ?) > 0")
+        arguments += [folded]
+      case .fts(let phrase, let folded):
+        conditions.append(
+          "(instr(s.foldedPreview, ?) > 0 OR EXISTS (SELECT 1 FROM item_fts WHERE item_fts.rowid = s.ftsRowid AND item_fts MATCH ?))"
+        )
+        arguments += [folded, phrase]
+      }
+      let sql = """
+        SELECT item.* FROM \(from)
+        WHERE \(conditions.joined(separator: " AND "))
+        ORDER BY item.lastCopiedAt DESC, item.id DESC
+        LIMIT ?
+        """
+      arguments += [limit]
+      return try Row.fetchAll(db, sql: sql, arguments: arguments)
+    }
+
+    let textRows = try fetchForPanel(.text)
+    let imageRows = try fetchForPanel(.images)
+    return Self.mergeDescending(textRows, imageRows, limit: limit)
+  }
+
+  private static func mergeDescending(_ a: [Row], _ b: [Row], limit: Int) -> [Row] {
+    if b.isEmpty { return a.count > limit ? Array(a.prefix(limit)) : a }
+    if a.isEmpty { return b.count > limit ? Array(b.prefix(limit)) : b }
+    var result: [Row] = []
+    result.reserveCapacity(min(limit, a.count + b.count))
+    var i = 0
+    var j = 0
+    while result.count < limit && i < a.count && j < b.count {
+      let ta: Double = a[i]["lastCopiedAt"]
+      let tb: Double = b[j]["lastCopiedAt"]
+      let takeA: Bool
+      if ta != tb {
+        takeA = ta > tb
+      } else {
+        let ida: String = a[i]["id"]
+        let idb: String = b[j]["id"]
+        // SQLite TEXT BINARY collation compares raw UTF-8 bytes.
+        takeA = idb.utf8.lexicographicallyPrecedes(ida.utf8)
+      }
+      if takeA {
+        result.append(a[i])
+        i += 1
+      } else {
+        result.append(b[j])
+        j += 1
+      }
+    }
+    while result.count < limit && i < a.count {
+      result.append(a[i])
+      i += 1
+    }
+    while result.count < limit && j < b.count {
+      result.append(b[j])
+      j += 1
+    }
+    return result
   }
 }

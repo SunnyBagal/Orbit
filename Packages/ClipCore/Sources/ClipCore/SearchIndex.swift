@@ -171,7 +171,7 @@ enum SearchIndex {
   /// 1–2 characters, an FTS5 trigram phrase for 3 or more.
   enum Filter {
     case all
-    case preview(pattern: String)
+    case preview(pattern: String, folded: String)
     case fts(phrase: String, folded: String)
 
     init(_ query: String) {
@@ -183,7 +183,7 @@ enum SearchIndex {
       } else if length < 3 {
         let escaped = folded.replacingOccurrences(of: "\\", with: "\\\\")
           .replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
-        self = .preview(pattern: "%\(escaped)%")
+        self = .preview(pattern: "%\(escaped)%", folded: folded)
       } else {
         self = .fts(phrase: "\"" + folded.replacingOccurrences(of: "\"", with: "\"\"") + "\"", folded: folded)
       }
@@ -195,7 +195,7 @@ enum SearchIndex {
       switch self {
       case .all:
         return ("item", "1", [])
-      case .preview(let pattern):
+      case .preview(let pattern, _):
         return ("item CROSS JOIN item_search s ON s.itemId = item.id",
                 "s.foldedPreview LIKE ? ESCAPE '\\'", [pattern])
       case .fts(let phrase, _):
