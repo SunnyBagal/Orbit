@@ -412,6 +412,126 @@ extension ClipStore {
   public func exportableText(for id: ItemID) throws -> String {
     let summary = try summary(id)
     let reps = try representations(id)
+    return Self.extractExportableText(title: summary.title, representations: reps)
+  }
+
+  /// Batched plain-text extraction for exporting many saved items in bounded read transactions
+  /// instead of two transactions per item. Preserves `exportableText(for:)` precedence exactly
+  /// and excludes staged pending-delete items.
+  public func exportableTexts(for ids: [ItemID]) throws -> [ItemID: String] {
+    let initialPending = Set(pendingDeleteSnapshot().ids)
+    var unique: [String] = []
+    var seen: Set<String> = []
+    unique.reserveCapacity(ids.count)
+    for id in ids where !initialPending.contains(id.rawValue) && seen.insert(id.rawValue).inserted {
+      unique.append(id.rawValue)
+    }
+    guard !unique.isEmpty else { return [:] }
+
+    struct RawRep {
+      let type: String
+      let data: Data
+      let blobHash: String?
+    }
+
+    let exportTypes = [
+      PasteboardTypes.plainText,
+      PasteboardTypes.rtf,
+      PasteboardTypes.html,
+      PasteboardTypes.fileURL,
+    ]
+    let batchSize = 250
+    var result: [ItemID: String] = [:]
+    result.reserveCapacity(unique.count)
+
+    var offset = 0
+    while offset < unique.count {
+      let end = min(offset + batchSize, unique.count)
+      let slice = Array(unique[offset..<end]).filter { !isPendingDelete(ItemID($0)) }
+      offset = end
+      guard !slice.isEmpty else { continue }
+
+      let (titles, rawRepsByItem) = try db.read { db -> ([String: String], [String: [RawRep]]) in
+        let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+        let idArgs = StatementArguments(slice)
+
+        var titles: [String: String] = [:]
+        titles.reserveCapacity(slice.count)
+        let titleRows = try Row.fetchCursor(
+          db,
+          sql: "SELECT id, title FROM item WHERE id IN (\(placeholders))",
+          arguments: idArgs
+        )
+        while let row = try titleRows.next() {
+          titles[row["id"] as String] = row["title"]
+        }
+
+        var repsByItem: [String: [RawRep]] = [:]
+        repsByItem.reserveCapacity(slice.count)
+        var repArgs: [any DatabaseValueConvertible] = slice
+        repArgs.append(contentsOf: exportTypes)
+        let repRows = try Row.fetchCursor(
+          db,
+          sql: """
+            SELECT itemId, type, data, blobHash FROM representation
+            WHERE itemId IN (\(placeholders)) AND type IN (?, ?, ?, ?)
+            ORDER BY itemId, pasteboardItem, ord
+            """,
+          arguments: StatementArguments(repArgs)
+        )
+        while let row = try repRows.next() {
+          let itemID: String = row["itemId"]
+          repsByItem[itemID, default: []].append(RawRep(
+            type: row["type"],
+            data: row["data"],
+            blobHash: row["blobHash"]
+          ))
+        }
+        return (titles, repsByItem)
+      }
+
+      for id in slice {
+        guard let title = titles[id] else { continue }
+        let rawReps = rawRepsByItem[id] ?? []
+        let text: String = try autoreleasepool {
+          func resolve(_ rep: RawRep) throws -> Data {
+            if let hash = rep.blobHash { return try blobs.read(hash) }
+            return rep.data
+          }
+          if let plain = rawReps.first(where: { $0.type == PasteboardTypes.plainText }) {
+            let data = try resolve(plain)
+            if !data.isEmpty { return String(decoding: data, as: UTF8.self) }
+          }
+          if let rich = rawReps.first(where: { $0.type == PasteboardTypes.rtf }) {
+            let extracted = TextExtraction.rtf(try resolve(rich))
+            if !extracted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+              return extracted
+            }
+          }
+          if let markup = rawReps.first(where: { $0.type == PasteboardTypes.html }) {
+            let extracted = TextExtraction.html(try resolve(markup))
+            if !extracted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+              return extracted
+            }
+          }
+          let fileReps = rawReps.filter { $0.type == PasteboardTypes.fileURL }
+          if !fileReps.isEmpty {
+            let fileURLs = try fileReps.compactMap { rep -> String? in
+              URL(dataRepresentation: try resolve(rep), relativeTo: nil)?.path
+            }
+            if !fileURLs.isEmpty {
+              return fileURLs.joined(separator: "\n")
+            }
+          }
+          return title
+        }
+        result[ItemID(id)] = text
+      }
+    }
+    return result
+  }
+
+  private static func extractExportableText(title: String, representations reps: [Representation]) -> String {
     if let plain = reps.first(where: { $0.type == PasteboardTypes.plainText }), !plain.data.isEmpty {
       // Lossy decode: a stray invalid byte must not drop the whole text for the title.
       return String(decoding: plain.data, as: UTF8.self)
@@ -434,7 +554,7 @@ extension ClipStore {
     if !fileURLs.isEmpty {
       return fileURLs.joined(separator: "\n")
     }
-    return summary.title
+    return title
   }
 
   /// Loads the stored image representation bytes and canonical extension for exporting an image item.
