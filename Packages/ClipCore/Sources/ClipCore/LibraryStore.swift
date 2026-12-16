@@ -275,6 +275,9 @@ extension ClipStore {
     let todayEpoch = startOfToday.timeIntervalSince1970
     let yesterdayEpoch = startOfYesterday.timeIntervalSince1970
 
+    let pendingSnapshot = pendingDeleteSnapshot()
+    let pending = pendingSnapshot.ids
+    let pendingClause = Self.pendingExclusionClause(pending: pending)
     let snapshot = try db.read { db -> (
       total: Int, text: Int, images: Int, pinned: Int,
       today: Int, yesterday: Int,
@@ -300,25 +303,77 @@ extension ClipStore {
           imageVersion = version
         }
       }
+      if !pending.isEmpty {
+        let chunkSize = 500
+        var offset = 0
+        while offset < pending.count {
+          let end = min(offset + chunkSize, pending.count)
+          let slice = Array(pending[offset..<end])
+          offset = end
+          let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+          for row in try Row.fetchAll(
+            db,
+            sql: "SELECT panel, COUNT(*) AS cnt FROM item WHERE id IN (\(placeholders)) GROUP BY panel",
+            arguments: StatementArguments(slice)
+          ) {
+            let panel: String = row["panel"]
+            let count: Int = row["cnt"]
+            if panel == Panel.text.rawValue {
+              textCount = max(0, textCount - count)
+            } else if panel == Panel.images.rawValue {
+              imageCount = max(0, imageCount - count)
+            }
+          }
+        }
+      }
       let total = textCount + imageCount
 
-      let pinned = try Int.fetchOne(db, sql: """
-        SELECT
-          (SELECT COUNT(*) FROM item INDEXED BY item_pins WHERE panel = 'text' AND pinOrder IS NOT NULL)
-          + (SELECT COUNT(*) FROM item INDEXED BY item_pins WHERE panel = 'images' AND pinOrder IS NOT NULL)
-        """) ?? 0
+      let pinned: Int
+      if let pendingClause {
+        let pinnedArgs = pendingClause.arguments + pendingClause.arguments
+        pinned = try Int.fetchOne(db, sql: """
+          SELECT
+            (SELECT COUNT(*) FROM item INDEXED BY item_pins WHERE panel = 'text' AND pinOrder IS NOT NULL AND \(pendingClause.sql))
+            + (SELECT COUNT(*) FROM item INDEXED BY item_pins WHERE panel = 'images' AND pinOrder IS NOT NULL AND \(pendingClause.sql))
+          """, arguments: pinnedArgs) ?? 0
+      } else {
+        pinned = try Int.fetchOne(db, sql: """
+          SELECT
+            (SELECT COUNT(*) FROM item INDEXED BY item_pins WHERE panel = 'text' AND pinOrder IS NOT NULL)
+            + (SELECT COUNT(*) FROM item INDEXED BY item_pins WHERE panel = 'images' AND pinOrder IS NOT NULL)
+          """) ?? 0
+      }
 
-      let dayRow = try Row.fetchOne(db, sql: """
-        SELECT
-          (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'text' AND lastCopiedAt >= ?)
-          + (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'images' AND lastCopiedAt >= ?) AS todayCount,
-          (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'text' AND lastCopiedAt >= ? AND lastCopiedAt < ?)
-          + (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'images' AND lastCopiedAt >= ? AND lastCopiedAt < ?) AS yesterdayCount
-        """, arguments: [todayEpoch, todayEpoch, yesterdayEpoch, todayEpoch, yesterdayEpoch, todayEpoch])
+      let dayRow: Row?
+      if let pendingClause {
+        var dayArgs: StatementArguments = [todayEpoch]
+        dayArgs += pendingClause.arguments
+        dayArgs += [todayEpoch]
+        dayArgs += pendingClause.arguments
+        dayArgs += [yesterdayEpoch, todayEpoch]
+        dayArgs += pendingClause.arguments
+        dayArgs += [yesterdayEpoch, todayEpoch]
+        dayArgs += pendingClause.arguments
+        dayRow = try Row.fetchOne(db, sql: """
+          SELECT
+            (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'text' AND lastCopiedAt >= ? AND \(pendingClause.sql))
+            + (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'images' AND lastCopiedAt >= ? AND \(pendingClause.sql)) AS todayCount,
+            (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'text' AND lastCopiedAt >= ? AND lastCopiedAt < ? AND \(pendingClause.sql))
+            + (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'images' AND lastCopiedAt >= ? AND lastCopiedAt < ? AND \(pendingClause.sql)) AS yesterdayCount
+          """, arguments: dayArgs)
+      } else {
+        dayRow = try Row.fetchOne(db, sql: """
+          SELECT
+            (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'text' AND lastCopiedAt >= ?)
+            + (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'images' AND lastCopiedAt >= ?) AS todayCount,
+            (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'text' AND lastCopiedAt >= ? AND lastCopiedAt < ?)
+            + (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'images' AND lastCopiedAt >= ? AND lastCopiedAt < ?) AS yesterdayCount
+          """, arguments: [todayEpoch, todayEpoch, yesterdayEpoch, todayEpoch, yesterdayEpoch, todayEpoch])
+      }
       let today: Int = dayRow?["todayCount"] ?? 0
       let yesterday: Int = dayRow?["yesterdayCount"] ?? 0
 
-      let signature = "\(textCount):\(textVersion)|\(imageCount):\(imageVersion)"
+      let signature = "\(textCount):\(textVersion)|\(imageCount):\(imageVersion)|p:\(pendingSnapshot.version)"
       if let cached = self.cachedLibraryAggregates(for: signature) {
         return (total, textCount, imageCount, pinned, today, yesterday, signature, cached, cached.totalCopies, cached.topApps, cached.appCounts)
       }
@@ -327,11 +382,14 @@ extension ClipStore {
       var totalCopies = 0
       var buckets: [LibraryAppBucket] = []
       var appCounts: [String: Int] = [:]
-      let appCursor = try Row.fetchCursor(db, sql: """
-        SELECT sourceApp, COUNT(*) AS cnt, COALESCE(SUM(numberOfCopies), 0) AS copies
-        FROM item
-        GROUP BY sourceApp
-        """)
+      var appSQL = "SELECT sourceApp, COUNT(*) AS cnt, COALESCE(SUM(numberOfCopies), 0) AS copies FROM item"
+      var appArgs: StatementArguments = []
+      if let pendingClause {
+        appSQL += " WHERE \(pendingClause.sql)"
+        appArgs += pendingClause.arguments
+      }
+      appSQL += " GROUP BY sourceApp"
+      let appCursor = try Row.fetchCursor(db, sql: appSQL, arguments: appArgs)
       while let row = try appCursor.next() {
         let copies: Int = row["copies"]
         totalCopies += copies
@@ -403,12 +461,14 @@ extension ClipStore {
   }
 
   /// Batched plain-text extraction for exporting many saved items in bounded read transactions
-  /// instead of two transactions per item. Preserves `exportableText(for:)` precedence exactly.
+  /// instead of two transactions per item. Preserves `exportableText(for:)` precedence exactly
+  /// and excludes staged pending-delete items.
   public func exportableTexts(for ids: [ItemID]) throws -> [ItemID: String] {
+    let initialPending = Set(pendingDeleteSnapshot().ids)
     var unique: [String] = []
     var seen: Set<String> = []
     unique.reserveCapacity(ids.count)
-    for id in ids where seen.insert(id.rawValue).inserted {
+    for id in ids where !initialPending.contains(id.rawValue) && seen.insert(id.rawValue).inserted {
       unique.append(id.rawValue)
     }
     guard !unique.isEmpty else { return [:] }
@@ -432,8 +492,9 @@ extension ClipStore {
     var offset = 0
     while offset < unique.count {
       let end = min(offset + batchSize, unique.count)
-      let slice = Array(unique[offset..<end])
+      let slice = Array(unique[offset..<end]).filter { !isPendingDelete(ItemID($0)) }
       offset = end
+      guard !slice.isEmpty else { continue }
 
       let (titles, rawRepsByItem) = try db.read { db -> ([String: String], [String: [RawRep]]) in
         let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
@@ -572,6 +633,7 @@ extension ClipStore {
     limit: Int
   ) throws -> LibraryPage {
     let filter = SearchIndex.Filter(query)
+    let pendingClause = Self.pendingExclusionClause(column: "item.id", pending: pendingDeleteSnapshot().ids)
     // After `softScanLimit` examined rows a partial page is returned with a cursor. An empty page
     // is never returned while rows remain: the Library loads the next page when its last row
     // appears, so an empty page with a cursor would strand a rare category as "no clips".
@@ -581,18 +643,18 @@ extension ClipStore {
       let sqlSpec: (sql: String, arguments: StatementArguments)?
       switch filter {
       case .all:
-        sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: false, after: cursor)
+        sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: false, pendingClause: pendingClause, after: cursor)
       case .preview:
-        sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: false, after: cursor)
+        sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: false, pendingClause: pendingClause, after: cursor)
       case .fts(let phrase, _):
         let plan = try Self.chooseLibraryFTSPlan(db, panels: [.text], sourceApp: nil, phrase: phrase)
         switch plan {
         case .empty:
           sqlSpec = nil
         case .fts:
-          sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: true, after: cursor)
+          sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: true, pendingClause: pendingClause, after: cursor)
         case .itemPage:
-          sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: false, after: cursor)
+          sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: false, pendingClause: pendingClause, after: cursor)
         }
       }
 
@@ -661,6 +723,7 @@ extension ClipStore {
     category: LibraryCategory,
     filter: SearchIndex.Filter,
     useFTS: Bool,
+    pendingClause: (sql: String, arguments: StatementArguments)?,
     after cursor: PageCursor?
   ) -> (sql: String, arguments: StatementArguments) {
     var from: String
@@ -682,6 +745,11 @@ extension ClipStore {
       }
       conditions.append("item.panel = ?")
       arguments += [Panel.text.rawValue]
+    }
+
+    if let pendingClause {
+      conditions.append(pendingClause.sql)
+      arguments += pendingClause.arguments
     }
 
     if let cursor {
@@ -807,30 +875,31 @@ extension ClipStore {
     limit: Int
   ) throws -> LibraryPage {
     let filter = SearchIndex.Filter(query)
+    let pendingClause = Self.pendingExclusionClause(column: "item.id", pending: pendingDeleteSnapshot().ids)
     let fetchLimit = limit + 1
     let rows: [Row]
 
     switch scope {
     case .texts:
-      rows = try fetchPanelRows(db, panel: .text, sourceApp: nil, filesOnly: false, filter: filter, after: cursor, floor: nil, limit: fetchLimit)
+      rows = try fetchPanelRows(db, panel: .text, sourceApp: nil, filesOnly: false, filter: filter, pendingClause: pendingClause, after: cursor, floor: nil, limit: fetchLimit)
 
     case .images, .category(.images):
-      rows = try fetchPanelRows(db, panel: .images, sourceApp: nil, filesOnly: false, filter: filter, after: cursor, floor: nil, limit: fetchLimit)
+      rows = try fetchPanelRows(db, panel: .images, sourceApp: nil, filesOnly: false, filter: filter, pendingClause: pendingClause, after: cursor, floor: nil, limit: fetchLimit)
 
     case .category(.files):
-      rows = try fetchPanelRows(db, panel: .text, sourceApp: nil, filesOnly: true, filter: filter, after: cursor, floor: nil, limit: fetchLimit)
+      rows = try fetchPanelRows(db, panel: .text, sourceApp: nil, filesOnly: true, filter: filter, pendingClause: pendingClause, after: cursor, floor: nil, limit: fetchLimit)
 
     case .category:
-      rows = try fetchPanelRows(db, panel: .text, sourceApp: nil, filesOnly: false, filter: filter, after: cursor, floor: nil, limit: fetchLimit)
+      rows = try fetchPanelRows(db, panel: .text, sourceApp: nil, filesOnly: false, filter: filter, pendingClause: pendingClause, after: cursor, floor: nil, limit: fetchLimit)
 
     case .pinned:
-      rows = try fetchPinnedRows(db, filter: filter, after: cursor, limit: fetchLimit)
+      rows = try fetchPinnedRows(db, filter: filter, pendingClause: pendingClause, after: cursor, limit: fetchLimit)
 
     case .all:
-      rows = try fetchMultiPanelRows(db, sourceApp: nil, filter: filter, after: cursor, limit: fetchLimit)
+      rows = try fetchMultiPanelRows(db, sourceApp: nil, filter: filter, pendingClause: pendingClause, after: cursor, limit: fetchLimit)
 
     case .app(let bundleID):
-      rows = try fetchMultiPanelRows(db, sourceApp: bundleID, filter: filter, after: cursor, limit: fetchLimit)
+      rows = try fetchMultiPanelRows(db, sourceApp: bundleID, filter: filter, pendingClause: pendingClause, after: cursor, limit: fetchLimit)
     }
 
     let pageRows = Array(rows.prefix(limit))
@@ -850,6 +919,7 @@ extension ClipStore {
     _ db: GRDB.Database,
     sourceApp: String?,
     filter: SearchIndex.Filter,
+    pendingClause: (sql: String, arguments: StatementArguments)?,
     after cursor: PageCursor?,
     limit: Int
   ) throws -> [Row] {
@@ -859,7 +929,7 @@ extension ClipStore {
       case .empty:
         return []
       case .fts:
-        return try fetchFTSDrivenRows(db, panel: nil, sourceApp: sourceApp, filesOnly: false, phrase: phrase, after: cursor, limit: limit)
+        return try fetchFTSDrivenRows(db, panel: nil, sourceApp: sourceApp, filesOnly: false, phrase: phrase, pendingClause: pendingClause, after: cursor, limit: limit)
       case .itemPage:
         break
       }
@@ -871,6 +941,10 @@ extension ClipStore {
        density.totalItems >= 10_000, density.appCount < max(1_000, density.totalItems / 100) {
       var conditions = ["item.sourceApp = ?"]
       var arguments: StatementArguments = [sourceApp]
+      if let pendingClause {
+        conditions.append(pendingClause.sql)
+        arguments += pendingClause.arguments
+      }
       if let cursor {
         conditions.append("(item.lastCopiedAt, item.id) < (?, ?)")
         arguments += [cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue]
@@ -886,7 +960,7 @@ extension ClipStore {
     }
 
     let textRows = try fetchItemPageRows(
-      db, panel: .text, sourceApp: sourceApp, filesOnly: false, filter: filter, after: cursor, floor: nil, limit: limit
+      db, panel: .text, sourceApp: sourceApp, filesOnly: false, filter: filter, pendingClause: pendingClause, after: cursor, floor: nil, limit: limit
     )
     let floor: PageCursor?
     if textRows.count >= limit, let last = textRows.last {
@@ -895,7 +969,7 @@ extension ClipStore {
       floor = nil
     }
     let imageRows = try fetchItemPageRows(
-      db, panel: .images, sourceApp: sourceApp, filesOnly: false, filter: filter, after: cursor, floor: floor, limit: limit
+      db, panel: .images, sourceApp: sourceApp, filesOnly: false, filter: filter, pendingClause: pendingClause, after: cursor, floor: floor, limit: limit
     )
     return Self.mergeDescending(textRows, imageRows, limit: limit)
   }
@@ -906,6 +980,7 @@ extension ClipStore {
     sourceApp: String?,
     filesOnly: Bool,
     filter: SearchIndex.Filter,
+    pendingClause: (sql: String, arguments: StatementArguments)?,
     after cursor: PageCursor?,
     floor: PageCursor?,
     limit: Int
@@ -916,13 +991,13 @@ extension ClipStore {
       case .empty:
         return []
       case .fts:
-        return try fetchFTSDrivenRows(db, panel: panel, sourceApp: sourceApp, filesOnly: filesOnly, phrase: phrase, after: cursor, limit: limit)
+        return try fetchFTSDrivenRows(db, panel: panel, sourceApp: sourceApp, filesOnly: filesOnly, phrase: phrase, pendingClause: pendingClause, after: cursor, limit: limit)
       case .itemPage:
         break
       }
     }
     return try fetchItemPageRows(
-      db, panel: panel, sourceApp: sourceApp, filesOnly: filesOnly, filter: filter, after: cursor, floor: floor, limit: limit
+      db, panel: panel, sourceApp: sourceApp, filesOnly: filesOnly, filter: filter, pendingClause: pendingClause, after: cursor, floor: floor, limit: limit
     )
   }
 
@@ -932,6 +1007,7 @@ extension ClipStore {
     sourceApp: String?,
     filesOnly: Bool,
     filter: SearchIndex.Filter,
+    pendingClause: (sql: String, arguments: StatementArguments)?,
     after cursor: PageCursor?,
     floor: PageCursor?,
     limit: Int
@@ -947,6 +1023,10 @@ extension ClipStore {
     var conditions: [String] = ["item.panel = ?"]
     var arguments: StatementArguments = [panel.rawValue]
 
+    if let pendingClause {
+      conditions.append(pendingClause.sql)
+      arguments += pendingClause.arguments
+    }
     if let cursor {
       conditions.append("(item.lastCopiedAt, item.id) < (?, ?)")
       arguments += [cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue]
@@ -993,6 +1073,7 @@ extension ClipStore {
     sourceApp: String?,
     filesOnly: Bool,
     phrase: String,
+    pendingClause: (sql: String, arguments: StatementArguments)?,
     after cursor: PageCursor?,
     limit: Int
   ) throws -> [Row] {
@@ -1009,6 +1090,10 @@ extension ClipStore {
     if filesOnly {
       conditions.append("EXISTS (SELECT 1 FROM representation r WHERE r.itemId = item.id AND r.type = ?)")
       arguments += [PasteboardTypes.fileURL]
+    }
+    if let pendingClause {
+      conditions.append(pendingClause.sql)
+      arguments += pendingClause.arguments
     }
     if let cursor {
       conditions.append("(item.lastCopiedAt, item.id) < (?, ?)")
@@ -1029,6 +1114,7 @@ extension ClipStore {
   private func fetchPinnedRows(
     _ db: GRDB.Database,
     filter: SearchIndex.Filter,
+    pendingClause: (sql: String, arguments: StatementArguments)?,
     after cursor: PageCursor?,
     limit: Int
   ) throws -> [Row] {
@@ -1042,6 +1128,10 @@ extension ClipStore {
       }
       var conditions: [String] = ["item.panel = ?", "item.pinOrder IS NOT NULL"]
       var arguments: StatementArguments = [panel.rawValue]
+      if let pendingClause {
+        conditions.append(pendingClause.sql)
+        arguments += pendingClause.arguments
+      }
       if let cursor {
         conditions.append("(item.lastCopiedAt, item.id) < (?, ?)")
         arguments += [cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue]
