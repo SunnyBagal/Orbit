@@ -375,7 +375,8 @@ enum HistoryOrderingAppProbe {
       i.copy(body(z))
       i.hook.release()
       checks.require(await i.settle(), "not-settled")
-      checks.require(i.captureSaves == 1, "stale-capture-saved")
+      // x is sealed at its poll, so it is saved and then removed by the Clear History; z is saved after it.
+      checks.require(i.captureSaves == 2, "sealed-copy-saved-then-cleared")
       checks.require(i.refreshed == [.clearHistory], "not-dispatched-once")
     }
 
