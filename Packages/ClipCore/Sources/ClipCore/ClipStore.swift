@@ -1270,22 +1270,23 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Cancels a staged delete batch during its undo window, restoring exact original rows
   /// (position, pinOrder, panel, representations, FTS) with zero content copying.
+  /// Clears `pending_delete` and bit 2 inside one write transaction BEFORE dropping the
+  /// in-memory token, so a write failure never leaves memory and disk inconsistent and a
+  /// quit/kill right after Undo returns never re-deletes the restored rows on launch.
   /// Returns the item IDs that were still present and restored (empty if already committed).
   @discardableResult
   public func undoStagedDelete(token: Int) throws -> [ItemID] {
-    let removedIDs: [String] = lock.withLock {
-      guard let ids = pendingDeleteTokens.removeValue(forKey: token) else { return [] }
-      pendingDeleteVersion &+= 1
-      return Array(ids)
-    }
-    guard !removedIDs.isEmpty else { return [] }
-    return try db.write { db in
-      let stillStagedElsewhere = lock.withLock { () -> Set<String> in
+    let restored: [ItemID] = try db.write { db in
+      let (tokenIDs, stillStagedElsewhere): ([String], Set<String>) = lock.withLock {
+        guard let ids = pendingDeleteTokens[token] else { return ([], []) }
         var other = Set<String>()
-        for ids in pendingDeleteTokens.values { other.formUnion(ids) }
-        return other
+        for (otherToken, otherIDs) in pendingDeleteTokens where otherToken != token {
+          other.formUnion(otherIDs)
+        }
+        return (Array(ids), other)
       }
-      let toClear = removedIDs.filter { !stillStagedElsewhere.contains($0) }
+      guard !tokenIDs.isEmpty else { return [] }
+      let toClear = tokenIDs.filter { !stillStagedElsewhere.contains($0) }
       if !toClear.isEmpty, try Self.hasPendingDeleteBit(db) {
         let placeholders = Array(repeating: "?", count: toClear.count).joined(separator: ", ")
         try db.execute(sql: "DELETE FROM pending_delete WHERE itemID IN (\(placeholders))",
@@ -1300,6 +1301,12 @@ public final class ClipStore: @unchecked Sendable {
       )
       return present.map(ItemID.init)
     }
+    lock.withLock {
+      if pendingDeleteTokens.removeValue(forKey: token) != nil {
+        pendingDeleteVersion &+= 1
+      }
+    }
+    return restored
   }
 
   /// Commits a staged delete batch permanently (secure_delete, blob cleanup, FTS rebuild flag,
