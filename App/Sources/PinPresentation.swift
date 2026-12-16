@@ -201,7 +201,8 @@ final class HistoryPanelRows {
   private let store: ClipStore
   private let panel: Panel
   private var rawCount = 0
-  private var windows: [PanelDisplayWindow] = []
+  private var compactWindows: [CompactRowBuffer] = []
+  private var anchorWindow: PanelDisplayWindow?
   private(set) var projection = PinHistoryProjection()
 
   init(store: ClipStore, panel: Panel) {
@@ -216,20 +217,28 @@ final class HistoryPanelRows {
     guard (0..<count).contains(display) else { return nil }
     if let heading = projection.heading(at: display, rawCount: rawCount) { return Row(id: nil, title: heading) }
     if let pin = projection.pinnedItem(at: display) { return Row(id: pin.id, title: pin.title) }
-    guard let raw = projection.rawIndex(for: display), let row = windows.lazy.compactMap({ $0[raw] }).first
-    else { return nil }
-    return Row(id: row.id, title: row.title)
+    guard let raw = projection.rawIndex(for: display) else { return nil }
+    for buffer in compactWindows {
+      if let found = buffer.row(at: raw) { return Row(id: found.id, title: found.title) }
+    }
+    return nil
   }
 
   func itemID(at display: Int) -> ItemID? {
     guard (0..<count).contains(display) else { return nil }
-    if let row = row(at: display) { return row.id }
-    return projection.rawIndex(for: display).flatMap { try? store.panelDisplayID(panel, at: $0) }
+    if projection.heading(at: display, rawCount: rawCount) != nil { return nil }
+    if let pin = projection.pinnedItem(at: display) { return pin.id }
+    guard let raw = projection.rawIndex(for: display) else { return nil }
+    for buffer in compactWindows {
+      if let id = buffer.itemID(at: raw) { return id }
+    }
+    return try? store.panelDisplayID(panel, at: raw)
   }
 
   func reset() {
     projection = PinHistoryProjection()
-    windows.removeAll()
+    compactWindows.removeAll(keepingCapacity: false)
+    anchorWindow = nil
     rawCount = 0
   }
 
@@ -249,7 +258,8 @@ final class HistoryPanelRows {
     let snapshot = try store.panelDisplaySnapshot(panel, firstVisibleRow: firstRaw ?? 0, restoring: state,
       selectedRowHint: selectedRowHint.flatMap(previous.rawIndex(for:)))
     rawCount = snapshot.totalRows
-    windows = [snapshot.window]
+    anchorWindow = snapshot.window
+    compactWindows = [CompactRowBuffer(from: snapshot.window)]
     projection = updated
 
     let selectedRow: Int?
@@ -276,21 +286,24 @@ final class HistoryPanelRows {
   /// Refresh just the window around the viewport. A dense run of interleaved pins can
   /// make the raw span wider than one window, so load another only for a visible miss.
   func refreshVisible(_ displayed: Range<Int>) -> Bool {
-    guard let previous = windows.first else { return false }
+    guard let previous = anchorWindow else { return false }
     let requested = displayed.compactMap(projection.rawIndex(for:))
     guard let first = requested.first, let last = requested.last else { return false }
-    if windows.count == 1, previous.covers(first..<(last + 1), totalRows: rawCount) { return false }
-    if windows.count > 1, requested.allSatisfy({ raw in windows.contains { $0.range.contains(raw) } }) {
+    if compactWindows.count == 1, compactWindows[0].covers(first..<(last + 1), totalRows: rawCount) { return false }
+    if compactWindows.count > 1, requested.allSatisfy({ raw in compactWindows.contains { $0.range.contains(raw) } }) {
       return false
     }
-    var updated: [PanelDisplayWindow] = []
-    for raw in requested where !updated.contains(where: { $0.range.contains(raw) }) {
+    var updatedBuffers: [CompactRowBuffer] = []
+    var lastLoaded = previous
+    for raw in requested where !updatedBuffers.contains(where: { $0.range.contains(raw) }) {
       let start = PanelDisplayWindow.start(near: raw)
-      guard let page = try? store.panelDisplayRows(panel, startingAt: start, neighboring: updated.last ?? previous),
+      guard let page = try? store.panelDisplayRows(panel, startingAt: start, neighboring: lastLoaded),
             page.range.contains(raw) else { return false }
-      updated.append(page)
+      lastLoaded = page
+      updatedBuffers.append(CompactRowBuffer(from: page))
     }
-    windows = updated
+    anchorWindow = lastLoaded
+    compactWindows = updatedBuffers
     return true
   }
 }
