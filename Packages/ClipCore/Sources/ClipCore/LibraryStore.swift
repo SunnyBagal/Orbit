@@ -45,7 +45,12 @@ public enum LibraryCategory: String, CaseIterable, Codable, Sendable, Identifiab
 
   /// Classifies a non-image, non-file clip from its title alone.
   static func classifyTextTitle(_ title: String) -> LibraryCategory {
-    let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let trimmed: String
+    if let first = title.first, let last = title.last, !first.isWhitespace, !last.isWhitespace {
+      trimmed = title
+    } else {
+      trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
     if isLink(trimmed) { return .links }
     if isCodeOrCommand(trimmed) { return .code }
     if trimmed.count >= 120 || trimmed.contains("\n") || trimmed.contains("\r") { return .notes }
@@ -53,51 +58,84 @@ public enum LibraryCategory: String, CaseIterable, Codable, Sendable, Identifiab
   }
 
   private static func isLink(_ text: String) -> Bool {
-    guard !text.isEmpty, !text.contains(where: \.isWhitespace) else { return false }
-    let lower = text.lowercased()
-    if lower.hasPrefix("https://") || lower.hasPrefix("http://") || lower.hasPrefix("mailto:") {
+    guard !text.isEmpty else { return false }
+    // Fast-reject before scanning for whitespace or lowercasing: every link starts with h/H, m/M, or w/W.
+    guard let firstByte = text.utf8.first else { return false }
+    switch firstByte {
+    case UInt8(ascii: "h"), UInt8(ascii: "H"),
+         UInt8(ascii: "m"), UInt8(ascii: "M"),
+         UInt8(ascii: "w"), UInt8(ascii: "W"):
+      break
+    default:
+      return false
+    }
+    guard !text.contains(where: \.isWhitespace) else { return false }
+    let prefix = text.prefix(8).lowercased()
+    if prefix.hasPrefix("https://") || prefix.hasPrefix("http://") || prefix.hasPrefix("mailto:") {
       return URL(string: text) != nil
     }
-    if lower.hasPrefix("www."), text.contains(".") {
+    if prefix.hasPrefix("www."), text.contains(".") {
       return URL(string: "https://\(text)") != nil
     }
     return false
   }
 
+  private static let commandPrefixes: [String] = [
+    "git ", "swift ", "xcodebuild ", "brew ", "npm ", "pnpm ", "yarn ", "bun ",
+    "python ", "python3 ", "pip ", "curl ", "ssh ", "scp ", "sudo ", "docker ",
+    "kubectl ", "sqlite3 ", "defaults ", "launchctl ", "cd ", "ls ", "rg ", "grep ",
+    "hc ", "gh ", "make ", "cargo ", "go ", "kill ", "chmod ", "ditto ", "mkdir ",
+    "select ", "create table ", "create database ", "alter table ", "insert into ",
+    "update ", "delete from ", "drop table ", "with ", "flush privileges",
+    "import ", "export ", "const ", "let ", "var ", "func ", "struct ", "class ",
+    "enum ", "def ", "async def ", "return ", "if ", "for ", "while ", "#!/", "```",
+  ]
+
+  private static let prosePrefixes: Set<String> = [
+    "if ", "for ", "while ", "with ", "go ", "make ", "let ", "return ",
+    "select ", "update ", "class ", "export ", "import ", "cd ",
+  ]
+
+  private static let proseStopWords: Set<String> = [
+    "a", "an", "the", "to", "you", "your", "my", "our", "this", "that", "it", "me", "is", "of", "and",
+  ]
+
   private static func isCodeOrCommand(_ text: String) -> Bool {
     guard !text.isEmpty else { return false }
-    let firstLine = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
-    let trimmedFirst = firstLine.trimmingCharacters(in: .whitespaces)
-    let lowerFirst = trimmedFirst.lowercased()
+    let firstLineSub: Substring
+    if let nl = text.firstIndex(where: \.isNewline) {
+      firstLineSub = text[..<nl]
+    } else {
+      firstLineSub = text[...]
+    }
+    var start = firstLineSub.startIndex
+    var end = firstLineSub.endIndex
+    while start < end, firstLineSub[start].isWhitespace { start = firstLineSub.index(after: start) }
+    while end > start, firstLineSub[firstLineSub.index(before: end)].isWhitespace { end = firstLineSub.index(before: end) }
+    let trimmedFirst = firstLineSub[start..<end]
+    // Longest command prefix is 16 characters ("flush privileges" / "create database ").
+    let lowerPrefix = trimmedFirst.prefix(20).lowercased()
 
-    let commandPrefixes = [
-      "git ", "swift ", "xcodebuild ", "brew ", "npm ", "pnpm ", "yarn ", "bun ",
-      "python ", "python3 ", "pip ", "curl ", "ssh ", "scp ", "sudo ", "docker ",
-      "kubectl ", "sqlite3 ", "defaults ", "launchctl ", "cd ", "ls ", "rg ", "grep ",
-      "hc ", "gh ", "make ", "cargo ", "go ", "kill ", "chmod ", "ditto ", "mkdir ",
-      "select ", "create table ", "create database ", "alter table ", "insert into ",
-      "update ", "delete from ", "drop table ", "with ", "flush privileges",
-      "import ", "export ", "const ", "let ", "var ", "func ", "struct ", "class ",
-      "enum ", "def ", "async def ", "return ", "if ", "for ", "while ", "#!/", "```",
-    ]
-    if let hit = commandPrefixes.first(where: { lowerFirst.hasPrefix($0) }) {
+    if let hit = commandPrefixes.first(where: { lowerPrefix.hasPrefix($0) }) {
       // "for the record" and "select the file" are prose. "SELECT COUNT(*)" and "git status" are not.
-      let prose: Set<String> = [
-        "if ", "for ", "while ", "with ", "go ", "make ", "let ", "return ",
-        "select ", "update ", "class ", "export ", "import ", "cd ",
-      ]
-      let second = trimmedFirst.split(separator: " ").dropFirst().first.map { $0.lowercased() } ?? ""
-      let stop: Set<String> = [
-        "a", "an", "the", "to", "you", "your", "my", "our", "this", "that", "it", "me", "is", "of", "and",
-      ]
-      if !(prose.contains(hit) && stop.contains(second)) { return true }
+      if prosePrefixes.contains(hit) {
+        var idx = trimmedFirst.startIndex
+        while idx < trimmedFirst.endIndex && trimmedFirst[idx] != " " { idx = trimmedFirst.index(after: idx) }
+        while idx < trimmedFirst.endIndex && trimmedFirst[idx] == " " { idx = trimmedFirst.index(after: idx) }
+        let wordStart = idx
+        while idx < trimmedFirst.endIndex && trimmedFirst[idx] != " " { idx = trimmedFirst.index(after: idx) }
+        let second = trimmedFirst[wordStart..<idx].lowercased()
+        if !proseStopWords.contains(second) { return true }
+      } else {
+        return true
+      }
     }
     if trimmedFirst.hasPrefix("~/") || trimmedFirst.hasPrefix("/Users/") || trimmedFirst.hasPrefix("/usr/")
       || trimmedFirst.hasPrefix("/var/") || trimmedFirst.hasPrefix("--") {
       return true
     }
     if text.contains("```") || text.contains(" -> ") || text.contains(" => ")
-      || text.contains("::") || text.contains("();") || text.contains("{") && text.contains("}") {
+      || text.contains("::") || text.contains("();") || (text.contains("{") && text.contains("}")) {
       return true
     }
     return false
@@ -207,9 +245,10 @@ extension ClipStore {
     let clampedLimit = max(1, min(limit, 200))
     let trimmedQuery = filter.query.trimmingCharacters(in: .whitespacesAndNewlines)
 
-    // Category filters that depend on text/title heuristics scan bounded keyset ranges
-    // in a single read transaction, fetching representation types only for matched rows.
-    if case .category(let category) = filter.scope, category != .images, category != .files {
+    // Category filters that depend on text/title heuristics or file-URL representation checks
+    // scan bounded keyset ranges in a single read transaction, fetching representation types
+    // only for matched rows.
+    if case .category(let category) = filter.scope, category != .images {
       return try libraryCategoryPage(
         category: category,
         query: trimmedQuery,
@@ -245,7 +284,8 @@ extension ClipStore {
       signature: String,
       cached: LibraryAggregatesCache?,
       copies: Int,
-      apps: [LibraryAppBucket]
+      apps: [LibraryAppBucket],
+      appCounts: [String: Int]
     ) in
       var textCount = 0
       var textVersion = 0
@@ -335,12 +375,13 @@ extension ClipStore {
 
       let signature = "\(textCount):\(textVersion)|\(imageCount):\(imageVersion)|p:\(pendingSnapshot.version)"
       if let cached = self.cachedLibraryAggregates(for: signature) {
-        return (total, textCount, imageCount, pinned, today, yesterday, signature, cached, cached.totalCopies, cached.topApps)
+        return (total, textCount, imageCount, pinned, today, yesterday, signature, cached, cached.totalCopies, cached.topApps, cached.appCounts)
       }
 
       // Single pass over `item` computes both `totalCopies` (including nil sourceApp) and `topApps`.
       var totalCopies = 0
       var buckets: [LibraryAppBucket] = []
+      var appCounts: [String: Int] = [:]
       var appSQL = "SELECT sourceApp, COUNT(*) AS cnt, COALESCE(SUM(numberOfCopies), 0) AS copies FROM item"
       var appArgs: StatementArguments = []
       if let pendingClause {
@@ -353,7 +394,9 @@ extension ClipStore {
         let copies: Int = row["copies"]
         totalCopies += copies
         if let app: String = row["sourceApp"], !app.isEmpty {
-          buckets.append(LibraryAppBucket(bundleID: app, count: row["cnt"]))
+          let count: Int = row["cnt"]
+          appCounts[app] = count
+          buckets.append(LibraryAppBucket(bundleID: app, count: count))
         }
       }
       buckets.sort { lhs, rhs in
@@ -361,7 +404,7 @@ extension ClipStore {
         return lhs.bundleID < rhs.bundleID
       }
       let topApps = Array(buckets.prefix(20))
-      return (total, textCount, imageCount, pinned, today, yesterday, signature, nil, totalCopies, topApps)
+      return (total, textCount, imageCount, pinned, today, yesterday, signature, nil, totalCopies, topApps, appCounts)
     }
 
     let blobBytes: Int
@@ -371,8 +414,10 @@ extension ClipStore {
       blobBytes = blobs.totalBytes()
       storeLibraryAggregates(LibraryAggregatesCache(
         signature: snapshot.signature,
+        totalItems: snapshot.total,
         totalCopies: snapshot.copies,
         topApps: snapshot.apps,
+        appCounts: snapshot.appCounts,
         storageBytes: blobBytes
       ))
     }
@@ -630,14 +675,22 @@ extension ClipStore {
         scanned += 1
         let itemID: String = row["id"]
         let lastCopiedAt: Double = row["lastCopiedAt"]
-        let title: String = row["title"]
         lastScannedCursor = PageCursor(lastCopiedAt: Date(timeIntervalSince1970: lastCopiedAt), id: ItemID(itemID))
 
-        if LibraryCategory.classifyTextTitle(title) == category {
+        if category == .files {
           let isFile = try Bool.fetchOne(fileCheck, arguments: [itemID, PasteboardTypes.fileURL]) ?? false
-          if !isFile {
+          if isFile {
             matchedRows.append(row.copy())
             if matchedRows.count > limit { break }
+          }
+        } else {
+          let title: String = row["title"]
+          if LibraryCategory.classifyTextTitle(title) == category {
+            let isFile = try Bool.fetchOne(fileCheck, arguments: [itemID, PasteboardTypes.fileURL]) ?? false
+            if !isFile {
+              matchedRows.append(row.copy())
+              if matchedRows.count > limit { break }
+            }
           }
         }
 
@@ -880,6 +933,30 @@ extension ClipStore {
       case .itemPage:
         break
       }
+    }
+
+    // For a very sparse sourceApp (<1% of a large store), a sequential table scan avoids tens of
+    // thousands of random-I/O index lookups on `item_page`.
+    if case .all = filter, let sourceApp, let density = cachedAppDensity(for: sourceApp),
+       density.totalItems >= 10_000, density.appCount < max(1_000, density.totalItems / 100) {
+      var conditions = ["item.sourceApp = ?"]
+      var arguments: StatementArguments = [sourceApp]
+      if let pendingClause {
+        conditions.append(pendingClause.sql)
+        arguments += pendingClause.arguments
+      }
+      if let cursor {
+        conditions.append("(item.lastCopiedAt, item.id) < (?, ?)")
+        arguments += [cursor.lastCopiedAt.timeIntervalSince1970, cursor.id.rawValue]
+      }
+      let sql = """
+        SELECT item.* FROM item
+        WHERE \(conditions.joined(separator: " AND "))
+        ORDER BY item.lastCopiedAt DESC, item.id DESC
+        LIMIT ?
+        """
+      arguments += [limit]
+      return try Row.fetchAll(db, sql: sql, arguments: arguments)
     }
 
     let textRows = try fetchItemPageRows(
