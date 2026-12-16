@@ -43,6 +43,30 @@ public final class ClipStore: @unchecked Sendable {
   private var failedThumbnails: Set<String> = []
   private var singleDeleteHandler: (@Sendable () -> Void)?
   private var thumbnailWaiters: [String: [ThumbnailWaiter]] = [:]
+  private var cachedLibraryAggregates: LibraryAggregatesCache?
+
+  struct LibraryAggregatesCache: Sendable {
+    let signature: String
+    let totalCopies: Int
+    let topApps: [LibraryAppBucket]
+    let storageBytes: Int
+  }
+
+  func cachedLibraryAggregates(for signature: String) -> LibraryAggregatesCache? {
+    lock.withLock {
+      guard let cached = cachedLibraryAggregates, cached.signature == signature else { return nil }
+      return cached
+    }
+  }
+
+  func storeLibraryAggregates(_ cache: LibraryAggregatesCache) {
+    lock.withLock { cachedLibraryAggregates = cache }
+  }
+
+  func invalidateLibraryAggregatesCache() {
+    lock.withLock { cachedLibraryAggregates = nil }
+  }
+
   /// Bit 2 of `PRAGMA user_version` (bit 0 = SearchIndex FTS rebuild pending,
   /// bit 1 = chunked Delete Last Hour resume, bit 2 = staged Library undo delete).
   private static let pendingDeleteVersionBit = 4
@@ -774,7 +798,7 @@ public final class ClipStore: @unchecked Sendable {
             sql += " ORDER BY item.pinOrder LIMIT ?"
             args += [SearchIndex.pinLimit]
             pinRows = try Row.fetchAll(db, sql: sql, arguments: args)
-          case .preview(let pattern):
+          case .preview(let pattern, _):
             var sql = """
               SELECT item.* FROM item INDEXED BY item_pins
               CROSS JOIN item_search s ON s.itemId = item.id
@@ -1123,6 +1147,7 @@ public final class ClipStore: @unchecked Sendable {
           try blobs.storeThumbnail(thumbnail, for: hash)
           return true
         }) ?? false
+        if stored { invalidateLibraryAggregatesCache() }
         return (stored && blobs.exists(url) ? url : nil, false)
       }
       // Mark failed if the payload or an image reference still exists so repeated panel opens
@@ -1986,9 +2011,11 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   public func sweepOrphans() throws -> Int {
-    try db.write { db in
+    let removed = try db.write { db in
       try blobs.sweepOrphans { hash in try Self.blobIsReferenced(db, hash: hash) }
     }
+    if removed > 0 { invalidateLibraryAggregatesCache() }
+    return removed
   }
 
   private func evictOldestUnpinned(
