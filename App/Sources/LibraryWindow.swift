@@ -1313,7 +1313,18 @@ final class LibraryViewModel {
     let ids = uniqueItems.map(\.id)
     let previousSelectedID = selectedID
     let store = self.store
-    let storeToken = store.beginStagingDelete(ids)
+    // Persist `pending_delete` and PRAGMA user_version bit 2 BEFORE the delete becomes undoable
+    // or shows the toast, so a kill/crash immediately after delete returns always commits on launch.
+    let storeToken: Int
+    do {
+      storeToken = try store.stageDelete(ids)
+    } catch {
+      // Never swallow a persist error: fall back to immediate delete (which either commits or surfaces the error).
+      for item in uniqueItems {
+        commitImmediateDelete(item)
+      }
+      return
+    }
     let deletes = userDeletes
     let userDeleteToken = deletes?.begin()
     let pending = PendingLibraryDelete(
@@ -1349,10 +1360,6 @@ final class LibraryViewModel {
 
     let hold = deleteUndoWindow
     pending.timerTask = Task { [weak self, weak pending] in
-      // Persist crash-recovery state off the main thread so SIGKILL mid-window still deletes on launch.
-      await Task.detached(priority: .userInitiated) {
-        try? store.persistStagedDelete(token: storeToken)
-      }.value
       try? await Task.sleep(for: .seconds(hold))
       guard !Task.isCancelled, let self, let pending else { return }
       self.commitPendingDeleteNow(pending)
@@ -1360,6 +1367,8 @@ final class LibraryViewModel {
   }
 
   /// Restores the currently staged Library delete batch if its undo window is still open.
+  /// Clears `pending_delete` and bit 2 in SQLite BEFORE ending the quit token so a quit or
+  /// kill immediately after Undo returns never re-deletes the restored item on launch.
   @discardableResult
   func undoPendingDelete() -> Bool {
     guard let pending = pendingDelete, !pending.finalized else { return false }
@@ -1367,24 +1376,31 @@ final class LibraryViewModel {
     pending.timerTask?.cancel()
     pending.timerTask = nil
     pendingDelete = nil
+    if let token = pending.userDeleteToken {
+      userDeletes?.clearFlusher(token)
+    }
     if statusBanner?.isUndoDelete == true { clearBanner() }
+
+    let restored: [ItemID]
+    do {
+      restored = try store.undoStagedDelete(token: pending.storeToken)
+    } catch {
+      let failure = StorageFailure(error)
+      let deferred = pending.userDeleteToken.map { userDeletes?.end($0, failure: failure) ?? false } ?? false
+      if !deferred {
+        showBanner("Couldn't undo the delete. Try again.", revealURL: nil, isError: true)
+      }
+      return false
+    }
     if let token = pending.userDeleteToken {
       _ = userDeletes?.end(token, failure: nil)
     }
-    let store = self.store
-    let storeToken = pending.storeToken
-    let restoreSelection = pending.previousSelectedID ?? pending.ids.first
-    Task { [weak self] in
-      let restored: [ItemID] = await Task.detached(priority: .userInitiated) {
-        (try? store.undoStagedDelete(token: storeToken)) ?? []
-      }.value
-      guard let self, !restored.isEmpty else { return }
-      self.selectedID = restoreSelection
-      self.onStoreMutated()
-      self.reloadAll()
-      let notice = restored.count == 1 ? "Restored clip" : "Restored \(restored.count) clips"
-      self.onUndoAnnouncement?(notice)
-    }
+    guard !restored.isEmpty else { return false }
+    selectedID = pending.previousSelectedID ?? pending.ids.first
+    onStoreMutated()
+    reloadAll()
+    let notice = restored.count == 1 ? "Restored clip" : "Restored \(restored.count) clips"
+    onUndoAnnouncement?(notice)
     return true
   }
 
