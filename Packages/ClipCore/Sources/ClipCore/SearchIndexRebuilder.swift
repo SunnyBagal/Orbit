@@ -18,6 +18,7 @@ public final class SearchIndexRebuilder: @unchecked Sendable {
   private let store: ClipStore
   private let queue: DispatchQueue
   private let delay: TimeInterval
+  private let pagesPerStep: Int
   private let schedule: Schedule
   private let onError: @Sendable (String) -> Void
   private let lock = NSLock()
@@ -28,12 +29,14 @@ public final class SearchIndexRebuilder: @unchecked Sendable {
     store: ClipStore,
     queue: DispatchQueue,
     delay: TimeInterval = 2,
+    pagesPerStep: Int = ClipStore.defaultSearchRebuildPages,
     schedule: Schedule? = nil,
     onError: @escaping @Sendable (String) -> Void = { _ in }
   ) {
     self.store = store
     self.queue = queue
     self.delay = delay
+    self.pagesPerStep = max(1, pagesPerStep)
     self.schedule = schedule ?? { delay, work in
       DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay, execute: work)
     }
@@ -53,41 +56,72 @@ public final class SearchIndexRebuilder: @unchecked Sendable {
     schedule(delay) { [weak self] in
       guard let self, self.lock.withLock({ self.generation == current }) else { return }
       self.queue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
-        guard let self, self.lock.withLock({ self.generation == current }) else { return }
-        self.run()
+        self?.runStep(expectedGeneration: current)
       }
     }
   }
 
   /// Call once after the store opens: runs a rewrite a quit or crash left pending, off the
-  /// caller's thread. Does nothing if the flag is clear. A quit before this check runs leaves
-  /// the flag for the next launch.
+  /// caller's thread, yielding between incremental chunks so captures stay responsive. Does
+  /// nothing if the flag is clear. A quit before this check runs leaves the flag for the next
+  /// launch.
   public func launch() {
-    queue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in self?.run() }
+    let current = lock.withLock { generation }
+    queue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
+      self?.runStep(expectedGeneration: current)
+    }
   }
 
-  /// For the quit drain: cancels the wait and runs a pending rewrite on `queue`, after the
-  /// work already queued there.
+  /// For the quit drain: cancels any debounce wait or incremental continuation and finishes
+  /// any pending rewrite to completion on `queue`, after work already queued there.
   public func drainForQuit() async {
     guard isPending else { return }
-    lock.withLock { generation += 1 }
+    let drainGeneration = lock.withLock {
+      generation += 1
+      return generation
+    }
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       queue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
-        self?.run()
+        self?.runToCompletion(expectedGeneration: drainGeneration)
         continuation.resume()
       }
     }
   }
 
-  private func run() {
-    let started = lock.withLock { generation }
+  private func runStep(expectedGeneration: Int) {
+    guard lock.withLock({ generation == expectedGeneration }) else { return }
     do {
-      try store.rebuildSearchIndexIfPending()
+      let outcome = try store.stepSearchIndexRebuild(pages: pagesPerStep)
+      switch outcome {
+      case .moreWork:
+        let shouldContinue = lock.withLock { () -> Bool in
+          guard generation == expectedGeneration else { return false }
+          pending = true
+          return true
+        }
+        if shouldContinue {
+          // Yield to the back of `queue` so clipboard captures and user deletes interleave
+          // between ~15-45 ms merge chunks without waiting for the whole 100k rewrite.
+          queue.async(qos: .utility) { [weak self] in
+            self?.runStep(expectedGeneration: expectedGeneration)
+          }
+        }
+      case .idle, .completed:
+        lock.withLock { if generation == expectedGeneration { pending = false } }
+      }
     } catch {
       // The flag stays set in the store; the next launch retries.
       onError(String(describing: type(of: error)))
+      lock.withLock { if generation == expectedGeneration { pending = false } }
     }
-    // A delete that came in meanwhile has its own wait running.
-    lock.withLock { if generation == started { pending = false } }
+  }
+
+  private func runToCompletion(expectedGeneration: Int) {
+    do {
+      _ = try store.rebuildSearchIndexIfPending(pages: pagesPerStep)
+    } catch {
+      onError(String(describing: type(of: error)))
+    }
+    lock.withLock { if generation == expectedGeneration { pending = false } }
   }
 }
