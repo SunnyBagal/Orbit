@@ -1027,19 +1027,6 @@ public final class ClipStore: @unchecked Sendable {
     }
   }
 
-  /// Run after a committed Delete Last Hour or clear, on the caller's queue: the app calls
-  /// these off the main thread. The trigger only marks the index rows deleted; incremental
-  /// FTS5 merge chunks take their terms out of the index segments while releasing the database
-  /// lock between chunks, and also settle any pending single-delete rewrite. Capture and
-  /// retention never run it.
-  private func removeDeletedSearchTerms(deleted: Bool) throws {
-    guard try deleted || isSearchRebuildPending() else { return }
-    if deleted, try !isSearchRebuildPending() {
-      try db.write { db in try SearchIndex.setRebuildPending(db, true) }
-    }
-    _ = try rebuildSearchIndexIfPending()
-  }
-
   /// Run after a committed removal so secure-deleted pages replace older WAL frames.
   /// The queue serializes one connection, so contention comes from a separate connection.
   /// Keep an unsuccessful checkpoint pending for the next write after the committed result.
@@ -1079,34 +1066,170 @@ public final class ClipStore: @unchecked Sendable {
     try clear(preservingPins: true, hourEnding: instant.timeIntervalSince1970)
   }
 
+  /// Default row batch size for chunked Delete Last Hour so dense hourly deletes yield the
+  /// database lock and work queue to concurrent captures well within B9's 1.0 s budget.
+  public static let defaultClearDeleteBatchSize = 100
+
+  /// Incremental state for a chunked `Clear History`, `Clear All`, or `Delete Last Hour` run.
+  public struct ClearBatchState: @unchecked Sendable {
+    fileprivate let preservingPins: Bool
+    fileprivate let hourEnding: TimeInterval?
+    fileprivate let reportRewriteFailure: Bool
+    fileprivate var anyDeleted = false
+    fileprivate var rowsFinished = false
+    fileprivate var pendingDeleteIds: [String]? = nil
+    fileprivate var deleteBatchesSinceMaintenance = 0
+    fileprivate var rewriteError: (any Error)?
+
+    fileprivate init(preservingPins: Bool, hourEnding: TimeInterval?, reportRewriteFailure: Bool) {
+      self.preservingPins = preservingPins
+      self.hourEnding = hourEnding
+      self.reportRewriteFailure = reportRewriteFailure
+    }
+  }
+
+  /// Creates incremental clear state for `ClearHistoryDispatcher` to advance chunk-by-chunk.
+  public func makeClearBatch(preservingPins: Bool, hourEnding: Date? = nil, reportRewriteFailure: Bool = false) -> ClearBatchState {
+    ClearBatchState(
+      preservingPins: preservingPins,
+      hourEnding: hourEnding?.timeIntervalSince1970,
+      reportRewriteFailure: reportRewriteFailure
+    )
+  }
+
+  /// Advances a clear/delete-last-hour operation by one bounded chunk (either up to
+  /// `deleteBatchSize` row deletions for Delete Last Hour, a single atomic delete for full
+  /// clears, or one `mergePagesPerStep` FTS5 incremental merge chunk).
+  ///
+  /// Returns `true` when more chunks remain, or `false` once rows, FTS5 segments, orphan blobs,
+  /// and the final WAL checkpoint have finished. For stores at or below `deleteBatchSize` rows,
+  /// Delete Last Hour remains a single atomic transaction.
+  @discardableResult
+  public func stepClear(
+    _ state: inout ClearBatchState,
+    deleteBatchSize: Int = ClipStore.defaultClearDeleteBatchSize,
+    mergePagesPerStep: Int = ClipStore.defaultSearchRebuildPages
+  ) throws -> Bool {
+    // Keep bound SQL parameters well under SQLite's variable limit.
+    let batchLimit = min(max(1, deleteBatchSize), 500)
+    if !state.rowsFinished {
+      let preservingPins = state.preservingPins
+      let hourEnding = state.hourEnding
+      let deletedCount: Int
+      let hasMoreRowBatches: Bool
+      if let end = hourEnding {
+        if var remaining = state.pendingDeleteIds {
+          let take = min(batchLimit, remaining.count)
+          let batch = Array(remaining[(remaining.count - take)...])
+          remaining.removeLast(take)
+          deletedCount = try deleteItemBatch(ids: batch, hourEnding: end)
+          state.pendingDeleteIds = remaining
+          hasMoreRowBatches = !remaining.isEmpty
+        } else {
+          // Snapshot matching IDs once inside chunk 1's write transaction so:
+          // (1) items captured after Delete Last Hour starts can never be deleted by later chunks,
+          //     even under a frozen clock, and
+          // (2) subsequent chunks use indexed primary-key lookups instead of re-scanning `item`.
+          let (count, remaining): (Int, [String]) = try db.write { db in
+            var ids = try String.fetchAll(
+              db,
+              sql: "SELECT id FROM item WHERE pinOrder IS NULL AND lastCopiedAt BETWEEN ? AND ?",
+              arguments: [end - 3_600, end]
+            )
+            guard !ids.isEmpty else { return (0, []) }
+            let take = min(batchLimit, ids.count)
+            let batch = Array(ids[(ids.count - take)...])
+            ids.removeLast(take)
+            let deleted = try Self.deleteItemBatch(db: db, ids: batch, hourEnding: end)
+            return (deleted, ids)
+          }
+          deletedCount = count
+          state.pendingDeleteIds = remaining
+          hasMoreRowBatches = !remaining.isEmpty
+        }
+      } else {
+        // Full clears keep a single delete transaction: chunking 100k row deletes across
+        // hundreds of commits triggers repeated FTS5 segment flushes (4x slower).
+        deletedCount = try db.write { db in
+          try db.execute(sql: preservingPins ? "DELETE FROM item WHERE pinOrder IS NULL" : "DELETE FROM item")
+          let count = db.changesCount
+          if count > 0 { try SearchIndex.setRebuildPending(db, true) }
+          return count
+        }
+        hasMoreRowBatches = false
+      }
+      if deletedCount > 0 { state.anyDeleted = true }
+      if !hasMoreRowBatches {
+        state.rowsFinished = true
+        state.pendingDeleteIds = nil
+        if !state.preservingPins {
+          lock.withLock { failedThumbnails.removeAll() }
+        }
+      } else {
+        state.deleteBatchesSinceMaintenance += 1
+        if state.deleteBatchesSinceMaintenance >= 16 {
+          state.deleteBatchesSinceMaintenance = 0
+          db.writeWithoutTransaction { db in
+            _ = try? db.checkpoint(.passive)
+            try? db.execute(sql: "PRAGMA shrink_memory")
+          }
+        }
+        return true
+      }
+    }
+
+    // Rows are deleted; advance incremental FTS5 merge one chunk at a time until converged
+    // (or record a rewrite failure and proceed to orphan sweep, preserving error priority).
+    if state.rewriteError == nil {
+      do {
+        if try stepSearchIndexRebuild(pages: mergePagesPerStep) == .moreWork {
+          return true
+        }
+      } catch {
+        state.rewriteError = error
+      }
+    }
+
+    defer { checkpointAfterRemoval() }
+    _ = try sweepOrphans()
+    if let rewriteError = state.rewriteError {
+      guard state.reportRewriteFailure else { throw rewriteError }
+      throw ClearSearchRewriteFailure(failure: StorageFailure(rewriteError))
+    }
+    return false
+  }
+
+  private func deleteItemBatch(ids: [String], hourEnding end: TimeInterval) throws -> Int {
+    guard !ids.isEmpty else { return 0 }
+    return try db.write { db in
+      try Self.deleteItemBatch(db: db, ids: ids, hourEnding: end)
+    }
+  }
+
+  private static func deleteItemBatch(db: Database, ids: [String], hourEnding end: TimeInterval) throws -> Int {
+    guard !ids.isEmpty else { return 0 }
+    let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
+    var args: [any DatabaseValueConvertible] = ids
+    args.append(end - 3_600)
+    args.append(end)
+    // Re-check pinOrder and lastCopiedAt so an item pinned or re-copied between chunks stays.
+    try db.execute(
+      sql: "DELETE FROM item WHERE id IN (\(placeholders)) AND pinOrder IS NULL AND lastCopiedAt BETWEEN ? AND ?",
+      arguments: StatementArguments(args)
+    )
+    let count = db.changesCount
+    if count > 0 { try SearchIndex.setRebuildPending(db, true) }
+    return count
+  }
+
   private func clear(preservingPins: Bool, hourEnding end: TimeInterval? = nil,
                      reportRewriteFailure: Bool = false) throws {
-    let deleted = try db.write { db in
-      if let end {
-        // Compared as stored (seconds since 1970), so the bounds round like the copy times.
-        try db.execute(sql: "DELETE FROM item WHERE pinOrder IS NULL AND lastCopiedAt BETWEEN ? AND ?",
-                       arguments: [end - 3_600, end])
-      } else {
-        try db.execute(sql: preservingPins ? "DELETE FROM item WHERE pinOrder IS NULL" : "DELETE FROM item")
-      }
-      let deleted = db.changesCount > 0
-      // Persisted with the deletion, so a rewrite below that fails is retried at the next launch.
-      if deleted { try SearchIndex.setRebuildPending(db, true) }
-      return deleted
-    }
-    if !preservingPins {
-      lock.withLock { failedThumbnails.removeAll() }
-    }
-    defer { checkpointAfterRemoval() }
-    // Both cleanups run even if one fails; either error is reported after the commit.
-    let rewritten = Result { try removeDeletedSearchTerms(deleted: deleted) }
-    _ = try sweepOrphans()
-    do { try rewritten.get() }
-    catch {
-      // Reached only after the sweep succeeded. A transaction or sweep error stays unchanged.
-      guard reportRewriteFailure else { throw error }
-      throw ClearSearchRewriteFailure(failure: StorageFailure(error))
-    }
+    var state = ClearBatchState(
+      preservingPins: preservingPins,
+      hourEnding: end,
+      reportRewriteFailure: reportRewriteFailure
+    )
+    while try stepClear(&state) {}
   }
 
   // MARK: Retention and storage

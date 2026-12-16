@@ -111,13 +111,16 @@ public final class ClearHistoryDispatcher: @unchecked Sendable {
     case failed(command: ClearCommand, errorType: String, ranOffMainThread: Bool)
   }
 
+  private let store: ClipStore
   private let workQueue: DispatchQueue
   private let deliver: @Sendable (@escaping @Sendable () -> Void) -> Void
   private let confirm: (ClearCommand.Confirmation) -> Bool
-  private let clearHistoryAction: @Sendable () throws -> Void
-  private let clearAllAction: @Sendable () throws -> Void
+  private let clearHistoryAction: (@Sendable () throws -> Void)?
+  private let clearAllAction: (@Sendable () throws -> Void)?
   private let now: @Sendable () -> Date
-  private let deleteLastHourAction: @Sendable (Date) throws -> Void
+  private let deleteLastHourAction: (@Sendable (Date) throws -> Void)?
+  private let deleteBatchSize: Int
+  private let mergePagesPerStep: Int
   private let onRefresh: @Sendable (ClearCommand) -> Void
   private let onError: @Sendable (ClearCommand, String) -> Void
   private let onFailureCategory: @Sendable (StorageFailure) -> Void
@@ -125,6 +128,8 @@ public final class ClearHistoryDispatcher: @unchecked Sendable {
 
   private let lock = NSLock()
   private var inFlightCount = 0
+  private var activeDeliveries = 0
+  private var drainWaiters: [CheckedContinuation<Void, Never>] = []
 
   public var isClearing: Bool {
     lock.withLock { inFlightCount > 0 }
@@ -142,8 +147,11 @@ public final class ClearHistoryDispatcher: @unchecked Sendable {
     clearHistory: (@Sendable () throws -> Void)? = nil,
     clearAll: (@Sendable () throws -> Void)? = nil,
     now: @escaping @Sendable () -> Date = { Date() },
-    deleteLastHour: (@Sendable (Date) throws -> Void)? = nil
+    deleteLastHour: (@Sendable (Date) throws -> Void)? = nil,
+    deleteBatchSize: Int = ClipStore.defaultClearDeleteBatchSize,
+    mergePagesPerStep: Int = ClipStore.defaultSearchRebuildPages
   ) {
+    self.store = store
     self.workQueue = workQueue
     self.deliver = deliver
     self.confirm = confirm
@@ -151,65 +159,148 @@ public final class ClearHistoryDispatcher: @unchecked Sendable {
     self.onError = onError
     self.onFailureCategory = onFailureCategory
     self.onCompleted = onCompleted
-    self.clearHistoryAction = clearHistory ?? { try store.clearHistory() }
-    self.clearAllAction = clearAll ?? { try store.clearAll() }
+    self.clearHistoryAction = clearHistory
+    self.clearAllAction = clearAll
     self.now = now
-    self.deleteLastHourAction = deleteLastHour ?? { try store.deleteLastHour(endingAt: $0) }
+    self.deleteLastHourAction = deleteLastHour
+    self.deleteBatchSize = max(1, deleteBatchSize)
+    self.mergePagesPerStep = max(1, mergePagesPerStep)
   }
 
   /// Shows confirmation synchronously on the caller's thread; if confirmed, runs storage
-  /// clearing off-main on `workQueue` and delivers `onRefresh`, optional `onError`, and
-  /// `onCompleted` on `deliver`.
+  /// clearing off-main on `workQueue` (chunked when using `ClipStore` directly so concurrent
+  /// clipboard captures interleave within B9) and delivers `onRefresh`, optional `onError`,
+  /// and `onCompleted` on `deliver`.
   @discardableResult
   public func run(_ command: ClearCommand) -> DispatchResult {
     guard confirm(command.confirmation) else {
       return .cancelled(command)
     }
-    lock.withLock { inFlightCount += 1 }
-    let action: @Sendable () throws -> Void
+    lock.withLock {
+      inFlightCount += 1
+      activeDeliveries += 1
+    }
+    let customAction: (@Sendable () throws -> Void)?
+    let hourEnding: Date?
     switch command {
-    case .clearHistory: action = clearHistoryAction
-    case .clearAll: action = clearAllAction
+    case .clearHistory:
+      customAction = clearHistoryAction
+      hourEnding = nil
+    case .clearAll:
+      customAction = clearAllAction
+      hourEnding = nil
     case .deleteLastHour:
       // Read here, not on the queue: an earlier clear can hold the queue for a while.
       let instant = now()
-      action = { [deleteLastHourAction] in try deleteLastHourAction(instant) }
+      hourEnding = instant
+      if let action = deleteLastHourAction {
+        customAction = { try action(instant) }
+      } else {
+        customAction = nil
+      }
     }
-    // The user is waiting, and the app's queue is `.utility` for background captures.
-    workQueue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
-      let offMain = !Thread.isMainThread
-      let outcome: Outcome
-      let failure: StorageFailure?
-      do {
-        try action()
-        failure = nil
-        outcome = .cleared(command: command, ranOffMainThread: offMain)
-      } catch {
-        failure = StorageFailure(error)
-        outcome = .failed(
-          command: command,
-          errorType: String(describing: type(of: error)),
-          ranOffMainThread: offMain
-        )
-      }
-      self?.deliver { [weak self] in
-        guard let self else { return }
-        self.lock.withLock { self.inFlightCount = max(0, self.inFlightCount - 1) }
-        // Refresh visible views on BOTH success and error so rows committed before a
-        // blob-sweep or WAL-checkpoint failure cannot remain visible or selectable.
-        self.onRefresh(command)
-        if case .failed(let failedCommand, let errorType, _) = outcome {
-          if let failure { self.onFailureCategory(failure) }
-          self.onError(failedCommand, errorType)
+    if let customAction {
+      // The user is waiting, and the app's queue is `.utility` for background captures.
+      workQueue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
+        let offMain = !Thread.isMainThread
+        let outcome: Outcome
+        let failure: StorageFailure?
+        do {
+          try customAction()
+          failure = nil
+          outcome = .cleared(command: command, ranOffMainThread: offMain)
+        } catch {
+          failure = StorageFailure(error)
+          outcome = .failed(
+            command: command,
+            errorType: String(describing: type(of: error)),
+            ranOffMainThread: offMain
+          )
         }
-        self.onCompleted(outcome)
+        self?.finish(command: command, outcome: outcome, failure: failure)
       }
+      return .started(command)
+    }
+
+    let initialState = store.makeClearBatch(
+      preservingPins: command != .clearAll,
+      hourEnding: hourEnding
+    )
+    workQueue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
+      self?.runChunk(command: command, state: initialState)
     }
     return .started(command)
   }
 
-  /// Waits for any queued off-main clear operations and their delivery callbacks to finish.
+  private func runChunk(command: ClearCommand, state: ClipStore.ClearBatchState) {
+    let offMain = !Thread.isMainThread
+    var mutableState = state
+    do {
+      let moreWork = try store.stepClear(
+        &mutableState,
+        deleteBatchSize: deleteBatchSize,
+        mergePagesPerStep: mergePagesPerStep
+      )
+      if moreWork {
+        let nextState = mutableState
+        workQueue.async(qos: .utility) { [weak self] in
+          self?.runChunk(command: command, state: nextState)
+        }
+        return
+      }
+      finish(
+        command: command,
+        outcome: .cleared(command: command, ranOffMainThread: offMain),
+        failure: nil
+      )
+    } catch {
+      let failure = StorageFailure(error)
+      finish(
+        command: command,
+        outcome: .failed(
+          command: command,
+          errorType: String(describing: type(of: error)),
+          ranOffMainThread: offMain
+        ),
+        failure: failure
+      )
+    }
+  }
+
+  private func finish(command: ClearCommand, outcome: Outcome, failure: StorageFailure?) {
+    deliver { [weak self] in
+      guard let self else { return }
+      self.lock.withLock { self.inFlightCount = max(0, self.inFlightCount - 1) }
+      // Refresh visible views on BOTH success and error so rows committed before a
+      // blob-sweep or WAL-checkpoint failure cannot remain visible or selectable.
+      self.onRefresh(command)
+      if case .failed(let failedCommand, let errorType, _) = outcome {
+        if let failure { self.onFailureCategory(failure) }
+        self.onError(failedCommand, errorType)
+      }
+      self.onCompleted(outcome)
+      let waiters: [CheckedContinuation<Void, Never>] = self.lock.withLock {
+        self.activeDeliveries = max(0, self.activeDeliveries - 1)
+        guard self.activeDeliveries == 0 else { return [] }
+        let ready = self.drainWaiters
+        self.drainWaiters.removeAll()
+        return ready
+      }
+      for waiter in waiters { waiter.resume() }
+    }
+  }
+
+  /// Waits for any queued off-main clear operations (including all incremental chunks) and
+  /// their delivery callbacks to finish.
   public func drain() async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      let done = lock.withLock { () -> Bool in
+        if activeDeliveries == 0 { return true }
+        drainWaiters.append(continuation)
+        return false
+      }
+      if done { continuation.resume() }
+    }
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       workQueue.async { continuation.resume() }
     }
