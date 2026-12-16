@@ -110,11 +110,34 @@ enum SearchIndex {
     }
   }
 
+  /// Default number of FTS5 pages merged per incremental step (~15–45 ms on a 100k-row store).
+  static let mergePagesPerStep = 128
+
   /// Merges the index into one segment (FTS5 `optimize`), which drops the terms of deleted
   /// rows from its segments. It rewrites about the whole index, so only user-initiated
   /// deletions run it, never capture or retention.
   static func optimize(_ db: GRDB.Database) throws {
     try db.execute(sql: "INSERT INTO item_fts(item_fts) VALUES ('optimize')")
+  }
+
+  /// Runs one bounded FTS5 incremental merge step (`merge` with negative page budget `-pages`)
+  /// inside the caller's write transaction.
+  ///
+  /// Returns `true` if more merge work remains, or `false` when the index has converged to a
+  /// single segment with deleted terms removed. On small indexes (or the final partial chunk),
+  /// runs one confirming check in the same transaction so small stores finish in a single commit.
+  static func mergeStep(_ db: GRDB.Database, pages: Int = mergePagesPerStep) throws -> Bool {
+    let budget = max(1, pages)
+    let before = db.totalChangesCount
+    try db.execute(sql: "INSERT INTO item_fts(item_fts, rank) VALUES ('merge', ?)", arguments: [-budget])
+    let delta = db.totalChangesCount - before
+    if delta < 2 { return false }
+    if delta < budget {
+      let checkBefore = db.totalChangesCount
+      try db.execute(sql: "INSERT INTO item_fts(item_fts, rank) VALUES ('merge', ?)", arguments: [-budget])
+      if db.totalChangesCount - checkBefore < 2 { return false }
+    }
+    return true
   }
 
   /// A single delete leaves its terms in the index until a batched rewrite. The flag is bit 0

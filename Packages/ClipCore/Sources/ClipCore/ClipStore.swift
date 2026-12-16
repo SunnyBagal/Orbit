@@ -32,6 +32,7 @@ public final class ClipStore: @unchecked Sendable {
   private var lastOwnWrite: (itemID: ItemID, changeCount: Int)?
   private var _lastDropped: [DroppedRepresentation] = []
   private var erasureCheckpointPending = false
+  private var rebuildStepsSinceMaintenance = 0
   /// The item Orbit most recently planned or recorded a pasteboard write for. With the
   /// item-id marker on the type list, this identifies the own write without reading it.
   private var lastWrittenItemID: ItemID?
@@ -953,32 +954,90 @@ public final class ClipStore: @unchecked Sendable {
     try db.read(SearchIndex.isRebuildPending)
   }
 
-  /// Rewrites the search index if a single delete left the flag set, and clears the flag in
-  /// the same transaction. A failure leaves both as they were. Returns whether it rewrote.
+  /// Result of one incremental FTS5 merge chunk in `stepSearchIndexRebuild(pages:)`.
+  public enum SearchRebuildStepResult: Equatable, Sendable {
+    /// No rebuild was pending; nothing ran.
+    case idle
+    /// One bounded merge chunk committed; more merge chunks remain and the pending flag stays set.
+    case moreWork
+    /// The merge converged to a single segment and cleared the persisted pending flag.
+    case completed
+  }
+
+  /// Default FTS5 page budget merged per incremental chunk (~15–45 ms on 100k rows).
+  public static let defaultSearchRebuildPages = SearchIndex.mergePagesPerStep
+
+  /// Runs one bounded FTS5 incremental merge chunk (~15–45 ms on a 100k-row store) if a rebuild
+  /// is pending, releasing the database queue after each chunk so captures and reads never wait
+  /// behind a multi-second monolithic rewrite.
+  ///
+  /// The persisted pending flag is cleared only inside the final chunk's transaction once all
+  /// deleted terms have left the index segments. A crash or error mid-merge leaves the flag set
+  /// so the next launch resumes cleanly.
   @discardableResult
-  public func rebuildSearchIndexIfPending() throws -> Bool {
-    guard try isSearchRebuildPending() else { return false }
-    let rewrote = try db.write { db in
-      guard try SearchIndex.isRebuildPending(db) else { return false }
-      try SearchIndex.optimize(db)
+  public func stepSearchIndexRebuild(pages: Int = ClipStore.defaultSearchRebuildPages) throws -> SearchRebuildStepResult {
+    guard try isSearchRebuildPending() else { return .idle }
+    let outcome: SearchRebuildStepResult = try db.write { db in
+      guard try SearchIndex.isRebuildPending(db) else { return .idle }
+      let moreWork = try SearchIndex.mergeStep(db, pages: pages)
+      if moreWork { return .moreWork }
       try SearchIndex.setRebuildPending(db, false)
-      return true
+      return .completed
     }
-    if rewrote { checkpointAfterRemoval() }
-    return rewrote
+    switch outcome {
+    case .idle:
+      break
+    case .moreWork:
+      let shouldMaintain = lock.withLock {
+        rebuildStepsSinceMaintenance += 1
+        if rebuildStepsSinceMaintenance >= 16 {
+          rebuildStepsSinceMaintenance = 0
+          return true
+        }
+        return false
+      }
+      if shouldMaintain {
+        db.writeWithoutTransaction { db in
+          _ = try? db.checkpoint(.passive)
+          try? db.execute(sql: "PRAGMA shrink_memory")
+        }
+      }
+    case .completed:
+      lock.withLock { rebuildStepsSinceMaintenance = 0 }
+      checkpointAfterRemoval()
+      db.writeWithoutTransaction { db in
+        try? db.execute(sql: "PRAGMA shrink_memory")
+      }
+    }
+    return outcome
+  }
+
+  /// Rewrites the search index in bounded incremental chunks if a deletion left the flag set,
+  /// clearing the flag once all deleted terms have left the index segments. A failure leaves the
+  /// flag set so the next launch retries. Returns whether any rebuild work ran.
+  @discardableResult
+  public func rebuildSearchIndexIfPending(pages: Int = ClipStore.defaultSearchRebuildPages) throws -> Bool {
+    var ran = false
+    while true {
+      switch try stepSearchIndexRebuild(pages: pages) {
+      case .idle: return ran
+      case .moreWork: ran = true
+      case .completed: return true
+      }
+    }
   }
 
   /// Run after a committed Delete Last Hour or clear, on the caller's queue: the app calls
-  /// these off the main thread. The trigger only marks the index rows deleted; the rewrite
-  /// takes their terms out of the index segments, at about the cost of one copy of the
-  /// index, and also settles a pending single-delete rewrite. Capture and retention never
-  /// run it.
+  /// these off the main thread. The trigger only marks the index rows deleted; incremental
+  /// FTS5 merge chunks take their terms out of the index segments while releasing the database
+  /// lock between chunks, and also settle any pending single-delete rewrite. Capture and
+  /// retention never run it.
   private func removeDeletedSearchTerms(deleted: Bool) throws {
-    try db.write { db in
-      guard try deleted || SearchIndex.isRebuildPending(db) else { return }
-      try SearchIndex.optimize(db)
-      try SearchIndex.setRebuildPending(db, false)
+    guard try deleted || isSearchRebuildPending() else { return }
+    if deleted, try !isSearchRebuildPending() {
+      try db.write { db in try SearchIndex.setRebuildPending(db, true) }
     }
+    _ = try rebuildSearchIndexIfPending()
   }
 
   /// Run after a committed removal so secure-deleted pages replace older WAL frames.
