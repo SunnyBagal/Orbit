@@ -101,6 +101,17 @@ enum LibraryHoverIntentAppProbe {
       model.selectedID == items[2].id
     }
 
+    // 1b. A feed reload while the pointer rests on another row after a click must not drop the
+    //     pending preview (any background refresh can land inside the rest delay).
+    controller.probePointer(atRow: try row(0))
+    controller.benchDrive("item:0") // a click
+    try await waitForLoad(0)
+    try hover(2)
+    controller.probeReloadFeed()
+    try await eventually("A feed reload under the resting pointer dropped the pending preview (stuck)") {
+      model.selectedID == items[2].id
+    }
+
     // 2. Instant: at once, except right after a click.
     HoverPreviewMode.current = .instant
     controller.probePointer(atRow: try row(1))
