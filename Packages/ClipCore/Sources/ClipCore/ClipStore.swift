@@ -33,6 +33,8 @@ public final class ClipStore: @unchecked Sendable {
   private var _lastDropped: [DroppedRepresentation] = []
   private var erasureCheckpointPending = false
   private var rebuildStepsSinceMaintenance = 0
+  private var rebuildStartedAt: TimeInterval?
+  private var rebuildDeadline: TimeInterval = ClipStore.defaultSearchRebuildDeadline
   /// The item Orbit most recently planned or recorded a pasteboard write for. With the
   /// item-id marker on the type list, this identifies the own write without reading it.
   private var lastWrittenItemID: ItemID?
@@ -1104,6 +1106,27 @@ public final class ClipStore: @unchecked Sendable {
   /// Default FTS5 page budget merged per incremental chunk (~15–45 ms on 100k rows).
   public static let defaultSearchRebuildPages = SearchIndex.mergePagesPerStep
 
+  /// Seconds after a user-initiated delete by which deleted terms must have left the index
+  /// segments. Chunked merging falls behind under steady capture (each capture adds a segment),
+  /// so past this the remaining merge runs in one step: a single bounded stall.
+  public static let defaultSearchRebuildDeadline: TimeInterval = 10
+
+  /// Overrides the deadline above (tests use a short one).
+  public func setSearchRebuildDeadline(_ seconds: TimeInterval) {
+    lock.withLock { rebuildDeadline = seconds }
+  }
+
+  /// Merge page budget for the next rewrite step: `pages`, or everything once the rewrite
+  /// has been pending past the deadline. The first call after the flag is set starts the clock.
+  private func rebuildStepPages(_ pages: Int) -> Int {
+    lock.withLock {
+      let now = ProcessInfo.processInfo.systemUptime
+      let started = rebuildStartedAt ?? now
+      rebuildStartedAt = started
+      return now - started >= rebuildDeadline ? 1_000_000_000 : pages
+    }
+  }
+
   /// Bit 1 of `PRAGMA user_version`: set while a multi-batch Delete Last Hour still has
   /// persisted remaining IDs in `pending_delete_hour` (bit 0 is `SearchIndex.isRebuildPending`).
   private static let deleteLastHourPendingFlag = 2
@@ -1219,15 +1242,20 @@ public final class ClipStore: @unchecked Sendable {
   /// deleted terms have left the index segments. A crash or error mid-merge leaves the flag set
   /// so the next launch resumes cleanly.
   @discardableResult
-  public func stepSearchIndexRebuild(pages: Int = ClipStore.defaultSearchRebuildPages) throws -> SearchRebuildStepResult {
+  public func stepSearchIndexRebuild(pages requestedPages: Int = ClipStore.defaultSearchRebuildPages) throws -> SearchRebuildStepResult {
+    let pages = rebuildStepPages(requestedPages)
     if try hasPendingDeleteLastHour() {
       _ = try stepPendingDeleteLastHour()
       if try hasPendingDeleteLastHour() || isSearchRebuildPending() {
         return .moreWork
       }
+      lock.withLock { rebuildStartedAt = nil }
       return .completed
     }
-    guard try isSearchRebuildPending() else { return .idle }
+    guard try isSearchRebuildPending() else {
+      lock.withLock { rebuildStartedAt = nil }
+      return .idle
+    }
     let outcome: SearchRebuildStepResult = try db.write { db in
       guard try SearchIndex.isRebuildPending(db) else { return .idle }
       let moreWork = try SearchIndex.mergeStep(db, pages: pages)
@@ -1254,7 +1282,10 @@ public final class ClipStore: @unchecked Sendable {
         }
       }
     case .completed:
-      lock.withLock { rebuildStepsSinceMaintenance = 0 }
+      lock.withLock {
+        rebuildStepsSinceMaintenance = 0
+        rebuildStartedAt = nil
+      }
       checkpointAfterRemoval()
       db.writeWithoutTransaction { db in
         try? db.execute(sql: "PRAGMA shrink_memory")
