@@ -364,6 +364,66 @@ enum LibraryUndoDeleteAppProbe {
     print(String(format: "PASS quit-mid-window-commits elapsed=%.2fs", elapsed))
   }
 
+  /// Finding 1 regression: kill/reopen immediately (0 ms) after `model.delete` returns must
+  /// already have `pending_delete` + bit 2 persisted so launch recovery removes row and FTS.
+  private static func runKillRightAfterDeleteCase(_ sender: UndoProbeApplication) async throws {
+    let folder = try makeTemporaryStoreDirectory("t102b-kill-after-delete")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    do {
+      let rig = try Rig(folder: folder, sender: sender)
+      defer { rig.cleanup() }
+      _ = try seedText(rig.store, String(repeating: "k", count: 30), count: 1, at: 1_700_000_000)
+      let goneID = try seedText(rig.store, String(repeating: "j", count: 30), count: 2, at: 1_700_000_010)
+      let (_, model, _) = try rig.openLibrary()
+      try await until(5, "loaded") { model.items.count == 2 }
+      // Call delete and do NOT sleep or close cleanly — immediately simulate SIGKILL by reopening.
+      model.delete(model.items.first { $0.id == goneID }!)
+      let reopened = try ClipStore(directory: folder)
+      try require(try rawItemCount(folder) == 1, "kill-after-delete-resurrected-row")
+      try require(try rawFTSBlockCount(folder, "jjj") == 0, "kill-after-delete-resurrected-fts")
+      try require(try reopened.search("jjj", in: .text).unpinned.items.isEmpty, "kill-after-delete-search-hit")
+    }
+    print("PASS kill-right-after-delete")
+  }
+
+  /// Finding 2 regression: both quit and kill/reopen immediately (0 ms) after `undoPendingDelete`
+  /// returns must leave bit 2 clear on disk so launch recovery keeps the restored item intact.
+  private static func runQuitAndKillRightAfterUndoCase(_ sender: UndoProbeApplication) async throws {
+    // (a) Graceful quit right after Undo returns
+    let folderQuit = try makeTemporaryStoreDirectory("t102b-quit-after-undo")
+    defer { try? FileManager.default.removeItem(at: folderQuit) }
+    do {
+      let rig = try Rig(folder: folderQuit, sender: sender)
+      defer { rig.cleanup() }
+      let targetID = try seedText(rig.store, String(repeating: "u", count: 30), count: 1, at: 1_700_000_000)
+      let (_, model, _) = try rig.openLibrary()
+      try await until(5, "loaded-quit") { model.items.count == 1 }
+      model.delete(model.items[0])
+      try require(model.undoPendingDelete(), "undo-failed-quit")
+      _ = try await rig.quit()
+      let reopened = try ClipStore(directory: folderQuit)
+      try require(try rawItemCount(folderQuit) == 1, "quit-after-undo-lost-row")
+      try require(try reopened.summary(targetID).id == targetID, "quit-after-undo-missing-item")
+    }
+
+    // (b) Immediate kill/reopen right after Undo returns (0 ms, no graceful quit)
+    let folderKill = try makeTemporaryStoreDirectory("t102b-kill-after-undo")
+    defer { try? FileManager.default.removeItem(at: folderKill) }
+    do {
+      let rig = try Rig(folder: folderKill, sender: sender)
+      defer { rig.cleanup() }
+      let targetID = try seedText(rig.store, String(repeating: "w", count: 30), count: 1, at: 1_700_000_000)
+      let (_, model, _) = try rig.openLibrary()
+      try await until(5, "loaded-kill") { model.items.count == 1 }
+      model.delete(model.items[0])
+      try require(model.undoPendingDelete(), "undo-failed-kill")
+      let reopened = try ClipStore(directory: folderKill)
+      try require(try rawItemCount(folderKill) == 1, "kill-after-undo-lost-row")
+      try require(try reopened.summary(targetID).id == targetID, "kill-after-undo-missing-item")
+    }
+    print("PASS quit-and-kill-right-after-undo")
+  }
+
   static func main() async {
     setvbuf(stdout, nil, _IOLBF, 0)
     guard let sender = UndoProbeApplication.shared as? UndoProbeApplication else { exit(2) }
@@ -374,7 +434,9 @@ enum LibraryUndoDeleteAppProbe {
       try await runSecondDeleteCommitsFirstCase(sender)
       try await runClearHistoryCommitsStagedPinCase(sender)
       try await runQuitMidWindowCommitsRowAndFTSCase(sender)
-      print("Library undo delete: toast, ⌘Z/keyboard/VoiceOver undo, second delete, Clear History, and quit mid-window passed.")
+      try await runKillRightAfterDeleteCase(sender)
+      try await runQuitAndKillRightAfterUndoCase(sender)
+      print("Library undo delete: toast, ⌘Z/keyboard/VoiceOver undo, second delete, Clear History, quit mid-window, and immediate kill/quit boundaries passed.")
       fflush(stdout)
       _exit(0)
     } catch {

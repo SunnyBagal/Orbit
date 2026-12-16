@@ -322,4 +322,68 @@ struct PendingDeleteTests {
     #expect(try store.commitStagedDelete(token: tokenC) == false)
     #expect(try store.page(.text).items.map(\.id) == [idFresh, idC])
   }
+
+  @Test("Multi-batch stepClear Delete Last Hour commits an out-of-hour staged item while preserving independent user_version bits")
+  func chunkedDeleteLastHourCommitsOutOfHourStagedItem() async throws {
+    let dir = try makeTemporaryStoreDirectory("pending-chunked-hour")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = try ClipStore(directory: dir)
+    let base = Date(timeIntervalSince1970: 1_700_000_000)
+
+    let oldStaged = try ingestText(store, String(repeating: "x", count: 24), changeCount: 1, at: base)
+    let oldKept = try ingestText(store, String(repeating: "y", count: 24), changeCount: 2, at: base.addingTimeInterval(10))
+    for i in 1...6 {
+      _ = try ingestText(store, "in-hour item \(i)", changeCount: 10 + i, at: base.addingTimeInterval(7_200 + Double(i)))
+    }
+    let token = try store.stageDelete([oldStaged])
+    // Bit 2 must be set without setting bit 0 or bit 1 yet.
+    let versionBefore = try await store.db.read { try Int.fetchOne($0, sql: "PRAGMA user_version") ?? 0 }
+    #expect((versionBefore & 4) == 4 && (versionBefore & 2) == 0 && (versionBefore & 1) == 0)
+
+    var state = store.makeClearBatch(preservingPins: true, hourEnding: base.addingTimeInterval(7_260))
+    var steps = 0
+    var more = true
+    while more {
+      more = try store.stepClear(&state, deleteBatchSize: 2)
+      steps += 1
+      #expect(steps < 50)
+    }
+    #expect(steps >= 3) // Actually exercised multiple chunks!
+    #expect(!store.hasPendingDeletes)
+    #expect(try store.undoStagedDelete(token: token).isEmpty)
+    #expect(try store.page(.text).items.map(\.id) == [oldKept])
+    let rawCount = try await store.db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM item") }
+    let versionAfter = try await store.db.read { try Int.fetchOne($0, sql: "PRAGMA user_version") ?? -1 }
+    #expect(rawCount == 1)
+    #expect(versionAfter == 0)
+  }
+
+  @Test("Failed undoStagedDelete write keeps memory token and bit 2 consistent until retry succeeds")
+  func failedUndoKeepsTokenAndBitConsistent() async throws {
+    let dir = try makeTemporaryStoreDirectory("pending-undo-fail")
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let store = try ClipStore(directory: dir)
+    let base = Date(timeIntervalSince1970: 1_700_000_000)
+
+    let id = try ingestText(store, "guarded undo clip", changeCount: 1, at: base)
+    let token = try store.stageDelete([id])
+
+    try await store.db.write { db in
+      try db.execute(sql: "CREATE TRIGGER refuse_pending_undo BEFORE DELETE ON pending_delete BEGIN SELECT RAISE(ABORT, 'synthetic'); END")
+    }
+    #expect(throws: (any Error).self) { _ = try store.undoStagedDelete(token: token) }
+    // Token and bit 2 must still be set after the failed write.
+    #expect(store.hasPendingDeletes)
+    let versionDuringFail = try await store.db.read { try Int.fetchOne($0, sql: "PRAGMA user_version") ?? 0 }
+    #expect((versionDuringFail & 4) == 4)
+
+    try await store.db.write { db in
+      try db.execute(sql: "DROP TRIGGER refuse_pending_undo")
+    }
+    let restored = try store.undoStagedDelete(token: token)
+    #expect(restored == [id])
+    #expect(!store.hasPendingDeletes)
+    let versionAfter = try await store.db.read { try Int.fetchOne($0, sql: "PRAGMA user_version") ?? -1 }
+    #expect(versionAfter == 0)
+  }
 }
