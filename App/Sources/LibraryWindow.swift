@@ -3354,6 +3354,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   /// The feed was reloaded under a resting pointer: that re-arms hover, but is not a pointer move,
   /// so it never ends a click lock.
   private var isRefreshingHoverAfterReload = false
+  /// The clip whose rest timer was running when a reload began. The pointer was already resting on
+  /// it, so the reload's re-hover must re-arm that timer instead of being treated as a new arrival.
+  private var hoverRestingItemAtReload: ItemID?
   private var windowObservers: [NSObjectProtocol] = []
   private weak var observedWindow: NSWindow?
 
@@ -4156,11 +4159,14 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     feedEmptyView.isHidden = !showEmpty
     feedScroll.isHidden = showEmpty
     if isEmpty { syncFeedEmptyState() }
+    let restingBeforeReload = restingHoverItemID()
     feedTable.reloadData()
     markFeedRowsSeen()
     hoveredRowIndex = nil
     isRefreshingHoverAfterReload = true
+    hoverRestingItemAtReload = restingBeforeReload
     feedTable.refreshHover(atWindowPoint: pointerInWindow())
+    hoverRestingItemAtReload = nil
     isRefreshingHoverAfterReload = false
   }
 
@@ -5011,6 +5017,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
   }
 
+  /// The clip under the pointer while its rest timer is still running, else nil.
+  private func restingHoverItemID() -> ItemID? {
+    guard let task = hoverIntentTask, !task.isCancelled, let row = hoveredRowIndex,
+          row >= 0, row < feedRows.count, case .item(let item) = feedRows[row] else { return nil }
+    return item.id
+  }
+
   private func handleFeedHover(_ row: Int?) {
     let previous = hoveredRowIndex
     hoveredRowIndex = row
@@ -5035,7 +5048,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     let mode = HoverPreviewMode.current
     guard mode != .off else { return }
-    guard !(isRefreshingHoverAfterReload && selectionLockedByClick) else {
+    guard !(isRefreshingHoverAfterReload && selectionLockedByClick && item.id != hoverRestingItemAtReload) else {
       if let point { aimSample = (point, .now) }
       return
     }
@@ -5061,6 +5074,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
           continue
         }
         self.selectionLockedByClick = false
+        self.hoverIntentTask = nil
         self.previewFromHover(current)
         return
       }
