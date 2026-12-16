@@ -55,7 +55,47 @@ enum SealedPollAppProbe {
     return try titles(store)
   }
 
+  /// A text copy over the 8 MB snapshot limit is not held while the queue waits: it is dropped
+  /// at the poll and read live when the queue gets to it (no truncation).
+  static func oversized() async throws {
+    let folder = try makeTemporaryStoreDirectory("sealed-poll-big")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let suite = "orbit.sealed-poll-big.\(UUID().uuidString)"
+    guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(description: "defaults") }
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    let store = try ClipStore(directory: folder)
+    let capture = CaptureService(store: store, defaults: defaults, pasteboard: board)
+    let held = Hold()
+    held.start(on: capture.workQueue)
+    let base = Date(timeIntervalSince1970: 1_765_500_000)
+
+    board.clearContents(); board.setString("synthetic small copy", forType: .string)
+    capture.submit(PolledCapture(changeCount: board.changeCount, context: CaptureContext(frontmostAppBundleID: nil, now: base)))
+    try await Task.sleep(for: .milliseconds(300))
+    let smallHeld = capture.sealBudget.queuedBytes
+    try require(smallHeld > 0 && smallHeld < 1_000, "the small copy was not sealed: \(smallHeld) bytes held")
+
+    let big = "synthetic large copy " + String(repeating: "x", count: 9_000_000)
+    board.clearContents(); board.setString(big, forType: .string)
+    capture.submit(PolledCapture(changeCount: board.changeCount, context: CaptureContext(frontmostAppBundleID: nil, now: base.addingTimeInterval(1))))
+    try await Task.sleep(for: .milliseconds(600))
+    let bigHeld = capture.sealBudget.queuedBytes
+    try require(bigHeld == smallHeld, "the 9 MB copy is held in memory: \(bigHeld) bytes queued, \(smallHeld) before")
+
+    held.end()
+    await capture.drain()
+    let saved = try titles(store)
+    try require(saved.count == 2 && saved[0] == "synthetic small copy" && saved[1].hasPrefix("synthetic large copy"),
+                "held small copy and live-read large copy not both saved in order: \(saved.count) saved")
+    let size = try store.page(.text, limit: 5).items.first.map { try store.summary($0.id).representationTypes.count } ?? 0
+    try require(size >= 1, "the large copy kept no representation")
+    try require(capture.sealBudget.queuedBytes == 0, "bytes still held after the queue ran: \(capture.sealBudget.queuedBytes)")
+  }
+
   static func verify() async throws {
+    try await oversized()
     let expected = (1...4).map { "synthetic sealed copy \($0)" }
 
     let free = try await run(copies: 4, hold: false)
