@@ -439,6 +439,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     super.init()
     configureTable(table)
     scrollView.documentView = table
+    scrollView.setAccessibilityLabel("Text history")
     scrollView.hasVerticalScroller = true
     scrollView.drawsBackground = false
     scrollView.autohidesScrollers = true
@@ -566,6 +567,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     view.allowsMultipleSelection = false  // ⌘/⇧-click keep their meaning (review fix 6)
     view.allowsEmptySelection = false
     view.backgroundColor = .clear
+    view.setAccessibilityLabel("Text history")
     view.style = .plain
     view.selectionHighlightStyle = .none
     view.intercellSpacing = NSSize(width: 0, height: 0)
@@ -639,8 +641,11 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   }
 
   @objc private func clicked() {
-    guard table.clickedRow >= 0, let pressed = table.pressedItem else { return }
-    onActivate?(pressed.id, pressed.flags)
+    if table.clickedRow >= 0, let pressed = table.pressedItem {
+      onActivate?(pressed.id, pressed.flags)
+    } else if let selectedID {
+      onActivate?(selectedID, [])
+    }
   }
 
   /// The selected item now. A waiting Return reads it when it runs, not when it was pressed.

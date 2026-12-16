@@ -235,7 +235,9 @@ final class CaptureControls: NSObject {
     ])
 
     pill.setAccessibilityElement(true)
+    pill.setAccessibilityRole(.staticText)
     pill.setAccessibilityLabel("Orbit capture paused")
+    pill.setAccessibilityChildren([])
     panel.contentView = pill
     return panel
   }

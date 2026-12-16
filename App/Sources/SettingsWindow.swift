@@ -513,11 +513,16 @@ final class OrbitSettingsViewController: NSViewController {
       track.frame = bounds
     }
 
+    override func accessibilityValue() -> Any? {
+      labels.indices.contains(selectedIndex) ? labels[selectedIndex] : nil
+    }
+
     private func choose(_ index: Int) {
       guard index != selectedIndex else { return }
       selectedIndex = index
       applySelection()
       fitToContent()
+      NSAccessibility.post(element: self, notification: .valueChanged)
       onSelect(index)
     }
 
@@ -987,6 +992,7 @@ final class OrbitSettingsViewController: NSViewController {
         self?.settings.handleRecordedShortcut(shortcut)
         self?.rebuildTabContent()
       }
+      recorder.setAccessibilityLabel("Open history shortcut")
       recorder.translatesAutoresizingMaskIntoConstraints = false
       recorderHost.addSubview(recorder)
       NSLayoutConstraint.activate([
@@ -1193,6 +1199,8 @@ final class OrbitSettingsViewController: NSViewController {
       appRows.append(
         makeFilterBlock(
           placeholder: "App bundle identifier",
+          fieldLabel: settings.values.ignoreAllAppsExceptListed ? "Allowed app bundle identifier" : "Ignored app bundle identifier",
+          addLabel: settings.values.ignoreAllAppsExceptListed ? "Add allowed app" : "Add ignored app",
           entries: settings.values.ignoredApps,
           statuses: [:],
           width: innerW,
@@ -1221,6 +1229,8 @@ final class OrbitSettingsViewController: NSViewController {
       addCard(title: "Ignored Pasteboard Types", subtitle: "UTI types that Orbit will ignore during capture", rows: [
         makeFilterBlock(
           placeholder: "Pasteboard type",
+          fieldLabel: "Ignored pasteboard type",
+          addLabel: "Add ignored pasteboard type",
           entries: settings.values.ignoredTypes,
           statuses: [:],
           width: innerW,
@@ -1240,6 +1250,8 @@ final class OrbitSettingsViewController: NSViewController {
       addCard(title: "Regex Rules", subtitle: "Skip plain text matching any active regular expression", rows: [
         makeFilterBlock(
           placeholder: "Regular expression",
+          fieldLabel: "Ignore regex rule",
+          addLabel: "Add ignore regex rule",
           entries: settings.values.regexRules,
           statuses: settings.regexStatuses,
           trimWhitespace: false,
@@ -1273,14 +1285,16 @@ final class OrbitSettingsViewController: NSViewController {
 
   private func makeControlRow(title: String, control: NSView, width: CGFloat) -> NSView {
     let row = FlippedView(frame: NSRect(x: 0, y: 0, width: width, height: 28))
-    let label = NSTextField(labelWithString: title)
-    label.font = .systemFont(ofSize: 13)
-    label.textColor = LibraryPalette.primaryText
     let cw = control.frame.width
     let ch = control.frame.height
-    label.frame = NSRect(x: 0, y: 5, width: max(0, width - cw - 12), height: 18)
+    if !title.isEmpty {
+      let label = NSTextField(labelWithString: title)
+      label.font = .systemFont(ofSize: 13)
+      label.textColor = LibraryPalette.primaryText
+      label.frame = NSRect(x: 0, y: 5, width: max(0, width - cw - 12), height: 18)
+      row.addSubview(label)
+    }
     control.frame = NSRect(x: width - cw, y: floor((28 - ch) / 2), width: cw, height: ch)
-    row.addSubview(label)
     row.addSubview(control)
     return row
   }
@@ -1450,6 +1464,8 @@ final class OrbitSettingsViewController: NSViewController {
       textColor: LibraryPalette.subtleText,
       fill: LibraryPalette.cardElevated
     )
+    chooseBtn.accessibilityName = "Choose \(title)"
+    revealBtn.accessibilityName = "Reveal \(title)"
     chooseBtn.onPress = onChoose
     revealBtn.onPress = { [weak self] in self?.onRevealFolder(url) }
 
@@ -1466,6 +1482,7 @@ final class OrbitSettingsViewController: NSViewController {
         textColor: LibraryPalette.subtleText,
         fill: LibraryPalette.cardElevated
       )
+      resetBtn.accessibilityName = "Reset \(title)"
       resetBtn.onPress = onReset
       resetBtn.frame = NSRect(x: bx - 58, y: 15, width: 58, height: 26)
       bx -= 64
@@ -1502,6 +1519,8 @@ final class OrbitSettingsViewController: NSViewController {
 
   private func makeFilterBlock(
     placeholder: String,
+    fieldLabel: String,
+    addLabel: String,
     entries: [String],
     statuses: [String: RegexRuleStatus],
     trimWhitespace: Bool = true,
@@ -1534,6 +1553,8 @@ final class OrbitSettingsViewController: NSViewController {
           iconSize: 13,
           horizontalPadding: 0
         )
+        removeBtn.accessibilityName = "Remove \(entry)"
+        removeBtn.toolTip = "Remove \(entry)"
         removeBtn.frame = NSRect(x: width - 30, y: 3, width: 24, height: 24)
         removeBtn.onPress = { onRemove(idx) }
         pill.addSubview(removeBtn)
@@ -1579,6 +1600,7 @@ final class OrbitSettingsViewController: NSViewController {
       onAdd(trimmed)
     }
     let field = InputTextField(placeholder: placeholder, onSubmit: commit)
+    field.setAccessibilityLabel(fieldLabel)
     fieldRef = field
     field.onFocusChange = { [weak inputBox] focused in inputBox?.isFocused = focused }
     field.frame = NSRect(x: 10, y: 6, width: max(100, inputBox.frame.width - 20), height: 18)
@@ -1586,6 +1608,7 @@ final class OrbitSettingsViewController: NSViewController {
     container.addSubview(inputBox)
 
     let addBtn = OrbitPillButton(title: "Add", fontSize: 12, weight: .medium, cornerRadius: LibraryTokens.radii.control)
+    addBtn.accessibilityName = addLabel
     addBtn.frame = NSRect(x: width - 64, y: cy, width: 64, height: 30)
     addBtn.onPress = commit
     container.addSubview(addBtn)
