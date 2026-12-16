@@ -168,9 +168,9 @@ final class CaptureService {
       (NSWorkspace.screensDidSleepNotification, true, [.displayAsleep]),
       (NSWorkspace.screensDidWakeNotification, false, [.displayAsleep, .systemAsleep]),
       (NSWorkspace.willSleepNotification, true, [.systemAsleep]),
-      (NSWorkspace.didWakeNotification, false, [.systemAsleep, .displayAsleep]),
+      (NSWorkspace.didWakeNotification, false, [.systemAsleep]),
       (NSWorkspace.sessionDidResignActiveNotification, true, [.sessionInactive]),
-      (NSWorkspace.sessionDidBecomeActiveNotification, false, [.sessionInactive, .screenLocked, .displayAsleep, .systemAsleep]),
+      (NSWorkspace.sessionDidBecomeActiveNotification, false, [.sessionInactive]),
     ]
     workspaceObservers = workspaceEvents.map { name, shouldPause, reasons in
       workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in

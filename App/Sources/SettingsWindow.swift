@@ -397,6 +397,7 @@ final class OrbitSettingsViewController: NSViewController {
   private final class NumericField: NSTextField, NSTextFieldDelegate {
     var onCommit: ((Int) -> Void)?
     var onFocusChange: ((Bool) -> Void)?
+    private var committed: Int
     override func becomeFirstResponder() -> Bool {
       let ok = super.becomeFirstResponder()
       if ok { onFocusChange?(true) }
@@ -404,6 +405,7 @@ final class OrbitSettingsViewController: NSViewController {
     }
     init(value: Int, onCommit: @escaping (Int) -> Void) {
       self.onCommit = onCommit
+      self.committed = value
       super.init(frame: .zero)
       stringValue = "\(value)"
       isBordered = false
@@ -417,9 +419,13 @@ final class OrbitSettingsViewController: NSViewController {
     required init?(coder: NSCoder) { nil }
     func controlTextDidEndEditing(_ obj: Notification) {
       onFocusChange?(false)
-      if let v = Int(stringValue.trimmingCharacters(in: .whitespacesAndNewlines)) {
-        onCommit?(v)
+      let trimmed = stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+      guard let v = Int(trimmed), v != committed else {
+        stringValue = "\(committed)"
+        return
       }
+      committed = v
+      onCommit?(v)
     }
   }
 
@@ -558,6 +564,13 @@ final class OrbitSettingsViewController: NSViewController {
   }
 
   @objc private func appDidBecomeActive(_ notification: Notification) {
+    let previousLogin = settings.values.launchAtLogin
+    let previousNotice = settings.loginNotice
+    settings.refreshLoginPreference()
+    if selectedTab == .general,
+       settings.values.launchAtLogin != previousLogin || settings.loginNotice != previousNotice {
+      rebuildTabContent()
+    }
     refreshDirectPasteStatus()
     refreshCaptureStatus()
   }

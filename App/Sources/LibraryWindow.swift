@@ -144,6 +144,9 @@ enum OrbitMotion {
     timing: CAMediaTimingFunction = easeOut
   ) {
     guard let layer else { return }
+    // Read the on-screen value first, then drop the in-flight animation so the new one replaces it.
+    let current = (layer.presentation()?.transform) ?? layer.transform
+    layer.removeAnimation(forKey: "orbit.scale")
     let target = reduceMotion ? CATransform3DIdentity : centeredScaleTransform(for: layer.bounds, scale: scale)
     if reduceMotion {
       CATransaction.begin()
@@ -152,7 +155,6 @@ enum OrbitMotion {
       CATransaction.commit()
       return
     }
-    let current = (layer.presentation()?.transform) ?? layer.transform
     let anim = CABasicAnimation(keyPath: "transform")
     anim.fromValue = NSValue(caTransform3D: current)
     anim.toValue = NSValue(caTransform3D: target)
@@ -174,6 +176,7 @@ enum OrbitMotion {
     timing: CAMediaTimingFunction = easeSmoothOut
   ) {
     guard let layer else { return }
+    for key in ["orbit.enter.opacity", "orbit.enter.transform"] { layer.removeAnimation(forKey: key) }
     let opacity = CABasicAnimation(keyPath: "opacity")
     opacity.fromValue = fromOpacity
     opacity.toValue = layer.opacity
@@ -192,6 +195,33 @@ enum OrbitMotion {
     move.duration = duration
     move.timingFunction = timing
     layer.add(move, forKey: "orbit.enter.transform")
+  }
+
+  /// Feed-row stagger: opacity + a small rise, one row `index` steps after the first.
+  /// Interruptible (replaces its own keys) and a no-op under Reduce Motion.
+  static let staggerRise: CGFloat = 8
+  static let staggerStep: CFTimeInterval = 0.03
+  static let staggerDuration: CFTimeInterval = 0.18
+  static let staggerMaxBurst = 6
+
+  static func animateStagger(_ layer: CALayer?, index: Int) {
+    guard let layer, !reduceMotion else { return }
+    for key in ["orbit.enter.opacity", "orbit.enter.transform"] { layer.removeAnimation(forKey: key) }
+    let begin = CACurrentMediaTime() + staggerStep * Double(index)
+    let opacity = CABasicAnimation(keyPath: "opacity")
+    opacity.fromValue = 0
+    opacity.toValue = layer.opacity
+    let move = CABasicAnimation(keyPath: "transform")
+    // The row's layer is flipped (+y is down), so a positive offset starts below and rises.
+    move.fromValue = NSValue(caTransform3D: CATransform3DMakeTranslation(0, staggerRise, 0))
+    move.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+    for (anim, key) in [(opacity, "orbit.enter.opacity"), (move, "orbit.enter.transform")] {
+      anim.duration = staggerDuration
+      anim.beginTime = begin
+      anim.fillMode = .backwards
+      anim.timingFunction = easeSmoothOut
+      layer.add(anim, forKey: key)
+    }
   }
 
   static func headingAttributed(_ text: String, size: CGFloat, weight: NSFont.Weight = .semibold) -> NSAttributedString {
@@ -266,6 +296,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   func probePointer(atWindowPoint point: NSPoint?) { viewController?.probePointer = point }
   /// The feed row index of an item, for `probeHoverRow`.
   func probeRow(of id: ItemID) -> Int? { viewController?.probeRow(of: id) }
+  /// Motion probes: whether the feed row is mid stagger-in, scroll to a row, and toast hit testing.
+  func probeRowIsStaggering(_ row: Int) -> Bool { viewController?.probeRowIsStaggering(row) ?? false }
+  func probeScrollFeed(toRow row: Int) { viewController?.probeScrollFeed(toRow: row) }
+  var probeToastBodyTakesClicks: Bool? { viewController?.probeToastBodyTakesClicks }
 
   func show(
     store: ClipStore,
@@ -567,6 +601,8 @@ final class LibraryViewModel {
   var query = ""
   var items: [ItemSummary] = []
   var nextCursor: PageCursor?
+  /// Rows the last `loadMore` added; the feed staggers them in once, then clears this.
+  var appendedByLoadMore: Set<ItemID> = []
   var stats: LibraryStats?
   var selectedID: ItemID?
   var selectedTextPreview: String?
@@ -874,6 +910,7 @@ final class LibraryViewModel {
         let existing = Set(items.map(\.id))
         let appended = loaded.items.filter { !existing.contains($0.id) }
         items.append(contentsOf: appended)
+        appendedByLoadMore = Set(appended.map(\.id))
         nextCursor = loaded.next
         resolveApps(for: appended.compactMap(\.sourceApp))
       }
@@ -1135,19 +1172,26 @@ final class LibraryViewModel {
     return nil
   }
 
-  /// `onCopied` runs only if something was copied.
-  func copy(_ item: ItemSummary, plainText: Bool = false, onCopied: @escaping @MainActor () -> Void = {}) {
+  /// `onCopied` runs only if something was copied. When the caller shows its own confirmation
+  /// (a check flash) and the write succeeded with no notice, no toast is raised on top of it.
+  /// Menu and keyboard copies pass nil and still get the short toast.
+  func copy(_ item: ItemSummary, plainText: Bool = false, onCopied: (@MainActor () -> Void)? = nil) {
     guard items.contains(where: { $0.id == item.id }) else { return }
     onCopy(item.id, plainText) { [weak self] outcome in
-      if outcome.didWrite { onCopied() }
+      if outcome.didWrite { onCopied?() }
+      if outcome.didWrite, outcome.notice == nil {
+        if onCopied == nil {
+          self?.showBanner(plainText ? "Copied as plain text" : "Copied to clipboard", revealURL: nil, isError: false,
+                           hold: AccessibilityPasteHint.displayDuration)
+        }
+        return
+      }
       let message = if let notice = outcome.notice {
         "\(notice.title) \(notice.detail)"
-      } else if outcome.didWrite {
-        plainText ? "Copied as plain text" : "Copied to clipboard"
       } else {
         "Couldn’t copy this clip"
       }
-      self?.showBanner(message, revealURL: nil, isError: outcome.notice != nil || !outcome.didWrite)
+      self?.showBanner(message, revealURL: nil, isError: true)
     }
   }
 
@@ -1169,7 +1213,8 @@ final class LibraryViewModel {
       if ok {
         onStoreMutated()
         reloadAll()
-        showBanner(currentlyPinned ? "Unpinned clip" : "Pinned clip", revealURL: nil, isError: false)
+        showBanner(currentlyPinned ? "Unpinned clip" : "Pinned clip", revealURL: nil, isError: false,
+                   hold: AccessibilityPasteHint.displayDuration)
       } else {
         showBanner("Couldn't update the pin. Try again.", revealURL: nil, isError: true)
       }
@@ -1268,19 +1313,31 @@ final class LibraryViewModel {
     }
   }
 
-  /// Exports all loaded text clips in the current view (category / app / search) to one `0600` `.txt` file.
+  /// Exports the current view's text clips, including pages not loaded yet, to one `0600` `.txt` file.
   @discardableResult
   func exportCurrentViewToSecureText() async -> URL? {
-    let textItems = items.filter { $0.panel == .text }
-    guard !textItems.isEmpty else {
-      showBanner("No text clips here. Pick a view with some.", revealURL: nil, isError: true)
-      return nil
-    }
+    let filter = LibraryFilter(scope: scope, query: query)
     let directory = settings.resolvedSecureTextExportDirectory
     let label = scopeHeading
     let store = self.store
-    let result: Result<URL, Error> = await Task.detached(priority: .userInitiated) {
+    enum ExportOutcome: Sendable {
+      case empty
+      case exported(URL, Int)
+      case failed
+    }
+    let outcome: ExportOutcome = await Task.detached(priority: .userInitiated) {
       do {
+        var textItems: [ItemSummary] = []
+        var cursor: PageCursor?
+        repeat {
+          let page = try store.libraryPage(filter: filter, after: cursor, limit: 200)
+          let remaining = 5_000 - textItems.count
+          if remaining > 0 {
+            textItems.append(contentsOf: page.items.lazy.filter { $0.panel == .text }.prefix(remaining))
+          }
+          cursor = page.next
+        } while cursor != nil && textItems.count < 5_000
+        guard !textItems.isEmpty else { return .empty }
         var entries: [(summary: ItemSummary, text: String)] = []
         entries.reserveCapacity(textItems.count)
         for summary in textItems {
@@ -1288,16 +1345,19 @@ final class LibraryViewModel {
           entries.append((summary: summary, text: text))
         }
         let url = try ClipboardExporter.exportSecureTextBundle(entries, into: directory, label: label)
-        return .success(url)
+        return .exported(url, textItems.count)
       } catch {
-        return .failure(error)
+        return .failed
       }
     }.value
-    switch result {
-    case .success(let url):
-      showBanner("Exported \(textItems.count) clips to \(url.lastPathComponent)", revealURL: url, isError: false)
+    switch outcome {
+    case .empty:
+      showBanner("No text clips here. Pick a view with some.", revealURL: nil, isError: true)
+      return nil
+    case .exported(let url, let count):
+      showBanner("Exported \(count) clips to \(url.lastPathComponent)", revealURL: url, isError: false)
       return url
-    case .failure:
+    case .failed:
       showBanner("Couldn't export. Try another folder.", revealURL: nil, isError: true)
       return nil
     }
@@ -1426,12 +1486,14 @@ final class LibraryViewModel {
     stats = nil
   }
 
-  private func showBanner(_ message: String, revealURL: URL?, isError: Bool) {
+  /// `hold` is how long the toast stays. Quick confirmations pass a short hold; deletes, errors,
+  /// notices and Reveal toasts keep the 5 s default so the person has time to read or act.
+  private func showBanner(_ message: String, revealURL: URL?, isError: Bool, hold: TimeInterval = 5) {
     bannerTask?.cancel()
     statusBanner = StatusBanner(message: message, revealURL: revealURL, isError: isError)
     onChange?(.banner)
     bannerTask = Task { [weak self] in
-      try? await Task.sleep(for: .seconds(5))
+      try? await Task.sleep(for: .seconds(hold))
       guard !Task.isCancelled else { return }
       self?.statusBanner = nil
       self?.onChange?(.banner)
@@ -1762,7 +1824,19 @@ private final class CategoryBadgeView: NSView {
   }
 }
 
-private final class FlippedLayerView: NSView {
+/// The Library toast: only its Reveal button takes clicks. The rest of the toast is transparent to
+/// hit testing so a click aimed at what is under it still reaches that control.
+private final class ToastView: FlippedLayerView {
+  weak var revealButton: NSView?
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    guard let button = revealButton, !button.isHidden, !isHidden, alphaValue > 0 else { return nil }
+    let local = convert(point, from: superview)
+    return button.frame.contains(local) ? button : nil
+  }
+}
+
+private class FlippedLayerView: NSView {
   var fillColor: NSColor?
   var borderColor: NSColor?
   var borderWidth: CGFloat = 0
@@ -3106,7 +3180,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     LibraryTheme.current.isLight ? .light : .dark
   }
   private let exportViewBtn = OrbitButton(title: "Export .txt", symbol: "square.and.arrow.up", kind: .simple, palette: OrbitLibraryViewController.buttonPalette)
-  private let bannerView = FlippedLayerView(fill: LibraryPalette.floatingPill, border: LibraryPalette.borderStrong, borderWidth: 1, cornerRadius: LibraryTokens.radii.control + 2)
+  private let bannerView = ToastView(fill: LibraryPalette.floatingPill, border: LibraryPalette.borderStrong, borderWidth: 1, cornerRadius: LibraryTokens.radii.control + 2)
   private let bannerIcon = NSImageView()
   private let bannerText = NSTextField(labelWithString: "")
   private let bannerRevealBtn = OrbitPillButton(title: "Reveal", fontSize: 11.5, weight: .semibold, textColor: LibraryPalette.accent, fill: .clear, hoverFill: LibraryPalette.accentFill, cornerRadius: LibraryTokens.radii.small, horizontalPadding: 8)
@@ -3137,6 +3211,14 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let previewImageView = ZoomableImageView()
   private var shownImageItemID: ItemID?
   private let previewSpinner = NSProgressIndicator()
+  /// The spinner and the cold-feed "Loading…" notice start only after `OrbitMotion.durationQuick`,
+  /// so a fast load never flashes either.
+  private var spinnerDelayTask: Task<Void, Never>?
+  private var coldLoadingTask: Task<Void, Never>?
+  private var coldLoadingShown = false
+  /// Rows already shown (or deliberately not staggered). Only rows outside it stagger in.
+  private var staggerSeen: Set<ItemID> = []
+  private var previewSpinnerRunning = false
   // Details (Finder column-view style): name, kind line, Information rows, quiet actions.
   private let previewDetails = FlippedLayerView()
   private let detailsDivider = FlippedLayerView(fill: LibraryPalette.border)
@@ -3245,6 +3327,19 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     cell.layoutSubtreeIfNeeded()
     return cell.probeLayout
   }
+  func probeRowIsStaggering(_ row: Int) -> Bool {
+    feedTable.view(atColumn: 0, row: row, makeIfNecessary: false)?.layer?.animation(forKey: "orbit.enter.opacity") != nil
+  }
+  func probeScrollFeed(toRow row: Int) {
+    feedTable.scrollRowToVisible(row)
+    feedScroll.layoutSubtreeIfNeeded()
+  }
+  /// nil while no toast is showing.
+  var probeToastBodyTakesClicks: Bool? {
+    guard !bannerView.isHidden, let host = bannerView.superview else { return nil }
+    let center = NSPoint(x: bannerView.frame.midX, y: bannerView.frame.midY)
+    return bannerView.hitTest(center) != nil && host.hitTest(center) === bannerView
+  }
   func probeRow(of id: ItemID) -> Int? {
     feedRows.firstIndex { if case .item(let item) = $0 { return item.id == id } else { return false } }
   }
@@ -3337,6 +3432,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     windowObservers.append(center.addObserver(forName: NSView.boundsDidChangeNotification, object: sidebarScroll.contentView, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.refreshSidebarHover() }
     })
+    windowObservers.append(center.addObserver(forName: NSView.boundsDidChangeNotification, object: feedScroll.contentView, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { self?.staggerNewlyVisibleRows() }
+    })
     windowObservers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { self?.refreshSidebarHover() }
     })
@@ -3395,6 +3493,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       owner: sidebarPointer, userInfo: nil
     ))
     sidebarScroll.contentView.postsBoundsChangedNotifications = true
+    feedScroll.contentView.postsBoundsChangedNotifications = true
   }
 
   // MARK: Sidebar hover
@@ -3703,6 +3802,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     bannerView.addSubview(bannerIcon)
     bannerView.addSubview(bannerText)
     bannerView.addSubview(bannerRevealBtn)
+    bannerView.revealButton = bannerRevealBtn
     libraryContainer.addSubview(bannerView)
   }
 
@@ -3920,8 +4020,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     if let targetFrame = activeRect {
       sidebarActivePill.isHidden = false
       let shouldGlide = animatedPill && !OrbitMotion.reduceMotion && lastSidebarPillFrame != nil && lastSidebarPillFrame != targetFrame
-      if shouldGlide, let fromFrame = lastSidebarPillFrame {
-        sidebarActivePill.frame = fromFrame
+      if shouldGlide {
+        // No write to the previous target first: a glide already in flight carries on from where
+        // the pill is on screen instead of jumping back.
         NSAnimationContext.runAnimationGroup { ctx in
           ctx.duration = 0.22
           ctx.timingFunction = OrbitMotion.easeSmoothOut
@@ -4050,14 +4151,83 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     feedRows = rows
     let isEmpty = model.items.isEmpty && !model.isLoadingPage
-    feedEmptyView.isHidden = !isEmpty
-    feedScroll.isHidden = isEmpty
+    // A cold, still-empty feed says "Loading…" once the load has run for the spinner delay.
+    if model.items.isEmpty && model.isLoadingPage {
+      scheduleColdLoadingNotice()
+    } else {
+      cancelColdLoadingNotice()
+    }
+    let showEmpty = isEmpty || coldLoadingShown
+    feedEmptyView.isHidden = !showEmpty
+    feedScroll.isHidden = showEmpty
     if isEmpty { syncFeedEmptyState() }
     feedTable.reloadData()
+    markFeedRowsSeen()
     hoveredRowIndex = nil
     isRefreshingHoverAfterReload = true
     feedTable.refreshHover(atWindowPoint: pointerInWindow())
     isRefreshingHoverAfterReload = false
+  }
+
+  // MARK: Feed stagger
+
+  private func feedVisibleItems() -> [(row: Int, id: ItemID)] {
+    let range = feedTable.rows(in: feedTable.visibleRect)
+    guard range.length > 0 else { return [] }
+    return (range.location..<(range.location + range.length)).compactMap { row in
+      guard row < feedRows.count, case .item(let item) = feedRows[row] else { return nil }
+      return (row, item.id)
+    }
+  }
+
+  /// After a reload (first page, search, scope change, refresh) what is on screen just appears.
+  /// Rows added by `loadMore` stay unseen so they stagger in; rows below the fold stagger in
+  /// when they are first scrolled into view.
+  private func markFeedRowsSeen() {
+    feedScroll.layoutSubtreeIfNeeded()  // settle any scroll clamp from a shorter list before sampling
+    let appended = model.appendedByLoadMore
+    let current = Set(model.items.map(\.id))
+    staggerSeen.formIntersection(current)
+    for entry in feedVisibleItems() where !appended.contains(entry.id) { staggerSeen.insert(entry.id) }
+    if !appended.isEmpty {
+      // Layout of the new rows happens on the next turn; animate them once their views exist.
+      Task { @MainActor [weak self] in self?.staggerNewlyVisibleRows() }
+    }
+  }
+
+  private func staggerNewlyVisibleRows() {
+    model.appendedByLoadMore = []
+    var burst = 0
+    for entry in feedVisibleItems() where !staggerSeen.contains(entry.id) {
+      staggerSeen.insert(entry.id)
+      guard burst < OrbitMotion.staggerMaxBurst,
+            let cell = feedTable.view(atColumn: 0, row: entry.row, makeIfNecessary: true) else { continue }
+      OrbitMotion.animateStagger(cell.layer, index: burst)
+      burst += 1
+    }
+  }
+
+  private func scheduleColdLoadingNotice() {
+    guard coldLoadingTask == nil, !coldLoadingShown else { return }
+    coldLoadingTask = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(OrbitMotion.durationQuick))
+      guard !Task.isCancelled, let self else { return }
+      coldLoadingTask = nil
+      guard model.items.isEmpty, model.isLoadingPage else { return }
+      coldLoadingShown = true
+      feedEmptyTitle.stringValue = "Loading…"
+      feedEmptySubtitle.stringValue = ""
+      feedEmptyClearBtn.isHidden = true
+      feedEmptyView.isHidden = false
+      feedScroll.isHidden = true
+      layoutFeedEmptyState()
+    }
+  }
+
+  private func cancelColdLoadingNotice() {
+    coldLoadingTask?.cancel()
+    coldLoadingTask = nil
+    coldLoadingShown = false
   }
 
   private func syncFeedEmptyState() {
@@ -4083,6 +4253,24 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     layoutFeedEmptyState()
   }
 
+  private func startPreviewSpinnerAfterDelay() {
+    guard spinnerDelayTask == nil, !previewSpinnerRunning else { return }
+    spinnerDelayTask = Task { [weak self] in
+      try? await Task.sleep(for: .seconds(OrbitMotion.durationQuick))
+      guard !Task.isCancelled, let self else { return }
+      spinnerDelayTask = nil
+      previewSpinnerRunning = true
+      previewSpinner.startAnimation(nil)
+    }
+  }
+
+  private func stopPreviewSpinner() {
+    spinnerDelayTask?.cancel()
+    spinnerDelayTask = nil
+    previewSpinnerRunning = false
+    previewSpinner.stopAnimation(nil)
+  }
+
   private func syncPreviewPane() {
     guard let item = model.selectedItem else {
       lastPreviewItemID = nil
@@ -4099,7 +4287,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       previewTextScroll.isHidden = true
       previewImageView.isHidden = true
       clearZoomImage()
-      previewSpinner.stopAnimation(nil)
+      stopPreviewSpinner()
       return
     }
 
@@ -4121,13 +4309,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       previewTextScroll.isHidden = true
       previewImageView.isHidden = true
       clearZoomImage()
-      previewSpinner.startAnimation(nil)
+      startPreviewSpinnerAfterDelay()
     } else if isImage {
       previewTextSheet.isHidden = true
       previewTextScroll.isHidden = true
       previewTextView.string = ""
       if let cgImage = model.selectedImagePreview {
-        previewSpinner.stopAnimation(nil)
+        stopPreviewSpinner()
         previewImageView.isHidden = false
         let isNewItem = shownImageItemID != item.id
         if isNewItem {
@@ -4143,10 +4331,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       } else {
         previewImageView.isHidden = true
         clearZoomImage()
-        previewSpinner.startAnimation(nil)
+        startPreviewSpinnerAfterDelay()
       }
     } else {
-      previewSpinner.stopAnimation(nil)
+      stopPreviewSpinner()
       previewImageView.isHidden = true
       clearZoomImage()
       previewTextSheet.isHidden = false
@@ -4749,6 +4937,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         selected: model.selectedID == item.id,
         hovered: hoveredRowIndex == row
       )
+      for key in ["orbit.enter.opacity", "orbit.enter.transform"] { cell.layer?.removeAnimation(forKey: key) }
       cell.onCopy = { [weak self] copied in self?.model.copy(item, onCopied: copied) }
       cell.onMoreMenu = { [weak self] anchor in
         guard let self else { return }
@@ -4806,6 +4995,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let currentPos = itemIndices.firstIndex { idx in
       if case .item(let item) = feedRows[idx] { return item.id == model.selectedID }
       return false
+    }
+    if delta > 0, let currentPos, currentPos == itemIndices.count - 1, model.nextCursor != nil {
+      model.loadMore()
+      return
     }
     let nextPos: Int
     if let currentPos {

@@ -93,6 +93,7 @@ final class AppSettings {
   private let defaults: UserDefaults
   private let hoverPreferences: HoverPreferences
   let shortcutName: KeyboardShortcuts.Name
+  @ObservationIgnored private let loginStatus: () -> SMAppService.Status
   private var stored: Values
   @ObservationIgnored private weak var store: ClipStore?
   @ObservationIgnored private weak var hover: HoverInteraction?
@@ -195,9 +196,14 @@ final class AppSettings {
 
   var initialStoreSettings: Settings { stored.storeSettings }
 
-  init(defaults: UserDefaults = .standard, shortcutName: KeyboardShortcuts.Name = Hotkey.name) {
+  init(
+    defaults: UserDefaults = .standard,
+    shortcutName: KeyboardShortcuts.Name = Hotkey.name,
+    loginStatus: @escaping () -> SMAppService.Status = { SMAppService.mainApp.status }
+  ) {
     self.defaults = defaults
     self.shortcutName = shortcutName
+    self.loginStatus = loginStatus
     let hoverPreferences = HoverPreferences(defaults: defaults)
     self.hoverPreferences = hoverPreferences
     hoverOnNotchedDisplay = hoverPreferences.isEnabled(hasNotch: true)
@@ -259,7 +265,7 @@ final class AppSettings {
 
   func refreshLoginPreference() {
     // Registration changes only from an explicit toggle. Respect changes made in System Settings.
-    switch SMAppService.mainApp.status {
+    switch loginStatus() {
     case .enabled:
       values.launchAtLogin = true
       loginNotice = nil

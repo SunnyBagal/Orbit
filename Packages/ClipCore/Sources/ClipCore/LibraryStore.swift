@@ -75,7 +75,18 @@ public enum LibraryCategory: String, CaseIterable, Codable, Sendable, Identifiab
       "import ", "export ", "const ", "let ", "var ", "func ", "struct ", "class ",
       "enum ", "def ", "async def ", "return ", "if ", "for ", "while ", "#!/", "```",
     ]
-    if commandPrefixes.contains(where: { lowerFirst.hasPrefix($0) }) { return true }
+    if let hit = commandPrefixes.first(where: { lowerFirst.hasPrefix($0) }) {
+      // "for the record" and "select the file" are prose. "SELECT COUNT(*)" and "git status" are not.
+      let prose: Set<String> = [
+        "if ", "for ", "while ", "with ", "go ", "make ", "let ", "return ",
+        "select ", "update ", "class ", "export ", "import ", "cd ",
+      ]
+      let second = trimmedFirst.split(separator: " ").dropFirst().first.map { $0.lowercased() } ?? ""
+      let stop: Set<String> = [
+        "a", "an", "the", "to", "you", "your", "my", "our", "this", "that", "it", "me", "is", "of", "and",
+      ]
+      if !(prose.contains(hit) && stop.contains(second)) { return true }
+    }
     if trimmedFirst.hasPrefix("~/") || trimmedFirst.hasPrefix("/Users/") || trimmedFirst.hasPrefix("/usr/")
       || trimmedFirst.hasPrefix("/var/") || trimmedFirst.hasPrefix("--") {
       return true

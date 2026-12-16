@@ -137,7 +137,7 @@ enum HistoryUnavailableAppProbe {
       try require(app.indicator.toolTip == "History unavailable. Orbit isn’t saving copies.", "\(step): wrong tooltip")
       app.menuNeedsUpdate(menu)
       try require(visibleTitles(menu) == ["History unavailable. Orbit isn’t saving copies.", "Try Again",
-                                          "Open Orbit Library…", "Settings…", "Quit Orbit"],
+                                          "Open Orbit Library…", "Settings…", "About Orbit", "Quit Orbit"],
                   "\(step): unexpected menu \(visibleTitles(menu))")
       try require(menu.items.last?.action == #selector(NSApplication.terminate(_:)), "\(step): Quit is gone")
       try require(started.isEmpty, "\(step): started \(started) without history")

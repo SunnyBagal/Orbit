@@ -97,6 +97,7 @@ final class SearchInteraction {
   }
 
   func setQuery(_ query: String) {
+    let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard self.query != query else { return }
     self.query = query
     refresh()
