@@ -1,6 +1,7 @@
 import AppKit
 import ClipCore
 import ClipCoreTestSupport
+import os
 
 /// Standalone offscreen AppKit probe for Library scale optimizations (T110):
 /// verifies 20 open/close cycles release all Library windows/view models, cached time-column
@@ -185,12 +186,64 @@ enum LibraryScaleAppProbe {
       (model.stats?.totalItems ?? 0) == 110 && !model.isLoadingPage
     }
 
+    // 3b. Idle release, observed through the controller's own private handle and token (read by
+    // reflection; no product change). `pending` means a release is scheduled or running and its
+    // completion callback hasn't cleared the handle; only a completion with the current token does.
+    // (a) Close: a release is scheduled under a new token, then completes under that token.
+    let beforeClose = try idleRelease(controller)
+    try require(!beforeClose.pending, "idle release pending while the Library is open")
     controller.close()
-    await drainMain()
+    let closedA = try idleRelease(controller)
+    try require(closedA.pending && closedA.token != nil && closedA.token != beforeClose.token,
+                "close scheduled no idle release")
+    try await waitUntil("idle release completion (a)", timeout: 5) { (try? idleRelease(controller))?.pending == false }
+    try require(try idleRelease(controller).token == closedA.token, "idle release (a) completed under another token")
 
-    // Let the 250 ms delayed idle release fire before the cycles. Only the absence of a crash is
-    // observed here; release completion and cancellation are not asserted (separate S3 work).
-    try? await Task.sleep(for: .milliseconds(350))
+    // (b) Close, then reopen in the same main-actor turn (no suspension, so well before the 250 ms
+    // deadline): show drops the handle, and nothing re-arms it after every release deadline passes.
+    // (a) left the Library closed and close() only closes an open window, so reopen and load first.
+    controller.show(
+      store: store,
+      settings: settings,
+      onCopy: { _, _, done in done(Paster.Outcome(result: .copiedOnly)) },
+      onStoreMutated: {}
+    )
+    guard let openB = controller.activeModel else { throw Failure(description: "no model before (b)") }
+    try await waitUntil("open before (b) load") { !openB.isLoadingPage && !openB.items.isEmpty }
+    try require(try !idleRelease(controller).pending, "idle release pending after reopen before (b)")
+    controller.close()
+    let closedB = try idleRelease(controller)
+    try require(closedB.pending && closedB.token != closedA.token, "second close scheduled no idle release")
+    controller.show(
+      store: store,
+      settings: settings,
+      onCopy: { _, _, done in done(Paster.Outcome(result: .copiedOnly)) },
+      onStoreMutated: {}
+    )
+    try require(try !idleRelease(controller).pending, "reopen kept the idle release handle")
+    guard let reopened = controller.activeModel else { throw Failure(description: "no model after reopen (b)") }
+    try await waitUntil("reopen (b) load") { !reopened.isLoadingPage && !reopened.items.isEmpty }
+    try await fenceIdleRelease()
+    let afterB = try idleRelease(controller)
+    try require(!afterB.pending && afterB.token == closedB.token, "idle release state changed after reopen (b)")
+
+    // (c) Close, reopen, close: the last close owns the handle until its own release completes.
+    controller.close()
+    let closedC1 = try idleRelease(controller)
+    controller.show(
+      store: store,
+      settings: settings,
+      onCopy: { _, _, done in done(Paster.Outcome(result: .copiedOnly)) },
+      onStoreMutated: {}
+    )
+    controller.close()
+    let closedC2 = try idleRelease(controller)
+    try require(closedC2.pending && closedC2.token != nil && closedC2.token != closedC1.token,
+                "replacement close did not take over the idle release")
+    try await waitUntil("idle release completion (c)", timeout: 5) { (try? idleRelease(controller))?.pending == false }
+    try require(try idleRelease(controller).token == closedC2.token, "idle release (c) completed under another token")
+    try await fenceIdleRelease()
+    try require(try !idleRelease(controller).pending, "idle release re-armed after (c)")
     await drainMain()
 
     // 4. 20 open/close cycles must release every NSWindow and LibraryViewModel; cycle 20 also
@@ -324,6 +377,36 @@ enum LibraryScaleAppProbe {
       allViews(in: pill).contains { ($0 as? NSImageView).map { !$0.isHidden && $0.image != nil } ?? false }
     }.count
     return (shown.compactMap { $0.accessibilityLabel() }, loaded)
+  }
+
+  /// The controller's idle-release cancel handle (set or not) and token, read by reflection.
+  /// A missing or renamed property fails rather than reading as "not pending".
+  private static func idleRelease(_ controller: LibraryWindow) throws -> (pending: Bool, token: UUID?) {
+    var cancel: Any?
+    var token: Any?
+    for child in Mirror(reflecting: controller).children {
+      if child.label == "idleReleaseCancel" { cancel = child.value }
+      if child.label == "idleReleaseToken" { token = child.value }
+    }
+    guard let cancel, let token,
+          Mirror(reflecting: cancel).displayStyle == .optional,
+          Mirror(reflecting: token).displayStyle == .optional else {
+      throw Failure(description: "idle release state is not reflectable")
+    }
+    let tokenValue = Mirror(reflecting: token).children.first?.value
+    guard tokenValue == nil || tokenValue is UUID else { throw Failure(description: "idle release token has another type") }
+    return (!Mirror(reflecting: cancel).children.isEmpty, tokenValue as? UUID)
+  }
+
+  /// Past every release deadline scheduled so far (250 ms plus timer leeway), the release queue
+  /// runs a fence item, which is serial behind any release item already enqueued; then main-queue
+  /// callbacks those items posted are drained. Bounded: a stuck queue fails.
+  private static func fenceIdleRelease() async throws {
+    try? await Task.sleep(for: .milliseconds(500))
+    let reached = OSAllocatedUnfairLock(initialState: false)
+    InitialPagePrefetch.queue.async { reached.withLock { $0 = true } }
+    try await waitUntil("idle release queue fence", timeout: 5) { reached.withLock { $0 } }
+    await drainMain()
   }
 
   private static func require(_ cond: Bool, _ message: String) throws {
