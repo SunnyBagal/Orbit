@@ -2,6 +2,7 @@ import AppKit
 import ClipCore
 import Darwin
 import ImageIO
+import os
 import QuartzCore
 import UniformTypeIdentifiers
 
@@ -110,57 +111,15 @@ enum LibraryTokens {
   }
 }
 
-/// Bounded cache of configured SF Symbol `NSImage`s so repeated cell/sidebar draws never re-parse
-/// CoreSVG glyphs on every row or scope switch.
-@MainActor
-private enum LibrarySymbolCache {
-  private struct Key: Hashable {
-    let name: String
-    let pointSizeTenths: Int
-    let weightRaw: CGFloat
-  }
-  private static var cache: [Key: NSImage] = [:]
-
-  static func image(named name: String, pointSize: CGFloat, weight: NSFont.Weight) -> NSImage? {
-    let key = Key(name: name, pointSizeTenths: Int((pointSize * 10).rounded()), weightRaw: weight.rawValue)
-    if let hit = cache[key] { return hit }
-    guard let raw = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
-    let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
-    let configured = raw.withSymbolConfiguration(config) ?? raw
-    configured.isTemplate = true
-    if cache.count >= 64 { cache.removeAll() }
-    cache[key] = configured
-    return configured
-  }
-}
-
-/// Bounded cache of resolved app display names and tiny 32×32 CGImage icons (at most 64 entries,
-/// <= 256 KB total) so reopening the Library skips redundant LaunchServices/IconServices lookups
-/// and avoids a second full sidebar/feed reload right after open.
-@MainActor
-private enum LibraryAppInfoCache {
-  private static var cache: [String: LibraryViewModel.AppBadgeInfo] = [:]
-
-  static func lookup(_ bundleID: String) -> LibraryViewModel.AppBadgeInfo? {
-    cache[bundleID]
-  }
-
-  static func store(_ info: LibraryViewModel.AppBadgeInfo, for bundleID: String) {
-    if cache.count >= 64, cache[bundleID] == nil {
-      cache.removeAll()
-    }
-    cache[bundleID] = info
-  }
-}
-
 /// Non-blocking handoff for a background first-page fetch launched at the start of `LibraryWindow.show`
 /// so warm SQLite reads (~0.5 ms) overlap with `NSWindow` and view-controller construction.
 final class InitialPagePrefetch: @unchecked Sendable {
+  static let queue = DispatchQueue(label: "com.sunnybagal.orbit.library-prefetch", qos: .userInteractive)
   private let holder = ResultBox()
 
   init(store: ClipStore, filter: LibraryFilter, limit: Int) {
     let holder = self.holder
-    DispatchQueue.global(qos: .userInteractive).async {
+    Self.queue.async {
       let page = try? store.libraryPage(filter: filter, after: nil, limit: limit)
       holder.complete(with: page)
     }
@@ -424,8 +383,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     userDeletes: PendingUserDeletes? = nil,
     onDeleted: @escaping (ItemID) -> Void = { _ in }
   ) {
-    idleReleaseTask?.cancel()
-    idleReleaseTask = nil
+    idleReleaseCancel?()
+    idleReleaseCancel = nil
     // Before any view reads the theme: macOS may have switched light/dark while it was closed.
     LibraryTheme.followSystemAppearance()
     if window == nil {
@@ -469,8 +428,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
       LibraryTheme.current.style(window)
       window.contentMinSize = Self.minimumContentSize
       // The views are built in code and rebuilt (sidebar rows, design switches), so let AppKit
-      // derive Tab order from geometry. Without it, Tab from the search field went nowhere.
-      window.autorecalculatesKeyViewLoop = true
+      // derive Tab order from geometry. Set after attaching `contentViewController` so initial
+      // `loadView()` + `syncAll()` doesn't trigger repeated key-view-loop recalculations.
       window.collectionBehavior.insert(.fullScreenPrimary)
       window.isReleasedWhenClosed = false
       window.delegate = self
@@ -479,8 +438,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
       // before `loadView()` -> `syncAll()` so the window renders populated rows on the first pass.
       let adoptedPrefetch = prefetch.map { viewModel.adoptReadyInitialPage($0) } ?? false
       window.contentViewController = vc
+      window.autorecalculatesKeyViewLoop = true
       if let targetFrame {
-        window.setFrame(targetFrame, display: false)
+        if window.frame != targetFrame {
+          window.setFrame(targetFrame, display: false)
+        }
       } else {
         window.center()
       }
@@ -539,7 +501,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
 
   private var designObserver: NSObjectProtocol?
   private var displayOptionsObserver: NSObjectProtocol?
-  private var idleReleaseTask: Task<Void, Never>?
+  private var idleReleaseCancel: (() -> Void)?
 
   private func observeDesignChanges() {
     guard designObserver == nil else { return }
@@ -674,19 +636,40 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
       CATransaction.flush()
       malloc_zone_pressure_relief(nil, 0)
     }
-    idleReleaseTask?.cancel()
+    idleReleaseCancel?()
+    idleReleaseCancel = nil
     if let storeForIdleRelease {
-      idleReleaseTask = Task.detached(priority: .utility) {
-        guard !Task.isCancelled else { return }
-        storeForIdleRelease.releaseIdleMemory()
-        guard !Task.isCancelled else { return }
-        await MainActor.run {
-          CATransaction.flush()
-          malloc_zone_pressure_relief(nil, 0)
+      let token = UUID()
+      idleReleaseToken = token
+      idleReleaseCancel = Self.scheduleIdleRelease(store: storeForIdleRelease) { [weak self] in
+        if self?.idleReleaseToken == token {
+          self?.idleReleaseCancel = nil
         }
       }
-    } else {
-      idleReleaseTask = nil
+    }
+  }
+
+  private var idleReleaseToken: UUID?
+
+  private nonisolated static func scheduleIdleRelease(
+    store: ClipStore,
+    onCompleted: @escaping @MainActor @Sendable () -> Void
+  ) -> () -> Void {
+    let cancelled = OSAllocatedUnfairLock(initialState: false)
+    let work = DispatchWorkItem {
+      guard !cancelled.withLock({ $0 }) else { return }
+      store.releaseIdleMemory()
+      guard !cancelled.withLock({ $0 }) else { return }
+      DispatchQueue.main.async {
+        CATransaction.flush()
+        malloc_zone_pressure_relief(nil, 0)
+        onCompleted()
+      }
+    }
+    InitialPagePrefetch.queue.asyncAfter(deadline: .now() + .milliseconds(250), execute: work)
+    return {
+      cancelled.withLock { $0 = true }
+      work.cancel()
     }
   }
 
@@ -775,6 +758,7 @@ final class LibraryViewModel {
   enum ChangeKind {
     case layout
     case feed
+    case feedAppMetadata
     case feedLoadingStarted
     case feedAppended(addedCount: Int)
     case loadMoreState
@@ -1041,7 +1025,6 @@ final class LibraryViewModel {
     guard let loaded = completed else { return true }
     items = loaded.items
     nextCursor = loaded.next
-    seedCachedAppInfos(for: loaded.items.compactMap(\.sourceApp))
     return true
   }
 
@@ -1230,7 +1213,6 @@ final class LibraryViewModel {
       if let loaded {
         items = loaded.items
         nextCursor = loaded.next
-        seedCachedAppInfos(for: loaded.items.compactMap(\.sourceApp))
         resolveApps(for: loaded.items.compactMap(\.sourceApp))
         if let selectedID, !containsItem(selectedID) {
           self.selectedID = nil
@@ -2060,16 +2042,7 @@ final class LibraryViewModel {
     onChange?(.banner)
   }
 
-  private func seedCachedAppInfos(for bundleIDs: [String]) {
-    for bundleID in bundleIDs where !bundleID.isEmpty && appInfos[bundleID] == nil {
-      if let cached = LibraryAppInfoCache.lookup(bundleID) {
-        appInfos[bundleID] = cached
-      }
-    }
-  }
-
   private func resolveApps(for bundleIDs: [String]) {
-    seedCachedAppInfos(for: bundleIDs)
     let missing = Array(Set(bundleIDs).filter { !$0.isEmpty && appInfos[$0] == nil })
     guard !missing.isEmpty else { return }
     appLookupTask = Task { [weak self] in
@@ -2083,10 +2056,9 @@ final class LibraryViewModel {
       guard !Task.isCancelled, let self else { return }
       for (key, value) in resolved {
         appInfos[key] = value
-        LibraryAppInfoCache.store(value, for: key)
       }
       onChange?(.sidebar)
-      onChange?(.feed)
+      onChange?(.feedAppMetadata)
       onChange?(.preview)
     }
   }
@@ -2122,14 +2094,11 @@ final class LibraryViewModel {
 
   private nonisolated static func decodeRowThumbnail(at url: URL, maxPixelSize: Int) -> CGImage? {
     autoreleasepool {
-      // Keep kCGImageSourceShouldCache: true alongside ShouldCacheImmediately so ImageIO decodes
-      // into a standard releasable CPU bitmap rather than leaving uncached owned-unmapped
-      // CoreAnimation surfaces attributed to footprint after window close.
-      guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+      let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+      guard let source = CGImageSourceCreateWithURL(url as CFURL, uncached) else { return nil }
       let options = [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceShouldCache: true,
         kCGImageSourceShouldCacheImmediately: true,
         kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
       ] as CFDictionary
@@ -2165,11 +2134,12 @@ final class LibraryViewModel {
 
   private nonisolated static func decodeImage(store: ClipStore, id: ItemID, maxPixelSize: Int) -> (CGImage, CGSize, ClipFacts)? {
     guard let preview = try? store.previewSource(id) else { return nil }
+    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
     let source: CGImageSource?
     if let url = preview.imageURL {
-      source = CGImageSourceCreateWithURL(url as CFURL, nil)
+      source = CGImageSourceCreateWithURL(url as CFURL, uncached)
     } else if let data = preview.imageData {
-      source = CGImageSourceCreateWithData(data as CFData, nil)
+      source = CGImageSourceCreateWithData(data as CFData, uncached)
     } else {
       source = nil
     }
@@ -2184,12 +2154,14 @@ final class LibraryViewModel {
   }
 
   private nonisolated static func downsampleImage(at url: URL, maxPixelSize: Int) -> CGImage? {
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, uncached) else { return nil }
     return downsampleImage(source, maxPixelSize: maxPixelSize)
   }
 
   private nonisolated static func downsampleImage(_ data: Data, maxPixelSize: Int) -> CGImage? {
-    guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithData(data as CFData, uncached) else { return nil }
     return downsampleImage(source, maxPixelSize: maxPixelSize)
   }
 
@@ -2198,7 +2170,6 @@ final class LibraryViewModel {
       let options = [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceShouldCache: true,
         kCGImageSourceShouldCacheImmediately: true,
         kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
       ] as CFDictionary
@@ -2649,7 +2620,8 @@ final class OrbitPillButton: NSView {
     hoverBorder: NSColor? = nil,
     cornerRadius: CGFloat = LibraryTokens.radii.control,
     iconSize: CGFloat = 13,
-    horizontalPadding: CGFloat = 12
+    horizontalPadding: CGFloat = 12,
+    deferSymbol: Bool = false
   ) {
     self.baseTitle = title.trimmingCharacters(in: .whitespaces)
     self.baseSymbol = symbol
@@ -2675,14 +2647,20 @@ final class OrbitPillButton: NSView {
     labelField.alignment = .center
     addSubview(labelField)
 
-    applyContent(title: baseTitle, symbol: baseSymbol, textColor: baseTextColor, font: baseFont)
+    applyContent(title: baseTitle, symbol: deferSymbol ? nil : baseSymbol, textColor: baseTextColor, font: baseFont)
     applyColors(animated: false)
+  }
+
+  func ensureSymbolLoaded() {
+    guard let baseSymbol, iconView.image == nil else { return }
+    applyContent(title: baseTitle, symbol: baseSymbol, textColor: baseTextColor, font: baseFont)
+    needsLayout = true
   }
 
   required init?(coder: NSCoder) { nil }
 
   var fittingWidth: CGFloat {
-    let hasIcon = iconView.image != nil
+    let hasIcon = iconView.image != nil || baseSymbol != nil
     let hasText = !labelField.stringValue.isEmpty
     let textW = hasText ? ceil(labelField.fittingSize.width) : 0
     if isStacked { return horizontalPadding * 2 + max(hasIcon ? iconSize : 0, textW) }
@@ -2801,8 +2779,9 @@ final class OrbitPillButton: NSView {
     iconTint: NSColor? = nil,
     font: NSFont
   ) {
-    if let symbol, let img = LibrarySymbolCache.image(named: symbol, pointSize: max(11, iconSize - 1), weight: .medium) {
-      iconView.image = img
+    if let symbol, let raw = NSImage(systemSymbolName: symbol, accessibilityDescription: title.isEmpty ? symbol : title) {
+      let config = NSImage.SymbolConfiguration(pointSize: max(11, iconSize - 1), weight: .medium)
+      iconView.image = raw.withSymbolConfiguration(config) ?? raw
       iconView.contentTintColor = iconTint ?? textColor
       iconView.isHidden = false
     } else {
@@ -3034,9 +3013,10 @@ private final class SidebarNavButton: NSView {
     if let appIcon {
       appIconLayer.setImage(appIcon)
       addSubview(appIconLayer)
-    } else if let symbol, let img = LibrarySymbolCache.image(named: symbol, pointSize: Self.symbolPointSize, weight: selected ? .semibold : .medium) {
+    } else if let symbol, let raw = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
       // Notion-sized icons: a clear glyph with some weight, not a hairline.
-      iconView.image = img
+      let config = NSImage.SymbolConfiguration(pointSize: Self.symbolPointSize, weight: selected ? .semibold : .medium)
+      iconView.image = raw.withSymbolConfiguration(config) ?? raw
       iconView.imageScaling = .scaleProportionallyDown
       addSubview(iconView)
     }
@@ -3173,8 +3153,9 @@ private final class SidebarNavButton: NSView {
   func setSelected(_ selected: Bool) {
     guard selected != isSelected else { return }
     isSelected = selected
-    if !hasAppIcon, let symbolName {
-      iconView.image = LibrarySymbolCache.image(named: symbolName, pointSize: Self.symbolPointSize, weight: selected ? .semibold : .medium)
+    if !hasAppIcon, let symbolName, let raw = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
+      let config = NSImage.SymbolConfiguration(pointSize: Self.symbolPointSize, weight: selected ? .semibold : .medium)
+      iconView.image = raw.withSymbolConfiguration(config) ?? raw
     }
     applyTextColors()
     applyStyle(animated: false)
@@ -3429,6 +3410,7 @@ private final class FeedClipCellView: NSTableCellView {
   private var isPinnedItem = false
   private var isSelectedRow = false
   private var isHoveredRow = false
+  private var lastCategorySymbol: String?
   private var accessibilitySummary = ""
 
   /// Copies the clip, then calls back if something was copied.
@@ -3442,7 +3424,7 @@ private final class FeedClipCellView: NSTableCellView {
     let b = OrbitPillButton(
       title: "", symbol: symbol, textColor: LibraryPalette.subtleText, fill: .clear,
       hoverFill: LibraryPalette.cardHover, border: .clear, cornerRadius: LibraryTokens.radii.control,
-      iconSize: 17, horizontalPadding: 0
+      iconSize: 17, horizontalPadding: 0, deferSymbol: true
     )
     b.toolTip = tip
     return b
@@ -3483,8 +3465,6 @@ private final class FeedClipCellView: NSTableCellView {
     metaLineLabel.lineBreakMode = .byTruncatingTail
     addSubview(metaLineLabel)
 
-    pinIcon.image = LibrarySymbolCache.image(named: "pin.fill", pointSize: 12, weight: .regular)
-      ?? NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")
     pinIcon.contentTintColor = LibraryPalette.accent
     pinIcon.imageScaling = .scaleProportionallyDown
     addSubview(pinIcon)
@@ -3528,6 +3508,9 @@ private final class FeedClipCellView: NSTableCellView {
     copyBtn.accessibilityName = "Copy \(kind)"
     moreBtn.accessibilityName = "More actions for \(kind)"
     isPinnedItem = item.isPinned
+    if isPinnedItem, pinIcon.image == nil {
+      pinIcon.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")
+    }
     isSelectedRow = selected
     isHoveredRow = hovered
 
@@ -3561,7 +3544,11 @@ private final class FeedClipCellView: NSTableCellView {
       categoryIcon.layer?.backgroundColor = ink.withAlphaComponent(LibraryTheme.categoryTileAlpha).cgColor
       categoryIcon.layer?.borderColor = ink.withAlphaComponent(0.22).cgColor
       categoryIcon.layer?.borderWidth = 1
-      categoryIcon.image = LibrarySymbolCache.image(named: category.symbolName, pointSize: 16, weight: .medium)
+      if lastCategorySymbol != category.symbolName || categoryIcon.image == nil {
+        categoryIcon.image = NSImage(systemSymbolName: category.symbolName, accessibilityDescription: nil)?
+          .withSymbolConfiguration(.init(pointSize: 16, weight: .medium))
+        lastCategorySymbol = category.symbolName
+      }
       categoryIcon.toolTip = category.displayName
     }
     metaLineLabel.stringValue = appName.flatMap { $0.isEmpty ? nil : $0 } ?? category.displayName
@@ -3569,6 +3556,10 @@ private final class FeedClipCellView: NSTableCellView {
       .filter { !$0.isEmpty }.joined(separator: ", ")
 
     let showBar = selected || hovered
+    if showBar {
+      copyBtn.ensureSymbolLoaded()
+      moreBtn.ensureSymbolLoaded()
+    }
     actionBar.isHidden = !showBar
     actionBar.layer?.opacity = showBar ? 1 : 0
     applySelectionStyle(animated: false)
@@ -3617,6 +3608,8 @@ private final class FeedClipCellView: NSTableCellView {
     }
 
     if shouldShowBar && !wasShowingBar {
+      copyBtn.ensureSymbolLoaded()
+      moreBtn.ensureSymbolLoaded()
       actionBar.isHidden = false
       actionBar.layer?.opacity = 1
       // Fade only: hover happens tens of times a minute, so no movement (emil-design-eng).
@@ -3633,6 +3626,11 @@ private final class FeedClipCellView: NSTableCellView {
     copyBtn.cancelFeedback()
     thumbView.setImage(nil)
     appIconView.setImage(nil)
+    categoryIcon.image = nil
+    lastCategorySymbol = nil
+    pinIcon.image = nil
+    onCopy = nil
+    onMoreMenu = nil
   }
 
   private func applySelectionStyle(animated: Bool) {
@@ -3804,6 +3802,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let appsDisclosure = SidebarSectionButton(section: "Apps")
   private var lastSidebarPillFrame: NSRect?
   private var lastSidebarWidth: CGFloat = 232
+  private var lastLaidOutSize: NSSize = .zero
   private let sidebarFooterDivider = FlippedLayerView(fill: LibraryPalette.border)
   private let sidebarFooter = FlippedLayerView()
   private let sidebarPointer = PointerTracker()
@@ -3833,7 +3832,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let searchIcon = NSImageView()
   private let searchField = NSTextField()
   private let searchHintLabel = NSTextField(labelWithString: "⌘F")
-  private let searchClearBtn = OrbitPillButton(title: "", symbol: "xmark.circle.fill", textColor: LibraryPalette.mutedText, fill: .clear, hoverFill: .clear, cornerRadius: LibraryTokens.radii.small, iconSize: 13, horizontalPadding: 0)
+  private let searchClearBtn = OrbitPillButton(title: "", symbol: "xmark.circle.fill", textColor: LibraryPalette.mutedText, fill: .clear, hoverFill: .clear, cornerRadius: LibraryTokens.radii.small, iconSize: 13, horizontalPadding: 0, deferSymbol: true)
   private var isSearchEditing = false
   private let feedBackdrop = FlippedLayerView(fill: LibraryPalette.feedGlass, border: LibraryPalette.border, borderWidth: 1, cornerRadius: LibraryTokens.radii.panel)
   private let feedScroll = NSScrollView()
@@ -4490,6 +4489,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   override func viewDidLayout() {
     super.viewDidLayout()
+    guard view.bounds.size != lastLaidOutSize else { return }
     layoutAll()
   }
 
@@ -4544,6 +4544,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     case .feed:
       rebuildFeedRows()
       syncHeaderStats()
+    case .feedAppMetadata:
+      rebuildFeedRows(forceReload: true)
+      syncHeaderStats()
     case .feedLoadingStarted:
       if model.items.isEmpty && model.isLoadingPage {
         scheduleColdLoadingNotice()
@@ -4564,6 +4567,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
 
   private func syncAll() {
+    lastSidebarWidth = currentSidebarWidth(for: view.bounds.width)
     syncSectionVisibility()
     rebuildSidebar(animatedPill: false)
     syncHeaderStats()
@@ -4970,7 +4974,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
   }
 
-  private func rebuildFeedRows() {
+  private func rebuildFeedRows(forceReload: Bool = false) {
     // One continuous list (owner, round 4): the time column says when, without day headings.
     let oldRows = feedRows
     var rows: [FeedRow] = model.items.map { .item($0) }
@@ -4990,7 +4994,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     if isEmpty { syncFeedEmptyState() }
     let restingBeforeReload = restingHoverItemID()
 
-    if !oldRows.isEmpty && !rows.isEmpty && !showEmpty && feedTable.numberOfRows == oldRows.count {
+    if !forceReload && !oldRows.isEmpty && !rows.isEmpty && !showEmpty && feedTable.numberOfRows == oldRows.count {
       // Reuse existing visible FeedClipCellView instances in place rather than tearing down
       // and reallocating all ~20 row views via NSTableView.reloadData() on every scope switch.
       let oldCount = oldRows.count
@@ -5429,6 +5433,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func updateSearchChrome() {
     let hasQuery = !searchField.stringValue.isEmpty
     let wasClearHidden = searchClearBtn.isHidden
+    if hasQuery {
+      searchClearBtn.ensureSymbolLoaded()
+    }
     searchClearBtn.isHidden = !hasQuery
     searchHintLabel.isHidden = hasQuery || isSearchEditing
     if hasQuery && wasClearHidden {
@@ -5451,6 +5458,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func layoutAll() {
     let bounds = view.bounds
     guard bounds.width > 0, bounds.height > 0 else { return }
+    lastLaidOutSize = bounds.size
     let sidebarW = currentSidebarWidth(for: bounds.width)
     if sidebarW != lastSidebarWidth {
       lastSidebarWidth = sidebarW
@@ -6077,6 +6085,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     buttonActions.removeAll()
     feedRows.removeAll()
+    feedTable.reloadData()
     backdrop.removeFromSuperview()
     previewImageView.onNeedsResolution = nil
     clearZoomImage()
