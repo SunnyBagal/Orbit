@@ -96,36 +96,65 @@ enum LibraryScaleAppProbe {
     model.loadMore()
     try await waitUntil("loadMore 2") { !model.isLoadingMore && model.items.count == 120 && model.nextCursor == nil }
 
-    // In-place sidebar scope switch keeps selected row state accurate, reuses cells cleanly
-    // across categories/images, and retains PR 325 clip-kind row action accessibility labels
-    // with deferred row button symbols loaded when a row is active.
+    // In-place sidebar scope switch keeps selected row state accurate.
     model.selectScope(.category(.links))
     try await waitUntil("links scope") { !model.isLoadingPage && !model.items.isEmpty }
     let selectedRows = controller.probeSidebarRows.filter(\.selected)
     try require(selectedRows.count == 1 && selectedRows[0].title == "Links", "sidebar selection did not update to Links")
 
-    model.selectScope(.category(.code))
-    try await waitUntil("code scope") { !model.isLoadingPage && !model.items.isEmpty }
-    model.selectScope(.images)
-    try await waitUntil("images scope") { !model.isLoadingPage && !model.items.isEmpty }
-    if let content = controller.activeWindow?.contentView {
-      content.layoutSubtreeIfNeeded()
-      content.displayIfNeeded()
-      let labels = pillButtons(in: content).compactMap { $0.accessibilityLabel() }
-      try require(labels.contains("Copy image clip") && labels.contains("More actions for image clip"),
-                  "missing image clip row action labels after in-place scope switch")
+    // Code -> Images -> Links: every visible row's own cell carries its own clip's actions (and,
+    // for unique link titles, its own title), and rows shared by both scopes keep the same cell
+    // object (in-place reuse). App-metadata reloads replace every cell, so they are counted
+    // through a forwarding wrapper: the fixture's lookups settle first, and a reload that still
+    // lands inside a transition is reported as inconclusive, never as a pass.
+    guard let window = controller.activeWindow, let content = window.contentView else {
+      throw Failure(description: "no Library window content")
+    }
+    guard let forward = model.onChange else { throw Failure(description: "controller installed no model callback") }
+    var metadataEvents = 0
+    model.onChange = { kind in
+      if case .feedAppMetadata = kind { metadataEvents += 1 }
+      forward(kind)
+    }
+    try await waitUntil("fixture app metadata") {
+      model.appInfos["com.example.alpha"] != nil && model.appInfos["com.example.beta"] != nil
+    }
+    var seenEvents = metadataEvents
+    var quietSince = ContinuousClock.now
+    try await waitUntil("app metadata quiet") {
+      if metadataEvents != seenEvents { seenEvents = metadataEvents; quietSince = ContinuousClock.now }
+      return ContinuousClock.now - quietSince >= .milliseconds(400)
     }
 
-    // Back to Links for batched export check.
+    model.selectScope(.category(.code))
+    try await waitUntil("code scope") { !model.isLoadingPage && !model.items.isEmpty }
+    try require(model.scope == .category(.code) && model.items.count == 50 && model.nextCursor != nil
+                  && model.items.allSatisfy { LibraryCategory.classify($0) == .code },
+                "code scope shows the wrong clips")
+    let codeRows = try visibleRows(in: content, itemCount: model.items.count)
+    try requireOwnRows(codeRows, items: model.items, checkTitles: false, "code")
+
+    var eventsBefore = metadataEvents
+    model.selectScope(.images)
+    try await waitUntil("images scope") { !model.isLoadingPage && !model.items.isEmpty }
+    try require(model.scope == .images && model.items.count == 8 && model.items.allSatisfy { $0.panel == .images },
+                "images scope shows the wrong clips")
+    let imageRows = try visibleRows(in: content, itemCount: model.items.count)
+    try requireOwnRows(imageRows, items: model.items, checkTitles: false, "code->images")
+    try require(metadataEvents == eventsBefore, "INCONCLUSIVE code->images: app-metadata reload during the switch")
+    try requireSameCells(codeRows, imageRows, sharedBelow: 8, "code->images")
+
+    // Back to Links for batched export check. Rows 0-7 are reused image cells, rows 8-15 are new.
+    eventsBefore = metadataEvents
     model.selectScope(.category(.links))
     try await waitUntil("links scope for export") { !model.isLoadingPage && !model.items.isEmpty }
-    if let content = controller.activeWindow?.contentView {
-      content.layoutSubtreeIfNeeded()
-      content.displayIfNeeded()
-      let labels = pillButtons(in: content).compactMap { $0.accessibilityLabel() }
-      try require(labels.contains("Copy text clip") && labels.contains("More actions for text clip"),
-                  "missing text clip row action labels after in-place scope switch")
-    }
+    try require(model.scope == .category(.links) && model.items.count == 16
+                  && model.items.allSatisfy { LibraryCategory.classify($0) == .links },
+                "links scope shows the wrong clips")
+    let linkRows = try visibleRows(in: content, itemCount: model.items.count)
+    try requireOwnRows(linkRows, items: model.items, checkTitles: true, "images->links")
+    try require(metadataEvents == eventsBefore, "INCONCLUSIVE images->links: app-metadata reload during the switch")
+    try requireSameCells(imageRows, linkRows, sharedBelow: 8, "images->links")
 
     // Batched export of current view.
     let exportedURL = await model.exportCurrentViewToSecureText()
@@ -134,6 +163,18 @@ enum LibraryScaleAppProbe {
       let body = try String(contentsOf: url, encoding: .utf8)
       try require(body.contains("https://example.com/clip-"), "exported file missing expected link content")
     }
+
+    // The selected row shows exactly its own two actions with their deferred symbols loaded;
+    // an unselected row's actions stay hidden (the offscreen window has no pointer hover).
+    let firstLink = model.items[0]
+    model.selectItem(firstLink)
+    try await waitUntil("first link selected") { model.selectedID == firstLink.id }
+    try await waitUntil("selected row actions shown") { actionState(in: content, row: 0).shown.count == 2 }
+    let selectedState = actionState(in: content, row: 0)
+    try require(Set(selectedState.shown) == ["Copy text clip", "More actions for text clip"] && selectedState.loaded == 2,
+                "selected row actions: shown=\(selectedState.shown.count) withSymbol=\(selectedState.loaded)")
+    try require(actionState(in: content, row: 1).shown.isEmpty, "unselected row 1 shows its actions")
+    model.onChange = forward
 
     // Batched multi-item delete through LibraryViewModel.delete(_ targets:).
     model.selectScope(.all)
@@ -147,12 +188,13 @@ enum LibraryScaleAppProbe {
     controller.close()
     await drainMain()
 
-    // Wait past the 250 ms delayed idle-release window to verify off-main release completes cleanly.
+    // Let the 250 ms delayed idle release fire before the cycles. Only the absence of a crash is
+    // observed here; release completion and cancellation are not asserted (separate S3 work).
     try? await Task.sleep(for: .milliseconds(350))
     await drainMain()
 
-    // 4. 20 open/close cycles (including rapid <250 ms reopens + reopen app metadata resolution)
-    // must release every NSWindow and LibraryViewModel.
+    // 4. 20 open/close cycles must release every NSWindow and LibraryViewModel; cycle 20 also
+    // waits for reopen app metadata. Reopen timing against the 250 ms idle release is not controlled.
     struct WeakRef {
       weak var window: NSWindow?
       weak var model: LibraryViewModel?
@@ -205,6 +247,83 @@ enum LibraryScaleAppProbe {
 
   private static func pillButtons(in view: NSView) -> [OrbitPillButton] {
     ((view as? OrbitPillButton).map { [$0] } ?? []) + view.subviews.flatMap(pillButtons)
+  }
+
+  private static func allViews(in view: NSView) -> [NSView] {
+    [view] + view.subviews.flatMap(allViews)
+  }
+
+  /// One laid-out visible feed row: its own cell (held strongly so identity can't be recycled),
+  /// that cell's row-action labels, and its text-field strings outside the action buttons.
+  private struct VisibleRow {
+    let row: Int
+    let cell: NSView
+    let labels: [String]
+    let texts: [String]
+  }
+
+  private static func feedTable(in content: NSView) throws -> NSTableView {
+    let tables = allViews(in: content).compactMap { $0 as? NSTableView }
+      .filter { String(describing: type(of: $0)).contains("LibraryFeedTableView") }
+    guard tables.count == 1 else { throw Failure(description: "expected one feed table, found \(tables.count)") }
+    return tables[0]
+  }
+
+  private static func visibleRows(in content: NSView, itemCount: Int) throws -> [VisibleRow] {
+    content.layoutSubtreeIfNeeded()
+    content.displayIfNeeded()
+    let table = try feedTable(in: content)
+    let range = table.rows(in: table.visibleRect)
+    let rows: [VisibleRow] = (range.location..<(range.location + range.length)).compactMap { row in
+      guard row < itemCount, let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) else { return nil }
+      let pills = pillButtons(in: cell)
+      let texts = allViews(in: cell)
+        .filter { view in !pills.contains { view.isDescendant(of: $0) } }
+        .compactMap { ($0 as? NSTextField)?.stringValue }
+      return VisibleRow(row: row, cell: cell, labels: pills.compactMap { $0.accessibilityLabel() }, texts: texts)
+    }
+    try require(rows.contains { $0.row == 0 }, "row 0 is not laid out and visible")
+    return rows
+  }
+
+  /// Each visible row's own cell offers exactly its own clip kind's Copy and More actions and no
+  /// action of the other kind; with `checkTitles`, it also shows its own clip's (unique) title.
+  private static func requireOwnRows(_ rows: [VisibleRow], items: [ItemSummary], checkTitles: Bool, _ step: String) throws {
+    for r in rows {
+      let item = items[r.row]
+      let kind = item.panel == .images ? "image clip" : "text clip"
+      let other = item.panel == .images ? "text clip" : "image clip"
+      try require(r.labels.filter { $0 == "Copy \(kind)" }.count == 1 && r.labels.filter { $0 == "More actions for \(kind)" }.count == 1,
+                  "\(step): row \(r.row) lacks its own \(kind) actions")
+      try require(!r.labels.contains { $0.hasSuffix(other) }, "\(step): row \(r.row) keeps a \(other) action")
+      if checkTitles {
+        try require(!item.title.isEmpty && r.texts.contains(item.title), "\(step): row \(r.row) does not show its own clip")
+      }
+    }
+    if checkTitles {
+      try require(Set(rows.map { items[$0.row].title }).count == rows.count, "\(step): visible titles are not unique")
+    }
+  }
+
+  /// Rows visible before and after a switch, below both scopes' item counts, keep their cell.
+  private static func requireSameCells(_ before: [VisibleRow], _ after: [VisibleRow], sharedBelow limit: Int, _ step: String) throws {
+    let old = Dictionary(uniqueKeysWithValues: before.map { ($0.row, $0.cell) })
+    let shared = after.filter { $0.row < limit && old[$0.row] != nil }
+    try require(!shared.isEmpty, "\(step): no row visible in both scopes")
+    let replaced = shared.filter { old[$0.row] !== $0.cell }.count
+    try require(replaced == 0, "\(step): \(replaced)/\(shared.count) shared rows got a new cell")
+  }
+
+  /// A row's action buttons that are actually shown (no hidden ancestor), and how many of them
+  /// show a loaded symbol image.
+  private static func actionState(in content: NSView, row: Int) -> (shown: [String], loaded: Int) {
+    guard let table = try? feedTable(in: content),
+          let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) else { return ([], 0) }
+    let shown = pillButtons(in: cell).filter { !$0.isHiddenOrHasHiddenAncestor }
+    let loaded = shown.filter { pill in
+      allViews(in: pill).contains { ($0 as? NSImageView).map { !$0.isHidden && $0.image != nil } ?? false }
+    }.count
+    return (shown.compactMap { $0.accessibilityLabel() }, loaded)
   }
 
   private static func require(_ cond: Bool, _ message: String) throws {
