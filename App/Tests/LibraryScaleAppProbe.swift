@@ -96,11 +96,36 @@ enum LibraryScaleAppProbe {
     model.loadMore()
     try await waitUntil("loadMore 2") { !model.isLoadingMore && model.items.count == 120 && model.nextCursor == nil }
 
-    // In-place sidebar scope switch keeps selected row state accurate.
+    // In-place sidebar scope switch keeps selected row state accurate, reuses cells cleanly
+    // across categories/images, and retains PR 325 clip-kind row action accessibility labels
+    // with deferred row button symbols loaded when a row is active.
     model.selectScope(.category(.links))
     try await waitUntil("links scope") { !model.isLoadingPage && !model.items.isEmpty }
     let selectedRows = controller.probeSidebarRows.filter(\.selected)
     try require(selectedRows.count == 1 && selectedRows[0].title == "Links", "sidebar selection did not update to Links")
+
+    model.selectScope(.category(.code))
+    try await waitUntil("code scope") { !model.isLoadingPage && !model.items.isEmpty }
+    model.selectScope(.images)
+    try await waitUntil("images scope") { !model.isLoadingPage && !model.items.isEmpty }
+    if let content = controller.activeWindow?.contentView {
+      content.layoutSubtreeIfNeeded()
+      content.displayIfNeeded()
+      let labels = pillButtons(in: content).compactMap { $0.accessibilityLabel() }
+      try require(labels.contains("Copy image clip") && labels.contains("More actions for image clip"),
+                  "missing image clip row action labels after in-place scope switch")
+    }
+
+    // Back to Links for batched export check.
+    model.selectScope(.category(.links))
+    try await waitUntil("links scope for export") { !model.isLoadingPage && !model.items.isEmpty }
+    if let content = controller.activeWindow?.contentView {
+      content.layoutSubtreeIfNeeded()
+      content.displayIfNeeded()
+      let labels = pillButtons(in: content).compactMap { $0.accessibilityLabel() }
+      try require(labels.contains("Copy text clip") && labels.contains("More actions for text clip"),
+                  "missing text clip row action labels after in-place scope switch")
+    }
 
     // Batched export of current view.
     let exportedURL = await model.exportCurrentViewToSecureText()
@@ -122,7 +147,12 @@ enum LibraryScaleAppProbe {
     controller.close()
     await drainMain()
 
-    // 4. 20 open/close cycles must release every NSWindow and LibraryViewModel.
+    // Wait past the 250 ms delayed idle-release window to verify off-main release completes cleanly.
+    try? await Task.sleep(for: .milliseconds(350))
+    await drainMain()
+
+    // 4. 20 open/close cycles (including rapid <250 ms reopens + reopen app metadata resolution)
+    // must release every NSWindow and LibraryViewModel.
     struct WeakRef {
       weak var window: NSWindow?
       weak var model: LibraryViewModel?
@@ -140,9 +170,16 @@ enum LibraryScaleAppProbe {
       }
       refs.append(WeakRef(window: w, model: m))
       try await waitUntil("cycle-\(cycle) load") { !m.isLoadingPage && !m.items.isEmpty }
+      if cycle == 20 {
+        try await waitUntil("reopen app metadata") {
+          m.appInfos["com.example.alpha"] != nil && m.appInfos["com.example.beta"] != nil
+        }
+      }
       controller.close()
       await drainMain()
     }
+    try? await Task.sleep(for: .milliseconds(350))
+    await drainMain()
 
     let retainedWindows = refs.filter { $0.window != nil }.count
     let retainedModels = refs.filter { $0.model != nil }.count
@@ -164,6 +201,10 @@ enum LibraryScaleAppProbe {
       autoreleasepool { _ = CFRunLoopRunInMode(.defaultMode, 0.02, false) }
       try? await Task.sleep(for: .milliseconds(20))
     }
+  }
+
+  private static func pillButtons(in view: NSView) -> [OrbitPillButton] {
+    ((view as? OrbitPillButton).map { [$0] } ?? []) + view.subviews.flatMap(pillButtons)
   }
 
   private static func require(_ cond: Bool, _ message: String) throws {
