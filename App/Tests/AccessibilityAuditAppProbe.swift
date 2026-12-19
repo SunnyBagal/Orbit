@@ -312,6 +312,7 @@ enum AccessibilityAuditAppProbe {
     await auditHoverPreview(store: store, textID: textIDs.last!, imageID: imageIDs.first!)
     await auditLibrary(store: store, settings: settings, textID: textIDs.last!, imageID: imageIDs.first!)
     await auditLibraryFeedStale(settings: settings)
+    await auditLibraryFeedMetadataReload(settings: settings)
     runIsolated("libraryLastRowNative", expected: "LIBLASTROW-NATIVE found=true rowGone=true calls=0",
                 surface: "LibraryFeedStale", check: "Held native press after the last row is deleted (isolated)")
     runIsolated("libraryLastRowDirect",
@@ -611,6 +612,267 @@ enum AccessibilityAuditAppProbe {
   }
 
 
+
+  // MARK: - 6y. Library feed: the app-metadata forced reload (T146)
+
+  /// A Library on its own synthetic store whose clips carry synthetic source-app IDs, so the
+  /// model's real app lookup runs. The T139 stale fixture (no source IDs) is left as it is.
+  static func openSourcedLibrary(count: Int, sources: [String], settings: AppSettings) async
+    -> (library: LibraryWindow, store: ClipStore, folder: URL, window: NSWindow, model: LibraryViewModel, calls: StaleCalls)? {
+    guard let folder = try? makeTemporaryStoreDirectory("a11y-library-metadata"),
+          let store = try? ClipStore(directory: folder) else { return nil }
+    for i in 0..<count {
+      let snap = RecordingSnapshot(changeCount: i + 1, [(PasteboardTypes.plainText, .text("Library metadata \(clipMarker) \(i)"))])
+      _ = try? store.ingest(snap, context: CaptureContext(frontmostAppBundleID: sources[i % sources.count],
+                                                          now: Date(timeIntervalSince1970: 1_765_700_000 + Double(i) * 60)))
+    }
+    let calls = StaleCalls()
+    LibraryWindow.probeMoreMenu = { id in calls.menus.append(id) }
+    let library = LibraryWindow()
+    library.show(store: store, settings: settings, onCopy: { id, _, _ in calls.copies.append(id) }, onStoreMutated: {}, onOpenSettings: {})
+    guard let window = library.activeWindow, let model = library.activeModel else { library.close(); return nil }
+    window.setFrameOrigin(NSPoint(x: -5000, y: -5000))
+    window.setContentSize(NSSize(width: 1340, height: 820))
+    _ = await eventually { model.items.count >= count }
+    await settle(window)
+    return (library, store, folder, window, model, calls)
+  }
+
+  /// What the forced reload saw: every visible row held (cell and buttons strongly, its AX
+  /// target) at the moment the app-metadata change arrived, before and after it was forwarded.
+  @MainActor final class MetadataCapture {
+    var held: [(row: Int, id: ItemID, hold: HeldMore, target: FeedTarget?, label: String)] = []
+    var rowsBefore = 0, rowsAfter = 0
+    var preCells: [ObjectIdentifier?] = []
+    var preIDs: [ItemID] = [], postIDs: [ItemID] = []
+    var resolvedAtEvent = 0
+    var forwardCalls = 0
+  }
+
+  /// The fresh Copy and More presses each row makes once, on `idAt(row)`, through the cell's
+  /// Swift buttons and its AX target separately.
+  static func freshRowsActOnce(_ table: NSTableView, _ model: LibraryViewModel, _ calls: StaleCalls) -> (ok: Bool, detail: String) {
+    let targets = feedTargets(table)
+    var checked = 0, bad: [String] = []
+    for row in 0..<min(table.numberOfRows, model.items.count) {
+      let id = model.items[row].id
+      guard let held = holdMore(row: row, id: id, in: table, calls: calls) else { bad.append("row\(row):noCell"); continue }
+      guard let t = targets.first(where: { $0.index == row }), t.element != nil else { bad.append("row\(row):noAX"); continue }
+      calls.reset()
+      _ = t.directCopy?()
+      let axCopy = calls.copies == [id] && calls.menus.isEmpty
+      calls.reset()
+      _ = t.directMore?.handler?()
+      let axMore = calls.menus == [id] && calls.copies.isEmpty
+      calls.reset()
+      if held.freshOnce && held.freshCopyOnce && held.freshAX == 0 && axCopy && axMore { checked += 1 } else {
+        bad.append("row\(row):swift=\(held.freshOnce)/\(held.freshCopyOnce) ax=\(axCopy)/\(axMore)")
+      }
+    }
+    return (checked > 0 && bad.isEmpty, "rows=\(checked) bad=[\(bad.joined(separator: ","))]")
+  }
+
+  static func auditLibraryFeedMetadataReload(settings: AppSettings) async {
+    let firstSources = ["org.example.orbit.synthetic.alpha", "org.example.orbit.synthetic.beta"]
+    let newSources = ["org.example.orbit.synthetic.gamma", "org.example.orbit.synthetic.delta"]
+    guard let fx = await openSourcedLibrary(count: 6, sources: firstSources, settings: settings),
+          let content = fx.window.contentView, let table = libraryFeedTable(content) else {
+      record("LibraryFeedMetadata", "Fixture", false, "could not open the synthetic sourced Library")
+      return
+    }
+    let (library, store, folder, window, model, calls) = fx
+    defer { library.close(); LibraryWindow.probeMoreMenu = nil; try? FileManager.default.removeItem(at: folder) }
+    // The first page's own lookups finish before anything is held.
+    let firstResolved = await eventually(.seconds(5)) { firstSources.allSatisfy { model.appInfos[$0] != nil } }
+    await settle(window)
+
+    // Wrap the controller's own callback and forward every change to it unchanged. At the first
+    // app-metadata change after the fresh load, hold every visible row, then forward.
+    guard let original = model.onChange else {
+      record("LibraryFeedMetadata", "Fixture", false, "the controller installed no model callback")
+      return
+    }
+    var metadataEvents = 0
+    var armedFor = 0
+    var captures: [MetadataCapture] = []
+    model.onChange = { kind in
+      guard case .feedAppMetadata = kind else { original(kind); return }
+      metadataEvents += 1
+      guard captures.count < armedFor else { original(kind); return }
+      let c = MetadataCapture()
+      c.rowsBefore = table.numberOfRows
+      c.preIDs = model.items.map(\.id)
+      c.resolvedAtEvent = newSources.filter { model.appInfos[$0] != nil }.count
+      let targets = feedTargets(table)
+      for row in 0..<min(c.rowsBefore, model.items.count) {
+        let id = model.items[row].id
+        if let hold = holdMore(row: row, id: id, in: table, calls: calls) {
+          let t = targets.first { $0.index == row }
+          c.held.append((row, id, hold, t, t?.label ?? ""))
+        }
+      }
+      c.preCells = (0..<c.rowsBefore).map { table.view(atColumn: 0, row: $0, makeIfNecessary: false).map(ObjectIdentifier.init) }
+      calls.reset()
+      original(kind)
+      c.forwardCalls = calls.total
+      calls.reset()
+      captures.append(c)
+    }
+    defer { model.onChange = original }
+
+    // A fresh load bringing clips from two source apps the model hasn't looked up yet.
+    for (i, source) in newSources.enumerated() {
+      let snap = RecordingSnapshot(changeCount: 100 + i, [(PasteboardTypes.plainText, .text("Library metadata \(clipMarker) new \(i)"))])
+      _ = try? store.ingest(snap, context: CaptureContext(frontmostAppBundleID: source,
+                                                          now: Date(timeIntervalSince1970: 1_765_800_000 + Double(i) * 60)))
+    }
+    let unresolvedBefore = newSources.filter { model.appInfos[$0] == nil }.count
+    let eventsBefore = metadataEvents
+    armedFor = 1
+    model.reloadAll()
+    let fired = await eventually(.seconds(5)) { !captures.isEmpty }
+    await settle(window)
+
+    guard let c = captures.first else {
+      record("LibraryFeedMetadata", "The fresh load's app lookup reached the controller as one forced reload", false,
+             "setup: no app-metadata change after the fresh load (firstResolved=\(firstResolved) unresolvedBefore=\(unresolvedBefore) events=\(metadataEvents - eventsBefore) fired=\(fired))")
+      return
+    }
+    c.rowsAfter = table.numberOfRows
+    c.postIDs = model.items.map(\.id)
+    let postCells = (0..<c.rowsAfter).map { table.view(atColumn: 0, row: $0, makeIfNecessary: false).map(ObjectIdentifier.init) }
+    let sameCellAtRow = zip(c.preCells, postCells).filter { $0 != nil && $0 == $1 }.count
+    let newRowsListed = model.items.filter { item in newSources.contains(item.sourceApp ?? "") }.count
+    let resolvedAfter = newSources.filter { model.appInfos[$0] != nil }.count
+    let freshTargets = feedTargets(table)
+    let labelsKept = c.held.filter { h in freshTargets.first { $0.index == h.row && c.postIDs.indices.contains(h.row) && c.postIDs[h.row] == h.id }?.label == h.label }.count
+    let exercised = firstResolved && unresolvedBefore == newSources.count && c.held.count >= 4
+      && c.rowsBefore == c.rowsAfter && c.preIDs == c.postIDs && newRowsListed == newSources.count
+      && resolvedAfter == newSources.count && c.forwardCalls == 0
+    record("LibraryFeedMetadata", "The fresh load's app lookup reached the controller as one forced reload", exercised,
+           "unresolvedBefore=\(unresolvedBefore) events=\(metadataEvents - eventsBefore) resolvedAtEvent=\(c.resolvedAtEvent) resolvedAfter=\(resolvedAfter) "
+             + "held=\(c.held.count) rows=\(c.rowsBefore)->\(c.rowsAfter) sameIDs=\(c.preIDs == c.postIDs) sameCellAtRow=\(sameCellAtRow)/\(c.rowsBefore) "
+             + "labelsUnchanged=\(labelsKept)/\(c.held.count) forwardCalls=\(c.forwardCalls)")
+
+    // Each held row, after a forced reload: Swift buttons and the button AX route first, then the
+    // held AX target on its own (press, named actions, direct custom actions). Classified by where
+    // the held cell actually is now: physically detached (in no row, not in the table) or attached
+    // to a row, where it must act once on that row's current clip.
+    typealias Held = (row: Int, id: ItemID, hold: HeldMore, target: FeedTarget?, label: String)
+    var detachedN = 0, reusedN = 0, sameBindingN = 0
+    var detachedBad: [String] = [], reusedBad: [String] = [], phases: [String] = []
+    func classify(_ held: [Held], phase: String) {
+      var d = 0, r = 0
+      for h in held {
+        let p = pressHeld(h.hold, element: nil, table: table, calls: calls)
+        calls.reset()
+        if let t = h.target {
+          t.element?.accessibilityPerformAction(.press)
+          performNamed(t, "Copy")
+          performNamed(t, "More")
+          _ = t.directCopy?()
+          _ = t.directMore?.handler?()
+        }
+        let elementIDs = calls.copies + calls.menus
+        calls.reset()
+        guard let p, h.target?.element != nil else {
+          reusedBad.append("\(phase) row\(h.row):notPressed")
+          continue
+        }
+        let base = heldBaseOK(h.hold, p)
+        if !p.inTable && p.row == nil {
+          d += 1
+          if !(base && p.swiftMore.isEmpty && p.swiftCopy.isEmpty && elementIDs.isEmpty) {
+            detachedBad.append("\(phase) row\(h.row): \(heldDetail(h.hold, p)) elementCalls=\(elementIDs.count)")
+          }
+        } else if let row = p.row, p.inTable, model.items.indices.contains(row) {
+          r += 1
+          let current = model.items[row].id
+          let changed = current != h.id
+          if !changed { sameBindingN += 1 }
+          let elementOK = changed ? elementIDs.isEmpty : elementIDs.allSatisfy { $0 == h.id }
+          if !(base && p.swiftMore == [current] && p.swiftCopy == [current] && elementOK) {
+            reusedBad.append("\(phase) row\(h.row)->\(row) changed=\(changed): \(heldDetail(h.hold, p, current: current)) elementCalls=\(elementIDs.count)")
+          }
+        } else {
+          reusedBad.append("\(phase) row\(h.row): inTable=\(p.inTable) row=\(p.row.map(String.init) ?? "none") (unclassified)")
+        }
+      }
+      detachedN += d
+      reusedN += r
+      phases.append("\(phase):held=\(held.count),detached=\(d),attached=\(r)")
+    }
+    classify(c.held, phase: "reload1")
+
+    // A second fresh load (one more new source app) and its forced reload. Cells the first reload
+    // set aside can come back from the table's reuse pool attached to new rows, so the first held
+    // set is checked again, and the set held at the second reload too.
+    let thirdSource = "org.example.orbit.synthetic.epsilon"
+    let third = RecordingSnapshot(changeCount: 200, [(PasteboardTypes.plainText, .text("Library metadata \(clipMarker) third"))])
+    _ = try? store.ingest(third, context: CaptureContext(frontmostAppBundleID: thirdSource,
+                                                         now: Date(timeIntervalSince1970: 1_765_900_000)))
+    let thirdUnresolved = model.appInfos[thirdSource] == nil
+    armedFor = 2
+    model.reloadAll()
+    let fired2 = await eventually(.seconds(5)) { captures.count >= 2 }
+    await settle(window)
+    if fired2, captures.count >= 2 {
+      classify(c.held, phase: "reload2-first-set")
+      classify(captures[1].held, phase: "reload2-second-set")
+    }
+    let secondOK = fired2 && thirdUnresolved && captures.count >= 2 && captures[1].forwardCalls == 0
+      && model.appInfos[thirdSource] != nil && captures[1].held.count >= 4
+    record("LibraryFeedMetadata", "A second fresh load's lookup also reached the controller as a forced reload", secondOK,
+           "fired=\(fired2) thirdUnresolved=\(thirdUnresolved) heldAtSecond=\(captures.count >= 2 ? captures[1].held.count : 0) "
+             + "rows=\(table.numberOfRows) events=\(metadataEvents - eventsBefore)")
+    if detachedN > 0 {
+      record("LibraryFeedMetadata", "Held buttons physically detached by a forced reload do nothing, on any route",
+             detachedBad.isEmpty, "detached=\(detachedN) \(phases.joined(separator: " ")) bad=[\(detachedBad.joined(separator: "; "))]")
+    } else {
+      FileHandle.standardError.write(Data("NOTE | LibraryFeedMetadata | no held cell was physically detached (\(phases.joined(separator: " "))); that case is not exercised here\n".utf8))
+    }
+    if reusedN > 0 {
+      record("LibraryFeedMetadata", "Held buttons attached to a row after a forced reload act once on that row's current clip; old AX targets of changed bindings are inert",
+             reusedBad.isEmpty, "attached=\(reusedN) sameBinding=\(sameBindingN) \(phases.joined(separator: " ")) bad=[\(reusedBad.joined(separator: "; "))]")
+    } else {
+      FileHandle.standardError.write(Data("NOTE | LibraryFeedMetadata | no held cell was attached to a row after either forced reload (\(phases.joined(separator: " "))); the reused case is not exercised here; unclassified=[\(reusedBad.joined(separator: "; "))]\n".utf8))
+      if !reusedBad.isEmpty {
+        record("LibraryFeedMetadata", "Every held row could be pressed and classified", false, reusedBad.joined(separator: "; "))
+      }
+    }
+    let fresh = freshRowsActOnce(table, model, calls)
+    record("LibraryFeedMetadata", "Fresh rows after the forced reload act once on their own clip (Swift and AX)", fresh.ok, fresh.detail)
+
+    // Matched reopen: the same store in a new window; the reopened model looks the apps up again.
+    model.onChange = original
+    library.close()
+    await settle(nil, passes: 3)
+    library.show(store: store, settings: settings, onCopy: { id, _, _ in calls.copies.append(id) }, onStoreMutated: {}, onOpenSettings: {})
+    guard let window2 = library.activeWindow, let model2 = library.activeModel, let original2 = model2.onChange else {
+      record("LibraryFeedMetadata", "Matched reopen: lookups run again and fresh rows act once", false, "setup: the Library did not reopen")
+      return
+    }
+    window2.setFrameOrigin(NSPoint(x: -5000, y: -5000))
+    window2.setContentSize(NSSize(width: 1340, height: 820))
+    var reopenEvents = 0
+    let resolvedAtOpen = (firstSources + newSources).filter { model2.appInfos[$0] != nil }.count
+    model2.onChange = { kind in
+      if case .feedAppMetadata = kind { reopenEvents += 1 }
+      original2(kind)
+    }
+    let reopened = await eventually(.seconds(5)) { model2.items.count >= 8 && reopenEvents > 0 }
+    await settle(window2)
+    model2.onChange = original2
+    let resolvedReopen = (firstSources + newSources).filter { model2.appInfos[$0] != nil }.count
+    guard let content2 = window2.contentView, let table2 = libraryFeedTable(content2) else {
+      record("LibraryFeedMetadata", "Matched reopen: lookups run again and fresh rows act once", false, "setup: no feed table after reopen")
+      return
+    }
+    let fresh2 = freshRowsActOnce(table2, model2, calls)
+    record("LibraryFeedMetadata", "Matched reopen: lookups run again and fresh rows act once",
+           reopened && reopenEvents > 0 && fresh2.ok,
+           "items=\(model2.items.count) resolvedAtOpen=\(resolvedAtOpen) metadataEvents=\(reopenEvents) resolvedAfter=\(resolvedReopen) \(fresh2.detail)")
+  }
 
   // MARK: - 6x. Library feed: held VoiceOver targets after row reuse (T130)
 
