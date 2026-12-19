@@ -862,6 +862,9 @@ final class LibraryViewModel {
 
   private var pageTask: Task<Void, Never>?
   private var statsTask: Task<Void, Never>?
+  /// A reload asked for fresh counts and they haven't started loading. Outlives a cancelled page
+  /// load, so whichever load replaces it still refreshes the sidebar.
+  private var statsReloadOwed = false
   private var refreshTask: Task<Void, Never>?
   private var detailTask: Task<Void, Never>?
   private var hoverDebounceTask: Task<Void, Never>?
@@ -1057,6 +1060,8 @@ final class LibraryViewModel {
     }
     isLoadingPage = false
     isLoadingMore = false
+    // No page load may follow this one, so counts it still owed load now.
+    if statsReloadOwed { loadStats() }
     for id in removedSet {
       thumbnailTasks.removeValue(forKey: id)?.cancel()
       locationTasks.removeValue(forKey: id)?.cancel()
@@ -1178,6 +1183,7 @@ final class LibraryViewModel {
     joining prefetch: InitialPagePrefetch? = nil
   ) {
     pageTask?.cancel()
+    if reloadStatsAfter { statsReloadOwed = true }
     isLoadingPage = true
     isLoadingMore = false
     // Only schedule the cold-loading notice when the feed is currently empty; avoiding a
@@ -1228,7 +1234,7 @@ final class LibraryViewModel {
       } else {
         onChange?(.feed)
       }
-      if reloadStatsAfter || stats == nil {
+      if statsReloadOwed || stats == nil {
         loadStats()
       }
     }
@@ -1262,6 +1268,7 @@ final class LibraryViewModel {
   }
 
   func loadStats() {
+    statsReloadOwed = false
     statsTask?.cancel()
     let store = self.store
     statsTask = Task { [weak self] in
@@ -2018,6 +2025,7 @@ final class LibraryViewModel {
     selectedTextPreview = nil
     selectedImagePreview = nil
     stats = nil
+    statsReloadOwed = false
   }
 
   /// `hold` is how long the toast stays. Quick confirmations pass a short hold; deletes, errors,
