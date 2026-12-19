@@ -51,6 +51,8 @@ enum AccessibilityAuditAppProbe {
     case "libraryLastRowDirect": await runLibraryLastRowChild(native: false)
     case "offMainText": await runTextOffMainChild()
     case "offMainImage": await runImageOffMainChild()
+    case "offMainTilePress": await runTileViewOffMainChild(children: false)
+    case "offMainTileChildren": await runTileViewOffMainChild(children: true)
     case "offMainLibrary": await runLibraryOffMainChild(frame: false)
     case "offMainLibraryFrame": await runLibraryOffMainChild(frame: true)
     case "selfTestSilent": exit(0)
@@ -1911,6 +1913,51 @@ enum AccessibilityAuditAppProbe {
     let off = "[label=0 value=0 parent=0 frame=0 selected=0 press=0 custom=0 activations=0/0]"
     runIsolated("offMainImage", expected: "OFFMAIN-IMAGE exact=true main=\(on) background=\(off) again=\(on)",
                 surface: "ImagePanelThread", check: "An image tile answers on the main thread; nothing is read or run off it (isolated)")
+    runIsolated("offMainTilePress", expected: "TILEVIEW-PRESS main=[yes activations=1/1] background=[no activations=0/0] again=[yes activations=1/1]",
+                surface: "ImagePanelThread", check: "Pressing the tile's view off the main thread does nothing and doesn't stop the process (isolated)")
+    runIsolated("offMainTileChildren", expected: "TILEVIEW-CHILDREN main=[yes activations=0/0] background=[no activations=0/0] again=[yes activations=0/0]",
+                surface: "ImagePanelThread", check: "Listing a tile's children off the main thread answers nothing and doesn't stop the process (isolated)")
+  }
+
+  /// Asks one tile the two questions its own classes answer: a press on its view, or the children of
+  /// its item. Called through the Objective-C runtime, as an accessibility client's request arrives.
+  static func runTileViewOffMainChild(children: Bool) async -> Never {
+    let tag = children ? "TILEVIEW-CHILDREN" : "TILEVIEW-PRESS"
+    guard let fx = makeImageFixture(count: 9), let tile = heldTiles(fx).first else {
+      print("\(tag) fixture=false"); fflush(stdout); exit(2)
+    }
+    var activations: [ItemID] = []
+    fx.grid.collectionView.onActivate = { id, _ in activations.append(id) }
+    // Off the main thread the main thread only waits, so nothing is touched by two threads at once.
+    nonisolated(unsafe) let object: NSObject = children ? tile.item : tile.view
+    let selector = NSSelectorFromString(children ? "accessibilityChildren" : "accessibilityPerformPress")
+    guard let found = class_getMethodImplementation(type(of: object), selector) else { exit(2) }
+    nonisolated(unsafe) let imp = found
+    let ask: @Sendable () -> Bool = {
+      if children {
+        let list = unsafeBitCast(imp, to: (@convention(c) (AnyObject, Selector) -> Unmanaged<AnyObject>?).self)(object, selector)
+        return !((list?.takeUnretainedValue() as? [Any]) ?? []).isEmpty
+      }
+      return unsafeBitCast(imp, to: (@convention(c) (AnyObject, Selector) -> Bool).self)(object, selector)
+    }
+    func askInBackground() -> Bool {
+      nonisolated(unsafe) var answered = false
+      let done = DispatchSemaphore(value: 0)
+      Thread.detachNewThread { answered = ask(); done.signal() }
+      if done.wait(timeout: .now() + 10) == .timedOut { exit(3) }
+      return answered
+    }
+    func round(background: Bool) async -> String {
+      activations.removeAll()
+      let answered = background ? askInBackground() : ask()
+      try? await Task.sleep(for: .milliseconds(100))
+      return "[\(answered ? "yes" : "no") activations=\(activations.filter { $0 == tile.id }.count)/\(activations.count)]"
+    }
+    let main = await round(background: false), background = await round(background: true), again = await round(background: false)
+    print("\(tag) main=\(main) background=\(background) again=\(again)")
+    fflush(stdout)
+    fx.close()
+    exit(0)
   }
 
   // MARK: - 3. Search Bar
