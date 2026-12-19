@@ -106,6 +106,19 @@ enum NotchShellAppProbe {
     try require(window.frame == NotchShell.frame(for: geometry) && window.frame.maxY == geometry.screenFrame.maxY,
                 "The shell does not cover the menu-bar strip")
     try require(window.frame.width != 440, "The shell could be mistaken for a 440 pt panel")
+    let panel = OrbitPanel.make(frame: geometry.leftPanelRect, background: .slate, edge: .left)
+    panel.orderFrontRegardless()
+    defer { panel.orderOut(nil) }
+    func order() -> [Int] {
+      (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? [])
+        .compactMap { $0[kCGWindowNumber as String] as? Int }
+        .filter { $0 == window.windowNumber || $0 == panel.windowNumber }
+    }
+    // A click on the strip raises the shell among its equals; it must stay behind the panels.
+    window.orderFrontRegardless()
+    try await Task.sleep(for: .milliseconds(100))
+    try require(panel.level > window.level && order() == [panel.windowNumber, window.windowNumber],
+                "Raising the shell covered the panels")
     let open = NotchOutline.open(geometry).offsetBy(dx: -window.frame.minX, dy: -window.frame.minY).path
     try require(shell.outlinePath?.boundingBox == open.boundingBox, "The open shape has the wrong size")
     shell.fill = NSColor(PanelBackgroundStyle.orbit.color)
