@@ -281,9 +281,9 @@ final class OrbitSettingsViewController: NSViewController {
 
     override var isFlipped: Bool { true }
     override var wantsUpdateLayer: Bool { true }
-    override var acceptsFirstResponder: Bool { false }
-    override var canBecomeKeyView: Bool { false }
-    override var focusRingMaskBounds: NSRect { .zero }
+    override var acceptsFirstResponder: Bool { true }
+    override var canBecomeKeyView: Bool { NSApp.isFullKeyboardAccessEnabled }
+    override var focusRingMaskBounds: NSRect { KeyboardFocusCue.ringBounds(for: self) }
     override func drawFocusRingMask() {
       let r = LibraryTokens.radii.panel
       NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
@@ -324,62 +324,6 @@ final class OrbitSettingsViewController: NSViewController {
 
     override func keyDown(with event: NSEvent) {
       if [49, 36, 76].contains(event.keyCode) { onSelect?() } else { super.keyDown(with: event) }
-    }
-
-    /// Radio-group container for the 5 Design tiles: one key view reached by Tab with FKA off or
-    /// on, with Left/Right/Up/Down arrows (mirrored in RTL) switching the design live.
-    final class GroupView: NSView {
-      private let designs: [LibraryDesign]
-      private var selectedIndex: Int
-      private let columns: Int
-      private let onSelect: (LibraryDesign) -> Void
-
-      override var isFlipped: Bool { true }
-      override var acceptsFirstResponder: Bool { true }
-      override var canBecomeKeyView: Bool { true }
-      override var focusRingMaskBounds: NSRect { KeyboardFocusCue.ringBounds(for: self) }
-      override func drawFocusRingMask() {
-        let r = LibraryTokens.radii.panel
-        NSBezierPath(roundedRect: bounds, xRadius: r, yRadius: r).fill()
-      }
-
-      init(frame: NSRect, designs: [LibraryDesign], selected: LibraryDesign, columns: Int,
-           onSelect: @escaping (LibraryDesign) -> Void) {
-        self.designs = designs
-        self.selectedIndex = designs.firstIndex(of: selected) ?? 0
-        self.columns = max(1, columns)
-        self.onSelect = onSelect
-        super.init(frame: frame)
-        setAccessibilityElement(true)
-        setAccessibilityRole(.radioGroup)
-        setAccessibilityLabel("Design")
-      }
-      required init?(coder: NSCoder) { nil }
-
-      override func accessibilityValue() -> Any? {
-        designs.indices.contains(selectedIndex) ? designs[selectedIndex].displayName : nil
-      }
-
-      override func keyDown(with event: NSEvent) {
-        let rtl = userInterfaceLayoutDirection == .rightToLeft
-        let next: Int?
-        switch event.keyCode {
-        case 123: next = min(max(selectedIndex + (rtl ? 1 : -1), 0), designs.count - 1) // Left
-        case 124: next = min(max(selectedIndex + (rtl ? -1 : 1), 0), designs.count - 1) // Right
-        case 126: next = max(selectedIndex - columns, 0) // Up
-        case 125: next = min(selectedIndex + columns, designs.count - 1) // Down
-        case 49, 36, 76:
-          onSelect(designs[selectedIndex])
-          return
-        default:
-          super.keyDown(with: event)
-          return
-        }
-        guard let next, next != selectedIndex else { return }
-        selectedIndex = next
-        NSAccessibility.post(element: self, notification: .valueChanged)
-        onSelect(designs[next])
-      }
     }
 
     /// The miniature: canvas, sidebar rail with a selected row, feed rows and a preview card,
@@ -1132,11 +1076,13 @@ final class OrbitSettingsViewController: NSViewController {
       let rows = (designs.count + columns - 1) / columns
       let tileW = floor((innerW - tileGap * CGFloat(columns - 1)) / CGFloat(columns))
       let tileH = floor((tileW - 16) * 92 / 156) + 8 + 10 + 44
+      let tiles = FlippedView(frame: NSRect(x: 0, y: 0, width: innerW, height: CGFloat(rows) * tileH + CGFloat(rows - 1) * tileGap))
       let current = LibraryTheme.current.design
-      let tiles = DesignTileView.GroupView(
-        frame: NSRect(x: 0, y: 0, width: innerW, height: CGFloat(rows) * tileH + CGFloat(rows - 1) * tileGap),
-        designs: designs, selected: current, columns: columns
-      ) { LibraryTheme.select($0) }
+      // A named group for VoiceOver only: it takes no focus and no keys, each tile is its own stop.
+      tiles.setAccessibilityElement(true)
+      tiles.setAccessibilityRole(.radioGroup)
+      tiles.setAccessibilityLabel("Design")
+      tiles.setAccessibilityValue(current.displayName)
       for (index, design) in designs.enumerated() {
         let tile = DesignTileView(design: design, isCurrent: design == current)
         tile.frame = NSRect(x: CGFloat(index % columns) * (tileW + tileGap), y: CGFloat(index / columns) * (tileH + tileGap), width: tileW, height: tileH)

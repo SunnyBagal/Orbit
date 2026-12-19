@@ -2490,8 +2490,6 @@ enum AccessibilityAuditAppProbe {
     var unlabeledInputs: [String] = []
     var noticeClipped = false
     var recorderLabeled = false
-    var designGroupOK = false
-    var designArrowsOK = false
     var hoverPickerValueOK = false
     var exportOrderOK = false
     var exportDisambiguated = false
@@ -2538,24 +2536,7 @@ enum AccessibilityAuditAppProbe {
         window.setContentSize(savedSize)
         await settle(window, passes: 2)
       case .appearance:
-        if let group = views.first(where: { $0.accessibilityRole() == .radioGroup && ($0.accessibilityLabel() ?? "") == "Design" }) {
-          designGroupOK = group.canBecomeKeyView && group.acceptsFirstResponder
-          if designGroupOK {
-            LibraryTheme.select(.graphite, persist: false)
-            await settle(window, passes: 3)
-            if let liveRoot = window.contentView,
-               let freshGroup = allViews(liveRoot).first(where: { $0.accessibilityRole() == .radioGroup && ($0.accessibilityLabel() ?? "") == "Design" }) {
-              _ = window.makeFirstResponder(freshGroup)
-              sendKey(window, code: 124) // Right arrow
-              await settle(window, passes: 3)
-              let moved = LibraryTheme.current.design != .graphite
-              let focusKeptOnDesign = (window.firstResponder as? NSView)?.accessibilityLabel() == "Design"
-              designArrowsOK = moved && focusKeptOnDesign
-              LibraryTheme.select(.graphite, persist: false)
-              await settle(window, passes: 2)
-            }
-          }
-        }
+        await auditDesignTiles(window)
         if let liveRoot = window.contentView,
            let picker = allViews(liveRoot).first(where: { $0.accessibilityRole() == .radioGroup && $0.accessibilityLabel() == "Hover preview" }) {
           hoverPickerValueOK = !((picker.accessibilityValue() as? String) ?? "").isEmpty
@@ -2610,8 +2591,6 @@ enum AccessibilityAuditAppProbe {
            "unlabeled=\(unlabeledInputs.count) recorderLabeled=\(recorderLabeled)")
     record("SettingsWindow", "Multi-line notice not clipped", !noticeClipped,
            noticeClipped ? "notice height clipped at 18pt" : "notice fits wrapped lines")
-    record("SettingsWindow", "Design radio group (Tab FKA-off + arrows)", designGroupOK && designArrowsOK,
-           "group=\(designGroupOK) arrows=\(designArrowsOK)")
     record("SettingsWindow", "Hover preview radioGroup value", hoverPickerValueOK,
            hoverPickerValueOK ? "exposes selected title" : "accessibilityValue is nil")
     record("SettingsWindow", "Focus preserved across rebuild", focusPreservedOnRebuild,
@@ -2677,6 +2656,87 @@ enum AccessibilityAuditAppProbe {
       record("SettingsWindow", "Positive control: an explicit close is observed", false,
              "setup: the window could not be prepared again")
     }
+  }
+
+  // MARK: - 7a. Design tiles keep main's keyboard behaviour (owner decision, T177)
+
+  /// Full Keyboard Access off: Tab skips the tiles. On: each of the five is a stop. Space or Return
+  /// picks the focused one and arrows do nothing. The group around them is for VoiceOver only.
+  static func auditDesignTiles(_ window: NSWindow) async {
+    func shown() -> [NSView] { window.contentView.map(allViews)?.filter { !$0.isHiddenOrHasHiddenAncestor } ?? [] }
+    func tiles() -> [NSView] { shown().filter { typeName($0) == "DesignTileView" } }
+    func group() -> NSView? { shown().first { $0.accessibilityRole() == .radioGroup && $0.accessibilityLabel() == "Design" } }
+    func hoverPicker() -> NSView? { shown().first { $0.accessibilityRole() == .radioGroup && $0.accessibilityLabel() == "Hover preview" } }
+    func tile(_ design: LibraryDesign) -> NSView? {
+      tiles().first { ($0.accessibilityLabel() ?? "").hasPrefix("\(design.displayName) design,") }
+    }
+    func stops(fka: Bool) -> (tiles: Int, group: Bool, looped: Bool, inOrder: Bool) {
+      withFullKeyboardAccess(fka) {
+        window.recalculateKeyViewLoop()
+        guard let start = hoverPicker() else { return (-1, false, false, false) }
+        let walk = tabWalk(window, from: start, forward: true)
+        let reached = walk.views.filter { typeName($0) == "DesignTileView" }
+        return (reached.count, walk.views.contains { $0 === group() }, walk.looped, reached == tiles())
+      } ?? (-1, false, false, false)
+    }
+    let startDesign = LibraryTheme.current.design
+    LibraryTheme.select(.graphite, persist: false)
+    await settle(window, passes: 3)
+    let off = stops(fka: false), on = stops(fka: true)
+    record("SettingsDesign", "Tab skips the Design tiles with FKA off",
+           off.tiles == 0 && !off.group && off.looped, "tiles=\(off.tiles) group=\(off.group) looped=\(off.looped)")
+    record("SettingsDesign", "Tab stops on each of the five Design tiles with FKA on",
+           on.tiles == 5 && !on.group && on.looped && on.inOrder,
+           "tiles=\(on.tiles) group=\(on.group) looped=\(on.looped) visualOrder=\(on.inOrder)")
+
+    var arrowsStill = 0
+    for design in LibraryDesign.allCases {
+      guard let view = tile(design), window.makeFirstResponder(view), window.firstResponder === view else { continue }
+      for code: UInt16 in [123, 124, 125, 126] { sendKey(window, code: code) }
+      if LibraryTheme.current.design == .graphite, window.firstResponder === view { arrowsStill += 1 }
+    }
+    var switched = 0
+    for code: UInt16 in [123, 124, 125, 126] {
+      LibraryTheme.select(.slate, persist: false)
+      await settle(window, passes: 2)
+      if let group = group(), window.makeFirstResponder(group) { sendKey(window, code: code) }
+      if LibraryTheme.current.design != .slate { switched += 1 }
+    }
+    LibraryTheme.select(.graphite, persist: false)
+    await settle(window, passes: 2)
+    record("SettingsDesign", "Arrow keys do nothing on the Design tiles or their group",
+           arrowsStill == 5 && switched == 0, "unchangedTiles=\(arrowsStill)/5 arrowsThatSwitchedInGroup=\(switched)")
+
+    var picked: [String] = []
+    for (design, code) in [(LibraryDesign.paper, UInt16(49)), (.slate, 36), (.harbor, 76)] {
+      // Reached by Tab, as a user would.
+      withFullKeyboardAccess(true) {
+        window.recalculateKeyViewLoop()
+        guard let view = tile(design), let start = hoverPicker(), window.makeFirstResponder(start) else { return }
+        for _ in 0..<40 where focusedView(window) !== view { tabStep(window, forward: true) }
+        if window.firstResponder === view { sendKey(window, code: code, chars: code == 49 ? " " : "\r") }
+      }
+      await settle(window, passes: 3)
+      if LibraryTheme.current.design == design { picked.append(design.displayName) }
+    }
+    record("SettingsDesign", "Space, Return and Enter pick the Design tile reached by Tab", picked.count == 3, "picked=\(picked)")
+
+    LibraryTheme.select(.graphite, persist: false)
+    await settle(window, passes: 3)
+    let navigating = KeyboardFocusCue.isKeyboardNavigating
+    KeyboardFocusCue.setNavigating(true)
+    let ringed = tiles().filter { $0.focusRingMaskBounds == $0.bounds && !$0.bounds.isEmpty }.count
+    KeyboardFocusCue.setNavigating(false)
+    let bare = tiles().filter { $0.focusRingMaskBounds == .zero }.count
+    KeyboardFocusCue.setNavigating(navigating)
+    record("SettingsDesign", "Each Design tile draws its own focus ring, only during keyboard navigation",
+           ringed == 5 && bare == 5, "ringed=\(ringed) bareAfterMouse=\(bare)")
+    record("SettingsDesign", "The Design group names itself to VoiceOver and takes no focus",
+           group()?.accessibilityValue() as? String == LibraryDesign.graphite.displayName
+             && group()?.acceptsFirstResponder == false && group()?.canBecomeKeyView == false,
+           "value=\(group()?.accessibilityValue() as? String ?? "nil") focusable=\(group()?.acceptsFirstResponder ?? true)")
+    LibraryTheme.select(startDesign, persist: false)
+    await settle(window, passes: 2)
   }
 
   // MARK: - 8. Status Menu & Context Menu
