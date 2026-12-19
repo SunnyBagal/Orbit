@@ -767,7 +767,7 @@ final class OrbitSettingsViewController: NSViewController {
     settings.refreshLoginPreference()
     if selectedTab == .general,
        settings.values.launchAtLogin != previousLogin || settings.loginNotice != previousNotice {
-      rebuildTabContent()
+      rebuildTabContent(keepingFocus: false)
     }
     refreshDirectPasteStatus()
     refreshCaptureStatus()
@@ -834,7 +834,7 @@ final class OrbitSettingsViewController: NSViewController {
     layoutChrome(animatedPill: false)
     let contentWidth = min(max(320, scrollView.bounds.width - 14), 760)
     if abs(contentWidth - lastRenderedContentWidth) > 1 {
-      rebuildTabContent()
+      rebuildTabContent(keepingFocus: false)
     }
   }
 
@@ -945,10 +945,11 @@ final class OrbitSettingsViewController: NSViewController {
     scrollView.frame = NSRect(x: 0, y: scrollY, width: w, height: max(0, h - scrollY))
   }
 
-  private func rebuildTabContent() {
+  /// With `keepingFocus`, for a change made on this page, focus stays in the text field that has it.
+  private func rebuildTabContent(keepingFocus: Bool = true) {
     // Focus on the shortcut recorder means it is recording, and it reports a new shortcut before it
     // lets go of focus. Giving focus to its replacement would start recording again.
-    let focusedLabel = focusedControlLabel().flatMap { $0 == Self.recorderLabel ? nil : $0 }
+    let focusedLabel = keepingFocus ? focusedControlLabel().flatMap { $0 == Self.recorderLabel ? nil : $0 } : nil
     documentView.subviews.forEach { $0.removeFromSuperview() }
     let contentWidth = min(max(320, scrollView.bounds.width - 14), 760)
     lastRenderedContentWidth = contentWidth
@@ -1294,6 +1295,8 @@ final class OrbitSettingsViewController: NSViewController {
     }
   }
 
+  /// The focused text field or Design tile. Any other control gives up focus when the page is built
+  /// again, so a second Space or Return can't flip a switch back or reopen a folder panel.
   private func focusedControlLabel() -> String? {
     guard let window = view.window,
           let responder = window.firstResponder as? NSView,
@@ -1307,7 +1310,7 @@ final class OrbitSettingsViewController: NSViewController {
     if let field = responder.superview?.superview as? NSTextField, field.isDescendant(of: documentView) {
       return field.accessibilityLabel()
     }
-    return responder.accessibilityLabel()
+    return responder is DesignTileView ? responder.accessibilityLabel() : nil
   }
 
   /// What someone was doing here, carried to the controller that replaces this one when the look
