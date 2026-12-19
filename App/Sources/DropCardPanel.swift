@@ -311,10 +311,10 @@ final class DropCardView: NSView {
     NSPasteboard.PasteboardType("public.item"),
   ]
 
-  // The Library's Graphite radii: panel outside, row for the drop area, control for the icon.
+  // Concentric: the drop area follows the card's corner at the padding's distance.
   static let outerCornerRadius: CGFloat = PanelGraphite.radii.panel
   static let innerPadding: CGFloat = 12
-  static let innerCornerRadius: CGFloat = PanelGraphite.radii.row
+  static let innerCornerRadius: CGFloat = outerCornerRadius - innerPadding
   static let borderLineWidth: CGFloat = 2
   static let dotGridSpacing: CGFloat = 12
   static let iconBoxSize: CGFloat = 40

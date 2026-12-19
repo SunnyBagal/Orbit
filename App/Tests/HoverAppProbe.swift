@@ -64,6 +64,10 @@ enum HoverAppProbe {
                 "The flush panels are not centred under the notch")
     try require(geometry.rightPanelRect.maxY == geometry.notchRect.minY,
                 "The panels do not hang directly from the notch")
+    // The shape also covers the menu bar beside the notch, up to the screen's edge.
+    let strip = [CGPoint(x: geometry.panelsRect.minX + 1, y: geometry.notchRect.midY),
+                 CGPoint(x: geometry.panelsRect.maxX - 1, y: geometry.screenFrame.maxY - 1)]
+    try require(strip.allSatisfy(geometry.containsHoverPoint), "The hover union omitted the strip above the panels")
     try require([notch, seam, seamLeft, underNotch, left, right].allSatisfy(geometry.containsHoverPoint),
                 "The hover union omitted a panel, the seam or the notch on the offset display")
     try require(!geometry.containsHoverPoint(outside), "The hover union extends past its supported rectangles")
@@ -135,13 +139,20 @@ enum HoverAppProbe {
     print("Hover interaction: flush geometry, dwell cancellation, seam traversal, delayed close, promotion and window policy passed.")
   }
 
-  /// Outer corners rounded, inner edges flat, one hairline on the text panel's inner edge.
+  /// Outer bottom corners curved, every other edge flat, one hairline on the text panel's inner edge.
   static func verifySeam(left: OrbitPanel, right: OrbitPanel) throws {
-    let leftCorners = left.contentView?.layer?.maskedCorners
-    let rightCorners = right.contentView?.layer?.maskedCorners
-    try require(leftCorners == [.layerMinXMinYCorner, .layerMinXMaxYCorner] &&
-                rightCorners == [.layerMaxXMinYCorner, .layerMaxXMaxYCorner],
-                "The flush panels round their inner corners")
+    for (panel, isLeft) in [(left, true), (right, false)] {
+      guard let path = (panel.contentView?.layer?.mask as? CAShapeLayer)?.path else {
+        throw Failure(description: "A panel is not clipped to the notch shape")
+      }
+      let size = panel.frame.size
+      let outer = isLeft ? 4 : size.width - 4
+      let inner = isLeft ? size.width - 0.5 : 0.5
+      try require(!path.contains(CGPoint(x: outer, y: 4)), "A panel's outer bottom corner is square")
+      try require([CGPoint(x: inner, y: 0.5), CGPoint(x: inner, y: size.height - 0.5),
+                   CGPoint(x: isLeft ? 0.5 : size.width - 0.5, y: size.height - 0.5)].allSatisfy { path.contains($0) },
+                  "The flush panels round a corner that meets the shape or each other")
+    }
     let seams = right.contentView?.subviews.filter { $0.identifier?.rawValue == "seam" } ?? []
     try require(seams.count == 1 && seams[0].frame.minX == 0 && seams[0].frame.width == 1 &&
                 seams[0].frame.height == right.frame.height, "The text panel lacks its hairline seam")

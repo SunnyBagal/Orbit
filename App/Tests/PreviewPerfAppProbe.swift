@@ -105,7 +105,7 @@ enum PreviewPerfAppProbe {
           throw Failure(description: "No preview controller")
         }
         let start = ContinuousClock.now
-        controller.show(loaded, app: nil, scale: 2)
+        controller.show(loaded, app: nil)
         controller.view.layoutSubtreeIfNeeded()
         controller.view.displayIfNeeded()
         times.append(ms(ContinuousClock.now - start))

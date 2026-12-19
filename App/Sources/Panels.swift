@@ -49,16 +49,22 @@ struct NotchGeometry {
   /// Both panels, flush, as one rectangle.
   var panelsRect: NSRect { leftPanelRect.union(rightPanelRect) }
 
-  func containsHoverPoint(_ point: NSPoint) -> Bool {
-    notchRect.contains(point) || leftPanelRect.contains(point) || rightPanelRect.contains(point)
+  /// The panels and the menu-bar strip above them, up to the top edge of the screen: the body of
+  /// the black shape they share with the notch.
+  var shellRect: NSRect {
+    let panels = panelsRect
+    return NSRect(x: panels.minX, y: panels.minY, width: panels.width, height: notchRect.maxY - panels.minY)
   }
+
+  func containsHoverPoint(_ point: NSPoint) -> Bool { notchRect.contains(point) || shellRect.contains(point) }
 }
 
 /// The text panel's content: the search bar across the top, the list below it.
 struct TextPanelLayout {
   static let inset: CGFloat = 8
   static let topInset: CGFloat = 10
-  static let bottomInset: CGFloat = 12
+  /// Clears the shape's bottom corner, so the last row isn't cut by the curve.
+  static let bottomInset: CGFloat = 20
   static let spacing: CGFloat = 6
 
   let searchBar: NSRect
@@ -77,7 +83,8 @@ struct TextPanelLayout {
 /// A non-activating panel that can still become key (keyboard mode), so the
 /// previous app stays frontmost while Orbit takes the keystrokes.
 final class OrbitPanel: NSPanel {
-  /// Which side of the flush pair a panel is on: its outer corners are rounded, its inner edge is flat.
+  /// Which side of the flush pair a panel is on. Its outer bottom corner is the shape's curve
+  /// (`NotchOutline`); every other edge is straight and meets the shape or the other panel.
   enum Edge { case left, right }
 
   var onResignKey: (() -> Void)?
@@ -100,13 +107,21 @@ final class OrbitPanel: NSPanel {
     let panel = overlay(frame: frame)
     let content = PanelSurface(frame: NSRect(origin: .zero, size: frame.size), fill: color, grain: grain)
     content.wantsLayer = true
-    content.layer?.cornerRadius = PanelGraphite.radii.panel
-    content.layer?.cornerCurve = .continuous
     content.layer?.masksToBounds = true
     switch edge {
-    case .left?: content.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMinXMaxYCorner]
-    case .right?:
-      content.layer?.maskedCorners = [.layerMaxXMinYCorner, .layerMaxXMaxYCorner]
+    case .left?, .right?:
+      // Until `reveal` sets the animated one: the shape's body, reaching past the inner edge.
+      let mask = CAShapeLayer()
+      mask.actions = ["path": NSNull()]
+      let body = NSRect(x: edge == .left ? 0 : -frame.width, y: 0, width: frame.width * 2,
+                        height: frame.height + NotchOutline.flareExtent)
+      mask.path = NotchOutline(body: body).path
+      content.layer?.mask = mask
+    case nil:
+      content.layer?.cornerRadius = PanelGraphite.radii.panel
+      content.layer?.cornerCurve = .continuous
+    }
+    if edge == .right {
       // A hairline where the two panels meet, so the seam reads as one deliberate edge.
       let seam = NSView(frame: NSRect(x: 0, y: 0, width: 1, height: frame.height))
       seam.wantsLayer = true
@@ -114,7 +129,6 @@ final class OrbitPanel: NSPanel {
       seam.autoresizingMask = [.height]
       seam.identifier = NSUserInterfaceItemIdentifier("seam")
       content.addSubview(seam)
-    case nil: break
     }
     panel.contentView = content
     return panel
@@ -150,6 +164,9 @@ final class OrbitPanel: NSPanel {
     panel.contentView = HoverTrackingView(frame: NSRect(origin: .zero, size: frame.size))
     return panel
   }
+
+  /// The window that draws the shared black shape behind the panels.
+  static func shellWindow(frame: NSRect) -> OrbitPanel { overlay(frame: frame) }
 
   /// Windows that are shown for a moment (the two history panels, the preview): they open on
   /// the Space the user is on. With `.canJoinAllSpaces`, a display reconfiguration (sleep,

@@ -2168,7 +2168,7 @@ enum AccessibilityAuditAppProbe {
       sourceApp: "com.apple.TextEdit", dimensions: nil, imageFormat: nil,
       byteCount: 64, firstCopiedAt: Date(), lastCopiedAt: Date(), numberOfCopies: 1
     )
-    vc.show(PreviewPopover.Loaded(contents: .text("Synthetic preview \(clipMarker)"), metadata: meta, app: nil), app: nil, scale: 2)
+    vc.show(PreviewPopover.Loaded(contents: .text("Synthetic preview \(clipMarker)"), metadata: meta, app: nil), app: nil)
     vc.view.layoutSubtreeIfNeeded()
     let textLeaks = markerLeakLabels(in: vc.view)
     record("HoverPreview", "No clip marker in AX labels (text)", textLeaks.isEmpty,
@@ -2177,13 +2177,13 @@ enum AccessibilityAuditAppProbe {
     let imgBytes = Synthetic.image(width: 64, height: 48, format: .png, seed: 42)
     let cgImg = NSImage(data: imgBytes)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
     if let cgImg {
-      vc.show(PreviewPopover.Loaded(contents: .image(cgImg), metadata: meta, app: nil), app: nil, scale: 2)
+      vc.show(PreviewPopover.Loaded(contents: .image(cgImg), metadata: meta, app: nil), app: nil)
       vc.view.layoutSubtreeIfNeeded()
       let imgLeaks = markerLeakLabels(in: vc.view)
       record("HoverPreview", "No clip marker in AX labels (image)", imgLeaks.isEmpty,
              imgLeaks.isEmpty ? "0 leaks" : "leaks: \(imgLeaks.joined(separator: ", "))")
     }
-    vc.show(PreviewPopover.Loaded(contents: .unavailable, metadata: nil, app: nil), app: nil, scale: 2)
+    vc.show(PreviewPopover.Loaded(contents: .unavailable, metadata: nil, app: nil), app: nil)
     let unavailableShown = allViews(vc.view).contains {
       ($0 as? NSTextField)?.stringValue == "Preview unavailable" && !$0.isHidden
     }

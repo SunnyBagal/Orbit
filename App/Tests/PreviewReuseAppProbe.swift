@@ -124,12 +124,12 @@ enum PreviewReuseAppProbe {
     }
 
     func show(_ item: Item) throws {
-      controller.show(item.loaded, app: .init(name: item.app, icon: nil), scale: 2)
+      controller.show(item.loaded, app: .init(name: item.app, icon: nil))
       try settle()
     }
 
     func show(_ loaded: PreviewPopover.Loaded) throws {
-      controller.show(loaded, app: nil, scale: 2)
+      controller.show(loaded, app: nil)
       try settle()
     }
 

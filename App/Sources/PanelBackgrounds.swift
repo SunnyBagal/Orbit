@@ -165,23 +165,20 @@ final class PanelBackgroundController: NSObject {
   }
 }
 
-/// The panel chrome's radii. The panels keep these tighter corners; the Library's are its own.
+/// The panel chrome's radii; the Library's are its own. The panels' outer corners are the notch
+/// shape's curve (`NotchOutline`); `panel` is for the drop card and other free-standing cards.
 enum PanelGraphite {
-  static let radii = LibraryRadii(panel: 10, row: 7, control: 6, small: 4)
-  /// The selected row's emphasized left side, inside its 1 pt accent border.
-  static let selectionEdgeWidth: CGFloat = 3
+  static let radii = LibraryRadii(panel: 22, row: 8, control: 8, small: 4)
 }
 
-/// Rows own their selected look: the Library's selected-row treatment, a full accent border
-/// that follows the row's corner radius exactly with the left side emphasized over its full
-/// height, on a champagne tint. On the vivid backdrops a feathered dark backing keeps the
-/// text contrast; on graphite Slate there is none. Only visible row views are allocated.
+/// Rows own their selected look: a neutral rounded fill, like Finder's sidebar, with an outline
+/// only under Increase Contrast. On the vivid backdrops a feathered dark backing keeps the
+/// text contrast; on black there is none. Only visible row views are allocated.
 final class PanelSelectionRowView: NSTableRowView {
   static let identifier = NSUserInterfaceItemIdentifier("panel-selection-row")
   private let scrim = CAGradientLayer()
   private let feather = CAGradientLayer()
   private let selection = CALayer()
-  private let selectionEdge = CALayer()
   /// Follows the panel this row is in; rows outside a panel use the default style.
   private(set) var panelStyle = PanelBackgroundStyle.defaultStyle
   override var wantsUpdateLayer: Bool { true }
@@ -209,14 +206,8 @@ final class PanelSelectionRowView: NSTableRowView {
     selection.name = "row-selection"
     selection.cornerRadius = PanelGraphite.radii.row
     selection.cornerCurve = .continuous
-    // Clipping to the same rounded rect makes the left emphasis follow the corners exactly.
-    selection.masksToBounds = true
-    selection.borderWidth = 1
     selection.backgroundColor = NSColor(PanelBackgroundPalette.selectedFill).cgColor
     selection.borderColor = NSColor(PanelBackgroundPalette.selectedBorder).cgColor
-    selectionEdge.name = "row-selection-edge"
-    selectionEdge.backgroundColor = NSColor(PanelBackgroundPalette.selectedBorder).cgColor
-    selection.addSublayer(selectionEdge)
     layer?.insertSublayer(selection, above: scrim)
     updateLayer()
   }
@@ -241,7 +232,6 @@ final class PanelSelectionRowView: NSTableRowView {
     feather.frame = scrim.bounds
     // The Library's highlight inset (4 pt in, 2 pt from each neighbour).
     selection.frame = NSRect(x: 4, y: 2, width: max(0, bounds.width - 8), height: max(0, bounds.height - 4))
-    selectionEdge.frame = CGRect(x: 0, y: 0, width: PanelGraphite.selectionEdgeWidth, height: selection.bounds.height)
     CATransaction.commit()
   }
   override func updateLayer() {
@@ -254,6 +244,7 @@ final class PanelSelectionRowView: NSTableRowView {
     scrim.colors = [clear, dark, dark, clear]
     scrim.isHidden = color.a == 0
     selection.isHidden = !isSelected
+    selection.borderWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 1 : 0
     CATransaction.commit()
   }
 }

@@ -64,6 +64,8 @@ final class PreviewPopover {
   private var loadTask: Task<Void, Never>?
   private var loadingGateTask: Task<Void, Never>?
   private var pendingLoad: (id: ItemID, pixels: NSSize)?
+  /// A sharper copy of the shown image, decoded for pinch zoom.
+  private var zoomTask: Task<Void, Never>?
   private var controller: PreviewContentController?
   private(set) var placement: PanelPresentationHelpers.PreviewPlacement?
   var isOpen: Bool { target != nil }
@@ -119,6 +121,7 @@ final class PreviewPopover {
     self.panel = panel
     let controller = PreviewContentController()
     self.controller = controller
+    controller.onNeedsResolution = { [weak self] pixels in self?.decodeForZoom(longestSide: pixels) }
     let container = NSView(frame: NSRect(origin: .zero, size: placement.window.size))
     let card = controller.view
     card.frame = placement.card.offsetBy(dx: -placement.window.minX, dy: -placement.window.minY)
@@ -132,6 +135,7 @@ final class PreviewPopover {
     origin.addChildWindow(panel, ordered: .above)
     panel.orderFrontRegardless()
     panel.invalidateShadow()
+    controller.animateEntrance(from: placement.side)
     onRegionChange?(placement.window)
     retarget(id)
   }
@@ -140,6 +144,7 @@ final class PreviewPopover {
   func retarget(_ id: ItemID) {
     guard let controller, target != id else { return }
     target = id
+    zoomTask?.cancel()
     // Keep the current card for a short wait. Blank it and show the spinner only if the load is
     // still running then; if `finish` wins, it swaps once and cancels this wait.
     loadingGateTask?.cancel()
@@ -154,9 +159,9 @@ final class PreviewPopover {
     loadTask?.cancel()
     let scale = panel?.parent?.backingScaleFactor ?? 2
     let cardSize = placement?.card.size ?? Self.cardSize
-    // Decode to the image body, inside the card padding and single-line image footer.
+    // Decode to the image body, inside the card padding and above the footer.
     let pixels = NSSize(width: max(1, cardSize.width - 8) * scale,
-                        height: max(1, cardSize.height - 45) * scale)
+                        height: max(1, cardSize.height - PreviewContentController.imageChromeHeight) * scale)
     pendingLoad = (id, pixels)
     startLoadIfIdle()
   }
@@ -182,11 +187,32 @@ final class PreviewPopover {
       PreviewContentController.AppInfo(
         name: app.name, icon: app.icon.map { NSImage(cgImage: $0, size: NSSize(width: 14, height: 14)) })
     } ?? loaded.metadata?.sourceApp.map { PreviewContentController.AppInfo(name: $0, icon: nil) }
-    controller.show(loaded, app: app, scale: panel?.parent?.backingScaleFactor ?? 2)
+    controller.show(loaded, app: app)
+  }
+
+  /// Pinch zoom asked for more (or, back at fit, less) detail. Off the main thread and capped
+  /// like the Library's; a decode for an item no longer shown is dropped.
+  private func decodeForZoom(longestSide: Int) {
+    zoomTask?.cancel()
+    guard let id = target else { return }
+    let store = self.store
+    let side = CGFloat(max(64, min(longestSide, LibraryViewModel.maxZoomDecodePixels)))
+    zoomTask = Task { [weak self] in
+      let image = await Task.detached(priority: .userInitiated) { () -> CGImage? in
+        autoreleasepool {
+          guard let source = try? store.previewSource(id), let image = Self.imageSource(source) else { return nil }
+          return Self.downsample(image, to: NSSize(width: side, height: side))?.image
+        }
+      }.value
+      guard !Task.isCancelled, let self, target == id, let image else { return }
+      controller?.showZoomDetail(image)
+    }
   }
 
   func close() {
     let wasOpen = isOpen
+    zoomTask?.cancel()
+    zoomTask = nil
     target = nil
     placement = nil
     loadTask?.cancel()
@@ -236,29 +262,30 @@ final class PreviewPopover {
         numberOfCopies: summary.numberOfCopies)
       if summary.panel == .images {
         metadata.imageFormat = "Image"
-        let imageSource: CGImageSource?
-        let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
-        if let url = source.imageURL {
-          imageSource = CGImageSourceCreateWithURL(url as CFURL, uncached)
-        } else if let data = source.imageData {
-          imageSource = CGImageSourceCreateWithData(data as CFData, uncached)
-        } else {
-          imageSource = nil
+        let app = summary.sourceApp.flatMap(sourceApp)
+        guard let imageSource = imageSource(source) else {
+          return Loaded(contents: .unavailable, metadata: metadata, app: app)
         }
-        guard let imageSource else { return Loaded(contents: .unavailable, metadata: metadata) }
         if let type = CGImageSourceGetType(imageSource), let format = UTType(type as String)?.preferredFilenameExtension {
           metadata.imageFormat = format.uppercased()
         }
         guard !Task.isCancelled, let decoded = downsample(imageSource, to: pixels) else {
-          return Loaded(contents: .unavailable, metadata: metadata)
+          return Loaded(contents: .unavailable, metadata: metadata, app: app)
         }
         metadata.dimensions = decoded.original
-        return Loaded(contents: .image(decoded.image), metadata: metadata)
+        return Loaded(contents: .image(decoded.image), metadata: metadata, app: app)
       }
       guard !Task.isCancelled else { return Loaded(contents: .unavailable, metadata: nil) }
       let text = TextExtraction.previewText(from: source.textRepresentations, fallbackTitle: summary.title, limit: textLimit)
       return Loaded(contents: .text(text), metadata: metadata, app: summary.sourceApp.flatMap(sourceApp))
     }
+  }
+
+  private nonisolated static func imageSource(_ source: PreviewSource) -> CGImageSource? {
+    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+    if let url = source.imageURL { return CGImageSourceCreateWithURL(url as CFURL, uncached) }
+    if let data = source.imageData { return CGImageSourceCreateWithData(data as CFData, uncached) }
+    return nil
   }
 
   /// The image scaled to fit `pixels`, and its original oriented size in pixels.
@@ -289,6 +316,29 @@ final class PreviewPopover {
   }
 }
 
+/// Whether the pointer is on its way to the open preview, judged from its recent movement.
+struct PreviewPointerTravel {
+  private var last: NSPoint?
+  private var drift = NSPoint.zero
+
+  /// Call with each pointer position; smooths over a few events so one jittery one doesn't count.
+  mutating func update(_ point: NSPoint, toward placement: PanelPresentationHelpers.PreviewPlacement?) -> Bool {
+    if let last {
+      drift.x = drift.x * 0.6 + (point.x - last.x) * 0.4
+      drift.y = drift.y * 0.6 + (point.y - last.y) * 0.4
+    }
+    last = point
+    guard let placement else { return false }
+    let closing = switch placement.side {
+    case .left: -drift.x
+    case .right: drift.x
+    case .overlapping: CGFloat.zero
+    }
+    // Up to about 63° off the horizontal still counts: the card is as tall as the panel.
+    return closing > 0.5 && closing * 2 > abs(drift.y)
+  }
+}
+
 /// Opens the preview after the pointer rests on one row, then follows the pointer.
 @MainActor
 final class PreviewHoverDwell {
@@ -296,34 +346,36 @@ final class PreviewHoverDwell {
   private let retargetDelay: TimeInterval
   private let isOpen: () -> Bool
   private let show: (ItemID) -> Void
-  private let onLeave: (() -> Void)?
   private var timer: Timer?
   private(set) var hovered: ItemID?
+  private let travelDelay: TimeInterval
 
   /// `retargetDelay`: once open, the preview follows a row the pointer stays on this long,
-  /// so a fast sweep over many rows loads only where it stops.
-  init(dwell: TimeInterval = 0.6, retargetDelay: TimeInterval = 0.08, isOpen: @escaping () -> Bool,
-       onLeave: (() -> Void)? = nil, show: @escaping (ItemID) -> Void) {
+  /// so a fast sweep over many rows loads only where it stops. `travelDelay` replaces it while
+  /// the pointer heads for the open preview, so items crossed on the way don't replace it.
+  /// Leaving the items keeps the preview: it closes with the panels.
+  init(dwell: TimeInterval = 0.6, retargetDelay: TimeInterval = 0.08, travelDelay: TimeInterval = 0.4,
+       isOpen: @escaping () -> Bool, show: @escaping (ItemID) -> Void) {
     self.dwell = dwell
     self.retargetDelay = retargetDelay
     self.isOpen = isOpen
     self.show = show
-    self.onLeave = onLeave
+    self.travelDelay = travelDelay
   }
 
   /// The row under the pointer changed (`nil`: a heading, or off the list).
-  func hover(_ id: ItemID?) {
+  func hover(_ id: ItemID?, towardPreview: Bool = false) {
     guard id != hovered else { return }
     hovered = id
     timer?.invalidate()
     timer = nil
-    let open = isOpen()
-    guard id != nil || (open && onLeave != nil) else { return }
-    let timer = Timer(timeInterval: open ? retargetDelay : dwell, repeats: false) { [weak self] _ in
+    guard let id else { return }
+    let delay = isOpen() ? (towardPreview ? travelDelay : retargetDelay) : dwell
+    let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
       MainActor.assumeIsolated {
         guard let self, self.hovered == id else { return }
         self.timer = nil
-        if let id { self.show(id) } else { self.onLeave?() }
+        self.show(id)
       }
     }
     self.timer = timer
@@ -371,8 +423,8 @@ final class PreviewContentController: NSViewController {
       let value: NSTextField
     }
 
-    private static let rowHeight: CGFloat = 16
-    private static let rowSpacing: CGFloat = 3
+    static let rowHeight: CGFloat = 16
+    static let rowSpacing: CGFloat = 3
     private static let columnSpacing: CGFloat = 8
     private static let iconSide: CGFloat = 14
     private static let iconSpacing: CGFloat = 4
@@ -462,34 +514,21 @@ final class PreviewContentController: NSViewController {
     }
   }
 
-  /// Renders a `CGImage` directly via `CALayer.contents` so CoreGraphics RIP software
-  /// rasterization (`ripc_AcquireRIPImageData`) never caches multi-MB copies per retarget.
-  private final class ImageLayerView: NSView {
-    override var wantsUpdateLayer: Bool { true }
-    override nonisolated func isAccessibilityElement() -> Bool { onMainThread(false) { true } }
-    override nonisolated func accessibilityRole() -> NSAccessibility.Role? { onMainThread(nil) { .image } }
-    override init(frame frameRect: NSRect) {
-      super.init(frame: frameRect)
-      wantsLayer = true
-      layerContentsRedrawPolicy = .never
-      layer?.contentsGravity = .resizeAspect
-      layer?.masksToBounds = true
-    }
-    required init?(coder: NSCoder) { nil }
-    func setImage(_ cgImage: CGImage?, scale: CGFloat = 2) {
-      CATransaction.begin()
-      CATransaction.setDisableActions(true)
-      layer?.contentsScale = scale
-      layer?.contents = cgImage
-      layer?.contentsGravity = .resizeAspect
-      CATransaction.commit()
-    }
-  }
-
   private let card = CardView()
   private let textScroll = NSScrollView()
   private let textView = NSTextView(usingTextLayoutManager: false)
-  private let imageView = ImageLayerView()
+  /// Pinch to zoom, two-finger scroll to pan, double-tap for actual size.
+  private let imageView = ZoomableImageView()
+  private var imagePixelSize: CGSize = .zero
+  var onNeedsResolution: ((Int) -> Void)?
+  /// The zoomable image body (probes zoom it).
+  var zoomView: ZoomableImageView { imageView }
+  static let cornerRadius: CGFloat = 22
+  private static let imageRowCount = 7
+  /// Everything in the card that isn't the image: padding, the divider and the image footer.
+  static let imageChromeHeight: CGFloat = footerInset + CGFloat(imageRowCount) * FooterView.rowHeight
+    + CGFloat(imageRowCount - 1) * FooterView.rowSpacing + 8 + 1 + 6 + 4
+  private static let footerInset: CGFloat = 14
   private let message = NSTextField(labelWithString: "Preview unavailable")
   private let spinner = NSProgressIndicator()
   private let divider = NSBox()
@@ -503,12 +542,12 @@ final class PreviewContentController: NSViewController {
 
   override func loadView() {
     card.frame = NSRect(origin: .zero, size: PreviewPopover.cardSize)
-    // Graphite, like the panels and the drop card: an opaque graphite surface, the panels'
-    // radius, a faint ink border, and the dark appearance so system controls match.
+    // Black, like the panels and the drop card, with a faint ink border so it keeps its edge
+    // on a dark desktop, and the dark appearance so system controls match.
     card.appearance = NSAppearance(named: .darkAqua)
     card.wantsLayer = true
     card.layer?.backgroundColor = NSColor(DropCardPalette.card).cgColor
-    card.layer?.cornerRadius = PanelGraphite.radii.panel
+    card.layer?.cornerRadius = Self.cornerRadius
     card.layer?.cornerCurve = .continuous
     card.layer?.masksToBounds = true
     card.layer?.borderWidth = 1
@@ -543,7 +582,8 @@ final class PreviewContentController: NSViewController {
     textView.setAccessibilityLabel("Text preview")
     textScroll.documentView = textView
 
-    imageView.setAccessibilityLabel("Image preview")
+    imageView.cornerRadius = Self.cornerRadius - 4
+    imageView.onNeedsResolution = { [weak self] pixels in self?.onNeedsResolution?(pixels) }
     message.textColor = NSColor(PanelBackgroundPalette.secondary)
     message.alignment = .center
     spinner.style = .spinning
@@ -564,11 +604,11 @@ final class PreviewContentController: NSViewController {
     let bounds = card.bounds
     var bodyBottom: CGFloat = 4
     if !footer.isHidden {
-      let footerWidth = max(0, bounds.width - 24)
+      let footerWidth = max(0, bounds.width - 2 * Self.footerInset)
       let footerHeight = footer.requiredHeight
-      footer.frame = NSRect(x: 12, y: 10, width: footerWidth, height: footerHeight)
+      footer.frame = NSRect(x: Self.footerInset, y: Self.footerInset, width: footerWidth, height: footerHeight)
       footer.layoutRows(width: footerWidth)
-      divider.frame = NSRect(x: 12, y: footer.frame.maxY + 8, width: footerWidth, height: 1)
+      divider.frame = NSRect(x: Self.footerInset, y: footer.frame.maxY + 8, width: footerWidth, height: 1)
       bodyBottom = divider.frame.maxY + 6
     }
     let body = NSRect(x: 4, y: bodyBottom, width: max(0, bounds.width - 8),
@@ -598,10 +638,33 @@ final class PreviewContentController: NSViewController {
   }
 
   func clearImage() {
-    imageView.setImage(nil)
+    imagePixelSize = .zero
+    imageView.setImage(nil, pixelSize: .zero)
   }
 
-  func show(_ loaded: PreviewPopover.Loaded, app: AppInfo?, scale: CGFloat) {
+  /// Swaps in a sharper (or, back at fit, smaller) copy of the same image; the zoom stays put.
+  func showZoomDetail(_ image: CGImage) {
+    guard !imageView.isHidden, imagePixelSize != .zero else { return }
+    imageView.setImage(image, pixelSize: imagePixelSize)
+  }
+
+  /// The card eases in from the panels' side. Reduce Motion: it just appears.
+  func animateEntrance(from side: PanelPresentationHelpers.PreviewPlacement.Side) {
+    guard !OrbitMotion.reduceMotion, let layer = view.layer else { return }
+    let slide = CASpringAnimation(keyPath: "transform.translation.x")
+    slide.fromValue = side == .left ? 18 : -18
+    slide.toValue = 0
+    NotchMotion.open.apply(to: slide)
+    let fade = CABasicAnimation(keyPath: "opacity")
+    fade.fromValue = 0
+    fade.toValue = 1
+    fade.duration = 0.18
+    fade.timingFunction = OrbitMotion.easeOut
+    layer.add(slide, forKey: "preview-slide")
+    layer.add(fade, forKey: "preview-fade")
+  }
+
+  func show(_ loaded: PreviewPopover.Loaded, app: AppInfo?) {
     _ = view
     isEmpty = false
     spinner.stopAnimation(nil)
@@ -620,15 +683,17 @@ final class PreviewContentController: NSViewController {
       // Redraw all of it: when the document keeps its height, AppKit can leave the last clip's lines.
       textView.needsDisplay = true
       textScroll.isHidden = false
-      imageView.setImage(nil)
+      clearImage()
     case .image(let image):
-      imageView.setImage(image, scale: scale)
+      imagePixelSize = loaded.metadata?.dimensions ?? CGSize(width: image.width, height: image.height)
+      imageView.setImage(image, pixelSize: imagePixelSize)
+      imageView.resetToFit()
       imageView.isHidden = false
       textView.string = ""
     case .unavailable:
       message.isHidden = false
       textView.string = ""
-      imageView.setImage(nil)
+      clearImage()
     }
   }
 
@@ -641,18 +706,14 @@ final class PreviewContentController: NSViewController {
       return
     }
     let byteSize = ByteCountFormatter.string(fromByteCount: Int64(metadata.byteCount), countStyle: .file)
-    if let format = metadata.imageFormat {
-      var facts = [format]
-      if let size = metadata.dimensions { facts.append("\(Int(size.width))×\(Int(size.height))") }
-      facts.append(byteSize)
-      footer.update([.init(label: "", value: facts.joined(separator: " · "), icon: nil)])
-      divider.isHidden = false
-      footer.isHidden = false
-      return
-    }
     let dates = Date.FormatStyle(date: .abbreviated, time: .standard)
-    let specs: [FooterView.RowSpec] = [
-      .init(label: "Application:", value: app?.name ?? "Unknown", icon: app?.icon),
+    var specs: [FooterView.RowSpec] = [.init(label: "Application:", value: app?.name ?? "Unknown", icon: app?.icon)]
+    if let format = metadata.imageFormat {
+      let dimensions = metadata.dimensions.map { "\(Int($0.width))×\(Int($0.height))" } ?? "Unknown"
+      specs.append(.init(label: "Dimensions:", value: dimensions, icon: nil))
+      specs.append(.init(label: "Format:", value: format, icon: nil))
+    }
+    specs += [
       .init(label: "Size:", value: byteSize, icon: nil),
       .init(label: "First copy time:", value: metadata.firstCopiedAt.formatted(dates), icon: nil),
       .init(label: "Last copy time:", value: metadata.lastCopiedAt.formatted(dates), icon: nil),
