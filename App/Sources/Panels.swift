@@ -350,9 +350,32 @@ final class MainThreadRef<Object: AnyObject> {
   init(_ object: Object) { self.object = object }
 }
 
+/// A VoiceOver button for one clip on a reused row or tile. Older AX clients ask through the
+/// attribute API; this answers it the same way as the methods the subclasses override.
+@MainActor
+class ClipPressTarget: NSAccessibilityElement {
+  // AppKit's own version asks the attribute API, which asks this.
+  override func isAccessibilitySelected() -> Bool { false }
+  override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+    guard onMainThread(false, { true }) else { return nil }
+    return switch attribute {
+    case .role: accessibilityRole()?.rawValue
+    case .description: accessibilityLabel()
+    case .selected: isAccessibilitySelected()
+    case .parent: accessibilityParent()
+    case .enabled: true
+    default: super.accessibilityAttributeValue(attribute)
+    }
+  }
+  override func accessibilityActionNames() -> [NSAccessibility.Action] { onMainThread([]) { [.press] } }
+  override func accessibilityPerformAction(_ action: NSAccessibility.Action) {
+    if action == .press { _ = accessibilityPerformPress() }
+  }
+}
+
 /// One clip's VoiceOver press target inside a text history row (see `HistoryCell.pressTarget`).
 @MainActor
-final class HistoryPressTarget: NSAccessibilityElement {
+final class HistoryPressTarget: ClipPressTarget {
   let itemID: ItemID
   private let cell: MainThreadRef<HistoryCell>
   private let owner: MainThreadRef<TextListController>
@@ -376,22 +399,6 @@ final class HistoryPressTarget: NSAccessibilityElement {
       guard let cell = cell.object, let window = cell.window else { return .zero }
       return window.convertToScreen(cell.convert(cell.bounds, to: nil))
     }
-  }
-
-  // Older AX clients ask through the attribute API; answer it the same way.
-  override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
-    guard onMainThread(false, { true }) else { return nil }
-    return switch attribute {
-    case .role: accessibilityRole()?.rawValue
-    case .description: accessibilityLabel()
-    case .parent: accessibilityParent()
-    case .enabled: true
-    default: super.accessibilityAttributeValue(attribute)
-    }
-  }
-  override func accessibilityActionNames() -> [NSAccessibility.Action] { onMainThread([]) { [.press] } }
-  override func accessibilityPerformAction(_ action: NSAccessibility.Action) {
-    if action == .press { _ = accessibilityPerformPress() }
   }
 
   override func accessibilityPerformPress() -> Bool {

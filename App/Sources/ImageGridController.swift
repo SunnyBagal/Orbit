@@ -171,6 +171,49 @@ private final class ImageGridHeading: NSCollectionViewItem {
   }
 }
 
+/// One clip's VoiceOver button on an image tile (see `ImageGridItem.pressTarget`). Once the tile
+/// shows another clip, or none, it answers nothing and does nothing.
+@MainActor
+final class ImagePressTarget: ClipPressTarget {
+  let itemID: ItemID
+  private let label: String
+  private let item: MainThreadRef<ImageGridItem>
+
+  fileprivate init(itemID: ItemID, title: String?, item: ImageGridItem) {
+    self.itemID = itemID
+    label = title.flatMap { $0.isEmpty ? nil : $0 } ?? "Image clip"
+    self.item = MainThreadRef(item)
+    super.init()
+    setAccessibilityRole(.button)
+  }
+
+  /// `body` on the tile, only on the main thread and while this is still the tile's element.
+  private nonisolated func whenCurrent<T: Sendable>(_ fallback: T, _ body: @MainActor (ImageGridItem) -> T) -> T {
+    let item = item, target = ObjectIdentifier(self), id = itemID
+    return onMainThread(fallback) {
+      guard let item = item.object, item.pressTarget.map(ObjectIdentifier.init) == target, item.itemID == id
+      else { return fallback }
+      return body(item)
+    }
+  }
+
+  override func accessibilityLabel() -> String? {
+    let label = label
+    return whenCurrent(nil) { _ in label }
+  }
+  override func isAccessibilitySelected() -> Bool { whenCurrent(false) { $0.isSelected } }
+  override func accessibilityParent() -> Any? { whenCurrent(nil as ImageGridItem?) { $0 } }
+  override func accessibilityFrame() -> NSRect {
+    whenCurrent(.zero) { item in
+      item.view.window?.convertToScreen(item.view.convert(item.view.bounds, to: nil)) ?? .zero
+    }
+  }
+  override func accessibilityPerformPress() -> Bool {
+    let id = itemID
+    return whenCurrent(false) { $0.owner?.activateFromAccessibility($0, itemID: id) ?? false }
+  }
+}
+
 final class ImageGridItem: NSCollectionViewItem {
   static let identifier = NSUserInterfaceItemIdentifier("image-tile")
   /// Single pre-tinted 2x Retina CGImage of the "photo" SF Symbol shared across all tiles,
@@ -196,6 +239,10 @@ final class ImageGridItem: NSCollectionViewItem {
       layer?.masksToBounds = true
     }
     required init?(coder: NSCoder) { nil }
+    // AppKit's own answer is the nearest ancestor that is an element: the reused tile view.
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+      onMainThread(nil as NSView?) { superview }?.accessibilityHitTest(point)
+    }
     func setImage(_ image: NSImage?) {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -212,7 +259,11 @@ final class ImageGridItem: NSCollectionViewItem {
   private final class TileRootView: NSView {
     var onLayout: (() -> Void)?
     var isSelectedProvider: (() -> Bool)?
-    var onPress: (() -> Bool)?
+    /// The tile's element now, and the one for the first clip this view ever showed.
+    var pressTarget: ImagePressTarget? {
+      didSet { firstTarget = firstTarget ?? pressTarget }
+    }
+    private var firstTarget: ImagePressTarget?
     override func layout() {
       super.layout()
       onLayout?()
@@ -224,7 +275,15 @@ final class ImageGridItem: NSCollectionViewItem {
       if let label = super.accessibilityLabel(), !label.isEmpty { return label }
       return "Image clip"
     }
-    override func accessibilityPerformPress() -> Bool { onPress?() ?? false }
+    // This view is reused for other clips, so AX clients are given `pressTarget` instead (here
+    // and in `ImageGridItem.accessibilityChildren`). Pressing the view itself reaches only the
+    // first clip it showed, and does nothing once it has shown another.
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+      nonisolated(unsafe) var found: Any? // set and read on the main thread only
+      onMainThread(()) { found = pressTarget ?? superview }
+      return found
+    }
+    override func accessibilityPerformPress() -> Bool { firstTarget?.accessibilityPerformPress() ?? false }
   }
 
   private let thumbnail = ThumbnailLayerView()
@@ -232,7 +291,21 @@ final class ImageGridItem: NSCollectionViewItem {
   private var lazyBadge: PinSlotBadge?
   private var currentImage: NSImage?
   private(set) var itemID: ItemID?
-  var onActivateItem: ((ItemID) -> Void)?
+  fileprivate weak var owner: ImageGridController?
+
+  /// VoiceOver's button for the clip this tile shows now. The item and its view are reused, so a
+  /// press through either would reach whichever clip took them. This one is bound to one clip and
+  /// replaced on every `show`, so a press through an older one does nothing.
+  private(set) var pressTarget: ImagePressTarget? {
+    didSet { (view as? TileRootView)?.pressTarget = pressTarget }
+  }
+
+  /// AppKit's collection view lists this item as a group, with the reused view as its child. List
+  /// the clip's button instead, then the view's own children (the pin badge's text). AppKit
+  /// implements this on the item without declaring it, so there is no `override`.
+  @objc func accessibilityChildren() -> [Any]? {
+    (pressTarget.map { [$0] } ?? []) + (view.accessibilityChildren() ?? [])
+  }
   var hasThumbnail: Bool { currentImage != nil }
   var isShowingPlaceholder: Bool { !placeholderLayer.isHidden }
   var thumbnailImage: NSImage? { currentImage }
@@ -256,11 +329,6 @@ final class ImageGridItem: NSCollectionViewItem {
     root.layer?.masksToBounds = true
     root.onLayout = { [weak self] in self?.layoutSubviews() }
     root.isSelectedProvider = { [weak self] in self?.isSelected ?? false }
-    root.onPress = { [weak self] in
-      guard let self, let id = self.itemID else { return false }
-      self.onActivateItem?(id)
-      return true
-    }
     view = root
 
     root.addSubview(thumbnail)
@@ -294,6 +362,7 @@ final class ImageGridItem: NSCollectionViewItem {
   func show(id: ItemID?, title: String?, badge titleBadge: String? = nil) {
     itemID = id
     view.setAccessibilityLabel(title)
+    pressTarget = id.map { ImagePressTarget(itemID: $0, title: title, item: self) }
     if let titleBadge {
       let b = lazyBadge ?? {
         let created = PinSlotBadge()
@@ -322,7 +391,7 @@ final class ImageGridItem: NSCollectionViewItem {
 
   override func prepareForReuse() {
     super.prepareForReuse()
-    onActivateItem = nil
+    owner = nil
     show(id: nil, title: nil)
   }
 }
@@ -638,6 +707,15 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
       ? Set(selectedIndex.map { [IndexPath(item: $0, section: 0)] } ?? []) : []
   }
 
+  /// VoiceOver press from a tile's current `ImagePressTarget`: activates that clip once, only while
+  /// the tile is in the grid and still shows it.
+  fileprivate func activateFromAccessibility(_ item: ImageGridItem, itemID id: ItemID) -> Bool {
+    guard item.itemID == id, let index = collectionView.indexPath(for: item)?.item, (0..<itemCount).contains(index),
+          (searchRows.map { $0[index].match?.id } ?? history.itemID(at: index)) == id else { return false }
+    collectionView.onActivate?(id, [])
+    return true
+  }
+
   func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int {
     itemCount
   }
@@ -657,9 +735,7 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
       return heading
     }
     let item = collectionView.makeItem(withIdentifier: ImageGridItem.identifier, for: path) as! ImageGridItem
-    item.onActivateItem = { [weak self] id in
-      self?.collectionView.onActivate?(id, [])
-    }
+    item.owner = self
     item.show(id: row?.id, title: row?.title, badge: row?.id.flatMap(slots.badge(for:)))
     if !suspendedForPressure, let id = row?.id {
       item.showThumbnail(thumbnails.object(forKey: id.rawValue as NSString))
