@@ -855,8 +855,9 @@ extension ClipStore {
         "(item.title LIKE '%http://%' OR item.title LIKE '%https://%' OR item.title LIKE '%mailto:%' OR item.title LIKE '%www.%')"
       )
     case .notes:
+      // Bytes, not characters: length() of a text stops at its first NUL.
       conditions.append(
-        "(length(item.title) >= 120 OR instr(item.title, char(10)) > 0 OR instr(item.title, char(13)) > 0)"
+        "(length(CAST(item.title AS BLOB)) >= 120 OR instr(item.title, char(10)) > 0 OR instr(item.title, char(13)) > 0)"
       )
     case .code, .snippets, .files, .images:
       break
