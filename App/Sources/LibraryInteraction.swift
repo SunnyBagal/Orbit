@@ -105,8 +105,19 @@ enum KeyboardFocusCue {
 /// The Library and Settings windows: an ordinary window that tells `KeyboardFocusCue` whether
 /// focus is being moved by keyboard or by mouse.
 final class OrbitCueWindow: NSWindow {
+  /// True while a mouse press is being delivered, when AppKit moves focus to the pressed view.
+  fileprivate private(set) var isDeliveringMouseDown = false
+
   override func sendEvent(_ event: NSEvent) {
     KeyboardFocusCue.note(event)
+    isDeliveringMouseDown = [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type)
+    defer { isDeliveringMouseDown = false }
     super.sendEvent(event)
   }
+}
+
+extension NSView {
+  /// For a control that takes keyboard focus but must not take it from a click, so the list keeps
+  /// its arrow keys and Return: such a view accepts first responder only while this is false.
+  var isBeingClicked: Bool { (window as? OrbitCueWindow)?.isDeliveringMouseDown ?? false }
 }
