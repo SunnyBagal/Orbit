@@ -128,11 +128,6 @@ enum LibraryThemeLayoutAppProbe {
 
       let outline = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? RowSelectionView.borderWidth : 0
       try require(row.outlineWidth == (isSelected ? outline : 0), "\(name): unexpected outline, \(row.outlineWidth) pt")
-      if isSelected {
-        try require(row.band?.height == row.selection.height && row.band?.minX == 0, "\(name): the band is not full height")
-      } else {
-        try require(row.band == nil, "\(name): an unselected row shows the band")
-      }
       frames += [row.leading, row.title, row.meta, row.time, row.actionBar ?? .zero, row.selection]
     }
     try require(sawImage && sawTile, "\(name): the fixture needs an image and a text row")

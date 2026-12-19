@@ -2,7 +2,7 @@ import AppKit
 import ClipCore
 
 /// The Orbit Library's switchable design versions. Stored in the `OrbitLibraryDesign` default
-/// (`defaults write com.sunnybagal.orbit OrbitLibraryDesign -string A|B|C|D|E`) and picked live in
+/// (`defaults write com.sunnybagal.orbit OrbitLibraryDesign -string A|B|C|D|E|F`) and picked live in
 /// Settings → Appearance. Each version is a palette and a backdrop; the layout, type and corner
 /// radii are Harbor's in every version (owner, round 8). With "Match system light and dark" on
 /// (the default), each design shows its light or dark variant with macOS (`LibraryVariant`).
@@ -13,6 +13,9 @@ enum LibraryDesign: String, CaseIterable, Sendable {
   case harbor = "D"
   /// Glass over the desktop: behind-window blur with a contrast-safe tint (T81).
   case frosted = "E"
+  /// Finder's look: its grays over a translucent window, its selection, and clips shown as the
+  /// documents macOS would save them as.
+  case macOS = "F"
 
   static let defaultsKey = "OrbitLibraryDesign"
   static let fallback: LibraryDesign = .graphite
@@ -25,6 +28,7 @@ enum LibraryDesign: String, CaseIterable, Sendable {
     case .slate: "Slate"
     case .harbor: "Harbor"
     case .frosted: "Frosted"
+    case .macOS: "macOS"
     }
   }
 
@@ -35,6 +39,7 @@ enum LibraryDesign: String, CaseIterable, Sendable {
     case .slate: "Cool blue-gray"
     case .harbor: "Deep teal"
     case .frosted: "Glass over desktop"
+    case .macOS: "Just like Finder"
     }
   }
 
@@ -42,13 +47,14 @@ enum LibraryDesign: String, CaseIterable, Sendable {
   var isNaturallyLight: Bool { self == .paper }
 
   /// Light and dark pairs (owner decision, T81): Graphite and Paper are each other's pair; Slate,
-  /// Harbor and Frosted each have a light and a dark variant of their own.
+  /// Harbor, Frosted and macOS each have a light and a dark variant of their own.
   func variant(light: Bool) -> LibraryVariant {
     switch self {
     case .graphite, .paper: light ? .paper : .graphite
     case .slate: light ? .slateLight : .slate
     case .harbor: light ? .harborLight : .harbor
     case .frosted: light ? .frostedLight : .frostedDark
+    case .macOS: light ? .macOSLight : .macOSDark
     }
   }
 
@@ -69,7 +75,7 @@ enum LibraryDesign: String, CaseIterable, Sendable {
 
 /// One palette and backdrop. A design shows one or two of these (see `LibraryDesign.variant`).
 enum LibraryVariant: String, CaseIterable, Sendable {
-  case graphite, paper, slate, slateLight, harbor, harborLight, frostedDark, frostedLight
+  case graphite, paper, slate, slateLight, harbor, harborLight, frostedDark, frostedLight, macOSDark, macOSLight
 }
 
 
@@ -204,9 +210,6 @@ struct LibraryTheme: @unchecked Sendable {
     thumbSize: CGSize(width: 40, height: 40), scrollerGutter: 12
   )
   let backdrop: LibraryBackdropStyle
-  /// The selected feed row and sidebar row carry an accent band down their whole left side,
-  /// clipped by the row's own rounded shape (round 5: every design uses it).
-  let showsSelectionBar: Bool
   /// Frosted: the window is clear and the desktop shows through a behind-window blur. `canvas`
   /// is then the tint laid over the blur, and every surface is a lighter translucent layer.
   /// False under Reduce Transparency or Increase Contrast, which show Frosted flattened onto its
@@ -214,15 +217,22 @@ struct LibraryTheme: @unchecked Sendable {
   let isGlass: Bool
 
   init(design: LibraryDesign, variant: LibraryVariant, isLight: Bool, colors: LibraryColors,
-       backdrop: LibraryBackdropStyle, showsSelectionBar: Bool, isGlass: Bool = false) {
+       backdrop: LibraryBackdropStyle, isGlass: Bool = false) {
     self.design = design
     self.variant = variant
     self.isLight = isLight
     self.colors = colors
     self.backdrop = backdrop
-    self.showsSelectionBar = showsSelectionBar
     self.isGlass = isGlass
   }
+
+  /// Rows show each clip as macOS would show its file: a page with the text on it, the type's own
+  /// icon, or the picture in its own proportions.
+  var showsDocumentIcons: Bool { design == .macOS }
+
+  /// The selected row takes the system's accent color with white text while the window is key,
+  /// and `selectedFill` (Finder's gray) while it isn't. Other designs always use `selectedFill`.
+  var emphasizesSelection: Bool { design == .macOS }
 
   // Use the quieter reading surface behind the inspector, away from the scrolling list.
   var previewSurface: NSColor { colors.settingsCard }
@@ -274,16 +284,19 @@ struct LibraryTheme: @unchecked Sendable {
   /// Full-strength category hues, with darker counterparts for the daylight design.
   func categoryInk(_ category: LibraryCategory) -> NSColor {
     // Increase Contrast raises the selected fill to 20%; retain legibility on that tile.
-    let stronger = !isLight && colors.selectedFill.alphaComponent >= 0.20
+    let stronger = colors.selectedFill.alphaComponent >= 0.20
     let hex: UInt32 = switch category {
-    case .links: isLight ? 0x007184 : 0x5AD2E6
-    case .files: isLight ? 0xA14200 : 0xFFA25C
-    case .code: isLight ? 0x6530A5 : (stronger ? 0xC6A4FF : 0xB88CFF)
-    case .notes: isLight ? 0x0050B5 : (stronger ? 0x80B8FF : 0x64A8FF)
+    case .links: isLight ? (stronger ? 0x005A6A : 0x007184) : 0x5AD2E6
+    case .files: isLight ? (stronger ? 0x873600 : 0xA14200) : 0xFFA25C
+    case .code: isLight ? 0x6530A5 : (stronger ? 0xD2B8FF : 0xB88CFF)
+    case .notes: isLight ? 0x0050B5 : (stronger ? 0x94C3FF : 0x64A8FF)
     case .snippets: isLight ? 0x8F370D : 0xF2C489
     case .images: isLight ? 0x286B2D : 0x8FD18A
     }
-    return Self.rgb(hex)
+    let hue = Self.rgb(hex)
+    // Frosted's thin plates let more of the desktop through: move its icons toward the ink.
+    guard isGlass, design == .frosted else { return hue }
+    return hue.blended(withFraction: 0.35, of: isLight ? .black : .white) ?? hue
   }
 
   static let categoryTileAlpha: CGFloat = 0.18
@@ -311,7 +324,7 @@ struct LibraryTheme: @unchecked Sendable {
       return BackdropPalette(base: colors.canvas, accent: colors.accent, line: colors.primaryText, glow: rgb(0x337B80), secondary: rgb(0x56539A), intensity: 0.55)
     case .harborLight:
       return BackdropPalette(base: colors.canvas, accent: colors.accent, line: rgb(0x1F3A40), glow: rgb(0x7CC6BE), secondary: rgb(0x8E8BC8), intensity: 0.9, isLight: true)
-    case .frostedDark, .frostedLight:
+    case .frostedDark, .frostedLight, .macOSDark, .macOSLight:
       // No animated backdrop over glass: the desktop is the backdrop. Glow = canvas, so contrast
       // checks see the tint itself.
       return BackdropPalette(base: colors.canvas, accent: colors.accent, line: colors.primaryText, glow: colors.canvas.withAlphaComponent(1), intensity: 0.2, isLight: isLight)
@@ -399,6 +412,8 @@ struct LibraryTheme: @unchecked Sendable {
     case .harborLight: harborLight
     case .frostedDark: frostedDark
     case .frostedLight: frostedLight
+    case .macOSDark: macOSDark
+    case .macOSLight: macOSLight
     }
     let workspace = NSWorkspace.shared
     return base.retagged(design)
@@ -408,7 +423,7 @@ struct LibraryTheme: @unchecked Sendable {
 
   private func retagged(_ design: LibraryDesign) -> LibraryTheme {
     LibraryTheme(design: design, variant: variant, isLight: isLight, colors: colors,
-                 backdrop: backdrop, showsSelectionBar: showsSelectionBar, isGlass: isGlass)
+                 backdrop: backdrop, isGlass: isGlass)
   }
 
   /// System Settings → Accessibility → Display. The palette is custom, so AppKit's own
@@ -424,7 +439,7 @@ struct LibraryTheme: @unchecked Sendable {
       design: design, variant: isGlass ? fallback.variant : variant, isLight: isLight,
       colors: (isGlass ? colors.flattenedGlass() : colors)
         .adjusted(increaseContrast: increaseContrast, reduceTransparency: reduceTransparency),
-      backdrop: isGlass ? fallback.backdrop : backdrop, showsSelectionBar: showsSelectionBar
+      backdrop: isGlass ? fallback.backdrop : backdrop
     )
   }
 
@@ -484,8 +499,8 @@ struct LibraryTheme: @unchecked Sendable {
         mutedText: ink.withAlphaComponent(0.68),
         sidebarText: ink.withAlphaComponent(0.74),
         sidebarIcon: ink.withAlphaComponent(0.58),
-        sidebarSelectedFill: ink.withAlphaComponent(0.075),
-        selectedFill: accent.withAlphaComponent(0.12),
+        sidebarSelectedFill: ink.withAlphaComponent(0.10),
+        selectedFill: ink.withAlphaComponent(0.12),
         hoverFill: ink.withAlphaComponent(0.045),
         accent: accent,
         accentFill: accent.withAlphaComponent(0.16),
@@ -496,8 +511,7 @@ struct LibraryTheme: @unchecked Sendable {
         warning: rgb(0xF2B84B),
         shadowOpacity: 0.32
       ),
-      backdrop: .orbit,
-      showsSelectionBar: true
+      backdrop: .orbit
     )
   }()
 
@@ -528,8 +542,8 @@ struct LibraryTheme: @unchecked Sendable {
         mutedText: ink.withAlphaComponent(0.66),
         sidebarText: ink.withAlphaComponent(0.78),
         sidebarIcon: ink.withAlphaComponent(0.62),
-        sidebarSelectedFill: ink.withAlphaComponent(0.065),
-        selectedFill: accent.withAlphaComponent(0.09),
+        sidebarSelectedFill: ink.withAlphaComponent(0.08),
+        selectedFill: ink.withAlphaComponent(0.08),
         hoverFill: ink.withAlphaComponent(0.04),
         accent: accent,
         accentFill: accent.withAlphaComponent(0.10),
@@ -540,8 +554,7 @@ struct LibraryTheme: @unchecked Sendable {
         warning: rgb(0x9A5B00),
         shadowOpacity: 0.12
       ),
-      backdrop: .lightField,
-      showsSelectionBar: true
+      backdrop: .lightField
     )
   }()
 
@@ -572,8 +585,8 @@ struct LibraryTheme: @unchecked Sendable {
         mutedText: ink.withAlphaComponent(0.68),
         sidebarText: ink.withAlphaComponent(0.74),
         sidebarIcon: ink.withAlphaComponent(0.58),
-        sidebarSelectedFill: ink.withAlphaComponent(0.075),
-        selectedFill: accent.withAlphaComponent(0.11),
+        sidebarSelectedFill: ink.withAlphaComponent(0.10),
+        selectedFill: ink.withAlphaComponent(0.12),
         hoverFill: ink.withAlphaComponent(0.045),
         accent: accent,
         accentFill: accent.withAlphaComponent(0.15),
@@ -584,8 +597,7 @@ struct LibraryTheme: @unchecked Sendable {
         warning: rgb(0xF0B65A),
         shadowOpacity: 0.30
       ),
-      backdrop: .dotMatrix,
-      showsSelectionBar: true
+      backdrop: .dotMatrix
     )
   }()
 
@@ -616,8 +628,8 @@ struct LibraryTheme: @unchecked Sendable {
         mutedText: ink.withAlphaComponent(0.68),
         sidebarText: ink.withAlphaComponent(0.79),
         sidebarIcon: ink.withAlphaComponent(0.66),
-        sidebarSelectedFill: accent.withAlphaComponent(0.13),
-        selectedFill: accent.withAlphaComponent(0.14),
+        sidebarSelectedFill: ink.withAlphaComponent(0.10),
+        selectedFill: ink.withAlphaComponent(0.12),
         hoverFill: ink.withAlphaComponent(0.055),
         accent: accent,
         accentFill: accent.withAlphaComponent(0.16),
@@ -628,8 +640,7 @@ struct LibraryTheme: @unchecked Sendable {
         warning: rgb(0xFFCB89),
         shadowOpacity: 0.25
       ),
-      backdrop: .lightField,
-      showsSelectionBar: true
+      backdrop: .lightField
     )
   }()
 
@@ -660,8 +671,8 @@ struct LibraryTheme: @unchecked Sendable {
         mutedText: ink.withAlphaComponent(0.66),
         sidebarText: ink.withAlphaComponent(0.78),
         sidebarIcon: ink.withAlphaComponent(0.62),
-        sidebarSelectedFill: ink.withAlphaComponent(0.065),
-        selectedFill: accent.withAlphaComponent(0.09),
+        sidebarSelectedFill: ink.withAlphaComponent(0.08),
+        selectedFill: ink.withAlphaComponent(0.08),
         hoverFill: ink.withAlphaComponent(0.04),
         accent: accent,
         accentFill: accent.withAlphaComponent(0.10),
@@ -672,8 +683,7 @@ struct LibraryTheme: @unchecked Sendable {
         warning: rgb(0x94580A),
         shadowOpacity: 0.12
       ),
-      backdrop: .dotMatrix,
-      showsSelectionBar: true
+      backdrop: .dotMatrix
     )
   }()
 
@@ -702,8 +712,8 @@ struct LibraryTheme: @unchecked Sendable {
         mutedText: ink.withAlphaComponent(0.68),
         sidebarText: ink.withAlphaComponent(0.78),
         sidebarIcon: ink.withAlphaComponent(0.62),
-        sidebarSelectedFill: accent.withAlphaComponent(0.10),
-        selectedFill: accent.withAlphaComponent(0.10),
+        sidebarSelectedFill: ink.withAlphaComponent(0.08),
+        selectedFill: ink.withAlphaComponent(0.08),
         hoverFill: ink.withAlphaComponent(0.04),
         accent: accent,
         accentFill: accent.withAlphaComponent(0.10),
@@ -714,8 +724,7 @@ struct LibraryTheme: @unchecked Sendable {
         warning: rgb(0x8F5600),
         shadowOpacity: 0.12
       ),
-      backdrop: .lightField,
-      showsSelectionBar: true
+      backdrop: .lightField
     )
   }()
 
@@ -727,71 +736,71 @@ struct LibraryTheme: @unchecked Sendable {
   // Settings cards) is its own denser "plate" of the tint's colour (the paper white in the light
   // variant) laid over the blur. Each plate is the lowest alpha that keeps its text at 4.5:1 and
   // its marks at 3:1 in FrostedThemeAppProbe with the material ignored and the desktop behind at
-  // its worst (white, black, orange, navy and others); the lowest pair is 4.50:1 in each variant.
+  // its worst (white, black, orange, navy and others). Near-white text on black plates
+  // (near-black on white in the light variant) is what lets the plates be this thin.
 
-  static let frostedDarkTintAlpha: CGFloat = 0.45
-  static let frostedLightTintAlpha: CGFloat = 0.40
+  static let frostedDarkTintAlpha: CGFloat = 0.30
+  static let frostedLightTintAlpha: CGFloat = 0.30
 
   private static let frostedDark: LibraryTheme = {
-    let ink = rgb(0xF7F1E9)
-    let accent = rgb(0xF6D2A2)
+    let ink = rgb(0xFFFAF4)
+    let accent = rgb(0xF8DBB4)
     let layer = rgb(0xFFFFFF)
-    let plate = rgb(0x1E1A18)
+    let plate = rgb(0x000000)
     return LibraryTheme(
       design: .frosted,
       variant: .frostedDark,
       isLight: false,
       colors: LibraryColors(
-        canvas: rgb(0x1E1A18, frostedDarkTintAlpha),
-        sidebar: plate.withAlphaComponent(0.66),
-        surface: plate.withAlphaComponent(0.68),
+        canvas: rgb(0x000000, frostedDarkTintAlpha),
+        sidebar: plate.withAlphaComponent(0.58),
+        surface: plate.withAlphaComponent(0.62),
         surfaceFooter: plate.withAlphaComponent(0.20),
-        settingsCard: plate.withAlphaComponent(0.74),
-        inputFill: plate.withAlphaComponent(0.60),
+        settingsCard: plate.withAlphaComponent(0.62),
+        inputFill: plate.withAlphaComponent(0.52),
         controlFill: ink.withAlphaComponent(0.07),
         controlFillHover: ink.withAlphaComponent(0.10),
         floating: rgb(0x39312B),
         border: layer.withAlphaComponent(0.09),
         borderStrong: layer.withAlphaComponent(0.14),
-        borderFocus: accent.withAlphaComponent(0.60),
+        borderFocus: accent.withAlphaComponent(0.70),
         primaryText: ink,
-        subtleText: ink.withAlphaComponent(0.90),
-        mutedText: ink.withAlphaComponent(0.92),
-        sidebarText: ink.withAlphaComponent(0.90),
-        sidebarIcon: ink.withAlphaComponent(0.66),
-        sidebarSelectedFill: layer.withAlphaComponent(0.05),
-        selectedFill: accent.withAlphaComponent(0.10),
+        subtleText: ink.withAlphaComponent(0.94),
+        mutedText: ink.withAlphaComponent(0.93),
+        sidebarText: ink.withAlphaComponent(0.94),
+        sidebarIcon: ink.withAlphaComponent(0.72),
+        sidebarSelectedFill: ink.withAlphaComponent(0.09),
+        selectedFill: ink.withAlphaComponent(0.11),
         hoverFill: layer.withAlphaComponent(0.05),
         accent: accent,
         accentFill: accent.withAlphaComponent(0.08),
         accentFillHover: accent.withAlphaComponent(0.11),
         buttonFill: rgb(0x3F3833),
         buttonFillHover: rgb(0x50473F),
-        success: rgb(0x6FDB9A),
-        warning: rgb(0xF5C25E),
+        success: rgb(0x86E5AC),
+        warning: rgb(0xF8CE78),
         shadowOpacity: 0.30
       ),
       backdrop: .orbit,
-      showsSelectionBar: true,
       isGlass: true
     )
   }()
 
   private static let frostedLight: LibraryTheme = {
-    let ink = rgb(0x1C1B1A)
-    let accent = rgb(0x7A3316)
+    let ink = rgb(0x0E0D0C)
+    let accent = rgb(0x6B2A10)
     let layer = rgb(0xFFFFFF)
     return LibraryTheme(
       design: .frosted,
       variant: .frostedLight,
       isLight: true,
       colors: LibraryColors(
-        canvas: rgb(0xF4F2EE, frostedLightTintAlpha),
-        sidebar: layer.withAlphaComponent(0.58),
-        surface: layer.withAlphaComponent(0.66),
+        canvas: rgb(0xF8F6F3, frostedLightTintAlpha),
+        sidebar: layer.withAlphaComponent(0.43),
+        surface: layer.withAlphaComponent(0.61),
         surfaceFooter: layer.withAlphaComponent(0.25),
-        settingsCard: layer.withAlphaComponent(0.74),
-        inputFill: layer.withAlphaComponent(0.52),
+        settingsCard: layer.withAlphaComponent(0.66),
+        inputFill: layer.withAlphaComponent(0.43),
         controlFill: ink.withAlphaComponent(0.05),
         controlFillHover: ink.withAlphaComponent(0.09),
         floating: rgb(0xFFFFFF),
@@ -799,24 +808,114 @@ struct LibraryTheme: @unchecked Sendable {
         borderStrong: ink.withAlphaComponent(0.16),
         borderFocus: accent.withAlphaComponent(0.85),
         primaryText: ink,
-        subtleText: ink.withAlphaComponent(0.78),
-        mutedText: ink.withAlphaComponent(0.72),
-        sidebarText: ink.withAlphaComponent(0.80),
-        sidebarIcon: ink.withAlphaComponent(0.64),
-        sidebarSelectedFill: ink.withAlphaComponent(0.06),
-        selectedFill: accent.withAlphaComponent(0.09),
+        subtleText: ink.withAlphaComponent(0.86),
+        mutedText: ink.withAlphaComponent(0.82),
+        sidebarText: ink.withAlphaComponent(0.86),
+        sidebarIcon: ink.withAlphaComponent(0.70),
+        sidebarSelectedFill: ink.withAlphaComponent(0.08),
+        selectedFill: ink.withAlphaComponent(0.08),
         hoverFill: ink.withAlphaComponent(0.04),
         accent: accent,
-        accentFill: accent.withAlphaComponent(0.10),
-        accentFillHover: accent.withAlphaComponent(0.13),
+        accentFill: accent.withAlphaComponent(0.08),
+        accentFillHover: accent.withAlphaComponent(0.11),
         buttonFill: rgb(0xEFECE5),
         buttonFillHover: rgb(0xE2DDD3),
+        success: rgb(0x0E5A2F),
+        warning: rgb(0x6B3D00),
+        shadowOpacity: 0.12
+      ),
+      backdrop: .lightField,
+      isGlass: true
+    )
+  }()
+
+  // MARK: - F · macOS
+  //
+  // Finder's neutral grays. The window is glass like Frosted, so the sidebar and the gaps pick up
+  // the desktop, but the lists sit on nearly solid content, as Finder's do.
+
+  private static let macOSDark: LibraryTheme = {
+    let ink = rgb(0xFFFFFF)
+    let accent = rgb(0x6CB4FF)
+    let content = rgb(0x1E1E1E)
+    return LibraryTheme(
+      design: .macOS,
+      variant: .macOSDark,
+      isLight: false,
+      colors: LibraryColors(
+        canvas: rgb(0x1E1E1E, 0.50),
+        sidebar: rgb(0x1C1C1C, 0.74),
+        surface: content.withAlphaComponent(0.90),
+        surfaceFooter: ink.withAlphaComponent(0.03),
+        settingsCard: content.withAlphaComponent(0.90),
+        inputFill: rgb(0x2A2A2A, 0.86),
+        controlFill: ink.withAlphaComponent(0.07),
+        controlFillHover: ink.withAlphaComponent(0.11),
+        floating: rgb(0x323232),
+        border: ink.withAlphaComponent(0.09),
+        borderStrong: ink.withAlphaComponent(0.15),
+        borderFocus: accent.withAlphaComponent(0.75),
+        primaryText: ink.withAlphaComponent(0.92),
+        subtleText: ink.withAlphaComponent(0.78),
+        mutedText: ink.withAlphaComponent(0.76),
+        sidebarText: ink.withAlphaComponent(0.90),
+        sidebarIcon: accent,
+        sidebarSelectedFill: ink.withAlphaComponent(0.12),
+        selectedFill: ink.withAlphaComponent(0.14),
+        hoverFill: ink.withAlphaComponent(0.05),
+        accent: accent,
+        accentFill: accent.withAlphaComponent(0.14),
+        accentFillHover: accent.withAlphaComponent(0.17),
+        buttonFill: rgb(0x3A3A3C),
+        buttonFillHover: rgb(0x48484A),
+        success: rgb(0x5FD38D),
+        warning: rgb(0xF2B84B),
+        shadowOpacity: 0.30
+      ),
+      backdrop: .orbit,
+      isGlass: true
+    )
+  }()
+
+  private static let macOSLight: LibraryTheme = {
+    let ink = rgb(0x000000)
+    let accent = rgb(0x0058C7)
+    let content = rgb(0xFFFFFF)
+    return LibraryTheme(
+      design: .macOS,
+      variant: .macOSLight,
+      isLight: true,
+      colors: LibraryColors(
+        canvas: rgb(0xF2F2F2, 0.50),
+        sidebar: rgb(0xF4F4F4, 0.66),
+        surface: content.withAlphaComponent(0.90),
+        surfaceFooter: ink.withAlphaComponent(0.02),
+        settingsCard: content.withAlphaComponent(0.90),
+        inputFill: content.withAlphaComponent(0.86),
+        controlFill: ink.withAlphaComponent(0.05),
+        controlFillHover: ink.withAlphaComponent(0.09),
+        floating: rgb(0xFFFFFF),
+        border: ink.withAlphaComponent(0.10),
+        borderStrong: ink.withAlphaComponent(0.16),
+        borderFocus: accent.withAlphaComponent(0.85),
+        primaryText: ink.withAlphaComponent(0.88),
+        subtleText: ink.withAlphaComponent(0.72),
+        mutedText: ink.withAlphaComponent(0.68),
+        sidebarText: ink.withAlphaComponent(0.84),
+        sidebarIcon: accent,
+        sidebarSelectedFill: ink.withAlphaComponent(0.09),
+        selectedFill: ink.withAlphaComponent(0.10),
+        hoverFill: ink.withAlphaComponent(0.04),
+        accent: accent,
+        accentFill: accent.withAlphaComponent(0.09),
+        accentFillHover: accent.withAlphaComponent(0.13),
+        buttonFill: rgb(0xECECEC),
+        buttonFillHover: rgb(0xDEDEDE),
         success: rgb(0x146B3A),
         warning: rgb(0x7A4600),
         shadowOpacity: 0.12
       ),
       backdrop: .lightField,
-      showsSelectionBar: true,
       isGlass: true
     )
   }()

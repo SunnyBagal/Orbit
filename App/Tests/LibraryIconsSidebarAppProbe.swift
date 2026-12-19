@@ -63,7 +63,7 @@ enum LibraryIconsSidebarAppProbe {
                 let ratio = SRGBColor.contrastRatio(foreground: ink, over: tile)
                 worst = min(worst, ratio)
                 pairs += 1
-                try require(ratio >= 3, "category symbol/tile contrast")
+                try require(ratio >= 3, "category symbol/tile contrast: \(category.rawValue) in \(theme.variant.rawValue), increased contrast \(contrast), opaque \(opaque): \(ratio)")
               }
             }
           }

@@ -131,7 +131,6 @@ enum FrostedThemeAppProbe {
       let button = OrbitButton.simpleColors(theme)
       for fill in button.fills { text("simple button", button.text, over(fill, surface), "button" + at) }
       text("focus border", c.borderFocus, over(c.inputFill, lift), "search field" + at, min: 3)
-      text("selection band", c.accent, over(c.selectedFill, surface), "selected row" + at, min: 3)
     }
     return (count, misses, worst)
   }
@@ -142,6 +141,7 @@ enum FrostedThemeAppProbe {
     let expected: [(LibraryDesign, LibraryVariant, LibraryVariant)] = [
       (.graphite, .paper, .graphite), (.paper, .paper, .graphite), (.slate, .slateLight, .slate),
       (.harbor, .harborLight, .harbor), (.frosted, .frostedLight, .frostedDark),
+      (.macOS, .macOSLight, .macOSDark),
     ]
     for (design, light, dark) in expected {
       try require(design.variant(light: true) == light && design.variant(light: false) == dark,
@@ -151,10 +151,11 @@ enum FrostedThemeAppProbe {
       let l = LibraryTheme.make(design, light: true), d = LibraryTheme.make(design, light: false)
       try require(l.isLight && !d.isLight, "\(design.displayName): light variant must be light and dark dark")
       try require(l.design == design && d.design == design, "\(design.displayName): a variant must keep the chosen design")
-      try require(l.isGlass == (design == .frosted) && d.isGlass == (design == .frosted), "\(design.displayName): only Frosted is glass")
+      try require(l.isGlass == [.frosted, .macOS].contains(design) && d.isGlass == l.isGlass, "\(design.displayName): only Frosted and macOS are glass")
     }
     try require(LibraryDesign.allCases.allSatisfy { $0.isNaturallyLight == ($0 == .paper) }, "natural variants: Paper light, the rest dark")
-    try require(LibraryDesign(rawValue: "E") == .frosted && LibraryDesign.allCases.count == 5, "Frosted is design E")
+    try require(LibraryDesign(rawValue: "E") == .frosted && LibraryDesign(rawValue: "F") == .macOS
+                && LibraryDesign.allCases.count == 6, "Frosted is design E and macOS design F")
     // Glass: the window paints nothing and the tint is translucent; opaque designs paint the canvas.
     let frosted = LibraryTheme.make(.frosted, light: false)
     if frosted.isGlass {
