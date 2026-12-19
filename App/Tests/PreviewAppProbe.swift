@@ -61,6 +61,21 @@ enum PreviewAppProbe {
     try require(shown == [c, b], "Leaving the rows replaced or reopened the preview")
     dwell.hover(a)
     try await eventually("Returning to a row did not retarget the open preview") { shown == [c, b, a] }
+    // On the way to the preview, an item the pointer crosses slowly doesn't replace what it shows;
+    // one it stays on does. Leaving the items for the preview keeps it open on the same item.
+    let travel = PreviewHoverDwell(dwell: 0.02, retargetDelay: 0.02, travelDelay: 0.16, isOpen: { open }) { id in
+      shown.append(id)
+    }
+    shown = []
+    travel.hover(b, towardPreview: true)
+    try await Task.sleep(for: .milliseconds(80))
+    travel.hover(nil, towardPreview: true)
+    try await Task.sleep(for: .milliseconds(220))
+    try require(shown.isEmpty, "An item crossed on the way to the preview replaced it")
+    travel.hover(c, towardPreview: true)
+    try await eventually("Stopping on an item did not retarget the preview") { shown == [c] }
+    shown = [c, b, a]
+    try verifyTravel()
     // Cancelling (Orbit closed) drops a pending dwell.
     open = false
     dwell.cancel()
@@ -68,6 +83,26 @@ enum PreviewAppProbe {
     dwell.cancel()
     try await Task.sleep(for: .milliseconds(180))
     try require(shown == [c, b, a], "A cancelled dwell still opened the preview")
+  }
+
+  static func verifyTravel() throws {
+    let card = NSRect(x: 0, y: 0, width: 380, height: 700)
+    func placement(_ side: PanelPresentationHelpers.PreviewPlacement.Side) -> PanelPresentationHelpers.PreviewPlacement {
+      PanelPresentationHelpers.previewPlacement(
+        textPanel: NSRect(x: 900, y: 0, width: 440, height: 700), imagePanel: NSRect(x: 460, y: 0, width: 440, height: 700),
+        visibleFrame: NSRect(x: 0, y: 0, width: 1800, height: 1100), size: card.size, preferLeft: side == .left)
+    }
+    func moves(_ dx: CGFloat, _ dy: CGFloat, toward side: PanelPresentationHelpers.PreviewPlacement.Side) -> Bool {
+      var travel = PreviewPointerTravel()
+      var result = false
+      for step in 0..<6 {
+        result = travel.update(NSPoint(x: 700 + dx * CGFloat(step), y: 300 + dy * CGFloat(step)), toward: placement(side))
+      }
+      return result
+    }
+    try require(moves(-6, 2, toward: .left) && moves(6, -2, toward: .right), "Heading for the preview was not recognised")
+    try require(!moves(6, 0, toward: .left) && !moves(0, 6, toward: .left) && !moves(0, 0, toward: .left),
+                "Moving along the items counted as heading for the preview")
   }
 
   static func verifyPanel() async throws {
@@ -166,11 +201,13 @@ enum PreviewAppProbe {
     try verifyFooterLayout(in: content(), expectedRows: 5, expectsAppIcon: true)
     preview.show(imageID, beside: textPanel, imagePanel: geometry.leftPanelRect)
     try await eventually("The image preview did not load") { !preview.isLoading }
-    let imageFields = content()?.footerView.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
-      .filter { !$0.isEmpty }
-    try require(imageFields?.count == 1 && imageFields?.first?.hasPrefix("PNG · 300×600 · ") == true,
-                "The image footer must show only the format, dimensions, and size")
-    try verifyFooterLayout(in: content(), expectedRows: 1, expectsAppIcon: false)
+    try require(content()?.footerLabels == ["Application:", "Dimensions:", "Format:", "Size:", "First copy time:",
+                                            "Last copy time:", "Number of copies:"], "The image footer has the wrong fields")
+    let imageFields = content()?.footerView.subviews.compactMap { ($0 as? NSTextField)?.stringValue } ?? []
+    try require(imageFields.contains("300×600") && imageFields.contains("PNG"),
+                "The image footer lacks the dimensions or format")
+    try verifyFooterLayout(in: content(), expectedRows: 7, expectsAppIcon: false)
+    try await verifyZoom(content())
 
     // The same item toggles closed; close releases everything and shrinks the union.
     preview.toggle(imageID, beside: textPanel, imagePanel: geometry.leftPanelRect)
@@ -189,6 +226,25 @@ enum PreviewAppProbe {
                 "With no room on the right the preview did not flip to the left of the image panel")
     preview.close()
     try require(!preview.isOpen && (textPanel.childWindows ?? []).isEmpty, "Close left the preview window")
+  }
+
+  /// Pinching in asks for a sharper copy and gets it without moving the zoom; the pointer's
+  /// gestures reach the image through the hover tracker that covers the card.
+  static func verifyZoom(_ controller: PreviewContentController?) async throws {
+    guard let controller, let window = controller.view.window, let root = window.contentView else {
+      throw Failure(description: "The image preview has no window")
+    }
+    let zoom = controller.zoomView
+    try require(!zoom.isHidden, "The zoomable image is hidden")
+    let centre = zoom.convert(NSPoint(x: zoom.bounds.midX, y: zoom.bounds.midY), to: root.superview)
+    try require(root.hitTest(centre)?.isDescendant(of: zoom) == true, "Pinch and scroll don't reach the image")
+    let scroll = zoom.subviews.compactMap { $0 as? NSScrollView }.first
+    let fit = scroll?.magnification ?? 0
+    for _ in 0..<6 { _ = zoom.accessibilityPerformIncrement() }
+    let zoomed = scroll?.magnification ?? 0
+    try require(zoomed > fit * 1.5, "The preview image did not zoom")
+    try await Task.sleep(for: .milliseconds(400))
+    try require(scroll?.magnification == zoomed, "The sharper copy moved the zoom")
   }
 
   /// A real preview of long, wrapping text once spun the main thread in an endless

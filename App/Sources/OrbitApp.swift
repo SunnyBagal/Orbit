@@ -276,6 +276,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private var preview: PreviewPopover?
   private var previewDwell: PreviewHoverDwell?
   private var hoveredPanel: Panel?
+  private var pointerTravel = PreviewPointerTravel()
   private var previewOrigin: PreviewOrigin = .selection
   private var store: ClipStore?
   private var benchStore: BenchStore?
@@ -294,7 +295,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private var returnWaitTimer: Timer?
   private static let returnWaitLimit: TimeInterval = 2.0
 
-  private var isOpen: Bool { rightPanel?.isVisible ?? false }
+  private var isOpen: Bool { !isClosing && rightPanel?.isVisible ?? false }
+  /// The black shape behind the panels.
+  private let shell = NotchShell()
+  /// Hover panels fade for a moment after closing; everything else already counts as closed.
+  private var isClosing = false
+  private var closingTimer: Timer?
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     if PanelBackgroundPreview.requested {
@@ -583,7 +589,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     rightPanel = right
 
     let grid = ImageGridController(store: store)
-    grid.scrollView.frame = left.contentView!.bounds
+    let gridBounds = left.contentView!.bounds
+    grid.scrollView.frame = NSRect(x: 0, y: 8, width: gridBounds.width, height: gridBounds.height - 8)
     grid.scrollView.autoresizingMask = [.width, .height]
     left.contentView?.addSubview(grid.scrollView)
     grid.collectionView.onActivate = { [weak self] id, flags in
@@ -603,6 +610,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     list.scrollView.frame = layout.list
     list.scrollView.autoresizingMask = [.width, .height]
     right.contentView?.addSubview(list.scrollView)
+    // `reveal` animates these layers, the first time before AppKit would have made them.
+    for view in [grid.scrollView, bar, list.scrollView] as [NSView] { view.wantsLayer = true }
     list.onActivate = { [weak self] id, flags in
       guard let self else { return }
       let activation = perfSignposts.beginPaste()
@@ -635,9 +644,6 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     self.preview = preview
     previewDwell = PreviewHoverDwell(
       isOpen: { [weak preview] in preview?.isOpen == true },
-      onLeave: { [weak self] in
-        if self?.previewOrigin == .hover(.images) { self?.preview?.close() }
-      },
       show: { [weak self] id in
         guard let self, let hoveredPanel else { return }
         showPreview(id, in: hoveredPanel, origin: .hover(hoveredPanel))
@@ -653,6 +659,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         if self?.panelMode == .hover { self?.hover.pointerCrossedBoundary(at: point) }
       }
       content.addSubview(tracker)
+    }
+    shell.onBoundary = { [weak self] point in
+      if self?.panelMode == .hover { self?.hover.pointerCrossedBoundary(at: point) }
     }
     historyMenu.onAction = { [weak self] id, action in self?.handleMenuAction(action, id: id) }
     historyMenu.onTracking = { [weak self] tracking in self?.trackHistoryMenu(tracking) }
@@ -832,6 +841,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     hoverInterval: SignpostCoordinator.HoverOpen? = nil,
     hotkeyInterval: OSSignpostIntervalState? = nil
   ) {
+    finishClosing()
     capture?.captureNow() // Capture a copy made just before the hotkey.
     accessibilityHint.dismiss()
     panelMode = mode
@@ -852,12 +862,22 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     else { refreshPins() }
     captureControls?.setPanelsOpen(true)
     searchBar?.setKeyboard(false)
-    leftPanel?.orderFrontRegardless()
-    rightPanel?.orderFrontRegardless()
+    showPanels(in: geometry)
     hoverInterval?.end(panelsVisible: leftPanel?.isVisible == true && rightPanel?.isVisible == true)
     if mode == .keyboard { enterKeyboardMode() }
     perfSignposts.endHotkeyOpen(hotkeyInterval)
     imageGrid?.panelDidAppear(waitingForHistory: !historyApplied)
+  }
+
+  /// The windows are on screen at full size at once; only the shape and the content animate.
+  private func showPanels(in geometry: NotchGeometry) {
+    let animated = !OrbitMotion.reduceMotion
+    let hasNotch = NSScreen.screens.first { $0.frame == geometry.screenFrame }.map { $0.safeAreaInsets.top > 0 } ?? true
+    shell.open(in: geometry, hasNotch: hasNotch, animated: animated)
+    leftPanel?.reveal(in: geometry, hasNotch: hasNotch, animated: animated)
+    rightPanel?.reveal(in: geometry, hasNotch: hasNotch, animated: animated)
+    leftPanel?.orderFrontRegardless()
+    rightPanel?.orderFrontRegardless()
   }
 
   private func enterKeyboardMode() {
@@ -945,7 +965,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       guard hoveredPanel == panel else { return }
       hoveredPanel = nil
     }
-    previewDwell?.hover(id)
+    previewDwell?.hover(id, towardPreview: pointerTravel.update(NSEvent.mouseLocation, toward: preview?.placement))
   }
 
   private func navigate(_ key: Int) {
@@ -983,7 +1003,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
   private func followSelection(from previous: ItemID?) {
     let current = selectedItemID
-    // Discard a dwell queued for the old rows, but let an image hover's leave timer fire.
+    // Discard a dwell queued for the old rows.
     if previous != current, previewDwell?.hovered != nil { previewDwell?.cancel(keepingHover: true) }
     switch previewOrigin.update(target: preview?.target, from: previous, to: current, in: activePanel) {
     case .keep: break
@@ -1205,7 +1225,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
                             next: search.canTurnPage(activePanel, forward: true))
   }
 
-  private func close() {
+  private func close(pasting: Bool = false) {
+    finishClosing()
+    let fading = panelMode == .hover && !pasting
     clearStaleDim()
     perfSignposts.endSearch(.cancelled)
     panelMode = nil
@@ -1216,16 +1238,44 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     hoveredPanel = nil
     previewDwell?.cancel()
     preview?.close()
+    let animated = !OrbitMotion.reduceMotion
+    shell.close(animated: animated)
+    isClosing = true
+    if fading, animated {
+      // Only panels that never had the keyboard wait for the fade; the rest hand focus back now.
+      for panel in [leftPanel, rightPanel].compactMap({ $0 }) {
+        panel.ignoresMouseEvents = true
+        panel.fadeContentOut()
+      }
+      let timer = Timer(timeInterval: NotchMotion.contentFadeOut, repeats: false) { [weak self] _ in
+        MainActor.assumeIsolated { self?.finishClosing() }
+      }
+      closingTimer = timer
+      RunLoop.main.add(timer, forMode: .common)
+    } else {
+      finishClosing()
+    }
+  }
+
+  /// Takes the closed panels off screen and lets their rows go. A new open runs it early.
+  private func finishClosing() {
+    guard isClosing else { return }
+    closingTimer?.invalidate()
+    closingTimer = nil
     textList?.releaseWindow()
     imageGrid?.panelDidClose()
-    leftPanel?.orderOut(nil)
-    rightPanel?.orderOut(nil)
+    for panel in [leftPanel, rightPanel].compactMap({ $0 }) {
+      panel.orderOut(nil)
+      panel.resetFade()
+      panel.ignoresMouseEvents = false
+    }
     rightPanel?.acceptsKeyboard = false
     searchBar?.setKeyboard(false)
     searchBar?.clearField()
     captureControls?.setPanelsOpen(false)
     searchSelectionAfterPinAction = nil
     search?.clearQuery()
+    isClosing = false
   }
 
   private func releaseIdleMemory() {
@@ -1322,7 +1372,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
     // The welcome panel can be key, and would receive the ⌘V.
     environment.dismissAccessibilityWelcome()
-    close()
+    close(pasting: true)
     let completion: @MainActor (Paster.Outcome) -> Void = { [weak self] outcome in
       self?.finishPaste(outcome, activation: activation)
     }
@@ -1416,8 +1466,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   @objc private func benchToggle() {
     if isOpen { close() } else {
       stopHoverTracking()
-      leftPanel?.orderFrontRegardless()
-      rightPanel?.orderFrontRegardless()
+      finishClosing()
+      guard let leftPanel,
+            let screen = NSScreen.screens.first(where: { $0.frame.contains(leftPanel.frame) }) else { return }
+      showPanels(in: NotchGeometry(screen: screen))
     }
   }
 
