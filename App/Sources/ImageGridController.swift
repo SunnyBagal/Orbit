@@ -268,12 +268,14 @@ final class ImageGridItem: NSCollectionViewItem {
       super.layout()
       onLayout?()
     }
-    override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { .button }
-    override func isAccessibilitySelected() -> Bool { isSelectedProvider?() ?? false }
-    override func accessibilityLabel() -> String? {
-      if let label = super.accessibilityLabel(), !label.isEmpty { return label }
-      return "Image clip"
+    override nonisolated func isAccessibilityElement() -> Bool { onMainThread(false) { true } }
+    override nonisolated func accessibilityRole() -> NSAccessibility.Role? { onMainThread(nil) { .button } }
+    override nonisolated func isAccessibilitySelected() -> Bool { onMainThread(false) { isSelectedProvider?() ?? false } }
+    override nonisolated func accessibilityLabel() -> String? {
+      onMainThread(nil) {
+        if let label = super.accessibilityLabel(), !label.isEmpty { return label }
+        return "Image clip"
+      }
     }
     // This view is reused for other clips, so AX clients are given `pressTarget` instead (here
     // and in `ImageGridItem.accessibilityChildren`). Pressing the view itself reaches only the
