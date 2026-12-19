@@ -1,0 +1,222 @@
+"""Exercise owner boundaries with synthetic files and process doubles only."""
+import contextlib
+import io
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import burst_footprint
+import churn_leaks
+import copy_latency
+import cpu_wakeups
+import orbit_work
+import retention_check
+import scale_footprint
+
+HERE = Path(__file__).resolve().parent
+MODULES = (burst_footprint, churn_leaks, copy_latency, cpu_wakeups, retention_check, scale_footprint)
+
+
+class ScriptSafetyTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(dir=orbit_work.builds())
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name)
+        self.enterContext(patch.dict(os.environ, HOME=str(self.home)))
+        self.root = orbit_work.builds()
+        self.bin = self.home / "bin"
+        self.bin.mkdir()
+        self.fake("xcrun", "exit 72\n")
+        self.fake("swift", "exit 72\n")
+        self.env = dict(os.environ, PATH=f"{self.bin}:{os.environ['PATH']}", TMPDIR=str(self.home))
+
+    def shell(self, name, *args):
+        return subprocess.run(["/bin/bash", HERE / name, *args], env=self.env,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+
+    def fake(self, name, body):
+        path = self.bin / name
+        path.write_text("#!/bin/bash\nset -eu\n" + body)
+        path.chmod(0o700)
+
+    def test_missing_and_abbreviated_owner_flags_stop_before_any_process(self):
+        for module in MODULES:
+            for flags in ([], ["--owner-r"]):
+                args = ["test", *flags]
+                if module is copy_latency:
+                    args.extend(["--store-dir", str(self.root / "store")])
+                with self.subTest(module=module, flags=flags), patch.object(sys, "argv", args), \
+                     patch("subprocess.Popen", side_effect=AssertionError), patch("orbit_work.begin") as begin, \
+                     contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as result:
+                    module.main()
+                self.assertEqual(result.exception.code, 2)
+                begin.assert_not_called()
+        for flag in ("1", "--owner-r"):
+            run = self.shell("paste-trials.sh", flag)
+            self.assertEqual(run.returncode, 2)
+            self.assertIn("--owner-run", run.stderr)
+
+    def test_each_notice_precedes_live_tools_and_missing_workspace_stops_run(self):
+        for module, word in zip(MODULES, ("clipboard", "keyboard", "clipboard", "pointer", "retention", "stops")):
+            args = ["test", "--owner-run"]
+            if module is copy_latency:
+                args.extend(["--store-dir", str(self.root / "store")])
+            err = io.StringIO()
+            with self.subTest(module=module), patch.object(sys, "argv", args), \
+                 patch("subprocess.Popen", side_effect=AssertionError), \
+                 patch("orbit_work.builds", side_effect=ValueError("blocked")), \
+                 patch("os.umask"), contextlib.redirect_stderr(err):
+                try:
+                    code = module.main()
+                except SystemExit as exc:
+                    code = exc.code
+                self.assertNotEqual(code, 0)
+                self.assertIn(word, err.getvalue().lower())
+
+    def test_empty_or_failed_workspace_helper_stops_before_build(self):
+        for code in ("0", "1"):
+            self.fake("python3", "exit " + code + "\n")
+            for name, args in (("paste-trials.sh", ["--owner-run"]), ("bench-seed.sh", ["--db", self.root / "new"])):
+                result = self.shell(name, *args)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertNotIn("Log: ", result.stdout)
+        self.assertFalse(list(self.root.iterdir()))
+
+    def test_builds_rejects_linked_parent_and_tmp_never_falls_back(self):
+        with patch.object(tempfile, "tempdir", str(self.home)), patch("os.umask"), \
+             contextlib.redirect_stderr(io.StringIO()):
+            work = orbit_work.begin("owner-session", "test")
+            self.assertEqual(work.parent, self.root)
+            self.assertEqual(Path(tempfile.gettempdir()), work / "tmp")
+            for key in ("TMPDIR", "TMP", "TEMP", "SWIFTPM_MODULECACHE_OVERRIDE", "CLANG_MODULE_CACHE_PATH"):
+                self.assertIn(work, Path(os.environ[key]).parents)
+        other = self.home / "new-home"
+        other.mkdir()
+        (other / "Projects").symlink_to(self.home)
+        with patch.dict(os.environ, HOME=str(other)), self.assertRaises(ValueError):
+            orbit_work.builds()
+
+    def test_seed_requires_single_new_physical_database_and_cleans_only_its_work(self):
+        self.fake("swift", r'''
+[[ "$TMPDIR" == "$HOME/Projects/orbit-work/builds/bench-seed-"*/tmp/ ]]
+[[ "$*" == *"--scratch-path "* && "$*" == *"--cache-path "* && "$*" == *"--scale 1000" ]]
+echo "$TMPDIR"
+''')
+        keep = self.root / "existing"
+        keep.write_text("sentinel")
+        (self.root / "escape").symlink_to(self.home)
+        for store in (keep, self.home / "outside", self.root / "escape/store", self.root / "../store"):
+            self.assertNotEqual(self.shell("bench-seed.sh", "--db", store).returncode, 0)
+        self.assertNotEqual(self.shell("bench-seed.sh", "--db", self.root / "one", "--db", keep).returncode, 0)
+        result = self.shell("bench-seed.sh", "--db", self.root / "new store", "--scale", "1000")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(Path(result.stdout.strip()).exists())
+        self.assertEqual(keep.read_text(), "sentinel")
+
+    def test_paste_fake_compiler_runner_and_failure_cleanup(self):
+        self.fake("xcrun", r'''
+[[ "$TMPDIR" == "$HOME/Projects/orbit-work/builds/paste-trials-"*/tmp/ ]]
+out="${!#}"
+[[ "$out" == "$TMPDIR"orbit-paste-scratch.*/runner ]]
+cat > "$out" <<'STUB'
+#!/bin/bash
+[[ "$1" == "--owner-run" && "$2" == 3 && -d "$3" && -f "$4" ]] || exit 4
+echo "$3"
+STUB
+chmod 700 "$out"
+''')
+        run = self.shell("paste-trials.sh", "--owner-run", "3")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        scratch, log = run.stdout.splitlines()
+        self.assertFalse(Path(scratch).exists())
+        self.assertTrue(Path(log.removeprefix("Log: ")).is_file())
+        self.assertIn("TextEdit", run.stderr)
+        self.fake("xcrun", "exit 3\n")
+        self.assertNotEqual(self.shell("paste-trials.sh", "--owner-run").returncode, 0)
+        self.assertFalse(list(self.root.glob("*/tmp/orbit-paste-scratch.*")))
+
+    def test_fixture_requires_exact_store_seed_and_open_lock(self):
+        store = self.root / "fixture one"
+        store.mkdir()
+        for name in ("orbit.sqlite", ".orbit-bench.lock"):
+            (store / name).touch()
+        seal = store / ".orbit-bench.json"
+        command = f"Orbit -OrbitBenchHooks YES -OrbitBenchOffscreen YES -OrbitStoreDirectory {store}"
+        with patch("subprocess.run") as run:
+            run.return_value.stdout = command
+            with self.assertRaises(ValueError):
+                orbit_work.require_fixture("42", store)
+            seal.write_text('{"version":1,"itemCount":5}')
+            orbit_work.require_fixture("42", store)
+            self.assertEqual(run.call_args.args[0][-1], str(store / ".orbit-bench.lock"))
+            with self.assertRaises(ValueError):
+                orbit_work.require_fixture("42", self.root / "another")
+            for wrong in ("Orbit", command + " -OrbitBenchHooks NO", command.replace("YES", "NO")):
+                run.return_value.stdout = wrong
+                with self.assertRaises(ValueError):
+                    orbit_work.require_fixture("42", store)
+            run.side_effect = [subprocess.CompletedProcess([], 0, command), subprocess.CalledProcessError(1, "lsof")]
+            with self.assertRaises(subprocess.CalledProcessError):
+                orbit_work.require_fixture("42", store)
+
+    def test_owner_dry_run_has_no_side_effects_or_global_kill_and_previews_offscreen_b09(self):
+        result = self.shell("owner-session.sh", "--dry-run")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for text in ("-OrbitBenchOffscreen YES", "paste-trials.sh --owner-run", "Quit normal Orbit",
+                     str(self.root), "synthetic text and PNGs", "git archive HEAD"):
+            self.assertIn(text, result.stdout)
+        self.assertFalse(list(self.root.iterdir()))
+        script = (HERE / "owner-session.sh").read_text()
+        for text in ("pkill", "rm -rf /Applications", "rm -rf \"$RAW_DIR", "TMPDIR:-/tmp"):
+            self.assertNotIn(text, script)
+        for text in ("can_install && mkdir /Applications/Orbit.app", "Refusing to replace trace",
+                     '""|[Ss])', "BENCH_PID=$!", "codesign --verify --strict /Applications/Orbit.app"):
+            self.assertIn(text, script)
+
+    def test_child_cleanup_only_signals_its_own_job_and_refuses_foreign_paths(self):
+        script = (HERE / "owner-session.sh").read_text()
+        functions = script[script.index('ACTIVE_FIXTURE_ROOT=""'):script.index("trap cleanup_tmp EXIT")]
+        # No owner step is sourced or invoked. Shadow all process and cleanup operations.
+        test = r'''
+jobs() { echo 123; }
+kill() { echo "kill $*"; }
+wait() { echo "wait $*"; }
+rm() { echo "rm $*"; }
+WORK="$HOME/work"
+BENCH_PID=123
+ACTIVE_FIXTURE_ROOT="$WORK/tmp/orbit-b09-fixture.123"
+cleanup_tmp || exit 1
+ACTIVE_FIXTURE_ROOT="$HOME/foreign"
+cleanup_tmp && exit 2
+BENCH_PID=999
+cleanup_tmp && exit 3
+exit 0
+'''
+        result = subprocess.run(["/bin/bash", "-c", functions + test], env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("kill -TERM 123", result.stdout)
+        self.assertIn("wait 123", result.stdout)
+        self.assertNotIn("kill -TERM 999", result.stdout)
+        self.assertNotIn("foreign", result.stdout)
+        self.assertEqual(result.stdout.count("rm -rf"), 1)
+
+    def test_scale_rechecks_for_orbit_before_each_child(self):
+        with patch("subprocess.run") as run, patch("subprocess.Popen", side_effect=AssertionError):
+            for status in (0, 2):
+                run.return_value.returncode = status
+                with self.assertRaises(scale_footprint.ScaleCheckError):
+                    scale_footprint.measure_launch_footprint_bytes("fake", "store", 0)
+
+    def test_live_swift_entry_points_check_owner_before_input(self):
+        for name in ("paste-trials", "cpu-wakeups", "copy-latency", "churn-leaks", "burst-footprint"):
+            source = (HERE / (name + ".swift")).read_text()
+            self.assertIn('"--owner-run"', source)
+            self.assertIn("FileHandle.standardError.write", source[source.index('"--owner-run"'):])
+        paste = (HERE / "paste-trials.swift").read_text()
+        self.assertLess(paste.index('"--owner-run"'), paste.index("let trials = Trials("))
+        self.assertIn("canonicalPath(args[4])", paste)
+        self.assertIn("canonicalPath(args[2]) == folder.path", paste)
