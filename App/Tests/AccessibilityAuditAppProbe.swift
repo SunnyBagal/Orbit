@@ -402,6 +402,7 @@ enum AccessibilityAuditAppProbe {
     auditNotchDropAndPaused(store: store, defaults: defaults)
     await auditHoverPreview(store: store, textID: textIDs.last!, imageID: imageIDs.first!)
     await auditLibrary(store: store, settings: settings, textID: textIDs.last!, imageID: imageIDs.first!)
+    await auditLibraryClicksKeepFocus(settings: settings)
     await auditLibraryFeedStale(settings: settings)
     await auditLibraryFeedMetadataReload(settings: settings)
     runIsolated("libraryLastRowNative", expected: "LIBLASTROW-NATIVE found=true rowGone=true calls=0",
@@ -2450,6 +2451,121 @@ enum AccessibilityAuditAppProbe {
     record("LibraryEscape", "Positive control: an explicit close is observed",
            closed == 1 && library.activeWindow == nil,
            "closeNotifications=\(closed) activeWindowNil=\(library.activeWindow == nil)")
+  }
+
+  // MARK: - 6z. Clicking a detail row or the badge leaves the keyboard with the list (T177)
+
+  /// Puts `block` in place of an instance method, for this process only, until the result is called.
+  static func standIn(_ type: AnyClass, _ selector: String, _ block: Any) -> (() -> Void)? {
+    guard let method = class_getInstanceMethod(type, NSSelectorFromString(selector)) else { return nil }
+    let original = method_setImplementation(method, imp_implementationWithBlock(block))
+    return { method_setImplementation(method, original) }
+  }
+
+  static func auditLibraryClicksKeepFocus(settings: AppSettings) async {
+    // The window says it is key, so a press is delivered as in real use. Opening a page is only counted.
+    let yes: @convention(block) (AnyObject) -> Bool = { _ in true }
+    var opened = 0
+    let open: @convention(block) (AnyObject, NSURL) -> Bool = { _, _ in opened += 1; return true }
+    let restores = [standIn(NSWindow.self, "isKeyWindow", yes), standIn(NSWindow.self, "isMainWindow", yes),
+                    standIn(NSApplication.self, "isActive", yes), standIn(NSWorkspace.self, "openURL:", open)]
+    defer { restores.forEach { $0?() } }
+    guard restores.allSatisfy({ $0 != nil }), let fx = await openStaleLibrary(count: 8, settings: settings),
+          let content = fx.window.contentView, let table = libraryFeedTable(content) else {
+      record("LibraryClicks", "Fixture", false, "setup failed")
+      return
+    }
+    defer { fx.library.close(); try? FileManager.default.removeItem(at: fx.folder) }
+    let (window, model, calls) = (fx.window, fx.model, fx.calls)
+    _ = try? fx.store.ingest(
+      RecordingSnapshot(changeCount: 50, [(PasteboardTypes.plainText, .text("From a page \(clipMarker)")), ("org.chromium.source-url", .text("https://example.com/page"))]),
+      context: CaptureContext(frontmostAppBundleID: "com.apple.Safari", now: Date(timeIntervalSince1970: 1_765_690_000)))
+    fx.library.refreshIfOpen()
+    _ = await eventually { model.items.count == 9 }
+    await settle(window)
+
+    func button(_ type: String, _ label: String) -> NSView? {
+      allViews(content).first {
+        typeName($0) == type && !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityRole() == .button
+          && ($0.accessibilityLabel() ?? "").contains(label)
+      }
+    }
+    func mouse(_ type: NSEvent.EventType, _ point: NSPoint) {
+      window.sendEvent(NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)!)
+    }
+    /// The clip with a source page selected and the list focused, as after clicking its row.
+    func start() async -> Bool {
+      model.selectScope(.all)
+      _ = await eventually { model.items.count == 9 }
+      guard let first = model.items.first else { return false }
+      model.selectItem(first)
+      _ = await eventually { button("PreviewDetailRowView", "Source URL") != nil && button("CategoryBadgeView", "Show this category") != nil }
+      await settle(window, passes: 6)
+      calls.reset()
+      opened = 0
+      return window.makeFirstResponder(table) && window.firstResponder === table
+    }
+    // The window takes its first press as the one that activates it, so spend that on an inert row.
+    _ = await start()
+    if let inert = allViews(content).first(where: {
+      typeName($0) == "PreviewDetailRowView" && !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityRole() == .staticText
+    }) {
+      let point = inert.convert(NSPoint(x: inert.bounds.midX, y: inert.bounds.midY), to: nil)
+      mouse(.leftMouseDown, point)
+      mouse(.leftMouseUp, point)
+    }
+    for (name, type, label) in [("detail row", "PreviewDetailRowView", "Source URL"), ("category badge", "CategoryBadgeView", "Show this category")] {
+      for fka in [false, true] {
+        let ready = await start()
+        var onTarget = false, focusKept = false
+        if ready, let view = button(type, label) {
+          // The badge's icon covers it; without the icon the press lands on the badge itself.
+          let covers = type == "CategoryBadgeView" ? view.subviews.filter { !$0.isHidden } : []
+          covers.forEach { $0.isHidden = true }
+          let center = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+          onTarget = content.superview?.hitTest(content.superview!.convert(center, from: nil)) === view
+          _ = withFullKeyboardAccess(fka) {
+            mouse(.leftMouseDown, center)
+            mouse(.leftMouseUp, center)
+          }
+          focusKept = window.firstResponder === table
+          covers.forEach { $0.isHidden = false }
+        }
+        await settle(window, passes: 8)
+        let acted = type == "CategoryBadgeView" ? model.scope != .all : opened == 1
+        let before = model.items.firstIndex { $0.id == model.selectedID }
+        sendKey(window, code: 125)
+        await settle(window, passes: 3)
+        let after = model.items.firstIndex { $0.id == model.selectedID }
+        let moved = before != nil && after == before! + 1
+        sendKey(window, code: 36, chars: "\r")
+        await settle(window, passes: 3)
+        let copied = calls.copies.count == 1 && calls.copies.first == model.selectedID
+        record("LibraryClicks", "A click on the \(name) keeps the list's Down and Return (FKA \(fka ? "on" : "off"))",
+               ready && onTarget && acted && focusKept && moved && copied && opened <= 1,
+               "ready=\(ready) onTarget=\(onTarget) clickActed=\(acted) focusKept=\(focusKept) downMoved=\(moved) "
+                 + "returnCopiedOwnClip=\(copied) pagesOpened=\(opened)")
+      }
+    }
+
+    // Keyboard use is unchanged: with FKA on, Tab reaches both, and Space and Return work there.
+    var worked: [String] = []
+    for (type, label) in [("PreviewDetailRowView", "Source URL"), ("CategoryBadgeView", "Show this category")] {
+      for (key, code) in [("Space", UInt16(49)), ("Return", 36)] {
+        guard await start(), let view = button(type, label) else { continue }
+        withFullKeyboardAccess(true) {
+          window.recalculateKeyViewLoop()
+          for _ in 0..<150 where focusedView(window) !== view { tabStep(window, forward: true) }
+          if window.firstResponder === view { sendKey(window, code: code, chars: code == 49 ? " " : "\r") }
+        }
+        await settle(window, passes: 4)
+        if type == "CategoryBadgeView" ? model.scope != .all : opened == 1 { worked.append("\(key) on \(label)") }
+      }
+    }
+    record("LibraryClicks", "With FKA on, Tab still reaches the row and the badge, and Space and Return work", worked.count == 4,
+           "worked=\(worked.count)/4")
   }
 
   // MARK: - 7. Standalone Settings Window (all 5 sections)
