@@ -335,31 +335,53 @@ final class HistoryCell: NSTableCellView {
   }
 }
 
+/// Runs `body` if this is the main thread; otherwise returns `fallback` without running it.
+/// `NSAccessibilityElement` isn't main-actor and nothing promises which thread asks it, so every
+/// VoiceOver override that reads a view or runs an action goes through here.
+nonisolated func onMainThread<T: Sendable>(_ fallback: T, _ body: @MainActor () -> T) -> T {
+  Thread.isMainThread ? MainActor.assumeIsolated(body) : fallback
+}
+
+/// A weak reference that only the main thread can read. An accessibility element keeps it in a
+/// `let`, so its overrides can pass it to `onMainThread` without touching the object itself.
+@MainActor
+final class MainThreadRef<Object: AnyObject> {
+  private(set) weak var object: Object?
+  init(_ object: Object) { self.object = object }
+}
+
 /// One clip's VoiceOver press target inside a text history row (see `HistoryCell.pressTarget`).
 @MainActor
 final class HistoryPressTarget: NSAccessibilityElement {
   let itemID: ItemID
-  private weak var cell: HistoryCell?
-  private weak var owner: TextListController?
+  private let cell: MainThreadRef<HistoryCell>
+  private let owner: MainThreadRef<TextListController>
 
   fileprivate init(itemID: ItemID, cell: HistoryCell, owner: TextListController) {
     self.itemID = itemID
-    self.cell = cell
-    self.owner = owner
+    self.cell = MainThreadRef(cell)
+    self.owner = MainThreadRef(owner)
     super.init()
     setAccessibilityRole(.button)
-    setAccessibilityLabel("Use clip")
   }
 
-  override func accessibilityParent() -> Any? { cell }
+  override func accessibilityLabel() -> String? { onMainThread(nil) { "Use clip" } }
+  override func accessibilityParent() -> Any? {
+    let cell = cell
+    return onMainThread(nil as HistoryCell?) { cell.object }
+  }
   override func accessibilityFrame() -> NSRect {
-    guard let cell, let window = cell.window else { return .zero }
-    return window.convertToScreen(cell.convert(cell.bounds, to: nil))
+    let cell = cell
+    return onMainThread(.zero) {
+      guard let cell = cell.object, let window = cell.window else { return .zero }
+      return window.convertToScreen(cell.convert(cell.bounds, to: nil))
+    }
   }
 
   // Older AX clients ask through the attribute API; answer it the same way.
   override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
-    switch attribute {
+    guard onMainThread(false, { true }) else { return nil }
+    return switch attribute {
     case .role: accessibilityRole()?.rawValue
     case .description: accessibilityLabel()
     case .parent: accessibilityParent()
@@ -367,14 +389,18 @@ final class HistoryPressTarget: NSAccessibilityElement {
     default: super.accessibilityAttributeValue(attribute)
     }
   }
-  override func accessibilityActionNames() -> [NSAccessibility.Action] { [.press] }
+  override func accessibilityActionNames() -> [NSAccessibility.Action] { onMainThread([]) { [.press] } }
   override func accessibilityPerformAction(_ action: NSAccessibility.Action) {
     if action == .press { _ = accessibilityPerformPress() }
   }
 
   override func accessibilityPerformPress() -> Bool {
-    guard let cell, let owner, cell.pressTarget === self, cell.itemID == itemID else { return false }
-    return owner.activateFromAccessibility(cell, itemID: itemID)
+    let cell = cell, owner = owner, target = ObjectIdentifier(self), id = itemID
+    return onMainThread(false) {
+      guard let cell = cell.object, let owner = owner.object,
+            cell.pressTarget.map(ObjectIdentifier.init) == target, cell.itemID == id else { return false }
+      return owner.activateFromAccessibility(cell, itemID: id)
+    }
   }
 }
 

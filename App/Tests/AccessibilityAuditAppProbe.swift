@@ -47,6 +47,9 @@ enum AccessibilityAuditAppProbe {
     case "textLastRow": runLastRowChild()
     case "libraryLastRowNative": await runLibraryLastRowChild(native: true)
     case "libraryLastRowDirect": await runLibraryLastRowChild(native: false)
+    case "offMainText": await runTextOffMainChild()
+    case "offMainLibrary": await runLibraryOffMainChild(frame: false)
+    case "offMainLibraryFrame": await runLibraryOffMainChild(frame: true)
     case "selfTestSilent": exit(0)
     case "selfTestWrongLine": print("LASTROW found=true rowGone=true activations=1"); fflush(stdout); exit(0)
     case "selfTestGood": print("LASTROW found=true rowGone=true activations=0"); fflush(stdout); exit(0)
@@ -389,6 +392,7 @@ enum AccessibilityAuditAppProbe {
     auditIsolatedRunner()
     auditTextPanelStalePress()
     auditTextPanelLastRowIsolated()
+    auditOffMainThread()
     auditTextPanel(store: store)
     auditImagePanel(store: store, imageIDs: imageIDs)
     auditSearchBar()
@@ -696,6 +700,144 @@ enum AccessibilityAuditAppProbe {
   }
 
 
+
+  // MARK: - 1c. VoiceOver elements asked off the main thread (T175)
+
+  /// What one element answered and did on the calling thread. Label, value, parent and selection
+  /// are asked twice (directly and through the attribute API), so 2 means both routes answered.
+  struct ThreadAnswers: Sendable, CustomStringConvertible {
+    var label = 0, value = 0, parent = 0, frame = 0, selected = 0
+    /// Presses and custom actions that reported success.
+    var press = 0, custom = 0
+    var description: String {
+      "label=\(label) value=\(value) parent=\(parent) frame=\(frame) selected=\(selected) press=\(press) custom=\(custom)"
+    }
+  }
+
+  /// Asks and presses `e` through every route on whatever thread this runs on: the custom actions
+  /// it lists here, and `held` ones read from it earlier.
+  nonisolated static func askAndPress(_ e: NSAccessibilityElement, held: [NSAccessibilityCustomAction] = [],
+                                      frame: Bool = true) -> ThreadAnswers {
+    var a = ThreadAnswers()
+    a.label = [e.accessibilityLabel(), e.accessibilityAttributeValue(.description) as? String].compactMap { $0 }.count
+    a.value = [e.accessibilityValue(), e.accessibilityAttributeValue(.value)].compactMap { $0 }.count
+    a.parent = [e.accessibilityParent(), e.accessibilityAttributeValue(.parent)].compactMap { $0 }.count
+    if frame { a.frame = e.accessibilityFrame() == .zero ? 0 : 1 }
+    a.selected = [e.isAccessibilitySelected(), e.accessibilityAttributeValue(.selected) as? Bool ?? false].filter { $0 }.count
+    a.press = e.accessibilityPerformPress() ? 1 : 0
+    e.accessibilityPerformAction(.press)
+    a.custom = (held + (e.accessibilityCustomActions() ?? [])).filter { $0.handler?() ?? false }.count
+    return a
+  }
+
+  /// `askAndPress` on a new background thread while the main thread waits. Nil if it never returned.
+  static func askAndPressInBackground(_ e: NSAccessibilityElement, held: [NSAccessibilityCustomAction] = [],
+                                      frame: Bool = true) -> ThreadAnswers? {
+    // Handing a main-thread element to another thread is the case under test; the main thread
+    // only waits meanwhile, so nothing here is touched by two threads at once.
+    nonisolated(unsafe) let element = e
+    nonisolated(unsafe) let actions = held
+    nonisolated(unsafe) var answers: ThreadAnswers?
+    let done = DispatchSemaphore(value: 0)
+    Thread {
+      if !Thread.isMainThread { answers = askAndPress(element, held: actions, frame: frame) }
+      done.signal()
+    }.start()
+    return done.wait(timeout: .now() + 20) == .success ? answers : nil
+  }
+
+  static func screenFrame(_ view: NSView) -> NSRect {
+    view.window?.convertToScreen(view.convert(view.bounds, to: nil)) ?? .zero
+  }
+
+  /// Main thread, background thread, then main again on one element: the last round shows the
+  /// element was still current, so the background silence isn't a stale element's.
+  static func runTextOffMainChild() async -> Never {
+    guard let fixture = makeStalePressFixture(count: 4), fixture.4.count == 4 else {
+      print("OFFMAIN-TEXT fixture=false"); fflush(stdout); exit(2)
+    }
+    let (_, folder, panel, controller, _) = fixture
+    var activations: [ItemID] = []
+    controller.onActivate = { id, _ in activations.append(id) }
+    let pick = axPressTargets(controller.table).first { cellID(controller.table, $0.index) != nil }
+    guard let pick, let element = pick.target as? HistoryPressTarget, let id = cellID(controller.table, pick.index),
+          let cell = controller.table.view(atColumn: 0, row: pick.index, makeIfNecessary: false) else {
+      print("OFFMAIN-TEXT found=false"); fflush(stdout); exit(2)
+    }
+    let exact = element.accessibilityLabel() == "Use clip" && element.accessibilityParent() as? NSView === cell
+      && element.accessibilityFrame() == screenFrame(cell)
+    func round(_ ask: () -> ThreadAnswers?) async -> String {
+      activations.removeAll()
+      let answers = ask()
+      try? await Task.sleep(for: .milliseconds(100)) // work handed back to the main thread counts too
+      return "[\(answers?.description ?? "none") activations=\(activations.filter { $0 == id }.count)/\(activations.count)]"
+    }
+    let main = await round { askAndPress(element) }
+    let background = await round { askAndPressInBackground(element) }
+    let again = await round { askAndPress(element) }
+    print("OFFMAIN-TEXT exact=\(exact) main=\(main) background=\(background) again=\(again)")
+    fflush(stdout)
+    controller.releaseWindow(); panel.close(); try? FileManager.default.removeItem(at: folder)
+    exit(0)
+  }
+
+  /// `frame`: also ask for the frame. Unguarded, that one read ends the process off the main
+  /// thread, which would hide whether Copy and More ran, so it has a case of its own.
+  static func runLibraryOffMainChild(frame: Bool) async -> Never {
+    let suite = "orbit-a11y-offmain-\(UUID())"
+    guard let defaults = UserDefaults(suiteName: suite) else { print("OFFMAIN-LIBRARY fixture=false"); fflush(stdout); exit(2) }
+    let settings = AppSettings(defaults: defaults, shortcutName: KeyboardShortcuts.Name("orbit-a11y-offmain-\(UUID())"))
+    guard let fx = await openStaleLibrary(count: 4, settings: settings),
+          let content = fx.window.contentView, let table = libraryFeedTable(content) else {
+      print("OFFMAIN-LIBRARY fixture=false"); fflush(stdout); exit(2)
+    }
+    let calls = fx.calls
+    // The selected row, so that selection has an answer to withhold.
+    guard let pick = feedTargets(table).first(where: { $0.selected }), let element = pick.element as? NSAccessibilityElement,
+          fx.model.items.indices.contains(pick.index),
+          let cell = table.view(atColumn: 0, row: pick.index, makeIfNecessary: false) else {
+      print("OFFMAIN-LIBRARY found=false"); fflush(stdout); exit(2)
+    }
+    let id = fx.model.items[pick.index].id
+    let held = element.accessibilityCustomActions() ?? []
+    let exact = !pick.label.isEmpty && !pick.label.contains(clipMarker) && pick.value.contains(clipMarker)
+      && element.accessibilityParent() as? NSView === cell && element.accessibilityFrame() == screenFrame(cell)
+      && held.map(\.name) == ["Copy text clip", "More actions for text clip"]
+    func round(_ ask: () -> ThreadAnswers?) async -> String {
+      calls.reset()
+      let answers = ask()
+      try? await Task.sleep(for: .milliseconds(100))
+      return "[\(answers?.description ?? "none") copies=\(calls.copies.filter { $0 == id }.count)/\(calls.copies.count) "
+        + "menus=\(calls.menus.filter { $0 == id }.count)/\(calls.menus.count)]"
+    }
+    let main = await round { askAndPress(element, frame: frame) }
+    let background = await round { askAndPressInBackground(element, held: held, frame: frame) }
+    let again = await round { askAndPress(element, frame: frame) }
+    print("OFFMAIN-LIBRARY exact=\(exact) main=\(main) background=\(background) again=\(again)")
+    fflush(stdout)
+    fx.library.close()
+    defaults.removePersistentDomain(forName: suite)
+    try? FileManager.default.removeItem(at: fx.folder)
+    exit(0)
+  }
+
+  /// In child processes: without the guard, the background round runs AppKit code off the main
+  /// thread, which may crash, and a crash must read as a failure.
+  static func auditOffMainThread() {
+    let silent = "label=0 value=0 parent=0 frame=0 selected=0 press=0 custom=0"
+    let text = "[label=2 value=0 parent=2 frame=1 selected=0 press=1 custom=0 activations=2/2]"
+    runIsolated("offMainText",
+                expected: "OFFMAIN-TEXT exact=true main=\(text) background=[\(silent) activations=0/0] again=\(text)",
+                surface: "TextPanelThread", check: "Use clip answers on the main thread; nothing is read or run off it (isolated)")
+    for (name, frame, check) in [
+      ("offMainLibrary", 0, "A feed row answers on the main thread; nothing is read or run off it (isolated)"),
+      ("offMainLibraryFrame", 1, "The same with its frame, which off the main thread is zero (isolated)"),
+    ] {
+      let row = "[label=2 value=2 parent=2 frame=\(frame) selected=2 press=1 custom=2 copies=3/3 menus=1/1]"
+      runIsolated(name, expected: "OFFMAIN-LIBRARY exact=true main=\(row) background=[\(silent) copies=0/0 menus=0/0] again=\(row)",
+                  surface: "LibraryFeedThread", check: check)
+    }
+  }
 
   // MARK: - 6y. Library feed: the app-metadata forced reload (T146)
 

@@ -483,7 +483,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   /// Set only by the app delegate under `-OrbitBenchHooks YES -OrbitBenchOffscreen YES`.
   nonisolated(unsafe) static var benchOffscreen = false
   /// Probes only: when set, a feed row's More action reports its clip here instead of showing a menu.
-  nonisolated(unsafe) static var probeMoreMenu: ((ItemID) -> Void)?
+  static var probeMoreMenu: ((ItemID) -> Void)?
 
   func refreshIfOpen() {
     guard window != nil else { return }
@@ -3451,50 +3451,67 @@ struct LibraryRowLayout {
 /// and one held from before a reload, filter or reuse answers nothing and does nothing.
 @MainActor
 private final class FeedClipElement: NSAccessibilityElement {
+  /// The clip and cell this element was made for. Custom actions keep a copy, not the element.
+  private struct Binding: Sendable {
+    let cell: MainThreadRef<FeedClipCellView>
+    let target: ObjectIdentifier
+    let itemID: ItemID
+
+    /// `body` on the cell, only on the main thread and while the element is still its current one.
+    func whenCurrent<T: Sendable>(_ fallback: T, _ body: @MainActor (FeedClipCellView) -> T) -> T {
+      onMainThread(fallback) {
+        guard let cell = cell.object, cell.isCurrent(target: target, itemID: itemID) else { return fallback }
+        return body(cell)
+      }
+    }
+  }
+
   let itemID: ItemID
-  private weak var cell: FeedClipCellView?
+  private let cell: MainThreadRef<FeedClipCellView>
   private let kind: String
 
   init(itemID: ItemID, kind: String, cell: FeedClipCellView) {
     self.itemID = itemID
     self.kind = kind
-    self.cell = cell
+    self.cell = MainThreadRef(cell)
     super.init()
     setAccessibilityRole(.cell)
   }
 
-  private var current: FeedClipCellView? {
-    guard let cell, cell.isCurrent(target: ObjectIdentifier(self), itemID: itemID) else { return nil }
-    return cell
+  private nonisolated var binding: Binding {
+    Binding(cell: cell, target: ObjectIdentifier(self), itemID: itemID)
   }
 
-  override func accessibilityParent() -> Any? { cell }
-  override func accessibilityFrame() -> NSRect {
-    guard let cell, let window = cell.window else { return .zero }
-    return window.convertToScreen(cell.convert(cell.bounds, to: nil))
+  override func accessibilityParent() -> Any? {
+    let cell = cell
+    return onMainThread(nil as FeedClipCellView?) { cell.object }
   }
-  override func accessibilityLabel() -> String? { current?.accessibilitySummary }
-  override func accessibilityValue() -> Any? { current?.accessibilityContentValue }
-  override func isAccessibilitySelected() -> Bool { current?.isSelectedRow ?? false }
-  override func accessibilityPerformPress() -> Bool { current?.performCopy() ?? false }
+  override func accessibilityFrame() -> NSRect {
+    let cell = cell
+    return onMainThread(.zero) {
+      guard let cell = cell.object, let window = cell.window else { return .zero }
+      return window.convertToScreen(cell.convert(cell.bounds, to: nil))
+    }
+  }
+  override func accessibilityLabel() -> String? { binding.whenCurrent(nil) { $0.accessibilitySummary } }
+  override func accessibilityValue() -> Any? {
+    binding.whenCurrent(nil as String?) { $0.accessibilityContentValue }
+  }
+  override func isAccessibilitySelected() -> Bool { binding.whenCurrent(false) { $0.isSelectedRow } }
+  override func accessibilityPerformPress() -> Bool { binding.whenCurrent(false) { $0.performCopy() } }
   override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-    let target = ObjectIdentifier(self)
-    let id = itemID
+    guard onMainThread(false, { true }) else { return nil }
+    let binding = binding
     return [
-      NSAccessibilityCustomAction(name: "Copy \(kind)") { [weak cell] in
-        guard let cell, cell.isCurrent(target: target, itemID: id) else { return false }
-        return cell.performCopy()
-      },
-      NSAccessibilityCustomAction(name: "More actions for \(kind)") { [weak cell] in
-        guard let cell, cell.isCurrent(target: target, itemID: id) else { return false }
-        return cell.performMore()
-      },
+      NSAccessibilityCustomAction(name: "Copy \(kind)") { binding.whenCurrent(false) { $0.performCopy() } },
+      NSAccessibilityCustomAction(name: "More actions for \(kind)") { binding.whenCurrent(false) { $0.performMore() } },
     ]
   }
 
   // Older AX clients ask through the attribute API; answer it the same way.
   override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
-    switch attribute {
+    guard onMainThread(false, { true }) else { return nil }
+    return switch attribute {
     case .role: accessibilityRole()?.rawValue
     case .description: accessibilityLabel()
     case .value: accessibilityValue()
@@ -3504,7 +3521,7 @@ private final class FeedClipElement: NSAccessibilityElement {
     default: super.accessibilityAttributeValue(attribute)
     }
   }
-  override func accessibilityActionNames() -> [NSAccessibility.Action] { [.press] }
+  override func accessibilityActionNames() -> [NSAccessibility.Action] { onMainThread([]) { [.press] } }
   override func accessibilityPerformAction(_ action: NSAccessibility.Action) {
     if action == .press { _ = accessibilityPerformPress() }
   }
