@@ -6,9 +6,9 @@
 # (<= 1.0 s while HIDIdleTime < 60 s).
 #
 # Run from the repository root with both panels closed:
-#   scripts/copy-latency.sh --owner-run --store-dir "$fixture_store" > /tmp/orbit-b09.json
+#   scripts/copy-latency.sh --owner-run --store-dir "$fixture_store" > "$HOME/Projects/orbit-work/orbit-b09.json"
 # Record the installed build SHA separately. Output is shape-only JSON.
 
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 "$HERE/copy_latency.py" "$@"
+exec python3 -B "$HERE/copy_latency.py" "$@"

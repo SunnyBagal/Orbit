@@ -1,6 +1,7 @@
 """Measure owner-run B11 pointer-moving/still CPU and active vs idle wakeups (DD-26)."""
 
 import argparse
+import orbit_work
 import json
 import math
 import re
@@ -434,7 +435,7 @@ def main():
     budgets = json.loads((ROOT / "bench/budgets.json").read_text(encoding="utf-8"))["budgets"]
     default_seconds = float(budgets["B11_idle_cpu_percent"]["minutes"]) * 60.0
 
-    parser = argparse.ArgumentParser(prog="cpu-wakeups.sh", description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, prog="cpu-wakeups.sh", description=__doc__)
     parser.add_argument("--owner-run", action="store_true", help="allow driving the pointer and measuring live Orbit")
     parser.add_argument("--phase", choices=["both", "moving", "still"], default="both",
                         help="which B11 window(s) to measure (default: both)")
@@ -458,6 +459,8 @@ def main():
         parser.error("--idle-wait-timeout must be a positive finite number")
 
     try:
+        orbit_work.begin("cpu-wakeups",
+                         "B11 moves the real pointer and measures the running Orbit. No launch, quit or clipboard write.")
         power_source = read_power_source()
         if power_source != "AC Power" and not args.allow_battery:
             raise ValueError(

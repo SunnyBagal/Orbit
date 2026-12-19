@@ -37,6 +37,7 @@ enum BurstFootprintHelper {
       case "generate" where args.count == 3:
         try generate(workload: URL(fileURLWithPath: args[1]), directory: URL(fileURLWithPath: args[2]))
       case "copy" where args.count > 2 && args[1] == "--owner-run":
+        FileHandle.standardError.write(Data("B03 replaces the live clipboard with synthetic PNGs and leaves the last one. Orbit must already run on a seeded store.\n".utf8))
         let window = try copyImages(args.dropFirst(2))
         FileHandle.standardOutput.write(try JSONEncoder().encode(window))
       default:
