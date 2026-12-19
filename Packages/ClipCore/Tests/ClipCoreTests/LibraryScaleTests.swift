@@ -458,6 +458,46 @@ struct LibraryScaleTests {
     #expect(try allPages(store, filter: LibraryFilter(scope: .category(.snippets))).count == 1)
   }
 
+  // Both histories make search scan clips newest first instead of starting from the index:
+  // 22 clips is under the 2,000-clip limit, and 2,003 clips is over it with a word in over 2,000.
+  @Test("Search finds a word past the preview of a long clip with a NUL near the start", arguments: [20, 2_001])
+  func searchFindsLateWordInLongClipWithNUL(shortClips: Int) throws {
+    let (store, dir) = try freshStore()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let base = Date(timeIntervalSince1970: 1_765_470_000)
+    var changeCount = 0
+    func add(_ text: String) throws -> ItemID {
+      changeCount += 1
+      return try #require(try store.ingest(
+        RecordingSnapshot(changeCount: changeCount, [(PasteboardTypes.plainText, .text(text))]),
+        context: CaptureContext(
+          frontmostAppBundleID: "com.example.nul", now: base.addingTimeInterval(Double(changeCount))
+        )
+      ).itemID)
+    }
+
+    // The word is rare in the small history and in every short clip of the large one.
+    let common = shortClips > 2_000
+    var short: [ItemID] = []
+    for i in 0..<shortClips { short.append(try add("clip \(i)" + (common ? " needleword" : ""))) }
+    let filler = "ab\0 " + String(repeating: "filler text ", count: 200)
+    let without = try add(filler + "otherword")
+    let late = try add(filler + "needleword")
+
+    let matches = [late] + (common ? short.reversed() : [])
+    let scopes: [(LibraryScope, [ItemID])] = [
+      (.all, matches), (.texts, matches), (.app("com.example.nul"), matches),
+      (.category(.notes), [late]),  // the short clips are snippets
+    ]
+    for (scope, expected) in scopes {
+      let found = try allPages(store, filter: LibraryFilter(scope: scope, query: "needleword"), limit: 200).map(\.id)
+      #expect(found.contains(late), "late word missed in \(scope)")
+      #expect(!found.contains(without), "clip without the word returned in \(scope)")
+      #expect(found == expected, "wrong clips or order in \(scope): \(found.count) of \(expected.count)")
+    }
+  }
+
   @Test("Fast code classification preserves exact prefix, prose-stopword, path, and syntax-marker rules")
   func codeClassificationParity() {
     let cases: [(String, LibraryCategory)] = [
