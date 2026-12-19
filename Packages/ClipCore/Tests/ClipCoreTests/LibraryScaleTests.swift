@@ -431,6 +431,33 @@ struct LibraryScaleTests {
     #expect(try store.search("quartz", in: .text).pins.map(\.id) == [pinMatch])
   }
 
+  @Test("Notes lists long one-line clips with a NUL near the start")
+  func notesIncludesLongClipsWithNUL() throws {
+    let (store, dir) = try freshStore()
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    let base = Date(timeIntervalSince1970: 1_765_450_000)
+    let titles = [
+      "ab\0" + String(repeating: "c", count: 200),  // long: Notes
+      "ab\0" + String(repeating: "é", count: 117),  // exactly 120 characters: Notes
+      "ab\0" + String(repeating: "é", count: 116),  // 119 characters, over 120 bytes: a snippet
+      String(repeating: "d", count: 200),  // long, no NUL: Notes
+    ]
+    for (i, title) in titles.enumerated() {
+      _ = try store.ingest(
+        RecordingSnapshot(changeCount: i + 1, [(PasteboardTypes.plainText, .text(title))]),
+        context: CaptureContext(frontmostAppBundleID: "com.example.nul", now: base.addingTimeInterval(Double(i)))
+      )
+    }
+
+    let all = try allPages(store, filter: LibraryFilter(scope: .all))
+    #expect(all.count == 4 && all.filter { $0.title.contains("\0") }.count == 3)
+    let expected = all.filter { LibraryCategory.classify($0) == .notes }.map(\.id)
+    #expect(expected.count == 3)
+    #expect(try allPages(store, filter: LibraryFilter(scope: .category(.notes))).map(\.id) == expected)
+    #expect(try allPages(store, filter: LibraryFilter(scope: .category(.snippets))).count == 1)
+  }
+
   @Test("Fast code classification preserves exact prefix, prose-stopword, path, and syntax-marker rules")
   func codeClassificationParity() {
     let cases: [(String, LibraryCategory)] = [
