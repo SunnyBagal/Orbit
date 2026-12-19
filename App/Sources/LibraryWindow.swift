@@ -1852,16 +1852,10 @@ final class LibraryViewModel {
           }
           cursor = page.next
         } while cursor != nil && textItems.count < 5_000
-        guard !textItems.isEmpty else { return .empty }
-        let textsByID = try store.exportableTexts(for: textItems.map(\.id))
-        var entries: [(summary: ItemSummary, text: String)] = []
-        entries.reserveCapacity(textItems.count)
-        for summary in textItems {
-          let text = textsByID[summary.id] ?? summary.title
-          entries.append((summary: summary, text: text))
+        guard let written = try Self.writeSecureTextExport(of: textItems, from: store, into: directory, label: label) else {
+          return .empty
         }
-        let url = try ClipboardExporter.exportSecureTextBundle(entries, into: directory, label: label)
-        return .exported(url, textItems.count)
+        return .exported(written.url, written.count)
       } catch {
         return .failed
       }
@@ -1877,6 +1871,24 @@ final class LibraryViewModel {
       showBanner("Couldn't export. Try another folder.", revealURL: nil, isError: true)
       return nil
     }
+  }
+
+  /// Writes the listed clips' text to one file and returns it with the number of clips written,
+  /// or `nil` without writing when none is left. The store has a text for every clip that still
+  /// exists (its title if nothing else), so a clip without one was deleted after it was listed.
+  nonisolated static func writeSecureTextExport(
+    of summaries: [ItemSummary],
+    from store: ClipStore,
+    into directory: URL,
+    label: String
+  ) throws -> (url: URL, count: Int)? {
+    let textsByID = try store.exportableTexts(for: summaries.map(\.id))
+    let entries = summaries.compactMap { summary in
+      textsByID[summary.id].map { (summary: summary, text: $0) }
+    }
+    guard !entries.isEmpty else { return nil }
+    let url = try ClipboardExporter.exportSecureTextBundle(entries, into: directory, label: label)
+    return (url, entries.count)
   }
 
   /// One-click save of an image clip into the configured image folder (default: Screenshots / Desktop).

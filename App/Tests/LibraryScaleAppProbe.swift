@@ -20,6 +20,8 @@ enum LibraryScaleAppProbe {
     do {
       try await verifyLibraryScale()
       print("Library scale probe: 20-cycle teardown, time-column cache, incremental paging, sidebar selection, batched delete/export passed.")
+      try verifyExportSkipsDeletedClips()
+      print("Library scale probe: export leaves out clips deleted while it runs.")
     } catch {
       fputs("Library scale probe failed: \(error)\n", stderr)
       exit(1)
@@ -280,6 +282,42 @@ enum LibraryScaleAppProbe {
     let retainedModels = refs.filter { $0.model != nil }.count
     try require(retainedWindows == 0 && retainedModels == 0,
                 "retained after 20 cycles: windows=\(retainedWindows) models=\(retainedModels)")
+  }
+
+  /// A clip deleted after the export listed it must reach neither the file nor the count, and an
+  /// export with nothing left writes no file.
+  private static func verifyExportSkipsDeletedClips() throws {
+    let folder = try makeTemporaryStoreDirectory("library-scale-export-probe")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let exportDir = folder.appendingPathComponent("exports", isDirectory: true)
+    let store = try ClipStore(directory: folder.appendingPathComponent("store", isDirectory: true))
+    for i in 0..<3 {
+      _ = try store.ingest(
+        RecordingSnapshot(changeCount: i + 1, [(PasteboardTypes.plainText, .text("export sample \(i)"))]),
+        context: CaptureContext(frontmostAppBundleID: "com.example.alpha", now: Date(timeIntervalSince1970: 1_765_500_000 + Double(i)))
+      )
+    }
+    func exportedFiles() -> Int {
+      let files = FileManager.default.enumerator(at: exportDir, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? []
+      return files.filter { $0.pathExtension == "txt" }.count
+    }
+    let listed = try store.libraryPage(filter: LibraryFilter(scope: .all, query: ""), after: nil, limit: 50).items
+    try require(listed.count == 3, "export fixture lists \(listed.count) clips")
+
+    let token = try store.stageDelete([listed[0].id])
+    guard let partial = try LibraryViewModel.writeSecureTextExport(of: listed, from: store, into: exportDir, label: "All") else {
+      throw Failure(description: "export with two clips left wrote nothing")
+    }
+    let body = try String(contentsOf: partial.url, encoding: .utf8)
+    try require(!body.contains(listed[0].title), "export contains a clip deleted while it ran")
+    try require(body.contains(listed[1].title) && body.contains(listed[2].title), "export lost a clip that still exists")
+    try require(partial.count == 2, "export of two clips reports \(partial.count)")
+    _ = try store.undoStagedDelete(token: token)
+
+    let before = exportedFiles()
+    _ = try store.stageDelete(listed.map(\.id))
+    let empty = try LibraryViewModel.writeSecureTextExport(of: listed, from: store, into: exportDir, label: "All")
+    try require(empty == nil && before == 1 && exportedFiles() == before, "export with every clip deleted wrote a file")
   }
 
   private static func waitUntil(_ label: String, timeout: Double = 10, _ check: () -> Bool) async throws {
