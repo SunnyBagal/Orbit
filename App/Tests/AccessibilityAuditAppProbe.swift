@@ -33,12 +33,23 @@ enum AccessibilityAuditAppProbe {
 
   static func record(_ surface: String, _ check: String, _ ok: Bool, _ detail: String) {
     results.append(CheckResult(surface: surface, check: check, passed: ok, detail: detail))
+    // Also to stderr as it happens, so a crash later in the run still leaves the earlier rows.
+    FileHandle.standardError.write(Data("RESULT | \(surface) | \(check) | \(ok ? "PASS" : "FAIL") | \(detail)\n".utf8))
   }
 
   static func main() async {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
+    switch ProcessInfo.processInfo.environment["ORBIT_A11Y_ISOLATED"] {
+    case "textLastRow": runLastRowChild()
+    case "libraryLastRowNative": await runLibraryLastRowChild(native: true)
+    case "libraryLastRowDirect": await runLibraryLastRowChild(native: false)
+    case "selfTestSilent": exit(0)
+    case "selfTestWrongLine": print("LASTROW found=true rowGone=true activations=1"); fflush(stdout); exit(0)
+    case "selfTestGood": print("LASTROW found=true rowGone=true activations=0"); fflush(stdout); exit(0)
+    default: break
+    }
 
     do {
       try await runAllAudits()
@@ -54,6 +65,7 @@ enum AccessibilityAuditAppProbe {
     }
     let failed = results.filter { !$0.passed }
     print("\nSUMMARY total=\(results.count) passed=\(results.count - failed.count) failed=\(failed.count)")
+    fflush(stdout) // piped output is block-buffered; the offscreen guard can end the process without flushing
     if !failed.isEmpty {
       exit(1)
     }
@@ -98,6 +110,9 @@ enum AccessibilityAuditAppProbe {
       }
       if let title = v.accessibilityTitle(), title.contains(clipMarker) {
         leaks.append("\(type(of: v)):title")
+      }
+      for case let e as NSAccessibilityElement in v.accessibilityChildren() ?? [] where (e.accessibilityLabel() ?? "").contains(clipMarker) {
+        leaks.append("\(type(of: e)):label")
       }
     }
     return leaks
@@ -287,16 +302,28 @@ enum AccessibilityAuditAppProbe {
       else { UserDefaults.standard.removeObject(forKey: HoverPreviewMode.defaultsKey) }
     }
 
+    auditIsolatedRunner()
+    auditTextPanelStalePress()
+    auditTextPanelLastRowIsolated()
     auditTextPanel(store: store)
     auditImagePanel(store: store, imageIDs: imageIDs)
     auditSearchBar()
     auditNotchDropAndPaused(store: store, defaults: defaults)
     await auditHoverPreview(store: store, textID: textIDs.last!, imageID: imageIDs.first!)
     await auditLibrary(store: store, settings: settings, textID: textIDs.last!, imageID: imageIDs.first!)
+    await auditLibraryFeedStale(settings: settings)
+    runIsolated("libraryLastRowNative", expected: "LIBLASTROW-NATIVE found=true rowGone=true calls=0",
+                surface: "LibraryFeedStale", check: "Held native press after the last row is deleted (isolated)")
+    runIsolated("libraryLastRowDirect",
+                expected: "LIBLASTROW-DIRECT found=true rowGone=true calls=0 heldMore=true [fresh=true cellAlive=true "
+                  + "ownsButton=true detached=true calls=0 heldClipMenus=0 otherClipMenus=0 copies=0]",
+                surface: "LibraryFeedStale",
+                check: "Held direct Copy, and More button with its cell kept alive, after the last row is deleted (isolated)")
     await auditSettingsWindow(settings: settings)
     auditMenus()
     auditEmptyAndErrorStates()
     await auditDesignsAndDisplayOptions(store: store, settings: settings, defaults: defaults)
+    auditTextPanelMouse(store: store)
   }
 
   // MARK: - 1. Text Panel
@@ -305,8 +332,8 @@ enum AccessibilityAuditAppProbe {
     let panel = OrbitPanel.make(frame: NSRect(x: -5000, y: -5000, width: 440, height: 420), color: .windowBackgroundColor, grain: 0, edge: .right)
     panel.setAccessibilityLabel("Orbit Text History")
     let controller = TextListController(store: store)
-    var activated: ItemID?
-    controller.onActivate = { id, _ in activated = id }
+    var activations: [(id: ItemID, flags: NSEvent.ModifierFlags)] = []
+    controller.onActivate = { id, flags in activations.append((id, flags)) }
     controller.scrollView.frame = panel.contentView!.bounds
     panel.contentView!.addSubview(controller.scrollView)
     controller.reload()
@@ -330,13 +357,74 @@ enum AccessibilityAuditAppProbe {
     let back = controller.selectedItemID
     record("TextPanel", "Arrow navigation", initial != nil && moved != nil && moved != initial && back == initial,
            "initial=\(initial != nil) moved=\(moved != initial) back=\(back == initial)")
+    let pinnedForHeadings = reloadWithPinnedHeading(controller, store: store)
 
-    // Non-mouse activation via target/action (no mouseDown pressedItem)
+    // T127: a bare table action (no item captured on mouseDown) must never activate, even with
+    // a selected clip. This is the synthetic path AppKit takes for a click on blank space.
+    let selectedBefore = controller.selectedItemID
+    activations.removeAll()
     if let action = controller.table.action, let target = controller.table.target {
       _ = NSApp.sendAction(action, to: target, from: controller.table)
     }
-    record("TextPanel", "Non-mouse row activation", activated != nil,
-           activated != nil ? "activated selected row" : "clicked() ignored when pressedItem is nil")
+    record("TextPanel", "Bare table action never activates", selectedBefore != nil && activations.isEmpty,
+           "selected=\(selectedBefore != nil) activations=\(activations.count)")
+
+    let table = controller.table
+    let rowCount = table.numberOfRows
+    func isHeadingRow(_ row: Int) -> Bool { table.delegate?.tableView?(table, isGroupRow: row) ?? false }
+    let headingRow = (0..<rowCount).first(where: isHeadingRow)
+    let itemRows = (0..<rowCount).filter { !isHeadingRow($0) }
+
+    // VoiceOver press, found the way an AX client finds it: walk the table's accessibility
+    // children (rows, then the row's descendants) and press the element offering AXPress.
+    let selectedNow = controller.selectedItemID
+    let discovered = axPressTargets(table)
+    let pressRow = discovered.first { $0.target != nil && cellID(table, $0.index) != nil && cellID(table, $0.index) != selectedNow }
+    let pressID = pressRow.flatMap { cellID(table, $0.index) }
+    activations.removeAll()
+    pressRow?.target?.accessibilityPerformAction(.press)
+    let pressOK = pressID != nil && activations.count == 1 && activations.first?.id == pressID
+      && activations.first?.flags.isEmpty == true
+    record("TextPanel", "AX press activates the cell's clip exactly once", pressOK,
+           "discoveredRows=\(discovered.count) nonselected=\(pressID != nil) activations=\(activations.count)")
+
+    let headingRows = discovered.filter { cellID(table, $0.index) == nil }
+    activations.removeAll()
+    for row in headingRows { pressAll(row.row) }
+    record("TextPanel", "AX press on a heading never activates",
+           !headingRows.isEmpty && headingRows.allSatisfy { $0.target == nil } && activations.isEmpty,
+           "headings=\(headingRows.count) withPress=\(headingRows.filter { $0.target != nil }.count) activations=\(activations.count)")
+
+    let pinnedRow = discovered.first { $0.target != nil && cellID(table, $0.index) == pinnedForHeadings }
+    activations.removeAll()
+    pinnedRow?.target?.accessibilityPerformAction(.press)
+    record("TextPanel", "AX press activates a pinned clip exactly once",
+           pinnedForHeadings != nil && activations.count == 1 && activations.first?.id == pinnedForHeadings,
+           "pinnedFound=\(pinnedRow != nil) activations=\(activations.count)")
+
+    let heldTarget = pressRow?.target
+    controller.showSearch(SearchResultPage(unpinned: []))
+    activations.removeAll()
+    heldTarget?.accessibilityPerformAction(.press)
+    let emptyTargets = axPressTargets(controller.table).filter { $0.target != nil }
+    if let action = table.action, let target = table.target { _ = NSApp.sendAction(action, to: target, from: table) }
+    record("TextPanel", "Empty results and stale cells never activate", heldTarget != nil && emptyTargets.isEmpty && activations.isEmpty,
+           "held=\(heldTarget != nil) emptyTargets=\(emptyTargets.count) activations=\(activations.count)")
+
+    controller.purgeIdleViews()
+    let replaced = controller.table !== table
+    controller.reload(pins: (try? PinHistoryProjection(store: store, panel: .text)) ?? PinHistoryProjection())
+    panel.contentView?.layoutSubtreeIfNeeded()
+    let freshTable = controller.table
+    let fresh = axPressTargets(freshTable).first { $0.target != nil }
+    let freshID = fresh.flatMap { cellID(freshTable, $0.index) }
+    activations.removeAll()
+    heldTarget?.accessibilityPerformAction(.press)
+    let oldActivations = activations.count
+    fresh?.target?.accessibilityPerformAction(.press)
+    record("TextPanel", "AX press after table replacement", replaced && oldActivations == 0 && freshID != nil
+             && activations.count == 1 && activations.first?.id == freshID,
+           "replaced=\(replaced) old=\(oldActivations) fresh=\(freshID != nil) activations=\(activations.count)")
 
     // Empty search state
     controller.showSearch(SearchResultPage(unpinned: []))
@@ -344,6 +432,600 @@ enum AccessibilityAuditAppProbe {
       ($0 as? NSTextField)?.stringValue == "No text matches" && !$0.isHidden
     }
     record("TextPanel", "Empty search state", emptyVisible, emptyVisible ? "'No text matches' shown" : "missing empty label")
+
+    if let pinnedForHeadings { try? store.unpin(pinnedForHeadings) }
+    controller.releaseWindow()
+    panel.close()
+  }
+
+
+
+  /// Pins one synthetic text clip and reloads, so the list has "Pinned"/"History" heading rows.
+  /// Returns the pinned ID for the caller to unpin.
+  static func reloadWithPinnedHeading(_ controller: TextListController, store: ClipStore) -> ItemID? {
+    let table = controller.table
+    let id = (0..<table.numberOfRows).lazy
+      .compactMap { (table.view(atColumn: 0, row: $0, makeIfNecessary: false) as? HistoryCell)?.itemID }.first
+    guard let id, (try? store.pin(id)) != nil else { return nil }
+    controller.reload(pins: (try? PinHistoryProjection(store: store, panel: .text)) ?? PinHistoryProjection())
+    controller.table.superview?.layoutSubtreeIfNeeded()
+    return id
+  }
+
+
+  // MARK: - AX discovery helpers (public attribute API, as an AX client sees the tree)
+
+  static func axKids(_ o: NSObject) -> [NSObject] {
+    ((o.accessibilityAttributeValue(.children) as? [Any]) ?? []).compactMap { $0 as? NSObject }
+  }
+
+  static func axRole(_ o: NSObject) -> String { (o.accessibilityAttributeValue(.role) as? String) ?? "" }
+
+  /// The table's AX rows, each with its row index and the first descendant that offers AXPress.
+  static func axPressTargets(_ table: NSTableView) -> [(index: Int, row: NSObject, target: NSObject?)] {
+    var result: [(index: Int, row: NSObject, target: NSObject?)] = []
+    for row in axKids(table) where axRole(row) == NSAccessibility.Role.row.rawValue {
+      guard let index = row.accessibilityAttributeValue(.index) as? Int else { continue }
+      var found: NSObject? = row.accessibilityActionNames().contains(.press) ? row : nil
+      var queue = axKids(row)
+      var steps = 0
+      while found == nil, !queue.isEmpty, steps < 64 {
+        let k = queue.removeFirst()
+        steps += 1
+        if k.accessibilityActionNames().contains(.press) { found = k } else { queue += axKids(k) }
+      }
+      result.append((index, row, found))
+    }
+    return result
+  }
+
+  /// Presses a row and every descendant, whatever they advertise.
+  static func pressAll(_ o: NSObject) {
+    o.accessibilityPerformAction(.press)
+    for k in axKids(o) { pressAll(k) }
+  }
+
+  /// Test oracle only: the clip a row shows now.
+  static func cellID(_ table: NSTableView, _ row: Int) -> ItemID? {
+    guard row >= 0, row < table.numberOfRows else { return nil }
+    return (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? HistoryCell)?.itemID
+  }
+
+  // MARK: - 1a. Text Panel stale VoiceOver presses (T129)
+
+  /// A synthetic store and panel of its own: clips are deleted here.
+  static func makeStalePressFixture(count: Int) -> (ClipStore, URL, NSPanel, TextListController, [ItemID])? {
+    guard let folder = try? makeTemporaryStoreDirectory("a11y-stale-press"),
+          let store = try? ClipStore(directory: folder) else { return nil }
+    var ids: [ItemID] = []
+    for i in 0..<count {
+      let snap = RecordingSnapshot(changeCount: i + 1, [(PasteboardTypes.plainText, .text("Stale fixture \(clipMarker) \(i)"))])
+      if case .stored(let id)? = try? store.ingest(snap, context: CaptureContext(now: Date(timeIntervalSince1970: 1_765_500_000 + Double(i) * 60))) {
+        ids.append(id)
+      }
+    }
+    let panel = OrbitPanel.make(frame: NSRect(x: -5000, y: -5000, width: 440, height: 420), color: .windowBackgroundColor, grain: 0, edge: .right)
+    let controller = TextListController(store: store)
+    controller.scrollView.frame = panel.contentView!.bounds
+    panel.contentView!.addSubview(controller.scrollView)
+    controller.reload()
+    panel.contentView?.layoutSubtreeIfNeeded()
+    return (store, folder, panel, controller, ids)
+  }
+
+  static func reloadPanel(_ controller: TextListController, _ store: ClipStore, _ panel: NSPanel) {
+    controller.reload(pins: (try? PinHistoryProjection(store: store, panel: .text)) ?? PinHistoryProjection())
+    panel.contentView?.layoutSubtreeIfNeeded()
+  }
+
+  static func auditTextPanelStalePress() {
+    guard let fixture = makeStalePressFixture(count: 6), fixture.4.count == 6 else {
+      record("TextPanelStale", "Fixture", false, "could not build the synthetic store")
+      return
+    }
+    let (store, folder, panel, controller, ids) = fixture
+    defer { controller.releaseWindow(); panel.close(); try? FileManager.default.removeItem(at: folder) }
+    var activations: [ItemID] = []
+    controller.onActivate = { id, _ in activations.append(id) }
+    try? store.pin(ids[0])
+    reloadPanel(controller, store, panel)
+
+    // App element identity: the same clip's target is one object until the list reloads;
+    // AppKit's own row and cell elements are made anew on every query and carry no press.
+    let first = axPressTargets(controller.table)
+    let second = axPressTargets(controller.table)
+    let firstItem = first.first { $0.target != nil }
+    let sameAgain = second.first { $0.index == firstItem?.index }?.target
+    let mockCells = first.flatMap { axKids($0.row) }
+    let mockAgain = second.flatMap { axKids($0.row) }
+    let mockRecreated = !mockCells.isEmpty && zip(mockCells, mockAgain).allSatisfy { $0 !== $1 }
+    let mockPress = mockCells.contains { $0.accessibilityActionNames().contains(.press) }
+    reloadPanel(controller, store, panel)
+    let afterReload = axPressTargets(controller.table).first { $0.index == firstItem?.index }?.target
+    record("TextPanelStale", "Press target is stable until reload, then replaced",
+           firstItem?.target != nil && sameAgain === firstItem?.target && afterReload != nil && afterReload !== firstItem?.target,
+           "stable=\(sameAgain === firstItem?.target) replacedOnReload=\(afterReload !== firstItem?.target)")
+    record("TextPanelStale", "AppKit cell elements: re-created per query, no press of their own",
+           mockRecreated && !mockPress, "recreated=\(mockRecreated) mockPress=\(mockPress)")
+
+    // A held target, its clip deleted, the list reloaded: the row now shows another clip.
+    let rows = axPressTargets(controller.table)
+    let unpinnedRows = rows.filter { $0.target != nil && cellID(controller.table, $0.index) != nil && cellID(controller.table, $0.index) != ids[0] }
+    let mid = unpinnedRows.count > 2 ? unpinnedRows[1] : nil
+    let midID = mid.flatMap { cellID(controller.table, $0.index) }
+    if let midID { try? store.delete(midID) }
+    reloadPanel(controller, store, panel)
+    let nowAtRow = mid.flatMap { cellID(controller.table, $0.index) }
+    activations.removeAll()
+    mid?.target?.accessibilityPerformAction(.press)
+    record("TextPanelStale", "Held press after delete: row now holds another clip, zero activations",
+           midID != nil && nowAtRow != nil && nowAtRow != midID && activations.isEmpty,
+           "rowReoccupied=\(nowAtRow != nil && nowAtRow != midID) activations=\(activations.count)")
+
+    // The same for the pinned clip.
+    let pinned = axPressTargets(controller.table).first { $0.target != nil && cellID(controller.table, $0.index) == ids[0] }
+    try? store.delete(ids[0])
+    reloadPanel(controller, store, panel)
+    activations.removeAll()
+    pinned?.target?.accessibilityPerformAction(.press)
+    record("TextPanelStale", "Held press after delete: pinned clip, zero activations",
+           pinned?.target != nil && activations.isEmpty, "found=\(pinned?.target != nil) activations=\(activations.count)")
+
+    // A freshly found target, not the selected row, activates only its own clip, once.
+    let selected = controller.selectedItemID
+    let freshRow = axPressTargets(controller.table).first {
+      $0.target != nil && cellID(controller.table, $0.index) != nil && cellID(controller.table, $0.index) != selected
+    }
+    let freshID = freshRow.flatMap { cellID(controller.table, $0.index) }
+    activations.removeAll()
+    freshRow?.target?.accessibilityPerformAction(.press)
+    record("TextPanelStale", "Fresh target after reload activates its own clip once",
+           freshID != nil && activations == [freshID!], "activations=\(activations.count) own=\(activations.first == freshID)")
+  }
+
+  /// The last-row case runs in a child process: AppKit may raise inside its own element code
+  /// when a held row index no longer exists, and a crash there must not read as a pass.
+  static func runLastRowChild() -> Never {
+    guard let fixture = makeStalePressFixture(count: 4), fixture.4.count == 4 else {
+      print("LASTROW fixture=false"); exit(2)
+    }
+    let (store, folder, panel, controller, _) = fixture
+    var activations = 0
+    controller.onActivate = { _, _ in activations += 1 }
+    let rows = axPressTargets(controller.table)
+    let last = rows.last { $0.target != nil }
+    let lastID = last.flatMap { cellID(controller.table, $0.index) }
+    if let lastID { try? store.delete(lastID) }
+    reloadPanel(controller, store, panel)
+    let rowGone = last.map { $0.index >= controller.table.numberOfRows } ?? false
+    last?.target?.accessibilityPerformAction(.press)
+    print("LASTROW found=\(last?.target != nil) rowGone=\(rowGone) activations=\(activations)")
+    fflush(stdout)
+    controller.releaseWindow(); panel.close(); try? FileManager.default.removeItem(at: folder)
+    exit(last?.target != nil && rowGone && activations == 0 ? 0 : 1)
+  }
+
+  static func auditTextPanelLastRowIsolated() {
+    runIsolated("textLastRow", expected: "LASTROW found=true rowGone=true activations=0",
+                surface: "TextPanelStale", check: "Held press after the last row is deleted (isolated)")
+  }
+
+
+
+  // MARK: - 6x. Library feed: held VoiceOver targets after row reuse (T130)
+
+  /// The Library feed table (the table whose rows hold an AX cell view).
+  static func libraryFeedTable(_ content: NSView) -> NSTableView? {
+    allViews(content).compactMap { $0 as? NSTableView }.first { t in
+      t.numberOfRows > 0 && feedTargets(t).contains { $0.element != nil && $0.directMore != nil }
+    }
+  }
+
+  /// One feed row as an AX client finds it: the AppKit cell element offering AXPress (native
+  /// route, with Copy/More as named actions) and the app's own cell view below it (direct
+  /// custom actions).
+  @MainActor struct FeedTarget {
+    let index: Int
+    let element: NSObject?
+    let copyName: NSAccessibility.Action?
+    let moreName: NSAccessibility.Action?
+    let cellView: NSView?
+    /// Custom actions as an AX client reads them: from the press element if it has its own,
+    /// otherwise from the cell view.
+    var customActions: [NSAccessibilityCustomAction] {
+      if let own = (element as? NSAccessibilityElement)?.accessibilityCustomActions(), !own.isEmpty { return own }
+      return cellView?.accessibilityCustomActions() ?? []
+    }
+    var directMore: NSAccessibilityCustomAction? { customActions.first { $0.name.hasPrefix("More") } }
+    private var stop: NSAccessibilityProtocol? { (element as? NSAccessibilityElement) ?? cellView }
+    var label: String { stop?.accessibilityLabel() ?? "" }
+    var value: String { stop?.accessibilityValue() as? String ?? "" }
+    var selected: Bool { stop?.isAccessibilitySelected() ?? false }
+    /// Copy called directly: the cell's Copy custom action if it has one, else the press element's
+    /// own press method (not through AppKit's attribute route).
+    var directCopy: (() -> Bool)? {
+      if let action = customActions.first(where: { $0.name.hasPrefix("Copy") }) { return { action.handler?() ?? false } }
+      if let element = element as? NSAccessibilityElement { return { element.accessibilityPerformPress() } }
+      return nil
+    }
+  }
+
+  /// A named Copy/More action through the AX route: AppKit's advertised action name when the
+  /// element offers one, else the element's custom action looked up by name at the moment of use.
+  static func performNamed(_ t: FeedTarget?, _ prefix: String) {
+    guard let t, let element = t.element else { return }
+    if let name = (prefix == "Copy" ? t.copyName : t.moreName) { element.accessibilityPerformAction(name); return }
+    if let e = element as? NSAccessibilityElement,
+       let action = e.accessibilityCustomActions()?.first(where: { $0.name.hasPrefix(prefix) }) {
+      _ = action.handler?()
+    }
+  }
+
+  static func feedTargets(_ table: NSTableView) -> [FeedTarget] {
+    var result: [FeedTarget] = []
+    for row in axKids(table) where axRole(row) == NSAccessibility.Role.row.rawValue {
+      guard let index = row.accessibilityAttributeValue(.index) as? Int else { continue }
+      var element: NSObject?
+      var queue = [row]
+      var steps = 0
+      while element == nil, !queue.isEmpty, steps < 64 {
+        let k = queue.removeFirst()
+        steps += 1
+        if k.accessibilityActionNames().contains(.press) { element = k } else { queue += axKids(k) }
+      }
+      let names = element?.accessibilityActionNames() ?? []
+      let cellView = element.flatMap { e in ([e] + axKids(e)).compactMap { $0 as? NSView }.first { $0.accessibilityRole() == .cell } }
+      result.append(FeedTarget(index: index, element: element,
+                               copyName: names.first { $0.rawValue.hasPrefix("Name:Copy") },
+                               moreName: names.first { $0.rawValue.hasPrefix("Name:More") },
+                               cellView: cellView))
+    }
+    return result
+  }
+
+  /// A Library window on its own synthetic store; copies and More menus are counted, never shown.
+  static func openStaleLibrary(count: Int, settings: AppSettings) async
+    -> (library: LibraryWindow, store: ClipStore, folder: URL, window: NSWindow, model: LibraryViewModel, calls: StaleCalls)? {
+    guard let folder = try? makeTemporaryStoreDirectory("a11y-library-stale"),
+          let store = try? ClipStore(directory: folder) else { return nil }
+    for i in 0..<count {
+      let snap = RecordingSnapshot(changeCount: i + 1, [(PasteboardTypes.plainText, .text("Library stale \(clipMarker) \(i)"))])
+      _ = try? store.ingest(snap, context: CaptureContext(now: Date(timeIntervalSince1970: 1_765_600_000 + Double(i) * 60)))
+    }
+    let calls = StaleCalls()
+    LibraryWindow.probeMoreMenu = { id in calls.menus.append(id) }
+    let library = LibraryWindow()
+    library.show(store: store, settings: settings, onCopy: { id, _, _ in calls.copies.append(id) }, onStoreMutated: {}, onOpenSettings: {})
+    guard let window = library.activeWindow, let model = library.activeModel else { library.close(); return nil }
+    window.setFrameOrigin(NSPoint(x: -5000, y: -5000))
+    window.setContentSize(NSSize(width: 1340, height: 820))
+    _ = await eventually { model.items.count >= count }
+    await settle(window)
+    return (library, store, folder, window, model, calls)
+  }
+
+  @MainActor final class StaleCalls {
+    var copies: [ItemID] = []
+    var menus: [ItemID] = []
+    var total: Int { copies.count + menus.count }
+    func reset() { copies.removeAll(); menus.removeAll() }
+  }
+
+  static func deleteAndReload(_ id: ItemID, _ store: ClipStore, _ model: LibraryViewModel, _ window: NSWindow) async {
+    let before = model.items.count
+    try? store.delete(id)
+    model.reloadAll()
+    _ = await eventually { model.items.count == before - 1 && !model.items.contains { $0.id == id } }
+    await settle(window)
+  }
+
+  static func auditLibraryFeedStale(settings: AppSettings) async {
+    guard let fx = await openStaleLibrary(count: 8, settings: settings),
+          let content = fx.window.contentView, let table = libraryFeedTable(content) else {
+      record("LibraryFeedStale", "Fixture", false, "could not open the synthetic Library")
+      return
+    }
+    let (library, store, folder, window, model, calls) = fx
+    defer { library.close(); LibraryWindow.probeMoreMenu = nil; try? FileManager.default.removeItem(at: folder) }
+    func idAt(_ row: Int) -> ItemID? { model.items.indices.contains(row) ? model.items[row].id : nil }
+
+    // Fresh discovery: Copy/More advertised; privacy-safe label, value, selection; a nonselected
+    // row's press and Copy action copy exactly that clip once.
+    let fresh = feedTargets(table)
+    let selected = model.selectedID
+    let pick = fresh.first { $0.element != nil && idAt($0.index) != nil && idAt($0.index) != selected && $0.index >= 1 }
+    let pickID = pick.flatMap { idAt($0.index) }
+    let label = pick?.label ?? ""
+    let value = pick?.value ?? ""
+    let selectedMatches = fresh.allSatisfy { t in t.element == nil || t.selected == (idAt(t.index) == selected) }
+    record("LibraryFeedStale", "Fresh row: Copy and More discoverable, safe label, value, selection",
+           pick?.element != nil && (pick?.moreName != nil || pick?.directMore != nil) && pick?.directCopy != nil
+             && !label.isEmpty && !label.contains(clipMarker) && !value.isEmpty && selectedMatches,
+           "press=\(pick?.element != nil) more=\(pick?.moreName != nil || pick?.directMore != nil) direct=\(pick?.directCopy != nil) labelSafe=\(!label.contains(clipMarker)) value=\(!value.isEmpty) selection=\(selectedMatches)")
+    calls.reset()
+    pick?.element?.accessibilityPerformAction(.press)
+    let pressOnce = calls.copies == [pickID].compactMap { $0 } && calls.menus.isEmpty
+    calls.reset()
+    performNamed(pick, "Copy")
+    let namedOnce = calls.copies == [pickID].compactMap { $0 } && calls.menus.isEmpty
+    calls.reset()
+    _ = pick?.directCopy?()
+    let directOnce = calls.copies == [pickID].compactMap { $0 } && calls.menus.isEmpty
+    calls.reset()
+    performNamed(pick, "More")
+    let namedMore = calls.menus == [pickID].compactMap { $0 } && calls.copies.isEmpty
+    calls.reset()
+    _ = pick?.directMore?.handler?()
+    let directMore = calls.menus == [pickID].compactMap { $0 } && calls.copies.isEmpty
+    record("LibraryFeedStale", "Fresh nonselected row: More opens for its own clip once (menu stubbed)",
+           pickID != nil && namedMore && directMore, "namedMore=\(namedMore) directMore=\(directMore)")
+    record("LibraryFeedStale", "Fresh nonselected row copies exactly its own clip once",
+           pickID != nil && pressOnce && namedOnce && directOnce, "press=\(pressOnce) namedCopy=\(namedOnce) directCopy=\(directOnce)")
+
+    // Held targets, then the clip is deleted and the list reloads: another clip takes the row.
+    let held = feedTargets(table).first { $0.index == 2 }
+    let heldID = idAt(2)
+    let heldDirectCopy = held?.directCopy
+    let heldDirectMore = held?.directMore
+    let deleteHeld = holdMore(row: 2, id: heldID, in: table, calls: calls)
+    if let heldID { await deleteAndReload(heldID, store, model, window) }
+    let reoccupied = heldID != nil && idAt(2) != nil && idAt(2) != heldID
+    calls.reset()
+    held?.element?.accessibilityPerformAction(.press)
+    performNamed(held, "Copy")
+    performNamed(held, "More")
+    let nativeCalls = calls.total
+    record("LibraryFeedStale", "Held native press, Copy and More after delete: zero calls (row reoccupied)",
+           held?.element != nil && reoccupied && nativeCalls == 0, "reoccupied=\(reoccupied) calls=\(nativeCalls)")
+    calls.reset()
+    _ = heldDirectCopy?()
+    _ = heldDirectMore?.handler?()
+    record("LibraryFeedStale", "Held direct Copy and More actions after delete: zero calls",
+           heldDirectCopy != nil && heldDirectMore != nil && calls.total == 0, "calls=\(calls.total)")
+    let afterDelete = pressStaleMore(deleteHeld, table: table, calls: calls)
+    record("LibraryFeedStale", "Held More button after delete, its cell kept alive and detached: no menu",
+           reoccupied && afterDelete.ok, "reoccupied=\(reoccupied) \(afterDelete.detail)")
+
+    // Cell rebind by filtering: a query that leaves one other clip in row 0.
+    let held0 = feedTargets(table).first { $0.index == 0 }
+    let held0ID = idAt(0)
+    let filterHeld = holdMore(row: 0, id: held0ID, in: table, calls: calls)
+    let held0Direct = held0?.directCopy
+    let held0DirectMore = held0?.directMore
+    let captured = held0ID != nil && held0?.element != nil && held0Direct != nil && held0DirectMore != nil
+    let other = model.items.last { $0.id != held0ID }
+    if let other {
+      model.updateQuery(String(other.title.suffix(14)))
+      _ = await eventually { model.items.first?.id == other.id && model.items.count == 1 }
+      await settle(window)
+    }
+    let rebound = model.items.count == 1 && idAt(0) == other?.id && idAt(0) != held0ID
+    calls.reset()
+    held0?.element?.accessibilityPerformAction(.press)
+    performNamed(held0, "Copy")
+    performNamed(held0, "More")
+    let filteredNative = calls.total
+    calls.reset()
+    _ = held0Direct?()
+    _ = held0DirectMore?.handler?()
+    let filteredDirect = calls.total
+    let afterFilter = pressStaleMore(filterHeld, table: table, calls: calls)
+    record("LibraryFeedStale", "Detached More button after filtering, its cell kept alive: no menu",
+           rebound && afterFilter.ok, "rebound=\(rebound) \(afterFilter.detail)")
+    record("LibraryFeedStale", "Held native and direct Copy/More after a filter rebinds the row: zero calls",
+           captured && rebound && filteredNative == 0 && filteredDirect == 0,
+           "captured=\(captured) rebound=\(rebound) native=\(filteredNative) direct=\(filteredDirect)")
+    model.updateQuery("")
+    _ = await eventually { model.items.count >= 7 }
+    await settle(window)
+  }
+
+  /// A row's More button held together with a strong reference to its own row cell. A subview
+  /// doesn't retain its superview, so holding only the button lets the cell, and with it the
+  /// button's weak handler, go away: a stale press then makes zero calls whether or not the
+  /// product guards it, and proves nothing (T132 finding 1).
+  @MainActor final class HeldMore {
+    let cell: NSView
+    let button: OrbitPillButton
+    let itemID: ItemID
+    /// The fresh press made exactly one call: More (stubbed) for this row's own clip.
+    let freshOnce: Bool
+    /// Watches the cell without keeping it; nil means the cell was released.
+    weak var watch: NSView?
+    init(cell: NSView, button: OrbitPillButton, itemID: ItemID, freshOnce: Bool) {
+      self.cell = cell; self.button = button; self.itemID = itemID; self.freshOnce = freshOnce; watch = cell
+    }
+  }
+
+  /// Holds row `row`'s cell and its More button, then presses the button once while the row is
+  /// fresh. Nil when the row, its cell or its More button is missing.
+  static func holdMore(row: Int, id: ItemID?, in table: NSTableView, calls: StaleCalls) -> HeldMore? {
+    guard let id, row >= 0, row < table.numberOfRows,
+          let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false),
+          let button = allViews(cell).compactMap({ $0 as? OrbitPillButton }).first(where: {
+            $0.accessibilityLabel()?.hasPrefix("More") == true
+          }) else { return nil }
+    calls.reset()
+    _ = button.accessibilityPerformPress()
+    let fresh = calls.menus == [id] && calls.copies.isEmpty
+    calls.reset()
+    return HeldMore(cell: cell, button: button, itemID: id, freshOnce: fresh)
+  }
+
+  /// Presses a held More button after its row changed, through the Swift press (the click path)
+  /// and the AX press route, with the cell's lifetime explicitly extended over the presses.
+  /// Passes only when the button and cell were captured, the fresh press acted once for its own
+  /// clip, the cell is still alive, owns the button and is detached from the table (in no row),
+  /// and the stale presses made no call. The detail names any wrong call: More for the held
+  /// (deleted or filtered-out) clip, More for another clip, or a copy.
+  static func pressStaleMore(_ held: HeldMore?, table: NSTableView, calls: StaleCalls) -> (ok: Bool, calls: Int, detail: String) {
+    guard let held else { return (false, 0, "held=false (no row, cell or More button captured)") }
+    return withExtendedLifetime(held.cell) {
+      let alive = held.watch != nil && held.watch === held.cell
+      let owns = held.button.isDescendant(of: held.cell)
+      let inRow = (0..<table.numberOfRows).contains { table.view(atColumn: 0, row: $0, makeIfNecessary: false) === held.cell }
+      let detached = !held.cell.isDescendant(of: table) && !inRow
+      calls.reset()
+      _ = held.button.accessibilityPerformPress()
+      held.button.accessibilityPerformAction(.press)
+      let menus = calls.menus, copies = calls.copies
+      calls.reset()
+      let heldClip = menus.filter { $0 == held.itemID }.count
+      let ok = held.freshOnce && alive && owns && detached && menus.isEmpty && copies.isEmpty
+      return (ok, menus.count + copies.count, "fresh=\(held.freshOnce) cellAlive=\(alive) ownsButton=\(owns) detached=\(detached) "
+        + "calls=\(menus.count + copies.count) heldClipMenus=\(heldClip) otherClipMenus=\(menus.count - heldClip) copies=\(copies.count)")
+    }
+  }
+
+  /// Child-process case: hold the last feed row, delete its clip, press. `native` presses the
+  /// AppKit element; otherwise the cell's own Copy action is called directly.
+  static func runLibraryLastRowChild(native: Bool) async -> Never {
+    let tag = native ? "LIBLASTROW-NATIVE" : "LIBLASTROW-DIRECT"
+    let suite = "orbit-a11y-isolated-\(UUID())"
+    guard let defaults = UserDefaults(suiteName: suite) else { print("\(tag) fixture=false"); exit(2) }
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let shortcut = KeyboardShortcuts.Name("orbit-a11y-isolated-\(UUID())")
+    let settings = AppSettings(defaults: defaults, shortcutName: shortcut)
+    guard let fx = await openStaleLibrary(count: 4, settings: settings),
+          let content = fx.window.contentView, let table = libraryFeedTable(content) else {
+      print("\(tag) fixture=false"); fflush(stdout); exit(2)
+    }
+    let lastIndex = fx.model.items.count - 1
+    let last = feedTargets(table).first { $0.index == lastIndex }
+    let direct = last?.directCopy
+    let directMore = last?.directMore
+    let moreHeld = native ? nil : holdMore(row: lastIndex, id: fx.model.items[lastIndex].id, in: table, calls: fx.calls)
+    let found = native ? last?.element != nil : (direct != nil && directMore != nil && moreHeld?.freshOnce == true)
+    await deleteAndReload(fx.model.items[lastIndex].id, fx.store, fx.model, fx.window)
+    let rowGone = lastIndex >= fx.model.items.count
+    fx.calls.reset()
+    var heldMore = ""
+    var heldOK = true
+    var staleCalls = 0
+    if native {
+      last?.element?.accessibilityPerformAction(.press)
+      performNamed(last, "Copy")
+      performNamed(last, "More")
+    } else {
+      _ = direct?()
+      _ = directMore?.handler?()
+      // The held More button, its cell kept alive: its calls are added to the count.
+      staleCalls = fx.calls.total
+      let stale = pressStaleMore(moreHeld, table: table, calls: fx.calls)
+      staleCalls += stale.calls
+      heldOK = stale.ok
+      heldMore = " heldMore=\(stale.ok) [\(stale.detail)]"
+    }
+    let total = native ? fx.calls.total : staleCalls
+    print("\(tag) found=\(found) rowGone=\(rowGone) calls=\(total)\(heldMore)")
+    fflush(stdout)
+    fx.library.close()
+    try? FileManager.default.removeItem(at: fx.folder)
+    exit(found && rowGone && heldOK && total == 0 ? 0 : 1)
+  }
+
+  /// Runs one case in a child process of this probe. Passes only when the child exits normally
+  /// with status 0 and prints exactly `expected`; a crash, a timeout or any other line fails.
+  static func runIsolated(_ caseName: String, expected: String, surface: String, check: String) {
+    let (ok, detail) = isolatedOutcome(caseName, expected: expected)
+    record(surface, check, ok, detail)
+  }
+
+  static func isolatedOutcome(_ caseName: String, expected: String) -> (Bool, String) {
+    guard let exe = Bundle.main.executableURL else { return (false, "no executable URL") }
+    let child = Process()
+    child.executableURL = exe
+    var env = ProcessInfo.processInfo.environment
+    env["ORBIT_A11Y_ISOLATED"] = caseName
+    child.environment = env
+    let out = Pipe()
+    child.standardOutput = out
+    child.standardError = FileHandle.nullDevice
+    do { try child.run() } catch { return (false, "launch failed") }
+    let deadline = Date().addingTimeInterval(60)
+    while child.isRunning, Date() < deadline { usleep(20_000) }
+    if child.isRunning { child.terminate(); child.waitUntilExit(); return (false, "timeout") }
+    let data = out.fileHandleForReading.readDataToEndOfFile()
+    let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
+    let reason = child.terminationReason == .exit ? "exit" : "signal"
+    let status = child.terminationStatus
+    let ok = reason == "exit" && status == 0 && lines.contains(expected)
+    let tag = expected.split(separator: " ").first.map(String.init) ?? expected
+    let line = lines.first { $0.hasPrefix(tag) } ?? "no result line"
+    return (ok, "\(reason)=\(status) \(line)")
+  }
+
+  /// The isolated runner itself: a child that exits 0 without the exact evidence line, or with
+  /// a different one, must not pass.
+  static func auditIsolatedRunner() {
+    let silent = isolatedOutcome("selfTestSilent", expected: "LASTROW found=true rowGone=true activations=0")
+    let wrong = isolatedOutcome("selfTestWrongLine", expected: "LASTROW found=true rowGone=true activations=0")
+    let good = isolatedOutcome("selfTestGood", expected: "LASTROW found=true rowGone=true activations=0")
+    record("Harness", "Isolated runner requires exit 0 and the exact evidence line",
+           !silent.0 && !wrong.0 && good.0, "silent=\(silent.0) wrongLine=\(wrong.0) exact=\(good.0)")
+  }
+
+
+  // MARK: - 1b. Text Panel mouse reproduction (T127)
+
+  /// Runs last: synthetic mouse events through the offscreen panel. AppKit's tracking loop
+  /// leaves state behind that can end the process early, so nothing else runs after it.
+  static func auditTextPanelMouse(store: ClipStore) {
+    let panel = OrbitPanel.make(frame: NSRect(x: -5000, y: -5000, width: 440, height: 420), color: .windowBackgroundColor, grain: 0, edge: .right)
+    let controller = TextListController(store: store)
+    var activations: [(id: ItemID, flags: NSEvent.ModifierFlags)] = []
+    controller.onActivate = { id, flags in activations.append((id, flags)) }
+    controller.scrollView.frame = panel.contentView!.bounds
+    panel.contentView!.addSubview(controller.scrollView)
+    controller.reload()
+    panel.contentView?.layoutSubtreeIfNeeded()
+    let pinnedForHeadings = reloadWithPinnedHeading(controller, store: store)
+    defer { if let pinnedForHeadings { try? store.unpin(pinnedForHeadings) } }
+    let table = controller.table
+    let rowCount = table.numberOfRows
+    func isHeadingRow(_ row: Int) -> Bool { table.delegate?.tableView?(table, isGroupRow: row) ?? false }
+    let headingRow = (0..<rowCount).first(where: isHeadingRow)
+    let itemRows = (0..<rowCount).filter { !isHeadingRow($0) }
+    controller.moveSelection(by: 1) // a selected clip, so a fallback would have something to paste
+
+    // Real mouse reproduction through the window: blank space, a heading, then a valid row
+    // (plain and with Option). The mouse-up is queued first so the table's tracking loop ends.
+    func click(_ local: NSPoint, flags: NSEvent.ModifierFlags = []) {
+      let point = table.convert(local, to: nil)
+      let make = { (type: NSEvent.EventType) in
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+                           windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                           pressure: type == .leftMouseDown ? 1 : 0)!
+      }
+      panel.postEvent(make(.leftMouseUp), atStart: false)
+      table.mouseDown(with: make(.leftMouseDown)) // the panel is never ordered in, so dispatch straight to the table
+      // Never leave a synthetic mouse-up queued for a later surface.
+      while NSApp.nextEvent(matching: .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) != nil {}
+    }
+    let lastRect = rowCount > 0 ? table.rect(ofRow: rowCount - 1) : .zero
+    let blank = NSPoint(x: lastRect.midX, y: lastRect.maxY + 40)
+    let blankIsBlank = rowCount > 0 && table.bounds.contains(blank) && table.row(at: blank) == -1
+    activations.removeAll()
+    if blankIsBlank { click(blank) }
+    record("TextPanel", "Mouse click on blank space never activates", blankIsBlank && activations.isEmpty,
+           "blankReachable=\(blankIsBlank) activations=\(activations.count)")
+
+    activations.removeAll()
+    if let headingRow { click(NSPoint(x: table.rect(ofRow: headingRow).midX, y: table.rect(ofRow: headingRow).midY)) }
+    record("TextPanel", "Mouse click on a heading never activates", headingRow != nil && activations.isEmpty,
+           "heading=\(headingRow != nil) activations=\(activations.count)")
+
+    func cellID(_ row: Int) -> ItemID? { (table.view(atColumn: 0, row: row, makeIfNecessary: false) as? HistoryCell)?.itemID }
+    let target = itemRows.count > 1 ? itemRows[1] : nil
+    let targetID = target.flatMap(cellID)
+    activations.removeAll()
+    if let target { click(NSPoint(x: table.rect(ofRow: target).midX, y: table.rect(ofRow: target).midY)) }
+    let plainOK = targetID != nil && activations.count == 1 && activations.first?.id == targetID && activations.first?.flags.contains(.option) == false
+    activations.removeAll()
+    if let target { click(NSPoint(x: table.rect(ofRow: target).midX, y: table.rect(ofRow: target).midY), flags: .option) }
+    let optionOK = targetID != nil && activations.count == 1 && activations.first?.id == targetID && activations.first?.flags.contains(.option) == true
+    record("TextPanel", "Mouse click on a row activates that clip once, with modifiers", plainOK && optionOK,
+           "plain=\(plainOK) option=\(optionOK)")
 
     controller.releaseWindow()
     panel.close()
@@ -562,7 +1244,12 @@ enum AccessibilityAuditAppProbe {
            leaks.isEmpty ? "0 leaks across feed/preview/sidebar" : "leaks: \(leaks.prefix(8).joined(separator: ", "))")
 
     // 6b. Feed rows: atomic cell + accessibilityPerformPress + clip-kind action buttons
-    let feedCells = allViews(content).filter { $0.accessibilityRole() == .cell && $0.isAccessibilityElement() }
+    // Since T130 the clip's VoiceOver stop is an element bound to the clip (role cell), the child
+    // of the row's cell view; the same intent: role, safe label, value and a press that copies.
+    let feedCells: [NSAccessibilityProtocol] = allViews(content).flatMap { v -> [NSAccessibilityProtocol] in
+      if v.accessibilityRole() == .cell && v.isAccessibilityElement() { return [v] }
+      return (v.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }.filter { $0.accessibilityRole() == .cell }
+    }
     let firstCell = feedCells.first
     let cellLabel = firstCell?.accessibilityLabel() ?? ""
     let cellVal = firstCell?.accessibilityValue() as? String ?? ""
