@@ -97,7 +97,7 @@ final class PreviewPopover {
     panel.hasShadow = true
     panel.isReleasedWhenClosed = false
     panel.hidesOnDeactivate = false
-    panel.level = .statusBar
+    panel.level = OrbitPanel.contentLevel
     panel.isMovable = false
     panel.collectionBehavior = OrbitPanel.transientSpaces
     return panel

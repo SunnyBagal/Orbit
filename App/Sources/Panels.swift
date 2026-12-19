@@ -105,6 +105,7 @@ final class OrbitPanel: NSPanel {
 
   static func make(frame: NSRect, color: NSColor, grain: UInt8, edge: Edge? = nil) -> OrbitPanel {
     let panel = overlay(frame: frame)
+    panel.level = contentLevel
     let content = PanelSurface(frame: NSRect(origin: .zero, size: frame.size), fill: color, grain: grain)
     content.wantsLayer = true
     content.layer?.masksToBounds = true
@@ -152,8 +153,17 @@ final class OrbitPanel: NSPanel {
     return panel
   }
 
-  /// The window that draws the shared black shape behind the panels.
-  static func shellWindow(frame: NSRect) -> OrbitPanel { overlay(frame: frame) }
+  /// The window that draws the shared shape behind the panels.
+  static func shellWindow(frame: NSRect) -> OrbitPanel {
+    let window = overlay(frame: frame)
+    window.level = .statusBar
+    return window
+  }
+
+  /// The panels and the preview sit one level above the shape. At the same level a click on the
+  /// shape's strip brought it to the front, where it covered the panels and hid the pointer
+  /// leaving them, so they stayed open and black.
+  static let contentLevel = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
 
   /// Windows that are shown for a moment (the two history panels, the preview): they open on
   /// the Space the user is on. With `.canJoinAllSpaces`, a display reconfiguration (sleep,
