@@ -2216,7 +2216,7 @@ private final class PreviewDetailRowView: NSView {
 
   override var isFlipped: Bool { true }
   override var acceptsFirstResponder: Bool { action != nil }
-  override var canBecomeKeyView: Bool { action != nil }
+  override var canBecomeKeyView: Bool { action != nil && NSApp.isFullKeyboardAccessEnabled }
   override var focusRingMaskBounds: NSRect {
     action != nil ? KeyboardFocusCue.ringBounds(for: self) : .zero
   }
@@ -2344,7 +2344,7 @@ private final class CategoryBadgeView: NSView {
 
   override var isFlipped: Bool { true }
   override var acceptsFirstResponder: Bool { onPress != nil }
-  override var canBecomeKeyView: Bool { onPress != nil }
+  override var canBecomeKeyView: Bool { onPress != nil && NSApp.isFullKeyboardAccessEnabled }
   override var focusRingMaskBounds: NSRect {
     onPress != nil ? KeyboardFocusCue.ringBounds(for: self) : .zero
   }

@@ -109,18 +109,4 @@ final class OrbitCueWindow: NSWindow {
     KeyboardFocusCue.note(event)
     super.sendEvent(event)
   }
-
-  /// Escape closes the window when no focused field (such as a non-empty search bar or
-  /// shortcut recorder) consumes it first.
-  override func keyDown(with event: NSEvent) {
-    if event.keyCode == 53, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
-      cancelOperation(nil)
-      return
-    }
-    super.keyDown(with: event)
-  }
-
-  override func cancelOperation(_ sender: Any?) {
-    close()
-  }
 }
