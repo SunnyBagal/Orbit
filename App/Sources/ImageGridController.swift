@@ -283,7 +283,9 @@ final class ImageGridItem: NSCollectionViewItem {
       onMainThread(()) { found = pressTarget ?? superview }
       return found
     }
-    override func accessibilityPerformPress() -> Bool { firstTarget?.accessibilityPerformPress() ?? false }
+    override nonisolated func accessibilityPerformPress() -> Bool {
+      onMainThread(false) { firstTarget?.accessibilityPerformPress() ?? false }
+    }
   }
 
   private let thumbnail = ThumbnailLayerView()
@@ -303,8 +305,10 @@ final class ImageGridItem: NSCollectionViewItem {
   /// AppKit's collection view lists this item as a group, with the reused view as its child. List
   /// the clip's button instead, then the view's own children (the pin badge's text). AppKit
   /// implements this on the item without declaring it, so there is no `override`.
-  @objc func accessibilityChildren() -> [Any]? {
-    (pressTarget.map { [$0] } ?? []) + (view.accessibilityChildren() ?? [])
+  @objc nonisolated func accessibilityChildren() -> [Any]? {
+    nonisolated(unsafe) var children: [Any]? // set and read on the main thread only
+    onMainThread(()) { children = (pressTarget.map { [$0] } ?? []) + (view.accessibilityChildren() ?? []) }
+    return children
   }
   var hasThumbnail: Bool { currentImage != nil }
   var isShowingPlaceholder: Bool { !placeholderLayer.isHidden }
