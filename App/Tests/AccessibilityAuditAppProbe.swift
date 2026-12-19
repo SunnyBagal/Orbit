@@ -48,6 +48,7 @@ enum AccessibilityAuditAppProbe {
     case "libraryLastRowNative": await runLibraryLastRowChild(native: true)
     case "libraryLastRowDirect": await runLibraryLastRowChild(native: false)
     case "offMainText": await runTextOffMainChild()
+    case "offMainImage": await runImageOffMainChild()
     case "offMainLibrary": await runLibraryOffMainChild(frame: false)
     case "offMainLibraryFrame": await runLibraryOffMainChild(frame: true)
     case "selfTestSilent": exit(0)
@@ -395,6 +396,8 @@ enum AccessibilityAuditAppProbe {
     auditOffMainThread()
     auditTextPanel(store: store)
     auditImagePanel(store: store, imageIDs: imageIDs)
+    auditImagePanelStalePress()
+    auditImageOffMainThread()
     auditSearchBar()
     auditNotchDropAndPaused(store: store, defaults: defaults)
     await auditHoverPreview(store: store, textID: textIDs.last!, imageID: imageIDs.first!)
@@ -1704,6 +1707,200 @@ enum AccessibilityAuditAppProbe {
 
     grid.panelDidClose()
     panel.close()
+  }
+
+  // MARK: - 2a. Image Panel: held VoiceOver tiles (T177)
+
+  @MainActor struct ImageFixture {
+    let store: ClipStore, folder: URL, panel: NSPanel, grid: ImageGridController
+    func reload() {
+      grid.reload()
+      settleNow()
+    }
+    func settleNow() {
+      panel.contentView?.layoutSubtreeIfNeeded()
+      grid.collectionView.layoutSubtreeIfNeeded()
+    }
+    func close() { grid.panelDidClose(); panel.close(); try? FileManager.default.removeItem(at: folder) }
+  }
+
+  static func addImage(_ store: ClipStore, _ i: Int) {
+    let png = Synthetic.image(width: 60 + i, height: 40, format: .png, seed: UInt64(i + 7))
+    _ = try? store.ingest(RecordingSnapshot(changeCount: i + 1, [(PasteboardTypes.png, .bytes(png))]),
+                          context: CaptureContext(now: Date(timeIntervalSince1970: 1_765_600_000 + Double(i) * 60)))
+  }
+
+  static func makeImageFixture(count: Int) -> ImageFixture? {
+    guard let folder = try? makeTemporaryStoreDirectory("a11y-stale-image"),
+          let store = try? ClipStore(directory: folder) else { return nil }
+    for i in 0..<count { addImage(store, i) }
+    let panel = OrbitPanel.make(frame: NSRect(x: -5000, y: -5000, width: 440, height: 420), color: .windowBackgroundColor, grain: 0, edge: .left)
+    let grid = ImageGridController(store: store, thumbnailEvictionDelay: 60)
+    grid.scrollView.frame = panel.contentView!.bounds
+    panel.contentView!.addSubview(grid.scrollView)
+    let fx = ImageFixture(store: store, folder: folder, panel: panel, grid: grid)
+    fx.reload()
+    return fx
+  }
+
+  /// What AppKit lists under `o`. A collection view item answers this without declaring it.
+  static func listed(_ o: NSObject) -> [NSObject] {
+    let ask = NSSelectorFromString("accessibilityChildren")
+    guard o.responds(to: ask) else { return [] }
+    return ((o.perform(ask)?.takeUnretainedValue() as? [Any]) ?? []).compactMap { $0 as? NSObject }
+  }
+
+  /// One tile on screen: the clip it shows, and every way a client can come to hold its button.
+  @MainActor struct HeldTile {
+    let id: ItemID, item: ImageGridItem, label: String
+    let hit: NSObject?, list: [NSObject]
+    var view: NSView { item.view }
+    /// The hit-tested and listed buttons, then the reused view itself.
+    var all: [NSObject] { [hit].compactMap { $0 } + list + [item.view] }
+  }
+
+  static func heldTiles(_ fx: ImageFixture) -> [HeldTile] {
+    var listedButtons: [ObjectIdentifier: [NSObject]] = [:] // by the item AppKit lists
+    func buttons(_ o: NSObject) -> [NSObject] {
+      (o as? NSAccessibilityProtocol)?.accessibilityRole() == .button ? [o] : listed(o).flatMap(buttons)
+    }
+    for item in listed(fx.grid.collectionView).flatMap(listed) { listedButtons[ObjectIdentifier(item)] = buttons(item) }
+    let visible = fx.grid.collectionView.visibleRect
+    return fx.grid.collectionView.indexPathsForVisibleItems().sorted().compactMap { path in
+      guard let item = fx.grid.collectionView.item(at: path) as? ImageGridItem, let id = item.itemID,
+            item.view.frame.intersects(visible) else { return nil }
+      let shown = item.view.frame.intersection(visible)
+      let center = item.view.superview!.convert(NSPoint(x: shown.midX, y: shown.midY), to: nil)
+      return HeldTile(id: id, item: item, label: item.view.accessibilityLabel() ?? "",
+                      hit: fx.panel.accessibilityHitTest(fx.panel.convertPoint(toScreen: center)) as? NSObject,
+                      list: listedButtons[ObjectIdentifier(item)] ?? [])
+    }
+  }
+
+  /// Presses one held object by every route it offers; true if any reported success.
+  static func pressTile(_ o: NSObject) -> Bool {
+    let direct = (o as? NSAccessibilityProtocol)?.accessibilityPerformPress() ?? false
+    if let element = o as? NSAccessibilityElement { element.accessibilityPerformAction(.press) }
+    return direct
+  }
+
+  static func auditImagePanelStalePress() {
+    guard let fx = makeImageFixture(count: 40) else {
+      record("ImagePanelStale", "Fixture", false, "could not build the synthetic store")
+      return
+    }
+    defer { fx.close() }
+    var activations: [ItemID] = []
+    fx.grid.collectionView.onActivate = { id, _ in activations.append(id) }
+    fx.grid.setSelectionActive(true)
+    fx.settleNow()
+
+    let first = heldTiles(fx)
+    let bound = first.filter { tile in
+      guard let hit = tile.hit, tile.list.count == 1, tile.list[0] === hit, !(hit is NSView),
+            let button = hit as? NSAccessibilityElement else { return false }
+      return button.accessibilityRole() == .button && button.accessibilityLabel() == tile.label && !tile.label.isEmpty
+        && button.accessibilityFrame() == screenFrame(tile.view) && button.accessibilityParent() as? NSObject === tile.item
+        && button.isAccessibilitySelected() == tile.item.isSelected
+    }
+    let selected = first.filter { ($0.hit as? NSAccessibilityProtocol)?.isAccessibilitySelected() == true }
+    record("ImagePanelStale", "Hit test and tile list offer one button per clip, never the reused view",
+           first.count >= 9 && bound.count == first.count && selected.count == 1 && selected.first?.id == fx.grid.selectedItemID,
+           "tiles=\(first.count) bound=\(bound.count) offeredViews=\(first.filter { $0.hit is NSView || $0.list.contains { $0 is NSView } }.count) selected=\(selected.count)")
+
+    /// Holds every tile, changes the grid, then presses: nothing may activate. `reoccupied` counts
+    /// the held tiles whose view now shows another clip, so a pass is not an unchanged grid.
+    func stale(_ check: String, emptied: Bool = false, change: ([HeldTile]) -> Void) {
+      fx.reload()
+      let held = heldTiles(fx)
+      change(held)
+      fx.settleNow()
+      let moved = held.filter { $0.item.itemID != $0.id && (emptied || $0.item.itemID != nil) }.count
+      activations.removeAll()
+      let said = held.flatMap(\.all).filter(pressTile).count
+      let held3 = held.allSatisfy { $0.all.count >= 3 }
+      record("ImagePanelStale", check, held.count >= 9 && held3 && moved > 0 && activations.isEmpty && said == 0,
+             "held=\(held.count) reoccupied=\(moved) activations=\(activations.count) saidPressed=\(said)")
+    }
+    stale("Held tiles after a delete and reload: nothing activates") { held in
+      if let id = held.first?.id { try? fx.store.delete(id) }
+      fx.grid.reload()
+    }
+    stale("Held tiles after a new image arrives: nothing activates") { _ in
+      addImage(fx.store, 100)
+      fx.grid.reloadAfterCapture(keepSelection: true)
+    }
+    stale("Held tiles after scrolling: nothing activates") { _ in
+      for row in stride(from: 10, through: 35, by: 5) {
+        fx.grid.collectionView.scrollToItems(at: [IndexPath(item: row, section: 0)], scrollPosition: .bottom)
+        fx.settleNow()
+      }
+    }
+    stale("Held tiles after a search: nothing activates") { held in
+      let ids = Set(held.map(\.id))
+      let found = ((try? fx.store.page(.images, limit: 100))?.items ?? []).filter { !ids.contains($0.id) }.suffix(12)
+      fx.grid.showSearch(SearchResultPage(unpinned: found.map { SearchMatch(id: $0.id, title: $0.title, copiedAt: $0.lastCopiedAt) }))
+    }
+    let searched = heldTiles(fx)
+    activations.removeAll()
+    let searchedOwn = searched.filter { tile in
+      activations.removeAll()
+      return (tile.hit as? NSAccessibilityProtocol)?.accessibilityPerformPress() == true && activations == [tile.id]
+    }
+    record("ImagePanelStale", "A fresh tile in search results activates its own clip once",
+           !searched.isEmpty && searchedOwn.count == searched.count, "tiles=\(searched.count) own=\(searchedOwn.count)")
+    stale("Held tiles after the panel closes: nothing activates", emptied: true) { _ in fx.grid.panelDidClose() }
+
+    // After all of that, a tile found now still works, by either route.
+    fx.reload()
+    let fresh = heldTiles(fx)
+    let ownOnce = fresh.filter { tile in
+      ([tile.hit].compactMap { $0 } + tile.list).allSatisfy { button in
+        activations.removeAll()
+        guard (button as? NSAccessibilityProtocol)?.accessibilityPerformPress() == true, activations == [tile.id] else { return false }
+        activations.removeAll()
+        guard let element = button as? NSAccessibilityElement else { return false }
+        element.accessibilityPerformAction(.press)
+        return activations == [tile.id]
+      }
+    }
+    record("ImagePanelStale", "A fresh tile on a reused view activates its own clip once",
+           fresh.count >= 9 && ownOnce.count == fresh.count, "tiles=\(fresh.count) own=\(ownOnce.count)")
+  }
+
+  static func runImageOffMainChild() async -> Never {
+    guard let fx = makeImageFixture(count: 9) else { print("OFFMAIN-IMAGE fixture=false"); fflush(stdout); exit(2) }
+    var activations: [ItemID] = []
+    fx.grid.collectionView.onActivate = { id, _ in activations.append(id) }
+    fx.grid.setSelectionActive(true)
+    fx.settleNow()
+    // The selected tile, so that selection has an answer to withhold.
+    guard let tile = heldTiles(fx).first(where: { $0.id == fx.grid.selectedItemID }),
+          let element = tile.hit as? NSAccessibilityElement else {
+      print("OFFMAIN-IMAGE found=false"); fflush(stdout); exit(2)
+    }
+    let exact = element.accessibilityLabel() == tile.label && element.accessibilityFrame() == screenFrame(tile.view)
+      && element.accessibilityParent() as? NSObject === tile.item
+    func round(_ ask: () -> ThreadAnswers?) async -> String {
+      activations.removeAll()
+      let answers = ask()
+      try? await Task.sleep(for: .milliseconds(100))
+      return "[\(answers?.description ?? "none") activations=\(activations.filter { $0 == tile.id }.count)/\(activations.count)]"
+    }
+    let main = await round { askAndPress(element) }
+    let background = await round { askAndPressInBackground(element) }
+    let again = await round { askAndPress(element) }
+    print("OFFMAIN-IMAGE exact=\(exact) main=\(main) background=\(background) again=\(again)")
+    fflush(stdout)
+    fx.close()
+    exit(0)
+  }
+
+  static func auditImageOffMainThread() {
+    let on = "[label=2 value=0 parent=2 frame=1 selected=2 press=1 custom=0 activations=2/2]"
+    let off = "[label=0 value=0 parent=0 frame=0 selected=0 press=0 custom=0 activations=0/0]"
+    runIsolated("offMainImage", expected: "OFFMAIN-IMAGE exact=true main=\(on) background=\(off) again=\(on)",
+                surface: "ImagePanelThread", check: "An image tile answers on the main thread; nothing is read or run off it (isolated)")
   }
 
   // MARK: - 3. Search Bar
