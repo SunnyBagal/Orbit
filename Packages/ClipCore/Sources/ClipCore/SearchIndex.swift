@@ -168,6 +168,20 @@ enum SearchIndex {
     }
   }
 
+  /// Whether a clip holds a query of 3 or more characters, for queries that scan clips newest
+  /// first (`item_search` as `s`) instead of starting from the index. The preview decides most
+  /// clips. It can't rule one out when it is full, as the word may come later, or when it holds
+  /// a NUL, which the index skips and `instr` doesn't; then the index is asked.
+  /// The size is in bytes: `length()` of a text stops at its first NUL.
+  /// NULs in the query are left out for the index too: they end the `MATCH` text early, an error.
+  static func scanCondition(phrase: String, folded: String) -> (sql: String, arguments: StatementArguments) {
+    ("""
+      (instr(s.foldedPreview, ?) > 0
+       OR ((length(CAST(s.foldedPreview AS BLOB)) >= ? OR instr(s.foldedPreview, char(0)) > 0)
+           AND EXISTS (SELECT 1 FROM item_fts WHERE item_fts.rowid = s.ftsRowid AND item_fts MATCH ?)))
+      """, [folded, previewLimit, phrase.replacingOccurrences(of: "\0", with: "")])
+  }
+
   /// The filter for a query: none for an empty one, `LIKE` on the folded preview for
   /// 1–2 characters, an FTS5 trigram phrase for 3 or more.
   enum Filter {

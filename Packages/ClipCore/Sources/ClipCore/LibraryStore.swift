@@ -842,11 +842,9 @@ extension ClipStore {
         conditions.append("instr(s.foldedPreview, ?) > 0")
         arguments += [folded]
       case .fts(let phrase, let folded):
-        // Bytes, not characters: length() of a text stops at its first NUL.
-        conditions.append(
-          "(instr(s.foldedPreview, ?) > 0 OR (length(CAST(s.foldedPreview AS BLOB)) >= ? AND EXISTS (SELECT 1 FROM item_fts WHERE item_fts.rowid = s.ftsRowid AND item_fts MATCH ?)))"
-        )
-        arguments += [folded, SearchIndex.previewLimit, phrase]
+        let match = SearchIndex.scanCondition(phrase: phrase, folded: folded)
+        conditions.append(match.sql)
+        arguments += match.arguments
       }
     }
 
@@ -1132,11 +1130,9 @@ extension ClipStore {
       conditions.append("instr(s.foldedPreview, ?) > 0")
       arguments += [folded]
     case .fts(let phrase, let folded):
-      // Bytes, not characters: length() of a text stops at its first NUL.
-      conditions.append(
-        "(instr(s.foldedPreview, ?) > 0 OR (length(CAST(s.foldedPreview AS BLOB)) >= ? AND EXISTS (SELECT 1 FROM item_fts WHERE item_fts.rowid = s.ftsRowid AND item_fts MATCH ?)))"
-      )
-      arguments += [folded, SearchIndex.previewLimit, phrase]
+      let match = SearchIndex.scanCondition(phrase: phrase, folded: folded)
+      conditions.append(match.sql)
+      arguments += match.arguments
     }
 
     let sql = """
