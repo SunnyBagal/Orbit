@@ -428,6 +428,28 @@ struct LibraryTheme: @unchecked Sendable {
     )
   }
 
+  @MainActor private static var displayOptionsObserver: NSObjectProtocol?
+  @MainActor private static var displayOptionsFollowers: Set<ObjectIdentifier> = []
+
+  /// The Library and Settings windows follow the display accessibility options while open. They
+  /// share one observer, so a change rebuilds each open window once however many are open.
+  @MainActor
+  static func followDisplayOptions(_ on: Bool, for window: AnyObject) {
+    if on { displayOptionsFollowers.insert(ObjectIdentifier(window)) }
+    else { displayOptionsFollowers.remove(ObjectIdentifier(window)) }
+    let center = NSWorkspace.shared.notificationCenter
+    if displayOptionsFollowers.isEmpty {
+      if let displayOptionsObserver { center.removeObserver(displayOptionsObserver) }
+      displayOptionsObserver = nil
+    } else if displayOptionsObserver == nil {
+      displayOptionsObserver = center.addObserver(
+        forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+      ) { _ in
+        MainActor.assumeIsolated { refreshForDisplayOptions() }
+      }
+    }
+  }
+
   /// Rebuilds open Library/Settings windows when the display accessibility options change.
   @MainActor
   static func refreshForDisplayOptions() {

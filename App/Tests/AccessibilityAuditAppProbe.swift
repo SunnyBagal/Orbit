@@ -416,6 +416,7 @@ enum AccessibilityAuditAppProbe {
     auditMenus()
     auditEmptyAndErrorStates()
     await auditDesignsAndDisplayOptions(store: store, settings: settings, defaults: defaults)
+    await auditDisplayOptionsWhileTyping(store: store, settings: settings)
     auditTextPanelMouse(store: store)
   }
 
@@ -2934,6 +2935,188 @@ enum AccessibilityAuditAppProbe {
   }
 
   // MARK: - 10. All 5 Designs x Light/Dark + Display Accessibility Options
+
+  /// A display option changes while someone is typing in Settings (T177): every field keeps its
+  /// text, cursor and focus, nothing half-typed is saved, and the window still shows the new look.
+  static func auditDisplayOptionsWhileTyping(store: ClipStore, settings: AppSettings) async {
+    func change() {
+      NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
+    }
+    func field(_ window: NSWindow, _ label: String) -> NSTextField? {
+      (window.contentView.map(allViews) ?? []).compactMap { $0 as? NSTextField }
+        .first { $0.isEditable && $0.accessibilityLabel() == label && !$0.isHiddenOrHasHiddenAncestor }
+    }
+    func settingsPage(_ window: NSWindow) -> OrbitSettingsViewController? {
+      func find(_ c: NSViewController?) -> OrbitSettingsViewController? {
+        guard let c else { return nil }
+        return c as? OrbitSettingsViewController ?? c.children.lazy.compactMap(find).first
+      }
+      return find(window.contentViewController)
+    }
+    func insert(_ window: NSWindow, _ text: String) {
+      (window.firstResponder as? NSTextView)?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
+    /// The card under a field paints the theme's input fill: proof that the new look is shown.
+    func showsFill(_ field: NSTextField?, _ color: NSColor) -> Bool {
+      guard let fill = field?.superview?.layer?.backgroundColor else { return false }
+      return fill == color.cgColor
+    }
+    settings.values.expireAfterDays = 45
+    let savedDesign = LibraryTheme.current.design
+    defer { LibraryTheme.select(savedDesign, persist: false) }
+
+    let typed: [(OrbitSettingsViewController.Tab, [String])] = [
+      (.general, ["Hover dwell (ms)"]),
+      (.history, ["Unpinned items to keep", "Disk budget (MB)", "Keep items for (days)"]),
+      (.filters, [settings.values.ignoreAllAppsExceptListed ? "Allowed app bundle identifier" : "Ignored app bundle identifier",
+                  "Ignored pasteboard type", "Ignore regex rule"]),
+    ]
+    let expected = typed.flatMap(\.1).count
+
+    for embedded in [false, true] {
+      let place = embedded ? "Library's Settings page" : "Settings window"
+      let sw = SettingsWindow(), library = LibraryWindow()
+      if embedded {
+        library.show(store: store, settings: settings, onCopy: { _, _, _ in }, onStoreMutated: {}, onOpenSettings: {})
+        library.activeModel?.openSettingsSection()
+      } else {
+        sw.prepareWindow(settings: settings)
+      }
+      guard let window = embedded ? library.activeWindow : sw.window else {
+        record("DisplayOptionsTyping", "Fixture (\(place))", false, "no window")
+        continue
+      }
+      window.setFrameOrigin(NSPoint(x: -5000, y: -5000))
+      window.setContentSize(embedded ? NSSize(width: 1340, height: 820) : NSSize(width: 640, height: 560))
+      await settle(window)
+
+      let before = settings.values
+      var kept: [String] = [], failed: [String] = []
+      for (tab, labels) in typed {
+        for label in labels {
+          settingsPage(window)?.select(tab)
+          await settle(window, passes: 2)
+          guard let old = field(window, label), window.makeFirstResponder(old) else { failed.append("\(label): not found"); continue }
+          let numeric = Int(old.stringValue) != nil
+          insert(window, numeric ? "7" : "half.typed") // replaces the selected number
+          (window.firstResponder as? NSTextView)?.setSelectedRange(NSRange(location: numeric ? 0 : 4, length: numeric ? 0 : 2))
+          change()
+          await settle(window, passes: 3)
+          let now = field(window, label), editor = window.firstResponder as? NSTextView
+          let ok = (now !== old, now != nil && focusedView(window) === now, editor?.string == (numeric ? "7" : "half.typed"),
+                    editor?.selectedRange() == NSRange(location: numeric ? 0 : 4, length: numeric ? 0 : 2), settings.values == before)
+          if ok == (true, true, true, true, true) { kept.append(label) }
+          else { failed.append("\(label): rebuilt=\(ok.0) focus=\(ok.1) text=\(ok.2) cursor=\(ok.3) nothingSaved=\(ok.4)") }
+          // Put the field back without saving: clear a rule, or type the number it had.
+          if let editor {
+            editor.selectAll(nil)
+            if numeric { insert(window, old.stringValue == "7" ? "\(label)" : old.stringValue) } else { editor.delete(nil) }
+          }
+          window.makeFirstResponder(nil)
+          settings.values = before
+        }
+      }
+      record("DisplayOptionsTyping", "Every field keeps its text, cursor and focus (\(place))", kept.count == expected,
+             "kept=\(kept.count)/\(expected) \(failed.joined(separator: "; "))")
+
+      // The shortcut recorder has no text to keep, only its focus.
+      settingsPage(window)?.select(.general)
+      await settle(window, passes: 2)
+      var recorderKept = false
+      if let recorder = field(window, "Open history shortcut"), window.makeFirstResponder(recorder) {
+        change()
+        await settle(window, passes: 3)
+        let now = field(window, "Open history shortcut")
+        recorderKept = now != nil && now !== recorder && focusedView(window) === now
+        window.makeFirstResponder(nil)
+      }
+      record("DisplayOptionsTyping", "The shortcut recorder keeps its focus (\(place))", recorderKept && settings.values == before,
+             "focusKept=\(recorderKept)")
+
+      // Text left in one field while typing in another, and a number typed on after the change.
+      settingsPage(window)?.select(.filters)
+      await settle(window, passes: 2)
+      var both = false
+      if let first = field(window, "Ignored pasteboard type"), window.makeFirstResponder(first) {
+        insert(window, "left.here")
+        if let second = field(window, "Ignore regex rule"), window.makeFirstResponder(second) {
+          insert(window, "abc")
+          change()
+          await settle(window, passes: 3)
+          insert(window, "d")
+          both = field(window, "Ignored pasteboard type")?.stringValue == "left.here"
+            && (window.firstResponder as? NSTextView)?.string == "abcd"
+        }
+      }
+      settingsPage(window)?.select(.history)
+      await settle(window, passes: 2)
+      var savedOnce = false
+      if let number = field(window, "Disk budget (MB)"), window.makeFirstResponder(number) {
+        insert(window, "3")
+        change()
+        await settle(window, passes: 3)
+        insert(window, "21")
+        let waited = settings.values == before
+        window.makeFirstResponder(nil)
+        savedOnce = waited && settings.values.diskBudgetMB == 321
+        settings.values = before
+      }
+      record("DisplayOptionsTyping", "Typing goes on after the change, and a number is saved only when finished (\(place))",
+             both && savedOnce, "otherFieldAndTyping=\(both) savedWhenFinished=\(savedOnce)")
+
+      // The new look: the theme the windows were built with no longer matches the options.
+      settingsPage(window)?.select(.filters)
+      await settle(window, passes: 2)
+      LibraryTheme.select(.slate, persist: false)
+      await settle(window, passes: 2)
+      let slate = LibraryPalette.inputFill
+      let wasSlate = showsFill(field(window, "Ignore regex rule"), slate)
+      if let rule = field(window, "Ignore regex rule"), window.makeFirstResponder(rule) { insert(window, "half") }
+      LibraryTheme.select(.harbor, persist: false)
+      await settle(window, passes: 3)
+      let nowHarbor = showsFill(field(window, "Ignore regex rule"), LibraryPalette.inputFill) && slate.cgColor != LibraryPalette.inputFill.cgColor
+      let text = (window.firstResponder as? NSTextView)?.string
+      record("DisplayOptionsTyping", "The new look is shown around the text being typed (\(place))",
+             wasSlate && nowHarbor && text == "half", "oldLook=\(wasSlate) newLook=\(nowHarbor) textKept=\(text == "half")")
+      embedded ? library.close() : window.close()
+      settings.values = before
+    }
+
+    // One change rebuilds each open window once, whichever are open.
+    var notes = 0
+    let token = NotificationCenter.default.addObserver(forName: LibraryDesign.didChangeNotification, object: nil, queue: nil) { _ in
+      MainActor.assumeIsolated { notes += 1 }
+    }
+    defer { NotificationCenter.default.removeObserver(token) }
+    let sw = SettingsWindow(), library = LibraryWindow()
+    func rebuilds() async -> (notes: Int, library: Int, settings: Int) {
+      var swaps = (0, 0)
+      let watchers = [library.activeWindow, sw.window].enumerated().compactMap { index, window in
+        window?.observe(\.contentViewController) { _, _ in
+          MainActor.assumeIsolated { if index == 0 { swaps.0 += 1 } else { swaps.1 += 1 } }
+        }
+      }
+      notes = 0
+      change()
+      await settle(nil, passes: 2)
+      watchers.forEach { $0.invalidate() }
+      return (notes, swaps.0, swaps.1)
+    }
+    library.show(store: store, settings: settings, onCopy: { _, _, _ in }, onStoreMutated: {}, onOpenSettings: {})
+    library.activeWindow?.setFrameOrigin(NSPoint(x: -5000, y: -5000))
+    let libraryOnly = await rebuilds()
+    sw.prepareWindow(settings: settings)
+    sw.prepareWindow(settings: settings) // showing an open window again must not add to it
+    sw.window?.setFrameOrigin(NSPoint(x: -5000, y: -5000))
+    let both = await rebuilds()
+    library.close()
+    let settingsOnly = await rebuilds()
+    sw.window?.close()
+    let none = await rebuilds()
+    record("DisplayOptionsTyping", "One change rebuilds each open window once",
+           libraryOnly == (1, 1, 0) && both == (1, 1, 1) && settingsOnly == (1, 0, 1) && none == (0, 0, 0),
+           "notifications/Library/Settings: LibraryOnly=\(libraryOnly) both=\(both) settingsOnly=\(settingsOnly) closed=\(none)")
+  }
 
   static func auditDesignsAndDisplayOptions(store: ClipStore, settings: AppSettings, defaults: UserDefaults) async {
     var totalLabels = 0

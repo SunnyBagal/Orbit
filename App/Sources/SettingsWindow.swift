@@ -16,7 +16,6 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
     OrbitSettingsViewController.Tab.allCases.first { itemID($0) == id }
   }
   private var designObserver: NSObjectProtocol?
-  private var displayOptionsObserver: NSObjectProtocol?
 
   /// With `tab`, an already open window moves to that section too (a new one opens at the last
   /// selected section, which the Library's embedded Settings keeps in step).
@@ -35,24 +34,19 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
       ) { [weak self] _ in
         MainActor.assumeIsolated {
           guard let self, let window = self.window else { return }
-          let focusedLabel = (window.firstResponder as? NSView)?.accessibilityLabel()
+          let entry = self.controller?.takeEntryState()
           let size = window.contentLayoutRect.size
           let fresh = self.makeController(settings: settings)
           window.contentViewController = fresh
           LibraryTheme.current.style(window, glassUnderContent: true)
           window.setContentSize(size)
           self.syncToolbar()
-          if let focusedLabel { fresh.restoreFocus(matchingLabel: focusedLabel, in: window) }
+          window.layoutIfNeeded() // the first layout builds the fields again
+          if let entry { fresh.restore(entry, in: window) }
         }
       }
     }
-    if displayOptionsObserver == nil {
-      displayOptionsObserver = NSWorkspace.shared.notificationCenter.addObserver(
-        forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-      ) { _ in
-        MainActor.assumeIsolated { LibraryTheme.refreshForDisplayOptions() }
-      }
-    }
+    LibraryTheme.followDisplayOptions(true, for: self)
     settings.refreshRuleStatuses()
     settings.refreshLoginPreference()
     LibraryTheme.followSystemAppearance()
@@ -138,8 +132,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
   func windowWillClose(_ notification: Notification) {
     if let designObserver { NotificationCenter.default.removeObserver(designObserver) }
     designObserver = nil
-    if let displayOptionsObserver { NSWorkspace.shared.notificationCenter.removeObserver(displayOptionsObserver) }
-    displayOptionsObserver = nil
+    LibraryTheme.followDisplayOptions(false, for: self)
     window?.contentViewController = nil
     window?.contentView = nil
     window = nil
@@ -553,7 +546,7 @@ final class OrbitSettingsViewController: NSViewController {
   private final class NumericField: NSTextField, NSTextFieldDelegate {
     var onCommit: ((Int) -> Void)?
     var onFocusChange: ((Bool) -> Void)?
-    private var committed: Int
+    private(set) var committed: Int
     override func becomeFirstResponder() -> Bool {
       let ok = super.becomeFirstResponder()
       if ok { onFocusChange?(true) }
@@ -952,21 +945,7 @@ final class OrbitSettingsViewController: NSViewController {
   }
 
   private func rebuildTabContent() {
-    let focusedLabel: String? = {
-      guard let window = view.window,
-            let responder = window.firstResponder as? NSView,
-            responder.isDescendant(of: documentView)
-      else { return nil }
-      if let editor = responder as? NSTextView,
-         let field = editor.delegate as? NSTextField,
-         field.isDescendant(of: documentView) {
-        return field.accessibilityLabel()
-      }
-      if let field = responder.superview?.superview as? NSTextField, field.isDescendant(of: documentView) {
-        return field.accessibilityLabel()
-      }
-      return responder.accessibilityLabel()
-    }()
+    let focusedLabel = focusedControlLabel()
     documentView.subviews.forEach { $0.removeFromSuperview() }
     let contentWidth = min(max(320, scrollView.bounds.width - 14), 760)
     lastRenderedContentWidth = contentWidth
@@ -1309,6 +1288,76 @@ final class OrbitSettingsViewController: NSViewController {
     documentView.frame = NSRect(x: 0, y: 0, width: contentWidth, height: max(y + 12, scrollView.bounds.height))
     if let focusedLabel, let window = view.window {
       restoreFocus(matchingLabel: focusedLabel, in: window)
+    }
+  }
+
+  private func focusedControlLabel() -> String? {
+    guard let window = view.window,
+          let responder = window.firstResponder as? NSView,
+          responder.isDescendant(of: documentView)
+    else { return nil }
+    if let editor = responder as? NSTextView,
+       let field = editor.delegate as? NSTextField,
+       field.isDescendant(of: documentView) {
+      return field.accessibilityLabel()
+    }
+    if let field = responder.superview?.superview as? NSTextField, field.isDescendant(of: documentView) {
+      return field.accessibilityLabel()
+    }
+    return responder.accessibilityLabel()
+  }
+
+  /// What someone was doing here, carried to the controller that replaces this one when the look
+  /// changes. Fields are matched by accessibility label.
+  struct EntryState {
+    fileprivate let tab: Tab
+    fileprivate let scroll: NSPoint
+    /// Text typed and not yet saved or added.
+    fileprivate var typed: [String: String] = [:]
+    fileprivate var focusedLabel: String?
+    /// The cursor or selection, when the focus is in a text field.
+    fileprivate var selection: NSRange?
+  }
+
+  /// Reads the entry state and ends editing without saving it: taking a number field out of the
+  /// window would otherwise save a half-typed number. With `textFocusOnly`, focus on any other
+  /// control isn't kept.
+  func takeEntryState(textFocusOnly: Bool = false) -> EntryState {
+    var state = EntryState(tab: selectedTab, scroll: scrollView.contentView.bounds.origin)
+    let focused = focusedControlLabel()
+    for field in textFields(in: documentView) {
+      let editor = field.currentEditor()
+      if let editor { state.selection = editor.selectedRange }
+      let text = editor?.string ?? field.stringValue
+      let unsaved = if let number = field as? NumericField { editor != nil && text != "\(number.committed)" }
+        else { field is InputTextField && !text.isEmpty }
+      if unsaved, let label = field.accessibilityLabel() { state.typed[label] = text }
+      // The shortcut recorder stops recording when its editing ends normally, so leave that one.
+      if editor != nil, field is NumericField || field is InputTextField { field.abortEditing() }
+    }
+    if state.selection != nil || !textFocusOnly { state.focusedLabel = focused }
+    return state
+  }
+
+  func restore(_ state: EntryState, in window: NSWindow) {
+    selectTab(state.tab)
+    for field in textFields(in: documentView) {
+      if let label = field.accessibilityLabel(), let typed = state.typed[label] { field.stringValue = typed }
+    }
+    let clip = scrollView.contentView
+    clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: state.scroll, size: clip.bounds.size)).origin)
+    scrollView.reflectScrolledClipView(clip)
+    guard let label = state.focusedLabel else { return }
+    restoreFocus(matchingLabel: label, in: window)
+    if let selection = state.selection, let editor = window.firstResponder as? NSTextView,
+       NSMaxRange(selection) <= (editor.string as NSString).length {
+      editor.setSelectedRange(selection)
+    }
+  }
+
+  private func textFields(in root: NSView) -> [NSTextField] {
+    root.subviews.flatMap { view in
+      ((view as? NSTextField).map { $0.isEditable ? [$0] : [] } ?? []) + textFields(in: view)
     }
   }
 
