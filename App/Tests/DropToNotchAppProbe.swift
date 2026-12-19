@@ -143,7 +143,8 @@ enum DropToNotchAppProbe {
     try require(highlight.isVisible, "NotchHighlightPanel should be visible")
     try require(highlight.ignoresMouseEvents, "NotchHighlightPanel must ignore mouse events")
     try require(!highlight.canBecomeKey && !highlight.canBecomeMain, "NotchHighlightPanel must be non-activating")
-    try require(highlight.level == .statusBar, "NotchHighlightPanel must sit at statusBar level")
+    try require(orbitRequestedLevel(highlight) == .statusBar, "NotchHighlightPanel must request statusBar level")
+    try require(highlight.level.rawValue < NSWindow.Level.normal.rawValue, "NotchHighlightPanel must stay below normal windows")
     try require(highlight.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary]),
                 "NotchHighlightPanel must span Spaces and full-screen apps")
     try require(highlight.hasPhysicalNotch, "Expected physical-notch highlight on notched screen")
@@ -213,7 +214,8 @@ enum DropToNotchAppProbe {
     try require(cardPanel.frame.maxY <= notchedGeometry.notchRect.minY,
                 "Drop card must sit beneath the notch")
     try require(!cardPanel.canBecomeKey && !cardPanel.canBecomeMain, "Drop card must not become key or main")
-    try require(cardPanel.level == .statusBar, "Drop card must sit at statusBar level")
+    try require(orbitRequestedLevel(cardPanel) == .statusBar, "Drop card must request statusBar level")
+    try require(cardPanel.level.rawValue < NSWindow.Level.normal.rawValue, "Drop card must stay below normal windows")
     try require(cardPanel.collectionBehavior.contains([.canJoinAllSpaces, .fullScreenAuxiliary]),
                 "Drop card must span Spaces and full-screen apps")
     try require(!containsBrowseOrButton(in: card),
