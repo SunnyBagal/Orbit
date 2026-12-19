@@ -878,13 +878,9 @@ public final class ClipStore: @unchecked Sendable {
             let t = cursor.lastCopiedAt.timeIntervalSince1970
             arguments += [t, t, cursor.id.rawValue]
           }
-          sql += """
-             AND (instr(s.foldedPreview, ?) > 0
-                  OR (length(s.foldedPreview) >= ?
-                      AND EXISTS (SELECT 1 FROM item_fts WHERE item_fts.rowid = s.ftsRowid AND item_fts MATCH ?)))
-            ORDER BY item.lastCopiedAt DESC, item.id DESC LIMIT ?
-            """
-          arguments += [folded, SearchIndex.previewLimit, phrase, limit + 1]
+          let match = SearchIndex.scanCondition(phrase: phrase, folded: folded)
+          sql += " AND \(match.sql) ORDER BY item.lastCopiedAt DESC, item.id DESC LIMIT ?"
+          arguments += match.arguments + [limit + 1]
           rows = try Row.fetchAll(db, sql: sql, arguments: arguments)
         case .fts:
           var sql = """
