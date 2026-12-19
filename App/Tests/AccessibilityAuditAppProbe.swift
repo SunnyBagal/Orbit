@@ -768,6 +768,11 @@ enum AccessibilityAuditAppProbe {
     let heldDirectCopy = held?.directCopy
     let heldDirectMore = held?.directMore
     let deleteHeld = holdMore(row: 2, id: heldID, in: table, calls: calls)
+    // Row 7, the last of 8: deleting row 2 removes the table's last row, so this cell must leave
+    // the table while its clip stays listed (one row up).
+    let tailDel = feedTargets(table).first { $0.index == 7 }
+    let tailDelID = idAt(7)
+    let tailDelHeld = holdMore(row: 7, id: tailDelID, in: table, calls: calls)
     if let heldID { await deleteAndReload(heldID, store, model, window) }
     let reoccupied = heldID != nil && idAt(2) != nil && idAt(2) != heldID
     calls.reset()
@@ -782,9 +787,24 @@ enum AccessibilityAuditAppProbe {
     _ = heldDirectMore?.handler?()
     record("LibraryFeedStale", "Held direct Copy and More actions after delete: zero calls",
            heldDirectCopy != nil && heldDirectMore != nil && calls.total == 0, "calls=\(calls.total)")
-    let afterDelete = pressStaleMore(deleteHeld, table: table, calls: calls)
-    record("LibraryFeedStale", "Held More button after delete, its cell kept alive and detached: no menu",
-           reoccupied && afterDelete.ok, "reoccupied=\(reoccupied) \(afterDelete.detail)")
+    // Live control: the held row-2 cell is rebound in place to the clip that took row 2. Its
+    // buttons act once on that clip, never on the deleted one; the held element does nothing.
+    let liveDel = liveRebind(deleteHeld, pressHeld(deleteHeld, element: held, table: table, calls: calls),
+                             row: 2, current: idAt(2))
+    record("LibraryFeedStale", "Held row-2 buttons after delete, cell rebound in place: act once on the row's new clip only",
+           reoccupied && liveDel.ok, "reoccupied=\(reoccupied) \(liveDel.detail)")
+    let tailDelListed = tailDelID.map { id in model.items.contains { $0.id == id } } ?? false
+    let tailDelPress = pressHeld(tailDelHeld, element: tailDel, table: table, calls: calls)
+    let tailDelOK = detachedOK(tailDelHeld, tailDelPress)
+    record("LibraryFeedStale", "Held tail row after a middle delete, cell detached, clip still listed: More, AX and element make no call",
+           tailDelListed && tailDelOK.ok, "listed=\(tailDelListed) \(tailDelOK.detail)")
+    // T137 C1: the detached cell's Copy button, pressed directly in Swift while its clip is still
+    // listed, must copy nothing. Judged apart from More, so a More failure alone doesn't fail it.
+    let tailCopy = tailDelPress?.swiftCopy ?? []
+    let tailCopyBase = detachedBase(tailDelHeld, tailDelPress)
+    record("LibraryFeedStale", "Held detached tail Copy button, clip still listed: direct Swift press copies nothing",
+           tailDelID != nil && tailDelListed && tailDelPress != nil && tailCopyBase && tailCopy.isEmpty,
+           "listed=\(tailDelListed) state=\(tailCopyBase) swiftCopy=\(tailCopy.count) heldClip=\(tailCopy.filter { $0 == tailDelID }.count) swiftMore=\(tailDelPress?.swiftMore.count ?? -1)")
 
     // Cell rebind by filtering: a query that leaves one other clip in row 0.
     let held0 = feedTargets(table).first { $0.index == 0 }
@@ -793,13 +813,18 @@ enum AccessibilityAuditAppProbe {
     let held0Direct = held0?.directCopy
     let held0DirectMore = held0?.directMore
     let captured = held0ID != nil && held0?.element != nil && held0Direct != nil && held0DirectMore != nil
-    let other = model.items.last { $0.id != held0ID }
+    // Row 6, the last of 7: the filter keeps one clip from row 3, so rows 1-6 leave the table.
+    let tailFilter = feedTargets(table).first { $0.index == 6 }
+    let tailFilterID = idAt(6)
+    let tailFilterHeld = holdMore(row: 6, id: tailFilterID, in: table, calls: calls)
+    let other = model.items.count == 7 ? model.items[3] : nil
     if let other {
       model.updateQuery(String(other.title.suffix(14)))
       _ = await eventually { model.items.first?.id == other.id && model.items.count == 1 }
       await settle(window)
     }
     let rebound = model.items.count == 1 && idAt(0) == other?.id && idAt(0) != held0ID
+    let tailFilterPress = pressHeld(tailFilterHeld, element: tailFilter, table: table, calls: calls)
     calls.reset()
     held0?.element?.accessibilityPerformAction(.press)
     performNamed(held0, "Copy")
@@ -809,9 +834,15 @@ enum AccessibilityAuditAppProbe {
     _ = held0Direct?()
     _ = held0DirectMore?.handler?()
     let filteredDirect = calls.total
-    let afterFilter = pressStaleMore(filterHeld, table: table, calls: calls)
-    record("LibraryFeedStale", "Detached More button after filtering, its cell kept alive: no menu",
-           rebound && afterFilter.ok, "rebound=\(rebound) \(afterFilter.detail)")
+    let tailGone = rebound && tailFilterID != nil && tailFilterID != other?.id
+    let tailFilterOK = detachedOK(tailFilterHeld, tailFilterPress)
+    record("LibraryFeedStale", "Held tail row after filtering, cell detached, clip filtered out: no call on any route",
+           tailGone && tailFilterOK.ok && tailFilterPress?.swiftCopy.isEmpty == true,
+           "filteredOut=\(tailGone) \(tailFilterOK.detail) swiftCopy=\(tailFilterPress?.swiftCopy.count ?? -1)")
+    let liveFilter = liveRebind(filterHeld, pressHeld(filterHeld, element: nil, table: table, calls: calls),
+                                row: 0, current: idAt(0))
+    record("LibraryFeedStale", "Held row-0 buttons after filtering, cell rebound in place: act once on the row's new clip only",
+           rebound && liveFilter.ok, "rebound=\(rebound) \(liveFilter.detail)")
     record("LibraryFeedStale", "Held native and direct Copy/More after a filter rebinds the row: zero calls",
            captured && rebound && filteredNative == 0 && filteredDirect == 0,
            "captured=\(captured) rebound=\(rebound) native=\(filteredNative) direct=\(filteredDirect)")
@@ -827,13 +858,20 @@ enum AccessibilityAuditAppProbe {
   @MainActor final class HeldMore {
     let cell: NSView
     let button: OrbitPillButton
+    let copyButton: OrbitPillButton?
     let itemID: ItemID
     /// The fresh press made exactly one call: More (stubbed) for this row's own clip.
     let freshOnce: Bool
+    /// The fresh Copy press made exactly one call: a (stubbed) copy of this row's own clip.
+    let freshCopyOnce: Bool
+    /// Calls from the fresh advertised AX press on both buttons (AppKit's attribute route).
+    let freshAX: Int
     /// Watches the cell without keeping it; nil means the cell was released.
     weak var watch: NSView?
-    init(cell: NSView, button: OrbitPillButton, itemID: ItemID, freshOnce: Bool) {
-      self.cell = cell; self.button = button; self.itemID = itemID; self.freshOnce = freshOnce; watch = cell
+    init(cell: NSView, button: OrbitPillButton, copyButton: OrbitPillButton?, itemID: ItemID,
+         freshOnce: Bool, freshCopyOnce: Bool, freshAX: Int) {
+      self.cell = cell; self.button = button; self.copyButton = copyButton; self.itemID = itemID
+      self.freshOnce = freshOnce; self.freshCopyOnce = freshCopyOnce; self.freshAX = freshAX; watch = cell
     }
   }
 
@@ -845,11 +883,111 @@ enum AccessibilityAuditAppProbe {
           let button = allViews(cell).compactMap({ $0 as? OrbitPillButton }).first(where: {
             $0.accessibilityLabel()?.hasPrefix("More") == true
           }) else { return nil }
+    let copyButton = allViews(cell).compactMap({ $0 as? OrbitPillButton }).first {
+      $0.accessibilityLabel()?.hasPrefix("Copy") == true
+    }
     calls.reset()
     _ = button.accessibilityPerformPress()
     let fresh = calls.menus == [id] && calls.copies.isEmpty
     calls.reset()
-    return HeldMore(cell: cell, button: button, itemID: id, freshOnce: fresh)
+    _ = copyButton?.accessibilityPerformPress()
+    let freshCopy = copyButton != nil && calls.copies == [id] && calls.menus.isEmpty
+    calls.reset()
+    button.accessibilityPerformAction(.press)
+    copyButton?.accessibilityPerformAction(.press)
+    let freshAX = calls.total
+    calls.reset()
+    return HeldMore(cell: cell, button: button, copyButton: copyButton, itemID: id,
+                    freshOnce: fresh, freshCopyOnce: freshCopy, freshAX: freshAX)
+  }
+
+  /// One held row pressed now, each route counted on its own, with the cell's lifetime extended:
+  /// the More and Copy buttons through the Swift press (the click path) and through AppKit's
+  /// advertised AX press, then the held AX element (press, named and custom actions).
+  struct HeldPress {
+    var alive = false, owns = false, inTable = false
+    /// The table row whose view is this cell; nil when it is in no row.
+    var row: Int?
+    var swiftMore: [ItemID] = [], swiftCopy: [ItemID] = []
+    /// Anything else the Swift presses did: a copy from More or a menu from Copy.
+    var swiftCross = 0
+    var axButtons = 0, element = 0
+  }
+
+  static func pressHeld(_ held: HeldMore?, element t: FeedTarget?, table: NSTableView, calls: StaleCalls) -> HeldPress? {
+    guard let held else { return nil }
+    return withExtendedLifetime(held.cell) {
+      var p = HeldPress()
+      p.alive = held.watch != nil && held.watch === held.cell
+      p.owns = held.button.isDescendant(of: held.cell) && held.copyButton?.isDescendant(of: held.cell) == true
+      p.inTable = held.cell.isDescendant(of: table)
+      p.row = (0..<table.numberOfRows).first { table.view(atColumn: 0, row: $0, makeIfNecessary: false) === held.cell }
+      calls.reset()
+      _ = held.button.accessibilityPerformPress()
+      p.swiftMore = calls.menus
+      p.swiftCross = calls.copies.count
+      calls.reset()
+      _ = held.copyButton?.accessibilityPerformPress()
+      p.swiftCopy = calls.copies
+      p.swiftCross += calls.menus.count
+      calls.reset()
+      held.button.accessibilityPerformAction(.press)
+      held.copyButton?.accessibilityPerformAction(.press)
+      p.axButtons = calls.total
+      calls.reset()
+      if let t {
+        t.element?.accessibilityPerformAction(.press)
+        performNamed(t, "Copy")
+        performNamed(t, "More")
+        _ = t.directCopy?()
+        _ = t.directMore?.handler?()
+      }
+      p.element = calls.total
+      calls.reset()
+      return p
+    }
+  }
+
+  static func heldDetail(_ held: HeldMore?, _ p: HeldPress?, current: ItemID? = nil) -> String {
+    guard let held, let p else { return "held=\(held != nil) pressed=\(p != nil)" }
+    func split(_ ids: [ItemID]) -> String {
+      let h = ids.filter { $0 == held.itemID }.count, c = current.map { cur in ids.filter { $0 == cur }.count } ?? 0
+      return "\(ids.count)(heldClip=\(h) current=\(c) other=\(ids.count - h - c))"
+    }
+    return "fresh=\(held.freshOnce)/\(held.freshCopyOnce) freshAX=\(held.freshAX) cellAlive=\(p.alive) ownsButtons=\(p.owns) "
+      + "inTable=\(p.inTable) row=\(p.row.map { "\($0)" } ?? "none") swiftMore=\(split(p.swiftMore)) "
+      + "swiftCopy=\(split(p.swiftCopy)) swiftCross=\(p.swiftCross) axButtons=\(p.axButtons) element=\(p.element)"
+  }
+
+  /// Captured, fresh once on both buttons, alive and owning its buttons, the held element and
+  /// the advertised AX route inert.
+  static func heldBaseOK(_ held: HeldMore, _ p: HeldPress) -> Bool {
+    held.freshOnce && held.freshCopyOnce && held.freshAX == 0 && p.alive && p.owns
+      && p.swiftCross == 0 && p.axButtons == 0 && p.element == 0
+  }
+
+  /// Live control: the held cell is still `row`'s view, now bound to `current`, a different clip.
+  /// Both buttons act exactly once, on `current`.
+  static func liveRebind(_ held: HeldMore?, _ p: HeldPress?, row: Int, current: ItemID?) -> (ok: Bool, detail: String) {
+    let detail = heldDetail(held, p, current: current)
+    guard let held, let p, let current else { return (false, "current=\(current != nil) " + detail) }
+    let ok = heldBaseOK(held, p) && p.inTable && p.row == row && current != held.itemID
+      && p.swiftMore == [current] && p.swiftCopy == [current]
+    return (ok, detail)
+  }
+
+  /// Detached: the held cell is alive but in no row and not in the table, and its More button
+  /// opens nothing. Copy is checked by the caller.
+  static func detachedOK(_ held: HeldMore?, _ p: HeldPress?) -> (ok: Bool, detail: String) {
+    (detachedBase(held, p) && p?.swiftMore.isEmpty == true, heldDetail(held, p))
+  }
+
+  /// The detached state alone, whatever More and Copy did: captured and pressed, fresh once on
+  /// both buttons, alive and owning its buttons, in no row and not in the table, no cross call,
+  /// the advertised AX route and the held element inert.
+  static func detachedBase(_ held: HeldMore?, _ p: HeldPress?) -> Bool {
+    guard let held, let p else { return false }
+    return heldBaseOK(held, p) && !p.inTable && p.row == nil
   }
 
   /// Presses a held More button after its row changed, through the Swift press (the click path)
