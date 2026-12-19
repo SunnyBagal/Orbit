@@ -9,8 +9,10 @@ import KeyboardShortcuts
 /// menu, and empty/error states), verifying:
 /// - AX roles, non-empty privacy-safe labels (synthetic clip marker never appears in labels),
 ///   actions, and focusability;
-/// - keyboard navigation (Tab with FKA off/on, Escape closes, Return/Space activates, arrows in
-///   lists/groups, focus preservation across rebuilds);
+/// - keyboard navigation (Tab and Shift-Tab with FKA off and on through a process-local stand-in
+///   for the setting, Escape keeps the Library and Settings windows open as on main while a
+///   non-empty Library search still clears, Return/Space activates, arrows in lists/groups,
+///   focus preservation across rebuilds);
 /// - focus/subview order matching visual order;
 /// - all 5 designs x light/dark contrast (>= 4.5:1 normal, >= 3.0:1 large);
 /// - Increase Contrast, Reduce Motion, Reduce Transparency, and non-clipping wrapped notices.
@@ -117,6 +119,88 @@ enum AccessibilityAuditAppProbe {
     }
     return leaks
   }
+
+  // MARK: Keyboard helpers (Escape and Tab, issue 332)
+
+  /// Every `NSWindow.willCloseNotification` while installed, by window identity. A close is
+  /// counted from the notification itself, never inferred from `isVisible`.
+  @MainActor final class CloseLog {
+    private(set) var closed: [ObjectIdentifier] = []
+    private var token: NSObjectProtocol?
+    init() {
+      token = NotificationCenter.default.addObserver(
+        forName: NSWindow.willCloseNotification, object: nil, queue: nil
+      ) { [weak self] note in
+        guard let window = note.object as? NSWindow else { return }
+        let id = ObjectIdentifier(window)
+        MainActor.assumeIsolated { self?.closed.append(id) }
+      }
+    }
+    func count(_ window: NSWindow) -> Int { closed.filter { $0 == ObjectIdentifier(window) }.count }
+    func stop() {
+      if let token { NotificationCenter.default.removeObserver(token) }
+      token = nil
+    }
+  }
+
+  /// Runs `body` with `NSApp.isFullKeyboardAccessEnabled` answering `on`, for this process only:
+  /// the getter's implementation is swapped and then restored. No system setting is read for the
+  /// result or changed. Nil when the getter can't be found (a setup failure, never a pass).
+  static func withFullKeyboardAccess<T>(_ on: Bool, _ body: () -> T) -> T? {
+    guard let method = class_getInstanceMethod(NSApplication.self, NSSelectorFromString("isFullKeyboardAccessEnabled"))
+    else { return nil }
+    let stand: @convention(block) (AnyObject) -> Bool = { _ in on }
+    let original = method_setImplementation(method, imp_implementationWithBlock(stand))
+    defer { method_setImplementation(method, original) }
+    return body()
+  }
+
+  /// What a responder is, for the logs: the search field (through its field editor), the feed
+  /// table, or the view's type.
+  static func responderKind(_ responder: NSResponder?) -> String {
+    guard let responder else { return "nil" }
+    if let editor = responder as? NSTextView, editor.isFieldEditor {
+      return "fieldEditor(\((editor.delegate as? NSView)?.accessibilityLabel() ?? "?"))"
+    }
+    if responder is NSTableView { return "feedTable" }
+    return String(describing: type(of: responder))
+  }
+
+  /// The view that has keyboard focus: a field editor stands for the field it edits.
+  static func focusedView(_ window: NSWindow) -> NSView? {
+    if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor { return editor.delegate as? NSView }
+    return window.firstResponder as? NSView
+  }
+
+  /// One Tab (forward) or Shift-Tab: a field editor runs insertTab:/insertBacktab: through its
+  /// delegate; otherwise the window selects the next or previous key view, as it does for a Tab
+  /// no view consumed.
+  static func tabStep(_ window: NSWindow, forward: Bool) {
+    if let editor = window.firstResponder as? NSTextView, editor.isFieldEditor {
+      editor.doCommand(by: forward ? #selector(NSResponder.insertTab(_:)) : #selector(NSResponder.insertBacktab(_:)))
+    } else if forward {
+      window.selectNextKeyView(nil)
+    } else {
+      window.selectPreviousKeyView(nil)
+    }
+  }
+
+  /// Tab or Shift-Tab from `start` until focus comes back to it. `looped` is false when focus
+  /// stuck, cycled without returning, or the walk ran out of steps.
+  static func tabWalk(_ window: NSWindow, from start: NSView, forward: Bool, limit: Int = 150) -> (views: [NSView], looped: Bool) {
+    guard window.makeFirstResponder(start), focusedView(window) === start else { return ([], false) }
+    var seen: [NSView] = []
+    for _ in 0..<limit {
+      tabStep(window, forward: forward)
+      guard let view = focusedView(window) else { return (seen, false) }
+      if view === start { return (seen, true) }
+      if seen.contains(where: { $0 === view }) { return (seen, false) }
+      seen.append(view)
+    }
+    return (seen, false)
+  }
+
+  static func typeName(_ view: NSView) -> String { String(describing: type(of: view)) }
 
   static func keyViewLoop(from root: NSView, limit: Int = 200) -> [NSView] {
     var seen: [ObjectIdentifier] = []
@@ -1682,17 +1766,73 @@ enum AccessibilityAuditAppProbe {
     record("LibraryPreview", "No URL/file marker leak in detail rows", urlLeaks.isEmpty,
            urlLeaks.isEmpty ? "0 leaks on file/URL clip" : "leaks: \(urlLeaks.joined(separator: ", "))")
 
-    let catBadge = allViews(content).first { ($0.accessibilityLabel() ?? "").contains("Show this category") }
-    let badgeKB = (catBadge?.acceptsFirstResponder ?? false) && (catBadge?.canBecomeKeyView ?? false)
+    // Tab eligibility of the details badge and detail rows (issue 332, T140): a Tab stop only when
+    // actionable and Full Keyboard Access is on, like the Library's other buttons. Clicking still
+    // focuses an actionable one (first-responder support unchanged); an inert row never does.
+    let catBadge = allViews(content).first {
+      typeName($0) == "CategoryBadgeView" && !$0.isHiddenOrHasHiddenAncestor
+        && ($0.accessibilityLabel() ?? "").contains("Show this category")
+    }
     let actionDetailRow = allViews(content).first {
-      !$0.isHiddenOrHasHiddenAncestor
+      typeName($0) == "PreviewDetailRowView" && !$0.isHiddenOrHasHiddenAncestor
         && $0.accessibilityRole() == .button
         && (($0.accessibilityLabel() ?? "").hasPrefix("Source URL") || ($0.accessibilityLabel() ?? "").hasPrefix("Where"))
     }
-    let detailRowKB = (actionDetailRow?.acceptsFirstResponder ?? false) && (actionDetailRow?.canBecomeKeyView ?? false)
-    record("LibraryPreview", "CategoryBadge & detail row keyboard focus",
-           badgeKB && detailRowKB,
-           "badgeKB=\(badgeKB) detailRowKB=\(detailRowKB)")
+    let inertDetailRow = allViews(content).first {
+      typeName($0) == "PreviewDetailRowView" && !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityRole() == .staticText
+    }
+    let searchBox = allViews(content).first {
+      ($0 as? NSTextField)?.isEditable == true && $0.accessibilityLabel() == "Search clips"
+    }
+    let realFKA = NSApp.isFullKeyboardAccessEnabled
+    if let badge = catBadge, let row = actionDetailRow, let inert = inertDetailRow, let search = searchBox {
+      var eligible = true, walked = true, double = true
+      var eligibleDetail: [String] = [], walkDetail: [String] = []
+      for on in [false, true] {
+        let outcome = withFullKeyboardAccess(on) { () -> (Bool, Bool, String, String) in
+          let effective = NSApp.isFullKeyboardAccessEnabled
+          window.recalculateKeyViewLoop()
+          let can = (badge.canBecomeKeyView, row.canBecomeKeyView, inert.canBecomeKeyView)
+          let accepts = (badge.acceptsFirstResponder, row.acceptsFirstResponder, inert.acceptsFirstResponder)
+          let fwd = tabWalk(window, from: search, forward: true)
+          let back = tabWalk(window, from: search, forward: false)
+          func has(_ walk: (views: [NSView], looped: Bool), _ v: NSView) -> Bool { walk.views.contains { $0 === v } }
+          let sameStops = Set(fwd.views.map(ObjectIdentifier.init)) == Set(back.views.map(ObjectIdentifier.init))
+          let okEligible = effective == on && can.0 == on && can.1 == on && !can.2
+            && accepts.0 && accepts.1 && !accepts.2
+          let okWalk = fwd.looped && back.looped
+            && has(fwd, badge) == on && has(fwd, row) == on && has(back, badge) == on && has(back, row) == on
+            && !has(fwd, inert) && !has(back, inert)
+          return (okEligible, okWalk,
+                  "fka=\(on) effective=\(effective) badge=\(can.0) row=\(can.1) inert=\(can.2) "
+                    + "accepts=\(accepts.0)/\(accepts.1)/\(accepts.2)",
+                  "fka=\(on) tab=\(fwd.views.count)\(fwd.looped ? "" : "!loop") badge=\(has(fwd, badge)) row=\(has(fwd, row)) "
+                    + "inert=\(has(fwd, inert)) shiftTab=\(back.views.count)\(back.looped ? "" : "!loop") "
+                    + "badge=\(has(back, badge)) row=\(has(back, row)) inert=\(has(back, inert)) sameStops=\(sameStops)")
+        }
+        guard let outcome else { double = false; eligible = false; walked = false; break }
+        eligible = eligible && outcome.0
+        walked = walked && outcome.1
+        eligibleDetail.append(outcome.2)
+        walkDetail.append(outcome.3)
+      }
+      let restored = NSApp.isFullKeyboardAccessEnabled == realFKA
+      record("LibraryPreview", "FKA stand-in is process-local, effective and restored", double && restored,
+             "getterFound=\(double) restored=\(restored)")
+      record("LibraryPreview", "Badge and detail rows are Tab stops only when actionable and FKA is on", eligible,
+             eligibleDetail.joined(separator: "; "))
+      record("LibraryPreview", "Tab and Shift-Tab reach the actionable badge and detail row only with FKA on", walked,
+             walkDetail.joined(separator: "; "))
+    } else {
+      let missing = [("badge", catBadge), ("actionableRow", actionDetailRow), ("inertRow", inertDetailRow), ("search", searchBox)]
+        .filter { $0.1 == nil }.map(\.0)
+      record("LibraryPreview", "FKA stand-in is process-local, effective and restored", false,
+             "setup: missing \(missing.joined(separator: ","))")
+      record("LibraryPreview", "Badge and detail rows are Tab stops only when actionable and FKA is on", false,
+             "setup: missing \(missing.joined(separator: ","))")
+      record("LibraryPreview", "Tab and Shift-Tab reach the actionable badge and detail row only with FKA on", false,
+             "setup: missing \(missing.joined(separator: ","))")
+    }
 
     // Preview spinner label & decorative brand marks
     let spinners = allViews(content).compactMap { $0 as? NSProgressIndicator }
@@ -1729,6 +1869,36 @@ enum AccessibilityAuditAppProbe {
     record("LibraryPreview", "Visual-to-AX subview order",
            pathBeforeDetails && actionsOrdered,
            "pathBeforeDetails=\(pathBeforeDetails) actionButtonsLR=\(actionsOrdered)")
+
+    // Keyboard activation is unchanged: with FKA on, Tab reaches the badge (looked up again, so
+    // the live instance) and Space on it shows its category. The detail row's action reveals a
+    // file in Finder or opens a page, so it is never pressed here.
+    let freshBadge = allViews(content).first {
+      typeName($0) == "CategoryBadgeView" && !$0.isHiddenOrHasHiddenAncestor
+        && ($0.accessibilityLabel() ?? "").contains("Show this category")
+    }
+    let scopeBefore = model.scope
+    var badgeFocused = false
+    if let badge = freshBadge, let search = searchBox {
+      badgeFocused = withFullKeyboardAccess(true) { () -> Bool in
+        guard window.makeFirstResponder(search) else { return false }
+        for _ in 0..<150 {
+          tabStep(window, forward: true)
+          if focusedView(window) === badge { break }
+          if focusedView(window) === search { return false }
+        }
+        guard window.firstResponder === badge else { return false }
+        sendKey(window, code: 49, chars: " ")
+        return true
+      } ?? false
+    }
+    let activated = badgeFocused ? await eventually { model.scope != scopeBefore } : false
+    record("LibraryPreview", "Space on the badge reached by Tab (FKA on) shows its category",
+           freshBadge != nil && badgeFocused && activated,
+           "badgeFound=\(freshBadge != nil) focusedByTab=\(badgeFocused) scopeChanged=\(activated)")
+    model.selectScope(.all)
+    _ = await eventually { model.scope == .all && model.items.count >= 6 }
+    await settle(window, passes: 2)
 
     // 6d. Sidebar: disclosure triangle RTL & arrow navigation
     let disclosure = allViews(content).compactMap { $0 as? SidebarSectionButton }.first
@@ -1798,11 +1968,149 @@ enum AccessibilityAuditAppProbe {
     record("LibrarySettings", "Embedded section bar role & focus", barOK,
            barOK ? "tabGroup focusable" : "missing or non-focusable tabGroup")
 
-    // 6h. Escape closes Library window
-    sendKey(window, code: 53, chars: "\u{1b}")
-    await settle(window, passes: 3)
-    record("Library", "Escape closes window", library.activeWindow == nil || !(window.isVisible),
-           "activeWindowNil=\(library.activeWindow == nil) visible=\(window.isVisible)")
+    // 6h. Escape keeps the Library open, as on main (issue 332 keeps behavior; T140). Each case
+    // focuses a real start responder, proves a key sent the same way reaches it (an arrow that
+    // visibly moves something), then sends Escape as an in-process key event and compares the
+    // active window's identity and its close notifications. A non-empty search still clears.
+    // A missing target or an input with no effect fails the case as a setup failure.
+    await auditLibraryEscape(library: library, store: store, settings: settings)
+  }
+
+  static func auditLibraryEscape(library: LibraryWindow, store: ClipStore, settings: AppSettings) async {
+    FileHandle.standardError.write(Data(("NOTE | LibraryEscape | offscreen: no window becomes key (the guard makes makeKeyWindow a no-op); "
+      + "keys go to window.sendEvent or the field editor in-process, not through NSApp's event dispatch, so app-level "
+      + "monitors (the shortcut recorder) and a real keypress are not exercised\n").utf8))
+    let closes = CloseLog()
+    defer { closes.stop() }
+
+    /// The Library open in its current window, reopened if a case closed it (a red run).
+    func current() async -> (window: NSWindow, content: NSView, model: LibraryViewModel)? {
+      if library.activeWindow == nil {
+        library.show(store: store, settings: settings, onCopy: { _, _, _ in }, onStoreMutated: {}, onOpenSettings: {})
+        guard let w = library.activeWindow, let m = library.activeModel else { return nil }
+        w.setFrameOrigin(NSPoint(x: -5000, y: -5000))
+        w.setContentSize(NSSize(width: 1340, height: 820))
+        guard await eventually(.seconds(3), { m.items.count >= 6 }) else { return nil }
+        await settle(w)
+      }
+      guard let w = library.activeWindow, let c = w.contentView, let m = library.activeModel else { return nil }
+      return (w, c, m)
+    }
+    func sectionBar(_ content: NSView) -> NSView? {
+      allViews(content).first {
+        $0.accessibilityRole() == .tabGroup && $0.accessibilityLabel() == "Settings sections" && !$0.isHiddenOrHasHiddenAncestor
+      }
+    }
+    func escapeCase(_ check: String, prepare: (NSWindow, NSView, LibraryViewModel) async -> (exercised: Bool, detail: String)?) async {
+      guard let lib = await current() else {
+        record("LibraryEscape", check, false, "setup: the Library could not be (re)opened")
+        return
+      }
+      guard let prepared = await prepare(lib.window, lib.content, lib.model) else {
+        record("LibraryEscape", check, false, "setup: start target missing or would not take focus")
+        return
+      }
+      let start = responderKind(lib.window.firstResponder)
+      guard prepared.exercised else {
+        record("LibraryEscape", check, false, "setup: start=\(start) a key sent the same way had no effect (\(prepared.detail))")
+        return
+      }
+      let before = closes.count(lib.window)
+      sendKey(lib.window, code: 53, chars: "\u{1b}")
+      await settle(lib.window, passes: 3)
+      let same = library.activeWindow === lib.window
+      let closed = closes.count(lib.window) - before
+      record("LibraryEscape", check, same && closed == 0,
+             "start=\(start) \(prepared.detail) sameWindow=\(same) closeNotifications=\(closed)")
+    }
+
+    // Embedded Settings: the section bar. Right arrow moves to the next section, Left comes back.
+    await escapeCase("Escape on the embedded Settings section bar keeps the Library open") { window, content, model in
+      OrbitSettingsViewController.lastSelectedTab = .general
+      model.openSettingsSection()
+      _ = await eventually { sectionBar(content) != nil }
+      await settle(window, passes: 3)
+      guard let bar = sectionBar(content), window.makeFirstResponder(bar), window.firstResponder === bar else { return nil }
+      let before = OrbitSettingsViewController.lastSelectedTab
+      sendKey(window, code: 124, chars: "\u{F703}")
+      await settle(window, passes: 3)
+      let moved = OrbitSettingsViewController.lastSelectedTab != before
+      guard let barAgain = sectionBar(content), window.makeFirstResponder(barAgain) else { return nil }
+      sendKey(window, code: 123, chars: "\u{F702}")
+      await settle(window, passes: 3)
+      let back = OrbitSettingsViewController.lastSelectedTab == before
+      guard let barFinal = sectionBar(content), window.makeFirstResponder(barFinal), window.firstResponder === barFinal else { return nil }
+      return (moved && back, "rightArrowMoved=\(moved) leftArrowRestored=\(back)")
+    }
+
+    // The feed. Down arrow moves the selection.
+    await escapeCase("Escape in the feed keeps the Library open") { window, content, model in
+      model.selectSection(.library)
+      _ = await eventually { model.activeSection == .library && model.items.count >= 6 }
+      await settle(window, passes: 3)
+      guard let feed = allViews(content).compactMap({ $0 as? NSTableView }).first(where: {
+        typeName($0) == "LibraryFeedTableView" && !$0.isHiddenOrHasHiddenAncestor && $0.numberOfRows > 1
+      }), window.makeFirstResponder(feed), window.firstResponder === feed else { return nil }
+      if model.selectedID == nil, let first = model.items.first { model.selectItem(first) }
+      let before = model.selectedID
+      sendKey(window, code: 125, chars: "\u{F701}")
+      let moved = await eventually { model.selectedID != before }
+      guard window.firstResponder === feed else { return nil }
+      return (moved, "downArrowMovedSelection=\(moved)")
+    }
+
+    // The search field, through its field editor's command (what Escape is bound to).
+    for nonEmpty in [true, false] {
+      let check = nonEmpty
+        ? "Escape in a non-empty search clears it and keeps the Library open"
+        : "Escape in an empty search keeps the Library open"
+      guard let lib = await current() else {
+        record("LibraryEscape", check, false, "setup: the Library could not be (re)opened")
+        continue
+      }
+      let (window, content, model) = lib
+      guard let search = allViews(content).first(where: {
+        ($0 as? NSTextField)?.isEditable == true && $0.accessibilityLabel() == "Search clips"
+      }) as? NSTextField, window.makeFirstResponder(search),
+        let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, editor.delegate === search
+      else {
+        record("LibraryEscape", check, false, "setup: search field or its field editor missing")
+        continue
+      }
+      var typed = true
+      if nonEmpty {
+        editor.insertText("zz", replacementRange: NSRange(location: NSNotFound, length: 0))
+        typed = await eventually { model.query == "zz" && search.stringValue == "zz" }
+      } else {
+        typed = search.stringValue.isEmpty && model.query.isEmpty
+      }
+      guard typed else {
+        record("LibraryEscape", check, false,
+               "setup: start=\(responderKind(editor)) query not as prepared (field=\(search.stringValue.count) chars)")
+        continue
+      }
+      let startKind = responderKind(editor)
+      let before = closes.count(window)
+      editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+      await settle(window, passes: 3)
+      let cleared = await eventually { search.stringValue.isEmpty && model.query.isEmpty }
+      let same = library.activeWindow === window
+      let closed = closes.count(window) - before
+      record("LibraryEscape", check, cleared && same && closed == 0,
+             "start=\(startKind) typed=\(nonEmpty) cleared=\(cleared) sameWindow=\(same) closeNotifications=\(closed)")
+    }
+
+    // Positive control: an explicit close is seen by the same observer.
+    guard let lib = await current() else {
+      record("LibraryEscape", "Positive control: an explicit close is observed", false, "setup: the Library could not be (re)opened")
+      return
+    }
+    let before = closes.count(lib.window)
+    lib.window.close()
+    let closed = closes.count(lib.window) - before
+    record("LibraryEscape", "Positive control: an explicit close is observed",
+           closed == 1 && library.activeWindow == nil,
+           "closeNotifications=\(closed) activeWindowNil=\(library.activeWindow == nil)")
   }
 
   // MARK: - 7. Standalone Settings Window (all 5 sections)
@@ -1974,11 +2282,62 @@ enum AccessibilityAuditAppProbe {
     record("SettingsWindow", "Disambiguated Export & Filter buttons", exportDisambiguated && filterDisambiguated,
            "exportUnique=\(exportDisambiguated) filterUnique=\(filterDisambiguated)")
 
-    // Escape closes standalone SettingsWindow (verified via windowWillClose clearing sw.window)
-    window.cancelOperation(nil)
-    await settle(window, passes: 2)
-    record("SettingsWindow", "Escape closes window", sw.window == nil,
-           sw.window == nil ? "closed on Escape (cancelOperation)" : "window stayed open on Escape")
+    // Escape keeps the standalone Settings window open, as on main (issue 332; T140). Start on the
+    // Appearance section's Hover preview group: Right arrow changes its choice and Left restores it,
+    // which proves keys sent this way reach it. Then an in-process Escape, compared by the
+    // window's identity and its close notifications. An explicit close is the positive control.
+    let closes = CloseLog()
+    defer { closes.stop() }
+    func hoverPicker() -> NSView? {
+      guard let root = sw.window?.contentView else { return nil }
+      return allViews(root).first {
+        $0.accessibilityRole() == .radioGroup && $0.accessibilityLabel() == "Hover preview" && !$0.isHiddenOrHasHiddenAncestor
+      }
+    }
+    (window.contentViewController as? OrbitSettingsViewController)?.select(.appearance)
+    await settle(window, passes: 4)
+    var escapeOK = false
+    var escapeDetail = "setup: Hover preview group missing or would not take focus"
+    if let picker = hoverPicker(), window.makeFirstResponder(picker), window.firstResponder === picker {
+      let before = picker.accessibilityValue() as? String
+      sendKey(window, code: 124, chars: "\u{F703}")
+      await settle(window, passes: 3)
+      let changed = (hoverPicker()?.accessibilityValue() as? String) != before
+      if let again = hoverPicker(), window.makeFirstResponder(again) { sendKey(window, code: 123, chars: "\u{F702}") }
+      await settle(window, passes: 3)
+      let restored = (hoverPicker()?.accessibilityValue() as? String) == before
+      if let start = hoverPicker(), window.makeFirstResponder(start), window.firstResponder === start, changed, restored {
+        let startKind = responderKind(window.firstResponder)
+        let count = closes.count(window)
+        sendKey(window, code: 53, chars: "\u{1b}")
+        await settle(window, passes: 3)
+        let same = sw.window === window
+        let closed = closes.count(window) - count
+        escapeOK = same && closed == 0
+        escapeDetail = "start=\(startKind) rightArrowChanged=\(changed) leftArrowRestored=\(restored) "
+          + "sameWindow=\(same) closeNotifications=\(closed)"
+      } else {
+        escapeDetail = "setup: a key sent the same way had no effect (changed=\(changed) restored=\(restored))"
+      }
+    }
+    record("SettingsWindow", "Escape on the Hover preview group keeps the window open", escapeOK, escapeDetail)
+
+    // Independent of the Escape result: a window a red run closed is prepared again first.
+    let reopened = sw.window == nil
+    if reopened {
+      sw.prepareWindow(settings: settings)
+      sw.window?.setFrameOrigin(NSPoint(x: -5000, y: -5000))
+    }
+    if let open = sw.window {
+      let count = closes.count(open)
+      open.close()
+      let closed = closes.count(open) - count
+      record("SettingsWindow", "Positive control: an explicit close is observed", closed == 1 && sw.window == nil,
+             "closeNotifications=\(closed) windowNil=\(sw.window == nil) reopenedFirst=\(reopened)")
+    } else {
+      record("SettingsWindow", "Positive control: an explicit close is observed", false,
+             "setup: the window could not be prepared again")
+    }
   }
 
   // MARK: - 8. Status Menu & Context Menu
