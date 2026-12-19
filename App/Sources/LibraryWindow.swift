@@ -482,6 +482,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
 
   /// Set only by the app delegate under `-OrbitBenchHooks YES -OrbitBenchOffscreen YES`.
   nonisolated(unsafe) static var benchOffscreen = false
+  /// Probes only: when set, a feed row's More action reports its clip here instead of showing a menu.
+  nonisolated(unsafe) static var probeMoreMenu: ((ItemID) -> Void)?
 
   func refreshIfOpen() {
     guard window != nil else { return }
@@ -3442,6 +3444,72 @@ struct LibraryRowLayout {
   let band: NSRect?
 }
 
+/// The VoiceOver stop for one Library feed clip: metadata label (no clip content), preview title
+/// as value, Copy as press and More as a custom action. AppKit's own row element resolves its row
+/// index again when used, so these actions cannot live on the reused cell view: a held element
+/// would reach whichever clip later took that row. A new element is made on every configure,
+/// and one held from before a reload, filter or reuse answers nothing and does nothing.
+@MainActor
+private final class FeedClipElement: NSAccessibilityElement {
+  let itemID: ItemID
+  private weak var cell: FeedClipCellView?
+  private let kind: String
+
+  init(itemID: ItemID, kind: String, cell: FeedClipCellView) {
+    self.itemID = itemID
+    self.kind = kind
+    self.cell = cell
+    super.init()
+    setAccessibilityRole(.cell)
+  }
+
+  private var current: FeedClipCellView? {
+    guard let cell, cell.isCurrent(target: ObjectIdentifier(self), itemID: itemID) else { return nil }
+    return cell
+  }
+
+  override func accessibilityParent() -> Any? { cell }
+  override func accessibilityFrame() -> NSRect {
+    guard let cell, let window = cell.window else { return .zero }
+    return window.convertToScreen(cell.convert(cell.bounds, to: nil))
+  }
+  override func accessibilityLabel() -> String? { current?.accessibilitySummary }
+  override func accessibilityValue() -> Any? { current?.accessibilityContentValue }
+  override func isAccessibilitySelected() -> Bool { current?.isSelectedRow ?? false }
+  override func accessibilityPerformPress() -> Bool { current?.performCopy() ?? false }
+  override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
+    let target = ObjectIdentifier(self)
+    let id = itemID
+    return [
+      NSAccessibilityCustomAction(name: "Copy \(kind)") { [weak cell] in
+        guard let cell, cell.isCurrent(target: target, itemID: id) else { return false }
+        return cell.performCopy()
+      },
+      NSAccessibilityCustomAction(name: "More actions for \(kind)") { [weak cell] in
+        guard let cell, cell.isCurrent(target: target, itemID: id) else { return false }
+        return cell.performMore()
+      },
+    ]
+  }
+
+  // Older AX clients ask through the attribute API; answer it the same way.
+  override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+    switch attribute {
+    case .role: accessibilityRole()?.rawValue
+    case .description: accessibilityLabel()
+    case .value: accessibilityValue()
+    case .selected: isAccessibilitySelected()
+    case .parent: accessibilityParent()
+    case .enabled: true
+    default: super.accessibilityAttributeValue(attribute)
+    }
+  }
+  override func accessibilityActionNames() -> [NSAccessibility.Action] { [.press] }
+  override func accessibilityPerformAction(_ action: NSAccessibility.Action) {
+    if action == .press { _ = accessibilityPerformPress() }
+  }
+}
+
 private final class FeedClipCellView: NSTableCellView {
   private let rowHighlight = RowSelectionView()
   private let categoryIcon = NSImageView()
@@ -3471,11 +3539,11 @@ private final class FeedClipCellView: NSTableCellView {
   private var isImageItem = false
   private var hasAppIcon = false
   private var isPinnedItem = false
-  private var isSelectedRow = false
+  fileprivate private(set) var isSelectedRow = false
   private var isHoveredRow = false
   private var lastCategorySymbol: String?
-  private var accessibilitySummary = ""
-  private var accessibilityContentValue = ""
+  fileprivate private(set) var accessibilitySummary = ""
+  fileprivate private(set) var accessibilityContentValue = ""
 
   /// Copies the clip, then calls back if something was copied.
   var onCopy: ((@escaping @MainActor () -> Void) -> Void)?
@@ -3548,30 +3616,36 @@ private final class FeedClipCellView: NSTableCellView {
 
   required init?(coder: NSCoder) { nil }
 
-  // One VoiceOver stop per clip: metadata label (no clip content), preview title as value,
-  // and Copy / More actions via press and custom accessibility actions.
-  override func isAccessibilityElement() -> Bool { true }
-  override func accessibilityRole() -> NSAccessibility.Role? { .cell }
-  override func accessibilityLabel() -> String? { accessibilitySummary }
-  override func accessibilityValue() -> Any? { accessibilityContentValue }
-  override func isAccessibilitySelected() -> Bool { isSelectedRow }
-  override func accessibilityPerformPress() -> Bool {
+  // The clip's VoiceOver stop is `clipElement` (see `FeedClipElement`); the cell view itself is
+  // not an element, so AppKit's row element exposes the clip element as its child.
+  override func isAccessibilityElement() -> Bool { false }
+  override func accessibilityChildren() -> [Any]? {
+    guard let clipElement else { return super.accessibilityChildren() }
+    return (super.accessibilityChildren() ?? []) + [clipElement]
+  }
+
+  private(set) var clipElement: FeedClipElement?
+
+  override func prepareForReuse() {
+    super.prepareForReuse()
+    clipElement = nil
+  }
+
+  /// Whether `target` is this cell's current clip element and the cell is still on screen with that clip.
+  fileprivate func isCurrent(target: ObjectIdentifier, itemID id: ItemID) -> Bool {
+    clipElement.map(ObjectIdentifier.init) == target && itemID == id && window != nil && superview != nil
+  }
+
+  fileprivate func performCopy() -> Bool {
     guard let onCopy else { return false }
     onCopy { [weak self] in self?.copyBtn.flashSuccess() }
     return true
   }
-  override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
-    let kind = isImageItem ? "image clip" : "text clip"
-    return [
-      NSAccessibilityCustomAction(name: "Copy \(kind)") { [weak self] in
-        self?.accessibilityPerformPress() ?? false
-      },
-      NSAccessibilityCustomAction(name: "More actions for \(kind)") { [weak self] in
-        guard let self, let onMoreMenu = self.onMoreMenu else { return false }
-        onMoreMenu(self.moreBtn)
-        return true
-      },
-    ]
+
+  fileprivate func performMore() -> Bool {
+    guard let onMoreMenu else { return false }
+    onMoreMenu(moreBtn)
+    return true
   }
 
   func configure(
@@ -3591,6 +3665,7 @@ private final class FeedClipCellView: NSTableCellView {
     let kind = isImageItem ? "image clip" : "text clip"
     copyBtn.accessibilityName = "Copy \(kind)"
     moreBtn.accessibilityName = "More actions for \(kind)"
+    clipElement = FeedClipElement(itemID: item.id, kind: kind, cell: self)
     isPinnedItem = item.isPinned
     if isPinnedItem, pinIcon.image == nil {
       pinIcon.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")
@@ -5059,7 +5134,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     for key in ["orbit.enter.opacity", "orbit.enter.transform"] { cell.layer?.removeAnimation(forKey: key) }
     cell.onCopy = { [weak self] copied in self?.model.copy(item, onCopied: copied) }
     cell.onMoreMenu = { [weak self] anchor in
-      guard let self else { return }
+      guard let self, anchor.isDescendant(of: self.feedTable),
+            self.model.items.contains(where: { $0.id == item.id }) else { return }
+      if let probe = LibraryWindow.probeMoreMenu { probe(item.id); return }
       let menu = self.buildMenu(for: item)
       menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 2), in: anchor)
     }

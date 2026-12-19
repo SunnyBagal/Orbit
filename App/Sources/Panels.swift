@@ -269,6 +269,26 @@ final class HistoryCell: NSTableCellView {
 
   var itemID: ItemID?
   private var lazyBadge: PinSlotBadge?
+
+  /// VoiceOver's press target for the clip this cell shows now. AppKit's table cell element
+  /// resolves its row index again at press time, so a press held across a reload would reach
+  /// whichever clip moved into that row. This element is bound to one clip and is replaced on
+  /// every bind, reuse or reload, so a press through an older one does nothing.
+  private(set) var pressTarget: HistoryPressTarget?
+
+  fileprivate func bindPressTarget(_ id: ItemID?, owner: TextListController) {
+    pressTarget = id.map { HistoryPressTarget(itemID: $0, cell: self, owner: owner) }
+  }
+
+  override func prepareForReuse() {
+    super.prepareForReuse()
+    pressTarget = nil
+  }
+
+  override func accessibilityChildren() -> [Any]? {
+    guard let pressTarget else { return super.accessibilityChildren() }
+    return (super.accessibilityChildren() ?? []) + [pressTarget]
+  }
   /// Exposed for tests verifying unpinned rows allocate no `PinSlotBadge` subview.
   var hasAllocatedBadge: Bool { lazyBadge != nil }
 
@@ -312,6 +332,49 @@ final class HistoryCell: NSTableCellView {
         height: fieldHeight
       )
     }
+  }
+}
+
+/// One clip's VoiceOver press target inside a text history row (see `HistoryCell.pressTarget`).
+@MainActor
+final class HistoryPressTarget: NSAccessibilityElement {
+  let itemID: ItemID
+  private weak var cell: HistoryCell?
+  private weak var owner: TextListController?
+
+  fileprivate init(itemID: ItemID, cell: HistoryCell, owner: TextListController) {
+    self.itemID = itemID
+    self.cell = cell
+    self.owner = owner
+    super.init()
+    setAccessibilityRole(.button)
+    setAccessibilityLabel("Use clip")
+  }
+
+  override func accessibilityParent() -> Any? { cell }
+  override func accessibilityFrame() -> NSRect {
+    guard let cell, let window = cell.window else { return .zero }
+    return window.convertToScreen(cell.convert(cell.bounds, to: nil))
+  }
+
+  // Older AX clients ask through the attribute API; answer it the same way.
+  override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+    switch attribute {
+    case .role: accessibilityRole()?.rawValue
+    case .description: accessibilityLabel()
+    case .parent: accessibilityParent()
+    case .enabled: true
+    default: super.accessibilityAttributeValue(attribute)
+    }
+  }
+  override func accessibilityActionNames() -> [NSAccessibility.Action] { [.press] }
+  override func accessibilityPerformAction(_ action: NSAccessibility.Action) {
+    if action == .press { _ = accessibilityPerformPress() }
+  }
+
+  override func accessibilityPerformPress() -> Bool {
+    guard let cell, let owner, cell.pressTarget === self, cell.itemID == itemID else { return false }
+    return owner.activateFromAccessibility(cell, itemID: itemID)
   }
 }
 
@@ -640,12 +703,24 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     table.reloadData(forRowIndexes: IndexSet(integersIn: visible), columnIndexes: IndexSet(integer: 0))
   }
 
+  /// Mouse only: a real item captured on mouseDown and a valid clicked row. A bare action (a
+  /// click on blank space or a heading) never activates. VoiceOver uses `HistoryPressTarget`.
   @objc private func clicked() {
-    if table.clickedRow >= 0, let pressed = table.pressedItem {
-      onActivate?(pressed.id, pressed.flags)
-    } else if let selectedID {
-      onActivate?(selectedID, [])
-    }
+    guard table.clickedRow >= 0, let pressed = table.pressedItem else { return }
+    onActivate?(pressed.id, pressed.flags)
+  }
+
+  /// VoiceOver press from a cell's current `HistoryPressTarget`: activates that clip once, only
+  /// while the cell still shows it in the current table (not a heading or a replaced table's cell).
+  fileprivate func activateFromAccessibility(_ cell: HistoryCell, itemID id: ItemID) -> Bool {
+    guard cell.itemID == id, cell.isDescendant(of: table) else { return false }
+    let row = table.row(for: cell)
+    guard (0..<rowCount).contains(row), !isHeading(row) else { return false }
+    let current: ItemID?
+    if let searchRows { current = searchRows[row].match?.id } else { current = history.itemID(at: row) }
+    guard current == id else { return false }
+    onActivate?(id, [])
+    return true
   }
 
   /// The selected item now. A waiting Return reads it when it runs, not when it was pressed.
@@ -689,6 +764,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
       return cell
     }()
     cell.itemID = item.id
+    cell.bindPressTarget(item.id, owner: self)
     cell.showBadge(item.id.flatMap(slots.badge(for:)))
     cell.textField?.font = .systemFont(ofSize: 13, weight: item.id == nil ? .semibold : .medium)
     // One line: collapse CR, LF, and tabs so rows stay fixed-height.
