@@ -5132,7 +5132,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       hovered: hoveredRowIndex == row
     )
     for key in ["orbit.enter.opacity", "orbit.enter.transform"] { cell.layer?.removeAnimation(forKey: key) }
-    cell.onCopy = { [weak self] copied in self?.model.copy(item, onCopied: copied) }
+    cell.onCopy = { [weak self, weak cell] copied in
+      guard let self, let cell, cell.isDescendant(of: self.feedTable), cell.itemID == item.id else { return }
+      self.model.copy(item, onCopied: copied)
+    }
     cell.onMoreMenu = { [weak self] anchor in
       guard let self, anchor.isDescendant(of: self.feedTable),
             self.model.items.contains(where: { $0.id == item.id }) else { return }
