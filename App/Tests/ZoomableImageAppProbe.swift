@@ -15,7 +15,7 @@ enum ZoomableImageAppProbe {
     let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-    context.setFillColor(NSColor.systemBlue.cgColor)
+    context.setFillColor(NSColor.windowBackgroundColor.cgColor)
     context.fill(CGRect(x: 0, y: 0, width: width, height: height))
     return context.makeImage()!
   }

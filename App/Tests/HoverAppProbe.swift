@@ -113,8 +113,8 @@ enum HoverAppProbe {
     try await Task.sleep(for: .milliseconds(110))
     try require(closed == 1, "The old hover timer closed the keyboard panels")
 
-    let panel = OrbitPanel.make(frame: geometry.rightPanelRect, color: .black, grain: 0, edge: .right)
-    let leftPanel = OrbitPanel.make(frame: geometry.leftPanelRect, color: .black, grain: 0, edge: .left)
+    let panel = OrbitPanel.make(frame: geometry.rightPanelRect, background: .defaultStyle, union: geometry.panelsRect, edge: .right)
+    let leftPanel = OrbitPanel.make(frame: geometry.leftPanelRect, background: .defaultStyle, union: geometry.panelsRect, edge: .left)
     try verifySeam(left: leftPanel, right: panel)
     let tracker = OrbitPanel.trackingWindow(frame: geometry.notchRect)
     for window in [panel, leftPanel, tracker] {

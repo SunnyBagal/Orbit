@@ -71,7 +71,7 @@ enum PreviewPerfAppProbe {
 
     guard let screen = NSScreen.main else { throw Failure(description: "No screen") }
     let geometry = NotchGeometry(screen: screen)
-    let textPanel = OrbitPanel.make(frame: geometry.rightPanelRect, color: .systemBlue, grain: 0, edge: .right)
+    let textPanel = OrbitPanel.make(frame: geometry.rightPanelRect, background: .defaultStyle, union: geometry.panelsRect, edge: .right)
     textPanel.orderFrontRegardless()
     defer { textPanel.orderOut(nil) }
     let pixels = NSSize(width: 380 * 2, height: geometry.rightPanelRect.height * 2)
@@ -168,8 +168,8 @@ enum PreviewPerfAppProbe {
         context: CaptureContext(now: Date(timeIntervalSince1970: 5_000 + Double(index))))
     }
     try await store.drainBackgroundWork()
-    let left = OrbitPanel.make(frame: geometry.leftPanelRect, color: .systemRed, grain: 9, edge: .left)
-    let right = OrbitPanel.make(frame: geometry.rightPanelRect, color: .systemBlue, grain: 13, edge: .right)
+    let left = OrbitPanel.make(frame: geometry.leftPanelRect, background: .defaultStyle, union: geometry.panelsRect, edge: .left)
+    let right = OrbitPanel.make(frame: geometry.rightPanelRect, background: .defaultStyle, union: geometry.panelsRect, edge: .right)
     defer {
       left.orderOut(nil)
       right.orderOut(nil)

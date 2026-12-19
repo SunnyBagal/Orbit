@@ -70,8 +70,8 @@ enum MemoryRetentionAppProbe {
     var results: [(name: String, mib: Double, budget: Double)] = []
 
     // 1. Panels: open, fill, scroll both, close (as OrbitApp.close does).
-    let left = OrbitPanel.make(frame: geometry.leftPanelRect, color: .systemRed, grain: 9, edge: .left)
-    let right = OrbitPanel.make(frame: geometry.rightPanelRect, color: .systemBlue, grain: 13, edge: .right)
+    let left = OrbitPanel.make(frame: geometry.leftPanelRect, background: .defaultStyle, union: geometry.panelsRect, edge: .left)
+    let right = OrbitPanel.make(frame: geometry.rightPanelRect, background: .defaultStyle, union: geometry.panelsRect, edge: .right)
     for panel in [left, right] { panel.alphaValue = 0.02 }
     let grid = ImageGridController(store: store, thumbnailEvictionDelay: 0.1)
     grid.scrollView.frame = left.contentView!.bounds

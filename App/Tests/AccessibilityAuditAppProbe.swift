@@ -436,7 +436,8 @@ enum AccessibilityAuditAppProbe {
   // MARK: - 1. Text Panel
 
   static func auditTextPanel(store: ClipStore) {
-    let panel = OrbitPanel.make(frame: NSRect(x: -5000, y: -5000, width: 440, height: 420), color: .windowBackgroundColor, grain: 0, edge: .right)
+    let auditPanelFrame = NSRect(x: -5000, y: -5000, width: 440, height: 420)
+    let panel = OrbitPanel.make(frame: auditPanelFrame, background: .defaultStyle, union: auditPanelFrame, edge: .right)
     panel.setAccessibilityLabel("Orbit Text History")
     let controller = TextListController(store: store)
     var activations: [(id: ItemID, flags: NSEvent.ModifierFlags)] = []
@@ -611,7 +612,8 @@ enum AccessibilityAuditAppProbe {
         ids.append(id)
       }
     }
-    let panel = OrbitPanel.make(frame: NSRect(x: -5000, y: -5000, width: 440, height: 420), color: .windowBackgroundColor, grain: 0, edge: .right)
+    let auditPanelFrame = NSRect(x: -5000, y: -5000, width: 440, height: 420)
+    let panel = OrbitPanel.make(frame: auditPanelFrame, background: .defaultStyle, union: auditPanelFrame, edge: .right)
     let controller = TextListController(store: store)
     controller.scrollView.frame = panel.contentView!.bounds
     panel.contentView!.addSubview(controller.scrollView)
@@ -1615,7 +1617,8 @@ enum AccessibilityAuditAppProbe {
   /// Runs last: synthetic mouse events through the offscreen panel. AppKit's tracking loop
   /// leaves state behind that can end the process early, so nothing else runs after it.
   static func auditTextPanelMouse(store: ClipStore) {
-    let panel = OrbitPanel.make(frame: NSRect(x: -5000, y: -5000, width: 440, height: 420), color: .windowBackgroundColor, grain: 0, edge: .right)
+    let auditPanelFrame = NSRect(x: -5000, y: -5000, width: 440, height: 420)
+    let panel = OrbitPanel.make(frame: auditPanelFrame, background: .defaultStyle, union: auditPanelFrame, edge: .right)
     let controller = TextListController(store: store)
     var activations: [(id: ItemID, flags: NSEvent.ModifierFlags)] = []
     controller.onActivate = { id, flags in activations.append((id, flags)) }
@@ -1678,7 +1681,8 @@ enum AccessibilityAuditAppProbe {
   // MARK: - 2. Image Panel
 
   static func auditImagePanel(store: ClipStore, imageIDs: [ItemID]) {
-    let panel = OrbitPanel.make(frame: NSRect(x: -5000, y: -5000, width: 440, height: 420), color: .windowBackgroundColor, grain: 0, edge: .left)
+    let auditPanelFrame = NSRect(x: -5000, y: -5000, width: 440, height: 420)
+    let panel = OrbitPanel.make(frame: auditPanelFrame, background: .defaultStyle, union: auditPanelFrame, edge: .left)
     panel.setAccessibilityLabel("Orbit Image History")
     let grid = ImageGridController(store: store, thumbnailEvictionDelay: 60)
     var activated: ItemID?
@@ -1749,7 +1753,8 @@ enum AccessibilityAuditAppProbe {
     guard let folder = try? makeTemporaryStoreDirectory("a11y-stale-image"),
           let store = try? ClipStore(directory: folder) else { return nil }
     for i in 0..<count { addImage(store, i) }
-    let panel = OrbitPanel.make(frame: NSRect(x: -5000, y: -5000, width: 440, height: 420), color: .windowBackgroundColor, grain: 0, edge: .left)
+    let auditPanelFrame = NSRect(x: -5000, y: -5000, width: 440, height: 420)
+    let panel = OrbitPanel.make(frame: auditPanelFrame, background: .defaultStyle, union: auditPanelFrame, edge: .left)
     let grid = ImageGridController(store: store, thumbnailEvictionDelay: 60)
     grid.scrollView.frame = panel.contentView!.bounds
     panel.contentView!.addSubview(grid.scrollView)

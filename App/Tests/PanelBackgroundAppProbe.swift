@@ -46,8 +46,8 @@ enum PanelBackgroundAppProbe {
   static func verify() async throws {
     let geometry = NotchGeometry(screenFrame: NSRect(x: -1200, y: 0, width: 1200, height: 900),
                                  menuBarHeight: 32, notchWidth: 200)
-    let left = OrbitPanel.make(frame: geometry.leftPanelRect, background: .redBlue, union: geometry.panelsRect, edge: .left)
-    let right = OrbitPanel.make(frame: geometry.rightPanelRect, background: .redBlue, union: geometry.panelsRect, edge: .right)
+    let left = OrbitPanel.make(frame: geometry.leftPanelRect, background: .defaultStyle, union: geometry.panelsRect, edge: .left)
+    let right = OrbitPanel.make(frame: geometry.rightPanelRect, background: .defaultStyle, union: geometry.panelsRect, edge: .right)
     defer { left.orderOut(nil); right.orderOut(nil) }
     let retained = NSTextField(labelWithString: "Synthetic child")
     right.contentView?.addSubview(retained)
