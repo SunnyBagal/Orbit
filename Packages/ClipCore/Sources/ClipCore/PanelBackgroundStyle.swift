@@ -1,150 +1,49 @@
 import Foundation
 
-/// Static panel backdrops sampled in the normalized coordinate space of the *pair*.
+/// The panels' background: one flat color for the whole notch shape, menu-bar strip included.
+/// The stored identifiers are older than these colors and never change, so a saved pick always
+/// names a style that still exists.
 public enum PanelBackgroundStyle: String, CaseIterable, Sendable {
-  case redBlue = "red-blue"
   case slate
   case orbit
   case aurora
+  case redBlue = "red-blue"
 
   public static let defaultsKey = "OrbitPanelBackground"
   /// Used whenever the user never picked a background (no stored value, or an unknown one).
-  /// An explicit pick, `red-blue` included, is stored and always wins.
   public static let defaultStyle: Self = .slate
+
   public var title: String {
     switch self {
-    case .redBlue: "Blue / Crimson"
     case .slate: "Notch Black"
-    case .orbit: "Orbit Graphite"
-    case .aurora: "Notch Aurora"
+    case .orbit: "Graphite"
+    case .aurora: "Soft Gray"
+    case .redBlue: "Midnight Blue"
     }
   }
 
-  public struct Stop: Equatable, Sendable {
-    public let position: Double
-    public let color: SRGBColor
-  }
-  public struct Glow: Equatable, Sendable {
-    public let x: Double
-    public let y: Double
-    public let radiusX: Double
-    public let radiusY: Double
-    public let color: SRGBColor
-  }
-  public var stops: [Stop] {
+  public var color: SRGBColor {
     switch self {
-    case .redBlue:
-      [.init(position: 0, color: .init(r: 30 / 255, g: 60 / 255, b: 1)),
-       .init(position: 0.48, color: .init(r: 106 / 255, g: 43 / 255, b: 217 / 255)),
-       .init(position: 1, color: .init(r: 224 / 255, g: 25 / 255, b: 58 / 255))]
-    case .slate:
-      // Pure black, so the panels and the hardware notch read as one shape. The stored
-      // identifier stays "slate": it is the default, and saved picks keep working.
-      [.init(position: 0, color: .black), .init(position: 1, color: .black)]
-    case .orbit:
-      [.init(position: 0, color: .init(r: 33 / 255, g: 30 / 255, b: 29 / 255)),
-       .init(position: 1, color: .init(r: 43 / 255, g: 39 / 255, b: 37 / 255))]
-    case .aurora:
-      [.init(position: 0, color: .init(r: 0.025, g: 0.07, b: 0.15)),
-       .init(position: 1, color: .init(r: 0.14, g: 0.055, b: 0.13))]
+    case .slate: .black
+    case .orbit: .init(r: 0x1E / 255, g: 0x1E / 255, b: 0x20 / 255)
+    case .aurora: .init(r: 0x38 / 255, g: 0x38 / 255, b: 0x3B / 255)
+    case .redBlue: .init(r: 0x10 / 255, g: 0x1B / 255, b: 0x38 / 255)
     }
-  }
-  public var glows: [Glow] {
-    switch self {
-    case .redBlue, .slate: []
-    case .orbit:
-      [.init(x: 0.26, y: 0.85, radiusX: 0.60, radiusY: 0.85,
-             color: .init(r: 0.42, g: 0.35, b: 0.29, a: 0.26)),
-       .init(x: 0.51, y: 1.03, radiusX: 0.26, radiusY: 0.55,
-             color: .init(r: 1, g: 0.62, b: 0.23, a: 0.46))]
-    case .aurora:
-      [.init(x: 0.26, y: 0.73, radiusX: 0.65, radiusY: 0.90,
-             color: .init(r: 0.02, g: 0.76, b: 0.82, a: 0.82)),
-       .init(x: 0.76, y: 0.73, radiusX: 0.65, radiusY: 0.90,
-             color: .init(r: 1, g: 0.24, b: 0.35, a: 0.80)),
-       .init(x: 0.50, y: 0.99, radiusX: 0.43, radiusY: 0.90,
-             color: .init(r: 1, g: 0.85, b: 0.64, a: 0.96))]
-    }
-  }
-  /// Contrast belongs to text-bearing surfaces, never to the whole color field.
-  public var ringColor: SRGBColor? {
-    self == .orbit ? .init(r: 0.95, g: 0.74, b: 0.49, a: 0.28) : nil
-  }
-  /// Feathered backing under every row. The vivid fields need it for text contrast; on black
-  /// the rows sit directly on the surface.
-  public var rowScrim: SRGBColor {
-    self == .slate ? .black.withAlpha(0) : PanelBackgroundPalette.rowScrim
-  }
-  /// The row backing while selected, under the accent fill and border.
-  public var selectedRowScrim: SRGBColor {
-    let row = rowScrim
-    guard row.a > 0 else { return row }
-    return .black.withAlpha(1 - (1 - PanelBackgroundPalette.selection.a) * (1 - row.a))
-  }
-  public var grainOpacity: Double {
-    switch self { case .redBlue: 0.24; case .slate: 0; case .orbit: 0.06; case .aurora: 0.15 }
   }
 
-  /// Grid-test model of the same linear/radial layers, including either extreme of grain.
-  public func sample(x: Double, y: Double, grain: Double = 0) -> SRGBColor {
-    let x = min(1, max(0, x))
-    let stops = self.stops
-    var color = stops.last!.color
-    for (a, b) in zip(stops, stops.dropFirst()) where x >= a.position && x <= b.position {
-      let t = (x - a.position) / (b.position - a.position)
-      color = .init(r: a.color.r + (b.color.r - a.color.r) * t,
-                    g: a.color.g + (b.color.g - a.color.g) * t,
-                    b: a.color.b + (b.color.b - a.color.b) * t)
-      break
-    }
-    for glow in glows {
-      let radius = hypot((x - glow.x) / glow.radiusX, (y - glow.y) / glow.radiusY)
-      color = .composite(glow.color.withAlpha(glow.color.a * max(0, 1 - radius)), over: color)
-    }
-    if let ringColor, abs(hypot((x - 0.625) / 0.525, (y - 0.85) / 0.22) - 1) < 0.006 {
-      color = .composite(ringColor, over: color)
-    }
-    return .composite((grain < 0 ? SRGBColor.black : .white).withAlpha(abs(grain) * grainOpacity), over: color)
-  }
+  /// Rows sit directly on the color: every style gives the ink more than 4.5:1 by itself.
+  public var rowScrim: SRGBColor { .black.withAlpha(0) }
+  public var selectedRowScrim: SRGBColor { rowScrim }
 
-  /// Channel-wise bound independent of interpolation, overlap, or sampling density.
-  /// Every glow may contribute its maximum simultaneously; grain is maximally white.
-  public var brightestBound: SRGBColor {
-    var bound = SRGBColor(r: stops.map(\.color.r).max()!, g: stops.map(\.color.g).max()!, b: stops.map(\.color.b).max()!)
-    for glow in glows {
-      let mixed = SRGBColor.composite(glow.color, over: bound)
-      bound = .init(r: max(bound.r, mixed.r), g: max(bound.g, mixed.g), b: max(bound.b, mixed.b))
-    }
-    if let ringColor {
-      let mixed = SRGBColor.composite(ringColor, over: bound)
-      bound = .init(r: max(bound.r, mixed.r), g: max(bound.g, mixed.g), b: max(bound.b, mixed.b))
-    }
-    return .composite(.white.withAlpha(grainOpacity), over: bound)
-  }
-
-  /// Also bound compositing in linear light, independently of the render server's
-  /// working color space. This is deliberately stricter than the sampled model.
-  public var brightestLinearBound: SRGBColor {
-    func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-    func srgb(_ c: Double) -> Double { c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055 }
-    let colors = stops.map(\.color)
-    var r = colors.map { linear($0.r) }.max()!
-    var g = colors.map { linear($0.g) }.max()!
-    var b = colors.map { linear($0.b) }.max()!
-    for c in glows.map(\.color) + (ringColor.map { [$0] } ?? []) {
-      r = max(r, r * (1 - c.a) + linear(c.r) * c.a)
-      g = max(g, g * (1 - c.a) + linear(c.g) * c.a)
-      b = max(b, b * (1 - c.a) + linear(c.b) * c.a)
-    }
-    return .init(r: srgb(r * (1 - grainOpacity) + grainOpacity),
-                 g: srgb(g * (1 - grainOpacity) + grainOpacity),
-                 b: srgb(b * (1 - grainOpacity) + grainOpacity))
-  }
-
+  /// The color at a point of the pair of panels. Flat, so it is the same everywhere; the contrast
+  /// tests sample it as a field.
+  public func sample(x: Double, y: Double, grain: Double = 0) -> SRGBColor { color }
+  public var brightestBound: SRGBColor { color }
+  public var brightestLinearBound: SRGBColor { color }
 }
 
 /// The panel chrome: the Library's Graphite ink and champagne accent on neutral near-black
-/// surfaces that belong on a black panel. Every backdrop shares it. Pin badges retain their
+/// surfaces that belong on a dark panel. Every background shares it. Pin badges retain their
 /// existing black-on-white palette; the Paused badge retains black-on-amber.
 public enum PanelBackgroundPalette {
   /// Graphite ink (`primaryText`, #EEECE7).
@@ -156,16 +55,13 @@ public enum PanelBackgroundPalette {
   public static let secondary = ink.withAlpha(0.74)
   /// Graphite `mutedText`.
   public static let placeholder = ink.withAlpha(0.68)
-  public static let rowScrim = SRGBColor.black.withAlpha(0.35)
-  /// Black, nearly opaque: labels read on every backdrop, and show no plate on a black one.
-  public static let labelScrim = SRGBColor.black.withAlpha(0.96)
+  /// Labels need no plate on a flat dark background.
+  public static let labelScrim = SRGBColor.black.withAlpha(0)
   /// The search field (#1C1C1E).
   public static let search = SRGBColor(r: 0x1C / 255, g: 0x1C / 255, b: 0x1E / 255, a: 0.96)
   public static let imageTile = SRGBColor.black.withAlpha(0.30)
   /// Behind a missing image's icon (#242426).
   public static let imagePlaceholder = SRGBColor(r: 0x24 / 255, g: 0x24 / 255, b: 0x26 / 255, a: 0.96)
-  /// Extra darkening of a selected row's backing on the vivid backdrops.
-  public static let selection = SRGBColor.black.withAlpha(0.30)
   /// The selected row: a neutral fill, like Finder's sidebar.
   public static let selectedFill = SRGBColor(r: 1, g: 1, b: 1, a: 0.15)
   /// The selected image tile's ring, and the selected row's outline under Increase Contrast.

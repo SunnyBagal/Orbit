@@ -357,10 +357,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     let backgroundItem = menu.addItem(withTitle: "Panel Background", action: nil, keyEquivalent: "")
     backgroundItem.submenu = panelBackgrounds.menu
     panelBackgrounds.onChange = { [weak self] style in
-      guard let self, let left = self.leftPanel, let right = self.rightPanel else { return }
-      let union = left.frame.union(right.frame)
-      left.applyBackground(style, union: union)
-      right.applyBackground(style, union: union)
+      self?.applyPanelBackground(style)
     }
     menu.addItem(clearSeparator)
     let deleteLastHourItem = menu.addItem(
@@ -572,14 +569,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     let left = OrbitPanel.make(
       frame: geometry.leftPanelRect,
       background: panelBackgrounds.style,
-      union: geometry.panelsRect,
       edge: .left
     )
     left.setAccessibilityLabel("Orbit Image History")
     let right = OrbitPanel.make(
       frame: geometry.rightPanelRect,
       background: panelBackgrounds.style,
-      union: geometry.panelsRect,
       edge: .right
     )
     right.setAccessibilityLabel("Orbit Text History")
@@ -594,7 +589,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     grid.scrollView.autoresizingMask = [.width, .height]
     left.contentView?.addSubview(grid.scrollView)
     grid.collectionView.onActivate = { [weak self] id, flags in
-      guard let self else { return }
+      guard let self, !isClosing else { return }
       let activation = perfSignposts.beginPaste()
       activate(id, flags: flags, activation: activation)
     }
@@ -613,7 +608,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     // `reveal` animates these layers, the first time before AppKit would have made them.
     for view in [grid.scrollView, bar, list.scrollView] as [NSView] { view.wantsLayer = true }
     list.onActivate = { [weak self] id, flags in
-      guard let self else { return }
+      guard let self, !isClosing else { return }
       let activation = perfSignposts.beginPaste()
       activate(id, flags: flags, activation: activation)
     }
@@ -849,8 +844,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     leftPanel?.setFrame(geometry.leftPanelRect, display: false)
     rightPanel?.setFrame(geometry.rightPanelRect, display: false)
     panelBackgrounds.refresh()
-    leftPanel?.applyBackground(panelBackgrounds.style, union: geometry.panelsRect)
-    rightPanel?.applyBackground(panelBackgrounds.style, union: geometry.panelsRect)
+    applyPanelBackground(panelBackgrounds.style)
     if let contentBounds = rightPanel?.contentView?.bounds {
       let layout = TextPanelLayout(bounds: contentBounds)
       searchBar?.frame = layout.searchBar
@@ -867,6 +861,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     if mode == .keyboard { enterKeyboardMode() }
     perfSignposts.endHotkeyOpen(hotkeyInterval)
     imageGrid?.panelDidAppear(waitingForHistory: !historyApplied)
+  }
+
+  private func applyPanelBackground(_ style: PanelBackgroundStyle) {
+    leftPanel?.applyBackground(style)
+    rightPanel?.applyBackground(style)
+    shell.fill = NSColor(style.color)
   }
 
   /// The windows are on screen at full size at once; only the shape and the content animate.
@@ -1243,10 +1243,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     isClosing = true
     if fading, animated {
       // Only panels that never had the keyboard wait for the fade; the rest hand focus back now.
-      for panel in [leftPanel, rightPanel].compactMap({ $0 }) {
-        panel.ignoresMouseEvents = true
-        panel.fadeContentOut()
-      }
+      for panel in [leftPanel, rightPanel].compactMap({ $0 }) { panel.fadeContentOut() }
       let timer = Timer(timeInterval: NotchMotion.contentFadeOut, repeats: false) { [weak self] _ in
         MainActor.assumeIsolated { self?.finishClosing() }
       }
@@ -1267,7 +1264,6 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     for panel in [leftPanel, rightPanel].compactMap({ $0 }) {
       panel.orderOut(nil)
       panel.resetFade()
-      panel.ignoresMouseEvents = false
     }
     rightPanel?.acceptsKeyboard = false
     searchBar?.setKeyboard(false)
@@ -1407,7 +1403,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   }
 
   private func menu(for id: ItemID) -> NSMenu? {
-    guard search?.returnAction(selected: id) != .ignore, let summary = try? store?.summary(id) else { return nil }
+    guard !isClosing, search?.returnAction(selected: id) != .ignore, let summary = try? store?.summary(id) else { return nil }
     return historyMenu.menu(for: id, pinned: summary.isPinned, plainTextByDefault: settings.values.plainTextDefault)
   }
 

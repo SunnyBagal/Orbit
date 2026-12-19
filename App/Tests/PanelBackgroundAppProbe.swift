@@ -36,7 +36,7 @@ enum PanelBackgroundAppProbe {
         print(String(data: try JSONEncoder().encode(reading), encoding: .utf8)!)
       } else {
         try await verify()
-        print("Panel backgrounds: shared geometry/grain, live preference and menu switching, child preservation, and foregrounds passed.")
+        print("Panel backgrounds: one flat color per style, live preference and menu switching, child preservation, and foregrounds passed.")
       }
     } catch { print("Panel background probe failed: \(error)"); exit(1) }
   }
@@ -46,29 +46,18 @@ enum PanelBackgroundAppProbe {
   static func verify() async throws {
     let geometry = NotchGeometry(screenFrame: NSRect(x: -1200, y: 0, width: 1200, height: 900),
                                  menuBarHeight: 32, notchWidth: 200)
-    let left = OrbitPanel.make(frame: geometry.leftPanelRect, background: .redBlue, union: geometry.panelsRect, edge: .left)
-    let right = OrbitPanel.make(frame: geometry.rightPanelRect, background: .redBlue, union: geometry.panelsRect, edge: .right)
+    let left = OrbitPanel.make(frame: geometry.leftPanelRect, background: .redBlue, edge: .left)
+    let right = OrbitPanel.make(frame: geometry.rightPanelRect, background: .redBlue, edge: .right)
     defer { left.orderOut(nil); right.orderOut(nil) }
     let retained = NSTextField(labelWithString: "Synthetic child")
     right.contentView?.addSubview(retained)
     for style in PanelBackgroundStyle.allCases {
-      left.applyBackground(style, union: geometry.panelsRect)
-      right.applyBackground(style, union: geometry.panelsRect)
-      let l = left.contentView!.layer!.sublayers!.first { $0.name == "panel-background-union" }!
-      let r = right.contentView!.layer!.sublayers!.first { $0.name == "panel-background-union" }!
-      try require(l.bounds == r.bounds && l.bounds.size == geometry.panelsRect.size, "Union dimensions differ")
-      try require(l.frame.origin.x == 0 && r.frame.origin.x == -geometry.leftPanelRect.width, "Panel slice translation incorrect")
-      let lg = l.sublayers!.first { $0.name == "aligned-grain" }!
-      let rg = r.sublayers!.first { $0.name == "aligned-grain" }!
-      try require(lg.frame == rg.frame, "Grain coordinate phase differs")
-      for glow in l.sublayers!.compactMap({ $0 as? CAGradientLayer }) where glow.type == .radial {
-        try require(glow.endPoint.x != glow.startPoint.x && glow.endPoint.y != glow.startPoint.y,
-                    "Radial field has a degenerate radius")
-      }
-      try require(l.animationKeys() == nil && r.animationKeys() == nil, "Static backdrop unexpectedly animated")
+      left.applyBackground(style)
+      right.applyBackground(style)
+      let color = NSColor(style.color).cgColor
+      try require(left.contentView!.layer!.backgroundColor == color && right.contentView!.layer!.backgroundColor == color,
+                  "\(style.rawValue): the two panels differ, or aren't the flat color")
       try require(retained.superview === right.contentView, "Style change replaced panel controls")
-      left.applyBackground(style, union: geometry.panelsRect)
-      try require(left.contentView!.layer!.sublayers!.contains { $0 === l }, "Unchanged style rebuilt layers")
     }
     try require(!left.isVisible && !right.isVisible, "Verification must stay off screen")
     let suite = "orbit-panel-background-probe-\(UUID())"
@@ -114,14 +103,10 @@ enum PanelBackgroundAppProbe {
     let row = list.tableView(list.table, rowViewForRow: 0)!
     row.frame = NSRect(x: 0, y: 0, width: 440, height: 32)
     row.layoutSubtreeIfNeeded()
-    let scrim = row.layer!.sublayers!.first { $0.name == "row-contrast-scrim" } as! CAGradientLayer
     let selection = row.layer!.sublayers!.first { $0.name == "row-selection" }!
-    // Black (the default): rows sit on the surface with no scrim; selection is a plain neutral
+    // Rows sit directly on the background; selection is a plain neutral
     // fill on the row radius, outlined only under Increase Contrast.
-    let panelRow = row as! PanelSelectionRowView
-    panelRow.setPanelStyle(.slate)
     row.isSelected = true
-    try require(scrim.isHidden, "Rows on black must not carry a dark scrim")
     let outlined = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     try require(!selection.isHidden && (selection.borderWidth > 0) == outlined
                 && selection.backgroundColor == NSColor(PanelBackgroundPalette.selectedFill).cgColor
@@ -130,19 +115,10 @@ enum PanelBackgroundAppProbe {
     try require((selection.sublayers ?? []).isEmpty, "Selected row still has a left edge mark")
     let black = PanelBackgroundStyle.slate.sample(x: 0.3, y: 0.7, grain: 1)
     try require(black.r == 0 && black.g == 0 && black.b == 0, "The default panel background is not pure black")
-    // Vivid backdrops keep the translucent local scrim for contrast.
-    panelRow.setPanelStyle(.redBlue)
-    let selected = (scrim.colors![1] as! CGColor).alpha
-    try require(!scrim.isHidden && selected > PanelBackgroundPalette.rowScrim.a && selected < 1,
-                "Selected row lost the translucent local scrim")
     row.isSelected = false
     try require(selection.isHidden, "Unselected row must hide the selection fill")
     try require(row.interiorBackgroundStyle == .normal, "Native selection changed foreground styling")
-    row.isSelected = false
-    try require(abs((scrim.colors![1] as! CGColor).alpha - PanelBackgroundPalette.rowScrim.a) < 0.0001,
-                "Deselection did not restore the local ground")
     try require(row.identifier?.rawValue == "panel-selection-row", "Row has no reuse identifier")
-    try require(scrim.mask is CAGradientLayer, "Row lost its vertical feather")
     try verifyRenderedContrast(list: list)
     let bar = SearchBar(frame: NSRect(x: 0, y: 0, width: 400, height: 32))
     let fields = bar.subviews.compactMap { $0 as? NSTextField }
@@ -158,7 +134,7 @@ enum PanelBackgroundAppProbe {
         var worst = Double.infinity
         for selected in [false, true] {
           let panel = OrbitPanel.make(frame: CGRect(x: 440, y: 0, width: 440, height: 720),
-                                      background: style, union: union, edge: .right)
+                                      background: style, edge: .right)
           let view = panel.contentView!
           // Cover every possible visible row position, rather than only the
           // twelve fixture titles. The real title insets and height are sampled.
@@ -217,8 +193,8 @@ enum PanelBackgroundAppProbe {
       right = OrbitPanel.make(frame: geometry.rightPanelRect, color: NSColor(PanelPalette.textFill), grain: PanelPalette.textGrain, edge: .right)
     } else {
       let style = PanelBackgroundStyle(rawValue: raw)!
-      left = OrbitPanel.make(frame: geometry.leftPanelRect, background: style, union: geometry.panelsRect, edge: .left)
-      right = OrbitPanel.make(frame: geometry.rightPanelRect, background: style, union: geometry.panelsRect, edge: .right)
+      left = OrbitPanel.make(frame: geometry.leftPanelRect, background: style, edge: .left)
+      right = OrbitPanel.make(frame: geometry.rightPanelRect, background: style, edge: .right)
     }
     left.alphaValue = 0.02
     right.alphaValue = 0.02

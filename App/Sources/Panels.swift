@@ -134,29 +134,16 @@ final class OrbitPanel: NSPanel {
     return panel
   }
 
-  static func make(frame: NSRect, background: PanelBackgroundStyle, union: NSRect, edge: Edge) -> OrbitPanel {
-    let panel = make(frame: frame, color: .clear, grain: 0, edge: edge)
-    panel.applyBackground(background, union: union)
+  static func make(frame: NSRect, background: PanelBackgroundStyle, edge: Edge) -> OrbitPanel {
+    let panel = make(frame: frame, color: NSColor(background.color), grain: 0, edge: edge)
+    panel.applyBackground(background)
     return panel
   }
 
-  /// The backdrop this panel shows; `nil` for a flat legacy fill.
-  private(set) var backgroundStyle: PanelBackgroundStyle?
-
-  func applyBackground(_ style: PanelBackgroundStyle, union: NSRect) {
-    backgroundStyle = style
-    (contentView as? PanelSurface)?.configureBackground(style, panel: frame, union: union)
+  func applyBackground(_ style: PanelBackgroundStyle) {
+    (contentView as? PanelSurface)?.fill = NSColor(style.color)
     contentView?.subviews.first { $0.identifier?.rawValue == "seam" }?.layer?.backgroundColor =
-      NSColor.white.withAlphaComponent(0.035).cgColor
-    if let contentView { Self.restyleRows(in: contentView, style) }
-  }
-
-  /// Rows pick the style up when they enter the window; a live switch restyles those on screen.
-  private static func restyleRows(in view: NSView, _ style: PanelBackgroundStyle) {
-    for subview in view.subviews {
-      if let row = subview as? PanelSelectionRowView { row.setPanelStyle(style) }
-      else { restyleRows(in: subview, style) }
-    }
+      NSColor.white.withAlphaComponent(0.05).cgColor
   }
 
   static func trackingWindow(frame: NSRect) -> OrbitPanel {
@@ -203,10 +190,9 @@ final class OrbitPanel: NSPanel {
 /// a drawn surface kept a 5 MB layer backing per 440×720 pt panel, plus its IOSurface, for as
 /// long as Orbit ran.
 private final class PanelSurface: NSView {
-  private let fill: NSColor
+  var fill: NSColor { didSet { applyColors() } }
   private let grainLayer = CALayer()
   private let pattern: NSColor?
-  private var backdrop: PanelBackgroundLayers?
 
   init(frame: NSRect, fill: NSColor, grain: UInt8) {
     self.fill = fill
@@ -233,20 +219,7 @@ private final class PanelSurface: NSView {
     applyColors()
   }
 
-  func configureBackground(_ style: PanelBackgroundStyle, panel: NSRect, union: NSRect) {
-    if backdrop?.style != style {
-      backdrop?.root.removeFromSuperlayer()
-      grainLayer.removeFromSuperlayer()
-      let next = PanelBackgroundLayers(style: style)
-      backdrop = next
-      layer?.insertSublayer(next.root, at: 0)
-    }
-    backdrop?.layout(panel: panel, union: union)
-    applyColors()
-  }
-
   private func applyColors() {
-    if backdrop != nil { layer?.backgroundColor = NSColor.clear.cgColor; return }
     layer?.backgroundColor = fill.cgColor
     grainLayer.backgroundColor = pattern?.cgColor
     if grainLayer.superlayer == nil { layer?.addSublayer(grainLayer) }
@@ -716,6 +689,9 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     configureTable(fresh)
     table = fresh
     scrollView.documentView = fresh
+    // A new column starts 100 pt wide and follows only later resizes of the table, so without
+    // this every title after the first idle purge is cut to a few letters.
+    fresh.sizeLastColumnToFit()
   }
 
   func moveSelection(by offset: Int) {

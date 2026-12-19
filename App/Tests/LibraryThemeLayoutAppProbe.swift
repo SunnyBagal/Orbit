@@ -76,6 +76,7 @@ enum LibraryThemeLayoutAppProbe {
         window.setContentSize(size)
         window.contentView?.layoutSubtreeIfNeeded()
         let frames = try checkRows(library, model: model, selected: selected.id, design: design, narrow: size.width < 1000)
+        try checkHeader(library, design: design)
         if let expected = reference[size.width] {
           try require(frames == expected, "\(design.displayName) lays rows out differently at width \(size.width)")
         } else {
@@ -133,6 +134,23 @@ enum LibraryThemeLayoutAppProbe {
     try require(sawImage && sawTile, "\(name): the fixture needs an image and a text row")
     try require(leadingX.count == 1 && leadingSizes.count == 1, "\(name): thumbnails and tiles don't share a column")
     return frames
+  }
+
+  /// The header lines up with the cards below it, and its text and button are centred in it.
+  static func checkHeader(_ library: LibraryWindow, design: LibraryDesign) throws {
+    guard let h = library.headerLayout else { throw Failure(description: "No header") }
+    let name = design.displayName
+    let left = h.search.minX, right = h.preview.maxX
+    if let plate = h.plate {
+      try require(plate.minX == left && plate.maxX == right, "\(name): the header card is wider or narrower than the cards below")
+      try require(h.heading.minX - plate.minX == 16 && plate.maxX - h.button.maxX == 16, "\(name): the header's side insets differ")
+      try require(h.search.minY - plate.maxY == 12, "\(name): the gap under the header is not the cards' gap")
+      let text = h.heading.union(h.stats)
+      try require(abs(text.midY - plate.midY) <= 1 && abs(h.button.midY - plate.midY) <= 1, "\(name): the header's content is off centre")
+    } else {
+      try require(h.heading.minX == left && h.button.maxX == right, "\(name): the header is not aligned with the cards")
+    }
+    try require(h.heading.minX == h.stats.minX && h.heading.maxX <= h.button.minX, "\(name): the header's text is misaligned")
   }
 
   static func checkButtons(_ window: NSWindow, design: LibraryDesign) throws {

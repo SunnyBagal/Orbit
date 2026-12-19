@@ -46,11 +46,13 @@ enum LibraryDesign: String, CaseIterable, Sendable {
   /// The variant a design shows when it does not follow the system: Paper is light, the rest dark.
   var isNaturallyLight: Bool { self == .paper }
 
-  /// Light and dark pairs (owner decision, T81): Graphite and Paper are each other's pair; Slate,
+  /// Light and dark pairs: Graphite shows Paper under a light system, but Paper is always light.
+  /// Following the system there meant that picking Paper on a dark Mac showed Graphite. Slate,
   /// Harbor, Frosted and macOS each have a light and a dark variant of their own.
   func variant(light: Bool) -> LibraryVariant {
     switch self {
-    case .graphite, .paper: light ? .paper : .graphite
+    case .graphite: light ? .paper : .graphite
+    case .paper: .paper
     case .slate: light ? .slateLight : .slate
     case .harbor: light ? .harborLight : .harbor
     case .frosted: light ? .frostedLight : .frostedDark

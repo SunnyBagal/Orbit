@@ -137,6 +137,9 @@ enum IdleMemoryPurgeAppProbe {
       leftWindow.contentView?.layoutSubtreeIfNeeded()
       grid.panelDidAppear()
     }
+    // The rebuilt table's column must span the list, or titles are cut to a few letters.
+    let column = list.table.tableColumns[0].width, width = list.scrollView.contentSize.width
+    try require(column > width - 4 && column <= width, "After the idle purge rows are \(column) pt wide in a \(width) pt list")
     try await eventually("Thumbnails did not decode on reopen after idle purge") {
       let tiles = grid.collectionView.visibleItems().compactMap { $0 as? ImageGridItem }
       return !tiles.isEmpty && tiles.allSatisfy(\.hasThumbnail)

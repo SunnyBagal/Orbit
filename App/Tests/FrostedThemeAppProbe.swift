@@ -139,7 +139,7 @@ enum FrostedThemeAppProbe {
 
   private static func verifyPairs() throws {
     let expected: [(LibraryDesign, LibraryVariant, LibraryVariant)] = [
-      (.graphite, .paper, .graphite), (.paper, .paper, .graphite), (.slate, .slateLight, .slate),
+      (.graphite, .paper, .graphite), (.paper, .paper, .paper), (.slate, .slateLight, .slate),
       (.harbor, .harborLight, .harbor), (.frosted, .frostedLight, .frostedDark),
       (.macOS, .macOSLight, .macOSDark),
     ]
@@ -149,7 +149,7 @@ enum FrostedThemeAppProbe {
       let plain = NSWorkspace.shared
       guard !plain.accessibilityDisplayShouldIncreaseContrast, !plain.accessibilityDisplayShouldReduceTransparency else { continue }
       let l = LibraryTheme.make(design, light: true), d = LibraryTheme.make(design, light: false)
-      try require(l.isLight && !d.isLight, "\(design.displayName): light variant must be light and dark dark")
+      try require(l.isLight && d.isLight == (design == .paper), "\(design.displayName): light must be light, and dark dark except for Paper")
       try require(l.design == design && d.design == design, "\(design.displayName): a variant must keep the chosen design")
       try require(l.isGlass == [.frosted, .macOS].contains(design) && d.isGlass == l.isGlass, "\(design.displayName): only Frosted and macOS are glass")
     }

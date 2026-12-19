@@ -1075,7 +1075,7 @@ final class OrbitSettingsViewController: NSViewController {
       let matchRow = makeToggleRow("Match system light and dark", isOn: LibraryDesign.matchesSystem(), width: innerW) { on in
         LibraryTheme.setMatchesSystem(on)
       }
-      let pairsRow = makeTextRow("Each design follows macOS: Graphite and Paper swap, and Slate, Harbor, Frosted and macOS use their own light and dark versions.", width: innerW)
+      let pairsRow = makeTextRow("Paper always stays light. The others follow macOS: Graphite turns into Paper in light mode, and Slate, Harbor, Frosted and macOS use their own light and dark versions.", width: innerW)
       addCard(title: "Design", subtitle: "How the Library and Settings look. Switches right away.", rows: [tiles, matchRow, pairsRow])
 
       let modes = HoverPreviewMode.allCases

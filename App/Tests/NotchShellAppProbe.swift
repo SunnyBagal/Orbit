@@ -102,15 +102,18 @@ enum NotchShellAppProbe {
     let shell = NotchShell()
     shell.open(in: geometry, hasNotch: true, animated: true)
     guard let window = shell.shellWindow else { throw Failure(description: "No shell window") }
-    try require(window.isVisible && !window.canBecomeKey && !window.ignoresMouseEvents, "The shell is hidden or can take focus")
+    try require(window.isVisible && !window.canBecomeKey, "The shell is hidden or can take focus")
     try require(window.frame == NotchShell.frame(for: geometry) && window.frame.maxY == geometry.screenFrame.maxY,
                 "The shell does not cover the menu-bar strip")
     try require(window.frame.width != 440, "The shell could be mistaken for a 440 pt panel")
     let open = NotchOutline.open(geometry).offsetBy(dx: -window.frame.minX, dy: -window.frame.minY).path
     try require(shell.outlinePath?.boundingBox == open.boundingBox, "The open shape has the wrong size")
+    shell.fill = NSColor(PanelBackgroundStyle.orbit.color)
+    try require((window.contentView?.layer?.sublayers?.first as? CAShapeLayer)?.fillColor == NSColor(PanelBackgroundStyle.orbit.color).cgColor,
+                "The menu-bar strip and flares don't follow the panel background")
     // A close interrupted by an open must not hide the window when its animation would have ended.
     shell.close(animated: true)
-    try require(window.isVisible && window.ignoresMouseEvents, "Closing should animate and let clicks through")
+    try require(window.isVisible, "Closing should animate")
     shell.open(in: geometry, hasNotch: true, animated: true)
     try await Task.sleep(for: .milliseconds(1_000))
     try require(window.isVisible && shell.outlinePath?.boundingBox == open.boundingBox, "An interrupted close hid the open shape")

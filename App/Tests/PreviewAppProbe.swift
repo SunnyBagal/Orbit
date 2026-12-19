@@ -207,7 +207,7 @@ enum PreviewAppProbe {
     try require(imageFields.contains("300×600") && imageFields.contains("PNG"),
                 "The image footer lacks the dimensions or format")
     try verifyFooterLayout(in: content(), expectedRows: 7, expectsAppIcon: false)
-    try await verifyZoom(content())
+    try await verifyZoom(content(), preview: preview)
 
     // The same item toggles closed; close releases everything and shrinks the union.
     preview.toggle(imageID, beside: textPanel, imagePanel: geometry.leftPanelRect)
@@ -230,7 +230,7 @@ enum PreviewAppProbe {
 
   /// Pinching in asks for a sharper copy and gets it without moving the zoom; the pointer's
   /// gestures reach the image through the hover tracker that covers the card.
-  static func verifyZoom(_ controller: PreviewContentController?) async throws {
+  static func verifyZoom(_ controller: PreviewContentController?, preview: PreviewPopover) async throws {
     guard let controller, let window = controller.view.window, let root = window.contentView else {
       throw Failure(description: "The image preview has no window")
     }
@@ -245,6 +245,27 @@ enum PreviewAppProbe {
     try require(zoomed > fit * 1.5, "The preview image did not zoom")
     try await Task.sleep(for: .milliseconds(400))
     try require(scroll?.magnification == zoomed, "The sharper copy moved the zoom")
+    // A pinch that arrives from the event stream, not through the window, zooms under the pointer;
+    // one away from the image is left alone.
+    zoom.resetToFit()
+    let inside = window.convertPoint(toScreen: zoom.convert(NSPoint(x: zoom.bounds.midX, y: zoom.bounds.midY), to: nil))
+    let pinch = try gesture(8, magnification: 0.5)
+    try require(preview.handleGesture(pinch, pointer: inside), "The preview ignored a pinch over its image")
+    try require((scroll?.magnification ?? 0) > fit * 1.4, "A pinch did not zoom the image")
+    let before = scroll?.magnification
+    try require(!preview.handleGesture(pinch, pointer: NSPoint(x: inside.x, y: inside.y + 5_000)) && scroll?.magnification == before,
+                "A pinch away from the image zoomed it")
+  }
+
+  /// A synthetic trackpad gesture (HID subtype 8: zoom).
+  static func gesture(_ subtype: Int64, magnification: Double) throws -> NSEvent {
+    guard let event = CGEvent(source: nil), let type = CGEventType(rawValue: 29) else { throw Failure(description: "No event") }
+    event.type = type
+    event.setIntegerValueField(CGEventField(rawValue: 110)!, value: subtype)
+    event.setDoubleValueField(CGEventField(rawValue: 113)!, value: magnification)
+    event.setIntegerValueField(CGEventField(rawValue: 132)!, value: 1)
+    guard let result = NSEvent(cgEvent: event), result.type == .magnify else { throw Failure(description: "No pinch event") }
+    return result
   }
 
   /// A real preview of long, wrapping text once spun the main thread in an endless
