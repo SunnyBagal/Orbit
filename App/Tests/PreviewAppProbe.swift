@@ -252,6 +252,16 @@ enum PreviewAppProbe {
     let pinch = try gesture(8, magnification: 0.5)
     try require(preview.handleGesture(pinch, pointer: inside), "The preview ignored a pinch over its image")
     try require((scroll?.magnification ?? 0) > fit * 1.4, "A pinch did not zoom the image")
+    // The same pinch as the event tap receives it; other gesture kinds are passed on.
+    var seen: [NSEvent.EventType] = []
+    let tap = TrackpadGestureTap { seen.append($0.type); return true }
+    guard let raw = pinch.cgEvent, let scrollGesture = CGEvent(source: nil) else { throw Failure(description: "No raw event") }
+    scrollGesture.type = raw.type
+    try require(raw.type.rawValue == TrackpadGestureTap.eventType && tap.received(raw.type, raw) && seen == [.magnify],
+                "The tap did not recognise a pinch")
+    try require(!tap.received(scrollGesture.type, scrollGesture) && !tap.received(.keyDown, raw) && seen.count == 1,
+                "The tap took an event that isn't a pinch")
+    try require(!tap.isRunning, "A tap ran without being started")
     let before = scroll?.magnification
     try require(!preview.handleGesture(pinch, pointer: NSPoint(x: inside.x, y: inside.y + 5_000)) && scroll?.magnification == before,
                 "A pinch away from the image zoomed it")

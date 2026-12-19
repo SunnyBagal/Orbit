@@ -65,11 +65,11 @@ final class PreviewPopover {
   private var loadTask: Task<Void, Never>?
   private var loadingGateTask: Task<Void, Never>?
   private var pendingLoad: (id: ItemID, pixels: NSSize)?
-  /// Trackpad gestures while the preview is open. Orbit's panels never activate the app, and
-  /// AppKit doesn't reliably send a pinch to a window of an app that isn't active, so the preview
-  /// takes it from the event stream: its own app's, or a copy of the active app's.
-  private var gestureMonitors: [Any] = []
-  private static let gestures: NSEvent.EventTypeMask = [.magnify, .smartMagnify]
+  /// Trackpad gestures while the preview is open: Orbit's panels never activate the app, so
+  /// AppKit doesn't deliver a pinch to them.
+  private lazy var gestures = TrackpadGestureTap { [weak self] event in self?.handleGesture(event) ?? false }
+  /// One log line per open preview is enough to tell a missing pinch from a misplaced one.
+  private var loggedPinch = false
   private let log = Logger(subsystem: "com.sunnybagal.orbit", category: "preview")
   /// A sharper copy of the shown image, decoded for pinch zoom.
   private var zoomTask: Task<Void, Never>?
@@ -143,7 +143,9 @@ final class PreviewPopover {
     panel.orderFrontRegardless()
     panel.invalidateShadow()
     controller.animateEntrance(from: placement.side)
-    startGestures()
+    loggedPinch = false
+    let listening = gestures.start()
+    log.notice("preview gestures: listening \(listening, privacy: .public)")
     onRegionChange?(placement.window)
     retarget(id)
   }
@@ -198,32 +200,19 @@ final class PreviewPopover {
     controller.show(loaded, app: app)
   }
 
-  private func startGestures() {
-    stopGestures()
-    let local = NSEvent.addLocalMonitorForEvents(matching: Self.gestures) { [weak self] event in
-      let handled = MainActor.assumeIsolated { self?.handleGesture(event, source: "own") ?? false }
-      return handled ? nil : event
-    }
-    let global = NSEvent.addGlobalMonitorForEvents(matching: Self.gestures) { [weak self] event in
-      MainActor.assumeIsolated { _ = self?.handleGesture(event, source: "other app") }
-    }
-    gestureMonitors = [local, global].compactMap { $0 }
-  }
-
-  private func stopGestures() {
-    gestureMonitors.forEach(NSEvent.removeMonitor)
-    gestureMonitors = []
-  }
-
   /// Zooms the image under the pointer; `false` leaves the event to whoever else wants it.
   @discardableResult
-  func handleGesture(_ event: NSEvent, source: String = "own", pointer: NSPoint = NSEvent.mouseLocation) -> Bool {
-    guard let panel, let zoom = controller?.zoomView, !zoom.isHidden else { return false }
+  func handleGesture(_ event: NSEvent, pointer: NSPoint = NSEvent.mouseLocation) -> Bool {
+    guard let panel, let zoom = controller?.zoomView else { return false }
     let point = panel.convertPoint(fromScreen: pointer)
-    guard zoom.convert(zoom.bounds, to: nil).contains(point) else { return false }
+    let overImage = !zoom.isHidden && zoom.convert(zoom.bounds, to: nil).contains(point)
+    if !loggedPinch {
+      loggedPinch = true
+      log.notice("preview gesture \(event.type.rawValue, privacy: .public): over image \(overImage, privacy: .public)")
+    }
+    guard overImage else { return false }
     switch event.type {
     case .magnify:
-      if event.phase == .began { log.notice("preview pinch, from \(source, privacy: .public)") }
       zoom.magnify(by: event.magnification, atWindowPoint: point)
     case .smartMagnify:
       zoom.smartMagnify(atWindowPoint: point)
@@ -253,7 +242,7 @@ final class PreviewPopover {
 
   func close() {
     let wasOpen = isOpen
-    stopGestures()
+    gestures.stop()
     zoomTask?.cancel()
     zoomTask = nil
     target = nil
