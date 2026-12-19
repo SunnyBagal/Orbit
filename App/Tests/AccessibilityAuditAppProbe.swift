@@ -427,6 +427,7 @@ enum AccessibilityAuditAppProbe {
     await auditDesignsAndDisplayOptions(store: store, settings: settings, defaults: defaults)
     await auditDisplayOptionsWhileTyping(store: store, settings: settings)
     await auditShortcutRecordingEnds(store: store)
+    await auditFocusAfterSettingsRebuild(store: store)
     auditTextPanelMouse(store: store)
   }
 
@@ -3125,6 +3126,124 @@ enum AccessibilityAuditAppProbe {
                  + "nextShortcutKept=\(againKept) commandTwoKept=\(commandTwoKept) recordingAfter=\(recording) "
                  + "savedUnchanged=\(unchanged) appearanceOpened=\(appearance)")
       }
+    }
+  }
+
+  // MARK: - 9b. Where focus goes when a Settings page is built again (T179)
+
+  /// As on main, a switch or button used by keyboard gives up focus when its page is built again, so
+  /// the next Space does nothing; so does a field when the window is resized. A field keeps its focus
+  /// when a switch is clicked (an accepted difference from main).
+  static func auditFocusAfterSettingsRebuild(store: ClipStore) async {
+    let savedTab = OrbitSettingsViewController.lastSelectedTab, savedDesign = LibraryTheme.current.design
+    defer {
+      OrbitSettingsViewController.lastSelectedTab = savedTab
+      LibraryTheme.select(savedDesign, persist: false)
+    }
+    for embedded in [false, true] {
+      let place = embedded ? "Library's Settings page" : "Settings window"
+      let suite = "orbit-a11y-focus-\(UUID())"
+      let name = KeyboardShortcuts.Name("orbit-a11y-focus-\(UUID())")
+      guard let defaults = UserDefaults(suiteName: suite) else { continue }
+      defer {
+        defaults.removePersistentDomain(forName: suite)
+        KeyboardShortcuts.reset(name)
+      }
+      let settings = AppSettings(defaults: defaults, shortcutName: name)
+      let sw = SettingsWindow(), library = LibraryWindow()
+      /// The page opened afresh at `tab` with one control focused, or none.
+      func open(_ tab: OrbitSettingsViewController.Tab, focus label: String?) async -> (window: NSWindow, control: NSView?)? {
+        embedded ? library.close() : sw.window?.close()
+        OrbitSettingsViewController.lastSelectedTab = tab
+        if embedded {
+          library.show(store: store, settings: settings, onCopy: { _, _, _ in }, onStoreMutated: {}, onOpenSettings: {})
+          library.activeModel?.openSettingsSection()
+        } else {
+          sw.prepareWindow(settings: settings)
+        }
+        guard let window = embedded ? library.activeWindow : sw.window else { return nil }
+        window.setFrameOrigin(NSPoint(x: -5000, y: -5000))
+        window.setContentSize(embedded ? NSSize(width: 1340, height: 820) : NSSize(width: 640, height: 560))
+        await settle(window, passes: 3)
+        window.makeFirstResponder(nil)
+        guard let label else { return (window, nil) }
+        guard let found = control(label, in: window), window.makeFirstResponder(found), focusedView(window) === found else { return nil }
+        return (window, found)
+      }
+      func control(_ label: String, in window: NSWindow) -> NSView? {
+        (window.contentView.map(allViews) ?? []).first {
+          $0.accessibilityLabel() == label && $0.acceptsFirstResponder && !$0.isHiddenOrHasHiddenAncestor
+        }
+      }
+      let expiry = "Expire older unpinned items", add = "Add ignore regex rule", number = "Unpinned items to keep"
+
+      settings.values.expireAfterDays = nil
+      var switchOK = false, switchDetail = "setup: no switch to focus"
+      if let (window, toggle) = await open(.history, focus: expiry) {
+        (toggle as? NSSwitch)?.performClick(nil) // what Space does on a focused switch
+        await settle(window, passes: 2)
+        let on = settings.values.expireAfterDays != nil, loose = window.firstResponder === window
+        (focusedView(window) as? NSSwitch)?.performClick(nil)
+        await settle(window, passes: 2)
+        switchOK = on && loose && settings.values.expireAfterDays != nil
+        switchDetail = "turnedOn=\(on) focus=\(responderKind(window.firstResponder)) stillOnAfterNextSpace=\(settings.values.expireAfterDays != nil)"
+      }
+      record("SettingsFocus", "A switch used by keyboard isn't flipped back by the next Space (\(place))", switchOK, switchDetail)
+
+      var buttonOK = false, buttonDetail = "setup: no button to focus"
+      if let (window, _) = await open(.filters, focus: add),
+         let field = control("Ignore regex rule", in: window) as? NSTextField {
+        field.stringValue = "synthetic-rule"
+        sendKey(window, code: 49, chars: " ")
+        await settle(window, passes: 2)
+        let added = settings.values.regexRules == ["synthetic-rule"]
+        buttonOK = added && window.firstResponder === window
+        buttonDetail = "added=\(added) focus=\(responderKind(window.firstResponder))"
+      }
+      record("SettingsFocus", "A button used by keyboard gives up focus with its page (\(place))", buttonOK, buttonDetail)
+
+      var resizeOK = false, resizeDetail = "setup: no field to focus"
+      if let (window, field) = await open(.history, focus: number) {
+        window.setContentSize(embedded ? NSSize(width: 1000, height: 820) : NSSize(width: 560, height: 560))
+        await settle(window, passes: 2)
+        let rebuilt = field?.window == nil
+        resizeOK = rebuilt && window.firstResponder === window
+        resizeDetail = "rebuilt=\(rebuilt) focus=\(responderKind(window.firstResponder))"
+      }
+      record("SettingsFocus", "Resizing the window ends editing in a field (\(place))", resizeOK, resizeDetail)
+
+      var fieldOK = false, fieldDetail = "setup: no field to focus"
+      if let (window, field) = await open(.history, focus: number) {
+        (control(expiry, in: window) as? NSSwitch)?.performClick(nil)
+        await settle(window, passes: 2)
+        fieldOK = field?.window == nil && focusedView(window)?.accessibilityLabel() == number
+        fieldDetail = "rebuilt=\(field?.window == nil) focus=\(responderKind(window.firstResponder))"
+      }
+      record("SettingsFocus", "A field keeps its focus when a switch is clicked (\(place))", fieldOK, fieldDetail)
+
+      if !embedded { // the Library focuses its sidebar then, as on main
+        LibraryTheme.select(.slate, persist: false)
+        var lookOK = false, lookDetail = "setup: no window"
+        // AppKit focuses a first control only in a key window, which no offscreen window is. In a window
+        // at its first size main keeps that focus; once resized, building the page again drops it.
+        let yes: @convention(block) (AnyObject) -> Bool = { _ in true }
+        let restoreKey = standIn(NSWindow.self, "isKeyWindow", yes)
+        defer { restoreKey?() }
+        if let (window, _) = await open(.appearance, focus: nil) {
+          window.orderFront(nil)
+          window.setContentSize(NSSize(width: 640, height: 900))
+          await settle(window, passes: 2)
+          window.makeFirstResponder(nil)
+          let old = window.contentViewController
+          LibraryTheme.select(.harbor, persist: false)
+          await settle(window, passes: 3)
+          let rebuilt = window.contentViewController !== old
+          lookOK = rebuilt && window.firstResponder === window
+          lookDetail = "rebuilt=\(rebuilt) focus=\(responderKind(window.firstResponder))"
+        }
+        record("SettingsFocus", "In a resized window with nothing focused, a new look focuses nothing (\(place))", lookOK, lookDetail)
+      }
+      embedded ? library.close() : sw.window?.close()
     }
   }
 
