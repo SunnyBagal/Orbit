@@ -652,6 +652,7 @@ final class OrbitSettingsViewController: NSViewController {
   private weak var captureStatusLabel: NSTextField?
   private weak var capturePauseButton: NSPopUpButton?
   private weak var ignoreNextCopyButton: NSButton?
+  private static let recorderLabel = "Open history shortcut"
 
   init(
     settings: AppSettings,
@@ -945,7 +946,9 @@ final class OrbitSettingsViewController: NSViewController {
   }
 
   private func rebuildTabContent() {
-    let focusedLabel = focusedControlLabel()
+    // Focus on the shortcut recorder means it is recording, and it reports a new shortcut before it
+    // lets go of focus. Giving focus to its replacement would start recording again.
+    let focusedLabel = focusedControlLabel().flatMap { $0 == Self.recorderLabel ? nil : $0 }
     documentView.subviews.forEach { $0.removeFromSuperview() }
     let contentWidth = min(max(320, scrollView.bounds.width - 14), 760)
     lastRenderedContentWidth = contentWidth
@@ -1000,7 +1003,7 @@ final class OrbitSettingsViewController: NSViewController {
         self?.settings.handleRecordedShortcut(shortcut)
         self?.rebuildTabContent()
       }
-      recorder.setAccessibilityLabel("Open history shortcut")
+      recorder.setAccessibilityLabel(Self.recorderLabel)
       recorder.translatesAutoresizingMaskIntoConstraints = false
       recorderHost.addSubview(recorder)
       NSLayoutConstraint.activate([

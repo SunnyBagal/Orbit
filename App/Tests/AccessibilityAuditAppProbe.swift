@@ -32,6 +32,8 @@ enum AccessibilityAuditAppProbe {
   }
 
   private static var results: [CheckResult] = []
+  /// Set once the summary is printed, and read as the process exits.
+  nonisolated(unsafe) private static var finished = false
 
   static func record(_ surface: String, _ check: String, _ ok: Bool, _ detail: String) {
     results.append(CheckResult(surface: surface, check: check, passed: ok, detail: detail))
@@ -57,6 +59,10 @@ enum AccessibilityAuditAppProbe {
     default: break
     }
 
+    // AppKit can stop the main run loop, which ends the process with exit code 0. Without the summary
+    // that is a failure, not a pass.
+    atexit { if !AccessibilityAuditAppProbe.finished { _exit(70) } }
+
     do {
       try await runAllAudits()
     } catch {
@@ -72,6 +78,7 @@ enum AccessibilityAuditAppProbe {
     let failed = results.filter { !$0.passed }
     print("\nSUMMARY total=\(results.count) passed=\(results.count - failed.count) failed=\(failed.count)")
     fflush(stdout) // piped output is block-buffered; the offscreen guard can end the process without flushing
+    finished = true
     if !failed.isEmpty {
       exit(1)
     }
@@ -417,6 +424,7 @@ enum AccessibilityAuditAppProbe {
     auditEmptyAndErrorStates()
     await auditDesignsAndDisplayOptions(store: store, settings: settings, defaults: defaults)
     await auditDisplayOptionsWhileTyping(store: store, settings: settings)
+    await auditShortcutRecordingEnds(store: store)
     auditTextPanelMouse(store: store)
   }
 
@@ -2932,6 +2940,145 @@ enum AccessibilityAuditAppProbe {
     let alertTexts = [StorageFailure.diskFull, .noPermission, .other].map { HistoryUnavailableAlert($0) }
     let alertsOK = alertTexts.allSatisfy { !$0.title.isEmpty && !$0.message.isEmpty && !$0.message.contains(clipMarker) }
     record("ErrorStates", "HistoryUnavailableAlert copy", alertsOK, "checked \(alertTexts.count) failure modes")
+  }
+
+  // MARK: - 9a. The shortcut recorder stops recording once its shortcut changes (T179)
+
+  /// Stands in for NSEvent's local monitors, which is how the recorder listens, so that a key can be
+  /// handed to the live ones first, as NSApplication does. Nothing is installed in the real event stream.
+  @MainActor final class KeyMonitors {
+    private final class Monitor: NSObject {
+      let handle: (NSEvent) -> NSEvent?
+      init(_ handle: @escaping (NSEvent) -> NSEvent?) { self.handle = handle }
+    }
+    private var live: [Monitor] = []
+    private var restore: [() -> Void] = []
+
+    init?() {
+      let add: @convention(block) (AnyObject, UInt64, @escaping @convention(block) (NSEvent) -> NSEvent?) -> AnyObject = {
+        [weak self] _, _, handle in
+        let monitor = Monitor(handle)
+        MainActor.assumeIsolated { self?.live.append(monitor) }
+        return monitor
+      }
+      let remove: @convention(block) (AnyObject, AnyObject) -> Void = { [weak self] _, token in
+        let id = ObjectIdentifier(token)
+        MainActor.assumeIsolated { self?.live.removeAll { ObjectIdentifier($0) == id } }
+      }
+      for (name, block) in [("addLocalMonitorForEventsMatchingMask:handler:", add as Any), ("removeMonitor:", remove as Any)] {
+        guard let method = class_getClassMethod(NSEvent.self, NSSelectorFromString(name)) else { stop(); return nil }
+        let original = method_setImplementation(method, imp_implementationWithBlock(block))
+        restore.append { method_setImplementation(method, original) }
+      }
+      // Delete clicks the recorder's clear button, and NSButtonCell then waits for a real event. Once
+      // AppKit has read real events, the next one can end this probe early with exit code 0.
+      let noEvent: @convention(block) (AnyObject, UInt64, AnyObject?, AnyObject?, Bool) -> AnyObject? = { _, _, _, _, _ in nil }
+      guard let undo = standIn(NSApplication.self, "nextEventMatchingMask:untilDate:inMode:dequeue:", noEvent) else { stop(); return nil }
+      restore.append(undo)
+    }
+    func stop() {
+      restore.forEach { $0() }
+      restore = []
+    }
+
+    /// Sends one key to `window`. True when a monitor kept it, so the window never saw it.
+    func swallows(_ window: NSWindow, _ code: UInt16, _ chars: String, _ flags: NSEvent.ModifierFlags = []) -> Bool {
+      var event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
+        windowNumber: window.windowNumber, context: nil, characters: chars, charactersIgnoringModifiers: chars,
+        isARepeat: false, keyCode: code)
+      for monitor in live { event = event.flatMap(monitor.handle) }
+      guard let event else { return true }
+      if !window.performKeyEquivalent(with: event) { window.sendEvent(event) }
+      return false
+    }
+  }
+
+  /// A new shortcut, Delete and a rejected shortcut each end recording at once, so Orbit's global
+  /// shortcuts work again and the next keys do their normal job. Uses a shortcut name and
+  /// preferences made for this check only.
+  static func auditShortcutRecordingEnds(store: ClipStore) async {
+    guard let keys = KeyMonitors() else {
+      record("ShortcutRecording", "Fixture", false, "NSEvent's monitor methods were not found")
+      return
+    }
+    defer { keys.stop() }
+    // The recorder says when it starts and stops; Orbit's global shortcuts are paused in between.
+    var recording = false
+    let token = NotificationCenter.default.addObserver(
+      forName: Notification.Name("KeyboardShortcuts_recorderActiveStatusDidChange"), object: nil, queue: nil
+    ) { note in
+      let on = note.userInfo?["isActive"] as? Bool ?? false
+      MainActor.assumeIsolated { recording = on }
+    }
+    defer { NotificationCenter.default.removeObserver(token) }
+    let savedTab = OrbitSettingsViewController.lastSelectedTab
+    defer { OrbitSettingsViewController.lastSelectedTab = savedTab }
+
+    typealias Shortcut = KeyboardShortcuts.Shortcut
+    let combo: NSEvent.ModifierFlags = [.control, .option, .command]
+    let j = Shortcut(.j, modifiers: combo), k = Shortcut(.k, modifiers: combo)
+    let cases: [(name: String, code: UInt16, chars: String, flags: NSEvent.ModifierFlags, saved: Shortcut?, notice: Bool)] = [
+      ("a new shortcut", 38, "j", combo, j, false),
+      ("Delete", 51, "\u{7f}", [], nil, false),
+      ("a rejected shortcut", 106, "\u{F713}", .function, k, true), // F16 alone: Orbit needs Command or Control
+    ]
+    for embedded in [false, true] {
+      for c in cases {
+        let place = embedded ? "Library's Settings page" : "Settings window"
+        let check = "Recording ends after \(c.name), and the next keys do their normal job (\(place))"
+        let suite = "orbit-a11y-recorder-\(UUID())"
+        let name = KeyboardShortcuts.Name("orbit-a11y-recorder-\(UUID())")
+        guard let defaults = UserDefaults(suiteName: suite) else { continue }
+        KeyboardShortcuts.setShortcut(k, for: name)
+        defer {
+          defaults.removePersistentDomain(forName: suite)
+          KeyboardShortcuts.reset(name)
+        }
+        let settings = AppSettings(defaults: defaults, shortcutName: name)
+        OrbitSettingsViewController.lastSelectedTab = .general
+        let sw = SettingsWindow(), library = LibraryWindow()
+        if embedded {
+          library.show(store: store, settings: settings, onCopy: { _, _, _ in }, onStoreMutated: {}, onOpenSettings: {})
+          library.activeModel?.openSettingsSection()
+        } else {
+          sw.prepareWindow(settings: settings)
+        }
+        guard let window = embedded ? library.activeWindow : sw.window else {
+          record("ShortcutRecording", check, false, "no window")
+          continue
+        }
+        defer { embedded ? library.close() : window.close() }
+        window.setFrameOrigin(NSPoint(x: -5000, y: -5000))
+        await settle(window, passes: 3)
+        recording = false
+        guard let content = window.contentView,
+              let recorder = allViews(content).first(where: { typeName($0) == "RecorderCocoa" }),
+              window.makeFirstResponder(recorder) else {
+          record("ShortcutRecording", check, false, "no recorder to focus")
+          continue
+        }
+        await settle(window, passes: 2)
+        let started = recording
+        let heard = keys.swallows(window, c.code, c.chars, c.flags)
+        let endedAtOnce = !recording
+        await settle(window, passes: 3)
+        let saved = KeyboardShortcuts.getShortcut(for: name)
+        let notice = settings.shortcutNotice != nil
+        let againKept = keys.swallows(window, 38, "j", combo)
+        await settle(window, passes: 3)
+        let commandTwoKept = keys.swallows(window, 19, "2", .command)
+        await settle(window, passes: 3)
+        let unchanged = KeyboardShortcuts.getShortcut(for: name) == saved
+        let appearance = OrbitSettingsViewController.lastSelectedTab == .appearance
+        record("ShortcutRecording", check,
+               started && heard && endedAtOnce && saved == c.saved && notice == c.notice && !againKept && !commandTwoKept
+                 && !recording && unchanged && appearance,
+               "started=\(started) heard=\(heard) endedAtOnce=\(endedAtOnce) savedRight=\(saved == c.saved) notice=\(notice) "
+                 + "nextShortcutKept=\(againKept) commandTwoKept=\(commandTwoKept) recordingAfter=\(recording) "
+                 + "savedUnchanged=\(unchanged) appearanceOpened=\(appearance)")
+      }
+    }
   }
 
   // MARK: - 10. All 5 Designs x Light/Dark + Display Accessibility Options
