@@ -1,7 +1,7 @@
 import AppKit
 import QuartzCore
 
-/// The black shape the panels live in: it hangs from the top edge of the screen like the notch
+/// The shape the panels live in, black unless another background is picked: it hangs from the top edge of the screen like the notch
 /// itself, flares outward where it meets that edge, and rounds off at the bottom.
 ///
 /// Both curves are one cubic, fitted to the owner's reference recording (traced points are
@@ -96,7 +96,8 @@ struct NotchMotion {
 
 /// The window that draws the shape behind the two panels: the strip over the menu bar, the flares
 /// and the bottom corners. The panels stay separate 440 pt windows on top of it. It never takes
-/// focus, owns no bitmap (one shape layer), and is on screen only while Orbit is open or closing.
+/// focus, lets clicks through wherever it is clear (`ignoresMouseEvents` must stay unset for that:
+/// assigning even `false` makes a window take clicks on its transparent parts), owns no bitmap (one shape layer), and is on screen only while Orbit is open or closing.
 @MainActor
 final class NotchShell {
   /// Room for the spring to overshoot.
@@ -107,6 +108,9 @@ final class NotchShell {
   private var window: OrbitPanel?
   private var geometry: NotchGeometry?
   private var hasNotch = true
+  var fill = NSColor.black {
+    didSet { shape.fillColor = fill.cgColor }
+  }
   /// Counts opens and closes, so a finished close never hides a newer open.
   private var generation = 0
 
@@ -130,8 +134,8 @@ final class NotchShell {
     let content = NSView(frame: NSRect(origin: .zero, size: frame.size))
     content.wantsLayer = true
     content.layerContentsRedrawPolicy = .never
-    shape.fillColor = NSColor.black.cgColor
-    shape.actions = ["path": NSNull()]
+    shape.fillColor = fill.cgColor
+    shape.actions = ["path": NSNull(), "fillColor": NSNull()]
     content.layer?.addSublayer(shape)
     strip.onBoundary = { [weak self] point, _ in self?.onBoundary?(point) }
     content.addSubview(strip)
@@ -150,7 +154,6 @@ final class NotchShell {
     self.geometry = geometry
     self.hasNotch = hasNotch
     window.setFrame(frame, display: false)
-    window.ignoresMouseEvents = false
     window.alphaValue = 1
     let body = geometry.shellRect
     strip.frame = NSRect(x: body.minX - frame.minX, y: geometry.notchRect.minY - frame.minY,
@@ -169,7 +172,6 @@ final class NotchShell {
   func close(animated: Bool) {
     generation += 1
     guard let window, window.isVisible, let geometry else { return }
-    window.ignoresMouseEvents = true
     guard animated else {
       shape.removeAllAnimations()
       window.orderOut(nil)

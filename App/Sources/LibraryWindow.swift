@@ -332,6 +332,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   var feedScrollFrame: NSRect? { viewController?.feedScrollFrame }
   /// Current preview card frame (probes verify 50/50 split and zero layout shift).
   var previewCardFrame: NSRect? { viewController?.previewCardFrame }
+  var headerLayout: OrbitLibraryViewController.HeaderLayout? { viewController?.headerLayout }
   /// The preview's content (image or text sheet) and details frames, in the card's coordinates.
   var previewGeometry: (content: NSRect, details: NSRect, textWidth: CGFloat, textScrollWidth: CGFloat)? {
     viewController?.previewGeometry
@@ -4104,6 +4105,15 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   var previewTextScrollView: NSScrollView { previewTextScroll }
   var feedScrollFrame: NSRect { feedScroll.frame }
   var previewCardFrame: NSRect { previewCard.frame }
+  /// The header's card (nil where the design has none), its text and button, and the cards below.
+  struct HeaderLayout {
+    let plate: NSRect?
+    let heading, stats, button, search, preview: NSRect
+  }
+  var headerLayout: HeaderLayout {
+    HeaderLayout(plate: headerPlate.isHidden ? nil : headerPlate.frame, heading: headingLabel.frame,
+                 stats: statsLabel.frame, button: exportViewBtn.frame, search: searchBox.frame, preview: previewCard.frame)
+  }
   var previewGeometry: (content: NSRect, details: NSRect, textWidth: CGFloat, textScrollWidth: CGFloat) {
     let content = previewImageView.isHidden ? previewTextSheet.frame : previewImageView.frame
     return (content, previewDetails.frame, previewTextView.frame.width, previewTextScroll.contentSize.width)
@@ -4397,6 +4407,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     headerPlate.isHidden = !theme.isGlass
     libraryContainer.addSubview(headerPlate)
 
+    // Single-line mode places the baseline by this font, not the attributed string's: without it
+    // the title is drawn about 10 pt above its frame.
+    headingLabel.font = .systemFont(ofSize: LibraryTokens.type.title, weight: .semibold)
     headingLabel.usesSingleLineMode = true
     headingLabel.lineBreakMode = .byTruncatingTail
     libraryContainer.addSubview(headingLabel)
@@ -5742,13 +5755,22 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     let exportSize = exportViewBtn.intrinsicContentSize
     let exportW = ceil(exportSize.width)
-    exportViewBtn.frame = NSRect(x: max(0, lw - exportW), y: 0, width: exportW, height: exportSize.height)
-    headerPlate.frame = NSRect(x: -12, y: -14, width: lw + 24, height: 70)
-    headingLabel.frame = NSRect(x: 0, y: 0, width: max(120, lw - exportW - 16), height: 28)
-    statsLabel.frame = NSRect(x: 0, y: 32, width: max(120, lw - exportW - 16), height: 16)
+    // The header is a card like the ones below it: same left and right edges, the same 16 pt
+    // inset for its content, and the feed's 12 pt gap beneath it. Without a plate (the opaque
+    // designs) the text itself sits on the cards' edges.
+    let splitTop: CGFloat = 64
+    let header = NSRect(x: 0, y: -8, width: lw, height: splitTop - 12 + 8)
+    let inset: CGFloat = headerPlate.isHidden ? 0 : 16
+    headerPlate.frame = header
+    exportViewBtn.frame = NSRect(x: max(0, lw - exportW - inset), y: floor(header.midY - exportSize.height / 2),
+                                 width: exportW, height: exportSize.height)
+    let headingH: CGFloat = 28, statsH: CGFloat = 16, headingGap: CGFloat = 2
+    let headingY = floor(header.midY - (headingH + headingGap + statsH) / 2)
+    let headingW = max(120, exportViewBtn.frame.minX - inset - 16)
+    headingLabel.frame = NSRect(x: inset, y: headingY, width: headingW, height: headingH)
+    statsLabel.frame = NSRect(x: inset, y: headingY + headingH + headingGap, width: headingW, height: statsH)
 
     // Exact 50/50 split between feed and preview, invariant to the toast.
-    let splitTop: CGFloat = 64
     let gutter: CGFloat = compact ? 12 : 16
     let splitH = max(120, lh - splitTop)
     let leftW = max(240, floor((lw - gutter) / 2))
@@ -5795,7 +5817,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let toastW = min(lw - 24, 34 + textW + (revealW > 0 ? revealW + 8 : 10))
     let toastH: CGFloat = 32
     let anchorRight = max(toastW, exportViewBtn.frame.minX - 12)
-    bannerView.frame = NSRect(x: max(12, anchorRight - toastW), y: 0, width: toastW, height: toastH)
+    bannerView.frame = NSRect(x: max(12, anchorRight - toastW), y: floor(exportViewBtn.frame.midY - toastH / 2),
+                              width: toastW, height: toastH)
     bannerIcon.frame = NSRect(x: 10, y: 8, width: 16, height: 16)
     if revealW > 0 {
       bannerRevealBtn.frame = NSRect(x: toastW - revealW - 4, y: 4, width: revealW, height: 24)

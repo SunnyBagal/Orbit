@@ -55,9 +55,8 @@ enum PanelBackgroundPreview {
   static func render(store: ClipStore, style: PanelBackgroundStyle, to url: URL) async throws {
     let leftRect = NSRect(x: 0, y: 0, width: 440, height: 720)
     let rightRect = NSRect(x: 440, y: 0, width: 440, height: 720)
-    let union = leftRect.union(rightRect)
-    let left = OrbitPanel.make(frame: leftRect, background: style, union: union, edge: .left)
-    let right = OrbitPanel.make(frame: rightRect, background: style, union: union, edge: .right)
+    let left = OrbitPanel.make(frame: leftRect, background: style, edge: .left)
+    let right = OrbitPanel.make(frame: rightRect, background: style, edge: .right)
     let grid = ImageGridController(store: store)
     grid.scrollView.frame = left.contentView!.bounds
     left.contentView!.addSubview(grid.scrollView)
@@ -75,9 +74,8 @@ enum PanelBackgroundPreview {
       try await Task.sleep(for: .milliseconds(100))
     }
     for row in 0..<list.table.numberOfRows {
-      guard let view = list.table.rowView(atRow: row, makeIfNecessary: true),
-            view.layer?.sublayers?.contains(where: { $0.name == "row-contrast-scrim" }) == true else {
-        throw PreviewError.missingScrim
+      guard list.table.rowView(atRow: row, makeIfNecessary: true) is PanelSelectionRowView else {
+        throw PreviewError.missingRow
       }
     }
     guard !left.isVisible && !right.isVisible else { throw PreviewError.visibleWindow }
@@ -126,7 +124,7 @@ enum PanelBackgroundPreview {
     CGImageDestinationAddImage(destination, context.makeImage()!, nil)
     guard CGImageDestinationFinalize(destination) else { throw PreviewError.encoding }
   }
-  enum PreviewError: Error { case encoding, visibleWindow, missingScrim }
+  enum PreviewError: Error { case encoding, visibleWindow, missingRow }
 }
 
 private final class PreviewSnapshot: PasteboardSnapshot {

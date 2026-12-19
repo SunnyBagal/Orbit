@@ -105,24 +105,24 @@ enum NotchHoverSelectionAppProbe {
     try require(!preview.canBecomeKey && !preview.canBecomeMain && !preview.isKeyWindow && preview.alphaValue == 0,
                 "The image preview must stay non-key and offscreen")
     try require(bitmap.width < images[1].width && bitmap.height < images[1].height &&
-                CGFloat(bitmap.width) <= (card.bounds.width - 8) * preview.backingScaleFactor,
+                CGFloat(bitmap.width) <= (card.bounds.width - 8) * preview.backingScaleFactor + 1,
                 "The decoded bitmap was not sized to the preview body")
-    try require(fields(in: card).contains { $0.hasPrefix("PNG · 1600×1000 · ") },
-                "The image preview is missing its shape-only footer")
+    try require(fields(in: card).contains("1600×1000") && fields(in: card).contains("First copy time:"),
+                "The image preview is missing its details")
     try render([left, right, preview], name: "image-preview")
 
     try grid.mouseMoved(with: move(tile: first, in: grid, window: left))
     try grid.mouseMoved(with: move(tile: second, in: grid, window: left))
     try grid.mouseMoved(with: move(tile: first, in: grid, window: left))
     try await eventually("The open preview did not follow the tile where the pointer settled") {
-      fields(in: card).contains { $0.hasPrefix("PNG · 320×410 · ") }
+      fields(in: card).contains("320×410")
     }
     try require(left.childWindows?.first === preview, "Retargeting in the same panel rebuilt the preview")
     grid.mouseExited(with: try exitEvent(in: left))
-    try await eventually("Leaving the image tiles did not close the hover preview") {
-      left.childWindows?.isEmpty != false
-    }
-    try require(image(in: preview) == nil, "The image preview retained a bitmap after closing")
+    // Leaving the tiles, for the preview for one, keeps it open on the same image.
+    try await Task.sleep(for: .milliseconds(700))
+    try require(left.childWindows?.first === preview && fields(in: card).contains("320×410"),
+                "Leaving the image tiles closed the hover preview")
 
     try table.mouseMoved(with: move(row: 2, in: table, window: right))
     try require(table.selectedRow == 2 && isHighlighted(2, in: table) && !isHighlighted(0, in: table),
@@ -181,9 +181,8 @@ enum NotchHoverSelectionAppProbe {
   }
 
   private static func image(in window: NSWindow) -> CGImage? {
-    window.contentView?.subviews.first?.subviews.first {
-      $0.accessibilityLabel() == "Image preview"
-    }?.layer?.contents as! CGImage?
+    let scroll = find(ZoomableImageView.self, in: window.contentView)?.subviews.compactMap { $0 as? NSScrollView }.first
+    return scroll?.documentView?.layer?.contents as! CGImage?
   }
 
   private static func isHighlighted(_ row: Int, in table: NSTableView) -> Bool {

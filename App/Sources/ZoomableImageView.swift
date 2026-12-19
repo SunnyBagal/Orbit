@@ -230,6 +230,18 @@ final class ZoomableImageView: NSView {
     scrollView.verticalScrollElasticity = followsFit ? .none : .automatic
   }
 
+  /// A trackpad pinch that reached the owner rather than this view. `point` is in the window.
+  func magnify(by amount: CGFloat, atWindowPoint point: NSPoint) {
+    guard hasImage, amount.isFinite else { return }
+    let anchor = scrollView.contentView.convert(point, from: nil)
+    scrollView.setMagnification(scrollView.magnification * max(0.1, 1 + amount), centeredAt: anchor)
+  }
+
+  /// The two-finger double tap, likewise.
+  func smartMagnify(atWindowPoint point: NSPoint) {
+    toggleActualSize(at: scrollView.contentView.convert(point, from: nil))
+  }
+
   private func toggleActualSize(at point: NSPoint) {
     guard hasImage else { return }
     if followsFit {
