@@ -10,13 +10,8 @@
 #   6. b11         - Pointer-moving CPU and active vs idle wakeups via scripts/cpu-wakeups.sh (B11)
 #   7. delete-quit - Guided Step 5 deletion, 5 s Library undo toast, and quit checklist
 #
-# Output layout:
-#   - Shape-only summaries: bench/results/owner-session-<sha>-<stamp>/
-#       NOTE: bench/results/ is NOT git-ignored (and bench/ is owner-protected). Review the
-#       shape-only summaries before pasting into GitHub issues or committing them.
-#   - Raw local artifacts:  bench/results/raw/owner-session-<sha>-<stamp>/
-#       NOTE: bench/results/raw/ IS git-ignored (.gitignore). Raw .trace, .xml, and build logs
-#       must remain strictly local and must NEVER be committed or uploaded.
+# Each live session gets a fresh directory under ~/Projects/orbit-work/builds.
+# Keep raw traces local and review shape-only summaries before sharing them.
 #
 # Privacy rule: never enter or paste clipboard content, item titles, window titles, or raw
 # traces into GitHub issues or commits. Only calls existing repository scripts; never edits
@@ -57,11 +52,9 @@ Options:
                     never produce a passing official gate verdict).
   -h, --help        Show this help and exit.
 
-Output paths:
+Output paths under ~/Projects/orbit-work/builds/owner-session-<unique>/:
   Shape-only summaries: bench/results/owner-session-<sha>-<timestamp>/
-                        (NOT git-ignored; bench/ is owner-protected)
   Raw traces & logs:    bench/results/raw/owner-session-<sha>-<timestamp>/
-                        (git-ignored per .gitignore; keep strictly local)
 
 Privacy:
   Never paste clipboard content, item titles, window titles, or raw .trace/.xml files
@@ -162,8 +155,17 @@ GIT_SHA="$(git rev-parse --short HEAD 2>/dev/null || printf 'unknown')"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 RESULTS_REL="bench/results/owner-session-${GIT_SHA}-${STAMP}"
 RAW_REL="bench/results/raw/owner-session-${GIT_SHA}-${STAMP}"
-RESULTS_DIR="$ROOT/$RESULTS_REL"
-RAW_DIR="$ROOT/$RAW_REL"
+if [[ "$DRY_RUN" == 1 ]]; then
+  WORK="$HOME/Projects/orbit-work/builds/owner-session-<unique>"
+else
+  WORK="$(python3 -IB "$SCRIPT_DIR/orbit_work.py" owner-session)"
+  [[ "$WORK" == "$HOME/Projects/orbit-work/builds/owner-session-"* && -d "$WORK/tmp" \
+     && "$(cd -P "$WORK/tmp" && pwd -P)" == "$WORK/tmp" ]] || exit 1
+  export TMPDIR="$WORK/tmp/" TMP="$WORK/tmp" TEMP="$WORK/tmp"
+  export CLANG_MODULE_CACHE_PATH="$WORK/clang" SWIFTPM_MODULECACHE_OVERRIDE="$WORK/swift"
+fi
+RESULTS_DIR="$WORK/$RESULTS_REL"
+RAW_DIR="$WORK/$RAW_REL"
 
 # Track per-step outcomes and output files for the end-of-session summary.
 STATUS_build="NOT_SELECTED"
@@ -223,13 +225,40 @@ step_title() {
 }
 
 ACTIVE_FIXTURE_ROOT=""
+BENCH_PID=""
+no_orbit() {
+  local code=0
+  /usr/bin/pgrep -x Orbit >/dev/null || code=$?
+  [[ "$code" == 1 ]] && return 0
+  echo "Cannot confirm Orbit is closed. Quit it yourself before continuing." >&2
+  return 1
+}
+can_install() {
+  no_orbit && [[ ! -e /Applications/Orbit.app && ! -L /Applications/Orbit.app ]]
+}
+bench_running() {
+  [[ -n "$BENCH_PID" ]] && jobs -pr | grep -Fxq "$BENCH_PID"
+}
 cleanup_tmp() {
-  if [[ -n "$ACTIVE_FIXTURE_ROOT" && -d "$ACTIVE_FIXTURE_ROOT" ]]; then
-    rm -rf "$ACTIVE_FIXTURE_ROOT" || true
+  if [[ -n "$BENCH_PID" ]]; then
+    if bench_running; then
+      kill -TERM "$BENCH_PID" || return 1
+    elif kill -0 "$BENCH_PID" 2>/dev/null; then
+      echo "Cannot verify child. Leaving fixture in place." >&2
+      return 1
+    fi
+    wait "$BENCH_PID" 2>/dev/null || true
+    BENCH_PID=""
+  fi
+  if [[ -n "$ACTIVE_FIXTURE_ROOT" ]]; then
+    [[ "$ACTIVE_FIXTURE_ROOT" == "$WORK/tmp/orbit-b09-fixture."* && ! -L "$ACTIVE_FIXTURE_ROOT" ]] || return 1
+    rm -rf -- "$ACTIVE_FIXTURE_ROOT" || return 1
     ACTIVE_FIXTURE_ROOT=""
   fi
 }
 trap cleanup_tmp EXIT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 print_banner() {
   local mode="INTERACTIVE OWNER RUN"
@@ -242,10 +271,16 @@ Orbit Owner Release-Readiness Session — $mode
 ========================================================================
 Commit SHA:      $GIT_SHA
 Selected steps:  ${SELECTED_STEPS[*]}
-Summary output:  $RESULTS_REL/
-                 (shape-only; NOT git-ignored; bench/ is owner-protected)
-Raw artifacts:   $RAW_REL/
-                 (git-ignored per .gitignore; keep .trace/.xml local only)
+Session root:    $WORK/
+Summary output:  $RESULTS_DIR/
+Raw artifacts:   $RAW_DIR/
+
+Before approving a step:
+  - Build exports committed HEAD, installs only into an absent path and opens signed Orbit.
+  - Paste takes focus in TextEdit, Safari and Terminal and overwrites the clipboard.
+  - B09 launches an offscreen child, overwrites the clipboard with synthetic text and PNGs,
+    moves the pointer and stops only that child. Quit normal Orbit yourself first.
+  - Signposts records running Orbit. B11 moves the pointer. Delete/quit is a manual checklist.
 
 Privacy reminder:
   - Use synthetic / non-sensitive test copies only.
@@ -263,10 +298,10 @@ prompt_step() {
   local step="$1"
   local reply=""
   printf '\n'
-  read -r -p "Run '$step'? [Enter = run, s = skip, q = quit session]: " reply || reply="q"
+  read -r -p "Run '$step'? [y = run, Enter = skip, q = quit session]: " reply || reply="q"
   case "${reply}" in
-    ""|[Rr]|[Yy]) return 0 ;;
-    [Ss])         return 1 ;;
+    [Rr]|[Yy])    return 0 ;;
+    ""|[Ss])      return 1 ;;
     [Qq])         return 2 ;;
     *)
       echo "Unrecognized choice '$reply'; treating as skip."
@@ -290,13 +325,18 @@ step_build() {
 Commands (from docs/owner-runbook.md Step 0):
   git rev-parse --short HEAD
   pmset -g batt | head -1
+  # Quit Orbit first. Use --skip-build for an existing installation.
+  mkdir "$WORK/source"
+  git archive HEAD | tar -xf - -C "$WORK/source"
+  cd "$WORK/source"
   xcodegen generate
   xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release \\
     -derivedDataPath build/DerivedData build
   codesign --verify --strict build/DerivedData/Build/Products/Release/Orbit.app
-  pkill -x Orbit || true
-  rm -rf /Applications/Orbit.app
+  # Refuse a running Orbit or occupied installation path.
+  mkdir /Applications/Orbit.app
   ditto build/DerivedData/Build/Products/Release/Orbit.app /Applications/Orbit.app
+  codesign --verify --strict /Applications/Orbit.app
   open /Applications/Orbit.app
 
 Permissions to verify in System Settings -> Privacy & Security:
@@ -317,19 +357,21 @@ EOF
 
   echo "Build SHA: $(git rev-parse --short HEAD)"
   echo "Power:     $(pmset -g batt | head -1)"
-  if xcodegen generate \
-    && xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release \
-         -derivedDataPath build/DerivedData build > "$RAW_DIR/xcodebuild-release.log" 2>&1 \
-    && codesign --verify --strict build/DerivedData/Build/Products/Release/Orbit.app; then
-    pkill -x Orbit || true
-    rm -rf /Applications/Orbit.app
-    ditto build/DerivedData/Build/Products/Release/Orbit.app /Applications/Orbit.app
-    open /Applications/Orbit.app
+  if can_install && mkdir "$WORK/source" \
+    && git archive HEAD | tar -xf - -C "$WORK/source" \
+    && (cd "$WORK/source" && xcodegen generate \
+      && xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release \
+           -derivedDataPath build/DerivedData build > "$RAW_DIR/xcodebuild-release.log" 2>&1 \
+      && codesign --verify --strict build/DerivedData/Build/Products/Release/Orbit.app \
+      && can_install && mkdir /Applications/Orbit.app \
+      && ditto build/DerivedData/Build/Products/Release/Orbit.app /Applications/Orbit.app \
+      && codesign --verify --strict /Applications/Orbit.app \
+      && open /Applications/Orbit.app); then
     echo "Installed signed /Applications/Orbit.app (raw build log: $RAW_REL/xcodebuild-release.log)."
     read -r -p "Confirm Accessibility/Input Monitoring/Automation permissions, then press Enter..." _ || true
     set_status build "PASS"
   else
-    echo "FAIL: Release build or codesign failed. Inspect local log: $RAW_REL/xcodebuild-release.log" >&2
+    echo "FAIL: install requires a vacant path, closed Orbit and a successful signed build. Inspect local log: $RAW_REL/xcodebuild-release.log" >&2
     set_status build "FAIL"
   fi
 }
@@ -392,7 +434,14 @@ EOF
   if [[ "$rc" -eq 2 ]]; then set_status signposts "SKIPPED"; return 99; fi
 
   echo "Recording os_signpost attached to Orbit. Perform the workload now, then press Ctrl-C to stop..."
-  rm -rf "$RAW_DIR/orbit-signposts.trace" "$RAW_DIR/orbit-signposts.xml"
+  local path
+  for path in "$RAW_DIR/orbit-signposts.trace" "$RAW_DIR/orbit-signposts.xml"; do
+    if [[ -e "$path" || -L "$path" ]]; then
+      echo "Refusing to replace trace artifacts." >&2
+      set_status signposts "FAIL"
+      return 0
+    fi
+  done
   # Ignore SIGINT in the wrapper shell while xctrace handles Ctrl-C cleanly and saves the trace.
   trap ':' INT
   xcrun xctrace record --instrument os_signpost --attach Orbit \
@@ -424,7 +473,7 @@ Hands-off rule: leave keyboard, mouse, and clipboard untouched while running (~2
 Default runs 17 normal trials/app across TextEdit, Safari, and Terminal + Shift+Return & Cmd+Return (53 trials).
 
 Commands (from docs/owner-runbook.md Step 3A & T90-budgets.md):
-  scripts/paste-trials.sh
+  scripts/paste-trials.sh --owner-run
   # Copies shape-only paste-trials.md summary into "$RESULTS_REL/paste-trials.md"
 EOF
 
@@ -440,12 +489,14 @@ EOF
 
   local out_log="$RAW_DIR/paste-trials-stdout.log"
   local paste_rc=0
-  scripts/paste-trials.sh 2>&1 | tee "$out_log" || paste_rc=$?
+  scripts/paste-trials.sh --owner-run 2>&1 | tee "$out_log" || paste_rc=$?
   local md_path
   md_path="$(awk '/^Log: /{sub(/^Log: /,""); print}' "$out_log" | tail -n 1)"
-  if [[ -n "$md_path" && -f "$md_path" ]]; then
-    cp "$md_path" "$RESULTS_DIR/paste-trials.md"
-    echo "Copied shape-only paste trials log to $RESULTS_REL/paste-trials.md."
+  if [[ "$md_path" == "$HOME/Projects/orbit-work/builds/paste-trials-"*/paste-trials.md && -f "$md_path" && ! -L "$md_path" ]] \
+    && cp "$md_path" "$RESULTS_DIR/paste-trials.md"; then
+    echo "Copied shape-only paste trials log to $RESULTS_DIR/paste-trials.md."
+  else
+    paste_rc=1
   fi
   if [[ "$paste_rc" -eq 0 ]]; then
     set_status paste "PASS"
@@ -462,13 +513,13 @@ Uses a fresh disposable synthetic store (never touches your real Orbit store).
 Writes 20 alternating synthetic text and PNG copies while panels stay closed and HIDIdleTime < 60 s.
 
 Commands (from docs/owner-runbook.md Step 3F & T90-budgets.md):
-  pkill -x Orbit || true
-  fixture_root="\$(mktemp -d)"
+  # Quit Orbit manually. An uncertain process check stops this step.
+  fixture_root="\$(mktemp -d "$WORK/tmp/orbit-b09-fixture.XXXXXXXX")"
   fixture_store="\$fixture_root/store"
   scripts/bench-seed.sh --db "\$fixture_store"
-  open -n /Applications/Orbit.app --args -OrbitBenchHooks YES -OrbitStoreDirectory "\$fixture_store"
+  /Applications/Orbit.app/Contents/MacOS/Orbit -OrbitBenchHooks YES -OrbitBenchOffscreen YES -OrbitStoreDirectory "\$fixture_store" &
   scripts/copy-latency.sh --owner-run --store-dir "\$fixture_store" > "$RESULTS_REL/b09-copy-latency.json"
-  # Cleanup: quit benchmark Orbit, remove "\$fixture_root", relaunch normal /Applications/Orbit.app
+  # Stop only this child and discard its fixture. Reopen normal Orbit yourself before B11.
 EOF
 
   if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -481,34 +532,38 @@ EOF
   if [[ "$rc" -eq 1 ]]; then set_status b09 "SKIPPED"; return 0; fi
   if [[ "$rc" -eq 2 ]]; then set_status b09 "SKIPPED"; return 99; fi
 
-  pkill -x Orbit || true
-  sleep 1
-  ACTIVE_FIXTURE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/orbit-b09-fixture.XXXXXXXX")"
+  if ! no_orbit || ! ACTIVE_FIXTURE_ROOT="$(mktemp -d "$WORK/tmp/orbit-b09-fixture.XXXXXXXX")"; then
+    set_status b09 "FAIL"
+    return 0
+  fi
   local fixture_store="$ACTIVE_FIXTURE_ROOT/store"
 
   echo "Seeding disposable synthetic store..."
   if ! scripts/bench-seed.sh --db "$fixture_store" > "$RAW_DIR/b09-seed.log" 2>&1; then
     echo "FAIL: scripts/bench-seed.sh failed (see $RAW_REL/b09-seed.log)." >&2
-    cleanup_tmp
-    open /Applications/Orbit.app || true
+    cleanup_tmp || exit 1
     set_status b09 "FAIL"
     return 0
   fi
 
-  echo "Launching /Applications/Orbit.app against disposable store..."
-  open -n /Applications/Orbit.app --args -OrbitBenchHooks YES -OrbitStoreDirectory "$fixture_store"
+  # Older signed builds silently ignore unknown defaults. Require the bench switch.
+  if ! no_orbit || ! codesign --verify --strict /Applications/Orbit.app \
+      || ! LC_ALL=C grep -aF 'OrbitBenchOffscreen' /Applications/Orbit.app/Contents/MacOS/Orbit >/dev/null; then
+    echo "B09 requires a signed offscreen-capable build and no running Orbit." >&2
+    cleanup_tmp || exit 1
+    set_status b09 "FAIL"
+    return 0
+  fi
+  /Applications/Orbit.app/Contents/MacOS/Orbit -OrbitBenchHooks YES -OrbitBenchOffscreen YES \
+    -OrbitStoreDirectory "$fixture_store" > /dev/null 2>&1 &
+  BENCH_PID=$!
   sleep 3
-
-  echo "Running B09 copy-to-visible latency (hands off keyboard/mouse/clipboard)..."
   local b09_rc=0
-  scripts/copy-latency.sh --owner-run --store-dir "$fixture_store" > "$RESULTS_DIR/b09-copy-latency.json" || b09_rc=$?
-
-  pkill -x Orbit || true
-  sleep 1
-  cleanup_tmp
-  echo "Relaunching normal /Applications/Orbit.app..."
-  open /Applications/Orbit.app
-  sleep 2
+  bench_running && scripts/copy-latency.sh --owner-run --store-dir "$fixture_store" \
+    > "$RESULTS_DIR/b09-copy-latency.json" || b09_rc=$?
+  bench_running || b09_rc=1
+  cleanup_tmp || exit 1
+  echo "Reopen normal Orbit yourself before B11."
 
   if [[ "$b09_rc" -eq 0 ]]; then
     echo "PASS: B09 within budget (saved to $RESULTS_REL/b09-copy-latency.json)."
@@ -691,9 +746,9 @@ Remaining owner checks outside this short session (see docs/owner-runbook.md):
   - Installed-app drag/drop-to-notch manual checks                        -> D001-D004
 
 Git & privacy note:
-  - $RAW_REL/ is git-ignored (.gitignore). Never commit or upload .trace/.xml files.
-  - $RESULTS_REL/ is NOT git-ignored (bench/ is owner-protected). Review shape-only files
-    before pasting into GitHub issues or committing them.
+  - Both directories are outside Git under $WORK.
+  - If copied into the repo, $RAW_REL/ is git-ignored and $RESULTS_REL/ is NOT git-ignored.
+  - Keep raw traces local. Review shape-only summaries before sharing.
 ========================================================================
 EOF
 }
@@ -723,7 +778,7 @@ done
 
 if [[ "$DRY_RUN" -eq 0 ]]; then
   render_summary | tee "$RESULTS_DIR/session-summary.md"
-  echo "Session summary written to $RESULTS_REL/session-summary.md"
+  echo "Session summary written to $RESULTS_DIR/session-summary.md"
 else
   render_summary
 fi

@@ -2,21 +2,32 @@
 # Live acceptance runner for the signed Release app in /Applications.
 # Run only after review, with Accessibility and Automation already granted.
 # Leave the keyboard, mouse and clipboard alone while the runner owns scratch windows.
-# Usage: scripts/paste-trials.sh [normal trials per app] (default 17)
+# Usage: scripts/paste-trials.sh --owner-run [normal trials per app] (default 17)
 set -euo pipefail
 umask 077
 
+if [[ "${1:-}" != --owner-run ]]; then
+  echo "Live paste trials require --owner-run. They take focus and overwrite the real clipboard." >&2
+  exit 2
+fi
+shift
 if [ "$#" -gt 1 ] || [[ ! "${1:-17}" =~ ^[1-9][0-9]{0,3}$ ]]; then
-  echo "Usage: scripts/paste-trials.sh [normal trials per app, 1–9999]" >&2
+  echo "Usage: scripts/paste-trials.sh --owner-run [normal trials per app, 1–9999]" >&2
   exit 2
 fi
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-OUT="$(mktemp -d "${TMPDIR:-/tmp}/orbit-paste-results.XXXXXXXX")"
+echo "Drives installed Orbit, replaces the clipboard with synthetic data and opens, focuses and closes scratch TextEdit, Safari and Terminal windows." >&2
+WORK="$(python3 -IB "$HERE/orbit_work.py" paste-trials)"
+[[ "$WORK" == "$HOME/Projects/orbit-work/builds/paste-trials-"* && -d "$WORK/tmp" \
+   && "$(cd -P "$WORK/tmp" && pwd -P)" == "$WORK/tmp" ]] || exit 1
+export TMPDIR="$WORK/tmp/" TMP="$WORK/tmp" TEMP="$WORK/tmp"
+export CLANG_MODULE_CACHE_PATH="$WORK/clang" SWIFTPM_MODULECACHE_OVERRIDE="$WORK/swift"
+OUT="$WORK"
 LOG="$OUT/paste-trials.md"
 printf '# Orbit paste trials\n\n' > "$LOG"
 trap 'printf "Log: %s\n" "$LOG"' EXIT
-SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/orbit-paste-scratch.XXXXXXXX")"
+SCRATCH="$(mktemp -d "$WORK/tmp/orbit-paste-scratch.XXXXXXXX")"
 trap 'rm -rf -- "$SCRATCH"; printf "Log: %s\n" "$LOG"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -28,4 +39,4 @@ if ! xcrun swiftc -swift-version 6 -module-cache-path "$SCRATCH/modules" \
   printf 'Abort: could not build the trial runner.\n' >> "$LOG"
   exit 1
 fi
-"$SCRATCH/runner" "${1:-17}" "$SCRATCH" "$LOG" "$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null || printf '?')"
+"$SCRATCH/runner" --owner-run "${1:-17}" "$SCRATCH" "$LOG" "$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null || printf '?')"
