@@ -7,7 +7,7 @@ set -euo pipefail
 # Examples:
 #   scripts/read-timings-report.sh --last 7d
 #   scripts/read-timings-report.sh --last 24h --slow-ms 50
-#   scripts/read-timings-report.sh --input /tmp/orbit-capture.ndjson
+#   scripts/read-timings-report.sh --input "$HOME/Projects/orbit-work/orbit-capture.ndjson"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 exec python3 "$SCRIPT_DIR/read_timings_report.py" "$@"
