@@ -142,10 +142,10 @@ enum LibraryThemeContrastAppProbe {
       ("sidebar icon", c.sidebarIcon, sidebar),
       ("accent icon", c.accent, surface),
       ("accent selection bar", c.accent, sidebarSelected),
-      // The selected row's left band (and its border under Increase Contrast), against the row fill
-      // inside and the feed surface outside.
-      ("selected row band", c.accent, selectedRow),
-      ("selected row band", c.accent, surface),
+      // The selected row's outline under Increase Contrast, against the row fill inside and the
+      // feed surface outside.
+      ("selected row outline", c.accent, selectedRow),
+      ("selected row outline", c.accent, surface),
       ("focus border", c.borderFocus, search),
     ]
   }

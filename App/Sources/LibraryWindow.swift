@@ -1502,7 +1502,8 @@ final class LibraryViewModel {
 
   func thumbnail(for item: ItemSummary) -> CGImage? {
     guard containsItem(item.id) else { return nil }
-    guard item.panel == .images else { return nil }
+    let asDocument = item.panel != .images
+    guard !asDocument || LibraryTheme.current.showsDocumentIcons else { return nil }
     let key = item.id.rawValue as NSString
     if let cached = thumbnailCache.object(forKey: key) { return cached }
     if thumbnailTasks[item.id] == nil {
@@ -1510,6 +1511,7 @@ final class LibraryViewModel {
       let store = self.store
       thumbnailTasks[id] = Task { [weak self] in
         let image: CGImage? = await Task.detached(priority: .utility) {
+          if asDocument { return DocumentIcon.make(for: item) }
           guard let url = try? store.thumbnailURL(id) else { return nil }
           return Self.decodeRowThumbnail(at: url, maxPixelSize: 160)
         }.value
@@ -2493,6 +2495,7 @@ private class FlippedLayerView: NSView {
 private final class CGImageLayerView: NSView {
   private let gravity: CALayerContentsGravity
   private let contentLayer = CALayer()
+  private var fittedSize: CGSize?
   private var isZoomed = false
 
   override var wantsUpdateLayer: Bool { true }
@@ -2519,7 +2522,7 @@ private final class CGImageLayerView: NSView {
     super.layout()
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    contentLayer.frame = bounds
+    contentLayer.frame = contentFrame
     if isZoomed && !OrbitMotion.reduceMotion {
       contentLayer.transform = OrbitMotion.centeredScaleTransform(for: bounds, scale: 1.03)
     }
@@ -2533,6 +2536,29 @@ private final class CGImageLayerView: NSView {
     contentLayer.contentsGravity = gravity
     layer?.backgroundColor = background?.cgColor
     CATransaction.commit()
+  }
+
+  /// Shows `cgImage` whole, in its own proportions, with nothing behind it: the way Finder
+  /// shows a file. A picture's corners are rounded; a document icon brings its own outline.
+  func setFittedImage(_ cgImage: CGImage?, rounded: Bool) {
+    fittedSize = cgImage.map { CGSize(width: $0.width, height: $0.height) }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    contentLayer.contents = cgImage
+    contentLayer.cornerRadius = rounded ? 4 : 0
+    contentLayer.cornerCurve = .continuous
+    contentLayer.masksToBounds = rounded
+    contentLayer.borderWidth = rounded ? 0.5 : 0
+    contentLayer.borderColor = LibraryPalette.borderStrong.cgColor
+    contentLayer.frame = contentFrame
+    CATransaction.commit()
+  }
+
+  private var contentFrame: CGRect {
+    guard let fittedSize, fittedSize.width > 0, fittedSize.height > 0 else { return bounds }
+    let scale = min(bounds.width / fittedSize.width, bounds.height / fittedSize.height)
+    let size = CGSize(width: fittedSize.width * scale, height: fittedSize.height * scale)
+    return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
   }
 
   func setHoveredZoom(_ zoomed: Bool) {
@@ -2663,6 +2689,13 @@ final class OrbitPillButton: NSView {
   /// Icon above a small label, like Finder's preview actions ("Rotate Left", "Markup").
   var isStacked = false {
     didSet { needsLayout = true }
+  }
+
+  /// The icon's resting color, for a button whose background changes under it.
+  func setIdleTint(_ color: NSColor) {
+    guard color != baseTextColor else { return }
+    baseTextColor = color
+    if successResetTask == nil { iconView.contentTintColor = color }
   }
 
   override var isFlipped: Bool { true }
@@ -2826,6 +2859,7 @@ final class OrbitPillButton: NSView {
     successResetTask = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(1_150))
       guard !Task.isCancelled, let self else { return }
+      self.successResetTask = nil
       self.applyContent(title: self.baseTitle, symbol: self.baseSymbol, textColor: self.baseTextColor, font: self.baseFont)
       OrbitMotion.animateEntrance(self.iconView.layer, fromScale: 0.90, fromOpacity: 0.25, duration: OrbitMotion.durationQuick)
       self.needsLayout = true
@@ -2982,12 +3016,9 @@ final class OrbitPillButton: NSView {
   }
 }
 
-/// Gliding selection fill for the sidebar (`transitions-dev` tabs sliding): a soft neutral fill,
-/// plus the feed row's accent band (round 5): the full height of the left side, clipped by the
-/// pill's own rounded shape at the row radius, so it is never a detached bar.
+/// Gliding selection fill for the sidebar (`transitions-dev` tabs sliding): a soft neutral
+/// rounded fill, like Finder's sidebar.
 private final class SidebarActivePillView: NSView {
-  private let accentBar = CALayer()
-
   override var isFlipped: Bool { true }
   override var wantsUpdateLayer: Bool { true }
 
@@ -2995,28 +3026,16 @@ private final class SidebarActivePillView: NSView {
     super.init(frame: frameRect)
     wantsLayer = true
     layerContentsRedrawPolicy = .never
-    layer?.masksToBounds = true
-    layer?.addSublayer(accentBar)
     applyColors()
   }
 
   required init?(coder: NSCoder) { nil }
   override func updateLayer() { applyColors() }
 
-  override func setFrameSize(_ newSize: NSSize) {
-    super.setFrameSize(newSize)
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    accentBar.frame = CGRect(x: 0, y: 0, width: RowSelectionView.bandWidth, height: newSize.height)
-    CATransaction.commit()
-  }
-
   private func applyColors() {
     layer?.backgroundColor = LibraryPalette.sidebarSelectedFill.cgColor
     layer?.cornerRadius = LibraryTokens.radii.row
     layer?.cornerCurve = .continuous
-    accentBar.backgroundColor = LibraryPalette.accent.cgColor
-    accentBar.isHidden = !LibraryTheme.current.showsSelectionBar
   }
 }
 
@@ -3358,14 +3377,13 @@ private final class LibraryFeedTableView: NSTableView {
 /// corners follow the row's. Never a separate floating bar. Increase Contrast adds an inset accent
 /// border (CALayer borders are drawn inside the bounds along the same corner radius and curve).
 final class RowSelectionView: NSView {
-  /// The band's frame while it shows (probes).
-  var visibleBand: CGRect? { band.opacity > 0 ? band.frame : nil }
   enum State: Equatable { case none, hovered, selected }
   static let borderWidth: CGFloat = 1.25
-  static let bandWidth: CGFloat = 3
 
-  private let band = CALayer()
   private(set) var state: State = .none
+  /// The selected row is drawn the way Finder's active window draws it: the system's accent
+  /// color under white text (`LibraryTheme.emphasizesSelection`).
+  private(set) var isEmphasized = false
 
   override var isFlipped: Bool { true }
   override var wantsUpdateLayer: Bool { true }
@@ -3374,8 +3392,6 @@ final class RowSelectionView: NSView {
     super.init(frame: frameRect)
     wantsLayer = true
     layerContentsRedrawPolicy = .never
-    layer?.masksToBounds = true
-    layer?.addSublayer(band)
     applyStyle(animated: false)
   }
 
@@ -3383,17 +3399,10 @@ final class RowSelectionView: NSView {
 
   override func updateLayer() { applyStyle(animated: false) }
 
-  override func setFrameSize(_ newSize: NSSize) {
-    super.setFrameSize(newSize)
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    band.frame = CGRect(x: 0, y: 0, width: Self.bandWidth, height: newSize.height)
-    CATransaction.commit()
-  }
-
-  func setState(_ newState: State, animated: Bool) {
-    guard newState != state else { return }
+  func setState(_ newState: State, emphasized: Bool, animated: Bool) {
+    guard newState != state || emphasized != isEmphasized else { return }
     state = newState
+    isEmphasized = emphasized
     applyStyle(animated: animated)
   }
 
@@ -3412,15 +3421,15 @@ final class RowSelectionView: NSView {
     CATransaction.setDisableActions(!animated || OrbitMotion.reduceMotion)
     CATransaction.setAnimationDuration(state == .hovered ? 0.10 : 0.16)
     CATransaction.setAnimationTimingFunction(OrbitMotion.easeOut)
-    layer?.backgroundColor = Self.fill(for: state).cgColor
+    effectiveAppearance.performAsCurrentDrawingAppearance {
+      layer?.backgroundColor = (selected && isEmphasized ? .selectedContentBackgroundColor : Self.fill(for: state)).cgColor
+    }
     layer?.cornerRadius = LibraryTokens.radii.row
     layer?.cornerCurve = .continuous
     layer?.borderColor = LibraryPalette.accent.cgColor
-    // The fill and band identify the selection. Keep the outline for increased contrast.
+    // The fill identifies the selection. Keep the outline for increased contrast.
     let showOutline = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
     layer?.borderWidth = selected && showOutline ? Self.borderWidth : 0
-    band.backgroundColor = LibraryPalette.accent.cgColor
-    band.opacity = selected && LibraryTheme.current.showsSelectionBar ? 1 : 0
     CATransaction.commit()
   }
 }
@@ -3441,7 +3450,6 @@ struct LibraryRowLayout {
   let selection: NSRect
   let bounds: NSRect
   let outlineWidth: CGFloat
-  let band: NSRect?
 }
 
 /// The VoiceOver stop for one Library feed clip: metadata label (no clip content), preview title
@@ -3531,7 +3539,10 @@ private final class FeedClipCellView: NSTableCellView {
   private let rowHighlight = RowSelectionView()
   private let categoryIcon = NSImageView()
   private let timeLabel = NSTextField(labelWithString: "")
-  private let thumbView = CGImageLayerView(gravity: .resizeAspectFill, cornerRadius: LibraryTokens.radii.small, border: LibraryPalette.border)
+  private let showsDocumentIcons = LibraryTheme.current.showsDocumentIcons
+  private let thumbView = LibraryTheme.current.showsDocumentIcons
+    ? CGImageLayerView(gravity: .resizeAspect)
+    : CGImageLayerView(gravity: .resizeAspectFill, cornerRadius: LibraryTokens.radii.small, border: LibraryPalette.border)
   private let titleLabel = NSTextField(labelWithString: "")
   private let appIconView = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 2)
   private let metaLineLabel = NSTextField(labelWithString: "")
@@ -3548,7 +3559,7 @@ private final class FeedClipCellView: NSTableCellView {
       title: titleLabel.frame, meta: metaLineLabel.frame, time: timeLabel.frame, timeHidden: timeLabel.isHidden,
       timeText: timeLabel.stringValue, actionBar: actionBar.isHidden ? nil : actionBar.frame,
       actionCount: actionBar.subviews.count, selection: rowHighlight.frame, bounds: bounds,
-      outlineWidth: rowHighlight.layer?.borderWidth ?? 0, band: rowHighlight.visibleBand
+      outlineWidth: rowHighlight.layer?.borderWidth ?? 0
     )
   }
 
@@ -3697,15 +3708,9 @@ private final class FeedClipCellView: NSTableCellView {
     let titleText = isImageItem ? item.title : Self.singleLineTitle(item.title)
     titleLabel.stringValue = titleText
 
-    let hasThumbnail = isImageItem && thumbnail != nil
-    thumbView.isHidden = !hasThumbnail
-    if isImageItem {
-      thumbView.setImage(thumbnail, background: LibraryPalette.cardElevated)
-      thumbView.setHoveredZoom(hovered)
-    } else {
-      thumbView.setImage(nil)
-      thumbView.setHoveredZoom(false)
-    }
+    let hasThumbnail = thumbnail != nil
+    showThumbnail(thumbnail)
+    thumbView.setHoveredZoom(isImageItem && hovered && !showsDocumentIcons)
 
     hasAppIcon = appIcon != nil
     appIconView.isHidden = !hasAppIcon
@@ -3713,8 +3718,7 @@ private final class FeedClipCellView: NSTableCellView {
 
     let category = LibraryCategory.classify(item)
     // The leading column conveys type without repeating a category heading under every title.
-    categoryIcon.isHidden = hasThumbnail
-    if !hasThumbnail {
+    if !hasThumbnail, !showsDocumentIcons {
       let ink = LibraryTheme.current.categoryInk(category)
       categoryIcon.contentTintColor = ink
       categoryIcon.layer?.backgroundColor = ink.withAlphaComponent(LibraryTheme.categoryTileAlpha).cgColor
@@ -3770,9 +3774,18 @@ private final class FeedClipCellView: NSTableCellView {
     return out
   }
 
-  func updateThumbnail(_ image: CGImage?) {
-    guard isImageItem else { return }
-    thumbView.setImage(image, background: LibraryPalette.cardElevated)
+  func updateThumbnail(_ image: CGImage?) { showThumbnail(image) }
+
+  /// The thumbnail takes the leading column; until it has loaded, the category tile keeps it
+  /// (or nothing does, where clips are shown as documents).
+  private func showThumbnail(_ image: CGImage?) {
+    thumbView.isHidden = image == nil
+    categoryIcon.isHidden = image != nil || showsDocumentIcons
+    if showsDocumentIcons {
+      thumbView.setFittedImage(image, rounded: isImageItem)
+    } else {
+      thumbView.setImage(image, background: image == nil ? nil : LibraryPalette.cardElevated)
+    }
   }
 
   func updateInteraction(selected: Bool, hovered: Bool) {
@@ -3781,7 +3794,7 @@ private final class FeedClipCellView: NSTableCellView {
     let layoutChanged = selected != isSelectedRow || hovered != isHoveredRow
     isSelectedRow = selected
     isHoveredRow = hovered
-    if isImageItem {
+    if isImageItem, !showsDocumentIcons {
       thumbView.setHoveredZoom(hovered)
     }
 
@@ -3813,10 +3826,15 @@ private final class FeedClipCellView: NSTableCellView {
 
   private func applySelectionStyle(animated: Bool) {
     let selected = isSelectedRow
-    timeLabel.textColor = selected ? LibraryPalette.subtleText : LibraryPalette.mutedText
+    let emphasized = selected && LibraryTheme.current.emphasizesSelection && window?.isKeyWindow == true
+    let onAccent = NSColor.alternateSelectedControlTextColor
+    timeLabel.textColor = emphasized ? onAccent : selected ? LibraryPalette.subtleText : LibraryPalette.mutedText
     titleLabel.font = .systemFont(ofSize: LibraryTokens.type.body, weight: selected ? .medium : .regular)
-    titleLabel.textColor = LibraryPalette.primaryText
-    rowHighlight.setState(selected ? .selected : (isHoveredRow ? .hovered : .none), animated: animated)
+    titleLabel.textColor = emphasized ? onAccent : LibraryPalette.primaryText
+    metaLineLabel.textColor = emphasized ? onAccent : LibraryPalette.mutedText
+    pinIcon.contentTintColor = emphasized ? onAccent : LibraryPalette.accent
+    for button in [copyBtn, moreBtn] { button.setIdleTint(emphasized ? onAccent : LibraryPalette.subtleText) }
+    rowHighlight.setState(selected ? .selected : (isHoveredRow ? .hovered : .none), emphasized: emphasized, animated: animated)
   }
 
   override func layout() {
@@ -4285,10 +4303,16 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       MainActor.assumeIsolated { self?.staggerNewlyVisibleRows() }
     })
     windowObservers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.refreshSidebarHover() }
+      MainActor.assumeIsolated {
+        self?.refreshSidebarHover()
+        self?.refreshFeedSelectionHighlights()
+      }
     })
     windowObservers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.updateSidebarHover(atWindowPoint: nil) }
+      MainActor.assumeIsolated {
+        self?.updateSidebarHover(atWindowPoint: nil)
+        self?.refreshFeedSelectionHighlights()
+      }
     })
     updateBackdropActivity()
   }

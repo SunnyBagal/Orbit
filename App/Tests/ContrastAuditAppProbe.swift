@@ -2,7 +2,7 @@ import AppKit
 import ClipCore
 import ClipCoreTestSupport
 
-/// Rendered text contrast, off-screen. Each design's dark variant and Frosted light render the
+/// Rendered text contrast, off-screen. Each design's dark variant, and the light ones of the glass designs, render the
 /// Library feed, the Library's embedded Settings page and the Settings window's sections; glass is
 /// composited over the worst flat desktop (white for dark, black for light; no blur material).
 /// Every visible, enabled label must reach 4.5:1 (3:1 when large), both by its declared colour
@@ -18,12 +18,14 @@ enum ContrastAuditAppProbe {
     LibraryWindow.benchOffscreen = true
     do {
       let checked = try await verify()
-      print("Contrast audit: \(checked) labels over 6 variants and 7 scenes all reached their ratio.")
+      print("Contrast audit: \(checked) labels over \(variantCount) variants and 7 scenes all reached their ratio.")
     } catch {
       print("Contrast audit failed: \(error)")
       exit(1)
     }
   }
+
+  private static var variantCount = 0
 
   static func lum(_ r: Double, _ g: Double, _ b: Double) -> Double {
     func f(_ c: Double) -> Double { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
@@ -137,7 +139,8 @@ enum ContrastAuditAppProbe {
 
     var total = 0
     var misses: [String] = []
-    let variants: [(LibraryDesign, Bool)] = [(.graphite, false), (.paper, false), (.slate, false), (.harbor, false), (.frosted, false), (.frosted, true)]
+    let variants: [(LibraryDesign, Bool)] = [(.graphite, false), (.paper, false), (.slate, false), (.harbor, false), (.frosted, false), (.frosted, true), (.macOS, false), (.macOS, true)]
+    variantCount = variants.count
     for (design, light) in variants {
       NSApp.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
       try await Task.sleep(for: .milliseconds(120))

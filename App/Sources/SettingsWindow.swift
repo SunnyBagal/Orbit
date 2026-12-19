@@ -359,11 +359,11 @@ final class OrbitSettingsViewController: NSViewController {
       // Fixed 156 x 92 miniature (scaled by the tile's layout).
       box(CGRect(x: 0, y: 0, width: 40, height: 92), c.sidebar)
       box(CGRect(x: 6, y: 18, width: 28, height: 6), c.sidebarSelectedFill, radius: 2)
-      box(CGRect(x: 6, y: 18, width: 1.5, height: 6), t.showsSelectionBar ? c.accent : .clear)
       for i in 0..<4 { box(CGRect(x: 8, y: 30 + CGFloat(i) * 9, width: 20, height: 3), c.sidebarText.withAlphaComponent(0.35), radius: 1) }
       box(CGRect(x: 48, y: 8, width: 40, height: 5), c.primaryText.withAlphaComponent(0.85), radius: 1)
       box(CGRect(x: 48, y: 20, width: 46, height: 66), c.surface, radius: t.radii.panel / 3)
-      box(CGRect(x: 51, y: 24, width: 40, height: 10), c.selectedFill, radius: 2)
+      box(CGRect(x: 51, y: 24, width: 40, height: 10),
+          t.emphasizesSelection ? .selectedContentBackgroundColor : c.selectedFill, radius: 2)
       for i in 0..<4 {
         let y = 27 + CGFloat(i) * 13
         box(CGRect(x: 53, y: y - 1, width: 5, height: 5), c.accent, radius: 1.5)
@@ -1054,7 +1054,7 @@ final class OrbitSettingsViewController: NSViewController {
     case .appearance:
       let tileGap: CGFloat = 12
       let designs = LibraryDesign.allCases
-      // Five tiles in a row only when each keeps room for its one-line summary.
+      // All tiles in a row only when each keeps room for its one-line summary.
       let columns = innerW >= CGFloat(designs.count) * 128 ? designs.count : 3
       let rows = (designs.count + columns - 1) / columns
       let tileW = floor((innerW - tileGap * CGFloat(columns - 1)) / CGFloat(columns))
@@ -1075,7 +1075,7 @@ final class OrbitSettingsViewController: NSViewController {
       let matchRow = makeToggleRow("Match system light and dark", isOn: LibraryDesign.matchesSystem(), width: innerW) { on in
         LibraryTheme.setMatchesSystem(on)
       }
-      let pairsRow = makeTextRow("Each design follows macOS: Graphite and Paper swap, and Slate, Harbor and Frosted use their own light and dark versions.", width: innerW)
+      let pairsRow = makeTextRow("Each design follows macOS: Graphite and Paper swap, and Slate, Harbor, Frosted and macOS use their own light and dark versions.", width: innerW)
       addCard(title: "Design", subtitle: "How the Library and Settings look. Switches right away.", rows: [tiles, matchRow, pairsRow])
 
       let modes = HoverPreviewMode.allCases
