@@ -502,16 +502,11 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   }
 
   private var designObserver: NSObjectProtocol?
-  private var displayOptionsObserver: NSObjectProtocol?
   private var idleReleaseCancel: (() -> Void)?
 
   private func observeDesignChanges() {
     guard designObserver == nil else { return }
-    displayOptionsObserver = NSWorkspace.shared.notificationCenter.addObserver(
-      forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
-    ) { _ in
-      MainActor.assumeIsolated { LibraryTheme.refreshForDisplayOptions() }
-    }
+    LibraryTheme.followDisplayOptions(true, for: self)
     designObserver = NotificationCenter.default.addObserver(
       forName: LibraryDesign.didChangeNotification, object: nil, queue: .main
     ) { [weak self] _ in
@@ -520,10 +515,12 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   }
 
   /// Rebuilds the window's views for the current design around the same view model, so scope,
-  /// search, selection and the open section survive a live switch from Settings.
+  /// search, selection and the open section survive a live switch from Settings, and so does text
+  /// being typed on the Settings page.
   private func applyCurrentDesign() {
     guard let window, let model, let old = viewController else { return }
     let size = window.contentView?.bounds.size ?? window.contentLayoutRect.size
+    let entry = old.takeSettingsEntry()
     old.teardown()
     let vc = OrbitLibraryViewController(model: model)
     vc.view.frame = NSRect(origin: .zero, size: size)
@@ -533,6 +530,10 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     viewController = vc
     if model.activeSection == .settings { model.openSettingsSection() }
     model.reloadAll()
+    if let entry {
+      window.layoutIfNeeded() // the first layout builds the fields again
+      vc.restoreSettingsEntry(entry)
+    }
     if !OrbitMotion.reduceMotion {
       OrbitMotion.animateEntrance(vc.view.layer, fromOpacity: 0.35, duration: 0.15, timing: OrbitMotion.easeOut)
     }
@@ -622,8 +623,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     }
     if let designObserver { NotificationCenter.default.removeObserver(designObserver) }
     designObserver = nil
-    if let displayOptionsObserver { NSWorkspace.shared.notificationCenter.removeObserver(displayOptionsObserver) }
-    displayOptionsObserver = nil
+    LibraryTheme.followDisplayOptions(false, for: self)
     let storeForIdleRelease = model?.storeForIdleRelease
     viewController?.teardown()
     model?.teardown()
@@ -4758,6 +4758,16 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     rebuildFeedRows()
     syncPreviewPane()
     layoutAll()
+  }
+
+  /// What was being typed on the Settings page, while that page is shown.
+  func takeSettingsEntry() -> OrbitSettingsViewController.EntryState? {
+    model.activeSection == .settings ? settingsVC?.takeEntryState(textFocusOnly: true) : nil
+  }
+
+  func restoreSettingsEntry(_ entry: OrbitSettingsViewController.EntryState) {
+    guard let settingsVC, let window = view.window else { return }
+    settingsVC.restore(entry, in: window)
   }
 
   private func syncSectionVisibility() {
