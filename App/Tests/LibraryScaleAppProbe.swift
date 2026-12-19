@@ -22,6 +22,8 @@ enum LibraryScaleAppProbe {
       print("Library scale probe: 20-cycle teardown, time-column cache, incremental paging, sidebar selection, batched delete/export passed.")
       try verifyExportSkipsDeletedClips()
       print("Library scale probe: export leaves out clips deleted while it runs.")
+      try await verifyCountsSurviveCancelledReload()
+      print("Library scale probe: sidebar counts survive a cancelled reload.")
     } catch {
       fputs("Library scale probe failed: \(error)\n", stderr)
       exit(1)
@@ -318,6 +320,66 @@ enum LibraryScaleAppProbe {
     _ = try store.stageDelete(listed.map(\.id))
     let empty = try LibraryViewModel.writeSecureTextExport(of: listed, from: store, into: exportDir, label: "All")
     try require(empty == nil && before == 1 && exportedFiles() == before, "export with every clip deleted wrote a file")
+  }
+
+  /// A reload owes the sidebar a count refresh. Whatever cancels that reload's page load must not
+  /// lose it, and the counts must still load after the page. Each cancel lands in the reload's own
+  /// main-actor turn, so the page load can't finish first.
+  private static func verifyCountsSurviveCancelledReload() async throws {
+    let folder = try makeTemporaryStoreDirectory("library-scale-counts-probe")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let store = try ClipStore(directory: folder.appendingPathComponent("store", isDirectory: true))
+    let suite = "orbit-library-scale-counts-probe-\(UUID())"
+    guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(description: "defaults failed") }
+    defer { defaults.removePersistentDomain(forName: suite) }
+    var total = 0
+    func addClip() throws {
+      total += 1
+      _ = try store.ingest(
+        RecordingSnapshot(changeCount: total, [(PasteboardTypes.plainText, .text("count sample \(total)"))]),
+        context: CaptureContext(frontmostAppBundleID: "com.example.alpha", now: Date(timeIntervalSince1970: 1_765_500_000 + Double(total)))
+      )
+    }
+    for _ in 0..<60 { try addClip() }
+
+    let model = LibraryViewModel(
+      store: store,
+      settings: AppSettings(defaults: defaults),
+      onCopy: { _, _, done in done(Paster.Outcome(result: .copiedOnly)) },
+      onStoreMutated: {},
+      onOpenSettings: {}
+    )
+    defer { model.teardown() }
+    let cancels: [(name: String, run: @MainActor (LibraryViewModel) -> Void)] = [
+      ("scope click", { $0.selectScope(.texts) }),
+      ("search", { $0.query = "sample"; $0.loadFirstPage() }),
+      ("deleted row", { $0.removeDeletedItem(ItemID("not-loaded")) }),
+      ("clear", { $0.invalidateAfterDestructiveAttempt() }),
+    ]
+    var stale: [String] = []
+    for cancel in cancels {
+      model.onChange = nil
+      model.reloadAll()
+      try await waitUntil("counts before \(cancel.name)") { !model.isLoadingPage && model.stats?.totalItems == total }
+
+      try addClip()
+      var countsBeforePage = false
+      var sawFeed = false
+      model.onChange = { kind in
+        guard case .feed = kind, !sawFeed else { return }
+        sawFeed = true
+        countsBeforePage = model.stats?.totalItems == total
+      }
+      model.reloadAll()
+      cancel.run(model)
+      do {
+        try await waitUntil("counts after \(cancel.name)", timeout: 3) { !model.isLoadingPage && model.stats?.totalItems == total }
+      } catch {
+        stale.append(cancel.name)
+      }
+      try require(sawFeed && !countsBeforePage, "\(cancel.name): counts loaded before the page")
+    }
+    try require(stale.isEmpty, "sidebar counts stay stale after a reload cancelled by: \(stale.joined(separator: ", "))")
   }
 
   private static func waitUntil(_ label: String, timeout: Double = 10, _ check: () -> Bool) async throws {
