@@ -53,6 +53,7 @@ enum AccessibilityAuditAppProbe {
     case "offMainImage": await runImageOffMainChild()
     case "offMainTilePress": await runTileViewOffMainChild(children: false)
     case "offMainTileChildren": await runTileViewOffMainChild(children: true)
+    case let name? where name.hasPrefix(viewMethodPrefix): runViewMethodOffMainChild(String(name.dropFirst(viewMethodPrefix.count)))
     case "offMainLibrary": await runLibraryOffMainChild(frame: false)
     case "offMainLibraryFrame": await runLibraryOffMainChild(frame: true)
     case "selfTestSilent": exit(0)
@@ -407,6 +408,7 @@ enum AccessibilityAuditAppProbe {
     auditImagePanel(store: store, imageIDs: imageIDs)
     auditImagePanelStalePress()
     auditImageOffMainThread()
+    auditViewMethodsOffMainThread()
     auditSearchBar()
     auditNotchDropAndPaused(store: store, defaults: defaults)
     await auditHoverPreview(store: store, textID: textIDs.last!, imageID: imageIDs.first!)
@@ -1958,6 +1960,95 @@ enum AccessibilityAuditAppProbe {
     print("\(tag) main=\(main) background=\(background) again=\(again)")
     fflush(stdout)
     fx.close()
+    exit(0)
+  }
+
+  // MARK: - 2b. Views' own accessibility answers, off the main thread (T179)
+
+  static let viewMethodPrefix = "viewMethod:"
+
+  /// The methods the accessibility pass added to views that AppKit answers on any thread. Off the main
+  /// thread each gives the empty answer; unguarded, it stops the process. One child process per method.
+  static func auditViewMethodsOffMainThread() {
+    let expected: [(method: String, answer: String, empty: String)] = [
+      ("tile isAccessibilityElement", "true", "false"),
+      ("tile accessibilityRole", "AXButton", "nil"),
+      ("tile isAccessibilitySelected", "true", "false"),
+      ("tile accessibilityLabel", "the clip's label", "nil"),
+      ("previewImage isAccessibilityElement", "true", "false"),
+      ("previewImage accessibilityRole", "AXImage", "nil"),
+      ("historyCell accessibilityChildren", "children with its button", "nil"),
+      ("settingsPill accessibilityValue", "the chosen title", "nil"),
+    ]
+    for e in expected {
+      runIsolated(viewMethodPrefix + e.method, expected: "VIEWMETHOD \(e.method): main=\(e.answer) background=\(e.empty) again=\(e.answer)",
+                  surface: "ViewThread", check: "\(e.method) answers on the main thread, and off it gives the empty answer (isolated)")
+    }
+  }
+
+  static func runViewMethodOffMainChild(_ method: String) -> Never {
+    let parts = method.split(separator: " ").map(String.init)
+    var keep: [Any] = [] // what the view needs to stay alive
+    var view: NSView?, button: NSObject?, text: String?
+    switch parts.first {
+    case "tile":
+      guard let fx = makeImageFixture(count: 9) else { break }
+      fx.grid.setSelectionActive(true)
+      fx.settleNow()
+      let tile = heldTiles(fx).first { $0.id == fx.grid.selectedItemID } // so that selection has an answer
+      keep.append(fx)
+      (view, text) = (tile?.view, tile?.label)
+    case "previewImage":
+      let preview = PreviewContentController()
+      keep.append(preview)
+      view = allViews(preview.view).first { typeName($0) == "ImageLayerView" }
+    case "historyCell":
+      guard let fx = makeStalePressFixture(count: 4) else { break }
+      keep.append(fx)
+      let table = fx.3.table
+      let cell = (0..<table.numberOfRows).lazy
+        .compactMap { table.view(atColumn: 0, row: $0, makeIfNecessary: false) as? HistoryCell }.first { $0.pressTarget != nil }
+      (view, button) = (cell, cell?.pressTarget)
+    case "settingsPill":
+      let suite = "orbit-a11y-viewmethod-\(UUID())"
+      guard let defaults = UserDefaults(suiteName: suite) else { break }
+      let settings = AppSettings(defaults: defaults, shortcutName: KeyboardShortcuts.Name(suite))
+      defaults.removePersistentDomain(forName: suite)
+      let sw = SettingsWindow()
+      OrbitSettingsViewController.lastSelectedTab = .appearance
+      sw.prepareWindow(settings: settings)
+      sw.window?.setFrameOrigin(NSPoint(x: -5000, y: -5000))
+      keep.append(sw)
+      view = sw.window?.contentView.map(allViews)?.first { typeName($0) == "PillSegmentedControl" }
+      text = HoverPreviewMode.current.title
+    default: break
+    }
+    guard let view, parts.count == 2, let found = class_getMethodImplementation(type(of: view), NSSelectorFromString(parts[1])) else {
+      print("VIEWMETHOD \(method): found=false"); fflush(stdout); exit(2)
+    }
+    // Called through the Objective-C runtime, as a client's request arrives. While the background thread
+    // asks, the main thread only waits, so nothing is touched by two threads at once.
+    nonisolated(unsafe) let object: NSObject = view, imp = found, ownButton = button
+    let selector = NSSelectorFromString(parts[1]), returnsBool = parts[1].hasPrefix("is"), label = text
+    let ask: @Sendable () -> String = {
+      if returnsBool { return "\(unsafeBitCast(imp, to: (@convention(c) (AnyObject, Selector) -> Bool).self)(object, selector))" }
+      let answer = unsafeBitCast(imp, to: (@convention(c) (AnyObject, Selector) -> Unmanaged<AnyObject>?).self)(object, selector)?.takeUnretainedValue()
+      switch answer {
+      case nil: return "nil"
+      case let string as String where string == label: return selector.description.hasSuffix("Label") ? "the clip's label" : "the chosen title"
+      case let string as String where string.hasPrefix("AX"): return string
+      case let list as [AnyObject] where list.count > 1 && list.last === ownButton: return "children with its button"
+      default: return "something else"
+      }
+    }
+    let main = ask()
+    nonisolated(unsafe) var background = "timeout"
+    let done = DispatchSemaphore(value: 0)
+    Thread.detachNewThread { background = ask(); done.signal() }
+    _ = done.wait(timeout: .now() + 10)
+    print("VIEWMETHOD \(method): main=\(main) background=\(background) again=\(ask())")
+    fflush(stdout)
+    withExtendedLifetime(keep) {}
     exit(0)
   }
 

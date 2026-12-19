@@ -285,9 +285,13 @@ final class HistoryCell: NSTableCellView {
     pressTarget = nil
   }
 
-  override func accessibilityChildren() -> [Any]? {
-    guard let pressTarget else { return super.accessibilityChildren() }
-    return (super.accessibilityChildren() ?? []) + [pressTarget]
+  override nonisolated func accessibilityChildren() -> [Any]? {
+    nonisolated(unsafe) var children: [Any]? // set and read on the main thread only
+    onMainThread(()) {
+      children = super.accessibilityChildren()
+      if let pressTarget { children = (children ?? []) + [pressTarget] }
+    }
+    return children
   }
   /// Exposed for tests verifying unpinned rows allocate no `PinSlotBadge` subview.
   var hasAllocatedBadge: Bool { lazyBadge != nil }

@@ -520,8 +520,8 @@ final class OrbitSettingsViewController: NSViewController {
       track.frame = bounds
     }
 
-    override func accessibilityValue() -> Any? {
-      labels.indices.contains(selectedIndex) ? labels[selectedIndex] : nil
+    override nonisolated func accessibilityValue() -> Any? {
+      onMainThread(nil as String?) { labels.indices.contains(selectedIndex) ? labels[selectedIndex] : nil }
     }
 
     private func choose(_ index: Int) {
