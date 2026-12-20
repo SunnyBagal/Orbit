@@ -21,7 +21,7 @@ def begin(label, notice):
     print(notice, file=sys.stderr, flush=True)
     os.umask(0o077)
     work = Path(tempfile.mkdtemp(prefix=label + "-", dir=builds()))
-    if label not in {"owner-session", "paste-trials", "bench-seed"}:
+    if label not in {"owner-session", "paste-trials", "bench-seed", "acceptance"}:
         atexit.register(shutil.rmtree, work)
     tmp = work / "tmp"
     tmp.mkdir(mode=0o700)
@@ -67,7 +67,7 @@ def require_fixture(pid, expected=None):
 
 if __name__ == "__main__":
     label, *args = sys.argv[1:]
-    if label not in {"owner-session", "paste-trials", "bench-seed"}:
+    if label not in {"owner-session", "paste-trials", "bench-seed", "acceptance"}:
         sys.exit("unknown task")
     if label == "bench-seed":
         if (len(args) not in (2, 4) or args[0] != "--db"
