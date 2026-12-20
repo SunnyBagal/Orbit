@@ -101,6 +101,8 @@ def build(root, probes, lib):
         names.append(f.name)
     for f in sorted((root/"App/Sources").glob("*.swift")):
         copy_source(f,f.name=="OrbitApp.swift")
+    if {"StudyLibraryAppProbe","ClipActionsAppProbe"}.intersection(probes):
+        copy_source(root/"App/Tests/ProbeArchive.swift")
     cases=[]
     for name in probes:
         f=root/"App/Tests"/(name+".swift")
