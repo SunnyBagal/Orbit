@@ -80,7 +80,6 @@ enum CaptureSkipNoticeAppProbe {
     do {
       try verify()
       print("PASS CaptureSkipNoticeAppProbe: app rules filter by source and foreground; the notice names no bundle ID")
-      exit(EXIT_SUCCESS)
     } catch {
       print("FAIL CaptureSkipNoticeAppProbe: \(error)")
       exit(EXIT_FAILURE)

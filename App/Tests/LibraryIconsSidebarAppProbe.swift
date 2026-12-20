@@ -23,7 +23,6 @@ enum LibraryIconsSidebarAppProbe {
       try colors()
       try await sidebar()
       print("PASS category/disclosure checks=\(checks)")
-      exit(0)
     } catch let error as Failure {
       print("FAIL category/disclosure: \(error.message)")
       exit(1)

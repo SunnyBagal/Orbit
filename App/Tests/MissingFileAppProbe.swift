@@ -370,7 +370,11 @@ private final class Probe {
       guard let item = model.items.first(where: { $0.id == id }) else { throw MissingFileAppProbe.Failure(description: "No clip") }
       model.selectItem(item)
       guard let button = buttons(in: root).first(where: { $0.kind == .noise }) else { throw MissingFileAppProbe.Failure(description: "No Copy button") }
-      button.performClick(nil)
+      // Deliver the actual wired action without NSButtonCell's nested tracking loop.
+      guard button.isEnabled, let action = button.action,
+            button.sendAction(action, to: button.target) else {
+        throw MissingFileAppProbe.Failure(description: "Copy button did not send its action")
+      }
       return button
     }
     let count = reset()

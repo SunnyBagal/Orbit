@@ -427,6 +427,6 @@ enum DeleteLastHourMenuAppProbe {
       await check("settings library \(Int(size.width))") { try librarySettings(size) }
     }
     print("COMPLETE cases=\(passed + failed) passed=\(passed) failed=\(failed)")
-    exit(failed == 0 ? 0 : 1)
+    if failed != 0 { exit(1) }
   }
 }

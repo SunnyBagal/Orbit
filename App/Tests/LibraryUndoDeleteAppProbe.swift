@@ -438,6 +438,7 @@ enum LibraryUndoDeleteAppProbe {
       try await runQuitAndKillRightAfterUndoCase(sender)
       print("Library undo delete: toast, ⌘Z/keyboard/VoiceOver undo, second delete, Clear History, quit mid-window, and immediate kill/quit boundaries passed.")
       fflush(stdout)
+      orbitProbeFinished()
       _exit(0)
     } catch {
       print("FAIL LibraryUndoDeleteAppProbe: \(error)")

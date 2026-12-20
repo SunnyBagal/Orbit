@@ -396,7 +396,6 @@ enum AppPresenceAppProbe {
       try reopenRace()
       try mainMenu()
       print("PASS AppPresenceAppProbe: status item, activation policy (close → resign → accessory), stays regular while a window exists (inactive, minimized), ⌘Q, activation sequence, open order, reopen races, main menu")
-      exit(EXIT_SUCCESS)
     } catch {
       print("FAIL AppPresenceAppProbe: \(error)")
       exit(EXIT_FAILURE)
