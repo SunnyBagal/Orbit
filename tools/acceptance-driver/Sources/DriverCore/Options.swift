@@ -79,10 +79,18 @@ public struct Options: Equatable, Sendable {
   }
 
   public static let usage = """
-    Usage: orbit-acceptance --out <dir> [--only A001,A004] [--trials-per-app N] [--click-trials N]
+    Usage: orbit-acceptance --owner-run --out <dir> [--only A001,A004] [--trials-per-app N] [--click-trials N]
                             [--latency-trials N] [--hotkey ctrl+cmd+v] [--plain-text-default]
                             [--accessibility-denied] [--revision <git sha>]
     """
+
+  /// Every executable mode must pass this gate before inspecting a destination.
+  public static func ownerArguments(_ arguments: [String]) throws -> [String] {
+    guard arguments.first == "--owner-run", !arguments.dropFirst().contains("--owner-run") else {
+      throw ParseError.usage(usage)
+    }
+    return Array(arguments.dropFirst())
+  }
 
   public static func parse(_ arguments: [String]) throws -> Options {
     var output: String?

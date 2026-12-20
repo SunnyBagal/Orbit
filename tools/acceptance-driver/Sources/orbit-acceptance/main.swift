@@ -7,7 +7,12 @@ import ApplicationServices
 /// Agents never run this: it needs Accessibility and drives the real desktop.
 @MainActor
 func runDriver() -> Int32 {
-  let arguments = Array(CommandLine.arguments.dropFirst())
+  let arguments: [String]
+  do { arguments = try Options.ownerArguments(Array(CommandLine.arguments.dropFirst())) }
+  catch {
+    FileHandle.standardError.write(Data("Explicit --owner-run required.\n".utf8))
+    return 2
+  }
   if arguments.count == 2, arguments[0] == "--terminal-receiver" {
     do { try receiveTerminalInput(in: URL(fileURLWithPath: arguments[1], isDirectory: true)); return 0 }
     catch { return 1 }

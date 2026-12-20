@@ -44,4 +44,4 @@ if ! "${BUILD[@]}" > "$OUT/build.log" 2>&1; then
 fi
 BIN="$("${BUILD[@]}" --show-bin-path)/orbit-acceptance"
 REV="$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null || printf '?')"
-"$BIN" --out "$OUT" --revision "$REV" "$@"
+"$BIN" --owner-run --out "$OUT" --revision "$REV" "$@"
