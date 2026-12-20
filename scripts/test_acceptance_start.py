@@ -65,6 +65,16 @@ class AcceptanceStartTests(unittest.TestCase):
         self.assertFalse((self.home / "calls").exists())
         self.assertFalse(list(self.root.iterdir()))
 
+    def test_reserved_switches_stop_before_workspace_creation(self):
+        for name in ("swift", "python3", "git", "mkdir", "rm"):
+            self.fake(name, 'echo called >> "$HOME/calls"\nexit 1\n')
+        for option in ("--out", "--revision", "--out=elsewhere", "--revision=other", "--owner-run"):
+            with self.subTest(option=option):
+                run = self.start("--owner-run", "--only", "A004", option, "elsewhere")
+                self.assertEqual(run.returncode, 2)
+        self.assertFalse((self.home / "calls").exists())
+        self.assertFalse(list(self.root.iterdir()))
+
     def test_run_keeps_private_results_passes_options_on_and_removes_the_build(self):
         self.fake("swift", SWIFT)
         options = ["--only", "A020", "--accessibility-denied", "--hotkey", "ctrl+cmd+v"]

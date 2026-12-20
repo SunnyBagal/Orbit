@@ -12,6 +12,13 @@ if [[ "${1:-}" != --owner-run ]]; then
   exit 2
 fi
 shift
+for option in "$@"; do
+  case "$option" in
+    --out|--out=*|--revision|--revision=*|--owner-run|--owner-run=*)
+      echo "The start flag, results directory and revision are set by the wrapper." >&2
+      exit 2 ;;
+  esac
+done
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 echo "Drives the real desktop: hands off the keyboard, pointer and clipboard until it ends. Ctrl-C stops it." >&2
