@@ -75,7 +75,10 @@ enum NotchMotion {
 
   /// Sets a path, moving from what is on screen now (or from `start`).
   @MainActor
-  static func move(_ layer: CALayer, _ key: String = "path", to path: CGPath, from start: CGPath? = nil) {
+  /// Closing settles without passing its size: past it, the shape would sink inside the notch.
+  static let closeTiming = CAMediaTimingFunction(controlPoints: 0.21, 0.93, 0.27, 1)
+
+  static func move(_ layer: CALayer, _ key: String = "path", to path: CGPath, from start: CGPath? = nil, timing: CAMediaTimingFunction = timing) {
     let shown = (layer.presentation() ?? layer).value(forKey: key)
     let move = CABasicAnimation(keyPath: key)
     move.fromValue = start ?? shown
@@ -236,8 +239,8 @@ final class NotchShell {
       }
     }
     let rest = local(.closed(geometry, hasNotch: hasNotch))
-    NotchMotion.move(shape, to: rest)
-    NotchMotion.move(shadow, "shadowPath", to: rest)
+    NotchMotion.move(shape, to: rest, timing: NotchMotion.closeTiming)
+    NotchMotion.move(shadow, "shadowPath", to: rest, timing: NotchMotion.closeTiming)
     setShadow(0, animated: true)
     CATransaction.commit()
   }
