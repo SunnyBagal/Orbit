@@ -141,6 +141,7 @@ enum DropToNotchAppProbe {
       throw Failure(description: "NotchHighlightPanel was not created during drag")
     }
     try require(highlight.isVisible, "NotchHighlightPanel should be visible")
+    try require(orbitWindowRequest(highlight).ignoresMouse, "Orbit must request a mouse-transparent notch highlight")
     try require(highlight.ignoresMouseEvents, "NotchHighlightPanel must ignore mouse events")
     try require(!highlight.canBecomeKey && !highlight.canBecomeMain, "NotchHighlightPanel must be non-activating")
     try require(orbitRequestedLevel(highlight) == .statusBar, "NotchHighlightPanel must request statusBar level")

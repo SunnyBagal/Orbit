@@ -11,7 +11,7 @@ TOOLS = Path(__file__).resolve().parent
 USER = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 BASE = USER / "Projects/orbit-work/builds"
 SOURCE = TOOLS / "codex/orbit-probe-offscreen-v2.m"
-SOURCE_HASH = "79862c2bae33dc5029ec04607aed4d48b447beefc1596472aa9d36496928d0d3"
+SOURCE_HASH = "0ea41a49308ad4d42d18b4f3f69acb7d3187ab0b3647bf4c45de2b23018a27c6"
 MUTE = TOOLS / "codex/orbit-probe-mute.m"
 MUTE_HASH = "b1183ee480eef1c78049bc3af8b19d7127c9ab82f31e29a90cc498d3e5178161"
 SOUND_FRAMEWORKS = ["-framework","AppKit","-framework","AudioToolbox","-framework","ApplicationServices","-framework","AVFAudio"]
@@ -111,6 +111,15 @@ private func readRequestedLevel(_ window: UnsafeRawPointer) -> Int
 @MainActor func orbitRequestedLevel(_ window: NSWindow) -> NSWindow.Level? {
   let raw = readRequestedLevel(UnsafeRawPointer(Unmanaged.passUnretained(window).toOpaque()))
   return raw == Int.min ? nil : NSWindow.Level(rawValue: raw)
+}
+@_silgen_name("orbit_requested_alpha") private func readAlpha(_ window: UnsafeRawPointer) -> Double
+@_silgen_name("orbit_requested_flags") private func readFlags(_ window: UnsafeRawPointer) -> Int32
+@_silgen_name("orbit_activation_requests") func orbitActivationRequests() -> UInt32
+@MainActor func orbitWindowRequest(_ window: NSWindow) ->
+    (alpha: Double, ignoresMouse: Bool, shadow: Bool, key: Bool, main: Bool) {
+  let raw = UnsafeRawPointer(Unmanaged.passUnretained(window).toOpaque())
+  let flags = readFlags(raw)
+  return (readAlpha(raw), flags & 1 != 0, flags & 2 != 0, flags & 4 != 0, flags & 8 != 0)
 }
 @_silgen_name("orbit_muted_beep_count") func orbitMutedBeepCount() -> UInt32
 @_silgen_name("orbit_muted_sound_count") func orbitMutedSoundCount() -> UInt32
@@ -449,7 +458,7 @@ int main(int argc, char **argv) {
 
 LEVEL_PROBES = {"AccessibilityHintAppProbe": ("panel",),
                 "DropToNotchAppProbe": ("highlight","cardPanel")}
-LEVEL_ERROR = "unpatched statusBar check conflicts with below-normal guard; apply T180 requested-level checks"
+LEVEL_ERROR = "missing requested-window assertions for the guarded host"
 
 def incompatible(root, names):
     # Fail closed for old or partially migrated probes, even if an early return exits zero.
@@ -462,6 +471,17 @@ def incompatible(root, names):
         for w in windows:
             if ("require(orbitRequestedLevel("+w+")==.statusBar," not in code or
                 "require("+w+".level.rawValue<NSWindow.Level.normal.rawValue," not in code):
+                blocked.add(name)
+    for name, checks in {
+        "DropToNotchAppProbe": ("require(orbitWindowRequest(highlight).ignoresMouse,",),
+        "LibraryIconsSidebarAppProbe": ("letrequest=orbitWindowRequest(reopenedWindow)", "require(request.alpha==0,",
+                                        "require(request.ignoresMouse,"),
+        "NotchHoverSelectionAppProbe": ("letrequest=orbitWindowRequest(preview)", "require(!request.key&&!request.main,"),
+        "AccessibilityWelcomeAppProbe": ("require(orbitActivationRequests()==activationCount,",),
+    }.items():
+        if name in names:
+            code = re.sub(r"\s+", "", re.sub(r"//[^\n]*", "", (root/"App/Tests"/(name+".swift")).read_text()))
+            if not all(check in code for check in checks):
                 blocked.add(name)
     return blocked
 

@@ -102,6 +102,8 @@ enum NotchHoverSelectionAppProbe {
     let cardOnScreen = preview.convertToScreen(card.frame)
     try require(cardOnScreen.maxX == left.frame.minX - 8 && cardOnScreen.maxY == left.frame.maxY,
                 "The card should be top-aligned outside the Images panel")
+    let request = orbitWindowRequest(preview)
+    try require(!request.key && !request.main, "Orbit tried to focus the preview")
     try require(!preview.canBecomeKey && !preview.canBecomeMain && !preview.isKeyWindow && preview.alphaValue == 0,
                 "The image preview must stay non-key and offscreen")
     try require(bitmap.width < images[1].width && bitmap.height < images[1].height &&
