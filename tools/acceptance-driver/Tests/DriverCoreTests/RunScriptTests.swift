@@ -17,6 +17,14 @@ struct RunScriptTests {
     }
   }
 
+  @Test("A later option cannot override an earlier value")
+  func duplicates() {
+    for option in [["--out", "elsewhere"], ["--revision", "two"], ["--only", "A001"], ["--plain-text-default"]] {
+      let args = option[0] == "--out" ? ["--out", "r"] + option : ["--out", "r"] + option + option
+      #expect(throws: Options.ParseError.self) { try Options.parse(args) }
+    }
+  }
+
   @Test("The driver itself doesn't know --owner-run")
   func driverRefusesTheFlag() {
     #expect(throws: Options.ParseError.self) { try Options.parse(["--out", "results", "--owner-run"]) }

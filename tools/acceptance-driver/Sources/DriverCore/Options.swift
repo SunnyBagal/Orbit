@@ -102,8 +102,10 @@ public struct Options: Equatable, Sendable {
       }
       return number
     }
+    var seen: Set<String> = []
     while index < arguments.count {
       let flag = arguments[index]
+      guard seen.insert(flag).inserted else { throw ParseError.usage("duplicate option\n\(usage)") }
       switch flag {
       case "--out": output = try value(flag)
       case "--only":
