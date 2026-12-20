@@ -55,7 +55,8 @@ enum AccessibilityHintAppProbe {
     let panel = shown[0]
     try require(panel.isVisible, "Hint panel should be visible after show()")
     try require(!panel.canBecomeKey && !panel.canBecomeMain, "Hint panel must remain non-activating")
-    try require(panel.level == .statusBar, "Hint panel must sit at statusBar level")
+    try require(orbitRequestedLevel(panel) == .statusBar, "Hint panel must request statusBar level")
+    try require(panel.level.rawValue < NSWindow.Level.normal.rawValue, "Hint panel must stay below normal windows")
     try require(
       panel.collectionBehavior.contains(.canJoinAllSpaces) &&
         panel.collectionBehavior.contains(.fullScreenAuxiliary),
