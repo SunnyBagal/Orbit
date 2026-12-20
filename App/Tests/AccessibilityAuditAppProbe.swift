@@ -14,7 +14,7 @@ import KeyboardShortcuts
 ///   non-empty Library search still clears, Return/Space activates, arrows in lists/groups,
 ///   focus preservation across rebuilds);
 /// - focus/subview order matching visual order;
-/// - all 5 designs x light/dark contrast (>= 4.5:1 normal, >= 3.0:1 large);
+/// - all 7 designs in light and dark appearances (>= 4.5:1 normal, >= 3.0:1 large);
 /// - Increase Contrast, Reduce Motion, Reduce Transparency, and non-clipping wrapped notices.
 ///
 /// Always runs offscreen against disposable temporary stores and defaults; never touches
@@ -3382,7 +3382,7 @@ enum AccessibilityAuditAppProbe {
     }
   }
 
-  // MARK: - 10. All 5 Designs x Light/Dark + Display Accessibility Options
+  // MARK: - 10. All 7 Designs in Light and Dark Appearances + Display Accessibility Options
 
   /// A display option changes while someone is typing in Settings (T177): every field keeps its
   /// text, cursor and focus, nothing half-typed is saved, and the window still shows the new look.
@@ -3567,7 +3567,7 @@ enum AccessibilityAuditAppProbe {
   }
 
   static func auditDesignsAndDisplayOptions(store: ClipStore, settings: AppSettings, defaults: UserDefaults) async {
-    var totalLabels = 0
+    var labelCounts: [String] = []
     var contrastMisses: [String] = []
     let savedAppearance = NSApp.appearance
     defer { NSApp.appearance = savedAppearance }
@@ -3584,23 +3584,35 @@ enum AccessibilityAuditAppProbe {
 
         let library = LibraryWindow()
         library.show(store: store, settings: settings, onCopy: { _, _, _ in }, onStoreMutated: {})
-        if let window = library.activeWindow, let content = window.contentView, let model = library.activeModel {
-          window.setFrameOrigin(NSPoint(x: -5000, y: -5000))
-          window.setContentSize(NSSize(width: 1340, height: 820))
-          _ = await eventually { model.items.count >= 6 }
-          await settle(window, passes: 4)
-          if let rep = render(content, desktop: desktop) {
-            let (n, misses) = auditContrast(content, rep: rep, scene: themeName, contentOnly: nil)
-            totalLabels += n
-            contrastMisses += misses
-          }
+        defer { library.close() }
+        guard let window = library.activeWindow, let content = window.contentView, let model = library.activeModel else {
+          contrastMisses.append("\(themeName) missing Library window, content or model")
+          continue
         }
-        library.close()
+        window.setFrameOrigin(NSPoint(x: -5000, y: -5000))
+        window.setContentSize(NSSize(width: 1340, height: 820))
+        let loaded = await eventually { model.items.count >= 6 }
+        await settle(window, passes: 4)
+        guard loaded, model.items.count >= 6, LibraryTheme.systemIsLight == light,
+              LibraryTheme.current.design == design,
+              LibraryTheme.current.variant == LibraryTheme.make(design, light: light).variant,
+              let rep = render(content, desktop: desktop) else {
+          contrastMisses.append("\(themeName) missing populated render in the requested appearance")
+          continue
+        }
+        let (count, misses) = auditContrast(content, rep: rep, scene: themeName, contentOnly: nil)
+        guard count > 0 else {
+          contrastMisses.append("\(themeName) no labels checked")
+          continue
+        }
+        labelCounts.append("\(themeName)=\(count)")
+        contrastMisses += misses
       }
     }
-    record("Designs10x", "All 5 designs x light/dark contrast (>=4.5:1)",
-           contrastMisses.isEmpty,
-           contrastMisses.isEmpty ? "\(totalLabels) labels passed across 10 variants" : "\(contrastMisses.count) misses: \(contrastMisses.prefix(5).joined(separator: "; "))")
+    let complete = labelCounts.count == 14 && contrastMisses.isEmpty
+    record("Designs14x", "7 designs in light and dark (normal >=4.5:1, large >=3:1)", complete,
+           complete ? labelCounts.joined(separator: " ") :
+             "\(labelCounts.count)/14 populated, \(contrastMisses.count) misses. \(contrastMisses.prefix(5).joined(separator: ", "))")
 
     // Display options: Increase Contrast & Reduce Transparency token behavior
     var icOK = true
@@ -3614,8 +3626,8 @@ enum AccessibilityAuditAppProbe {
         if rt.isGlass || rt.colors.surface.alphaComponent < 0.99 || rt.colors.settingsCard.alphaComponent < 0.99 { rtOK = false }
       }
     }
-    record("DisplayOptions", "Increase Contrast flattens glass & lifts focus border", icOK, icOK ? "all 10 variants OK" : "failed")
-    record("DisplayOptions", "Reduce Transparency flattens glass & makes cards opaque", rtOK, rtOK ? "all 10 variants OK" : "failed")
+    record("DisplayOptions", "Increase Contrast flattens glass & lifts focus border", icOK, icOK ? "all 14 configurations OK" : "failed")
+    record("DisplayOptions", "Reduce Transparency flattens glass & makes cards opaque", rtOK, rtOK ? "all 14 configurations OK" : "failed")
 
     // Reduce Motion on LibraryBackdrop
     let backdrop = OrbitBackdropView(frame: NSRect(x: 0, y: 0, width: 400, height: 300), palette: .warmGraphite)

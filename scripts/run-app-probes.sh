@@ -201,6 +201,15 @@ def audit_evidence(text):
         return False
     if len({(row[1],row[2]) for row in tags})!=len(rows):
         return False
+    designs=[row[4] for row in tags if row[1]=="Designs14x"]
+    expected={design+"-"+appearance for design in ("Classic","Graphite","Paper","Slate","Harbor","Frosted","macOS")
+              for appearance in ("dark","light")}
+    if len(designs)!=1:
+        return False
+    counts=designs[0].split()
+    if (len(counts)!=14 or any(not re.fullmatch(r"[A-Za-z]+-(dark|light)=[1-9][0-9]*",item) for item in counts)
+        or {item.split("=")[0] for item in counts}!=expected):
+        return False
     if (len(summaries)!=1 or summaries[0]!=(str(len(rows)),str(len(rows))) or len(rows)<149
         or any(" | PASS | " not in line for line in rows)
         or sum(line.startswith("RESULT | ShortcutRecording | ") for line in rows)<6):
