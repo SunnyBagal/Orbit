@@ -97,8 +97,8 @@ enum SearchAppProbe {
   static func verifyEmbeddedBar() throws {
     let geometry = NotchGeometry(screenFrame: CGRect(x: 0, y: 0, width: 1600, height: 1000),
                                  menuBarHeight: 32, notchWidth: 200)
-    let panel = OrbitPanel.make(frame: geometry.rightPanelRect, color: NSColor(PanelPalette.textFill),
-                                grain: PanelPalette.textGrain, edge: .right)
+    let panel = OrbitPanel.make(frame: geometry.rightPanelRect, background: .defaultStyle,
+                                edge: .right)
     guard let content = panel.contentView else { throw Failure(description: "The text panel has no content") }
     let layout = TextPanelLayout(bounds: content.bounds)
     let bar = SearchBar(frame: layout.searchBar)

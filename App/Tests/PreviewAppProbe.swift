@@ -130,7 +130,7 @@ enum PreviewAppProbe {
     // Flush panels on the main screen, and a wide fake left neighbour for the flip.
     guard let screen = NSScreen.main else { throw Failure(description: "No screen") }
     let geometry = NotchGeometry(screen: screen)
-    let textPanel = OrbitPanel.make(frame: geometry.rightPanelRect, color: .systemBlue, grain: 0, edge: .right)
+    let textPanel = OrbitPanel.make(frame: geometry.rightPanelRect, background: .defaultStyle, edge: .right)
     textPanel.orderFrontRegardless()
     defer { textPanel.orderOut(nil) }
 
@@ -328,7 +328,7 @@ enum PreviewAppProbe {
 
     guard let screen = NSScreen.main else { throw Failure(description: "No screen") }
     let geometry = NotchGeometry(screen: screen)
-    let textPanel = OrbitPanel.make(frame: geometry.rightPanelRect, color: .systemBlue, grain: 0, edge: .right)
+    let textPanel = OrbitPanel.make(frame: geometry.rightPanelRect, background: .defaultStyle, edge: .right)
     textPanel.orderFrontRegardless()
     defer { textPanel.orderOut(nil) }
     let preview = PreviewPopover(store: store)
