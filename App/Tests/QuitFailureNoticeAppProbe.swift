@@ -19,6 +19,8 @@ final class NoticeReplyApplication: NSApplication {
 @MainActor
 enum QuitFailureNoticeAppProbe {
   struct Failure: Error { let category: String }
+  static let modes = ["final-failure", "pending-failure", "pending-off", "success", "rebuild"]
+  static let stages = ["quit", "launch", "again"]
   static let key = "OrbitQuitDeletionFailure"
   nonisolated static let instant = Date(timeIntervalSince1970: 1_900_000_000)
   static func require(_ value: Bool, _ category: String) throws {
@@ -79,11 +81,12 @@ enum QuitFailureNoticeAppProbe {
   /// The ordinary probe runner invokes this with no arguments. Each child is a fresh launch.
   static func runAll() throws {
     let root = try makeTemporaryStoreDirectory("quit-failure-notice-processes")
-    for mode in ["final-failure", "pending-failure", "pending-off", "success", "rebuild"] {
+    var passed = 0
+    for mode in modes {
       let suite = "orbit-t58-" + UUID().uuidString
       let folder = root.appendingPathComponent(mode)
       try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-      for stage in ["quit", "launch", "again"] {
+      for stage in stages {
         let child = Process()
         child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
         child.arguments = [mode, stage, suite, folder.path]
@@ -93,14 +96,17 @@ enum QuitFailureNoticeAppProbe {
         let data = output.fileHandleForReading.readDataToEndOfFile()
         child.waitUntilExit()
         if let text = String(data: data, encoding: .utf8) { print(text, terminator: "") }
-        try require(child.terminationStatus == 0, "child-" + mode + "-" + stage)
+        try require(child.terminationReason == .exit && child.terminationStatus == 0, "child-" + mode + "-" + stage)
+        passed += 1
       }
     }
-    print("COMPLETE processes=15 passed=15 failed=0")
+    let total = modes.count * stages.count
+    try require(passed == total, "process-count")
+    print("COMPLETE processes=\(total) passed=\(passed) failed=0")
   }
   static func run(mode: String, stage: String, suite: String, folder: URL, sender: NoticeReplyApplication) async throws {
-    try require(["final-failure", "pending-failure", "pending-off", "success", "rebuild"].contains(mode), "mode")
-    try require(["quit", "launch", "again"].contains(stage) && suite.hasPrefix("orbit-t58-"), "stage")
+    try require(modes.contains(mode), "mode")
+    try require(stages.contains(stage) && suite.hasPrefix("orbit-t58-"), "stage")
     let pending = mode.hasPrefix("pending"), fail = mode.contains("failure") || mode == "pending-off"
     let clearOnQuit = mode != "pending-off" && mode != "rebuild"
     guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(category: "defaults") }
@@ -206,6 +212,6 @@ enum QuitFailureNoticeAppProbe {
     print("case=\(mode) stage=quit replies=\(sender.replies.count) allowed=true alerts=\(trace.alerts) persisted-before-reply=\(trace.persistedAtReply) rows=\(rows) onscreen=0")
     print("events=" + trace.events.joined(separator: ","))
     try require(trace.errors.isEmpty, trace.errors.joined(separator: ","))
-    print("PASS")
+    print("PASS case=\(mode) stage=quit")
   }
 }
