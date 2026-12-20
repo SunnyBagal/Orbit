@@ -5,7 +5,7 @@ import ClipCoreTestSupport
 #endif
 
 /// Classic's Library against the approved study, on synthetic clips only: real checkboxes and
-/// their edge cases, bulk actions, Collections, and matched captures. Both guards are required.
+/// their edge cases, bulk actions, Collections, and matched captures. The offscreen guard with sound muting is required.
 @main @MainActor
 struct StudyLibraryAppProbe {
   struct Failure: Error, CustomStringConvertible { let description: String }
@@ -13,18 +13,14 @@ struct StudyLibraryAppProbe {
     if !ok { throw Failure(description: "\(what) (line \(line))") }
   }
 
-  static func main() {
-    Task { @MainActor in
-      do {
-        try await verify()
-        print("Study Library probe passed")
-        exit(0)
-      } catch {
-        print("Study Library probe failed: \(error)")
-        exit(1)
-      }
+  static func main() async {
+    do {
+      try await verify()
+      print("Study Library probe passed")
+    } catch {
+      print("Study Library probe failed: \(error)")
+      exit(1)
     }
-    while true { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
   }
 
   /// Soft folded shapes in the study's spirit, drawn here so no file or outside picture is used.
@@ -143,8 +139,7 @@ struct StudyLibraryAppProbe {
   static var mode: String { ProcessInfo.processInfo.environment["ORBIT_LIGHT_PROBE"] == "1" ? "light" : "dark" }
 
   static func verify() async throws {
-    let guards = ProcessInfo.processInfo.environment["DYLD_INSERT_LIBRARIES"] ?? ""
-    try require(guards.contains("orbit-probe-offscreen.dylib") && guards.contains("orbit-probe-mute.dylib"), "Both guards are required")
+    try requireOrbitGuard()
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true

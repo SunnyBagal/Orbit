@@ -12,7 +12,7 @@ TOOLS = Path(__file__).resolve().parent
 USER = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 BASE = USER / "Projects/orbit-work/builds"
 SOURCE = TOOLS / "codex/orbit-probe-offscreen-v2.m"
-SOURCE_HASH = "ea4ccf6ff4392c05b8928f2c8ff38ebe6c16b9bb7d4fdf639820d014b7fb08af"
+SOURCE_HASH = "ddb3dd17be5c066b820c80db3541553474c0874451dc7f17f267190f7231db00"
 MUTE = TOOLS / "codex/orbit-probe-mute.m"
 MUTE_HASH = "b1183ee480eef1c78049bc3af8b19d7127c9ab82f31e29a90cc498d3e5178161"
 SOUND_FRAMEWORKS = ["-framework","AppKit","-framework","AudioToolbox","-framework","ApplicationServices","-framework","AVFAudio"]
@@ -129,6 +129,12 @@ private func readRequestedLevel(_ window: UnsafeRawPointer) -> Int
 }
 @_silgen_name("orbit_muted_beep_count") func orbitMutedBeepCount() -> UInt32
 @_silgen_name("orbit_muted_sound_count") func orbitMutedSoundCount() -> UInt32
+@_silgen_name("orbit_guard_ready") private func guardReady() -> Int32
+func requireOrbitGuard() throws {
+  guard let path = ProcessInfo.processInfo.environment["DYLD_INSERT_LIBRARIES"],
+        !path.contains(":"), path.hasSuffix("/orbit-probe-offscreen.dylib"),
+        guardReady() == 1 else { throw CocoaError(.userCancelled) }
+}
 @_silgen_name("orbit_guard_enter") private func enterGuard()
 @_silgen_name("orbit_guard_complete") private func completeHost()
 @main enum ProbeEntry {
