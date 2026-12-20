@@ -366,10 +366,10 @@ private final class Probe {
     defer { library.close() }
     guard let model = library.activeModel, let root = library.activeWindow?.contentView else { throw MissingFileAppProbe.Failure(description: "No Library") }
     try await eventually("The Library stayed empty") { model.items.contains { $0.id == goneID } && model.items.contains { $0.id == keptID } }
-    func press(_ id: ItemID) throws -> OrbitButton {
+    func press(_ id: ItemID) throws -> StudyButton {
       guard let item = model.items.first(where: { $0.id == id }) else { throw MissingFileAppProbe.Failure(description: "No clip") }
       model.selectItem(item)
-      guard let button = buttons(in: root).first(where: { $0.kind == .noise }) else { throw MissingFileAppProbe.Failure(description: "No Copy button") }
+      guard let button = buttons(in: root).first(where: { $0.look == .copy }) else { throw MissingFileAppProbe.Failure(description: "No Copy button") }
       button.performClick(nil)
       return button
     }
@@ -387,8 +387,8 @@ private final class Probe {
     try require(model.statusBanner?.message != "Copied to clipboard", "A successful Copy raised a toast on top of the flash")
   }
 
-  private func buttons(in view: NSView) -> [OrbitButton] {
-    ((view as? OrbitButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons)
+  private func buttons(in view: NSView) -> [StudyButton] {
+    ((view as? StudyButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons)
   }
 
   private func fields(in view: NSView?) -> [String] {

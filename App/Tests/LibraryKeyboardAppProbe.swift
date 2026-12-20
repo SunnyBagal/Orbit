@@ -100,32 +100,62 @@ enum LibraryKeyboardAppProbe {
     tab(window)
     try require(kind(window.firstResponder) != "sidebar", "Sidebar has more than one Tab stop (rows are not roving)")
 
-    // 3. Down arrow moves the selection to the next scope and focus stays on the (rebuilt) sidebar.
+    // 3. Down arrow moves to the next row and focus stays on the (rebuilt) sidebar. Texts, Images and
+    // Pinned are in the filter strip (checked in 6), so the row after Clipboard is the first page.
     try focusSidebar(window)
     key(window, code: 125, chars: "\u{F701}")
-    try await eventually("Down arrow did not select Texts") { model.scope == .texts }
+    try await eventually("Down arrow did not select the next row") { model.tool == .shelves }
     try require(kind(window.firstResponder) == "sidebar" && (window.firstResponder as? NSView)?.isAccessibilitySelected() == true,
                 "Focus left the sidebar after the arrow-key rebuild (now \(kind(window.firstResponder)))")
     key(window, code: 126, chars: "\u{F700}")
-    try await eventually("Up arrow did not select All Clips") { model.scope == .all }
+    try await eventually("Up arrow did not select Clipboard") { model.scope == .all && model.activeSection == .library }
 
     // 4. After a mouse-style selection (rebuild), Tab still reaches the new selected row.
-    model.selectScope(.pinned)
-    try await eventually("Pinned not selected") { model.scope == .pinned }
+    try await eventually("The clips did not come back") { !model.items.isEmpty && !model.isLoadingPage }
+    guard let facet = model.items.map(LibraryCategory.classify).first(where: { $0 != .images }) else { throw Failure(description: "No text category") }
+    model.selectScope(.category(facet))
+    try await eventually("The category was not selected") { model.scope == .category(facet) }
     try require(window.makeFirstResponder(search), "Search field cannot take focus")
     try require(tabCycle(from: search).contains("sidebar"), "Tab lost the sidebar after a rebuild")
     try focusSidebar(window)
-    try require((window.firstResponder as? NSView)?.accessibilityLabel()?.hasPrefix("Pinned") == true,
+    try require((window.firstResponder as? NSView)?.accessibilityLabel()?.hasPrefix(facet.displayName) == true,
                 "Sidebar Tab stop is not the newly selected row")
 
     // 5. Space on a focused row presses it (Settings row in the footer included).
     model.selectScope(.all)
     try await eventually("All not selected") { model.scope == .all }
     try focusSidebar(window)
-    key(window, code: 125, chars: "\u{F701}")
-    try await eventually("Arrow did not move") { model.scope == .texts }
     key(window, code: 49, chars: " ")
-    try require(model.scope == .texts && model.activeSection == .library, "Space changed the section unexpectedly")
+    try require(model.scope == .all && model.activeSection == .library, "Space changed the section unexpectedly")
+
+    // 6. The filter strip: one Tab stop whatever the system's keyboard navigation setting, then the
+    // arrows reach All, Text, Images and Pinned, each with its ring, its name and its selected state.
+    try require(window.makeFirstResponder(search), "Search field cannot take focus")
+    let stops = tabCycle(from: search).filter { $0 == "Segment" }.count
+    try require(stops >= 1, "Tab never reached the filter strip")
+    try require(window.makeFirstResponder(search), "Search field cannot take focus")
+    for _ in 0..<40 where !((window.firstResponder as? NSView)?.accessibilityLabel() == "All" && kind(window.firstResponder) == "Segment") { tab(window) }
+    let wasNavigating = KeyboardFocusCue.isKeyboardNavigating
+    KeyboardFocusCue.setNavigating(true)
+    defer { KeyboardFocusCue.setNavigating(wasNavigating) }
+    let strip: [(String, LibraryScope)] = [("All", .all), ("Text", .texts), ("Images", .images), ("Pinned", .pinned)]
+    func requireSegment(_ name: String, _ scope: LibraryScope) async throws {
+      try await eventually("The arrows did not choose \(name)") { model.scope == scope }
+      guard let view = window.firstResponder as? NSView, kind(view) == "Segment" else { throw Failure(description: "Focus left the strip at \(name)") }
+      try require(view.accessibilityLabel() == name && view.isAccessibilitySelected() && view.accessibilityRole() == .radioButton,
+                  "\(name) has no name or selected state for VoiceOver")
+      try require(view.focusRingMaskBounds == view.bounds && !view.bounds.isEmpty, "\(name) shows no focus ring")
+    }
+    for (n, (name, scope)) in strip.enumerated() {
+      if n > 0 { key(window, code: 124, chars: "\u{F703}") }
+      try await requireSegment(name, scope)
+    }
+    for (name, scope) in strip.dropLast().reversed() {
+      key(window, code: 123, chars: "\u{F702}")
+      try await requireSegment(name, scope)
+    }
+    key(window, code: 123, chars: "\u{F702}")
+    try await requireSegment("All", .all)
   }
 
   /// What the Tab key does: a field editor runs its insertTab command (through the delegate);

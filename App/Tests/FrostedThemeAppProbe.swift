@@ -141,8 +141,9 @@ enum FrostedThemeAppProbe {
     let expected: [(LibraryDesign, LibraryVariant, LibraryVariant)] = [
       (.graphite, .paper, .graphite), (.paper, .paper, .paper), (.slate, .slateLight, .slate),
       (.harbor, .harborLight, .harbor), (.frosted, .frostedLight, .frostedDark),
-      (.macOS, .macOSLight, .macOSDark),
+      (.macOS, .macOSLight, .macOSDark), (.classic, .classicLight, .classicDark),
     ]
+    try require(Set(expected.map(\.0)) == Set(LibraryDesign.allCases), "every design has its expected pair")
     for (design, light, dark) in expected {
       try require(design.variant(light: true) == light && design.variant(light: false) == dark,
                   "\(design.displayName) should pair \(light.rawValue) and \(dark.rawValue)")
@@ -151,11 +152,12 @@ enum FrostedThemeAppProbe {
       let l = LibraryTheme.make(design, light: true), d = LibraryTheme.make(design, light: false)
       try require(l.isLight && d.isLight == (design == .paper), "\(design.displayName): light must be light, and dark dark except for Paper")
       try require(l.design == design && d.design == design, "\(design.displayName): a variant must keep the chosen design")
-      try require(l.isGlass == [.frosted, .macOS].contains(design) && d.isGlass == l.isGlass, "\(design.displayName): only Frosted and macOS are glass")
+      try require(l.isGlass == [.classic, .frosted, .macOS].contains(design) && d.isGlass == l.isGlass, "\(design.displayName): only Classic, Frosted and macOS are glass")
     }
-    try require(LibraryDesign.allCases.allSatisfy { $0.isNaturallyLight == ($0 == .paper) }, "natural variants: Paper light, the rest dark")
-    try require(LibraryDesign(rawValue: "E") == .frosted && LibraryDesign(rawValue: "F") == .macOS
-                && LibraryDesign.allCases.count == 6, "Frosted is design E and macOS design F")
+    try require(LibraryDesign.allCases.allSatisfy { $0.isNaturallyLight == ($0 == .paper || $0 == .classic) }, "natural variants: Paper and Classic light, the rest dark")
+    try require(LibraryDesign(rawValue: "E") == .frosted && LibraryDesign(rawValue: "F") == .macOS && LibraryDesign(rawValue: "G") == .classic
+                && Set(LibraryDesign.allCases.map(\.displayName)) == ["Classic", "Graphite", "Paper", "Slate", "Harbor", "Frosted", "macOS"]
+                && LibraryDesign.allCases.count == 7, "Frosted is design E, macOS design F and Classic design G, of seven")
     // Glass: the window paints nothing and the tint is translucent; opaque designs paint the canvas.
     let frosted = LibraryTheme.make(.frosted, light: false)
     if frosted.isGlass {

@@ -77,9 +77,10 @@ enum ImageAppProbe {
     }
     let frames = frontTiles.map { $0.view.frame }
     guard frames.count == 3, Set(frames.map(\.midX)).count == 3, Set(frames.map(\.midY)).count == 1,
-          frames.allSatisfy({ $0.width > 0 && $0.width == $0.height }),
+          frames.allSatisfy({ $0.width > 0 && abs($0.width - frames[0].width) <= 0.5 && abs($0.width / 1.17 - $0.height) <= 1 }),
+          abs((frames[1].minX - frames[0].maxX) - (frames[2].minX - frames[1].maxX)) <= 0.51, frames[1].minX > frames[0].maxX,
           frontTiles.allSatisfy({ !$0.hasThumbnail }), !collection.allowsMultipleSelection else {
-      throw Failure(description: "Expected three square columns with placeholders and single selection")
+      throw Failure(description: "Expected three equal 1.17:1 columns with equal gaps, with placeholders and single selection: \(frames)")
     }
     grid.panelDidAppear()
     try await eventually("Visible thumbnails did not fill") {

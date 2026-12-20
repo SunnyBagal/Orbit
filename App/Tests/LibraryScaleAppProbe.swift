@@ -169,16 +169,17 @@ enum LibraryScaleAppProbe {
       try require(body.contains("https://example.com/clip-"), "exported file missing expected link content")
     }
 
-    // The selected row shows exactly its own two actions with their deferred symbols loaded;
-    // an unselected row's actions stay hidden (the offscreen window has no pointer hover).
+    // The selected row is the only selected one, and every row offers exactly its own two actions
+    // and one checkbox, unchecked and named by its kind.
     let firstLink = model.items[0]
     model.selectItem(firstLink)
     try await waitUntil("first link selected") { model.selectedID == firstLink.id }
-    try await waitUntil("selected row actions shown") { actionState(in: content, row: 0).shown.count == 2 }
+    try await waitUntil("selected row reported") { actionState(in: content, row: 0).selected }
     let selectedState = actionState(in: content, row: 0)
-    try require(Set(selectedState.shown) == ["Copy text clip", "More actions for text clip"] && selectedState.loaded == 2,
-                "selected row actions: shown=\(selectedState.shown.count) withSymbol=\(selectedState.loaded)")
-    try require(actionState(in: content, row: 1).shown.isEmpty, "unselected row 1 shows its actions")
+    try require(selectedState.shown == ["Copy text clip", "More actions for text clip"] && selectedState.checks == 1,
+                "selected row actions: shown=\(selectedState.shown) checkboxes=\(selectedState.checks)")
+    let nextState = actionState(in: content, row: 1)
+    try require(!nextState.selected && nextState.shown == selectedState.shown && nextState.checks == 1, "row 1 is selected too, or lacks its own actions")
     model.onChange = forward
 
     // Batched multi-item delete through LibraryViewModel.delete(_ targets:).
@@ -433,7 +434,7 @@ enum LibraryScaleAppProbe {
       let texts = allViews(in: cell)
         .filter { view in !pills.contains { view.isDescendant(of: $0) } }
         .compactMap { ($0 as? NSTextField)?.stringValue }
-      return VisibleRow(row: row, cell: cell, labels: pills.compactMap { $0.accessibilityLabel() }, texts: texts)
+      return VisibleRow(row: row, cell: cell, labels: rowActions(cell), texts: texts)
     }
     try require(rows.contains { $0.row == 0 }, "row 0 is not laid out and visible")
     return rows
@@ -469,14 +470,18 @@ enum LibraryScaleAppProbe {
 
   /// A row's action buttons that are actually shown (no hidden ancestor), and how many of them
   /// show a loaded symbol image.
-  private static func actionState(in content: NSView, row: Int) -> (shown: [String], loaded: Int) {
+  private static func actionState(in content: NSView, row: Int) -> (shown: [String], checks: Int, selected: Bool) {
     guard let table = try? feedTable(in: content),
-          let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) else { return ([], 0) }
-    let shown = pillButtons(in: cell).filter { !$0.isHiddenOrHasHiddenAncestor }
-    let loaded = shown.filter { pill in
-      allViews(in: pill).contains { ($0 as? NSImageView).map { !$0.isHidden && $0.image != nil } ?? false }
-    }.count
-    return (shown.compactMap { $0.accessibilityLabel() }, loaded)
+          let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) else { return ([], 0, false) }
+    let stops = (cell.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+    let checks = stops.filter { $0.accessibilityRole() == .checkBox && $0.accessibilityValue() as? Int == 0 && $0.accessibilityLabel()?.hasPrefix("Select text clip") == true }
+    return (rowActions(cell), checks.count, stops.first { $0.accessibilityRole() == .cell }?.isAccessibilitySelected() ?? false)
+  }
+
+  /// The actions VoiceOver offers on a row, from the element bound to its clip.
+  private static func rowActions(_ cell: NSView) -> [String] {
+    (cell.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+      .filter { $0.accessibilityRole() == .cell }.flatMap { ($0.accessibilityCustomActions() ?? []).map(\.name) }
   }
 
   /// The controller's idle-release cancel handle (set or not) and token, read by reflection.
