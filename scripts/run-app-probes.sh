@@ -12,7 +12,7 @@ TOOLS = Path(__file__).resolve().parent
 USER = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 BASE = USER / "Projects/orbit-work/builds"
 SOURCE = TOOLS / "codex/orbit-probe-offscreen-v2.m"
-SOURCE_HASH = "bd779f73833cb03859415de544644f47e689a772cd328a9b99106933d93c1420"
+SOURCE_HASH = "8412a4338b16356766201e4c4bb1df734403a0c4f1a484a9d7e0c8e4c3e02f87"
 MUTE = TOOLS / "codex/orbit-probe-mute.m"
 MUTE_HASH = "b1183ee480eef1c78049bc3af8b19d7127c9ab82f31e29a90cc498d3e5178161"
 SOUND_FRAMEWORKS = ["-framework","AppKit","-framework","AudioToolbox","-framework","ApplicationServices","-framework","AVFAudio"]
@@ -115,6 +115,7 @@ private func readRequestedLevel(_ window: UnsafeRawPointer) -> Int
 }
 @_silgen_name("orbit_requested_alpha") private func readAlpha(_ window: UnsafeRawPointer) -> Double
 @_silgen_name("orbit_requested_flags") private func readFlags(_ window: UnsafeRawPointer) -> Int32
+@_silgen_name("orbit_presentation_requests") func orbitPresentationRequests() -> UInt32
 @_silgen_name("orbit_activation_requests") func orbitActivationRequests() -> UInt32
 @MainActor func orbitWindowRequest(_ window: NSWindow) ->
     (alpha: Double, ignoresMouse: Bool, shadow: Bool, key: Bool, main: Bool) {
@@ -258,9 +259,11 @@ def close_processes(path,token,parent):
         require(f.read(2)==b"+\n","invalid process journal")
         f.seek(0)
         f.write(b"-")
+        f.seek(2)
+        records=f.read().decode().splitlines()
     identities=set()
     violations=set()
-    for line in path.read_text().splitlines()[1:]:
+    for line in records:
         kind,tag,raw,*args=line.split()
         require(tag==token and raw.isdigit() and int(raw)>1 and int(raw)!=os.getpid(),
                 "unverified process record")
@@ -282,10 +285,16 @@ def close_processes(path,token,parent):
                 if live_identity(pid)!=owned: break
                 time.sleep(.025)
         require(live_identity(pid)!=owned,"guarded child still running, refusing cleanup")
+    # Include a denial written by an already registered child during teardown.
+    for line in path.read_text().splitlines()[1:]:
+        if line.startswith("D "):
+            _,tag,_,route=line.split()
+            require(tag==token,"unverified denial")
+            violations.add(route)
     return sorted(violations)
 
 def cleanup(directory,pid):
-    # Refuse to remove a domain while any child in this process group remains.
+    # Also refuse cleanup while an unregistered process remains in this group.
     for _ in range(100):
         try: os.killpg(pid,0)
         except ProcessLookupError: break
@@ -323,7 +332,8 @@ def completion_error(directory,name,text,token,parent):
     if not own.is_file() or own.is_symlink():
         return "missing parent guard evidence"
     lines=[line for line in own.read_text().splitlines() if line.startswith("ORBIT-COMPLETE")]
-    if lines!=[expected] or text.splitlines().count(expected)!=1:
+    output=[line for line in text.splitlines() if line.startswith("ORBIT-COMPLETE")]
+    if lines!=[expected] or output!=[expected]:
         return "stopped before its end or invalid parent completion"
     if name=="AccessibilityAuditAppProbe" and not audit_evidence(directory,text,token,parent):
         return "incomplete accessibility checks or missing guarded child evidence"
@@ -346,7 +356,7 @@ def execute(exe, name, lib, digest, testing=False):
     journal=directory/"processes.log"
     with journal.open("x") as out: out.write("+\n")
     env=environment(directory)
-    env["ORBIT_PROCESS_JOURNAL"]=str(journal)
+    env.update(ORBIT_PROCESS_JOURNAL=str(journal),ORBIT_SUPERVISOR_PID=str(os.getpid()))
     env.update(ORBIT_GUARD_TOKEN=token,ORBIT_DENIED_FILE=str(run/"seal"),ORBIT_CURRENT_PROBE=name)
     (directory/"home/claims").mkdir()
     env.update(ORBIT_PREF_DIR=str(PREF_DIR),ORBIT_PREF_BASELINE=str(run/"protected.txt"),
@@ -379,15 +389,15 @@ def execute(exe, name, lib, digest, testing=False):
     if violations:
         reason="guard denied " + ", ".join(violations)
         put(directory/"failure.txt",reason)
-        print("FAIL",name,reason,file=sys.stderr)
+        if not testing: print("FAIL",name,reason,file=sys.stderr)
         return 125
     if rc==0:
         failure=completion_error(directory,name,text,token,proc.pid)
         if failure:
             put(directory/"failure.txt",failure)
-            print("FAIL",name,failure,file=sys.stderr)
+            if not testing: print("FAIL",name,failure,file=sys.stderr)
             return 125
-    if not testing and ("ORBIT-DENY open" in text or "guard denied " in text):
+    if "ORBIT-DENY " in text or "guard denied " in text:
         return 125
     return 128-rc if rc<0 else rc
 
@@ -400,6 +410,8 @@ def self_test(lib,digest):
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #include <string.h>
 #import <unistd.h>
+#import <stdio.h>
+#import <stdlib.h>
 extern void orbit_guard_enter(void);
 static NSUserDefaults *testSuite(NSString *label) {
     NSString *token=[NSString stringWithUTF8String:getenv("ORBIT_TEST_UUID")];
@@ -469,7 +481,59 @@ static int checkSuites(void) {
     return cleared && abrupt && shared ? 0 : 37;
 }
 
+extern void orbit_guard_complete(void);
+extern int orbit_negative_control(const char *);
+extern int orbit_test_input(const void *const *,size_t);
+static int negative(const char *mode) {
+    orbit_guard_enter();
+    if (!strcmp(mode,"early")) exit(0);
+    if (!strcmp(mode,"key")) {
+        const void *bindings[] = {
+            CGEventPost, CGEventPostToPid, CGEventPostToPSN, CGEventTapPostEvent,
+            CGEventTapCreate, CGEventTapCreateForPid, CGEventTapCreateForPSN,
+            CGEventTapEnable, CGPostKeyboardEvent, CGPostMouseEvent, CGPostScrollWheelEvent,
+            CGWarpMouseCursorPosition, CGDisplayMoveCursorToPoint, CGAssociateMouseAndMouseCursorPosition,
+            AXUIElementPerformAction, AXUIElementPostKeyboardEvent, AXUIElementSetAttributeValue
+        };
+        return orbit_test_input(bindings,sizeof(bindings)/sizeof(bindings[0]));
+    }
+    int rc=0;
+    if (!strcmp(mode,"orphan") || !strcmp(mode,"silent")) {
+        BOOL orphan=!strcmp(mode,"orphan");
+        NSTask *task=[NSTask new];
+        task.executableURL=[NSURL fileURLWithPath:NSProcessInfo.processInfo.arguments.firstObject];
+        task.arguments=@[@"--negative-child",orphan ? @"orphan" : @"link"];
+        task.standardError=NSFileHandle.fileHandleWithNullDevice;
+        task.standardOutput=NSFileHandle.fileHandleWithNullDevice;
+        if (![task launchAndReturnError:NULL]) return 78;
+        if (orphan) {
+            for (int i=0;i<250 && access("child-ready",F_OK);i++) usleep(20000);
+            if (access("child-ready",F_OK) || getpgid(task.processIdentifier)==getpgrp()) return 79;
+        } else {
+            [task waitUntilExit];
+            if (task.terminationStatus) return 80;
+        }
+    } else rc=orbit_negative_control(mode);
+    if (!rc) orbit_guard_complete();
+    return rc;
+}
+
 int main(int argc, char **argv) {
+    if (argc==3 && !strcmp(argv[1],"--negative-child")) {
+        orbit_guard_enter();
+        if (!strcmp(argv[2],"orphan")) {
+            if (getpid()!=getpgrp() && setpgid(0,0)) return 81;
+            FILE *file=fopen("child-ready","wx");
+            if (!file || fclose(file)) return 82;
+            sleep(30);
+            return 83;
+        }
+        return orbit_negative_control(argv[2]);
+    }
+    const char *probe=getenv("ORBIT_CURRENT_PROBE");
+    if (probe && !strncmp(probe,"Negative-",9)) {
+        @autoreleasepool { return negative(probe+9); }
+    }
     if (argc==3 && !strcmp(argv[1],"--suite-check")) {
         @autoreleasepool { return childCheck([NSString stringWithUTF8String:argv[2]]); }
     }
@@ -489,7 +553,6 @@ int main(int argc, char **argv) {
     extern int orbit_guard_test(void);
     if (!rc) rc=orbit_guard_test();
     if (!rc) { @autoreleasepool { rc=checkSuites(); } }
-    extern void orbit_guard_complete(void);
     if (!rc) orbit_guard_complete();
 #endif
     return rc;
@@ -516,6 +579,17 @@ int main(int argc, char **argv) {
             and sorted(s.count("ORBIT-SILENT ") for s in records)==[0]*6+[17],"guard or mute evidence missing")
     for stage in ("remove","absent","abrupt","reopen","overlap"):
         require("SUITE "+stage+" PASS exit=0" in log,"missing suite evidence: "+stage)
+    for mode,reason in [
+        ("early","stopped before its end"), ("unset","unset-window-value"),
+        ("orphan","surviving child"), ("key","external-input"),
+        ("silent","guard denied open"), ("find","private-find"), ("drag","private-drag")
+    ]:
+        name="Negative-"+mode
+        rc=execute(tiny,name,lib,digest,True)
+        evidence=run/name/"failure.txt"
+        require(rc==125 and evidence.is_file() and reason in evidence.read_text(),
+                "negative control failed for "+mode+" (exit "+str(rc)+")")
+        print("PASS refused",mode,reason,flush=True)
     print("PASS private standard, named reopen, removal, abrupt exit and concurrent two-way exchange",flush=True)
     print("PASS sound (17 requests, 4 beeps, 0 audible calls, 1 inert negative control)",flush=True)
     print("PASS guard self-test (missing, changed, window, child, URL, private board, suite, atomic writes, sandbox)",flush=True)
@@ -542,6 +616,7 @@ def incompatible(root, names):
                                         "require(request.ignoresMouse,"),
         "NotchHoverSelectionAppProbe": ("letrequest=orbitWindowRequest(preview)", "require(!request.key&&!request.main,"),
         "AccessibilityWelcomeAppProbe": ("require(orbitActivationRequests()==activationCount,",),
+        "QuitFailureNoticeAppProbe": ("Int(orbitPresentationRequests())",),
     }.items():
         if name in names:
             code = re.sub(r"\s+", "", re.sub(r"//[^\n]*", "", (root/"App/Tests"/(name+".swift")).read_text()))

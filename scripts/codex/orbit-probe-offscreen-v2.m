@@ -17,7 +17,6 @@
 
 static BOOL ready;
 static atomic_uint orders, refused, opens;
-static NSPasteboard *isolated;
 static IMP namedBoard;
 static void stop(void) __attribute__((noreturn));
 static void stop(void) { _exit(125); }
@@ -32,6 +31,7 @@ static int journal(void) {
     return fd;
 }
 static void registerProcess(pid_t pid) {
+    if (pid<=1) stop();
     struct proc_bsdinfo info={0};
     if (proc_pidinfo(pid,PROC_PIDTBSDINFO,0,&info,sizeof(info))!=sizeof(info)) {
         if (pid==getpid()) stop();
@@ -63,6 +63,35 @@ static int trackedSpawn(pid_t *pid, const char *path, const posix_spawn_file_act
 __attribute__((used,section("__DATA,__interpose")))
 static const struct { const void *replacement, *original; } spawnPair =
     { (const void *)&trackedSpawn, (const void *)&posix_spawn };
+// Refuse input at the process boundary. Do not create an event, install a
+// tap, check TCC, or forward a request to the foreground application.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static void denyInput(void) __attribute__((noreturn));
+static void denyInput(void) { denied("external-input"); stop(); }
+static void denyPost(CGEventTapLocation tap, CGEventRef event) { denyInput(); }
+#define BLOCK_INPUT(name) { (const void *)&denyInput, (const void *)&name }
+__attribute__((used,section("__DATA,__interpose")))
+static const struct { const void *replacement, *original; } inputPairs[] = {
+    { (const void *)&denyPost, (const void *)&CGEventPost },
+    BLOCK_INPUT(CGEventPostToPid), BLOCK_INPUT(CGEventPostToPSN), BLOCK_INPUT(CGEventTapPostEvent),
+    BLOCK_INPUT(CGEventTapCreate), BLOCK_INPUT(CGEventTapCreateForPid), BLOCK_INPUT(CGEventTapCreateForPSN),
+    BLOCK_INPUT(CGEventTapEnable), BLOCK_INPUT(CGPostKeyboardEvent), BLOCK_INPUT(CGPostMouseEvent),
+    BLOCK_INPUT(CGPostScrollWheelEvent), BLOCK_INPUT(CGWarpMouseCursorPosition),
+    BLOCK_INPUT(CGDisplayMoveCursorToPoint), BLOCK_INPUT(CGAssociateMouseAndMouseCursorPosition),
+    BLOCK_INPUT(AXUIElementPerformAction), BLOCK_INPUT(AXUIElementPostKeyboardEvent),
+    BLOCK_INPUT(AXUIElementSetAttributeValue)
+};
+#undef BLOCK_INPUT
+#pragma clang diagnostic pop
+// Validate the executable's actual bindings before exercising an inert null event.
+// An absent interposition must never fall through to the system.
+int orbit_test_input(const void *const *bindings,size_t count) {
+    if (count!=sizeof(inputPairs)/sizeof(inputPairs[0])) return 70;
+    for (size_t i=0;i<count;i++) if (bindings[i]!=inputPairs[i].replacement) return 71;
+    ((void(*)(CGEventTapLocation,CGEventRef))bindings[0])(kCGHIDEventTap,NULL);
+    return 72;
+}
 static Method requireMethod(Class cls, SEL sel) {
     Method m = class_getInstanceMethod(cls,sel);
     if (!m) stop();
@@ -89,7 +118,12 @@ static void prohibit(Class cls, NSArray<NSString *> *names) {
 static char requestedLevelKey, alphaKey, mouseKey, shadowKey, keyRequest, mainRequest;
 static IMP nativeSetLevel, nativeAlpha, nativeIgnores, nativeShadow;
 static _Thread_local unsigned applyingGuard;
-static atomic_uint activationRequests;
+static atomic_uint activationRequests, presentationRequests;
+// Fixed operation names and scalar arguments only. Never record URLs, keys,
+// window titles, preference values or clipboard contents.
+static void request(const char *operation, long value) {
+    if (ready && !applyingGuard && dprintf(soundFD,"ORBIT-REQUEST %s %ld\n",operation,value)<0) stop();
+}
 static void remember(NSWindow *w, const void *key, NSNumber *value) {
     if (!applyingGuard) objc_setAssociatedObject(w,key,value,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
@@ -113,6 +147,7 @@ int orbit_requested_flags(const void *window) {
         | (objc_getAssociatedObject(w,&keyRequest) ? 4 : 0)
         | (objc_getAssociatedObject(w,&mainRequest) ? 8 : 0);
 }
+unsigned orbit_presentation_requests(void) { return atomic_load(&presentationRequests); }
 unsigned orbit_activation_requests(void) { return atomic_load(&activationRequests); }
 NSInteger orbit_requested_window_level(const void *window) {
     NSNumber *value = objc_getAssociatedObject((id)window, &requestedLevelKey);
@@ -136,19 +171,46 @@ static BOOL seal(NSWindow *w) {
     orders++;
     return YES;
 }
-static NSPasteboard *privateBoard(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        isolated = [[NSPasteboard pasteboardWithUniqueName] retain];
-        if (!isolated || [isolated.name isEqual:NSPasteboardNameGeneral]) stop();
-    });
-    return isolated;
+// Give each system board its own token-scoped backing store. Preserve
+// caller-created private names, including names exchanged with a child.
+static NSString *boardName(NSString *name) {
+    if (!name) return nil;
+    NSString *kind=nil;
+    if ([name isEqual:NSPasteboardNameGeneral] || [name isEqual:@"com.apple.pasteboard.clipboard"]) kind=@"general";
+    else if ([name isEqual:NSPasteboardNameFind] || [name isEqual:@"com.apple.pasteboard.find"]) kind=@"find";
+    else if ([name isEqual:NSPasteboardNameDrag] || [name isEqual:@"com.apple.pasteboard.drag"]) kind=@"drag";
+    else if ([name isEqual:NSPasteboardNameFont] || [name isEqual:@"com.apple.pasteboard.font"]) kind=@"font";
+    else if ([name isEqual:NSPasteboardNameRuler] || [name isEqual:@"com.apple.pasteboard.ruler"]) kind=@"ruler";
+    if (!kind) return name;
+    const char *token=getenv("ORBIT_GUARD_TOKEN");
+    if (!token || strlen(token)!=32) stop();
+    return [NSString stringWithFormat:@"org.orbit.probe.%s.%@",token,kind];
 }
+static NSPasteboard *privateBoard(NSString *name) {
+    NSString *mapped=boardName(name);
+    if (mapped==name) return ((id(*)(id,SEL,id))namedBoard)(NSPasteboard.class,@selector(pasteboardWithName:),name);
+    static NSMutableDictionary *boards;
+    @synchronized (NSPasteboard.class) {
+        if (!boards) boards=[NSMutableDictionary new];
+        NSPasteboard *board=boards[mapped];
+        if (!board) {
+            board=((id(*)(id,SEL,id))namedBoard)(NSPasteboard.class,@selector(pasteboardWithName:),mapped);
+            if (!board || ![board.name isEqual:mapped]) stop();
+            boards[mapped]=board;
+        }
+        return board;
+    }
+}
+static OSStatus isolatedCreate(CFStringRef name,PasteboardRef *out) {
+    return PasteboardCreate((CFStringRef)boardName((NSString *)name),out);
+}
+__attribute__((used,section("__DATA,__interpose")))
+static const struct { const void *replacement, *original; } boardPair =
+    { (const void *)&isolatedCreate, (const void *)&PasteboardCreate };
 static BOOL denyURL(id receiver, SEL sel, id url) { opens++; denied("open"); return NO; }
 // Only disposable probe UUID domains may reach the preference service.
 // Record a claim before opening. Children of this probe share the same journal.
 // Never copy values, flush on exit, or override reads, writes or removals.
-#import <sys/file.h>
 #import <sys/stat.h>
 static NSString *requiredEnv(const char *key) {
     const char *v=getenv(key);
@@ -291,29 +353,32 @@ static void install(void) {
     SEL order = @selector(orderWindow:relativeTo:);
     IMP originalOrder = method_getImplementation(requireMethod(win,order));
     void (^place)(NSWindow *,NSWindowOrderingMode) = ^(NSWindow *w,NSWindowOrderingMode mode){
+        if (mode!=NSWindowOut && [w isKindOfClass:NSWindow.class]) presentationRequests++;
         if (!seal(w)) return;
         ((void(*)(id,SEL,NSInteger,NSInteger))originalOrder)(w,order,
             mode==NSWindowOut ? NSWindowOut : NSWindowBelow,0);
         if (w.level>=NSNormalWindowLevel || w.alphaValue!=0 || !w.ignoresMouseEvents) stop();
     };
-    hook(win,order,^(NSWindow *w, NSWindowOrderingMode mode,NSInteger n){ place(w,mode); });
+    hook(win,order,^(NSWindow *w, NSWindowOrderingMode mode,NSInteger n){ request("orderWindow",mode); place(w,mode); });
     for (NSString *name in @[@"orderFront:",@"orderBack:",@"makeKeyAndOrderFront:"]) {
         hook(win,NSSelectorFromString(name),^(NSWindow *w,id sender){
+            request(name.UTF8String,0);
             if ([name isEqual:@"makeKeyAndOrderFront:"]) remember(w,&keyRequest,@YES);
             place(w,NSWindowBelow);
         });
     }
-    hook(win,@selector(orderFrontRegardless),^(NSWindow *w){ place(w,NSWindowBelow); });
+    hook(win,@selector(orderFrontRegardless),^(NSWindow *w){ request("orderFrontRegardless",0); place(w,NSWindowBelow); });
     SEL child = @selector(addChildWindow:ordered:);
     IMP add = method_getImplementation(requireMethod(win,child));
     hook(win,child,^(NSWindow *w, NSWindow *c, NSWindowOrderingMode order){
+        request("addChildWindow",order);
         if (seal(w) && seal(c)) {
             ((void(*)(id,SEL,id,NSInteger))add)(w,child,c,order);
             if (!seal(c)) stop();
         }
     });
-    hook(win,@selector(makeKeyWindow),^(NSWindow *w){ remember(w,&keyRequest,@YES); seal(w); });
-    hook(win,@selector(makeMainWindow),^(NSWindow *w){ remember(w,&mainRequest,@YES); seal(w); });
+    hook(win,@selector(makeKeyWindow),^(NSWindow *w){ request("makeKeyWindow",0); remember(w,&keyRequest,@YES); seal(w); });
+    hook(win,@selector(makeMainWindow),^(NSWindow *w){ request("makeMainWindow",0); remember(w,&mainRequest,@YES); seal(w); });
     // Start transparent at construction too, before later ordering via controllers.
     SEL init4 = @selector(initWithContentRect:styleMask:backing:defer:);
     SEL init5 = @selector(initWithContentRect:styleMask:backing:defer:screen:);
@@ -349,12 +414,13 @@ static void install(void) {
     SEL policy=@selector(setActivationPolicy:);
     IMP applyPolicy=method_getImplementation(requireMethod(NSApplication.class,policy));
     hook(NSApplication.class,policy,^BOOL(NSApplication *app,NSApplicationActivationPolicy requested){
+        request("activationPolicy",requested);
         if (requested==NSApplicationActivationPolicyRegular) { activationRequests++; return NO; }
         return ((BOOL(*)(id,SEL,NSInteger))applyPolicy)(app,policy,requested);
     });
-    hook(NSApplication.class,@selector(activateIgnoringOtherApps:),^(NSApplication *app,BOOL flag){ activationRequests++; });
-    hook(NSApplication.class,NSSelectorFromString(@"activate"),^(NSApplication *app){ activationRequests++; });
-    hook(NSRunningApplication.class,@selector(activateWithOptions:),^BOOL(id app,NSUInteger options){ activationRequests++; return NO; });
+    hook(NSApplication.class,@selector(activateIgnoringOtherApps:),^(NSApplication *app,BOOL flag){ request("activateIgnoringOtherApps",flag); activationRequests++; });
+    hook(NSApplication.class,NSSelectorFromString(@"activate"),^(NSApplication *app){ request("activate",0); activationRequests++; });
+    hook(NSRunningApplication.class,@selector(activateWithOptions:),^BOOL(id app,NSUInteger options){ request("activateWithOptions",options); activationRequests++; return NO; });
     prohibit(NSRunningApplication.class,@[@"terminate",@"forceTerminate",@"hide",@"unhide",@"activateFromApplication:options:"]);
     Class ws = NSWorkspace.class;
     SEL openURL = @selector(openURL:);
@@ -386,12 +452,11 @@ static void install(void) {
     }
     prohibit(NSDocumentController.class,@[@"openDocument:",@"openDocumentWithContentsOfURL:display:completionHandler:"]);
     Class pb = object_getClass(NSPasteboard.class);
-    hook(pb,@selector(generalPasteboard),^NSPasteboard *(id c){ return privateBoard(); });
     SEL named = @selector(pasteboardWithName:);
     namedBoard = method_getImplementation(requireMethod(pb,named));
+    hook(pb,@selector(generalPasteboard),^NSPasteboard *(id c){ return privateBoard(NSPasteboardNameGeneral); });
     hook(pb,named,^NSPasteboard *(id c,NSString *name){
-        if ([name isEqual:NSPasteboardNameGeneral]) return privateBoard();
-        return ((id(*)(id,SEL,id))namedBoard)(c,named,name);
+        return privateBoard(name);
     });
 }
 __attribute__((constructor)) static void start(void) {
@@ -420,11 +485,46 @@ void orbit_guard_enter(void) {
 void orbit_guard_complete(void) {
     if (!ready || soundFD<0 || dprintf(soundFD,"ORBIT-COMPLETE %s %d\n",
         getenv("ORBIT_GUARD_TOKEN"),getpid())<0) stop();
-    fprintf(stderr,"ORBIT-COMPLETE %s %d\n",getenv("ORBIT_GUARD_TOKEN"),getpid());
+    const char *parent=getenv("ORBIT_SUPERVISOR_PID");
+    if (!parent) stop();
+    if (getppid()==atoi(parent))
+        fprintf(stderr,"ORBIT-COMPLETE %s %d\n",getenv("ORBIT_GUARD_TOKEN"),getpid());
 }
 __attribute__((destructor)) static void finish(void) {
     fprintf(stderr,"ORBIT-END %d orders=%u blocked=%u beeps=%u sounds=%u\n",
             getpid(),atomic_load(&orders),atomic_load(&opens),orbit_muted_beep_count(),orbit_muted_sound_count());
+}
+// Negative controls only. None performs any real input, link or shared-board write.
+int orbit_negative_control(const char *mode) {
+    @autoreleasepool {
+        if (!strcmp(mode,"link")) {
+            SEL sel=@selector(openURL:);
+            IMP method=class_getMethodImplementation(NSWorkspace.class,sel);
+            if (method!=(IMP)denyURL) return 73;
+            return ((BOOL(*)(id,SEL,id))method)([NSObject new],sel,nil) ? 74 : 0;
+        }
+        if (!strcmp(mode,"unset")) {
+            [NSApplication sharedApplication];
+            [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+            NSWindow *w=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,10,10)
+                styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
+            if (!w || orbit_requested_alpha(w)!=1 || (orbit_requested_flags(w)&1) ||
+                w.alphaValue!=0 || !w.ignoresMouseEvents || w.hasShadow) return 75;
+            // Deliberately make the assertion that the old guard falsely passed.
+            if (!(orbit_requested_flags(w)&1)) denied("unset-window-value");
+            return 0;
+        }
+        if (!strcmp(mode,"find") || !strcmp(mode,"drag")) {
+            NSString *name=!strcmp(mode,"find") ? NSPasteboardNameFind : NSPasteboardNameDrag;
+            NSPasteboard *pb=[NSPasteboard pasteboardWithName:name];
+            if ([pb.name isEqual:name] || ![pb.name isEqual:boardName(name)] ||
+                [pb.name isEqual:boardName(NSPasteboardNameGeneral)]) return 76;
+            [pb releaseGlobally];
+            denied(!strcmp(mode,"find") ? "private-find" : "private-drag");
+            return 0;
+        }
+        return 77;
+    }
 }
 // Check both preference routes in a second, independently initialized process.
 int orbit_preferences_child(void) {
@@ -473,7 +573,7 @@ int orbit_guard_test(void) {
         if (![reader launchAndReturnError:&error]) return 21;
         [reader waitUntilExit];
         if (reader.terminationStatus!=0 || reader.terminationReason!=NSTaskTerminationReasonExit) return 22;
-        NSPasteboard *safe = privateBoard();
+        NSPasteboard *safe = privateBoard(NSPasteboardNameGeneral);
         if (NSPasteboard.generalPasteboard != safe || [NSPasteboard pasteboardWithName:NSPasteboardNameGeneral]!=safe) return 12;
         [safe clearContents];
         if (![safe setString:@"synthetic" forType:NSPasteboardTypeString]) return 13;
