@@ -88,7 +88,8 @@ struct WorkspaceAppProbe {
       return nil
     }
     func click(_ prefix: String) throws {
-      guard let window = library.activeWindow, window.alphaValue == 0, let view = window.contentView,
+      guard let window = library.activeWindow, window.alphaValue == 0,
+            orbitWindowRequest(window).alpha == 0, let view = window.contentView,
             let button = findAction(prefix, in: view) else { throw CocoaError(.fileNoSuchFile) }
       let location = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
       guard view.hitTest(location) === button else { throw CocoaError(.fileReadUnknown) }
