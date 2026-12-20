@@ -44,6 +44,29 @@ class ScriptSafetyTests(unittest.TestCase):
         path.write_text("#!/bin/bash\nset -eu\n" + body)
         path.chmod(0o700)
 
+    def test_full_probe_discovery_matches_reviewed_files(self):
+        # Review additions and removals explicitly. A rename must not shrink the denominator.
+        reviewed = """
+            AccessibilityAudit AccessibilityHint AccessibilityWelcome AppPresence BugSweepRegression
+            CaptureSkipNotice CaptureWaitDestination CompactRowBuffer ContrastAudit DeleteLastHourMenu
+            DeletePaths DeletedRow DirectPasteSettings DropHoverIcon DropToNotch EmptyStatesAndLeaks
+            FeedRowActionLabels FrostedSettingsHeaderPlate FrostedTheme HistoryOrdering HistoryUnavailable
+            Hover IdleMemoryPurge Image LibraryBackdrops LibraryDisplayOptions LibraryFocusRing
+            LibraryHoverIntent LibraryIconsSidebar LibraryKeyboard LibraryMotion LibraryPreviewPane
+            LibraryScale LibrarySettingsSections LibrarySidebarHover LibraryThemeContrast LibraryThemeLayout
+            LibraryTimeColumn LibraryUndoDelete LibraryWindow MemoryRetention MissingFile NotchHoverSelection
+            PanelBackground PanelMotion PasteDestination Pins Preview PreviewPerf PreviewReuse PreviewSelection
+            QuitClearScope QuitConfirmedDeletion QuitDropShutdown QuitFailureNotice QuitLateUserDeletion
+            QuitOrderedDeletion QuitRepairedClearNotice SaveFailure SealedPoll Search Settings
+            SettingsSegmentedKeyboard SettingsToolbar ZoomableImage ZoomableImageResolution
+        """.split()
+        expected = sorted(name + "AppProbe" for name in reviewed)
+        files = (HERE.parent / "App/Tests").glob("*AppProbe.swift")
+        self.assertEqual(sorted(path.stem for path in files if path.is_file()), expected)
+        result = self.shell("run-app-probes.sh", "--root", str(HERE.parent), "--list")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), expected)
+
     def test_probe_requires_exactly_one_completed_parent(self):
         check = runpy.run_path(str(HERE / "run-app-probes.sh"))["completion_error"]
         home = self.home / "home"
