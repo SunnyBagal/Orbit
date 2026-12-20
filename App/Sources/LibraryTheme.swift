@@ -7,6 +7,8 @@ import ClipCore
 /// radii are Harbor's in every version (owner, round 8). With "Match system light and dark" on
 /// (the default), each design shows its light or dark variant with macOS (`LibraryVariant`).
 enum LibraryDesign: String, CaseIterable, Sendable {
+  /// The approved Classic study: solid pages beside a translucent sidebar, daylight or night.
+  case classic = "G"
   case graphite = "A"
   case paper = "B"
   case slate = "C"
@@ -18,11 +20,12 @@ enum LibraryDesign: String, CaseIterable, Sendable {
   case macOS = "F"
 
   static let defaultsKey = "OrbitLibraryDesign"
-  static let fallback: LibraryDesign = .graphite
+  static let fallback: LibraryDesign = .classic
   static let didChangeNotification = Notification.Name("com.sunnybagal.orbit.libraryDesignDidChange")
 
   var displayName: String {
     switch self {
+    case .classic: "Classic"
     case .graphite: "Graphite"
     case .paper: "Paper"
     case .slate: "Slate"
@@ -34,6 +37,7 @@ enum LibraryDesign: String, CaseIterable, Sendable {
 
   var summary: String {
     switch self {
+    case .classic: "Orbit’s own look"
     case .graphite: "Warm charcoal"
     case .paper: "Soft daylight"
     case .slate: "Cool blue-gray"
@@ -44,13 +48,14 @@ enum LibraryDesign: String, CaseIterable, Sendable {
   }
 
   /// The variant a design shows when it does not follow the system: Paper is light, the rest dark.
-  var isNaturallyLight: Bool { self == .paper }
+  var isNaturallyLight: Bool { self == .paper || self == .classic }
 
   /// Light and dark pairs: Graphite shows Paper under a light system, but Paper is always light.
   /// Following the system there meant that picking Paper on a dark Mac showed Graphite. Slate,
   /// Harbor, Frosted and macOS each have a light and a dark variant of their own.
   func variant(light: Bool) -> LibraryVariant {
     switch self {
+    case .classic: light ? .classicLight : .classicDark
     case .graphite: light ? .paper : .graphite
     case .paper: .paper
     case .slate: light ? .slateLight : .slate
@@ -70,6 +75,13 @@ enum LibraryDesign: String, CaseIterable, Sendable {
   /// "Match system light and dark" in Settings → Appearance; on unless turned off.
   static let matchSystemKey = "OrbitLibraryMatchSystemAppearance"
 
+  /// The toolbar's sun and moon: an explicit choice, used while "Match system" is off.
+  static let prefersLightKey = "OrbitLibraryPrefersLight"
+
+  func showsLight(in defaults: UserDefaults = .standard) -> Bool {
+    defaults.object(forKey: Self.prefersLightKey) as? Bool ?? isNaturallyLight
+  }
+
   static func matchesSystem(in defaults: UserDefaults = .standard) -> Bool {
     defaults.object(forKey: matchSystemKey) as? Bool ?? true
   }
@@ -77,7 +89,7 @@ enum LibraryDesign: String, CaseIterable, Sendable {
 
 /// One palette and backdrop. A design shows one or two of these (see `LibraryDesign.variant`).
 enum LibraryVariant: String, CaseIterable, Sendable {
-  case graphite, paper, slate, slateLight, harbor, harborLight, frostedDark, frostedLight, macOSDark, macOSLight
+  case classicLight, classicDark, graphite, paper, slate, slateLight, harbor, harborLight, frostedDark, frostedLight, macOSDark, macOSLight
 }
 
 
@@ -249,7 +261,7 @@ struct LibraryTheme: @unchecked Sendable {
   /// The Library's backdrop: the animated one, or over glass the blur and its tint.
   @MainActor
   func makeBackdropView() -> any LibraryBackdrop {
-    isGlass ? FrostedBackdropView(tint: colors.canvas, palette: backdropPalette)
+    design == .classic ? ClassicBackdropView(theme: self) : isGlass ? FrostedBackdropView(tint: colors.canvas, palette: backdropPalette)
       : backdrop.makeView(palette: backdropPalette)
   }
 
@@ -326,7 +338,7 @@ struct LibraryTheme: @unchecked Sendable {
       return BackdropPalette(base: colors.canvas, accent: colors.accent, line: colors.primaryText, glow: rgb(0x337B80), secondary: rgb(0x56539A), intensity: 0.55)
     case .harborLight:
       return BackdropPalette(base: colors.canvas, accent: colors.accent, line: rgb(0x1F3A40), glow: rgb(0x7CC6BE), secondary: rgb(0x8E8BC8), intensity: 0.9, isLight: true)
-    case .frostedDark, .frostedLight, .macOSDark, .macOSLight:
+    case .classicLight, .classicDark, .frostedDark, .frostedLight, .macOSDark, .macOSLight:
       // No animated backdrop over glass: the desktop is the backdrop. Glow = canvas, so contrast
       // checks see the tint itself.
       return BackdropPalette(base: colors.canvas, accent: colors.accent, line: colors.primaryText, glow: colors.canvas.withAlphaComponent(1), intensity: 0.2, isLight: isLight)
@@ -339,7 +351,10 @@ struct LibraryTheme: @unchecked Sendable {
   /// Switches the design for every open Library/Settings window and persists it.
   @MainActor
   static func select(_ design: LibraryDesign, defaults: UserDefaults = .standard, persist: Bool = true) {
-    if persist { defaults.set(design.rawValue, forKey: LibraryDesign.defaultsKey) }
+    if persist {
+      defaults.set(design.rawValue, forKey: LibraryDesign.defaultsKey)
+      defaults.removeObject(forKey: LibraryDesign.prefersLightKey)
+    }
     apply(resolve(design, defaults: defaults))
   }
 
@@ -347,6 +362,15 @@ struct LibraryTheme: @unchecked Sendable {
   @MainActor
   static func setMatchesSystem(_ on: Bool, defaults: UserDefaults = .standard) {
     defaults.set(on, forKey: LibraryDesign.matchSystemKey)
+    apply(resolve(current.design, defaults: defaults))
+  }
+
+  /// The toolbar's sun and moon. Leaves "Match system" so the choice sticks.
+  @MainActor
+  static func toggleAppearance(_ defaults: UserDefaults = .standard) {
+    let light = !current.isLight
+    defaults.set(false, forKey: LibraryDesign.matchSystemKey)
+    defaults.set(light, forKey: LibraryDesign.prefersLightKey)
     apply(resolve(current.design, defaults: defaults))
   }
 
@@ -359,7 +383,7 @@ struct LibraryTheme: @unchecked Sendable {
   /// The theme for a design under the current system appearance and display options.
   @MainActor
   static func resolve(_ design: LibraryDesign, defaults: UserDefaults = .standard) -> LibraryTheme {
-    make(design, light: LibraryDesign.matchesSystem(in: defaults) ? systemIsLight : design.isNaturallyLight)
+    make(design, light: LibraryDesign.matchesSystem(in: defaults) ? systemIsLight : design.showsLight(in: defaults))
   }
 
   /// Posts only when what is shown changes: another design, or another variant of it.
@@ -403,9 +427,11 @@ struct LibraryTheme: @unchecked Sendable {
   /// now (the system's when matching is on, else its natural one). Tiles pass
   /// `design.isNaturallyLight` to draw each design as itself.
   static func make(_ design: LibraryDesign, light: Bool? = nil) -> LibraryTheme {
-    let shown = LibraryDesign.matchesSystem() ? systemIsLightNow : design.isNaturallyLight
+    let shown = LibraryDesign.matchesSystem() ? systemIsLightNow : design.showsLight()
     let variant = design.variant(light: light ?? shown)
     let base: LibraryTheme = switch variant {
+    case .classicLight: classic(light: true)
+    case .classicDark: classic(light: false)
     case .graphite: graphite
     case .paper: paper
     case .slate: slate
@@ -433,6 +459,12 @@ struct LibraryTheme: @unchecked Sendable {
   /// under either option: glass can promise neither.
   func adjusted(increaseContrast: Bool, reduceTransparency: Bool) -> LibraryTheme {
     guard increaseContrast || reduceTransparency else { return self }
+    if design == .classic {
+      // Only the sidebar is glass. Both options make it the same solid page as the rest.
+      return LibraryTheme(design: design, variant: variant, isLight: isLight,
+                          colors: colors.adjusted(increaseContrast: increaseContrast, reduceTransparency: true),
+                          backdrop: backdrop)
+    }
     // Glass falls back to its own layers flattened onto its opaque tint (warm charcoal or paper,
     // within a few levels of Graphite's and Paper's canvas) with their backdrop: opaque, and its
     // text never weaker than over glass.
@@ -472,6 +504,29 @@ struct LibraryTheme: @unchecked Sendable {
   static func refreshForDisplayOptions() {
     current = resolve(current.design)
     NotificationCenter.default.post(name: LibraryDesign.didChangeNotification, object: nil)
+  }
+
+  // MARK: - G · Classic
+
+  /// Settings and the shared pieces read these; the pages read `StudyPalette` directly.
+  private static func classic(light: Bool) -> LibraryTheme {
+    let p = light ? StudyPalette.light : StudyPalette.historyNight
+    // Settings puts this text on more grounds than the study shows: a little stronger, so all pass 4.5:1.
+    return LibraryTheme(
+      design: .classic, variant: light ? .classicLight : .classicDark, isLight: light,
+      colors: LibraryColors(
+        canvas: p.page, sidebar: .clear, surface: p.page, surfaceFooter: p.panel, settingsCard: p.panel,
+        inputFill: p.paper, controlFill: p.ink.withAlphaComponent(light ? 0.05 : 0.08),
+        controlFillHover: p.ink.withAlphaComponent(light ? 0.09 : 0.14), floating: p.paper,
+        border: p.sep, borderStrong: p.ink.withAlphaComponent(light ? 0.16 : 0.18), borderFocus: p.accent,
+        primaryText: p.ink, subtleText: p.dim, mutedText: light ? p.dim : p.muted.mixed(0.08, with: p.ink), sidebarText: p.ink, sidebarIcon: p.dim,
+        sidebarSelectedFill: p.sideOn, selectedFill: p.selected, hoverFill: p.hover,
+        accent: p.accent, accentFill: p.accent.withAlphaComponent(light ? 0.08 : 0.12), accentFillHover: p.accent.withAlphaComponent(light ? 0.11 : 0.2),
+        buttonFill: p.paper, buttonFillHover: p.paper.mixed(0.08, with: p.ink),
+        success: light ? .study(0x077A53) : p.green, warning: p.amber, shadowOpacity: light ? 0.14 : 0.32
+      ),
+      backdrop: light ? .lightField : .orbit, isGlass: true
+    )
   }
 
   // MARK: - A · Graphite
@@ -995,4 +1050,60 @@ final class FrostedToolbarPlateView: NSView {
     layer.autoresizingMask = [.width, .height]
     addSubview(layer)
   }
+}
+
+/// Classic's glass: the desktop, blurred, under the study's own diagonal wash. Night uses a
+/// neutral wash for Clipboard and a blue-violet one for every other section.
+final class ClassicBackdropView: NSView, LibraryBackdrop {
+  var palette: BackdropPalette
+  var isHistory = true { didSet { if isHistory != oldValue { refresh() } } }
+  private let blur = NSVisualEffectView()
+  private let wash = CAGradientLayer()
+  private let veil = NSView()
+  private let theme: LibraryTheme
+
+  init(theme: LibraryTheme) {
+    self.theme = theme
+    palette = theme.backdropPalette
+    super.init(frame: .zero)
+    blur.material = .hudWindow
+    blur.blendingMode = .behindWindow
+    blur.state = .active
+    blur.isHidden = !theme.isGlass
+    veil.wantsLayer = true
+    veil.layer?.addSublayer(wash)
+    addSubview(blur)
+    addSubview(veil)
+  }
+  required init?(coder: NSCoder) { nil }
+  override func layout() {
+    super.layout()
+    blur.frame = bounds
+    veil.frame = bounds
+    refresh()
+  }
+
+  private func refresh() {
+    var colors: [NSColor], stops: [NSNumber] = [0, 1]
+    if theme.isLight { colors = [.study(0xEEF5FF, 0xDC), .study(0xFAF1FF, 0xCB), .study(0xFFF9ED, 0xE6)]; stops = [0, 0.55, 1] }
+    else if isHistory { colors = [.study(0x191A1D, 0xF2), .study(0x292830, 0xED)] }
+    else { colors = [.study(0x111529, 0xED), .study(0x272237, 0xD9)] }
+    if !theme.isGlass { colors = colors.map { $0.withAlphaComponent(1) } }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.commit() }
+    wash.frame = veil.bounds
+    wash.colors = colors.map(\.cgColor)
+    wash.locations = stops
+    // CSS gradient line for the angle, in the layer's unit space (layer y runs upward here).
+    let degrees: CGFloat = theme.isLight ? 155 : isHistory ? 157 : 125
+    let a = degrees * .pi / 180, w = max(1, bounds.width), h = max(1, bounds.height)
+    let half = (abs(w * sin(a)) + abs(h * cos(a))) / 2
+    let dx = sin(a) * half / w, dy = cos(a) * half / h
+    wash.startPoint = CGPoint(x: 0.5 - dx, y: 0.5 - dy)
+    wash.endPoint = CGPoint(x: 0.5 + dx, y: 0.5 + dy)
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  func setActive(_ active: Bool) {}
 }
