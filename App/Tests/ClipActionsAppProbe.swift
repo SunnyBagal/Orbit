@@ -214,25 +214,23 @@ enum ClipActionsAppProbe {
     }
     try await wait("the notch shelf to go away") { weakPage == nil }
 
-    // A mixed archive, unpacked by the system: every name, byte and count, with two files of one name.
+    // A mixed archive, checked in process: every name, byte and count, with two files of one name.
     let twin = work.appendingPathComponent("twin"); try files.createDirectory(at: twin, withIntermediateDirectories: true)
     let firstFile = work.appendingPathComponent("same.txt"), secondFile = twin.appendingPathComponent("same.txt")
     try Data("first file".utf8).write(to: firstFile); try Data("second file".utf8).write(to: secondFile)
     let f1 = try ingest([(PasteboardTypes.fileURL, .bytes(firstFile.dataRepresentation)), (PasteboardTypes.plainText, .text("same.txt"))])
     let f2 = try ingest([(PasteboardTypes.fileURL, .bytes(secondFile.dataRepresentation)), (PasteboardTypes.plainText, .text("same.txt "))])
     try await store.drainBackgroundWork()
-    let bundle = work.appendingPathComponent("bundle.zip"), out = work.appendingPathComponent("out")
+    let bundle = work.appendingPathComponent("bundle.zip")
     try ClipBundle.writeArchive(try [alpha, beta, image, f1, f2].map(item), from: store, to: bundle, replacing: false)
-    let unzip = Process()
-    unzip.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-    unzip.arguments = ["-x", "-k", bundle.path, out.path]
-    try unzip.run(); unzip.waitUntilExit()
-    let stored = try store.exportableImage(for: image)
-    let expected: [String: Data] = ["Text-1.txt": Data("alpha synthetic".utf8), "Text-2.txt": Data("beta synthetic".utf8),
-                                    "Image-1.\(stored?.fileExtension ?? "png")": stored?.data ?? Data(), "same.txt": Data("first file".utf8), "same 2.txt": Data("second file".utf8)]
-    let names = try files.contentsOfDirectory(atPath: out.path)
-    try require(unzip.terminationStatus == 0 && Set(names) == Set(expected.keys) && names.count == 5, "The archive holds \(names.sorted())")
-    for (name, data) in expected { try require(!data.isEmpty && (try Data(contentsOf: out.appendingPathComponent(name))) == data, "\(name) is not what was saved") }
+    guard let stored = try store.exportableImage(for: image), !stored.data.isEmpty else {
+      throw Failure(description: "Missing archive image fixture")
+    }
+    try ProbeArchive.verify(Data(contentsOf: bundle), entries: [
+      ("Text-1.txt", Data("alpha synthetic".utf8)), ("Text-2.txt", Data("beta synthetic".utf8)),
+      ("Image-1.\(stored.fileExtension)", stored.data),
+      ("same.txt", Data("first file".utf8)), ("same 2.txt", Data("second file".utf8))
+    ])
 
     // Two floating shelves: each acts for itself, whatever the Library has selected.
     let floating = FloatingShelf()

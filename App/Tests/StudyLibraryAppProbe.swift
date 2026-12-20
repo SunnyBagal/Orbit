@@ -136,68 +136,6 @@ struct StudyLibraryAppProbe {
     try require(!notch.shell.isVisible, "Collapse leaves nothing on screen")
   }
 
-  // Read this fixture's stored ZIP records independently of the exporter.
-  static func verifyArchive(_ bytes: Data, entries: [(String, String)]) throws {
-    var cursor = 0
-    func take(_ count: Int) throws -> Data {
-      try require(count <= bytes.count - cursor, "Truncated ZIP")
-      defer { cursor += count }
-      return bytes.subdata(in: cursor..<(cursor + count))
-    }
-    func number(_ size: Int) throws -> Int {
-      try take(size).reversed().reduce(0) { ($0 << 8) | Int($1) }
-    }
-    func expect(_ value: Int, _ size: Int = 2) throws {
-      try require(try number(size) == value, "Unexpected ZIP field")
-    }
-    func header(_ name: String, _ contents: Data) throws {
-      try expect(20)
-      try expect(0x0800)
-      try expect(0) // stored
-      _ = try take(4) // time and date
-      var crc = UInt32.max
-      for byte in contents {
-        crc ^= UInt32(byte)
-        for _ in 0..<8 { crc = (crc >> 1) ^ (crc & 1 == 0 ? 0 : 0xEDB88320) }
-      }
-      try expect(Int(~crc), 4)
-      try expect(contents.count, 4)
-      try expect(contents.count, 4)
-      try expect(name.utf8.count)
-      try expect(0) // no extra fields
-    }
-    var offsets: [Int] = []
-    for (name, text) in entries {
-      offsets.append(cursor)
-      try expect(0x04034B50, 4)
-      let contents = Data(text.utf8)
-      try header(name, contents)
-      try require(try take(name.utf8.count) == Data(name.utf8), "Wrong ZIP name")
-      try require(try take(contents.count) == contents, "Wrong ZIP contents")
-    }
-    let directory = cursor
-    for (index, entry) in entries.enumerated() {
-      let (name, text) = entry
-      try expect(0x02014B50, 4)
-      _ = try take(2) // creator version
-      try header(name, Data(text.utf8))
-      try expect(0) // comment length
-      try expect(0) // disk
-      _ = try take(6) // attributes
-      try expect(offsets[index], 4)
-      try require(try take(name.utf8.count) == Data(name.utf8), "Wrong ZIP directory name")
-    }
-    let size = cursor - directory
-    try expect(0x06054B50, 4)
-    try expect(0, 4)
-    try expect(entries.count)
-    try expect(entries.count)
-    try expect(size, 4)
-    try expect(directory, 4)
-    try expect(0)
-    try require(cursor == bytes.count, "Trailing ZIP bytes")
-  }
-
   static var mode: String { ProcessInfo.processInfo.environment["ORBIT_LIGHT_PROBE"] == "1" ? "light" : "dark" }
 
   static func verify() async throws {
@@ -378,10 +316,10 @@ struct StudyLibraryAppProbe {
     try require(!controller.probeInspector.canCopy && controller.probeInspector.save == "Save ZIP", "A file with texts saves as an archive")
     let archive = await model.savePicked()
     guard let archive else { throw Failure(description: "No archive") }
-    try verifyArchive(Data(contentsOf: archive), entries: [
+    try ProbeArchive.verify(Data(contentsOf: archive), entries: [
       ("Text-1.txt", texts[2]), ("Text-2.txt", texts[0]), ("Text-3.txt", texts[1]),
       ("Launch checklist.txt", "Review the panel colours\n")
-    ])
+    ].map { ($0.0, Data($0.1.utf8)) })
     let access = try FileManager.default.attributesOfItem(atPath: archive.path)[.posixPermissions] as? Int
     try require(access == 0o600, "The archive is private")
 
