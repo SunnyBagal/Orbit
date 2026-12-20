@@ -1,0 +1,76 @@
+# Orbit workspace
+
+The Library opens in the Classic design unless you have picked another one. The sun or moon in the toolbar switches between its light and dark looks and turns off Match system. A design you chose earlier is kept.
+
+## Clipboard
+
+Clipboard is the first section. All, Text, Images and Pinned sit above the list, with the sort order beside them. Categories and Apps are filters in the sidebar; press one again to clear it.
+
+Every clip has a checkbox. Check several and the buttons under the preview act on all of them.
+
+- **Copy** takes one clip of any kind, or any number of texts joined in the order you checked them. It is unavailable for several pictures or when a file is among them.
+- **Save** writes one picture, one text file, a copy of one file, or a ZIP for a mixture. Pictures go to your images folder. Anything that includes text or a file goes to the private folder, readable only by you.
+- **Select all** includes clips that have not been loaded yet. Searching, filtering or changing section clears the checks. Clicking a row clears them and shows that clip.
+- If a checked clip has been removed from history, Orbit unchecks it, says so, and does nothing else until you try again.
+
+Space opens Quick Look. Shift-Space checks the clip you are on, the arrow keys keep your checks, and Command-A checks everything in the view. Control-Return opens the same menu as a right-click, with Copy as Plain Text, Save As and Pin.
+
+## Notch
+
+With Open on Hover enabled, hover at the center for Clipboard or at the right edge for Calendar. A running watch takes priority over both. Choose the Saturn icon in the pill for Workspace. Right-click any icon in the pill to open that section in the Library. Edit workspace lets you move the four widgets. The new order is saved locally. Press Control–Command–V to open Clipboard directly.
+
+An active session shows elapsed time or a reported percentage. A request needing attention takes priority. Hover opens the session and keeps it visible across updates. Open returns to its host app. Approve or deny requests there.
+
+## Collections and the paste queue
+
+- Choose a shelf and press Add to shelf under a clip, or right-click a clip and choose Add to Shelf.
+- Collections shows each shelf as a folder, or as a row in list view, above every item on those shelves. Select an item to open its shelf on that clip. Back returns you to the same place.
+- New shelf asks for a name, collection, colour and how the shelf looks when it floats. The plus beside Collections in the sidebar starts a new collection.
+- The arrow on a folder floats a small copy of the shelf nearby. Several can float at once. Drop clips or files on one to add them.
+- Shake something back and forth while you drag it and a card appears. Drop on it to start a new shelf, which then floats where you are. If the item cannot be saved, no shelf is created. Set the sensitivity when you customize a shelf. Off disables the gesture.
+- In the notch, click a shelf's clip to select it and double-click to paste it.
+- Shelves and the queue reference the original history entries. Retention and deletion also remove those references. Pin important clips to keep them past retention limits. Removing a shelf leaves history intact.
+- In Pins & queue, press the list button on a pin to queue it, or drag the pin into the queue. Drag queue rows, or use their arrows, to reorder. Undo takes back the last change. Copy Next advances after copying. Paste next advances after Orbit posts a paste to the destination app. If only a copy is possible, the item stays queued.
+
+## Live Activity and Agents
+
+Choose New watch, an app, then Start Timer to measure a session until you stop it or the host quits. Pause excludes time. By app totals the stored sessions. In Agents, New session lets you label one by assistant. When an agent asks for something, Orbit shows it and takes you to the app that asked; it cannot answer for you. These timers measure the interval you chose, including time in the background. They do not measure CPU time or detect individual terminal commands.
+
+For a build, run the included wrapper from the repository with a new directory and your usual command. For example, with an existing parent directory and Xcode project, use
+
+```sh
+bash scripts/orbit-watch.sh ~/Projects/orbit-work/builds/example-run xcodebuild -scheme Orbit build
+```
+
+Choose New watch, the host app, then Watch Status File, and select the new directory’s `status.json`. The wrapper forwards the command's output and reports its exit status. It leaves the status file for inspection. If the wrapper is forcibly terminated, stop the watch manually.
+
+A build or agent integration can instead replace a small local JSON file atomically as the task changes. For example
+
+```json
+{"state":"Watching","progress":65}
+```
+
+Valid states are `Watching`, `Needs attention`, `Stopped`, `Succeeded`, and `Failed`. Progress is optional and must be an integer from 0 through 100. Only an explicit terminal state ends a build watch. Orbit follows local filesystem notifications. Rapid intermediate states may be missed. Use a separate file for each task. Orbit reads up to 4 KiB of JSON and stores session metadata locally. It does not save the status path, transcripts, or commands. Clear ended removes completed sessions.
+
+## Calendar
+
+Browse dates without a permission prompt. Connect Calendar requests macOS Calendar access to show the selected day’s agenda. Orbit reads events and does not edit them.
+
+
+## Local agent events
+
+Orbit can receive status through a hook command. Setup is opt-in. Use one new, private local directory per watched turn and configure the command for the specific event in your own agent client. Start the adapter with the same absolute directory each time during that turn.
+
+```sh
+bash /path/to/orbit/scripts/orbit-agent-event.sh "$HOME/Projects/orbit-work/my-session" UserPromptSubmit
+```
+
+The hook discards standard input. Its output is an empty JSON object, so it supplies no permission decision. Do not supply prompt text, credentials, tool arguments, or transcripts as command arguments.
+
+| Client | Begin tracking | Attention | Resume | End |
+| --- | --- | --- | --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/hooks) | UserPromptSubmit | PermissionRequest | PostToolUse | Stop |
+| [Codex](https://developers.openai.com/codex/hooks/) | UserPromptSubmit | PermissionRequest | PostToolUse | Stop |
+| [Gemini CLI](https://geminicli.com/docs/hooks/reference/) | BeforeAgent | — | — | AfterAgent |
+
+Under Agents choose New session, the assistant and its app, then Watch Status File and the generated status.json. Stop and AfterAgent report Stopped. They do not prove a task succeeded. A subsequent turn needs a new watch. Return to the host application to review the request. A denied request may leave the attention indicator until another event arrives. Orbit never installs hooks automatically.
