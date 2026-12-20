@@ -44,10 +44,9 @@ func runDriver() -> Int32 {
                      hasNotchScreen: profile.hasNotchScreen, trialsPerApp: options.trialsPerApp,
                      clickTrials: options.clickTrials)
 
-  var results: [CheckResult] = []
+  var delivery = ResultDelivery()
   func record(_ result: CheckResult) {
-    results.append(result)
-    do { try ResultWriter.write(result, to: output) }
+    do { try delivery.record(result) { try ResultWriter.write($0, to: output) } }
     catch { FileHandle.standardError.write(Data("could not write \(result.id).json\n".utf8)) }
     print(ResultWriter.summaryLine(result))
   }
@@ -132,8 +131,7 @@ func runDriver() -> Int32 {
   if let scratchPath { try? FileManager.default.removeItem(atPath: scratchPath) }
   if !cleanedUp { print("Warning: a scratch window could not be closed; close it without saving.") }
   print("Results: \(output.path)")
-  let ran = results.filter { $0.status != .skipped }
-  return !ran.isEmpty && ran.allSatisfy { $0.status == .pass } && cleanedUp ? 0 : 1
+  return delivery.passed && cleanedUp ? 0 : 1
 }
 
 exit(MainActor.assumeIsolated { runDriver() })
