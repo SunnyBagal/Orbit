@@ -6,9 +6,125 @@ public protocol RecordSink: AnyObject {
   func append(_ record: DiffRecord) throws
 }
 
-/// The parity log: one JSON line per record, file mode 0600 in a 0700 folder, rotated by size
-/// (`parity.jsonl` → `parity.jsonl.1` → … → `parity.jsonl.<keep>`, the oldest dropped). It
-/// writes nothing but `DiffRecord.jsonLine`.
+/// The CLI supplies the ordinary and selected store directories. Reject ancestors
+/// redirected into them as well as direct paths, even before creating a directory.
+public struct LogDestination {
+  let path: URL
+
+  public init(_ path: URL, excluding stores: [URL]) throws {
+    let parts = path.pathComponents
+    guard path.isFileURL, parts.count > 1, !parts.contains(".."), !parts.contains("."),
+          !path.path.utf8.contains(0) else { throw LogDirectory.unsafe }
+    let candidate = parts.map { $0.lowercased() }
+    for store in stores {
+      for folder in [store.standardizedFileURL, store.resolvingSymlinksInPath()] {
+        guard !candidate.starts(with: folder.pathComponents.map { $0.lowercased() }) else {
+          throw LogDirectory.unsafe
+        }
+      }
+    }
+    self.path = path
+  }
+}
+
+/// Pin the directory while inspecting, rotating or reading a log. No operation
+/// resolves an ancestor again, and opening a special file cannot block the tool.
+final class LogDirectory {
+  static let unsafe = ParityLog.Failure(reason: "unsafe or unavailable parity log")
+  let fd: Int32
+  let base: String
+
+  init(_ destination: LogDestination, create: Bool) throws {
+    let parts = destination.path.pathComponents
+    var dir = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    guard dir >= 0 else { throw Self.unsafe }
+    do {
+      let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+      for part in parts.dropFirst().dropLast() {
+        var next = openat(dir, part, flags)
+        if next < 0, errno == ENOENT, create {
+          guard mkdirat(dir, part, 0o700) == 0 || errno == EEXIST else { throw Self.unsafe }
+          next = openat(dir, part, flags)
+        }
+        guard next >= 0 else { throw Self.unsafe }
+        close(dir)
+        dir = next
+      }
+      var info = stat()
+      guard fstat(dir, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o022 == 0 else { throw Self.unsafe }
+    } catch {
+      close(dir)
+      throw error
+    }
+    fd = dir
+    base = destination.path.lastPathComponent
+  }
+
+  deinit { close(fd) }
+
+  func name(_ index: Int) -> String { index == 0 ? base : "\(base).\(index)" }
+
+  func generations() throws -> [LogFile] {
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o022 == 0 else { throw Self.unsafe }
+    let scan = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+    guard scan >= 0 else { throw Self.unsafe }
+    guard let stream = fdopendir(scan) else { close(scan); throw Self.unsafe }
+    defer { closedir(stream) }
+    var files: [LogFile] = []
+    while true {
+      errno = 0
+      guard let entry = readdir(stream) else {
+        guard errno == 0 else { throw Self.unsafe }
+        break
+      }
+      let length = Int(entry.pointee.d_namlen)
+      let raw = withUnsafeBytes(of: entry.pointee.d_name) { String(bytes: $0.prefix(length), encoding: .utf8) }
+      guard let item = raw else { throw Self.unsafe }
+      let folded = item.lowercased(), prefix = base.lowercased()
+      if folded != prefix {
+        guard folded.hasPrefix(prefix + ".") else { continue }
+        let suffix = folded.dropFirst(prefix.count + 1)
+        guard !suffix.isEmpty, suffix.utf8.allSatisfy({ (48...57).contains($0) }) else { continue }
+      }
+      // Refuse case aliases instead of silently ignoring an existing generation on APFS.
+      guard item == base || item.hasPrefix(base + ".") else { throw Self.unsafe }
+      files.append(try LogFile(in: fd, name: item))
+    }
+    return files
+  }
+}
+
+final class LogFile {
+  let fd: Int32
+  let name: String
+  let info: stat
+
+  init(in directory: Int32, name: String, create: Bool = false, writable: Bool = false) throws {
+    var before = stat()
+    if !create {
+      guard fstatat(directory, name, &before, AT_SYMLINK_NOFOLLOW) == 0,
+            before.st_mode & S_IFMT == S_IFREG, before.st_uid == geteuid(), before.st_nlink == 1 else { throw LogDirectory.unsafe }
+    }
+    let flags = (writable ? O_WRONLY | O_APPEND : O_RDONLY) | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC
+    let handle = create ? openat(directory, name, flags | O_CREAT | O_EXCL, 0o600) : openat(directory, name, flags)
+    guard handle >= 0 else { throw LogDirectory.unsafe }
+    var actual = stat()
+    guard fstat(handle, &actual) == 0, actual.st_mode & S_IFMT == S_IFREG,
+          actual.st_uid == geteuid(), actual.st_nlink == 1,
+          create || (before.st_dev == actual.st_dev && before.st_ino == actual.st_ino) else {
+      close(handle)
+      throw LogDirectory.unsafe
+    }
+    self.name = name
+    self.fd = handle
+    self.info = actual
+  }
+
+  deinit { close(fd) }
+}
+
+/// Size-limited JSON lines. Validate the entire family before tightening any file mode.
 public final class ParityLog: RecordSink {
   public struct Failure: Error, CustomStringConvertible {
     public let reason: String
@@ -19,26 +135,37 @@ public final class ParityLog: RecordSink {
   public let maxBytes: Int
   public let keep: Int
 
-  public init(path: URL, maxBytes: Int = 5_000_000, keep: Int = 5) throws {
-    precondition(maxBytes > 0 && keep >= 1)
-    self.path = path
+  private let directory: LogDirectory
+
+  public convenience init(path: URL, maxBytes: Int = 5_000_000, keep: Int = 5) throws {
+    try self.init(destination: LogDestination(path, excluding: []), maxBytes: maxBytes, keep: keep)
+  }
+
+  public init(destination: LogDestination, maxBytes: Int = 5_000_000, keep: Int = 5) throws {
+    guard (1...1_000_000_000).contains(maxBytes), (1...100).contains(keep) else { throw LogDirectory.unsafe }
+    path = destination.path
     self.maxBytes = maxBytes
     self.keep = keep
-    let folder = path.deletingLastPathComponent()
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-    if FileManager.default.fileExists(atPath: path.path) {
-      try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path.path)
+    directory = try LogDirectory(destination, create: true)
+    let files = try directory.generations()
+    for file in files {
+      guard fchmod(file.fd, 0o600) == 0 else { throw LogDirectory.unsafe }
     }
   }
 
   public func append(_ record: DiffRecord) throws {
     let record = record.forLog
     let line = Array((record.jsonLine + "\n").utf8)
-    try rotateIfNeeded(adding: line.count)
-    let fd = open(path.path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
-    guard fd >= 0 else { throw Failure(reason: "the parity log could not be opened") }
-    defer { close(fd) }
-    guard fchmod(fd, 0o600) == 0 else { throw Failure(reason: "the parity log's mode could not be set to 0600") }
+    let files = try directory.generations()
+    let names = Set(files.map(\.name))
+    let size = files.first { $0.name == directory.base }?.info.st_size ?? 0
+    let rotate = size > 0 && size > maxBytes - line.count
+    if rotate { try rotateFiles(names) }
+    let live = try LogFile(in: directory.fd, name: directory.base,
+                           create: rotate || !names.contains(directory.base), writable: true)
+    defer { withExtendedLifetime(live) {} }
+    let fd = live.fd
+    guard fchmod(fd, 0o600) == 0 else { throw LogDirectory.unsafe }
     var written = 0
     while written < line.count {
       let result = line.withUnsafeBytes { buffer in Darwin.write(fd, buffer.baseAddress! + written, line.count - written) }
@@ -52,13 +179,15 @@ public final class ParityLog: RecordSink {
     index == 0 ? path : path.deletingLastPathComponent().appendingPathComponent("\(path.lastPathComponent).\(index)")
   }
 
-  private func rotateIfNeeded(adding bytes: Int) throws {
-    let size = (try? FileManager.default.attributesOfItem(atPath: path.path)[.size] as? Int) ?? 0
-    guard size > 0, size + bytes > maxBytes else { return }
-    let manager = FileManager.default
-    try? manager.removeItem(at: file(keep))
-    for index in stride(from: keep - 1, through: 0, by: -1) where manager.fileExists(atPath: file(index).path) {
-      try manager.moveItem(at: file(index), to: file(index + 1))
+  private func rotateFiles(_ names: Set<String>) throws {
+    let dir = directory.fd
+    if names.contains(directory.name(keep)) {
+      guard unlinkat(dir, directory.name(keep), 0) == 0 else { throw LogDirectory.unsafe }
+    }
+    for index in stride(from: keep - 1, through: 0, by: -1) where names.contains(directory.name(index)) {
+      guard renameatx_np(dir, directory.name(index), dir, directory.name(index + 1), UInt32(RENAME_EXCL)) == 0 else {
+        throw LogDirectory.unsafe
+      }
     }
   }
 }

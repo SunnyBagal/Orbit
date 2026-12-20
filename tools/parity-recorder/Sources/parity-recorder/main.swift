@@ -51,13 +51,23 @@ func summarize(_ logPath: URL) -> Never {
 
 nonisolated(unsafe) var stopRequested = false
 
+let home = FileManager.default.homeDirectoryForCurrentUser
+let defaultOrbit = home.appendingPathComponent("Library/Application Support/Orbit", isDirectory: true)
+let defaultMaccy = home.appendingPathComponent(
+  "Library/Containers/org.p0deje.Maccy/Data/Library/Application Support/Maccy/Storage.sqlite", isDirectory: false)
+
+func destination(orbit: URL, maccy: URL) -> LogDestination {
+  let excluded = [defaultOrbit, defaultMaccy.deletingLastPathComponent(), orbit, maccy.deletingLastPathComponent(),
+                  maccy.resolvingSymlinksInPath().deletingLastPathComponent()]
+  do { return try LogDestination(selectedLog(), excluding: excluded) }
+  catch { fail("the log must be outside both store folders") }
+}
+
 func run() {
   umask(0o077)
-  let home = FileManager.default.homeDirectoryForCurrentUser
-  let orbitPath = location(options.orbitStore, fallback: home.appendingPathComponent("Library/Application Support/Orbit"))
-  let maccyPath = location(options.maccyStore, fallback: home.appendingPathComponent(
-    "Library/Containers/org.p0deje.Maccy/Data/Library/Application Support/Maccy/Storage.sqlite"))
-  let logPath = selectedLog()
+  let orbitPath = location(options.orbitStore, fallback: defaultOrbit)
+  let maccyPath = location(options.maccyStore, fallback: defaultMaccy)
+  let logPath = destination(orbit: orbitPath, maccy: maccyPath)
   let orbit: OrbitStore
   let maccy: MaccyStore
   let log: ParityLog
@@ -65,7 +75,7 @@ func run() {
   do { orbit = try OrbitStore(directory: orbitPath) } catch { fail("Orbit's store could not be read") }
   do { maccy = try MaccyStore(file: maccyPath) } catch { fail("Maccy's store could not be read") }
   guard orbit.isReadOnly, maccy.isReadOnly else { fail("a store did not open read-only; stopping") }
-  do { log = try ParityLog(path: logPath, maxBytes: options.maxLogBytes, keep: options.keepLogs) }
+  do { log = try ParityLog(destination: logPath, maxBytes: options.maxLogBytes, keep: options.keepLogs) }
   catch { fail("the parity log could not be opened safely") }
   do { known = try orbit.copyCounts() } catch { fail("Orbit's store could not be read") }
 
