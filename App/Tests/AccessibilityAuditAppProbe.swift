@@ -2251,10 +2251,11 @@ enum AccessibilityAuditAppProbe {
       let off = check?.accessibilityValue() as? Int, pressed = check?.accessibilityPerformPress() ?? false
       let on = check?.accessibilityValue() as? Int, marked = model.marks.ids
       _ = actions.first { $0.name == "Copy \(kind)" }?.handler?()
+      let copyAlone = rowCopies == [item.id] && rowMenus.isEmpty
       _ = actions.first { $0.name == "More actions for \(kind)" }?.handler?()
       let spoken = [name, clip?.accessibilityLabel() ?? ""] + actions.map(\.name)
       let ok = name.hasPrefix("Select \(kind)") && off == 0 && pressed && on == 1 && marked == [item.id]
-        && rowCopies == [item.id] && rowMenus == [item.id] && !spoken.contains { $0.contains(clipMarker) }
+        && copyAlone && rowCopies == [item.id] && rowMenus == [item.id] && !spoken.contains { $0.contains(clipMarker) }
       if !ok { rowFaults.append("row\(row):name=\(!name.isEmpty) value=\(off ?? -1)/\(on ?? -1) checked=\(marked.count) copy=\(rowCopies.count) more=\(rowMenus.count)") }
       rowKinds.insert(kind); rowsChecked += 1
     }

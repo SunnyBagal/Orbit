@@ -70,9 +70,13 @@ enum FeedRowActionLabelsAppProbe {
         throw Failure(description: "The checkbox did not check its own clip")
       }
       model.resetMarks()
-      copies = []; menus = []
-      actions.forEach { _ = $0.handler?() }
-      guard copies == [item.id], menus == [item.id] else { throw Failure(description: "Copy or More acted on another clip: \(copies.count), \(menus.count)") }
+      for (name, wantCopy) in [("Copy \(kind)", true), ("More actions for \(kind)", false)] {
+        copies = []; menus = []
+        _ = actions.first { $0.name == name }?.handler?()
+        guard copies == (wantCopy ? [item.id] : []), menus == (wantCopy ? [] : [item.id]) else {
+          throw Failure(description: "\(name) did not act alone on its own clip: copies \(copies.count), menus \(menus.count)")
+        }
+      }
       let spoken = ([check.accessibilityLabel(), clip.accessibilityLabel()].compactMap { $0 }) + actions.map(\.name)
       guard !spoken.contains("More") else { throw Failure(description: "A row's More action still reads just \"More\"") }
       guard !spoken.contains(where: { $0.contains("Secret") }) else { throw Failure(description: "A label carries clip content") }

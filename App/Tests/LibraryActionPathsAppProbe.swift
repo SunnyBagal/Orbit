@@ -76,7 +76,7 @@ enum LibraryActionPathsAppProbe {
       guard let menu = feed.menu(for: event) else { throw Failure(description: "A right-click on a row opens no menu") }
       return menu
     }
-    let titles = try menu().items.map(\.title)
+    _ = try menu()
 
     // The keyboard's and VoiceOver's way to that menu.
     func press(_ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
@@ -109,7 +109,9 @@ enum LibraryActionPathsAppProbe {
         keyboard = withKeyboardNavigation { button.canBecomeKeyView && button.acceptsFirstResponder } ?? false
         voice = button.isAccessibilityElement() && button.accessibilityRole() == .button && !(button.accessibilityLabel() ?? "").isEmpty
       }
-      if let entry, titles.contains(entry) { mouse = true; keyboard = true; voice = true } // the menu is reached all three ways, above
+      if let entry, try menu().items.contains(where: { $0.title == entry && $0.isEnabled && !$0.isHidden && $0.action != nil }) {
+        mouse = true; keyboard = true; voice = true // the menu is reached all three ways, above
+      }
       try require(mouse && keyboard && voice, "\(name) is out of reach: mouse \(mouse), keyboard \(keyboard), VoiceOver \(voice)")
     }
     // The ones that open no panel really act.

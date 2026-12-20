@@ -125,14 +125,30 @@ enum LibraryKeyboardAppProbe {
     model.selectScope(.all)
     try await eventually("All not selected") { model.scope == .all }
     try focusSidebar(window)
+    key(window, code: 125, chars: "\u{F701}")
+    try await eventually("Arrow did not move") { model.tool == .shelves }
     key(window, code: 49, chars: " ")
-    try require(model.scope == .all && model.activeSection == .library, "Space changed the section unexpectedly")
+    try require(model.tool == .shelves && kind(window.firstResponder) == "sidebar", "Space did not keep the row it moved to")
+    key(window, code: 126, chars: "\u{F700}")
+    try await eventually("Up arrow did not come back") { model.scope == .all && model.activeSection == .library }
 
     // 6. The filter strip: one Tab stop whatever the system's keyboard navigation setting, then the
     // arrows reach All, Text, Images and Pinned, each with its ring, its name and its selected state.
-    try require(window.makeFirstResponder(search), "Search field cannot take focus")
-    let stops = tabCycle(from: search).filter { $0 == "Segment" }.count
-    try require(stops >= 1, "Tab never reached the filter strip")
+    for on in [false, true] {
+      let stops = try withKeyboardNavigation(on) { () -> Int in
+        guard window.makeFirstResponder(search) else { throw Failure(description: "Search field cannot take focus") }
+        window.recalculateKeyViewLoop()
+        // One loop of Tab from the search field, counting each segment of the clipboard filter once.
+        var stops = Set<ObjectIdentifier>()
+        for _ in 0..<60 {
+          tab(window)
+          if let view = window.firstResponder as? NSView, view.superview?.accessibilityLabel() == "Clipboard filter" { stops.insert(ObjectIdentifier(view)) }
+          if kind(window.firstResponder) == "searchField" { break }
+        }
+        return stops.count
+      }
+      try require(stops == 1, "The filter strip is \(stops) Tab stops with keyboard navigation \(on ? "on" : "off"), not one")
+    }
     try require(window.makeFirstResponder(search), "Search field cannot take focus")
     for _ in 0..<40 where !((window.firstResponder as? NSView)?.accessibilityLabel() == "All" && kind(window.firstResponder) == "Segment") { tab(window) }
     let wasNavigating = KeyboardFocusCue.isKeyboardNavigating
@@ -156,6 +172,17 @@ enum LibraryKeyboardAppProbe {
     }
     key(window, code: 123, chars: "\u{F702}")
     try await requireSegment("All", .all)
+  }
+
+  /// Runs `body` as if the system's keyboard navigation setting were `on`, in this process only.
+  static func withKeyboardNavigation<T>(_ on: Bool, _ body: () throws -> T) throws -> T {
+    guard let method = class_getInstanceMethod(NSApplication.self, NSSelectorFromString("isFullKeyboardAccessEnabled")) else {
+      throw Failure(description: "No keyboard navigation setting to stand in for")
+    }
+    let stand: @convention(block) (AnyObject) -> Bool = { _ in on }
+    let original = method_setImplementation(method, imp_implementationWithBlock(stand))
+    defer { method_setImplementation(method, original) }
+    return try body()
   }
 
   /// What the Tab key does: a field editor runs its insertTab command (through the delegate);
