@@ -3,6 +3,7 @@
 exec /usr/bin/python3 -B "$0" "$@"
 ":"""
 """Run the Orbit AppKit probes with a mandatory linked guard. No fallback to bare execution."""
+import ctypes, errno, struct
 import uuid, pwd, argparse, concurrent.futures, fcntl, hashlib, json, os, re, resource, secrets
 import shutil, signal, subprocess as sp, sys, time
 from pathlib import Path
@@ -11,7 +12,7 @@ TOOLS = Path(__file__).resolve().parent
 USER = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 BASE = USER / "Projects/orbit-work/builds"
 SOURCE = TOOLS / "codex/orbit-probe-offscreen-v2.m"
-SOURCE_HASH = "0ea41a49308ad4d42d18b4f3f69acb7d3187ab0b3647bf4c45de2b23018a27c6"
+SOURCE_HASH = "bd779f73833cb03859415de544644f47e689a772cd328a9b99106933d93c1420"
 MUTE = TOOLS / "codex/orbit-probe-mute.m"
 MUTE_HASH = "b1183ee480eef1c78049bc3af8b19d7127c9ab82f31e29a90cc498d3e5178161"
 SOUND_FRAMEWORKS = ["-framework","AppKit","-framework","AudioToolbox","-framework","ApplicationServices","-framework","AVFAudio"]
@@ -230,6 +231,59 @@ def retain_empty_receipt(path,directory):
         path.rename(dest)
         require(os.path.samestat(dest.lstat(),st),"receipt identity changed")
 
+def live_identity(pid):
+    # Darwin PROC_PIDTBSDINFO, from sys/proc_info.h. Do not infer ownership from
+    # the process name, process group or PID alone.
+    layout=struct.Struct("=12I48s6I2Q")
+    buf=ctypes.create_string_buffer(layout.size)
+    lib=ctypes.CDLL("/usr/lib/libproc.dylib",use_errno=True)
+    ctypes.set_errno(0)
+    size=lib.proc_pidinfo(pid,3,0,buf,layout.size)
+    if size<=0 and ctypes.get_errno() in (errno.ESRCH,errno.ENOENT):
+        return None
+    if size<=0:
+        try: os.kill(pid,0)
+        except ProcessLookupError: return None
+    require(size==layout.size,"cannot verify process identity, refusing cleanup")
+    fields=layout.unpack(buf.raw)
+    require(fields[3]==pid,"unexpected process identity")
+    if fields[1]==5: return None  # SZOMB cannot execute or write.
+    return fields[5],fields[-2],fields[-1]
+
+def close_processes(path,token,parent):
+    # Freeze admission under the same lock as the constructor. A late guard
+    # cannot start executing probe code after this point.
+    with os.fdopen(os.open(path,os.O_RDWR|os.O_NOFOLLOW),"r+b",buffering=0) as f:
+        fcntl.flock(f,fcntl.LOCK_EX)
+        require(f.read(2)==b"+\n","invalid process journal")
+        f.seek(0)
+        f.write(b"-")
+    identities=set()
+    violations=set()
+    for line in path.read_text().splitlines()[1:]:
+        kind,tag,raw,*args=line.split()
+        require(tag==token and raw.isdigit() and int(raw)>1 and int(raw)!=os.getpid(),
+                "unverified process record")
+        pid=int(raw)
+        if kind=="D" and len(args)==1:
+            violations.add(args[0])
+        else:
+            require(kind=="P" and len(args)==2 and all(s.isdigit() for s in args),"bad process record")
+            if pid!=parent: identities.add((pid,(os.getuid(),*map(int,args))))
+    for pid,owned in identities:
+        if live_identity(pid)!=owned: continue
+        violations.add("surviving child")
+        # Check again immediately before signalling, including after any wait.
+        for sig in (signal.SIGTERM,signal.SIGKILL):
+            if live_identity(pid)!=owned: break
+            try: os.kill(pid,sig)
+            except ProcessLookupError: break
+            for _ in range(40):
+                if live_identity(pid)!=owned: break
+                time.sleep(.025)
+        require(live_identity(pid)!=owned,"guarded child still running, refusing cleanup")
+    return sorted(violations)
+
 def cleanup(directory,pid):
     # Refuse to remove a domain while any child in this process group remains.
     for _ in range(100):
@@ -289,7 +343,10 @@ def execute(exe, name, lib, digest, testing=False):
     token=secrets.token_hex(16)
     directory=run/name
     directory.mkdir()
+    journal=directory/"processes.log"
+    with journal.open("x") as out: out.write("+\n")
     env=environment(directory)
+    env["ORBIT_PROCESS_JOURNAL"]=str(journal)
     env.update(ORBIT_GUARD_TOKEN=token,ORBIT_DENIED_FILE=str(run/"seal"),ORBIT_CURRENT_PROBE=name)
     (directory/"home/claims").mkdir()
     env.update(ORBIT_PREF_DIR=str(PREF_DIR),ORBIT_PREF_BASELINE=str(run/"protected.txt"),
@@ -309,18 +366,25 @@ def execute(exe, name, lib, digest, testing=False):
         try:
             rc=proc.wait(timeout=420 if name=="AccessibilityAuditAppProbe" else 180)
         except (sp.TimeoutExpired,KeyboardInterrupt) as exc:
-            os.killpg(proc.pid,signal.SIGKILL)
+            proc.kill()  # Unreaped Popen child only, never a whole group.
             proc.wait()
             if isinstance(exc, KeyboardInterrupt): raise
             rc=124
         finally:
+            violations=close_processes(journal,token,proc.pid)
             cleanup(directory,proc.pid)
     text=log.read_text(errors="replace")
     require("ORBIT-GUARD %s %d\n"%(token,proc.pid) in text,"guard not confirmed for "+name)
     require("ORBIT-MUTE ready pid=%d\n"%proc.pid in text,"mute not confirmed for "+name)
+    if violations:
+        reason="guard denied " + ", ".join(violations)
+        put(directory/"failure.txt",reason)
+        print("FAIL",name,reason,file=sys.stderr)
+        return 125
     if rc==0:
         failure=completion_error(directory,name,text,token,proc.pid)
         if failure:
+            put(directory/"failure.txt",failure)
             print("FAIL",name,failure,file=sys.stderr)
             return 125
     if not testing and ("ORBIT-DENY open" in text or "guard denied " in text):
