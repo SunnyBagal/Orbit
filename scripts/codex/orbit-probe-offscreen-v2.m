@@ -40,8 +40,34 @@ static void prohibit(Class cls, NSArray<NSString *> *names) {
 }
 // The guard's own lowering operations must not replace a caller's request.
 // The association dies with the window and never keeps it alive.
-static char requestedLevelKey;
-static IMP nativeSetLevel;
+static char requestedLevelKey, alphaKey, mouseKey, shadowKey, keyRequest, mainRequest;
+static IMP nativeSetLevel, nativeAlpha, nativeIgnores, nativeShadow;
+static _Thread_local unsigned applyingGuard;
+static atomic_uint activationRequests;
+static void remember(NSWindow *w, const void *key, NSNumber *value) {
+    if (!applyingGuard) objc_setAssociatedObject(w,key,value,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+// Save the native initial state before the first lowering operation, including
+// borderless windows whose AppKit defaults can differ from titled ones.
+static void rememberDefaults(NSWindow *w) {
+    if (!objc_getAssociatedObject(w,&requestedLevelKey)) remember(w,&requestedLevelKey,@(w.level));
+    if (!objc_getAssociatedObject(w,&alphaKey)) remember(w,&alphaKey,@(w.alphaValue));
+    if (!objc_getAssociatedObject(w,&mouseKey)) remember(w,&mouseKey,@(w.ignoresMouseEvents));
+    if (!objc_getAssociatedObject(w,&shadowKey)) remember(w,&shadowKey,@(w.hasShadow));
+}
+double orbit_requested_alpha(const void *window) {
+    NSNumber *v=objc_getAssociatedObject((id)window,&alphaKey);
+    return v ? v.doubleValue : [(NSWindow *)window alphaValue];
+}
+int orbit_requested_flags(const void *window) {
+    NSWindow *w=(NSWindow *)window;
+    NSNumber *mouse=objc_getAssociatedObject(w,&mouseKey), *shadow=objc_getAssociatedObject(w,&shadowKey);
+    return ((mouse ? mouse.boolValue : w.ignoresMouseEvents) ? 1 : 0)
+        | ((shadow ? shadow.boolValue : w.hasShadow) ? 2 : 0)
+        | (objc_getAssociatedObject(w,&keyRequest) ? 4 : 0)
+        | (objc_getAssociatedObject(w,&mainRequest) ? 8 : 0);
+}
+unsigned orbit_activation_requests(void) { return atomic_load(&activationRequests); }
 NSInteger orbit_requested_window_level(const void *window) {
     NSNumber *value = objc_getAssociatedObject((id)window, &requestedLevelKey);
     return value ? value.integerValue : NSIntegerMin;
@@ -52,10 +78,13 @@ static void lower(NSWindow *w, NSInteger requested) {
 static BOOL seal(NSWindow *w) {
     // A receiver that cannot be protected must never reach AppKit's ordering IMP.
     if (![w isKindOfClass:NSWindow.class]) { refused++; return NO; }
+    rememberDefaults(w);
+    applyingGuard++;
     if (w.level >= NSNormalWindowLevel) lower(w,NSNormalWindowLevel-1);
-    w.alphaValue = 0;
-    w.ignoresMouseEvents = YES;
-    w.hasShadow = NO;
+    ((void(*)(id,SEL,CGFloat))nativeAlpha)(w,@selector(setAlphaValue:),0);
+    ((void(*)(id,SEL,BOOL))nativeIgnores)(w,@selector(setIgnoresMouseEvents:),YES);
+    ((void(*)(id,SEL,BOOL))nativeShadow)(w,@selector(setHasShadow:),NO);
+    applyingGuard--;
     if (w.level >= NSNormalWindowLevel || w.alphaValue != 0 || !w.ignoresMouseEvents || w.hasShadow) stop();
     for (NSWindow *child in w.childWindows) if (!seal(child)) stop();
     orders++;
@@ -187,14 +216,28 @@ static void install(void) {
     SEL level = @selector(setLevel:);
     nativeSetLevel = method_getImplementation(requireMethod(win,level));
     hook(win,level,^(NSWindow *w,NSInteger requested){
-        objc_setAssociatedObject(w,&requestedLevelKey,@(requested),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        remember(w,&requestedLevelKey,@(requested));
         lower(w,requested);
     });
     SEL a = @selector(setAlphaValue:), i = @selector(setIgnoresMouseEvents:);
-    IMP alpha = method_getImplementation(requireMethod(win,a));
-    IMP ignores = method_getImplementation(requireMethod(win,i));
-    hook(win,a,^(NSWindow *w, CGFloat value){ ((void(*)(id,SEL,CGFloat))alpha)(w,a,0); });
-    hook(win,i,^(NSWindow *w, BOOL value){ ((void(*)(id,SEL,BOOL))ignores)(w,i,YES); });
+    SEL h = @selector(setHasShadow:);
+    nativeAlpha = method_getImplementation(requireMethod(win,a));
+    nativeIgnores = method_getImplementation(requireMethod(win,i));
+    nativeShadow = method_getImplementation(requireMethod(win,h));
+    hook(win,a,^(NSWindow *w, CGFloat value){
+        remember(w,&alphaKey,@(value));
+        applyingGuard++;
+        ((void(*)(id,SEL,CGFloat))nativeAlpha)(w,a,0);
+        applyingGuard--;
+    });
+    hook(win,i,^(NSWindow *w, BOOL value){
+        remember(w,&mouseKey,@(value));
+        ((void(*)(id,SEL,BOOL))nativeIgnores)(w,i,YES);
+    });
+    hook(win,h,^(NSWindow *w, BOOL value){
+        remember(w,&shadowKey,@(value));
+        ((void(*)(id,SEL,BOOL))nativeShadow)(w,h,NO);
+    });
     // No front/key operation reaches AppKit. Preserve native visibility and order-out
     // semantics at a real below-normal level. Never fake the level or visibility getters.
     SEL order = @selector(orderWindow:relativeTo:);
@@ -207,7 +250,10 @@ static void install(void) {
     };
     hook(win,order,^(NSWindow *w, NSWindowOrderingMode mode,NSInteger n){ place(w,mode); });
     for (NSString *name in @[@"orderFront:",@"orderBack:",@"makeKeyAndOrderFront:"]) {
-        hook(win,NSSelectorFromString(name),^(NSWindow *w,id sender){ place(w,NSWindowBelow); });
+        hook(win,NSSelectorFromString(name),^(NSWindow *w,id sender){
+            if ([name isEqual:@"makeKeyAndOrderFront:"]) remember(w,&keyRequest,@YES);
+            place(w,NSWindowBelow);
+        });
     }
     hook(win,@selector(orderFrontRegardless),^(NSWindow *w){ place(w,NSWindowBelow); });
     SEL child = @selector(addChildWindow:ordered:);
@@ -218,8 +264,8 @@ static void install(void) {
             if (!seal(c)) stop();
         }
     });
-    hook(win,@selector(makeKeyWindow),^(NSWindow *w){ seal(w); });
-    hook(win,@selector(makeMainWindow),^(NSWindow *w){ seal(w); });
+    hook(win,@selector(makeKeyWindow),^(NSWindow *w){ remember(w,&keyRequest,@YES); seal(w); });
+    hook(win,@selector(makeMainWindow),^(NSWindow *w){ remember(w,&mainRequest,@YES); seal(w); });
     // Start transparent at construction too, before later ordering via controllers.
     SEL init4 = @selector(initWithContentRect:styleMask:backing:defer:);
     SEL init5 = @selector(initWithContentRect:styleMask:backing:defer:screen:);
@@ -255,12 +301,12 @@ static void install(void) {
     SEL policy=@selector(setActivationPolicy:);
     IMP applyPolicy=method_getImplementation(requireMethod(NSApplication.class,policy));
     hook(NSApplication.class,policy,^BOOL(NSApplication *app,NSApplicationActivationPolicy requested){
-        if (requested==NSApplicationActivationPolicyRegular) return NO;
+        if (requested==NSApplicationActivationPolicyRegular) { activationRequests++; return NO; }
         return ((BOOL(*)(id,SEL,NSInteger))applyPolicy)(app,policy,requested);
     });
-    hook(NSApplication.class,@selector(activateIgnoringOtherApps:),^(NSApplication *app,BOOL flag){});
-    hook(NSApplication.class,NSSelectorFromString(@"activate"),^(NSApplication *app){});
-    hook(NSRunningApplication.class,@selector(activateWithOptions:),^BOOL(id app,NSUInteger options){ return NO; });
+    hook(NSApplication.class,@selector(activateIgnoringOtherApps:),^(NSApplication *app,BOOL flag){ activationRequests++; });
+    hook(NSApplication.class,NSSelectorFromString(@"activate"),^(NSApplication *app){ activationRequests++; });
+    hook(NSRunningApplication.class,@selector(activateWithOptions:),^BOOL(id app,NSUInteger options){ activationRequests++; return NO; });
     prohibit(NSRunningApplication.class,@[@"terminate",@"forceTerminate",@"hide",@"unhide",@"activateFromApplication:options:"]);
     Class ws = NSWorkspace.class;
     SEL openURL = @selector(openURL:);

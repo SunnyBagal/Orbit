@@ -180,6 +180,11 @@ enum LibraryIconsSidebarAppProbe {
     guard let reopened = library.activeWindow?.contentView else { throw Failure(message: "reopen") }
     let reopenedHeaders = descendants(reopened).compactMap { $0 as? SidebarSectionButton }
     try require(reopenedHeaders.first { $0.section == "Categories" }?.expanded == !settings.librarySectionCollapsed("Categories"), "reopen restores category state")
+    guard let reopenedWindow = library.activeWindow else { throw Failure(message: "missing reopened window") }
+    let request = orbitWindowRequest(reopenedWindow)
+    try require(request.alpha == 0, "Orbit must request a transparent bench window")
+    try require(request.ignoresMouse, "Orbit must request a mouse-transparent bench window")
+    try require(!request.shadow && !request.key && !request.main, "Bench window must not request a shadow or focus")
     try require(library.activeWindow?.alphaValue == 0 && library.activeWindow?.ignoresMouseEvents == true, "window remains invisible and inert")
   }
 }
