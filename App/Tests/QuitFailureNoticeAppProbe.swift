@@ -52,7 +52,9 @@ enum QuitFailureNoticeAppProbe {
   }
   static func visibleWindows() -> Int {
     let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-    return rows.filter { ($0[kCGWindowOwnerPID as String] as? Int) == Int(getpid()) }.count
+    // A transparent window can disappear from the WindowServer snapshot.
+    // Also catch attempted presentation even when Orbit already ordered it out.
+    return Int(orbitPresentationRequests()) + rows.filter { ($0[kCGWindowOwnerPID as String] as? Int) == Int(getpid()) }.count
   }
   static func main() async {
     do {
