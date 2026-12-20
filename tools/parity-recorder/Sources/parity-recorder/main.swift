@@ -11,16 +11,28 @@ func fail(_ message: String) -> Never {
   FileHandle.standardError.write(Data(("parity-recorder: " + message + "\n").utf8))
   exit(2)
 }
+/// Notes go to stderr, so `summarize`'s output stays paste-safe.
+func note(_ message: String) { FileHandle.standardError.write(Data(("parity-recorder: " + message + "\n").utf8)) }
 
 let usage = """
-  usage: parity-recorder [--orbit-store DIR] [--maccy-store FILE] [--log FILE]
+  usage: parity-recorder --owner-run [--orbit-store DIR] [--maccy-store FILE] [--log FILE]
                          [--interval SECONDS] [--once] [--since SECONDS]
                          [--max-log-bytes N] [--keep-logs N]
          parity-recorder summarize [--log FILE]
   """
 
 /// The parity log's default path; `--log` overrides it.
-let defaultLogPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/OrbitParity/parity.jsonl")
+let defaultLogPath = FileManager.default.homeDirectoryForCurrentUser
+  .appendingPathComponent("Projects/orbit-work/parity/parity.jsonl")
+/// The default before issue 339. Only checked for existence: never opened, moved or deleted.
+let oldLogPath = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/OrbitParity/parity.jsonl")
+
+/// Says so when a log is still at the old default place and this run uses the new one.
+func noteOldLog(using logPath: URL) {
+  guard logPath == defaultLogPath, FileManager.default.fileExists(atPath: oldLogPath.path) else { return }
+  note("an older log is still at ~/Library/Logs/OrbitParity/parity.jsonl; this run doesn't touch it.")
+  note("to use that one, add: --log ~/Library/Logs/OrbitParity/parity.jsonl")
+}
 
 struct Options {
   var orbitStore: URL
@@ -31,6 +43,7 @@ struct Options {
   var since: Double = 300
   var maxLogBytes = 5_000_000
   var keepLogs = 5
+  var ownerRun = false
 
   static func parse(_ arguments: [String]) -> Options {
     let home = FileManager.default.homeDirectoryForCurrentUser
@@ -50,6 +63,7 @@ struct Options {
     }
     while let flag = rest.popFirst() {
       switch flag {
+      case "--owner-run": options.ownerRun = true
       case "--orbit-store": options.orbitStore = URL(fileURLWithPath: (value(flag) as NSString).expandingTildeInPath)
       case "--maccy-store": options.maccyStore = URL(fileURLWithPath: (value(flag) as NSString).expandingTildeInPath)
       case "--log": options.logPath = URL(fileURLWithPath: (value(flag) as NSString).expandingTildeInPath)
@@ -84,6 +98,7 @@ func summarize(_ arguments: [String]) -> Never {
     default: fail("unknown option\n\(usage)")
     }
   }
+  noteOldLog(using: logPath)
   let summary: LogSummary
   do { summary = try LogSummary(log: logPath) } catch { fail("the parity log: \(error)") }
   say(summary.report)
@@ -94,7 +109,14 @@ nonisolated(unsafe) var stopRequested = false
 
 func run() {
   let options = Options.parse(Array(CommandLine.arguments.dropFirst()))
+  guard options.ownerRun else {
+    fail("""
+      nothing was started. Recording reads Orbit's and Maccy's live stores until Ctrl-C.
+      To start it, add --owner-run. For counts from an existing log, use summarize.
+      """)
+  }
   umask(0o077)
+  noteOldLog(using: options.logPath)
   let orbit: OrbitStore
   let maccy: MaccyStore
   let log: ParityLog
