@@ -51,14 +51,18 @@ struct StudyPalette: @unchecked Sendable {
   static func current(history: Bool) -> StudyPalette {
     let theme = LibraryTheme.current
     let workspace = NSWorkspace.shared
-    var p = make(theme, history: history)
-    if workspace.accessibilityDisplayShouldIncreaseContrast {
-      p.isStrong = true
-      p.muted = p.dim.mixed(0.5, with: p.ink)
-      p.dim = p.dim.mixed(0.6, with: p.ink)
-      p.sep = p.ink.withAlphaComponent(0.34)
-      p.surface = p.ink.withAlphaComponent(0.10)
-    }
+    let p = make(theme, history: history)
+    return workspace.accessibilityDisplayShouldIncreaseContrast ? p.strengthened() : p
+  }
+
+  /// Under Increase Contrast: secondary text, separators and coloured text move toward full ink.
+  func strengthened() -> StudyPalette {
+    var p = self
+    p.isStrong = true
+    p.muted = dim.mixed(0.5, with: ink)
+    p.dim = dim.mixed(0.6, with: ink)
+    p.sep = ink.withAlphaComponent(0.34)
+    p.surface = ink.withAlphaComponent(0.10)
     return p
   }
 
