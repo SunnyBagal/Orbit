@@ -23,6 +23,26 @@ struct LogSafetyTests {
     #expect(throws: ParityLog.Failure.self) { try ParityLog(path: live) }
   }
 
+  @Test("Summary refuses a linked live file or generation without changing any files")
+  func summary() throws {
+    try fm.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: root) }
+    let log = root.appendingPathComponent("log")
+    let target = root.appendingPathComponent("other")
+    try Data().write(to: target)
+    try fm.createSymbolicLink(at: log, withDestinationURL: target)
+    #expect(throws: LogSummary.Failure.self) { try LogSummary(log: log) }
+    try fm.removeItem(at: log)
+    try Data().write(to: log)
+    let rotated = root.appendingPathComponent("log.7")
+    try fm.createSymbolicLink(at: rotated, withDestinationURL: target)
+    #expect(throws: LogSummary.Failure.self) { try LogSummary(log: log) }
+    try fm.removeItem(at: rotated)
+    try fm.linkItem(at: target, to: rotated)
+    #expect(throws: LogSummary.Failure.self) { try LogSummary(log: log) }
+    #expect(try fm.contentsOfDirectory(atPath: root.path).sorted() == ["log", "log.7", "other"])
+  }
+
   @Test("A competing writer fails before and after rotation, then succeeds after release")
   func singleWriter() throws {
     defer { try? fm.removeItem(at: root) }

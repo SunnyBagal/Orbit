@@ -42,7 +42,7 @@ func selectedLog() -> URL {
   return location(options.log, fallback: defaultLogPath)
 }
 
-func summarize(_ logPath: URL) -> Never {
+func summarize(_ logPath: LogDestination) -> Never {
   let summary: LogSummary
   do { summary = try LogSummary(log: logPath) } catch { fail("the parity log could not be read safely") }
   say(summary.report)
@@ -100,7 +100,7 @@ func run() {
 }
 
 if options.action == .help { say(usage); exit(0) }
-if options.action.rawValue == "summarize" { summarize(selectedLog()) }
+if options.action.rawValue == "summarize" { summarize(destination(orbit: defaultOrbit, maccy: defaultMaccy)) }
 guard options.action == .record else {
   fail("nothing was started. Recording reads both live stores until Ctrl-C and requires --owner-run. Check the options.\n" + usage)
 }

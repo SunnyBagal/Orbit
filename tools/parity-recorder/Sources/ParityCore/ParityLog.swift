@@ -129,6 +129,18 @@ final class LogFile {
     self.info = actual
   }
 
+  func contents() throws -> Data {
+    var data = Data()
+    var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+    while true {
+      let count = buffer.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress!, $0.count) }
+      if count < 0 && errno == EINTR { continue }
+      guard count >= 0 else { throw LogDirectory.unsafe }
+      if count == 0 { return data }
+      data.append(contentsOf: buffer.prefix(count))
+    }
+  }
+
   func lockWriter() throws {
     guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw ParityLog.Failure(reason: "parity log already in use") }
   }
