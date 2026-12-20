@@ -8,6 +8,7 @@ import UniformTypeIdentifiers
 
 /// Top-level section displayed in the Orbit Library window.
 enum LibrarySection: Equatable {
+  case tool(WorkspaceTool)
   case library
   case settings
 }
@@ -345,6 +346,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   /// The icon's glyph box and the path text's cap-height band (round 7), in the card's coordinates.
   var previewPathBarGlyphs: (icon: NSRect, text: NSRect)? { viewController?.previewPathBarGlyphs }
   /// The details title, its app + category badge and Show More (round 6), in the card's coordinates.
+  /// What the inspector shows, by name, in the preview card's coordinates (probes check for overlaps).
+  var probeInspectorParts: [(name: String, frame: NSRect)]? { viewController?.probeInspectorParts }
   var previewHeaderGeometry: (title: NSRect, badge: NSRect, more: NSRect)? {
     viewController?.previewHeaderGeometry
   }
@@ -363,6 +366,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   /// The feed row index of an item, for `probeHoverRow`.
   func probeRow(of id: ItemID) -> Int? { viewController?.probeRow(of: id) }
   /// Motion probes: whether the feed row is mid stagger-in, scroll to a row, and toast hit testing.
+  var probeController: OrbitLibraryViewController? { viewController }
   func probeRowIsStaggering(_ row: Int) -> Bool { viewController?.probeRowIsStaggering(row) ?? false }
   func probeScrollFeed(toRow row: Int) { viewController?.probeScrollFeed(toRow: row) }
   /// Undo window for Library deletes before the real SQLite delete commits.
@@ -382,7 +386,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
     onOpenSettings: @escaping () -> Void = {},
     onOpenSettingsWindow: @escaping (OrbitSettingsViewController.Tab) -> Void = { _ in },
     userDeletes: PendingUserDeletes? = nil,
-    onDeleted: @escaping (ItemID) -> Void = { _ in }
+    onDeleted: @escaping (ItemID) -> Void = { _ in },
+    onCopyText: @escaping () -> Paster.TextWriter = { { _ in .failed } }
   ) {
     idleReleaseCancel?()
     idleReleaseCancel = nil
@@ -403,7 +408,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
         onOpenSettingsWindow: onOpenSettingsWindow,
         userDeletes: userDeletes,
         onDeleted: onDeleted,
-        deleteUndoWindow: Self.deleteUndoWindow
+        deleteUndoWindow: Self.deleteUndoWindow,
+        onCopyText: onCopyText
       )
       let initialSize = Self.defaultWindowSize()
       let styleMask: NSWindow.StyleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
@@ -464,7 +470,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
       if section == .settings {
         model?.openSettingsSection()
       } else {
-        model?.selectSection(.library)
+        model?.selectSection(section)
         model?.reloadAll()
       }
     }
@@ -759,6 +765,7 @@ final class LibraryViewModel {
   }
 
   enum ChangeKind {
+    case marks
     case layout
     case feed
     case feedAppMetadata
@@ -772,7 +779,7 @@ final class LibraryViewModel {
     case thumbnail(ItemID)
   }
 
-  private let store: ClipStore
+  fileprivate let store: ClipStore
   var storeForIdleRelease: ClipStore { store }
   let settings: AppSettings
   /// Copies a clip (as plain text or not) and reports what reached the clipboard.
@@ -796,8 +803,86 @@ final class LibraryViewModel {
   var activeSection: LibrarySection {
     didSet { if activeSection != oldValue { onChange?(.layout) } }
   }
+  var tool: WorkspaceTool? {
+    if case .tool(let page) = activeSection { return page }
+    return nil
+  }
+  var workspaceIDs: [String]? {
+    switch tool {
+    case .shelves: OrbitWorkspace.shared.data.current?.ids ?? []
+    case .queue: OrbitWorkspace.shared.data.queue
+    default: nil
+    }
+  }
+  private(set) var workspaceOffset: Int?
+  private(set) var queueHead: ItemSummary?
   var scope: LibraryScope = .all
   var query = ""
+
+  /// Checked clips. Every change of what the list shows clears them, so an action never reaches a
+  /// clip the person can no longer see.
+  var marks = ClipMarks() { didSet { if marks != oldValue { onChange?(.marks) } } }
+  private(set) var viewToken = 0
+  var markAllTask: Task<Void, Never>?
+  let onCopyText: () -> Paster.TextWriter
+  /// Asks for a Save As destination. Replaced by checks that must not open a panel.
+  var askDestination: @MainActor (_ name: String, _ folder: URL) -> URL? = { name, folder in
+    let panel = NSSavePanel()
+    panel.directoryURL = folder
+    panel.nameFieldStringValue = name
+    panel.canCreateDirectories = true
+    return panel.runModal() == .OK ? panel.url : nil
+  }
+  var clipOrder = ClipOrder.recent {
+    didSet { if clipOrder != oldValue { loadFirstPage() } }
+  }
+  /// The shelf detail's All / Images / Text / Files.
+  /// The collection the shelf grid shows, or every one.
+  var shelfGroup: String?
+  /// A clip another page asked to see in this list.
+  var focusWanted: ItemID?
+  func openShelf(_ id: UUID) {
+    OrbitWorkspace.shared.update { $0.selected = id }
+    query = ""
+    shelfForm = nil
+    resetMarks()
+    selectedID = nil
+    loadFirstPage()
+  }
+  func showInClipboard() {
+    focusWanted = picked.first?.id
+    query = ""
+    selectScope(.all)
+  }
+  var shelfForm: ClipForm? {
+    didSet { if shelfForm != oldValue { resetMarks(); loadFirstPage() } }
+  }
+  private(set) var categoryCounts: [LibraryCategory: Int] = [:]
+  /// The whole history in an order the store does not page by, as identifiers only.
+  private var orderedIDs: [String]?
+  private var shownShelf: UUID?
+  var hasMorePages: Bool { nextCursor != nil || workspaceOffset != nil }
+
+  /// What a page was asked for. Rows of an earlier view stay on screen while the next one loads.
+  struct ViewKey: Equatable {
+    let scope: LibraryScope, query: String, order: ClipOrder, tool: WorkspaceTool?, shelf: UUID?, form: ClipForm?
+  }
+  private var viewKey: ViewKey {
+    ViewKey(scope: scope, query: query, order: clipOrder, tool: tool,
+            shelf: tool == .shelves ? OrbitWorkspace.shared.data.current?.id : nil, form: shelfForm)
+  }
+  private var loadedKey: ViewKey?
+  /// Clips can be checked only while the rows on screen are the ones the view asks for. Otherwise a
+  /// check could land on a clip the search is about to hide, and Delete would still reach it.
+  var showsCurrentView: Bool { loadedKey == viewKey }
+
+  func resetMarks() {
+    viewToken &+= 1
+    markAllTask?.cancel()
+    markAllTask = nil
+    marks.clear()
+  }
+
   var items: [ItemSummary] = [] {
     didSet { rebuildItemIndex() }
   }
@@ -887,8 +972,10 @@ final class LibraryViewModel {
     onOpenSettingsWindow: @escaping (OrbitSettingsViewController.Tab) -> Void = { _ in },
     userDeletes: PendingUserDeletes? = nil,
     onDeleted: @escaping (ItemID) -> Void = { _ in },
-    deleteUndoWindow: TimeInterval = 0
+    deleteUndoWindow: TimeInterval = 0,
+    onCopyText: @escaping () -> Paster.TextWriter = { { _ in .failed } }
   ) {
+    self.onCopyText = onCopyText
     self.store = store
     self.settings = settings
     self.activeSection = initialSection
@@ -1030,6 +1117,7 @@ final class LibraryViewModel {
     isLoadingMore = false
     guard let loaded = completed else { return true }
     items = loaded.items
+    loadedKey = viewKey
     nextCursor = loaded.next
     return true
   }
@@ -1077,6 +1165,7 @@ final class LibraryViewModel {
       locationCache.removeValue(forKey: id)
     }
     items.removeAll { removedSet.contains($0.id) }
+    marks.remove(removedSet)
     if selectedRemoved {
       cancelImageResolution()
       selectedImagePixelSize = .zero
@@ -1086,7 +1175,26 @@ final class LibraryViewModel {
   }
 
   func selectSection(_ section: LibrarySection) {
+    let previous = tool
     activeSection = section
+    if previous != tool { resetWorkspaceSelection() }
+  }
+
+  private func resetWorkspaceSelection() {
+    resetMarks()
+    shelfForm = nil
+    query = ""
+    hoverDebounceTask?.cancel()
+    detailTask?.cancel()
+    selectedID = nil
+    selectedTextPreview = nil
+    selectedImagePreview = nil
+    workspaceOffset = nil
+    items = []
+    nextCursor = nil
+    onChange?(.preview)
+    onChange?(.feed)
+    loadFirstPage()
   }
 
   /// A capture, eviction or clear while the window is open. Coalesced, so a burst of copies
@@ -1129,6 +1237,8 @@ final class LibraryViewModel {
     locationCache.removeAll()
     appInfos.removeAll()
     statusBanner = nil
+    resetMarks()
+    categoryCounts = [:]
     items.removeAll()
     nextCursor = nil
     stats = nil
@@ -1157,8 +1267,9 @@ final class LibraryViewModel {
     let switchingFromSettings = activeSection != .library
     activeSection = .library
     guard newScope != scope || switchingFromSettings else { return }
-    if newScope != scope {
+    if newScope != scope || switchingFromSettings {
       scope = newScope
+      resetMarks()
       hoverDebounceTask?.cancel()
       detailTask?.cancel()
       selectedID = nil
@@ -1172,6 +1283,7 @@ final class LibraryViewModel {
 
   func updateQuery(_ newQuery: String) {
     query = newQuery
+    resetMarks()
     searchDebounceTask?.cancel()
     searchDebounceTask = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(120))
@@ -1185,7 +1297,9 @@ final class LibraryViewModel {
     reloadStatsAfter: Bool = false,
     joining prefetch: InitialPagePrefetch? = nil
   ) {
+    workspaceOffset = nil
     pageTask?.cancel()
+    let key = viewKey
     if reloadStatsAfter { statsReloadOwed = true }
     isLoadingPage = true
     isLoadingMore = false
@@ -1199,6 +1313,20 @@ final class LibraryViewModel {
     // libraryPage clamps to 200 rows; beyond that the reload keeps the first 200.
     let limit = keepingLoadedCount ? min(max(50, items.count), 200) : 50
     // Start SQLite work immediately off-main without waiting for a MainActor task hop.
+    if let ids = workspaceIDs {
+      if tool == .shelves, shownShelf != OrbitWorkspace.shared.data.current?.id {
+        shownShelf = OrbitWorkspace.shared.data.current?.id
+        resetMarks()
+        selectedID = nil
+      }
+      fetchWorkspace(ids, offset: 0, limit: limit, key: viewKey)
+      return
+    }
+    if clipOrder != .recent {
+      fetchOrdered(filter, limit: limit, key: key)
+      return
+    }
+    orderedIDs = nil
     let fetchTask: Task<LibraryPage?, Never>? = prefetch == nil
       ? Task.detached(priority: .userInitiated) {
           try? store.libraryPage(filter: filter, after: nil, limit: limit)
@@ -1221,6 +1349,7 @@ final class LibraryViewModel {
       isLoadingPage = false
       if let loaded {
         items = loaded.items
+        loadedKey = key
         nextCursor = loaded.next
         resolveApps(for: loaded.items.compactMap(\.sourceApp))
         if let selectedID, !containsItem(selectedID) {
@@ -1229,6 +1358,7 @@ final class LibraryViewModel {
           selectedImagePreview = nil
         }
         onChange?(.feed)
+        dropMissingMarks()
         if selectedID == nil, let first = loaded.items.first {
           selectItem(first)
         } else {
@@ -1243,7 +1373,60 @@ final class LibraryViewModel {
     }
   }
 
+  /// Sorts the whole filtered history once, off the main thread, then pages through it.
+  private func fetchOrdered(_ filter: LibraryFilter, limit: Int, key: ViewKey) {
+    let store = self.store, order = clipOrder, names = appInfos.mapValues(\.name)
+    let work = Task.detached(priority: .userInitiated) { try? ClipOrder.index(filter, in: store).ordered(by: order, names: names).map(\.id.rawValue) }
+    pageTask = Task { [weak self] in
+      let ids = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+      guard !Task.isCancelled, let self else { return }
+      orderedIDs = ids ?? []
+      fetchWorkspace(orderedIDs ?? [], offset: 0, limit: limit, key: key)
+    }
+  }
+
+  private func fetchWorkspace(_ ids: [String], offset: Int, limit: Int, key: ViewKey? = nil) {
+    // An ordered index is already filtered by the store's own search.
+    let search = workspaceIDs == nil ? "" : query.trimmingCharacters(in: .whitespacesAndNewlines)
+    let store = self.store, form = tool == .shelves ? shelfForm : nil
+    let queued = tool == .queue
+    let fetch = Task.detached(priority: .userInitiated) {
+      var page: [ItemSummary] = []
+      var index = offset
+      while index < ids.count && page.count < limit && !Task.isCancelled {
+        defer { index += 1 }
+        guard let item = try? store.summary(ItemID(ids[index])) else { continue }
+        guard form == nil || ClipForm(item) == form else { continue }
+        if search.isEmpty || item.title.localizedCaseInsensitiveContains(search) { page.append(item) }
+      }
+      let head = queued && offset == 0 ? ids.first.flatMap { try? store.summary(ItemID($0)) } : nil
+      return (page, index, head)
+    }
+    pageTask = Task { [weak self] in
+      let (page, index, head) = await withTaskCancellationHandler { await fetch.value } onCancel: { fetch.cancel() }
+      guard !Task.isCancelled, let self else { return }
+      isLoadingPage = false
+      isLoadingMore = false
+      nextCursor = nil
+      if offset == 0 { queueHead = head }
+      workspaceOffset = index < ids.count ? index : nil
+      if let key { loadedKey = key }
+      if offset == 0 { items = page } else { items.append(contentsOf: page) }
+      resolveApps(for: page.compactMap(\.sourceApp))
+      onChange?(.feed)
+      dropMissingMarks()
+      if let selectedID, containsItem(selectedID) { onChange?(.preview) }
+      else { selectItem(items.first) }
+      if statsReloadOwed || stats == nil { loadStats() }
+    }
+  }
+
   func loadMore() {
+    if let ids = workspaceIDs ?? orderedIDs, let offset = workspaceOffset, !isLoadingPage, !isLoadingMore {
+      isLoadingMore = true
+      fetchWorkspace(ids, offset: offset, limit: 50)
+      return
+    }
     guard !isLoadingPage, !isLoadingMore, let cursor = nextCursor else { return }
     isLoadingMore = true
     onChange?(.loadMoreState)
@@ -1281,6 +1464,11 @@ final class LibraryViewModel {
       guard !Task.isCancelled, let self, let loaded else { return }
       stats = loaded
       resolveApps(for: loaded.topApps.map(\.bundleID))
+      onChange?(.sidebar)
+      guard !settings.librarySectionCollapsed("Categories") else { return }
+      let counts = await Task.detached(priority: .utility) { try? store.libraryCategoryCounts() }.value
+      guard !Task.isCancelled, let counts, counts != categoryCounts else { return }
+      categoryCounts = counts
       onChange?(.sidebar)
     }
   }
@@ -1396,6 +1584,11 @@ final class LibraryViewModel {
     return false
   }
 
+  /// The preview's space on screen, in pixels. A picture is decoded for that size: a larger copy would
+  /// only be shrunk again by Core Animation, which leaves megabytes in the system's image cache.
+  /// Zooming in, or a larger window, asks for more.
+  var previewBox: CGSize?
+
   private func loadPreview(for item: ItemSummary, atomicSwapOnLoad: Bool) {
     guard containsItem(item.id) else { return }
     detailTask?.cancel()
@@ -1410,12 +1603,12 @@ final class LibraryViewModel {
     let store = self.store
     let id = item.id
     let key = id.rawValue as NSString
-    let isImage = item.panel == .images
+    let isImage = item.panel == .images, box = previewBox
     detailTask = Task { [weak self] in
       if isImage {
         let decoded: (CGImage, CGSize, ClipFacts)? = await Task.detached(priority: .userInitiated) {
           // Decode from the payload file: the multi-MB original is never loaded into memory.
-          Self.decodeImage(store: store, id: id, maxPixelSize: 1_200)
+          Self.decodeImage(store: store, id: id, maxPixelSize: 1_200, fitting: box)
         }.value
         let cgImage = decoded?.0
         guard !Task.isCancelled, let self else { return }
@@ -1530,8 +1723,10 @@ final class LibraryViewModel {
   /// `onCopied` runs only if something was copied. When the caller shows its own confirmation
   /// (a check flash) and the write succeeded with no notice, no toast is raised on top of it.
   /// Menu and keyboard copies pass nil and still get the short toast.
-  func copy(_ item: ItemSummary, plainText: Bool = false, onCopied: (@MainActor () -> Void)? = nil) {
-    guard containsItem(item.id) else { return }
+  /// `listed`: the caller already knows the clip belongs to this view, on a page not loaded yet.
+  func copy(_ item: ItemSummary, plainText: Bool = false, listed: Bool = false, onCopied: (@MainActor () -> Void)? = nil) {
+    let shelfMember = tool == .shelves && OrbitWorkspace.shared.data.shelves.contains { $0.ids.contains(item.id.rawValue) }
+    guard listed || containsItem(item.id) || shelfMember else { return }
     onCopy(item.id, plainText) { [weak self] outcome in
       if outcome.didWrite { onCopied?() }
       if outcome.didWrite, outcome.notice == nil {
@@ -1548,6 +1743,12 @@ final class LibraryViewModel {
       }
       self?.showBanner(message, revealURL: nil, isError: true)
     }
+  }
+
+  /// A pin changed on another page: refresh what depends on it and say so.
+  func pinsChanged(_ message: String, failed: Bool) {
+    if !failed { onStoreMutated(); loadStats() }
+    showBanner(message, revealURL: nil, isError: failed, hold: failed ? 5 : AccessibilityPasteHint.displayDuration)
   }
 
   func togglePin(_ item: ItemSummary) {
@@ -1843,9 +2044,10 @@ final class LibraryViewModel {
   /// Exports the current view's text clips, including pages not loaded yet, to one `0600` `.txt` file.
   @discardableResult
   func exportCurrentViewToSecureText() async -> URL? {
+    let shelfIDs = tool == .shelves ? workspaceIDs : nil
     let filter = LibraryFilter(scope: scope, query: query)
     let directory = settings.resolvedSecureTextExportDirectory
-    let label = scopeHeading
+    let label = shelfIDs == nil ? scopeHeading : "Shelf"
     let store = self.store
     enum ExportOutcome: Sendable {
       case empty
@@ -1855,6 +2057,15 @@ final class LibraryViewModel {
     let outcome: ExportOutcome = await Task.detached(priority: .userInitiated) {
       do {
         var textItems: [ItemSummary] = []
+        if let shelfIDs {
+          let query = filter.query.trimmingCharacters(in: .whitespacesAndNewlines)
+          for id in shelfIDs {
+            if textItems.count == 5_000 { break }
+            guard let item = try? store.summary(ItemID(id)), item.panel == .text,
+                  query.isEmpty || item.title.localizedCaseInsensitiveContains(query) else { continue }
+            textItems.append(item)
+          }
+        } else {
         var cursor: PageCursor?
         repeat {
           let page = try store.libraryPage(filter: filter, after: cursor, limit: 200)
@@ -1864,6 +2075,7 @@ final class LibraryViewModel {
           }
           cursor = page.next
         } while cursor != nil && textItems.count < 5_000
+        }
         guard let written = try Self.writeSecureTextExport(of: textItems, from: store, into: directory, label: label) else {
           return .empty
         }
@@ -1928,6 +2140,83 @@ final class LibraryViewModel {
     case .failure:
       showBanner("Couldn't save the image. Try another folder.", revealURL: nil, isError: true)
       return nil
+    }
+  }
+
+  enum ShelfFileAction { case reveal, save, airDrop }
+
+  func handleShelfFile(_ item: ItemSummary, action: ShelfFileAction) {
+    guard tool == .shelves, containsItem(item.id) else { return }
+    let store = self.store
+    Task { [weak self] in
+      let file: URL? = await Task.detached(priority: .userInitiated) {
+        guard let reps = try? store.representations(item.id) else { return nil }
+        let urls = reps.filter { $0.type == PasteboardTypes.fileURL }
+        guard urls.count == 1, let url = URL(dataRepresentation: urls[0].data, relativeTo: nil),
+              url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost",
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+      }.value
+      guard let self, tool == .shelves, containsItem(item.id) else { return }
+      guard let file else {
+        showBanner("Choose one available file.", revealURL: nil, isError: true)
+        return
+      }
+      switch action {
+      case .reveal:
+        NSWorkspace.shared.activateFileViewerSelecting([file])
+      case .airDrop:
+        guard let service = NSSharingService(named: .sendViaAirDrop), service.canPerform(withItems: [file]) else {
+          showBanner("AirDrop is unavailable for this file.", revealURL: nil, isError: true)
+          return
+        }
+        service.perform(withItems: [file])
+      case .save:
+        let picker = NSOpenPanel()
+        picker.canChooseFiles = false
+        picker.canChooseDirectories = true
+        picker.canCreateDirectories = true
+        picker.prompt = "Save Copy"
+        guard picker.runModal() == .OK, let directory = picker.url else { return }
+        let destination = directory.appendingPathComponent(file.lastPathComponent)
+        let saved = await Task.detached(priority: .userInitiated) {
+          do {
+            let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            guard values.isRegularFile == true, values.isSymbolicLink != true else { return false }
+            try FileManager.default.copyItem(at: file, to: destination)
+            return true
+          } catch { return false }
+        }.value
+        showBanner(saved ? "Saved a copy" : "Couldn’t copy the file. Check the folder and filename.",
+                   revealURL: saved ? destination : nil, isError: !saved)
+      }
+    }
+  }
+
+  func convertShelfImage(_ item: ItemSummary, to type: UTType) {
+    guard tool == .shelves, containsItem(item.id), let ext = type.preferredFilenameExtension else { return }
+    let panel = NSSavePanel()
+    panel.title = "Convert Image"
+    panel.allowedContentTypes = [type]
+    panel.nameFieldStringValue = "Orbit-Image." + ext
+    guard panel.runModal() == .OK, let destination = panel.url else { return }
+    let store = self.store
+    Task { [weak self] in
+      let saved = await Task.detached(priority: .userInitiated) {
+        autoreleasepool {
+          guard let input = try? store.exportableImage(for: item.id),
+                let source = CGImageSourceCreateWithData(input.data as CFData, nil),
+                CGImageSourceGetCount(source) == 1 else { return false }
+          let bytes = NSMutableData()
+          guard let writer = CGImageDestinationCreateWithData(bytes, type.identifier as CFString, 1, nil) else { return false }
+          CGImageDestinationAddImageFromSource(writer, source, 0, nil)
+          guard CGImageDestinationFinalize(writer) else { return false }
+          let output = ExportableImage(type: type.identifier, fileExtension: ext, data: bytes as Data)
+          return (try? ClipboardExporter.exportImage(output, to: destination)) != nil
+        }
+      }.value
+      self?.showBanner(saved ? "Converted image" : "Couldn’t convert this image.",
+                       revealURL: saved ? destination : nil, isError: !saved)
     }
   }
 
@@ -2004,6 +2293,7 @@ final class LibraryViewModel {
     }
     onChange = nil
     onUndoAnnouncement = nil
+    markAllTask?.cancel()
     pageTask?.cancel()
     statsTask?.cancel()
     refreshTask?.cancel()
@@ -2035,7 +2325,7 @@ final class LibraryViewModel {
 
   /// `hold` is how long the toast stays. Quick confirmations pass a short hold; deletes, errors,
   /// notices and Reveal toasts keep the 5 s default so the person has time to read or act.
-  private func showBanner(_ message: String, revealURL: URL?, isError: Bool, hold: TimeInterval = 5) {
+  func showBanner(_ message: String, revealURL: URL?, isError: Bool, hold: TimeInterval = 5) {
     showBanner(message, action: revealURL.map(BannerAction.reveal), isError: isError, hold: hold, announcement: nil)
   }
 
@@ -2117,7 +2407,7 @@ final class LibraryViewModel {
     return AppBadgeInfo(name: name.isEmpty ? bundleID : name, icon: icon)
   }
 
-  private nonisolated static func decodeRowThumbnail(at url: URL, maxPixelSize: Int) -> CGImage? {
+  nonisolated static func decodeRowThumbnail(at url: URL, maxPixelSize: Int) -> CGImage? {
     autoreleasepool {
       let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
       guard let source = CGImageSourceCreateWithURL(url as CFURL, uncached) else { return nil }
@@ -2157,7 +2447,7 @@ final class LibraryViewModel {
   /// The text preview's bound (TextExtraction appends an ellipsis past it).
   nonisolated static let textPreviewLimit = 32_768
 
-  private nonisolated static func decodeImage(store: ClipStore, id: ItemID, maxPixelSize: Int) -> (CGImage, CGSize, ClipFacts)? {
+  private nonisolated static func decodeImage(store: ClipStore, id: ItemID, maxPixelSize: Int, fitting box: CGSize? = nil) -> (CGImage, CGSize, ClipFacts)? {
     guard let preview = try? store.previewSource(id) else { return nil }
     let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
     let source: CGImageSource?
@@ -2168,14 +2458,20 @@ final class LibraryViewModel {
     } else {
       source = nil
     }
-    guard let source, let image = downsampleImage(source, maxPixelSize: maxPixelSize) else { return nil }
-    var size = CGSize(width: image.width, height: image.height)
+    guard let source else { return nil }
+    var size: CGSize?, limit = maxPixelSize
     if let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-       let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int {
+       let w = props[kCGImagePropertyPixelWidth] as? Int, let h = props[kCGImagePropertyPixelHeight] as? Int, w > 0, h > 0 {
       let orientation = props[kCGImagePropertyOrientation] as? Int ?? 1
-      size = (5...8).contains(orientation) ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
+      let full = (5...8).contains(orientation) ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
+      size = full
+      if let box, box.width > 0, box.height > 0 {
+        let shown = min(1, box.width / full.width, box.height / full.height) * max(full.width, full.height)
+        limit = max(64, min(maxPixelSize, Int(shown.rounded(.up))))
+      }
     }
-    return (image, size, imageFacts(source, byteCount: preview.byteCount))
+    guard let image = downsampleImage(source, maxPixelSize: limit) else { return nil }
+    return (image, size ?? CGSize(width: image.width, height: image.height), imageFacts(source, byteCount: preview.byteCount))
   }
 
   private nonisolated static func downsampleImage(at url: URL, maxPixelSize: Int) -> CGImage? {
@@ -2231,10 +2527,6 @@ private final class PreviewDetailRowView: NSView {
 
   init() {
     super.init(frame: .zero)
-    keyLabel.font = .systemFont(ofSize: LibraryTokens.type.meta + 0.5)
-    keyLabel.textColor = LibraryPalette.subtleText
-    valueLabel.font = .monospacedDigitSystemFont(ofSize: LibraryTokens.type.meta + 0.5, weight: .regular)
-    valueLabel.textColor = LibraryPalette.primaryText
     valueLabel.alignment = .right
     for label in [keyLabel, valueLabel] {
       label.usesSingleLineMode = true
@@ -2256,11 +2548,13 @@ private final class PreviewDetailRowView: NSView {
 
   func configure(
     label: String, value: String, icon: CGImage?, showsSeparator: Bool,
-    tooltip: String? = nil, dimmed: Bool = false, action: (() -> Void)? = nil, actionName: String? = nil
+    tooltip: String? = nil, dimmed: Bool = false, action: (() -> Void)? = nil, actionName: String? = nil,
+    palette: StudyPalette
   ) {
-    keyLabel.stringValue = label
-    valueLabel.stringValue = value
-    valueLabel.textColor = dimmed ? LibraryPalette.mutedText : (action != nil ? LibraryPalette.accent : LibraryPalette.primaryText)
+    Study.set(keyLabel, label, 12, 400, palette.muted)
+    Study.set(valueLabel, value, 12.5, 400, dimmed ? palette.muted : action != nil ? palette.accent : palette.ink, tabular: true)
+    separator.fillColor = palette.sep
+    separator.applyLayerStyle()
     hasIcon = icon != nil
     iconView.isHidden = !hasIcon
     iconView.setImage(icon)
@@ -2338,7 +2632,7 @@ enum LibraryCategoryBadgeStyle {
 /// has no source app. No text; the category is in the tooltip and the accessibility label. A
 /// click shows that category in the feed.
 private final class CategoryBadgeView: NSView {
-  private let iconView = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 3)
+  private let iconView = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 7)
   private let symbolView = NSImageView()
   private var hasIcon = false
   var onPress: (() -> Void)?
@@ -3033,9 +3327,17 @@ private final class SidebarActivePillView: NSView {
   required init?(coder: NSCoder) { nil }
   override func updateLayer() { applyColors() }
 
+  var palette: StudyPalette? { didSet { applyColors() } }
+
   private func applyColors() {
-    layer?.backgroundColor = LibraryPalette.sidebarSelectedFill.cgColor
-    layer?.cornerRadius = LibraryTokens.radii.row
+    layer?.backgroundColor = (palette?.sideOn ?? LibraryPalette.sidebarSelectedFill).cgColor
+    layer?.borderColor = (palette?.sep ?? .clear).cgColor
+    layer?.borderWidth = 1
+    layer?.shadowColor = NSColor.study(0x1E2A65).cgColor
+    layer?.shadowOpacity = 0.06
+    layer?.shadowRadius = 2
+    layer?.shadowOffset = CGSize(width: 0, height: 2)
+    layer?.cornerRadius = 9
     layer?.cornerCurve = .continuous
   }
 }
@@ -3054,75 +3356,67 @@ private final class SidebarNavButton: NSView {
   /// Up/Down arrow while focused: move the selection by one row (selection follows focus).
   var onMove: ((Int) -> Void)?
   /// The scope this row selects, so focus can return to it after the sidebar is rebuilt.
+  var groupTarget: String?
+  var toolTarget: WorkspaceTool?
   var scopeTarget: LibraryScope?
   /// Roving Tab stop: the sidebar list is one Tab stop (its selected row), like a source list.
   var isListTabStop = false
   /// A standalone row (Settings) is a Tab stop under Full Keyboard Access, like a button.
   var isButtonTabStop = false
   private let iconView = NSImageView()
-  private let appIconLayer = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 4)
+  private let appIconLayer = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 5)
+  private let dotView = StudyDot()
   private let titleField = NSTextField(labelWithString: "")
   private let countField = NSTextField(labelWithString: "")
-  private let shortcutField = NSTextField(labelWithString: "")
   let titleText: String
-  private let symbolName: String?
-  private let hasAppIcon: Bool
+  let look: Look
+  private let palette: StudyPalette
   private let countValue: Int?
+  private let hint: String?
   private var isSelected = false
-  private var usesSharedPill = false
   private var isHovered = false
+
+  /// What leads the row, and whether it is a main section, a filter under one, or a collection.
+  struct Look {
+    var glyph: StudyIcon?
+    var tint: NSColor?
+    var appIcon: CGImage?
+    var dot: NSColor?
+    var isFacet = false
+    /// A green dot before the count: something is being watched now.
+    var isLive = false
+    var usesSharedPill = false
+  }
 
   override var isFlipped: Bool { true }
   override var wantsUpdateLayer: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-  init(
-    title: String,
-    symbol: String? = nil,
-    appIcon: CGImage? = nil,
-    count: Int? = nil,
-    shortcutHint: String? = nil,
-    selected: Bool,
-    usesSharedPill: Bool = false
-  ) {
-    self.titleText = title
-    self.symbolName = symbol
-    self.hasAppIcon = appIcon != nil
-    self.countValue = count
-    self.isSelected = selected
-    self.usesSharedPill = usesSharedPill
+  init(title: String, look: Look, count: Int? = nil, shortcutHint: String? = nil, selected: Bool, palette: StudyPalette) {
+    titleText = title
+    self.look = look
+    self.palette = palette
+    countValue = count
+    hint = shortcutHint
+    isSelected = selected
     super.init(frame: .zero)
     wantsLayer = true
     layerContentsRedrawPolicy = .never
-
-    if let appIcon {
+    if let appIcon = look.appIcon {
       appIconLayer.setImage(appIcon)
       addSubview(appIconLayer)
-    } else if let symbol, let raw = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) {
-      // Notion-sized icons: a clear glyph with some weight, not a hairline.
-      let config = NSImage.SymbolConfiguration(pointSize: Self.symbolPointSize, weight: selected ? .semibold : .medium)
-      iconView.image = raw.withSymbolConfiguration(config) ?? raw
-      iconView.imageScaling = .scaleProportionallyDown
+    } else if let glyph = look.glyph {
+      iconView.image = glyph.image(look.isFacet ? 16 : 18)
+      iconView.imageScaling = .scaleNone
       addSubview(iconView)
     }
-
+    if look.dot != nil || look.isLive { addSubview(dotView) }
     titleField.lineBreakMode = .byTruncatingTail
     titleField.usesSingleLineMode = true
     addSubview(titleField)
-
-    if let count, count > 0 {
-      countField.stringValue = count.formatted(.number)
-      countField.font = .monospacedDigitSystemFont(ofSize: LibraryTokens.type.meta, weight: .regular)
-      countField.alignment = .right
-      addSubview(countField)
-    } else if let shortcutHint, !shortcutHint.isEmpty {
-      shortcutField.stringValue = shortcutHint
-      shortcutField.font = .systemFont(ofSize: LibraryTokens.type.meta, weight: .regular)
-      shortcutField.textColor = LibraryPalette.mutedText
-      shortcutField.alignment = .right
-      addSubview(shortcutField)
-    }
-
+    countField.alignment = .right
+    if let count, count > 0 { addSubview(countField); countField.stringValue = count.formatted(.number) }
+    toolTip = shortcutHint.map { title + " (" + $0 + ")" }
     applyTextColors()
     applyStyle(animated: false)
   }
@@ -3142,7 +3436,7 @@ private final class SidebarNavButton: NSView {
   }
   override var focusRingMaskBounds: NSRect { KeyboardFocusCue.ringBounds(for: self) }
   override func drawFocusRingMask() {
-    let radius = LibraryTokens.radii.row
+    let radius: CGFloat = 9
     NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
   }
 
@@ -3166,71 +3460,61 @@ private final class SidebarNavButton: NSView {
     if let countValue, countValue > 0 { return "\(titleText), \(countValue) clips" }
     return titleText
   }
-  override func isAccessibilitySelected() -> Bool { isSelected }
+  /// Clipboard stays drawn as the open section while a category or app in it is the selected row.
+  var isOuterSection = false
+  override func isAccessibilitySelected() -> Bool { isSelected && !isOuterSection }
   override func accessibilityPerformPress() -> Bool {
     onPress?()
     return true
   }
 
-  /// Sidebar proportions after Notion's: ~14–15 pt labels, ~20 pt icons, 30–32 pt rows.
-  static let labelSize: CGFloat = 14
-  static let symbolPointSize: CGFloat = 15
-  static let iconSide: CGFloat = 20
-  static let iconX: CGFloat = 10
-
   private func applyTextColors() {
-    let color: NSColor = isSelected || isHovered ? LibraryPalette.primaryText : LibraryPalette.sidebarInactiveText
-    titleField.attributedStringValue = NSAttributedString(
-      string: titleText,
-      attributes: [
-        .font: NSFont.systemFont(ofSize: Self.labelSize, weight: isSelected ? .medium : .regular),
-        .foregroundColor: color,
-      ]
-    )
-    iconView.contentTintColor = isSelected ? LibraryPalette.accent : (isHovered ? LibraryPalette.subtleText : LibraryPalette.sidebarInactiveIcon)
-    countField.textColor = LibraryPalette.mutedText
+    let on = isSelected
+    let ink = on && look.isFacet ? palette.accent : palette.ink
+    Study.set(titleField, titleText, look.isFacet ? 13 : 14, look.isFacet ? (on ? 500 : 420) : on ? 610 : 480, ink)
+    iconView.contentTintColor = look.tint ?? palette.accent
+    Study.set(countField, countField.stringValue, 12, 400, palette.sideMuted, tabular: true)
+    dotView.fill = look.isLive ? .study(0x10B988) : look.dot
   }
 
   /// Whether the row is drawn with the hover fill (probes).
-  var showsHoverFill: Bool { layer?.backgroundColor == LibraryPalette.hoverFill.cgColor }
+  var showsHoverFill: Bool { isHovered && !isSelected && layer?.backgroundColor == palette.hover.cgColor }
 
   private func applyStyle(animated: Bool) {
-    let showSelfFill = isSelected && !usesSharedPill
-    let bg: NSColor = showSelfFill
-      ? LibraryPalette.sidebarSelectedFill
-      : (isHovered && !isSelected ? LibraryPalette.hoverFill : .clear)
+    let own = isSelected && !look.usesSharedPill
+    let bg: NSColor = own ? palette.sideOn : (isHovered && !isSelected ? palette.hover : .clear)
     CATransaction.begin()
     CATransaction.setDisableActions(!animated || OrbitMotion.reduceMotion)
-    CATransaction.setAnimationDuration(isHovered ? 0.10 : 0.16)
+    CATransaction.setAnimationDuration(0.15)
     CATransaction.setAnimationTimingFunction(OrbitMotion.easeOut)
     layer?.backgroundColor = bg.cgColor
-    layer?.cornerRadius = LibraryTokens.radii.row
+    layer?.borderColor = palette.sep.cgColor
+    layer?.borderWidth = own ? 1 : 0
+    layer?.cornerRadius = 9
     layer?.cornerCurve = .continuous
     CATransaction.commit()
   }
 
   override func layout() {
     super.layout()
-    let w = bounds.width
-    let h = bounds.height
-    let iconSide = Self.iconSide
-    let iconX = Self.iconX
-    iconView.frame = NSRect(x: iconX, y: floor((h - iconSide) / 2), width: iconSide, height: iconSide)
-    appIconLayer.frame = NSRect(x: iconX, y: floor((h - iconSide) / 2), width: iconSide, height: iconSide)
-
-    var trailing: CGFloat = 8
+    let w = bounds.width, h = bounds.height
+    let lead: CGFloat = look.isFacet ? (look.appIcon == nil ? 16 : 18) : look.dot != nil ? 17 : 18
+    let box = NSRect(x: 10, y: ((h - lead) / 2).rounded(), width: lead, height: lead)
+    iconView.frame = box
+    appIconLayer.frame = box
+    var trailing: CGFloat = 10
     if countField.superview != nil {
-      let cw = max(24, ceil(countField.fittingSize.width) + 2)
-      countField.frame = NSRect(x: w - 10 - cw, y: floor((h - 15) / 2), width: cw, height: 15)
-      trailing = cw + 16
-    } else if shortcutField.superview != nil {
-      let sw = max(24, ceil(shortcutField.fittingSize.width) + 2)
-      shortcutField.frame = NSRect(x: w - 10 - sw, y: floor((h - 15) / 2), width: sw, height: 15)
-      trailing = sw + 16
+      let cw = ceil(countField.attributedStringValue.size().width) + 4
+      Study.place(countField, x: w - 8 - cw, midY: h / 2, width: cw)
+      trailing = cw + 14
+      if look.isLive {
+        dotView.frame = NSRect(x: w - 8 - cw - 10, y: h / 2 - 3, width: 6, height: 6)
+        trailing += 14
+      }
     }
-    let titleX = iconX + iconSide + 10
-    let titleH = ceil(titleField.fittingSize.height)
-    titleField.frame = NSRect(x: titleX, y: floor((h - titleH) / 2), width: max(40, w - titleX - trailing), height: titleH)
+    if look.dot != nil { dotView.frame = NSRect(x: 14, y: h / 2 - 4.5, width: 9, height: 9) }
+    let titleX = box.maxX + (look.isFacet ? 9 : 11) - 2
+    Study.place(titleField, x: titleX, midY: h / 2, width: max(40, w - titleX - trailing))
   }
 
   /// Updates selection styling in place so scope switches glide the shared pill without
@@ -3238,10 +3522,6 @@ private final class SidebarNavButton: NSView {
   func setSelected(_ selected: Bool) {
     guard selected != isSelected else { return }
     isSelected = selected
-    if !hasAppIcon, let symbolName, let raw = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) {
-      let config = NSImage.SymbolConfiguration(pointSize: Self.symbolPointSize, weight: selected ? .semibold : .medium)
-      iconView.image = raw.withSymbolConfiguration(config) ?? raw
-    }
     applyTextColors()
     applyStyle(animated: false)
   }
@@ -3279,6 +3559,12 @@ private final class LibraryFeedTableView: NSTableView {
   var onCopySelected: (() -> Void)?
   /// ⌘⌫ deletes the selected clip with the Library undo toast.
   var onDeleteSelected: (() -> Void)?
+  /// Space opens Quick Look; ⇧Space checks the focused clip; ⌘A checks every clip of the view.
+  var onQuickLook: (() -> Void)?
+  var onToggleMark: (() -> Void)?
+  var onMarkAll: (() -> Void)?
+  /// ⌃Return opens the focused clip's menu, as a right-click does, so every command has a key path.
+  var onShowMenu: (() -> Void)?
   private var trackingAreaRef: NSTrackingArea?
   private var lastHoveredRow: Int?
 
@@ -3288,7 +3574,8 @@ private final class LibraryFeedTableView: NSTableView {
     switch event.keyCode {
     case 126: onArrowStep?(-1) // Up arrow (instant, no animation)
     case 125: onArrowStep?(1)  // Down arrow (instant, no animation)
-    case 36, 76: onCopySelected?()
+    case 36, 76: event.modifierFlags.contains(.control) ? onShowMenu?() : onCopySelected?()
+    case 49: event.modifierFlags.contains(.shift) ? onToggleMark?() : onQuickLook?()
     default: super.keyDown(with: event)
     }
   }
@@ -3298,6 +3585,10 @@ private final class LibraryFeedTableView: NSTableView {
        event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
       if event.charactersIgnoringModifiers == "c" {
         onCopySelected?()
+        return true
+      }
+      if event.charactersIgnoringModifiers == "a" {
+        onMarkAll?()
         return true
       }
       if event.keyCode == 51 || event.keyCode == 117 {
@@ -3385,6 +3676,7 @@ final class RowSelectionView: NSView {
   /// The selected row is drawn the way Finder's active window draws it: the system's accent
   /// color under white text (`LibraryTheme.emphasizesSelection`).
   private(set) var isEmphasized = false
+  var palette: StudyPalette?
 
   override var isFlipped: Bool { true }
   override var wantsUpdateLayer: Bool { true }
@@ -3423,7 +3715,8 @@ final class RowSelectionView: NSView {
     CATransaction.setAnimationDuration(state == .hovered ? 0.10 : 0.16)
     CATransaction.setAnimationTimingFunction(OrbitMotion.easeOut)
     effectiveAppearance.performAsCurrentDrawingAppearance {
-      layer?.backgroundColor = (selected && isEmphasized ? .selectedContentBackgroundColor : Self.fill(for: state)).cgColor
+      let fill = palette.map { state == .selected ? $0.selected : state == .hovered ? $0.hover : .clear } ?? Self.fill(for: state)
+      layer?.backgroundColor = (selected && isEmphasized ? .selectedContentBackgroundColor : fill).cgColor
     }
     layer?.cornerRadius = LibraryTokens.radii.row
     layer?.cornerCurve = .continuous
@@ -3446,11 +3739,40 @@ struct LibraryRowLayout {
   let time: NSRect
   let timeHidden: Bool
   let timeText: String
-  let actionBar: NSRect?
-  let actionCount: Int
+  /// The visible 14 pt mark, whether it is checked, and its opacity.
+  let checkbox: NSRect
+  let checked: Bool
+  let checkboxStrength: CGFloat
   let selection: NSRect
   let bounds: NSRect
   let outlineWidth: CGFloat
+}
+
+/// Row geometry for one list: Clipboard, Clipboard in a narrow pane, and a shelf's detail.
+struct FeedRowStyle: Equatable {
+  var height: CGFloat = 59
+  var art = NSSize(width: 47, height: 39)
+  var gap: CGFloat = 11
+  var showsDate = true
+  var inShelf = false
+  static let gutter: CGFloat = 14
+  static let spacing: CGFloat = 2
+
+  static func make(pane width: CGFloat, desk: CGFloat, inShelf: Bool) -> FeedRowStyle {
+    var style = FeedRowStyle()
+    if inShelf {
+      style.height = 53
+      style.art = NSSize(width: 42, height: 35)
+      style.showsDate = false
+      style.inShelf = true
+    } else if desk <= 870 {
+      style.height = 58
+      style.art = NSSize(width: 34, height: 30)
+      style.gap = 7
+      style.showsDate = desk > 755
+    }
+    return style
+  }
 }
 
 /// The VoiceOver stop for one Library feed clip: metadata label (no clip content), preview title
@@ -3536,44 +3858,96 @@ private final class FeedClipElement: NSAccessibilityElement {
   }
 }
 
+/// The VoiceOver checkbox of one feed clip, bound to that clip like `FeedClipElement`: one held from
+/// before a reload answers nothing and checks nothing, so it can never add another clip to a bulk delete.
+@MainActor
+private final class FeedCheckElement: NSAccessibilityElement {
+  let itemID: ItemID
+  private let cell: MainThreadRef<FeedClipCellView>
+
+  init(itemID: ItemID, kind: String, cell: FeedClipCellView) {
+    self.itemID = itemID
+    self.cell = MainThreadRef(cell)
+    super.init()
+    setAccessibilityRole(.checkBox)
+  }
+
+  private nonisolated func whenCurrent<T: Sendable>(_ fallback: T, _ body: @MainActor (FeedClipCellView) -> T) -> T {
+    let cell = cell, target = ObjectIdentifier(self), id = itemID
+    return onMainThread(fallback) {
+      guard let cell = cell.object, cell.isCurrent(target: target, itemID: id) else { return fallback }
+      return body(cell)
+    }
+  }
+
+  override func accessibilityParent() -> Any? {
+    let cell = cell
+    return onMainThread(nil as FeedClipCellView?) { cell.object }
+  }
+  override func accessibilityFrame() -> NSRect {
+    whenCurrent(.zero) { cell in
+      cell.window?.convertToScreen(cell.checkbox.convert(cell.checkbox.bounds, to: nil)) ?? .zero
+    }
+  }
+  override func accessibilityLabel() -> String? { whenCurrent(nil) { $0.checkbox.accessibilityLabel() } }
+  override func accessibilityValue() -> Any? { whenCurrent(nil as Int?) { $0.checkbox.state == .on ? 1 : 0 } }
+  override func accessibilityPerformPress() -> Bool { whenCurrent(false) { $0.performToggle() } }
+
+  override func accessibilityAttributeValue(_ attribute: NSAccessibility.Attribute) -> Any? {
+    guard onMainThread(false, { true }) else { return nil }
+    return switch attribute {
+    case .role: accessibilityRole()?.rawValue
+    case .description: accessibilityLabel()
+    case .value: accessibilityValue()
+    case .parent: accessibilityParent()
+    case .enabled: true
+    default: super.accessibilityAttributeValue(attribute)
+    }
+  }
+  override func accessibilityActionNames() -> [NSAccessibility.Action] { onMainThread([]) { [.press] } }
+  override func accessibilityPerformAction(_ action: NSAccessibility.Action) {
+    if action == .press { _ = accessibilityPerformPress() }
+  }
+}
+
 private final class FeedClipCellView: NSTableCellView {
   private let rowHighlight = RowSelectionView()
-  private let categoryIcon = NSImageView()
+  let checkbox = StudyCheckbox()
+  private let tile = StudyTile(palette: .light)
   private let timeLabel = NSTextField(labelWithString: "")
   private let showsDocumentIcons = LibraryTheme.current.showsDocumentIcons
   private let thumbView = LibraryTheme.current.showsDocumentIcons
     ? CGImageLayerView(gravity: .resizeAspect)
-    : CGImageLayerView(gravity: .resizeAspectFill, cornerRadius: LibraryTokens.radii.small, border: LibraryPalette.border)
+    : CGImageLayerView(gravity: .resizeAspectFill, cornerRadius: 8, border: NSColor.white.withAlphaComponent(0.13))
   private let titleLabel = NSTextField(labelWithString: "")
-  private let appIconView = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 2)
+  private let appIconView = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 4)
   private let metaLineLabel = NSTextField(labelWithString: "")
-  private let pinIcon = NSImageView()
-  private let actionBar = FlippedLayerView()
-  private let copyBtn = FeedClipCellView.iconButton("doc.on.doc", tip: "Copy")
-  private let moreBtn = FeedClipCellView.iconButton("ellipsis", tip: "More")
 
   /// A laid-out row for probes; frames are in the cell's coordinates.
   var probeLayout: LibraryRowLayout {
     LibraryRowLayout(
-      isImage: isImageItem, leading: (thumbView.isHidden ? categoryIcon : thumbView).frame,
-      otherLeadingHidden: (thumbView.isHidden ? thumbView : categoryIcon).isHidden,
+      isImage: isImageItem, leading: (thumbView.isHidden ? tile : thumbView).frame,
+      otherLeadingHidden: (thumbView.isHidden ? thumbView : tile).isHidden,
       title: titleLabel.frame, meta: metaLineLabel.frame, time: timeLabel.frame, timeHidden: timeLabel.isHidden,
-      timeText: timeLabel.stringValue, actionBar: actionBar.isHidden ? nil : actionBar.frame,
-      actionCount: actionBar.subviews.count, selection: rowHighlight.frame, bounds: bounds,
+      timeText: timeLabel.stringValue, checkbox: checkbox.convert(checkbox.box, to: self), checked: checkbox.state == .on,
+      checkboxStrength: checkbox.strength, selection: rowHighlight.frame, bounds: bounds,
       outlineWidth: rowHighlight.layer?.borderWidth ?? 0
     )
   }
 
   var itemID: ItemID?
+  var style = FeedRowStyle() { didSet { if style != oldValue { needsLayout = true } } }
+  private var palette = StudyPalette.light
   private var isImageItem = false
   private var hasAppIcon = false
-  private var isPinnedItem = false
   fileprivate private(set) var isSelectedRow = false
   private var isHoveredRow = false
-  private var lastCategorySymbol: String?
+  private var titleText = ""
+  private var metaText = ""
   fileprivate private(set) var accessibilitySummary = ""
   fileprivate private(set) var accessibilityContentValue = ""
 
+  var onToggle: (() -> Void)?
   /// Copies the clip, then calls back if something was copied.
   var onCopy: ((@escaping @MainActor () -> Void) -> Void)?
   var onMoreMenu: ((NSView) -> Void)?
@@ -3581,172 +3955,119 @@ private final class FeedClipCellView: NSTableCellView {
   override var isFlipped: Bool { true }
   override var wantsUpdateLayer: Bool { true }
 
-  private static func iconButton(_ symbol: String, tip: String) -> OrbitPillButton {
-    let b = OrbitPillButton(
-      title: "", symbol: symbol, textColor: LibraryPalette.subtleText, fill: .clear,
-      hoverFill: LibraryPalette.cardHover, border: .clear, cornerRadius: LibraryTokens.radii.control,
-      iconSize: 17, horizontalPadding: 0, deferSymbol: true
-    )
-    b.toolTip = tip
-    return b
-  }
-
   override init(frame frameRect: NSRect) {
     super.init(frame: frameRect)
     wantsLayer = true
     layerContentsRedrawPolicy = .never
-
     addSubview(rowHighlight)
-
-    categoryIcon.wantsLayer = true
-    categoryIcon.layer?.cornerRadius = LibraryTokens.radii.small
-    categoryIcon.layer?.cornerCurve = .continuous
-    categoryIcon.imageScaling = .scaleProportionallyDown
-    addSubview(categoryIcon)
-
-    timeLabel.alignment = .right
-    timeLabel.font = .monospacedDigitSystemFont(ofSize: LibraryTokens.type.meta, weight: .regular)
-    timeLabel.usesSingleLineMode = true
-    timeLabel.lineBreakMode = .byTruncatingTail
-    addSubview(timeLabel)
-
+    addSubview(tile)
     addSubview(thumbView)
-
-    titleLabel.textColor = LibraryPalette.primaryText
-    titleLabel.usesSingleLineMode = true
-    titleLabel.maximumNumberOfLines = 1
-    titleLabel.lineBreakMode = .byTruncatingTail
-    addSubview(titleLabel)
-
+    for label in [titleLabel, metaLineLabel, timeLabel] {
+      label.usesSingleLineMode = true
+      label.maximumNumberOfLines = 1
+      label.lineBreakMode = .byTruncatingTail
+      addSubview(label)
+    }
+    timeLabel.alignment = .right
     addSubview(appIconView)
-
-    metaLineLabel.font = .systemFont(ofSize: LibraryTokens.type.meta)
-    metaLineLabel.textColor = LibraryPalette.mutedText
-    metaLineLabel.usesSingleLineMode = true
-    metaLineLabel.lineBreakMode = .byTruncatingTail
-    addSubview(metaLineLabel)
-
-    pinIcon.contentTintColor = LibraryPalette.accent
-    pinIcon.imageScaling = .scaleProportionallyDown
-    addSubview(pinIcon)
-
-    copyBtn.onPress = { [weak self] in
-      self?.onCopy? { self?.copyBtn.flashSuccess() }
-    }
-    moreBtn.onPress = { [weak self] in
-      guard let self else { return }
-      self.onMoreMenu?(self.moreBtn)
-    }
-    for b in [copyBtn, moreBtn] {
-      actionBar.addSubview(b)
-    }
-    addSubview(actionBar)
+    checkbox.run = { [weak self] in self?.onToggle?() }
+    checkbox.setAccessibilityElement(false)
+    addSubview(checkbox)
   }
 
   required init?(coder: NSCoder) { nil }
 
-  // The clip's VoiceOver stop is `clipElement` (see `FeedClipElement`); the cell view itself is
-  // not an element, so AppKit's row element exposes the clip element as its child.
+  // The clip's VoiceOver stop is `clipElement` (see `FeedClipElement`), then its checkbox. Neither the
+  // cell nor the checkbox view is an element: both are reused, so a held one could reach another clip.
   override func isAccessibilityElement() -> Bool { false }
   override func accessibilityChildren() -> [Any]? {
-    guard let clipElement else { return super.accessibilityChildren() }
-    return (super.accessibilityChildren() ?? []) + [clipElement]
+    guard let clipElement, let checkElement else { return super.accessibilityChildren() }
+    return [clipElement, checkElement]
   }
 
   private(set) var clipElement: FeedClipElement?
+  private(set) var checkElement: FeedCheckElement?
 
   override func prepareForReuse() {
     super.prepareForReuse()
     clipElement = nil
+    checkElement = nil
   }
 
-  /// Whether `target` is this cell's current clip element and the cell is still on screen with that clip.
+  /// Whether `target` is one of this cell's current elements and the cell is still on screen with that clip.
   fileprivate func isCurrent(target: ObjectIdentifier, itemID id: ItemID) -> Bool {
-    clipElement.map(ObjectIdentifier.init) == target && itemID == id && window != nil && superview != nil
+    let current = [clipElement.map(ObjectIdentifier.init), checkElement.map(ObjectIdentifier.init)]
+    return current.contains(target) && itemID == id && window != nil && superview != nil
   }
 
   fileprivate func performCopy() -> Bool {
     guard let onCopy else { return false }
-    onCopy { [weak self] in self?.copyBtn.flashSuccess() }
+    onCopy {}
     return true
   }
 
   fileprivate func performMore() -> Bool {
     guard let onMoreMenu else { return false }
-    onMoreMenu(moreBtn)
+    onMoreMenu(self)
     return true
   }
 
-  func configure(
-    item: ItemSummary,
-    appName: String?,
-    appIcon: CGImage?,
-    thumbnail: CGImage?,
-    selected: Bool,
-    hovered: Bool
-  ) {
-    if itemID != item.id {
-      copyBtn.cancelFeedback()
-    }
+  fileprivate func performToggle() -> Bool {
+    guard let onToggle else { return false }
+    onToggle()
+    return true
+  }
+
+  func configure(item: ItemSummary, appName: String?, appIcon: CGImage?, thumbnail: CGImage?,
+                 selected: Bool, hovered: Bool, checked: Bool, palette: StudyPalette, style: FeedRowStyle) {
     itemID = item.id
+    self.palette = palette
+    self.style = style
     isImageItem = item.panel == .images
-    // Named by what they act on, never by the clip's content (a clip may hold anything).
-    let kind = isImageItem ? "image clip" : "text clip"
-    copyBtn.accessibilityName = "Copy \(kind)"
-    moreBtn.accessibilityName = "More actions for \(kind)"
-    clipElement = FeedClipElement(itemID: item.id, kind: kind, cell: self)
-    isPinnedItem = item.isPinned
-    if isPinnedItem, pinIcon.image == nil {
-      pinIcon.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")
-    }
     isSelectedRow = selected
     isHoveredRow = hovered
 
-    let time = LibraryViewModel.timeColumnText(for: item.lastCopiedAt)
-    timeLabel.stringValue = time
-
     // One line: a multi-line clip shows its words joined, never a tall label that pushes the row.
-    let titleText = isImageItem ? item.title : Self.singleLineTitle(item.title)
-    titleLabel.stringValue = titleText
-
-    let hasThumbnail = thumbnail != nil
-    showThumbnail(thumbnail)
-    thumbView.setHoveredZoom(isImageItem && hovered && !showsDocumentIcons)
-
-    hasAppIcon = appIcon != nil
-    appIconView.isHidden = !hasAppIcon
-    appIconView.setImage(appIcon)
-
+    titleText = isImageItem ? item.title : Self.singleLineTitle(item.title)
     let category = LibraryCategory.classify(item)
-    // The leading column conveys type without repeating a category heading under every title.
-    if !hasThumbnail, !showsDocumentIcons {
-      let ink = LibraryTheme.current.categoryInk(category)
-      categoryIcon.contentTintColor = ink
-      categoryIcon.layer?.backgroundColor = ink.withAlphaComponent(LibraryTheme.categoryTileAlpha).cgColor
-      categoryIcon.layer?.borderColor = ink.withAlphaComponent(0.22).cgColor
-      categoryIcon.layer?.borderWidth = 1
-      if lastCategorySymbol != category.symbolName || categoryIcon.image == nil {
-        categoryIcon.image = NSImage(systemSymbolName: category.symbolName, accessibilityDescription: nil)?
-          .withSymbolConfiguration(.init(pointSize: 16, weight: .medium))
-        lastCategorySymbol = category.symbolName
-      }
-      categoryIcon.toolTip = category.displayName
+    let app = appName.flatMap { $0.isEmpty ? nil : $0 }
+    metaText = style.inShelf ? (isImageItem ? "Image" : category == .files ? "File" : app ?? category.displayName)
+      : [app, app == category.displayName ? nil : category.displayName].compactMap { $0 }.joined(separator: " · ")
+    let time = LibraryViewModel.timeColumnText(for: item.lastCopiedAt)
+    Study.set(timeLabel, time, 11.5, 400, palette.muted, tabular: true)
+
+    showThumbnail(thumbnail)
+    thumbView.setHoveredZoom(false)
+    hasAppIcon = appIcon != nil && !style.inShelf
+    appIconView.isHidden = !hasAppIcon
+    appIconView.setImage(hasAppIcon ? appIcon : nil)
+    tile.palette = palette
+    tile.kind = switch category {
+    case .links: .link
+    case .code: .code
+    case .files: .file
+    default: .text
     }
-    metaLineLabel.stringValue = appName.flatMap { $0.isEmpty ? nil : $0 } ?? category.displayName
+    tile.toolTip = category.displayName
+
+    checkbox.palette = palette
+    setChecked(checked)
+    // Named by the clip's kind and time, never by its content.
+    let kind = isImageItem ? "image clip" : "text clip"
+    checkbox.setAccessibilityLabel("Select \(kind), copied \(time)")
+    clipElement = FeedClipElement(itemID: item.id, kind: kind, cell: self)
+    checkElement = FeedCheckElement(itemID: item.id, kind: kind, cell: self)
     let clipKind = isImageItem ? "Image clip" : "Text clip"
-    accessibilitySummary = [clipKind, category.displayName, appName ?? "", "copied \(time)", item.isPinned ? "pinned" : ""]
+    accessibilitySummary = [clipKind, category.displayName, app ?? "", "copied \(time)", item.isPinned ? "pinned" : ""]
       .filter { !$0.isEmpty }.joined(separator: ", ")
     accessibilityContentValue = titleText
-
-    let showBar = selected || hovered
-    if showBar {
-      copyBtn.ensureSymbolLoaded()
-      moreBtn.ensureSymbolLoaded()
-    }
-    actionBar.isHidden = !showBar
-    actionBar.layer?.opacity = showBar ? 1 : 0
     applySelectionStyle(animated: false)
     needsLayout = true
+  }
+
+  func setChecked(_ checked: Bool) {
+    checkbox.state = checked ? .on : .off
+    checkbox.isProminent = isHoveredRow
   }
 
   /// Collapses whitespace runs to single spaces for a single-line row without allocating an
@@ -3781,120 +4102,59 @@ private final class FeedClipCellView: NSTableCellView {
   /// (or nothing does, where clips are shown as documents).
   private func showThumbnail(_ image: CGImage?) {
     thumbView.isHidden = image == nil
-    categoryIcon.isHidden = image != nil || showsDocumentIcons
-    if showsDocumentIcons {
-      thumbView.setFittedImage(image, rounded: isImageItem)
-    } else {
-      thumbView.setImage(image, background: image == nil ? nil : LibraryPalette.cardElevated)
-    }
+    tile.isHidden = image != nil || showsDocumentIcons
+    if showsDocumentIcons { thumbView.setFittedImage(image, rounded: isImageItem) }
+    else { thumbView.setImage(image, background: image == nil ? nil : palette.surface) }
   }
 
   func updateInteraction(selected: Bool, hovered: Bool) {
-    let wasShowingBar = !actionBar.isHidden
-    let shouldShowBar = selected || hovered
-    let layoutChanged = selected != isSelectedRow || hovered != isHoveredRow
     isSelectedRow = selected
     isHoveredRow = hovered
-    if isImageItem, !showsDocumentIcons {
-      thumbView.setHoveredZoom(hovered)
-    }
-
-    if shouldShowBar && !wasShowingBar {
-      copyBtn.ensureSymbolLoaded()
-      moreBtn.ensureSymbolLoaded()
-      actionBar.isHidden = false
-      actionBar.layer?.opacity = 1
-      // Fade only: hover happens tens of times a minute, so no movement (emil-design-eng).
-      OrbitMotion.animateEntrance(actionBar.layer, fromOpacity: 0, duration: 0.12, timing: OrbitMotion.easeOut)
-    } else if !shouldShowBar && wasShowingBar {
-      actionBar.isHidden = true
-      actionBar.layer?.opacity = 0
-    }
+    checkbox.isProminent = hovered
     applySelectionStyle(animated: true)
-    if layoutChanged { needsLayout = true }
   }
 
   func clearResources() {
-    copyBtn.cancelFeedback()
     thumbView.setImage(nil)
     appIconView.setImage(nil)
-    categoryIcon.image = nil
-    lastCategorySymbol = nil
-    pinIcon.image = nil
+    onToggle = nil
     onCopy = nil
     onMoreMenu = nil
+    clipElement = nil
+    checkElement = nil
   }
 
   private func applySelectionStyle(animated: Bool) {
     let selected = isSelectedRow
     let emphasized = selected && LibraryTheme.current.emphasizesSelection && window?.isKeyWindow == true
     let onAccent = NSColor.alternateSelectedControlTextColor
-    timeLabel.textColor = emphasized ? onAccent : selected ? LibraryPalette.subtleText : LibraryPalette.mutedText
-    titleLabel.font = .systemFont(ofSize: LibraryTokens.type.body, weight: selected ? .medium : .regular)
-    titleLabel.textColor = emphasized ? onAccent : LibraryPalette.primaryText
-    metaLineLabel.textColor = emphasized ? onAccent : LibraryPalette.mutedText
-    pinIcon.contentTintColor = emphasized ? onAccent : LibraryPalette.accent
-    for button in [copyBtn, moreBtn] { button.setIdleTint(emphasized ? onAccent : LibraryPalette.subtleText) }
+    timeLabel.textColor = emphasized ? onAccent : selected ? palette.onSelected : palette.muted
+    Study.set(titleLabel, titleText, style.inShelf ? 13.5 : 14, 560, emphasized ? onAccent : selected ? palette.accent : palette.ink)
+    Study.set(metaLineLabel, metaText, 12, 400, emphasized ? onAccent : selected ? palette.onSelected : palette.muted)
+    rowHighlight.palette = palette
     rowHighlight.setState(selected ? .selected : (isHoveredRow ? .hovered : .none), emphasized: emphasized, animated: animated)
   }
 
   override func layout() {
     super.layout()
-    let w = bounds.width
-    let h = bounds.height
-    let m = LibraryTokens.metrics
-    // The right gutter belongs to the overlay scroller; row content never reaches it.
-    let right = w - m.scrollerGutter
-    rowHighlight.frame = NSRect(x: 4, y: 2, width: max(0, right - 4), height: max(0, h - 4))
+    let h = style.height, left = FeedRowStyle.gutter, right = bounds.width - FeedRowStyle.gutter
+    rowHighlight.frame = NSRect(x: left, y: 0, width: max(0, right - left), height: h)
+    // The 14 pt box sits 6 pt inside the row; its click area is wider on every side.
+    checkbox.frame = NSRect(x: left, y: ((h - 26) / 2).rounded(), width: 26, height: 26)
+    let art = NSRect(x: left + 32, y: ((h - style.art.height) / 2).rounded(), width: style.art.width, height: style.art.height)
+    thumbView.frame = art
+    tile.frame = art
 
-    let titleFont = titleLabel.font ?? .systemFont(ofSize: LibraryTokens.type.body)
-    let titleH = ceil(titleFont.ascender - titleFont.descender + titleFont.leading) + 1
-    let metaH: CGFloat = 15
-    let gap: CGFloat = 5
-    let blockH = titleH + gap + metaH
-    let titleY = floor((h - blockH) / 2)
-    let metaY = titleY + titleH + gap
-
-    // On narrow rows move the time down so the title can use the full line.
-    let narrow = right < 390
-    timeLabel.frame = NSRect(x: right - 96, y: narrow ? metaY : floor((h - metaH) / 2), width: 82, height: metaH)
-    timeLabel.isHidden = !actionBar.isHidden
-
-    // Thumbnails and category tiles share one leading column.
-    let leading = NSRect(x: 16, y: floor((h - m.thumbSize.height) / 2), width: m.thumbSize.width, height: m.thumbSize.height)
-    thumbView.frame = leading
-    categoryIcon.frame = leading
-    let contentX = leading.maxX + 12
-
-    // Round 5: 16 pt medium symbols in 28 × 28 pt targets, evenly spaced, centred on the row.
-    let showBar = isSelectedRow || isHoveredRow
-    // Copy and More only; Save and Pin stay in the More menu, so the title keeps room to read.
-    let btn: CGFloat = 28
-    let btnGap: CGFloat = 4
-    let shown = [copyBtn, moreBtn]
-    let barW = btn * CGFloat(shown.count) + btnGap * CGFloat(shown.count - 1)
-    let barX = right - 8 - barW
-    actionBar.frame = NSRect(x: barX, y: floor((h - btn) / 2), width: barW, height: btn)
-    for (i, b) in shown.enumerated() {
-      b.frame = NSRect(x: CGFloat(i) * (btn + btnGap), y: 0, width: btn, height: btn)
-    }
-
-    let textRight = showBar ? barX - 10 : right - 12
-    let metadataRight = showBar ? textRight : timeLabel.frame.minX - 8
-    let titleRight = narrow ? textRight : timeLabel.frame.minX - 8
-    let pinW: CGFloat = isPinnedItem ? 16 : 0
-    titleLabel.frame = NSRect(x: contentX, y: titleY, width: max(40, titleRight - contentX - pinW), height: titleH)
-    pinIcon.isHidden = !isPinnedItem
-    if isPinnedItem {
-      pinIcon.frame = NSRect(x: titleLabel.frame.maxX + 4, y: titleY + floor((titleH - 10) / 2), width: 10, height: 10)
-    }
-
-    var mx = contentX
-    if hasAppIcon {
-      appIconView.frame = NSRect(x: mx, y: metaY + 1, width: 13, height: 13)
-      mx += 18
-    }
-    metaLineLabel.frame = NSRect(x: mx, y: metaY, width: max(32, metadataRight - mx), height: metaH)
+    let textX = art.maxX + style.gap, edge = right - 12
+    let timeW = style.showsDate ? ceil(timeLabel.attributedStringValue.size().width) + 4 : 0
+    timeLabel.isHidden = !style.showsDate
+    Study.place(timeLabel, x: edge - timeW, midY: h / 2, width: timeW)
+    let textW = max(40, edge - textX - (timeW > 0 ? timeW + style.gap : 0))
+    let titleMid = h / 2 - (style.inShelf ? 9 : 10), metaMid = h / 2 + (style.inShelf ? 9.5 : 11)
+    Study.place(titleLabel, x: textX - 2, midY: titleMid, width: textW + 2)
+    let iconW: CGFloat = hasAppIcon ? 21 : 0
+    if hasAppIcon { appIconView.frame = NSRect(x: textX, y: (metaMid - 7.5).rounded(), width: 15, height: 15) }
+    Study.place(metaLineLabel, x: textX + iconW - 2, midY: metaMid, width: max(20, textW - iconW))
   }
 }
 
@@ -3921,7 +4181,7 @@ private final class FeedLoadMoreCellView: NSTableCellView {
     super.layout()
     let bw: CGFloat = 112
     let bh: CGFloat = 28
-    let usable = bounds.width - LibraryTokens.metrics.scrollerGutter
+    let usable = bounds.width
     button.frame = NSRect(x: floor((usable - bw) / 2), y: floor((bounds.height - bh) / 2), width: bw, height: bh)
   }
 }
@@ -3975,6 +4235,18 @@ private final class LibraryRootKeyView: NSView {
 
 @MainActor
 final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
+  var probeFeedTable: NSTableView? { feedTable }
+  var probeCalendar: CalendarPage { calendarPage }
+  var probeSessions: SessionsPage { sessions }
+  var probeInspector: (count: String, canCopy: Bool, save: String, selectAll: String) {
+    (selectedCount.isHidden ? "" : selectedCount.stringValue, copyPreviewBtn.isEnabled, primarySaveBtn.title, selectAllButton.title)
+  }
+  var probeCollections: CollectionsPage { collections }
+  var probeQuickLookOpen: Bool { quickLook != nil }
+  func probeCheckbox(_ row: Int) -> StudyCheckbox? {
+    (feedTable.view(atColumn: 0, row: row, makeIfNecessary: true) as? FeedClipCellView)?.checkbox
+  }
+
   private enum FeedRow {
     case item(ItemSummary)
     case loadMore
@@ -3990,7 +4262,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let sidebarDivider = FlippedLayerView(fill: LibraryPalette.border)
 
   // Sidebar
-  private let brandMark = OrbitBrandMarkView()
+  private let brandMark = StudySaturn(frame: .zero)
   private let brandTitle = NSTextField(labelWithString: "Orbit")
   private let sidebarScroll = NSScrollView()
   private let sidebarDoc = FlippedLayerView()
@@ -4005,19 +4277,47 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let sidebarPointer = PointerTracker()
   private weak var hoveredSidebarRow: SidebarNavButton?
 
-  // Header + floating toast (zero layout shift)
+  // The page beside the sidebar: one toolbar, then the section's own panes.
+  private(set) var study = StudyPalette.current(history: true)
+  private let toolbar = StudyBox()
+  private let toolbarLine = StudyGhostBox()
+  private let toolbarTitle = NSTextField(labelWithString: "")
+  private lazy var backButton = circle(.left, "Back to shelves") { [weak self] in self?.leaveShelf() }
+  private lazy var appearanceButton = circle(.moon, "Dark appearance") { LibraryTheme.toggleAppearance() }
+  private lazy var customizeButton = circle(.edit, "Customize shelf") { OrbitWorkspace.shared.editShelf(OrbitWorkspace.shared.data.current) }
+  private lazy var toolbarAction = StudyButton("", palette: study) { [weak self] in self?.runToolbarAction() }
+
+  // Clipboard and a shelf's detail share this pair of panes.
   private let libraryContainer = FlippedLayerView()
-  /// Over Frosted glass the heading, stats and Export button sit on their own plate (the surface
-  /// layer) so their text doesn't ride on the light window tint. Other designs have no plate.
-  private let headerPlate = FlippedLayerView(fill: LibraryPalette.feedGlass, border: LibraryPalette.border, borderWidth: 1, cornerRadius: LibraryTokens.radii.panel)
   private let headingLabel = NSTextField(labelWithString: "All Clips")
   private let statsLabel = NSTextField(labelWithString: "")
-  // Buttons (the owner's picks, `OrbitButtons.swift`): Copy is the noise button (primary) and the
-  // rest the simple style; Reveal and Change are its stateful variant.
-  private static var buttonPalette: OrbitButton.Palette {
-    LibraryTheme.current.isLight ? .light : .dark
+  private lazy var clearFiltersButton = StudyButton("Clear filters", palette: study) { [weak self] in self?.clearFilters() }
+  private let collections = CollectionsPage()
+  private let pinsQueue = PinsQueuePage()
+  private let sessions = SessionsPage()
+  private let calendarPage = CalendarPage(inNotch: false)
+  private var browsingShelves = false
+  private lazy var exportViewBtn: StudyButton = {
+    let button = StudyButton("", glyph: .save, look: .square, palette: study) { [weak self] in self?.exportView() }
+    button.glyphSide = 16
+    button.toolTip = "Export the text clips in this view to one private .txt file"
+    button.setAccessibilityLabel("Export text clips")
+    return button
+  }()
+
+  private func exportView() {
+    Task { [weak self] in
+      if await self?.model.exportCurrentViewToSecureText() != nil { self?.exportViewBtn.confirm("", spoken: "Exported") }
+    }
   }
-  private let exportViewBtn = OrbitButton(title: "Export .txt", symbol: "square.and.arrow.up", kind: .simple, palette: OrbitLibraryViewController.buttonPalette)
+
+  private func circle(_ glyph: StudyIcon, _ name: String, _ run: @escaping () -> Void) -> StudyButton {
+    let button = StudyButton("", glyph: glyph, look: .circle, palette: study, run: run)
+    button.glyphSide = 15
+    button.toolTip = name
+    button.setAccessibilityLabel(name)
+    return button
+  }
   private let bannerView = ToastView(fill: LibraryPalette.floatingPill, border: LibraryPalette.borderStrong, borderWidth: 1, cornerRadius: LibraryTokens.radii.control + 2)
   private let bannerIcon = NSImageView()
   private let bannerText = NSTextField(labelWithString: "")
@@ -4025,13 +4325,25 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private var isBannerVisible = false
 
   // Left: search + feed
-  private let searchBox = FlippedLayerView(fill: LibraryPalette.inputFill, border: LibraryPalette.border, borderWidth: 1, cornerRadius: LibraryTokens.radii.control)
+  private let historyScopes: [LibraryScope] = [.all, .texts, .images, .pinned]
+  private lazy var historyFilter = StudySegments(["All", "Text", "Images", "Pinned"], palette: study)
+  private let shelfForms: [ClipForm?] = [nil, .image, .text, .file]
+  private lazy var shelfFilter = StudySegments(["All", "Images", "Text", "Files"], palette: study, padding: 13)
+  private let sortIcon = NSImageView()
+  private lazy var sortMenu = StudyPopUp(palette: study)
+  private let footer = StudyBox()
+  private let footerLine = StudyGhostBox()
+  private lazy var selectAllButton = StudyButton("Select all", palette: study) { [weak self] in self?.model.toggleMarkAll() }
+  private lazy var browseButton = StudyButton("Browse clipboard", palette: study) { [weak self] in self?.model.selectScope(.all) }
+  private let footerHint = NSTextField(labelWithString: "")
+  private let searchBox = FlippedLayerView(fill: nil, border: nil, borderWidth: 1, cornerRadius: 10)
+  private let searchKey = StudyGhostBox(radius: 5)
   private let searchIcon = NSImageView()
   private let searchField = NSTextField()
   private let searchHintLabel = NSTextField(labelWithString: "⌘F")
   private let searchClearBtn = OrbitPillButton(title: "", symbol: "xmark.circle.fill", textColor: LibraryPalette.mutedText, fill: .clear, hoverFill: .clear, cornerRadius: LibraryTokens.radii.small, iconSize: 13, horizontalPadding: 0, deferSymbol: true)
   private var isSearchEditing = false
-  private let feedBackdrop = FlippedLayerView(fill: LibraryPalette.feedGlass, border: LibraryPalette.border, borderWidth: 1, cornerRadius: LibraryTokens.radii.panel)
+  private let feedBackdrop = FlippedLayerView()
   private let feedScroll = NSScrollView()
   private let feedTable = LibraryFeedTableView()
   private let feedEmptyView = FlippedLayerView()
@@ -4041,9 +4353,11 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let feedEmptyClearBtn = OrbitPillButton(title: "Clear Search", fontSize: 12, textColor: LibraryPalette.primaryText, fill: LibraryPalette.cardElevated)
 
   // Right: preview card
-  private let previewCard = FlippedLayerView(fill: LibraryTheme.current.previewSurface, border: LibraryPalette.border, borderWidth: 1, cornerRadius: LibraryTokens.radii.panel)
+  private let previewCard = FlippedLayerView()
+  private let previewEdge = StudyGhostBox()
+  private let mediaStage = StudyStage()
   /// The quiet sheet a text preview sits on; sized to the text like Finder sizes a preview.
-  private let previewTextSheet = FlippedLayerView(fill: LibraryPalette.previewFooter, border: LibraryPalette.border, borderWidth: 1, cornerRadius: LibraryTokens.radii.small)
+  private let previewTextSheet = FlippedLayerView(cornerRadius: 8)
   private let previewTextScroll = NSScrollView()
   private let previewTextView = NSTextView(usingTextLayoutManager: false)
   private let previewImageView = ZoomableImageView()
@@ -4061,38 +4375,91 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let previewDetails = FlippedLayerView()
   private let detailsDivider = FlippedLayerView(fill: LibraryPalette.border)
   private let detailsNameLabel = NSTextField(labelWithString: "")
+  /// The source app's icon, or the category's when there is none. Pressing it shows the category.
   private let detailsBadge = CategoryBadgeView()
   private let detailsKindLabel = NSTextField(labelWithString: "")
   private let detailsHeading = NSTextField(labelWithString: "Information")
-  private let detailsMoreBtn = OrbitPillButton(title: "Show More", fontSize: 11.5, weight: .medium, textColor: LibraryPalette.accent, fill: .clear, cornerRadius: LibraryTokens.radii.small, horizontalPadding: 5)
+  private lazy var detailsMoreBtn: StudyButton = {
+    let button = StudyButton("Show More", look: .link, palette: study) { [weak self] in
+      guard let self else { return }
+      self.detailsExpanded.toggle()
+      self.syncPreviewPane()
+      self.detailsRowsScroll.contentView.scroll(to: NSPoint(x: 0, y: self.detailsExpanded ? self.detailsRowsDoc.frame.height : 0))
+    }
+    button.fontWeight = 530
+    button.padding = 4
+    return button
+  }()
+  private let detailsCard = StudyGhostBox(radius: 11)
   private let detailsRowsScroll = NSScrollView()
   private let detailsRowsDoc = FlippedLayerView()
   private var detailRowViews: [PreviewDetailRowView] = []
   private var detailsExpanded = false
   private var detailsRowCount = 0
-  private static let detailRowHeight: CGFloat = 23
+  private var detailRowHeight: CGFloat { model.tool == .shelves ? 31 : 25 }
   private static let collapsedDetailRows = 4
   /// Collapsed rows for the shown clip: four, plus Where / Source URL when it has one.
   private var collapsedRowLimit = 4
-  private let copyPreviewBtn = OrbitButton(
-    title: "Copy", symbol: "doc.on.doc", kind: .noise,
-    palette: OrbitLibraryViewController.buttonPalette
-  )
-  private let plainTextBtn = OrbitButton(title: "Plain Text", kind: .simple, palette: OrbitLibraryViewController.buttonPalette)
-  private let primarySaveBtn = OrbitButton(
-    title: "Save .txt", symbol: "square.and.arrow.down", kind: .simple,
-    palette: OrbitLibraryViewController.buttonPalette
-  )
-  private let saveAsBtn = OrbitButton(title: "Save As…", kind: .simple, palette: OrbitLibraryViewController.buttonPalette)
-  /// Target/action boxes for the `OrbitButton`s, and their short "Copied" / "Saved" title swaps.
-  private var buttonActions: [MenuActionBox] = []
-  private var titleFlashTasks: [ObjectIdentifier: (original: String, task: Task<Void, Never>)] = [:]
-  /// Round 5: the save folder for the selected clip's kind, one line at the top-left of the pane.
+  private lazy var copyPreviewBtn: StudyButton = StudyButton("Copy", glyph: .copy, look: .copy, palette: study) { [weak self] in self?.copyPicked() }
+  private lazy var primarySaveBtn: StudyButton = StudyButton("Save", glyph: .save, palette: study) { [weak self] in self?.savePicked() }
+  private func copyPicked() { model.copyPicked { [weak self] in self?.copyPreviewBtn.confirm("Copied") } }
+  private func savePicked() {
+    Task { [weak self] in
+      if await self?.model.savePicked() != nil { self?.primarySaveBtn.confirm("Saved") }
+    }
+  }
+  private lazy var saveAsBtn = StudyButton("Save As…", palette: study) { [weak self] in
+    guard let self else { return }
+    Task { await self.model.savePicked(choosing: true) }
+  }
+  private lazy var pinButton = square(.pin, "Pin") { [weak self] in
+    guard let self, let item = self.model.selectedItem else { return }
+    self.model.togglePin(item)
+  }
+  private lazy var queueButton = square(.stack, "Add to queue") { [weak self] in
+    guard let id = self?.model.selectedItem?.id.rawValue else { return }
+    OrbitWorkspace.shared.editQueue { queue in
+      if queue.contains(id) { queue.removeAll { $0 == id } } else { queue.append(id) }
+    }
+    self?.syncInspectorTools()
+  }
+  private lazy var lookButton = square(.expand, "Quick Look (Space)") { [weak self] in self?.showQuickLook() }
+  private let actionRule = StudyGhostBox()
+  private let selectedCount = NSTextField(labelWithString: "")
+  private lazy var shelfMenu = StudyPopUp(palette: study)
+  private var targetShelf: UUID?
+  private lazy var addToShelfBtn = StudyButton("Add to shelf", palette: study) { [weak self] in
+    guard let self, let id = self.targetShelf ?? OrbitWorkspace.shared.data.current?.id else { return }
+    self.model.addPicked(to: id)
+  }
+  private lazy var showInClipboardBtn = StudyButton("Show in Clipboard", look: .plain, palette: study) { [weak self] in
+    self?.model.showInClipboard()
+  }
+  private lazy var removeFromShelfBtn = StudyButton("Remove from shelf", look: .danger, palette: study) { [weak self] in
+    self?.model.removePickedFromShelf()
+  }
+  private var quickLook: QuickLookOverlay?
+
+  private func square(_ glyph: StudyIcon, _ name: String, _ run: @escaping () -> Void) -> StudyButton {
+    let button = StudyButton("", glyph: glyph, look: .square, palette: study, run: run)
+    button.glyphSide = 16
+    button.toolTip = name
+    button.setAccessibilityLabel(name)
+    return button
+  }
+
+  /// The save folder for what Save would write, fixed at the top of the pane.
   private let pathBar = FlippedLayerView()
   private let folderIcon = NSImageView()
   private let folderPathLabel = NSTextField(labelWithString: "")
-  private let folderChangeBtn = OrbitButton(title: "Change", kind: .stateful, palette: OrbitLibraryViewController.buttonPalette)
-  private let folderRevealBtn = OrbitButton(title: "Reveal", kind: .stateful, palette: OrbitLibraryViewController.buttonPalette)
+  private lazy var folderChangeBtn = StudyButton("Change", palette: study) { [weak self] in
+    guard let self else { return }
+    _ = self.model.chooseFolder(isImages: self.model.savesToImageFolder)
+  }
+  private lazy var folderRevealBtn = StudyButton("Reveal", palette: study) { [weak self] in
+    guard let self else { return }
+    self.model.revealInFinder(self.model.saveFolder)
+  }
 
   // Empty preview
   private let previewEmptyView = FlippedLayerView()
@@ -4111,7 +4478,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let heading, stats, button, search, preview: NSRect
   }
   var headerLayout: HeaderLayout {
-    HeaderLayout(plate: headerPlate.isHidden ? nil : headerPlate.frame, heading: headingLabel.frame,
+    HeaderLayout(plate: nil, heading: headingLabel.frame,
                  stats: statsLabel.frame, button: exportViewBtn.frame, search: searchBox.frame, preview: previewCard.frame)
   }
   var previewGeometry: (content: NSRect, details: NSRect, textWidth: CGFloat, textScrollWidth: CGFloat) {
@@ -4120,8 +4487,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
   var previewPathBarGeometry: (bar: NSRect, parts: [NSRect], actionsMaxY: CGFloat) {
     let parts = [folderIcon, folderPathLabel, folderRevealBtn, folderChangeBtn].map { pathBar.convert($0.frame, to: previewCard) }
-    let actions = [copyPreviewBtn, plainTextBtn, primarySaveBtn, saveAsBtn].filter { !$0.isHidden }
-    let actionsMaxY = actions.map { previewDetails.convert($0.frame, to: previewCard).maxY }.max() ?? 0
+    let actionsMaxY = [copyPreviewBtn, primarySaveBtn, saveAsBtn].map(\.frame.maxY).max() ?? 0
     return (pathBar.isHidden ? .zero : pathBar.frame, parts, actionsMaxY)
   }
   /// The path bar's visible boxes in the preview card's coordinates (round 7): the icon's glyph
@@ -4145,6 +4511,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
   /// The details header (round 6): the title, the app + category badge and Show More, in the
   /// preview card's coordinates.
+  var probeInspectorParts: [(name: String, frame: NSRect)] {
+    let parts: [(String, NSView)] = [
+      ("path bar", pathBar), ("stage", mediaStage), ("name", detailsNameLabel), ("kind", detailsKindLabel), ("badge", detailsBadge),
+      ("Information", detailsHeading), ("Show More", detailsMoreBtn), ("rows", detailsRowsScroll), ("shelf menu", shelfMenu), ("Add to shelf", addToShelfBtn),
+      ("pin", pinButton), ("queue", queueButton), ("look", lookButton), ("Copy", copyPreviewBtn), ("Save", primarySaveBtn), ("Save As", saveAsBtn)]
+    return parts.filter { !$0.1.isHiddenOrHasHiddenAncestor }.map { ($0.0, $0.1.convert($0.1.bounds, to: previewCard)) }
+  }
   var previewHeaderGeometry: (title: NSRect, badge: NSRect, more: NSRect) {
     let convert = { (v: NSView) in self.previewDetails.convert(v.frame, to: self.previewCard) }
     return (convert(detailsNameLabel), detailsBadge.isHidden ? .zero : convert(detailsBadge), convert(detailsMoreBtn))
@@ -4199,10 +4572,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     feedRows.firstIndex { if case .item(let item) = $0 { return item.id == id } else { return false } }
   }
 
+  private var rowStyle = FeedRowStyle()
   private var feedRows: [FeedRow] = []
   private var hoveredRowIndex: Int?
   private var lastPreviewItemID: ItemID?
   private var lastPreviewFromHover = false
+  private var textStyleKey: [Bool] = []
+  private var liveCounts: [Int] = []
   /// A click or key chose the previewed clip: hover leaves it alone until the pointer leaves the
   /// feed and comes back.
   private var selectionLockedByClick = false
@@ -4233,7 +4609,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   override func loadView() {
     let root = LibraryRootKeyView(frame: NSRect(origin: .zero, size: initialSize))
     root.onCommandFind = { [weak self] in
-      guard let self, self.model.activeSection == .library else { return }
+      guard let self else { return }
+      guard !self.searchBox.isHidden, !self.toolbar.isHidden else { return }
       self.view.window?.makeFirstResponder(self.searchField)
     }
     root.onCommandSettings = { [weak self] in
@@ -4258,6 +4635,19 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     setupSidebar()
     setupLibraryWorkspace()
+    for page in [calendarPage, collections, pinsQueue, sessions] as [NSView] { page.isHidden = true; workspace.addSubview(page) }
+    workspace.addSubview(toolbar)
+    workspace.addSubview(bannerView)
+    collections.store = model.storeForIdleRelease
+    collections.onOpen = { [weak self] shelf, item in self?.openShelf(shelf, focusing: item) }
+    collections.onFloat = { shelf in OrbitWorkspace.shared.floatShelf?(shelf, NSEvent.mouseLocation) }
+    pinsQueue.model = model
+    pinsQueue.onBrowse = { [weak self] in self?.model.selectScope(.all) }
+    pinsQueue.onLook = { [weak self] item in self?.showQuickLook(item) }
+    sessions.onActivity = { [weak self] in self?.model.selectSection(.tool(.activity)) }
+    sessions.onFilter = { [weak self] in self?.syncToolbar(); self?.layoutAll() }
+    sessions.onSearch = { [weak self] _ in self?.syncToolbar() }
+    OrbitWorkspace.shared.onLibraryChange = { [weak self] activity in self?.workspaceChanged(activity: activity) }
 
     model.onChange = { [weak self] kind in
       self?.handleModelChange(kind)
@@ -4354,7 +4744,6 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   private func setupSidebar() {
     sidebarView.addSubview(brandMark)
-    brandTitle.attributedStringValue = OrbitMotion.headingAttributed("Orbit", size: 21, weight: .bold)
     sidebarView.addSubview(brandTitle)
 
     // No scroller at all in the sidebar; trackpad and wheel scrolling still work.
@@ -4401,67 +4790,61 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     updateSidebarHover(atWindowPoint: tracking ? pointerInWindow() : nil, animated: false)
   }
 
+
+
   private func setupLibraryWorkspace() {
     workspace.addSubview(libraryContainer)
-
-    headerPlate.isHidden = !theme.isGlass
-    libraryContainer.addSubview(headerPlate)
-
-    // Single-line mode places the baseline by this font, not the attributed string's: without it
-    // the title is drawn about 10 pt above its frame.
-    headingLabel.font = .systemFont(ofSize: LibraryTokens.type.title, weight: .semibold)
+    for v in [backButton, searchBox, toolbarTitle, appearanceButton, customizeButton, toolbarAction, toolbarLine] as [NSView] {
+      toolbar.addSubview(v)
+    }
     headingLabel.usesSingleLineMode = true
     headingLabel.lineBreakMode = .byTruncatingTail
-    libraryContainer.addSubview(headingLabel)
-
-    statsLabel.font = .monospacedDigitSystemFont(ofSize: LibraryTokens.type.meta + 1, weight: .regular)
-    statsLabel.textColor = LibraryPalette.subtleText
     statsLabel.usesSingleLineMode = true
-    libraryContainer.addSubview(statsLabel)
-
-    exportViewBtn.toolTip = "Export the text clips in this view to one private .txt file"
-    reserveWidth(exportViewBtn, for: ["Exported"])
-    onPress(exportViewBtn) { [weak self] in
+    statsLabel.lineBreakMode = .byTruncatingTail
+    historyFilter.setAccessibilityLabel("Clipboard filter")
+    historyFilter.onPick = { [weak self] i in
       guard let self else { return }
-      Task {
-        if await self.model.exportCurrentViewToSecureText() != nil {
-          self.flashTitle(self.exportViewBtn, "Exported")
-        }
-      }
+      self.model.selectScope(self.historyScopes[i])
     }
-    libraryContainer.addSubview(exportViewBtn)
+    shelfFilter.setAccessibilityLabel("Shelf filter")
+    shelfFilter.onPick = { [weak self] i in
+      guard let self else { return }
+      self.model.shelfForm = self.shelfForms[i]
+    }
+    sortIcon.image = StudyIcon.sort.image(15)
+    sortMenu.showsFill = false
+    sortMenu.fontSize = 12
+    sortMenu.setAccessibilityLabel("Sort clips by")
+    sortMenu.setChoices(ClipOrder.allCases.map(\.rawValue), selected: ClipOrder.allCases.firstIndex(of: model.clipOrder) ?? 0)
+    sortMenu.onPick = { [weak self] i in
+      self?.model.clipOrder = ClipOrder.allCases[i]
+      self?.layoutAll()
+    }
+    for v in [headingLabel, statsLabel, clearFiltersButton, exportViewBtn, historyFilter, shelfFilter, sortIcon, sortMenu] as [NSView] {
+      libraryContainer.addSubview(v)
+    }
+    for v in [footerLine, selectAllButton, footerHint, browseButton] as [NSView] { footer.addSubview(v) }
 
-    // Search: one quiet field, focus shown by an accent border and soft glow.
-    searchIcon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)
-    searchIcon.contentTintColor = LibraryPalette.mutedText
-    searchIcon.imageScaling = .scaleProportionallyDown
-    searchField.placeholderAttributedString = NSAttributedString(string: "Search clips", attributes: [
-      .foregroundColor: LibraryPalette.mutedText,
-      .font: NSFont.systemFont(ofSize: LibraryTokens.type.body),
-    ])
-    searchField.setAccessibilityLabel("Search clips")
+    // Search: one quiet field, focus shown by an accent ring.
+    searchIcon.image = StudyIcon.search.image(16)
+    searchIcon.imageScaling = .scaleNone
     searchField.isBordered = false
     searchField.drawsBackground = false
     searchField.focusRingType = .none
-    searchField.font = .systemFont(ofSize: LibraryTokens.type.body)
-    searchField.textColor = LibraryPalette.primaryText
+    searchField.font = .study(13)
     searchField.delegate = self
-    searchHintLabel.font = .systemFont(ofSize: LibraryTokens.type.meta, weight: .regular)
-    searchHintLabel.textColor = LibraryPalette.mutedText
-    searchHintLabel.alignment = .right
+    searchHintLabel.alignment = .center
     searchClearBtn.toolTip = "Clear search"
     searchClearBtn.isHidden = true
     searchClearBtn.onPress = { [weak self] in self?.clearSearch() }
-    searchBox.layer?.shadowColor = LibraryPalette.accent.cgColor
     searchBox.layer?.shadowOffset = .zero
-    searchBox.layer?.shadowRadius = 4
+    searchBox.layer?.shadowRadius = 0
     searchBox.layer?.shadowOpacity = 0
+    searchBox.addSubview(searchKey)
     searchBox.addSubview(searchIcon)
     searchBox.addSubview(searchField)
     searchBox.addSubview(searchHintLabel)
     searchBox.addSubview(searchClearBtn)
-    libraryContainer.addSubview(searchBox)
-
     // Feed table
     let col = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("feed"))
     col.resizingMask = .autoresizingMask
@@ -4473,6 +4856,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     feedTable.intercellSpacing = .zero
     feedTable.focusRingType = .none
     feedTable.setAccessibilityLabel("Clips")
+    feedTable.setDraggingSourceOperationMask(.copy, forLocal: true)
     feedTable.dataSource = self
     feedTable.delegate = self
     feedTable.target = self
@@ -4481,12 +4865,20 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     feedTable.onContextMenuForRow = { [weak self] row in self?.contextMenu(forRow: row) }
     feedTable.onArrowStep = { [weak self] delta in self?.stepSelectionByKeyboard(delta) }
     feedTable.onCopySelected = { [weak self] in
-      guard let self, let item = self.model.selectedItem else { return }
-      self.model.copy(item)
+      self?.model.copyPicked()
     }
-    feedTable.onDeleteSelected = { [weak self] in
+    feedTable.onDeleteSelected = { [weak self] in self?.model.deletePicked() }
+    feedTable.onQuickLook = { [weak self] in self?.showQuickLook() }
+    feedTable.onMarkAll = { [weak self] in self?.model.toggleMarkAll() }
+    feedTable.onShowMenu = { [weak self] in
+      guard let self, let id = self.model.selectedID, let row = self.probeRow(of: id) else { return }
+      self.feedTable.scrollRowToVisible(row)
+      let cell = self.feedTable.view(atColumn: 0, row: row, makeIfNecessary: true) as? FeedClipCellView
+      if let cell { cell.onMoreMenu?(cell) }
+    }
+    feedTable.onToggleMark = { [weak self] in
       guard let self, let item = self.model.selectedItem else { return }
-      self.model.delete(item)
+      self.model.toggleMark(item)
     }
 
     libraryContainer.addSubview(feedBackdrop)
@@ -4496,8 +4888,11 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     feedScroll.autohidesScrollers = true
     feedScroll.borderType = .noBorder
     feedScroll.documentView = feedTable
+    feedScroll.automaticallyAdjustsContentInsets = false
+    feedScroll.contentInsets = NSEdgeInsets(top: 3, left: 0, bottom: 12, right: 0)
     LibraryTokens.styleOverlayScroller(feedScroll)
     feedBackdrop.addSubview(feedScroll)
+    libraryContainer.addSubview(footer)
 
     feedEmptyView.isHidden = true
     feedEmptyMark.alphaValue = 0.45
@@ -4544,6 +4939,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     previewTextView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
     previewTextView.layoutManager?.allowsNonContiguousLayout = false
     previewTextScroll.documentView = previewTextView
+    mediaStage.onClick = { [weak self] in self?.showQuickLook() }
+    previewCard.addSubview(mediaStage)
     previewCard.addSubview(pathBar)
     previewCard.addSubview(previewTextSheet)
     previewCard.addSubview(previewTextScroll)
@@ -4567,12 +4964,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     previewCard.addSubview(detailsDivider)
     previewCard.addSubview(previewDetails)
-    detailsNameLabel.font = .systemFont(ofSize: LibraryTokens.type.body + 1, weight: .semibold)
-    detailsNameLabel.textColor = LibraryPalette.primaryText
-    detailsKindLabel.font = .systemFont(ofSize: LibraryTokens.type.meta + 0.5)
-    detailsKindLabel.textColor = LibraryPalette.subtleText
-    detailsHeading.font = .systemFont(ofSize: LibraryTokens.type.meta + 0.5, weight: .semibold)
-    detailsHeading.textColor = LibraryPalette.primaryText
+    previewDetails.addSubview(detailsCard)
     for label in [detailsNameLabel, detailsKindLabel, detailsHeading] {
       label.usesSingleLineMode = true
       label.lineBreakMode = .byTruncatingTail
@@ -4580,11 +4972,6 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     detailsHeading.setAccessibilityRole(.staticText)
     previewDetails.addSubview(detailsBadge)
-    detailsMoreBtn.onPress = { [weak self] in
-      guard let self else { return }
-      self.detailsExpanded.toggle()
-      self.syncPreviewPane()
-    }
     previewDetails.addSubview(detailsMoreBtn)
     // Same issue-220 rules as the text preview: overlay scroller, never auto-hiding.
     detailsRowsScroll.drawsBackground = false
@@ -4596,74 +4983,29 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     detailsRowsScroll.documentView = detailsRowsDoc
     previewDetails.addSubview(detailsRowsScroll)
 
-    copyPreviewBtn.toolTip = "Copy to the clipboard (Return)"
-    onPress(copyPreviewBtn) { [weak self] in
-      guard let self, let item = self.model.selectedItem else { return }
-      self.model.copy(item) { [weak self] in self.map { $0.flashTitle($0.copyPreviewBtn, "Copied") } }
+    shelfMenu.setAccessibilityLabel("Destination shelf")
+    shelfMenu.onPick = { [weak self] i in
+      let shelves = OrbitWorkspace.shared.data.shelves
+      if shelves.indices.contains(i) { self?.targetShelf = shelves[i].id }
     }
-    plainTextBtn.toolTip = "Copy without formatting"
-    onPress(plainTextBtn) { [weak self] in
-      guard let self, let item = self.model.selectedItem else { return }
-      self.model.copy(item, plainText: true) { [weak self] in self.map { $0.flashTitle($0.plainTextBtn, "Copied") } }
-    }
-    onPress(primarySaveBtn) { [weak self] in
-      guard let self, let item = self.model.selectedItem else { return }
-      Task {
-        let saved: URL? = item.panel == .images
-          ? await self.model.saveImageToFolder(item)
-          : await self.model.saveTextToSecureFolder(item)
-        if saved != nil {
-          self.flashTitle(self.primarySaveBtn, "Saved")
-        }
-      }
-    }
+    showInClipboardBtn.padding = 2
+    removeFromShelfBtn.padding = 2
+    for v in [shelfMenu, addToShelfBtn, showInClipboardBtn, removeFromShelfBtn] as [NSView] { previewDetails.addSubview(v) }
+    copyPreviewBtn.fontSize = 13
     saveAsBtn.toolTip = "Choose where to save it"
-    onPress(saveAsBtn) { [weak self] in
-      guard let self, let item = self.model.selectedItem else { return }
-      if item.panel == .images { self.model.saveImageAs(item) } else { self.model.saveTextAs(item) }
-    }
-    // Widths fixed for every title a button shows, so a title swap never moves the row.
-    reserveWidth(copyPreviewBtn, for: ["Copied"])
-    reserveWidth(plainTextBtn, for: ["Copied"])
-    reserveWidth(primarySaveBtn, for: ["Save Image", "Saved"])
-    for b in [copyPreviewBtn, primarySaveBtn, plainTextBtn, saveAsBtn] {
-      previewDetails.addSubview(b)
+    selectedCount.alignment = .center
+    for v in [selectedCount, pinButton, queueButton, lookButton, actionRule, copyPreviewBtn, primarySaveBtn, saveAsBtn] as [NSView] {
+      previewCard.addSubview(v)
     }
 
-    folderIcon.imageScaling = .scaleProportionallyDown
-    folderIcon.contentTintColor = LibraryPalette.mutedText
-    folderPathLabel.font = .monospacedSystemFont(ofSize: LibraryTokens.type.meta - 0.5, weight: .regular)
-    folderPathLabel.textColor = LibraryPalette.mutedText
+    folderIcon.image = StudyIcon.folder.image(16)
+    folderIcon.imageScaling = .scaleNone
     folderPathLabel.usesSingleLineMode = true
     folderPathLabel.lineBreakMode = .byTruncatingMiddle
     folderChangeBtn.toolTip = "Choose the folder this kind of clip saves to"
-    // Stateful: the spinner runs while the folder chooser is open; the check shows only when a
-    // folder was picked (cancel shows nothing).
-    onPress(folderChangeBtn) { [weak self] in
-      guard let self else { return }
-      let isImages = self.model.selectedItem?.panel == .images
-      self.folderChangeBtn.run { [weak self] in
-        // Let the spinner's first frame commit before the modal chooser takes the run loop.
-        try? await Task.sleep(for: .milliseconds(60))
-        guard let self else { return false }
-        return self.model.chooseFolder(isImages: isImages)
-      }
-    }
     folderRevealBtn.toolTip = "Show the folder in Finder"
-    onPress(folderRevealBtn) { [weak self] in
-      guard let self else { return }
-      let isImages = self.model.selectedItem?.panel == .images
-      let url = isImages
-        ? self.model.settings.resolvedImageExportDirectory
-        : ClipboardExporter.ownedSecureDirectory(for: self.model.settings.resolvedSecureTextExportDirectory)
-      self.folderRevealBtn.run { [weak self] in
-        self?.model.revealInFinder(url)
-        return self != nil
-      }
-    }
-    // The path bar is compact: no 120 pt stateful minimum.
-    for b in [folderRevealBtn, folderChangeBtn] { b.minWidth = 0 }
     for v in [folderIcon, folderPathLabel, folderRevealBtn, folderChangeBtn] as [NSView] { pathBar.addSubview(v) }
+    previewCard.addSubview(previewEdge)
 
     previewEmptyMark.alphaValue = 0.45
     previewEmptyTitle.font = .systemFont(ofSize: LibraryTokens.type.body + 1, weight: .semibold)
@@ -4700,7 +5042,59 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     bannerView.addSubview(bannerText)
     bannerView.addSubview(bannerRevealBtn)
     bannerView.revealButton = bannerRevealBtn
-    libraryContainer.addSubview(bannerView)
+    applyStudy()
+  }
+
+  /// Colours every part that outlives a section change. At night Clipboard is neutral and the
+  /// other sections are navy, so moving between them recolours the same views.
+  private func applyStudy() {
+    let history = model.activeSection == .library || model.activeSection == .settings
+    study = .current(history: history)
+    let p = study
+    (backdrop as? ClassicBackdropView)?.isHistory = history
+    for box in [workspace, libraryContainer] { box.fillColor = nil }
+    workspace.fillColor = model.activeSection == .settings && !theme.isGlass ? nil : p.page
+    previewCard.fillColor = p.panel
+    sidebarDivider.fillColor = p.sep
+    searchBox.fillColor = p.surface
+    previewTextSheet.fillColor = p.paper
+    for box in [workspace, libraryContainer, previewCard, sidebarDivider, previewTextSheet] { box.applyLayerStyle() }
+    for line in [toolbarLine, footerLine, previewEdge, actionRule] { line.fill = p.sep }
+    searchKey.fill = p.paper
+    searchKey.stroke = p.sep
+    detailsCard.fill = p.paper
+    detailsCard.stroke = p.sep
+    detailsDivider.fillColor = p.sep
+    detailsDivider.applyLayerStyle()
+    sidebarFooterDivider.fillColor = p.sep
+    sidebarFooterDivider.applyLayerStyle()
+    for b in [backButton, appearanceButton, customizeButton, toolbarAction, clearFiltersButton, exportViewBtn, selectAllButton, browseButton,
+              detailsMoreBtn, copyPreviewBtn, primarySaveBtn, saveAsBtn, pinButton, queueButton, lookButton, addToShelfBtn,
+              showInClipboardBtn, removeFromShelfBtn, folderChangeBtn, folderRevealBtn] { b.palette = p }
+    showInClipboardBtn.textColor = p.ink
+    historyFilter.palette = p
+    shelfFilter.palette = p
+    sortMenu.palette = p
+    shelfMenu.palette = p
+    sortIcon.contentTintColor = p.muted
+    searchIcon.contentTintColor = p.dim
+    folderIcon.contentTintColor = p.dim
+    searchField.textColor = p.ink
+    Study.set(searchHintLabel, "⌘F", 12, 400, p.dim)
+    Study.set(footerHint, "Space for Quick Look", 12, 400, p.muted)
+    Study.set(toolbarTitle, "Orbit Library", 14, 600, p.ink)
+    appearanceButton.glyph = p.isLight ? .moon : .sun
+    appearanceButton.toolTip = p.isLight ? "Dark appearance" : "Light appearance"
+    appearanceButton.setAccessibilityLabel(appearanceButton.toolTip)
+    mediaStage.palette = p
+    mediaStage.isFlat = model.tool != .shelves
+    Study.set(brandTitle, "Orbit", 22, 670, p.ink, kern: -0.9)
+    previewTextView.insertionPointColor = p.accent
+    collections.palette = p
+    pinsQueue.palette = p
+    sessions.palette = p
+    calendarPage.palette = p
+    updateSearchChrome()
   }
 
   override func viewDidLayout() {
@@ -4709,49 +5103,167 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     layoutAll()
   }
 
-  private func onPress(_ button: OrbitButton, _ block: @escaping () -> Void) {
-    let box = MenuActionBox(block)
-    buttonActions.append(box)
-    button.target = box
-    button.action = #selector(MenuActionBox.invoke)
+  // MARK: Toolbar and shelves
+
+  private var searchesPage: Bool { browsingShelves }
+
+  private func syncToolbar() {
+    let history = model.activeSection == .library, detail = model.tool == .shelves && !browsingShelves
+    let activity = model.tool == .activity, agents = model.tool == .agents
+    toolbar.isHidden = model.activeSection == .settings
+    backButton.isHidden = !detail
+    customizeButton.isHidden = !detail
+    let searches = history || detail || browsingShelves || activity
+    searchBox.isHidden = !searches
+    toolbarTitle.isHidden = searches
+    toolbarAction.isHidden = !searches && !agents
+    let name = history ? "Search clipboard" : detail ? "Search this shelf" : activity ? "Search activity" : "Search shelves and items"
+    searchField.placeholderAttributedString = NSAttributedString(string: name, attributes: [
+      .foregroundColor: study.muted, .font: NSFont.study(13), .kern: -0.16])
+    searchField.setAccessibilityLabel(history ? "Search clips" : name)
+    let wanted = browsingShelves ? collections.query : activity ? sessions.query : model.query
+    if searchField.stringValue != wanted { searchField.stringValue = wanted; updateSearchChrome() }
+    let creates = browsingShelves || activity || agents
+    toolbarAction.look = creates ? .primary : .pill
+    toolbarAction.glyph = creates ? .plus : detail ? .pop : nil
+    toolbarAction.title = browsingShelves ? "New shelf" : activity ? "New watch" : agents ? "New session" : detail ? "Float shelf" : "Open in notch"
+    toolbarAction.isEnabled = !history || OrbitWorkspace.shared.openClipboard != nil || LibraryWindow.benchOffscreen
   }
 
-  /// Sizes a button for the widest of its titles, so swapping titles never changes the layout.
-  private func reserveWidth(_ button: OrbitButton, for titles: [String]) {
-    let original = button.title
-    var width = button.intrinsicContentSize.width
-    for title in titles {
-      button.title = title
-      width = max(width, button.intrinsicContentSize.width)
-    }
-    button.title = original
-    button.minWidth = width
+  private func runToolbarAction() {
+    let hub = OrbitWorkspace.shared
+    if model.tool == .activity || model.tool == .agents {
+      sessions.startMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: toolbarAction.bounds.height + 4), in: toolbarAction)
+    } else if model.activeSection == .library { hub.openClipboard?() }
+    else if browsingShelves { hub.editShelf(in: model.shelfGroup) }
+    else if let shelf = hub.data.current { hub.floatShelf?(shelf, NSEvent.mouseLocation) }
   }
 
-  /// Shows a short confirmation title ("Copied", "Saved") for 1.15 s, then the button's own.
-  private func flashTitle(_ button: OrbitButton, _ title: String) {
-    let key = ObjectIdentifier(button)
-    // A flash during a flash keeps the button's own title to restore, never the flash title.
-    let restore = titleFlashTasks[key]?.original ?? button.title
-    titleFlashTasks[key]?.task.cancel()
-    button.title = title
-    NSAccessibility.post(element: button, notification: .announcementRequested, userInfo: [
-      .announcement: title,
-      .priority: NSAccessibilityPriorityLevel.medium.rawValue,
-    ])
-    let task = Task { [weak self, weak button] in
-      try? await Task.sleep(for: .milliseconds(1_150))
-      guard !Task.isCancelled, let self, let button else { return }
-      self.titleFlashTasks[key] = nil
-      button.title = restore
-      if button === self.primarySaveBtn { self.syncPreviewPane() }
+  /// Opens a shelf from the grid, on one of its items when that item's row was chosen.
+  private func openShelf(_ id: UUID, focusing item: ItemID?) {
+    model.focusWanted = item
+    model.openShelf(id)
+    showShelfGrid(false)
+    rebuildSidebar(animatedPill: true)
+  }
+
+  /// Back returns to the grid as it was: same collection, search, filter and scroll position.
+  private func leaveShelf() {
+    showShelfGrid(true)
+    rebuildSidebar(animatedPill: true)
+  }
+
+  private func clearFilters() {
+    searchField.stringValue = ""
+    updateSearchChrome()
+    if !model.query.isEmpty { model.updateQuery("") }
+    if model.scope != .all { model.selectScope(.all) }
+  }
+
+  private func workspaceChanged(activity: Bool) {
+    guard !activity else {
+      sessions.refresh()
+      syncLiveCounts()
+      return
     }
-    titleFlashTasks[key] = (restore, task)
+    syncInspectorTools()
+    refreshWorkspace()
+    if model.tool == nil || model.tool == .shelves || model.tool == .queue { rebuildSidebar(animatedPill: false) }
+  }
+
+  /// Session ticks change only the sidebar's counts; the rows themselves stay under the pointer.
+  private func syncLiveCounts() {
+    let now = OrbitWorkspace.shared.data.sessions
+    let counts = [now.filter { $0.state == .running }.count, now.filter { $0.agent != nil && $0.state == .attention }.count]
+    guard counts != liveCounts else { return }
+    liveCounts = counts
+    rebuildSidebar(animatedPill: false)
+  }
+
+  /// Brings the clip another page asked for into view, loading further pages until it appears.
+  private func followFocus() {
+    guard let wanted = model.focusWanted, !model.isLoadingPage else { return }
+    if let row = probeRow(of: wanted), let item = model.items.first(where: { $0.id == wanted }) {
+      model.focusWanted = nil
+      lockSelection()
+      lastPreviewFromHover = false
+      model.selectItem(item)
+      feedTable.scrollRowToVisible(row)
+    } else if model.hasMorePages, model.items.count < 5_000 { model.loadMore() }
+    else { model.focusWanted = nil }
+  }
+
+  func showQuickLook(_ item: ItemSummary? = nil) {
+    guard quickLook == nil, let item = item ?? model.selectedItem else { return }
+    let overlay = QuickLookOverlay(item: item, store: model.storeForIdleRelease, palette: study, hint: model.selectedID == item.id ? model.selectedImagePreview : nil)
+    let returnFocus = view.window?.firstResponder
+    overlay.onClose = { [weak self, weak overlay, weak returnFocus] in
+      overlay?.removeFromSuperview()
+      self?.quickLook = nil
+      if let returnFocus { self?.view.window?.makeFirstResponder(returnFocus) }
+    }
+    overlay.frame = view.bounds
+    overlay.autoresizingMask = [.width, .height]
+    view.addSubview(overlay)
+    quickLook = overlay
+    view.window?.makeFirstResponder(overlay)
+  }
+
+  // MARK: Checked clips
+
+  private func syncMarks() {
+    feedTable.enumerateAvailableRowViews { rowView, row in
+      guard self.feedRows.indices.contains(row), case .item(let item) = self.feedRows[row],
+            let cell = rowView.view(atColumn: 0) as? FeedClipCellView else { return }
+      cell.setChecked(self.model.marks.contains(item.id))
+    }
+    syncInspectorTools()
+    layoutFooter()
+    layoutPreviewCard()
+  }
+
+  /// Everything whose state depends on what the actions would act on.
+  private func syncInspectorTools() {
+    let picked = model.picked, forms = picked.map(\.form), kind = ClipSaveKind(forms), hub = OrbitWorkspace.shared
+    selectAllButton.title = model.allMarked ? "Deselect all" : "Select all"
+    selectAllButton.isHidden = model.items.isEmpty
+    let n = model.marks.count
+    selectedCount.isHidden = n == 0
+    Study.set(selectedCount, "\(n.formatted(.number)) selected", 12, 400, study.muted)
+    copyPreviewBtn.isEnabled = ClipSaveKind.canCopy(forms)
+    copyPreviewBtn.toolTip = copyPreviewBtn.isEnabled ? "Copy to the clipboard (Return)" : "Copy takes one image or any number of texts"
+    primarySaveBtn.title = "Save " + kind.label
+    primarySaveBtn.toolTip = kind == .archive ? "Save \(n) clips to one archive" : "Save to the folder above"
+    let item = model.selectedItem
+    pinButton.isOn = item?.isPinned == true
+    pinButton.glyphFilled = pinButton.isOn
+    pinButton.onInk = .study(0xC17B08)
+    pinButton.onFill = .study(0xFFA914, 0x19)
+    pinButton.toolTip = pinButton.isOn ? "Unpin" : "Pin"
+    pinButton.setAccessibilityLabel(pinButton.toolTip)
+    queueButton.isOn = item.map { hub.data.queue.contains($0.id.rawValue) } ?? false
+    queueButton.toolTip = queueButton.isOn ? "Remove from queue" : "Add to queue"
+    queueButton.setAccessibilityLabel(queueButton.toolTip)
+    let shelves = hub.data.shelves, target = targetShelf ?? hub.data.current?.id
+    shelfMenu.setChoices(shelves.map(\.label), selected: shelves.firstIndex { $0.id == target } ?? 0)
+    let folder = model.saveFolder
+    Study.set(folderPathLabel, (folder.path as NSString).abbreviatingWithTildeInPath, 12, 550, study.dim, kern: 0)
+    folderPathLabel.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+    folderPathLabel.attributedStringValue = NSAttributedString(string: folderPathLabel.stringValue, attributes: [
+      .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .medium), .foregroundColor: study.dim, .paragraphStyle: {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingMiddle
+        return style
+      }()])
+    folderPathLabel.toolTip = folder.path
+    folderPathLabel.setAccessibilityLabel((model.savesToImageFolder ? "Images save to " : "Texts and files save to ") + folderPathLabel.stringValue)
   }
 
   private func handleModelChange(_ kind: LibraryViewModel.ChangeKind) {
     switch kind {
+    case .marks: syncMarks()
     case .layout:
+      applyStudy()
       syncSectionVisibility()
       rebuildSidebar(animatedPill: true)
       layoutAll()
@@ -4764,6 +5276,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     case .feed:
       rebuildFeedRows()
       syncHeaderStats()
+      syncInspectorTools()
+      layoutFooter()
+      if model.tool == .queue { pinsQueue.syncQueue() }
+      followFocus()
     case .feedAppMetadata:
       rebuildFeedRows(forceReload: true)
       syncHeaderStats()
@@ -4773,6 +5289,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       }
     case .feedAppended(let addedCount):
       appendFeedRows(addedCount: addedCount)
+      syncInspectorTools()
+      followFocus()
     case .loadMoreState:
       updateLoadMoreCellState()
     case .preview:
@@ -4797,6 +5315,26 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     layoutAll()
   }
 
+  private func showShelfGrid(_ show: Bool) {
+    browsingShelves = show
+    libraryContainer.isHidden = show
+    collections.isHidden = !show
+    if show { collections.reload(group: model.shelfGroup) } else { collections.pause() }
+    syncToolbar()
+    layoutAll()
+    OrbitMotion.animateEntrance((show ? collections : libraryContainer).layer, fromOpacity: 0.35, duration: 0.15, timing: OrbitMotion.easeOut)
+  }
+
+  private func refreshWorkspace() {
+    guard let page = model.tool else { return }
+    if browsingShelves { collections.reload(group: model.shelfGroup); return }
+    if page == .queue { pinsQueue.reload() }
+    if model.workspaceIDs != nil {
+      model.loadFirstPage(keepingLoadedCount: true)
+      syncHeaderStats()
+    }
+  }
+
   /// What was being typed on the Settings page, while that page is shown.
   func takeSettingsEntry() -> OrbitSettingsViewController.EntryState? {
     model.activeSection == .settings ? settingsVC?.takeEntryState(textFocusOnly: true) : nil
@@ -4808,9 +5346,21 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
 
   private func syncSectionVisibility() {
+    let page = model.tool, history = model.activeSection == .library
+    browsingShelves = page == .shelves
+    calendarPage.isHidden = page != .calendar
+    if page == .activity || page == .agents { sessions.show(agents: page == .agents) } else { sessions.stop() }
+    collections.isHidden = !browsingShelves
+    if browsingShelves { collections.reload(group: model.shelfGroup) } else { collections.stop() }
+    pinsQueue.isHidden = page != .queue
+    if page == .queue { pinsQueue.reload() } else { pinsQueue.stop() }
+    historyFilter.isHidden = !history
+    sortMenu.isHidden = !history
+    sortIcon.isHidden = !history
+    syncToolbar()
     let showingSettings = model.activeSection == .settings
-    let wasShowingSettings = libraryContainer.isHidden
-    libraryContainer.isHidden = showingSettings
+    let wasShowingSettings = settingsVC?.view.isHidden == false
+    libraryContainer.isHidden = !history
     if showingSettings {
       if settingsVC == nil {
         let vc = OrbitSettingsViewController(settings: model.settings) { [weak self] url in
@@ -4835,50 +5385,61 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
 
   private func currentSidebarWidth(for totalWidth: CGFloat) -> CGFloat {
-    totalWidth < 1040 ? 208 : 232
+    totalWidth >= 980 ? 222 : totalWidth >= 874 ? 188 : 166
   }
 
   private func rebuildSidebar(animatedPill: Bool, animatedSections: Bool = false) {
-    let previousFrames = Dictionary(uniqueKeysWithValues: sidebarRows.compactMap { row in
+    let previousFrames = Dictionary(sidebarRows.compactMap { row in
       row.scopeTarget.map { ($0, row.frame) }
-    })
+    }, uniquingKeysWith: { first, _ in first })
     let previousAppsFrame = appsDisclosure.frame
     let focusedHeader = view.window?.firstResponder as? SidebarSectionButton
     // Rows are rebuilt on every change; keyboard focus on a row moves to its replacement.
     let focusedRow = view.window?.firstResponder as? SidebarNavButton
     let refocusTarget = focusedRow?.scopeTarget
-    let refocusSettings = focusedRow != nil && focusedRow?.scopeTarget == nil
+    let refocusGroup = focusedRow?.groupTarget
+    let refocusTool = focusedRow?.toolTarget
+    let refocusSettings = focusedRow != nil && focusedRow?.scopeTarget == nil && refocusTool == nil && refocusGroup == nil
     sidebarDoc.subviews.forEach { if $0 !== sidebarActivePill { $0.removeFromSuperview() } }
     if sidebarActivePill.superview !== sidebarDoc {
       sidebarDoc.addSubview(sidebarActivePill)
     }
     sidebarFooter.subviews.forEach { $0.removeFromSuperview() }
 
-    let sidebarW = lastSidebarWidth
-    let insetX: CGFloat = 12
-    let w: CGFloat = max(160, sidebarW - insetX * 2)
-    let rowH = LibraryTokens.metrics.sidebarRowHeight
+    let history = model.activeSection == .library
+    let pal = study
+    let sideInset: CGFloat = lastSidebarWidth >= 222 ? 13 : 9
+    let w = max(140, lastSidebarWidth - 1 - sideInset * 2)
+    let rowH: CGFloat = history ? 33 : 37, facetH: CGFloat = 32
     var y: CGFloat = 0
     var activeRect: NSRect?
 
-    func addRow(_ row: SidebarNavButton, target: LibraryScope) {
-      let frame = NSRect(x: 0, y: y, width: w, height: rowH)
-      row.frame = frame
-      if model.activeSection == .library && model.scope == target { activeRect = frame }
-      row.onPress = { [weak self] in self?.model.selectScope(target) }
-      row.scopeTarget = target
-      row.isListTabStop = model.activeSection == .library && model.scope == target
+    func place(_ row: SidebarNavButton, _ height: CGFloat) {
+      row.frame = NSRect(x: 0, y: y, width: w, height: height)
       row.onMove = { [weak self, weak row] step in
         guard let self, let row else { return }
         self.moveSidebarSelection(from: row, by: step)
       }
       sidebarDoc.addSubview(row)
+      y += height
+    }
+
+    /// Categories and Apps: filters of Clipboard, each with its count.
+    func addFacet(_ title: String, _ look: SidebarNavButton.Look, count: Int?, target: LibraryScope) {
+      var look = look
+      look.isFacet = true
+      let on = model.scope == target
+      let row = SidebarNavButton(title: title, look: look, count: count, selected: on, palette: pal)
+      row.scopeTarget = target
+      row.isListTabStop = on
+      row.onPress = { [weak self] in
+        // A second press of the shown filter clears it.
+        self?.model.selectScope(self?.model.scope == target ? .all : target)
+      }
+      place(row, facetH)
       if animatedSections && !OrbitMotion.reduceMotion {
-        if let previous = previousFrames[target] {
-          row.frame = previous
-        } else {
-          row.alphaValue = 0
-        }
+        let frame = row.frame
+        if let previous = previousFrames[target] { row.frame = previous } else { row.alphaValue = 0 }
         NSAnimationContext.runAnimationGroup { context in
           context.duration = SidebarSectionButton.animationDuration
           context.timingFunction = CAMediaTimingFunction(name: .easeOut)
@@ -4886,17 +5447,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
           row.animator().alphaValue = 1
         }
       }
-      y += rowH + 2
-    }
-
-    func addNav(_ title: String, symbol: String, count: Int?, target: LibraryScope) {
-      let selected = model.activeSection == .library && model.scope == target
-      addRow(SidebarNavButton(title: title, symbol: symbol, count: count, selected: selected, usesSharedPill: true), target: target)
     }
 
     func addSectionHeading(_ header: SidebarSectionButton) -> Bool {
-      y += 12
+      y += 6
       let expanded = !model.settings.librarySectionCollapsed(header.section)
+      header.palette = pal
       header.setExpanded(expanded, animated: animatedSections)
       let frame = NSRect(x: 0, y: y, width: w, height: 28)
       header.frame = frame
@@ -4913,37 +5469,103 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         guard let self, let header else { return }
         self.model.settings.setLibrarySectionCollapsed(!expanded, section: header.section)
         if !expanded { self.view.window?.makeFirstResponder(header) }
+        if expanded { self.model.loadStats() }
         self.rebuildSidebar(animatedPill: false, animatedSections: true)
       }
       y += 28
       return expanded
     }
 
-    addNav("All Clips", symbol: "square.stack", count: model.stats?.totalItems, target: .all)
-    addNav("Texts", symbol: "text.alignleft", count: model.stats?.textItems, target: .texts)
-    addNav("Images", symbol: "photo", count: model.stats?.imageItems, target: .images)
-    addNav("Pinned", symbol: "pin", count: model.stats?.pinnedItems, target: .pinned)
-
-    if addSectionHeading(categoryDisclosure) {
-      for category in LibraryCategory.allCases where category != .images {
-        addNav(category.displayName, symbol: category.symbolName, count: nil, target: .category(category))
-      }
+    func addSubhead(_ title: String, height: CGFloat) {
+      y += history ? 9 : 20
+      let label = Study.label(title, 12, 600, pal.sideDim)
+      Study.place(label, x: 8, midY: y + height / 2, width: w - 40)
+      sidebarDoc.addSubview(label)
+      y += height + (history ? 4 : 3) + 4
     }
 
-    if let apps = model.stats?.topApps, !apps.isEmpty, addSectionHeading(appsDisclosure) {
-      for bucket in apps {
-        let target = LibraryScope.app(bucket.bundleID)
-        let selected = model.activeSection == .library && model.scope == target
-        addRow(SidebarNavButton(
-          title: model.appDisplayName(for: bucket.bundleID),
-          symbol: "app",
-          appIcon: model.appInfos[bucket.bundleID]?.icon,
-          count: bucket.count,
-          selected: selected,
-          usesSharedPill: true
-        ), target: target)
+    let hub = OrbitWorkspace.shared
+    func addTool(_ tool: WorkspaceTool) {
+      var look = SidebarNavButton.Look(glyph: tool.glyph, tint: tool.tint(pal), usesSharedPill: true)
+      var count: Int?
+      if tool == .activity {
+        count = hub.data.sessions.filter { $0.state == .running }.count
+        look.isLive = (count ?? 0) > 0
+      } else if tool == .agents {
+        count = hub.data.sessions.filter { $0.agent != nil && $0.state == .attention }.count
       }
+      let on = model.tool == tool && !(tool == .shelves && browsingShelves && model.shelfGroup != nil)
+      let row = SidebarNavButton(title: tool.title, look: look, count: count, selected: on, palette: pal)
+      row.toolTarget = tool
+      row.isListTabStop = on
+      row.onPress = { [weak self] in
+        guard let self else { return }
+        if tool == .shelves {
+          self.model.shelfGroup = nil
+          if self.model.tool == .shelves { self.showShelfGrid(true); self.rebuildSidebar(animatedPill: true) }
+          else { self.model.selectSection(.tool(.shelves)) }
+        } else { self.model.selectSection(.tool(tool)) }
+      }
+      place(row, rowH)
+      if on { activeRect = row.frame }
+      y += 4
     }
+
+    let clipboard = SidebarNavButton(title: "Clipboard", look: .init(glyph: .clips, usesSharedPill: true), selected: history, palette: pal)
+    clipboard.scopeTarget = .all
+    clipboard.isListTabStop = history && !Self.isFacet(model.scope)
+    clipboard.onPress = { [weak self] in self?.model.selectScope(.all) }
+    place(clipboard, rowH)
+    if history { activeRect = clipboard.frame }
+    y += 4
+    addTool(.shelves)
+    addTool(.queue)
+    addSubhead("Workspace", height: 15)
+    for tool in [WorkspaceTool.activity, .agents, .calendar] { addTool(tool) }
+
+    if history {
+      y += 4
+      if addSectionHeading(categoryDisclosure) {
+        for category in LibraryCategory.allCases where category != .images {
+          addFacet(category.displayName, .init(glyph: category.glyph, tint: pal.accent), count: model.categoryCounts[category],
+                   target: .category(category))
+        }
+      }
+      if let apps = model.stats?.topApps, !apps.isEmpty, addSectionHeading(appsDisclosure) {
+        for bucket in apps {
+          addFacet(model.appDisplayName(for: bucket.bundleID),
+                   .init(glyph: .tiles, tint: pal.muted, appIcon: model.appInfos[bucket.bundleID]?.icon),
+                   count: bucket.count, target: .app(bucket.bundleID))
+        }
+      }
+      y += 4
+    }
+
+    addSubhead("Collections", height: 22)
+    let add = StudyButton("", glyph: .plus, look: .plain, palette: pal) { hub.editShelf(newCollection: true) }
+    add.glyphSide = 15
+    add.glyphColor = pal.accent
+    add.toolTip = "New collection"
+    add.setAccessibilityLabel("New collection")
+    add.frame = NSRect(x: w - 30, y: y - 22 - (history ? 8 : 7), width: 24, height: 22)
+    sidebarDoc.addSubview(add)
+    for (i, name) in hub.data.groups.enumerated() {
+      let on = browsingShelves && model.shelfGroup == name
+      let row = SidebarNavButton(title: name, look: .init(dot: ShelfTint.dot(i), usesSharedPill: true),
+                                 count: hub.data.shelves.filter { $0.group == name }.count, selected: on, palette: pal)
+      row.groupTarget = name
+      row.isListTabStop = on
+      row.onPress = { [weak self] in
+        guard let self else { return }
+        self.model.shelfGroup = name
+        if self.model.tool == .shelves { self.showShelfGrid(true); self.rebuildSidebar(animatedPill: true) }
+        else { self.model.selectSection(.tool(.shelves)) }
+      }
+      place(row, rowH)
+      if on { activeRect = row.frame }
+      y += 4
+    }
+    sidebarActivePill.palette = pal
 
     if let targetFrame = activeRect {
       sidebarActivePill.isHidden = false
@@ -4967,15 +5589,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     sidebarDoc.frame = NSRect(x: 0, y: 0, width: w, height: max(y + 12, sidebarScroll.bounds.height))
 
-    // Footer: Settings only. Export folders live in Settings → Exports and in the preview footer.
-    let settingsRow = SidebarNavButton(
-      title: "Settings",
-      symbol: "gearshape",
-      shortcutHint: "⌘,",
-      selected: model.activeSection == .settings,
-      usesSharedPill: false
-    )
-    settingsRow.frame = NSRect(x: insetX, y: 10, width: w, height: rowH)
+    // Footer: Settings only. Export folders live in Settings → Exports and in the inspector.
+    let settingsRow = SidebarNavButton(title: "Settings", look: .init(glyph: .edit, tint: pal.dim), shortcutHint: "⌘,",
+                                       selected: model.activeSection == .settings, palette: pal)
+    settingsRow.frame = NSRect(x: sideInset, y: history ? 4 : 0, width: w, height: rowH)
     settingsRow.onPress = { [weak self] in self?.model.openSettingsSection() }
     settingsRow.isButtonTabStop = true
     sidebarFooter.addSubview(settingsRow)
@@ -4985,6 +5602,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     if let focusedHeader {
       view.window?.makeFirstResponder(focusedHeader)
     } else if let refocusTarget, let row = rows.first(where: { $0.scopeTarget == refocusTarget }) {
+      view.window?.makeFirstResponder(row)
+      row.scrollToVisible(row.bounds)
+    } else if let refocusGroup, let row = rows.first(where: { $0.groupTarget == refocusGroup }) {
+      view.window?.makeFirstResponder(row)
+      row.scrollToVisible(row.bounds)
+    } else if let refocusTool, let row = rows.first(where: { $0.toolTarget == refocusTool }) {
       view.window?.makeFirstResponder(row)
       row.scrollToVisible(row.bounds)
     } else if refocusSettings {
@@ -5001,10 +5624,15 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     var activeRect: NSRect?
     for row in rows {
-      let selected = model.activeSection == .library && row.scopeTarget == model.scope
+      let history = model.activeSection == .library
+      let selected = row.look.isFacet ? history && row.scopeTarget == model.scope
+        : row.scopeTarget != nil ? history
+        : row.groupTarget != nil ? browsingShelves && row.groupTarget == model.shelfGroup
+        : model.tool != nil && row.toolTarget == model.tool && !(browsingShelves && model.shelfGroup != nil)
       row.setSelected(selected)
-      row.isListTabStop = selected
-      if selected { activeRect = row.frame }
+      row.isOuterSection = row.scopeTarget == .all && Self.isFacet(model.scope)
+      row.isListTabStop = selected && (row.scopeTarget != .all || !Self.isFacet(model.scope))
+      if selected, row.look.usesSharedPill { activeRect = row.frame }
     }
     if !rows.contains(where: \.isListTabStop) { rows.first?.isListTabStop = true }
     if let settingsRow = sidebarFooter.subviews.first(where: { $0 is SidebarNavButton }) as? SidebarNavButton {
@@ -5030,6 +5658,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     refreshSidebarHover()
   }
 
+  private static func isFacet(_ scope: LibraryScope) -> Bool {
+    switch scope {
+    case .category, .app: true
+    default: false
+    }
+  }
+
   private var sidebarRows: [SidebarNavButton] {
     sidebarDoc.subviews.compactMap { $0 as? SidebarNavButton }.sorted { $0.frame.minY < $1.frame.minY }
   }
@@ -5044,16 +5679,41 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
 
   private func syncHeaderStats() {
-    headingLabel.attributedStringValue = OrbitMotion.headingAttributed(model.scopeHeading, size: LibraryTokens.type.title, weight: .semibold)
-    guard let stats = model.stats else {
-      statsLabel.stringValue = ""
-      return
+    let shelf = OrbitWorkspace.shared.data.current, detail = model.tool == .shelves
+    let title = detail ? shelf?.name ?? "Shelf" : model.scopeHeading
+    Study.set(headingLabel, title, detail ? 24 : 22, 660, study.ink, kern: detail ? -0.85 : -0.75)
+    historyFilter.selected = historyScopes.firstIndex(of: model.scope) ?? (Self.isFacet(model.scope) ? -1 : 0)
+    shelfFilter.selected = shelfForms.firstIndex { $0 == model.shelfForm } ?? 0
+    shelfFilter.isHidden = !detail
+    let filtered = model.scope != .all || !model.query.isEmpty
+    clearFiltersButton.isHidden = detail || !filtered
+    func clips(_ n: Int, more: Bool = false) -> String { "\(n.formatted(.number))\(more ? "+" : "") \(n == 1 && !more ? "clip" : "clips")" }
+    var text = ""
+    if detail {
+      let n = shelf?.ids.count ?? 0, narrowed = !model.query.isEmpty || model.shelfForm != nil
+      let shown = narrowed ? model.items.count : n
+      text = "\(shelf?.group ?? "") · \(shown.formatted(.number))\(narrowed && model.hasMorePages ? "+" : "") \(shown == 1 ? "item" : "items")"
+    } else if let stats = model.stats {
+      var known: Int?
+      if model.query.isEmpty {
+        switch model.scope {
+        case .all: known = stats.totalItems
+        case .texts: known = stats.textItems
+        case .images: known = stats.imageItems
+        case .pinned: known = stats.pinnedItems
+        case .category(let c): known = model.categoryCounts[c]
+        case .app(let id): known = stats.topApps.first { $0.bundleID == id }?.count
+        }
+      }
+      text = known.map { clips($0) } ?? clips(model.items.count, more: model.hasMorePages)
+      // Today's count is known for the whole history, or once a filtered view is fully loaded.
+      if model.scope == .all, model.query.isEmpty { text += " · \(stats.todayItems.formatted(.number)) today" }
+      else if !model.hasMorePages {
+        text += " · \(model.items.filter { Calendar.current.isDateInToday($0.lastCopiedAt) }.count.formatted(.number)) today"
+      }
     }
-    var parts = ["\(stats.totalItems.formatted(.number)) clips", "\(stats.todayItems.formatted(.number)) today"]
-    if stats.storageBytes > 0 {
-      parts.append(ByteCountFormatter.string(fromByteCount: Int64(stats.storageBytes), countStyle: .file))
-    }
-    statsLabel.stringValue = parts.joined(separator: "  ·  ")
+    Study.set(statsLabel, text, 12, 400, study.muted)
+    layoutLeftPane()
   }
 
   private func syncBanner() {
@@ -5144,7 +5804,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       rebuildFeedRows()
       return
     }
-    let needsLoadMore = model.nextCursor != nil
+    let needsLoadMore = model.nextCursor != nil || model.workspaceOffset != nil
     if addedCount == 0 && hadLoadMore == needsLoadMore {
       updateLoadMoreCellState()
       return
@@ -5177,9 +5837,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
 
   private func rowHeight(for feedRow: FeedRow) -> CGFloat {
-    let m = LibraryTokens.metrics
     switch feedRow {
-    case .item(let item): return item.panel == .images ? m.imageRowHeight : m.textRowHeight
+    case .item: return rowStyle.height + FeedRowStyle.spacing
     case .loadMore: return 48
     }
   }
@@ -5193,8 +5852,22 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       appIcon: appInfo?.icon,
       thumbnail: model.thumbnail(for: item),
       selected: model.selectedID == item.id,
-      hovered: hoveredRowIndex == row
+      hovered: hoveredRowIndex == row,
+      checked: model.marks.contains(item.id),
+      palette: study,
+      style: rowStyle
     )
+    cell.onToggle = { [weak self, weak cell] in
+      guard let self, let cell, cell.isDescendant(of: self.feedTable), cell.itemID == item.id else { return }
+      self.lastPreviewFromHover = false
+      self.lockSelection()
+      self.model.toggleMark(item)
+      cell.setChecked(self.model.marks.contains(item.id)) // the button flips itself, even when refused
+      // The list keeps the keyboard, so arrows and Space go on from the checked row.
+      if NSApp.currentEvent?.type == .leftMouseUp || NSApp.currentEvent?.type == .leftMouseDown {
+        self.view.window?.makeFirstResponder(self.feedTable)
+      }
+    }
     for key in ["orbit.enter.opacity", "orbit.enter.transform"] { cell.layer?.removeAnimation(forKey: key) }
     cell.onCopy = { [weak self, weak cell] copied in
       guard let self, let cell, cell.isDescendant(of: self.feedTable), cell.itemID == item.id else { return }
@@ -5204,7 +5877,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       guard let self, anchor.isDescendant(of: self.feedTable),
             self.model.items.contains(where: { $0.id == item.id }) else { return }
       if let probe = LibraryWindow.probeMoreMenu { probe(item.id); return }
-      let menu = self.buildMenu(for: item)
+      let menu = self.model.marks.count > 1 && self.model.marks.contains(item.id) ? self.buildSelectionMenu() : self.buildMenu(for: item)
       menu.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 2), in: anchor)
     }
   }
@@ -5213,7 +5886,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     // One continuous list (owner, round 4): the time column says when, without day headings.
     let oldRows = feedRows
     var rows: [FeedRow] = model.items.map { .item($0) }
-    if model.nextCursor != nil {
+    if model.nextCursor != nil || model.workspaceOffset != nil {
       rows.append(.loadMore)
     }
     let isEmpty = model.items.isEmpty && !model.isLoadingPage
@@ -5372,6 +6045,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       feedEmptyClearBtn.isHidden = false
     } else {
       feedEmptyClearBtn.isHidden = true
+      if let tool = model.tool {
+        feedEmptyTitle.stringValue = tool == .queue ? "Queue is empty" : "Empty shelf"
+        feedEmptySubtitle.stringValue = tool == .queue ? "Right-click a clip and choose Add to Queue." :
+          "Right-click a clip and choose Add to Shelf, or shake a dragged file."
+        layoutFeedEmptyState()
+        return
+      }
       switch model.scope {
       case .pinned:
         feedEmptyTitle.stringValue = "No pinned clips"
@@ -5412,7 +6092,6 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       textStatsCache = nil
       detailRowViews.forEach { $0.clear() }
       folderPathLabel.stringValue = ""
-      folderIcon.image = nil
       previewEmptyView.isHidden = false
       pathBar.isHidden = true
       previewDetails.isHidden = true
@@ -5479,17 +6158,26 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       previewTextScroll.isHidden = false
       let text = model.selectedTextPreview ?? item.title
       let t = LibraryTokens.type
-      let font: NSFont = category == .code
-        ? .monospacedSystemFont(ofSize: t.code, weight: .regular)
-        : .systemFont(ofSize: t.preview, weight: .regular)
+      // Clipboard shows a page. A shelf's card centres short text on the stage, as the study does.
+      let centred = model.tool == .shelves && category != .code && category != .files
+      let font: NSFont = category == .code ? .monospacedSystemFont(ofSize: t.code + 0.5, weight: .regular)
+        : centred ? .study(17, 520) : .study(category == .files ? 13 : 15)
+      let dark = category == .code
       let paragraph = NSMutableParagraphStyle()
-      paragraph.lineSpacing = category == .code ? 3 : 4
-      if itemChanged || previewTextView.string != text {
+      paragraph.lineHeightMultiple = centred ? 1.22 : 1.28
+      paragraph.alignment = centred ? .center : .natural
+      let ink = dark ? NSColor.study(0xE6F4FE) : category == .links ? study.accent : study.ink
+      previewTextSheet.fillColor = dark ? .study(model.tool == .shelves ? 0x202635 : 0x171B24) : centred ? nil : study.paper
+      previewTextSheet.borderColor = dark || centred ? nil : study.sep
+      previewTextSheet.borderWidth = dark || centred ? 0 : 1
+      previewTextSheet.applyLayerStyle()
+      if itemChanged || previewTextView.string != text || textStyleKey != [centred, dark, study.isLight] {
+        textStyleKey = [centred, dark, study.isLight]
         previewTextView.textStorage?.setAttributedString(NSAttributedString(
           string: text,
           attributes: [
             .font: font,
-            .foregroundColor: LibraryPalette.primaryText,
+            .foregroundColor: ink,
             .paragraphStyle: paragraph,
           ]
         ))
@@ -5504,22 +6192,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     syncDetails(item: item, category: category, isImage: isImage)
 
-    let saveTitle = isImage ? "Save Image" : "Save .txt"
-    if titleFlashTasks[ObjectIdentifier(primarySaveBtn)] == nil, primarySaveBtn.title != saveTitle {
-      primarySaveBtn.title = saveTitle
-    }
-    primarySaveBtn.toolTip = isImage ? "Save to your images folder" : "Save to a private .txt in your secure folder"
-    plainTextBtn.isHidden = isImage
-
-    let folderURL = isImage
-      ? model.settings.resolvedImageExportDirectory
-      : ClipboardExporter.ownedSecureDirectory(for: model.settings.resolvedSecureTextExportDirectory)
-    folderIcon.image = NSImage(systemSymbolName: isImage ? "folder" : "lock", accessibilityDescription: isImage ? "Images folder" : "Secure texts folder")?
-      .withSymbolConfiguration(.init(pointSize: 11, weight: .medium))
-    folderPathLabel.stringValue = (folderURL.path as NSString).abbreviatingWithTildeInPath
-    folderPathLabel.toolTip = folderURL.path
-    folderPathLabel.setAccessibilityLabel((isImage ? "Images save to " : "Secure texts save to ") + folderPathLabel.stringValue)
-
+    syncInspectorTools()
     layoutPreviewCard()
   }
 
@@ -5555,15 +6228,25 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let facts = model.selectedFacts
     let size = facts.map { ByteCountFormatter.string(fromByteCount: Int64($0.byteCount), countStyle: .file) }
     // Like a file name, without repeating the content shown right above it.
-    let noun = isImage ? "Image" : "Text"
-    detailsNameLabel.stringValue = item.sourceApp.map { "\(noun) from \(model.appDisplayName(for: $0))" } ?? noun
-    detailsBadge.configure(category: category, appName: item.sourceApp.map { model.appDisplayName(for: $0) },
-                           appIcon: item.sourceApp.flatMap { model.appInfos[$0]?.icon })
+    let inShelf = model.tool == .shelves
+    let textKinds: [LibraryCategory: String] = [.links: "Web link", .code: "Code", .files: "File"]
+    let kindName = isImage ? (facts?.formatName ?? "Image") : textKinds[category] ?? "Plain text"
+    let app = item.sourceApp.map { model.appDisplayName(for: $0) }
+    let noun = isImage ? "Image" : kindName
+    for label in [detailsNameLabel, detailsKindLabel] { label.alignment = inShelf ? .center : .natural }
+    Study.set(detailsNameLabel, app.map { "\(noun) from \($0)" } ?? noun, inShelf ? 16 : 15, 600, study.ink, kern: inShelf ? -0.4 : -0.2)
+    let icon = item.sourceApp.flatMap { model.appInfos[$0]?.icon }
+    detailsBadge.isHidden = inShelf
+    detailsBadge.configure(category: category, appName: app, appIcon: icon)
     detailsBadge.onPress = { [weak self] in
       self?.model.selectScope(category == .images ? .images : .category(category))
     }
-    let kind = isImage ? (facts?.formatName ?? "Image") : category.displayName
-    detailsKindLabel.stringValue = ([kind] + [size].compactMap { $0 }).joined(separator: " · ")
+    let kindLine = isImage ? [kindName, app, inShelf ? nil : size]
+      : inShelf ? [kindName, app] : [category.displayName, size]
+    Study.set(detailsKindLabel, kindLine.compactMap { $0 }.joined(separator: " · "), 12, 400, study.muted)
+    Study.set(detailsHeading, "Information", 13, 600, study.ink)
+    detailsHeading.isHidden = inShelf
+    detailsCard.isHidden = !inShelf
 
     func date(_ value: Date) -> String { value.formatted(date: .abbreviated, time: .shortened) }
     struct Row {
@@ -5575,14 +6258,18 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       var action: (() -> Void)? = nil
       var actionName: String? = nil
     }
-    // Finder's order: dates, then properties, then provenance.
-    var rows: [Row] = [
+    // Finder's order: dates, then properties, then provenance. A shelf's card has just two.
+    let shelfNames = OrbitWorkspace.shared.data.shelves.filter { $0.ids.contains(item.id.rawValue) }.map(\.name).joined(separator: ", ")
+    var rows: [Row] = inShelf ? [
+      Row(label: "Shelves", value: shelfNames.isEmpty ? "None" : shelfNames),
+      Row(label: "Format", value: kindName),
+    ] : [
       Row(label: "First copied", value: date(item.firstCopiedAt)),
       Row(label: "Last copied", value: date(item.lastCopiedAt)),
       Row(label: "Times copied", value: item.numberOfCopies.formatted(.number)),
     ]
     var stats: TextStats?
-    if isImage {
+    if inShelf {} else if isImage {
       let px = model.selectedImagePixelSize
       if px.width > 0, px.height > 0 { rows.append(Row(label: "Dimensions", value: "\(Int(px.width)) × \(Int(px.height))")) }
     } else if let text = model.selectedTextPreview {
@@ -5592,7 +6279,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     // Where / Source URL (round 4): important, so it stays in the collapsed rows. Display only.
     var collapsed = Self.collapsedDetailRows
-    if let location = model.location(for: item) {
+    if !inShelf, let location = model.location(for: item) {
       collapsed += 1
       switch location.kind {
       case .file:
@@ -5613,18 +6300,22 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       rows.append(Row(label: "Words", value: stats.words))
       rows.append(Row(label: "Lines", value: stats.lines))
     }
-    if isImage, let profile = facts?.colorProfile { rows.append(Row(label: "Colour profile", value: profile)) }
-    if let size { rows.append(Row(label: "Size", value: size)) }
-    if let bundleID = item.sourceApp {
-      rows.append(Row(label: "Source", value: model.appDisplayName(for: bundleID), icon: model.appInfos[bundleID]?.icon))
-    } else {
-      rows.append(Row(label: "Source", value: "Unknown app"))
+    if !inShelf, isImage, let profile = facts?.colorProfile { rows.append(Row(label: "Colour profile", value: profile)) }
+    if !inShelf {
+      if let size { rows.append(Row(label: "Size", value: size)) }
+      if let bundleID = item.sourceApp {
+        rows.append(Row(label: "Source", value: model.appDisplayName(for: bundleID), icon: model.appInfos[bundleID]?.icon))
+      } else {
+        rows.append(Row(label: "Source", value: "Unknown app"))
+      }
+      rows.append(Row(label: "Format", value: kindName))
+      rows.append(Row(label: "Category", value: category.displayName))
+      rows.append(Row(label: "Shelves", value: shelfNames.isEmpty ? "None" : shelfNames))
     }
-    rows.append(Row(label: "Category", value: category.displayName))
 
     collapsedRowLimit = collapsed
     detailsMoreBtn.isHidden = rows.count <= collapsed
-    detailsMoreBtn.setTitleText(detailsExpanded ? "Show Less" : "Show More")
+    detailsMoreBtn.title = detailsExpanded ? "Show Less" : "Show More"
     let shown = detailsExpanded ? rows.count : min(collapsed, rows.count)
     while detailRowViews.count < shown {
       let row = PreviewDetailRowView()
@@ -5636,7 +6327,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         let row = rows[index]
         view.configure(
           label: row.label, value: row.value, icon: row.icon, showsSeparator: index < shown - 1,
-          tooltip: row.tooltip, dimmed: row.dimmed, action: row.action, actionName: row.actionName
+          tooltip: row.tooltip, dimmed: row.dimmed, action: row.action, actionName: row.actionName, palette: study
         )
         view.isHidden = false
       } else {
@@ -5670,7 +6361,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func clearSearch() {
     searchField.stringValue = ""
     updateSearchChrome()
-    model.updateQuery("")
+    sendSearch()
+  }
+
+  private func sendSearch() {
+    if browsingShelves { collections.query = searchField.stringValue }
+    else if model.tool == .activity { sessions.query = searchField.stringValue } else { model.updateQuery(searchField.stringValue) }
   }
 
   private func updateSearchChrome() {
@@ -5684,16 +6380,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     if hasQuery && wasClearHidden {
       OrbitMotion.animateEntrance(searchClearBtn.layer, fromScale: 0.9, fromOpacity: 0, duration: 0.14)
     }
-    searchBox.borderColor = isSearchEditing ? LibraryPalette.borderFocus : LibraryPalette.border
+    searchKey.isHidden = searchHintLabel.isHidden
+    searchBox.fillColor = isSearchEditing ? study.paper : study.surface
+    searchBox.borderColor = isSearchEditing ? study.accent : study.sep
+    searchBox.borderWidth = isSearchEditing ? 2 : 1
     searchBox.applyLayerStyle()
-    // The glow is the keyboard-focus cue; masksToBounds is off so the shadow can show.
-    searchBox.layer?.masksToBounds = false
-    CATransaction.begin()
-    CATransaction.setDisableActions(OrbitMotion.reduceMotion)
-    CATransaction.setAnimationDuration(0.15)
-    searchBox.layer?.shadowOpacity = isSearchEditing ? (theme.isLight ? 0.25 : 0.35) : 0
-    CATransaction.commit()
-    searchIcon.contentTintColor = isSearchEditing ? LibraryPalette.accent : LibraryPalette.mutedText
+    searchIcon.contentTintColor = study.dim
   }
 
   // MARK: Layout (4/8 pt grid)
@@ -5707,95 +6399,146 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       lastSidebarWidth = sidebarW
       rebuildSidebar(animatedPill: false)
     }
+    let history = model.activeSection == .library
     backdrop.frame = bounds
     sidebarView.frame = NSRect(x: 0, y: 0, width: sidebarW, height: bounds.height)
-    sidebarDivider.frame = NSRect(x: sidebarW, y: 0, width: 1, height: bounds.height)
+    sidebarDivider.frame = NSRect(x: sidebarW - 1, y: 0, width: 1, height: bounds.height)
 
-    // Sidebar: a clear brand row under the traffic lights; the mark matches the 21 pt name.
-    let brandRowY: CGFloat = 42
-    let brandRowH: CGFloat = 28
-    brandMark.frame = NSRect(x: 18, y: brandRowY + 2, width: 38, height: 24)
-    let titleH = ceil(brandTitle.attributedStringValue.size().height)
-    brandTitle.frame = NSRect(x: 62, y: brandRowY + floor((brandRowH - titleH) / 2), width: max(60, sidebarW - 78), height: titleH)
-
-    let footerH: CGFloat = LibraryTokens.metrics.sidebarRowHeight + 20
+    // Sidebar: the Saturn badge and name sit under the window's own traffic lights.
+    let inset: CGFloat = sidebarW >= 222 ? 13 : 9
+    brandMark.frame = NSRect(x: inset + 10, y: 58, width: 35, height: 35)
+    Study.place(brandTitle, x: inset + 54, midY: 76, width: max(60, sidebarW - inset - 60))
+    let footerH: CGFloat = history ? 41 : 50
     sidebarFooter.frame = NSRect(x: 0, y: bounds.height - footerH, width: sidebarW, height: footerH)
-    sidebarFooterDivider.frame = NSRect(x: 12, y: bounds.height - footerH - 1, width: sidebarW - 24, height: 1)
-    let scrollTop: CGFloat = 88
-    let scrollInsetX: CGFloat = 12
-    sidebarScroll.frame = NSRect(
-      x: scrollInsetX,
-      y: scrollTop,
-      width: max(120, sidebarW - scrollInsetX * 2),
-      height: max(0, bounds.height - scrollTop - footerH - 4)
-    )
-    let docW = max(120, sidebarW - scrollInsetX * 2)
+    sidebarFooterDivider.isHidden = !history
+    sidebarFooterDivider.frame = NSRect(x: inset, y: bounds.height - footerH - 1, width: sidebarW - inset * 2, height: 1)
+    let scrollTop: CGFloat = history ? 105 : 114
+    let docW = max(140, sidebarW - 1 - inset * 2)
+    sidebarScroll.frame = NSRect(x: inset, y: scrollTop, width: docW, height: max(0, bounds.height - scrollTop - footerH - 1))
     if sidebarDoc.frame.width != docW || sidebarDoc.frame.height < sidebarScroll.bounds.height {
       sidebarDoc.frame = NSRect(x: 0, y: 0, width: docW, height: max(sidebarDoc.frame.height, sidebarScroll.bounds.height))
     }
     refreshSidebarHover()
 
-    let compact = bounds.width < 1040
-    let padX: CGFloat = compact ? 16 : 24
-    let padTop: CGFloat = 24
-    let padBottom: CGFloat = compact ? 16 : 20
-    let workX = sidebarW + 1
-    let workW = max(0, bounds.width - workX)
-    workspace.frame = NSRect(x: workX, y: 0, width: workW, height: bounds.height)
-    let contentFrame = NSRect(
-      x: padX,
-      y: padTop,
-      width: max(0, workW - padX * 2),
-      height: max(0, bounds.height - padTop - padBottom)
-    )
-    settingsVC?.view.frame = contentFrame
-    libraryContainer.frame = contentFrame
-    let lw = libraryContainer.bounds.width
-    let lh = libraryContainer.bounds.height
+    let deskW = max(0, bounds.width - sidebarW)
+    workspace.frame = NSRect(x: sidebarW, y: 0, width: deskW, height: bounds.height)
+    settingsVC?.view.frame = NSRect(x: deskW < 800 ? 16 : 24, y: 24, width: max(0, deskW - (deskW < 800 ? 32 : 48)),
+                                    height: max(0, bounds.height - (deskW < 800 ? 40 : 44)))
+    layoutToolbar(width: deskW)
+    let page = NSRect(x: 0, y: toolbar.frame.height, width: deskW, height: max(0, bounds.height - toolbar.frame.height))
+    libraryContainer.frame = page
+    collections.tier = sidebarW >= 222 ? 2 : sidebarW >= 188 ? 1 : 0
+    collections.frame = page
+    sessions.frame = page
+    pinsQueue.frame = page
+    calendarPage.frame = page.insetBy(dx: pagePadding, dy: 0)
 
-    let exportSize = exportViewBtn.intrinsicContentSize
-    let exportW = ceil(exportSize.width)
-    // The header is a card like the ones below it: same left and right edges, the same 16 pt
-    // inset for its content, and the feed's 12 pt gap beneath it. Without a plate (the opaque
-    // designs) the text itself sits on the cards' edges.
-    let splitTop: CGFloat = 64
-    let header = NSRect(x: 0, y: -8, width: lw, height: splitTop - 12 + 8)
-    let inset: CGFloat = headerPlate.isHidden ? 0 : 16
-    headerPlate.frame = header
-    exportViewBtn.frame = NSRect(x: max(0, lw - exportW - inset), y: floor(header.midY - exportSize.height / 2),
-                                 width: exportW, height: exportSize.height)
-    let headingH: CGFloat = 28, statsH: CGFloat = 16, headingGap: CGFloat = 2
-    let headingY = floor(header.midY - (headingH + headingGap + statsH) / 2)
-    let headingW = max(120, exportViewBtn.frame.minX - inset - 16)
-    headingLabel.frame = NSRect(x: inset, y: headingY, width: headingW, height: headingH)
-    statsLabel.frame = NSRect(x: inset, y: headingY + headingH + headingGap, width: headingW, height: statsH)
-
-    // Exact 50/50 split between feed and preview, invariant to the toast.
-    let gutter: CGFloat = compact ? 12 : 16
-    let splitH = max(120, lh - splitTop)
-    let leftW = max(240, floor((lw - gutter) / 2))
-    let rightX = leftW + gutter
-    let rightW = max(240, lw - rightX)
-
-    let searchH: CGFloat = 32
-    searchBox.frame = NSRect(x: 0, y: splitTop, width: leftW, height: searchH)
-    searchIcon.frame = NSRect(x: 11, y: 9, width: 14, height: 14)
-    searchHintLabel.frame = NSRect(x: leftW - 44, y: 8, width: 32, height: 16)
-    searchClearBtn.frame = NSRect(x: leftW - 30, y: 6, width: 20, height: 20)
-    let fieldH = ceil(searchField.fittingSize.height)
-    searchField.frame = NSRect(x: 32, y: floor((searchH - fieldH) / 2), width: max(80, leftW - 80), height: fieldH)
-
-    let feedTop = splitTop + searchH + 12
-    let feedRect = NSRect(x: 0, y: feedTop, width: leftW, height: max(80, lh - feedTop))
-    feedBackdrop.frame = feedRect
-    feedScroll.frame = NSRect(x: 2, y: 4, width: max(80, feedRect.width - 4), height: max(60, feedRect.height - 8))
-    feedTable.tableColumns.first?.width = max(120, feedScroll.contentSize.width)
-    feedEmptyView.frame = feedRect
-    layoutFeedEmptyState()
-
-    previewCard.frame = NSRect(x: rightX, y: splitTop, width: rightW, height: splitH)
+    // The inspector's width follows the study's clamps; the list takes the rest.
+    let detail = model.tool == .shelves
+    let inspectorW: CGFloat = detail ? (deskW > 780 ? min(max(deskW * 0.46, 370), 430) : max(deskW * 0.47, 326))
+      : deskW > 755 ? min(max(deskW * 0.49, 362), 526) : 343
+    let leftW = floor(deskW - inspectorW)
+    let style = FeedRowStyle.make(pane: leftW, desk: deskW, inShelf: detail)
+    let restyled = style != rowStyle
+    rowStyle = style
+    previewCard.frame = NSRect(x: leftW, y: 0, width: deskW - leftW, height: page.height)
+    previewEdge.frame = NSRect(x: 0, y: 0, width: 1, height: page.height)
+    layoutLeftPane()
+    if restyled, !feedRows.isEmpty { rebuildFeedRows(forceReload: true) }
     layoutPreviewCard()
     layoutToastOverlay()
+  }
+
+  /// Split pages keep a ruled 64 pt toolbar; Collections and Calendar run on under theirs.
+  private var isPaired: Bool { !(browsingShelves || model.tool == .calendar || (model.tool == .activity && sessions.showsApps)) }
+  private var pagePadding: CGFloat { lastSidebarWidth >= 222 ? 32 : lastSidebarWidth >= 188 ? 21 : 15 }
+
+  private func layoutToolbar(width: CGFloat) {
+    let paired = isPaired, h: CGFloat = toolbar.isHidden ? 0 : paired ? 64 : 62
+    let pad = paired ? 21 : pagePadding, mid: CGFloat = paired ? 32 : 34.5
+    toolbar.frame = NSRect(x: 0, y: 0, width: width, height: h)
+    toolbarLine.isHidden = !paired
+    toolbarLine.frame = NSRect(x: 0, y: h - 1, width: width, height: 1)
+    var x = pad
+    if !backButton.isHidden {
+      backButton.frame = NSRect(x: x, y: mid - 17, width: 34, height: 34)
+      x += 44
+    }
+    Study.place(toolbarTitle, x: pad - 2, midY: mid, width: 160)
+    var right = width - pad
+    if !toolbarAction.isHidden {
+      let primary = toolbarAction.look == .primary
+      toolbarAction.padding = primary ? 16 : 12
+      let w = toolbarAction.naturalWidth, bh: CGFloat = primary ? 28 : 29
+      toolbarAction.frame = NSRect(x: right - w, y: (mid - bh / 2).rounded(), width: w, height: bh)
+      right -= w + 10
+    }
+    if !customizeButton.isHidden {
+      customizeButton.frame = NSRect(x: right - 34, y: mid - 17, width: 34, height: 34)
+      right -= 44
+    }
+    appearanceButton.frame = NSRect(x: right - 34, y: mid - 17, width: 34, height: 34)
+    let searchW = max(120, min(335, width * 0.5, right - 44 - x))
+    searchBox.frame = NSRect(x: x, y: mid - 17.5, width: searchW, height: 35)
+    searchIcon.frame = NSRect(x: 12, y: 9.5, width: 16, height: 16)
+    searchKey.frame = NSRect(x: searchW - 40, y: 9, width: 28, height: 17)
+    Study.place(searchHintLabel, x: searchW - 40, midY: 17.5, width: 28)
+    searchClearBtn.frame = NSRect(x: searchW - 30, y: 7.5, width: 20, height: 20)
+    let fieldH = ceil(searchField.fittingSize.height)
+    searchField.frame = NSRect(x: 34, y: floor((35 - fieldH) / 2), width: max(40, searchW - 80), height: fieldH)
+  }
+
+  private func layoutLeftPane() {
+    let w = previewCard.frame.minX, h = libraryContainer.bounds.height
+    guard w > 0, h > 0 else { return }
+    let detail = model.tool == .shelves, deskW = libraryContainer.bounds.width
+    var top: CGFloat
+    if detail {
+      let pad: CGFloat = deskW > 780 ? 23 : 14
+      let statsW = min(ceil(statsLabel.attributedStringValue.size().width) + 5, w * 0.45)
+      let exportX = w - pad - 24
+      exportViewBtn.frame = NSRect(x: exportX, y: 22, width: 27, height: 27)
+      Study.place(statsLabel, x: exportX - 6 - statsW, midY: 36, width: statsW)
+      Study.place(headingLabel, x: pad - 2, midY: 36, width: exportX - 14 - statsW - pad)
+      shelfFilter.place(at: NSPoint(x: deskW > 780 ? 22 : 12, y: 63), padding: deskW > 780 ? 13 : 8)
+      top = 106
+    } else {
+      exportViewBtn.frame = NSRect(x: w - 20 - 24, y: 17, width: 27, height: 27)
+      clearFiltersButton.frame = NSRect(x: exportViewBtn.frame.minX - 6 - clearFiltersButton.naturalWidth, y: 17,
+                                        width: clearFiltersButton.naturalWidth, height: 27)
+      let edge = clearFiltersButton.isHidden ? exportViewBtn.frame.minX : clearFiltersButton.frame.minX
+      Study.place(headingLabel, x: 18, midY: 30, width: edge - 26)
+      Study.place(statsLabel, x: 18, midY: 55, width: w - 38)
+      let tight = deskW <= 755, pad: CGFloat = deskW <= 870 ? 11 : 19
+      historyFilter.place(at: NSPoint(x: pad, y: 74), padding: tight ? 5 : deskW <= 870 ? 6 : 10, fontSize: tight ? 11 : 12)
+      let sortW = min(sortMenu.fittingTitleWidth + 34, tight ? 78 : 130)
+      sortMenu.frame = NSRect(x: w - pad - sortW, y: 79, width: sortW, height: 21)
+      sortIcon.isHidden = tight || sortMenu.isHidden
+      sortIcon.frame = NSRect(x: sortMenu.frame.minX - 20, y: 82, width: 15, height: 15)
+      top = 117
+    }
+    let footH: CGFloat = h < 520 ? 44 : 56
+    footer.frame = NSRect(x: 0, y: h - footH, width: w, height: footH)
+    layoutFooter()
+    let feed = NSRect(x: 0, y: top, width: w, height: max(60, h - footH - top))
+    feedBackdrop.frame = feed
+    feedScroll.frame = feedBackdrop.bounds
+    feedTable.tableColumns.first?.width = max(120, feedScroll.contentSize.width)
+    feedEmptyView.frame = feed
+    layoutFeedEmptyState()
+  }
+
+  private func layoutFooter() {
+    let w = footer.bounds.width, h = footer.bounds.height, detail = model.tool == .shelves
+    let pad: CGFloat = libraryContainer.bounds.width > 780 ? 19 : 13
+    footerLine.frame = NSRect(x: 0, y: 0, width: w, height: 1)
+    let allW = max(selectAllButton.naturalWidth, Study.width("Deselect all", .study(12.5, 500)) + 22)
+    selectAllButton.frame = NSRect(x: pad, y: ((h - 28) / 2).rounded(), width: model.allMarked ? allW : selectAllButton.naturalWidth, height: 28)
+    browseButton.isHidden = !detail
+    footerHint.isHidden = detail
+    browseButton.frame = NSRect(x: w - pad - browseButton.naturalWidth, y: ((h - 28) / 2).rounded(), width: browseButton.naturalWidth, height: 28)
+    let hintW = ceil(footerHint.attributedStringValue.size().width) + 5
+    Study.place(footerHint, x: w - pad - hintW + 1, midY: h / 2, width: hintW)
   }
 
   private func layoutFeedEmptyState() {
@@ -5811,19 +6554,17 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   private func layoutToastOverlay() {
     guard !bannerView.isHidden else { return }
-    let lw = libraryContainer.bounds.width
+    let area = workspace.bounds
     let revealW: CGFloat = bannerRevealBtn.isHidden ? 0 : max(44, ceil(bannerRevealBtn.fittingWidth))
-    let textW = min(340, ceil(bannerText.fittingSize.width) + 2)
-    let toastW = min(lw - 24, 34 + textW + (revealW > 0 ? revealW + 8 : 10))
-    let toastH: CGFloat = 32
-    let anchorRight = max(toastW, exportViewBtn.frame.minX - 12)
-    bannerView.frame = NSRect(x: max(12, anchorRight - toastW), y: floor(exportViewBtn.frame.midY - toastH / 2),
-                              width: toastW, height: toastH)
-    bannerIcon.frame = NSRect(x: 10, y: 8, width: 16, height: 16)
+    let textW = min(area.width - 120, ceil(bannerText.fittingSize.width) + 2)
+    let toastW = min(area.width - 24, 34 + textW + (revealW > 0 ? revealW + 8 : 14))
+    let toastH: CGFloat = 34
+    bannerView.frame = NSRect(x: floor((area.width - toastW) / 2), y: area.height - 72 - toastH, width: toastW, height: toastH)
+    bannerIcon.frame = NSRect(x: 11, y: 9, width: 16, height: 16)
     if revealW > 0 {
-      bannerRevealBtn.frame = NSRect(x: toastW - revealW - 4, y: 4, width: revealW, height: 24)
+      bannerRevealBtn.frame = NSRect(x: toastW - revealW - 5, y: 5, width: revealW, height: 24)
     }
-    bannerText.frame = NSRect(x: 32, y: 7, width: max(56, toastW - 38 - (revealW > 0 ? revealW + 4 : 0)), height: 18)
+    bannerText.frame = NSRect(x: 33, y: 8, width: max(56, toastW - 40 - (revealW > 0 ? revealW + 4 : 0)), height: 18)
   }
 
   private func layoutPreviewCard() {
@@ -5838,174 +6579,149 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let subW = min(300, pw - 48)
     previewEmptySubtitle.frame = NSRect(x: floor((pw - subW) / 2), y: midY, width: subW, height: 36)
 
-    // Finder column-view preview. Standard: the content centred in the top two thirds, the
-    // details in the bottom third under a hairline. Tall images and long text take up to ~74%;
-    // the details then keep their fixed parts and the Information rows scroll.
-    let pad: CGFloat = 16
-    let gap: CGFloat = 12
-    let rowH = Self.detailRowHeight
-    // Round 5: the save-folder path bar sits at the top-left; the content starts under it.
-    let pathBarH: CGFloat = 32
-    let top: CGFloat = 10 + pathBarH + 8
-    let detailsHeadH: CGFloat = 12 + 18 + 2 + 16 + 12 + 18 + 4
-    let contentW = max(40, pw - pad * 2)
-    let actionRows = actionButtonRows(width: contentW)
-    let actionsH = actionRows.map { row in row.map { $0.intrinsicContentSize.height }.max() ?? 0 }.reduce(0, +)
-      + Self.actionRowGap * CGFloat(max(0, actionRows.count - 1))
-    let detailsFootH: CGFloat = 8 + actionsH + 12
-    let detailsMinH = detailsHeadH + detailsFootH + rowH * 2
-    // The standard third always shows the collapsed Information rows whole.
-    let collapsedRowsH = rowH * CGFloat(min(max(detailsRowCount, 2), collapsedRowLimit))
-    let standardDetailsH = max(floor(ph / 3), detailsHeadH + detailsFootH + collapsedRowsH + 4)
-    let standardAreaH = max(80, ph - top - gap - standardDetailsH)
-    let naturalH = previewContentHeight(width: contentW, maxHeight: .greatestFiniteMagnitude)
-    let isLarge = naturalH > standardAreaH
-    let detailsH = isLarge ? max(detailsMinH, floor(ph * 0.26)) : standardDetailsH
-    let areaH = max(80, ph - top - gap - detailsH)
-    let contentH = min(naturalH, areaH)
-    // Short content sits in the middle of its area, not glued to the top.
-    let contentRect = NSRect(x: pad, y: top + floor((areaH - contentH) / 2), width: contentW, height: contentH)
-    layoutPathBar(NSRect(x: pad, y: 10, width: contentW, height: pathBarH))
-    let rowsH = max(0, detailsH - detailsHeadH - detailsFootH)
+    // Destination, a stage of one fixed height, the facts, then the actions: nothing here moves
+    // when the clip changes. Long details scroll in their own area.
+    let detail = model.tool == .shelves, window = view.bounds.height, short = window < 600
+    let pad: CGFloat = detail && libraryContainer.bounds.width <= 780 ? 14 : 21
+    let width = max(40, pw - pad * 2)
+    let headH: CGFloat = 54, footH: CGFloat = 59
+    layoutPathBar(NSRect(x: 0, y: 0, width: pw, height: headH))
+    let stageH: CGFloat = detail ? min(max(0.26 * (window + 150), 100), short ? 161 : 226)
+      : short ? min(max(window - 403, 110), 178) : min(max(window - 438, 144), 350)
+    let stage = NSRect(x: pad, y: headH, width: width, height: min(stageH, max(60, ph - headH - footH - 150)))
+    mediaStage.isFlat = !detail
+    mediaStage.frame = stage
+    let media = stage.insetBy(dx: 13, dy: 13), scale = view.window?.backingScaleFactor ?? 2
+    model.previewBox = CGSize(width: media.width * scale, height: media.height * scale)
+    layoutMedia(in: media)
+    previewSpinner.frame = NSRect(x: stage.midX - 8, y: stage.midY - 8, width: 16, height: 16)
 
-    // Text: a sheet sized to the text (short text stays compact; long text takes the space).
-    previewTextSheet.frame = contentRect
-    let scrollRect = contentRect.insetBy(dx: 1, dy: 1)
-    if previewTextScroll.frame != scrollRect { previewTextScroll.frame = scrollRect }
+    layoutActions(NSRect(x: 0, y: ph - footH, width: pw, height: footH))
+    Study.place(selectedCount, x: 0, midY: ph - footH - 8, width: pw)
+
+    let body = NSRect(x: 0, y: stage.maxY, width: pw, height: max(0, ph - footH - (selectedCount.isHidden ? 0 : 16) - stage.maxY))
+    previewDetails.frame = body
+    let rowH = detailRowHeight, rowsWanted = CGFloat(detailsRowCount) * rowH
+    detailsDivider.isHidden = detail || model.selectedItem == nil
+    detailsDivider.frame = NSRect(x: pad, y: stage.maxY, width: width, height: 1)
+    let badge: CGFloat = detailsBadge.isHidden ? 0 : 26
+    var y: CGFloat
+    if detail {
+      Study.place(detailsNameLabel, x: pad, midY: 27, width: width)
+      Study.place(detailsKindLabel, x: pad, midY: 49, width: width)
+      y = 73
+    } else {
+      Study.place(detailsNameLabel, x: pad - 1, midY: 22, width: width - badge - 10)
+      Study.place(detailsKindLabel, x: pad - 1, midY: 43, width: width - badge - 10)
+      detailsBadge.frame = NSRect(x: pad + width - badge - 1, y: 18, width: badge, height: badge)
+      Study.place(detailsHeading, x: pad - 2, midY: 78, width: 120)
+      let moreW = detailsMoreBtn.naturalWidth
+      detailsMoreBtn.frame = NSRect(x: pad + width - moreW, y: 67, width: moreW, height: 21)
+      y = 94
+    }
+    // The shelf row keeps its place under the facts; the facts give up height first.
+    let tail: CGFloat = detail ? 12 + 28 + 6 + 27 : 12 + 30
+    let inset: CGFloat = detail ? 7 : 0
+    // Whole rows only: a half row at the edge reads as a mistake.
+    let rowsH = max(rowH, floor(min(rowsWanted, body.height - y - tail - inset * 2 - 4) / rowH) * rowH)
+    if detail {
+      detailsCard.frame = NSRect(x: pad, y: y, width: width, height: rowsH + inset * 2)
+      y += inset
+    }
+    let rows = detail ? NSRect(x: pad + 13, y: y, width: width - 26, height: rowsH) : NSRect(x: pad, y: y, width: width, height: rowsH)
+    if detailsRowsScroll.frame != rows { detailsRowsScroll.frame = rows }
+    let doc = NSSize(width: rows.width, height: max(rowsH, rowsWanted))
+    if detailsRowsDoc.frame.size != doc { detailsRowsDoc.setFrameSize(doc) }
+    for (index, row) in detailRowViews.enumerated() where !row.isHidden {
+      row.frame = NSRect(x: 0, y: CGFloat(index) * rowH, width: rows.width, height: rowH)
+    }
+    y += rowsH + inset + 12
+    let addW = addToShelfBtn.naturalWidth
+    addToShelfBtn.frame = NSRect(x: pad + width - addW, y: y, width: addW, height: 30)
+    shelfMenu.frame = NSRect(x: pad, y: y + 1, width: max(60, width - addW - 8), height: 28)
+    showInClipboardBtn.isHidden = !detail
+    removeFromShelfBtn.isHidden = !detail
+    showInClipboardBtn.frame = NSRect(x: pad, y: y + 34, width: showInClipboardBtn.naturalWidth, height: 27)
+    let removeW = removeFromShelfBtn.naturalWidth
+    removeFromShelfBtn.frame = NSRect(x: pad + width - removeW, y: y + 34, width: removeW, height: 27)
+    let room = y + 30 <= body.height + 2
+    shelfMenu.isHidden = !room
+    addToShelfBtn.isHidden = !room
+  }
+
+  /// Utilities, a hairline, then Copy, Save and Save As, centred. Narrow panes drop the saved
+  /// format first, then the icons, so every label stays whole.
+  private func layoutActions(_ bar: NSRect) {
+    let w = bar.width, tight = w <= 458, narrow = w <= 400
+    let gap: CGFloat = tight ? 6 : 9, tool = tight ? 26.0 : 30.0, toolGap: CGFloat = tight ? 0 : 2
+    for b in [copyPreviewBtn, primarySaveBtn, saveAsBtn] {
+      b.fontSize = tight ? 12.5 : 13
+      b.padding = narrow ? 8 : tight ? 9 : 13
+      b.fontWeight = 460
+    }
+    copyPreviewBtn.padding += 2
+    let kind = ClipSaveKind(model.picked.map(\.form)).label
+    primarySaveBtn.title = narrow ? "Save" : "Save " + kind
+    primarySaveBtn.setAccessibilityLabel("Save " + kind)
+    let copyW = max(tight ? 76 : 90, copyPreviewBtn.naturalWidth)
+    let widths = [copyW, primarySaveBtn.naturalWidth, saveAsBtn.naturalWidth]
+    let tools: CGFloat = tool * 3 + toolGap * 2
+    let total: CGFloat = tools + gap * 4 + 5 + widths.reduce(0, +)
+    var x = max(4, ((w - total) / 2).rounded())
+    let mid = bar.minY + 29
+    for b in [pinButton, queueButton, lookButton] {
+      b.frame = NSRect(x: x, y: mid - 15, width: tool, height: 30)
+      x += tool + toolGap
+    }
+    x += gap - toolGap + 2
+    actionRule.frame = NSRect(x: x, y: mid - 9, width: 1, height: 18)
+    x += 3 + gap
+    for (b, width) in zip([copyPreviewBtn, primarySaveBtn, saveAsBtn], widths) {
+      b.frame = NSRect(x: x, y: mid - 16, width: width, height: 32)
+      x += width + gap
+    }
+  }
+
+  private func layoutMedia(in area: NSRect) {
+    previewImageView.frame = imageFrame(in: area)
+    let size = textSheetSize(in: area.size)
+    let sheet = NSRect(x: (area.midX - size.width / 2).rounded(), y: (area.midY - size.height / 2).rounded(), width: size.width, height: size.height)
+    previewTextSheet.frame = sheet
+    let scroll = sheet.insetBy(dx: 1, dy: 1)
+    if previewTextScroll.frame != scroll { previewTextScroll.frame = scroll }
     let textWidth = previewTextScroll.contentSize.width
     if previewTextView.frame.width != textWidth {
       // widthTracksTextView keeps the container inside the text insets.
       previewTextView.setFrameSize(NSSize(width: textWidth, height: previewTextView.frame.height))
     }
-
-    // Image: a frame with the image's own proportions, never larger than its actual size.
-    previewImageView.frame = imageFrame(in: contentRect)
-    previewSpinner.frame = NSRect(x: floor((pw - 16) / 2), y: contentRect.midY - 8, width: 16, height: 16)
-
-    // The details own the bottom of the pane; their top edge is a hairline.
-    let detailsY = ph - detailsH
-    detailsDivider.frame = NSRect(x: pad, y: detailsY, width: contentW, height: 1)
-    previewDetails.frame = NSRect(x: 0, y: detailsY, width: pw, height: detailsH)
-
-    // Round 6: the badge sits at the title line's right, above Show More; the title truncates first.
-    let badgeW = min(detailsBadge.fittingWidth, floor(contentW * 0.6))
-    let badgeH = CategoryBadgeView.fittingHeight
-    detailsBadge.frame = NSRect(x: pw - pad - badgeW, y: 12 + floor((18 - badgeH) / 2), width: badgeW, height: badgeH)
-    detailsNameLabel.frame = NSRect(x: pad, y: 12, width: max(40, contentW - badgeW - 10), height: 18)
-    detailsKindLabel.frame = NSRect(x: pad, y: 32, width: contentW, height: 16)
-    let headingY: CGFloat = 60
-    let moreW = ceil(detailsMoreBtn.fittingWidth)
-    detailsMoreBtn.frame = NSRect(x: pw - pad - moreW + 5, y: headingY - 2, width: moreW, height: 20)
-    detailsHeading.frame = NSRect(x: pad, y: headingY, width: max(60, contentW - moreW - 8), height: 18)
-
-    let rowsRect = NSRect(x: pad, y: headingY + 22, width: contentW, height: rowsH)
-    if detailsRowsScroll.frame != rowsRect { detailsRowsScroll.frame = rowsRect }
-    let docW = detailsRowsScroll.contentSize.width
-    let docH = max(rowsH, CGFloat(detailsRowCount) * rowH)
-    if detailsRowsDoc.frame.size != NSSize(width: docW, height: docH) {
-      detailsRowsDoc.setFrameSize(NSSize(width: docW, height: docH))
-    }
-    for (index, row) in detailRowViews.enumerated() where !row.isHidden {
-      row.frame = NSRect(x: 0, y: CGFloat(index) * rowH, width: docW, height: rowH)
-    }
-
-    // The actions (the save folder moved to the path bar at the top, round 5): Copy, the noise
-    // button, leads as the primary action; each row is centred on the pane.
-    var y = detailsH - detailsFootH + 8
-    for row in actionRows {
-      let rowH = row.map { $0.intrinsicContentSize.height }.max() ?? 0
-      let widths = row.map { ceil($0.intrinsicContentSize.width) }
-      let total = widths.reduce(0, +) + Self.actionButtonGap * CGFloat(max(0, row.count - 1))
-      var x = floor((pw - total) / 2)
-      for (button, width) in zip(row, widths) {
-        let h = button.intrinsicContentSize.height
-        button.frame = NSRect(x: x, y: y + floor((rowH - h) / 2), width: width, height: h)
-        x += width + Self.actionButtonGap
-      }
-      y += rowH + Self.actionRowGap
-    }
   }
 
-  private static let actionButtonGap: CGFloat = 8
-  private static let actionRowGap: CGFloat = 6
-
-  /// One row when everything fits; otherwise Copy and Save first, then the simple buttons.
-  private func actionButtonRows(width: CGFloat) -> [[OrbitButton]] {
-    let all = [copyPreviewBtn, primarySaveBtn, plainTextBtn, saveAsBtn].filter { !$0.isHidden }
-    func rowWidth(_ row: [OrbitButton]) -> CGFloat {
-      row.map { ceil($0.intrinsicContentSize.width) }.reduce(0, +) + actionButtonGapTotal(row.count)
-    }
-    if rowWidth(all) <= width { return [all] }
-    let first = all.filter { $0 === copyPreviewBtn || $0 === primarySaveBtn }
-    let rest = all.filter { $0 !== copyPreviewBtn && $0 !== primarySaveBtn }
-    return [first, rest].filter { !$0.isEmpty }
+  /// A page only as large as its text, up to the whole stage. Long text is not measured.
+  private func textSheetSize(in area: NSSize) -> NSSize {
+    guard !previewTextScroll.isHidden, let storage = previewTextView.textStorage, storage.length > 0 else { return area }
+    guard storage.length <= 2_000 else { return area }
+    let inset = previewTextView.textContainerInset, pad = (previewTextView.textContainer?.lineFragmentPadding ?? 5) * 2
+    let extra = NSSize(width: inset.width * 2 + pad + 4, height: inset.height * 2 + 4)
+    let used = storage.boundingRect(with: NSSize(width: max(40, area.width - extra.width), height: .greatestFiniteMagnitude),
+                                    options: [.usesLineFragmentOrigin, .usesFontLeading])
+    return NSSize(width: min(area.width, ceil(used.width) + extra.width), height: min(area.height, ceil(used.height) + extra.height))
   }
 
-  private func actionButtonGapTotal(_ count: Int) -> CGFloat { Self.actionButtonGap * CGFloat(max(0, count - 1)) }
-
-  /// Round 6: Reveal and Change sit at a fixed spot in the pane's top-right corner, anchored to its
-  /// edge, so no clip moves them. The icon and abbreviated folder (full path in the tooltip) take
-  /// the left and truncate in the middle before they reach the buttons.
   private func layoutPathBar(_ frame: NSRect) {
     pathBar.frame = frame
-    let h = frame.height
-    let changeSize = folderChangeBtn.intrinsicContentSize
-    let revealSize = folderRevealBtn.intrinsicContentSize
-    let changeW = ceil(changeSize.width)
-    let revealW = ceil(revealSize.width)
-    folderChangeBtn.frame = NSRect(x: frame.width - changeW, y: floor((h - changeSize.height) / 2),
-                                   width: changeW, height: changeSize.height)
-    folderRevealBtn.frame = NSRect(x: folderChangeBtn.frame.minX - Self.actionButtonGap - revealW,
-                                   y: floor((h - revealSize.height) / 2), width: revealW, height: revealSize.height)
-    let iconW: CGFloat = 14
-    let pathX = iconW + 6
-    let pathW = max(0, min(ceil(folderPathLabel.attributedStringValue.size().width) + 4,
-                           folderRevealBtn.frame.minX - 10 - pathX))
-    // Round 7: the icon and the path text share the buttons' centre line. Each is placed by its
-    // visible box, not its view frame: the symbol by its alignment rect (SF Symbols carry baseline
-    // padding below the glyph), the text by its cap height above the baseline the label reports.
-    let centerY = folderChangeBtn.frame.midY
-    if let image = folderIcon.image {
-      let size = image.size
-      let glyph = image.alignmentRect
-      // The image view is exactly the image's size, so the image draws at its origin. The view is
-      // unflipped inside the flipped bar: the glyph's centre is `size.height - glyph.midY` from its top.
-      folderIcon.frame = pathBar.backingAlignedRect(
-        NSRect(x: iconW / 2 - glyph.midX, y: centerY - (size.height - glyph.midY), width: size.width, height: size.height),
-        options: .alignAllEdgesNearest)
-    } else {
-      folderIcon.frame = NSRect(x: 0, y: floor(centerY - iconW / 2), width: iconW, height: iconW)
-    }
-    let labelH = ceil(folderPathLabel.intrinsicContentSize.height)
-    folderPathLabel.frame = NSRect(x: pathX, y: 0, width: pathW, height: labelH)
-    let capHeight = folderPathLabel.font?.capHeight ?? 0
-    let capMidFromTop = folderPathLabel.firstBaselineOffsetFromTop - capHeight / 2
+    let mid = frame.height / 2, narrow = frame.width <= 400, pad: CGFloat = narrow ? 12 : 18
+    let changeW = narrow ? folderChangeBtn.naturalWidth : max(72, folderChangeBtn.naturalWidth)
+    let revealW = narrow ? folderRevealBtn.naturalWidth : max(72, folderRevealBtn.naturalWidth)
+    let h: CGFloat = 30
+    folderChangeBtn.frame = NSRect(x: frame.width - pad - changeW, y: (mid - h / 2).rounded(), width: changeW, height: h)
+    folderRevealBtn.frame = NSRect(x: folderChangeBtn.frame.minX - 8 - revealW, y: (mid - h / 2).rounded(), width: revealW, height: h)
+    folderIcon.frame = NSRect(x: pad, y: mid - 8, width: 16, height: 16)
+    let x = folderIcon.frame.maxX + 8
+    let w = min(ceil(folderPathLabel.attributedStringValue.size().width) + 6, folderRevealBtn.frame.minX - 8 - x)
+    // The path shares the buttons' centre line by the middle of its capitals, not of its frame.
+    let labelH = ceil(folderPathLabel.intrinsicContentSize.height), caps = folderPathLabel.font?.capHeight ?? 0
     folderPathLabel.frame = pathBar.backingAlignedRect(
-      NSRect(x: pathX, y: centerY - capMidFromTop, width: pathW, height: labelH), options: .alignAllEdgesNearest)
-  }
-
-  /// The height the shown content wants (Finder sizes its preview to the file).
-  private func previewContentHeight(width: CGFloat, maxHeight: CGFloat) -> CGFloat {
-    if !previewImageView.isHidden {
-      let natural = naturalImageSize()
-      guard natural.width > 0, natural.height > 0 else { return min(maxHeight, 220) }
-      let fit = min(1, width / natural.width)
-      return min(maxHeight, max(120, floor(natural.height * fit)))
-    }
-    if !previewTextScroll.isHidden {
-      // Long text fills the space without measuring all of it.
-      if previewTextView.string.utf16.count > 6_000 { return maxHeight }
-      guard let manager = previewTextView.layoutManager, let container = previewTextView.textContainer else { return maxHeight }
-      // Measure at the width the text will have (overlay scrollers take none of it).
-      let textWidth = width - 2
-      if previewTextView.frame.width != textWidth {
-        previewTextView.setFrameSize(NSSize(width: textWidth, height: previewTextView.frame.height))
-      }
-      manager.ensureLayout(for: container)
-      let used = manager.usedRect(for: container).height + previewTextView.textContainerInset.height * 2 + 2
-      return min(maxHeight, max(64, ceil(used)))
-    }
-    return min(maxHeight, 180)
+      NSRect(x: x, y: mid - (folderPathLabel.firstBaselineOffsetFromTop - caps / 2), width: max(0, w), height: labelH), options: .alignAllEdgesNearest)
   }
 
   /// The image's actual size in points: its pixels at the display's scale.
@@ -6021,9 +6737,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func imageFrame(in rect: NSRect) -> NSRect {
     let natural = naturalImageSize()
     guard natural.width > 0, natural.height > 0 else { return rect }
-    let fit = min(1, rect.width / natural.width, rect.height / natural.height)
-    let w = max(min(rect.width, 160), floor(natural.width * fit))
-    return NSRect(x: rect.minX + floor((rect.width - w) / 2), y: rect.minY, width: w, height: rect.height)
+    // Contained, and enlarged to fill the stage the way the study does, though never past four times.
+    let fit = min(rect.width / natural.width, rect.height / natural.height, 4)
+    let size = NSSize(width: max(1, floor(natural.width * fit)), height: max(1, floor(natural.height * fit)))
+    return NSRect(x: rect.minX + floor((rect.width - size.width) / 2), y: rect.minY + floor((rect.height - size.height) / 2), width: size.width, height: size.height)
   }
 
   // MARK: - Search Field Delegate
@@ -6040,12 +6757,14 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   func controlTextDidChange(_ obj: Notification) {
     updateSearchChrome()
-    model.updateQuery(searchField.stringValue)
+    sendSearch()
   }
 
   func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
     // Down arrow / Return move from the search field into the results.
     if commandSelector == #selector(NSResponder.moveDown(_:)) || commandSelector == #selector(NSResponder.insertNewline(_:)) {
+      if browsingShelves { return collections.focusItems() }
+      guard !feedTable.isHiddenOrHasHiddenAncestor else { return true } // Activity has no clip list to enter
       view.window?.makeFirstResponder(feedTable)
       if model.selectedID == nil { stepSelectionByKeyboard(1) }
       return true
@@ -6058,6 +6777,18 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
 
   // MARK: - Feed Table DataSource & Delegate
+
+  /// Rows drag onto floating shelves. A checked row carries every checked clip with it.
+  func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
+    guard feedRows.indices.contains(row), case .item(let item) = feedRows[row] else { return nil }
+    let ids = model.marks.contains(item.id) ? model.marks.ids : [item.id]
+    return ClipDrag.item(for: ids.map(\.rawValue))
+  }
+
+  func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
+                 endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+    ClipDrag.end()
+  }
 
   func numberOfRows(in tableView: NSTableView) -> Int {
     feedRows.count
@@ -6098,6 +6829,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     if case .item(let item) = feedRows[row] {
       lastPreviewFromHover = false
       lockSelection()
+      model.resetMarks()
       model.selectItem(item)
     }
   }
@@ -6129,7 +6861,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       if case .item(let item) = feedRows[idx] { return item.id == model.selectedID }
       return false
     }
-    if delta > 0, let currentPos, currentPos == itemIndices.count - 1, model.nextCursor != nil {
+    if delta > 0, let currentPos, currentPos == itemIndices.count - 1, model.nextCursor != nil || model.workspaceOffset != nil {
       model.loadMore()
       return
     }
@@ -6179,7 +6911,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       return
     }
     let mode = HoverPreviewMode.current
-    guard mode != .off else { return }
+    // With clips checked, only a click or a key moves the focus, so the actions never shift.
+    guard mode != .off, model.marks.isEmpty else { return }
     guard !(isRefreshingHoverAfterReload && selectionLockedByClick && item.id != hoverRestingItemAtReload) else {
       if let point { aimSample = (point, .now) }
       return
@@ -6229,7 +6962,33 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   private func contextMenu(forRow row: Int) -> NSMenu? {
     guard row >= 0, row < feedRows.count, case .item(let item) = feedRows[row] else { return nil }
+    if model.marks.count > 1, model.marks.contains(item.id) { return buildSelectionMenu() }
     return buildMenu(for: item)
+  }
+
+  /// Every command names how many clips it will act on.
+  private func buildSelectionMenu() -> NSMenu {
+    let menu = NSMenu(), n = model.marks.count, kind = ClipSaveKind(model.picked.map(\.form))
+    if ClipSaveKind.canCopy(model.picked.map(\.form)) {
+      menu.addItem(makeMenuItem("Copy \(n) Clips") { [weak self] in self?.model.copyPicked() })
+    }
+    menu.addItem(makeMenuItem("Save \(n) Clips to \(kind == .text ? ".txt" : "ZIP")") { [weak self] in
+      guard let self else { return }
+      Task { await self.model.savePicked() }
+    })
+    let shelves = NSMenu()
+    for shelf in OrbitWorkspace.shared.data.shelves {
+      shelves.addItem(makeMenuItem(shelf.label) { [weak self] in self?.model.addPicked(to: shelf.id) })
+    }
+    let add = NSMenuItem(title: "Add \(n) Clips to Shelf", action: nil, keyEquivalent: "")
+    add.submenu = shelves
+    menu.addItem(add)
+    if model.tool == .shelves {
+      menu.addItem(makeMenuItem("Remove \(n) Clips from Shelf") { [weak self] in self?.model.removePickedFromShelf() })
+    }
+    menu.addItem(.separator())
+    menu.addItem(makeMenuItem("Delete \(n) Clips") { [weak self] in self?.model.deletePicked() })
+    return menu
   }
 
   private func buildMenu(for item: ItemSummary) -> NSMenu {
@@ -6253,6 +7012,59 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     menu.addItem(.separator())
     menu.addItem(makeMenuItem(item.isPinned ? "Unpin" : "Pin") { [weak self] in self?.model.togglePin(item) })
+    let hub = OrbitWorkspace.shared
+    let id = item.id.rawValue
+    let shelves = NSMenu()
+    for shelf in hub.data.shelves {
+      let entry = makeMenuItem(shelf.label) { hub.update { $0.add(id, to: shelf.id) } }
+      entry.state = shelf.ids.contains(id) ? .on : .off
+      shelves.addItem(entry)
+    }
+    shelves.addItem(.separator())
+    shelves.addItem(makeMenuItem("New Shelf…") { hub.editShelf(adding: id) })
+    let add = NSMenuItem(title: "Add to Shelf", action: nil, keyEquivalent: "")
+    add.submenu = shelves
+    menu.addItem(add)
+    if model.tool == .shelves, let current = hub.data.current {
+      if item.representationTypes.contains(PasteboardTypes.fileURL) {
+        menu.addItem(makeMenuItem("Reveal in Finder") { [weak self] in self?.model.handleShelfFile(item, action: .reveal) })
+        menu.addItem(makeMenuItem("Save a Copy…") { [weak self] in self?.model.handleShelfFile(item, action: .save) })
+        menu.addItem(makeMenuItem("AirDrop…") { [weak self] in self?.model.handleShelfFile(item, action: .airDrop) })
+      } else if item.panel == .images {
+        menu.addItem(makeMenuItem("Convert to PNG…") { [weak self] in self?.model.convertShelfImage(item, to: .png) })
+        menu.addItem(makeMenuItem("Convert to JPEG…") { [weak self] in self?.model.convertShelfImage(item, to: .jpeg) })
+      }
+      let move = NSMenuItem(title: "Move to Shelf", action: nil, keyEquivalent: "")
+      let destinations = NSMenu()
+      for shelf in hub.data.shelves where shelf.id != current.id {
+        destinations.addItem(makeMenuItem(shelf.label) {
+          hub.update { $0.moveItem(id, from: current.id, to: shelf.id) }
+        })
+      }
+      if !destinations.items.isEmpty { move.submenu = destinations; menu.addItem(move) }
+      menu.addItem(makeMenuItem("Remove from Shelf") {
+        hub.update { record in
+          if let i = record.shelves.firstIndex(where: { $0.id == current.id }) {
+            record.shelves[i].ids.removeAll { $0 == id }
+          }
+        }
+      })
+    }
+    if hub.data.queue.contains(id) {
+      menu.addItem(makeMenuItem("Remove from Queue") { hub.editQueue { $0.removeAll { $0 == id } } })
+      if model.tool == .queue {
+        for (title, delta) in [("Move Earlier", -1), ("Move Later", 1)] {
+          menu.addItem(makeMenuItem(title) {
+            hub.editQueue { queue in
+              if let i = queue.firstIndex(of: id), queue.indices.contains(i + delta) { queue.swapAt(i, i + delta) }
+            }
+          })
+        }
+      }
+    } else {
+      menu.addItem(makeMenuItem("Add to Queue") { hub.editQueue { if !$0.contains(id) { $0.append(id) } } })
+    }
+    menu.addItem(.separator())
     menu.addItem(makeMenuItem("Delete") { [weak self] in self?.model.delete(item) })
     return menu
   }
@@ -6330,13 +7142,16 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     for button in [bannerRevealBtn, searchClearBtn] {
       button.cancelFeedback()
     }
-    titleFlashTasks.values.forEach { $0.task.cancel() }
-    titleFlashTasks.removeAll()
-    for button in [exportViewBtn, primarySaveBtn, saveAsBtn, copyPreviewBtn, plainTextBtn, folderChangeBtn, folderRevealBtn] {
-      button.target = nil
-      button.action = nil
-    }
-    buttonActions.removeAll()
+    feedTable.onQuickLook = nil
+    feedTable.onToggleMark = nil
+    feedTable.onShowMenu = nil
+    feedTable.onMarkAll = nil
+    quickLook?.removeFromSuperview()
+    quickLook = nil
+    collections.stop()
+    pinsQueue.stop()
+    sessions.stop()
+    OrbitWorkspace.shared.onLibraryChange = nil
     feedRows.removeAll()
     feedTable.reloadData()
     backdrop.removeFromSuperview()
