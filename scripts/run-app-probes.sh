@@ -235,7 +235,10 @@ EXPECTED={
             "settingsPill accessibilityValue")]),
 }
 CHILD_COUNTS={name:len(expected) for name,expected in EXPECTED.items()}
-CHILD_COUNTS.update(GuardTest=6,PanelBackgroundAppProbe=0)
+CHILD_COUNTS.update(GuardTest=6,PanelBackgroundAppProbe=0,
+                    ClipActionsAppProbe=0,DocumentIconAppProbe=0,LibraryActionPathsAppProbe=0,
+                    NotchShellAppProbe=0,StudyLibraryAppProbe=0,WorkspaceAppProbe=0,
+                    WorkspaceNavigationAppProbe=0,WorkspaceRecordAppProbe=0)
 
 def stage_evidence(name,text):
     expected=EXPECTED[name]
