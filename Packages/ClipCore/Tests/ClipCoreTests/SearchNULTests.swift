@@ -133,6 +133,30 @@ struct SearchNULTests {
     }
   }
 
+  /// Every page of a panel search, pins apart.
+  private func panelSearch(_ store: ClipStore, _ query: String) throws -> (pins: [ItemID], unpinned: [ItemID]) {
+    var page = try store.search(query, in: .text, limit: 200)
+    let pins = page.pins.map(\.id)
+    var found = page.unpinned.items.map(\.id)
+    while let cursor = page.unpinned.next {
+      page = try store.search(query, in: .text, after: cursor, limit: 200)
+      found += page.unpinned.items.map(\.id)
+    }
+    return (pins, found)
+  }
+
+  /// Every page of a Library search.
+  private func librarySearch(_ store: ClipStore, _ query: String, _ scope: LibraryScope = .all) throws -> [ItemID] {
+    let filter = LibraryFilter(scope: scope, query: query)
+    var page = try store.libraryPage(filter: filter, limit: 200)
+    var found = page.items.map(\.id)
+    while let cursor = page.next {
+      page = try store.libraryPage(filter: filter, after: cursor, limit: 200)
+      found += page.items.map(\.id)
+    }
+    return found
+  }
+
   @Test("A search that holds a NUL itself finds its clip in a small history with other NUL clips")
   func queryWithNUL() throws {
     let store = try freshStore()
@@ -142,8 +166,123 @@ struct SearchNULTests {
     _ = try store.copyText("ab\0 \(Self.long)", clock: clock)
     let id = try #require(try store.copyText("my need\0leword here", clock: clock).itemID)
 
-    #expect(try store.search("need\0leword", in: .text).unpinned.items.map(\.id) == [id])
-    #expect(try store.libraryPage(filter: LibraryFilter(query: "need\0leword")).items.map(\.id) == [id])
-    #expect(try store.search("\0\0\0", in: .text).unpinned.items.isEmpty)
+    #expect(try panelSearch(store, "need\0leword").unpinned == [id])
+    #expect(try librarySearch(store, "need\0leword") == [id])
+  }
+
+  @Test("A search that holds a NUL and then a mark finds its clip", arguments: [
+    "\u{301}", "\u{FE0F}", "\u{20DD}", "\u{1F3FD}",
+  ])
+  func queryWithNULAndMark(mark: String) throws {
+    let store = try freshStore()
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let clock = Clock()
+    _ = try store.copyText("other\0 text", clock: clock)
+
+    // The second one has a quote before the NUL: the quote must still be escaped for the index.
+    for query in ["abc\0\(mark)def", "ghi\"\0\(mark)jkl"] {
+      let id = try #require(try store.copyText("my \(query) here", clock: clock).itemID)
+      #expect(try panelSearch(store, query).unpinned == [id])
+      for scope in [LibraryScope.all, .texts, .category(.snippets)] {
+        #expect(try librarySearch(store, query, scope) == [id], "\(scope)")
+      }
+    }
+  }
+
+  @Test("A search that holds a NUL itself works with pinned clips that don't hold the text")
+  func queryWithNULAndPins() throws {
+    let store = try freshStore()
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let clock = Clock()
+    let other = try #require(try store.copyText("pinned without the text", clock: clock).itemID)
+    try store.pin(other)
+    let id = try #require(try store.copyText("my need\0leword here", clock: clock).itemID)
+
+    let onlyOther = try panelSearch(store, "need\0leword")
+    #expect(onlyOther.pins.isEmpty)
+    #expect(onlyOther.unpinned == [id])
+    #expect(try librarySearch(store, "need\0leword", .pinned).isEmpty)
+
+    let pinned = try #require(try store.copyText("pinned need\0leword", clock: clock).itemID)
+    try store.pin(pinned)
+    let both = try panelSearch(store, "need\0leword")
+    #expect(both.pins == [pinned])
+    #expect(both.unpinned == [id])
+    #expect(try librarySearch(store, "need\0leword", .pinned) == [pinned])
+  }
+
+  /// Over 2,000 clips the index is asked first: how many clips hold the text decides the plan.
+  @Test("A search that holds a NUL itself works in a history over 2,000 clips")
+  func queryWithNULInLargeHistory() throws {
+    let store = try freshStore()
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let clock = Clock()
+    let pinned = try #require(try store.copyText("pinned without the text", clock: clock).itemID)
+    try store.pin(pinned)
+
+    var common: [ItemID] = [], rare: [ItemID] = []
+    for i in 0..<2_100 {
+      let isRare = i == 5 || i == 1_500
+      let text = isRare ? "clip \(i) need\0leword red\0 apple" : "clip \(i) need\0leword"
+      let id = try #require(try store.copyText(text, clock: clock, app: Self.app).itemID)
+      common.insert(id, at: 0)
+      if isRare { rare.insert(id, at: 0) }
+    }
+
+    let cases: [(query: String, expected: [ItemID], plan: ClipStore.FTSSearchPlan)] = [
+      ("need\0leword", common, .itemPage),
+      ("red\0 apple", rare, .fts),
+      ("red\0 maple", [], .empty),
+    ]
+    for (query, expected, plan) in cases {
+      guard case .fts(let phrase, _) = SearchIndex.Filter(query) else {
+        Issue.record("\(query.count) characters should ask the index")
+        continue
+      }
+      let panelPlan = try store.db.read { try ClipStore.chooseFTSPlan($0, panel: .text, phrase: phrase) }
+      let libraryPlan = try store.db.read {
+        try ClipStore.chooseLibraryFTSPlan($0, panels: [.text, .images], sourceApp: nil, phrase: phrase)
+      }
+      #expect(panelPlan == plan)
+      #expect(libraryPlan == plan)
+
+      let panel = try panelSearch(store, query)
+      #expect(panel.pins.isEmpty)
+      #expect(panel.unpinned == expected, "panel, \(plan)")
+      for scope in [LibraryScope.all, .texts, .app(Self.app), .category(.snippets)] {
+        #expect(try librarySearch(store, query, scope) == expected, "\(scope), \(plan)")
+      }
+      #expect(try librarySearch(store, query, .pinned).isEmpty)
+    }
+  }
+
+  /// Too short for the index once the NULs are gone. The preview still finds the exact text in a
+  /// small history, and in the panel's pins and Library Pinned at any size. Over 2,000 clips the
+  /// other lists come back empty.
+  @Test("A search with fewer than 3 characters besides NULs gives no error", arguments: [0, 2_100])
+  func queryOfFewCharactersAndNULs(fillers: Int) throws {
+    let store = try freshStore()
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let clock = Clock()
+    let other = try #require(try store.copyText("pinned without the text", clock: clock).itemID)
+    try store.pin(other)
+    let pinned = try #require(try store.copyText("pinned x\0y", clock: clock).itemID)
+    try store.pin(pinned)
+    _ = try store.copyText("ab\0 \(Self.long)", clock: clock)
+    let id = try #require(try store.copyText("my x\0y here", clock: clock).itemID)
+    for i in 0..<fillers { _ = try store.copyText("clip \(i) other\0 text", clock: clock) }
+
+    for query in ["\0\0\0", "q\0\0", "\0x\0y\0", "x\0y"] {
+      let pins: [ItemID] = query == "x\0y" ? [pinned] : []
+      let unpinned: [ItemID] = query == "x\0y" && fillers == 0 ? [id] : []
+      let library: [ItemID] = query == "x\0y" && fillers == 0 ? [id, pinned] : []
+      let panel = try panelSearch(store, query)
+      #expect(panel.pins == pins)
+      #expect(panel.unpinned == unpinned)
+      #expect(try librarySearch(store, query, .pinned) == pins)
+      for scope in [LibraryScope.all, .texts, .category(.snippets)] {
+        #expect(try librarySearch(store, query, scope) == library, "\(scope)")
+      }
+    }
   }
 }
