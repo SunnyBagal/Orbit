@@ -54,6 +54,7 @@ enum CPUWakeupsPointerDriver {
             let hz = Double(args[4]), hz.isFinite, hz >= 1, hz <= 60 else {
         throw DriverFailure("usage: cpu-wakeups --owner-run <pid> <max-seconds> <hz>")
       }
+      FileHandle.standardError.write(Data("B11 moves the real pointer and measures the running Orbit. No launch, quit or clipboard write.\n".utf8))
       guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
         throw DriverFailure("Accessibility for the terminal is required")
       }

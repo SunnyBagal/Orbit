@@ -1,6 +1,7 @@
 """Measure owner-run B09 copy-to-visible latency against a disposable synthetic store."""
 
 import argparse
+import orbit_work
 from contextlib import closing
 import json
 import math
@@ -363,7 +364,7 @@ def run_trials(pid, store_dir, trials, timeout_seconds, nudge, seed, helper_path
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="copy-latency.sh", description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, prog="copy-latency.sh", description=__doc__)
     parser.add_argument("--owner-run", action="store_true", help="allow writing synthetic copies to the pasteboard")
     parser.add_argument("--store-dir", required=True, help="path to Orbit's disposable synthetic store directory")
     parser.add_argument("--trials", type=int, default=DEFAULT_TRIALS,
@@ -385,12 +386,15 @@ def main():
         parser.error("--store-dir must point to a disposable synthetic store, never the ordinary Orbit store")
 
     try:
+        orbit_work.begin("copy-latency",
+                         "B09 writes synthetic text and PNGs to the live clipboard and may move the pointer. Keep Orbit panels closed.")
         budgets = json.loads((ROOT / "bench/budgets.json").read_text(encoding="utf-8"))["budgets"]
-        store_dir = Path(args.store_dir).expanduser().resolve()
+        store_dir = orbit_work.checked_store(Path(args.store_dir).expanduser())
+        pid = installed_orbit_pid()
+        orbit_work.require_fixture(pid, store_dir)
         # Fail fast if orbit.sqlite is missing or unreadable before driving the pasteboard.
         with closing(open_store_readonly(store_dir)):
             pass
-        pid = installed_orbit_pid()
         with tempfile.TemporaryDirectory(prefix="orbit-b09-") as temporary:
             helper = build_helper(Path(temporary))
             records = run_trials(

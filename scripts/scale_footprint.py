@@ -1,6 +1,7 @@
 """Compare Orbit idle phys_footprint at 1,000 vs 100,000 rows (B10, interleaved A/B)."""
 
 import argparse
+import orbit_work
 from contextlib import closing
 import json
 import math
@@ -92,7 +93,7 @@ def ensure_no_orbit_running():
         ["/usr/bin/pgrep", "-x", "Orbit"],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
     )
-    if result.returncode == 0 and result.stdout.strip():
+    if result.returncode == 0:
         raise ScaleCheckError("quit any running Orbit instance before running B10 scale trials")
     if result.returncode not in (0, 1):
         raise ScaleCheckError("could not check whether Orbit is running")
@@ -124,6 +125,7 @@ def seed_store(store_dir, scale_rows):
 
 
 def measure_launch_footprint_bytes(executable, store_dir, idle_seconds):
+    ensure_no_orbit_running()
     proc = subprocess.Popen(
         [str(executable), "-OrbitBenchHooks", "YES", "-OrbitStoreDirectory", str(store_dir)],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -221,7 +223,7 @@ def evaluate_b10(small_bytes, large_bytes, budgets, idle_seconds, power_source):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="scale-footprint.sh", description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, prog="scale-footprint.sh", description=__doc__)
     parser.add_argument("--owner-run", action="store_true", help="allow launching /Applications/Orbit.app")
     parser.add_argument("--runs", type=int, default=DEFAULT_RUNS,
                         help=f"interleaved fresh launches per scale (default: {DEFAULT_RUNS}, gate min: {MIN_GATE_RUNS})")
@@ -239,6 +241,8 @@ def main():
         parser.error("--idle-seconds must be a positive finite number")
 
     try:
+        orbit_work.begin("scale-footprint",
+                         "B10 starts and stops signed bench Orbit children on synthetic stores. Normal idle status item and clipboard monitoring remain active.")
         budgets = json.loads((ROOT / "bench/budgets.json").read_text(encoding="utf-8"))["budgets"]
         small_rows, large_rows = budgets["B10_scale_footprint_delta_mb"]["rows"]
         power_source = read_power_source()
@@ -252,7 +256,7 @@ def main():
 
         small_bytes = []
         large_bytes = []
-        with tempfile.TemporaryDirectory(prefix="orbit-b10-", dir="/tmp") as temporary:
+        with tempfile.TemporaryDirectory(prefix="orbit-b10-") as temporary:
             root = Path(temporary).resolve()
             store_small = root / f"store-{small_rows}"
             store_large = root / f"store-{large_rows}"

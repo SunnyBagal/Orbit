@@ -1,6 +1,7 @@
 """Run and report B13 using only a disposable synthetic store."""
 
 import argparse
+import orbit_work
 from contextlib import closing
 from dataclasses import dataclass
 import json
@@ -132,10 +133,12 @@ def run_check():
         "budgets"]["B13_disk_after_eviction_bytes"]
     # Leave enough headroom for several oldest rows to be removed and DB pages reclaimed.
     seed_bytes = budget["max"] + budget["max"] // 10
-    with tempfile.TemporaryDirectory(prefix="orbit-retention-", dir="/tmp") as temporary:
+    with tempfile.TemporaryDirectory(prefix="orbit-retention-") as temporary:
         store = Path(temporary).resolve() / "store"
         subprocess.run([
-            "swift", "run", "--quiet", "--package-path", ROOT / "Packages/ClipCore",
+            "swift", "run", "--quiet",
+            "--scratch-path", Path(temporary) / "build", "--cache-path", Path(temporary) / "cache",
+            "--config-path", Path(temporary) / "config", "--security-path", Path(temporary) / "security", "--package-path", ROOT / "Packages/ClipCore",
             "--configuration", "release", "clipcore-ingest", "--bench-seed",
             "--db", store, "--retention-bytes", str(seed_bytes),
         ], check=True, stdout=subprocess.DEVNULL)
@@ -151,11 +154,13 @@ def run_check():
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     parser.add_argument("--owner-run", required=True, action="store_true",
                         help="run against the installed, signed Release app")
     parser.parse_args()
     try:
+        orbit_work.begin("retention-check",
+                         "B13 launches signed Orbit in retention-only mode on synthetic data. That child exits after eviction. No clipboard or UI.")
         report = run_check()
     except CheckError as error:
         print(f"retention-check: {error}", file=sys.stderr)

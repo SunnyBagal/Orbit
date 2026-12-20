@@ -1,6 +1,7 @@
 """Exercise the installed Orbit for B02 and report B02/B12 as shape-only JSON."""
 
 import argparse
+import orbit_work
 import json
 import math
 import re
@@ -74,6 +75,7 @@ def summarize(footprint_bytes, leaks, budgets, b1_median):
 
 
 def run_workload(pid):
+    orbit_work.require_fixture(pid)
     # Compile the acceptance driver's pure panel geometry read-only. Its input harness
     # is private to the acceptance executable, so the benchmark has its own small driver.
     geometry = ROOT / "tools/acceptance-driver/Sources/DriverCore/Geometry.swift"
@@ -89,7 +91,7 @@ def run_workload(pid):
 
 
 def main():
-    parser = argparse.ArgumentParser(prog="churn-leaks.sh", description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, prog="churn-leaks.sh", description=__doc__)
     parser.add_argument("--owner-run", action="store_true", help="allow driving the keyboard and pointer")
     parser.add_argument("--b1-median-mib", type=float, help="measured loaded-fixture B1 median")
     args = parser.parse_args()
@@ -99,6 +101,8 @@ def main():
         parser.error("--b1-median-mib must be a positive finite number")
 
     try:
+        orbit_work.begin("churn-leaks",
+                         "B02/B12 opens and closes the running Orbit panels using real keyboard, pointer and scroll input on a seeded store.")
         budgets = json.loads((ROOT / "bench/budgets.json").read_text(encoding="utf-8"))["budgets"]
         pid = installed_orbit_pid()
         run_workload(pid)

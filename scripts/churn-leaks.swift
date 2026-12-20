@@ -32,6 +32,7 @@ enum ChurnLeaksDriver {
             let pid = pid_t(args[2]), let cycles = Int(args[3]), cycles > 0 else {
         throw DriverFailure("owner-run, Orbit PID and cycle count required")
       }
+      FileHandle.standardError.write(Data("B02/B12 opens and closes the running Orbit panels using real keyboard, pointer and scroll input on a seeded store.\n".utf8))
       guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {
         throw DriverFailure("Accessibility for the terminal is required")
       }

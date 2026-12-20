@@ -5,9 +5,9 @@
 # synthetic stores.
 #
 # Quit any running Orbit instance first, ensure AC power, and run from the repo root:
-#   scripts/scale-footprint.sh --owner-run > /tmp/orbit-b10.json
+#   scripts/scale-footprint.sh --owner-run > "$HOME/Projects/orbit-work/orbit-b10.json"
 # Record the installed build SHA separately. Output is shape-only JSON.
 
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 "$HERE/scale_footprint.py" "$@"
+exec python3 -B "$HERE/scale_footprint.py" "$@"
