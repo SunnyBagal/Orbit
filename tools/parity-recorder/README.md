@@ -25,30 +25,35 @@ swift run -c release --package-path tools/parity-recorder parity-recorder --owne
 ```
 
 Without `--owner-run` it stops before it opens a store. It records copies made after it starts,
-checks every 5 s, and runs until Ctrl-C; leave it running in a terminal for the week. It prints its
-log path at start and a record count when it stops. For counts, see [Grouping the log](#grouping-the-log).
+checks every 5 s and runs until Ctrl-C. Leave it running in a terminal for the week. It prints a
+record count when it stops. For counts, see [Grouping the log](#grouping-the-log).
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--orbit-store DIR` | `~/Library/Application Support/Orbit` | Orbit's data folder (`orbit.sqlite`, `blobs/`). |
 | `--maccy-store FILE` | `~/Library/Containers/org.p0deje.Maccy/Data/Library/Application Support/Maccy/Storage.sqlite` | Maccy's store. |
 | `--log FILE` | `~/Projects/orbit-work/parity/parity.jsonl` | The parity log. |
-| `--interval SECONDS` | 5 | Time between passes. |
+| `--interval SECONDS` | 5 | Whole seconds between passes, 1 to 86,400. |
 | `--once` | off | One pass over copies from the last `--since` seconds, then exit. |
-| `--since SECONDS` | 300 | How far back `--once` looks. |
-| `--max-log-bytes N` | 5000000 | Rotate the log when it would pass this size. |
-| `--keep-logs N` | 5 | Rotated files kept (`parity.jsonl.1` … `.N`); older ones are deleted. |
+| `--since SECONDS` | 300 | Lookback in whole seconds, 1 to 31,536,000. |
+| `--max-log-bytes N` | 5000000 | Rotate above this size, 1 to 1,000,000,000 whole bytes. |
+| `--keep-logs N` | 5 | Keep 1 to 100 generations. Rotation unlinks the oldest retained file. |
 
 macOS may ask whether your terminal may access data from other apps the first time it reads
-Maccy's container. Allow it, or the tool stops with "Maccy's store: store not found".
+Maccy's container. Allow it, or the tool stops with "Maccy's store could not be read".
 
 ## What it touches
 
 - **Both stores are opened read-only:** `file:<path>?mode=ro` (`mode=ro` first) with
   `SQLITE_OPEN_READONLY`, and SQLite confirms it before the first pass. Maccy is never written
   to, quit or reconfigured. Orbit's blob files are read, never written.
-- **The log only:** a JSON-lines file, mode 0600, in a 0700 folder, rotated by size. Nothing
-  else is written. `summarize` only reads the log.
+- **Log files** are JSON lines rotated by size. Reserve the chosen filename and all its
+  numbered generations for parity. The writer sets files to 0600 and creates folders with
+  mode 0700. An existing folder must belong to you and forbid group and other writes.
+  The tool leaves its mode unchanged. Both commands reject links, special files and
+  locations inside either default store. Recording also excludes custom store folders.
+  Only one writer can hold a log. An interrupted write can leave a partial final line.
+  Inspect a damaged log privately before resuming. Rotation cannot roll back a failed move.
 
 ## Privacy
 
@@ -59,14 +64,14 @@ read.
 
 - **Fields:**
   - `stage` and the outcomes come from a fixed vocabulary, or are counts.
-  - `uti` is a pasteboard type name.
+  - `uti` keeps recognized type names. Other names become `unknown` on disk and in summaries of older logs.
   - `event_id` is the copy's time in milliseconds plus a sequence number.
 - **The hash prefix:** it groups repeats of the same content. An 8-hex prefix can still be
   matched by guessing for very short content (a 4-digit code, say), so the log stays local at
   0600. Never paste a log into an issue or a commit; paste `summarize` output instead.
 - **Tests:** `Tests/ParityCoreTests/PrivacyTests.swift` checks the statement list
   (`ParityQueries`), that only the log writes, that the log writes only record lines, that the
-  command line prints only fixed phrases, counts and the log path, and, end to end on synthetic
+  command line prints only fixed phrases and counts, and, end to end on synthetic
   stores, that no piece of a copy's content reaches the log.
 
 ## Stages
@@ -152,8 +157,8 @@ stage totals
 - **Malformed lines:** a line that isn't a valid record is counted as malformed and skipped,
   never echoed. That covers a line that isn't JSON, has other or extra keys, or has an
   outcome its stage doesn't write. It also covers a `uti` that isn't printable ASCII.
-- **The log only:** it reads the log files and opens neither store, so it can run while the
-  recorder runs or after the week.
+- **Summary** reads only validated log files and opens neither store. A simultaneous
+  append or rotation can cause a lock refusal. Prefer summarizing after recording stops.
 - **Tests:** `Tests/ParityCoreTests/SummaryTests.swift`, on synthetic logs. One test checks
   that a report holds no record-only field. Another checks that malformed lines are never
   echoed. An end-to-end test summarizes a recorder log made from synthetic stores and finds
