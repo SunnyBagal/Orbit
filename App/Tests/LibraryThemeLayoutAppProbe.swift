@@ -76,6 +76,7 @@ enum LibraryThemeLayoutAppProbe {
         window.setContentSize(size)
         window.contentView?.layoutSubtreeIfNeeded()
         let frames = try checkRows(library, model: model, selected: selected.id, design: design, narrow: size.width < 1000)
+        try await checkSelectionFill(library, model: model, selected: selected, design: design)
         try checkHeader(library, design: design)
         if let expected = reference[size.width] {
           try require(frames == expected, "\(design.displayName) lays rows out differently at width \(size.width)")
@@ -84,7 +85,6 @@ enum LibraryThemeLayoutAppProbe {
         }
       }
       try checkButtons(window, design: design)
-      try await checkSelectionFill(library, model: model, selected: selected, design: design)
     }
 
     try checkPicker(library, window: window, defaults: defaults)
@@ -160,7 +160,7 @@ enum LibraryThemeLayoutAppProbe {
       // Both ends at mid-height (clear of the checkbox, the tile and the time), and 4 pt inside the top and
       // bottom edges away from the corners: clear of every label, whichever way the cell is flipped.
       let mid = Int(s.midY)
-      let points = [(s.minX + 2, mid), (s.minX + 4, mid), (s.maxX - 4, mid), (s.maxX - 2, mid)]
+      let points = [(s.minX + 1, mid), (s.minX + 2, mid), (s.minX + 4, mid), (s.maxX - 4, mid), (s.maxX - 2, mid), (s.maxX - 1, mid)]
         + [4, Int(s.height) - 4].flatMap { y in [s.minX + 10, s.midX, s.maxX - 10].map { ($0, y) } }
       return points.map { x, y -> [UInt8] in
         let o = ((h - 1 - (y * scale + 1)) * w + Int(x) * scale + 1) * 4
@@ -175,6 +175,14 @@ enum LibraryThemeLayoutAppProbe {
     for _ in 0..<30 where model.selectedID != other.id { try await Task.sleep(for: .milliseconds(20)) }
     let reused = try samples(index), plain = try samples(library.probeRow(of: model.items.first { $0.id != selected.id && $0.id != other.id }!.id)!)
     try require(reused == plain, "\(design.displayName): a deselected row keeps some of its selection")
+    // Every unselected row's highlight is clear, with no border: a strip shared by all of them shows here.
+    for row in 0..<table.numberOfRows where row != (library.probeRow(of: other.id) ?? -1) {
+      guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) else { continue }
+      for highlight in cell.subviews.compactMap({ $0 as? RowSelectionView }) where highlight.state != .hovered {
+        let fill = highlight.layer?.backgroundColor?.alpha ?? 0
+        try require(fill == 0 && highlight.layer?.borderWidth == 0, "\(design.displayName): unselected row \(row) draws a highlight")
+      }
+    }
     model.selectItem(selected)
     for _ in 0..<30 where model.selectedID != selected.id { try await Task.sleep(for: .milliseconds(20)) }
   }

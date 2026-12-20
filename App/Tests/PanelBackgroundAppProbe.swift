@@ -66,21 +66,36 @@ enum PanelBackgroundAppProbe {
     for panel in [left, right] {
       try require(panel.contentView!.frame.size == panel.frame.size, "A panel's root does not cover it")
     }
+    func tree(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(tree) }
+    func layers() -> [[ObjectIdentifier]] { [left, right].map { tree($0.contentView!.layer!).map(ObjectIdentifier.init) } }
+    func still(_ when: String, _ style: PanelBackgroundStyle) throws {
+      for panel in [left, right] {
+        let all = tree(panel.contentView!.layer!)
+        try require(all.allSatisfy { ($0.animationKeys() ?? []).isEmpty }, "\(style.rawValue): a background animates \(when)")
+        try require(!all.contains { $0 is CAGradientLayer && !$0.isHidden }, "\(style.rawValue): a gradient or glow is shown \(when)")
+        try require(panel.contentView!.frame == NSRect(origin: .zero, size: panel.frame.size), "\(style.rawValue): a root does not cover its panel \(when)")
+      }
+      let l = left.convertToScreen(left.contentView!.frame), r = right.convertToScreen(right.contentView!.frame)
+      try require(l.maxX == r.minX && l.union(r) == geometry.panelsRect, "\(style.rawValue): the roots don't meet or cover the pair \(when)")
+    }
     for style in PanelBackgroundStyle.allCases {
       left.applyBackground(style); right.applyBackground(style)
-      let before = [left, right].map { ($0.contentView!.layer!.sublayers ?? []).map(ObjectIdentifier.init) }
+      try still("after the switch", style)
+      let before = layers()
       left.applyBackground(style); right.applyBackground(style)
-      let after = [left, right].map { ($0.contentView!.layer!.sublayers ?? []).map(ObjectIdentifier.init) }
-      try require(before == after && retained.superview === right.contentView, "\(style.rawValue): reapplying replaced the panel's layers or controls")
+      try still("after reapplying", style)
+      try require(before == layers() && retained.superview === right.contentView, "\(style.rawValue): reapplying replaced the panel's layers or controls")
       for panel in [left, right] {
-        let layers = [panel.contentView!.layer!] + (panel.contentView!.layer!.sublayers ?? [])
-        try require(layers.allSatisfy { ($0.animationKeys() ?? []).isEmpty }, "\(style.rawValue): a background animates")
         for scale in [1, 2] {
           let sample = render(panel.contentView!, scale: scale), want = style.color
           // A grid across the body: one flat colour, no grain, gradient or glow. Corners and edges are the shape's.
           for y in stride(from: 40, through: 680, by: 40) { for x in stride(from: 20, through: 420, by: 40) {
             try require(sample(x, y).near(want), "\(style.rawValue) \(scale)x: \(sample(x, y)) at (\(x), \(y)), not the flat colour")
           } }
+          // Contiguous patches, every point, so no texture can hide between samples.
+          for (x0, y0) in [(60, 300), (300, 520)] { for y in y0..<(y0 + 48) { for x in x0..<(x0 + 48) {
+            try require(sample(x, y).near(want, by: 0), "\(style.rawValue) \(scale)x: texture at (\(x), \(y)): \(sample(x, y))")
+          } } }
           let seam = panel === left ? 438 : 2
           try require(sample(seam, 360).near(want), "\(style.rawValue) \(scale)x: the seam is not the flat colour")
         }
@@ -196,10 +211,17 @@ enum PanelBackgroundAppProbe {
       for x in [9, 12, 220, 428, 431] {
         try require(lit(x, 356).near(fill, by: 2), "\(style.rawValue): the selection does not reach \(x): \(lit(x, 356)), want \(fill)")
       }
-      try require(lit(8, 340).near(flat) && lit(431, 371).near(flat), "\(style.rawValue): the selection's corners are not rounded off")
+      for (x, y) in [(8, 340), (431, 340), (8, 371), (431, 371)] {
+        try require(lit(x, y).near(flat), "\(style.rawValue): the selection's corner at (\(x), \(y)) is not rounded off")
+      }
+      // Nothing but the selection under a row: no scrim or backing layer, selected or not.
+      let extra = (row.layer?.sublayers ?? []).filter { $0.name != "row-selection" && $0.backgroundColor != nil && !$0.isHidden }
+      try require(extra.isEmpty, "\(style.rawValue): a row draws a backing besides its selection: \(extra.map { $0.name ?? "?" })")
       let again = draw(false)
-      for y in [341, 356, 371] { for x in [9, 220, 431] {
-        try require(again(x, y).near(plain(x, y)), "\(style.rawValue): a deselected row did not return to its ground")
+      let selection = row.layer?.sublayers?.first { $0.name == "row-selection" }
+      try require(selection?.isHidden == true && selection?.opacity == 1, "\(style.rawValue): the deselected row keeps a trace of its selection")
+      for y in stride(from: 341, through: 371, by: 3) { for x in stride(from: 9, through: 431, by: 6) {
+        try require(again(x, y).near(plain(x, y), by: 0), "\(style.rawValue): a deselected row did not return to its ground at (\(x), \(y))")
       } }
       row.removeFromSuperview()
     }
