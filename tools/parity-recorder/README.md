@@ -157,8 +157,12 @@ stage totals
 - **Malformed lines:** a line that isn't a valid record is counted as malformed and skipped,
   never echoed. That covers a line that isn't JSON, has other or extra keys, or has an
   outcome its stage doesn't write. It also covers a `uti` that isn't printable ASCII.
-- **Summary** reads only validated log files and opens neither store. A simultaneous
-  append or rotation can cause a lock refusal. Prefer summarizing after recording stops.
+- **Summary** reads only validated log files and opens neither store. It releases the
+  shared folder lock after reading the bytes, before decoding and grouping records.
+  Startup, append and summary retry a busy folder lock for about five seconds. Longer
+  contention can still stop the operation, including an active recording. A second
+  writer for the same log is refused immediately. Only the fixed macOS root links
+  `/var`, `/tmp` and `/etc` expand to their `/private` paths. Other links remain refused.
 - **Tests:** `Tests/ParityCoreTests/SummaryTests.swift`, on synthetic logs. One test checks
   that a report holds no record-only field. Another checks that malformed lines are never
   echoed. An end-to-end test summarizes a recorder log made from synthetic stores and finds
