@@ -27,12 +27,14 @@ cp Config/Signing.local.xcconfig.example Config/Signing.local.xcconfig
 # 3. Run ClipCore tests, script unit tests, and standalone AppKit probes
 (cd Packages/ClipCore && swift test)
 python3 -m unittest discover -s scripts -p 'test_*.py'
-scripts/run-app-probes.sh
+scripts/run-app-probes.sh --task local-probes
 
 # 4. Generate Orbit.xcodeproj and build Release
 xcodegen generate
 xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release build
 ```
+
+The AppKit runner needs cached SwiftPM repositories for GRDB.swift and KeyboardShortcuts at the pinned versions. It checks the window and sound guard before running probes. Use `scripts/run-app-probes.sh --list` to see the names without building or add `--filter DeletePaths` to the command above to run one probe. Use a distinct task name for each checkout. The runner keeps build files and logs under `~/Projects/orbit-work/builds/<task>/` and prints the evidence path for each run.
 
 Install the signed Release `Orbit.app` into `/Applications/Orbit.app` and grant Accessibility permission in **System Settings → Privacy & Security → Accessibility** for auto-paste (without Accessibility, Orbit copies and shows a `"Copied. Press ⌘V to paste"` hint).
 

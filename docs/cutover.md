@@ -12,7 +12,7 @@ Step-by-step owner guide for moving from Maccy 2.8.0 to Orbit across the three c
 
 Do not start the shadow week until all of the following are complete on the signed Release build installed in `/Applications/Orbit.app` (`SPEC.md:371`):
 
-1. **Owner runbook complete:** `scripts/preflight-check.sh` passes with zero failures, and every applicable check in `docs/owner-runbook.md` has been run against `/Applications/Orbit.app` (acceptance driver `tools/acceptance-driver/run.sh`, separate `A020` check, `scripts/signpost-report.sh` for B04–B08, and Step 3A–3H owner scripts: `scripts/paste-trials.sh`, `scripts/mem-gate.sh --mode full`, `scripts/churn-leaks.sh` for B02/B12, `scripts/retention-check.sh` for B13, `scripts/cpu-wakeups.sh` for B11, `scripts/copy-latency.sh` for B09, `scripts/scale-footprint.sh` for B10, `scripts/burst-footprint.sh` for B03, plus remaining Step 4 manual checks).
+1. **Complete the [owner runbook](owner-runbook.md).** Require zero preflight failures. Run the acceptance driver, the separate A020 check, the signpost report, Steps 3A through 3H and the remaining manual checks. Use the runbook commands for live trials, including `scripts/paste-trials.sh --owner-run`. The standalone measurements in Steps 3C through 3H also require `--owner-run`. Keep test stores and summaries under `~/Projects/orbit-work/builds/`. Step 3B explains the separate prerequisite for the full memory gate.
 2. **Accessibility permission granted** to `/Applications/Orbit.app` in **System Settings → Privacy & Security → Accessibility** (`SPEC.md:251–255`).
 3. **All frozen budgets B1–B13 within limits** (`SPEC.md:368–393`, `bench/budgets.json`). Pass rule: **median across n ≥ 5 fresh launches on AC power ≤ budget, with no single run more than 10 % over** (`SPEC.md:370–372`, `bench/budgets.json`):
 
@@ -71,7 +71,7 @@ Only the owner runs `tools/parity-recorder` (`tools/parity-recorder/README.md:15
    ```sh
    scripts/read-timings-report.sh --last 7d
    ```
-   *(Never paste raw unified logs; paste only the shape-only JSON printed by `scripts/read-timings-report.sh`.)*
+   The command prints JSON to the terminal. For a saved log, use `scripts/read-timings-report.sh --input "$HOME/Projects/orbit-work/orbit-capture.ndjson"` with your local export. Keep the raw export private and share only the summary JSON.
 3. **Parity diff records (`SPEC.md:464`, `replacement-parity-testing` §3–§6):**
    - Compare Orbit against Maccy (the oracle for capture, dedup, ordering, and skipped types, `SPEC.md:49, 309–330`) across the five capture stages: (1) types offered, (2) skip/keep decision and reason, (3) stored representation, (4) dedup decision, (5) position in the list.
    - Store any parity diff records as **shape only** in a `0600`-permission rotating log (`SPEC.md:464`):

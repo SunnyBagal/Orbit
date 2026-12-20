@@ -18,7 +18,8 @@ scripts/owner-session.sh --dry-run
 scripts/owner-session.sh
 ```
 
-- **Output layout:** shape-only summaries are written to `bench/results/owner-session-<sha>-<timestamp>/` (**not** git-ignored; `bench/` is owner-protected, so review before pasting or committing). Raw `.trace`, `.xml`, and build logs are written to `bench/results/raw/owner-session-<sha>-<timestamp>/` (**git-ignored** per `.gitignore`; keep strictly local).
+- **Live sessions** require an interactive terminal. The session asks before each step and passes `--owner-run` to the live tools for you. Use `scripts/owner-session.sh --skip-build` for an existing signed installation. The build step uses a clean archive of HEAD, so it excludes untracked signing settings. It requires Orbit to be closed and the install path to be vacant.
+- **Session files** live outside the checkout. The script prints the session root under `~/Projects/orbit-work/builds/owner-session-<unique>/`. Inside it, review summaries in `bench/results/owner-session-<sha>-<timestamp>/`. Keep traces, XML and build logs in `bench/results/raw/owner-session-<sha>-<timestamp>/` private.
 - **End-of-session summary:** prints pass/fail/skip status per step and lists which `features.json` IDs (`B04`, `B05`, `B08`, `B09`, `B11`, plus optional `B06`/`B07`) each passing result can flip. Full acceptance (`A001`–`A028`), `B01` (`scripts/mem-gate.sh --mode full`), `B02`/`B12`, `B03`, `B10`, `B13`, and `D001`–`D004` remain in Steps 1, 3B–3D, 3G–3H, and 4 below.
 
 ---
@@ -32,16 +33,16 @@ Sources: `CLAUDE.md`, `Config/Signing.local.xcconfig.example`, `scripts/mem-gate
    git rev-parse --short HEAD
    pmset -g batt | head -1
    ```
-2. Build and install the signed Release app to `/Applications/Orbit.app` (using your local, git-ignored `Config/Signing.local.xcconfig`):
+2. Quit Orbit yourself. If the correct signed build is already installed, continue to step 3. Otherwise use a vacant `/Applications/Orbit.app` path. Build from the checkout to include your local, git-ignored `Config/Signing.local.xcconfig`.
    ```sh
-   xcodegen generate
+   xcodegen generate &&
    xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release \
-     -derivedDataPath build/DerivedData build
-   codesign --verify --strict build/DerivedData/Build/Products/Release/Orbit.app
-   pkill -x Orbit || true
-   rm -rf /Applications/Orbit.app
-   ditto build/DerivedData/Build/Products/Release/Orbit.app /Applications/Orbit.app
-   open /Applications/Orbit.app
+     -derivedDataPath build/DerivedData build &&
+   codesign --verify --strict build/DerivedData/Build/Products/Release/Orbit.app &&
+   mkdir /Applications/Orbit.app &&
+     ditto build/DerivedData/Build/Products/Release/Orbit.app /Applications/Orbit.app &&
+     codesign --verify --strict /Applications/Orbit.app &&
+     open /Applications/Orbit.app
    ```
 3. Verify permissions in **System Settings → Privacy & Security**:
    - **Accessibility:** granted to **Orbit** (`/Applications/Orbit.app`) and to the **terminal app** running the scripts.
@@ -159,22 +160,36 @@ With the signed Release `/Applications/Orbit.app` running (and Accessibility re-
 
 ## Step 3 — Owner-only scripts
 
+Run the standalone checks from the repository root. Only the owner should pass `--owner-run`. Paste trials and some measurements take focus, move the pointer or replace the clipboard. Save anything you need before starting.
+
+Before running any of Steps 3C through 3H, create a private results folder in the same terminal. Stop if setup fails. Use a fresh folder for each repeat to keep earlier reports.
+
+```sh
+umask 077
+builds="$HOME/Projects/orbit-work/builds"
+mkdir -p "$builds" &&
+  results="$(mktemp -d "$builds/owner-results.XXXXXXXX")" &&
+  printf 'Reports in %s\n' "$results"
+```
+
+The JSON commands below redirect standard output into `$results`. Use the printed directory to find the reports later. The scripts keep temporary work under `$builds`. For Steps 3C, 3F and 3H, repeat the seed and launch commands in 3C each time. Stop if either command fails. The scripts check that the running app holds the benchmark store lock. Quit the test instance before switching stores.
+
 ### 3A. Live paste trials (`scripts/paste-trials.sh`, issue 30)
 Sources: `scripts/paste-trials.sh`, issue 30.
 
 1. Leave the keyboard, mouse, and clipboard alone, with Orbit running and Accessibility + Input Monitoring + Automation granted.
 2. Run:
    ```sh
-   scripts/paste-trials.sh
+   scripts/paste-trials.sh --owner-run
    ```
-   *(Default: `17` normal trials per app across TextEdit, Safari, and Terminal, plus `⇧Return` and `⌘Return` in TextEdit = 53 trials. Takes an optional single integer argument `1–9999` for normal trials per app.)*
-3. **What to paste back (on issue 30):** the Markdown log whose path is printed at exit (`/tmp/orbit-paste-results.*/paste-trials.md`), the final result line (or abort line if it aborted), and the installed build SHA. It records counts, types, and trial numbers only.
+   *(Default: `17` normal trials per app across TextEdit, Safari, and Terminal, plus `⇧Return` and `⌘Return` in TextEdit = 53 trials. For a different count, put a number from 1 to 9999 after the flag, as in `scripts/paste-trials.sh --owner-run 5`.)*
+3. **What to paste back (on issue 30):** the Markdown log whose path is printed at exit (`~/Projects/orbit-work/builds/paste-trials-<unique>/paste-trials.md`), the final result line (or abort line if it aborted), and the installed build SHA. It records counts, types, and trial numbers only.
 
 ### 3B. Memory/CPU gate (`scripts/mem-gate.sh --mode full`, issue 124)
 Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, issue 124, PR 130.
 
 - **Current blocker (issue 124):** `scripts/mem-gate.sh` is a frozen path that agents cannot edit. On `main`, `scripts/mem-gate.sh --mode full` currently exits `1` at line 128 (`full mode: fixture seeding not implemented yet`).
-- **Owner edit first:** apply the snippet in **PR 130 → "Gate integration for issue 124"** to `scripts/mem-gate.sh` (seeds a fresh temporary store with `scripts/bench-seed.sh --db "$fixture_store"`, launches with `-OrbitBenchHooks YES -OrbitStoreDirectory "$fixture_store"`, removes the early exit, and cleans up `$fixture_root` after `kill`). The real user store is never touched.
+- **Owner edit first:** apply the snippet in **PR 130 → "Gate integration for issue 124"** to `scripts/mem-gate.sh` (seeds a fresh temporary store with `scripts/bench-seed.sh --db "$fixture_store"`, launches with `-OrbitBenchHooks YES -OrbitStoreDirectory "$fixture_store"`, removes the early exit, and cleans up `$fixture_root` after `kill`). Use the Step 3 setup and the fresh directory in 3C when adapting the snippet. The seeder requires an absolute, unused store path under `~/Projects/orbit-work/builds/` with an existing parent and no symbolic links.
 - **Commands once edited (on AC power):**
   ```sh
   scripts/mem-gate.sh --mode full
@@ -189,20 +204,22 @@ Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, issue 124, PR 130.
 1. Quit Orbit, then seed a fresh synthetic store and launch the signed Release app against it.
 
    ```sh
-   fixture_root="$(mktemp -d)"
-   fixture_store="$fixture_root/store"
-   scripts/bench-seed.sh --db "$fixture_store"
-   open -n /Applications/Orbit.app --args -OrbitBenchHooks YES -OrbitStoreDirectory "$fixture_store"
+   fixture_root="$(mktemp -d "$builds/fixture.XXXXXXXX")" &&
+     fixture_store="$fixture_root/store" &&
+     scripts/bench-seed.sh --db "$fixture_store" &&
+     open -n /Applications/Orbit.app --args -OrbitBenchHooks YES -OrbitStoreDirectory "$fixture_store"
    ```
+
+   The seeder creates `$fixture_store` and removes its own build cache. The synthetic store stays in `$fixture_root` after you quit the test app. Keep the terminal open for the commands that use these variables.
 
 2. Enable Open on Hover for the test display and grant the terminal Accessibility. Close both panels, leave Orbit idle on AC for 120 seconds, and keep the keyboard and pointer free while the script runs.
 3. Set `B1_MEDIAN_MIB` to the loaded-fixture idle median from Step 3B for this installed build. Run the following from the repository root.
 
    ```sh
-   scripts/churn-leaks.sh --owner-run --b1-median-mib "$B1_MEDIAN_MIB" > /tmp/orbit-b02-b12.json
+   scripts/churn-leaks.sh --owner-run --b1-median-mib "$B1_MEDIAN_MIB" > "$results/orbit-b02-b12.json"
    ```
 
-   The script runs 25 hotkey cycles followed by 25 hover cycles, scrolls both panels in each cycle, and samples footprint 90 seconds after the final close. It then records only the process-wide leak count and byte total. If the B1 median is pending, omit `--b1-median-mib` to collect the absolute comparison. A nonzero leak count requires local attribution to app code before B12 can be judged.
+   The script runs 25 hotkey cycles followed by 25 hover cycles, scrolls both panels in each cycle, and samples footprint 90 seconds after the final close. It then records only the process-wide leak count and byte total. If the B1 median is pending, omit `--b1-median-mib "$B1_MEDIAN_MIB"` to collect the absolute comparison. A nonzero leak count requires local attribution to app code before B12 can be judged.
    - **Dec 16 memory changes (PRs 301, 316):** Panels now pack displayed rows into a contiguous `CompactRowBuffer` with lazy `PinSlotBadge`s and purge idle view pools and SQLite page cache after 60 s closed. On macOS 27, `xzone_malloc` can keep freed empty slabs resident (~33 MiB settled even when 0 Orbit panel views remain live), so record both the settled footprint and the `leaks` totals in your report.
 4. Share the summary JSON and the installed build SHA. Use a new synthetic store and a fresh launch for each repeat.
 
@@ -211,10 +228,10 @@ Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, issue 124, PR 130.
 1. Install a signed Release build from a commit that includes the B13 check. Record the installed build SHA. The trial needs roughly 1.2 GB of scratch space, plus space for the seeder build if needed.
 2. Run the check from the repo root.
    ```sh
-   scripts/retention-check.sh --owner-run > /tmp/orbit-b13.json
+   scripts/retention-check.sh --owner-run > "$results/orbit-b13.json"
    ```
    The script seeds a fresh, disposable synthetic store above the B13 budget. It starts the installed app in a mode that runs startup retention without clipboard capture, waits for that instance to quit, compares read-only snapshots, and removes the scratch store.
-3. Post the contents of `/tmp/orbit-b13.json` and the installed build SHA on issue 116. Check `passed` for the overall result and `db_bytes_change` for the database size change after app-side incremental vacuum. An exit status of `1` means the JSON records a budget or retention failure. An exit status of `2` means the trial could not complete, with the reason on stderr.
+3. Post the contents of `$results/orbit-b13.json` and the installed build SHA on issue 116. Check `passed` for the overall result and `db_bytes_change` for the database size change after app-side incremental vacuum. An exit status of `1` means the JSON records a budget or retention failure. An exit status of `2` means the trial could not complete, with the reason on stderr.
 
 ### 3E. Pointer-moving CPU and active vs idle wakeups (`scripts/cpu-wakeups.sh`, B11)
 
@@ -223,12 +240,12 @@ Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, issue 124, PR 130.
 1. With the signed Release `/Applications/Orbit.app` running on AC power, both panels closed, Open on Hover enabled, and terminal Accessibility granted, leave the keyboard and pointer alone (~21 min for both 10-minute phases plus the 62 s HID idle wait).
 2. Run from the repository root:
    ```sh
-   scripts/cpu-wakeups.sh --owner-run > /tmp/orbit-b11.json
+   scripts/cpu-wakeups.sh --owner-run > "$results/orbit-b11.json"
    ```
    - Phase 1 moves the pointer smoothly well below the notch hover strip so panels stay closed while keeping `HIDIdleTime < 60 s`, measuring `pointer_moving` CPU% and `active` wakeups/s.
    - Phase 2 stops pointer motion, waits until `HIDIdleTime >= 62 s`, and measures undisturbed `pointer_still` CPU% and `idle` wakeups/s (failing closed as `invalid_hid` if any input resets `HIDIdleTime` mid-window).
    - Optional flags: `--phase both|moving|still`, `--seconds N` (default `600`; any shorter run reports `status: "incomplete"`), `--allow-battery` (recorded; never produces a passing gate verdict).
-3. **What to paste back:** the shape-only JSON in `/tmp/orbit-b11.json` and the installed build SHA. Exit status `0` means `B11.status == "within"`; `1` means over budget, invalid HID, or incomplete; `2` means the measurement could not complete.
+3. **What to paste back:** the shape-only JSON in `$results/orbit-b11.json` and the installed build SHA. Exit status `0` means `B11.status == "within"`; `1` means over budget, invalid HID, or incomplete; `2` means the measurement could not complete.
 
 ### 3F. Copy-to-visible latency (`scripts/copy-latency.sh`, B09)
 
@@ -237,11 +254,11 @@ Measures B09 (`B9_copy_to_visible_s` ≤ 1.0 s while active, `HIDIdleTime < 60 s
 1. Launch the signed Release `/Applications/Orbit.app` against a fresh disposable synthetic store (`fixture_store` from Step 3C), with both panels closed and terminal Accessibility granted (for pointer nudges that keep `HIDIdleTime < 60 s`; pass `--no-nudge` if keeping active manually).
 2. Run from the repository root:
    ```sh
-   scripts/copy-latency.sh --owner-run --store-dir "$fixture_store" > /tmp/orbit-b09.json
+   scripts/copy-latency.sh --owner-run --store-dir "$fixture_store" > "$results/orbit-b09.json"
    ```
    The script writes 20 alternating synthetic text and PNG copies across randomized poll-phase delays, polls `<store>/orbit.sqlite?mode=ro` using shape-only metadata queries (never selecting content), and checks every sample against `bench/budgets.json`.
    - **Dec 16 sealed polls (PR 321):** Each pasteboard poll now seals eligible non-image types off the main thread at poll time (`SealedCapture`), so rapid back-to-back copies made while the capture queue is busy are still preserved in order.
-3. **What to paste back:** the shape-only JSON in `/tmp/orbit-b09.json` and the installed build SHA. Exit status `0` means `B09.status == "within"`; `1` means over budget, missed copy, invalid HID, or incomplete; `2` means the trial could not complete.
+3. **What to paste back:** the shape-only JSON in `$results/orbit-b09.json` and the installed build SHA. Exit status `0` means `B09.status == "within"`; `1` means over budget, missed copy, invalid HID, or incomplete; `2` means the trial could not complete.
 
 ### 3G. Scale footprint comparison (`scripts/scale-footprint.sh`, B10, issue 94)
 
@@ -250,12 +267,12 @@ Compares Orbit's idle `phys_footprint` at 1,000 rows vs 100,000 rows against `B1
 1. Quit any running Orbit instance and confirm AC power (`pmset -g batt | head -1`).
 2. Run from the repository root (~22 min for 10 interleaved 120-second idle launches plus seeding):
    ```sh
-   scripts/scale-footprint.sh --owner-run > /tmp/orbit-b10.json
+   scripts/scale-footprint.sh --owner-run > "$results/orbit-b10.json"
    ```
    The script verifies signed `/Applications/Orbit.app`, seeds fresh disposable 1,000-row and 100,000-row stores via `scripts/bench-seed.sh`, launches `/Applications/Orbit.app/Contents/MacOS/Orbit` with `-OrbitBenchHooks YES -OrbitStoreDirectory` in interleaved A/B order, samples `footprint`, cleans up the scratch stores, and checks both the median delta (≤ 2.0 MiB) and the 10% single-run ceiling (≤ 2.2 MiB).
    - Optional flags: `--runs N` (default `5`; fewer than `5` reports `status: "incomplete"`), `--idle-seconds S` (default `120`; shorter reports `"incomplete"`), `--allow-battery` (recorded; never produces a passing gate verdict).
    - **Dec 16–17 scale improvements:** PR 301 added fast-path pin/FTS search for `B07` at 100,000 rows, and Library at scale (indexed category/app queries, in-place cell reuse, warm-open prefetch, batched delete/export) keeps warm Library opens and scope switches responsive on 100k-row stores.
-3. **What to paste back (on issue 94):** the shape-only JSON in `/tmp/orbit-b10.json` and the installed build SHA. Exit status `0` means `B10.status == "within"`; `1` means over budget or incomplete; `2` means the trial could not complete.
+3. **What to paste back (on issue 94):** the shape-only JSON in `$results/orbit-b10.json` and the installed build SHA. Exit status `0` means `B10.status == "within"`; `1` means over budget or incomplete; `2` means the trial could not complete.
 
 ### 3H. Image capture burst footprint (`scripts/burst-footprint.sh`, B03, issue 84)
 
@@ -264,10 +281,10 @@ Measures peak `phys_footprint` during the frozen `bench/workload/burst-5k-v1.jso
 1. Quit Orbit, seed a fresh disposable synthetic store (`fixture_store` from Step 3C), launch `/Applications/Orbit.app` with `-OrbitBenchHooks YES -OrbitStoreDirectory "$fixture_store"`, and let Orbit idle for 120 seconds on AC power with both panels closed.
 2. Run from the repository root and leave the keyboard, pointer, and clipboard alone (this replaces the general pasteboard with synthetic PNGs and leaves the last one there):
    ```sh
-   scripts/burst-footprint.sh --owner-run --b1-median-mib "$B1_MEDIAN_MIB" > /tmp/orbit-b03.json
+   scripts/burst-footprint.sh --owner-run --b1-median-mib "$B1_MEDIAN_MIB" > "$results/orbit-b03.json"
    ```
-   *(Omit `--b1-median-mib` if the loaded-fixture B1 median from Step 3B is still pending to record the absolute and pre-burst delta comparisons.)*
-3. **What to paste back (on issue 84):** the shape-only JSON in `/tmp/orbit-b03.json` and the installed build SHA. Exit status `0` means `sampling_valid == true` (check `peak_within_limit` and `b1_median_delta_within_limit` in the JSON); `1` means sampling was invalid or the trial failed.
+   *(Omit `--b1-median-mib "$B1_MEDIAN_MIB"` if the loaded-fixture B1 median from Step 3B is still pending to record the absolute and pre-burst delta comparisons.)*
+3. **What to paste back (on issue 84):** the shape-only JSON in `$results/orbit-b03.json` and the installed build SHA. Exit status `0` means `sampling_valid == true` (check `peak_within_limit` and `b1_median_delta_within_limit` in the JSON); `1` means sampling was invalid or the trial failed.
 
 ---
 
@@ -295,7 +312,7 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 | **94** | `A015` — `Esc` clears query then closes; Return with no matches does nothing | **covered by driver ID `A015`** (Slice 2). |
 | **94** | In-panel search bar promotes hover mode to keyboard mode | **manual:** open panels by hover, click the search bar at the top of the text panel, and confirm typing filters results without activating Orbit. |
 | **94** | `B07` — Search latency (`SearchResultsShown` p50, p95) | **manual:** collect via Step 2 signpost trace (`scripts/signpost-report.sh` reports `SearchResultsShown` `outcome=shown` against the 50 ms p95 budget). |
-| **94** | `B10` — 1,000-item vs 100,000-item footprint & latency comparison | Run `scripts/scale-footprint.sh --owner-run` in **Step 3G** and attach `/tmp/orbit-b10.json` for the footprint delta; collect 100,000-row `B07` search latency via Step 2 signpost trace. |
+| **94** | `B10` footprint and latency at 1,000 and 100,000 items | Run `scripts/scale-footprint.sh --owner-run` in **Step 3G** and attach `$results/orbit-b10.json` for the footprint delta; collect 100,000-row `B07` search latency via Step 2 signpost trace. |
 | **85** | `A009` — Notch hover dwell opens panels; fast pass stays closed | **covered by driver ID `A009`** (Slice 2; requires notch screen). |
 | **85** | `A010` — Keystrokes reach active app while hover panels are open | **covered by driver ID `A010`** (Slice 2). |
 | **85** | `A011` — Traverse gap stays open, leaving closes after delay, hotkey promotes preserving selection | **covered by driver ID `A011`** (Slice 2). |
@@ -303,7 +320,7 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 | **85** | `A021` — Panels over a full-screen app and on a second Space | **covered by driver ID `A021`** (Slice 2; requires a second Space and `⌃←`/`⌃→` enabled). |
 | **85** | `A022` — Panels hang top-centre on a screen without a notch | **covered by driver ID `A022`** (Slice 2; requires non-notch screen). |
 | **85** | `B05` — Hover dwell-to-visible latency (`HoverPanelsVisible` p50, p95) | **manual:** collect via Step 2 signpost trace (`scripts/signpost-report.sh` reports `HoverPanelsVisible` `outcome=visible` against the 50 ms p95 budget). |
-| **84** | `B03` — Peak `phys_footprint` during 20 × 5K PNG capture burst (`bench/workload/burst-5k-v1.json`) | Run `scripts/burst-footprint.sh --owner-run` in **Step 3H** and attach `/tmp/orbit-b03.json`. |
+| **84** | `B03` peak `phys_footprint` during 20 × 5K PNG capture burst (`bench/workload/burst-5k-v1.json`) | Run `scripts/burst-footprint.sh --owner-run` in **Step 3H** and attach `$results/orbit-b03.json`. |
 | **84** | `B06` — `VisibleThumbnails` p50, p95 from panel appearance until visible thumbnails fill | **manual:** open the images panel repeatedly during the Step 2 `os_signpost` trace and paste the `VisibleThumbnails` row printed by `scripts/signpost-report.sh`. |
 | **30** | Layout-aware `⌘V` paste on Dvorak and Dvorak–QWERTY ⌘ (story 42, copy-exactly #12, PR 183) | **manual:** switch macOS input source to plain Dvorak and to `Dvorak - QWERTY ⌘`, paste one synthetic text copy in TextEdit under each layout, and confirm the text arrives cleanly. |
 
