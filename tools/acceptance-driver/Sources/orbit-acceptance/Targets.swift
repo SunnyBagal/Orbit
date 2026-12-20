@@ -1,5 +1,6 @@
 import AcceptanceChecks
 import AppKit
+import DriverCore
 import ApplicationServices
 
 /// Paste targets. Each trial uses a scratch window the driver created itself and closes
@@ -66,7 +67,9 @@ func onScreenWindows(_ pid: pid_t) -> [(number: CGWindowID, layer: Int, bounds: 
 
 /// A scratch Terminal session consumes input with echo off and saves only its byte count.
 /// The scratch directory disappearing is also a stop signal if the driver is interrupted.
-func receiveTerminalInput(in scratch: URL) throws {
+func receiveTerminalInput(in scratch: URL, ticket: UUID) throws {
+  let result = try TerminalCounter.claim(in: scratch, ticket: ticket)
+  defer { try? result.close() }
   var original = termios()
   guard tcgetattr(STDIN_FILENO, &original) == 0 else { throw DriverError("Terminal setup") }
   var raw = original
@@ -75,9 +78,7 @@ func receiveTerminalInput(in scratch: URL) throws {
   defer { _ = tcsetattr(STDIN_FILENO, TCSAFLUSH, &original) }
 
   let stop = scratch.appendingPathComponent("stop")
-  let result = scratch.appendingPathComponent("terminal-count")
   var count = 0
-  try String(count).write(to: result, atomically: true, encoding: .utf8)
   var buffer = [UInt8](repeating: 0, count: 4096)
   var input = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
   while FileManager.default.fileExists(atPath: scratch.path), !FileManager.default.fileExists(atPath: stop.path) {
@@ -90,13 +91,16 @@ func receiveTerminalInput(in scratch: URL) throws {
     let size = read(STDIN_FILENO, &buffer, buffer.count)
     guard size > 0 else { return }
     count += size
-    try String(count).write(to: result, atomically: true, encoding: .utf8)
+    // Counts only grow, so the decimal representation never needs truncation.
+    try result.seek(toOffset: 0)
+    try result.write(contentsOf: Data(String(count).utf8))
   }
 }
 
 @MainActor
 final class Targets {
   let scratch: URL
+  private var terminalTicket: UUID?
   let pageTag = "Orbit acceptance " + UUID().uuidString + " "
   private(set) var windows: [Target: ScratchWindow] = [:]
 
@@ -174,7 +178,9 @@ final class Targets {
     case .terminal:
       guard let binary = Bundle.main.executablePath else { throw DriverError("driver path unknown") }
       try? FileManager.default.removeItem(at: scratch.appendingPathComponent("stop"))
-      let command = ["exec", quotedForShell(binary), "--owner-run", "--terminal-receiver", quotedForShell(scratch.path)]
+      let ticket = try TerminalCounter.issue(in: scratch)
+      terminalTicket = ticket
+      let command = ["exec", quotedForShell(binary), "--owner-run", "--terminal-receiver", quotedForShell(scratch.path), ticket.uuidString]
         .joined(separator: " ")
       let reference = try apple(target, """
         set scratchTab to do script \(quotedForAppleScript(command))
@@ -251,7 +257,8 @@ final class Targets {
       let title = try apple(.safari, "get name of current tab of window id \(window.id)").stringValue ?? ""
       value = title.hasPrefix(pageTag) ? Int(title.dropFirst(pageTag.count)) : nil
     case .terminal:
-      let url = scratch.appendingPathComponent("terminal-count")
+      guard let terminalTicket else { throw DriverError("Terminal counter missing") }
+      let url = TerminalCounter.url(in: scratch, ticket: terminalTicket)
       value = (try? String(contentsOf: url, encoding: .utf8)).flatMap(Int.init)
     }
     guard let value else { throw DriverError("\(window.target.rawValue) scratch input size unavailable") }
