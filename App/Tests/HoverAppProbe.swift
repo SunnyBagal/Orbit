@@ -148,8 +148,8 @@ enum HoverAppProbe {
     try await eventually("N1 lateral exit from the gap left the notch open") { closed == 2 }
     hover.railRegion = nil
 
-    let panel = OrbitPanel.make(frame: geometry.rightPanelRect, color: .black, grain: 0, edge: .right)
-    let leftPanel = OrbitPanel.make(frame: geometry.leftPanelRect, color: .black, grain: 0, edge: .left)
+    let panel = OrbitPanel.make(frame: geometry.rightPanelRect, background: .defaultStyle, edge: .right)
+    let leftPanel = OrbitPanel.make(frame: geometry.leftPanelRect, background: .defaultStyle, edge: .left)
     try verifySeam(left: leftPanel, right: panel)
     let tracker = OrbitPanel.trackingWindow(frame: geometry.notchRect)
     for window in [panel, leftPanel, tracker] {
