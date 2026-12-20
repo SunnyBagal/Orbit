@@ -318,6 +318,8 @@ enum DeletePathsAppProbe {
       try await Task.sleep(for: .milliseconds(300))
       rig.busy(1.5); try rig.panelDelete("v"); try await Task.sleep(for: .milliseconds(300)) // a person's pause before quitting
       let answer = try await rig.quit(), d = try disk(folder)
+      let expected = name.contains("clear") ? Disk(rows: 0, gone: 0, kept: 0, flag: 0) : Disk(rows: 1, gone: 0, kept: 1, flag: 0)
+      try need(answer == "later" && d == expected, "when-allowed " + d.text)
       return "answer=\(answer) whenAllowed[\(d.text)]"
     // The queue is busy with the app's own capture of a copy whose source delivers slowly. No hold in the app.
     case ("slow-copy-delete-quit", "quit"):
