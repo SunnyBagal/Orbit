@@ -1,0 +1,57 @@
+import Foundation
+import Testing
+import ParityCore
+
+@Suite("Log file boundaries")
+struct LogSafetyTests {
+  let fm = FileManager.default
+  let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+
+  @Test("A bad generation beyond retention prevents even the initial chmod")
+  func refusesSiblings() throws {
+    try fm.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: root) }
+    let live = root.appendingPathComponent("log")
+    try Data().write(to: live)
+    try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: live.path)
+    let other = root.appendingPathComponent("log.99")
+    try fm.createSymbolicLink(at: other, withDestinationURL: live)
+    #expect(throws: ParityLog.Failure.self) { try ParityLog(path: live) }
+    #expect(try fm.attributesOfItem(atPath: live.path)[.posixPermissions] as? Int == 0o644)
+    try fm.removeItem(at: other)
+    try fm.linkItem(at: live, to: other)
+    #expect(throws: ParityLog.Failure.self) { try ParityLog(path: live) }
+  }
+
+  @Test("Rotation leaves an unexpected directory and its contents untouched")
+  func nonRecursive() throws {
+    defer { try? fm.removeItem(at: root) }
+    let log = try ParityLog(path: root.appendingPathComponent("log"), maxBytes: 1, keep: 1)
+    let record = DiffRecord(eventID: "1000-1", stage: .keep, ours: .kept, theirs: .skipped)
+    try log.append(record)
+    try fm.createDirectory(at: log.file(1), withIntermediateDirectories: false)
+    let sentinel = log.file(1).appendingPathComponent("keep")
+    try Data().write(to: sentinel)
+    #expect(throws: ParityLog.Failure.self) { try log.append(record) }
+    #expect(fm.fileExists(atPath: sentinel.path))
+  }
+
+  @Test("Store roots, their descendants, writable folders and redirected ancestors are refused")
+  func directories() throws {
+    try fm.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: root) }
+    let stores = ["one", "two"].map { root.appendingPathComponent($0) }
+    for store in stores {
+      for path in [store, store.appendingPathComponent("nested/file")] {
+        #expect(throws: ParityLog.Failure.self) { try LogDestination(path, excluding: stores) }
+      }
+    }
+    let link = root.appendingPathComponent("link")
+    try fm.createSymbolicLink(at: link, withDestinationURL: root)
+    #expect(throws: ParityLog.Failure.self) { try ParityLog(path: link.appendingPathComponent("new/log")) }
+    #expect(!fm.fileExists(atPath: root.appendingPathComponent("new").path))
+    try fm.setAttributes([.posixPermissions: 0o777], ofItemAtPath: root.path)
+    #expect(throws: ParityLog.Failure.self) { try ParityLog(path: root.appendingPathComponent("log")) }
+    #expect(try fm.attributesOfItem(atPath: root.path)[.posixPermissions] as? Int == 0o777)
+  }
+}
