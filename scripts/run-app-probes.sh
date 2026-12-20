@@ -184,18 +184,66 @@ def audit_evidence(text):
     # A successful exit alone cannot distinguish an incomplete audit or a silent child.
     summaries=re.findall(r"^SUMMARY total=(\d+) passed=(\d+) failed=0$",text,re.M)
     rows=[line for line in text.splitlines() if line.startswith("RESULT | ")]
+    tags=[line.split(" | ",4) for line in rows]
+    if any(len(row)!=5 or not row[1] or not row[2] or row[3]!="PASS" for row in tags):
+        return False
+    if len({(row[1],row[2]) for row in tags})!=len(rows):
+        return False
     if (len(summaries)!=1 or summaries[0]!=(str(len(rows)),str(len(rows))) or len(rows)<149
         or any(" | PASS | " not in line for line in rows)
         or sum(line.startswith("RESULT | ShortcutRecording | ") for line in rows)<6):
         return False
     return True
 
-# Audit: 3 harness controls, 3 last-row, 6 off-main and 8 view-method cases.
-# DeletePaths includes the two clipboard providers as well as 49 stages.
-CHILD_COUNTS={"AccessibilityAuditAppProbe":20, "DeletePathsAppProbe":51,
-              "DeletedRowAppProbe":9, "QuitFailureNoticeAppProbe":15,
-              "QuitRepairedClearNoticeAppProbe":27, "GuardTest":6,
-              "PanelBackgroundAppProbe":0}
+# Independent of the Swift launch loops: a repeated child cannot replace a missing one.
+def pairs(cases,stages):
+    return [(case,stage) for case in cases.split() for stage in stages.split()]
+
+EXPECTED={
+    "DeletePathsAppProbe": (
+        pairs("panel chord library","delete reopen") +
+        pairs("burst busy-main slow-copy-delete-wait","delete") +
+        pairs("flagged-launch","seed launch again") + pairs("unflagged-launch","seed launch") +
+        pairs("pending-quit pending-clear-quit pending-quit-locked idle-panel-delete-quit "
+              "library-delete-pause-quit second-delete-queued-quit notice-none","quit launch") +
+        pairs("queued-panel-delete-quit queued-panel-delete-clear-quit slow-copy-delete-quit "
+              "library-delete-quit","quit verify") +
+        pairs("slow-copy-delete-quit slow-copy-delete-wait","source") +
+        pairs("launch-rewrite-quit","seed quit launch") +
+        pairs("launch-rewrite-delete-quit","seed quit verify") +
+        pairs("notice-final-precommit notice-menu-precommit","quit launch again") +
+        pairs("ordinary-error","menu")),
+    "DeletedRowAppProbe": pairs("component-text component-image component-failed component-image-failed "
+                                "component-hover library chord context panel-failed","run"),
+    "QuitFailureNoticeAppProbe": pairs("final-failure pending-failure pending-off success rebuild","quit launch again"),
+    "QuitRepairedClearNoticeAppProbe": pairs("repaired pending still-pending transaction sweep both menu single mixed",
+                                             "quit launch again"),
+    "AccessibilityAuditAppProbe": (
+        pairs("selfTestSilent selfTestWrongLine selfTestGood textLastRow libraryLastRowNative libraryLastRowDirect "
+              "offMainText offMainImage offMainTilePress offMainTileChildren offMainLibrary offMainLibraryFrame","run") +
+        [("viewMethod:"+method,"run") for method in (
+            "tile isAccessibilityElement","tile accessibilityRole","tile isAccessibilitySelected","tile accessibilityLabel",
+            "previewImage isAccessibilityElement","previewImage accessibilityRole","historyCell accessibilityChildren",
+            "settingsPill accessibilityValue")]),
+}
+CHILD_COUNTS={name:len(expected) for name,expected in EXPECTED.items()}
+CHILD_COUNTS.update(GuardTest=6,PanelBackgroundAppProbe=0)
+
+def stage_evidence(name,text):
+    expected=EXPECTED[name]
+    label="ISOLATED" if name=="AccessibilityAuditAppProbe" else "PASS"
+    actual=[]
+    for line in text.splitlines():
+        if line.startswith(label+" case="):
+            match=re.fullmatch(label+r" case=(.+?) stage=(\S+)(?: .*)?",line)
+        elif name=="DeletePathsAppProbe" and line.startswith("ok "):
+            match=re.fullmatch(r"ok (\S+) (\S+)(?: .*)?",line)
+        else:
+            continue
+        if not match:
+            return False
+        actual.append(match.groups())
+    return len(set(expected))==len(expected) and sorted(actual)==sorted(expected)
 
 def child_error(directory,name,token,parent):
     # Reconcile launches (including grandchildren) with independent per-PID
@@ -373,6 +421,8 @@ def completion_error(directory,name,text,token,parent):
         return "stopped before its end or invalid parent completion"
     if name=="AccessibilityAuditAppProbe" and not audit_evidence(text):
         return "incomplete accessibility checks or missing guarded child evidence"
+    if name in EXPECTED and not stage_evidence(name,text):
+        return "missing, duplicate or unexpected child stage"
     if name=="LibraryUndoDeleteAppProbe":
         # The sole parent using _exit, after flushing both of its final checks.
         if (text.splitlines().count("PASS quit-and-kill-right-after-undo")!=1 or
