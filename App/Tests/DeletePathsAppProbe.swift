@@ -337,6 +337,7 @@ enum DeletePathsAppProbe {
       let idle = Flag(); rig.capture.workQueue.async { idle.set() }; try await Task.sleep(for: .milliseconds(20))
       try need(!idle.value, "stimulus-missing: the capture is not in flight")
       let answer = try await rig.quit(), d = try disk(folder)
+      try need(answer == "later" && d == Disk(rows: 2, gone: 0, kept: 1, flag: 0), "when-allowed " + d.text)
       try SlowSource.finish(source, stop)
       return "captureInFlight=true answer=\(answer) whenAllowed[\(d.text)]"
     // Control: left alone, the same slow copy is stored and the delete lands.
