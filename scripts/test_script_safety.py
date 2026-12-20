@@ -62,6 +62,30 @@ class ScriptSafetyTests(unittest.TestCase):
         self.assertIn("undo boundary", check(self.home, "LibraryUndoDeleteAppProbe", complete, "token", 40))
         self.assertIn("accessibility", check(self.home, "AccessibilityAuditAppProbe", complete + end, "token", 40))
 
+    def test_probe_stage_identity_cannot_be_replaced_by_a_duplicate(self):
+        runner = runpy.run_path(str(HERE / "run-app-probes.sh"))
+        check = runner["stage_evidence"]
+        for name, pairs in runner["EXPECTED"].items():
+            def line(case, stage):
+                if name == "DeletePathsAppProbe" and stage != "source":
+                    return f"ok {case} {stage} checked\n"
+                label = "ISOLATED" if name == "AccessibilityAuditAppProbe" else "PASS"
+                return f"{label} case={case} stage={stage}\n"
+            rows = [line(*pair) for pair in pairs]
+            with self.subTest(name=name):
+                self.assertTrue(check(name, "".join(rows)))
+                self.assertFalse(check(name, "".join(rows[:-1])))
+                self.assertFalse(check(name, "".join(rows[:-1] + rows[:1])))
+                self.assertFalse(check(name, "".join(rows + rows[:1])))
+
+    def test_audit_requires_distinct_surface_and_check_pairs(self):
+        check = runpy.run_path(str(HERE / "run-app-probes.sh"))["audit_evidence"]
+        rows = [f"RESULT | ShortcutRecording | check {i} | PASS | synthetic\n" for i in range(149)]
+        summary = "SUMMARY total=149 passed=149 failed=0\n"
+        self.assertTrue(check("".join(rows) + summary))
+        rows[-1] = rows[0]
+        self.assertFalse(check("".join(rows) + summary))
+
     def test_each_guarded_child_must_finish_once(self):
         check = runpy.run_path(str(HERE / "run-app-probes.sh"))["child_error"]
         home = self.home / "home"
