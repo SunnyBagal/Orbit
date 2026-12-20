@@ -98,9 +98,10 @@ enum NotchShellAppProbe {
     var points = [[Float]](repeating: [0, 0], count: 4)
     for i in 0..<4 { NotchMotion.timing.getControlPoint(at: i, values: &points[i]) }
     try require(NotchMotion.duration == 0.265 && points[1] == [0.21, 0.93] && points[2] == [0.27, 1.02], "The shape's timing is not the study's")
-    var close = [Float](repeating: 0, count: 2)
-    NotchMotion.closeTiming.getControlPoint(at: 2, values: &close)
-    try require(close[1] <= 1, "Closing bounces")
+    var first = [Float](repeating: 0, count: 2), second = first
+    NotchMotion.closeTiming.getControlPoint(at: 1, values: &first)
+    NotchMotion.closeTiming.getControlPoint(at: 2, values: &second)
+    try require((0...1).contains(first[1]) && (0...1).contains(second[1]), "Closing bounces")
     func value(_ t: Float, _ axis: Int) -> Float {
       3 * (1 - t) * (1 - t) * t * points[1][axis] + 3 * (1 - t) * t * t * points[2][axis] + t * t * t
     }
@@ -195,6 +196,7 @@ enum NotchShellAppProbe {
     // A close interrupted by an open must not hide the window when its animation would have ended.
     shell.close(animated: true)
     try require(window.isVisible, "Closing should animate")
+    try require(shell.probeMoveTiming === NotchMotion.closeTiming, "Closing does not use its own curve")
     shell.open(in: geometry, hasNotch: true, animated: true)
     try await Task.sleep(for: .milliseconds(1_000))
     try require(window.isVisible && shell.outlinePath?.boundingBox == open.boundingBox, "An interrupted close hid the open shape")
