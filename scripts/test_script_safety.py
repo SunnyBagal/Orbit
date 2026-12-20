@@ -48,17 +48,18 @@ class ScriptSafetyTests(unittest.TestCase):
         # Review additions and removals explicitly. A rename must not shrink the denominator.
         reviewed = """
             AccessibilityAudit AccessibilityHint AccessibilityWelcome AppPresence BugSweepRegression
-            CaptureSkipNotice CaptureWaitDestination CompactRowBuffer ContrastAudit DeleteLastHourMenu
-            DeletePaths DeletedRow DirectPasteSettings DropHoverIcon DropToNotch EmptyStatesAndLeaks
+            CaptureSkipNotice CaptureWaitDestination ClipActions CompactRowBuffer ContrastAudit DeleteLastHourMenu
+            DeletePaths DeletedRow DirectPasteSettings DocumentIcon DropHoverIcon DropToNotch EmptyStatesAndLeaks
             FeedRowActionLabels FrostedSettingsHeaderPlate FrostedTheme HistoryOrdering HistoryUnavailable
-            Hover IdleMemoryPurge Image LibraryBackdrops LibraryDisplayOptions LibraryFocusRing
+            Hover IdleMemoryPurge Image LibraryActionPaths LibraryBackdrops LibraryDisplayOptions LibraryFocusRing
             LibraryHoverIntent LibraryIconsSidebar LibraryKeyboard LibraryMotion LibraryPreviewPane
             LibraryScale LibrarySettingsSections LibrarySidebarHover LibraryThemeContrast LibraryThemeLayout
             LibraryTimeColumn LibraryUndoDelete LibraryWindow MemoryRetention MissingFile NotchHoverSelection
-            PanelBackground PanelMotion PasteDestination Pins Preview PreviewPerf PreviewReuse PreviewSelection
+            NotchShell PanelBackground PanelMotion PasteDestination Pins Preview PreviewPerf PreviewReuse PreviewSelection
             QuitClearScope QuitConfirmedDeletion QuitDropShutdown QuitFailureNotice QuitLateUserDeletion
             QuitOrderedDeletion QuitRepairedClearNotice SaveFailure SealedPoll Search Settings
-            SettingsSegmentedKeyboard SettingsToolbar ZoomableImage ZoomableImageResolution
+            SettingsSegmentedKeyboard SettingsToolbar StudyLibrary Workspace WorkspaceNavigation
+            WorkspaceRecord ZoomableImage ZoomableImageResolution
         """.split()
         expected = sorted(name + "AppProbe" for name in reviewed)
         files = (HERE.parent / "App/Tests").glob("*AppProbe.swift")
@@ -66,6 +67,12 @@ class ScriptSafetyTests(unittest.TestCase):
         result = self.shell("run-app-probes.sh", "--root", str(HERE.parent), "--list")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), expected)
+        self.assertNotIn("FAIL ", result.stderr)
+        counts = runpy.run_path(str(HERE / "run-app-probes.sh"))["CHILD_COUNTS"]
+        self.assertEqual({name: counts[name] for name in expected if counts.get(name)}, {
+            "DeletePathsAppProbe": 51, "DeletedRowAppProbe": 9, "QuitFailureNoticeAppProbe": 15,
+            "QuitRepairedClearNoticeAppProbe": 27, "AccessibilityAuditAppProbe": 20,
+        })
 
     def test_probe_requires_exactly_one_completed_parent(self):
         check = runpy.run_path(str(HERE / "run-app-probes.sh"))["completion_error"]
@@ -122,6 +129,9 @@ class ScriptSafetyTests(unittest.TestCase):
             path.write_text(start + end)
         self.assertIsNone(check(self.home, "Example", "token", 40))
         self.assertIn("count", check(self.home, "DeletedRowAppProbe", "token", 40))
+        for probe in ("ClipActions", "DocumentIcon", "LibraryActionPaths", "NotchShell",
+                      "StudyLibrary", "Workspace", "WorkspaceNavigation", "WorkspaceRecord"):
+            self.assertIn("count", check(self.home, probe + "AppProbe", "token", 40))
         for bad in ("", end, start, start + end * 2, end + start,
                     start + "ORBIT-COMPLETE token 41\n", start + "ORBIT-COMPLETE stale 42\n"):
             path.write_text(bad)

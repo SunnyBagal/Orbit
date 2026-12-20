@@ -2965,7 +2965,7 @@ enum AccessibilityAuditAppProbe {
 
   // MARK: - 7a. Design tiles keep main's keyboard behaviour (owner decision, T177)
 
-  /// Full Keyboard Access off: Tab skips the tiles. On: each of the five is a stop. Space or Return
+  /// Full Keyboard Access off: Tab skips the tiles. On: each of the seven is a stop. Space or Return
   /// picks the focused one and arrows do nothing. The group around them is for VoiceOver only.
   static func auditDesignTiles(_ window: NSWindow) async {
     func shown() -> [NSView] { window.contentView.map(allViews)?.filter { !$0.isHiddenOrHasHiddenAncestor } ?? [] }
