@@ -10,9 +10,18 @@ public enum TerminalCounter {
     scratch.appendingPathComponent("terminal-count-" + ticket.uuidString)
   }
 
+  /// Foundation may return /var/folders even after resolving the temporary URL.
+  /// Keep this a string until open so it cannot be shortened back to the link.
+  static func physicalPath(_ path: String) -> String {
+    for root in ["/var", "/tmp", "/etc"] where path == root || path.hasPrefix(root + "/") {
+      return "/private" + path
+    }
+    return path
+  }
+
   private static func directory(_ scratch: URL) throws -> Int32 {
     guard scratch.lastPathComponent.hasPrefix("orbit-acceptance.") else { throw Failure.invalidScratch }
-    let fd = open(scratch.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
+    let fd = open(physicalPath(scratch.path), O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC)
     guard fd >= 0 else { throw Failure.invalidScratch }
     var info = stat()
     guard fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o777 == 0o700 else {
