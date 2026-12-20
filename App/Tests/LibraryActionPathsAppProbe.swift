@@ -114,6 +114,43 @@ enum LibraryActionPathsAppProbe {
       }
       try require(mouse && keyboard && voice, "\(name) is out of reach: mouse \(mouse), keyboard \(keyboard), VoiceOver \(voice)")
     }
+    // Every Library button keeps what OrbitButton promised: a name and the button role for VoiceOver, a
+    // ring the size of the button, and no action at all while it is disabled.
+    let buttons = all(content).compactMap { $0 as? StudyButton }.filter { !$0.isHiddenOrHasHiddenAncestor }
+    try require(buttons.count >= 8, "Only \(buttons.count) Library buttons")
+    for button in buttons {
+      try require(button.isAccessibilityElement() && button.accessibilityRole() == .button && !(button.accessibilityLabel() ?? "").isEmpty,
+                  "A button is unnamed for VoiceOver: \(button.title)")
+      try require(button.focusRingMaskBounds == button.bounds, "\(button.accessibilityLabel() ?? ""): its ring is not the button")
+      let wasEnabled = button.isEnabled, run = button.run
+      var ran = false
+      button.run = { ran = true }
+      button.isEnabled = false
+      let pressed = button.accessibilityPerformPress()
+      let taken = withKeyboardNavigation { button.canBecomeKeyView } ?? true
+      button.isEnabled = wasEnabled
+      button.run = run
+      try require(!pressed && !ran && !taken, "\(button.accessibilityLabel() ?? ""): a disabled button acted or took focus")
+    }
+    // Increase Contrast: secondary text and separators move toward full ink, as main's tokens do.
+    func contrast(_ a: NSColor, _ b: NSColor) -> Double {
+      func lum(_ c: NSColor) -> Double {
+        let c = c.usingColorSpace(.sRGB)!
+        func f(_ v: CGFloat) -> Double { let v = Double(v); return v <= 0.03928 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * f(c.redComponent) + 0.7152 * f(c.greenComponent) + 0.0722 * f(c.blueComponent)
+      }
+      let x = lum(a), y = lum(b)
+      return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+    for base in [StudyPalette.light, .night, .historyNight] {
+      let strong = base.strengthened()
+      for (name, weak, firm) in [("muted", base.muted, strong.muted), ("dim", base.dim, strong.dim), ("danger", base.danger, strong.danger),
+                                 ("date red", base.dateRed, strong.dateRed), ("sidebar", base.sideMuted, strong.sideMuted)] {
+        try require(contrast(firm, base.paper) > contrast(weak, base.paper) || (name == "sidebar" && contrast(firm, base.paper) >= 4.5),
+                    "Increase Contrast does not strengthen \(name) in the Classic palette")
+      }
+    }
+
     // The ones that open no panel really act.
     func choose(_ title: String) throws {
       guard let entry = try menu().items.first(where: { $0.title == title }), let action = entry.action else { throw Failure(description: "No \(title) in the menu") }
