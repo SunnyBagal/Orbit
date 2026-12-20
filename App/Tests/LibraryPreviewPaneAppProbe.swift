@@ -161,7 +161,8 @@ enum LibraryPreviewPaneAppProbe {
       try require(h.badge.width > 0 && h.badge.height > 0, "No app + category badge in the details header")
       try require(h.title.maxX <= h.badge.minX - 4, "The details title runs into the badge: \(h.title), \(h.badge)")
       // Centred beside the two header lines, name and kind, as in the study (kind is 21 pt under the name).
-      let lines = h.title.midY + 10.5
+      let kindLine = try requireValue(controller.probeInspectorParts?.first { $0.name == "kind" }?.frame, "No kind line")
+      let lines = (h.title.minY + kindLine.maxY) / 2
       try require(abs(h.badge.midY - lines) <= 2, "The badge is not centred beside the name and kind lines: \(h.title), \(h.badge)")
       try require(h.badge.maxY <= h.more.minY && abs(h.badge.maxX - h.more.maxX) <= 6,
                   "The badge is not above Show More at the right: \(h.badge), \(h.more)")
@@ -194,8 +195,10 @@ enum LibraryPreviewPaneAppProbe {
     /// The study's fixed inspector: one stage height for every clip (350 pt at full size, 137 in a short window), between the
     /// path bar and the details, with 13 pt around what it shows.
     func stage(_ g: (content: NSRect, details: NSRect, card: NSRect)) throws -> NSRect {
+      let frame = try requireValue(controller.probeInspectorParts?.first { $0.name == "stage" }?.frame, "No stage")
       let bar = try requireValue(controller.previewPathBarGeometry, "No path bar").bar
-      return NSRect(x: 0, y: bar.maxY, width: g.card.width, height: g.details.minY - bar.maxY)
+      try require(frame.minY >= bar.maxY && frame.maxY <= g.details.minY, "The stage is not between the path bar and the details: \(frame)")
+      return frame
     }
     /// Large content fills the stage; the stage itself does not move for it.
     func requireFilled(_ g: (content: NSRect, details: NSRect, card: NSRect), _ what: String) throws {
@@ -244,6 +247,7 @@ enum LibraryPreviewPaneAppProbe {
     _ = try await show(long)
 
     // The same stage and details whatever the clip is, at both sizes, with nothing over anything.
+    var sharpness: [String] = []
     for (size, height) in [(LibraryWindow.minimumContentSize, CGFloat(137)), (NSSize(width: 1340, height: 820), 350)] {
       window.setContentSize(size)
       window.contentView?.layoutSubtreeIfNeeded()
@@ -260,14 +264,23 @@ enum LibraryPreviewPaneAppProbe {
         } else { first = (s, g.details) }
         try require(g.content.minY >= s.minY && g.content.maxY <= s.maxY, "\(what): content leaves the stage: \(g.content) in \(s)")
         let parts = controller.probeInspectorParts ?? []
-        try require(parts.count >= 8, "\(what): inspector parts are missing: \(parts.map(\.name))")
+        let wanted: Set = ["path bar", "stage", "name", "kind", "badge", "rows", "Copy", "Save", "Save As", "pin", "queue", "look"]
+        try require(wanted.isSubset(of: Set(parts.map(\.name))), "\(what): inspector parts are missing: \(wanted.subtracting(parts.map(\.name)))")
         for (i, a) in parts.enumerated() { for b in parts.dropFirst(i + 1) {
-          try require(!a.frame.insetBy(dx: 0.5, dy: 0.5).intersects(b.frame.insetBy(dx: 0.5, dy: 0.5)),
+          try require(!a.frame.intersects(b.frame) || a.frame.intersection(b.frame).width < 0.5 || a.frame.intersection(b.frame).height < 0.5,
                       "\(what) at \(Int(size.width)): \(a.name) \(a.frame) is over \(b.name) \(b.frame)")
         } }
         if item.id == tall.id || item.id == long.id { try requireFilled(g, what) }
+        if item.panel == .images {
+          // Sharp on a 2x screen: decoded at least at the size it is shown, never far past it.
+          let px = try requireValue(controller.probePreviewPixels, "\(what): no preview pixels")
+          try require(max(px.decoded.width, px.decoded.height) <= 1200, "\(what): decoded past the 1200 pixel cap: \(px.decoded)")
+          try require(px.decoded.width >= px.shown.width - 2 && px.decoded.height >= px.shown.height - 2, "\(what): the preview is blurry")
+          sharpness.append("\(what) \(Int(size.width)): shown \(Int(px.shown.width))x\(Int(px.shown.height)) px, decoded \(Int(px.decoded.width))x\(Int(px.decoded.height))")
+        }
       }
     }
+    print("Preview pixels: " + sharpness.joined(separator: "; "))
     _ = try await show(long)
 
     // Gentle hover. `long` was just chosen by "click" (bench select locks it); resting on another
