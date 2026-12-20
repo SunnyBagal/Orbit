@@ -2,6 +2,7 @@ import AppKit
 import ClipCore
 import ClipCoreTestSupport
 import KeyboardShortcuts
+import SQLite3
 
 // T58 regression derived from T57. Fresh processes share only a per-run suite and synthetic store.
 @MainActor
@@ -49,6 +50,14 @@ enum QuitFailureNoticeAppProbe {
     var errors: [String] = [], events: [String] = []
     var alerts = 0, onscreen = 0
     var persistedAtReply = false
+  }
+  static func onlyPinnedSeedRemains(_ folder: URL, _ id: ItemID) -> Bool {
+    var db: OpaquePointer?, statement: OpaquePointer?
+    defer { sqlite3_finalize(statement); sqlite3_close(db) }
+    let sql = "SELECT count(*) = 1 AND count(CASE WHEN id = '\(id.rawValue)' AND pinOrder IS NOT NULL THEN 1 END) = 1 FROM item"
+    return sqlite3_open_v2(folder.appendingPathComponent("orbit.sqlite").path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK
+      && sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK
+      && sqlite3_step(statement) == SQLITE_ROW && sqlite3_column_int(statement, 0) == 1
   }
   static func visibleWindows() -> Int {
     let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -151,16 +160,18 @@ enum QuitFailureNoticeAppProbe {
       print("PASS case=\(mode) stage=\(stage) alerts=\(trace.alerts) notice-cleared=true onscreen=0")
       return
     }
-    var unpinned: ItemID?
+    var unpinned: ItemID?, pin: ItemID?
     for pinned in [false, true] {
       let body = String(repeating: pinned ? "generated-pin " : "generated-row ", count: 600)
       let outcome = try store.ingest(RecordingSnapshot(changeCount: pinned ? 2 : 1, [(PasteboardTypes.plainText, .text(body))]),
         context: CaptureContext(frontmostAppBundleID: nil, now: instant))
-      if case .stored(let id) = outcome { if pinned { try store.pin(id) } else { unpinned = id } }
+      guard case .stored(let id) = outcome else { throw Failure(category: "seed") }
+      if pinned { try store.pin(id); pin = id } else { unpinned = id }
     }
+    guard let pin, let unpinned else { throw Failure(category: "missing-seed") }
     let blobs = folder.appendingPathComponent("blobs")
     if mode == "rebuild" {
-      try store.delete(unpinned!); try require(try store.isSearchRebuildPending(), "rebuild-not-pending")
+      try store.delete(unpinned); try require(try store.isSearchRebuildPending(), "rebuild-not-pending")
     }
     if fail { try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: blobs.path) }
     defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: blobs.path) }
@@ -171,6 +182,7 @@ enum QuitFailureNoticeAppProbe {
       try require(index >= 0, "menu"); app.statusMenu.performActionForItem(at: index)
     }
     sender.onReply = {
+      if mode == "pending-off", !onlyPinnedSeedRemains(folder, pin) { trace.errors.append("pin-at-reply") }
       trace.events.append("reply-true")
       trace.persistedAtReply = defaults.string(forKey: key) == StorageFailure.noPermission.rawValue
       if mode == "rebuild", (try? store.isSearchRebuildPending()) != false { trace.errors.append("rebuild-after-reply") }
