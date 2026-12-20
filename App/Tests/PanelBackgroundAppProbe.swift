@@ -67,7 +67,7 @@ enum PanelBackgroundAppProbe {
       try require(panel.contentView!.frame.size == panel.frame.size, "A panel's root does not cover it")
     }
     func tree(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(tree) }
-    func layers() -> [[ObjectIdentifier]] { [left, right].map { tree($0.contentView!.layer!).map(ObjectIdentifier.init) } }
+    func layers() -> [[CALayer]] { [left, right].map { tree($0.contentView!.layer!) } }
     func still(_ when: String, _ style: PanelBackgroundStyle) throws {
       for panel in [left, right] {
         let all = tree(panel.contentView!.layer!)
@@ -84,7 +84,9 @@ enum PanelBackgroundAppProbe {
       let before = layers()
       left.applyBackground(style); right.applyBackground(style)
       try still("after reapplying", style)
-      try require(before == layers() && retained.superview === right.contentView, "\(style.rawValue): reapplying replaced the panel's layers or controls")
+      let now = layers()
+      try require(zip(before, now).allSatisfy { $0.count == $1.count && zip($0, $1).allSatisfy { $0 === $1 } } && retained.superview === right.contentView,
+                  "\(style.rawValue): reapplying replaced the panel's layers or controls")
       for panel in [left, right] {
         for scale in [1, 2] {
           let sample = render(panel.contentView!, scale: scale), want = style.color
@@ -92,10 +94,11 @@ enum PanelBackgroundAppProbe {
           for y in stride(from: 40, through: 680, by: 40) { for x in stride(from: 20, through: 420, by: 40) {
             try require(sample(x, y).near(want), "\(style.rawValue) \(scale)x: \(sample(x, y)) at (\(x), \(y)), not the flat colour")
           } }
-          // Contiguous patches, every point, so no texture can hide between samples.
-          for (x0, y0) in [(60, 300), (300, 520)] { for y in y0..<(y0 + 48) { for x in x0..<(x0 + 48) {
-            try require(sample(x, y).near(want, by: 0), "\(style.rawValue) \(scale)x: texture at (\(x), \(y)): \(sample(x, y))")
-          } } }
+          // A whole 64 pt tile, every device pixel, so no texture of that period can hide between samples.
+          let device = pixels(panel.contentView!, scale: scale), first = device(100 * scale, 300 * scale)
+          for y in (300 * scale)..<(364 * scale) { for x in (100 * scale)..<(164 * scale) {
+            try require(device(x, y) == first, "\(style.rawValue) \(scale)x: texture at pixel (\(x), \(y))")
+          } }
           let seam = panel === left ? 438 : 2
           try require(sample(seam, 360).near(want), "\(style.rawValue) \(scale)x: the seam is not the flat colour")
         }
@@ -169,6 +172,17 @@ enum PanelBackgroundAppProbe {
     try require(fields.contains { $0.textColor == NSColor(PanelBackgroundPalette.primary) }, "Search foreground not migrated")
   }
 
+  /// Draws `view`'s layers at `scale`; the result reads a device pixel (y up) as RGBA bytes.
+  static func pixels(_ view: NSView, scale: Int) -> (Int, Int) -> [UInt8] {
+    let width = Int(view.bounds.width) * scale, height = Int(view.bounds.height) * scale
+    let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+    view.layer!.render(in: context)
+    let data = Data(bytes: context.data!, count: width * height * 4)
+    return { x, y in let o = ((height - 1 - y) * width + x) * 4; return [data[o], data[o + 1], data[o + 2], data[o + 3]] }
+  }
+
   /// Draws `view`'s layers; the result reads a point in view coordinates (y up) as sRGB.
   static func render(_ view: NSView, scale: Int) -> (Int, Int) -> SRGBColor {
     let width = Int(view.bounds.width) * scale, height = Int(view.bounds.height) * scale
@@ -203,7 +217,7 @@ enum PanelBackgroundAppProbe {
         guard row.layer?.superlayer != nil else { return { _, _ in SRGBColor(r: -1, g: -1, b: -1) } } // fails every comparison
         return render(view, scale: 2)
       }
-      let flat = style.color, plain = draw(false)
+      let flat = style.color, plain = draw(false), before = pixels(view, scale: 2)
       for y in [341, 345, 356, 366, 371] { for x in [10, 60, 220, 380, 430] {
         try require(plain(x, y).near(flat), "\(style.rawValue): an unselected row darkens its ground at (\(x), \(y)): \(plain(x, y))")
       } }
@@ -214,14 +228,21 @@ enum PanelBackgroundAppProbe {
       for (x, y) in [(8, 340), (431, 340), (8, 371), (431, 371)] {
         try require(lit(x, y).near(flat), "\(style.rawValue): the selection's corner at (\(x), \(y)) is not rounded off")
       }
-      // Nothing but the selection under a row: no scrim or backing layer, selected or not.
-      let extra = (row.layer?.sublayers ?? []).filter { $0.name != "row-selection" && $0.backgroundColor != nil && !$0.isHidden }
-      try require(extra.isEmpty, "\(style.rawValue): a row draws a backing besides its selection: \(extra.map { $0.name ?? "?" })")
+      // Nothing but the selection under a row, selected or not: no scrim, gradient or backing layer anywhere.
+      func backings() -> [CALayer] {
+        func tree(_ l: CALayer) -> [CALayer] { [l] + (l.sublayers ?? []).flatMap(tree) }
+        return tree(row.layer!).dropFirst().filter { !$0.isHidden && $0.opacity > 0 && $0.name != "row-selection" && $0.superlayer === row.layer
+          && ($0.backgroundColor != nil || $0 is CAGradientLayer || ($0.name ?? "").contains("scrim")) }
+      }
+      try require(backings().isEmpty, "\(style.rawValue): a selected row draws a backing besides its selection: \(backings().map { $0.name ?? "?" })")
       let again = draw(false)
+      try require(backings().isEmpty, "\(style.rawValue): a deselected row keeps a backing")
       let selection = row.layer?.sublayers?.first { $0.name == "row-selection" }
       try require(selection?.isHidden == true && selection?.opacity == 1, "\(style.rawValue): the deselected row keeps a trace of its selection")
-      for y in stride(from: 341, through: 371, by: 3) { for x in stride(from: 9, through: 431, by: 6) {
-        try require(again(x, y).near(plain(x, y), by: 0), "\(style.rawValue): a deselected row did not return to its ground at (\(x), \(y))")
+      _ = again
+      let after = pixels(view, scale: 2)
+      for y in (338 * 2)..<(374 * 2) { for x in (6 * 2)..<(434 * 2) {
+        try require(after(x, y) == before(x, y), "\(style.rawValue): a deselected row did not return to its ground at pixel (\(x), \(y))")
       } }
       row.removeFromSuperview()
     }

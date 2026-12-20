@@ -141,9 +141,8 @@ enum NotchHoverSelectionAppProbe {
                 pasteboard.string(forType: .string) == text[2], "Return did not paste the hovered item")
     try require(!left.isVisible && !right.isVisible, "Return did not close the panels")
     try await eventually("The preview stayed attached after the panels closed") { left.childWindows?.isEmpty != false }
-    try await eventually("The closed preview kept its picture") {
-      shownZoom.map { zoom in (zoom.subviews.compactMap { $0 as? NSScrollView }.first?.documentView?.layer?.contents) == nil } ?? true
-    }
+    try require(shownZoom.map { zoom in (zoom.subviews.compactMap { $0 as? NSScrollView }.first?.documentView?.layer?.contents) == nil } ?? true,
+                "The preview detached but kept its picture")
 
     app.open(.keyboard, in: geometry)
     try await eventually("The text list did not reopen") { table.numberOfRows == text.count }
