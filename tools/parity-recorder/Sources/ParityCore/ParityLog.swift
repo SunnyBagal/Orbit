@@ -15,21 +15,29 @@ public struct LogDestination {
     let parts = path.pathComponents
     guard path.isFileURL, parts.count > 1, !parts.contains(".."), !parts.contains("."),
           !path.path.utf8.contains(0) else { throw LogDirectory.unsafe }
-    // APFS exposes the same user files through the Data volume without a symlink.
-    func components(_ url: URL) -> [String] {
-      let names = url.pathComponents.map { $0.lowercased() }
-      let data = ["/", "system", "volumes", "data"]
-      return names.starts(with: data) ? ["/"] + names.dropFirst(data.count) : names
-    }
-    let candidate = components(path)
     for store in stores {
-      for folder in [store.standardizedFileURL, store.resolvingSymlinksInPath()] {
-        guard !candidate.starts(with: components(folder)) else {
-          throw LogDirectory.unsafe
-        }
+      for folder in [store, store.standardizedFileURL, store.resolvingSymlinksInPath()] {
+        guard !Self.isInside(parts, store: folder.pathComponents) else { throw LogDirectory.unsafe }
       }
     }
     self.path = path
+  }
+
+  /// Foundation can spell /private/var as /var even after resolving symlinks.
+  /// Expand just the fixed macOS root entries before the no-follow walk.
+  static func physical(_ parts: [String]) -> [String] {
+    guard parts.count >= 2, parts[0] == "/", ["var", "tmp", "etc"].contains(parts[1]) else { return parts }
+    return ["/", "private"] + parts.dropFirst()
+  }
+
+  static func isInside(_ path: [String], store: [String]) -> Bool {
+    func comparable(_ components: [String]) -> [String] {
+      let names = components.map { $0.lowercased() }
+      let data = ["/", "system", "volumes", "data"]
+      let root: [String] = names.starts(with: data) ? ["/"] + names.dropFirst(data.count) : names
+      return physical(root)
+    }
+    return comparable(path).starts(with: comparable(store))
   }
 }
 
@@ -41,7 +49,7 @@ final class LogDirectory {
   let base: String
 
   init(_ destination: LogDestination, create: Bool) throws {
-    let parts = destination.path.pathComponents
+    let parts = LogDestination.physical(destination.path.pathComponents)
     var dir = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
     guard dir >= 0 else { throw Self.unsafe }
     do {
