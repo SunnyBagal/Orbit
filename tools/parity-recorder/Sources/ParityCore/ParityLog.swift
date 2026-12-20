@@ -48,7 +48,10 @@ final class LogDirectory {
   let fd: Int32
   let base: String
 
-  init(_ destination: LogDestination, create: Bool) throws {
+  private let lockWait: Duration
+
+  init(_ destination: LogDestination, create: Bool, lockWait: Duration = .seconds(5)) throws {
+    self.lockWait = lockWait
     let parts = LogDestination.physical(destination.path.pathComponents)
     var dir = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
     guard dir >= 0 else { throw Self.unsafe }
@@ -80,8 +83,25 @@ final class LogDirectory {
 
   // Serialize the short handoff between old and new live files. The per-file
   // writer lock stays held between appends, leaving unrelated logs independent.
-  func locked<T>(_ mode: Int32, _ body: () throws -> T) throws -> T {
-    guard flock(fd, mode | LOCK_NB) == 0 else { throw Self.unsafe }
+  func locked<T>(_ mode: Int32, startingWriter: Bool = false, _ body: () throws -> T) throws -> T {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: lockWait)
+    var checkWriter = startingWriter
+    while flock(fd, mode | LOCK_NB) != 0 {
+      let code = errno
+      guard code == EWOULDBLOCK || code == EINTR else { throw Self.unsafe }
+      // If an append holds the directory, still refuse its competing writer promptly.
+      // The authoritative writer lock is always acquired again under the directory lock.
+      if checkWriter {
+        checkWriter = false
+        var info = stat()
+        if fstatat(fd, base, &info, AT_SYMLINK_NOFOLLOW) == 0 {
+          try LogFile(in: fd, name: base).lockWriter()
+        } else if errno != ENOENT { throw Self.unsafe }
+      }
+      guard clock.now < deadline else { throw ParityLog.Failure(reason: "parity log folder busy") }
+      usleep(10_000)
+    }
     defer { _ = flock(fd, LOCK_UN) }
     return try body()
   }
@@ -180,18 +200,18 @@ public final class ParityLog: RecordSink {
   private let directory: LogDirectory
   private var writer: LogFile
 
-  public convenience init(path: URL, maxBytes: Int = 5_000_000, keep: Int = 5) throws {
-    try self.init(destination: LogDestination(path, excluding: []), maxBytes: maxBytes, keep: keep)
+  public convenience init(path: URL, maxBytes: Int = 5_000_000, keep: Int = 5, lockWait: Duration = .seconds(5)) throws {
+    try self.init(destination: LogDestination(path, excluding: []), maxBytes: maxBytes, keep: keep, lockWait: lockWait)
   }
 
-  public init(destination: LogDestination, maxBytes: Int = 5_000_000, keep: Int = 5) throws {
+  public init(destination: LogDestination, maxBytes: Int = 5_000_000, keep: Int = 5, lockWait: Duration = .seconds(5)) throws {
     guard (1...1_000_000_000).contains(maxBytes), (1...100).contains(keep) else { throw LogDirectory.unsafe }
     path = destination.path
     self.maxBytes = maxBytes
     self.keep = keep
-    let dir = try LogDirectory(destination, create: true)
+    let dir = try LogDirectory(destination, create: true, lockWait: lockWait)
     directory = dir
-    writer = try dir.locked(LOCK_EX) {
+    writer = try dir.locked(LOCK_EX, startingWriter: true) {
       let files = try dir.generations()
       let existing = files.first { $0.name == dir.base }
       for file in files where file.name != dir.base { try file.lockWriter() }
