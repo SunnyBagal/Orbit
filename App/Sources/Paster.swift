@@ -56,6 +56,24 @@ enum Paster {
     }
   }
 
+  /// Several clips joined into one copy. It belongs to no stored clip, so capture treats it as any
+  /// other new copy and it joins the history.
+  ///
+  /// Call it when the person asks, and the returned writer once the texts have been read. Something
+  /// copied in between, here or in another app, is newer and wins: nothing is written.
+  static func textCopy(to pasteboard: NSPasteboard = .general) -> TextWriter {
+    latestRequest += 1
+    let request = latestRequest, changeCount = pasteboard.changeCount
+    return { text in
+      guard request == latestRequest, pasteboard.changeCount == changeCount else { return .superseded }
+      guard let text else { return .failed }
+      pasteboard.clearContents()
+      return pasteboard.setString(text, forType: .string) ? .copied : .failed
+    }
+  }
+  enum TextResult { case copied, superseded, failed }
+  typealias TextWriter = @MainActor (String?) -> TextResult
+
   /// Writes `id` to the pasteboard and resolves whether to post ⌘V through `PasteDecision`
   /// (SPEC: F044). The panels never activate Orbit, so there's no focus-return delay.
   ///
