@@ -2,6 +2,7 @@
 import contextlib
 import io
 import os
+import runpy
 from pathlib import Path
 import subprocess
 import sys
@@ -42,6 +43,41 @@ class ScriptSafetyTests(unittest.TestCase):
         path = self.bin / name
         path.write_text("#!/bin/bash\nset -eu\n" + body)
         path.chmod(0o700)
+
+    def test_probe_requires_exactly_one_completed_parent(self):
+        check = runpy.run_path(str(HERE / "run-app-probes.sh"))["completion_error"]
+        home = self.home / "home"
+        home.mkdir()
+        complete = "ORBIT-COMPLETE token 40\n"
+        end = "ORBIT-END 40 orders=0\n"
+        own = home / "sound-40.log"
+        for bad in ("", complete * 2, "ORBIT-COMPLETE token 41\n", "ORBIT-COMPLETE stale 40\n"):
+            own.write_text(bad)
+            self.assertIn("stopped before its end", check(self.home, "Example", complete + end, "token", 40))
+            own.write_text(complete)
+            self.assertIn("stopped before its end", check(self.home, "Example", bad + end, "token", 40))
+        self.assertIsNone(check(self.home, "Example", complete + end, "token", 40))
+        self.assertIn("undo boundary", check(self.home, "LibraryUndoDeleteAppProbe", complete, "token", 40))
+        self.assertIn("accessibility", check(self.home, "AccessibilityAuditAppProbe", complete + end, "token", 40))
+
+    def test_probe_cleanup_rejects_foreign_or_reused_pids(self):
+        close = runpy.run_path(str(HERE / "run-app-probes.sh"))["close_processes"]
+        journal = self.home / "processes.log"
+        pid = os.getpid() + 10
+        record = f"+\nP token {pid} 10 22\n"
+        with patch("os.kill") as kill, patch.dict(close.__globals__, live_identity=lambda _: (os.getuid(), 10, 23)):
+            journal.write_text(record)
+            self.assertEqual(close(journal, "token", 40), [])
+            journal.write_text(record)
+            with self.assertRaises(RuntimeError):
+                close(journal, "wrong", 40)
+            kill.assert_not_called()
+
+    def test_owner_step_explains_signing_before_consent(self):
+        script = (HERE / "owner-session.sh").read_text()
+        step = next(line for line in script.splitlines() if "Step 1 [build]" in line)
+        for text in ("without local signing settings", "--skip-build", "installed signed app"):
+            self.assertIn(text, step)
 
     def test_missing_and_abbreviated_owner_flags_stop_before_any_process(self):
         for module in MODULES:

@@ -6,6 +6,14 @@ One sequential pass for the owner to run every installed-app check against a sig
 
 ---
 
+## Offscreen development checks
+
+Run `scripts/run-app-probes.sh --task local-probes --self-test` before relying on the guard. Use a unique task name and keep raw logs private. Each successful probe needs a single completion record from its parent. A successful process exit alone can hide an interrupted check. The undo probe also requires both final boundary messages. The accessibility audit has separate result and child checks.
+
+The host records requested window state separately from the enforced offscreen state. Negative controls cover an interrupted parent, missing mouse transparency, a surviving child, a suppressed input request, a silent child trying to open a link, and private Find and drag boards. Treat any missing refusal or residual child as a failure.
+
+Build products and evidence stay under `~/Projects/orbit-work/builds/<task>/`. The macOS Swift build step has also left an empty `TemporaryDirectory.*` under the system per-user temporary directory despite the runner setting `TMPDIR`. Do not delete folders outside the task directory. This observation does not establish ownership of any individual system folder.
+
 ## Guided One-Sitting Session (`scripts/owner-session.sh`)
 
 To run the remaining owner-only release-readiness checks in one guided sitting (signed Release build & install, preflight, `B04`/`B05`/`B08` signposts, live paste trials, `B09` copy latency, pointer-moving `B11` CPU/wakeups, and Step 5 deletion/quit checks), use [`scripts/owner-session.sh`](../scripts/owner-session.sh):

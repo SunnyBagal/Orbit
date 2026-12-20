@@ -214,7 +214,7 @@ step_flips() {
 
 step_title() {
   case "$1" in
-    build)       printf 'Step 1 [build]: Build & install signed Release /Applications/Orbit.app' ;;
+    build)       printf 'Step 1 [build]: Build and install from HEAD without local signing settings. Use --skip-build for the installed signed app.' ;;
     preflight)   printf 'Step 2 [preflight]: Read-only preflight check' ;;
     signposts)   printf 'Step 3 [signposts]: Signpost latency trace (B04, B05, B08; optional B06, B07)' ;;
     paste)       printf 'Step 4 [paste]: Live paste trials (B08 50/50 pastes + issue 30)' ;;
@@ -276,7 +276,7 @@ Summary output:  $RESULTS_DIR/
 Raw artifacts:   $RAW_DIR/
 
 Before approving a step:
-  - Build exports committed HEAD, installs only into an absent path and opens signed Orbit.
+  - Build exports HEAD without local signing settings, installs only into an absent path and opens signed Orbit. Use --skip-build for an existing signed app.
   - Paste takes focus in TextEdit, Safari and Terminal and overwrites the clipboard.
   - B09 launches an offscreen child, overwrites the clipboard with synthetic text and PNGs,
     moves the pointer and stops only that child. Quit normal Orbit yourself first.
