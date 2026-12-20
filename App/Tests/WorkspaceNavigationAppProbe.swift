@@ -12,20 +12,15 @@ enum WorkspaceNavigationAppProbe {
     return [view] + view.subviews.flatMap { descendants($0) }
   }
 
-  static func main() {
+  static func main() async {
     alarm(60)
-    Task { @MainActor in
-      do {
-        try await verify()
-        exit(0)
-      } catch {
-        trace("Navigation check failed: " + String(describing: error))
-        exit(1)
-      }
+    defer { alarm(0) }
+    do {
+      try await verify()
+    } catch {
+      trace("Navigation check failed: " + String(describing: error))
+      exit(1)
     }
-    // NSButton tracking starts a nested AppKit event loop. Keep driving the
-    // outer loop after it returns, including the post-click dismissal interval.
-    while true { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
   }
 
   static func trace(_ stage: String) {
@@ -33,11 +28,7 @@ enum WorkspaceNavigationAppProbe {
   }
 
   static func verify() async throws {
-    let env = ProcessInfo.processInfo.environment
-    let libs = env["DYLD_INSERT_LIBRARIES"] ?? ""
-    guard libs.contains("orbit-probe-offscreen.dylib"), libs.contains("orbit-probe-mute.dylib") else {
-      throw Failure(reason: "Both guards required")
-    }
+    try requireOrbitGuard()
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
@@ -188,7 +179,7 @@ enum WorkspaceNavigationAppProbe {
         }
         hub.update(activity: true) { $0.sessions.removeAll { $0.id == agent.id } }
       }
-      if let root = env["ORBIT_SYNTHETIC_RENDER"] {
+      if let root = ProcessInfo.processInfo.environment["ORBIT_SYNTHETIC_RENDER"] {
         for (part, panel) in [("rail", notch.rail), ("content", notch.surface)] {
           guard let view = panel?.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
           view.cacheDisplay(in: view.bounds, to: bitmap)

@@ -6,26 +6,17 @@ import ClipCoreTestSupport
 
 @main @MainActor
 struct WorkspaceAppProbe {
-  static func main() {
-    Task { @MainActor in
-      do {
-        try await verify()
-        exit(0)
-      } catch {
-        FileHandle.standardError.write(Data("Library workspace check failed.\n".utf8))
-        exit(1)
-      }
+  static func main() async {
+    do {
+      try await verify()
+    } catch {
+      FileHandle.standardError.write(Data("Library workspace check failed.\n".utf8))
+      exit(1)
     }
-    while true { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
   }
 
   static func verify() async throws {
-    guard ProcessInfo.processInfo.environment["DYLD_INSERT_LIBRARIES"]?.contains("orbit-probe-offscreen.dylib") == true else {
-      throw CocoaError(.userCancelled)
-    }
-    guard ProcessInfo.processInfo.environment["DYLD_INSERT_LIBRARIES"]?.contains("orbit-probe-mute.dylib") == true else {
-      throw CocoaError(.userCancelled)
-    }
+    try requireOrbitGuard()
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true

@@ -483,14 +483,15 @@ __attribute__((constructor)) static void start(void) {
         fflush(stderr);
     }
 }
+int orbit_guard_ready(void) { return ready && soundFD >= 0; }
 void orbit_guard_enter(void) {
     // Child stderr may be /dev/null. Confirm both guard installation and entry in
     // the per-PID mute log before running any Swift probe code.
-    if (!ready || soundFD<0 || dprintf(soundFD,"ORBIT-ENTER %s %d isolated=%d\n",
+    if (!orbit_guard_ready() || dprintf(soundFD,"ORBIT-ENTER %s %d isolated=%d\n",
         getenv("ORBIT_GUARD_TOKEN"),getpid(),getenv("ORBIT_A11Y_ISOLATED")!=NULL)<0) stop();
 }
 void orbit_guard_complete(void) {
-    if (!ready || soundFD<0 || dprintf(soundFD,"ORBIT-COMPLETE %s %d\n",
+    if (!orbit_guard_ready() || dprintf(soundFD,"ORBIT-COMPLETE %s %d\n",
         getenv("ORBIT_GUARD_TOKEN"),getpid())<0) stop();
     const char *parent=getenv("ORBIT_SUPERVISOR_PID");
     if (!parent) stop();
