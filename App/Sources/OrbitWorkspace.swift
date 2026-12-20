@@ -134,9 +134,13 @@ final class OrbitWorkspace {
     sources[session.id] = app
     update(activity: true) {
       $0.sessions.insert(session, at: 0)
-      if let last = $0.sessions.lastIndex(where: { $0.finished != nil }), $0.sessions.count > 100 {
-        $0.sessions.remove(at: last)
-      }
+    }
+    // At most 100: finished sessions go first, then the oldest watches, which stop being watched.
+    while data.sessions.count > 100 {
+      let drop = data.sessions.lastIndex { $0.finished != nil } ?? data.sessions.count - 1
+      let id = data.sessions[drop].id
+      endObservation(id)
+      update { $0.sessions.removeAll { $0.id == id } }
     }
     if let status { readStatus(status, for: session.id) }
   }
