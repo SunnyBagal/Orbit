@@ -72,7 +72,9 @@ final class SlowSource: NSObject, NSPasteboardItemDataProvider {
   }
   @MainActor static func run(_ name: String) {
     let board = NSPasteboard(name: NSPasteboard.Name(name)), item = NSPasteboardItem(), source = SlowSource()
-    item.setDataProvider(source, forTypes: [.string]); board.clearContents(); board.writeObjects([item])
+    guard item.setDataProvider(source, forTypes: [.string]) else { _exit(1) }
+    board.clearContents()
+    guard board.writeObjects([item]) else { _exit(1) }
     let finished = Flag()
     DispatchQueue.global().async {
       if FileHandle.standardInput.readData(ofLength: 1) == Data([1]) { finished.set() }
@@ -86,6 +88,11 @@ final class SlowSource: NSObject, NSPasteboardItemDataProvider {
     guard finished.value else { _exit(1) }
     orbitProbeFinished()
     _exit(0)
+  }
+
+  static func requireReady(_ pipe: Pipe) throws {
+    let ready = Data("ready\n".utf8)
+    try need(pipe.fileHandleForReading.readData(ofLength: ready.count) == ready, "source-not-ready")
   }
 
   static func finish(_ source: Process, _ stop: Pipe) throws {
@@ -362,7 +369,7 @@ enum DeletePathsAppProbe {
       source.standardInput = stop
       try source.run()
       defer { if source.isRunning { source.terminate(); source.waitUntilExit() } }
-      try need(!pipe.fileHandleForReading.availableData.isEmpty, "source")
+      try SlowSource.requireReady(pipe)
       // `submit` is where every clipboard capture enters; the poll timer is not started in a probe.
       rig.capture.submit(PolledCapture(changeCount: rig.board.changeCount, context: CaptureContext(frontmostAppBundleID: nil, now: Date())))
       try await Task.sleep(for: .milliseconds(200))
@@ -387,7 +394,7 @@ enum DeletePathsAppProbe {
       source.standardInput = stop
       try source.run()
       defer { if source.isRunning { source.terminate(); source.waitUntilExit() } }
-      try need(!pipe.fileHandleForReading.availableData.isEmpty, "source")
+      try SlowSource.requireReady(pipe)
       let began = Date()
       rig.capture.submit(PolledCapture(changeCount: rig.board.changeCount, context: CaptureContext(frontmostAppBundleID: nil, now: Date())))
       try await Task.sleep(for: .milliseconds(200)); try rig.panelDelete("v")
