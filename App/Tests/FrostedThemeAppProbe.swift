@@ -131,6 +131,8 @@ enum FrostedThemeAppProbe {
       let button = OrbitButton.simpleColors(theme)
       for fill in button.fills { text("simple button", button.text, over(fill, surface), "button" + at) }
       text("focus border", c.borderFocus, over(c.inputFill, lift), "search field" + at, min: 3)
+      // The selected row's outline (drawn under Increase Contrast) against the fill it sits on.
+      text("selection outline", c.accent, over(c.selectedFill, surface), "selected row" + at, min: 3)
     }
     return (count, misses, worst)
   }

@@ -203,9 +203,10 @@ enum PreviewAppProbe {
     try await eventually("The image preview did not load") { !preview.isLoading }
     try require(content()?.footerLabels == ["Application:", "Dimensions:", "Format:", "Size:", "First copy time:",
                                             "Last copy time:", "Number of copies:"], "The image footer has the wrong fields")
-    let imageFields = content()?.footerView.subviews.compactMap { ($0 as? NSTextField)?.stringValue } ?? []
-    try require(imageFields.contains("300×600") && imageFields.contains("PNG"),
-                "The image footer lacks the dimensions or format")
+    // Each fact beside its own label, on its own line: swapped or missing values fail.
+    let imagePairs = footerPairs(content()?.footerView)
+    try require(imagePairs["Format:"] == "PNG" && imagePairs["Dimensions:"] == "300×600" && (imagePairs["Size:"] ?? "").hasSuffix("B")
+                  && imagePairs.count == 7, "The image footer pairs are wrong: \(imagePairs)")
     try verifyFooterLayout(in: content(), expectedRows: 7, expectsAppIcon: false)
     try await verifyZoom(content(), preview: preview)
 
@@ -439,4 +440,19 @@ enum PreviewAppProbe {
       try await Task.sleep(for: .milliseconds(10))
     }
   }
+}
+
+/// A footer's label and value pairs: each label with the field on its line to its right.
+@MainActor
+func footerPairs(_ footer: NSView?) -> [String: String] {
+  guard let footer else { return [:] }
+  func fields(_ v: NSView) -> [NSTextField] { ((v as? NSTextField).map { [$0] } ?? []) + v.subviews.flatMap(fields) }
+  let all = fields(footer).filter { !$0.isHiddenOrHasHiddenAncestor && !$0.stringValue.isEmpty }
+  let frames = all.map { ($0, $0.convert($0.bounds, to: footer)) }
+  var pairs: [String: String] = [:]
+  for (label, frame) in frames where label.stringValue.hasSuffix(":") {
+    let values = frames.filter { $0.0 !== label && !$0.0.stringValue.hasSuffix(":") && abs($0.1.midY - frame.midY) <= 3 && $0.1.minX >= frame.maxX - 1 }
+    if let value = values.min(by: { $0.1.minX < $1.1.minX }) { pairs[label.stringValue] = value.0.stringValue }
+  }
+  return pairs
 }

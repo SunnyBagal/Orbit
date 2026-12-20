@@ -105,24 +105,29 @@ enum NotchHoverSelectionAppProbe {
     try require(!preview.canBecomeKey && !preview.canBecomeMain && !preview.isKeyWindow && preview.alphaValue == 0,
                 "The image preview must stay non-key and offscreen")
     try require(bitmap.width < images[1].width && bitmap.height < images[1].height &&
-                CGFloat(bitmap.width) <= (card.bounds.width - 8) * preview.backingScaleFactor + 1,
+                CGFloat(bitmap.width) <= (card.bounds.width - 8) * preview.backingScaleFactor,
                 "The decoded bitmap was not sized to the preview body")
-    try require(fields(in: card).contains("1600×1000") && fields(in: card).contains("First copy time:"),
-                "The image preview is missing its details")
+    let pairs = footerPairs(card)
+    try require(pairs["Format:"] == "PNG" && pairs["Dimensions:"] == "1600×1000" && (pairs["Size:"] ?? "").hasSuffix("B")
+                  && !(pairs["First copy time:"] ?? "").isEmpty, "The image preview's details are wrong: \(pairs)")
     try render([left, right, preview], name: "image-preview")
 
     try grid.mouseMoved(with: move(tile: first, in: grid, window: left))
     try grid.mouseMoved(with: move(tile: second, in: grid, window: left))
     try grid.mouseMoved(with: move(tile: first, in: grid, window: left))
     try await eventually("The open preview did not follow the tile where the pointer settled") {
-      fields(in: card).contains("320×410")
+      let pairs = footerPairs(card)
+      return pairs["Format:"] == "PNG" && pairs["Dimensions:"] == "320×410" && (pairs["Size:"] ?? "").hasSuffix("B")
     }
     try require(left.childWindows?.first === preview, "Retargeting in the same panel rebuilt the preview")
     grid.mouseExited(with: try exitEvent(in: left))
     // Leaving the tiles, for the preview for one, keeps it open on the same image.
     try await Task.sleep(for: .milliseconds(700))
-    try require(left.childWindows?.first === preview && fields(in: card).contains("320×410"),
+    try require(left.childWindows?.first === preview && footerPairs(card)["Dimensions:"] == "320×410",
                 "Leaving the image tiles closed the hover preview")
+    // Moving on along the panels does close it, and lets its picture go.
+    weak var shownZoom = find(ZoomableImageView.self, in: preview.contentView)
+    try require(shownZoom != nil && image(in: preview) != nil, "The open preview shows no picture")
 
     try table.mouseMoved(with: move(row: 2, in: table, window: right))
     try require(table.selectedRow == 2 && isHighlighted(2, in: table) && !isHighlighted(0, in: table),
@@ -157,6 +162,9 @@ enum NotchHoverSelectionAppProbe {
     right.sendEvent(try key(kVK_Return, "\r", in: right))
     try require(!left.isVisible && !right.isVisible && left.childWindows?.isEmpty != false && posts == 3,
                 "Pasting with an image preview open did not close the panels and remove the preview")
+    try await eventually("The closed preview kept its picture") {
+      shownZoom.map { zoom in (zoom.subviews.compactMap { $0 as? NSScrollView }.first?.documentView?.layer?.contents) == nil } ?? true
+    }
   }
 
   private static func ingest(_ value: Provider, type: String, index: Int, into store: ClipStore) throws -> ItemID {
@@ -181,7 +189,9 @@ enum NotchHoverSelectionAppProbe {
   }
 
   private static func image(in window: NSWindow) -> CGImage? {
-    let scroll = find(ZoomableImageView.self, in: window.contentView)?.subviews.compactMap { $0 as? NSScrollView }.first
+    guard let zoom = find(ZoomableImageView.self, in: window.contentView), zoom.accessibilityLabel() == "Image preview",
+          zoom.accessibilityRole() == .image else { return nil }
+    let scroll = zoom.subviews.compactMap { $0 as? NSScrollView }.first
     return scroll?.documentView?.layer?.contents as! CGImage?
   }
 
@@ -242,4 +252,19 @@ enum NotchHoverSelectionAppProbe {
       try await Task.sleep(for: .milliseconds(15))
     }
   }
+}
+
+/// A footer's label and value pairs: each label with the field on its line to its right.
+@MainActor
+func footerPairs(_ footer: NSView?) -> [String: String] {
+  guard let footer else { return [:] }
+  func fields(_ v: NSView) -> [NSTextField] { ((v as? NSTextField).map { [$0] } ?? []) + v.subviews.flatMap(fields) }
+  let all = fields(footer).filter { !$0.isHiddenOrHasHiddenAncestor && !$0.stringValue.isEmpty }
+  let frames = all.map { ($0, $0.convert($0.bounds, to: footer)) }
+  var pairs: [String: String] = [:]
+  for (label, frame) in frames where label.stringValue.hasSuffix(":") {
+    let values = frames.filter { $0.0 !== label && !$0.0.stringValue.hasSuffix(":") && abs($0.1.midY - frame.midY) <= 3 && $0.1.minX >= frame.maxX - 1 }
+    if let value = values.min(by: { $0.1.minX < $1.1.minX }) { pairs[label.stringValue] = value.0.stringValue }
+  }
+  return pairs
 }

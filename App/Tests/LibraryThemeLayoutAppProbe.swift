@@ -84,6 +84,7 @@ enum LibraryThemeLayoutAppProbe {
         }
       }
       try checkButtons(window, design: design)
+      try await checkSelectionFill(library, model: model, selected: selected, design: design)
     }
 
     try checkPicker(library, window: window, defaults: defaults)
@@ -136,6 +137,46 @@ enum LibraryThemeLayoutAppProbe {
     try require(sawImage && sawTile, "\(name): the fixture needs an image and a text row")
     try require(leadingX.count == 1 && leadingSizes == [narrow ? [34, 30] : [47, 39]], "\(name): thumbnails and tiles don't share a column: \(leadingSizes)")
     return frames
+  }
+
+  /// Drawn, not declared: the selected row's fill reaches both ends evenly, with no strip of another
+  /// colour, and once another row is selected, the same row draws exactly what an unselected row does.
+  static func checkSelectionFill(_ library: LibraryWindow, model: LibraryViewModel, selected: ItemSummary, design: LibraryDesign) async throws {
+    guard let window = library.activeWindow, let table = library.probeController?.probeFeedTable,
+          let index = library.probeRow(of: selected.id), let other = model.items.first(where: { $0.id != selected.id }),
+          let otherIndex = library.probeRow(of: other.id) else { throw Failure(description: "\(design.displayName): no rows to draw") }
+    func samples(_ row: Int) throws -> [[UInt8]] {
+      window.displayIfNeeded()
+      guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false), let layout = library.probeRowLayout(row), let layer = cell.layer else {
+        throw Failure(description: "\(design.displayName): row \(row) is not drawn")
+      }
+      let scale = 2, w = Int(cell.bounds.width) * scale, h = Int(cell.bounds.height) * scale
+      let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+      layer.render(in: context)
+      let data = context.data!.assumingMemoryBound(to: UInt8.self)
+      let s = layout.selection
+      // Both ends at mid-height (clear of the checkbox, the tile and the time), and 4 pt inside the top and
+      // bottom edges away from the corners: clear of every label, whichever way the cell is flipped.
+      let mid = Int(s.midY)
+      let points = [(s.minX + 2, mid), (s.minX + 4, mid), (s.maxX - 4, mid), (s.maxX - 2, mid)]
+        + [4, Int(s.height) - 4].flatMap { y in [s.minX + 10, s.midX, s.maxX - 10].map { ($0, y) } }
+      return points.map { x, y -> [UInt8] in
+        let o = ((h - 1 - (y * scale + 1)) * w + Int(x) * scale + 1) * 4
+        return [data[o], data[o + 1], data[o + 2], data[o + 3]]
+      }
+    }
+    let lit = try samples(index)
+    try require(Set(lit.map { $0.map(Int.init) }).count == 1, "\(design.displayName): the selected row's fill is uneven or has a strip: \(lit)")
+    let unselected = try samples(otherIndex)
+    try require(lit[0] != unselected[0], "\(design.displayName): the selected row draws no fill")
+    model.selectItem(other)
+    for _ in 0..<30 where model.selectedID != other.id { try await Task.sleep(for: .milliseconds(20)) }
+    let reused = try samples(index), plain = try samples(library.probeRow(of: model.items.first { $0.id != selected.id && $0.id != other.id }!.id)!)
+    try require(reused == plain, "\(design.displayName): a deselected row keeps some of its selection")
+    model.selectItem(selected)
+    for _ in 0..<30 where model.selectedID != selected.id { try await Task.sleep(for: .milliseconds(20)) }
   }
 
   /// The header lines up with the cards below it, and its text and button are centred in it.
