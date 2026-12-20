@@ -191,8 +191,10 @@ enum AccessibilityWelcomeAppProbe {
     try record(NSApplication.self, ["activate", "activateIgnoringOtherApps:"])
 
     let welcome = AccessibilityWelcome(defaults: user.defaults, isTrusted: { false }, openSettings: { user.opened.append($0) })
+    let activationCount = orbitActivationRequests()
     welcome.showIfNeeded()
     guard let panel = welcome.panel else { throw Failure(description: "No explanation") }
+    try require(orbitActivationRequests() == activationCount, "Appearing requested activation")
     try require(calls == ["orderFrontRegardless"], "Appearing called \(calls)")
     try require(!panel.isKeyWindow && NSApp.keyWindow == nil && !NSApp.isActive, "Appearing took the keyboard")
     try require(panel.defaultButtonCell == nil && user.opened.isEmpty, "Return would press a button")
