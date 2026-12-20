@@ -498,6 +498,10 @@ final class DropCardView: NSView {
     borderLayer.path = CGPath(roundedRect: insetRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
   }
 
+  var shelfName: String?
+  /// Set when the drop will start a new shelf in this collection.
+  var newShelfGroup: String?
+
   func apply(state: DropCardState, animated: Bool = true) {
     renderedState = state
     let style = CardVisualStyle.forState(state)
@@ -531,11 +535,22 @@ final class DropCardView: NSView {
     subtitleLabel.font = .systemFont(ofSize: 11, weight: style.subtitleWeight)
 
     applyIconScale(style.iconScale, animated: animated)
-    setAccessibilityValue("\(style.title). \(style.subtitle)")
+    if let shelfName {
+      switch state {
+      case .reaching(let kind), .hovering(let kind):
+        if kind != .unsupported {
+          titleLabel.stringValue = newShelfGroup == nil ? "Add to \(shelfName)" : "Drop to create a shelf"
+          if let newShelfGroup { subtitleLabel.stringValue = newShelfGroup }
+        }
+      case .dropped: titleLabel.stringValue = "Saved to \(shelfName)"
+      default: break
+      }
+    }
+    setAccessibilityValue("\(titleLabel.stringValue). \(style.subtitle)")
     switch state {
     case .dropped, .rejected:
       NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [
-        .announcement: "\(style.title). \(style.subtitle)",
+        .announcement: "\(titleLabel.stringValue). \(style.subtitle)",
         .priority: NSAccessibilityPriorityLevel.high.rawValue,
       ])
     default:
