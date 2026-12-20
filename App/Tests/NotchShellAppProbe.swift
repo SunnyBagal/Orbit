@@ -186,6 +186,12 @@ enum NotchShellAppProbe {
     // A click on the strip raises the shell among its equals; it must stay behind the panels.
     window.orderFrontRegardless()
     try await Task.sleep(for: .milliseconds(100))
+    try require(orbitRequestedLevel(window) == .statusBar, "The shell did not request status-bar level")
+    try require(orbitRequestedLevel(panel) == OrbitPanel.contentLevel, "The panel did not request content level")
+    try require(OrbitPanel.contentLevel.rawValue == NSWindow.Level.statusBar.rawValue + 1,
+                "Content must sit one level above the shell")
+    try require(window.level.rawValue < NSWindow.Level.normal.rawValue, "The guard did not lower the shell")
+    try require(panel.level.rawValue < NSWindow.Level.normal.rawValue, "The guard did not lower the panel")
     try require(panel.level > window.level && order() == [panel.windowNumber, window.windowNumber],
                 "Raising the shell covered the panels")
     let open = NotchOutline.open(geometry).offsetBy(dx: -window.frame.minX, dy: -window.frame.minY).path

@@ -154,7 +154,9 @@ NSInteger orbit_requested_window_level(const void *window) {
     return value ? value.integerValue : NSIntegerMin;
 }
 static void lower(NSWindow *w, NSInteger requested) {
-    ((void(*)(id,SEL,NSInteger))nativeSetLevel)(w,@selector(setLevel:),MIN(requested,NSNormalWindowLevel-1));
+    // Keep the status strip below Classic's content panels even when both are hidden.
+    NSInteger safe = requested == NSStatusWindowLevel ? NSNormalWindowLevel-2 : MIN(requested,NSNormalWindowLevel-1);
+    ((void(*)(id,SEL,NSInteger))nativeSetLevel)(w,@selector(setLevel:),safe);
 }
 static BOOL seal(NSWindow *w) {
     // A receiver that cannot be protected must never reach AppKit's ordering IMP.
@@ -525,6 +527,11 @@ int orbit_negative_control(const char *mode) {
             if (orbit_requested_window_level(child)!=NSStatusWindowLevel ||
                 child.level>=NSNormalWindowLevel || child.alphaValue!=0) return 88;
             [w removeChildWindow:child];
+            w.level=NSStatusWindowLevel;
+            child.level=NSStatusWindowLevel+1;
+            if (orbit_requested_window_level(w)!=NSStatusWindowLevel ||
+                orbit_requested_window_level(child)!=NSStatusWindowLevel+1 ||
+                w.level>=child.level || child.level>=NSNormalWindowLevel) return 89;
             // Deliberately make the assertion that the old guard falsely passed.
             if (!(orbit_requested_flags(w)&1)) denied("unset-window-value");
             return 0;
