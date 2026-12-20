@@ -808,8 +808,9 @@ def main():
         if args.list:
             for name in sorted(blocked):
                 print("FAIL %s (%s)"%(name,LEVEL_ERROR),file=sys.stderr)
-            print("\n".join(names))
-            return 0
+            listing="\n".join(names)
+            print(listing)
+            return int(bool(blocked) or "FAIL" in listing)
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}",args.task or ""): parser.error("set --task or ORBIT_TASK")
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE,(0,0))
