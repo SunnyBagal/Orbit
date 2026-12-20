@@ -83,6 +83,13 @@ public struct DiffRecord: Sendable, Equatable {
     return index
   }
 
+  /// Comparisons need the original name to distinguish unrelated representations.
+  /// Reduce it to the reporting vocabulary before serialization for the log.
+  var forLog: DiffRecord {
+    DiffRecord(eventID: eventID, stage: stage, uti: OrbitTypes.reportName(uti), ours: ours, theirs: theirs,
+               lenOurs: lenOurs, lenTheirs: lenTheirs, firstDiffByte: firstDiffByte, sha256Prefix: sha256Prefix)
+  }
+
   /// One JSON line, keys in the SPEC's order.
   public var jsonLine: String {
     func string(_ value: String) -> String {

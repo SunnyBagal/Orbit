@@ -118,7 +118,7 @@ public struct LogSummary: Sendable, Equatable {
           object["first_diff_byte"] is NSNull || count(object["first_diff_byte"]) != nil,
           object["sha256_prefix"] is NSNull || (object["sha256_prefix"] as? String).map(isHashPrefix) == true
     else { return nil }
-    return (Key(stage: stage, uti: uti, ours: ours, theirs: theirs, lengthDelta: bucket(lenOurs - lenTheirs)), millis)
+    return (Key(stage: stage, uti: OrbitTypes.reportName(uti), ours: ours, theirs: theirs, lengthDelta: bucket(lenOurs - lenTheirs)), millis)
   }
 
   /// `<milliseconds>-<sequence>`.

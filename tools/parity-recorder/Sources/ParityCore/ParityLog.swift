@@ -32,6 +32,7 @@ public final class ParityLog: RecordSink {
   }
 
   public func append(_ record: DiffRecord) throws {
+    let record = record.forLog
     let line = Array((record.jsonLine + "\n").utf8)
     try rotateIfNeeded(adding: line.count)
     let fd = open(path.path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
