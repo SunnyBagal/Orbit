@@ -1,0 +1,385 @@
+// Orbit test harness only. Required link dependency, loaded before any probe entry point.
+#import <AppKit/AppKit.h>
+#define ORBIT_EMBEDDED_MUTE 1
+#import "orbit-probe-mute.m"
+#import <objc/runtime.h>
+#import <dlfcn.h>
+#import <fcntl.h>
+#import <unistd.h>
+#import <stdatomic.h>
+#import <limits.h>
+#import <errno.h>
+#import <string.h>
+#import <stdlib.h>
+
+static BOOL ready;
+static atomic_uint orders, refused, opens;
+static NSPasteboard *isolated;
+static IMP namedBoard;
+static void stop(void) { _exit(125); }
+static Method requireMethod(Class cls, SEL sel) {
+    Method m = class_getInstanceMethod(cls,sel);
+    if (!m) stop();
+    return m;
+}
+static void hook(Class cls, SEL sel, id block) {
+    Method m = requireMethod(cls,sel);
+    class_replaceMethod(cls, sel, imp_implementationWithBlock(block), method_getTypeEncoding(m));
+}
+// An unhandled presentation request fails the probe rather than saying the user cancelled.
+static void reject(id receiver, SEL sel, ...) {
+    fprintf(stderr,"guard denied %s\n",sel_getName(sel));
+    stop();
+}
+static void prohibit(Class cls, NSArray<NSString *> *names) {
+    for (NSString *name in names) {
+        SEL s = NSSelectorFromString(name);
+        Method m = class_getInstanceMethod(cls,s);
+        if (m) class_replaceMethod(cls,s,(IMP)reject,method_getTypeEncoding(m));
+    }
+}
+// The guard's own lowering operations must not replace a caller's request.
+// The association dies with the window and never keeps it alive.
+static char requestedLevelKey;
+static IMP nativeSetLevel;
+NSInteger orbit_requested_window_level(const void *window) {
+    NSNumber *value = objc_getAssociatedObject((id)window, &requestedLevelKey);
+    return value ? value.integerValue : NSIntegerMin;
+}
+static void lower(NSWindow *w, NSInteger requested) {
+    ((void(*)(id,SEL,NSInteger))nativeSetLevel)(w,@selector(setLevel:),MIN(requested,NSNormalWindowLevel-1));
+}
+static BOOL seal(NSWindow *w) {
+    // A receiver that cannot be protected must never reach AppKit's ordering IMP.
+    if (![w isKindOfClass:NSWindow.class]) { refused++; return NO; }
+    if (w.level >= NSNormalWindowLevel) lower(w,NSNormalWindowLevel-1);
+    w.alphaValue = 0;
+    w.ignoresMouseEvents = YES;
+    w.hasShadow = NO;
+    if (w.level >= NSNormalWindowLevel || w.alphaValue != 0 || !w.ignoresMouseEvents || w.hasShadow) stop();
+    for (NSWindow *child in w.childWindows) if (!seal(child)) stop();
+    orders++;
+    return YES;
+}
+static NSPasteboard *privateBoard(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        isolated = [[NSPasteboard pasteboardWithUniqueName] retain];
+        if (!isolated || [isolated.name isEqual:NSPasteboardNameGeneral]) stop();
+    });
+    return isolated;
+}
+static BOOL denyURL(id receiver, SEL sel, id url) { opens++; fprintf(stderr,"ORBIT-DENY open\n"); return NO; }
+// Only disposable probe UUID domains may reach the preference service.
+// Record a claim before opening. Children of this probe share the same journal.
+// Never copy values, flush on exit, or override reads, writes or removals.
+#import <sys/file.h>
+#import <sys/stat.h>
+static NSString *requiredEnv(const char *key) {
+    const char *v=getenv(key);
+    if (!v || !*v) stop();
+    return [NSString stringWithUTF8String:v];
+}
+static NSString *guardSuite(void) {
+    return [@"orbit-guard-check-" stringByAppendingString:requiredEnv("ORBIT_TEST_UUID")];
+}
+static void claimSuite(NSString *name) {
+    NSString *root=requiredEnv("HOME");
+    NSString *flag=[root stringByAppendingPathComponent:[@"claims/" stringByAppendingString:name]];
+    NSString *journal=[root stringByAppendingPathComponent:@"suites.log"];
+    int fd=open(journal.fileSystemRepresentation,O_WRONLY|O_CREAT|O_APPEND|O_NOFOLLOW,0600);
+    if (fd<0 || flock(fd,LOCK_EX)) stop();
+    struct stat st;
+    if (lstat(flag.fileSystemRepresentation,&st)) {
+        if (errno!=ENOENT) stop();
+        NSString *file=[name stringByAppendingString:@".plist"];
+        NSString *real=[requiredEnv("ORBIT_PREF_DIR") stringByAppendingPathComponent:file];
+        if (!lstat(real.fileSystemRepresentation,&st) || errno!=ENOENT) stop();
+        NSString *before=[NSString stringWithContentsOfFile:requiredEnv("ORBIT_PREF_BASELINE")
+            encoding:NSUTF8StringEncoding error:NULL];
+        if (!before || [before containsString:[NSString stringWithFormat:@"\n%@\n",file.lowercaseString]]) stop();
+        int marker=open(flag.fileSystemRepresentation,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW,0600);
+        if (marker<0 || close(marker)) stop();
+    } else if (!S_ISREG(st.st_mode)) stop();
+    if (dprintf(fd,"%d %s\n",getpid(),name.UTF8String)<0 || close(fd)) stop();
+}
+static NSString *suitePath(NSString *name) {
+    if (!name) name=@"orbit-guard-standard";
+    if ([name hasPrefix:@"com.apple."] || [name hasPrefix:@"NS"]) return name;
+    static NSRegularExpression *pattern;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        pattern=[[NSRegularExpression alloc] initWithPattern:requiredEnv("ORBIT_SUITE_PATTERN") options:0 error:NULL];
+        if (!pattern) stop();
+    });
+    NSRange all=NSMakeRange(0,name.length);
+    if (name.length && NSEqualRanges([pattern rangeOfFirstMatchInString:name options:0 range:all],all)) {
+        claimSuite(name);
+        return name;
+    }
+    // PID-based, com.*, non-probe and standard suites remain in private storage.
+    NSString *base=[requiredEnv("HOME") stringByAppendingPathComponent:@"suites"];
+    NSString *prefix=[base stringByAppendingString:@"/"];
+    if ([name hasPrefix:prefix]) name=[name substringFromIndex:prefix.length];
+    if (!name.length || [name containsString:@"/"] || [name isEqual:@"."] || [name isEqual:@".."]) stop();
+    return [base stringByAppendingPathComponent:name];
+}
+
+static void preferences(void) {
+    Class c=NSUserDefaults.class;
+    SEL init=@selector(initWithSuiteName:);
+    IMP construct=method_getImplementation(requireMethod(c,init));
+    // Pre-create before replacing the getter so initialization cannot recurse into the hook.
+    NSUserDefaults *standard=[[NSUserDefaults alloc] initWithSuiteName:suitePath(nil)];
+    if (!standard) stop();
+    hook(object_getClass(c),@selector(standardUserDefaults),^id(id cls){ return standard; });
+    if (NSUserDefaults.standardUserDefaults != standard) stop();
+    hook(c,init,^id(id d,NSString *name){ return ((id(*)(id,SEL,id))construct)(d,init,suitePath(name)); });
+    for (NSString *selector in @[@"addSuiteNamed:",@"removeSuiteNamed:"]) {
+        SEL sel=NSSelectorFromString(selector);
+        IMP original=method_getImplementation(requireMethod(c,sel));
+        hook(c,sel,^(id d,NSString *name){ ((void(*)(id,SEL,id))original)(d,sel,suitePath(name)); });
+    }
+    SEL remove=@selector(removePersistentDomainForName:);
+    IMP rm=method_getImplementation(requireMethod(c,remove));
+    hook(c,remove,^(id d,NSString *name){ ((void(*)(id,SEL,id))rm)(d,remove,suitePath(name)); });
+    SEL get=@selector(persistentDomainForName:);
+    IMP read=method_getImplementation(requireMethod(c,get));
+    hook(c,get,^id(id d,NSString *name){ return ((id(*)(id,SEL,id))read)(d,get,suitePath(name)); });
+    SEL set=@selector(setPersistentDomain:forName:);
+    IMP write=method_getImplementation(requireMethod(c,set));
+    hook(c,set,^(id d,id dict,NSString *name){ ((void(*)(id,SEL,id,id))write)(d,set,dict,suitePath(name)); });
+    // Foundation's concrete Process subclass can bypass the base setter.
+    // Validate the final command and rewrite just its domain immediately before launch.
+    Class taskClass=object_getClass([NSTask new]);
+    SEL launch=@selector(launchAndReturnError:);
+    IMP start=method_getImplementation(requireMethod(taskClass,launch));
+    hook(taskClass,launch,^BOOL(NSTask *task,NSError **error){
+        if ([task.executableURL.path isEqual:@"/usr/bin/defaults"]) {
+            NSArray *a=task.arguments;
+            if (a.count!=5 || ![a[0] isEqual:@"write"] || ![a[1] hasPrefix:@"orbit-panel-background-probe-"]
+                || ![a[3] isEqual:@"-string"]) stop();
+            NSString *path=suitePath(a[1]);
+            task.arguments=@[a[0],path,a[2],a[3],a[4]];
+            if (![task.arguments[1] isEqual:path]) stop();
+        }
+        return ((BOOL(*)(id,SEL,NSError **))start)(task,launch,error);
+    });
+}
+static void install(void) {
+    preferences();
+    const char *path = getenv("TMPDIR");
+    if (!path || path[0]!='/') stop();
+    NSURL *scratch = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path] isDirectory:YES];
+    hook(NSFileManager.class,@selector(temporaryDirectory),^NSURL *(id manager){ return scratch; });
+    SEL lookup = @selector(URLForDirectory:inDomain:appropriateForURL:create:error:);
+    IMP original = method_getImplementation(requireMethod(NSFileManager.class,lookup));
+    hook(NSFileManager.class,lookup,^NSURL *(NSFileManager *manager, NSSearchPathDirectory dir,
+                                          NSSearchPathDomainMask mask, NSURL *url, BOOL create, NSError **error){
+        if (dir==NSItemReplacementDirectory) {
+            NSURL *newURL=[scratch URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+            if (create && ![manager createDirectoryAtURL:newURL withIntermediateDirectories:NO attributes:nil error:error]) return nil;
+            return newURL;
+        }
+        return ((id(*)(id,SEL,NSUInteger,NSUInteger,id,BOOL,NSError **))original)(manager,lookup,dir,mask,url,create,error);
+    });
+    Class win = NSWindow.class;
+    SEL level = @selector(setLevel:);
+    nativeSetLevel = method_getImplementation(requireMethod(win,level));
+    hook(win,level,^(NSWindow *w,NSInteger requested){
+        objc_setAssociatedObject(w,&requestedLevelKey,@(requested),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        lower(w,requested);
+    });
+    SEL a = @selector(setAlphaValue:), i = @selector(setIgnoresMouseEvents:);
+    IMP alpha = method_getImplementation(requireMethod(win,a));
+    IMP ignores = method_getImplementation(requireMethod(win,i));
+    hook(win,a,^(NSWindow *w, CGFloat value){ ((void(*)(id,SEL,CGFloat))alpha)(w,a,0); });
+    hook(win,i,^(NSWindow *w, BOOL value){ ((void(*)(id,SEL,BOOL))ignores)(w,i,YES); });
+    // No front/key operation reaches AppKit. Preserve native visibility and order-out
+    // semantics at a real below-normal level. Never fake the level or visibility getters.
+    SEL order = @selector(orderWindow:relativeTo:);
+    IMP originalOrder = method_getImplementation(requireMethod(win,order));
+    void (^place)(NSWindow *,NSWindowOrderingMode) = ^(NSWindow *w,NSWindowOrderingMode mode){
+        if (!seal(w)) return;
+        ((void(*)(id,SEL,NSInteger,NSInteger))originalOrder)(w,order,
+            mode==NSWindowOut ? NSWindowOut : NSWindowBelow,0);
+        if (w.level>=NSNormalWindowLevel || w.alphaValue!=0 || !w.ignoresMouseEvents) stop();
+    };
+    hook(win,order,^(NSWindow *w, NSWindowOrderingMode mode,NSInteger n){ place(w,mode); });
+    for (NSString *name in @[@"orderFront:",@"orderBack:",@"makeKeyAndOrderFront:"]) {
+        hook(win,NSSelectorFromString(name),^(NSWindow *w,id sender){ place(w,NSWindowBelow); });
+    }
+    hook(win,@selector(orderFrontRegardless),^(NSWindow *w){ place(w,NSWindowBelow); });
+    SEL child = @selector(addChildWindow:ordered:);
+    IMP add = method_getImplementation(requireMethod(win,child));
+    hook(win,child,^(NSWindow *w, NSWindow *c, NSWindowOrderingMode order){
+        if (seal(w) && seal(c)) {
+            ((void(*)(id,SEL,id,NSInteger))add)(w,child,c,order);
+            if (!seal(c)) stop();
+        }
+    });
+    hook(win,@selector(makeKeyWindow),^(NSWindow *w){ seal(w); });
+    hook(win,@selector(makeMainWindow),^(NSWindow *w){ seal(w); });
+    // Start transparent at construction too, before later ordering via controllers.
+    SEL init4 = @selector(initWithContentRect:styleMask:backing:defer:);
+    SEL init5 = @selector(initWithContentRect:styleMask:backing:defer:screen:);
+    IMP ctor4 = method_getImplementation(requireMethod(win,init4));
+    IMP ctor5 = method_getImplementation(requireMethod(win,init5));
+    hook(win,init4,^id(id w,NSRect r,NSUInteger mask,NSUInteger b,BOOL d){
+        id obj = ((id(*)(id,SEL,NSRect,NSUInteger,NSUInteger,BOOL))ctor4)(w,init4,r,mask,b,d);
+        if (obj && !seal(obj)) stop();
+        return obj;
+    });
+    hook(win,init5,^id(id w,NSRect r,NSUInteger mask,NSUInteger b,BOOL d,NSScreen *screen){
+        id obj = ((id(*)(id,SEL,NSRect,NSUInteger,NSUInteger,BOOL,id))ctor5)(w,init5,r,mask,b,d,screen);
+        if (obj && !seal(obj)) stop();
+        return obj;
+    });
+    prohibit(win,@[@"beginSheet:completionHandler:",@"beginCriticalSheet:completionHandler:",
+                   @"toggleFullScreen:",@"miniaturize:",@"performMiniaturize:",@"orderFrontStandardAboutPanel:"]);
+    prohibit(NSAlert.class,@[@"runModal",@"beginSheetModalForWindow:completionHandler:",
+                            @"beginSheetModalForWindow:modalDelegate:didEndSelector:contextInfo:"]);
+    prohibit(NSMenu.class,@[@"popUpMenuPositioningItem:atLocation:inView:"]);
+    prohibit(object_getClass(NSMenu.class),@[@"popUpContextMenu:withEvent:forView:",
+                                              @"popUpContextMenu:withEvent:forView:withFont:"]);
+    prohibit(NSPopUpButtonCell.class,@[@"performClickWithFrame:inView:"]);
+    prohibit(NSPopUpButton.class,@[@"performClick:"]);
+    prohibit(NSPopover.class,@[@"showRelativeToRect:ofView:preferredEdge:",@"showRelativeToToolbarItem:"]);
+    prohibit(NSStatusBar.class,@[@"statusItemWithLength:"]);
+    for (Class cls in @[NSSavePanel.class,NSOpenPanel.class]) {
+        prohibit(cls,@[@"runModal",@"beginWithCompletionHandler:",@"beginSheetModalForWindow:completionHandler:"]);
+    }
+    prohibit(NSApplication.class,@[@"runModalForWindow:",@"runModalForWindow:relativeToWindow:",
+        @"beginModalSessionForWindow:",@"beginSheet:modalForWindow:modalDelegate:didEndSelector:contextInfo:",
+        @"orderFrontStandardAboutPanel:",@"orderFrontStandardAboutPanelWithOptions:",@"presentError:"]);
+    SEL policy=@selector(setActivationPolicy:);
+    IMP applyPolicy=method_getImplementation(requireMethod(NSApplication.class,policy));
+    hook(NSApplication.class,policy,^BOOL(NSApplication *app,NSApplicationActivationPolicy requested){
+        if (requested==NSApplicationActivationPolicyRegular) return NO;
+        return ((BOOL(*)(id,SEL,NSInteger))applyPolicy)(app,policy,requested);
+    });
+    hook(NSApplication.class,@selector(activateIgnoringOtherApps:),^(NSApplication *app,BOOL flag){});
+    hook(NSApplication.class,NSSelectorFromString(@"activate"),^(NSApplication *app){});
+    hook(NSRunningApplication.class,@selector(activateWithOptions:),^BOOL(id app,NSUInteger options){ return NO; });
+    prohibit(NSRunningApplication.class,@[@"terminate",@"forceTerminate",@"hide",@"unhide",@"activateFromApplication:options:"]);
+    Class ws = NSWorkspace.class;
+    SEL openURL = @selector(openURL:);
+    class_replaceMethod(ws,openURL,(IMP)denyURL,method_getTypeEncoding(requireMethod(ws,openURL)));
+    unsigned count = 0;
+    Method *methods = class_copyMethodList(ws,&count);
+    for (unsigned n=0;n<count;n++) {
+        SEL selector = method_getName(methods[n]);
+        NSString *name = NSStringFromSelector(selector);
+        if (selector != openURL && ([name hasPrefix:@"open"] || [name hasPrefix:@"launch"] ||
+             [name hasPrefix:@"selectFile"] || [name hasPrefix:@"activateFileViewer"] ||
+             [name hasPrefix:@"recycle"] || [name hasPrefix:@"duplicate"] || [name hasPrefix:@"performFileOperation"]))
+            prohibit(ws,@[name]);
+    }
+    free(methods);
+    // Mandatory routes must be installed on this SDK. Never silently lose protection.
+    for (NSArray *pair in @[
+        @[NSMenu.class,@"popUpMenuPositioningItem:atLocation:inView:"],
+        @[object_getClass(NSMenu.class),@"popUpContextMenu:withEvent:forView:"],
+        @[NSPopover.class,@"showRelativeToRect:ofView:preferredEdge:"],
+        @[NSPopover.class,@"showRelativeToToolbarItem:"],
+        @[NSWindow.class,@"beginSheet:completionHandler:"],
+        @[NSAlert.class,@"runModal"],@[NSAlert.class,@"beginSheetModalForWindow:completionHandler:"],
+        @[NSWorkspace.class,@"activateFileViewerSelectingURLs:"],
+        @[NSWorkspace.class,@"openApplicationAtURL:configuration:completionHandler:"],
+        @[NSWorkspace.class,@"openFile:"],@[NSWorkspace.class,@"openURL:configuration:completionHandler:"]
+    ]) {
+        if (class_getMethodImplementation(pair[0],NSSelectorFromString(pair[1]))!=(IMP)reject) stop();
+    }
+    prohibit(NSDocumentController.class,@[@"openDocument:",@"openDocumentWithContentsOfURL:display:completionHandler:"]);
+    Class pb = object_getClass(NSPasteboard.class);
+    hook(pb,@selector(generalPasteboard),^NSPasteboard *(id c){ return privateBoard(); });
+    SEL named = @selector(pasteboardWithName:);
+    namedBoard = method_getImplementation(requireMethod(pb,named));
+    hook(pb,named,^NSPasteboard *(id c,NSString *name){
+        if ([name isEqual:NSPasteboardNameGeneral]) return privateBoard();
+        return ((id(*)(id,SEL,id))namedBoard)(c,named,name);
+    });
+}
+__attribute__((constructor)) static void start(void) {
+    @autoreleasepool {
+        const char *token = getenv("ORBIT_GUARD_TOKEN"), *lib = getenv("DYLD_INSERT_LIBRARIES");
+        const char *canary = getenv("ORBIT_DENIED_FILE");
+        Dl_info info;
+        if (!token || strlen(token)!=32 || !lib || !canary || !dladdr((void *)start,&info)
+            || strcmp(info.dli_fname,lib) || access(canary,F_OK)) stop();
+        // File is owned and writable by this user but outside the allowed per-probe directory.
+        if (open(canary,O_WRONLY) >= 0 || (errno!=EPERM && errno!=EACCES)) stop();
+        installMute();
+        install();
+        ready=YES;
+        fprintf(stderr,"ORBIT-GUARD %s %d\n",token,getpid());
+        fflush(stderr);
+    }
+}
+void orbit_guard_enter(void) {
+    // Child stderr may be /dev/null. Confirm both guard installation and entry in
+    // the per-PID mute log before running any Swift probe code.
+    if (!ready || soundFD<0 || dprintf(soundFD,"ORBIT-ENTER %s %d isolated=%d\n",
+        getenv("ORBIT_GUARD_TOKEN"),getpid(),getenv("ORBIT_A11Y_ISOLATED")!=NULL)<0) stop();
+}
+__attribute__((destructor)) static void finish(void) {
+    fprintf(stderr,"ORBIT-END %d orders=%u blocked=%u beeps=%u sounds=%u\n",
+            getpid(),atomic_load(&orders),atomic_load(&opens),orbit_muted_beep_count(),orbit_muted_sound_count());
+}
+// Check both preference routes in a second, independently initialized process.
+int orbit_preferences_child(void) {
+    orbit_guard_enter();
+    @autoreleasepool {
+        NSUserDefaults *d=[[NSUserDefaults alloc] initWithSuiteName:guardSuite()];
+        return [d boolForKey:@"Synthetic"] &&
+            [NSUserDefaults.standardUserDefaults boolForKey:@"OrbitGuardStandardCheck"] ? 0 : 19;
+    }
+}
+// A non-window receiver cannot show pixels, even if guard installation regresses.
+// No NSApplication, actual window or workspace is created by these checks.
+int orbit_guard_test(void) {
+    orbit_guard_enter();
+    @autoreleasepool {
+        NSObject *tripwire=[NSObject new];
+        SEL order=@selector(orderFront:);
+        IMP f=class_getMethodImplementation(NSWindow.class,order);
+        ((void(*)(id,SEL,id))f)(tripwire,order,nil);
+        if (atomic_load(&refused)!=1) return 10;
+        SEL child=@selector(addChildWindow:ordered:);
+        IMP add=class_getMethodImplementation(NSWindow.class,child);
+        ((void(*)(id,SEL,id,NSInteger))add)(tripwire,child,tripwire,NSWindowAbove);
+        if (atomic_load(&refused)!=2) return 18;
+        SEL link=@selector(openURL:);
+        IMP g=class_getMethodImplementation(NSWorkspace.class,link);
+        if (g!=(IMP)denyURL || ((BOOL(*)(id,SEL,id))g)(tripwire,link,[NSURL URLWithString:@"https://invalid.invalid/"])
+            || atomic_load(&opens)!=1) return 11;
+        if (strcmp(NSFileManager.defaultManager.temporaryDirectory.path.fileSystemRepresentation,
+                   [NSString stringWithUTF8String:getenv("TMPDIR")].stringByStandardizingPath.fileSystemRepresentation)) return 14;
+        NSURL *scratchFile = [NSFileManager.defaultManager.temporaryDirectory URLByAppendingPathComponent:@"atomic.txt"];
+        NSError *error=nil;
+        if (![@"synthetic" writeToURL:scratchFile atomically:YES encoding:NSUTF8StringEncoding error:&error]) {
+            fprintf(stderr,"atomic scratch write failed: %ld\n",(long)error.code);
+            return 15;
+        }
+        NSUserDefaults *d=[[NSUserDefaults alloc] initWithSuiteName:guardSuite()];
+        [d setBool:YES forKey:@"Synthetic"];
+        if (![d synchronize]) return 16;
+        NSUserDefaults *standard=NSUserDefaults.standardUserDefaults;
+        [standard setBool:YES forKey:@"OrbitGuardStandardCheck"];
+        if (![standard synchronize] ||
+            ![NSFileManager.defaultManager fileExistsAtPath:[suitePath(nil) stringByAppendingString:@".plist"]]) return 20;
+        NSTask *reader=[NSTask new];
+        reader.executableURL=[NSURL fileURLWithPath:NSProcessInfo.processInfo.arguments.firstObject];
+        reader.arguments=@[@"--read-private-defaults"];
+        if (![reader launchAndReturnError:&error]) return 21;
+        [reader waitUntilExit];
+        if (reader.terminationStatus!=0 || reader.terminationReason!=NSTaskTerminationReasonExit) return 22;
+        NSPasteboard *safe = privateBoard();
+        if (NSPasteboard.generalPasteboard != safe || [NSPasteboard pasteboardWithName:NSPasteboardNameGeneral]!=safe) return 12;
+        [safe clearContents];
+        if (![safe setString:@"synthetic" forType:NSPasteboardTypeString]) return 13;
+        [safe releaseGlobally];
+        puts("PASS window refused; URL denied; general write isolated");
+        return 0;
+    }
+}
