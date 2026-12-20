@@ -15,10 +15,16 @@ public struct LogDestination {
     let parts = path.pathComponents
     guard path.isFileURL, parts.count > 1, !parts.contains(".."), !parts.contains("."),
           !path.path.utf8.contains(0) else { throw LogDirectory.unsafe }
-    let candidate = parts.map { $0.lowercased() }
+    // APFS exposes the same user files through the Data volume without a symlink.
+    func components(_ url: URL) -> [String] {
+      let names = url.pathComponents.map { $0.lowercased() }
+      let data = ["/", "system", "volumes", "data"]
+      return names.starts(with: data) ? ["/"] + names.dropFirst(data.count) : names
+    }
+    let candidate = components(path)
     for store in stores {
       for folder in [store.standardizedFileURL, store.resolvingSymlinksInPath()] {
-        guard !candidate.starts(with: folder.pathComponents.map { $0.lowercased() }) else {
+        guard !candidate.starts(with: components(folder)) else {
           throw LogDirectory.unsafe
         }
       }
@@ -180,10 +186,10 @@ public final class ParityLog: RecordSink {
     writer = try dir.locked(LOCK_EX) {
       let files = try dir.generations()
       let existing = files.first { $0.name == dir.base }
+      for file in files where file.name != dir.base { try file.lockWriter() }
       let live = try LogFile(in: dir.fd, name: dir.base, create: existing == nil, writable: true)
       try live.lockWriter()
       if let existing, !live.matches(existing) { throw LogDirectory.unsafe }
-      for file in files where file.name != dir.base { try file.lockWriter() }
       for file in files {
         guard fchmod(file.fd, 0o600) == 0 else { throw LogDirectory.unsafe }
       }

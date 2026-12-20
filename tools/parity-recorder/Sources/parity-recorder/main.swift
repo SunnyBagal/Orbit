@@ -57,8 +57,10 @@ let defaultMaccy = home.appendingPathComponent(
   "Library/Containers/org.p0deje.Maccy/Data/Library/Application Support/Maccy/Storage.sqlite", isDirectory: false)
 
 func destination(orbit: URL, maccy: URL) -> LogDestination {
-  let excluded = [defaultOrbit, defaultMaccy.deletingLastPathComponent(), orbit, maccy.deletingLastPathComponent(),
-                  maccy.resolvingSymlinksInPath().deletingLastPathComponent()]
+  var excluded = [defaultOrbit, defaultMaccy.deletingLastPathComponent(), orbit, maccy.deletingLastPathComponent()]
+  if options.action == .record {
+    excluded.append(maccy.resolvingSymlinksInPath().deletingLastPathComponent())
+  }
   do { return try LogDestination(selectedLog(), excluding: excluded) }
   catch { fail("the log must be outside both store folders") }
 }
