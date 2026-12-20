@@ -13,8 +13,9 @@ func runDriver() -> Int32 {
     FileHandle.standardError.write(Data("Explicit --owner-run required.\n".utf8))
     return 2
   }
-  if arguments.count == 2, arguments[0] == "--terminal-receiver" {
-    do { try receiveTerminalInput(in: URL(fileURLWithPath: arguments[1], isDirectory: true)); return 0 }
+  if arguments.first == "--terminal-receiver" {
+    guard arguments.count == 3, let ticket = UUID(uuidString: arguments[2]) else { return 2 }
+    do { try receiveTerminalInput(in: URL(fileURLWithPath: arguments[1], isDirectory: true), ticket: ticket); return 0 }
     catch { return 1 }
   }
 
