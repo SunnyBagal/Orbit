@@ -106,6 +106,8 @@ final class NotchShell {
   private static let largest = NSSize(width: 1080, height: 760)
 
   private let shape = CAShapeLayer()
+  /// The curve of the shape's running move (probes).
+  var probeMoveTiming: CAMediaTimingFunction? { shape.animation(forKey: "notch-path")?.timingFunction }
   private let strip = HoverTrackingView()
   private var window: OrbitPanel?
   /// The soft shadow has a window of its own that takes no clicks: drawn in the shape's window, its
