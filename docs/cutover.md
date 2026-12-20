@@ -49,13 +49,14 @@ Only the owner runs `tools/parity-recorder` (`tools/parity-recorder/README.md:15
 
 1. **Start the recorder** from the repository root while both Orbit and Maccy are running (`tools/parity-recorder/README.md:19–29`):
    ```sh
-   swift run -c release --package-path tools/parity-recorder parity-recorder
+   swift run -c release --package-path tools/parity-recorder parity-recorder --owner-run
    ```
    - Records copies made after start, polls every 5 s (`--interval`, default `5`), and runs until `Ctrl-C`; leave it running in a terminal for the week (`tools/parity-recorder/README.md:27–29, 36`).
-   - Prints only its log path at start and a record count when it stops (`tools/parity-recorder/README.md:28–29`).
+   - Without `--owner-run` it stops before it opens a store. It prints its log path at start and a record count when it stops (`tools/parity-recorder/README.md:28–29`).
    - On first run, macOS may ask whether your terminal may access data from other apps to read Maccy's container (`~/Library/Containers/org.p0deje.Maccy/Data/Library/Application Support/Maccy/Storage.sqlite`); allow it, or the recorder stops with `"Maccy's store: store not found"` (`tools/parity-recorder/README.md:34, 42–43`).
    - Default store paths (`~/Library/Application Support/Orbit` and Maccy's `Storage.sqlite`) and flags (`--log`, `--interval`, `--once`, `--since`, `--max-log-bytes`, `--keep-logs`) are listed in `tools/parity-recorder/README.md:31–40`.
-2. **Where the log goes:** by default, shape-only JSON-lines records are written to `~/Library/Logs/OrbitParity/parity.jsonl` (`--log FILE`, mode `0600` in a `0700` folder), rotated at `5000000` bytes (`--max-log-bytes`) while keeping up to `5` rotated files (`parity.jsonl.1` … `.5`, `--keep-logs`) (`tools/parity-recorder/README.md:35, 39–40, 50–51`).
+2. **Where the log goes:** by default, shape-only JSON-lines records are written to `~/Projects/orbit-work/parity/parity.jsonl` (`--log FILE`, mode `0600` in a `0700` folder), rotated at `5000000` bytes (`--max-log-bytes`) while keeping up to `5` rotated files (`parity.jsonl.1` … `.5`, `--keep-logs`) (`tools/parity-recorder/README.md:35, 39–40, 50–51`).
+   - If a log is still at the old default, `~/Library/Logs/OrbitParity/parity.jsonl`, the recorder and `summarize` say so and leave it alone. Add `--log ~/Library/Logs/OrbitParity/parity.jsonl` to use that one.
    - Deliberate differences visible from stored shape (`DD-14`, `DD-8`, `DD-6`, `DD-5`, and Orbit's capture markers) are filtered out automatically (`tools/parity-recorder/README.md:88–99`). Differences whose reason is not stored (`DD-18`, `DD-21`, `DD-19`, `DD-16`) still appear for human triage (`tools/parity-recorder/README.md:101–113`).
 3. **What to paste back (grouped counts only, never the log):**
    - **Never paste `parity.jsonl` (or any rotated `parity.jsonl.*`) into a GitHub issue or commit.** Even shape-only records carry an 8-hex `sha256_prefix`, which can be matched by guessing for very short content (such as a 4-digit code), so the log stays local at `0600` (`tools/parity-recorder/README.md:64–66`).
@@ -63,7 +64,7 @@ Only the owner runs `tools/parity-recorder` (`tools/parity-recorder/README.md:15
      ```sh
      swift run -c release --package-path tools/parity-recorder parity-recorder summarize
      ```
-   - `summarize` reads `parity.jsonl` and its rotated files (`parity.jsonl.1` … `.N`; pass `--log FILE` to override the default `~/Library/Logs/OrbitParity/parity.jsonl`), opens neither store, skips malformed lines without echoing them, buckets `len_delta` (`0`, `±1..3`, `±4..15`, `±16..255`, `±256..`), and prints only grouped `(stage, uti, ours, theirs, len_delta)` counts, stage totals, record count, and the first and last day (UTC) — never `event_id`, `sha256_prefix`, `first_diff_byte`, or exact lengths (`tools/parity-recorder/README.md:117–124, 144–156`).
+   - `summarize` reads `parity.jsonl` and its rotated files (`parity.jsonl.1` … `.N`; pass `--log FILE` to override the default `~/Projects/orbit-work/parity/parity.jsonl`), opens neither store, skips malformed lines without echoing them, buckets `len_delta` (`0`, `±1..3`, `±4..15`, `±16..255`, `±256..`), and prints only grouped `(stage, uti, ours, theirs, len_delta)` counts, stage totals, record count, and the first and last day (UTC) — never `event_id`, `sha256_prefix`, `first_diff_byte`, or exact lengths (`tools/parity-recorder/README.md:117–124, 144–156`).
 
 ### What to Watch During the Shadow Week
 1. **`⌃⌘V` shortcut conflicts (`SPEC.md:459`):** note any app where `⌃⌘V` conflicts with an existing binding. (If an app conflicts, you can temporarily pick another `⌘`/`⌃` combo in Orbit's **Settings… → General → Keyboard → Open history** without touching Maccy.)
