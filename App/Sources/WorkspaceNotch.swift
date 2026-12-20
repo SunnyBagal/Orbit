@@ -1,0 +1,372 @@
+import AppKit
+import ClipCore
+
+/// One owner for the notch's destinations and its rail. Dwell resolves the destination once;
+/// progress ticks refresh the page in place and never decide where to go.
+///
+/// There is one shape, one content window and one rail. Going somewhere else changes their size and
+/// content, so the notch visibly becomes the next page instead of closing and opening again.
+@MainActor
+final class WorkspaceNotch {
+  let shell = NotchShell()
+  private(set) var surface: OrbitPanel?
+  private(set) var rail: OrbitPanel?
+  private(set) var page: (any NotchPage)?
+  private var tick: Task<Void, Never>?
+  /// The chips beside the notch keep their own time, so stopping one watch never stops the open page.
+  private var chipTick: Task<Void, Never>?
+  private var chips: [OrbitPanel] = []
+  private var store: ClipStore?
+  private(set) var active: WorkspaceTool?
+  private var geometry: NotchGeometry?
+  var onBoundary: ((NSPoint) -> Void)?
+  var railChanged: ((NSRect?) -> Void)?
+  /// The shape changed size under the pointer: the new hover area.
+  var resized: ((NotchGeometry) -> Void)?
+  var navigate: ((Destination, NotchGeometry) -> Void)?
+  var close: (() -> Void)?
+  var paste: ((ItemID) -> Void)?
+  var railFrame: NSRect? { railTarget }
+
+  enum Destination: Equatable {
+    case home, clipboard, tool(WorkspaceTool)
+
+    var name: String {
+      switch self {
+      case .home: "Workspace"
+      case .clipboard: "Clipboard"
+      case .tool(.shelves): "Shelf"
+      case .tool(.activity): "Watch"
+      case .tool(let tool): tool.title
+      }
+    }
+    var glyph: StudyIcon {
+      switch self {
+      case .home: .home
+      case .clipboard: .clips
+      case .tool(.shelves): .shelf
+      case .tool(.activity): .watch
+      case .tool(let tool): tool.glyph
+      }
+    }
+    var width: CGFloat {
+      switch self {
+      case .home: 1080
+      case .clipboard: 880
+      case .tool(.calendar): 668
+      case .tool(.shelves), .tool(.queue): 696
+      case .tool(.agents): 510
+      case .tool(.activity): 450
+      }
+    }
+  }
+
+  private(set) var destination: Destination = .clipboard
+  var isShowingTool: Bool { surface != nil }
+  private(set) var editing = false
+  var selectedDate = Date()
+
+  // MARK: At rest
+
+  /// Beside the notch while something runs or asks: a count on the left, progress on the right.
+  static let chipWing: CGFloat = 42
+
+  func indicators(_ screens: [NSScreen]) {
+    chipTick?.cancel()
+    chips.forEach { $0.orderOut(nil) }
+    chips = []
+    guard OrbitWorkspace.shared.data.featured != nil, rail == nil else { return }
+    for screen in screens {
+      let frame = NotchGeometry(screen: screen).notchRect.insetBy(dx: -Self.chipWing, dy: 0)
+      let chip = OrbitPanel.trackingWindow(frame: frame)
+      chip.ignoresMouseEvents = true
+      let face = NotchDrawing { rect in
+        guard let session = OrbitWorkspace.shared.data.featured else { return }
+        let waiting = OrbitWorkspace.shared.data.sessions.filter { $0.state == .attention }.count
+        let shape = NSBezierPath()
+        shape.appendRoundedRect(NSRect(x: 0, y: -12, width: rect.width, height: rect.height + 12), xRadius: 12, yRadius: 12)
+        NSColor.black.setFill()
+        shape.fill()
+        if waiting > 0 { NotchInk.text("● \(waiting)", 11, 600, NotchInk.orange, x: 0, mid: rect.midY, width: Self.chipWing, align: .center) }
+        else { (session.agent == nil ? StudyIcon.pulse : .agents).draw(in: CGRect(x: 14, y: rect.midY - 7, width: 14, height: 14), color: NotchInk.mint) }
+        let progress = session.percent.map { "\($0)%" } ?? (waiting > 0 ? "" : String(session.duration.suffix(5)))
+        NotchInk.text(progress, 11, 600, NotchInk.orange, x: rect.width - Self.chipWing - 2, mid: rect.midY, width: Self.chipWing, align: .center, tabular: true)
+      }
+      face.frame = NSRect(origin: .zero, size: frame.size)
+      chip.contentView = face
+      chip.orderFrontRegardless()
+      chips.append(chip)
+    }
+    guard !chips.isEmpty, OrbitWorkspace.shared.data.featured?.percent == nil else { return }
+    chipTick = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(1))
+        guard let self, !Task.isCancelled, rail == nil else { return }
+        chips.forEach { $0.contentView?.needsDisplay = true }
+      }
+    }
+  }
+
+  private func runClock() {
+    tick?.cancel()
+    tick = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .seconds(1))
+        guard let self, !Task.isCancelled, let page else { return }
+        if OrbitWorkspace.shared.data.sessions.contains(where: { $0.resumed != nil }) { page.tick() }
+      }
+    }
+  }
+
+  // MARK: Rail
+
+  private func panel(_ rect: NSRect) -> OrbitPanel {
+    let panel = OrbitPanel.shellWindow(frame: rect)
+    panel.level = OrbitPanel.contentLevel
+    panel.appearance = NSAppearance(named: .darkAqua)
+    let view = NSView(frame: NSRect(origin: .zero, size: rect.size))
+    view.wantsLayer = true
+    panel.contentView = view
+    let tracker = HoverTrackingView(frame: view.bounds)
+    tracker.autoresizingMask = [.width, .height]
+    tracker.onBoundary = { [weak self] point, _ in self?.onBoundary?(point) }
+    view.addSubview(tracker)
+    return panel
+  }
+
+  private static let pages: [Destination] = [.home, .clipboard, .tool(.calendar), .tool(.shelves), .tool(.agents), .tool(.activity)]
+
+  func showRail(_ geometry: NotchGeometry) {
+    chips.forEach { $0.orderOut(nil) }
+    chips.removeAll()
+    chipTick?.cancel()
+    if surface == nil { tick?.cancel() }
+    var controls: [StudyButton] = []
+    var x: CGFloat = 5
+    func add(_ name: String, _ glyph: StudyIcon, side: CGFloat = 17, on: Bool = false, look: StudyButton.Look = .rail, _ run: @escaping () -> Void) -> StudyButton {
+      let b = StudyButton(on || look == .notchHot ? name : "", glyph: glyph, look: look, palette: .night, run: run)
+      b.identifier = NSUserInterfaceItemIdentifier(name)
+      b.glyphSide = side
+      b.gap = 7
+      b.padding = look == .notchHot ? 14 : 11
+      b.fontSize = 13
+      b.fontWeight = look == .notchHot ? 600 : 550
+      b.isOn = on
+      b.setAccessibilityLabel(name)
+      b.setAccessibilityValue(on ? "Selected" : "")
+      b.toolTip = name
+      let width = max(41, b.naturalWidth)
+      b.frame = NSRect(x: x, y: 5, width: width, height: 31)
+      x += width + 1
+      controls.append(b)
+      return b
+    }
+    if editing {
+      _ = add("Done", .check, side: 16, look: .notchHot) { [weak self] in self?.setEditing(false) }
+    } else {
+      let waiting = OrbitWorkspace.shared.data.sessions.contains { $0.agent != nil && $0.state == .attention }
+      for page in Self.pages {
+        let b = add(page.name, page.glyph, on: destination == page) { [weak self] in
+          guard let self, page != self.destination, let geometry = self.geometry ?? Optional(geometry) else { return }
+          self.navigate?(page, geometry)
+        }
+        if page == .tool(.agents), waiting {
+          let dot = StudyDot(frame: NSRect(x: b.frame.width - 13, y: 5, width: 6, height: 6))
+          dot.fill = NotchInk.orange
+          b.addSubview(dot)
+          b.setAccessibilityValue((destination == page ? "Selected, " : "") + "needs attention")
+        }
+        b.menu = libraryMenu(page)
+      }
+      if destination == .home { _ = add("Edit workspace", .edit, side: 16) { [weak self] in self?.setEditing(true) } }
+      _ = add("Collapse", .down, side: 16) { [weak self] in self?.close?() }
+    }
+    let width = x - 1 + 5
+    let rect = NSRect(x: floor(geometry.screenFrame.midX - width / 2), y: geometry.panelsRect.minY - 51, width: width, height: 41)
+    let bar = rail ?? panel(rect)
+    let heading = rail == nil ? nil : railTarget
+    rail = bar
+    railTarget = rect
+    let view = bar.contentView!
+    view.subviews.filter { $0 is StudyButton }.forEach { $0.removeFromSuperview() }
+    view.layer?.backgroundColor = NSColor.black.cgColor
+    view.layer?.cornerRadius = 20.5
+    view.layer?.borderWidth = 1
+    view.layer?.borderColor = NSColor.white.withAlphaComponent(0.13).cgColor
+    for b in controls { view.addSubview(b) }
+    bar.hasShadow = true
+    if let heading, bar.isVisible, !OrbitMotion.reduceMotion {
+      // The rail rides on the shape's lower edge, so it travels with it. It may still be on its way to
+      // an earlier size: the last target wins, whichever move ends last.
+      if heading != rect {
+        railMove += 1
+        let move = railMove
+        NSAnimationContext.runAnimationGroup({ context in
+          context.duration = NotchMotion.duration
+          context.timingFunction = NotchMotion.timing
+          bar.animator().setFrame(rect, display: true)
+        }, completionHandler: { [weak self, weak bar] in
+          MainActor.assumeIsolated {
+            if let bar, let self, self.rail === bar, move == self.railMove, bar.frame != rect { bar.setFrame(rect, display: true) }
+          }
+        })
+      }
+    } else { bar.setFrame(rect, display: true) }
+    bar.orderFrontRegardless()
+  }
+  /// Where the rail is going, which is what hover must count while it moves.
+  private(set) var railTarget: NSRect?
+  private var railMove = 0
+
+  private func libraryMenu(_ page: Destination) -> NSMenu {
+    let menu = NSMenu()
+    menu.addItem(BlockItem("Open in Library") { [weak self] in
+      self?.close?()
+      if case .tool(let tool) = page { OrbitWorkspace.shared.open?(tool) } else { OrbitWorkspace.shared.openLibrary?() }
+    })
+    return menu
+  }
+
+  func setEditing(_ on: Bool) {
+    guard destination == .home, let home = page as? NotchHomePage, let geometry else { return }
+    editing = on
+    home.editing = on
+    home.refresh()
+    fit(geometry, animated: true)
+    if let now = self.geometry { showRail(now) }
+    railChanged?(railTarget)
+  }
+
+  // MARK: Pages
+
+  func show(_ page: WorkspaceTool, in source: NotchGeometry, store: ClipStore) -> NotchGeometry {
+    showDestination(.tool(page), in: source, store: store)
+  }
+
+  private func makePage(_ destination: Destination, store: ClipStore) -> any NotchPage {
+    let hub = OrbitWorkspace.shared
+    switch destination {
+    case .home, .clipboard:
+      let home = NotchHomePage(store: store)
+      home.go = { [weak self] target in if let self, let geometry { navigate?(target, geometry) } }
+      home.pickDay = { [weak self] day in
+        guard let self, let geometry else { return }
+        selectedDate = day
+        navigate?(.tool(.calendar), geometry)
+      }
+      home.paste = { [weak self] in self?.paste?($0) }
+      return home
+    case .tool(.calendar):
+      let page = NotchCalendarPage()
+      page.calendar.selectedDate = selectedDate
+      page.calendar.onSelect = { [weak self] day in
+        guard let self else { return }
+        selectedDate = day
+        // A month with a sixth week needs one more row.
+        if let geometry { fit(geometry, animated: true); railChanged?(railTarget) }
+      }
+      page.calendar.onConnectInLibrary = { [weak self] in self?.close?(); hub.open?(.calendar) }
+      return page
+    case .tool(.shelves), .tool(.queue):
+      let page = NotchShelfPage(store: store, queue: destination == .tool(.queue))
+      page.paste = { [weak self] in self?.paste?($0) }
+      page.leave = { [weak self] in self?.close?() }
+      return page
+    case .tool(let tool):
+      let page = NotchSessionsPage(agents: tool == .agents)
+      page.preferred = hub.data.featured?.id
+      page.onOpenLibrary = { [weak self] in self?.close?(); hub.open?(tool) }
+      page.onReview = { [weak self] id in self?.close?(); hub.returnToSource(id) }
+      return page
+    }
+  }
+
+  private func fitted(_ page: any NotchPage, in source: NotchGeometry) -> NotchGeometry {
+    let narrow = source.screenFrame.width <= 1020
+    let width = min(source.screenFrame.width - 38, destination == .home && narrow ? 606 : destination.width)
+    let half = floor(width / 2), limit = source.screenFrame.height - source.notchRect.height - 163
+    return NotchGeometry(screenFrame: source.screenFrame, menuBarHeight: source.notchRect.height, notchWidth: source.notchRect.width,
+                         panelSize: NSSize(width: half, height: max(80, min(limit, page.height(for: half * 2)))))
+  }
+
+  private func hasNotch(_ geometry: NotchGeometry) -> Bool {
+    (NSScreen.screens.first { $0.frame == geometry.screenFrame }?.safeAreaInsets.top ?? 0) > 0
+  }
+
+  func showDestination(_ page: Destination, in source: NotchGeometry, store: ClipStore) -> NotchGeometry {
+    editing = false
+    destination = page
+    if case .tool(let tool) = page { active = tool } else { active = nil }
+    self.store = store
+    let next = makePage(page, store: store), g = fitted(next, in: source)
+    let before = shell.presented, animated = !OrbitMotion.reduceMotion, notch = hasNotch(g)
+    let surface = self.surface ?? panel(g.panelsRect)
+    self.surface = surface
+    self.page?.removeFromSuperview()
+    self.page = next
+    surface.setFrame(g.panelsRect, display: false)
+    let base = surface.contentView!
+    base.layer?.backgroundColor = NSColor.black.cgColor
+    next.frame = base.bounds
+    base.addSubview(next, positioned: .below, relativeTo: base.subviews.first { $0 is HoverTrackingView })
+    next.refresh()
+    next.layoutSubtreeIfNeeded()
+    geometry = g
+    shell.onBoundary = { [weak self] in self?.onBoundary?($0) }
+    shell.open(in: g, hasNotch: notch, animated: animated)
+    surface.reveal(in: g, hasNotch: notch, animated: animated, from: before)
+    surface.orderFrontRegardless()
+    showRail(g)
+    runClock()
+    return g
+  }
+
+  /// Grows or shrinks around the page that is already there. Its controls stay where they are.
+  private func fit(_ source: NotchGeometry, animated: Bool) {
+    guard let page, let surface else { return }
+    let g = fitted(page, in: source)
+    guard g.panelsRect != source.panelsRect else { return }
+    let before = shell.presented, notch = hasNotch(g), moves = animated && !OrbitMotion.reduceMotion
+    geometry = g
+    surface.setFrame(g.panelsRect, display: true)
+    page.frame = surface.contentView!.bounds
+    shell.open(in: g, hasNotch: notch, animated: moves)
+    let mask = surface.contentView?.layer?.mask as? CAShapeLayer
+    let open = NotchOutline.open(g).offsetBy(dx: -surface.frame.minX, dy: -surface.frame.minY).path
+    if let mask, moves, let before {
+      var shift = CGAffineTransform(translationX: -surface.frame.minX, y: -surface.frame.minY)
+      NotchMotion.move(mask, to: open, from: before.copy(using: &shift))
+    } else { mask?.removeAllAnimations(); mask?.path = open }
+    showRail(g)
+    resized?(g)
+  }
+
+  /// A session changed. The page updates in place; the shape follows only if a row came or went.
+  func refreshSessions() {
+    guard let page, let geometry else { return }
+    page.tick()
+    if destination == .tool(.agents) || destination == .tool(.activity) { fit(geometry, animated: true) }
+  }
+
+  func refresh() {
+    guard let page, let geometry else { return }
+    page.refresh()
+    fit(geometry, animated: true)
+  }
+
+  /// `keepingRail`: another destination is about to take over, so the shape stays up to become it.
+  func hide(keepingRail: Bool = false) {
+    editing = false
+    destination = .clipboard
+    tick?.cancel()
+    page?.removeFromSuperview()
+    page = nil
+    surface?.orderOut(nil)
+    if surface != nil, !keepingRail { shell.close(animated: !OrbitMotion.reduceMotion) }
+    surface = nil
+    geometry = nil
+    store = nil
+    active = nil
+    if !keepingRail { rail?.orderOut(nil); rail = nil; railTarget = nil }
+  }
+}
