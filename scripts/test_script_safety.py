@@ -67,12 +67,24 @@ class ScriptSafetyTests(unittest.TestCase):
         result = self.shell("run-app-probes.sh", "--root", str(HERE.parent), "--list")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.splitlines(), expected)
-        self.assertNotIn("FAIL ", result.stderr)
+        for stream in (result.stdout, result.stderr):
+            self.assertNotIn("FAIL", stream)
         counts = runpy.run_path(str(HERE / "run-app-probes.sh"))["CHILD_COUNTS"]
         self.assertEqual({name: counts[name] for name in expected if counts.get(name)}, {
             "DeletePathsAppProbe": 51, "DeletedRowAppProbe": 9, "QuitFailureNoticeAppProbe": 15,
             "QuitRepairedClearNoticeAppProbe": 27, "AccessibilityAuditAppProbe": 20,
         })
+
+    def test_listing_rejects_fail_on_either_stream(self):
+        tests = self.home / "App/Tests"
+        tests.mkdir(parents=True)
+        for name, stream in (("NotchShellAppProbe", "stderr"), ("FAILAppProbe", "stdout")):
+            with self.subTest(name=name):
+                (tests / (name + ".swift")).write_text("// missing requested-window checks\n")
+                result = self.shell("run-app-probes.sh", "--root", str(self.home), "--list", "--filter", name)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("FAIL", getattr(result, stream))
+                self.assertEqual(result.stdout.splitlines(), [name])
 
     def test_probe_requires_exactly_one_completed_parent(self):
         check = runpy.run_path(str(HERE / "run-app-probes.sh"))["completion_error"]
