@@ -1,4 +1,7 @@
+import Accelerate
 import AppKit
+import CoreVideo
+import IOSurface
 import QuartzCore
 
 /// A file-backed preview's display surface. The owner retains the item/file identity,
@@ -10,6 +13,8 @@ final class ZoomableImageView: NSView {
   private var originalSize: CGSize = .zero
   private var decodedSize: CGSize = .zero
   private var hasImage = false
+  /// The picture on show, for as long as it is: the layer holds a surface made from it.
+  private var picture: CGImage?
   private var followsFit = true
   private var updatingGeometry = false
   private var lastBackingScale: CGFloat = 1
@@ -69,8 +74,6 @@ final class ZoomableImageView: NSView {
       guard let self else { return }
       self.window?.makeFirstResponder(self)
     }
-    setAccessibilityElement(true)
-    setAccessibilityRole(.image)
     setAccessibilityLabel("Image preview")
     setAccessibilityValue("No image")
     setAccessibilityHelp("Pinch to zoom, scroll or use arrow keys to pan. Command-plus and Command-minus zoom; Command-0 fits the image.")
@@ -108,7 +111,8 @@ final class ZoomableImageView: NSView {
     hasImage = image != nil && valid
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    imageView.layer?.contents = hasImage ? image : nil
+    imageView.layer?.contents = hasImage ? image?.surface ?? image : nil
+    picture = hasImage ? image : nil
     CATransaction.commit()
     scrollView.allowsMagnification = hasImage
     if hasImage, let image {
@@ -306,6 +310,8 @@ final class ZoomableImageView: NSView {
     }
   }
 
+  override nonisolated func isAccessibilityElement() -> Bool { onMainThread(false) { true } }
+  override nonisolated func accessibilityRole() -> NSAccessibility.Role? { onMainThread(nil) { .image } }
   override func accessibilityPerformIncrement() -> Bool {
     guard hasImage else { return false }
     zoom(by: 1.25)
@@ -413,4 +419,26 @@ private final class ImageZoomDocumentView: NSView {
   }
   required init?(coder: NSCoder) { nil }
   override func mouseDown(with event: NSEvent) { onClick?() }
+}
+
+extension CGImage {
+  /// The same picture as a surface Core Animation shows directly. Given a `CGImage` it makes its own
+  /// converted copy, and the system's image caches keep those megabytes after the window has closed.
+  /// A surface is never copied and goes away with its layer. Nil when the picture can't be read.
+  nonisolated var surface: IOSurface? {
+    let layout = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    guard let space = colorSpace.flatMap({ $0.model == .rgb && $0.supportsOutput ? $0 : nil }) ?? CGColorSpace(name: CGColorSpace.sRGB),
+          let format = vImage_CGImageFormat(bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: space, bitmapInfo: layout),
+          let pixels = try? vImage_Buffer(cgImage: self, format: format) else { return nil }
+    defer { pixels.free() }
+    guard let surface = IOSurface(properties: [.width: width, .height: height, .bytesPerElement: 4,
+                                               .pixelFormat: kCVPixelFormatType_32BGRA]) else { return nil }
+    if let profile = space.copyICCData() { surface.setAttachment(profile, forKey: "IOSurfaceColorSpace") }
+    surface.lock(options: [], seed: nil)
+    for y in 0..<height {
+      memcpy(surface.baseAddress + y * surface.bytesPerRow, pixels.data + y * pixels.rowBytes, width * 4)
+    }
+    surface.unlock(options: [], seed: nil)
+    return surface
+  }
 }
