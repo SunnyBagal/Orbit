@@ -51,14 +51,64 @@ class ScriptSafetyTests(unittest.TestCase):
         complete = "ORBIT-COMPLETE token 40\n"
         end = "ORBIT-END 40 orders=0\n"
         own = home / "sound-40.log"
+        start = "ORBIT-MUTE ready pid=40\nORBIT-ENTER token 40 isolated=0\n"
+        (self.home / "processes.log").write_text("-\nP token 40 10 22\n")
         for bad in ("", complete * 2, "ORBIT-COMPLETE token 41\n", "ORBIT-COMPLETE stale 40\n"):
-            own.write_text(bad)
+            own.write_text(start + bad)
             self.assertIn("stopped before its end", check(self.home, "Example", complete + end, "token", 40))
-            own.write_text(complete)
+            own.write_text(start + complete)
             self.assertIn("stopped before its end", check(self.home, "Example", bad + end, "token", 40))
         self.assertIsNone(check(self.home, "Example", complete + end, "token", 40))
         self.assertIn("undo boundary", check(self.home, "LibraryUndoDeleteAppProbe", complete, "token", 40))
         self.assertIn("accessibility", check(self.home, "AccessibilityAuditAppProbe", complete + end, "token", 40))
+
+    def test_each_guarded_child_must_finish_once(self):
+        check = runpy.run_path(str(HERE / "run-app-probes.sh"))["child_error"]
+        home = self.home / "home"
+        home.mkdir()
+        journal = self.home / "processes.log"
+        journal.write_text("-\nP token 40 1 0\nP token 41 1 1\nP token 42 1 2\n")
+        for pid in (41, 42):
+            start = f"ORBIT-MUTE ready pid={pid}\nORBIT-ENTER token {pid} isolated=0\n"
+            end = f"ORBIT-COMPLETE token {pid}\n"
+            path = home / f"sound-{pid}.log"
+            path.write_text(start + end)
+        self.assertIsNone(check(self.home, "Example", "token", 40))
+        self.assertIn("count", check(self.home, "DeletedRowAppProbe", "token", 40))
+        for bad in ("", end, start, start + end * 2, end + start,
+                    start + "ORBIT-COMPLETE token 41\n", start + "ORBIT-COMPLETE stale 42\n"):
+            path.write_text(bad)
+            self.assertIn("guarded child", check(self.home, "Example", "token", 40))
+        path.unlink()
+        self.assertIn("missing", check(self.home, "Example", "token", 40))
+
+    def test_only_audit_allows_exactly_twenty_isolated_children(self):
+        check = runpy.run_path(str(HERE / "run-app-probes.sh"))["child_error"]
+        home = self.home / "home"
+        home.mkdir()
+        journal = self.home / "processes.log"
+        journal.write_text("-\nP token 40 1 0\n")
+        for pid in range(41, 62):
+            with journal.open("a") as log:
+                log.write(f"P token {pid} 1 {pid}\n")
+            (home / f"sound-{pid}.log").write_text(
+                f"ORBIT-MUTE ready pid={pid}\nORBIT-ENTER token {pid} isolated=1\n")
+            error = check(self.home, "AccessibilityAuditAppProbe", "token", 40)
+            self.assertEqual(error is None, pid == 60)
+            self.assertIsNotNone(check(self.home, "Example", "token", 40))
+
+    def test_defaults_proof_is_specific_to_panel_background(self):
+        check = runpy.run_path(str(HERE / "run-app-probes.sh"))["child_error"]
+        home = self.home / "home"
+        home.mkdir()
+        (self.home / "processes.log").write_text("-\nP token 40 1 0\nP token 41 1 1\n")
+        own = home / "sound-40.log"
+        for line in ("", "ORBIT-DEFAULTS 42\n", "ORBIT-DEFAULTS 41\n" * 2):
+            own.write_text(line)
+            self.assertIsNotNone(check(self.home, "PanelBackgroundAppProbe", "token", 40))
+        own.write_text("ORBIT-DEFAULTS 41\n")
+        self.assertIsNone(check(self.home, "PanelBackgroundAppProbe", "token", 40))
+        self.assertIsNotNone(check(self.home, "Example", "token", 40))
 
     def test_probe_cleanup_rejects_foreign_or_reused_pids(self):
         close = runpy.run_path(str(HERE / "run-app-probes.sh"))["close_processes"]
