@@ -204,7 +204,9 @@ enum DeletedRowAppProbe {
         let p = Process(); p.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]); p.arguments = [name]
         try! p.run(); p.waitUntilExit(); if p.terminationStatus != 0 { failures += 1 }
       }
-      print("COMPLETE cases=\(cases.count) passed=\(cases.count - failures) failed=\(failures)"); exit(failures == 0 ? 0 : 1)
+      print("COMPLETE cases=\(cases.count) passed=\(cases.count - failures) failed=\(failures)")
+      if failures != 0 { exit(1) }
+      return
     }
     let sender = DeletedRowApplication.shared as! DeletedRowApplication
     sender.setActivationPolicy(.prohibited); LibraryWindow.benchOffscreen = true

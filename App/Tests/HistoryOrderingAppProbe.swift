@@ -408,6 +408,6 @@ enum HistoryOrderingAppProbe {
     }
 
     print("COMPLETE scenarios=\(scenarios) passed=\(scenarios - failed) failed=\(failed)")
-    exit(failed == 0 ? 0 : 1)
+    if failed != 0 { exit(1) }
   }
 }

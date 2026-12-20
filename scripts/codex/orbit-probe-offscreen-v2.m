@@ -322,6 +322,11 @@ void orbit_guard_enter(void) {
     if (!ready || soundFD<0 || dprintf(soundFD,"ORBIT-ENTER %s %d isolated=%d\n",
         getenv("ORBIT_GUARD_TOKEN"),getpid(),getenv("ORBIT_A11Y_ISOLATED")!=NULL)<0) stop();
 }
+void orbit_guard_complete(void) {
+    if (!ready || soundFD<0 || dprintf(soundFD,"ORBIT-COMPLETE %s %d\n",
+        getenv("ORBIT_GUARD_TOKEN"),getpid())<0) stop();
+    fprintf(stderr,"ORBIT-COMPLETE %s %d\n",getenv("ORBIT_GUARD_TOKEN"),getpid());
+}
 __attribute__((destructor)) static void finish(void) {
     fprintf(stderr,"ORBIT-END %d orders=%u blocked=%u beeps=%u sounds=%u\n",
             getpid(),atomic_load(&orders),atomic_load(&opens),orbit_muted_beep_count(),orbit_muted_sound_count());

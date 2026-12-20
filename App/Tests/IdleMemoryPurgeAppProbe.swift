@@ -22,7 +22,6 @@ enum IdleMemoryPurgeAppProbe {
       let visible = NSApp.windows.filter(\.isVisible).count
       try require(visible == 0, "Visible windows leaked: \(visible)")
       print("IdleMemoryPurgeAppProbe: view pool purge, callback preservation, and reopen passed (visibleWindows=0).")
-      exit(0)
     } catch {
       print("IdleMemoryPurgeAppProbe failed: \(error)")
       exit(1)
