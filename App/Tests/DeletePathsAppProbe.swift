@@ -24,9 +24,10 @@ func need(_ ok: Bool, _ stage: String) throws { if !ok { throw Bad(stage: stage)
 struct Disk: Equatable {
   var rows = -1, gone = -1, kept = -1, flag = -1
   var targetRows: Int?
+  var providerCopies: Int?
   var text: String { "rows=\(rows) gone=\(gone) kept=\(kept) flag=\(flag)" }
 }
-func disk(_ folder: URL, target: ItemID? = nil) throws -> Disk {
+func disk(_ folder: URL, target: ItemID? = nil, checkCopy: Bool = false) throws -> Disk {
   var db: OpaquePointer?; defer { sqlite3_close(db) }
   try need(sqlite3_open_v2(folder.appendingPathComponent("orbit.sqlite").path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, "disk-open")
   sqlite3_busy_timeout(db, 3_000)
@@ -41,6 +42,14 @@ func disk(_ folder: URL, target: ItemID? = nil) throws -> Disk {
   var result = Disk(rows: try n("SELECT count(*) FROM item"), gone: try blocks("vvv"), kept: try blocks("kkk"), flag: try n("PRAGMA user_version") & 1)
   if let target {
     result.targetRows = try n("SELECT count(*) FROM item WHERE id = '\(target.rawValue)'")
+  }
+  if checkCopy {
+    // Compare only the generated fixture in SQL. No payload leaves the store.
+    let fixture = String(repeating: "m", count: 30)
+    result.providerCopies = try n("""
+      SELECT count(*) FROM representation r JOIN item i ON i.id = r.itemId
+      WHERE r.type = '\(PasteboardTypes.plainText)' AND r.data = CAST('\(fixture)' AS BLOB)
+      """)
   }
   return result
 }
@@ -115,6 +124,7 @@ enum DeletePathsAppProbe {
     var store: ClipStore!, capture: CaptureService!, drops: DropToNotchController?
     var alerts: [String] = [], alertsBeforeReply = 0, noticeAtReply: String?, noticeDuringAlert = false
     var replyTarget: ItemID?
+    var checkCopy = false
     private var replyRead: Result<Disk, Error>?
     var diskAtReply: Disk {
       get throws {
@@ -153,7 +163,7 @@ enum DeletePathsAppProbe {
         noticeDuringAlert = defaults.string(forKey: DeletePathsAppProbe.noticeKey) != nil
       }
       sender.onReply = { [unowned self] in
-        replyRead = Result { try disk(folder, target: self.replyTarget) }
+        replyRead = Result { try disk(folder, target: self.replyTarget, checkCopy: self.checkCopy) }
         noticeAtReply = UserDefaults(suiteName: suite)?.string(forKey: DeletePathsAppProbe.noticeKey)
       }
       app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -359,8 +369,9 @@ enum DeletePathsAppProbe {
       try rig.panelDelete("v"); try await Task.sleep(for: .milliseconds(300))
       let idle = Flag(); rig.capture.workQueue.async { idle.set() }; try await Task.sleep(for: .milliseconds(20))
       try need(!idle.value, "stimulus-missing: the capture is not in flight")
-      let answer = try await rig.quit(), d = try disk(folder)
-      let expected = Disk(rows: 2, gone: 0, kept: 1, flag: 0)
+      rig.checkCopy = true
+      let answer = try await rig.quit(), d = try disk(folder, checkCopy: true)
+      let expected = Disk(rows: 2, gone: 0, kept: 1, flag: 0, providerCopies: 1)
       try rig.checkReply(expected)
       try need(answer == "later" && d == expected, "when-allowed " + d.text)
       try SlowSource.finish(source, stop)
@@ -452,7 +463,10 @@ enum DeletePathsAppProbe {
       let store = try ClipStore(directory: folder), back = try find(store, "v") != nil, d = try disk(folder)
       try need(!back, "deleted item is back after relaunch: " + d.text); return d.text
     case (_, "verify"):
-      let store = try ClipStore(directory: folder), back = try find(store, "v") != nil, d = try disk(folder)
+      let store = try ClipStore(directory: folder), back = try find(store, "v") != nil
+      let slow = name == "slow-copy-delete-quit"
+      let d = try disk(folder, checkCopy: slow)
+      if slow { try need(d.providerCopies == 1, "wrong-copy-on-relaunch") }
       try need(!back && d.rows == (name.contains("clear") ? 0 : name == "slow-copy-delete-quit" ? 2 : 1), "deleted item is back after relaunch: " + d.text); return d.text
 
     // Precommit failures: SQLite refuses the row delete, so nothing is removed.
