@@ -59,6 +59,33 @@ enum PanelBackgroundAppProbe {
                   "\(style.rawValue): the two panels differ, or aren't the flat color")
       try require(retained.superview === right.contentView, "Style change replaced panel controls")
     }
+    // Each panel is fully covered by its own flat colour, the two meet at the seam, and a style change
+    // or a reapplied style leaves no gradient, grain, glow or animation and reuses the same layers.
+    try require(left.frame.maxX == right.frame.minX && left.frame.union(right.frame) == geometry.panelsRect,
+                "The panels don't meet at the seam or cover the pair")
+    for panel in [left, right] {
+      try require(panel.contentView!.frame.size == panel.frame.size, "A panel's root does not cover it")
+    }
+    for style in PanelBackgroundStyle.allCases {
+      left.applyBackground(style); right.applyBackground(style)
+      let before = [left, right].map { ($0.contentView!.layer!.sublayers ?? []).map(ObjectIdentifier.init) }
+      left.applyBackground(style); right.applyBackground(style)
+      let after = [left, right].map { ($0.contentView!.layer!.sublayers ?? []).map(ObjectIdentifier.init) }
+      try require(before == after && retained.superview === right.contentView, "\(style.rawValue): reapplying replaced the panel's layers or controls")
+      for panel in [left, right] {
+        let layers = [panel.contentView!.layer!] + (panel.contentView!.layer!.sublayers ?? [])
+        try require(layers.allSatisfy { ($0.animationKeys() ?? []).isEmpty }, "\(style.rawValue): a background animates")
+        for scale in [1, 2] {
+          let sample = render(panel.contentView!, scale: scale), want = style.color
+          // A grid across the body: one flat colour, no grain, gradient or glow. Corners and edges are the shape's.
+          for y in stride(from: 40, through: 680, by: 40) { for x in stride(from: 20, through: 420, by: 40) {
+            try require(sample(x, y).near(want), "\(style.rawValue) \(scale)x: \(sample(x, y)) at (\(x), \(y)), not the flat colour")
+          } }
+          let seam = panel === left ? 438 : 2
+          try require(sample(seam, 360).near(want), "\(style.rawValue) \(scale)x: the seam is not the flat colour")
+        }
+      }
+    }
     try require(!left.isVisible && !right.isVisible, "Verification must stay off screen")
     let suite = "orbit-panel-background-probe-\(UUID())"
     let defaults = UserDefaults(suiteName: suite)!
@@ -115,14 +142,67 @@ enum PanelBackgroundAppProbe {
     try require((selection.sublayers ?? []).isEmpty, "Selected row still has a left edge mark")
     let black = PanelBackgroundStyle.slate.sample(x: 0.3, y: 0.7, grain: 1)
     try require(black.r == 0 && black.g == 0 && black.b == 0, "The default panel background is not pure black")
+    try require(selection.frame == row.bounds, "The selection fill does not span the row")
     row.isSelected = false
     try require(selection.isHidden, "Unselected row must hide the selection fill")
+    try verifyRenderedRows(list: list)
     try require(row.interiorBackgroundStyle == .normal, "Native selection changed foreground styling")
     try require(row.identifier?.rawValue == "panel-selection-row", "Row has no reuse identifier")
     try verifyRenderedContrast(list: list)
     let bar = SearchBar(frame: NSRect(x: 0, y: 0, width: 400, height: 32))
     let fields = bar.subviews.compactMap { $0 as? NSTextField }
     try require(fields.contains { $0.textColor == NSColor(PanelBackgroundPalette.primary) }, "Search foreground not migrated")
+  }
+
+  /// Draws `view`'s layers; the result reads a point in view coordinates (y up) as sRGB.
+  static func render(_ view: NSView, scale: Int) -> (Int, Int) -> SRGBColor {
+    let width = Int(view.bounds.width) * scale, height = Int(view.bounds.height) * scale
+    let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+    view.layer!.render(in: context)
+    let data = Data(bytes: context.data!, count: width * height * 4)
+    return { x, y in
+      let offset = ((height - 1 - (y * scale + scale / 2)) * width + x * scale + scale / 2) * 4
+      return SRGBColor(r: Double(data[offset]) / 255, g: Double(data[offset + 1]) / 255, b: Double(data[offset + 2]) / 255)
+    }
+  }
+
+  /// Rows over every style: no darkening outside the selection, top to bottom; the selection is the
+  /// neutral fill on the colour itself, clipped at its rounded corners and reaching both ends; and a
+  /// row deselected and reused draws exactly what it drew before.
+  static func verifyRenderedRows(list: TextListController) throws {
+    for style in PanelBackgroundStyle.allCases {
+      let panel = OrbitPanel.make(frame: CGRect(x: 440, y: 0, width: 440, height: 720), background: style, edge: .right)
+      let view = panel.contentView!
+      let row = list.tableView(list.table, rowViewForRow: 0)!
+      row.frame = CGRect(x: 8, y: 340, width: 424, height: 32)
+      view.addSubview(row)
+      func draw(_ selected: Bool) -> (Int, Int) -> SRGBColor {
+        row.isSelected = selected
+        row.needsLayout = true
+        row.layoutSubtreeIfNeeded()
+        row.updateLayer()
+        panel.displayIfNeeded()
+        view.displayIfNeeded()
+        guard row.layer?.superlayer != nil else { return { _, _ in SRGBColor(r: -1, g: -1, b: -1) } } // fails every comparison
+        return render(view, scale: 2)
+      }
+      let flat = style.color, plain = draw(false)
+      for y in [341, 345, 356, 366, 371] { for x in [10, 60, 220, 380, 430] {
+        try require(plain(x, y).near(flat), "\(style.rawValue): an unselected row darkens its ground at (\(x), \(y)): \(plain(x, y))")
+      } }
+      let lit = draw(true), fill = SRGBColor.composite(PanelBackgroundPalette.selectedFill, over: flat)
+      for x in [9, 12, 220, 428, 431] {
+        try require(lit(x, 356).near(fill, by: 2), "\(style.rawValue): the selection does not reach \(x): \(lit(x, 356)), want \(fill)")
+      }
+      try require(lit(8, 340).near(flat) && lit(431, 371).near(flat), "\(style.rawValue): the selection's corners are not rounded off")
+      let again = draw(false)
+      for y in [341, 356, 371] { for x in [9, 220, 431] {
+        try require(again(x, y).near(plain(x, y)), "\(style.rawValue): a deselected row did not return to its ground")
+      } }
+      row.removeFromSuperview()
+    }
   }
 
   /// Render only the real panel and row backing layers. No title or shadow is
@@ -235,5 +315,12 @@ enum PanelBackgroundAppProbe {
       }
     }
     return result == KERN_SUCCESS ? (info.phys_footprint, UInt64(max(0, info.ledger_phys_footprint_peak))) : (0, 0)
+  }
+}
+
+extension SRGBColor {
+  /// Equal within `by` steps of 255 on each channel.
+  func near(_ other: SRGBColor, by steps: Double = 1) -> Bool {
+    abs(r - other.r) * 255 <= steps + 0.01 && abs(g - other.g) * 255 <= steps + 0.01 && abs(b - other.b) * 255 <= steps + 0.01
   }
 }
