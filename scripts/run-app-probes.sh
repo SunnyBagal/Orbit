@@ -12,7 +12,7 @@ TOOLS = Path(__file__).resolve().parent
 USER = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 BASE = USER / "Projects/orbit-work/builds"
 SOURCE = TOOLS / "codex/orbit-probe-offscreen-v2.m"
-SOURCE_HASH = "ddb3dd17be5c066b820c80db3541553474c0874451dc7f17f267190f7231db00"
+SOURCE_HASH = "364b8a3112aef2428fceba02da7203a177f0437d208db03121bb2ac53786880e"
 MUTE = TOOLS / "codex/orbit-probe-mute.m"
 MUTE_HASH = "b1183ee480eef1c78049bc3af8b19d7127c9ab82f31e29a90cc498d3e5178161"
 SOUND_FRAMEWORKS = ["-framework","AppKit","-framework","AudioToolbox","-framework","ApplicationServices","-framework","AVFAudio"]
@@ -713,7 +713,8 @@ int main(int argc, char **argv) {
     print("PASS sound (17 requests, 4 beeps, 0 audible calls, 1 inert negative control)",flush=True)
     print("PASS guard self-test (missing, changed, window, child, URL, private board, suite, atomic writes, sandbox)",flush=True)
 
-LEVEL_PROBES = {"AccessibilityHintAppProbe": ("panel",),
+LEVEL_PROBES = {"NotchShellAppProbe": ("window",),
+                "AccessibilityHintAppProbe": ("panel",),
                 "DropToNotchAppProbe": ("highlight","cardPanel")}
 LEVEL_ERROR = "missing requested-window assertions for the guarded host"
 
@@ -730,6 +731,9 @@ def incompatible(root, names):
                 "require("+w+".level.rawValue<NSWindow.Level.normal.rawValue," not in code):
                 blocked.add(name)
     for name, checks in {
+        "NotchShellAppProbe": ("require(orbitRequestedLevel(panel)==OrbitPanel.contentLevel,",
+                               "require(panel.level.rawValue<NSWindow.Level.normal.rawValue,",
+                               "require(panel.level>window.level&&order()==[panel.windowNumber,window.windowNumber],"),
         "DropToNotchAppProbe": ("require(orbitWindowRequest(highlight).ignoresMouse,",),
         "LibraryIconsSidebarAppProbe": ("letrequest=orbitWindowRequest(reopenedWindow)", "require(request.alpha==0,",
                                         "require(request.ignoresMouse,"),
