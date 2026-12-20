@@ -17,7 +17,11 @@ import SQLite3
 @MainActor
 final class UndoProbeApplication: NSApplication {
   var replies: [Bool] = []
-  override func reply(toApplicationShouldTerminate shouldTerminate: Bool) { replies.append(shouldTerminate) }
+  var onReply: () -> Void = {}
+  override func reply(toApplicationShouldTerminate shouldTerminate: Bool) {
+    onReply()
+    replies.append(shouldTerminate)
+  }
   override func terminate(_ sender: Any?) { fatalError("Live termination is forbidden") }
 }
 
@@ -59,6 +63,36 @@ enum LibraryUndoDeleteAppProbe {
     try require(sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, "fts-prep")
     try require(sqlite3_step(stmt) == SQLITE_ROW, "fts-step")
     return Int(sqlite3_column_int64(stmt, 0))
+  }
+
+  private enum Boundary { case staged, undone, committed }
+
+  // Opening ClipStore can finish a pending deletion. Inspect the raw state first.
+  private static func checkBoundary(_ folder: URL, _ target: ItemID, _ state: Boundary) throws {
+    var db: OpaquePointer?
+    defer { sqlite3_close(db) }
+    try require(sqlite3_open_v2(folder.appendingPathComponent("orbit.sqlite").path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, "boundary-open")
+    try require(sqlite3_exec(db, "BEGIN", nil, nil, nil) == SQLITE_OK, "boundary-begin")
+    defer { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) }
+    func count(_ sql: String) throws -> Int {
+      var stmt: OpaquePointer?
+      defer { sqlite3_finalize(stmt) }
+      try require(sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK && sqlite3_step(stmt) == SQLITE_ROW, "boundary-read")
+      return Int(sqlite3_column_int64(stmt, 0))
+    }
+    let staged = state == .staged
+    let version = try count("PRAGMA user_version")
+    try require((version & 4 != 0) == staged, "boundary-pending-bit")
+    let table = try count("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='pending_delete'")
+    let members = table == 0 ? 0 : try count("SELECT count(*) FROM pending_delete WHERE itemID = '\(target.rawValue)'")
+    try require(members == (staged ? 1 : 0), "boundary-pending-target")
+    let rows = try count("SELECT count(*) FROM item WHERE id = '\(target.rawValue)'")
+    try require(rows == (state == .committed ? 0 : 1), "boundary-target-row")
+    if state == .committed {
+      try require(try count("SELECT count(*) FROM item") == 1, "boundary-row-count")
+      try require(try count("SELECT count(*) FROM item_fts_data WHERE id > 10 AND instr(block, CAST('qqq' AS BLOB)) > 0") == 0, "boundary-deleted-fts")
+      try require(try count("SELECT count(*) FROM item_fts_data WHERE id > 10 AND instr(block, CAST('kkk' AS BLOB)) > 0") > 0, "boundary-kept-fts")
+    }
   }
 
   private static func captureWindowPNG(_ window: NSWindow, name: String) {
@@ -351,7 +385,12 @@ enum LibraryUndoDeleteAppProbe {
     try require(try rawItemCount(folder) == 2, "committed-before-quit")
 
     // Quit mid-window must commit immediately (well under the 5 s window) and scrub FTS.
+    var checked: Result<Void, Error>?
+    sender.onReply = { checked = Result { try checkBoundary(folder, goneID, .committed) } }
+    defer { sender.onReply = {} }
     let (decision, elapsed) = try await rig.quit()
+    guard let checked else { throw UndoProbeFailure(description: "missing-quit-snapshot") }
+    try checked.get()
     try require(decision == .terminateLater, "quit-did-not-wait")
     try require(elapsed < 3.0, "quit-waited-full-undo-window (\(elapsed)s)")
 
@@ -378,6 +417,7 @@ enum LibraryUndoDeleteAppProbe {
       try await until(5, "loaded") { model.items.count == 2 }
       // Call delete and do NOT sleep or close cleanly — immediately simulate SIGKILL by reopening.
       model.delete(model.items.first { $0.id == goneID }!)
+      try checkBoundary(folder, goneID, .staged)
       let reopened = try ClipStore(directory: folder)
       try require(try rawItemCount(folder) == 1, "kill-after-delete-resurrected-row")
       try require(try rawFTSBlockCount(folder, "jjj") == 0, "kill-after-delete-resurrected-fts")
@@ -400,6 +440,7 @@ enum LibraryUndoDeleteAppProbe {
       try await until(5, "loaded-quit") { model.items.count == 1 }
       model.delete(model.items[0])
       try require(model.undoPendingDelete(), "undo-failed-quit")
+      try checkBoundary(folderQuit, targetID, .undone)
       _ = try await rig.quit()
       let reopened = try ClipStore(directory: folderQuit)
       try require(try rawItemCount(folderQuit) == 1, "quit-after-undo-lost-row")
@@ -417,6 +458,7 @@ enum LibraryUndoDeleteAppProbe {
       try await until(5, "loaded-kill") { model.items.count == 1 }
       model.delete(model.items[0])
       try require(model.undoPendingDelete(), "undo-failed-kill")
+      try checkBoundary(folderKill, targetID, .undone)
       let reopened = try ClipStore(directory: folderKill)
       try require(try rawItemCount(folderKill) == 1, "kill-after-undo-lost-row")
       try require(try reopened.summary(targetID).id == targetID, "kill-after-undo-missing-item")
