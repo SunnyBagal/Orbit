@@ -23,9 +23,10 @@ func need(_ ok: Bool, _ stage: String) throws { if !ok { throw Bad(stage: stage)
 /// Raw view of the store file.
 struct Disk: Equatable {
   var rows = -1, gone = -1, kept = -1, flag = -1
+  var targetRows: Int?
   var text: String { "rows=\(rows) gone=\(gone) kept=\(kept) flag=\(flag)" }
 }
-func disk(_ folder: URL) throws -> Disk {
+func disk(_ folder: URL, target: ItemID? = nil) throws -> Disk {
   var db: OpaquePointer?; defer { sqlite3_close(db) }
   try need(sqlite3_open_v2(folder.appendingPathComponent("orbit.sqlite").path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, "disk-open")
   sqlite3_busy_timeout(db, 3_000)
@@ -37,7 +38,11 @@ func disk(_ folder: URL) throws -> Disk {
     return Int(sqlite3_column_int64(s, 0))
   }
   func blocks(_ t: String) throws -> Int { try n("SELECT count(*) FROM item_fts_data WHERE id > 10 AND instr(block, CAST('\(t)' AS BLOB)) > 0") }
-  return Disk(rows: try n("SELECT count(*) FROM item"), gone: try blocks("vvv"), kept: try blocks("kkk"), flag: try n("PRAGMA user_version") & 1)
+  var result = Disk(rows: try n("SELECT count(*) FROM item"), gone: try blocks("vvv"), kept: try blocks("kkk"), flag: try n("PRAGMA user_version") & 1)
+  if let target {
+    result.targetRows = try n("SELECT count(*) FROM item WHERE id = '\(target.rawValue)'")
+  }
+  return result
 }
 func execute(_ folder: URL, _ sql: String) throws {
   var db: OpaquePointer?; defer { sqlite3_close(db) }
@@ -109,6 +114,7 @@ enum DeletePathsAppProbe {
     let app: OrbitApp, sender: AskedApplication, defaults: UserDefaults, board = NSPasteboard.withUniqueName()
     var store: ClipStore!, capture: CaptureService!, drops: DropToNotchController?
     var alerts: [String] = [], alertsBeforeReply = 0, noticeAtReply: String?, noticeDuringAlert = false
+    var replyTarget: ItemID?
     private var replyRead: Result<Disk, Error>?
     var diskAtReply: Disk {
       get throws {
@@ -147,7 +153,7 @@ enum DeletePathsAppProbe {
         noticeDuringAlert = defaults.string(forKey: DeletePathsAppProbe.noticeKey) != nil
       }
       sender.onReply = { [unowned self] in
-        replyRead = Result { try disk(folder) }
+        replyRead = Result { try disk(folder, target: self.replyTarget) }
         noticeAtReply = UserDefaults(suiteName: suite)?.string(forKey: DeletePathsAppProbe.noticeKey)
       }
       app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -427,6 +433,7 @@ enum DeletePathsAppProbe {
       let target = try find(try ClipStore(directory: folder), "v")!
       let rig = try Rig(folder, suite, sender, clearOnQuit: false)
       if name == "launch-rewrite-delete-quit" {
+        rig.replyTarget = target
         let list = try rig.child("textList", TextListController.self)
         guard let menu = list.table.onContextMenu?(target) else { throw Bad(stage: "context-menu") }
         menu.performActionForItem(at: menu.indexOfItem(withTitle: "Delete")); try await Task.sleep(for: .milliseconds(300))
@@ -435,6 +442,7 @@ enum DeletePathsAppProbe {
       if name == "launch-rewrite-delete-quit" {
         let atReply = try rig.diskAtReply
         try need(answer == "later" && atReply.rows == before.rows - 1, "delete-missing-at-reply")
+        try need(atReply.targetRows == 0 && atReply.flag == 0, "rewrite-delete-incomplete-at-reply")
       }
       return "answer=\(answer) afterMs=\(Int(Date().timeIntervalSince(t) * 1000))"
     case ("launch-rewrite-quit", "launch"):
