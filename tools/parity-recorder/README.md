@@ -21,18 +21,18 @@ real Orbit or Maccy stores.
 From the repository root, while both apps run:
 
 ```sh
-swift run -c release --package-path tools/parity-recorder parity-recorder
+swift run -c release --package-path tools/parity-recorder parity-recorder --owner-run
 ```
 
-It records copies made after it starts, checks every 5 s, and runs until Ctrl-C. Leave it
-running in a terminal for the week. It prints only its log path at start and a record count
-when it stops. To get counts to paste back, see [Grouping the log](#grouping-the-log).
+Without `--owner-run` it stops before it opens a store. It records copies made after it starts,
+checks every 5 s, and runs until Ctrl-C; leave it running in a terminal for the week. It prints its
+log path at start and a record count when it stops. For counts, see [Grouping the log](#grouping-the-log).
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--orbit-store DIR` | `~/Library/Application Support/Orbit` | Orbit's data folder (`orbit.sqlite`, `blobs/`). |
 | `--maccy-store FILE` | `~/Library/Containers/org.p0deje.Maccy/Data/Library/Application Support/Maccy/Storage.sqlite` | Maccy's store. |
-| `--log FILE` | `~/Library/Logs/OrbitParity/parity.jsonl` | The parity log. |
+| `--log FILE` | `~/Projects/orbit-work/parity/parity.jsonl` | The parity log. |
 | `--interval SECONDS` | 5 | Time between passes. |
 | `--once` | off | One pass over copies from the last `--since` seconds, then exit. |
 | `--since SECONDS` | 300 | How far back `--once` looks. |
@@ -121,7 +121,7 @@ files (`parity.jsonl.1` … `.N`) and prints counts that are safe to paste into 
 swift run -c release --package-path tools/parity-recorder parity-recorder summarize
 ```
 
-`--log FILE` reads another log (default `~/Library/Logs/OrbitParity/parity.jsonl`). The output
+`--log FILE` reads another log (default `~/Projects/orbit-work/parity/parity.jsonl`). The output
 looks like this (synthetic numbers):
 
 ```text
@@ -158,6 +158,13 @@ stage totals
   that a report holds no record-only field. Another checks that malformed lines are never
   echoed. An end-to-end test summarizes a recorder log made from synthetic stores and finds
   no content in the report. A source test checks that `summarize` never opens a store.
+
+## A log from before the move
+
+The default log used to be `~/Library/Logs/OrbitParity/parity.jsonl`. If one is still there and you
+don't pass `--log`, both commands say so on stderr and carry on with the new default. They never
+open, move or delete the old one. To keep using it, or to summarize it, add
+`--log ~/Library/Logs/OrbitParity/parity.jsonl`.
 
 ## Facts and inferences
 
