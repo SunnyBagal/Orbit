@@ -41,7 +41,9 @@ tools/acceptance-driver/run.sh --owner-run
 Without `--owner-run` as the first argument it says what the run does and stops before it
 builds or touches anything. With it, it builds the driver (release), runs every built check,
 prints one line per ID and the results folder, and exits 0 only if every check that ran
-passed. Driver options go after `--owner-run`, for example
+passed and the results were written. The wrapper forwards the required start flag to the driver.
+It reserves `--out` and `--revision` and rejects overrides before allocating a folder.
+Use each option once. Driver options go after `--owner-run`, for example
 `tools/acceptance-driver/run.sh --owner-run --only A004,A005`:
 
 | Option | Default | Meaning |
@@ -170,7 +172,9 @@ reach the app only through their harness.
 
 Each run gets a new owner-only folder, `~/Projects/orbit-work/builds/acceptance-<unique>/`. Its
 `results` folder (printed at the start and the end) stays after the run; the build and temporary
-files beside it are deleted. It holds `build.log`, `run.json` (driver revision, Orbit version,
+files beside it are removed on normal exit. Run only one driver at a time. There is no
+desktop-session lock. TERM sent to the wrapper alone waits for the driver. Killing the shell
+can leave the build folder behind. The results folder holds `build.log`, `run.json` (driver revision, Orbit version,
 screens, trial counts) and `<ID>.json` per acceptance ID:
 
 ```json
