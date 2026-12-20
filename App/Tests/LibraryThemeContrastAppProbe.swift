@@ -213,8 +213,8 @@ enum LibraryThemeContrastAppProbe {
       throw Failure(description: "a lowercase, padded value should read as B")
     }
     defaults.set("Z", forKey: LibraryDesign.defaultsKey)
-    guard LibraryDesign.stored(in: defaults) == .graphite else {
-      throw Failure(description: "an unknown value should fall back to A")
+    guard LibraryDesign.stored(in: defaults) == .classic else {
+      throw Failure(description: "an unknown value should fall back to G, Classic")
     }
   }
 }

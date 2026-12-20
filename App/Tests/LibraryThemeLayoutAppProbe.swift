@@ -93,7 +93,7 @@ enum LibraryThemeLayoutAppProbe {
                         narrow: Bool) throws -> [NSRect] {
     let name = "\(design.displayName) (\(narrow ? "narrow" : "wide"))"
     var frames: [NSRect] = []
-    var leadingX: Set<CGFloat> = [], leadingSizes: Set<CGFloat> = []
+    var leadingX: Set<CGFloat> = [], leadingSizes: Set<[CGFloat]> = []
     var sawImage = false, sawTile = false
     for item in model.items {
       guard let index = library.probeRow(of: item.id), let row = library.probeRowLayout(index) else {
@@ -103,36 +103,38 @@ enum LibraryThemeLayoutAppProbe {
       sawImage = sawImage || row.isImage
       sawTile = sawTile || !row.isImage
       leadingX.insert(row.leading.minX)
-      leadingSizes.formUnion([row.leading.width, row.leading.height])
+      leadingSizes.insert([row.leading.width, row.leading.height])
       try require(row.otherLeadingHidden, "\(name): a row shows both a thumbnail and a tile")
       try require(abs(row.leading.midY - row.bounds.midY) <= 1, "\(name): the tile is not centred in its row")
-      try require(row.title.minX == row.leading.maxX + 12 && row.meta.minY > row.title.minY && row.meta.minX >= row.title.minX,
+      // A label draws its text 2 pt inside its frame, so a 7 or 11 pt gap puts the frame at 5 or 9.
+      try require(row.title.minX == row.leading.maxX + (narrow ? 5 : 9) && row.meta.minY > row.title.minY && row.meta.minX >= row.title.minX,
                   "\(name): the title and app lines are not stacked beside the tile")
 
-      try require(row.timeHidden == isSelected && (row.actionBar != nil) == isSelected,
-                  "\(name): the time and the action bar must take turns")
-      try require(row.actionCount == 2, "\(name): the action bar is not the compact one")
-      let right = row.bounds.width - LibraryTokens.metrics.scrollerGutter
+      // The study's row: a 14 pt checkbox, 6 pt inside the highlight, centred, before the tile and clear of it.
+      try require(row.checkbox.size == NSSize(width: 14, height: 14) && row.checkbox.minX == row.selection.minX + 6
+                    && abs(row.checkbox.midY - row.leading.midY) <= 1 && row.checkbox.maxX + 10 <= row.leading.minX,
+                  "\(name): the checkbox is not at the row's left edge")
+      try require(!row.checked && abs(row.checkboxStrength - 0.42) < 0.01, "\(name): an unchecked box is not at rest")
+      try require(row.timeHidden == narrow, "\(name): the time shows in wide rows only, selected or not")
+      let right = row.selection.maxX
       try require((right < 390) == narrow, "\(name): the window width does not give the intended row width")
-      try require(row.time.maxX == right - 14, "\(name): the time is not at the right edge")
+      try require(row.selection.minX == 14 && row.bounds.width - right == 14, "\(name): the highlight is not inset evenly")
       if narrow {
-        try require(row.time.minY == row.meta.minY, "\(name): the time is not on the app line")
-        try require(row.title.maxX > row.time.minX || isSelected, "\(name): the title does not use the full line")
+        try require(row.title.maxX >= right - 14, "\(name): the title does not use the full line")
       } else {
+        try require(right - row.time.maxX <= 12 && row.time.maxX < right, "\(name): the time is not at the right edge")
         try require(abs(row.time.midY - row.bounds.midY) <= 1, "\(name): the time is not centred in its row")
         try require(row.title.maxX <= row.time.minX, "\(name): the title runs under the time")
+        try require(row.meta.maxX <= row.time.minX, "\(name): the app name runs under the time")
       }
-      if !isSelected { try require(row.meta.maxX <= row.time.minX, "\(name): the app name runs under the time") }
-      if let bar = row.actionBar {
-        try require(!bar.intersects(row.title) && !bar.intersects(row.meta), "\(name): text runs under the action bar")
-      }
+      try require(row.title.maxX <= right && row.meta.maxX <= right, "\(name): text leaves the row")
 
       let outline = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? RowSelectionView.borderWidth : 0
       try require(row.outlineWidth == (isSelected ? outline : 0), "\(name): unexpected outline, \(row.outlineWidth) pt")
-      frames += [row.leading, row.title, row.meta, row.time, row.actionBar ?? .zero, row.selection]
+      frames += [row.checkbox, row.leading, row.title, row.meta, row.time, row.selection]
     }
     try require(sawImage && sawTile, "\(name): the fixture needs an image and a text row")
-    try require(leadingX.count == 1 && leadingSizes.count == 1, "\(name): thumbnails and tiles don't share a column")
+    try require(leadingX.count == 1 && leadingSizes == [narrow ? [34, 30] : [47, 39]], "\(name): thumbnails and tiles don't share a column: \(leadingSizes)")
     return frames
   }
 
@@ -140,7 +142,7 @@ enum LibraryThemeLayoutAppProbe {
   static func checkHeader(_ library: LibraryWindow, design: LibraryDesign) throws {
     guard let h = library.headerLayout else { throw Failure(description: "No header") }
     let name = design.displayName
-    let left = h.search.minX, right = h.preview.maxX
+    let left: CGFloat = 18, right = h.preview.minX
     if let plate = h.plate {
       try require(plate.minX == left && plate.maxX == right, "\(name): the header card is wider or narrower than the cards below")
       try require(h.heading.minX - plate.minX == 16 && plate.maxX - h.button.maxX == 16, "\(name): the header's side insets differ")
@@ -148,22 +150,22 @@ enum LibraryThemeLayoutAppProbe {
       let text = h.heading.union(h.stats)
       try require(abs(text.midY - plate.midY) <= 1 && abs(h.button.midY - plate.midY) <= 1, "\(name): the header's content is off centre")
     } else {
-      try require(h.heading.minX == left && h.button.maxX == right, "\(name): the header is not aligned with the cards")
+      // The study's header sits on the list pane itself: the heading at its margin, Export at its end.
+      try require(h.heading.minX == left && right - h.button.maxX == 17, "\(name): the header is not aligned with the list: \(h)")
+      try require(abs(h.button.midY - h.heading.midY) <= 1, "\(name): Export is not on the heading's line")
     }
     try require(h.heading.minX == h.stats.minX && h.heading.maxX <= h.button.minX, "\(name): the header's text is misaligned")
   }
 
   static func checkButtons(_ window: NSWindow, design: LibraryDesign) throws {
     guard let root = window.contentView else { throw Failure(description: "No content view") }
-    let buttons = descendants(of: root).compactMap { $0 as? OrbitButton }
-    let expected: [(String, OrbitButton.Kind)] = [
-      ("Copy", .noise), ("Save .txt", .simple), ("Save As…", .simple), ("Plain Text", .simple), ("Export .txt", .simple),
-      ("Reveal", .stateful), ("Change", .stateful),
-    ]
-    for (title, kind) in expected {
-      try require(buttons.contains { $0.title == title && $0.kind == kind }, "\(design.displayName): no \(title) button in its shared style")
+    let buttons = descendants(of: root).compactMap { $0 as? StudyButton }.filter { !$0.isHiddenOrHasHiddenAncestor }
+    let expected: [(String, StudyButton.Look)] = [("Copy", .copy), ("Save .txt", .pill), ("Save As…", .pill), ("Reveal", .pill), ("Change", .pill)]
+    for (title, look) in expected {
+      try require(buttons.contains { $0.accessibilityLabel() == title && $0.look == look && $0.isEnabled }, "\(design.displayName): no \(title) button in its shared style")
     }
-    try require(buttons.allSatisfy { $0.palette == (LibraryTheme.make(design).isLight ? .light : .dark) },
+    try require(buttons.contains { $0.accessibilityLabel() == "Export text clips" && $0.look == .square }, "\(design.displayName): no Export button")
+    try require(buttons.allSatisfy { $0.palette.isLight == LibraryTheme.make(design).isLight },
                 "\(design.displayName): a button kept another design's palette")
   }
 

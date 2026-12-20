@@ -107,7 +107,7 @@ enum SearchAppProbe {
                 layout.searchBar.minX == layout.list.minX && layout.searchBar.width == layout.list.width &&
                 layout.list.minY > 0 && layout.list.height >= 280,
                 "The search bar is not across the top of the text panel above the list")
-    try require(bar.placeholder == "Type to search…", "The search bar lost its placeholder")
+    try require(bar.placeholder == "Search clipboard", "The search bar lost its placeholder")
 
     var actions: [SearchBar.Action] = []
     var promoted = 0

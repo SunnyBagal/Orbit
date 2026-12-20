@@ -420,7 +420,7 @@ enum AccessibilityAuditAppProbe {
                 surface: "LibraryFeedStale", check: "Held native press after the last row is deleted (isolated)")
     runIsolated("libraryLastRowDirect",
                 expected: "LIBLASTROW-DIRECT found=true rowGone=true calls=0 heldMore=true [fresh=true cellAlive=true "
-                  + "ownsButton=true detached=true calls=0 heldClipMenus=0 otherClipMenus=0 copies=0]",
+                  + "ownsButton=true detached=true calls=0 heldClipChecks=0 otherClipChecks=0 copiesOrMenus=0]",
                 surface: "LibraryFeedStale",
                 check: "Held direct Copy, and More button with its cell kept alive, after the last row is deleted (isolated)")
     await auditSettingsWindow(settings: settings)
@@ -875,6 +875,7 @@ enum AccessibilityAuditAppProbe {
     let library = LibraryWindow()
     library.show(store: store, settings: settings, onCopy: { id, _, _ in calls.copies.append(id) }, onStoreMutated: {}, onOpenSettings: {})
     guard let window = library.activeWindow, let model = library.activeModel else { library.close(); return nil }
+    calls.model = model
     window.setFrameOrigin(NSPoint(x: -5000, y: -5000))
     window.setContentSize(NSSize(width: 1340, height: 820))
     _ = await eventually { model.items.count >= count }
@@ -1092,6 +1093,7 @@ enum AccessibilityAuditAppProbe {
     library.close()
     await settle(nil, passes: 3)
     library.show(store: store, settings: settings, onCopy: { id, _, _ in calls.copies.append(id) }, onStoreMutated: {}, onOpenSettings: {})
+    calls.model = library.activeModel
     guard let window2 = library.activeWindow, let model2 = library.activeModel, let original2 = model2.onChange else {
       record("LibraryFeedMetadata", "Matched reopen: lookups run again and fresh rows act once", false, "setup: the Library did not reopen")
       return
@@ -1203,6 +1205,7 @@ enum AccessibilityAuditAppProbe {
     let library = LibraryWindow()
     library.show(store: store, settings: settings, onCopy: { id, _, _ in calls.copies.append(id) }, onStoreMutated: {}, onOpenSettings: {})
     guard let window = library.activeWindow, let model = library.activeModel else { library.close(); return nil }
+    calls.model = model
     window.setFrameOrigin(NSPoint(x: -5000, y: -5000))
     window.setContentSize(NSSize(width: 1340, height: 820))
     _ = await eventually { model.items.count >= count }
@@ -1213,6 +1216,14 @@ enum AccessibilityAuditAppProbe {
   @MainActor final class StaleCalls {
     var copies: [ItemID] = []
     var menus: [ItemID] = []
+    weak var model: LibraryViewModel?
+    /// Which clips `press` checked, with every check taken back after it.
+    func checks(_ press: () -> Void) -> [ItemID] {
+      model?.marks.clear()
+      press()
+      defer { model?.marks.clear() }
+      return model?.marks.ids ?? []
+    }
     var total: Int { copies.count + menus.count }
     func reset() { copies.removeAll(); menus.removeAll() }
   }
@@ -1357,65 +1368,67 @@ enum AccessibilityAuditAppProbe {
     await settle(window)
   }
 
-  /// A row's More button held together with a strong reference to its own row cell. A subview
+  /// A row's checkbox held together with a strong reference to its own row cell. A subview
   /// doesn't retain its superview, so holding only the button lets the cell, and with it the
   /// button's weak handler, go away: a stale press then makes zero calls whether or not the
   /// product guards it, and proves nothing (T132 finding 1).
   @MainActor final class HeldMore {
     let cell: NSView
-    let button: OrbitPillButton
-    let copyButton: OrbitPillButton?
+    let button: StudyCheckbox
+    /// The checkbox as VoiceOver holds it: bound to one clip, unlike the view it stands for.
+    let check: NSAccessibilityElement?
     let itemID: ItemID
-    /// The fresh press made exactly one call: More (stubbed) for this row's own clip.
+    /// The fresh click checked exactly this row's own clip, and copied or opened nothing.
     let freshOnce: Bool
-    /// The fresh Copy press made exactly one call: a (stubbed) copy of this row's own clip.
+    /// The fresh VoiceOver press on the checkbox did the same.
     let freshCopyOnce: Bool
-    /// Calls from the fresh advertised AX press on both buttons (AppKit's attribute route).
+    /// Reused views the row offers to VoiceOver as controls. Must be none: only bound elements.
     let freshAX: Int
     /// Watches the cell without keeping it; nil means the cell was released.
     weak var watch: NSView?
-    init(cell: NSView, button: OrbitPillButton, copyButton: OrbitPillButton?, itemID: ItemID,
+    init(cell: NSView, button: StudyCheckbox, check: NSAccessibilityElement?, itemID: ItemID,
          freshOnce: Bool, freshCopyOnce: Bool, freshAX: Int) {
-      self.cell = cell; self.button = button; self.copyButton = copyButton; self.itemID = itemID
+      self.cell = cell; self.button = button; self.check = check; self.itemID = itemID
       self.freshOnce = freshOnce; self.freshCopyOnce = freshCopyOnce; self.freshAX = freshAX; watch = cell
     }
   }
 
-  /// Holds row `row`'s cell and its More button, then presses the button once while the row is
-  /// fresh. Nil when the row, its cell or its More button is missing.
+  /// What a click does once it lands: the next state, then the button's own action. Not
+  /// `performClick`, whose flash runs a nested event loop that can end this process's main loop.
+  static func click(_ button: NSButton) {
+    button.setNextState()
+    _ = button.sendAction(button.action, to: button.target)
+  }
+
+  /// Holds row `row`'s cell and its checkbox, then presses it once while the row is fresh.
+  /// Nil when the row, its cell or its checkbox is missing.
   static func holdMore(row: Int, id: ItemID?, in table: NSTableView, calls: StaleCalls) -> HeldMore? {
     guard let id, row >= 0, row < table.numberOfRows,
           let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false),
-          let button = allViews(cell).compactMap({ $0 as? OrbitPillButton }).first(where: {
-            $0.accessibilityLabel()?.hasPrefix("More") == true
-          }) else { return nil }
-    let copyButton = allViews(cell).compactMap({ $0 as? OrbitPillButton }).first {
-      $0.accessibilityLabel()?.hasPrefix("Copy") == true
-    }
+          let button = allViews(cell).compactMap({ $0 as? StudyCheckbox }).first else { return nil }
+    let check = (cell.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }.first { $0.accessibilityRole() == .checkBox }
     calls.reset()
-    _ = button.accessibilityPerformPress()
-    let fresh = calls.menus == [id] && calls.copies.isEmpty
+    let clicked = calls.checks { click(button) }
+    let fresh = clicked == [id] && calls.total == 0
     calls.reset()
-    _ = copyButton?.accessibilityPerformPress()
-    let freshCopy = copyButton != nil && calls.copies == [id] && calls.menus.isEmpty
+    let pressed = calls.checks { _ = check?.accessibilityPerformPress() }
+    let freshCheck = check != nil && pressed == [id] && calls.total == 0
     calls.reset()
-    button.accessibilityPerformAction(.press)
-    copyButton?.accessibilityPerformAction(.press)
-    let freshAX = calls.total
-    calls.reset()
-    return HeldMore(cell: cell, button: button, copyButton: copyButton, itemID: id,
-                    freshOnce: fresh, freshCopyOnce: freshCopy, freshAX: freshAX)
+    let offered = (cell.accessibilityChildren() ?? []).filter { $0 is NSButton || $0 is OrbitPillButton }.count
+      + (button.isAccessibilityElement() ? 1 : 0)
+    return HeldMore(cell: cell, button: button, check: check, itemID: id,
+                    freshOnce: fresh, freshCopyOnce: freshCheck, freshAX: offered)
   }
 
   /// One held row pressed now, each route counted on its own, with the cell's lifetime extended:
-  /// the More and Copy buttons through the Swift press (the click path) and through AppKit's
-  /// advertised AX press, then the held AX element (press, named and custom actions).
+  /// the checkbox view clicked (`swiftMore`) and pressed (`swiftCopy`), the held checkbox element,
+  /// then the held clip element (press, named and custom actions).
   struct HeldPress {
     var alive = false, owns = false, inTable = false
     /// The table row whose view is this cell; nil when it is in no row.
     var row: Int?
     var swiftMore: [ItemID] = [], swiftCopy: [ItemID] = []
-    /// Anything else the Swift presses did: a copy from More or a menu from Copy.
+    /// Anything else those presses did: a copy or a menu.
     var swiftCross = 0
     var axButtons = 0, element = 0
   }
@@ -1425,21 +1438,18 @@ enum AccessibilityAuditAppProbe {
     return withExtendedLifetime(held.cell) {
       var p = HeldPress()
       p.alive = held.watch != nil && held.watch === held.cell
-      p.owns = held.button.isDescendant(of: held.cell) && held.copyButton?.isDescendant(of: held.cell) == true
+      p.owns = held.button.isDescendant(of: held.cell) && held.check != nil
       p.inTable = held.cell.isDescendant(of: table)
       p.row = (0..<table.numberOfRows).first { table.view(atColumn: 0, row: $0, makeIfNecessary: false) === held.cell }
       calls.reset()
-      _ = held.button.accessibilityPerformPress()
-      p.swiftMore = calls.menus
-      p.swiftCross = calls.copies.count
+      p.swiftMore = calls.checks { click(held.button) }
+      p.swiftCopy = calls.checks { _ = held.button.accessibilityPerformPress() }
+      p.swiftCross = calls.total
       calls.reset()
-      _ = held.copyButton?.accessibilityPerformPress()
-      p.swiftCopy = calls.copies
-      p.swiftCross += calls.menus.count
-      calls.reset()
-      held.button.accessibilityPerformAction(.press)
-      held.copyButton?.accessibilityPerformAction(.press)
-      p.axButtons = calls.total
+      p.axButtons = calls.checks {
+        _ = held.check?.accessibilityPerformPress()
+        held.check?.accessibilityPerformAction(.press)
+      }.count + calls.total
       calls.reset()
       if let t {
         t.element?.accessibilityPerformAction(.press)
@@ -1503,21 +1513,19 @@ enum AccessibilityAuditAppProbe {
   /// and the stale presses made no call. The detail names any wrong call: More for the held
   /// (deleted or filtered-out) clip, More for another clip, or a copy.
   static func pressStaleMore(_ held: HeldMore?, table: NSTableView, calls: StaleCalls) -> (ok: Bool, calls: Int, detail: String) {
-    guard let held else { return (false, 0, "held=false (no row, cell or More button captured)") }
+    guard let held else { return (false, 0, "held=false (no row, cell or checkbox captured)") }
     return withExtendedLifetime(held.cell) {
       let alive = held.watch != nil && held.watch === held.cell
       let owns = held.button.isDescendant(of: held.cell)
       let inRow = (0..<table.numberOfRows).contains { table.view(atColumn: 0, row: $0, makeIfNecessary: false) === held.cell }
       let detached = !held.cell.isDescendant(of: table) && !inRow
       calls.reset()
-      _ = held.button.accessibilityPerformPress()
-      held.button.accessibilityPerformAction(.press)
-      let menus = calls.menus, copies = calls.copies
+      let menus = calls.checks { click(held.button); _ = held.check?.accessibilityPerformPress() }, copies = calls.copies + calls.menus
       calls.reset()
       let heldClip = menus.filter { $0 == held.itemID }.count
       let ok = held.freshOnce && alive && owns && detached && menus.isEmpty && copies.isEmpty
       return (ok, menus.count + copies.count, "fresh=\(held.freshOnce) cellAlive=\(alive) ownsButton=\(owns) detached=\(detached) "
-        + "calls=\(menus.count + copies.count) heldClipMenus=\(heldClip) otherClipMenus=\(menus.count - heldClip) copies=\(copies.count)")
+        + "calls=\(menus.count + copies.count) heldClipChecks=\(heldClip) otherClipChecks=\(menus.count - heldClip) copiesOrMenus=\(copies.count)")
     }
   }
 
@@ -2001,7 +2009,7 @@ enum AccessibilityAuditAppProbe {
     case "previewImage":
       let preview = PreviewContentController()
       keep.append(preview)
-      view = allViews(preview.view).first { typeName($0) == "ImageLayerView" }
+      view = allViews(preview.view).first { typeName($0) == "ZoomableImageView" }
     case "historyCell":
       guard let fx = makeStalePressFixture(count: 4) else { break }
       keep.append(fx)
@@ -2194,8 +2202,8 @@ enum AccessibilityAuditAppProbe {
 
   static func auditLibrary(store: ClipStore, settings: AppSettings, textID: ItemID, imageID: ItemID) async {
     let library = LibraryWindow()
-    var copiedCount = 0
-    library.show(store: store, settings: settings, onCopy: { _, _, _ in copiedCount += 1 }, onStoreMutated: {}, onOpenSettings: {})
+    var copiedCount = 0, rowCopies: [ItemID] = []
+    library.show(store: store, settings: settings, onCopy: { id, _, _ in copiedCount += 1; rowCopies.append(id) }, onStoreMutated: {}, onOpenSettings: {})
     defer { library.close() }
     guard let window = library.activeWindow, let content = window.contentView, let model = library.activeModel else {
       record("Library", "Open window", false, "Library did not open")
@@ -2227,15 +2235,39 @@ enum AccessibilityAuditAppProbe {
     let cellVal = firstCell?.accessibilityValue() as? String ?? ""
     let beforeCopy = copiedCount
     let cellPress = firstCell?.accessibilityPerformPress() ?? false
+    // Every visible row: a checkbox with a name, role, value and press, and Copy and More bound to its own clip.
+    var rowFaults: [String] = [], rowKinds: Set<String> = [], rowsChecked = 0
+    var rowMenus: [ItemID] = []
+    LibraryWindow.probeMoreMenu = { rowMenus.append($0) }
+    let rowTable = allViews(content).compactMap { $0 as? NSTableView }.first { typeName($0) == "LibraryFeedTableView" }
+    for row in 0..<min(rowTable?.numberOfRows ?? 0, model.items.count) {
+      guard let cell = rowTable?.view(atColumn: 0, row: row, makeIfNecessary: false) else { continue }
+      let item = model.items[row], kind = item.panel == .images ? "image clip" : "text clip"
+      let stops = (cell.accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+      let clip = stops.first { $0.accessibilityRole() == .cell }, check = stops.first { $0.accessibilityRole() == .checkBox }
+      let actions = clip?.accessibilityCustomActions() ?? []
+      let name = check?.accessibilityLabel() ?? ""
+      model.resetMarks(); rowCopies = []; rowMenus = []
+      let off = check?.accessibilityValue() as? Int, pressed = check?.accessibilityPerformPress() ?? false
+      let on = check?.accessibilityValue() as? Int, marked = model.marks.ids
+      _ = actions.first { $0.name == "Copy \(kind)" }?.handler?()
+      _ = actions.first { $0.name == "More actions for \(kind)" }?.handler?()
+      let spoken = [name, clip?.accessibilityLabel() ?? ""] + actions.map(\.name)
+      let ok = name.hasPrefix("Select \(kind)") && off == 0 && pressed && on == 1 && marked == [item.id]
+        && rowCopies == [item.id] && rowMenus == [item.id] && !spoken.contains { $0.contains(clipMarker) }
+      if !ok { rowFaults.append("row\(row):name=\(!name.isEmpty) value=\(off ?? -1)/\(on ?? -1) checked=\(marked.count) copy=\(rowCopies.count) more=\(rowMenus.count)") }
+      rowKinds.insert(kind); rowsChecked += 1
+    }
+    model.resetMarks()
+    LibraryWindow.probeMoreMenu = nil
+    let hasKindButtons = rowFaults.isEmpty && rowsChecked >= 6 && rowKinds == ["text clip", "image clip"]
     let rowButtons = allViews(content).compactMap { $0 as? OrbitPillButton }.compactMap { $0.accessibilityLabel() }
-    let hasKindButtons = rowButtons.contains("Copy text clip") && rowButtons.contains("More actions for text clip")
-      && rowButtons.contains("Copy image clip") && rowButtons.contains("More actions for image clip")
     record("LibraryFeed", "Cell role, metadata label, value & press",
            firstCell != nil && !cellLabel.isEmpty && !cellLabel.contains(clipMarker) && !cellVal.isEmpty && cellPress && copiedCount > beforeCopy,
            "cells=\(feedCells.count) labelSafe=\(!cellLabel.contains(clipMarker)) hasValue=\(!cellVal.isEmpty) press=\(cellPress) copied=\(copiedCount > beforeCopy)")
-    record("LibraryFeed", "Row action buttons (clip-kind, no content)",
+    record("LibraryFeed", "Row checkbox, Copy and More (clip-kind, own clip, no content)",
            hasKindButtons && !rowButtons.contains(where: { $0.contains(clipMarker) }),
-           hasKindButtons ? "Copy/More text & image clip labels OK" : "missing expected row button labels")
+           "rows=\(rowsChecked) kinds=\(rowKinds.count) faults=[\(rowFaults.joined(separator: ", "))]")
 
     // 6c. Preview pane: CategoryBadgeView & actionable PreviewDetailRowView keyboard focusability + order + spinner + brand mark
     // Select file clip and wait for async location resolution so the actionable "Where, Reveal in Finder" detail row is visible.
@@ -2343,15 +2375,15 @@ enum AccessibilityAuditAppProbe {
       let pathIdx = card.subviews.firstIndex(where: { sub in
         sub.subviews.contains(where: { ($0 as? NSButton)?.title == "Reveal" || ($0 as? NSButton)?.title == "Change…" })
       })
-      let detailsIdx = card.subviews.firstIndex(where: { sub in
-        sub.subviews.contains(where: { ($0 as? NSButton)?.title == "Save As…" })
-      })
-      if let p = pathIdx, let d = detailsIdx {
-        pathBeforeDetails = p < d
-        let details = card.subviews[d]
-        let actionBtns = details.subviews.compactMap { $0 as? OrbitButton }.filter { !$0.isHidden }
-        let xs = actionBtns.map(\.frame.minX)
-        actionsOrdered = actionBtns.count >= 3 && xs == xs.sorted()
+      // The study's inspector: path bar, picture, details, then the actions in a row at the bottom.
+      let detailsIdx = card.subviews.firstIndex(where: { sub in sub.subviews.contains(where: { typeName($0) == "CategoryBadgeView" }) })
+      let copyIdx = card.subviews.firstIndex(where: { ($0 as? NSButton)?.title == "Copy" })
+      if let p = pathIdx, let d = detailsIdx, let c = copyIdx {
+        pathBeforeDetails = p < d && d < c
+        let actionBtns = card.subviews.compactMap { $0 as? StudyButton }.filter { !$0.isHidden }
+        let xs = actionBtns.map(\.frame.minX), row = actionBtns.map(\.frame.midY)
+        actionsOrdered = actionBtns.count >= 6 && xs == xs.sorted() && (row.max() ?? 0) - (row.min() ?? 0) <= 3
+          && ["Copy", "Save As…"].allSatisfy { title in actionBtns.contains { $0.title == title } }
       }
     }
     record("LibraryPreview", "Visual-to-AX subview order",
@@ -2949,9 +2981,12 @@ enum AccessibilityAuditAppProbe {
     let off = stops(fka: false), on = stops(fka: true)
     record("SettingsDesign", "Tab skips the Design tiles with FKA off",
            off.tiles == 0 && !off.group && off.looped, "tiles=\(off.tiles) group=\(off.group) looped=\(off.looped)")
-    record("SettingsDesign", "Tab stops on each of the five Design tiles with FKA on",
-           on.tiles == 5 && !on.group && on.looped && on.inOrder,
-           "tiles=\(on.tiles) group=\(on.group) looped=\(on.looped) visualOrder=\(on.inOrder)")
+    let names = Set(LibraryDesign.allCases.map(\.displayName))
+    let wanted: Set = ["Classic", "Graphite", "Paper", "Slate", "Harbor", "Frosted", "macOS"]
+    let named = names == wanted && wanted.allSatisfy { name in tiles().contains { ($0.accessibilityLabel() ?? "").hasPrefix("\(name) design,") } }
+    record("SettingsDesign", "Tab stops on each of the seven Design tiles with FKA on",
+           on.tiles == 7 && named && !on.group && on.looped && on.inOrder,
+           "tiles=\(on.tiles) named=\(named) group=\(on.group) looped=\(on.looped) visualOrder=\(on.inOrder)")
 
     var arrowsStill = 0
     for design in LibraryDesign.allCases {
@@ -2969,7 +3004,7 @@ enum AccessibilityAuditAppProbe {
     LibraryTheme.select(.graphite, persist: false)
     await settle(window, passes: 2)
     record("SettingsDesign", "Arrow keys do nothing on the Design tiles or their group",
-           arrowsStill == 5 && switched == 0, "unchangedTiles=\(arrowsStill)/5 arrowsThatSwitchedInGroup=\(switched)")
+           arrowsStill == 7 && switched == 0, "unchangedTiles=\(arrowsStill)/7 arrowsThatSwitchedInGroup=\(switched)")
 
     var picked: [String] = []
     for (design, code) in [(LibraryDesign.paper, UInt16(49)), (.slate, 36), (.harbor, 76)] {
@@ -2994,7 +3029,7 @@ enum AccessibilityAuditAppProbe {
     let bare = tiles().filter { $0.focusRingMaskBounds == .zero }.count
     KeyboardFocusCue.setNavigating(navigating)
     record("SettingsDesign", "Each Design tile draws its own focus ring, only during keyboard navigation",
-           ringed == 5 && bare == 5, "ringed=\(ringed) bareAfterMouse=\(bare)")
+           ringed == 7 && bare == 7, "ringed=\(ringed) bareAfterMouse=\(bare)")
     record("SettingsDesign", "The Design group names itself to VoiceOver and takes no focus",
            group()?.accessibilityValue() as? String == LibraryDesign.graphite.displayName
              && group()?.acceptsFirstResponder == false && group()?.canBecomeKeyView == false,

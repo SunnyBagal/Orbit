@@ -18,7 +18,7 @@ enum ContrastAuditAppProbe {
     LibraryWindow.benchOffscreen = true
     do {
       let checked = try await verify()
-      print("Contrast audit: \(checked) labels over \(variantCount) variants and 7 scenes all reached their ratio.")
+      print("Contrast audit: \(checked) labels over \(variantCount) variants and \(sceneCount) scenes all reached their ratio.")
     } catch {
       print("Contrast audit failed: \(error)")
       exit(1)
@@ -26,6 +26,8 @@ enum ContrastAuditAppProbe {
   }
 
   private static var variantCount = 0
+  /// Scenes really rendered and read. One that can't be opened or drawn is a failure, never skipped.
+  private static var sceneCount = 0
 
   static func lum(_ r: Double, _ g: Double, _ b: Double) -> Double {
     func f(_ c: Double) -> Double { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
@@ -139,7 +141,7 @@ enum ContrastAuditAppProbe {
 
     var total = 0
     var misses: [String] = []
-    let variants: [(LibraryDesign, Bool)] = [(.graphite, false), (.paper, false), (.slate, false), (.harbor, false), (.frosted, false), (.frosted, true), (.macOS, false), (.macOS, true)]
+    let variants: [(LibraryDesign, Bool)] = [(.classic, false), (.classic, true), (.graphite, false), (.paper, false), (.slate, false), (.harbor, false), (.frosted, false), (.frosted, true), (.macOS, false), (.macOS, true)]
     variantCount = variants.count
     for (design, light) in variants {
       NSApp.appearance = NSAppearance(named: light ? .aqua : .darkAqua)
@@ -152,15 +154,16 @@ enum ContrastAuditAppProbe {
       for (scene, section) in [("feed", LibrarySection.library), ("embedded-settings", .settings)] {
         let library = LibraryWindow()
         library.show(store: store, settings: settings, section: section, onCopy: { _, _, _ in }, onStoreMutated: {})
-        guard let window = library.activeWindow, let content = window.contentView, let model = library.activeModel else { continue }
+        guard let window = library.activeWindow, let content = window.contentView, let model = library.activeModel else { misses.append("\(name) \(scene): the Library did not open"); continue }
         window.setFrameOrigin(NSPoint(x: -5000, y: -5000))
         window.setContentSize(NSSize(width: 1340, height: 820))
         for _ in 0..<40 { if model.items.count >= 12 { break }; try await Task.sleep(for: .milliseconds(50)) }
         await settle(window)
         if let rep = render(content, desktop: desktop) {
           let (n, m) = audit(content, rep: rep, scene: "\(name) \(scene)", contentOnly: nil)
-          total += n; misses += m
-        }
+          total += n; misses += m; sceneCount += 1
+          if n == 0 { misses.append("\(name) \(scene): no label was read") }
+        } else { misses.append("\(name) \(scene): not rendered") }
         library.close()
       }
       for tab in [OrbitSettingsViewController.Tab.general, .appearance, .exports, .filters] {
@@ -168,16 +171,18 @@ enum ContrastAuditAppProbe {
         let settingsWindow = SettingsWindow()
         settingsWindow.show(settings: settings)
         guard let window = NSApp.windows.first(where: { $0.toolbar != nil && $0.isVisible || $0.title == tab.title }),
-              let frame = window.contentView?.superview else { continue }
+              let frame = window.contentView?.superview else { misses.append("\(name) settings-\(tab.title): no window"); settingsWindow.window?.close(); continue }
         window.alphaValue = 0
         await settle(window)
         if let rep = render(frame, desktop: desktop) {
           let (n, m) = audit(frame, rep: rep, scene: "\(name) settings-\(tab.title)", contentOnly: window.contentView)
-          total += n; misses += m
-        }
+          total += n; misses += m; sceneCount += 1
+          if n == 0 { misses.append("\(name) settings-\(tab.title): no label was read") }
+        } else { misses.append("\(name) settings-\(tab.title): not rendered") }
         window.close()
       }
     }
+    if sceneCount != variants.count * 6 { misses.append("only \(sceneCount) of \(variants.count * 6) scenes were checked") }
     guard misses.isEmpty else {
       throw Failure(description: "\(misses.count) label(s) under their ratio:\n" + misses.prefix(30).joined(separator: "\n"))
     }

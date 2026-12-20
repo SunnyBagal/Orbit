@@ -136,7 +136,7 @@ enum LibraryFocusRingAppProbe {
 
     // 3. Sidebar: keyboard focus on the selected row, then a click on another row.
     model.selectScope(.all)
-    try await eventually("Library section did not come back") { (try? find(window, label: "Texts")) != nil }
+    try await eventually("Library section did not come back") { (try? find(window, label: "Collections")) != nil }
     window.contentView?.layoutSubtreeIfNeeded()
     let allClips = try requireValue(allViews(window.contentView!).first {
       String(describing: type(of: $0)) == "SidebarNavButton" && $0.isAccessibilitySelected()
@@ -144,11 +144,11 @@ enum LibraryFocusRingAppProbe {
     key(window, code: 48, chars: "\t")
     try require(window.makeFirstResponder(allClips), "Sidebar row cannot take keyboard focus")
     try require(ringShown(window), "The keyboard-focused sidebar row shows no ring")
-    let texts = try find(window, label: "Texts")
-    click(window, on: texts)
-    try await eventually("Clicking Texts did not select it") { model.scope == .texts }
+    let next = try find(window, label: "Collections") // the row after Clipboard
+    click(window, on: next)
+    try await eventually("Clicking Collections did not select it") { model.tool == .shelves }
     try require(!ringShown(window), "A sidebar ring stayed after a mouse click")
-    try require(ringOwner(window) == nil, "A ring is drawn on \(ringOwner(window) ?? "") after clicking Texts")
+    try require(ringOwner(window) == nil, "A ring is drawn on \(ringOwner(window) ?? "") after clicking Collections")
 
     // 4. Keyboard again: the ring comes back, on the focused control.
     key(window, code: 48, chars: "\t")

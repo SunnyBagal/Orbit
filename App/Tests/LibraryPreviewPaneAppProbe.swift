@@ -108,7 +108,11 @@ enum LibraryPreviewPaneAppProbe {
       window.displayIfNeeded()
       let g = try requireValue(controller.previewGeometry, "No preview geometry")
       let card = try requireValue(controller.previewCardFrame, "No preview card")
-      try require(abs(g.details.maxY - card.height) <= 1, "Details are not anchored to the bottom: \(g.details) in \(card)")
+      // Path bar, preview, details, then the actions at the bottom: in that order, none over another.
+      let path = try requireValue(controller.previewPathBarGeometry, "No path bar")
+      try require(g.details.minY >= g.content.maxY && g.details.maxY < path.actionsMaxY && path.actionsMaxY <= card.height,
+                  "The details are not between the preview and the actions: \(g.details), actions end at \(path.actionsMaxY) of \(card.height)")
+      try require(card.height - g.details.maxY >= 44, "The actions have no room under the details: \(g.details) in \(card)")
       try require(g.content.maxY <= g.details.minY - 11, "Content runs into the details: content \(g.content), details \(g.details)")
       try require(abs(g.textWidth - g.textScrollWidth) <= 1, "Text width drifted from its scroll view (issue 220)")
       try requirePathBar(g.content, card)
@@ -142,7 +146,8 @@ enum LibraryPreviewPaneAppProbe {
     func requireFixedCornerButtons(_ card: NSRect, _ what: String) throws {
       let parts = try requireValue(controller.previewPathBarGeometry, "No path bar").parts
       let buttons = Array(parts.suffix(2))
-      try require(abs(buttons[1].maxX - (card.width - 16)) <= 0.5 && buttons[0].minY <= 16,
+      let margin: CGFloat = card.width <= 400 ? 12 : 18 // the study's path bar padding, narrow and full
+      try require(abs(buttons[1].maxX - (card.width - margin)) <= 0.5 && buttons[0].minY <= 16,
                   "\(what): Change is not anchored to the pane's top-right corner: \(buttons[1]) in \(card)")
       if let cornerButtons {
         try require(buttons == cornerButtons, "\(what): Reveal/Change moved: \(cornerButtons) → \(buttons)")
@@ -155,7 +160,9 @@ enum LibraryPreviewPaneAppProbe {
       let h = try requireValue(controller.previewHeaderGeometry, "No details header")
       try require(h.badge.width > 0 && h.badge.height > 0, "No app + category badge in the details header")
       try require(h.title.maxX <= h.badge.minX - 4, "The details title runs into the badge: \(h.title), \(h.badge)")
-      try require(abs(h.title.midY - h.badge.midY) <= 2, "The badge is not on the title line: \(h.title), \(h.badge)")
+      // Centred beside the two header lines, name and kind, as in the study (kind is 21 pt under the name).
+      let lines = h.title.midY + 10.5
+      try require(abs(h.badge.midY - lines) <= 2, "The badge is not centred beside the name and kind lines: \(h.title), \(h.badge)")
       try require(h.badge.maxY <= h.more.minY && abs(h.badge.maxX - h.more.maxX) <= 6,
                   "The badge is not above Show More at the right: \(h.badge), \(h.more)")
     }
@@ -175,25 +182,30 @@ enum LibraryPreviewPaneAppProbe {
       }
       try require(card.height - p.actionsMaxY <= 16, "Something sits under the action buttons: actions end at \(p.actionsMaxY) of \(card.height)")
     }
-    /// Short content: the standard third, and the content centred in the space above it.
+    /// The preview's fixed stage (the study's), and the picture or text centred in it.
     func requireStandard(_ g: (content: NSRect, details: NSRect, card: NSRect), _ what: String) throws {
       try require(g.details.height >= floor(g.card.height / 3) - 1,
                   "\(what): details took less than the standard third: \(g.details.height) of \(g.card.height)")
       // Round 5: the content area starts under the path bar.
       let bar = try requireValue(controller.previewPathBarGeometry, "No path bar").bar
-      let areaMid = (bar.maxY + 8 + (g.details.minY - 12)) / 2
+      let areaMid = (bar.maxY + g.details.minY) / 2
       try require(abs(g.content.midY - areaMid) <= 2, "\(what): content is not centred above the details: \(g.content)")
     }
-    /// Large content: more room for it, a smaller (about a quarter) details block.
-    func requireLarge(_ g: (content: NSRect, details: NSRect, card: NSRect), _ what: String) throws {
-      try require(g.details.height < floor(g.card.height / 3),
-                  "\(what): details did not give way: \(g.details.height) of \(g.card.height)")
-      try require(g.content.height >= g.card.height * 0.6, "\(what): content did not take the room: \(g.content)")
+    /// The study's fixed inspector: one stage height for every clip (350 pt at full size, 137 in a short window), between the
+    /// path bar and the details, with 13 pt around what it shows.
+    func stage(_ g: (content: NSRect, details: NSRect, card: NSRect)) throws -> NSRect {
+      let bar = try requireValue(controller.previewPathBarGeometry, "No path bar").bar
+      return NSRect(x: 0, y: bar.maxY, width: g.card.width, height: g.details.minY - bar.maxY)
+    }
+    /// Large content fills the stage; the stage itself does not move for it.
+    func requireFilled(_ g: (content: NSRect, details: NSRect, card: NSRect), _ what: String) throws {
+      let s = try stage(g)
+      try require(abs(g.content.height - (s.height - 26)) <= 1, "\(what): content does not fill the stage: \(g.content) in \(s)")
     }
 
     let tallG = try await show(tall)
     try require(tallG.content.height > tallG.content.width * 1.3, "Tall image frame is not tall: \(tallG.content)")
-    try requireLarge(tallG, "Tall image")
+    try requireFilled(tallG, "Tall image")
 
     let wideG = try await show(wide)
     try require(wideG.content.width > wideG.content.height * 2.5, "Wide image frame is not wide: \(wideG.content)")
@@ -207,7 +219,7 @@ enum LibraryPreviewPaneAppProbe {
 
     let longG = try await show(long)
     try require(longG.content.height > shortG.content.height * 3, "Long text did not grow to use the space: \(longG.content)")
-    try requireLarge(longG, "Long text")
+    try requireFilled(longG, "Long text")
 
     try require(centerLineChecked == ["image clip (folder)", "text clip (lock)"],
                 "The path bar centre line was not checked for both kinds: \(centerLineChecked)")
@@ -229,6 +241,33 @@ enum LibraryPreviewPaneAppProbe {
     let shortPath = try requireValue(controller.previewPathBarGeometry, "No path bar").parts[1]
     try require(longPath.width > shortPath.width * 3, "The path label did not follow the path's length: \(longPath) vs \(shortPath)")
     try require(longPath.maxX <= cornerButtons![0].minX - 8, "The long path reaches the buttons: \(longPath), \(cornerButtons!)")
+    _ = try await show(long)
+
+    // The same stage and details whatever the clip is, at both sizes, with nothing over anything.
+    for (size, height) in [(LibraryWindow.minimumContentSize, CGFloat(137)), (NSSize(width: 1340, height: 820), 350)] {
+      window.setContentSize(size)
+      window.contentView?.layoutSubtreeIfNeeded()
+      cornerButtons = nil // they follow the pane's width
+      var first: (NSRect, NSRect)?
+      for (item, what) in [(short, "short"), (wide, "wide"), (tall, "tall"), (long, "long")] {
+        let g = try await show(item), s = try stage(g)
+        try require(abs(s.height - height) <= 0.5, "\(what) at \(Int(size.width)): the stage is \(s.height) pt, the study's is \(height)")
+        if let first {
+          for (a, b) in [(first.0, s), (first.1, g.details)] {
+            try require(abs(a.minY - b.minY) <= 0.5 && abs(a.height - b.height) <= 0.5 && abs(a.width - b.width) <= 0.5,
+                        "\(what) at \(Int(size.width)): the inspector moved: \(a) → \(b)")
+          }
+        } else { first = (s, g.details) }
+        try require(g.content.minY >= s.minY && g.content.maxY <= s.maxY, "\(what): content leaves the stage: \(g.content) in \(s)")
+        let parts = controller.probeInspectorParts ?? []
+        try require(parts.count >= 8, "\(what): inspector parts are missing: \(parts.map(\.name))")
+        for (i, a) in parts.enumerated() { for b in parts.dropFirst(i + 1) {
+          try require(!a.frame.insetBy(dx: 0.5, dy: 0.5).intersects(b.frame.insetBy(dx: 0.5, dy: 0.5)),
+                      "\(what) at \(Int(size.width)): \(a.name) \(a.frame) is over \(b.name) \(b.frame)")
+        } }
+        if item.id == tall.id || item.id == long.id { try requireFilled(g, what) }
+      }
+    }
     _ = try await show(long)
 
     // Gentle hover. `long` was just chosen by "click" (bench select locks it); resting on another
