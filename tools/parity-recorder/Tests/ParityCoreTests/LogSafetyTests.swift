@@ -79,7 +79,8 @@ struct LogSafetyTests {
     defer { try? fm.removeItem(at: root) }
     let stores = ["one", "two"].map { root.appendingPathComponent($0) }
     for store in stores {
-      for path in [store, store.appendingPathComponent("nested/file")] {
+      let alias = URL(fileURLWithPath: "/System/Volumes/Data" + store.path + "/nested/file", isDirectory: false)
+      for path in [store, store.appendingPathComponent("nested/file"), alias] {
         #expect(throws: ParityLog.Failure.self) { try LogDestination(path, excluding: stores) }
       }
     }
