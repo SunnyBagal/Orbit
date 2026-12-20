@@ -1603,9 +1603,12 @@ enum AccessibilityAuditAppProbe {
     let lines = String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
     let reason = child.terminationReason == .exit ? "exit" : "signal"
     let status = child.terminationStatus
-    let ok = reason == "exit" && status == 0 && lines.contains(expected)
     let tag = expected.split(separator: " ").first.map(String.init) ?? expected
-    let line = lines.first { $0.hasPrefix(tag) } ?? "no result line"
+    let tagged = lines.filter { $0.split(separator: " ").first.map(String.init) == tag }
+    let ok = reason == "exit" && status == 0 && tagged == [expected]
+    let line = tagged.count == 1 ? tagged[0] : "result count=\(tagged.count)"
+    // Include the three intentional harness controls, even the silent child.
+    FileHandle.standardError.write(Data("ISOLATED case=\(caseName) stage=run\n".utf8))
     return (ok, "\(reason)=\(status) \(line)")
   }
 
