@@ -25,7 +25,8 @@ enum ProbeArchive {
       try expect(20)
       try expect(0x0800)
       try expect(0) // stored
-      _ = try take(4) // time and date
+      try expect(0) // midnight
+      try expect(33) // 1 January 1980, independent of clip metadata
       var crc = UInt32.max
       for byte in contents {
         crc ^= UInt32(byte)
@@ -49,11 +50,12 @@ enum ProbeArchive {
     for (index, entry) in entries.enumerated() {
       let (name, contents) = entry
       try expect(0x02014B50, 4)
-      _ = try take(2) // creator version
+      try expect(20) // DOS creator, ZIP 2.0
       try header(name, contents)
       try expect(0) // comment length
       try expect(0) // disk
-      _ = try take(6) // attributes
+      try expect(0) // internal attributes
+      try expect(0, 4) // external attributes
       try expect(offsets[index], 4)
       try require(try take(name.utf8.count) == Data(name.utf8), "Wrong ZIP directory name")
     }
@@ -66,5 +68,12 @@ enum ProbeArchive {
     try expect(directory, 4)
     try expect(0)
     try require(cursor == bytes.count, "Trailing ZIP bytes")
+
+    #if ORBIT_GUARDED_PROBE
+    // ClipActions removes its store on return. Retain the checked synthetic bytes in this
+    // probe's private evidence directory for the separate system-reader check.
+    let receipt = FileManager.default.temporaryDirectory.appendingPathComponent("verified-archive.zip")
+    try bytes.write(to: receipt, options: .withoutOverwriting)
+    #endif
   }
 }
