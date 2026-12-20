@@ -110,10 +110,19 @@ class ScriptSafetyTests(unittest.TestCase):
 
     def test_audit_requires_distinct_surface_and_check_pairs(self):
         check = runpy.run_path(str(HERE / "run-app-probes.sh"))["audit_evidence"]
-        rows = [f"RESULT | ShortcutRecording | check {i} | PASS | synthetic\n" for i in range(149)]
+        rows = [f"RESULT | ShortcutRecording | check {i} | PASS | synthetic\n" for i in range(148)]
         summary = "SUMMARY total=149 passed=149 failed=0\n"
-        self.assertTrue(check("".join(rows) + summary))
-        rows[-1] = rows[0]
+        counts = [f"{design}-{mode}=1" for design in ("Classic", "Graphite", "Paper", "Slate", "Harbor", "Frosted", "macOS")
+                  for mode in ("dark", "light")]
+        def audit(values):
+            return "".join(rows) + "RESULT | Designs14x | contrast | PASS | " + " ".join(values) + "\n" + summary
+        self.assertTrue(check(audit(counts)))
+        for bad in (counts[:-1], counts[:-1] + counts[:1], counts[:-1] + ["macOS-light=0"],
+                    counts[:-1] + ["Unknown-light=1"], counts + counts[:1]):
+            self.assertFalse(check(audit(bad)))
+        self.assertFalse(check("".join(rows) + "RESULT | Other | contrast | PASS | synthetic\n" + summary))
+        rows.append("RESULT | Designs14x | contrast | PASS | " + " ".join(counts) + "\n")
+        rows[1] = rows[0]
         self.assertFalse(check("".join(rows) + summary))
 
     def test_each_guarded_child_must_finish_once(self):
