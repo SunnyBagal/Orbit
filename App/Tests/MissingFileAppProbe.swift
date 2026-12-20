@@ -370,21 +370,33 @@ private final class Probe {
       guard let item = model.items.first(where: { $0.id == id }) else { throw MissingFileAppProbe.Failure(description: "No clip") }
       model.selectItem(item)
       guard let button = buttons(in: root).first(where: { $0.look == .copy }) else { throw MissingFileAppProbe.Failure(description: "No Copy button") }
-      button.performClick(nil)
+      // Deliver the actual wired action without NSButtonCell's nested tracking loop.
+      guard button.isEnabled, let action = button.action,
+            button.sendAction(action, to: button.target) else {
+        throw MissingFileAppProbe.Failure(description: "Copy button did not send its action")
+      }
       return button
     }
     let count = reset()
     let copy = try press(goneID)
     try await eventually("The Library said nothing") { model.statusBanner != nil }
     try require(model.statusBanner == .init(message: "File not found. It was moved or deleted.", revealURL: nil, isError: true)
-                  && copy.title == "Copy", "The Library claims it copied: \(String(describing: model.statusBanner)), button \(copy.title)")
+                  && copy.title == "Copy", "The missing-file banner or Copy button was incorrect")
     try requireUntouched(count, "Library Copy button")
     // A copy that worked confirms with the button's own "Copied" flash and raises no toast on top
     // of it (a toast is for notices and failures); wait for that flash, then check the clipboard.
+    let originalChange = model.onChange
+    var sawSuccessBanner = false
+    model.onChange = { [weak model] change in
+      if case .banner = change, model?.statusBanner?.isError == false { sawSuccessBanner = true }
+      originalChange?(change)
+    }
+    defer { model.onChange = originalChange }
     _ = try press(keptID)
     try await eventually("A present file was not copied") { copy.title == "Copied" }
     try require(links() == ["Library kept.txt"], "A present file was not copied from the Library")
-    try require(model.statusBanner?.message != "Copied to clipboard", "A successful Copy raised a toast on top of the flash")
+    try require(!sawSuccessBanner && model.statusBanner?.isError != false
+                  && model.statusBanner?.message != "Copied to clipboard", "A successful Copy raised a toast on top of the flash")
   }
 
   private func buttons(in view: NSView) -> [StudyButton] {
