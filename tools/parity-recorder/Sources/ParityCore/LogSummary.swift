@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// `parity-recorder summarize` (issue 168): the parity log's records grouped into counts that
@@ -41,17 +42,20 @@ public struct LogSummary: Sendable, Equatable {
 
   /// Summarizes the log at `log` and its rotated files (`<name>.1`, `<name>.2`, …).
   public init(log: URL) throws {
-    let files = try Self.logFiles(for: log)
-    guard !files.isEmpty else { throw Failure(reason: "no parity log found") }
-    var lines: [Substring] = []
-    for file in files {
-      guard let data = try? Data(contentsOf: file) else { throw Failure(reason: "a parity log file could not be read") }
-      // Invalid UTF-8 is repaired, so the line holding it counts as malformed rather than
-      // the file being refused.
-      let text = String(decoding: data, as: UTF8.self)
-      lines += text.split(separator: "\n", omittingEmptySubsequences: true)
+    try self.init(log: LogDestination(log, excluding: []))
+  }
+
+  public init(log: LogDestination) throws {
+    let lines: ([Substring], Int) = try Self.withFiles(log) { files in
+      guard !files.isEmpty else { throw Failure(reason: "no parity log found") }
+      var lines: [Substring] = []
+      for file in files {
+        let text = String(decoding: try file.contents(), as: UTF8.self)
+        lines += text.split(separator: "\n", omittingEmptySubsequences: true)
+      }
+      return (lines, files.count)
     }
-    self.init(lines: lines, fileCount: files.count)
+    self.init(lines: lines.0, fileCount: lines.1)
   }
 
   public init(lines: [Substring], fileCount: Int = 1) {
@@ -86,18 +90,23 @@ public struct LogSummary: Sendable, Equatable {
 
   /// The live log and its rotated files that exist, live log first.
   public static func logFiles(for log: URL) throws -> [URL] {
-    let folder = log.deletingLastPathComponent()
-    let base = log.lastPathComponent
-    guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else {
-      throw Failure(reason: "no parity log found")
+    try withFiles(LogDestination(log, excluding: [])) { files in
+      files.map { log.deletingLastPathComponent().appendingPathComponent($0.name) }
     }
-    let rotated = names.compactMap { name -> (Int, String)? in
-      guard name.hasPrefix(base + ".") else { return nil }
-      let suffix = name.dropFirst(base.count + 1)
-      guard !suffix.isEmpty, suffix.allSatisfy(isDigit), let index = Int(suffix) else { return nil }
-      return (index, name)
-    }.sorted { $0.0 < $1.0 }.map(\.1)
-    return ((names.contains(base) ? [base] : []) + rotated).map { folder.appendingPathComponent($0) }
+  }
+
+  /// Validate every descriptor before the first read. Serialize against append and rotation.
+  private static func withFiles<T>(_ log: LogDestination, _ body: ([LogFile]) throws -> T) throws -> T {
+    do {
+      let directory = try LogDirectory(log, create: false)
+      return try directory.locked(LOCK_SH) {
+        let files = try directory.generations().sorted {
+          $0.name.compare($1.name, options: .numeric) == .orderedAscending
+        }
+        return try body(files)
+      }
+    } catch let failure as Failure { throw failure }
+    catch { throw Failure(reason: "the parity log could not be read safely") }
   }
 
   // MARK: Records
