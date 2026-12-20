@@ -3,7 +3,7 @@ import ClipCore
 
 @MainActor
 final class HistoryContextMenu: NSObject, NSMenuDelegate {
-  enum Action: Equatable { case paste(WriteMode), togglePin, preview, delete }
+  enum Action: Equatable { case paste(WriteMode), togglePin, preview, delete, enqueue, shelf(UUID) }
 
   private struct Choice {
     let id: ItemID
@@ -14,7 +14,7 @@ final class HistoryContextMenu: NSObject, NSMenuDelegate {
   var onTracking: ((Bool) -> Void)?
   var onAction: ((ItemID, Action) -> Void)?
 
-  func menu(for id: ItemID, pinned: Bool, plainTextByDefault: Bool = false) -> NSMenu {
+  func menu(for id: ItemID, pinned: Bool, plainTextByDefault: Bool = false, workspace: WorkspaceRecord? = nil) -> NSMenu {
     let menu = NSMenu()
     menu.delegate = self
     let items: [(String, Action)] = [
@@ -26,6 +26,20 @@ final class HistoryContextMenu: NSObject, NSMenuDelegate {
       item.target = self
       item.representedObject = Choice(id: id, action: action)
     }
+    guard let record = workspace else { return menu }
+    let submenu = NSMenu()
+    for shelf in record.shelves {
+      let entry = submenu.addItem(withTitle: shelf.label, action: #selector(choose(_:)), keyEquivalent: "")
+      entry.target = self
+      entry.representedObject = Choice(id: id, action: .shelf(shelf.id))
+      entry.state = shelf.ids.contains(id.rawValue) ? .on : .off
+    }
+    menu.addItem(.separator())
+    menu.addItem(withTitle: "Add to Shelf", action: nil, keyEquivalent: "").submenu = submenu
+    let enqueue = menu.addItem(withTitle: "Add to Queue", action: #selector(choose(_:)), keyEquivalent: "")
+    enqueue.target = self
+    enqueue.representedObject = Choice(id: id, action: .enqueue)
+    enqueue.state = record.queue.contains(id.rawValue) ? .on : .off
     return menu
   }
 

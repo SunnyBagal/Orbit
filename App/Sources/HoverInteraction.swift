@@ -27,6 +27,41 @@ final class HoverInteraction {
   private var activeGeometry: NotchGeometry?
   /// Extra screen area that counts as inside the hover union, such as the open side preview.
   var extraRegion: NSRect?
+  var railRegion: NSRect?
+  private var switchOrigin: NSPoint?
+  private var movementMonitor: Any?
+  private var localMovementMonitor: Any?
+
+  // Shrinking a panel can move the rail away from a stationary click. Ignore the
+  // synthetic exit, then track real motion until the pointer reaches the new panel.
+  func waitForPointerMovement() {
+    cancelTimer()
+    endTransition()
+    guard let geometry = activeGeometry else { return }
+    let origin = pointerLocation()
+    guard !contains(origin, in: geometry) else { return }
+    switchOrigin = origin
+    localMovementMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown]) { [weak self] event in
+      MainActor.assumeIsolated {
+        if let self { self.pointerCrossedBoundary(at: self.pointerLocation()) }
+      }
+      return event
+    }
+    movementMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown]) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        self.pointerCrossedBoundary(at: self.pointerLocation())
+      }
+    }
+  }
+
+  private func endTransition() {
+    if let localMovementMonitor { NSEvent.removeMonitor(localMovementMonitor) }
+    localMovementMonitor = nil
+    if let movementMonitor { NSEvent.removeMonitor(movementMonitor) }
+    movementMonitor = nil
+    switchOrigin = nil
+  }
 
   init(dwell: TimeInterval = 0.2, leaveDelay: TimeInterval = 0.3,
        pointerLocation: @escaping () -> NSPoint = { NSEvent.mouseLocation },
@@ -58,12 +93,34 @@ final class HoverInteraction {
       if let pendingNotch, !pendingNotch.contains(point) { cancelTimer() }
       return
     }
+    if let origin = switchOrigin {
+      if contains(point, in: geometry) {
+        endTransition()
+      } else if abs(point.x - origin.x) < 3 && abs(point.y - origin.y) < 3 {
+        return
+      } else if let railRegion, point.y > origin.y && point.y < railRegion.minY &&
+                  point.x >= min(origin.x, railRegion.minX) && point.x <= max(origin.x, railRegion.maxX) {
+        cancelTimer()
+        return
+      } else {
+        endTransition()
+      }
+    }
     if contains(point, in: geometry) {
       cancelTimer()
     } else if timer == nil {
       schedule(after: leaveDelay) { interaction in
         interaction.cancelTimer()
-        guard !interaction.contains(interaction.pointerLocation(), in: geometry) else { return }
+        let point = interaction.pointerLocation()
+        guard !interaction.contains(point, in: geometry) else { return }
+        // No tracking view owns the air between windows. If the pointer
+        // pauses there, observe its next motion so a lateral exit still closes.
+        if let rail = interaction.railRegion,
+           point.x >= rail.minX, point.x < rail.maxX,
+           point.y >= rail.maxY, point.y < geometry.shellRect.minY {
+          interaction.waitForPointerMovement()
+          return
+        }
         interaction.stop()
         interaction.onLeave()
       }
@@ -71,16 +128,18 @@ final class HoverInteraction {
   }
 
   private func contains(_ point: NSPoint, in geometry: NotchGeometry) -> Bool {
-    geometry.containsHoverPoint(point) || extraRegion?.contains(point) == true
+    geometry.containsHoverPoint(point) || railRegion?.contains(point) == true || extraRegion?.contains(point) == true
   }
 
   func beginHover(in geometry: NotchGeometry) {
     cancelTimer()
+    endTransition()
     activeGeometry = geometry
   }
 
   func stop() {
     cancelTimer()
+    endTransition()
     activeGeometry = nil
   }
 

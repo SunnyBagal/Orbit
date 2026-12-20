@@ -61,17 +61,21 @@ struct NotchGeometry {
 
 /// The text panel's content: the search bar across the top, the list below it.
 struct TextPanelLayout {
-  static let inset: CGFloat = 8
-  static let topInset: CGFloat = 10
+  /// The study's 25 pt page margin outside, and half its 20 pt gutter at the seam.
+  static let inset: CGFloat = 10
+  static let outerInset: CGFloat = 25
+  static let topInset: CGFloat = 14
   /// Clears the shape's bottom corner, so the last row isn't cut by the curve.
-  static let bottomInset: CGFloat = 20
-  static let spacing: CGFloat = 6
+  static let bottomInset: CGFloat = 25
+  static let spacing: CGFloat = 12
+  /// Where both halves' content starts, under the search field and the Images heading.
+  static let contentTop: CGFloat = topInset + SearchBar.height + spacing
 
   let searchBar: NSRect
   let list: NSRect
 
   init(bounds: NSRect) {
-    let width = max(0, bounds.width - 2 * Self.inset)
+    let width = max(0, bounds.width - Self.inset - Self.outerInset)
     searchBar = NSRect(x: bounds.minX + Self.inset, y: bounds.maxY - Self.topInset - SearchBar.height,
                        width: width, height: SearchBar.height)
     let listTop = searchBar.minY - Self.spacing
@@ -268,7 +272,26 @@ final class HistoryCell: NSTableCellView {
   }()
 
   var itemID: ItemID?
+  private let kind = NotchBadge()
+  private let appField = NSTextField(labelWithString: "")
+  var isHeading = false
   private var lazyBadge: PinSlotBadge?
+
+  /// The clip's kind at once from its title, then its app once that has been read.
+  func showOrigin(_ category: LibraryCategory?, app: String?) {
+    if kind.superview == nil, category != nil {
+      addSubview(kind)
+      appField.alignment = .right
+      appField.lineBreakMode = .byTruncatingTail
+      appField.usesSingleLineMode = true
+      addSubview(appField)
+    }
+    kind.isHidden = category == nil
+    kind.category = category
+    appField.isHidden = app == nil
+    if let app { Study.set(appField, app, 12, 400, .study(0xA5A5AC)) }
+    needsLayout = true
+  }
 
   /// VoiceOver's press target for the clip this cell shows now. AppKit's table cell element
   /// resolves its row index again at press time, so a press held across a reload would reach
@@ -317,24 +340,21 @@ final class HistoryCell: NSTableCellView {
   override func layout() {
     super.layout()
     let badgeWidth: CGFloat = (lazyBadge?.isHidden ?? true) ? 0 : PinSlotBadge.badgeSize.width
+    var right = bounds.width - 9
+    kind.frame = NSRect(x: 9, y: ((bounds.height - 29) / 2).rounded(), width: 29, height: 29)
     if let badge = lazyBadge {
       let badgeHeight = PinSlotBadge.badgeSize.height
-      badge.frame = NSRect(
-        x: 14,
-        y: floor((bounds.height - badgeHeight) / 2),
-        width: badgeWidth,
-        height: badgeHeight
-      )
+      badge.frame = NSRect(x: right - badgeWidth, y: floor((bounds.height - badgeHeight) / 2), width: badgeWidth, height: badgeHeight)
+      if badgeWidth > 0 { right -= badgeWidth + 8 }
+    }
+    if appField.superview != nil, !appField.isHidden {
+      let width = min(90, ceil(appField.attributedStringValue.size().width) + 5)
+      Study.place(appField, x: right - width, midY: bounds.midY, width: width)
+      right -= width + 10
     }
     if let field = textField {
-      let fieldX = 14 + badgeWidth + 4
-      let fieldHeight = min(bounds.height, max(16, ceil(field.fittingSize.height)))
-      field.frame = NSRect(
-        x: fieldX,
-        y: floor((bounds.height - fieldHeight) / 2),
-        width: max(0, bounds.width - fieldX - 14),
-        height: fieldHeight
-      )
+      let x: CGFloat = isHeading ? 9 : 48, height = min(bounds.height, max(16, ceil(field.fittingSize.height)))
+      field.frame = NSRect(x: x - 2, y: floor((bounds.height - height) / 2), width: max(0, right - x + 2), height: height)
     }
   }
 }
@@ -534,9 +554,13 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   var onActivate: ((ItemID, NSEvent.ModifierFlags) -> Void)?
   var onHoverItem: ((ItemID?, Bool) -> Void)?
 
+  private let origins: ClipOrigins
+
   init(store: ClipStore) {
     history = HistoryPanelRows(store: store, panel: .text)
+    origins = ClipOrigins(store: store)
     super.init()
+    origins.onResolve = { [weak self] ids in self?.showOrigins(ids) }
     configureTable(table)
     scrollView.documentView = table
     scrollView.setAccessibilityLabel("Text history")
@@ -658,11 +682,20 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     table.layoutSubtreeIfNeeded()
   }
 
+  /// Fills in the kind and app of rows already on screen without reloading them.
+  private func showOrigins(_ ids: [ItemID]) {
+    let ids = Set(ids)
+    table.enumerateAvailableRowViews { rowView, _ in
+      guard let cell = rowView.view(atColumn: 0) as? HistoryCell, let id = cell.itemID, ids.contains(id), let origin = self.origins.origin(id) else { return }
+      cell.showOrigin(origin.category, app: self.slots.badge(for: id) == nil ? origin.app : nil)
+    }
+  }
+
   private func configureTable(_ view: HistoryTableView) {
     let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("title"))
     view.addTableColumn(column)
     view.headerView = nil
-    view.rowHeight = 32
+    view.rowHeight = 43
     view.usesAutomaticRowHeights = false
     view.allowsMultipleSelection = false  // ⌘/⇧-click keep their meaning (review fix 6)
     view.allowsEmptySelection = false
@@ -798,7 +831,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
       field.textColor = NSColor(PanelBackgroundPalette.primary)
       field.wantsLayer = true
       field.shadow = HistoryCell.sharedShadow
-      field.font = .systemFont(ofSize: 13, weight: .medium)
+      field.font = .systemFont(ofSize: 14)
       cell.addSubview(field)
       cell.textField = field
       return cell
@@ -806,7 +839,11 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     cell.itemID = item.id
     cell.bindPressTarget(item.id, owner: self)
     cell.showBadge(item.id.flatMap(slots.badge(for:)))
-    cell.textField?.font = .systemFont(ofSize: 13, weight: item.id == nil ? .semibold : .medium)
+    cell.isHeading = item.id == nil
+    cell.textField?.font = .systemFont(ofSize: 14, weight: item.id == nil ? .semibold : .regular)
+    let origin = item.id.flatMap(origins.origin)
+    cell.showOrigin(item.id == nil ? nil : origin?.category ?? .suggested(byTitle: item.title),
+                    app: item.id.flatMap(slots.badge(for:)) == nil ? origin?.app : nil)
     // One line: collapse CR, LF, and tabs so rows stay fixed-height.
     cell.textField?.stringValue = PanelPresentationHelpers.singleLineRowTitle(item.title)
     cell.needsLayout = true

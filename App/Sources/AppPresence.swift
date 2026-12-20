@@ -30,7 +30,7 @@ final class AppPresence {
   private let isActive: () -> Bool
   private(set) var policy: NSApplication.ActivationPolicy = .accessory
   private var closeObservers: [ObjectIdentifier: NSObjectProtocol] = [:]
-  private var previousApp: NSRunningApplication?
+  private(set) var previousApp: NSRunningApplication?
   /// The app focus was last handed back to. Reopening right after ⌘W can find Orbit still
   /// frontmost (the hand-back is asynchronous); the next close then returns there again.
   private var lastReturnedTo: NSRunningApplication?
