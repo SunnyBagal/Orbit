@@ -23,6 +23,23 @@ public struct RunInfo: Codable, Sendable, Equatable {
   }
 }
 
+/// Keep collecting results after a write error, but never report an incomplete run as passing.
+public struct ResultDelivery {
+  private var ran = false
+  private var failed = false
+
+  public init() {}
+
+  public mutating func record(_ result: CheckResult, write: (CheckResult) throws -> Void) throws {
+    if result.status != .skipped { ran = true }
+    if result.status == .fail { failed = true }
+    do { try write(result) }
+    catch { failed = true; throw error }
+  }
+
+  public var passed: Bool { ran && !failed }
+}
+
 public enum ResultWriter {
   static func encoder() -> JSONEncoder {
     let encoder = JSONEncoder()
