@@ -8,6 +8,7 @@ final class SidebarSectionButton: NSControl {
   var reduceMotionProvider: () -> Bool = { OrbitMotion.reduceMotion }
   private(set) var expanded = true
   var onSetExpanded: ((Bool) -> Void)?
+  var palette: StudyPalette?
   static let animationDuration: TimeInterval = 0.18
 
   init(section: String) {
@@ -43,8 +44,8 @@ final class SidebarSectionButton: NSControl {
   func setExpanded(_ value: Bool, animated: Bool) {
     let changed = expanded != value
     expanded = value
-    label.textColor = LibraryPalette.mutedText
-    chevron.strokeColor = LibraryPalette.mutedText.cgColor
+    Study.set(label, section, 12, 620, palette?.sideDim ?? LibraryPalette.subtleText)
+    chevron.strokeColor = (palette?.muted ?? LibraryPalette.mutedText).cgColor
     let angle = value ? CGFloat.pi / 2 : 0
     let from = chevron.presentation()?.value(forKeyPath: "transform.rotation.z")
     CATransaction.begin()
