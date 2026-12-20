@@ -19,6 +19,7 @@ enum CopyLatencyHelper {
             args[3] == "nudge" || args[3] == "no-nudge" else {
         throw HelperFailure("usage: copy-latency --owner-run <pid> <nudge|no-nudge>")
       }
+      FileHandle.standardError.write(Data("B09 writes synthetic text and PNGs to the live clipboard and may move the pointer. Keep Orbit panels closed.\n".utf8))
       let allowNudge = args[3] == "nudge"
       if allowNudge {
         guard AXIsProcessTrusted(), CGPreflightPostEventAccess() else {

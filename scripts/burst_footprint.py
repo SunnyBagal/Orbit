@@ -1,6 +1,7 @@
 """Measure one owner-run B03 clipboard burst and report shape-only JSON."""
 
 import argparse
+import orbit_work
 import json
 import math
 import re
@@ -128,7 +129,7 @@ def collect(pid, helper, images):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(allow_abbrev=False, description=__doc__)
     parser.add_argument("--owner-run", action="store_true", help="allow overwriting the general pasteboard")
     parser.add_argument("--b1-median-mib", type=float, help="measured loaded-fixture B1 median")
     args = parser.parse_args()
@@ -138,6 +139,8 @@ def main():
         parser.error("--b1-median-mib must be a positive finite number")
 
     try:
+        orbit_work.begin("burst-footprint",
+                         "B03 replaces the live clipboard with synthetic PNGs and leaves the last one. Orbit must already run on a seeded store.")
         budgets = json.loads((ROOT / "bench/budgets.json").read_text(encoding="utf-8"))["budgets"]
         limits = budgets["B3_burst_peak_footprint_mb"]
         workload = ROOT / limits["workload"]
@@ -150,7 +153,9 @@ def main():
             images = sorted(directory.glob("*.png"))
             if len(images) != batch["count"]:
                 raise ValueError("the image generator did not produce the full workload")
-            samples, window = collect(installed_orbit_pid(), helper, images)
+            pid = installed_orbit_pid()
+            orbit_work.require_fixture(pid)
+            samples, window = collect(pid, helper, images)
 
         report = summarize(samples, window["firstCopy"], window["lastCopy"], limits, args.b1_median_mib)
         report["workload"] = {

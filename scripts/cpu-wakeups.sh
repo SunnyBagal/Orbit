@@ -6,9 +6,9 @@
 #
 # Run from the repository root on AC power with both panels closed and terminal
 # Accessibility granted:
-#   scripts/cpu-wakeups.sh --owner-run > /tmp/orbit-b11.json
+#   scripts/cpu-wakeups.sh --owner-run > "$HOME/Projects/orbit-work/orbit-b11.json"
 # Record the installed build SHA separately. Output is shape-only JSON.
 
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 "$HERE/cpu_wakeups.py" "$@"
+exec python3 -B "$HERE/cpu_wakeups.py" "$@"
