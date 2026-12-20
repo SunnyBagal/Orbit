@@ -11,12 +11,58 @@
 #import <errno.h>
 #import <string.h>
 #import <stdlib.h>
+#import <libproc.h>
+#import <spawn.h>
+#import <sys/file.h>
 
 static BOOL ready;
 static atomic_uint orders, refused, opens;
 static NSPasteboard *isolated;
 static IMP namedBoard;
+static void stop(void) __attribute__((noreturn));
 static void stop(void) { _exit(125); }
+
+// The journal is private to one launch. Register before any probe code runs,
+// including a child with a different process group or redirected standard error.
+static int journal(void) {
+    const char *path=getenv("ORBIT_PROCESS_JOURNAL");
+    if (!path) stop();
+    int fd=open(path,O_RDWR|O_APPEND|O_CLOEXEC|O_NOFOLLOW);
+    if (fd<0 || flock(fd,LOCK_EX)) stop();
+    return fd;
+}
+static void registerProcess(pid_t pid) {
+    struct proc_bsdinfo info={0};
+    if (proc_pidinfo(pid,PROC_PIDTBSDINFO,0,&info,sizeof(info))!=sizeof(info)) {
+        if (pid==getpid()) stop();
+        return; // Already exited, or the child will register itself.
+    }
+    if (pid!=getpid() && info.pbi_ppid!=getpid()) return;
+    int fd=journal();
+    char state;
+    if (pread(fd,&state,1,0)!=1 || state!='+' ||
+        dprintf(fd,"P %s %d %llu %llu\n",getenv("ORBIT_GUARD_TOKEN"),pid,
+                (unsigned long long)info.pbi_start_tvsec,(unsigned long long)info.pbi_start_tvusec)<0 ||
+        close(fd)) stop();
+}
+static void denied(const char *route) {
+    int fd=journal();
+    if (dprintf(fd,"D %s %d %s\n",getenv("ORBIT_GUARD_TOKEN"),getpid(),route)<0 || close(fd)) stop();
+    fprintf(stderr,"ORBIT-DENY %s\n",route);
+}
+// Record the child at launch as well as at guard initialization. This covers
+// a parent that returns before its child has even finished loading dyld.
+static int trackedSpawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *actions,
+                        const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
+    pid_t child=0;
+    int result=posix_spawn(&child,path,actions,attr,argv,envp);
+    if (pid) *pid=child;
+    if (!result && ready) registerProcess(child);
+    return result;
+}
+__attribute__((used,section("__DATA,__interpose")))
+static const struct { const void *replacement, *original; } spawnPair =
+    { (const void *)&trackedSpawn, (const void *)&posix_spawn };
 static Method requireMethod(Class cls, SEL sel) {
     Method m = class_getInstanceMethod(cls,sel);
     if (!m) stop();
@@ -28,7 +74,7 @@ static void hook(Class cls, SEL sel, id block) {
 }
 // An unhandled presentation request fails the probe rather than saying the user cancelled.
 static void reject(id receiver, SEL sel, ...) {
-    fprintf(stderr,"guard denied %s\n",sel_getName(sel));
+    denied(sel_getName(sel));
     stop();
 }
 static void prohibit(Class cls, NSArray<NSString *> *names) {
@@ -98,7 +144,7 @@ static NSPasteboard *privateBoard(void) {
     });
     return isolated;
 }
-static BOOL denyURL(id receiver, SEL sel, id url) { opens++; fprintf(stderr,"ORBIT-DENY open\n"); return NO; }
+static BOOL denyURL(id receiver, SEL sel, id url) { opens++; denied("open"); return NO; }
 // Only disposable probe UUID domains may reach the preference service.
 // Record a claim before opening. Children of this probe share the same journal.
 // Never copy values, flush on exit, or override reads, writes or removals.
@@ -192,7 +238,9 @@ static void preferences(void) {
             task.arguments=@[a[0],path,a[2],a[3],a[4]];
             if (![task.arguments[1] isEqual:path]) stop();
         }
-        return ((BOOL(*)(id,SEL,NSError **))start)(task,launch,error);
+        BOOL launched=((BOOL(*)(id,SEL,NSError **))start)(task,launch,error);
+        if (launched) registerProcess(task.processIdentifier);
+        return launched;
     });
 }
 static void install(void) {
@@ -355,6 +403,7 @@ __attribute__((constructor)) static void start(void) {
             || strcmp(info.dli_fname,lib) || access(canary,F_OK)) stop();
         // File is owned and writable by this user but outside the allowed per-probe directory.
         if (open(canary,O_WRONLY) >= 0 || (errno!=EPERM && errno!=EACCES)) stop();
+        registerProcess(getpid());
         installMute();
         install();
         ready=YES;
@@ -402,8 +451,7 @@ int orbit_guard_test(void) {
         if (atomic_load(&refused)!=2) return 18;
         SEL link=@selector(openURL:);
         IMP g=class_getMethodImplementation(NSWorkspace.class,link);
-        if (g!=(IMP)denyURL || ((BOOL(*)(id,SEL,id))g)(tripwire,link,[NSURL URLWithString:@"https://invalid.invalid/"])
-            || atomic_load(&opens)!=1) return 11;
+        if (g!=(IMP)denyURL) return 11; // Exercised in the silent-child negative control.
         if (strcmp(NSFileManager.defaultManager.temporaryDirectory.path.fileSystemRepresentation,
                    [NSString stringWithUTF8String:getenv("TMPDIR")].stringByStandardizingPath.fileSystemRepresentation)) return 14;
         NSURL *scratchFile = [NSFileManager.defaultManager.temporaryDirectory URLByAppendingPathComponent:@"atomic.txt"];
@@ -430,7 +478,7 @@ int orbit_guard_test(void) {
         [safe clearContents];
         if (![safe setString:@"synthetic" forType:NSPasteboardTypeString]) return 13;
         [safe releaseGlobally];
-        puts("PASS window refused; URL denied; general write isolated");
+        puts("PASS window refused; URL hook installed; general write isolated");
         return 0;
     }
 }
