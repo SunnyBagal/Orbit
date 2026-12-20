@@ -376,6 +376,7 @@ enum DeletePathsAppProbe {
       let rig = try Rig(folder, suite, sender, clearOnQuit: false)
       try await rig.libraryDelete("v")
       let answer = try await rig.quit(), d = try disk(folder)
+      try need(answer == "later" && d == Disk(rows: 1, gone: 0, kept: 1, flag: 0), "when-allowed " + d.text)
       return "answer=\(answer) whenAllowed[\(d.text)]"
     // A batch is already pending and a second delete waits behind a running write.
     case ("second-delete-queued-quit", "quit"):
