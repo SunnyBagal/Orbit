@@ -247,6 +247,10 @@ enum PanelBackgroundAppProbe {
           .filter { $0.backgroundColor.map { $0.alpha > 0 } ?? false || $0 is CAGradientLayer || ($0.name ?? "").contains("scrim") }
       }
       try require(backings().isEmpty, "\(style.rawValue): a selected row draws a backing besides its selection: \(backings().map { $0.name ?? "?" })")
+      // Selected, the row's own layer stays clear, and the selection holds nothing visible of its own.
+      let held = row.layer?.sublayers?.first { $0.name == "row-selection" }?.sublayers ?? []
+      try require((row.layer?.backgroundColor?.alpha ?? 0) == 0 && !held.contains { !$0.isHidden && $0.opacity > 0 },
+                  "\(style.rawValue): a selected row draws a fill or scrim outside its selection")
       let again = draw(false)
       try require(backings().isEmpty, "\(style.rawValue): a deselected row keeps a backing")
       try require((row.layer?.backgroundColor?.alpha ?? 0) == 0, "\(style.rawValue): a deselected row keeps a fill of its own")
