@@ -145,6 +145,8 @@ enum LibraryThemeLayoutAppProbe {
     guard let window = library.activeWindow, let table = library.probeController?.probeFeedTable,
           let index = library.probeRow(of: selected.id), let other = model.items.first(where: { $0.id != selected.id }),
           let otherIndex = library.probeRow(of: other.id) else { throw Failure(description: "\(design.displayName): no rows to draw") }
+    /// Every device pixel of the selection's top band (4 pt in, clear of all labels) and of both end
+    /// columns at mid-height, leaving out only a 1.25 pt Increase Contrast outline if one is drawn.
     func samples(_ row: Int) throws -> [[UInt8]] {
       window.displayIfNeeded()
       guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false), let layout = library.probeRowLayout(row), let layer = cell.layer else {
@@ -156,16 +158,13 @@ enum LibraryThemeLayoutAppProbe {
       context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
       layer.render(in: context)
       let data = context.data!.assumingMemoryBound(to: UInt8.self)
-      let s = layout.selection
-      // Both ends at mid-height (clear of the checkbox, the tile and the time), and 4 pt inside the top and
-      // bottom edges away from the corners: clear of every label, whichever way the cell is flipped.
-      let mid = Int(s.midY)
-      let points = [(s.minX + 1, mid), (s.minX + 2, mid), (s.minX + 4, mid), (s.maxX - 4, mid), (s.maxX - 2, mid), (s.maxX - 1, mid)]
-        + [4, Int(s.height) - 4].flatMap { y in [s.minX + 10, s.midX, s.maxX - 10].map { ($0, y) } }
-      return points.map { x, y -> [UInt8] in
-        let o = ((h - 1 - (y * scale + 1)) * w + Int(x) * scale + 1) * 4
-        return [data[o], data[o + 1], data[o + 2], data[o + 3]]
-      }
+      let s = layout.selection, inset = Int(ceil(layout.outlineWidth * CGFloat(scale)))
+      let left = Int(s.minX) * scale + inset, right = Int(s.maxX) * scale - inset, mid = Int(s.midY) * scale
+      func px(_ x: Int, _ y: Int) -> [UInt8] { let o = ((h - 1 - y) * w + x) * 4; return [data[o], data[o + 1], data[o + 2], data[o + 3]] }
+      let ends = (left..<(left + 6 * scale)).map { px($0, mid) } + ((right - 6 * scale)..<right).map { px($0, mid) }
+      let corner = 10 * scale // the corners are rounded: the band starts past them
+      let band = [4 * scale, Int(s.height - 4) * scale].flatMap { y in ((left + corner)..<(right - corner)).map { px($0, y) } }
+      return ends + band
     }
     let lit = try samples(index)
     try require(Set(lit.map { $0.map(Int.init) }).count == 1, "\(design.displayName): the selected row's fill is uneven or has a strip: \(lit)")
@@ -177,10 +176,13 @@ enum LibraryThemeLayoutAppProbe {
     try require(reused == plain, "\(design.displayName): a deselected row keeps some of its selection")
     // Every unselected row's highlight is clear, with no border: a strip shared by all of them shows here.
     for row in 0..<table.numberOfRows where row != (library.probeRow(of: other.id) ?? -1) {
-      guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) else { continue }
-      for highlight in cell.subviews.compactMap({ $0 as? RowSelectionView }) where highlight.state != .hovered {
+      guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) else { throw Failure(description: "\(design.displayName): row \(row) has no cell") }
+      let highlights = cell.subviews.compactMap { $0 as? RowSelectionView }
+      try require(highlights.count == 1, "\(design.displayName): row \(row) has \(highlights.count) highlights")
+      for highlight in highlights where highlight.state != .hovered {
         let fill = highlight.layer?.backgroundColor?.alpha ?? 0
-        try require(fill == 0 && highlight.layer?.borderWidth == 0, "\(design.displayName): unselected row \(row) draws a highlight")
+        let residue = (highlight.layer?.sublayers ?? []).filter { !$0.isHidden && $0.opacity > 0 }
+        try require(fill == 0 && highlight.layer?.borderWidth == 0 && residue.isEmpty, "\(design.displayName): unselected row \(row) draws a highlight")
       }
     }
     model.selectItem(selected)
