@@ -44,6 +44,10 @@ final class DropToNotchController {
   private let log = Logger(subsystem: "com.sunnybagal.orbit", category: "drop")
 
   private var eventMonitor: Any?
+  var shelfDestination: (() -> (Shelf, ShakeLevel)?)?
+  var onShelfDrop: ((ItemID, UUID) -> Void)?
+  private var shake = ShelfShake()
+  private var shelf: Shelf?
   private var lastDragChangeCount: Int
   private var stateMachine = DropStateMachine()
   private var activeScreen: ScreenTarget?
@@ -197,6 +201,20 @@ final class DropToNotchController {
       return
     }
 
+    if shelf != nil { return }
+    if cardPanel == nil, dragConfirmedByChangeCount, let (target, level) = shelfDestination?(),
+       shake.moved(point, at: ProcessInfo.processInfo.systemUptime, level: level) {
+      shelf = target
+      showCardPanel(in: geometry, kind: DropKind.classify(types: dragAdvertisedTypes()))
+      if let cardPanel {
+        let size = cardPanel.frame.size, bounds = geometry.screenFrame.insetBy(dx: 8, dy: 8)
+        let x = min(max(bounds.minX, point.x - size.width / 2), bounds.maxX - size.width)
+        let y = min(max(bounds.minY, point.y - size.height / 2), bounds.maxY - size.height)
+        cardPanel.setFrameOrigin(NSPoint(x: x, y: y))
+      }
+      return
+    }
+
     if cardPanel != nil {
       if !DropToNotchGeometry.activeCardZone(in: geometry).contains(point) {
         if dragConfirmedByChangeCount {
@@ -233,6 +251,12 @@ final class DropToNotchController {
     } else {
       cancel()
     }
+  }
+
+  func handleShelfDrop(snapshot: any PasteboardSnapshot, target: Shelf) -> Bool {
+    guard acceptingDrops, !isIngestingDrop, !isTerminalState else { return false }
+    shelf = target
+    return handleDrop(snapshot: snapshot)
   }
 
   /// Accepts a drop snapshot (only called after an actual drop) and ingests off the main thread.
@@ -300,6 +324,12 @@ final class DropToNotchController {
   }
 
   private func updateActiveScreen(_ screen: ScreenTarget) {
+    if shelf != nil {
+      tearDownCardPanel()
+      transition(.near)
+      shelf = nil
+    }
+    shake = ShelfShake()
     let notchChanged = activeScreen?.hasPhysicalNotch != screen.hasPhysicalNotch
     activeScreen = screen
     if notchChanged {
@@ -336,6 +366,8 @@ final class DropToNotchController {
       context.duration = 0
       panel.animator().alphaValue = 1
     }
+    panel.cardView.shelfName = shelf?.name
+    panel.cardView.newShelfGroup = shelf.flatMap { known in OrbitWorkspace.shared.data.shelves.contains { $0.id == known.id } ? nil : known.group }
     panel.cardView.apply(state: stateMachine.state, animated: false)
     panel.orderFrontRegardless()
   }
@@ -389,6 +421,7 @@ final class DropToNotchController {
 
     switch outcome {
     case .saved(let id, let kind):
+      if let shelf { onShelfDrop?(id, shelf.id) }
       onSaved?(id, kind)
       scheduleDismiss(after: savedDismissDuration, generation: targetGeneration)
     case .rejected:
@@ -401,6 +434,8 @@ final class DropToNotchController {
     let previousState = stateMachine.state
     generation &+= 1
     isDragActive = false
+    shelf = nil
+    shake = ShelfShake()
     isIngestingDrop = false
     dragConfirmedByChangeCount = false
     activeScreen = nil
