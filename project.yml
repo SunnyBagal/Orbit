@@ -37,6 +37,7 @@ targets:
         CFBundleShortVersionString: "0.0.1"
         CFBundleVersion: "1"
         LSUIElement: true
+        NSCalendarsFullAccessUsageDescription: "Show your selected day’s events in Orbit when you connect Calendar."
         LSMinimumSystemVersion: "15.0"
         NSHumanReadableCopyright: "Copyright © 2026 Sunny Bagal. MIT License."
         OrbitSupportsRetentionCheck: true
