@@ -1,0 +1,243 @@
+import AppKit
+import ClipCore
+
+@MainActor
+final class OrbitWorkspace {
+  static let shared = OrbitWorkspace()
+  private let key = "OrbitWorkspace.v1"
+  private var defaults: UserDefaults?
+  private(set) var data = WorkspaceRecord()
+  private var sources: [UUID: NSRunningApplication] = [:]
+  private var pruning: Task<Void, Never>?
+  private var readers: [UUID: Task<Void, Never>] = [:]
+  private var observers: [UUID: DispatchSourceFileSystemObject] = [:]
+  private var statusURLs: [UUID: URL] = [:]
+  /// The last queue edit by hand, for Undo: the list before it and the list it made. In memory only.
+  private var queueEdit: (before: [String], after: [String])?
+  var canUndoQueue: Bool { queueEdit != nil }
+  var onChange: ((Bool) -> Void)?
+  var onLibraryChange: ((Bool) -> Void)?
+  var open: ((WorkspaceTool) -> Void)?
+  var openClipboard: (() -> Void)?
+  var openLibrary: (() -> Void)?
+  var copyNext: (() -> Void)?
+  var pasteNext: (() -> Void)?
+  var floatShelf: ((Shelf, NSPoint) -> Void)?
+  /// The notch shelf's Copy and Save, for the clips it names.
+  var copyClips: (([ItemID]) -> Void)?
+  var saveClips: (([ItemID]) -> Void)?
+
+  func connect(defaults: UserDefaults) {
+    self.defaults = defaults
+    if let bytes = defaults.data(forKey: key),
+       let saved = try? JSONDecoder().decode(WorkspaceRecord.self, from: bytes) {
+      data = saved
+      stopAll()
+    }
+    NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(terminated(_:)),
+      name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+  }
+
+  /// Retention and history clears can remove clips without a single-item delete callback.
+  func reconcile(_ store: ClipStore) {
+    pruning?.cancel()
+    let ids = Set(data.queue + data.shelves.flatMap(\.ids) + (queueEdit?.before ?? []))
+    guard !ids.isEmpty else { return }
+    pruning = Task { [weak self] in
+      let missing = await Task.detached(priority: .utility) { (try? store.missingClips(ids)) ?? [] }.value
+      guard !Task.isCancelled, !missing.isEmpty else { return }
+      self?.forget(missing)
+    }
+  }
+
+  /// A clip left the history for good, so it leaves the shelves, the queue and the queue's Undo.
+  func forget(_ ids: Set<String>) {
+    queueEdit?.before.removeAll { ids.contains($0) }
+    queueEdit?.after.removeAll { ids.contains($0) }
+    update { $0.forget(ids) }
+  }
+
+  /// Every queue edit made by hand can be taken back once.
+  func editQueue(_ edit: (inout [String]) -> Void) {
+    let before = data.queue
+    var after = before
+    edit(&after)
+    guard after != before else { return }
+    queueEdit = (before, after)
+    update { $0.queue = after }
+  }
+
+  /// Takes back the edit, not everything since: clips pasted meanwhile stay out, and clips queued
+  /// meanwhile stay in, at the end.
+  func undoQueueEdit() {
+    guard let queueEdit else { return }
+    self.queueEdit = nil
+    let left = Set(queueEdit.after).subtracting(data.queue), known = Set(queueEdit.before)
+    let added = data.queue.filter { !known.contains($0) && !queueEdit.after.contains($0) }
+    update { $0.queue = queueEdit.before.filter { !left.contains($0) } + added }
+  }
+
+  func update(activity: Bool = false, _ edit: (inout WorkspaceRecord) -> Void) {
+    edit(&data)
+    if let defaults, let bytes = try? JSONEncoder().encode(data) { defaults.set(bytes, forKey: key) }
+    onChange?(activity)
+    onLibraryChange?(activity)
+  }
+
+  /// A name no shelf of the collection has yet: "Shelf 4".
+  func freshShelfName(in group: String) -> String {
+    let taken = Set(data.shelves.filter { $0.group == group }.map(\.name))
+    var n = data.shelves.count + 1
+    while taken.contains("Shelf \(n)") { n += 1 }
+    return "Shelf \(n)"
+  }
+
+  func editShelf(_ existing: Shelf? = nil, adding clip: String? = nil, in collection: String? = nil, newCollection: Bool = false) {
+    let group = existing?.group ?? collection ?? data.current?.group ?? "Personal"
+    let tint = existing?.tint ?? (existing != nil ? .blue : ShelfTint.allCases[data.shelves.count % ShelfTint.allCases.count])
+    var draft = ShelfDraft(name: existing?.name ?? "", group: newCollection ? "" : group, tint: tint, asGrid: existing?.asGrid ?? false, shake: data.shake)
+    if newCollection { draft.name = "Inbox" }
+    let kind: ShelfSheet.Kind = existing != nil ? .edit : newCollection ? .collection : .create
+    guard let result = ShelfSheet.ask(kind, draft, groups: data.groups, canDelete: data.shelves.count > 1, taken: { [data] draft in
+      draft.name.isEmpty || draft.group.isEmpty
+        || data.shelves.contains { $0.id != existing?.id && $0.name == draft.name && $0.group == draft.group }
+        || (kind == .collection && data.groups.contains { $0.caseInsensitiveCompare(draft.group) == .orderedSame })
+    }) else { return }
+    switch result {
+    case .delete:
+      guard let existing, data.shelves.count > 1 else { return }
+      update { record in
+        record.shelves.removeAll { $0.id == existing.id }
+        record.selected = record.shelves.first { $0.group == existing.group }?.id
+      }
+    case .save(let next):
+      update { record in
+        let id = existing?.id ?? UUID()
+        if !record.shelves.contains(where: { $0.id == id }) { record.shelves.append(Shelf(id: id, group: next.group, name: next.name)) }
+        if let i = record.shelves.firstIndex(where: { $0.id == id }) {
+          record.shelves[i].name = next.name
+          record.shelves[i].group = next.group
+          record.shelves[i].tint = next.tint
+          record.shelves[i].asGrid = next.asGrid
+        }
+        record.shake = next.shake
+        record.selected = id
+        if let clip { record.add(clip, to: id) }
+      }
+    }
+  }
+
+  func start(_ app: NSRunningApplication, agent: String?, status: URL? = nil) {
+    guard !app.isTerminated, let title = app.localizedName, let bundle = app.bundleIdentifier else { return }
+    let now = Date()
+    let session = WatchSession(app: title, bundle: bundle, agent: agent, started: now, resumed: now)
+    sources[session.id] = app
+    update(activity: true) {
+      $0.sessions.insert(session, at: 0)
+      if let last = $0.sessions.lastIndex(where: { $0.finished != nil }), $0.sessions.count > 100 {
+        $0.sessions.remove(at: last)
+      }
+    }
+    if let status { readStatus(status, for: session.id) }
+  }
+
+  // Watch the parent for atomic replacement and the selected file for in-place
+  // writes. Only read the selected status file. No directory enumeration.
+  private var fileObservers: [UUID: DispatchSourceFileSystemObject] = [:]
+
+  private func observe(_ url: URL, id: UUID) -> DispatchSourceFileSystemObject? {
+    let fd = Darwin.open(url.path, O_EVTONLY | O_CLOEXEC)
+    guard fd >= 0 else { return nil }
+    let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd,
+      eventMask: [.write, .extend, .rename, .delete, .revoke], queue: .main)
+    source.setCancelHandler { Darwin.close(fd) }
+    source.setEventHandler { [weak self] in
+      MainActor.assumeIsolated { self?.scheduleRead(id) }
+    }
+    source.resume()
+    return source
+  }
+
+  private func readStatus(_ url: URL, for id: UUID) {
+    statusURLs[id] = url
+    observers[id] = observe(url.deletingLastPathComponent(), id: id)
+    scheduleRead(id)
+  }
+
+  private var needsRead: Set<UUID> = []
+
+  private func scheduleRead(_ id: UUID) {
+    if readers[id] != nil { needsRead.insert(id); return }
+    guard let url = statusURLs[id], readers[id] == nil,
+          data.sessions.contains(where: { $0.id == id && $0.finished == nil && $0.state != .paused }) else { return }
+    readers[id] = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(80))
+      guard let self, !Task.isCancelled else { return }
+      self.needsRead.remove(id)
+      self.fileObservers.removeValue(forKey: id)?.cancel()
+      self.fileObservers[id] = self.observe(url, id: id)
+      let signal = await Task.detached(priority: .utility) { WatchSignal.read(url) }.value
+      guard !Task.isCancelled else { return }
+      self.readers[id] = nil
+      if self.needsRead.remove(id) != nil { self.scheduleRead(id) }
+      guard let session = self.data.sessions.first(where: { $0.id == id && $0.finished == nil && $0.state != .paused }) else { return }
+      guard session.signalUnavailable != (signal == nil) || session.percent != signal?.progress ||
+              session.state != (signal?.state ?? .running) else { return }
+      self.update(activity: true) { record in
+        guard let i = record.sessions.firstIndex(where: { $0.id == id }) else { return }
+        record.sessions[i].signalUnavailable = signal == nil
+        record.sessions[i].percent = signal?.progress
+        if signal != nil { record.sessions[i].lastSignal = Date() }
+        record.sessions[i].change(to: signal?.state ?? .running, at: Date())
+      }
+      if self.data.sessions.contains(where: { $0.id == id && $0.finished != nil }) { self.endObservation(id) }
+    }
+  }
+
+  private func endObservation(_ id: UUID) {
+    readers.removeValue(forKey: id)?.cancel()
+    observers.removeValue(forKey: id)?.cancel()
+    fileObservers.removeValue(forKey: id)?.cancel()
+    needsRead.remove(id)
+    statusURLs[id] = nil
+    sources[id] = nil
+  }
+
+  func change(_ id: UUID, to state: WatchSession.State) {
+    guard let i = data.sessions.firstIndex(where: { $0.id == id && $0.finished == nil }) else { return }
+    update(activity: true) { $0.sessions[i].change(to: state, at: Date()) }
+    if data.sessions[i].finished != nil { endObservation(id) }
+    else if state == .running { scheduleRead(id) }
+  }
+
+  func stopAll() {
+    for session in data.sessions where session.finished == nil {
+      change(session.id, to: .stopped)
+    }
+  }
+
+  func returnToSource(_ id: UUID) {
+    sources[id]?.activate(options: [])
+  }
+
+  @objc private func terminated(_ notification: Notification) {
+    guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+    for (id, source) in sources where source == app { change(id, to: .ended) }
+  }
+}
+
+struct WatchSignal: Decodable, Equatable {
+  let state: WatchSession.State
+  let progress: Int?
+
+  static func read(_ url: URL) -> Self? {
+    guard url.isFileURL, (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+          let file = try? FileHandle(forReadingFrom: url) else { return nil }
+    defer { try? file.close() }
+    guard let bytes = try? file.read(upToCount: 4097), bytes.count <= 4096,
+          let signal = try? JSONDecoder().decode(Self.self, from: bytes),
+          (0...100).contains(signal.progress ?? 0),
+          [.running, .attention, .success, .failure, .stopped].contains(signal.state) else { return nil }
+    return signal
+  }
+}
