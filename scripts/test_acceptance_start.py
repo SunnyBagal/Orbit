@@ -25,7 +25,7 @@ echo "build output"
 cat > "$work/build/bin/orbit-acceptance" <<'STUB'
 #!/bin/bash
 printf '%s\n' "$@"
-echo '{}' > "$2/run.json"
+echo '{}' > "$3/run.json"
 exit "${DRIVER_EXIT:-0}"
 STUB
 chmod 700 "$work/build/bin/orbit-acceptance"
@@ -83,8 +83,8 @@ class AcceptanceStartTests(unittest.TestCase):
         [work] = self.root.iterdir()
         results = work / "results"
         arguments = run.stdout.splitlines()
-        self.assertEqual(arguments[:3], ["--out", str(results), "--revision"])
-        self.assertEqual(arguments[4:], options)
+        self.assertEqual(arguments[:4], ["--owner-run", "--out", str(results), "--revision"])
+        self.assertEqual(arguments[5:], options)
         self.assertEqual(sorted(path.name for path in results.iterdir()), ["build.log", "run.json"])
         self.assertEqual([path.name for path in work.iterdir()], ["results"])
         self.assertEqual((work.stat().st_mode & 0o777, results.stat().st_mode & 0o777), (0o700, 0o700))

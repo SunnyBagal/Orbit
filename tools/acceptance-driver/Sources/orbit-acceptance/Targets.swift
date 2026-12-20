@@ -174,7 +174,7 @@ final class Targets {
     case .terminal:
       guard let binary = Bundle.main.executablePath else { throw DriverError("driver path unknown") }
       try? FileManager.default.removeItem(at: scratch.appendingPathComponent("stop"))
-      let command = ["exec", quotedForShell(binary), "--terminal-receiver", quotedForShell(scratch.path)]
+      let command = ["exec", quotedForShell(binary), "--owner-run", "--terminal-receiver", quotedForShell(scratch.path)]
         .joined(separator: " ")
       let reference = try apple(target, """
         set scratchTab to do script \(quotedForAppleScript(command))
