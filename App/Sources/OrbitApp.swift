@@ -964,7 +964,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       } else {
         NSSound.beep()
         if let geometry = self.screenUnderPointer.map({ NotchGeometry(screen: $0) }) {
-          self.accessibilityHint.show(message: outcome.didWrite ? "Copied only. Queue unchanged." : "Cannot use this clip. Queue unchanged.", in: geometry)
+          if let notice = outcome.notice { self.accessibilityHint.show(notice, in: geometry) } // missing files, said as such
+          else { self.accessibilityHint.show(message: outcome.didWrite ? "Copied only. Queue unchanged." : "Cannot use this clip. Queue unchanged.", in: geometry) }
         }
       }
     }
@@ -1019,10 +1020,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     guard let store else { return }
     let images = settings.resolvedImageExportDirectory, texts = settings.resolvedSecureTextExportDirectory
     Task {
-      let saved = await Task.detached(priority: .userInitiated) { try? ClipBundle.save(ids, from: store, images: images, texts: texts) }.value
-      // Orbit's own names are fine to say. A file clip keeps its own name, which is the clip's content.
-      let named = saved.flatMap { $0.lastPathComponent.hasPrefix("Orbit-") ? $0.lastPathComponent : nil }
-      tell(saved == nil ? "Couldn’t save. Some clips or files may be gone." : named.map { "Saved " + $0 } ?? "Saved a copy")
+      let (saved, files) = await Task.detached(priority: .userInitiated) { () -> (URL?, Bool) in
+        let files = ClipBundle.present(ids, in: store).contains { ClipForm($0) == .file }
+        return ((try? ClipBundle.save(ids, from: store, images: images, texts: texts)), files)
+      }.value
+      // A name Orbit made is fine to say. A saved file keeps its own name, which is the clip's content.
+      tell(saved == nil ? "Couldn’t save. Some clips or files may be gone." : files ? "Saved a copy" : "Saved " + saved!.lastPathComponent)
     }
   }
 
