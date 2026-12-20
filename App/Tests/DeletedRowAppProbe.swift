@@ -200,12 +200,23 @@ enum DeletedRowAppProbe {
     if args.isEmpty {
       var failures = 0
       let cases = ["component-text", "component-image", "component-failed", "component-image-failed", "component-hover", "library", "chord", "context", "panel-failed"]
+      var completed = Set<String>()
       for name in cases {
         let p = Process(); p.executableURL = URL(fileURLWithPath: CommandLine.arguments[0]); p.arguments = [name]
-        try! p.run(); p.waitUntilExit(); if p.terminationStatus != 0 { failures += 1 }
+        let output = Pipe()
+        p.standardOutput = output
+        try! p.run()
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        p.waitUntilExit()
+        print(text, terminator: "")
+        let results = text.split(separator: "\n").filter { $0.hasPrefix("PASS case=") }.map(String.init)
+        if p.terminationReason != .exit || p.terminationStatus != 0
+          || results != ["PASS case=\(name) stage=run"] || !completed.insert(name).inserted {
+          failures += 1
+        }
       }
       print("COMPLETE cases=\(cases.count) passed=\(cases.count - failures) failed=\(failures)")
-      if failures != 0 { exit(1) }
+      if failures != 0 || completed != Set(cases) { exit(1) }
       return
     }
     let sender = DeletedRowApplication.shared as! DeletedRowApplication
@@ -214,6 +225,7 @@ enum DeletedRowAppProbe {
       let name = args[0]
       if name.hasPrefix("component") { try await component(name.contains("image"), name.contains("failed"), hovering: name == "component-hover") }
       else { try await panel(name, name == "panel-failed", sender) }
+      print("PASS case=\(name) stage=run")
       fflush(stdout); orbitProbeFinished(); _exit(0)
     } catch let e as DeletedRowFailure { print("FAIL \(args[0]) \(e.stage)") }
       catch { print("FAIL \(args[0]) category=\(type(of: error))") }
