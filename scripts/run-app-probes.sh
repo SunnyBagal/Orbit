@@ -112,6 +112,9 @@ def build(root, probes, lib):
         call=("try " if match[2] else "")+("await " if match[1] else "")+name+".main()"
         cases.append('    case "'+name+'": '+call)
     put(src/"ProbeEntry.swift",'''import AppKit
+#if !ORBIT_GUARDED_PROBE
+#error("The probe host must disable live trackpad taps")
+#endif
 @_silgen_name("orbit_requested_window_level")
 private func readRequestedLevel(_ window: UnsafeRawPointer) -> Int
 
@@ -162,7 +165,8 @@ let package = Package(name:"OrbitProbeHost",platforms:[.macOS(.v15)],dependencie
 ],targets:[.executableTarget(name:"OrbitProbeHost",dependencies:[
   .product(name:"ClipCore",package:"ClipCore"),.product(name:"ClipCoreTestSupport",package:"ClipCore"),
   .product(name:"KeyboardShortcuts",package:"KeyboardShortcuts")
-],path:"Sources",sources:%s,linkerSettings:[.unsafeFlags(["-Xlinker",%s])])])
+],path:"Sources",sources:%s,swiftSettings:[.define("ORBIT_GUARDED_PROBE")],
+    linkerSettings:[.unsafeFlags(["-Xlinker",%s])])])
 '''%(json.dumps(str(clip)),pin[1],json.dumps(names),json.dumps(str(lib))))
     # Seed from local read-only SwiftPM mirrors and require the exact locked versions.
     repos=USER/"Library/Caches/org.swift.swiftpm/repositories"
