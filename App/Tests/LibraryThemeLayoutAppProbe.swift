@@ -161,13 +161,20 @@ enum LibraryThemeLayoutAppProbe {
       let s = layout.selection, inset = Int(ceil(layout.outlineWidth * CGFloat(scale)))
       let left = Int(s.minX) * scale + inset, right = Int(s.maxX) * scale - inset, mid = Int(s.midY) * scale
       func px(_ x: Int, _ y: Int) -> [UInt8] { let o = ((h - 1 - y) * w + x) * 4; return [data[o], data[o + 1], data[o + 2], data[o + 3]] }
-      let ends = (left..<(left + 6 * scale)).map { px($0, mid) } + ((right - 6 * scale)..<right).map { px($0, mid) }
-      let corner = 10 * scale // the corners are rounded: the band starts past them
+      // Both straight edges, their full height between the rounded corners, 4 pt in from each side.
+      let round = Int(ceil(LibraryTokens.radii.row)) + 1 // past the design's own rounded corners
+      let straight = (round * scale)..<(Int(s.height) - round) * scale
+      let ends = straight.flatMap { y in (left..<(left + 4 * scale)).map { px($0, y) } + ((right - 4 * scale)..<right).map { px($0, y) } }
+        + (left..<(left + 6 * scale)).map { px($0, mid) }
+      let corner = max(10, round) * scale // the corners are rounded: the band starts past them
       let band = [4 * scale, Int(s.height - 4) * scale].flatMap { y in ((left + corner)..<(right - corner)).map { px($0, y) } }
       return ends + band
     }
     let lit = try samples(index)
-    try require(Set(lit.map { $0.map(Int.init) }).count == 1, "\(design.displayName): the selected row's fill is uneven or has a strip: \(lit)")
+    let counts = Dictionary(lit.map { $0.map(Int.init) }.map { ($0, 1) }, uniquingKeysWith: +)
+    // Even to within 4 of 255 per channel: an edge's antialiasing, never a strip of another colour.
+    let even = lit.allSatisfy { p in zip(p, lit[0]).allSatisfy { abs(Int($0) - Int($1)) <= 4 } }
+    try require(even, "\(design.displayName): the selected row's fill is uneven or has a strip: \(counts.sorted { $0.value > $1.value }.prefix(4)) first odd at \(lit.firstIndex { $0 != lit[0] } ?? -1) of \(lit.count)")
     let unselected = try samples(otherIndex)
     try require(lit[0] != unselected[0], "\(design.displayName): the selected row draws no fill")
     model.selectItem(other)
@@ -179,10 +186,13 @@ enum LibraryThemeLayoutAppProbe {
       guard let cell = table.view(atColumn: 0, row: row, makeIfNecessary: true) else { throw Failure(description: "\(design.displayName): row \(row) has no cell") }
       let highlights = cell.subviews.compactMap { $0 as? RowSelectionView }
       try require(highlights.count == 1, "\(design.displayName): row \(row) has \(highlights.count) highlights")
-      for highlight in highlights where highlight.state != .hovered {
+      for highlight in highlights {
+        // Hovered or not, an unselected row has no outline and nothing inside its highlight; only a
+        // hovered one may have a fill.
         let fill = highlight.layer?.backgroundColor?.alpha ?? 0
         let residue = (highlight.layer?.sublayers ?? []).filter { !$0.isHidden && $0.opacity > 0 }
-        try require(fill == 0 && highlight.layer?.borderWidth == 0 && residue.isEmpty, "\(design.displayName): unselected row \(row) draws a highlight")
+        try require((fill == 0 || highlight.state == .hovered) && highlight.layer?.borderWidth == 0 && residue.isEmpty,
+                    "\(design.displayName): unselected row \(row) draws a highlight")
       }
     }
     model.selectItem(selected)
