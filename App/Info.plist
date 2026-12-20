@@ -26,6 +26,8 @@
 	<string>15.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Show your selected day’s events in Orbit when you connect Calendar.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 Sunny Bagal. MIT License.</string>
 	<key>OrbitSupportsRetentionCheck</key>
