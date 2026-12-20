@@ -92,6 +92,10 @@ def build(root, probes, lib):
         # Keep free helpers file-local as in the old one-module-per-probe build.
         if f.parent.name=="Tests":
             text=re.sub(r"(?m)^func ", "private func ", text)
+            # Only these files need to mark a final _exit which bypasses the host return.
+            if f.stem in {"LibraryUndoDeleteAppProbe","DeletedRowAppProbe",
+                          "DeletePathsAppProbe","QuitRepairedClearNoticeAppProbe"}:
+                text+='\n@_silgen_name("orbit_guard_complete") private func orbitProbeFinished()\n'
         require(f.name not in names,"duplicate source "+f.name)
         put(src/f.name,text)
         names.append(f.name)
@@ -126,7 +130,7 @@ private func readRequestedLevel(_ window: UnsafeRawPointer) -> Int
 @_silgen_name("orbit_muted_beep_count") func orbitMutedBeepCount() -> UInt32
 @_silgen_name("orbit_muted_sound_count") func orbitMutedSoundCount() -> UInt32
 @_silgen_name("orbit_guard_enter") private func enterGuard()
-@_silgen_name("orbit_guard_complete") func orbitProbeFinished()
+@_silgen_name("orbit_guard_complete") private func completeHost()
 @main enum ProbeEntry {
   @MainActor static func main() async throws {
     enterGuard()
@@ -134,7 +138,7 @@ private func readRequestedLevel(_ window: UnsafeRawPointer) -> Int
 '''+"\n".join(cases)+'''
     default: exit(125)
     }
-    orbitProbeFinished()
+    completeHost()
   }
 }
 ''')
@@ -176,7 +180,7 @@ let package = Package(name:"OrbitProbeHost",platforms:[.macOS(.v15)],dependencie
     require(str(lib) in sp.check_output(["otool","-L",exe],text=True,env=environment(work)),"guard not linked")
     return exe
 
-def audit_evidence(directory,text,token,parent):
+def audit_evidence(text):
     # A successful exit alone cannot distinguish an incomplete audit or a silent child.
     summaries=re.findall(r"^SUMMARY total=(\d+) passed=(\d+) failed=0$",text,re.M)
     rows=[line for line in text.splitlines() if line.startswith("RESULT | ")]
@@ -184,19 +188,48 @@ def audit_evidence(directory,text,token,parent):
         or any(" | PASS | " not in line for line in rows)
         or sum(line.startswith("RESULT | ShortcutRecording | ") for line in rows)<6):
         return False
-    # 3 harness controls, 3 last-row, 6 other off-main and 8 view-method cases.
-    logs=list((directory/"home").glob("sound-*.log"))
-    if len(logs)<21 or not any(f.name=="sound-%d.log"%parent for f in logs):
-        return False
-    for f in logs:
-        if f.is_symlink() or not re.fullmatch(r"sound-[1-9][0-9]*\.log",f.name):
-            return False
-        pid=int(f.stem[6:])
-        lines=f.read_text().splitlines()
-        if ("ORBIT-MUTE ready pid=%d"%pid not in lines or
-            "ORBIT-ENTER %s %d isolated=%d"%(token,pid,pid!=parent) not in lines):
-            return False
     return True
+
+# Audit: 3 harness controls, 3 last-row, 6 off-main and 8 view-method cases.
+# DeletePaths includes the two clipboard providers as well as 49 stages.
+CHILD_COUNTS={"AccessibilityAuditAppProbe":20, "DeletePathsAppProbe":51,
+              "DeletedRowAppProbe":9, "QuitFailureNoticeAppProbe":15,
+              "QuitRepairedClearNoticeAppProbe":27, "GuardTest":6,
+              "PanelBackgroundAppProbe":0}
+
+def child_error(directory,name,token,parent):
+    # Reconcile launches (including grandchildren) with independent per-PID
+    # evidence. A missing log must never shrink the set we check.
+    records=(directory/"processes.log").read_text().splitlines()
+    launched={int(line.split()[2]) for line in records if line.startswith("P "+token+" ")}
+    home=directory/"home"
+    children=set()
+    audit=name=="AccessibilityAuditAppProbe"
+    for f in home.glob("sound-*.log"):
+        if f.is_symlink() or not f.is_file() or not re.fullmatch(r"sound-[1-9][0-9]*\.log",f.name):
+            return "invalid guard sidecar"
+        pid=int(f.stem[6:])
+        if pid==parent: continue
+        children.add(pid)
+        proof=[line for line in f.read_text().splitlines()
+               if line.startswith(("ORBIT-MUTE ready","ORBIT-ENTER","ORBIT-COMPLETE"))]
+        expected=["ORBIT-MUTE ready pid=%d"%pid, "ORBIT-ENTER %s %d isolated=%d"%(token,pid,audit)]
+        if not audit:  # Isolated audit children use the parent's checked result lines.
+            expected.append("ORBIT-COMPLETE %s %d"%(token,pid))
+        if proof!=expected:
+            return "guarded child stopped before its end or invalid completion: %d"%pid
+    if name=="PanelBackgroundAppProbe":
+        # The sole system utility is outside the guard. Its parent checks both
+        # normal termination and the live change to the private suite.
+        defaults=re.findall(r"^ORBIT-DEFAULTS ([1-9][0-9]*)$",
+                            (home/("sound-%d.log"%parent)).read_text(),re.M)
+        if len(defaults)!=1 or launched-{parent}!=set(map(int,defaults)):
+            return "missing external defaults proof"
+    elif launched!=children|{parent}:
+        return "missing or unregistered guard evidence"
+    if name in CHILD_COUNTS and len(children)!=CHILD_COUNTS[name]:
+        return "unexpected guarded child count"
+    return None
 
 # Match only recognized test domains with a fresh UUID. Python, the Objective-C
 # guard and the sandbox use the same grammar. Fixed names never use this path.
@@ -245,6 +278,8 @@ def live_identity(pid):
     if size<=0:
         try: os.kill(pid,0)
         except ProcessLookupError: return None
+        except PermissionError as exc:
+            raise RuntimeError("PID %d is inaccessible, possibly reused; refusing cleanup"%pid) from exc
     require(size==layout.size,"cannot verify process identity, refusing cleanup")
     fields=layout.unpack(buf.raw)
     require(fields[3]==pid,"unexpected process identity")
@@ -331,11 +366,12 @@ def completion_error(directory,name,text,token,parent):
     own=directory/"home"/("sound-%d.log"%parent)
     if not own.is_file() or own.is_symlink():
         return "missing parent guard evidence"
-    lines=[line for line in own.read_text().splitlines() if line.startswith("ORBIT-COMPLETE")]
+    lines=[line for line in own.read_text().splitlines()
+           if line.startswith(("ORBIT-MUTE ready","ORBIT-ENTER","ORBIT-COMPLETE"))]
     output=[line for line in text.splitlines() if line.startswith("ORBIT-COMPLETE")]
-    if lines!=[expected] or output!=[expected]:
+    if lines!=["ORBIT-MUTE ready pid=%d"%parent,"ORBIT-ENTER %s %d isolated=0"%(token,parent),expected] or output!=[expected]:
         return "stopped before its end or invalid parent completion"
-    if name=="AccessibilityAuditAppProbe" and not audit_evidence(directory,text,token,parent):
+    if name=="AccessibilityAuditAppProbe" and not audit_evidence(text):
         return "incomplete accessibility checks or missing guarded child evidence"
     if name=="LibraryUndoDeleteAppProbe":
         # The sole parent using _exit, after flushing both of its final checks.
@@ -344,7 +380,7 @@ def completion_error(directory,name,text,token,parent):
             return "missing undo boundary evidence"
     elif "ORBIT-END %d "%parent not in text:
         return "missing guard exit marker"
-    return None
+    return child_error(directory,name,token,parent)
 
 def execute(exe, name, lib, digest, testing=False):
     verify(SOURCE,SOURCE_HASH)
@@ -413,6 +449,11 @@ def self_test(lib,digest):
 #import <stdio.h>
 #import <stdlib.h>
 extern void orbit_guard_enter(void);
+extern void orbit_guard_complete(void);
+static int checkedChild(int rc) {
+    if (!rc) orbit_guard_complete();
+    return rc;
+}
 static NSUserDefaults *testSuite(NSString *label) {
     NSString *token=[NSString stringWithUTF8String:getenv("ORBIT_TEST_UUID")];
     NSUserDefaults *d=[[NSUserDefaults alloc] initWithSuiteName:
@@ -429,6 +470,8 @@ static BOOL sees(NSUserDefaults *d, NSString *key) {
 }
 static int childCheck(NSString *stage) {
     orbit_guard_enter();
+    if ([stage isEqual:@"early"]) _exit(0);
+    if ([stage isEqual:@"good"]) return 0;
     if ([stage isEqual:@"remove"]) {
         NSUserDefaults *d=testSuite(@"clear");
         if (![d boolForKey:@"seed"]) return 31;
@@ -442,6 +485,7 @@ static int childCheck(NSString *stage) {
     if ([stage isEqual:@"abrupt"]) {
         NSUserDefaults *d=testSuite(@"exit");
         [d setBool:YES forKey:@"last"];
+        orbit_guard_complete();
         _exit(0); // No synchronize, delay, atexit or destructor.
     }
     if ([stage isEqual:@"reopen"]) return [testSuite(@"exit") boolForKey:@"last"] ? 0 : 34;
@@ -481,12 +525,22 @@ static int checkSuites(void) {
     return cleared && abrupt && shared ? 0 : 37;
 }
 
-extern void orbit_guard_complete(void);
 extern int orbit_negative_control(const char *);
 extern int orbit_test_input(const void *const *,size_t);
 static int negative(const char *mode) {
     orbit_guard_enter();
     if (!strcmp(mode,"early")) exit(0);
+    if (!strcmp(mode,"child") || !strcmp(mode,"sibling") || !strcmp(mode,"after")) {
+        BOOL after=!strcmp(mode,"after");
+        if (after) {
+            puts("PASS parent"); fflush(stdout);
+            orbit_guard_complete();
+        }
+        if (!strcmp(mode,"sibling") && !check(@"good",nil)) return 84;
+        if (!check(@"early",nil)) return 85;
+        if (!after) orbit_guard_complete();
+        return 0;
+    }
     if (!strcmp(mode,"key")) {
         const void *bindings[] = {
             CGEventPost, CGEventPostToPid, CGEventPostToPSN, CGEventTapPostEvent,
@@ -530,17 +584,17 @@ int main(int argc, char **argv) {
         }
         return orbit_negative_control(argv[2]);
     }
-    const char *probe=getenv("ORBIT_CURRENT_PROBE");
-    if (probe && !strncmp(probe,"Negative-",9)) {
-        @autoreleasepool { return negative(probe+9); }
-    }
     if (argc==3 && !strcmp(argv[1],"--suite-check")) {
-        @autoreleasepool { return childCheck([NSString stringWithUTF8String:argv[2]]); }
+        @autoreleasepool { return checkedChild(childCheck([NSString stringWithUTF8String:argv[2]])); }
+    }
+    const char *probe=getenv("ORBIT_CURRENT_PROBE");
+    if (argc==1 && probe && !strncmp(probe,"Negative-",9)) {
+        @autoreleasepool { return negative(probe+9); }
     }
 #ifdef ORBIT_V2_TEST
     if (argc==2 && !strcmp(argv[1],"--read-private-defaults")) {
         extern int orbit_preferences_child(void);
-        return orbit_preferences_child();
+        return checkedChild(orbit_preferences_child());
     }
 #endif
     const void *bindings[] = {NSBeep,AudioServicesPlayAlertSound,AudioServicesPlaySystemSound,
@@ -580,6 +634,8 @@ int main(int argc, char **argv) {
     for stage in ("remove","absent","abrupt","reopen","overlap"):
         require("SUITE "+stage+" PASS exit=0" in log,"missing suite evidence: "+stage)
     for mode,reason in [
+        ("child","guarded child stopped"), ("sibling","guarded child stopped"),
+        ("after","guarded child stopped"),
         ("early","stopped before its end"), ("unset","unset-window-value"),
         ("orphan","surviving child"), ("key","external-input"),
         ("silent","guard denied open"), ("find","private-find"), ("drag","private-drag")
@@ -589,6 +645,13 @@ int main(int argc, char **argv) {
         evidence=run/name/"failure.txt"
         require(rc==125 and evidence.is_file() and reason in evidence.read_text(),
                 "negative control failed for "+mode+" (exit "+str(rc)+")")
+        if mode in ("child","sibling","after"):
+            output=(run/name/"output.log").read_text()
+            require(len(list((run/name/"home").glob("sound-*.log")))==(3 if mode=="sibling" else 2) and
+                    "SUITE early PASS exit=0" in output and
+                    (mode!="sibling" or "SUITE good PASS exit=0" in output) and
+                    (mode!="after" or "PASS parent" in output.split("SUITE early")[0]),
+                    "invalid child control: "+mode)
         print("PASS refused",mode,reason,flush=True)
     print("PASS private standard, named reopen, removal, abrupt exit and concurrent two-way exchange",flush=True)
     print("PASS sound (17 requests, 4 beeps, 0 audible calls, 1 inert negative control)",flush=True)
