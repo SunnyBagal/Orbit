@@ -57,7 +57,25 @@ final class SlowSource: NSObject, NSPasteboardItemDataProvider {
   @MainActor static func run(_ name: String) {
     let board = NSPasteboard(name: NSPasteboard.Name(name)), item = NSPasteboardItem(), source = SlowSource()
     item.setDataProvider(source, forTypes: [.string]); board.clearContents(); board.writeObjects([item])
-    print("ready"); fflush(stdout); RunLoop.main.run(until: Date(timeIntervalSinceNow: 12)); withExtendedLifetime(source) {}; _exit(0)
+    let finished = Flag()
+    DispatchQueue.global().async {
+      if FileHandle.standardInput.readData(ofLength: 1) == Data([1]) { finished.set() }
+    }
+    print("ready"); fflush(stdout)
+    let deadline = Date(timeIntervalSinceNow: 12)
+    while !finished.value && Date() < deadline {
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+    }
+    withExtendedLifetime(source) {}
+    guard finished.value else { _exit(1) }
+    orbitProbeFinished()
+    _exit(0)
+  }
+
+  static func finish(_ source: Process, _ stop: Pipe) throws {
+    try stop.fileHandleForWriting.write(contentsOf: Data([1]))
+    source.waitUntilExit()
+    try need(source.terminationReason == .exit && source.terminationStatus == 0, "source-finish")
   }
 }
 
@@ -307,7 +325,10 @@ enum DeletePathsAppProbe {
       let rig = try Rig(folder, suite, sender, clearOnQuit: false); try await Task.sleep(for: .milliseconds(300))
       let source = Process(), pipe = Pipe(); source.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
       source.arguments = ["source", rig.board.name.rawValue]; source.standardOutput = pipe; source.standardError = FileHandle.nullDevice
-      try source.run(); defer { source.terminate() }
+      let stop = Pipe()
+      source.standardInput = stop
+      try source.run()
+      defer { if source.isRunning { source.terminate(); source.waitUntilExit() } }
       try need(!pipe.fileHandleForReading.availableData.isEmpty, "source")
       // `submit` is where every clipboard capture enters; the poll timer is not started in a probe.
       rig.capture.submit(PolledCapture(changeCount: rig.board.changeCount, context: CaptureContext(frontmostAppBundleID: nil, now: Date())))
@@ -315,7 +336,8 @@ enum DeletePathsAppProbe {
       try rig.panelDelete("v"); try await Task.sleep(for: .milliseconds(300))
       let idle = Flag(); rig.capture.workQueue.async { idle.set() }; try await Task.sleep(for: .milliseconds(20))
       try need(!idle.value, "stimulus-missing: the capture is not in flight")
-      let answer = try await rig.quit(), d = try disk(folder); source.terminate()
+      let answer = try await rig.quit(), d = try disk(folder)
+      try SlowSource.finish(source, stop)
       return "captureInFlight=true answer=\(answer) whenAllowed[\(d.text)]"
     // Control: left alone, the same slow copy is stored and the delete lands.
     case ("slow-copy-delete-wait", "delete"):
@@ -323,14 +345,19 @@ enum DeletePathsAppProbe {
       let rig = try Rig(folder, suite, sender, clearOnQuit: false)
       let source = Process(), pipe = Pipe(); source.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
       source.arguments = ["source", rig.board.name.rawValue]; source.standardOutput = pipe; source.standardError = FileHandle.nullDevice
-      try source.run(); defer { source.terminate() }
+      let stop = Pipe()
+      source.standardInput = stop
+      try source.run()
+      defer { if source.isRunning { source.terminate(); source.waitUntilExit() } }
       try need(!pipe.fileHandleForReading.availableData.isEmpty, "source")
       let began = Date()
       rig.capture.submit(PolledCapture(changeCount: rig.board.changeCount, context: CaptureContext(frontmostAppBundleID: nil, now: Date())))
       try await Task.sleep(for: .milliseconds(200)); try rig.panelDelete("v")
       try await until(6, "late-delete") { try find(rig.store, "v") == nil }
       let waited = Int(Date().timeIntervalSince(began) * 10)
-      try need(try find(rig.store, "m") != nil && waited >= 12, "slow-copy-not-stored"); return "copyStored=true deleted=true afterTenths=\(waited)"
+      try need(try find(rig.store, "m") != nil && waited >= 12, "slow-copy-not-stored")
+      try SlowSource.finish(source, stop)
+      return "copyStored=true deleted=true afterTenths=\(waited)"
     // Controls: with nothing else on the queue the same pause is enough, and quit waits for the batch.
     case ("idle-panel-delete-quit", "quit"), ("library-delete-pause-quit", "quit"):
       try seed(folder, "kv")
@@ -427,7 +454,7 @@ enum DeletePathsAppProbe {
     sender.setActivationPolicy(.prohibited); LibraryWindow.benchOffscreen = true
     do {
       let note = try await run(a[0], a[1], a[2], URL(fileURLWithPath: a[3]), sender)
-      print("ok \(a[0]) \(a[1]) \(note)"); fflush(stdout); _exit(0)
+      print("ok \(a[0]) \(a[1]) \(note)"); fflush(stdout); orbitProbeFinished(); _exit(0)
     } catch let e as Bad { print("FAIL \(a[0]) \(a[1]) \(e.stage)") } catch { print("FAIL \(a[0]) \(a[1]) unexpected-\(type(of: error))") }
     fflush(stdout); _exit(1)
   }

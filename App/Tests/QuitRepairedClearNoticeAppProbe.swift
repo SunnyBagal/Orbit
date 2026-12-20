@@ -49,7 +49,7 @@ enum QuitRepairedClearNoticeAppProbe {
       guard let sender = RepairedNoticeApplication.shared as? RepairedNoticeApplication else { throw Failure(category: "sender") }
       sender.setActivationPolicy(.prohibited); LibraryWindow.benchOffscreen = true
       try await run(args[0], args[1], args[2], URL(fileURLWithPath: args[3]), sender)
-      fflush(stdout); _exit(0)
+      fflush(stdout); orbitProbeFinished(); _exit(0)
     } catch let e as Failure { print("FAIL category=\(e.category)") }
     catch { print("FAIL category=unexpected-\(type(of: error))") }
     fflush(stdout); _exit(1)

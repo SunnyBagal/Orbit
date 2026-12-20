@@ -214,7 +214,7 @@ enum DeletedRowAppProbe {
       let name = args[0]
       if name.hasPrefix("component") { try await component(name.contains("image"), name.contains("failed"), hovering: name == "component-hover") }
       else { try await panel(name, name == "panel-failed", sender) }
-      fflush(stdout); _exit(0)
+      fflush(stdout); orbitProbeFinished(); _exit(0)
     } catch let e as DeletedRowFailure { print("FAIL \(args[0]) \(e.stage)") }
       catch { print("FAIL \(args[0]) category=\(type(of: error))") }
     fflush(stdout); _exit(1)
