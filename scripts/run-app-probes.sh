@@ -11,7 +11,7 @@ TOOLS = Path(__file__).resolve().parent
 USER = Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
 BASE = USER / "Projects/orbit-work/builds"
 SOURCE = TOOLS / "codex/orbit-probe-offscreen-v2.m"
-SOURCE_HASH = "a74221fdd57ef44f487c5f0c9fd95c1a7827ab5378737117a6c7dba3cb6a266d"
+SOURCE_HASH = "79862c2bae33dc5029ec04607aed4d48b447beefc1596472aa9d36496928d0d3"
 MUTE = TOOLS / "codex/orbit-probe-mute.m"
 MUTE_HASH = "b1183ee480eef1c78049bc3af8b19d7127c9ab82f31e29a90cc498d3e5178161"
 SOUND_FRAMEWORKS = ["-framework","AppKit","-framework","AudioToolbox","-framework","ApplicationServices","-framework","AVFAudio"]
@@ -115,6 +115,7 @@ private func readRequestedLevel(_ window: UnsafeRawPointer) -> Int
 @_silgen_name("orbit_muted_beep_count") func orbitMutedBeepCount() -> UInt32
 @_silgen_name("orbit_muted_sound_count") func orbitMutedSoundCount() -> UInt32
 @_silgen_name("orbit_guard_enter") private func enterGuard()
+@_silgen_name("orbit_guard_complete") func orbitProbeFinished()
 @main enum ProbeEntry {
   @MainActor static func main() async throws {
     enterGuard()
@@ -122,6 +123,7 @@ private func readRequestedLevel(_ window: UnsafeRawPointer) -> Int
 '''+"\n".join(cases)+'''
     default: exit(125)
     }
+    orbitProbeFinished()
   }
 }
 ''')
@@ -252,6 +254,25 @@ def cleanup(directory,pid):
             require(not os.path.lexists(path),"preference cleanup failed for "+name)
 
 
+def completion_error(directory,name,text,token,parent):
+    expected="ORBIT-COMPLETE %s %d"%(token,parent)
+    own=directory/"home"/("sound-%d.log"%parent)
+    if not own.is_file() or own.is_symlink():
+        return "missing parent guard evidence"
+    lines=[line for line in own.read_text().splitlines() if line.startswith("ORBIT-COMPLETE")]
+    if lines!=[expected] or text.splitlines().count(expected)!=1:
+        return "stopped before its end or invalid parent completion"
+    if name=="AccessibilityAuditAppProbe" and not audit_evidence(directory,text,token,parent):
+        return "incomplete accessibility checks or missing guarded child evidence"
+    if name=="LibraryUndoDeleteAppProbe":
+        # The sole parent using _exit, after flushing both of its final checks.
+        if (text.splitlines().count("PASS quit-and-kill-right-after-undo")!=1 or
+            len(re.findall(r"^Library undo delete: .*immediate kill/quit boundaries passed\.$",text,re.M))!=1):
+            return "missing undo boundary evidence"
+    elif "ORBIT-END %d "%parent not in text:
+        return "missing guard exit marker"
+    return None
+
 def execute(exe, name, lib, digest, testing=False):
     verify(SOURCE,SOURCE_HASH)
     verify(MUTE,MUTE_HASH)
@@ -288,12 +309,11 @@ def execute(exe, name, lib, digest, testing=False):
     text=log.read_text(errors="replace")
     require("ORBIT-GUARD %s %d\n"%(token,proc.pid) in text,"guard not confirmed for "+name)
     require("ORBIT-MUTE ready pid=%d\n"%proc.pid in text,"mute not confirmed for "+name)
-    if rc==0 and name=="AccessibilityAuditAppProbe" and not audit_evidence(directory,text,token,proc.pid):
-        print("FAIL incomplete accessibility checks or missing guarded child evidence",file=sys.stderr)
-        return 125
-    # This probe deliberately ends with _exit(0) after flushing its checks. Constructors still ran.
-    if rc==0 and name!="LibraryUndoDeleteAppProbe":
-        require("ORBIT-END %d "%proc.pid in text,"missing guard exit marker for "+name)
+    if rc==0:
+        failure=completion_error(directory,name,text,token,proc.pid)
+        if failure:
+            print("FAIL",name,failure,file=sys.stderr)
+            return 125
     if not testing and ("ORBIT-DENY open" in text or "guard denied " in text):
         return 125
     return 128-rc if rc<0 else rc
@@ -396,6 +416,8 @@ int main(int argc, char **argv) {
     extern int orbit_guard_test(void);
     if (!rc) rc=orbit_guard_test();
     if (!rc) { @autoreleasepool { rc=checkSuites(); } }
+    extern void orbit_guard_complete(void);
+    if (!rc) orbit_guard_complete();
 #endif
     return rc;
 }

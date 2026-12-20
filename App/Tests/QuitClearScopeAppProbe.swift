@@ -121,6 +121,6 @@ enum QuitClearScopeAppProbe {
     await check("benchAsked", first: true, changes: [true], bench: true, expect: .seed, attempts: 0)
     await check("benchNeverAsked", first: nil, changes: [true], bench: true, expect: .seed, attempts: 0)
     print("COMPLETE scenarios=\(passed + failed) passed=\(passed) failed=\(failed)")
-    exit(failed == 0 ? 0 : 1)
+    if failed != 0 { exit(1) }
   }
 }

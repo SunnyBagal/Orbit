@@ -36,7 +36,7 @@ enum BugSweepRegressionAppProbe {
     }
     let visibleWindows = NSApp.windows.filter(\.isVisible).count
     print("BugSweep app regressions: passed=\(passed) total=\(checks.count) visibleWindows=\(visibleWindows)")
-    exit(passed == checks.count && visibleWindows == 0 ? 0 : 1)
+    if passed != checks.count || visibleWindows != 0 { exit(1) }
   }
 
   static func require(_ condition: Bool) throws {

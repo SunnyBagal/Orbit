@@ -446,6 +446,7 @@ enum DeletePathsAppProbe {
       if ok { passed += 1 } else { failed += 1 }
       try? FileManager.default.removeItem(at: folder)
     }
-    print("COMPLETE cases=\(passed + failed) passed=\(passed) failed=\(failed)"); exit(failed == 0 ? 0 : 1)
+    print("COMPLETE cases=\(passed + failed) passed=\(passed) failed=\(failed)")
+    if failed != 0 { exit(1) }
   }
 }

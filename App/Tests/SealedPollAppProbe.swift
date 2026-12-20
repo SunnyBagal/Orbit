@@ -115,7 +115,6 @@ enum SealedPollAppProbe {
     do {
       try await verify()
       print("PASS SealedPollAppProbe: 4 copies made while the capture queue was held are all saved, in order, once; the sealed queue is bounded")
-      exit(EXIT_SUCCESS)
     } catch {
       print("FAIL SealedPollAppProbe: \(error)")
       exit(EXIT_FAILURE)
