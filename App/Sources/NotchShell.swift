@@ -1,16 +1,17 @@
 import AppKit
 import QuartzCore
 
-/// The shape the panels live in, black unless another background is picked: it hangs from the top edge of the screen like the notch
-/// itself, flares outward where it meets that edge, and rounds off at the bottom.
+/// The shape the panels live in: it hangs from the top edge of the screen like the notch itself,
+/// with a small concave curve where it leaves that edge and wide round corners at the bottom.
 ///
-/// Both curves are one cubic, fitted to the owner's reference recording (traced points are
-/// within 0.6 pt, 0.8 pt beside the bezel): the bottom corner spans 48.6 pt and the flare 37.8 pt, with the control points
-/// two thirds of the way to the corner, slightly softer than a 41 pt and a 31 pt circle.
+/// Both curves are quarter circles, as in the approved Classic study: 19 pt where the shape meets
+/// the menu bar and 38 pt below. The handle is the usual cubic stand-in for a circle.
 struct NotchOutline: Equatable {
-  static let cornerExtent: CGFloat = 48.6
-  static let flareExtent: CGFloat = 37.8
-  private static let handle: CGFloat = 2.0 / 3
+  static let cornerExtent: CGFloat = 38
+  static let flareExtent: CGFloat = 19
+  /// The shape at rest, around the hardware notch.
+  static let restingCorner: CGFloat = 12
+  private static let handle: CGFloat = 0.5523
 
   /// The straight-sided part, flares excluded. Its top edge is the screen's.
   var body: CGRect
@@ -25,7 +26,7 @@ struct NotchOutline: Equatable {
   static func closed(_ geometry: NotchGeometry, hasNotch: Bool) -> NotchOutline {
     var body = geometry.notchRect
     if !hasNotch { body = CGRect(x: body.minX, y: body.maxY, width: body.width, height: 0) }
-    return NotchOutline(body: body, corner: hasNotch ? 10 : 0, flare: 0)
+    return NotchOutline(body: body, corner: hasNotch ? restingCorner : 0, flare: 0)
   }
 
   func offsetBy(dx: CGFloat, dy: CGFloat) -> NotchOutline {
@@ -59,38 +60,33 @@ struct NotchOutline: Equatable {
   }
 }
 
-/// The shape's springs, timed from the same recording: opening peaks about 0.37 s in, 1.5 % past
-/// its size; closing takes about 0.35 s and never bounces.
-struct NotchMotion {
-  let stiffness: CGFloat
-  let damping: CGFloat
-
-  static let open = NotchMotion(stiffness: 200, damping: 22.7)
-  static let close = NotchMotion(stiffness: 290, damping: 34)
-  /// How long content fades, and how long it waits for the shape to make room.
-  static let contentFadeIn: CFTimeInterval = 0.22
-  static let contentDelay: CFTimeInterval = 0.07
+/// The study's motion: the shape travels fast, settles softly a hair past its size, and turns
+/// round from wherever it is when the destination changes mid-flight.
+enum NotchMotion {
+  static let duration: CFTimeInterval = 0.265
+  static let cornerDuration: CFTimeInterval = 0.2
+  nonisolated(unsafe) static let timing = CAMediaTimingFunction(controlPoints: 0.21, 0.93, 0.27, 1.02)
+  /// New content sharpens into place while the shape is still moving.
+  static let contentFadeIn: CFTimeInterval = 0.23
   static let contentFadeOut: CFTimeInterval = 0.10
+  static let contentRise: CGFloat = 5
+  static let contentScale: CGFloat = 0.985
+  static let contentBlur: CGFloat = 4
 
-  func apply(to spring: CASpringAnimation) {
-    spring.mass = 1
-    spring.stiffness = stiffness
-    spring.damping = damping
-    spring.duration = min(spring.settlingDuration, 0.8)
-  }
-
-  /// Sets `layer.path`, springing from what is on screen now (or from `start`).
+  /// Sets a path, moving from what is on screen now (or from `start`).
   @MainActor
-  func move(_ layer: CAShapeLayer, to path: CGPath, from start: CGPath? = nil) {
-    let spring = CASpringAnimation(keyPath: "path")
-    spring.fromValue = start ?? layer.presentation()?.path ?? layer.path
-    spring.toValue = path
-    apply(to: spring)
+  static func move(_ layer: CALayer, _ key: String = "path", to path: CGPath, from start: CGPath? = nil) {
+    let shown = (layer.presentation() ?? layer).value(forKey: key)
+    let move = CABasicAnimation(keyPath: key)
+    move.fromValue = start ?? shown
+    move.toValue = path
+    move.duration = duration
+    move.timingFunction = timing
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer.path = path
+    layer.setValue(path, forKey: key)
     CATransaction.commit()
-    layer.add(spring, forKey: "notch-path")
+    layer.add(move, forKey: "notch-path")
   }
 }
 
@@ -98,14 +94,21 @@ struct NotchMotion {
 /// and the bottom corners. The panels stay separate 440 pt windows on top of it. It never takes
 /// focus, lets clicks through wherever it is clear (`ignoresMouseEvents` must stay unset for that:
 /// assigning even `false` makes a window take clicks on its transparent parts), owns no bitmap (one shape layer), and is on screen only while Orbit is open or closing.
+/// The window is as large as the largest destination and never changes size, so moving between
+/// destinations is one shape changing, not a window being replaced.
 @MainActor
 final class NotchShell {
-  /// Room for the spring to overshoot.
-  private static let overshoot: CGFloat = 24
+  /// Room for the curves and for the small overshoot.
+  private static let margin: CGFloat = 43
+  private static let largest = NSSize(width: 1080, height: 760)
 
   private let shape = CAShapeLayer()
   private let strip = HoverTrackingView()
   private var window: OrbitPanel?
+  /// The soft shadow has a window of its own that takes no clicks: drawn in the shape's window, its
+  /// faint pixels would catch clicks meant for what is behind Orbit.
+  private var shadowWindow: OrbitPanel?
+  private let shadow = CALayer()
   private var geometry: NotchGeometry?
   private var hasNotch = true
   var fill = NSColor.black {
@@ -122,11 +125,47 @@ final class NotchShell {
   var shellWindow: NSWindow? { window }
 
   static func frame(for geometry: NotchGeometry) -> NSRect {
-    let body = geometry.shellRect
-    let side = NotchOutline.flareExtent + overshoot
+    let body = geometry.shellRect, width = max(largest.width, body.width) + 2 * margin
+    let height = max(min(largest.height, geometry.screenFrame.height - 8), body.height + margin)
     // Whole points: AppKit rounds a window's frame, which would shift the shape off the panels.
-    return NSRect(x: body.minX - side, y: body.minY - overshoot,
-                  width: body.width + 2 * side, height: body.height + overshoot).integral
+    return NSRect(x: body.midX - width / 2, y: body.maxY - height, width: width, height: height).integral
+  }
+
+  /// The shape as it is on screen this instant, in screen coordinates. Nil when nothing is shown.
+  var presented: CGPath? {
+    guard let window, window.isVisible, let path = (shape.presentation() ?? shape).path else { return nil }
+    var move = CGAffineTransform(translationX: window.frame.minX, y: window.frame.minY)
+    return path.copy(using: &move)
+  }
+
+  private func makeShadow(frame: NSRect) -> OrbitPanel {
+    let window = OrbitPanel.shellWindow(frame: frame)
+    window.ignoresMouseEvents = true
+    let content = NSView(frame: NSRect(origin: .zero, size: frame.size))
+    content.wantsLayer = true
+    content.setAccessibilityElement(false)
+    shadow.frame = content.bounds
+    shadow.shadowColor = NSColor.study(0x070720).cgColor
+    shadow.shadowRadius = 23
+    shadow.shadowOffset = CGSize(width: 0, height: -14)
+    shadow.shadowOpacity = 0
+    content.layer?.addSublayer(shadow)
+    window.contentView = content
+    return window
+  }
+
+  private func setShadow(_ opacity: Float, animated: Bool) {
+    let shown = (shadow.presentation() ?? shadow).shadowOpacity
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    shadow.shadowOpacity = opacity
+    CATransaction.commit()
+    guard animated else { shadow.removeAnimation(forKey: "fade"); return }
+    let fade = CABasicAnimation(keyPath: "shadowOpacity")
+    fade.fromValue = shown
+    fade.toValue = opacity
+    fade.duration = NotchMotion.duration
+    shadow.add(fade, forKey: "fade")
   }
 
   private func makeWindow(frame: NSRect) -> OrbitPanel {
@@ -158,14 +197,23 @@ final class NotchShell {
     let body = geometry.shellRect
     strip.frame = NSRect(x: body.minX - frame.minX, y: geometry.notchRect.minY - frame.minY,
                          width: body.width, height: geometry.notchRect.height)
-    let target = local(.open(geometry))
+    let target = local(.open(geometry)), shadowWindow = self.shadowWindow ?? makeShadow(frame: frame)
+    self.shadowWindow = shadowWindow
+    shadowWindow.setFrame(frame, display: false)
+    shadow.frame = CGRect(origin: .zero, size: frame.size)
     if animated {
-      NotchMotion.open.move(shape, to: target, from: resumes ? nil : local(.closed(geometry, hasNotch: hasNotch)))
+      let start = resumes ? nil : local(.closed(geometry, hasNotch: hasNotch))
+      NotchMotion.move(shape, to: target, from: start)
+      NotchMotion.move(shadow, "shadowPath", to: target, from: start)
     } else {
       shape.removeAllAnimations()
+      shadow.removeAllAnimations()
       shape.path = target
+      shadow.shadowPath = target
     }
+    setShadow(0.24, animated: animated && !resumes)
     window.orderFrontRegardless()
+    shadowWindow.order(.below, relativeTo: window.windowNumber)
   }
 
   /// Shrinks the shape back into the notch, then takes the window off screen.
@@ -175,6 +223,7 @@ final class NotchShell {
     guard animated else {
       shape.removeAllAnimations()
       window.orderOut(nil)
+      shadowWindow?.orderOut(nil)
       return
     }
     let closing = generation
@@ -183,9 +232,13 @@ final class NotchShell {
       MainActor.assumeIsolated {
         guard let self, self.generation == closing else { return }
         self.window?.orderOut(nil)
+        self.shadowWindow?.orderOut(nil)
       }
     }
-    NotchMotion.close.move(shape, to: local(.closed(geometry, hasNotch: hasNotch)))
+    let rest = local(.closed(geometry, hasNotch: hasNotch))
+    NotchMotion.move(shape, to: rest)
+    NotchMotion.move(shadow, "shadowPath", to: rest)
+    setShadow(0, animated: true)
     CATransaction.commit()
   }
 
@@ -196,13 +249,12 @@ final class NotchShell {
 }
 
 extension OrbitPanel {
-  /// Reveals this panel with the shape: its mask grows on the shape's spring while its content
-  /// fades in and settles. The window itself is full size from the first frame.
-  func reveal(in geometry: NotchGeometry, hasNotch: Bool, animated: Bool) {
+  /// Reveals this panel with the shape: its mask follows the shape from where it is now while its
+  /// content sharpens into place. The window itself is full size from the first frame.
+  func reveal(in geometry: NotchGeometry, hasNotch: Bool, animated: Bool, from shown: CGPath? = nil) {
     guard let content = contentView, let layer = content.layer else { return }
     let mask = layer.mask as? CAShapeLayer ?? CAShapeLayer()
     mask.actions = ["path": NSNull()]
-    let resumes = layer.mask === mask && mask.animation(forKey: "notch-path") != nil
     layer.mask = mask
     let open = NotchOutline.open(geometry).offsetBy(dx: -frame.minX, dy: -frame.minY).path
     guard animated else {
@@ -210,24 +262,11 @@ extension OrbitPanel {
       mask.path = open
       return
     }
-    let closed = NotchOutline.closed(geometry, hasNotch: hasNotch).offsetBy(dx: -frame.minX, dy: -frame.minY).path
-    NotchMotion.open.move(mask, to: open, from: resumes ? nil : closed)
-    for view in content.subviews {
-      guard !(view is HoverTrackingView), let layer = view.layer else { continue }
-      let fade = CABasicAnimation(keyPath: "opacity")
-      fade.fromValue = 0
-      fade.toValue = layer.opacity
-      fade.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + NotchMotion.contentDelay
-      fade.duration = NotchMotion.contentFadeIn
-      fade.fillMode = .backwards
-      fade.timingFunction = OrbitMotion.easeOut
-      layer.add(fade, forKey: "notch-content-fade")
-      let rise = CASpringAnimation(keyPath: "transform.translation.y")
-      rise.fromValue = content.isFlipped ? -14 : 14
-      rise.toValue = 0
-      NotchMotion.open.apply(to: rise)
-      layer.add(rise, forKey: "notch-content-rise")
-    }
+    var shift = CGAffineTransform(translationX: -frame.minX, y: -frame.minY)
+    let start = shown?.copy(using: &shift)
+      ?? NotchOutline.closed(geometry, hasNotch: hasNotch).offsetBy(dx: -frame.minX, dy: -frame.minY).path
+    NotchMotion.move(mask, to: open, from: start)
+    for view in content.subviews where !(view is HoverTrackingView) { view.enterNotch() }
   }
 
   /// Fades the panel out ahead of the shrinking shape.
@@ -244,4 +283,34 @@ extension OrbitPanel {
   }
 
   func resetFade() { contentView?.layer?.removeAnimation(forKey: "notch-fade-out") }
+}
+
+extension NSView {
+  /// The study's entrance: from nearly clear, 5 pt high, a touch small and out of focus.
+  func enterNotch() {
+    guard let layer, bounds.width > 0 else { return }
+    let rise = superview?.isFlipped == true ? -NotchMotion.contentRise : NotchMotion.contentRise, scale = NotchMotion.contentScale
+    // Scaled about the middle whatever the layer's anchor is.
+    let dx = layer.bounds.width * (0.5 - layer.anchorPoint.x), dy = layer.bounds.height * (0.5 - layer.anchorPoint.y)
+    var from = CATransform3DMakeTranslation(dx, dy + rise, 0)
+    from = CATransform3DScale(from, scale, scale, 1)
+    from = CATransform3DTranslate(from, -dx, -dy, 0)
+    func animate(_ key: String, _ from: Any, _ to: Any) {
+      let a = CABasicAnimation(keyPath: key)
+      a.fromValue = from
+      a.toValue = to
+      a.duration = NotchMotion.contentFadeIn
+      a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+      layer.add(a, forKey: "notch-enter-" + key)
+    }
+    animate("opacity", 0.05, layer.opacity)
+    animate("transform", from, CATransform3DIdentity)
+    guard let blur = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 0]) else { return }
+    blur.name = "focus"
+    layerUsesCoreImageFilters = true
+    layer.filters = [blur]
+    animate("filters.focus.inputRadius", NotchMotion.contentBlur, 0)
+    // The filter goes once the content is sharp, so nothing is composited through it at rest.
+    DispatchQueue.main.asyncAfter(deadline: .now() + NotchMotion.contentFadeIn + 0.05) { [weak layer] in layer?.filters = nil }
+  }
 }
