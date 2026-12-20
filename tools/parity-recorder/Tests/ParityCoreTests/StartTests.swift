@@ -1,38 +1,39 @@
-import Foundation
+import ParityCore
 import Testing
 
-/// Starting the recorder and its default log (issue 339), checked in the command line's source:
-/// no test runs it, because it opens the real stores.
 @Suite("Parity recorder start")
 struct StartTests {
-  static func main() throws -> String {
-    PrivacyTests.code(try #require(try PrivacyTests.sources("Sources/parity-recorder").first { $0.name == "main.swift" }?.text))
-  }
-
-  @Test("Recording stops without --owner-run before it opens a store or the log; summarize doesn't ask for it")
-  func ownerCheckFirst() throws {
-    let main = try Self.main()
-    let run = try #require(main.range(of: "func run() {"))
-    let body = main[run.lowerBound...]
-    let gate = try #require(body.range(of: "guard options.ownerRun else {"))
-    for action in ["umask(", "noteOldLog(", "OrbitStore(", "MaccyStore(", "ParityLog(", "Recorder("] {
-      let first = try #require(body.range(of: action))
-      #expect(gate.lowerBound < first.lowerBound, "\(action) before the owner check")
+  @Test("Recording requires exactly one standalone flag")
+  func recording() {
+    for args in [[], ["--once"], ["--log", "--owner-run"], ["--orbit-store", "--owner-run"],
+                 ["--maccy-store", "--owner-run"], ["--owner-run", "--owner-run"], ["--owner-run=yes"],
+                 ["summarize", "--owner-run"], ["--owner-run", "--bogus"]] {
+      #expect(Start.parse(args).action == .refuse)
     }
-    let summarize = try #require(main.range(of: "func summarize("))
-    #expect(!main[summarize.lowerBound..<run.lowerBound].contains("ownerRun"))
+    #expect(Start.parse(["--once", "--owner-run"]).action == .record)
+    #expect(Start.parse(["--owner-run", "--help"]).action == .help)
+    #expect(Start.parse(["--help"]).action == .help)
+    #expect(Start.parse(["summarize", "-h"]).action == .help)
+    #expect(Start.parse(["summarize"]).action == .summarize)
   }
 
-  @Test("The old default log is only checked for existence, and its note goes to stderr in fixed words")
-  func oldLog() throws {
-    let main = try Self.main()
-    #expect(main.contains("appendingPathComponent(\"Projects/orbit-work/parity/parity.jsonl\")"))
-    #expect(main.components(separatedBy: "oldLogPath").count == 3, "its definition and one existence check")
-    #expect(main.contains("guard logPath == defaultLogPath, FileManager.default.fileExists(atPath: oldLogPath.path) else { return }"))
-    let notes = main.split(separator: "\n").filter { $0.contains("note(\"") }
-    #expect(notes.count == 2 && notes.allSatisfy { !$0.contains("\\(") })
-    #expect(notes.contains { $0.contains("--log ~/Library/Logs/OrbitParity/parity.jsonl") })
-    let note = try #require(main.split(separator: "\n").first { $0.contains("func note(") })
-    #expect(note.contains("FileHandle.standardError.write("))
+  @Test("An explicit path is distinguishable even when it names the default")
+  func override() {
+    let path = "~/Projects/orbit-work/parity/parity.jsonl"
+    for command in ["--owner-run", "summarize"] {
+      #expect(Start.parse([command]).log == nil)
+      #expect(Start.parse([command, "--log", path]).log == path)
+    }
+  }
+
+  @Test("Numeric options are bounded positive whole numbers")
+  func limits() {
+    for (flag, limit) in [("--interval", 86_400), ("--since", 31_536_000),
+                          ("--max-log-bytes", 1_000_000_000), ("--keep-logs", 100)] {
+      for value in ["0", "-1", "0.1", "1.5", "inf", "1e500", "99999999999999999999999", String(limit + 1)] {
+        #expect(Start.parse(["--owner-run", flag, value]).action == .refuse)
+      }
+      #expect(Start.parse(["--owner-run", flag, String(limit)]).action == .record)
+    }
   }
 }

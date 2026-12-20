@@ -10,16 +10,19 @@ class ParityStartTests(unittest.TestCase):
         self.main = (TOOL / "Sources/parity-recorder/main.swift").read_text()
 
     def test_recording_checks_the_owner_flag_before_it_touches_anything(self):
-        run = self.main[self.main.index("func run() {"):]
-        gate = run.index("guard options.ownerRun else {")
-        for action in ("umask(", "noteOldLog(", "OrbitStore(", "MaccyStore(", "ParityLog(", "Recorder("):
-            self.assertLess(gate, run.index(action), action)
-        self.assertEqual(self.main.count("ownerRun = true"), 1)
-        self.assertIn('case "--owner-run": options.ownerRun = true', self.main)
+        self.assertIn("Start.parse(Array(CommandLine.arguments.dropFirst()))", self.main)
+        gate = self.main.index("guard options.action == .record else {")
+        self.assertLess(gate, self.main.index("\nrun()\n"))
+        run = self.main[self.main.index("func run() {"):gate]
+        for action in ("umask(", "OrbitStore(", "MaccyStore(", "ParityLog(", "Recorder("):
+            self.assertIn(action, run)
+            self.assertEqual(run.count(action), self.main.count(action))
+        self.assertNotIn(r"\(error)", self.main)
 
     def test_default_log_is_under_the_work_folder_and_the_old_one_is_only_looked_for(self):
-        default = self.main[self.main.index("let defaultLogPath"):self.main.index("/// The default before")]
-        self.assertIn('"Projects/orbit-work/parity/parity.jsonl"', default)
+        self.assertIn('"Projects/orbit-work/parity/parity.jsonl"', self.main)
+        self.assertIn("options.log == nil, FileManager.default.fileExists", self.main)
+        self.assertIn("func note(_ message: String) { FileHandle.standardError.write(", self.main)
         self.assertEqual(self.main.count("oldLogPath"), 2)
         self.assertIn("fileExists(atPath: oldLogPath.path)", self.main)
 
