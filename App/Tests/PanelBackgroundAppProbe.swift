@@ -75,6 +75,13 @@ enum PanelBackgroundAppProbe {
         try require(!all.contains { $0 is CAGradientLayer && !$0.isHidden }, "\(style.rawValue): a gradient or glow is shown \(when)")
         try require(panel.contentView!.frame == NSRect(origin: .zero, size: panel.frame.size), "\(style.rawValue): a root does not cover its panel \(when)")
       }
+      for panel in [left, right] { for scale in [1, 2] {
+        // A whole 64 pt tile, every device pixel, at this moment: no texture of that period anywhere.
+        let device = pixels(panel.contentView!, scale: scale), first = device(100 * scale, 300 * scale)
+        for y in (300 * scale)..<(364 * scale) { for x in (100 * scale)..<(164 * scale) {
+          try require(device(x, y) == first, "\(style.rawValue) \(scale)x: texture at pixel (\(x), \(y)) \(when)")
+        } }
+      } }
       let l = left.convertToScreen(left.contentView!.frame), r = right.convertToScreen(right.contentView!.frame)
       try require(l.maxX == r.minX && l.union(r) == geometry.panelsRect, "\(style.rawValue): the roots don't meet or cover the pair \(when)")
     }
@@ -231,12 +238,18 @@ enum PanelBackgroundAppProbe {
       // Nothing but the selection under a row, selected or not: no scrim, gradient or backing layer anywhere.
       func backings() -> [CALayer] {
         func tree(_ l: CALayer) -> [CALayer] { [l] + (l.sublayers ?? []).flatMap(tree) }
-        return tree(row.layer!).dropFirst().filter { !$0.isHidden && $0.opacity > 0 && $0.name != "row-selection" && $0.superlayer === row.layer
-          && ($0.backgroundColor != nil || $0 is CAGradientLayer || ($0.name ?? "").contains("scrim")) }
+        // Every visible layer in the row, at any depth, except the selection itself and what it holds.
+        func visible(_ l: CALayer) -> [CALayer] {
+          guard !l.isHidden, l.opacity > 0, l.name != "row-selection" else { return [] }
+          return [l] + (l.sublayers ?? []).flatMap(visible)
+        }
+        return (row.layer!.sublayers ?? []).flatMap(visible)
+          .filter { $0.backgroundColor.map { $0.alpha > 0 } ?? false || $0 is CAGradientLayer || ($0.name ?? "").contains("scrim") }
       }
       try require(backings().isEmpty, "\(style.rawValue): a selected row draws a backing besides its selection: \(backings().map { $0.name ?? "?" })")
       let again = draw(false)
       try require(backings().isEmpty, "\(style.rawValue): a deselected row keeps a backing")
+      try require((row.layer?.backgroundColor?.alpha ?? 0) == 0, "\(style.rawValue): a deselected row keeps a fill of its own")
       let selection = row.layer?.sublayers?.first { $0.name == "row-selection" }
       try require(selection?.isHidden == true && selection?.opacity == 1, "\(style.rawValue): the deselected row keeps a trace of its selection")
       _ = again
