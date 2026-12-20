@@ -35,12 +35,14 @@ The driver never edits `features.json`. The owner reads the results and decides.
 From the repository root:
 
 ```sh
-tools/acceptance-driver/run.sh
+tools/acceptance-driver/run.sh --owner-run
 ```
 
-It builds the driver (release), runs every built check, prints one line per ID and the
-results folder, and exits 0 only if every check that ran passed. Options go after the
-command, for example `tools/acceptance-driver/run.sh --only A004,A005`:
+Without `--owner-run` as the first argument it says what the run does and stops before it
+builds or touches anything. With it, it builds the driver (release), runs every built check,
+prints one line per ID and the results folder, and exits 0 only if every check that ran
+passed. Driver options go after `--owner-run`, for example
+`tools/acceptance-driver/run.sh --owner-run --only A004,A005`:
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -60,7 +62,7 @@ it again (A024, A025); it never does that while "Clear all history when quitting
 A020 reports `skipped` in a normal run. To run it:
 
 1. Turn Orbit off in System Settings → Privacy & Security → Accessibility.
-2. Run `tools/acceptance-driver/run.sh --only A020 --accessibility-denied`.
+2. Run `tools/acceptance-driver/run.sh --owner-run --only A020 --accessibility-denied`.
 3. When the driver asks, turn Orbit back on and press Return in the terminal (within
    3 minutes). It then checks that Return pastes without relaunching Orbit.
 
@@ -166,8 +168,10 @@ reach the app only through their harness.
 
 ## Results
 
-The results folder (printed at the end, owner-only) holds `run.json` (driver revision, Orbit
-version, screens, trial counts) and `<ID>.json` per acceptance ID:
+Each run gets a new owner-only folder, `~/Projects/orbit-work/builds/acceptance-<unique>/`. Its
+`results` folder (printed at the start and the end) stays after the run; the build and temporary
+files beside it are deleted. It holds `build.log`, `run.json` (driver revision, Orbit version,
+screens, trial counts) and `<ID>.json` per acceptance ID:
 
 ```json
 {

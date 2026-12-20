@@ -91,8 +91,10 @@ Sources: `tools/acceptance-driver/README.md`, `tools/acceptance-driver/run.sh`, 
 ### Main run command
 From the repository root:
 ```sh
-tools/acceptance-driver/run.sh
+tools/acceptance-driver/run.sh --owner-run
 ```
+
+Without `--owner-run` first, it explains what the run does and stops. Driver options go after it.
 
 Supported options (from `tools/acceptance-driver/Sources/DriverCore/Options.swift` and `tools/acceptance-driver/README.md`):
 
@@ -133,14 +135,14 @@ Source: `tools/acceptance-driver/README.md` (PR 149).
 1. Turn **Orbit** off in **System Settings → Privacy & Security → Accessibility**.
 2. Run:
    ```sh
-   tools/acceptance-driver/run.sh --only A020 --accessibility-denied
+   tools/acceptance-driver/run.sh --owner-run --only A020 --accessibility-denied
    ```
 3. When the driver prompts you, turn **Orbit** back on in Accessibility and press **Return** in the terminal (within 3 minutes). It verifies Return pastes without relaunching Orbit.
    *(If Orbit still posts ⌘V while supposed to be off, Accessibility was still enabled and `A020` reports `skipped`.)*
 
 ### What to paste back
 - The console summary printed by `tools/acceptance-driver/run.sh` (one line per ID, plus any leftover-pin and `A025 setting …` lines) and the installed build SHA.
-- Contents of `run.json` and any relevant `<ID>.json` files from the printed `/tmp/orbit-acceptance-results.*` directory (shape only: counts, timings, statuses, fixed phrases).
+- Contents of `run.json` and any relevant `<ID>.json` files from the printed `~/Projects/orbit-work/builds/acceptance-<unique>/results` directory (shape only: counts, timings, statuses, fixed phrases).
 
 ---
 
