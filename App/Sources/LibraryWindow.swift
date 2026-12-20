@@ -346,6 +346,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   /// The icon's glyph box and the path text's cap-height band (round 7), in the card's coordinates.
   var previewPathBarGlyphs: (icon: NSRect, text: NSRect)? { viewController?.previewPathBarGlyphs }
   /// The details title, its app + category badge and Show More (round 6), in the card's coordinates.
+  var probePreviewPixels: (shown: CGSize, decoded: CGSize)? { viewController?.probePreviewPixels }
   /// What the inspector shows, by name, in the preview card's coordinates (probes check for overlaps).
   var probeInspectorParts: [(name: String, frame: NSRect)]? { viewController?.probeInspectorParts }
   var previewHeaderGeometry: (title: NSRect, badge: NSRect, more: NSRect)? {
@@ -1992,8 +1993,8 @@ final class LibraryViewModel {
 
   /// One-click save to the configured secure `.txt` folder (`0700` Orbit subfolder, non-indexed, `0600` file).
   @discardableResult
-  func saveTextToSecureFolder(_ item: ItemSummary) async -> URL? {
-    let directory = settings.resolvedSecureTextExportDirectory
+  func saveTextToSecureFolder(_ item: ItemSummary, into root: URL? = nil) async -> URL? {
+    let directory = root ?? settings.resolvedSecureTextExportDirectory
     let store = self.store
     let id = item.id
     let date = item.lastCopiedAt
@@ -2117,8 +2118,8 @@ final class LibraryViewModel {
 
   /// One-click save of an image clip into the configured image folder (default: Screenshots / Desktop).
   @discardableResult
-  func saveImageToFolder(_ item: ItemSummary) async -> URL? {
-    let directory = settings.resolvedImageExportDirectory
+  func saveImageToFolder(_ item: ItemSummary, into root: URL? = nil) async -> URL? {
+    let directory = root ?? settings.resolvedImageExportDirectory
     let store = self.store
     let id = item.id
     let date = item.lastCopiedAt
@@ -4511,6 +4512,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
   /// The details header (round 6): the title, the app + category badge and Show More, in the
   /// preview card's coordinates.
+  /// The picture's size on screen and as decoded, in pixels (probes: a sharp preview at 2x).
+  var probePreviewPixels: (shown: CGSize, decoded: CGSize)? {
+    guard let image = model.selectedImagePreview, !previewImageView.isHidden else { return nil }
+    let scale = view.window?.backingScaleFactor ?? 2
+    return (CGSize(width: previewImageView.frame.width * scale, height: previewImageView.frame.height * scale), CGSize(width: image.width, height: image.height))
+  }
+
   var probeInspectorParts: [(name: String, frame: NSRect)] {
     let parts: [(String, NSView)] = [
       ("path bar", pathBar), ("stage", mediaStage), ("name", detailsNameLabel), ("kind", detailsKindLabel), ("badge", detailsBadge),
@@ -4946,6 +4954,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     previewCard.addSubview(previewTextScroll)
 
     previewImageView.cornerRadius = LibraryTokens.radii.small
+    previewImageView.showsAsSurface = true
     previewImageView.onNeedsResolution = { [weak self] pixels in
       guard let self else { return }
       // Zoom in: decode bigger (capped). Back to fit: decode smaller, which retires the big copy.

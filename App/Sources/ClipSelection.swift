@@ -466,9 +466,10 @@ extension LibraryViewModel {
     // Everything that decides where this goes is read now, from the clips that go there.
     let wanted = picked, kind = ClipSaveKind(wanted.map(\.form)), images = wanted.allSatisfy { $0.form == .image }
     let folder = saveFolder(images: images), privateRoot = settings.resolvedSecureTextExportDirectory
+    let imageRoot = settings.resolvedImageExportDirectory
     guard let found = await resolve(wanted.map(\.id)), let first = found.first else { return nil }
     if found.count == 1, kind == .image || kind == .text {
-      guard choosing else { return kind == .image ? await saveImageToFolder(first) : await saveTextToSecureFolder(first) }
+      guard choosing else { return kind == .image ? await saveImageToFolder(first, into: imageRoot) : await saveTextToSecureFolder(first, into: privateRoot) }
       if kind == .image { saveImageAs(first) } else { saveTextAs(first) }
       return nil
     }

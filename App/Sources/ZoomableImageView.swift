@@ -13,7 +13,10 @@ final class ZoomableImageView: NSView {
   private var originalSize: CGSize = .zero
   private var decodedSize: CGSize = .zero
   private var hasImage = false
-  /// The picture on show, for as long as it is: the layer holds a surface made from it.
+  /// Shows the picture as a surface: for a window that opens and closes often, so Core Animation keeps
+  /// no copy of its own behind. The hover preview, reused for every clip, shows it as it came.
+  var showsAsSurface = false
+  /// The picture on show, for as long as it is, whether the layer holds it or a surface made from it.
   private var picture: CGImage?
   private var followsFit = true
   private var updatingGeometry = false
@@ -111,7 +114,7 @@ final class ZoomableImageView: NSView {
     hasImage = image != nil && valid
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    imageView.layer?.contents = hasImage ? image?.surface ?? image : nil
+    imageView.layer?.contents = hasImage ? (showsAsSurface ? image?.surface : nil) ?? image : nil
     picture = hasImage ? image : nil
     CATransaction.commit()
     scrollView.allowsMagnification = hasImage
@@ -433,7 +436,7 @@ extension CGImage {
     defer { pixels.free() }
     guard let surface = IOSurface(properties: [.width: width, .height: height, .bytesPerElement: 4,
                                                .pixelFormat: kCVPixelFormatType_32BGRA]) else { return nil }
-    if let profile = space.copyICCData() { surface.setAttachment(profile, forKey: "IOSurfaceColorSpace") }
+    if let profile = space.copyICCData() as Data? { surface.setAttachment(profile, forKey: "IOSurfaceColorSpace") }
     surface.lock(options: [], seed: nil)
     for y in 0..<height {
       memcpy(surface.baseAddress + y * surface.bytesPerRow, pixels.data + y * pixels.rowBytes, width * 4)
