@@ -686,7 +686,10 @@ final class PreviewContentController: NSViewController {
     let slide = CASpringAnimation(keyPath: "transform.translation.x")
     slide.fromValue = side == .left ? 18 : -18
     slide.toValue = 0
-    NotchMotion.open.apply(to: slide)
+    slide.mass = 1
+    slide.stiffness = 200
+    slide.damping = 22.7
+    slide.duration = min(slide.settlingDuration, 0.8)
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = 0
     fade.toValue = 1

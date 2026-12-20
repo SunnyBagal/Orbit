@@ -13,7 +13,7 @@ final class SearchBar: NSView, NSTextFieldDelegate {
     case escape, preview, navigate(Int), page(Bool), paste(NSEvent.ModifierFlags), pins(PinShortcuts.Action)
   }
 
-  nonisolated static let height: CGFloat = 32
+  nonisolated static let height: CGFloat = 35
 
   private let field = NSTextField()
   private let icon = NSImageView()
@@ -31,19 +31,18 @@ final class SearchBar: NSView, NSTextFieldDelegate {
     super.init(frame: frameRect)
     wantsLayer = true
     layer?.cornerCurve = .continuous
-    layer?.cornerRadius = PanelGraphite.radii.control
+    layer?.cornerRadius = 12
     layer?.backgroundColor = NSColor(PanelBackgroundPalette.search).cgColor
     layer?.borderColor = NSColor(PanelBackgroundPalette.focusBorder).cgColor
     setAccessibilityElement(false)
 
-    icon.image = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil)?
-      .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
-    icon.contentTintColor = NSColor(PanelBackgroundPalette.placeholder)
+    icon.image = StudyIcon.search.image(17)
+    icon.contentTintColor = NSColor(PanelBackgroundPalette.primary)
     addSubview(icon)
 
-    field.placeholderAttributedString = NSAttributedString(string: "Type to search…", attributes: [
+    field.placeholderAttributedString = NSAttributedString(string: "Search clipboard", attributes: [
       .foregroundColor: NSColor(PanelBackgroundPalette.placeholder),
-      .font: NSFont.systemFont(ofSize: 13),
+      .font: NSFont.systemFont(ofSize: 14),
     ])
     field.setAccessibilityLabel("Search clipboard history")
     field.delegate = self
@@ -53,7 +52,7 @@ final class SearchBar: NSView, NSTextFieldDelegate {
     field.usesSingleLineMode = true
     field.lineBreakMode = .byTruncatingTail
     field.textColor = NSColor(PanelBackgroundPalette.primary)
-    field.font = .systemFont(ofSize: 13)
+    field.font = .systemFont(ofSize: 14)
     (field.cell as? NSTextFieldCell)?.sendsActionOnEndEditing = false
     addSubview(field)
 
@@ -206,7 +205,7 @@ final class SearchBar: NSView, NSTextFieldDelegate {
   private func updateControls() {
     let width = bounds.width
     let height = bounds.height
-    icon.frame = NSRect(x: 10, y: (height - 16) / 2, width: 16, height: 16)
+    icon.frame = NSRect(x: 13, y: (height - 17) / 2, width: 17, height: 17)
     previous.isHidden = !keyboard || !hasPages
     next.isHidden = previous.isHidden
     var trailing = width - 8
@@ -220,7 +219,7 @@ final class SearchBar: NSView, NSTextFieldDelegate {
       pausedTag.frame = NSRect(x: trailing - tagWidth, y: (height - 16) / 2, width: tagWidth, height: 16)
       trailing -= tagWidth + 6
     }
-    let fieldX: CGFloat = 32
+    let fieldX: CGFloat = 38
     field.frame = NSRect(x: fieldX, y: (height - 17) / 2, width: max(0, trailing - fieldX), height: 17)
   }
 

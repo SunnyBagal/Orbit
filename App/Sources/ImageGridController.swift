@@ -7,36 +7,40 @@ import os
 /// make the image panel's footprint depend on history size.
 final class ImageGridLayout: NSCollectionViewLayout {
   static let columns = 3
-  private let inset: CGFloat = 12
-  private let gap: CGFloat = 8
+  /// The page margin outside, half the gutter at the seam, and the study's 1.17:1 tiles.
+  private let leading: CGFloat = TextPanelLayout.outerInset
+  private let trailing: CGFloat = TextPanelLayout.inset
+  private let gap: CGFloat = 7
   private let headingHeight: CGFloat = 22
   var headings: [Int] = []
 
   private var width: CGFloat { collectionView?.bounds.width ?? 0 }
   private var count: Int { collectionView?.numberOfItems(inSection: 0) ?? 0 }
-  private var side: CGFloat { max(1, floor((width - 2 * inset - 2 * gap) / 3)) }
-  private var stride: CGFloat { side + gap }
+  private var side: CGFloat { max(1, (width - leading - trailing - 2 * gap) / 3) }
+  private var height: CGFloat { (side / 1.17).rounded() }
+  private var across: CGFloat { side + gap }
+  private var stride: CGFloat { height + gap }
 
   override var collectionViewContentSize: NSSize {
-    NSSize(width: width, height: count == 0 ? 0 : frame(at: count - 1).maxY + inset)
+    NSSize(width: width, height: count == 0 ? 0 : frame(at: count - 1).maxY + 1)
   }
 
   func frame(at index: Int) -> NSRect {
     var start = 0
-    var top = inset
+    var top: CGFloat = 0
     for heading in headings {
       if index < heading { break }
       top += CGFloat((heading - start + Self.columns - 1) / Self.columns) * stride
       if index == heading {
-        return NSRect(x: inset, y: top, width: max(1, width - 2 * inset), height: headingHeight)
+        return NSRect(x: leading, y: top, width: max(1, width - leading - trailing), height: headingHeight)
       }
       start = heading + 1
       top += headingHeight + gap
     }
     let offset = index - start
-    return NSRect(x: inset + CGFloat(offset % Self.columns) * stride,
+    return NSRect(x: leading + CGFloat(offset % Self.columns) * across,
            y: top + CGFloat(offset / Self.columns) * stride,
-           width: side, height: side)
+           width: side, height: height)
   }
 
   func items(in rect: NSRect) -> Range<Int> {
@@ -44,8 +48,8 @@ final class ImageGridLayout: NSCollectionViewLayout {
       let first = bound { self.frame(at: $0).maxY > rect.minY }
       return first..<max(first, bound { self.frame(at: $0).minY >= rect.maxY })
     }
-    let first = max(0, Int(floor((rect.minY - inset) / stride))) * Self.columns
-    let stop = max(0, Int(ceil((rect.maxY - inset) / stride))) * Self.columns
+    let first = max(0, Int(floor(rect.minY / stride))) * Self.columns
+    let stop = max(0, Int(ceil(rect.maxY / stride))) * Self.columns
     return min(first, count)..<min(max(first, stop), count)
   }
 
@@ -235,7 +239,7 @@ final class ImageGridItem: NSCollectionViewItem {
       super.init(frame: frameRect)
       wantsLayer = true
       layerContentsRedrawPolicy = .never
-      layer?.contentsGravity = .resizeAspect
+      layer?.contentsGravity = .resizeAspectFill
       layer?.masksToBounds = true
     }
     required init?(coder: NSCoder) { nil }
@@ -320,8 +324,15 @@ final class ImageGridItem: NSCollectionViewItem {
 
   override var isSelected: Bool {
     didSet {
-      if isViewLoaded { view.layer?.borderWidth = isSelected ? 2 : 0 }
+      if isViewLoaded { showRing() }
     }
+  }
+
+  /// A hairline at rest; the pointed-at or selected picture gets the study's 2 pt white ring.
+  private func showRing() {
+    let ring = isSelected
+    view.layer?.borderWidth = ring ? 2 : 1
+    view.layer?.borderColor = (ring ? NSColor(PanelBackgroundPalette.selectedBorder) : .white.withAlphaComponent(0.13)).cgColor
   }
 
   override func loadView() {
@@ -329,13 +340,13 @@ final class ImageGridItem: NSCollectionViewItem {
     root.wantsLayer = true
     root.layerContentsRedrawPolicy = .never
     root.layer?.backgroundColor = NSColor(PanelBackgroundPalette.imagePlaceholder).cgColor
-    root.layer?.cornerRadius = PanelGraphite.radii.row
+    root.layer?.cornerRadius = 10
     root.layer?.cornerCurve = .continuous
-    root.layer?.borderColor = NSColor(PanelBackgroundPalette.selectedBorder).cgColor
     root.layer?.masksToBounds = true
     root.onLayout = { [weak self] in self?.layoutSubviews() }
     root.isSelectedProvider = { [weak self] in self?.isSelected ?? false }
     view = root
+    showRing()
 
     root.addSubview(thumbnail)
 
@@ -347,7 +358,7 @@ final class ImageGridItem: NSCollectionViewItem {
 
   private func layoutSubviews() {
     let bounds = view.bounds
-    thumbnail.frame = bounds.insetBy(dx: 4, dy: 4)
+    thumbnail.frame = bounds
     let pSize = NSSize(width: 18, height: 18)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
