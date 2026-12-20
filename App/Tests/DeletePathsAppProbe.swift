@@ -375,6 +375,7 @@ enum DeletePathsAppProbe {
       try rig.checkReply(expected)
       try need(answer == "later" && d == expected, "when-allowed " + d.text)
       try SlowSource.finish(source, stop)
+      print("PASS case=\(name) stage=source")
       return "captureInFlight=true answer=\(answer) whenAllowed[\(d.text)]"
     // Control: left alone, the same slow copy is stored and the delete lands.
     case ("slow-copy-delete-wait", "delete"):
@@ -394,6 +395,7 @@ enum DeletePathsAppProbe {
       let waited = Int(Date().timeIntervalSince(began) * 10)
       try need(try find(rig.store, "m") != nil && waited >= 12, "slow-copy-not-stored")
       try SlowSource.finish(source, stop)
+      print("PASS case=\(name) stage=source")
       return "copyStored=true deleted=true afterTenths=\(waited)"
     // Controls: with nothing else on the queue the same pause is enough, and quit waits for the batch.
     case ("idle-panel-delete-quit", "quit"), ("library-delete-pause-quit", "quit"):
