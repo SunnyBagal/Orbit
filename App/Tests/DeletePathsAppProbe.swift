@@ -408,7 +408,11 @@ enum DeletePathsAppProbe {
         guard let menu = list.table.onContextMenu?(target) else { throw Bad(stage: "context-menu") }
         menu.performActionForItem(at: menu.indexOfItem(withTitle: "Delete")); try await Task.sleep(for: .milliseconds(300))
       }
-      let t = Date(), answer = try await rig.quit(); return "answer=\(answer) afterMs=\(Int(Date().timeIntervalSince(t) * 1000))"
+      let t = Date(), answer = try await rig.quit()
+      if name == "launch-rewrite-delete-quit" {
+        try need(answer == "later" && rig.diskAtReply?.rows == before.rows - 1, "delete-missing-at-reply")
+      }
+      return "answer=\(answer) afterMs=\(Int(Date().timeIntervalSince(t) * 1000))"
     case ("launch-rewrite-quit", "launch"):
       let d = try disk(folder); _ = try Rig(folder, suite, sender)
       try await until(20, "rewrite") { try disk(folder).flag == 0 }; let e = try disk(folder); try need(e.rows == 952, e.text); return "before[\(d.text)] after[\(e.text)]"
