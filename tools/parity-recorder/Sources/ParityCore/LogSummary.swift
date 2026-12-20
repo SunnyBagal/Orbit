@@ -41,21 +41,23 @@ public struct LogSummary: Sendable, Equatable {
   }
 
   /// Summarizes the log at `log` and its rotated files (`<name>.1`, `<name>.2`, …).
-  public init(log: URL) throws {
-    try self.init(log: LogDestination(log, excluding: []))
+  public init(log: URL, lockWait: Duration = .seconds(5)) throws {
+    try self.init(log: LogDestination(log, excluding: []), lockWait: lockWait)
   }
 
-  public init(log: LogDestination) throws {
-    let lines: ([Substring], Int) = try Self.withFiles(log) { files in
+  public init(log: LogDestination, lockWait: Duration = .seconds(5)) throws {
+    var snapshot = try Self.withFiles(log, lockWait: lockWait) { files in
       guard !files.isEmpty else { throw Failure(reason: "no parity log found") }
-      var lines: [Substring] = []
-      for file in files {
-        let text = String(decoding: try file.contents(), as: UTF8.self)
-        lines += text.split(separator: "\n", omittingEmptySubsequences: true)
-      }
-      return (lines, files.count)
+      return try files.map { try $0.contents() }
     }
-    self.init(lines: lines.0, fileCount: lines.1)
+    // Release the directory before decoding. Discard each byte buffer as its text takes over.
+    var lines: [Substring] = []
+    for index in snapshot.indices {
+      let text = String(decoding: snapshot[index], as: UTF8.self)
+      snapshot[index] = Data()
+      lines += text.split(separator: "\n", omittingEmptySubsequences: true)
+    }
+    self.init(lines: lines, fileCount: snapshot.count)
   }
 
   public init(lines: [Substring], fileCount: Int = 1) {
@@ -96,9 +98,10 @@ public struct LogSummary: Sendable, Equatable {
   }
 
   /// Validate every descriptor before the first read. Serialize against append and rotation.
-  private static func withFiles<T>(_ log: LogDestination, _ body: ([LogFile]) throws -> T) throws -> T {
+  private static func withFiles<T>(_ log: LogDestination, lockWait: Duration = .seconds(5),
+                                   _ body: ([LogFile]) throws -> T) throws -> T {
     do {
-      let directory = try LogDirectory(log, create: false)
+      let directory = try LogDirectory(log, create: false, lockWait: lockWait)
       return try directory.locked(LOCK_SH) {
         let files = try directory.generations().sorted {
           $0.name.compare($1.name, options: .numeric) == .orderedAscending
