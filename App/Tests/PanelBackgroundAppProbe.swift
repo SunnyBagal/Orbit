@@ -131,6 +131,7 @@ enum PanelBackgroundAppProbe {
     writer.arguments = ["write", suite, PanelBackgroundStyle.defaultsKey, "-string", "slate"]
     try writer.run()
     writer.waitUntilExit()
+    try require(writer.terminationReason == .exit && writer.terminationStatus == 0, "External defaults writer failed")
     try await Task.sleep(for: .milliseconds(600))
     try require(controller.style == .slate, "External defaults write did not switch the live preference")
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("orbit-row-probe-\(UUID())")

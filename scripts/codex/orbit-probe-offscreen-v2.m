@@ -301,7 +301,11 @@ static void preferences(void) {
             if (![task.arguments[1] isEqual:path]) stop();
         }
         BOOL launched=((BOOL(*)(id,SEL,NSError **))start)(task,launch,error);
-        if (launched) registerProcess(task.processIdentifier);
+        if (launched) {
+            registerProcess(task.processIdentifier);
+            if ([task.executableURL.path isEqual:@"/usr/bin/defaults"] &&
+                dprintf(soundFD,"ORBIT-DEFAULTS %d\n",task.processIdentifier)<0) stop();
+        }
         return launched;
     });
 }
@@ -373,7 +377,10 @@ static void install(void) {
     hook(win,child,^(NSWindow *w, NSWindow *c, NSWindowOrderingMode order){
         request("addChildWindow",order);
         if (seal(w) && seal(c)) {
-            ((void(*)(id,SEL,id,NSInteger))add)(w,child,c,order);
+            // AppKit copies the already lowered parent level into the child.
+            applyingGuard++;
+            @try { ((void(*)(id,SEL,id,NSInteger))add)(w,child,c,order); }
+            @finally { applyingGuard--; }
             if (!seal(c)) stop();
         }
     });
@@ -510,6 +517,13 @@ int orbit_negative_control(const char *mode) {
                 styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
             if (!w || orbit_requested_alpha(w)!=1 || (orbit_requested_flags(w)&1) ||
                 w.alphaValue!=0 || !w.ignoresMouseEvents || w.hasShadow) return 75;
+            NSWindow *child=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,10,10)
+                styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:YES];
+            child.level=NSStatusWindowLevel;
+            [w addChildWindow:child ordered:NSWindowAbove];
+            if (orbit_requested_window_level(child)!=NSStatusWindowLevel ||
+                child.level>=NSNormalWindowLevel || child.alphaValue!=0) return 88;
+            [w removeChildWindow:child];
             // Deliberately make the assertion that the old guard falsely passed.
             if (!(orbit_requested_flags(w)&1)) denied("unset-window-value");
             return 0;
