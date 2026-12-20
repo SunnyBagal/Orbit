@@ -261,13 +261,19 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private lazy var activation = AppActivation.live { [log] message in
     log.notice("\(message, privacy: .public)")
   }
-  private lazy var hover = HoverInteraction { [weak self] in self?.close() }
+  let workspaceNotch = WorkspaceNotch()
+  private var delivering = false
+  var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
+  private lazy var hover = HoverInteraction(pointerLocation: pointerLocation) { [weak self] in self?.dismissWorkspace() }
   private var hoverWindows: [OrbitPanel] = []
   private var leftPanel: OrbitPanel?
   private var rightPanel: OrbitPanel?
   private var panelGeometry: NotchGeometry?
   private var searchBar: SearchBar?
   private let accessibilityHint = AccessibilityHintController()
+  private let floatingShelf = FloatingShelf()
+  /// The shelf a shake would start, until its first item is saved.
+  private var draftShelf: Shelf?
   private var dropToNotch: DropToNotchController?
   private let normalQuit = NormalQuitCoordinator()
   private let userDeletes = PendingUserDeletes()
@@ -297,7 +303,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
   private var isOpen: Bool { !isClosing && rightPanel?.isVisible ?? false }
   /// The black shape behind the panels.
-  private let shell = NotchShell()
+  /// Shared with the other destinations, so Clipboard grows out of whichever one was open.
+  private var shell: NotchShell { workspaceNotch.shell }
   /// Hover panels fade for a moment after closing; everything else already counts as closed.
   private var isClosing = false
   private var closingTimer: Timer?
@@ -349,6 +356,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     indicator.insertMenuItems(into: menu)
     let libraryItem = menu.addItem(withTitle: "Open Orbit Library…", action: #selector(showLibrary), keyEquivalent: "o")
     libraryItem.target = self
+    var workspaceItems = WorkspaceTool.allCases.map { menu.addItem(withTitle: $0.rawValue, action: #selector(openTool(_:)), keyEquivalent: "") }
+    workspaceItems.append(menu.addItem(withTitle: "Paste Next in Queue", action: #selector(pasteQueuedItem), keyEquivalent: ""))
+    for item in workspaceItems { item.target = self }
     let settingsItem = menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
     settingsItem.target = self
     let hoverItem = menu.addItem(withTitle: "Open on Hover", action: #selector(toggleHover), keyEquivalent: "")
@@ -379,7 +389,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     )
     clearAllItem.target = self
     clearMenuItems = [deleteLastHourItem, clearHistoryItem, clearAllItem]
-    historyMenuItems = [hoverItem, backgroundItem, clearSeparator] + clearMenuItems
+    historyMenuItems = workspaceItems + [hoverItem, backgroundItem, clearSeparator] + clearMenuItems
     menu.addItem(.separator())
     menu.delegate = self
     let aboutItem = menu.addItem(withTitle: "About Orbit", action: #selector(showAbout), keyEquivalent: "")
@@ -487,6 +497,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     rebuild.launch()
     searchRebuild = rebuild
 
+    if benchStore == nil && !environment.isBenchLaunch() { OrbitWorkspace.shared.connect(defaults: .standard) }
+    OrbitWorkspace.shared.reconcile(store)
     configureHistoryPanels(store: store, geometry: geometry)
     rebuildHoverWindows()
 
@@ -494,6 +506,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     capture.onChange = { [weak self] in
       guard let self else { return }
       libraryWindow.refreshIfOpen()
+      if workspaceNotch.destination == .home { workspaceNotch.refresh() }
       if isOpen { refreshPins() }
       else {
         pinsCacheValid = false
@@ -502,6 +515,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
     capture.onEviction = { [weak self] in
       guard let self else { return }
+      if let store = self.store { OrbitWorkspace.shared.reconcile(store) }
       libraryWindow.refreshIfOpen()
       if isOpen {
         refreshPins()
@@ -527,6 +541,34 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
     self.capture = capture
     if let drop = writers.drops {
+      // A shake starts a new shelf. It is kept only once the dropped item has been saved, so a
+      // cancelled or refused drop leaves no empty shelf behind.
+      drop.shelfDestination = { [weak self] in
+        guard let self else { return nil }
+        let hub = OrbitWorkspace.shared, group = hub.data.current?.group ?? "Personal"
+        if let draft = draftShelf, !hub.data.shelves.contains(where: { $0.id == draft.id }) { return (draft, hub.data.shake) }
+        let draft = Shelf(id: UUID(), tint: ShelfTint.allCases[hub.data.shelves.count % ShelfTint.allCases.count], group: group,
+                          name: hub.freshShelfName(in: group))
+        draftShelf = draft
+        return (draft, hub.data.shake)
+      }
+      drop.onShelfDrop = { [weak self] id, shelf in
+        let hub = OrbitWorkspace.shared, draft = self?.draftShelf
+        hub.update { record in
+          if let draft, draft.id == shelf, !record.shelves.contains(where: { $0.id == shelf }) {
+            record.shelves.append(draft)
+            record.selected = shelf
+          }
+          record.add(id.rawValue, to: shelf)
+        }
+        self?.draftShelf = nil
+        if let target = hub.data.shelves.first(where: { $0.id == shelf }) {
+          hub.floatShelf?(target, NSEvent.mouseLocation)
+        }
+      }
+      floatingShelf.drop = { [weak drop] shelf, snapshot in
+        drop?.handleShelfDrop(snapshot: snapshot, target: shelf) ?? false
+      }
       drop.onSaveFailed = { [weak self] failure in self?.indicator.problem = .notSaved(.drop, failure) }
       drop.onPrivacyFiltered = { [weak settings] in settings?.notifyCaptureStatus() }
       drop.onSaved = { [weak self] _, _ in
@@ -541,7 +583,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         }
       }
       drop.onDragActiveChange = { [weak self] active in
-        if active { self?.hover.stop() }
+        if active { self?.dismissWorkspace() }
       }
       environment.startDrops(drop)
       dropToNotch = drop
@@ -566,6 +608,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
   func configureHistoryPanels(store: ClipStore, geometry: NotchGeometry) {
     self.store = store
+    configureWorkspace()
     let left = OrbitPanel.make(
       frame: geometry.leftPanelRect,
       background: panelBackgrounds.style,
@@ -585,9 +628,14 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
     let grid = ImageGridController(store: store)
     let gridBounds = left.contentView!.bounds
-    grid.scrollView.frame = NSRect(x: 0, y: 8, width: gridBounds.width, height: gridBounds.height - 8)
+    let top = TextPanelLayout.contentTop
+    grid.scrollView.frame = NSRect(x: 0, y: TextPanelLayout.bottomInset, width: gridBounds.width, height: max(0, gridBounds.height - top - TextPanelLayout.bottomInset))
     grid.scrollView.autoresizingMask = [.width, .height]
     left.contentView?.addSubview(grid.scrollView)
+    let images = Study.label("Images", 14, 600, NSColor(PanelBackgroundPalette.primary))
+    images.frame = NSRect(x: TextPanelLayout.outerInset - 2, y: gridBounds.height - 32, width: 120, height: 18)
+    images.autoresizingMask = [.minYMargin]
+    left.contentView?.addSubview(images)
     grid.collectionView.onActivate = { [weak self] id, flags in
       guard let self, !isClosing else { return }
       let activation = perfSignposts.beginPaste()
@@ -606,7 +654,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     list.scrollView.autoresizingMask = [.width, .height]
     right.contentView?.addSubview(list.scrollView)
     // `reveal` animates these layers, the first time before AppKit would have made them.
-    for view in [grid.scrollView, bar, list.scrollView] as [NSView] { view.wantsLayer = true }
+    for view in [grid.scrollView, images, bar, list.scrollView] as [NSView] { view.wantsLayer = true }
     list.onActivate = { [weak self] id, flags in
       guard let self, !isClosing else { return }
       let activation = perfSignposts.beginPaste()
@@ -707,7 +755,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
   private func openLibrary(section: LibrarySection) {
     guard store != nil || explainUnavailableHistory(), let store else { return }
-    if isOpen { close() }
+    dismissWorkspace()
     presence.openWindow(frontmost: NSWorkspace.shared.frontmostApplication, activation: windowActivation) {
       showLibraryWindow(store: store, section: section)
       return libraryWindow.activeWindow
@@ -739,7 +787,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         self.settingsWindow.show(settings: self.settings, tab: tab)
       },
       userDeletes: userDeletes,
-      onDeleted: { [weak self] id in self?.didDeleteItem(id) }
+      onDeleted: { [weak self] id in self?.didDeleteItem(id) },
+      onCopyText: { Paster.textCopy() }
     )
   }
 
@@ -796,6 +845,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
   func applicationWillTerminate(_ notification: Notification) {
     isTerminating = true
+    OrbitWorkspace.shared.stopAll()
     dropToNotch?.stop()
     accessibilityHint.dismiss()
     perfSignposts.endSearch(.cancelled)
@@ -808,8 +858,228 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
   }
 
+  private func configureWorkspace() {
+    let hub = OrbitWorkspace.shared
+    hub.open = { [weak self] in self?.openLibrary(section: .tool($0)) }
+    hub.openClipboard = { [weak self] in
+      guard let self, let screen = libraryWindow.activeWindow?.screen ?? screenUnderPointer else { return }
+      let geometry = historyGeometry(NotchGeometry(screen: screen))
+      libraryWindow.close()
+      Task { @MainActor [weak self] in
+        guard let self, !isOpen, !workspaceNotch.isShowingTool else { return }
+        open(.keyboard, in: geometry)
+      }
+    }
+    hub.floatShelf = { [weak self] shelf, point in
+      guard let self, let store else { return }
+      dismissWorkspace()
+      floatingShelf.show(shelf, store: store, near: point)
+    }
+    floatingShelf.copy = { [weak self] id in
+      guard let self, let store else { return }
+      Paster.copy(id, plainText: false, store: store) { [weak self] outcome in
+        if let notice = outcome.notice { self?.finishCopy(outcome, notice); return }
+        if outcome.didWrite { self?.capture?.recordHandledChangeCount(NSPasteboard.general.changeCount) }
+      }
+    }
+    hub.onChange = { [weak self] activity in
+      guard let self else { return }
+      if activity {
+        workspaceNotch.refreshSessions()
+        refreshActivityIndicators()
+      } else {
+        floatingShelf.refresh()
+        if workspaceNotch.destination == .home || workspaceNotch.active == .shelves || workspaceNotch.active == .queue {
+          workspaceNotch.refresh()
+        }
+      }
+    }
+    hub.copyNext = { [weak self] in self?.deliverNext(paste: false) }
+    hub.pasteNext = { [weak self] in self?.deliverNext(paste: true) }
+    workspaceNotch.onBoundary = { [weak self] in self?.hover.pointerCrossedBoundary(at: $0) }
+    workspaceNotch.close = { [weak self] in self?.dismissWorkspace() }
+    workspaceNotch.railChanged = { [weak self] in
+      self?.hover.railRegion = $0
+      self?.hover.waitForPointerMovement()
+    }
+    workspaceNotch.resized = { [weak self] geometry in
+      guard let self else { return }
+      hover.beginHover(in: geometry)
+      hover.railRegion = workspaceNotch.railTarget
+      hover.waitForPointerMovement()
+    }
+    hub.openLibrary = { [weak self] in self?.openLibrary(section: .library) }
+    hub.copyClips = { [weak self] in self?.copyClips($0) }
+    hub.saveClips = { [weak self] in self?.saveClips($0) }
+    workspaceNotch.navigate = { [weak self] in self?.route($0, from: $1) }
+    workspaceNotch.paste = { [weak self] id in
+      guard let self else { return }
+      self.dismissWorkspace()
+      self.paste(id, mode: .normal, activation: self.perfSignposts.beginPaste(), destination: self.snapshotDestination(for: .normal))
+    }
+  }
+
+  private func deliverNext(paste: Bool) {
+    let hub = OrbitWorkspace.shared
+    guard !isTerminating, !delivering, let first = hub.data.queue.first, let store else { NSSound.beep(); return }
+    delivering = true
+    let mode: WriteMode = paste ? .normal : .copyOnly
+    if paste, NSApp.isActive, libraryWindow.activeWindow?.isKeyWindow == true {
+      guard let target = presence.previousApp, !target.isTerminated, presence.openWindowCount == 1 else {
+        delivering = false
+        NSSound.beep()
+        return
+      }
+      libraryWindow.close()
+      Task { [weak self] in
+        for _ in 0..<25 {
+          guard let self else { return }
+          let front = NSWorkspace.shared.frontmostApplication
+          if front == target && !target.isTerminated {
+            self.delivering = false
+            guard hub.data.queue.first == first else { return }
+            self.deliverNext(paste: true)
+            return
+          }
+          if let front, front != .current { break }
+          try? await Task.sleep(for: .milliseconds(20))
+        }
+        self?.delivering = false
+      }
+      return
+    }
+    let destination = snapshotDestination(for: mode)
+    if paste { dismissWorkspace() }
+    let completion: @MainActor (Paster.Outcome) -> Void = { [weak self] outcome in
+      guard let self else { return }
+      self.delivering = false
+      if outcome.didWrite, self.performPaste == nil {
+        self.capture?.recordHandledChangeCount(NSPasteboard.general.changeCount)
+      }
+      if paste ? outcome.result == .pasted : outcome.didWrite {
+        hub.update { $0.advance(first, delivered: true) }
+        if let notice = outcome.notice, let geometry = self.screenUnderPointer.map({ NotchGeometry(screen: $0) }) {
+          self.accessibilityHint.show(notice, in: geometry) // some of its files were missing
+        }
+      } else {
+        NSSound.beep()
+        if let geometry = self.screenUnderPointer.map({ NotchGeometry(screen: $0) }) {
+          self.accessibilityHint.show(message: outcome.didWrite ? "Copied only. Queue unchanged." : "Cannot use this clip. Queue unchanged.", in: geometry)
+        }
+      }
+    }
+    if let performPaste {
+      performPaste(ItemID(first), mode, store, completion)
+    } else {
+      Paster.paste(ItemID(first), mode: mode, store: store, destination: destination, completion: completion)
+    }
+  }
+
+  /// Where a one-line result from the notch is shown.
+  private func tell(_ message: String) {
+    guard let geometry = screenUnderPointer.map({ NotchGeometry(screen: $0) }) else { return }
+    accessibilityHint.show(message: message, in: geometry)
+  }
+
+  private func finishCopy(_ outcome: Paster.Outcome, _ notice: PasteNotice) {
+    if outcome.didWrite { capture?.recordHandledChangeCount(NSPasteboard.general.changeCount) }
+    guard let geometry = screenUnderPointer.map({ NotchGeometry(screen: $0) }) else { return }
+    accessibilityHint.show(notice, in: geometry)
+  }
+
+  private func copyClips(_ ids: [ItemID]) {
+    guard let store else { return }
+    let done: @MainActor (Bool) -> Void = { [weak self] ok in
+      if ok { self?.capture?.recordHandledChangeCount(NSPasteboard.general.changeCount) }
+      self?.tell(ok ? (ids.count == 1 ? "Copied" : "Copied \(ids.count) clips") : "Couldn’t copy. Some clips may be gone.")
+    }
+    if ids.count == 1 {
+      Paster.copy(ids[0], plainText: false, store: store) { [weak self] outcome in
+        // Some or all of its files are missing: say that, not "Copied".
+        if let notice = outcome.notice { self?.finishCopy(outcome, notice) } else { done(outcome.didWrite) }
+      }
+      return
+    }
+    let write = Paster.textCopy()
+    Task {
+      let text = await Task.detached(priority: .userInitiated) { () -> String? in
+        let found = ClipBundle.present(ids, in: store)
+        return found.count == ids.count ? try? ClipBundle.joinedText(found, from: store) : nil
+      }.value
+      // A joined copy belongs to no stored clip, so capture may keep it like any other copy.
+      switch write(text) {
+      case .copied: tell("Copied \(ids.count) clips")
+      case .failed: tell("Couldn’t copy. Some clips may be gone.")
+      case .superseded: break // something newer was copied meanwhile and stays
+      }
+    }
+  }
+
+  private func saveClips(_ ids: [ItemID]) {
+    guard let store else { return }
+    let images = settings.resolvedImageExportDirectory, texts = settings.resolvedSecureTextExportDirectory
+    Task {
+      let saved = await Task.detached(priority: .userInitiated) { try? ClipBundle.save(ids, from: store, images: images, texts: texts) }.value
+      // Orbit's own names are fine to say. A file clip keeps its own name, which is the clip's content.
+      let named = saved.flatMap { $0.lastPathComponent.hasPrefix("Orbit-") ? $0.lastPathComponent : nil }
+      tell(saved == nil ? "Couldn’t save. Some clips or files may be gone." : named.map { "Saved " + $0 } ?? "Saved a copy")
+    }
+  }
+
+  private func refreshActivityIndicators() {
+    let featured = OrbitWorkspace.shared.data.featured != nil
+    workspaceNotch.indicators(NSScreen.screens.filter { settings.hoverEnabled(hasNotch: $0.safeAreaInsets.top > 0) })
+    for window in hoverWindows {
+      guard let screen = window.screen else { continue }
+      let rect = NotchGeometry(screen: screen).notchRect.insetBy(dx: featured ? -WorkspaceNotch.chipWing : 0, dy: 0)
+      if window.frame != rect { window.setFrame(rect, display: false) }
+    }
+  }
+
+  private func historyGeometry(_ g: NotchGeometry) -> NotchGeometry {
+    // Nine rows, like the study, or fewer where the screen is short.
+    let height = min(473, g.screenFrame.height - g.notchRect.height - 163)
+    return NotchGeometry(screenFrame: g.screenFrame, menuBarHeight: g.notchRect.height,
+                         notchWidth: g.notchRect.width, panelSize: NSSize(width: 440, height: height))
+  }
+
+  private func dismissWorkspace() {
+    if isOpen { close() }
+    else {
+      workspaceNotch.hide()
+      hover.stop()
+      hover.railRegion = nil
+      refreshActivityIndicators()
+    }
+  }
+
+  private func route(_ page: WorkspaceNotch.Destination, from geometry: NotchGeometry, explicit: Bool = true) {
+    guard let store else { return }
+    if isOpen { close(switching: true) }
+    hover.stop()
+    if page != .clipboard {
+      let visible = workspaceNotch.showDestination(page, in: geometry, store: store)
+      hover.beginHover(in: visible)
+      hover.railRegion = workspaceNotch.railTarget
+    } else {
+      workspaceNotch.hide(keepingRail: true)
+      openOnHover(in: historyGeometry(geometry))
+      guard isOpen else { dismissWorkspace(); shell.close(animated: false); return }
+    }
+    if explicit { hover.waitForPointerMovement() }
+    else { hover.pointerCrossedBoundary(at: pointerLocation()) }
+  }
+
+  @objc private func openTool(_ sender: NSMenuItem) {
+    guard let page = WorkspaceTool(rawValue: sender.title) else { return }
+    openLibrary(section: .tool(page))
+  }
+
+  @objc private func pasteQueuedItem() { deliverNext(paste: true) }
+
   /// The first hotkey in hover mode promotes the visible panels and keeps their selection.
   private func hotkeyPressed() {
+    if workspaceNotch.isShowingTool { dismissWorkspace() }
     if panelMode == .hover {
       enterKeyboardMode()
     } else if isOpen {
@@ -822,7 +1092,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         isHoverMode: panelMode == .hover,
         hasScreen: true
       )
-      open(.keyboard, in: NotchGeometry(screen: screen), hotkeyInterval: interval)
+      open(.keyboard, in: historyGeometry(NotchGeometry(screen: screen)), hotkeyInterval: interval)
     }
   }
 
@@ -866,18 +1136,26 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private func applyPanelBackground(_ style: PanelBackgroundStyle) {
     leftPanel?.applyBackground(style)
     rightPanel?.applyBackground(style)
-    shell.fill = NSColor(style.color)
+    shell.fill = .black
+    leftPanel?.applyStudyBackground(panelBackgrounds.study, right: false)
+    rightPanel?.applyStudyBackground(panelBackgrounds.study, right: true)
   }
 
   /// The windows are on screen at full size at once; only the shape and the content animate.
   private func showPanels(in geometry: NotchGeometry) {
     let animated = !OrbitMotion.reduceMotion
     let hasNotch = NSScreen.screens.first { $0.frame == geometry.screenFrame }.map { $0.safeAreaInsets.top > 0 } ?? true
+    let before = shell.presented
+    shell.onBoundary = { [weak self] point in
+      if self?.panelMode == .hover { self?.hover.pointerCrossedBoundary(at: point) }
+    }
     shell.open(in: geometry, hasNotch: hasNotch, animated: animated)
-    leftPanel?.reveal(in: geometry, hasNotch: hasNotch, animated: animated)
-    rightPanel?.reveal(in: geometry, hasNotch: hasNotch, animated: animated)
+    leftPanel?.reveal(in: geometry, hasNotch: hasNotch, animated: animated, from: before)
+    rightPanel?.reveal(in: geometry, hasNotch: hasNotch, animated: animated, from: before)
     leftPanel?.orderFrontRegardless()
     rightPanel?.orderFrontRegardless()
+    workspaceNotch.showRail(geometry)
+    hover.railRegion = workspaceNotch.railTarget
   }
 
   private func enterKeyboardMode() {
@@ -1090,6 +1368,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   /// Discard the old panel windows before asking storage for a replacement snapshot.
   /// If that read fails, no deleted selection, row or preview remains actionable.
   private func didDeleteItem(_ id: ItemID) {
+    // Also called when a delete is only staged: shelves and queue wait until the clip is really gone.
+    if let gone = try? store?.missingClips([id.rawValue]), !gone.isEmpty { OrbitWorkspace.shared.forget(gone) }
     previewDwell?.cancel()
     preview?.close()
     pinsTask?.cancel()
@@ -1225,8 +1505,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
                             next: search.canTurnPage(activePanel, forward: true))
   }
 
-  private func close(pasting: Bool = false) {
+  private func close(pasting: Bool = false, switching: Bool = false) {
     finishClosing()
+    workspaceNotch.hide(keepingRail: switching)
+    hover.railRegion = nil
+    if !switching { refreshActivityIndicators() }
     let fading = panelMode == .hover && !pasting
     clearStaleDim()
     perfSignposts.endSearch(.cancelled)
@@ -1239,9 +1522,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     previewDwell?.cancel()
     preview?.close()
     let animated = !OrbitMotion.reduceMotion
-    shell.close(animated: animated)
+    // Going to another destination keeps the shape up: it becomes that destination.
+    if !switching { shell.close(animated: animated) }
     isClosing = true
-    if fading, animated {
+    if fading, animated, !switching {
       // Only panels that never had the keyboard wait for the fade; the rest hand focus back now.
       for panel in [leftPanel, rightPanel].compactMap({ $0 }) { panel.fadeContentOut() }
       let timer = Timer(timeInterval: NotchMotion.contentFadeOut, repeats: false) { [weak self] _ in
@@ -1404,7 +1688,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
   private func menu(for id: ItemID) -> NSMenu? {
     guard !isClosing, search?.returnAction(selected: id) != .ignore, let summary = try? store?.summary(id) else { return nil }
-    return historyMenu.menu(for: id, pinned: summary.isPinned, plainTextByDefault: settings.values.plainTextDefault)
+    return historyMenu.menu(for: id, pinned: summary.isPinned, plainTextByDefault: settings.values.plainTextDefault,
+                            workspace: OrbitWorkspace.shared.data)
   }
 
   private func handleMenuAction(_ action: HistoryContextMenu.Action, id: ItemID) {
@@ -1412,6 +1697,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     case .paste(let mode):
       let activation = perfSignposts.beginPaste()
       activate(id, mode: mode, activation: activation)
+    case .enqueue: OrbitWorkspace.shared.update { $0.add(id.rawValue, to: nil) }
+    case .shelf(let shelf): OrbitWorkspace.shared.update { $0.add(id.rawValue, to: shelf) }
     case .togglePin: handlePins(.toggle, item: id)
     case .preview:
       if let item = try? store?.summary(id) { togglePreview(id, in: item.panel, origin: .contextMenu) }
@@ -1535,6 +1822,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     historyApplied = false
     textList?.releaseWindow()
     imageGrid?.clearAfterHistoryReset()
+    if let store { OrbitWorkspace.shared.reconcile(store) }
     libraryWindow.invalidateAfterDestructiveAttemptIfOpen()
     if isOpen {
       refreshPins()
@@ -1586,7 +1874,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
   private func updateHoverPreference() {
     guard leftPanel != nil else { return }
-    if panelMode == .hover { close() }
+    if panelMode == .hover || workspaceNotch.isShowingTool { dismissWorkspace() }
     rebuildHoverWindows()
   }
 
@@ -1594,7 +1882,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     guard leftPanel != nil else { return }
     dropToNotch?.cancel()
     accessibilityHint.dismiss()
-    if isOpen { close() }
+    dismissWorkspace()
     rebuildHoverWindows()
   }
 
@@ -1603,7 +1891,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   /// window server pinned to one Space are rebuilt so the notch keeps working everywhere.
   @objc private func activeSpaceDidChange() {
     guard leftPanel != nil else { return }
-    if isOpen { close() }
+    dismissWorkspace()
     if hoverWindows.contains(where: { $0.isVisible && !$0.isOnActiveSpace }) {
       log.notice("hover window was off the active Space; rebuilding")
       rebuildHoverWindows()
@@ -1611,26 +1899,39 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     captureControls?.repairSpaces()
   }
 
+  func makeHoverWindow(in geometry: NotchGeometry) -> OrbitPanel {
+    let window = OrbitPanel.trackingWindow(frame: geometry.notchRect)
+    (window.contentView as? HoverTrackingView)?.onBoundary = { [weak self] point, entered in
+      guard let self else { return }
+      if dropToNotch?.isDragActive == true { return }
+      hover.pointerCrossedBoundary(at: point)
+      let target = geometry.notchRect.insetBy(dx: OrbitWorkspace.shared.data.featured == nil ? 0 : -WorkspaceNotch.chipWing, dy: 0)
+      guard entered, !isOpen, !workspaceNotch.isShowingTool, target.contains(point) else { return }
+      hover.enterNotch(target) { [weak self] in
+        guard let self, !isOpen, !workspaceNotch.isShowingTool, dropToNotch?.isDragActive != true else { return }
+        let page = OrbitWorkspace.shared.data.hoverDestination(
+          visible: workspaceNotch.active, rightEdge: pointerLocation().x > geometry.notchRect.maxX - 42)
+        if let page {
+          route(.tool(page), from: geometry, explicit: false)
+        } else {
+          openOnHover(in: geometry)
+        }
+      }
+    }
+    return window
+  }
+
   private func rebuildHoverWindows() {
     stopHoverTracking()
     hoverWindows.forEach { $0.orderOut(nil) }
     hoverWindows = NSScreen.screens.compactMap { screen in
       guard settings.hoverEnabled(hasNotch: screen.safeAreaInsets.top > 0) else { return nil }
-      let geometry = NotchGeometry(screen: screen)
-      let window = OrbitPanel.trackingWindow(frame: geometry.notchRect)
-      (window.contentView as? HoverTrackingView)?.onBoundary = { [weak self] point, entered in
-        guard let self else { return }
-        if dropToNotch?.isDragActive == true { return }
-        hover.pointerCrossedBoundary(at: point)
-        guard entered, !isOpen, geometry.notchRect.contains(point) else { return }
-        hover.enterNotch(geometry.notchRect) { [weak self] in
-          guard let self, !isOpen, dropToNotch?.isDragActive != true else { return }
-          openOnHover(in: geometry)
-        }
-      }
+      let geometry = historyGeometry(NotchGeometry(screen: screen))
+      let window = makeHoverWindow(in: geometry)
       window.orderFrontRegardless()
       return window
     }
+    refreshActivityIndicators()
   }
 
   private func openOnHover(in geometry: NotchGeometry) {
