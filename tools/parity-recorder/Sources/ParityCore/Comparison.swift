@@ -45,6 +45,16 @@ public enum OrbitTypes {
 
   public static func isAllowListed(_ uti: String) -> Bool { text.contains(uti) || images.contains(uti) || uti == fileURL }
 
+  /// Only fixed names may leave memory. In particular a recognized prefix is insufficient.
+  static func reportName(_ uti: String) -> String {
+    if uti.isEmpty || isAllowListed(uti) || markers.contains(uti) { return uti }
+    switch uti {
+    case "com.apple.webarchive", "Apple Web Archive pasteboard type", "com.microsoft.Link-Source", "com.microsoft.ObjectLink":
+      return uti
+    default: return "unknown"
+    }
+  }
+
   public static func isDenyListed(_ uti: String) -> Bool {
     uti == "com.apple.webarchive" || uti == "Apple Web Archive pasteboard type" || uti.hasPrefix("dyn.")
       || uti.hasPrefix("com.microsoft.ole.source.") || uti == "com.microsoft.Link-Source" || uti == "com.microsoft.ObjectLink"
