@@ -263,6 +263,9 @@ enum PreviewAppProbe {
     try require(!tap.received(scrollGesture.type, scrollGesture) && !tap.received(.keyDown, raw) && seen.count == 1,
                 "The tap took an event that isn't a pinch")
     try require(!tap.isRunning, "A tap ran without being started")
+    #if ORBIT_GUARDED_PROBE
+    try require(!tap.start() && !tap.isRunning, "A guarded preview started listening for live gestures")
+    #endif
     let before = scroll?.magnification
     try require(!preview.handleGesture(pinch, pointer: NSPoint(x: inside.x, y: inside.y + 5_000)) && scroll?.magnification == before,
                 "A pinch away from the image zoomed it")

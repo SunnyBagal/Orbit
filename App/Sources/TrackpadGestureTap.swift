@@ -22,6 +22,10 @@ final class TrackpadGestureTap {
 
   /// `false` when macOS refuses the tap (no Accessibility access). Never prompts.
   func start() -> Bool {
+    #if ORBIT_GUARDED_PROBE
+    // The isolated host feeds synthetic events to received(_:_:). Never query trust or listen globally.
+    return false
+    #else
     guard tap == nil else { return true }
     guard AXIsProcessTrusted() else { return false }
     let callback: CGEventTapCallBack = { _, type, event, info in
@@ -41,6 +45,7 @@ final class TrackpadGestureTap {
     self.tap = tap
     self.source = source
     return true
+    #endif
   }
 
   /// Must run before this object goes away: the tap holds an unretained pointer to it.
