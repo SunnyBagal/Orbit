@@ -10,7 +10,10 @@ One sequential pass for the owner to run every installed-app check against a sig
 
 Run `scripts/run-app-probes.sh --task local-probes --self-test` before relying on the guard. Use a unique task name and keep raw logs private. The runner matches process launches to guard logs by PID and run token. Each parent and guarded child needs exactly one completion after its checks. A zero exit alone can hide an interrupted check. Only LibraryUndoDelete, DeletedRow, DeletePaths and QuitRepairedClearNotice can mark completion directly before a successful `_exit`. The undo probe also requires both final boundary messages. DeletePaths asks both clipboard providers to finish through a pipe and checks normal exit. Killing a provider cannot pass.
 
+When adding a probe, wait for each child and require normal termination with status zero. A child can write its completion record and then crash or fail.
+
 The accessibility audit checks its 20 isolated children through exact result lines and exit statuses, including controls for missing and incorrect output. PanelBackground runs one system `defaults` writer outside the guard. The runner checks its launch identity and the probe checks both exit status and the live change in its private suite.
+A fast PanelBackground writer can finish before the guard records its PID. A missing external defaults proof can therefore be a false alarm. Keep the failure and inspect the launch journal and exit status.
 
 The host records requested window state separately from the enforced offscreen state. Negative controls cover an interrupted parent, a child stopping before or after parent success, a completed sibling beside an incomplete child, missing mouse transparency, a surviving child, a suppressed input request, a silent child trying to open a link, and private Find and drag boards. Treat any missing refusal or residual child as a failure.
 
