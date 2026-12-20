@@ -162,7 +162,8 @@ enum LibraryThemeLayoutAppProbe {
       let left = Int(s.minX) * scale + inset, right = Int(s.maxX) * scale - inset, mid = Int(s.midY) * scale
       func px(_ x: Int, _ y: Int) -> [UInt8] { let o = ((h - 1 - y) * w + x) * 4; return [data[o], data[o + 1], data[o + 2], data[o + 3]] }
       // Both straight edges, their full height between the rounded corners, 4 pt in from each side.
-      let round = Int(ceil(LibraryTokens.radii.row)) + 1 // past the design's own rounded corners
+      // Past the design's own corners: continuous corners curve for about 1.6 times their radius.
+      let round = Int(ceil(LibraryTokens.radii.row * 1.6)) + 1
       let straight = (round * scale)..<(Int(s.height) - round) * scale
       let ends = straight.flatMap { y in (left..<(left + 4 * scale)).map { px($0, y) } + ((right - 4 * scale)..<right).map { px($0, y) } }
         + (left..<(left + 6 * scale)).map { px($0, mid) }
@@ -172,9 +173,7 @@ enum LibraryThemeLayoutAppProbe {
     }
     let lit = try samples(index)
     let counts = Dictionary(lit.map { $0.map(Int.init) }.map { ($0, 1) }, uniquingKeysWith: +)
-    // Even to within 4 of 255 per channel: an edge's antialiasing, never a strip of another colour.
-    let even = lit.allSatisfy { p in zip(p, lit[0]).allSatisfy { abs(Int($0) - Int($1)) <= 4 } }
-    try require(even, "\(design.displayName): the selected row's fill is uneven or has a strip: \(counts.sorted { $0.value > $1.value }.prefix(4)) first odd at \(lit.firstIndex { $0 != lit[0] } ?? -1) of \(lit.count)")
+    try require(counts.count == 1, "\(design.displayName): the selected row's fill is uneven or has a strip: \(counts.sorted { $0.value > $1.value }.prefix(4)) first odd at \(lit.firstIndex { $0 != lit[0] } ?? -1) of \(lit.count)")
     let unselected = try samples(otherIndex)
     try require(lit[0] != unselected[0], "\(design.displayName): the selected row draws no fill")
     model.selectItem(other)
