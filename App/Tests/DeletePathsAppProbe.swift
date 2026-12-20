@@ -29,6 +29,8 @@ func disk(_ folder: URL) throws -> Disk {
   var db: OpaquePointer?; defer { sqlite3_close(db) }
   try need(sqlite3_open_v2(folder.appendingPathComponent("orbit.sqlite").path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, "disk-open")
   sqlite3_busy_timeout(db, 3_000)
+  try need(sqlite3_exec(db, "BEGIN", nil, nil, nil) == SQLITE_OK, "disk-begin")
+  defer { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) }
   func n(_ sql: String) throws -> Int {
     var s: OpaquePointer?; defer { sqlite3_finalize(s) }
     try need(sqlite3_prepare_v2(db, sql, -1, &s, nil) == SQLITE_OK && sqlite3_step(s) == SQLITE_ROW, "disk-read")
@@ -106,7 +108,14 @@ enum DeletePathsAppProbe {
   @MainActor final class Rig {
     let app: OrbitApp, sender: AskedApplication, defaults: UserDefaults, board = NSPasteboard.withUniqueName()
     var store: ClipStore!, capture: CaptureService!, drops: DropToNotchController?
-    var alerts: [String] = [], alertsBeforeReply = 0, noticeAtReply: String?, diskAtReply: Disk?, noticeDuringAlert = false
+    var alerts: [String] = [], alertsBeforeReply = 0, noticeAtReply: String?, noticeDuringAlert = false
+    private var replyRead: Result<Disk, Error>?
+    var diskAtReply: Disk {
+      get throws {
+        guard let replyRead else { throw Bad(stage: "no-reply-snapshot") }
+        return try replyRead.get()
+      }
+    }
     init(_ folder: URL, _ suite: String, _ sender: AskedApplication, clearOnQuit: Bool? = nil) throws {
       self.sender = sender
       guard let defaults = UserDefaults(suiteName: suite) else { throw Bad(stage: "suite") }
@@ -138,8 +147,8 @@ enum DeletePathsAppProbe {
         noticeDuringAlert = defaults.string(forKey: DeletePathsAppProbe.noticeKey) != nil
       }
       sender.onReply = { [unowned self] in
+        replyRead = Result { try disk(folder) }
         noticeAtReply = UserDefaults(suiteName: suite)?.string(forKey: DeletePathsAppProbe.noticeKey)
-        diskAtReply = try? disk(folder)
       }
       app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
       guard let opened, let made else { throw Bad(stage: "launch") }
@@ -187,6 +196,11 @@ enum DeletePathsAppProbe {
     }
     /// A write already running on the app's one history queue, such as a large capture or a retention pass.
     func busy(_ seconds: Double) { capture.workQueue.async { Thread.sleep(forTimeInterval: seconds) } }
+    func checkReply(_ expected: Disk) throws {
+      let saved = try diskAtReply
+      try need(saved == expected, "at-reply " + saved.text)
+    }
+
     /// What AppKit does with the answer. Returns the decision once the process may exit.
     func quit() async throws -> String {
       let decision = app.applicationShouldTerminate(sender)
@@ -299,7 +313,7 @@ enum DeletePathsAppProbe {
       }
       let answer = try await rig.quit()
       try need(answer == "later", "permission-with-batch-pending")
-      let d = rig.diskAtReply!
+      let d = try rig.diskAtReply
       let want = locked ? Disk(rows: 1, gone: 1, kept: 1, flag: 1) : clears ? Disk(rows: 0, gone: 0, kept: 0, flag: 0) : Disk(rows: 1, gone: 0, kept: 1, flag: 0)
       try need(d == want, "at-reply " + d.text); try need(rig.alerts.isEmpty && rig.noticeAtReply == nil, "notice-or-alert")
       if let lock { sqlite3_exec(lock, "ROLLBACK", nil, nil, nil); sqlite3_close(lock) }
@@ -319,6 +333,7 @@ enum DeletePathsAppProbe {
       rig.busy(1.5); try rig.panelDelete("v"); try await Task.sleep(for: .milliseconds(300)) // a person's pause before quitting
       let answer = try await rig.quit(), d = try disk(folder)
       let expected = name.contains("clear") ? Disk(rows: 0, gone: 0, kept: 0, flag: 0) : Disk(rows: 1, gone: 0, kept: 1, flag: 0)
+      try rig.checkReply(expected)
       try need(answer == "later" && d == expected, "when-allowed " + d.text)
       return "answer=\(answer) whenAllowed[\(d.text)]"
     // The queue is busy with the app's own capture of a copy whose source delivers slowly. No hold in the app.
@@ -339,7 +354,9 @@ enum DeletePathsAppProbe {
       let idle = Flag(); rig.capture.workQueue.async { idle.set() }; try await Task.sleep(for: .milliseconds(20))
       try need(!idle.value, "stimulus-missing: the capture is not in flight")
       let answer = try await rig.quit(), d = try disk(folder)
-      try need(answer == "later" && d == Disk(rows: 2, gone: 0, kept: 1, flag: 0), "when-allowed " + d.text)
+      let expected = Disk(rows: 2, gone: 0, kept: 1, flag: 0)
+      try rig.checkReply(expected)
+      try need(answer == "later" && d == expected, "when-allowed " + d.text)
       try SlowSource.finish(source, stop)
       return "captureInFlight=true answer=\(answer) whenAllowed[\(d.text)]"
     // Control: left alone, the same slow copy is stored and the delete lands.
@@ -368,7 +385,9 @@ enum DeletePathsAppProbe {
       if name.hasPrefix("idle") { try rig.panelDelete("v") } else { try await rig.libraryDelete("v") }
       try await Task.sleep(for: .milliseconds(300))
       let answer = try await rig.quit(), d = try disk(folder)
-      try need(answer == "later" && d == Disk(rows: 1, gone: 0, kept: 1, flag: 0), "answer=\(answer) " + d.text); return "answer=later atReply[\(d.text)]"
+      let expected = Disk(rows: 1, gone: 0, kept: 1, flag: 0)
+      try rig.checkReply(expected)
+      try need(answer == "later" && d == expected, "answer=\(answer) " + d.text); return "answer=later atReply[\(d.text)]"
     case ("idle-panel-delete-quit", "launch"), ("library-delete-pause-quit", "launch"):
       _ = try Rig(folder, suite, sender); let d = try disk(folder); try need(d.rows == 1 && d.flag == 0, d.text); return d.text
     case ("library-delete-quit", "quit"):
@@ -376,7 +395,9 @@ enum DeletePathsAppProbe {
       let rig = try Rig(folder, suite, sender, clearOnQuit: false)
       try await rig.libraryDelete("v")
       let answer = try await rig.quit(), d = try disk(folder)
-      try need(answer == "later" && d == Disk(rows: 1, gone: 0, kept: 1, flag: 0), "when-allowed " + d.text)
+      let expected = Disk(rows: 1, gone: 0, kept: 1, flag: 0)
+      try rig.checkReply(expected)
+      try need(answer == "later" && d == expected, "when-allowed " + d.text)
       return "answer=\(answer) whenAllowed[\(d.text)]"
     // A batch is already pending and a second delete waits behind a running write.
     case ("second-delete-queued-quit", "quit"):
@@ -385,7 +406,9 @@ enum DeletePathsAppProbe {
       try rig.panelDelete("w"); try await until(5, "commit") { try disk(folder).flag == 1 }
       rig.busy(0.8); try rig.panelDelete("v")
       let answer = try await rig.quit(), d = try disk(folder)
-      try need(answer == "later" && d == Disk(rows: 1, gone: 0, kept: 1, flag: 0), "answer=\(answer) " + d.text); return "answer=later atReply[\(d.text)]"
+      let expected = Disk(rows: 1, gone: 0, kept: 1, flag: 0)
+      try rig.checkReply(expected)
+      try need(answer == "later" && d == expected, "answer=\(answer) " + d.text); return "answer=later atReply[\(d.text)]"
     case ("second-delete-queued-quit", "launch"):
       _ = try Rig(folder, suite, sender); let d = try disk(folder); try need(d.rows == 1 && d.flag == 0, d.text); return d.text
 
@@ -410,7 +433,8 @@ enum DeletePathsAppProbe {
       }
       let t = Date(), answer = try await rig.quit()
       if name == "launch-rewrite-delete-quit" {
-        try need(answer == "later" && rig.diskAtReply?.rows == before.rows - 1, "delete-missing-at-reply")
+        let atReply = try rig.diskAtReply
+        try need(answer == "later" && atReply.rows == before.rows - 1, "delete-missing-at-reply")
       }
       return "answer=\(answer) afterMs=\(Int(Date().timeIntervalSince(t) * 1000))"
     case ("launch-rewrite-quit", "launch"):
@@ -433,7 +457,7 @@ enum DeletePathsAppProbe {
       let answer = try await rig.quit(); try need(answer == "later", "answer")
       try need(rig.alertsBeforeReply == 0 && rig.alerts.isEmpty, "alert-before-reply")
       try need((rig.noticeAtReply != nil) == fails, "notice-at-reply")
-      let d = rig.diskAtReply!; try need(d.rows == (fails ? 2 : 0), "rows " + d.text)
+      let d = try rig.diskAtReply; try need(d.rows == (fails ? 2 : 0), "rows " + d.text)
       if fails { try execute(folder, "DROP TRIGGER t59_refuse") }
       return "answer=later noticeAtReply=\(rig.noticeAtReply ?? "none") atReply[\(d.text)]"
     case ("notice-final-precommit", "launch"), ("notice-menu-precommit", "launch"):
