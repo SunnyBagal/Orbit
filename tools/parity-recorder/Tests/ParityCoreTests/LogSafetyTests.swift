@@ -23,6 +23,23 @@ struct LogSafetyTests {
     #expect(throws: ParityLog.Failure.self) { try ParityLog(path: live) }
   }
 
+  @Test("A competing writer fails before and after rotation, then succeeds after release")
+  func singleWriter() throws {
+    defer { try? fm.removeItem(at: root) }
+    let path = root.appendingPathComponent("log")
+    do {
+      let first = try ParityLog(path: path, maxBytes: 1)
+      defer { withExtendedLifetime(first) {} }
+      #expect(throws: ParityLog.Failure.self) { try ParityLog(path: path) }
+      let record = DiffRecord(eventID: "1000-1", stage: .keep, ours: .kept, theirs: .skipped)
+      try first.append(record)
+      try first.append(record)
+      #expect(throws: ParityLog.Failure.self) { try ParityLog(path: path) }
+      _ = try ParityLog(path: root.appendingPathComponent("independent"))
+    }
+    _ = try ParityLog(path: path)
+  }
+
   @Test("Rotation leaves an unexpected directory and its contents untouched")
   func nonRecursive() throws {
     defer { try? fm.removeItem(at: root) }

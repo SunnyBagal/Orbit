@@ -64,6 +64,14 @@ final class LogDirectory {
 
   func name(_ index: Int) -> String { index == 0 ? base : "\(base).\(index)" }
 
+  // Serialize the short handoff between old and new live files. The per-file
+  // writer lock stays held between appends, leaving unrelated logs independent.
+  func locked<T>(_ mode: Int32, _ body: () throws -> T) throws -> T {
+    guard flock(fd, mode | LOCK_NB) == 0 else { throw Self.unsafe }
+    defer { _ = flock(fd, LOCK_UN) }
+    return try body()
+  }
+
   func generations() throws -> [LogFile] {
     var info = stat()
     guard fstat(fd, &info) == 0, info.st_uid == geteuid(), info.st_mode & 0o022 == 0 else { throw Self.unsafe }
@@ -121,6 +129,14 @@ final class LogFile {
     self.info = actual
   }
 
+  func lockWriter() throws {
+    guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw ParityLog.Failure(reason: "parity log already in use") }
+  }
+
+  func matches(_ other: LogFile) -> Bool {
+    info.st_dev == other.info.st_dev && info.st_ino == other.info.st_ino
+  }
+
   deinit { close(fd) }
 }
 
@@ -136,6 +152,7 @@ public final class ParityLog: RecordSink {
   public let keep: Int
 
   private let directory: LogDirectory
+  private var writer: LogFile
 
   public convenience init(path: URL, maxBytes: Int = 5_000_000, keep: Int = 5) throws {
     try self.init(destination: LogDestination(path, excluding: []), maxBytes: maxBytes, keep: keep)
@@ -146,25 +163,44 @@ public final class ParityLog: RecordSink {
     path = destination.path
     self.maxBytes = maxBytes
     self.keep = keep
-    directory = try LogDirectory(destination, create: true)
-    let files = try directory.generations()
-    for file in files {
-      guard fchmod(file.fd, 0o600) == 0 else { throw LogDirectory.unsafe }
+    let dir = try LogDirectory(destination, create: true)
+    directory = dir
+    writer = try dir.locked(LOCK_EX) {
+      let files = try dir.generations()
+      let existing = files.first { $0.name == dir.base }
+      let live = try LogFile(in: dir.fd, name: dir.base, create: existing == nil, writable: true)
+      try live.lockWriter()
+      if let existing, !live.matches(existing) { throw LogDirectory.unsafe }
+      for file in files where file.name != dir.base { try file.lockWriter() }
+      for file in files {
+        guard fchmod(file.fd, 0o600) == 0 else { throw LogDirectory.unsafe }
+      }
+      return live
     }
   }
 
   public func append(_ record: DiffRecord) throws {
     let record = record.forLog
     let line = Array((record.jsonLine + "\n").utf8)
-    let files = try directory.generations()
-    let names = Set(files.map(\.name))
-    let size = files.first { $0.name == directory.base }?.info.st_size ?? 0
-    let rotate = size > 0 && size > maxBytes - line.count
-    if rotate { try rotateFiles(names) }
-    let live = try LogFile(in: directory.fd, name: directory.base,
-                           create: rotate || !names.contains(directory.base), writable: true)
-    defer { withExtendedLifetime(live) {} }
-    let fd = live.fd
+    try directory.locked(LOCK_EX) {
+      let files = try directory.generations()
+      guard let live = files.first(where: { $0.name == directory.base }), writer.matches(live) else {
+        throw LogDirectory.unsafe
+      }
+      let size = live.info.st_size
+      if size > 0 && size > maxBytes - line.count {
+        for file in files where file.name != directory.base { try file.lockWriter() }
+        try rotateFiles(Set(files.map(\.name)))
+        let next = try LogFile(in: directory.fd, name: directory.base, create: true, writable: true)
+        try next.lockWriter()
+        writer = next
+      }
+      try appendLine(line)
+    }
+  }
+
+  private func appendLine(_ line: [UInt8]) throws {
+    let fd = writer.fd
     guard fchmod(fd, 0o600) == 0 else { throw LogDirectory.unsafe }
     var written = 0
     while written < line.count {
