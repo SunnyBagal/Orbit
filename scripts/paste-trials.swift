@@ -492,12 +492,22 @@ func pause(_ seconds: TimeInterval) {
 @MainActor
 func runTrials() -> Int32 {
   let args = CommandLine.arguments
-  if args.count == 3, args[1] == "--terminal-receiver" {
-    do { try receiveTerminalInput(in: URL(fileURLWithPath: args[2], isDirectory: true)); return 0 }
+  let base = FileManager.default.homeDirectoryForCurrentUser.path + "/Projects/orbit-work/builds/"
+  guard let runner = canonicalPath(args[0]), runner.hasPrefix(base + "paste-trials-") else { return 2 }
+  let folder = URL(fileURLWithPath: runner).deletingLastPathComponent()
+  let work = folder.deletingLastPathComponent().deletingLastPathComponent()
+  guard folder.lastPathComponent.hasPrefix("orbit-paste-scratch-"),
+        folder.deletingLastPathComponent().lastPathComponent == "tmp",
+        work.deletingLastPathComponent().path + "/" == base else { return 2 }
+  if args.count == 3, args[1] == "--terminal-receiver", canonicalPath(args[2]) == folder.path {
+    do { try receiveTerminalInput(in: folder); return 0 }
     catch { return 1 }
   }
-  guard args.count == 5, let count = Int(args[1]), (1...9999).contains(count),
-        let log = FileHandle(forWritingAtPath: args[3]) else { return 2 }
+  guard args.count == 6, args[1] == "--owner-run", canonicalPath(args[3]) == folder.path,
+        canonicalPath(args[4]) == work.appendingPathComponent("paste-trials.md").path else { return 2 }
+  FileHandle.standardError.write(Data("Live clipboard writes and scratch TextEdit, Safari and Terminal windows.\n".utf8))
+  guard let count = Int(args[2]), (1...9999).contains(count),
+        let log = FileHandle(forWritingAtPath: args[4]) else { return 2 }
   defer { try? log.close() }
   _ = try? log.seekToEnd()
   for name in [SIGINT, SIGTERM, SIGHUP] { signal(name) { _ in interrupted = true } }
@@ -510,15 +520,10 @@ func runTrials() -> Int32 {
     return 1
   }
 
-  guard let scratchPath = canonicalPath(args[2]) else {
-    try? log.write(contentsOf: Data("Abort: could not resolve the scratch directory.\n".utf8))
-    return 1
-  }
-  let scratch = URL(fileURLWithPath: scratchPath, isDirectory: true)
-  let trials = Trials(countPerApp: count, scratch: scratch, log: log, orbit: orbit)
+  let trials = Trials(countPerApp: count, scratch: folder, log: log, orbit: orbit)
   var runOK = true
   do {
-    try trials.run(commit: args[4])
+    try trials.run(commit: args[5])
   } catch {
     runOK = false
     try? trials.writeLog("\nAbort: \((error as? TrialError)?.reason ?? "runner I/O failed").")
