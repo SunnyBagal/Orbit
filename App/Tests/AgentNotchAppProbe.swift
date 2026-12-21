@@ -40,6 +40,7 @@ enum AgentNotchAppProbe {
     }
     func list(agents: Bool) -> NotchSessionsPage {
       let page = NotchSessionsPage(agents: agents)
+      page.onDashboard = {}
       let width: CGFloat = agents ? 510 : 450
       page.frame = NSRect(x: 0, y: 0, width: width, height: page.height(for: width))
       page.refresh()
@@ -61,6 +62,7 @@ enum AgentNotchAppProbe {
     precondition(AgentDashboardRest.Chips(hub, now: now) == nil)
     var empty = lines(list(agents: true))
     precondition(empty.count == 1 && empty[0].hasPrefix("No agents running. ") && empty[0].contains("in a terminal"))
+    precondition(titles(list(agents: true)).isEmpty)
     precondition(!empty[0].contains("editor") && dashboard().empty.accessibilityLabel() == "No agents running")
     precondition(titles(list(agents: false)) == ["Start a timer"])
     hub.showsRunningAgents = false
@@ -76,7 +78,7 @@ enum AgentNotchAppProbe {
     let compact = list(agents: true)
     precondition(rows(compact).count == 2 && rows(compact)[0].hasPrefix("Fixture, Claude · Editor, Running, 00:01:"))
     precondition(rows(compact)[1].hasPrefix("Codex, Host unknown, Running, 00:01:"))
-    precondition(titles(compact) == ["Open app"] && lines(compact) == grouped)
+    precondition(titles(compact) == ["All sessions", "Open app"] && lines(compact) == grouped)
     precondition(compact.subviews.allSatisfy { compact.bounds.contains($0.frame) })
     let ordered = compact.subviews.filter { $0 is NotchDrawing || ($0 as? NotchHit)?.accessibilityLabel()?.hasPrefix("Open ") == false }
       .sorted { $0.frame.minY < $1.frame.minY }
@@ -124,7 +126,7 @@ enum AgentNotchAppProbe {
     precondition(AgentDashboardRest.Chips(hub, now: now) == nil)
     compact.tick()
     full.tick()
-    precondition(rows(compact).count == 2 && rows(compact).allSatisfy { $0.contains(", Ended, 00:01:") } && titles(compact).isEmpty)
+    precondition(rows(compact).count == 2 && rows(compact).allSatisfy { $0.contains(", Ended, 00:01:") } && titles(compact) == ["All sessions"])
     precondition(sessions.folder.accessibilityLabel() == "Ended" && !sessions.folder.isHidden)
     precondition(sessions.rows.values.allSatisfy { $0.summary.contains(", Ended, ") && !$0.summary.contains("Completed") })
     precondition(titles(full).isEmpty)
