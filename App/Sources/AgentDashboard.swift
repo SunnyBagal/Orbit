@@ -1,10 +1,18 @@
 import AppKit
 
+extension AgentDetails {
+  var hasLiveNumbers: Bool {
+    input != nil || output != nil || cache != nil || context != nil || contextUsed != nil ||
+      rate != nil || remaining != nil || estimatedCostUSD != nil
+  }
+}
+
 /// Only explicit navigation replaces the body. A signal may refresh a page, never select it.
 @MainActor
 final class AgentDashboard: NSView, NotchPage {
   private let hub: OrbitWorkspace
   var library: (() -> Void)?
+  var turnOnLiveDetails: (() -> Void)?
   var settings: (() -> Void)?
   var review: ((UUID) -> Void)?
   private let track = NSView(), selection = NSView()
@@ -13,8 +21,9 @@ final class AgentDashboard: NSView, NotchPage {
   private var tools: [NSButton] = []
   private let content = NSView()
   private let guideScroll = NSScrollView()
-  private let guideCanvas = AgentUsageCanvas(), empty = AgentUsageCanvas()
-  let connect = StudyButton("Open Agents in Library", glyph: .pop, look: .notch, palette: .night)
+  private let guideCanvas = AgentUsageCanvas()
+  let empty = AgentUsageCanvas()
+  let connect = StudyButton("Turn on live details", look: .notchHot, palette: .night)
   let sessions: AgentDashboardSessions
   private let pages: [NSView]
   private var index: Int
@@ -23,7 +32,7 @@ final class AgentDashboard: NSView, NotchPage {
 
   static func compact(_ hub: OrbitWorkspace) -> Bool {
     let watches = hub.data.sessions.filter { $0.agent != nil }
-    return !watches.isEmpty && watches.allSatisfy { hub.agents.details[$0.id] == nil }
+    return (1...4).contains(watches.count) && watches.allSatisfy { hub.agents.details[$0.id] == nil }
   }
 
   init(hub: OrbitWorkspace) {
@@ -69,7 +78,8 @@ final class AgentDashboard: NSView, NotchPage {
     tool("arrow.clockwise", "Refresh agent status") { [weak self] in self?.hub.refreshAgents(); self?.tick() }
     tool("gearshape.fill", "Orbit Settings") { [weak self] in self?.settings?() }
     tool("sidebar.left", "Manage agents in Library") { [weak self] in self?.library?() }
-    connect.run = { [weak self] in self?.library?() }
+    connect.run = { [weak self] in self?.turnOnLiveDetails?() }
+    sessions.detailsButton.run = connect.run
     content.wantsLayer = true
     addSubview(content)
     guideScroll.drawsBackground = false
@@ -145,18 +155,19 @@ final class AgentDashboard: NSView, NotchPage {
     let latest = watches.compactMap { hub.agents.updated[$0.id] }.max()
     stamp.stringValue = latest.map { "Updated " + $0.formatted(date: .omitted, time: .shortened) } ?? "No reports yet"
     sessions.invalidateDraft()
-    let guide = watches.isEmpty || (index != 1 && Self.compact(hub))
+    let off = watches.contains { $0.finished == nil } && !watches.contains { hub.agents.details[$0.id]?.hasLiveNumbers == true }
+    let guide = watches.isEmpty || (index != 1 && off)
     body.isHidden = guide
     guideScroll.isHidden = !guide
-    connect.isHidden = !guide
+    connect.isHidden = !guide || !off
     if guide {
-      let headline = ["No agents watched", "Connect a session", "Track token usage", "See remaining limits"][index]
-      let line = "In Agents, choose New session, then a provider and app."
-      let action = "Choose Watch Status File or Connect Interactive Session."
+      let headline = off ? "Live details are off" : "No agents watched"
+      let line = off ? "Your agents are running. See them in Sessions." : "Start Claude, Codex or another agent"
+      let action = off ? "Turn on details to see reported usage and limits." : "in any terminal or editor and it will appear here."
       empty.describe(headline, line + " " + action)
       empty.paint = { rect in
         UsageInk.box(rect, .study(0x1C1C1E), 16)
-        let y = rect.midY
+        let y = rect.midY + (off ? 0 : 28)
         StudyIcon.agents.draw(in: NSRect(x: rect.midX - 15, y: y - 85, width: 30, height: 30), color: NotchInk.mint)
         for (i, text) in [headline, line, action].enumerated() {
           NotchInk.text(text, i == 0 ? 17 : 12, i == 0 ? 600 : 400, i == 0 ? .white : NotchInk.quiet,

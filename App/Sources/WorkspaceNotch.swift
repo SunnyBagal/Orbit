@@ -25,6 +25,7 @@ final class WorkspaceNotch {
   var navigate: ((Destination, NotchGeometry) -> Void)?
   var close: (() -> Void)?
   var settings: (() -> Void)?
+  var turnOnLiveDetails: (() -> Void)?
   var paste: ((ItemID) -> Void)?
   var railFrame: NSRect? { railTarget }
 
@@ -274,6 +275,11 @@ final class WorkspaceNotch {
       let page = AgentDashboard(hub: hub)
       page.library = { [weak self] in self?.close?(); hub.open?(.agents) }
       page.settings = { [weak self] in self?.settings?() }
+      page.turnOnLiveDetails = { [weak self] in
+        self?.close?()
+        if let setup = self?.turnOnLiveDetails { setup() }
+        else { hub.open?(.agents) }
+      }
       page.review = { [weak self] id in self?.close?(); hub.returnToSource(id) }
       return page
     case .tool(let tool):

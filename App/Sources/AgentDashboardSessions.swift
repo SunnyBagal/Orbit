@@ -13,6 +13,7 @@ final class AgentDashboardSessions: NSScrollView {
   let folder = NotchHit("Completed", run: {})
   let inspector = AgentUsageCanvas(), stats = AgentUsageCanvas()
   private let header = AgentUsageCanvas()
+  let detailsButton = StudyButton("Turn on live details", look: .notch, palette: .night)
   let plan = AgentDashboardPlan()
   let toggle = StudyButton("Plan", glyph: .rows, look: .notch, palette: .night)
   private let spinner = AgentActivityDots(spinner: true), ribbon = AgentActivityDots(spinner: false)
@@ -39,6 +40,7 @@ final class AgentDashboardSessions: NSScrollView {
     inspector.layer?.cornerRadius = 16
     inspector.addSubview(header)
     inspector.addSubview(stats)
+    inspector.addSubview(detailsButton)
     inspector.addSubview(plan)
     inspector.addSubview(toggle)
     inspector.addSubview(spinner)
@@ -184,28 +186,40 @@ final class AgentDashboardSessions: NSScrollView {
     let activity = s.state == .attention ? "Review this request in the source app" : d?.action ?? d?.summary ?? s.method
     let metrics = counts.map { $0.0 + " " + Self.number($0.1) }
     let used = d?.contextUsed, capacity = d?.context
-    stats.describe("Activity", (["\(tokens) tokens", rate ?? "Rate unavailable", "Turn \(turn)", "Session \(elapsed)",
-      "Context used \(Self.number(used))"] + metrics + [activity]).joined(separator: ", "))
-    stats.paint = { rect in
-      let w = rect.width
-      let n = NotchInk.text(tokens, 26, 600, .white, x: 0, mid: 24, width: 102, tabular: true)
-      NotchInk.text("tokens", 11, 500, NotchInk.quiet, x: n + 5, mid: 29, width: 40)
-      if let rate { NotchInk.text(rate, 11, 500, tint, x: n + 48, mid: 29, width: w - n - 194) }
-      for (i, value) in [turn, elapsed].enumerated() {
-        let x = w - 145 + CGFloat(i) * 75
-        NotchInk.text(i == 0 ? "Turn" : "Session", 10, 500, NotchInk.quiet, x: x, mid: 10, width: 70, align: .right)
-        NotchInk.text(value, 13, 600, .white, x: x, mid: 29, width: 70, align: .right, tabular: true)
+    let off = s.finished == nil && d?.hasLiveNumbers != true
+    detailsButton.isHidden = !off || !plan.isHidden
+    if off {
+      stats.describe("Live details are off", "Session " + elapsed + ", " + status)
+      stats.paint = { rect in
+        NotchInk.text(elapsed, 22, 600, .white, x: 0, mid: 20, width: rect.width - 52, tabular: true)
+        NotchInk.text("Session", 11, 500, NotchInk.quiet, x: 0, mid: 22, width: rect.width, align: .right)
+        UsageInk.box(NSRect(x: 0, y: 41, width: rect.width, height: 1), NotchInk.rule)
+        NotchInk.text("Live details are off", 13, 550, .white, x: 0, mid: 62, width: rect.width)
       }
-      let track = NSRect(x: 0, y: 49, width: w, height: 5)
-      UsageInk.box(track, .study(0x39393E), 2.5)
-      if let used, let capacity, capacity > 0 {
-        UsageInk.box(NSRect(x: 0, y: 49, width: w * min(1, CGFloat(used) / CGFloat(capacity)), height: 5), tint, 2.5)
+    } else {
+      stats.describe("Activity", (["\(tokens) tokens", rate ?? "Rate unavailable", "Turn \(turn)", "Session \(elapsed)",
+        "Context used \(Self.number(used))"] + metrics + [activity]).joined(separator: ", "))
+      stats.paint = { rect in
+        let w = rect.width
+        let n = NotchInk.text(tokens, 26, 600, .white, x: 0, mid: 24, width: 102, tabular: true)
+        NotchInk.text("tokens", 11, 500, NotchInk.quiet, x: n + 5, mid: 29, width: 40)
+        if let rate { NotchInk.text(rate, 11, 500, tint, x: n + 48, mid: 29, width: w - n - 194) }
+        for (i, value) in [turn, elapsed].enumerated() {
+          let x = w - 145 + CGFloat(i) * 75
+          NotchInk.text(i == 0 ? "Turn" : "Session", 10, 500, NotchInk.quiet, x: x, mid: 10, width: 70, align: .right)
+          NotchInk.text(value, 13, 600, .white, x: x, mid: 29, width: 70, align: .right, tabular: true)
+        }
+        let track = NSRect(x: 0, y: 49, width: w, height: 5)
+        UsageInk.box(track, .study(0x39393E), 2.5)
+        if let used, let capacity, capacity > 0 {
+          UsageInk.box(NSRect(x: 0, y: 49, width: w * min(1, CGFloat(used) / CGFloat(capacity)), height: 5), tint, 2.5)
+        }
+        for (i, metric) in metrics.enumerated() {
+          NotchInk.text(metric, 10.5, 500, NotchInk.quiet, x: CGFloat(i) * w / 4, mid: 71, width: w / 4,
+                        align: i == 3 ? .right : .left)
+        }
+        NotchInk.text(activity, 11.5, 500, tint, x: 0, mid: 99, width: w)
       }
-      for (i, metric) in metrics.enumerated() {
-        NotchInk.text(metric, 10.5, 500, NotchInk.quiet, x: CGFloat(i) * w / 4, mid: 71, width: w / 4,
-                      align: i == 3 ? .right : .left)
-      }
-      NotchInk.text(activity, 11.5, 500, tint, x: 0, mid: 99, width: w)
     }
     if composer == nil {
       let footer = AgentDashboardComposer(s, destination: .init(s, hub: hub), hub: hub)
@@ -239,6 +253,7 @@ final class AgentDashboardSessions: NSScrollView {
     let inner = inspector.frame.width - 28
     header.frame = NSRect(x: 14, y: 10, width: inner, height: 44)
     stats.frame = NSRect(x: 14, y: 55, width: inner, height: h - 130)
+    detailsButton.frame = NSRect(x: 14, y: 132, width: 154, height: 30)
     toggle.frame = NSRect(x: inner - 75, y: 35, width: 89, height: 22)
     plan.frame = NSRect(x: 14, y: 61, width: inner, height: h - 140)
     spinner.frame = NSRect(x: inner - 98, y: 12, width: 18, height: 18)
