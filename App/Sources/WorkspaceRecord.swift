@@ -164,13 +164,6 @@ struct WorkspaceRecord: Codable {
     sessions.first { $0.state == .attention } ?? sessions.first { $0.state == .running }
   }
 
-  /// Resolve a new dwell only. A visible tool owns its hover until dismissal or explicit navigation.
-  func hoverDestination(visible: WorkspaceTool?, rightEdge: Bool) -> WorkspaceTool? {
-    if let visible { return visible }
-    if let watch = featured { return watch.agent == nil ? .activity : .agents }
-    return rightEdge ? .calendar : nil
-  }
-
   mutating func add(_ id: String, to shelf: UUID?) {
     if let shelf {
       guard let i = shelves.firstIndex(where: { $0.id == shelf }), !shelves[i].ids.contains(id) else { return }

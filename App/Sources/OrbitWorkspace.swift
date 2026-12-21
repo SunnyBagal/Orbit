@@ -7,6 +7,10 @@ final class OrbitWorkspace {
   private let key = "OrbitWorkspace.v1"
   private var defaults: UserDefaults?
   private(set) var data = WorkspaceRecord()
+  /// The notch section the person last opened. Hovering the closed notch opens it again.
+  /// Only its name is saved, apart from the record, so an older Orbit never reads it.
+  private(set) var lastSection = WorkspaceNotch.Destination.home
+  private let sectionKey = "OrbitNotchSection"
   var agents = AgentLedger()
   private let discovery = AgentDiscovery()
   private(set) var automatic: [UUID: AgentSnapshot.Session] = [:]
@@ -41,6 +45,7 @@ final class OrbitWorkspace {
 
   func connect(defaults: UserDefaults) {
     self.defaults = defaults
+    lastSection = WorkspaceNotch.Destination(saved: defaults.string(forKey: sectionKey)) ?? .home
     if let bytes = defaults.data(forKey: key),
        let saved = try? JSONDecoder().decode(WorkspaceRecord.self, from: bytes) {
       data = saved
@@ -48,6 +53,13 @@ final class OrbitWorkspace {
     }
     NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(terminated(_:)),
       name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+  }
+
+  /// Call when the person opens a notch section, never for a hover or anything automatic.
+  func openedSection(_ section: WorkspaceNotch.Destination) {
+    guard section != lastSection else { return }
+    lastSection = section
+    defaults?.set(section.saved, forKey: sectionKey)
   }
 
   /// Retention and history clears can remove clips without a single-item delete callback.

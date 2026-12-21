@@ -1198,8 +1198,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       openOnHover(in: historyGeometry(geometry))
       guard isOpen else { dismissWorkspace(); shell.close(animated: false); return }
     }
-    if explicit { hover.waitForPointerMovement() }
-    else { hover.pointerCrossedBoundary(at: pointerLocation()) }
+    if explicit {
+      OrbitWorkspace.shared.openedSection(page)
+      hover.waitForPointerMovement()
+    } else { hover.pointerCrossedBoundary(at: pointerLocation()) }
   }
 
   @objc private func openTool(_ sender: NSMenuItem) {
@@ -1210,7 +1212,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   @objc private func pasteQueuedItem() { deliverNext(paste: true) }
 
   /// The first hotkey in hover mode promotes the visible panels and keeps their selection.
-  private func hotkeyPressed() {
+  func hotkeyPressed() {
     if workspaceNotch.isShowingTool { dismissWorkspace() }
     if panelMode == .hover {
       enterKeyboardMode()
@@ -1290,7 +1292,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     hover.railRegion = workspaceNotch.railTarget
   }
 
+  /// Only the shortcut, the Library's Open in Notch or a click on search gets here.
   private func enterKeyboardMode() {
+    OrbitWorkspace.shared.openedSection(.clipboard)
     stopHoverTracking()
     panelMode = .keyboard
     selectPanel(activePanel)
@@ -2058,12 +2062,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       guard entered, !isOpen, !workspaceNotch.isShowingTool, target.contains(point) else { return }
       hover.enterNotch(target) { [weak self] in
         guard let self, !isOpen, !workspaceNotch.isShowingTool, dropToNotch?.isDragActive != true else { return }
-        let page = OrbitWorkspace.shared.data.hoverDestination(
-          visible: workspaceNotch.active, rightEdge: pointerLocation().x > geometry.notchRect.maxX - 42)
-        if let page {
-          route(.tool(page), from: geometry, explicit: false)
-        } else {
+        // What runs or asks for attention never decides this. A bench launch measures Clipboard.
+        let section: WorkspaceNotch.Destination =
+          environment.isBenchLaunch() ? .clipboard : OrbitWorkspace.shared.lastSection
+        if section == .clipboard {
           openOnHover(in: geometry)
+        } else {
+          route(section, from: geometry, explicit: false)
         }
       }
     }
