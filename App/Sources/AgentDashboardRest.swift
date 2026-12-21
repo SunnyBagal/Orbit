@@ -1,34 +1,36 @@
 import AppKit
 
-/// Only provider marks, aggregate counts and the featured watch's current quota
-/// cross into the closed notch. No task metadata is retained by these windows.
+/// Only provider marks, a count, a timer someone started and the featured watch's
+/// current quota cross into the closed notch. No folder or task name reaches these windows.
 @MainActor
 final class AgentDashboardRest {
   struct Chips: Equatable {
+    /// Up to three different agents that run now.
     let names: [String]
+    /// Every running agent session. Background agents never count.
     let count: Int
     let remaining: Int?
     let timer: String?
+    /// The first watch follows a report, so the count may wear the activity ring.
+    let reported: Bool
 
+    /// Nil when nothing runs, and while a watch asks for a decision.
     @MainActor init?(_ hub: OrbitWorkspace, now: Date) {
       guard let first = hub.data.featured, first.state != .attention else { return nil }
-      if first.agent != nil && hub.agents.details[first.id] != nil {
-        let running = hub.data.sessions.filter { $0.state == .running }.compactMap(\.agent)
-        names = Array(running.prefix(3))
-        count = running.count
-        remaining = hub.agents.details[first.id]?.remaining(at: now)
-        timer = nil
-      } else {
-        names = first.agent.map { [$0] } ?? []
-        count = 1
-        remaining = nil
-        timer = WorkspaceNotch.chipProgress(first, waiting: 0, at: now)
-      }
+      let running = hub.data.sessions.filter { $0.state == .running }.compactMap(\.agent)
+      var seen: Set<String> = []
+      names = Array(running.filter { seen.insert($0).inserted }.prefix(3))
+      count = running.count
+      let details = first.agent == nil ? nil : hub.agents.details[first.id]
+      reported = details != nil
+      remaining = details?.remaining(at: now)
+      // Only a timer someone started shows a clock. A detected agent may just be idle.
+      timer = reported || hub.automatic[first.id] != nil ? nil : WorkspaceNotch.chipProgress(first, waiting: 0, at: now)
     }
 
     var spoken: String {
-      if let timer { return (names.first ?? "Watch") + ", " + timer }
-      return "\(count) active agent sessions" + (remaining.map { ", \(names.first ?? "Agent") \($0)% remaining" } ?? "")
+      let agents = count == 0 ? nil : "\(count) \(count == 1 ? "agent" : "agents") running, " + names.joined(separator: ", ")
+      return [timer.map { "Watch " + $0 }, agents, remaining.map { "\($0)% remaining" }].compactMap { $0 }.joined(separator: ", ")
     }
 
     @MainActor func draw(_ rect: NSRect) {
@@ -36,10 +38,8 @@ final class AgentDashboardRest {
       let width = rect.width - (remaining == nil ? 0 : 51)
       NSColor.black.setFill()
       NSBezierPath(roundedRect: NSRect(x: 0, y: -12, width: width, height: rect.height + 12), xRadius: 12, yRadius: 12).fill()
-      if let timer {
-        (names.isEmpty ? StudyIcon.pulse : .agents).draw(in: NSRect(x: 14, y: mid - 7, width: 14, height: 14), color: NotchInk.mint)
-        NotchInk.text(timer, 11, 600, NotchInk.orange, x: width - wing - 2, mid: mid, width: wing, align: .center, tabular: true)
-        return
+      if names.isEmpty {
+        StudyIcon.pulse.draw(in: NSRect(x: 14, y: mid - 7, width: 14, height: 14), color: NotchInk.mint)
       }
       for i in names.indices.reversed() {
         let x = (wing - 16 - CGFloat(names.count - 1) * 9) / 2 + CGFloat(i) * 9
@@ -47,8 +47,12 @@ final class AgentDashboardRest {
         UsageInk.box(badge.insetBy(dx: -1, dy: -1), .black, 6)
         AgentMark.draw(names[i], in: badge)
       }
-      AgentActivityDots.ring(center: NSPoint(x: width - wing / 2, y: mid), radius: 9, tint: NotchInk.orange)
-      NotchInk.text("\(count)", count < 10 ? 10 : 8, 600, .white, x: width - wing, mid: mid, width: wing, align: .center)
+      if let timer {
+        NotchInk.text(timer, 11, 600, NotchInk.orange, x: width - wing - 2, mid: mid, width: wing, align: .center, tabular: true)
+        return
+      }
+      if reported { AgentActivityDots.ring(center: NSPoint(x: width - wing / 2, y: mid), radius: 9, tint: NotchInk.orange) }
+      NotchInk.text("\(count)", count < 10 ? (reported ? 10 : 11) : 8, 600, .white, x: width - wing, mid: mid, width: wing, align: .center)
       if let remaining {
         UsageInk.box(NSRect(x: width + 7, y: 1, width: 44, height: rect.height - 2), .black, 11)
         NotchInk.text("\(remaining)%", 11, 600, NotchInk.mint, x: width + 7, mid: mid, width: 44, align: .center)
