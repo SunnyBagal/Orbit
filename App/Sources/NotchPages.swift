@@ -513,21 +513,27 @@ final class NotchSessionsPage: NSView, NotchPage {
     addSubview(title)
     let sessions = shown
     guard !sessions.isEmpty else {
-      let start = StudyButton(agents ? "New session" : "New watch", look: .notchHot, palette: .night) { [weak self] in self?.onOpenLibrary?() }
-      start.padding = 14
-      start.fontSize = 13
+      let hint = "Start Claude, Codex or another agent in any terminal or editor."
       let face = NotchDrawing { rect in
         if !agents { NotchInk.ring(nil, in: NSRect(x: 0, y: 0, width: 63, height: 63)) }
-        NotchInk.text(agents ? "No agents watched" : "Nothing running", 14, 600, .white, x: agents ? 0 : 73, mid: agents ? rect.midY : 22, width: 220)
-        if !agents { NotchInk.text("Time an app or follow a build", 12, 400, NotchInk.quiet, x: 73, mid: 44, width: 220) }
+        NotchInk.text(agents ? "No agents watched" : "Nothing running", 14, 600, .white, x: agents ? 0 : 73, mid: agents ? 7 : 22, width: 220)
+        if agents {
+          NotchInk.text(hint, 12, 400, NotchInk.quiet,
+                        x: 0, mid: 26, width: rect.width)
+        } else { NotchInk.text("Time an app or follow a build", 12, 400, NotchInk.quiet, x: 73, mid: 44, width: 220) }
       }
       face.setAccessibilityElement(true)
       face.setAccessibilityRole(.staticText)
-      face.setAccessibilityLabel(agents ? "No agents watched" : "Nothing running")
+      face.setAccessibilityLabel(agents ? "No agents watched. " + hint : "Nothing running")
       face.frame = NSRect(x: 25, y: 61, width: w, height: agents ? 33 : 63)
       addSubview(face)
-      start.frame = NSRect(x: 25 + w - start.naturalWidth, y: face.frame.midY - 16, width: start.naturalWidth, height: 32)
-      addSubview(start)
+      if !agents {
+        let start = StudyButton("New watch", look: .notchHot, palette: .night) { [weak self] in self?.onOpenLibrary?() }
+        start.padding = 14
+        start.fontSize = 13
+        start.frame = NSRect(x: 25 + w - start.naturalWidth, y: face.frame.midY - 16, width: start.naturalWidth, height: 32)
+        addSubview(start)
+      }
       return
     }
     for (i, session) in sessions.enumerated() {
