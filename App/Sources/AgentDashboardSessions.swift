@@ -11,7 +11,11 @@ final class AgentDashboardSessions: NSScrollView {
   private var live: [UUID] = [], finished: [UUID] = []
   private var expanded = false
   private var visible: [UUID] { live + (expanded ? finished : []) }
-  let folder = NotchHit("Completed", run: {})
+  /// Background agents, one line for each. They are not sessions: no choice, count, clock or action.
+  private(set) var groups: [AgentUsageCanvas] = []
+  private var presence: [AgentSnapshot.Presence] = []
+  /// Everything that is over. Each row says how: a detected agent that exits is Ended, never Completed.
+  let folder = NotchHit("Ended", run: {})
   let inspector = AgentUsageCanvas(), stats = AgentUsageCanvas()
   private let header = AgentUsageCanvas()
   let plan = AgentDashboardPlan()
@@ -71,7 +75,7 @@ final class AgentDashboardSessions: NSScrollView {
       UsageInk.box(NSRect(x: 0, y: 7, width: rect.width, height: 25), base, 8)
       UsageInk.box(NSRect(x: rect.width - 86, y: 12, width: 54, height: 21), .study(0x56565B), 7)
       UsageInk.box(NSRect(x: 0, y: 18, width: rect.width, height: 36), hot ? .study(0x505055) : .study(0x414146), 9)
-      NotchInk.text("Completed", 12, 600, .white, x: 12, mid: 36, width: rect.width - 72)
+      NotchInk.text("Ended", 12, 600, .white, x: 12, mid: 36, width: rect.width - 72)
       NotchInk.text("\(finished.count)", 11, 600, .white, x: rect.width - 58, mid: 36, width: 28, align: .center)
       (expanded ? StudyIcon.up : .down).draw(in: NSRect(x: rect.width - 24, y: 30, width: 12, height: 12), color: NotchInk.quiet)
     }
@@ -117,6 +121,22 @@ final class AgentDashboardSessions: NSScrollView {
     folder.isHidden = ended.isEmpty
     folder.setAccessibilityValue("\(ended.count), " + (expanded ? "expanded" : "collapsed"))
     folder.needsDisplay = true
+    if presence != hub.agentPresence {
+      presence = hub.agentPresence
+      groups.forEach { $0.removeFromSuperview() }
+      groups = presence.map { item in
+        let line = AgentUsageCanvas()
+        line.describe(item.label, "")
+        line.setAccessibilityRole(.staticText)
+        line.toolTip = item.label
+        line.paint = { rect in
+          AgentMark.draw(item.agent, in: NSRect(x: 13, y: rect.midY - 9, width: 18, height: 18))
+          NotchInk.text(item.label, 11, 450, NotchInk.quiet, x: 44, mid: rect.midY, width: rect.width - 52)
+        }
+        column.addSubview(line)
+        return line
+      }
+    }
     for s in sessions {
       let id = s.id, d = hub.agents.details[id]
       let name = s.agent ?? s.app
@@ -135,15 +155,17 @@ final class AgentDashboardSessions: NSScrollView {
         row.needsDisplay = true
       }
       row.isHidden = s.finished != nil && !expanded
-      let title = d?.title ?? d?.project ?? name
+      let found = AgentRowText(s, hub: hub)
+      let title = d?.title ?? d?.project ?? found?.title ?? name
       let status = s.dashboardStatus(d)
       let tint = status == "Turn finished" ? NotchInk.quiet : s.tint(light: false)
       let action = status == "Running" ? d?.action ?? status : status
-      let app = s.app, bundle = s.bundle, fallback = s.glyph
+      let app = found?.source ?? s.app, bundle = s.bundle, fallback = s.glyph
       hosts.request(bundle)
       let tokens = Self.number(d?.tokens)
       let rate = status == "Running" ? d?.rate.map { $0.formatted(.number.precision(.fractionLength(0...1))) + " t/s" } : nil
-      let summary = [title, app, status, action == status ? nil : action, d?.tokens.map { "\($0) tokens" }, rate]
+      let time = WatchSession.clock(s.elapsed(at: Date()))
+      let summary = [title, app, status, action == status ? nil : action, d?.tokens.map { "\($0) tokens" }, rate ?? time]
         .compactMap { $0 }.joined(separator: ", ")
       if row.chosen { inspect(s, d, title: title, rate: rate) }
       guard row.summary != summary else { continue }
@@ -160,8 +182,9 @@ final class AgentDashboardSessions: NSScrollView {
         }
         hosts.draw(bundle, fallback: fallback, in: NSRect(x: 43, y: 21, width: 14, height: 14))
         NotchInk.text(app, 10.5, 500, NotchInk.quiet, x: 60, mid: 28, width: rect.width - 68)
-        NotchInk.text(action, 11, 450, tint, x: 44, mid: 43, width: rect.width - (rate == nil ? 52 : 105))
-        if let rate { NotchInk.text(rate, 10, 500, tint, x: rect.width - 60, mid: 43, width: 52, align: .right) }
+        NotchInk.text(action, 11, 450, tint, x: 44, mid: 43, width: rect.width - 108)
+        NotchInk.text(rate ?? time, 10, 500, rate == nil ? NotchInk.quiet : tint, x: rect.width - 63, mid: 43, width: 55,
+                      align: .right, tabular: true)
       }
     }
     inspector.isHidden = selected == nil
@@ -172,7 +195,7 @@ final class AgentDashboardSessions: NSScrollView {
     let now = Date(), tint = s.tint(light: false)
     let status = s.dashboardStatus(d)
     let working = status == "Running" && d != nil
-    let subtitle = [s.agent, s.app, d?.project == title ? nil : d?.project, d?.model].compactMap { $0 }.joined(separator: " · ")
+    let subtitle = [title == s.agent ? nil : s.agent, s.app, d?.project == title ? nil : d?.project, d?.model].compactMap { $0 }.joined(separator: " · ")
     header.describe(title, subtitle + ", " + status)
     header.toolTip = title + " · " + subtitle
     header.paint = { rect in
@@ -268,6 +291,10 @@ final class AgentDashboardSessions: NSScrollView {
       }
     }
     place(live)
+    for line in groups {
+      line.frame = NSRect(x: 0, y: y, width: left, height: 30)
+      y += 34
+    }
     if !finished.isEmpty {
       folder.frame = NSRect(x: 0, y: y + 3, width: left, height: 54)
       y += 61

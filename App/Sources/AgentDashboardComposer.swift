@@ -11,6 +11,8 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     let reply: UUID?
     let exact: Bool
     let state: WatchSession.State
+    /// Set for a detected session, whose app may be unknown.
+    let found: AgentSnapshot.Session?
 
     @MainActor init(_ s: WatchSession, hub: OrbitWorkspace) {
       let d = hub.agents.details[s.id]
@@ -18,6 +20,7 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
       session = d?.session
       turn = d?.turnStarted
       state = s.state
+      found = hub.automatic[s.id]
       reply = hub.replyID(id)
       exact = hub.canContact(id) && d?.open == true
     }
@@ -70,11 +73,11 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     send.setAccessibilityLabel("Send reply")
     send.run = { [weak self] in self?.performContact(reply: true) }
     box.addSubview(send)
-    open.isHidden = s.finished != nil
+    open.isHidden = s.finished != nil || (destination.found != nil && destination.found?.host == nil)
     open.title = destination.exact ? "Open session" : "Open app"
     open.run = { [weak self] in self?.performContact(reply: false) }
     addSubview(open)
-    note.stringValue = s.finished != nil ? s.shown : s.state == .attention ? "Review in the source app" :
+    note.stringValue = destination.found != nil ? "" : s.finished != nil ? s.shown : s.state == .attention ? "Review in the source app" :
       destination.reply == nil ? "Replies unavailable" : ""
   }
   required init?(coder: NSCoder) { nil }
