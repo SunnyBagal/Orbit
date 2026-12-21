@@ -29,6 +29,13 @@ enum AgentDiscoveryAppProbe {
       node(19, 2, nil, "tmux"), node(20, 19, 33, "opencode"), node(21, 1, nil, "Claude"),
       node(22, 23, 44, "codex"), node(23, 2, 44, "claude"), node(24, 24, 40, "copilot")
     ]
+    for (program, provider) in [("grok", "Grok"), ("aider", "Aider"), ("amp", "Amp"), ("goose", "Goose")] {
+      let sample = [node(2, 1, nil, "Editor"), node(3, 2, 7, program), node(4, 3, 7, program),
+                    node(5, 2, nil, program), node(6, 2, 8, program + "-helper")]
+      let detected = AgentSnapshot.classify(sample, hosts: [2: host])
+      precondition(detected.sessions.map(\.agent) == [provider] && detected.sessions[0].id.pid == 3)
+      precondition(detected.presence.map(\.label) == [provider + " running in Editor"])
+    }
     let result = AgentSnapshot.classify(tree, hosts: [2: host])
     precondition(result.sessions.map { $0.id.pid }.sorted() == [4, 9, 10, 11, 20, 22, 23, 24])
     precondition(result.sessions.first { $0.id.pid == 9 }?.host == host)
