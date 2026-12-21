@@ -184,3 +184,102 @@ final class AgentOverviewPage: AgentUsageBody {
     }
   }
 }
+
+final class AgentUsagePage: AgentUsageBody {
+  let metric: StudySegments
+  let stats = AgentUsageCanvas()
+  override var footer: CGFloat { 116 }
+
+  override init(palette: StudyPalette, hub: OrbitWorkspace) {
+    metric = StudySegments(["Tokens", "Cost"], palette: palette, fontSize: 11, padding: 7, height: 20)
+    super.init(palette: palette, hub: hub)
+    metric.setAccessibilityLabel("Usage metric")
+    metric.buttons[1].setAccessibilityLabel("Estimated cost")
+    metric.onPick = { [weak self] _ in self?.render() }
+    canvas.addSubview(metric)
+    canvas.addSubview(stats)
+    update(now: Date())
+  }
+  required init?(coder: NSCoder) { nil }
+
+  override func arrange(_ left: NSRect, _ right: NSRect) {
+    metric.place(at: NSPoint(x: right.maxX - metric.width(), y: 0))
+    stats.frame = NSRect(x: 0, y: left.maxY - footer + 6, width: left.width, height: footer - 6)
+  }
+
+  override func render() {
+    let cost = metric.selected == 1, p = palette
+    let estimates = hub.agents.costChart(hub.data.sessions, span: .month, now: now)
+    let chart = cost ? estimates : hub.agents.chart(hub.data.sessions, span: .month, now: now)
+    let totals = chart.bars, total = chart.total, available = !chart.series.isEmpty
+    let source = cost ? "Estimated USD · observed changes" : "Observed tokens"
+    let today = available ? amount(totals.last ?? 0, cost: cost) : "Unavailable"
+    let month = available ? amount(total, cost: cost) : "Unavailable"
+    for row in rows {
+      let name = row.name, tint = UsageInk.tint(name, p)
+      let values = chart.series.first { $0.name == name }?.values
+      let sum = values?.reduce(0, +)
+      let fraction = total > 0 ? Double(sum ?? 0) / Double(total) : 0
+      let day = values?.last.map { amount($0, cost: cost) } ?? "Unavailable"
+      let period = sum.map { amount($0, cost: cost) } ?? "Unavailable"
+      row.summary = "\(source), Today \(day), 30 days \(period)"
+      row.paint = { rect, _ in
+        AgentMark.draw(name, in: NSRect(x: 2, y: rect.midY - 12, width: 24, height: 24))
+        let w = rect.width - 37
+        NotchInk.text(name, 12, 600, p.ink, x: 33, mid: rect.midY - 10, width: w - 54)
+        if sum != nil {
+          NotchInk.text(period, 12, 600, tint, x: 33, mid: rect.midY - 10, width: w, align: .right)
+          UsageInk.meter(NSRect(x: 33, y: rect.midY - 1, width: w, height: 3), fraction: fraction, tint: tint, track: p.surface)
+        }
+        NotchInk.text(sum == nil ? "Unavailable" : "Today \(day)", 10.5, 450, p.dim, x: 33, mid: rect.midY + 11, width: w)
+      }
+    }
+    detail.describe(source, "\(source), Today \(today), 30 days \(month), \(chart.spoken(cost: cost))")
+    detail.paint = { rect in
+      let w = rect.width, slot = (w - 104) / 2
+      for (i, pair) in [("Today", today), ("30 days", month)].enumerated() {
+        let x = CGFloat(i) * slot
+        NotchInk.text(pair.0, 11, 500, p.dim, x: x, mid: 8, width: slot)
+        let size: CGFloat = !available ? 13 : w < 340 ? 17 : i == 0 ? 23 : 18
+        NotchInk.text(pair.1, size, 650, p.ink, x: x, mid: 30, width: slot - 3)
+      }
+      NotchInk.text(source, 10.5, 450, p.dim, x: 0, mid: 54, width: w)
+      if available {
+        chart.plot(NSRect(x: 0, y: 70, width: w, height: rect.height - 71), palette: p, paired: true)
+      }
+    }
+    let estimate = estimates.series.isEmpty ? "Unavailable" : amount(estimates.total, cost: true)
+    let daily = Double(total) / Double(totals.count)
+    let mean = !available ? "Unavailable" : cost ? amount(Int(daily.rounded()), cost: true)
+      : daily < 1000 ? daily.formatted(.number.precision(.fractionLength(0...1))) : amount(Int(daily.rounded()))
+    let active = available ? String(totals.filter { $0 > 0 }.count) : "Unavailable"
+    var busiest = "Unavailable"
+    if let peak = totals.max(), peak > 0, let i = totals.firstIndex(of: peak) {
+      busiest = chart.starts[i].formatted(.dateTime.month(.abbreviated).day()) + " · " + amount(peak, cost: cost)
+    }
+    let facts = [("Mean", mean), ("Busiest", busiest), ("Active days", active)]
+    stats.describe("30 days, \(source)", "Estimated cost \(estimate), " + facts.map { "\($0.0) \($0.1)" }.joined(separator: ", "))
+    let costs = estimates.bars
+    stats.paint = { rect in
+      UsageInk.box(rect, p.panel, 12)
+      let w = rect.width - 18
+      NotchInk.text("Estimated USD", 10.5, 500, p.dim, x: 9, mid: 14, width: w)
+      NotchInk.text(estimate, estimates.series.isEmpty ? 12 : 15, 600, p.ink, x: 9, mid: 32, width: w)
+      if let peak = costs.max(), peak > 0 {
+        let step = (w - 76) / CGFloat(costs.count)
+        for (i, value) in costs.enumerated() where value > 0 {
+          let h = max(1, 23 * CGFloat(value) / CGFloat(peak))
+          UsageInk.box(NSRect(x: 85 + CGFloat(i) * step, y: 41 - h, width: step * 0.7, height: h), p.dim, 1)
+        }
+      }
+      for (i, pair) in facts.enumerated() {
+        let y = CGFloat(57 + i * 20)
+        let label = i == 0 && w > 150 ? "Daily mean" : pair.0
+        let size: CGFloat = w < 150 ? 10 : 11
+        let valueWidth = w - Study.width(label, .study(size, 450)) - 3
+        NotchInk.text(label, size, 450, p.dim, x: 9, mid: y, width: w)
+        NotchInk.text(pair.1, size, 550, p.ink, x: rect.maxX - valueWidth - 9, mid: y, width: valueWidth, align: .right)
+      }
+    }
+  }
+}
