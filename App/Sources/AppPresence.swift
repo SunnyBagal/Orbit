@@ -29,10 +29,13 @@ final class AppPresence: NSObject {
                              name: NSWorkspace.didActivateApplicationNotification, object: nil)
   }
 
+  /// Only an ordinary app counts: a launcher or menu-bar helper that reopened Orbit is not where
+  /// Paste Next should go back to.
   @objc private func appActivated(_ note: Notification) {
-    guard !closeObservers.isEmpty else { return }
-    let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-    if app != .current { previousApp = app }
+    guard !closeObservers.isEmpty,
+          let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+          app != .current, app.activationPolicy == .regular else { return }
+    previousApp = app
   }
 
   private let apply: (NSApplication.ActivationPolicy) -> Void

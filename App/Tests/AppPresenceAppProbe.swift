@@ -75,8 +75,10 @@ enum AppPresenceAppProbe {
 
   // Q1: remembering only the first opener would send Paste Next back to A after B → Orbit.
   static func latestPasteTarget() throws {
-    let apps = NSWorkspace.shared.runningApplications.filter { $0 != .current }
-    try require(apps.count >= 2, "Q1 needs two distinct application identities")
+    let running = NSWorkspace.shared.runningApplications.filter { $0 != .current && !$0.isTerminated }
+    let apps = running.filter { $0.activationPolicy == .regular }
+    let helper = running.first { $0.activationPolicy != .regular }
+    try require(apps.count >= 2 && helper != nil, "Q1 needs two ordinary apps and one helper identity")
     let center = NotificationCenter()
     var returned: NSRunningApplication?
     let presence = AppPresence(apply: { _ in }, returnFocus: { returned = $0 }, isActive: { true },
@@ -84,11 +86,11 @@ enum AppPresenceAppProbe {
     presence.willOpenWindow(frontmost: apps[0])
     let window = makeWindow()
     presence.didOpenWindow(window)
-    for app in [apps[1], .current] {
+    for app in [apps[1], helper!, .current] {
       center.post(name: NSWorkspace.didActivateApplicationNotification, object: nil,
                   userInfo: [NSWorkspace.applicationUserInfoKey: app])
     }
-    try require(presence.previousApp == apps[1], "Q1 Paste Next retained the Library opener")
+    try require(presence.previousApp == apps[1], "Q1 Paste Next kept the Library opener or followed a launcher")
     window.close()
     spin()
     try require(returned == apps[1], "Q1 closing the Library activated a different paste target")
