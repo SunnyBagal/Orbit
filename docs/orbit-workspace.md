@@ -35,7 +35,7 @@ An active session shows elapsed time or a reported percentage. A request needing
 
 ## Live Activity and Agents
 
-[Supported local agents](agent-session.md) appear automatically. Open Agents to see sessions and grouped background processes.
+[Supported local agents](agent-session.md) appear automatically, with badges beside the closed notch while they run. Open Agents to see sessions and grouped background processes.
 
 Choose Start a timer, an app, then Start Timer to measure a session until you stop it or the host quits. Pause excludes time. By app totals the stored sessions. The … menu in Agents lets you label one by assistant. When an agent asks for something, Orbit shows it and takes you to the app that asked; it cannot answer for you. These timers measure the interval you chose, including time in the background. They do not measure CPU time or detect individual terminal commands.
 
