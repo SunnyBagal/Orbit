@@ -4875,9 +4875,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     feedTable.onContextMenuForRow = { [weak self] row in self?.contextMenu(forRow: row) }
     feedTable.onArrowStep = { [weak self] delta in self?.stepSelectionByKeyboard(delta) }
     feedTable.onCopySelected = { [weak self] in
-      self?.model.copyPicked()
+      self?.model.copyPickedByKey()
     }
-    feedTable.onDeleteSelected = { [weak self] in self?.model.deletePicked() }
+    feedTable.onDeleteSelected = { [weak self] in self?.model.deletePickedByKey() }
     feedTable.onQuickLook = { [weak self] in self?.showQuickLook() }
     feedTable.onMarkAll = { [weak self] in self?.model.toggleMarkAll() }
     feedTable.onShowMenu = { [weak self] in

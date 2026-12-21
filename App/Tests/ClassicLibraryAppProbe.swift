@@ -1,0 +1,91 @@
+import AppKit
+import ClipCore
+import ClipCoreTestSupport
+
+/// Library problems found in Orbit Classic (T229 review, T231 fixes). Each check names the bug it
+/// was written against: plant that bug and the check fails.
+/// Synthetic clips, a private store, private pasteboards and off-screen windows only.
+@main
+@MainActor
+enum ClassicLibraryAppProbe {
+  struct Failure: Error, CustomStringConvertible { let description: String }
+  static func require(_ ok: Bool, _ what: String) throws { if !ok { throw Failure(description: what) } }
+  static func wait(_ what: String, _ ok: () -> Bool) async throws {
+    for _ in 0..<100 { if ok() { return }; try await Task.sleep(for: .milliseconds(30)) }
+    throw Failure(description: "Timed out: \(what)")
+  }
+  static let files = FileManager.default
+
+  static func main() async {
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.prohibited)
+    LibraryWindow.benchOffscreen = true
+    do {
+      try await run()
+      print("Classic Library: keys after a search passed.")
+    } catch {
+      print("Classic Library probe failed: \(error)")
+      exit(1)
+    }
+  }
+
+  static func run() async throws {
+    let folder = try makeTemporaryStoreDirectory("classic-library-probe")
+    defer { try? files.removeItem(at: folder) }
+    let store = try ClipStore(directory: folder.appendingPathComponent("store"))
+    let privateRoot = folder.appendingPathComponent("Private"), pictures = folder.appendingPathComponent("Pictures")
+    for f in [privateRoot, pictures] { try files.createDirectory(at: f, withIntermediateDirectories: true) }
+
+    var change = 0
+    let start = Date(timeIntervalSince1970: 1_765_000_000)
+    func ingest(_ parts: [(String, Provider)]) throws -> ItemID {
+      change += 1
+      guard case .stored(let id) = try store.ingest(RecordingSnapshot(changeCount: change, parts),
+        context: CaptureContext(frontmostAppBundleID: "com.example.notes", now: start.addingTimeInterval(Double(change)))) else { throw Failure(description: "Not stored") }
+      return id
+    }
+    func text(_ s: String) throws -> ItemID { try ingest([(PasteboardTypes.plainText, .text(s))]) }
+    for i in 0..<12 { _ = try text("Filler synthetic line \(i)") }
+    let beta = try text("beta synthetic"), alpha = try text("alpha synthetic")
+    let image = try ingest([(PasteboardTypes.png, .bytes(Synthetic.image(width: 60, height: 40, format: .png, seed: 4)))])
+    try await store.drainBackgroundWork()
+
+    let suite = "orbit-classic-library-\(UUID())", defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = AppSettings(defaults: defaults)
+    settings.values.imageExportDirectory = pictures.path
+    settings.values.secureTextExportDirectory = privateRoot.path
+    let board = NSPasteboard(name: .init("orbit.classic-library.\(UUID())"))
+    defer { board.releaseGlobally() }
+    let hub = OrbitWorkspace.shared, kept = hub.data
+    defer { hub.update { $0 = kept } }
+    var copied: [ItemID] = []
+    let library = LibraryWindow()
+    defer { library.close() }
+    library.show(store: store, settings: settings, onCopy: { id, _, done in copied.append(id); done(.init(result: .copiedOnly)) },
+                 onStoreMutated: {}, onCopyText: { Paster.textCopy(to: board) })
+    guard let model = library.activeModel else { throw Failure(description: "No Library") }
+    try await wait("the history") { model.showsCurrentView && !model.isLoadingPage && model.items.count == 15 }
+    func item(_ id: ItemID) throws -> ItemSummary { try store.summary(id) }
+
+    // L1. Return or Command-Delete straight after typing a search reaches the focused row of the earlier
+    // results. Planted bug: copyPickedByKey / deletePickedByKey call copyPicked / deletePicked unconditionally.
+    model.resetMarks()
+    model.selectItem(try item(beta))
+    try require(model.selectedID == beta, "Setup: beta is not focused")
+    model.updateQuery("alpha")
+    try require(!model.showsCurrentView && model.containsItem(beta), "Setup: the search published at once")
+    model.copyPickedByKey()
+    model.deletePickedByKey()
+    try require(copied.isEmpty, "L1: Return copied a clip of the earlier results while the search loaded")
+    try require(!model.canUndoDelete && (try store.missingClips([beta.rawValue])).isEmpty, "L1: Command-Delete deleted a clip of the earlier results")
+    try await wait("the search") { model.showsCurrentView && model.items.map(\.id) == [alpha] }
+    try require(model.selectedID == alpha, "L1: the first result is not focused once it arrives")
+    model.copyPickedByKey()
+    try require(copied == [alpha], "L1: Return did not copy the search result once it arrived")
+    model.updateQuery("")
+    try await wait("the whole history") { model.showsCurrentView && model.items.count == 15 }
+    copied.removeAll()
+    _ = image
+  }
+}
