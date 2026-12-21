@@ -395,7 +395,7 @@ final class SessionsPage: NSView {
 
   /// Apps that can be timed or followed. Nothing is read from them.
   func startMenu() -> NSMenu {
-    let menu = NSMenu(), agentNames = agents ? ["Claude", "Codex", "Gemini", "Other"] : [""]
+    let menu = NSMenu(), agentNames = agents ? ["Claude", "Codex", "Gemini", "Antigravity", "Copilot", "Cursor", "Other"] : [""]
     let running = LibraryWindow.benchOffscreen ? [] : NSWorkspace.shared.runningApplications.filter {
       $0.activationPolicy == .regular && $0.bundleIdentifier != nil && $0 != .current
     }.sorted { ($0.localizedName ?? "") < ($1.localizedName ?? "") }
@@ -413,6 +413,28 @@ final class SessionsPage: NSView {
           guard panel.runModal() == .OK, let url = panel.url else { return }
           OrbitWorkspace.shared.start(app, agent: agent, status: url)
         })
+        if let agent {
+          sub.addItem(BlockItem("Connect Interactive Session…") {
+            let panel = NSOpenPanel()
+            panel.allowedContentTypes = [.json]
+            panel.message = "Select a trusted bridge’s private status.json. Only this session can receive replies you send and requests to open it."
+            guard panel.runModal() == .OK, let url = panel.url else { return }
+            Task { @MainActor in
+              let channel = await Task.detached(priority: .utility) { () -> AgentChannel? in
+                guard let session = WatchSignal.read(url)?.details?.session else { return nil }
+                return AgentChannel(url, session: session)
+              }.value
+              guard let channel else {
+                let error = NSAlert()
+                error.messageText = "Can’t connect to this session"
+                error.informativeText = "Choose status.json in a private bridge folder with a valid session ID."
+                error.runModal()
+                return
+              }
+              OrbitWorkspace.shared.start(app, agent: agent, status: url, channel: channel)
+            }
+          })
+        }
         item.submenu = sub
         menu.addItem(item)
       }
