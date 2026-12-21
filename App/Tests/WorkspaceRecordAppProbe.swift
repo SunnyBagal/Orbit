@@ -1,6 +1,7 @@
 import Foundation
 
 @main
+@MainActor
 enum WorkspaceRecordAppProbe {
   static func main() throws {
     var record = WorkspaceRecord()
@@ -39,16 +40,15 @@ enum WorkspaceRecordAppProbe {
     task.percent = 100
     record.sessions = [task]
     precondition(record.featured?.id == task.id && task.finished == nil)
-    precondition(record.hoverDestination(visible: nil, rightEdge: true) == .agents)
-    precondition(record.hoverDestination(visible: .calendar, rightEdge: false) == .calendar)
     task.change(to: .success, at: now + 26)
     record.sessions[0] = task
     precondition(task.elapsed(at: now + 100) == 6 && record.featured == nil)
-    precondition(record.hoverDestination(visible: .agents, rightEdge: true) == .agents)
-    precondition(record.hoverDestination(visible: nil, rightEdge: true) == .calendar)
-    precondition(record.hoverDestination(visible: nil, rightEdge: false) == nil)
     let restored = try JSONDecoder().decode(WorkspaceRecord.self, from: JSONEncoder().encode(record))
     precondition(restored.sessions.first?.id == task.id)
+    try verifyLastSection(running: [
+      WatchSession(app: "Test", bundle: "test", agent: "Agent", started: now, resumed: now),
+      WatchSession(app: "Timer", bundle: "test", agent: nil, started: now, resumed: now),
+    ])
     func shakes(_ points: [Int], level: ShakeLevel = .firm, interval: Double = 0.08) -> Int {
       var shake = ShelfShake()
       return points.enumerated().filter { i, x in
@@ -60,6 +60,40 @@ enum WorkspaceRecordAppProbe {
     precondition(shakes(zig, interval: 0.4) == 0)
     precondition(shakes([0,100,200,300,400,500,600,700]) == 0)
     precondition(shakes([0,25,60,25,60,25,60,25]) == 0)
-    print("Workspace references, delivery, watch timing, persistence and shake checks passed")
+    print("Workspace references, delivery, watch timing, last section, persistence and shake checks passed")
+  }
+
+  /// Hovering opens the section the person last opened: `OrbitWorkspace.lastSection`.
+  private static func verifyLastSection(running: [WatchSession]) throws {
+    typealias Section = WorkspaceNotch.Destination
+    let suite = "OrbitLastSection." + UUID().uuidString, key = "OrbitNotchSection"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    func launch() -> OrbitWorkspace {
+      let hub = OrbitWorkspace()
+      hub.connect(defaults: defaults)
+      return hub
+    }
+    // Workspace until the person opens something, whatever runs.
+    let hub = launch()
+    precondition(hub.lastSection == .home && defaults.object(forKey: key) == nil)
+    hub.update(activity: true) { $0.sessions = running }
+    precondition(hub.lastSection == .home && defaults.object(forKey: key) == nil)
+    // Every section comes back after a relaunch, by its name alone.
+    precondition(Section.all.count == 7 && Set(Section.all.map(\.saved)).count == 7)
+    for section in Section.all.reversed() {
+      hub.openedSection(section)
+      precondition(hub.lastSection == section && launch().lastSection == section)
+      precondition(defaults.string(forKey: key) == section.saved)
+    }
+    // It stays out of the workspace record, which an older Orbit reads.
+    let bytes = defaults.data(forKey: "OrbitWorkspace.v1")!
+    let fields = try JSONSerialization.jsonObject(with: bytes) as! [String: Any]
+    precondition(Set(fields.keys).isSubset(of: ["widgetOrder", "shelves", "selected", "queue", "sessions", "shake"]))
+    // A name this Orbit doesn't know, or a value of another kind.
+    for value in ["", "Agents", "later-section", 7, ["agents"]] as [Any] {
+      defaults.set(value, forKey: key)
+      precondition(launch().lastSection == .home)
+    }
   }
 }

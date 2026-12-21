@@ -41,7 +41,9 @@ enum WorkspaceNavigationAppProbe {
     let store = try ClipStore(directory: makeTemporaryStoreDirectory("workspace-navigation"))
     let input = RecordingSnapshot(changeCount: 1, [(PasteboardTypes.plainText, .text("Fixture"))])
     _ = try store.ingest(input, context: CaptureContext(frontmostAppBundleID: "com.example.fixture", now: Date()))
-    let app = OrbitApp { _, _, _, _ in preconditionFailure("Unexpected paste") }
+    var bench = false, environment = LaunchEnvironment()
+    environment.isBenchLaunch = { bench }
+    let app = OrbitApp(environment: environment) { _, _, _, _ in preconditionFailure("Unexpected paste") }
     let geometry = NotchGeometry(screenFrame: NSRect(x: -5000, y: 0, width: 1440, height: 900),
                                  menuBarHeight: 32, notchWidth: 200)
     var point = NSPoint(x: geometry.notchRect.midX, y: 884)
@@ -52,6 +54,10 @@ enum WorkspaceNavigationAppProbe {
     defer { trigger.orderOut(nil) }
     let notch = app.workspaceNotch
     let hub = OrbitWorkspace.shared
+    let suite = "OrbitNavigation." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    hub.connect(defaults: defaults)
     for i in 2...4 {
       let data = Synthetic.image(width: 360, height: 240, format: .png, seed: UInt64(i))
       let image = RecordingSnapshot(changeCount: i, [(PasteboardTypes.png, .bytes(data))])
@@ -99,13 +105,44 @@ enum WorkspaceNavigationAppProbe {
           return (value.contains(token) || view.accessibilityLabel()?.contains(token) == true) && !view.visibleRect.isEmpty
         }) else { throw Failure(reason: "Content missing after transition " + token) }
     }
-    trace("Entering active notch")
-    try enter()
-    try await Task.sleep(for: .milliseconds(520))
+    /// What is open: a page, the history (which has the rail and no page), or nothing.
+    func shown() -> WorkspaceNotch.Destination? {
+      notch.surface != nil ? notch.destination : notch.rail != nil ? .clipboard : nil
+    }
+    /// Rests the pointer on the closed notch, checks what opens, and that this isn't remembered as
+    /// a choice. Then collapses it again.
+    func hovers(_ wanted: WorkspaceNotch.Destination, _ reason: String, x: CGFloat? = nil,
+                collapse: Bool = true) async throws {
+      guard shown() == nil else { throw Failure(reason: "Open before hovering: " + reason) }
+      let last = hub.lastSection
+      point = NSPoint(x: x ?? geometry.notchRect.midX, y: 884)
+      try enter()
+      try await Task.sleep(for: .milliseconds(520))
+      let found = shown()
+      guard found == wanted else { throw Failure(reason: "\(reason): hover opened \(found?.name ?? "nothing")") }
+      guard hub.lastSection == last else { throw Failure(reason: "\(reason): hover changed the last section") }
+      trace("Hover opened \(wanted.name): \(reason)")
+      if collapse { try await collapses() }
+    }
+    func collapses() async throws {
+      try click("Collapse", in: notch.rail)
+      try await Task.sleep(for: .milliseconds(470))
+      guard shown() == nil else { throw Failure(reason: "Collapse") }
+    }
+    // Nothing chosen yet: Workspace, at the right edge too, whatever runs or asks.
+    try await hovers(.home, "a timer runs, right edge", x: geometry.notchRect.maxX - 4)
+    let review = WatchSession(app: "Fixture", bundle: "com.example.fixture", agent: "Review", started: now, resumed: now)
+    hub.update(activity: true) { $0.sessions.insert(review, at: 0) }
+    try await hovers(.home, "an agent runs")
+    hub.change(review.id, to: .attention)
+    try await hovers(.home, "an agent asks", collapse: false)
+    hub.update(activity: true) { $0.sessions.removeAll { $0.id == review.id } }
+    try click("Watch", in: notch.rail)
+    try await Task.sleep(for: .milliseconds(470))
     try visible("Fixture build")
     trace("Activity visible")
     for n in 1...4 {
-      point.x = geometry.notchRect.maxX - CGFloat(n)
+      point = NSPoint(x: geometry.notchRect.maxX - CGFloat(n), y: 884)
       hub.update(activity: true) { $0.sessions[0].percent = n * 10 }
       try enter()
       try await Task.sleep(for: .milliseconds(230))
@@ -199,6 +236,28 @@ enum WorkspaceNavigationAppProbe {
     try visible("Stopped")
     try click("Collapse", in: notch.rail)
     guard notch.rail == nil && notch.surface == nil else { throw Failure(reason: "Collapse") }
-    print("Workspace navigation mouse, hover, progress, widget order and calendar checks passed")
+    try await Task.sleep(for: .milliseconds(470))
+
+    // The section last opened from the rail, each time.
+    try await hovers(.tool(.activity), "after a rail click")
+    try await hovers(.tool(.activity), "after a hover")
+    // The shortcut opens the history whatever came last, and counts as opening Clipboard.
+    app.hotkeyPressed()
+    try await Task.sleep(for: .milliseconds(300))
+    guard shown() == .clipboard else { throw Failure(reason: "The shortcut didn't open the history") }
+    try await collapses()
+    try await hovers(.clipboard, "after the shortcut")
+    // As after a relaunch: a saved section, then one this Orbit doesn't know.
+    defaults.set("shelf", forKey: "OrbitNotchSection")
+    hub.connect(defaults: defaults)
+    try await hovers(.tool(.shelves), "after a relaunch")
+    // The bench scripts measure Clipboard, whatever was opened last.
+    bench = true
+    try await hovers(.clipboard, "in a bench launch")
+    bench = false
+    defaults.set("later-section", forKey: "OrbitNotchSection")
+    hub.connect(defaults: defaults)
+    try await hovers(.home, "after an unknown section")
+    print("Workspace navigation mouse, hover, last section, progress, widget order and calendar checks passed")
   }
 }
