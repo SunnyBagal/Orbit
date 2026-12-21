@@ -8,6 +8,10 @@ final class OrbitWorkspace {
   private var defaults: UserDefaults?
   private(set) var data = WorkspaceRecord()
   var agents = AgentLedger()
+  private let discovery = AgentDiscovery()
+  private(set) var automatic: [UUID: AgentSnapshot.Session] = [:]
+  private(set) var agentPresence: [AgentSnapshot.Presence] = []
+  private var pageOpen: (() -> Bool)?
   private var connections: [UUID: AgentChannel] = [:]
   private var consumed: [UUID: UUID] = [:]
   var agentCompleted: ((WatchSession) -> Void)?
@@ -86,8 +90,16 @@ final class OrbitWorkspace {
 
   func update(activity: Bool = false, _ edit: (inout WorkspaceRecord) -> Void) {
     edit(&data)
-    if activity { agents.keep(Set(data.sessions.map(\.id))) }
-    if let defaults, let bytes = try? JSONEncoder().encode(data) { defaults.set(bytes, forKey: key) }
+    if activity {
+      let ids = Set(data.sessions.map(\.id))
+      agents.keep(ids)
+      automatic = automatic.filter { ids.contains($0.key) }
+    }
+    if let defaults {
+      var saved = data
+      saved.sessions.removeAll { automatic[$0.id] != nil }
+      if let bytes = try? JSONEncoder().encode(saved) { defaults.set(bytes, forKey: key) }
+    }
     onChange?(activity)
     onLibraryChange?(activity)
   }
@@ -141,17 +153,74 @@ final class OrbitWorkspace {
     let session = WatchSession(app: title, bundle: bundle, agent: agent, started: now, resumed: now)
     sources[session.id] = app
     if let channel, channel.file == status, agent != nil { connections[session.id] = channel }
+    insertManual(session)
+    if let status { readStatus(status, for: session.id) }
+  }
+
+  func insertManual(_ session: WatchSession) {
+    let manual = data.sessions.filter { automatic[$0.id] == nil }
+    let drop = manual.count >= 100 ? (manual.last { $0.finished != nil } ?? manual.last)?.id : nil
+    if let drop { endObservation(drop) }
     update(activity: true) {
+      if let drop { $0.sessions.removeAll { $0.id == drop } }
       $0.sessions.insert(session, at: 0)
     }
-    // At most 100: finished sessions go first, then the oldest watches, which stop being watched.
-    while data.sessions.count > 100 {
-      let drop = data.sessions.lastIndex { $0.finished != nil } ?? data.sessions.count - 1
-      let id = data.sessions[drop].id
-      endObservation(id)
-      update(activity: true) { $0.sessions.removeAll { $0.id == id } }
+  }
+
+  func startDiscovery(pageOpen: @escaping () -> Bool) {
+    self.pageOpen = pageOpen
+    discovery.start(projects: true, pageOpen: pageOpen) { [weak self] in self?.applyDiscovery($0, at: Date()) }
+  }
+
+  func stopDiscovery() {
+    discovery.stop()
+    pageOpen = nil
+    data.sessions.removeAll { automatic[$0.id] != nil }
+    automatic.removeAll()
+    agentPresence.removeAll()
+  }
+
+  /// Keep automatic metadata outside the Codable record and the telemetry
+  /// ledger. Only a manual watch can open a channel or report an outcome.
+  func applyDiscovery(_ snapshot: AgentSnapshot, at now: Date) {
+    var live: [AgentProcess.ID: UUID] = [:]
+    var ended: [WatchSession] = []
+    var didEnd = false
+    var next: [UUID: AgentSnapshot.Session] = [:]
+    let running = Set(snapshot.sessions.map(\.id))
+    for var row in data.sessions {
+      guard let previous = automatic[row.id] else { continue }
+      if row.finished == nil, running.contains(previous.id) {
+        live[previous.id] = row.id
+      } else {
+        if row.finished == nil { row.change(to: .ended, at: now); didEnd = true }
+        ended.append(row)
+      }
     }
-    if let status { readStatus(status, for: session.id) }
+    let rows = snapshot.sessions.map { process in
+      let start = Date(timeIntervalSince1970: Double(process.id.birth) / 1_000_000)
+      let id = live[process.id] ?? UUID()
+      next[id] = process
+      return WatchSession(id: id, app: process.host?.name ?? "Host unknown", bundle: process.host?.bundle ?? "",
+                          agent: process.agent, started: start, resumed: start)
+    }
+    // Only automatic history is bounded here. Live sessions never evict timers.
+    let recent = ended.sorted { $0.finished! > $1.finished! }.prefix(100)
+    for row in recent { next[row.id] = automatic[row.id] }
+    guard didEnd || next != automatic || snapshot.presence != agentPresence else { return }
+    data.sessions.removeAll { automatic[$0.id] != nil }
+    data.sessions += rows
+    data.sessions += recent
+    automatic = next
+    agentPresence = snapshot.presence
+    onChange?(true)
+    onLibraryChange?(true)
+  }
+
+  func openHost(_ host: AgentHost) {
+    guard let app = NSRunningApplication(processIdentifier: host.id.pid), app.bundleIdentifier == host.bundle,
+          host.id.isCurrent, !app.isTerminated else { return }
+    app.activate(options: [])
   }
 
   // Watch the parent for atomic replacement and the selected file for in-place
@@ -239,13 +308,14 @@ final class OrbitWorkspace {
   }
 
   func change(_ id: UUID, to state: WatchSession.State) {
-    guard let i = data.sessions.firstIndex(where: { $0.id == id && $0.finished == nil }) else { return }
+    guard automatic[id] == nil, let i = data.sessions.firstIndex(where: { $0.id == id && $0.finished == nil }) else { return }
     update(activity: true) { $0.sessions[i].change(to: state, at: Date()) }
     if data.sessions[i].finished != nil { endObservation(id) }
     else if state == .running { scheduleRead(id) }
   }
 
   func refreshAgents() {
+    discovery.refresh()
     for session in data.sessions where session.agent != nil { scheduleRead(session.id) }
   }
 
@@ -279,6 +349,7 @@ final class OrbitWorkspace {
   }
 
   func returnToSource(_ id: UUID) {
+    if let host = automatic[id]?.host { openHost(host); return }
     sources[id]?.activate(options: [])
   }
 

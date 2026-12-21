@@ -41,6 +41,44 @@ enum AgentDiscoveryAppProbe {
     precondition(AgentDiscovery.interval(visible: true, onBattery: false) == 5)
     precondition(AgentDiscovery.interval(visible: false, onBattery: true) == 30)
     precondition(AgentDiscovery.interval(visible: false, onBattery: false) == 10)
+    let suite = "OrbitDiscoveryProbe." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let hub = OrbitWorkspace()
+    hub.connect(defaults: defaults)
+    let now = Date(timeIntervalSince1970: 60)
+    let timers = (0..<100).map { _ in
+      WatchSession(app: "Timer", bundle: "example.timer", agent: nil, started: now, resumed: now)
+    }
+    hub.update(activity: true) { $0.sessions = Array(timers.dropLast()) }
+    let before = defaults.data(forKey: "OrbitWorkspace.v1")
+    var changes = 0
+    hub.onChange = { _ in changes += 1 }
+    hub.agentCompleted = { _ in preconditionFailure("Process exit is not completion") }
+    hub.applyDiscovery(result, at: now)
+    hub.applyDiscovery(result, at: now)
+    precondition(changes == 1 && before == defaults.data(forKey: "OrbitWorkspace.v1"))
+    precondition(hub.data.sessions.count == 107 && hub.agentPresence.count == 2)
+    hub.insertManual(timers[99])
+    let saved = try JSONDecoder().decode(WorkspaceRecord.self, from: defaults.data(forKey: "OrbitWorkspace.v1")!)
+    precondition(saved.sessions.count == 100 && Set(saved.sessions.map(\.id)) == Set(timers.map(\.id)))
+    let first = hub.automatic.first { $0.value.id.pid == 4 }!.key
+    hub.change(first, to: .success)
+    precondition(hub.data.sessions.first { $0.id == first }?.state == .running)
+    var replacement = AgentSnapshot.classify([node(4, 1, 20, "claude", birth: 5)], hosts: [:])
+    replacement.sessions[0].project = "Leaf"
+    hub.applyDiscovery(replacement, at: now)
+    let ended = hub.data.sessions.first { $0.id == first }!
+    precondition(ended.state == .ended && ended.elapsed(at: now.addingTimeInterval(60)) < 61)
+    let live = hub.data.sessions.filter { $0.agent != nil && $0.finished == nil }
+    precondition(live.count == 1 && live[0].id != first && !hub.canContact(live[0].id))
+    precondition(hub.agentPresence.isEmpty && hub.agents.updated.isEmpty)
+    hub.update(activity: true) { $0.sessions.removeAll { $0.finished != nil } }
+    precondition(hub.automatic.count == 1)
+    hub.applyDiscovery(replacement, at: now)
+    precondition(hub.automatic[live[0].id]?.project == "Leaf")
+    hub.stopDiscovery()
+    precondition(hub.automatic.isEmpty && hub.data.sessions.count == 100)
     print("PASS Agent discovery synthetic tree")
     #else
     throw CocoaError(.userCancelled)

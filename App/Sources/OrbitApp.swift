@@ -504,6 +504,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     if benchStore == nil && !environment.isBenchLaunch() { OrbitWorkspace.shared.connect(defaults: .standard) }
     OrbitWorkspace.shared.reconcile(store)
     configureHistoryPanels(store: store, geometry: geometry)
+    if benchStore == nil && !environment.isBenchLaunch() {
+      OrbitWorkspace.shared.startDiscovery { [weak self] in
+        guard let self else { return false }
+        return workspaceNotch.isShowingTool || libraryWindow.isOpen
+      }
+    }
     rebuildHoverWindows()
 
     let capture = writers.capture
@@ -819,6 +825,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
   func applicationWillTerminate(_ notification: Notification) {
     isTerminating = true
+    OrbitWorkspace.shared.stopDiscovery()
     OrbitWorkspace.shared.stopAll()
     dropToNotch?.stop()
     accessibilityHint.dismiss()
