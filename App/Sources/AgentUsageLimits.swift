@@ -1,7 +1,7 @@
 import AppKit
 
 final class AgentLimitsPage: AgentUsageBody {
-  private static let command = "/limit-reset"
+  private static let command = "/usage"
   private var selected: String?
   let copyButton: StudyButton
   let refreshButton: StudyButton
@@ -18,7 +18,7 @@ final class AgentLimitsPage: AgentUsageBody {
     copyButton = StudyButton("Copy", look: .pill, palette: palette)
     refreshButton = StudyButton("↻", look: .circle, palette: palette)
     super.init(palette: palette, hub: hub)
-    copyButton.setAccessibilityLabel("Copy /limit-reset")
+    copyButton.setAccessibilityLabel("Copy \(Self.command) to show Claude limits")
     copyButton.run = { [weak self] in
       guard let self, selected == "Claude", !copyButton.isHidden else { return }
       copyButton.confirm(copy(Self.command) ? "Copied" : "Failed")
@@ -98,7 +98,7 @@ final class AgentLimitsPage: AgentUsageBody {
     }
     let claude = name == "Claude"
     let command = Self.command
-    let help = "Run it yourself in Claude Code."
+    let help = "Show limits in Claude Code."
     detail.describe("\(name) limits", [updated, period, reset, remaining, used, pace, forecast, claude ? "\(command). \(help)" : ""]
       .filter { !$0.isEmpty }.joined(separator: ", "))
     detail.paint = { rect in
