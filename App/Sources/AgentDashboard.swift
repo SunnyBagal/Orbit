@@ -68,16 +68,14 @@ final class AgentDashboard: NSView, NotchPage {
     sessions.isHidden = none
     empty.isHidden = !none
     guard none else { sessions.update(); return }
-    let headline = "No agents watched"
-    let line = "Start Claude, Codex or another agent"
-    let more = "in any terminal or editor and it will appear here."
-    empty.describe(headline, line + " " + more)
+    let text = AgentEmptyText(hub)
+    empty.describe(text.title, text.hint)
     empty.paint = { rect in
       UsageInk.box(rect, .study(0x1C1C1E), 16)
       let y = rect.midY + 28
       StudyIcon.agents.draw(in: NSRect(x: rect.midX - 15, y: y - 85, width: 30, height: 30), color: NotchInk.mint)
-      for (i, text) in [headline, line, more].enumerated() {
-        NotchInk.text(text, i == 0 ? 17 : 12, i == 0 ? 600 : 400, i == 0 ? .white : NotchInk.quiet,
+      for (i, line) in ([text.title] + text.lines).enumerated() {
+        NotchInk.text(line, i == 0 ? 17 : 12, i == 0 ? 600 : 400, i == 0 ? .white : NotchInk.quiet,
                       x: 8, mid: y - 32 + CGFloat(i) * 22, width: rect.width - 16, align: .center)
       }
     }

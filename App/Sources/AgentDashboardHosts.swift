@@ -41,6 +41,24 @@ final class AgentDashboardHosts {
   }
 }
 
+/// The empty Agents page, in the same words wherever it appears. Only terminals are promised:
+/// an agent built into an editor may not be visible to Orbit.
+struct AgentEmptyText {
+  let title: String
+  let lines: [String]
+  var hint: String { lines.joined(separator: " ") }
+
+  @MainActor init(_ hub: OrbitWorkspace) {
+    if hub.showsRunningAgents {
+      title = "No agents running"
+      lines = ["Agents like Claude and Codex show up here", "when you start one in a terminal."]
+    } else {
+      title = "Running agents are hidden"
+      lines = ["Turn on Show running agents automatically", "in General settings."]
+    }
+  }
+}
+
 /// What a detected session may say, in the same words on the compact list and the full page.
 struct AgentRowText {
   let title: String
