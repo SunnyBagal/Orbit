@@ -505,10 +505,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     OrbitWorkspace.shared.reconcile(store)
     configureHistoryPanels(store: store, geometry: geometry)
     if benchStore == nil && !environment.isBenchLaunch() {
-      OrbitWorkspace.shared.startDiscovery { [weak self] in
+      OrbitWorkspace.shared.startDiscovery(pageOpen: { [weak self] in
         guard let self else { return false }
         return workspaceNotch.isShowingTool || libraryWindow.isOpen
-      }
+      }, paused: { [weak self] in self?.capture?.isPaused == true })
     }
     rebuildHoverWindows()
 
@@ -543,6 +543,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
     capture.onSaved = { [weak self] in self?.saveSucceeded() }
     capture.onSaveFailed = { [weak self] failure in self?.indicator.problem = .notSaved(.copy, failure) }
+    capture.onTick = { OrbitWorkspace.shared.pollDiscovery(idle: $0) }
+    capture.onResume = { OrbitWorkspace.shared.pollDiscovery(idle: false) }
     capture.onRegexTimeout = { [weak settings] in settings?.refreshRuleStatuses() }
     capture.onIgnoreNextSkipped = { [weak settings] in settings?.notifyCaptureStatus() }
     // A bench screenshot run (`-OrbitBenchNoCapture YES`) must never pick up a live copy.

@@ -150,24 +150,42 @@ extension AgentSnapshot {
 
 /// One worker at a time. Launch and activation often arrive together. Collapse
 /// bursts into one refresh and retain at most one request during a read.
+/// Regular sweeps have no timer: they run on the clipboard poll's own wakes.
 @MainActor
 final class AgentDiscovery {
-  private var timer: Task<Void, Never>?
+  typealias Read = @Sendable () -> AgentSnapshot?
+  private let prepare: @MainActor (_ projects: Bool) -> Read
+  private let uptime: () -> TimeInterval
+  private var burst: Task<Void, Never>?
   private var worker: Task<(AgentSnapshot?, Bool), Never>?
   private var exits: [AgentProcess.ID: DispatchSourceProcess] = [:]
   private var pending = false
   private var projects = false
+  private var onBattery = false
+  /// When the last sweep started. Nil when the next poll should sweep.
+  private var swept: TimeInterval?
   private var pageOpen: (() -> Bool)?
+  private var paused: (() -> Bool)?
   private var receive: ((AgentSnapshot) -> Void)?
 
-  static func interval(visible: Bool, onBattery: Bool) -> Int {
-    visible ? 5 : onBattery ? 30 : 10
+  /// Only probes pass these, to stay off the real process list and clock.
+  init(prepare: @escaping @MainActor (_ projects: Bool) -> Read = AgentDiscovery.processes,
+       uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+    self.prepare = prepare
+    self.uptime = uptime
   }
 
-  func start(projects: Bool, pageOpen: @escaping () -> Bool, receive: @escaping (AgentSnapshot) -> Void) {
+  /// Seconds between regular sweeps. `idle` is a minute without input.
+  static func interval(visible: Bool, onBattery: Bool, idle: Bool) -> Int {
+    idle ? 30 : visible ? 5 : onBattery ? 30 : 10
+  }
+
+  func start(projects: Bool, pageOpen: @escaping () -> Bool, paused: @escaping () -> Bool,
+             receive: @escaping (AgentSnapshot) -> Void) {
     stop()
     self.projects = projects
     self.pageOpen = pageOpen
+    self.paused = paused
     self.receive = receive
     for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didActivateApplicationNotification,
                  NSWorkspace.didWakeNotification] {
@@ -183,8 +201,10 @@ final class AgentDiscovery {
     NotificationCenter.default.removeObserver(self)
     receive = nil
     pageOpen = nil
-    timer?.cancel()
-    timer = nil
+    paused = nil
+    swept = nil
+    burst?.cancel()
+    burst = nil
     worker?.cancel()
     worker = nil
     pending = false
@@ -199,41 +219,53 @@ final class AgentDiscovery {
   @objc func refresh() {
     guard receive != nil else { return }
     if worker != nil { pending = true; return }
-    schedule(after: .milliseconds(150))
-  }
-
-  private func schedule(after delay: Duration) {
-    timer?.cancel()
-    timer = Task { [weak self] in
-      try? await Task.sleep(for: delay)
-      guard !Task.isCancelled else { return }
-      self?.sweep()
+    burst?.cancel()
+    burst = Task { [weak self] in
+      try? await Task.sleep(for: .milliseconds(150))
+      guard let self, !Task.isCancelled else { return }
+      burst = nil
+      sweep()
     }
   }
 
-  private func sweep() {
-    guard receive != nil else { return }
+  /// Call at each clipboard poll. Sweeps when the last one is old enough.
+  func poll(idle: Bool) {
+    guard receive != nil, worker == nil, burst == nil else { return }
+    let interval = Self.interval(visible: pageOpen?() == true, onBattery: onBattery, idle: idle)
+    if let swept, uptime() - swept < Double(interval) { return }
+    sweep()
+  }
+
+  static func processes(projects: Bool) -> Read {
     var apps: [pid_t: (name: String, bundle: String)] = [:]
     for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && !app.isTerminated {
       if let name = app.localizedName, let bundle = app.bundleIdentifier {
         apps[app.processIdentifier] = (name, bundle)
       }
     }
-    let read = Task.detached(priority: .utility) { [apps, projects] in
-      (AgentSnapshot.read(apps: apps, projects: projects), IOPSGetTimeRemainingEstimate() != kIOPSTimeRemainingUnlimited)
+    return { [apps] in AgentSnapshot.read(apps: apps, projects: projects) }
+  }
+
+  private func sweep() {
+    guard receive != nil else { return }
+    // Behind a locked or sleeping screen, wait for the first poll after it.
+    guard paused?() != true else { swept = nil; return }
+    swept = uptime()
+    let processes = prepare(projects)
+    let read = Task.detached(priority: .utility) {
+      (processes(), IOPSGetTimeRemainingEstimate() != kIOPSTimeRemainingUnlimited)
     }
     worker = read
     Task { [weak self] in
       let (snapshot, battery) = await read.value
       guard let self, !read.isCancelled else { return }
       worker = nil
+      onBattery = battery
       if let snapshot {
         observeExits(Set(snapshot.sessions.map(\.id)))
         receive?(snapshot)
       }
-      let interval = Self.interval(visible: pageOpen?() == true, onBattery: battery)
       if pending { pending = false; refresh() }
-      else if receive != nil { schedule(after: .seconds(interval)) }
     }
   }
 

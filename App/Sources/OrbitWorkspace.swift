@@ -12,6 +12,7 @@ final class OrbitWorkspace {
   private(set) var automatic: [UUID: AgentSnapshot.Session] = [:]
   private(set) var agentPresence: [AgentSnapshot.Presence] = []
   private var pageOpen: (() -> Bool)?
+  private var discoveryPaused: () -> Bool = { false }
   private var connections: [UUID: AgentChannel] = [:]
   private var consumed: [UUID: UUID] = [:]
   var agentCompleted: ((WatchSession) -> Void)?
@@ -190,8 +191,9 @@ final class OrbitWorkspace {
     }
   }
 
-  func startDiscovery(pageOpen: @escaping () -> Bool) {
+  func startDiscovery(pageOpen: @escaping () -> Bool, paused: @escaping () -> Bool) {
     self.pageOpen = pageOpen
+    discoveryPaused = paused
     configureDiscovery()
   }
 
@@ -199,11 +201,13 @@ final class OrbitWorkspace {
     if !showsRunningAgents {
       clearDiscovery()
     } else if let pageOpen {
-      discovery.start(projects: showsAgentProjects, pageOpen: pageOpen) { [weak self] in
+      discovery.start(projects: showsAgentProjects, pageOpen: pageOpen, paused: discoveryPaused) { [weak self] in
         self?.applyDiscovery($0, at: Date())
       }
     }
   }
+
+  func pollDiscovery(idle: Bool) { discovery.poll(idle: idle) }
 
   func stopDiscovery() {
     pageOpen = nil

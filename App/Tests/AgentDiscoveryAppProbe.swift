@@ -70,10 +70,14 @@ enum AgentDiscoveryAppProbe {
     precondition(folder("/private/parent/Leaf") == "Leaf")
     precondition(folder("/") == nil && folder("relative") == nil && folder("/bad\nline") == nil)
     precondition(folder("/bad\u{202E}name") == nil && folder("/" + String(repeating: "x", count: 161)) == nil)
-    precondition(AgentDiscovery.interval(visible: true, onBattery: true) == 5)
-    precondition(AgentDiscovery.interval(visible: true, onBattery: false) == 5)
-    precondition(AgentDiscovery.interval(visible: false, onBattery: true) == 30)
-    precondition(AgentDiscovery.interval(visible: false, onBattery: false) == 10)
+    precondition(AgentDiscovery.interval(visible: true, onBattery: true, idle: false) == 5)
+    precondition(AgentDiscovery.interval(visible: true, onBattery: false, idle: false) == 5)
+    precondition(AgentDiscovery.interval(visible: false, onBattery: true, idle: false) == 30)
+    precondition(AgentDiscovery.interval(visible: false, onBattery: false, idle: false) == 10)
+    for (visible, battery) in [(true, true), (true, false), (false, true), (false, false)] {
+      precondition(AgentDiscovery.interval(visible: visible, onBattery: battery, idle: true) == 30)
+    }
+    verifySchedule()
     let suite = "OrbitDiscoveryProbe." + UUID().uuidString
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -125,6 +129,58 @@ enum AgentDiscoveryAppProbe {
     precondition(hub.automatic.isEmpty && hub.data.sessions.count == 100)
     try verifyPage(host: host)
     print("PASS Agent discovery trees, lifecycle, privacy, cadence and Library rows")
+  }
+
+  private final class Schedule {
+    var uptime: TimeInterval = 1_000
+    var sweeps = 0
+    var received = 0
+    var pageOpen = false
+    var paused = false
+  }
+
+  /// Regular sweeps happen only when a clipboard poll finds the last one old enough. The sweep
+  /// itself is a stand-in, and the real app and window notifications are disconnected.
+  private static func verifySchedule() {
+    let state = Schedule()
+    let discovery = AgentDiscovery(prepare: { _ in state.sweeps += 1; return { AgentSnapshot() } }, uptime: { state.uptime })
+    discovery.start(projects: false, pageOpen: { state.pageOpen }, paused: { state.paused }) { _ in state.received += 1 }
+    defer { discovery.stop() }
+    NSWorkspace.shared.notificationCenter.removeObserver(discovery)
+    NotificationCenter.default.removeObserver(discovery)
+    func run(_ seconds: TimeInterval) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
+    /// Waits for a sweep on its way, then says how many there have been.
+    func sweeps() -> Int {
+      let end = Date(timeIntervalSinceNow: 5)
+      while state.received < state.sweeps, Date() < end { run(0.01) }
+      precondition(state.received == state.sweeps)
+      return state.sweeps
+    }
+    func poll(after seconds: TimeInterval, idle: Bool) -> Int {
+      state.uptime += seconds
+      discovery.poll(idle: idle)
+      return sweeps()
+    }
+    // The first sweep follows the launch burst. A poll during the burst adds none.
+    precondition(poll(after: 100, idle: false) == 0)
+    run(0.3)
+    precondition(sweeps() == 1)
+    precondition(poll(after: 9, idle: false) == 1 && poll(after: 21, idle: false) == 2)
+    state.pageOpen = true
+    precondition(poll(after: 4, idle: false) == 2 && poll(after: 1, idle: false) == 3)
+    // After a minute without input even an open page waits 30 seconds.
+    precondition(poll(after: 29, idle: true) == 3 && poll(after: 1, idle: true) == 4)
+    // An app event sweeps at once, but not behind a locked or sleeping screen. The first poll
+    // after that makes up for it.
+    discovery.refresh()
+    run(0.3)
+    precondition(sweeps() == 5)
+    state.paused = true
+    discovery.refresh()
+    run(0.3)
+    precondition(sweeps() == 5)
+    state.paused = false
+    precondition(poll(after: 0, idle: true) == 6 && poll(after: 1, idle: true) == 6)
   }
 
   private static func verifyPage(host: AgentHost) throws {
