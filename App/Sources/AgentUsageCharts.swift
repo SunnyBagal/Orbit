@@ -31,7 +31,13 @@ private extension AgentChart {
     let peak = max(1, totals.max() ?? 0)
     let colors = series.map { UsageInk.tint($0.name, p) }
     let height = rect.height - 18
-    let columns = grid ? (labels.count == 30 ? 10 : labels.count == 24 ? 8 : labels.count == 12 ? 6 : 7) : labels.count
+    let columns: Int
+    switch (grid, labels.count) {
+    case (true, 30): columns = 10
+    case (true, 24): columns = 8
+    case (true, 12): columns = 6
+    default: columns = labels.count
+    }
     let step = rect.width / CGFloat(columns)
     let band = height / CGFloat(labels.count / columns)
     let base = rect.minY + height
@@ -212,7 +218,7 @@ final class AgentUsagePage: AgentUsageBody {
     let estimates = hub.agents.costChart(hub.data.sessions, span: .month, now: now)
     let chart = cost ? estimates : hub.agents.chart(hub.data.sessions, span: .month, now: now)
     let totals = chart.bars, total = chart.total, available = !chart.series.isEmpty
-    let source = cost ? "Estimated USD · observed changes" : "Observed tokens"
+    let source = cost ? "Estimated cost (USD) · observed changes" : "Observed tokens"
     let today = available ? amount(totals.last ?? 0, cost: cost) : "Unavailable"
     let month = available ? amount(total, cost: cost) : "Unavailable"
     for row in rows {
@@ -226,7 +232,7 @@ final class AgentUsagePage: AgentUsageBody {
       row.paint = { rect, _ in
         AgentMark.draw(name, in: NSRect(x: 2, y: rect.midY - 12, width: 24, height: 24))
         let w = rect.width - 37
-        NotchInk.text(name, 12, 600, p.ink, x: 33, mid: rect.midY - 10, width: w - 54)
+        NotchInk.text(name, 12, 600, p.ink, x: 33, mid: rect.midY - 10, width: sum == nil ? w : w - 54)
         if sum != nil {
           NotchInk.text(period, 12, 600, tint, x: 33, mid: rect.midY - 10, width: w, align: .right)
           UsageInk.meter(NSRect(x: 33, y: rect.midY - 1, width: w, height: 3), fraction: fraction, tint: tint, track: p.surface)
@@ -250,8 +256,11 @@ final class AgentUsagePage: AgentUsageBody {
     }
     let estimate = estimates.series.isEmpty ? "Unavailable" : amount(estimates.total, cost: true)
     let daily = Double(total) / Double(totals.count)
-    let mean = !available ? "Unavailable" : cost ? amount(Int(daily.rounded()), cost: true)
-      : daily < 1000 ? daily.formatted(.number.precision(.fractionLength(0...1))) : amount(Int(daily.rounded()))
+    let mean: String
+    if !available { mean = "Unavailable" }
+    else if cost { mean = amount(total > 0 ? max(1, Int(daily.rounded())) : 0, cost: true) }
+    else if daily >= 1000 { mean = amount(Int(daily.rounded())) }
+    else { mean = daily.formatted(.number.precision(.fractionLength(0...2))) }
     let active = available ? String(totals.filter { $0 > 0 }.count) : "Unavailable"
     var busiest = "Unavailable"
     if let peak = totals.max(), peak > 0, let i = totals.firstIndex(of: peak) {
@@ -263,7 +272,7 @@ final class AgentUsagePage: AgentUsageBody {
     stats.paint = { rect in
       UsageInk.box(rect, p.panel, 12)
       let w = rect.width - 18
-      NotchInk.text("Estimated USD", 10.5, 500, p.dim, x: 9, mid: 14, width: w)
+      NotchInk.text("Estimated cost (USD)", 10.5, 500, p.dim, x: 9, mid: 14, width: w)
       NotchInk.text(estimate, estimates.series.isEmpty ? 12 : 15, 600, p.ink, x: 9, mid: 32, width: w)
       if let peak = costs.max(), peak > 0 {
         let step = (w - 76) / CGFloat(costs.count)
