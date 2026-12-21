@@ -293,10 +293,9 @@ final class SessionsPage: NSView {
         addRecent(all)
       }
     }
-    Study.set(empty, !query.isEmpty ? "No matching activity" : agents ? "No agent sessions" : filter == 1 ? "Nothing is running" : "No sessions yet", 14, 600, palette.dim)
+    Study.set(empty, !query.isEmpty ? "No matching activity" : agents ? AgentEmptyText(hub).title : filter == 1 ? "Nothing is running" : "No sessions yet", 14, 600, palette.dim)
     let hint = agents
-      ? (hub.showsRunningAgents ? "Start a supported agent in a terminal or editor on this Mac and it will appear here."
-                                : "Turn on automatic discovery in General settings or use the More menu.")
+      ? AgentEmptyText(hub).hint
       : "Choose Start a timer to time an app or follow a build’s status file."
     Study.set(emptyHint, query.isEmpty && filter == 0 ? hint : "", 12, 400, palette.muted)
     emptyHint.alignment = .center

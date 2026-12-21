@@ -302,7 +302,7 @@ final class NotchHomePage: NSView, NotchPage {
       NotchInk.ring(session, in: NSRect(x: 0, y: 0, width: 63, height: 63))
       NotchInk.text(session?.app ?? "Nothing running", 14, 600, hot ? .study(0x78BDFF) : .white, x: 73, mid: 22, width: rect.width - 73)
       let note = session.map { $0.percent != nil && $0.finished == nil || $0.state == .attention ? $0.shown : "\($0.shown) · \(WatchSession.clock($0.elapsed(at: Date())))" }
-      NotchInk.text(note ?? "Start a watch in the Library", 12, 400, NotchInk.quiet, x: 73, mid: 44, width: rect.width - 73)
+      NotchInk.text(note ?? "Start a timer in the Library", 12, 400, NotchInk.quiet, x: 73, mid: 44, width: rect.width - 73)
     }) { [weak self] in self?.go?(.tool(.activity)) }
     ring.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: 63)
     addSubview(ring)
@@ -311,7 +311,7 @@ final class NotchHomePage: NSView, NotchPage {
       let agent = hub.data.sessions.first { $0.agent != nil && $0.state == .attention } ?? hub.data.sessions.first { $0.agent != nil }
       StudyIcon.burst.draw(in: CGRect(x: 0, y: rect.midY - 6, width: 12, height: 12), color: NotchInk.orange)
       NotchInk.text(agent?.agent ?? "Agents", 14, 400, hot ? .study(0x78BDFF) : .white, x: 21, mid: rect.midY, width: rect.width - 110)
-      NotchInk.text(agent?.shown ?? "None watched", 12, 400, agent?.state == .attention ? NotchInk.orange : NotchInk.quiet,
+      NotchInk.text(agent?.shown ?? "None running", 12, 400, agent?.state == .attention ? NotchInk.orange : NotchInk.quiet,
                     x: rect.width - 100, mid: rect.midY, width: 100, align: .right)
     }) { [weak self] in self?.go?(.tool(.agents)) }
     line.frame = NSRect(x: r.minX, y: r.minY + 77, width: r.width, height: 33)
@@ -537,22 +537,22 @@ final class NotchSessionsPage: NSView, NotchPage {
     addSubview(title)
     let sessions = shown, groups = self.groups
     guard !sessions.isEmpty || !groups.isEmpty else {
-      let hint = "Start Claude, Codex or another agent in any terminal or editor."
+      let text = AgentEmptyText(hub)
       let face = NotchDrawing { rect in
         if !agents { NotchInk.ring(nil, in: NSRect(x: 0, y: 0, width: 63, height: 63)) }
-        NotchInk.text(agents ? "No agents watched" : "Nothing running", 14, 600, .white, x: agents ? 0 : 73, mid: agents ? 7 : 22, width: 220)
+        NotchInk.text(agents ? text.title : "Nothing running", 14, 600, .white, x: agents ? 0 : 73, mid: agents ? 7 : 22, width: 220)
         if agents {
-          NotchInk.text(hint, 12, 400, NotchInk.quiet,
+          NotchInk.text(text.hint, 12, 400, NotchInk.quiet,
                         x: 0, mid: 26, width: rect.width)
         } else { NotchInk.text("Time an app or follow a build", 12, 400, NotchInk.quiet, x: 73, mid: 44, width: 220) }
       }
       face.setAccessibilityElement(true)
       face.setAccessibilityRole(.staticText)
-      face.setAccessibilityLabel(agents ? "No agents watched. " + hint : "Nothing running")
+      face.setAccessibilityLabel(agents ? text.title + ". " + text.hint : "Nothing running")
       face.frame = NSRect(x: 25, y: 61, width: w, height: agents ? 33 : 63)
       addSubview(face)
       if !agents {
-        let start = StudyButton("New watch", look: .notchHot, palette: .night) { [weak self] in self?.onOpenLibrary?() }
+        let start = StudyButton("Start a timer", look: .notchHot, palette: .night) { [weak self] in self?.onOpenLibrary?() }
         start.padding = 14
         start.fontSize = 13
         start.frame = NSRect(x: 25 + w - start.naturalWidth, y: face.frame.midY - 16, width: start.naturalWidth, height: 32)
