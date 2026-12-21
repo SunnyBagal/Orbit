@@ -131,7 +131,13 @@ final class AgentDashboardSessions: NSScrollView {
         line.toolTip = item.label
         line.paint = { rect in
           AgentMark.draw(item.agent, in: NSRect(x: 13, y: rect.midY - 9, width: 18, height: 18))
-          NotchInk.text(item.label, 11, 450, NotchInk.quiet, x: 44, mid: rect.midY, width: rect.width - 52)
+          // The column is narrow, so a longer line wraps instead of losing its end.
+          let text = NSAttributedString(string: item.label, attributes: [
+            .font: NSFont.study(11, 450), .foregroundColor: NotchInk.quiet, .kern: -0.16])
+          let room = NSSize(width: rect.width - 52, height: rect.height)
+          let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
+          let height = min(room.height, ceil(text.boundingRect(with: room, options: options).height))
+          text.draw(with: NSRect(x: 44, y: ((rect.height - height) / 2).rounded(), width: room.width, height: height), options: options)
         }
         column.addSubview(line)
         return line
@@ -292,8 +298,8 @@ final class AgentDashboardSessions: NSScrollView {
     }
     place(live)
     for line in groups {
-      line.frame = NSRect(x: 0, y: y, width: left, height: 30)
-      y += 34
+      line.frame = NSRect(x: 0, y: y, width: left, height: 32)
+      y += 36
     }
     if !finished.isEmpty {
       folder.frame = NSRect(x: 0, y: y + 3, width: left, height: 54)

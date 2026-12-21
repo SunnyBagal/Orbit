@@ -528,7 +528,7 @@ final class NotchSessionsPage: NSView, NotchPage {
       NotchInk.text(note, 12, 400, NotchInk.quiet, x: rect.width - 200, mid: rect.midY, width: 200, align: .right)
     }) { [weak self] in self?.onOpenLibrary?() }
     title.frame = NSRect(x: 25, y: 14, width: w, height: 31)
-    if agents, let onDashboard {
+    if agents, let onDashboard, !(shown.isEmpty && groups.isEmpty) {
       let button = StudyButton("All sessions", glyph: .rows, look: .notch, palette: .night, run: onDashboard)
       button.frame = NSRect(x: 25 + w - button.naturalWidth, y: 14, width: button.naturalWidth, height: 31)
       title.frame.size.width -= button.naturalWidth + 10
