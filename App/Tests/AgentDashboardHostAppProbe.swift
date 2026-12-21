@@ -28,10 +28,8 @@ struct AgentDashboardHostAppProbe {
     page.frame = NSRect(x: 0, y: 0, width: 696, height: page.height(for: 696))
     page.refresh()
     page.layoutSubtreeIfNeeded()
-    precondition(page.connect.isHidden && !AgentDashboard.compact(hub))
+    precondition(!page.empty.isHidden && page.sessions.isHidden && !AgentDashboard.compact(hub))
     precondition((page.empty.accessibilityValue() as? String)?.contains("any terminal or editor") == true)
-    var opened = 0
-    page.turnOnLiveDetails = { opened += 1 }
     func press(_ button: NSButton) {
       precondition(!button.isHiddenOrHasHiddenAncestor && button.isEnabled)
       precondition(button.sendAction(button.action, to: button.target))
@@ -39,12 +37,15 @@ struct AgentDashboardHostAppProbe {
     hub.update { $0.sessions = [watch] }
     precondition(AgentDashboard.compact(hub))
     page.tick()
-    precondition(page.empty.accessibilityLabel() == "Live details are off" && opened == 0)
-    press(page.connect)
-    press(page.tabs[1])
-    press(page.sessions.detailsButton)
-    precondition(opened == 2)
-    press(page.tabs[0])
+    // One page opens on the list. Nothing offers or promises numbers.
+    precondition(page.empty.isHidden && !page.sessions.isHidden && page.sessions.selected == watch.id)
+    precondition(page.firstRow === page.sessions.rows[watch.id])
+    func words(_ view: NSView) -> [String] {
+      [view.accessibilityLabel(), view.accessibilityValue() as? String, view.toolTip, (view as? NSTextField)?.stringValue,
+       (view as? NSButton)?.title].compactMap { $0 } + view.subviews.flatMap(words)
+    }
+    let banned = ["Live details", "live details", "Usage", "Limits", "Overview", "tokens"]
+    precondition(!words(page).contains { text in banned.contains { text.contains($0) } })
     hub.agents.record(watch, AgentDetails(input: 100, output: 50), at: now)
     precondition(!AgentDashboard.compact(hub))
     hub.agents.record(watch, AgentDetails(title: "Synthetic", input: 100, output: 50, remaining: 72,
@@ -59,15 +60,7 @@ struct AgentDashboardHostAppProbe {
     precondition(AgentDashboardRest.Chips(hub, now: now) == nil)
     hub.update { $0.sessions[0].state = .running }
     page.tick()
-    precondition(page.connect.isHidden)
-    for index in [1, 2, 3, 2, 1, 0] {
-      press(page.tabs[index])
-      precondition(page.tabs[index].isAccessibilitySelected())
-      let current = page.body
-      page.tick()
-      precondition(current === page.body && current.superview != nil)
-    }
-    press(page.tabs[1])
+    precondition((page.sessions.stats.accessibilityValue() as? String)?.contains("150 tokens") == true)
     let sessions = page.sessions
     let row = sessions.rows[watch.id]!
     let footer = sessions.composer!
@@ -75,11 +68,9 @@ struct AgentDashboardHostAppProbe {
     footer.field.stringValue = "Synthetic draft"
     page.tick()
     precondition(sessions.composer === footer && footer.field.stringValue == "Synthetic draft")
-    press(page.tabs[2])
     hub.agents.record(watch, AgentDetails(turnStarted: 123), at: now)
     page.tick()
     precondition(sessions.composer !== footer && footer.field.stringValue.isEmpty && footer.send.run == nil)
-    press(page.tabs[1])
     let steps = (1...12).map { "Step \($0)" }
     hub.agents.record(watch, AgentDetails(plan: steps, completed: 0), at: now)
     page.tick()
@@ -104,7 +95,7 @@ struct AgentDashboardHostAppProbe {
     precondition(sessions.selected == many.last?.id && !last.visibleRect.isEmpty)
     hub.agents.record(many.last!, AgentDetails(action: "Turn finished"), at: now)
     page.tick()
-    precondition(last.summary.contains("Turn finished") && !sessions.detailsButton.isHidden)
+    precondition(last.summary.contains("Turn finished"))
     hub.update { $0.sessions[12].state = .attention }
     page.tick()
     precondition(last.summary.contains("Waiting for you"))
@@ -131,12 +122,9 @@ struct AgentDashboardHostAppProbe {
     page.frame.size = NSSize(width: 400, height: 218)
     page.layoutSubtreeIfNeeded()
     precondition(sessions.frame.width <= page.frame.width && sessions.documentView!.frame.width > sessions.frame.width)
-    let shortcut = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
-      windowNumber: 0, context: nil, characters: "4", charactersIgnoringModifiers: "4", isARepeat: false, keyCode: 21)!
-    precondition(page.handleKey(shortcut) && page.body is AgentLimitsPage)
     hub.update(activity: true) { $0.sessions.removeAll() }
     page.tick()
-    precondition(!page.empty.isHiddenOrHasHiddenAncestor && page.connect.isHidden && sessions.composer == nil)
+    precondition(!page.empty.isHiddenOrHasHiddenAncestor && page.firstRow == nil && sessions.composer == nil)
     print("Agent dashboard host checks passed")
   }
 }

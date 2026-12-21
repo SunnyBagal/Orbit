@@ -16,7 +16,7 @@ final class AgentDashboardRest {
         let running = hub.data.sessions.filter { $0.state == .running }.compactMap(\.agent)
         names = Array(running.prefix(3))
         count = running.count
-        remaining = AgentQuota(hub.agents.details[first.id], updated: hub.agents.updated[first.id], now: now).remaining
+        remaining = hub.agents.details[first.id]?.remaining(at: now)
         timer = nil
       } else {
         names = first.agent.map { [$0] } ?? []
