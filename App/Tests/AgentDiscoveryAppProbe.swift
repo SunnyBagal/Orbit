@@ -1,16 +1,15 @@
 import AppKit
-import MachO
 
 /// No real process enumeration, app activation or provider files.
 @main
 @MainActor
 enum AgentDiscoveryAppProbe {
   static func main() throws {
-    let loaded = (0..<_dyld_image_count()).compactMap { i -> String? in
-      guard let path = _dyld_get_image_name(i) else { return nil }
-      return URL(fileURLWithPath: String(cString: path)).lastPathComponent
-    }
-    guard loaded.contains("orbit-probe-offscreen.dylib"), loaded.contains("orbit-probe-mute.dylib") else { exit(1) }
+    #if DEBUG && ORBIT_GUARDED_PROBE
+    try requireOrbitGuard()
+    #else
+    exit(1)
+    #endif
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true

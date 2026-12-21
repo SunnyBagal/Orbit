@@ -2,9 +2,12 @@ import AppKit
 
 @main @MainActor
 struct AgentUsageAppProbe {
-  static func main() {
-    let guards = ProcessInfo.processInfo.environment["DYLD_INSERT_LIBRARIES"] ?? ""
-    guard guards.contains("orbit-probe-offscreen.dylib"), guards.contains("orbit-probe-mute.dylib") else { exit(1) }
+  static func main() throws {
+    #if DEBUG && ORBIT_GUARDED_PROBE
+    try requireOrbitGuard()
+    #else
+    exit(1)
+    #endif
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     let hub = OrbitWorkspace()

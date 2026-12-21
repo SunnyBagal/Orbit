@@ -1,14 +1,13 @@
 import AppKit
-import MachO
 
 @main @MainActor
 struct AgentDashboardHostAppProbe {
-  static func main() {
-    let loaded = (0..<_dyld_image_count()).compactMap { i -> String? in
-      guard let path = _dyld_get_image_name(i) else { return nil }
-      return URL(fileURLWithPath: String(cString: path)).lastPathComponent
-    }
-    guard loaded.contains("orbit-probe-offscreen.dylib"), loaded.contains("orbit-probe-mute.dylib") else { exit(1) }
+  static func main() throws {
+    #if DEBUG && ORBIT_GUARDED_PROBE
+    try requireOrbitGuard()
+    #else
+    exit(1)
+    #endif
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     let hub = OrbitWorkspace(), now = Date()
