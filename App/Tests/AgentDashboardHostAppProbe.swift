@@ -92,6 +92,29 @@ struct AgentDashboardHostAppProbe {
     }
     press(sessions.toggle)
     precondition(sessions.plan.isHidden && !sessions.stats.isHidden)
+    let many = (0..<12).map { i in
+      WatchSession(app: "Editor \(i)", bundle: "example.test", agent: "Codex", started: now, resumed: now)
+    }
+    hub.update { $0.sessions = [watch] + many }
+    page.tick()
+    page.layoutSubtreeIfNeeded()
+    precondition(sessions.rows.count == 13 && sessions.rows[watch.id] === row)
+    let last = sessions.rows[many.last!.id]!
+    precondition(last.frame.minY > sessions.bounds.height && last.summary.contains("Editor 11") && last.summary.contains("Running"))
+    press(last)
+    precondition(sessions.selected == many.last?.id && !last.visibleRect.isEmpty)
+    hub.agents.record(many.last!, AgentDetails(action: "Turn finished"), at: now)
+    page.tick()
+    precondition(last.summary.contains("Turn finished") && !sessions.detailsButton.isHidden)
+    hub.update { $0.sessions[12].state = .attention }
+    page.tick()
+    precondition(last.summary.contains("Waiting for you"))
+    hub.update { $0.sessions[12].change(to: .ended, at: now) }
+    page.tick()
+    precondition(last.summary.contains("Ended") && sessions.composer?.open.isHidden == true)
+    hub.update(activity: true) { $0.sessions = [watch] }
+    page.tick()
+    precondition(sessions.rows.count == 1 && sessions.selected == watch.id)
     var second = watch
     second.id = UUID()
     hub.update { $0.sessions.insert(second, at: 0) }
