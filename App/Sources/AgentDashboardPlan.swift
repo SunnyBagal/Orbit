@@ -7,6 +7,7 @@ final class AgentDashboardPlan: NSScrollView {
   private var watch: UUID?
   private var steps: [String] = []
   private(set) var completed: Int?
+  private var working = false
 
   init() {
     super.init(frame: .zero)
@@ -20,6 +21,8 @@ final class AgentDashboardPlan: NSScrollView {
 
   func update(id: UUID, steps: [String], completed: Int?, working: Bool) {
     let changed = watch != id || steps != self.steps
+    guard changed || self.completed != completed || self.working != working else { return }
+    self.working = working
     let previous = changed ? nil : self.completed
     watch = id
     self.steps = steps
@@ -110,6 +113,10 @@ final class AgentActivityDots: NSView {
   override func layout() {
     super.layout()
     dots.frame = NSRect(x: 0, y: 0, width: bounds.width + (spinner ? 0 : 60), height: bounds.height)
+    if spinner, let layer = dots.layer {
+      layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+      layer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    }
   }
   override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); update(active) }
 

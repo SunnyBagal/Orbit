@@ -70,6 +70,7 @@ final class AgentDashboardRest {
   private var clock: Task<Void, Never>?
   private var pending: AgentDashboardCompletion?
   private var cards: [OrbitPanel] = []
+  private var fading: [OrbitPanel] = []
   private var showingSince: Date?
   private var retracting = false
   var blocked: () -> Bool = { false }
@@ -106,7 +107,20 @@ final class AgentDashboardRest {
     refresh()
   }
 
+  private func fadeBadges() {
+    guard !panels.isEmpty, !OrbitMotion.reduceMotion else { clear(); return }
+    fading = panels
+    panels.removeAll()
+    current = nil
+    for panel in fading {
+      panel.fadeContentOut()
+      panel.orderFrontRegardless()
+    }
+  }
+
   private func dismissCards() {
+    fading.forEach { $0.orderOut(nil) }
+    fading.removeAll()
     cards.forEach { $0.orderOut(nil) }
     cards.removeAll()
     showingSince = nil
@@ -148,6 +162,10 @@ final class AgentDashboardRest {
     let animated = !OrbitMotion.reduceMotion
     if let showingSince {
       let age = now.timeIntervalSince(showingSince)
+      if !fading.isEmpty && age >= NotchMotion.contentFadeOut {
+        fading.forEach { $0.orderOut(nil) }
+        fading.removeAll()
+      }
       if age < (animated ? 3.35 : 3) { return }
       if animated, age < 3.7 {
         if !retracting {
@@ -160,10 +178,10 @@ final class AgentDashboardRest {
     }
     if let pending {
       self.pending = nil
-      clear()
       showingSince = now
       cards = targets.map { pending.panel(in: $0, animated: animated) }
       cards.forEach { $0.orderFrontRegardless() }
+      fadeBadges()
       if let first = cards.first {
         NSAccessibility.post(element: first, notification: .announcementRequested, userInfo: [
           .announcement: pending.spoken, .priority: NSAccessibilityPriorityLevel.low.rawValue,
