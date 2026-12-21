@@ -40,6 +40,12 @@ enum AgentDashboardAppProbe {
     missing.record(s, partial?.details, at: now)
     precondition(missing.chart([s], span: .month, now: now).series.isEmpty)
     precondition(missing.costChart([s], span: .week, now: now).series.isEmpty)
+    var zero = details
+    zero.input = 0
+    zero.output = 0
+    missing.record(s, zero, at: now)
+    let measured = missing.chart([s], span: .month, now: now)
+    precondition(measured.series.count == 1 && measured.total == 0)
     let next = try read(#"{"state":"Watching","details":{"input":120,"output":90}}"#)
     ledger.record(s, next?.details, at: now)
     for span in AgentSpan.allCases {
@@ -56,7 +62,7 @@ enum AgentDashboardAppProbe {
     precondition(ledger.costChart([s, s], span: .month, now: now).total == 1_250_000)
     let later = Calendar.current.date(byAdding: .day, value: 7, to: now)!
     let laterWeek = ledger.chart([s], span: .week, now: later)
-    precondition(laterWeek.total == 0 && laterWeek.hasPrevious && laterWeek.previous == 210)
+    precondition(laterWeek.series.isEmpty && laterWeek.hasPrevious && laterWeek.previous == 210)
     ledger.record(s, nil, at: now)
     precondition(ledger.details[s.id] == nil)
     ledger.keep([])
