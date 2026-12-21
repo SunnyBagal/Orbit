@@ -169,6 +169,24 @@ enum WorkspaceNavigationAppProbe {
         hub.undoQueueEdit()
         guard hub.data.queue == [prior], !hub.canUndoQueue else { throw Failure(reason: "Q3 Undo skipped panel enqueue") }
         hub.update { $0.queue = [] }
+
+        // N4: Clipboard has no tool page to refresh. Its existing rail must follow both transitions.
+        guard let clipboardRail = notch.railFrame, let railView = notch.rail?.contentView,
+              let agents = railView.subviews.first(where: { $0.identifier?.rawValue == "Agents" }) else {
+          throw Failure(reason: "N4 missing Agents button")
+        }
+        let agent = WatchSession(app: "Fixture", bundle: "com.example.fixture", agent: "Review", started: now, resumed: now)
+        hub.update(activity: true) { $0.sessions.append(agent) }
+        for waiting in [true, false] {
+          hub.change(agent.id, to: waiting ? .attention : .running)
+          let dots = descendants(agents).filter { $0 is StudyDot }
+          guard agents.superview === railView, notch.railFrame == clipboardRail, notch.destination == .clipboard,
+                dots.count == (waiting ? 1 : 0),
+                (agents.accessibilityValue() as? String) == (waiting ? "needs attention" : "") else {
+            throw Failure(reason: "N4 stale attention dot or spoken state on Clipboard")
+          }
+        }
+        hub.update(activity: true) { $0.sessions.removeAll { $0.id == agent.id } }
       }
       if let root = env["ORBIT_SYNTHETIC_RENDER"] {
         for (part, panel) in [("rail", notch.rail), ("content", notch.surface)] {

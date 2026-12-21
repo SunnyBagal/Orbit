@@ -144,6 +144,18 @@ final class WorkspaceNotch {
     return panel
   }
 
+  private weak var attentionDot: StudyDot?
+
+  private func refreshAttention() {
+    guard let dot = attentionDot, let button = dot.superview as? StudyButton else { return }
+    let waiting = OrbitWorkspace.shared.data.sessions.contains { $0.agent != nil && $0.state == .attention }
+    guard dot.isHidden == waiting else { return }
+    dot.isHidden = !waiting
+    var value = button.isOn ? "Selected" : ""
+    if waiting { value += button.isOn ? ", needs attention" : "needs attention" }
+    button.setAccessibilityValue(value)
+  }
+
   private static let pages: [Destination] = [.home, .clipboard, .tool(.calendar), .tool(.shelves), .tool(.agents), .tool(.activity)]
 
   func showRail(_ geometry: NotchGeometry) {
@@ -174,17 +186,18 @@ final class WorkspaceNotch {
     if editing {
       _ = add("Done", .check, side: 16, look: .notchHot) { [weak self] in self?.setEditing(false) }
     } else {
-      let waiting = OrbitWorkspace.shared.data.sessions.contains { $0.agent != nil && $0.state == .attention }
       for page in Self.pages {
         let b = add(page.name, page.glyph, on: destination == page) { [weak self] in
           guard let self, page != self.destination, let geometry = self.geometry ?? Optional(geometry) else { return }
           self.navigate?(page, geometry)
         }
-        if page == .tool(.agents), waiting {
+        if page == .tool(.agents) {
           let dot = StudyDot(frame: NSRect(x: b.frame.width - 13, y: 5, width: 6, height: 6))
           dot.fill = NotchInk.orange
+          dot.isHidden = true
           b.addSubview(dot)
-          b.setAccessibilityValue((destination == page ? "Selected, " : "") + "needs attention")
+          attentionDot = dot
+          refreshAttention()
         }
         b.menu = libraryMenu(page)
       }
@@ -354,6 +367,7 @@ final class WorkspaceNotch {
 
   /// A session changed. The page updates in place; the shape follows only if a row came or went.
   func refreshSessions() {
+    refreshAttention()
     guard let page, let geometry else { return }
     page.tick()
     if destination == .tool(.agents) || destination == .tool(.activity) { fit(geometry, animated: true) }
