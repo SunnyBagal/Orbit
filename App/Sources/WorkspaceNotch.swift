@@ -325,7 +325,22 @@ final class WorkspaceNotch {
     shell.onBoundary = { [weak self] in self?.onBoundary?($0) }
     shell.open(in: g, hasNotch: notch, animated: animated)
     surface.reveal(in: g, hasNotch: notch, animated: animated, from: before)
-    surface.acceptsKeyboard = next is AgentDashboard
+    if let dashboard = next as? AgentDashboard {
+      surface.acceptsKeyboard = true
+      surface.initialFirstResponder = dashboard.tabs.first(where: { $0.chosen })
+      surface.keyInterceptor = { [weak self, weak dashboard] event in
+        if event.keyCode == 53, event.modifierFlags.isDisjoint(with: [.command, .option, .control]) {
+          self?.close?()
+          return true
+        }
+        return dashboard?.handleKey(event) ?? false
+      }
+    } else {
+      surface.keyInterceptor = nil
+      surface.initialFirstResponder = nil
+      if surface.isKeyWindow { surface.resignKey() }
+      surface.acceptsKeyboard = false
+    }
     surface.orderFrontRegardless()
     showRail(g)
     runClock()

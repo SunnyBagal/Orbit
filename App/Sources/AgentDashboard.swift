@@ -11,7 +11,9 @@ final class AgentDashboard: NSView, NotchPage {
   private(set) var tabs: [AgentProviderRow] = []
   private let stamp = Study.label("", 11, 500, NotchInk.quiet)
   private var tools: [NSButton] = []
-  private let empty = AgentUsageCanvas()
+  private let content = NSView()
+  private let guideScroll = NSScrollView()
+  private let guideCanvas = AgentUsageCanvas(), empty = AgentUsageCanvas()
   let connect = StudyButton("Open Agents in Library", glyph: .pop, look: .notch, palette: .night)
   let sessions: AgentDashboardSessions
   private let pages: [NSView]
@@ -67,8 +69,17 @@ final class AgentDashboard: NSView, NotchPage {
     tool("gearshape.fill", "Orbit Settings") { [weak self] in self?.settings?() }
     tool("sidebar.left", "Manage agents in Library") { [weak self] in self?.library?() }
     connect.run = { [weak self] in self?.library?() }
-    empty.addSubview(connect)
-    addSubview(empty)
+    content.wantsLayer = true
+    addSubview(content)
+    guideScroll.drawsBackground = false
+    guideScroll.hasVerticalScroller = true
+    guideScroll.hasHorizontalScroller = true
+    guideScroll.autohidesScrollers = true
+    guideScroll.scrollerStyle = .overlay
+    guideScroll.documentView = guideCanvas
+    guideCanvas.addSubview(empty)
+    guideCanvas.addSubview(connect)
+    content.addSubview(guideScroll)
     select(index)
   }
   required init?(coder: NSCoder) { nil }
@@ -76,6 +87,12 @@ final class AgentDashboard: NSView, NotchPage {
   private func select(_ i: Int) {
     guard pages.indices.contains(i), body.superview == nil || i != index else { return }
     let changing = body.superview != nil
+    if changing, !OrbitMotion.reduceMotion {
+      let fade = CATransition()
+      fade.type = .fade
+      fade.duration = NotchMotion.contentFadeOut
+      content.layer?.add(fade, forKey: "switch")
+    }
     body.removeFromSuperview()
     index = i
     for (j, tab) in tabs.enumerated() {
@@ -91,11 +108,30 @@ final class AgentDashboard: NSView, NotchPage {
       }
     } else { selection.frame = target }
     body.wantsLayer = true
-    addSubview(body)
+    content.addSubview(body)
     needsLayout = true
     layoutSubtreeIfNeeded()
     refresh()
-    if changing && !OrbitMotion.reduceMotion { (body.isHidden ? empty : body).enterNotch() }
+    if changing && !OrbitMotion.reduceMotion {
+      let incoming: NSView = body.isHidden ? guideScroll : body
+      incoming.enterNotch()
+    }
+    if changing, window?.isKeyWindow == true { window?.makeFirstResponder(tabs[i]) }
+  }
+
+  /// Local to the explicitly focused dashboard. Leave text editing and the
+  /// other segmented controls' arrow keys to AppKit.
+  func handleKey(_ event: NSEvent) -> Bool {
+    let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+    if modifiers == .command, let key = event.charactersIgnoringModifiers, let n = Int(key), (1...4).contains(n) {
+      select(n - 1)
+      return true
+    }
+    guard modifiers.isEmpty, event.keyCode == 123 || event.keyCode == 124,
+          let window, window.firstResponder === window || tabs.contains(where: { $0 === window.firstResponder }) else { return false }
+    let step = event.keyCode == 123 ? -1 : 1
+    select(index + (userInterfaceLayoutDirection == .rightToLeft ? -step : step))
+    return true
   }
 
   func height(for width: CGFloat) -> CGFloat { width < 452 ? 358 : 324 }
@@ -110,7 +146,7 @@ final class AgentDashboard: NSView, NotchPage {
     sessions.invalidateDraft()
     let guide = watches.isEmpty || (index != 1 && Self.compact(hub))
     body.isHidden = guide
-    empty.isHidden = !guide
+    guideScroll.isHidden = !guide
     connect.isHidden = !guide
     if guide {
       let headline = ["Follow your agents", "Connect a session", "Track token usage", "See remaining limits"][index]
@@ -149,8 +185,12 @@ final class AgentDashboard: NSView, NotchPage {
     stamp.isHidden = stamp.frame.width < 100
     let top = y + 39
     let rect = NSRect(x: pad, y: top, width: width, height: max(0, bounds.height - top - 16))
-    body.frame = rect
-    empty.frame = rect
-    connect.frame = NSRect(x: width / 2 - 93, y: rect.height / 2 + 38, width: 186, height: 32)
+    content.frame = rect
+    body.frame = content.bounds
+    guideScroll.frame = content.bounds
+    let size = NSSize(width: max(350, width), height: max(190, rect.height))
+    guideCanvas.setFrameSize(size)
+    empty.frame = guideCanvas.bounds
+    connect.frame = NSRect(x: size.width / 2 - 93, y: size.height / 2 + 38, width: 186, height: 32)
   }
 }
