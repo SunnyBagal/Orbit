@@ -496,7 +496,10 @@ func runTrials() -> Int32 {
   guard let runner = canonicalPath(args[0]), runner.hasPrefix(base + "paste-trials-") else { return 2 }
   let folder = URL(fileURLWithPath: runner).deletingLastPathComponent()
   let work = folder.deletingLastPathComponent().deletingLastPathComponent()
-  guard folder.lastPathComponent.hasPrefix("orbit-paste-scratch-"),
+  // paste-trials.sh makes this folder with mktemp -d ".../tmp/orbit-paste-scratch.XXXXXXXX".
+  let scratchName = folder.lastPathComponent, scratchPrefix = "orbit-paste-scratch."
+  guard scratchName.hasPrefix(scratchPrefix), scratchName.count == scratchPrefix.count + 8,
+        scratchName.dropFirst(scratchPrefix.count).allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
         folder.deletingLastPathComponent().lastPathComponent == "tmp",
         work.deletingLastPathComponent().path + "/" == base else { return 2 }
   if args.count == 3, args[1] == "--terminal-receiver", canonicalPath(args[2]) == folder.path {
