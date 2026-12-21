@@ -37,6 +37,10 @@ enum AgentDiscoveryAppProbe {
     precondition(folder("/private/parent/Leaf") == "Leaf")
     precondition(folder("/") == nil && folder("relative") == nil && folder("/bad\nline") == nil)
     precondition(folder("/bad\u{202E}name") == nil && folder("/" + String(repeating: "x", count: 161)) == nil)
+    precondition(AgentDiscovery.interval(visible: true, onBattery: true) == 5)
+    precondition(AgentDiscovery.interval(visible: true, onBattery: false) == 5)
+    precondition(AgentDiscovery.interval(visible: false, onBattery: true) == 30)
+    precondition(AgentDiscovery.interval(visible: false, onBattery: false) == 10)
     print("PASS Agent discovery synthetic tree")
     #else
     throw CocoaError(.userCancelled)
