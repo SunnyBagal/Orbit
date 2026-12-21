@@ -93,6 +93,7 @@ enum AgentDiscoveryAppProbe {
     precondition(changes == 1 && before == defaults.data(forKey: "OrbitWorkspace.v1"))
     precondition(hub.data.sessions.count == 107 && hub.agentPresence.count == 2)
     hub.insertManual(timers[99])
+    precondition(hub.data.sessions.count == 108) // A new timer never evicts a detected row.
     let saved = try JSONDecoder().decode(WorkspaceRecord.self, from: defaults.data(forKey: "OrbitWorkspace.v1")!)
     precondition(saved.sessions.count == 100 && Set(saved.sessions.map(\.id)) == Set(timers.map(\.id)))
     let first = hub.automatic.first { $0.value.id.pid == 4 }!.key
@@ -146,6 +147,7 @@ enum AgentDiscoveryAppProbe {
     }
     func buttons() -> [String] { descendants(page).compactMap { ($0 as? StudyButton)?.title } }
     precondition(labels().count == 3 && hub.data.sessions.count == 1)
+    precondition(descendants(page).contains { ($0 as? NSTextField)?.stringValue == "1 session" })
     let worker = descendants(page).compactMap { $0 as? SessionRow }.first { $0.accessibilityLabel() == background.label }
     precondition(worker?.isEnabled == false && worker?.run == nil)
     precondition(labels().contains { $0.contains("Fixture, Claude · Editor, Running, ") })
