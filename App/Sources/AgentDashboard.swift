@@ -13,6 +13,7 @@ final class AgentDashboard: NSView, NotchPage {
   private var tools: [NSButton] = []
   private let empty = AgentUsageCanvas()
   let connect = StudyButton("Open Agents in Library", glyph: .pop, look: .notch, palette: .night)
+  let sessions: AgentDashboardSessions
   private let pages: [NSView]
   private var index: Int
   var body: NSView { pages[index] }
@@ -25,14 +26,13 @@ final class AgentDashboard: NSView, NotchPage {
 
   init(hub: OrbitWorkspace) {
     self.hub = hub
-    let sessions = NotchSessionsPage(agents: true)
+    sessions = AgentDashboardSessions(hub: hub)
     pages = [AgentOverviewPage(palette: .historyNight, hub: hub), sessions,
              AgentUsagePage(palette: .historyNight, hub: hub), AgentLimitsPage(palette: .historyNight, hub: hub)]
     index = hub.data.sessions.contains { $0.agent != nil && $0.finished == nil } ? 1 : 0
     super.init(frame: .zero)
     wantsLayer = true
-    sessions.onOpenLibrary = { [weak self] in self?.library?() }
-    sessions.onReview = { [weak self] in self?.review?($0) }
+    sessions.review = { [weak self] in self?.review?($0) }
     track.wantsLayer = true
     track.layer?.backgroundColor = NSColor.study(0x202022).cgColor
     track.layer?.cornerRadius = 16
@@ -101,7 +101,6 @@ final class AgentDashboard: NSView, NotchPage {
   func height(for width: CGFloat) -> CGFloat { width < 452 ? 358 : 324 }
   func refresh() {
     tick()
-    (body as? NotchPage)?.refresh()
   }
 
   func tick() {
@@ -127,7 +126,7 @@ final class AgentDashboard: NSView, NotchPage {
         }
       }
     } else if let page = body as? AgentUsageBody { page.update(now: Date()) }
-    else { (body as? NotchPage)?.tick() }
+    else { sessions.update() }
   }
 
   override func layout() {

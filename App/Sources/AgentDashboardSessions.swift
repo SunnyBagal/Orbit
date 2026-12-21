@@ -1,0 +1,201 @@
+import AppKit
+
+@MainActor
+final class AgentDashboardSessions: NSScrollView {
+  let hub: OrbitWorkspace
+  private let canvas = AgentUsageCanvas(), column = AgentUsageCanvas()
+  private let list = NSScrollView()
+  private(set) var rows: [UUID: AgentProviderRow] = [:]
+  private(set) var selected: UUID?
+  private var live: [UUID] = [], finished: [UUID] = []
+  private var expanded = false
+  private var visible: [UUID] { live + (expanded ? finished : []) }
+  let folder = NotchHit("Completed", run: {})
+  let inspector = AgentUsageCanvas(), stats = AgentUsageCanvas()
+  private let header = AgentUsageCanvas()
+  let open = StudyButton("Open app", look: .notch, palette: .night)
+  var review: ((UUID) -> Void)?
+
+  init(hub: OrbitWorkspace) {
+    self.hub = hub
+    super.init(frame: .zero)
+    for scroll in [self, list] {
+      scroll.drawsBackground = false
+      scroll.hasVerticalScroller = true
+      scroll.autohidesScrollers = true
+      scroll.scrollerStyle = .overlay
+    }
+    hasHorizontalScroller = true
+    documentView = canvas
+    list.documentView = column
+    canvas.addSubview(list)
+    canvas.addSubview(inspector)
+    inspector.wantsLayer = true
+    inspector.layer?.backgroundColor = NSColor.study(0x1D1D1F).cgColor
+    inspector.layer?.cornerRadius = 16
+    inspector.addSubview(header)
+    inspector.addSubview(stats)
+    inspector.addSubview(open)
+    open.run = { [weak self] in
+      guard let self, let id = selected else { return }
+      review?(id)
+    }
+    column.addSubview(folder)
+    folder.run = { [weak self] in
+      guard let self else { return }
+      expanded.toggle()
+      if !expanded, let id = live.first, let selected, finished.contains(selected) { self.selected = id }
+      update()
+      layoutSubtreeIfNeeded()
+      folder.scrollToVisible(folder.bounds)
+    }
+    folder.paint = { [weak self] rect, hot in
+      guard let self else { return }
+      let base = NSColor.study(0x333337)
+      UsageInk.box(NSRect(x: 0, y: 0, width: rect.width * 0.4, height: 22), base, 7)
+      UsageInk.box(NSRect(x: 0, y: 7, width: rect.width, height: 25), base, 8)
+      UsageInk.box(NSRect(x: rect.width - 86, y: 12, width: 54, height: 21), .study(0x56565B), 7)
+      UsageInk.box(NSRect(x: 0, y: 18, width: rect.width, height: 36), hot ? .study(0x505055) : .study(0x414146), 9)
+      NotchInk.text("Completed", 12, 600, .white, x: 12, mid: 36, width: rect.width - 72)
+      NotchInk.text("\(finished.count)", 11, 600, .white, x: rect.width - 58, mid: 36, width: 28, align: .center)
+      (expanded ? StudyIcon.up : .down).draw(in: NSRect(x: rect.width - 24, y: 30, width: 12, height: 12), color: NotchInk.quiet)
+    }
+  }
+  required init?(coder: NSCoder) { nil }
+
+  private func choose(_ id: UUID, focus: Bool) {
+    guard let row = rows[id], visible.contains(id) else { return }
+    selected = id
+    update()
+    if focus { window?.makeFirstResponder(row) }
+    row.scrollToVisible(row.bounds)
+  }
+
+  private static func number(_ value: Int?) -> String {
+    value?.formatted(.number.notation(.compactName).precision(.significantDigits(1...3))) ?? "—"
+  }
+
+  func update() {
+    let sessions = hub.data.sessions.filter { $0.agent != nil }
+    let ids = Set(sessions.map(\.id))
+    for id in rows.keys where !ids.contains(id) { rows.removeValue(forKey: id)?.removeFromSuperview() }
+    let running = sessions.filter { $0.finished == nil }.map(\.id)
+    let ended = sessions.filter { $0.finished != nil }.map(\.id)
+    if selected.map({ !ids.contains($0) }) ?? true {
+      selected = sessions.first { $0.state == .attention }?.id ?? running.first ?? ended.first
+      expanded = running.isEmpty
+    } else if let selected, live.contains(selected), ended.contains(selected) { expanded = true }
+    live = running
+    finished = ended
+    folder.isHidden = ended.isEmpty
+    folder.setAccessibilityValue("\(ended.count), " + (expanded ? "expanded" : "collapsed"))
+    folder.needsDisplay = true
+    for s in sessions {
+      let id = s.id, d = hub.agents.details[id]
+      let name = s.agent ?? s.app
+      let row = rows[id] ?? AgentProviderRow(name)
+      if rows[id] == nil {
+        rows[id] = row
+        column.addSubview(row)
+        row.pick = { [weak self] in self?.choose(id, focus: false) }
+        row.move = { [weak self] offset in
+          guard let self, let i = visible.firstIndex(of: id), visible.indices.contains(i + offset) else { return }
+          choose(visible[i + offset], focus: true)
+        }
+      }
+      row.chosen = id == selected
+      row.isHidden = s.finished != nil && !expanded
+      let title = d?.title ?? s.app, tint = s.tint(light: false)
+      let action = s.state == .running ? d?.action ?? s.shown : s.shown
+      let tokens = Self.number(d?.tokens)
+      let rate = s.state == .running ? d?.rate.map { $0.formatted(.number.precision(.fractionLength(0...1))) + " t/s" } : nil
+      row.summary = [title, action, "\(tokens) tokens", rate].compactMap { $0 }.joined(separator: ", ")
+      row.paint = { [weak row] rect, hot in
+        UsageInk.box(rect, .study(row?.chosen == true ? 0x37373B : hot ? 0x2A2A2E : 0x1D1D1F), 12)
+        AgentMark.draw(name, in: NSRect(x: 9, y: 10, width: 26, height: 26))
+        UsageInk.box(NSRect(x: 27, y: 7, width: 11, height: 11), .black, 5.5)
+        UsageInk.box(NSRect(x: 29, y: 9, width: 7, height: 7), tint, 3.5)
+        NotchInk.text(title, 12, 550, .white, x: 44, mid: 15, width: rect.width - 102)
+        NotchInk.text(tokens, 11, 550, .white, x: rect.width - 57, mid: 15, width: 49, align: .right, tabular: true)
+        NotchInk.text(action, 11, 450, tint, x: 44, mid: 31, width: rect.width - (rate == nil ? 52 : 105))
+        if let rate { NotchInk.text(rate, 10, 500, tint, x: rect.width - 60, mid: 31, width: 52, align: .right) }
+      }
+      if row.chosen { inspect(s, d, title: title, rate: rate) }
+    }
+    inspector.isHidden = selected == nil
+    needsLayout = true
+  }
+
+  private func inspect(_ s: WatchSession, _ d: AgentDetails?, title: String, rate: String?) {
+    let now = Date(), tint = s.tint(light: false)
+    let status = s.state == .running && d != nil ? "Working" : s.shown
+    let subtitle = [s.agent, d?.project ?? s.app, d?.model].compactMap { $0 }.joined(separator: " · ")
+    header.describe(title, subtitle + ", " + status)
+    header.paint = { rect in
+      NotchInk.text(title, 14, 600, .white, x: 0, mid: 11, width: rect.width - 116)
+      NotchInk.text(subtitle, 11, 450, NotchInk.quiet, x: 0, mid: 31, width: rect.width - 96)
+      UsageInk.box(NSRect(x: rect.width - 89, y: 1, width: 89, height: 21), tint.withAlphaComponent(0.15), 11)
+      NotchInk.text(status, 11, 550, tint, x: rect.width - 88, mid: 11, width: 87, align: .center)
+    }
+    let turn = d?.turnStarted.map { start in
+      WatchSession.clock((s.finished ?? now).timeIntervalSince1970 - Double(start))
+    } ?? "—"
+    let elapsed = WatchSession.clock(s.elapsed(at: now))
+    let tokens = Self.number(d?.tokens)
+    let counts = [("Input", d?.input), ("Output", d?.output), ("Cache", d?.cache), ("Context", d?.context)]
+    let activity = s.state == .attention ? "Review this request in the source app" : d?.action ?? d?.summary ?? s.method
+    let metrics = counts.map { $0.0 + " " + Self.number($0.1) }
+    let used = d?.contextUsed, capacity = d?.context
+    stats.describe("Activity", (["\(tokens) tokens", rate ?? "Rate unavailable", "Turn \(turn)", "Session \(elapsed)",
+      "Context used \(Self.number(used))"] + metrics + [activity]).joined(separator: ", "))
+    stats.paint = { rect in
+      let w = rect.width
+      let n = NotchInk.text(tokens, 26, 600, .white, x: 0, mid: 24, width: 102, tabular: true)
+      NotchInk.text("tokens", 11, 500, NotchInk.quiet, x: n + 5, mid: 29, width: 40)
+      if let rate { NotchInk.text(rate, 11, 500, tint, x: n + 48, mid: 29, width: w - n - 194) }
+      for (i, value) in [turn, elapsed].enumerated() {
+        let x = w - 145 + CGFloat(i) * 75
+        NotchInk.text(i == 0 ? "Turn" : "Session", 10, 500, NotchInk.quiet, x: x, mid: 10, width: 70, align: .right)
+        NotchInk.text(value, 13, 600, .white, x: x, mid: 29, width: 70, align: .right, tabular: true)
+      }
+      let track = NSRect(x: 0, y: 49, width: w, height: 5)
+      UsageInk.box(track, .study(0x39393E), 2.5)
+      if let used, let capacity, capacity > 0 {
+        UsageInk.box(NSRect(x: 0, y: 49, width: w * min(1, CGFloat(used) / CGFloat(capacity)), height: 5), tint, 2.5)
+      }
+      for (i, metric) in metrics.enumerated() {
+        NotchInk.text(metric, 10.5, 500, NotchInk.quiet, x: CGFloat(i) * w / 4, mid: 71, width: w / 4,
+                      align: i == 3 ? .right : .left)
+      }
+      NotchInk.text(activity, 11.5, 500, tint, x: 0, mid: 99, width: w)
+    }
+    open.isHidden = s.finished != nil
+  }
+
+  override func layout() {
+    super.layout()
+    let w = max(560, contentSize.width), h = max(250, contentSize.height)
+    canvas.setFrameSize(NSSize(width: w, height: h))
+    let left = floor(w * 0.326)
+    list.frame = NSRect(x: 0, y: 0, width: left, height: h)
+    var y: CGFloat = 0
+    func place(_ ids: [UUID]) {
+      for id in ids {
+        rows[id]?.frame = NSRect(x: 0, y: y, width: left, height: 46)
+        y += 49
+      }
+    }
+    place(live)
+    if !finished.isEmpty {
+      folder.frame = NSRect(x: 0, y: y + 3, width: left, height: 54)
+      y += 61
+      if expanded { place(finished) }
+    }
+    column.setFrameSize(NSSize(width: left, height: max(h, y)))
+    inspector.frame = NSRect(x: left + 12, y: 0, width: w - left - 12, height: h)
+    let inner = inspector.frame.width - 28
+    header.frame = NSRect(x: 14, y: 10, width: inner, height: 44)
+    stats.frame = NSRect(x: 14, y: 55, width: inner, height: h - 130)
+    open.frame = NSRect(x: inner - 114, y: h - 42, width: 128, height: 30)
+  }
+}
