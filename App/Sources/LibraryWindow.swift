@@ -5194,10 +5194,11 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     searchField.setAccessibilityLabel(history ? "Search clips" : name)
     let wanted = browsingShelves ? collections.query : activity ? sessions.query : model.query
     if searchField.stringValue != wanted { searchField.stringValue = wanted; updateSearchChrome() }
-    let creates = browsingShelves || activity || agents
+    let creates = browsingShelves || activity
     toolbarAction.look = creates ? .primary : .pill
     toolbarAction.glyph = creates ? .plus : detail ? .pop : nil
-    toolbarAction.title = browsingShelves ? "New shelf" : activity ? "New watch" : agents ? "New session" : detail ? "Float shelf" : "Open in notch"
+    toolbarAction.title = browsingShelves ? "New shelf" : activity ? "Start a timer" : agents ? "…" : detail ? "Float shelf" : "Open in notch"
+    toolbarAction.setAccessibilityLabel(agents ? "More agent actions" : toolbarAction.title)
     toolbarAction.isEnabled = !history || OrbitWorkspace.shared.openClipboard != nil || LibraryWindow.benchOffscreen
   }
 
