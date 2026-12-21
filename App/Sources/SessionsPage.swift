@@ -5,6 +5,8 @@ extension WatchSession {
   /// What the Library calls a state. An unreadable status file is said plainly.
   var shown: String {
     if signalUnavailable == true, state == .running { return "Unavailable" }
+    if agent != nil && state == .ended { return "Ended" }
+    if agent != nil && state == .running && !usesStatusFile { return "Running" }
     return switch state {
     case .running: "Monitoring"
     case .paused: "Paused"
@@ -34,7 +36,15 @@ extension WatchSession {
     return .tiles
   }
   var usesStatusFile: Bool { lastSignal != nil || percent != nil || signalUnavailable == true }
-  var method: String { usesStatusFile ? "Status file" : "Timed session" }
+  @MainActor var discovered: AgentSnapshot.Session? { OrbitWorkspace.shared.automatic[id] }
+  @MainActor var method: String {
+    if discovered != nil { return "Automatic" }
+    return usesStatusFile ? "Status file" : "Timed session"
+  }
+  @MainActor func eventTitle(_ mark: Mark) -> String {
+    guard discovered != nil else { return mark.title }
+    return mark.state == .ended ? "Ended" : "Started"
+  }
   var paused: TimeInterval { max(0, (finished ?? Date()).timeIntervalSince(started) - elapsed(at: Date())) }
   static func clock(_ seconds: TimeInterval) -> String {
     let n = Int(max(0, seconds))
@@ -102,6 +112,8 @@ final class SessionsPage: NSView {
   private let paneNote = NSTextField(labelWithString: "")
   private var paneButtons: [StudyButton] = []
   private var rows: [SessionRow] = []
+  private var backgroundRows: [SessionRow] = []
+  private var hosts = AgentDashboardHosts()
   private let empty = NSTextField(labelWithString: "")
   private let emptyHint = NSTextField(wrappingLabelWithString: "")
 
@@ -109,6 +121,7 @@ final class SessionsPage: NSView {
   override init(frame: NSRect) {
     super.init(frame: frame)
     wantsLayer = true
+    configureIcons()
     scroll.documentView = list
     paneScroll.documentView = detail
     for v in [heading, summary, segments, scroll, empty, emptyHint, footer, pane] as [NSView] { addSubview(v) }
@@ -127,19 +140,38 @@ final class SessionsPage: NSView {
   }
   required init?(coder: NSCoder) { nil }
 
+  private func configureIcons() {
+    hosts.changed = { [weak self] in
+      self?.rows.forEach { $0.needsDisplay = true }
+      self?.backgroundRows.forEach { $0.needsDisplay = true }
+    }
+  }
+
   func show(agents: Bool) {
     if agents != self.agents { filter = 0; segments.selected = 0; selected = nil; query = "" }
     self.agents = agents
     isHidden = false
     rebuild()
   }
-  func stop() { timer?.cancel(); timer = nil; isHidden = true }
+  func stop() {
+    guard !isHidden else { return }
+    timer?.cancel()
+    timer = nil
+    isHidden = true
+    rows = []
+    backgroundRows = []
+    list.subviews.forEach { $0.removeFromSuperview() }
+    detail.clear()
+    shape = []
+    hosts = AgentDashboardHosts()
+    configureIcons()
+  }
 
   private var sessions: [WatchSession] {
     let q = query.trimmingCharacters(in: .whitespaces)
     let all = hub.data.sessions.filter { session in
       (!agents || session.agent != nil) && (agents || filter == 0 || filter == 3 || (filter == 1) == (session.finished == nil))
-        && (q.isEmpty || [session.app, session.agent ?? "", session.shown, session.method].contains { $0.localizedCaseInsensitiveContains(q) })
+        && (q.isEmpty || [session.app, session.agent ?? "", session.shown, session.method, session.discovered?.project ?? ""].contains { $0.localizedCaseInsensitiveContains(q) })
     }
     // Requests first, then what is running, then the newest.
     func rank(_ s: WatchSession) -> Int { s.state == .attention ? 0 : s.finished == nil ? 1 : 2 }
@@ -158,8 +190,16 @@ final class SessionsPage: NSView {
     tick()
   }
   private func fingerprint() -> [String] {
-    showsApps ? apps.map { "\($0.name)/\($0.sessions.count)/\($0.running)" }
-      : sessions.map { "\($0.id)/\($0.shown)/\($0.percent == nil)/\($0.log?.count ?? 0)" } + [current?.id.uuidString ?? ""]
+    if showsApps { return apps.map { "\($0.name)/\($0.sessions.count)/\($0.running)" } }
+    var result = sessions.map { s in
+      "\(s.id)/\(s.shown)/\(s.percent == nil)/\(s.log?.count ?? 0)/\(s.app)/\(s.bundle)/\(s.discovered?.project ?? "")"
+    }
+    result.append(current?.id.uuidString ?? "")
+    if agents {
+      result.append(String(hub.showsRunningAgents))
+      result += hub.agentPresence.map { "\($0.host.id)/\($0.label)" }
+    }
+    return result
   }
 
   private struct AppTotal { let name: String; let sessions: [WatchSession]; var running: Int { sessions.filter { $0.resumed != nil }.count } }
@@ -191,6 +231,7 @@ final class SessionsPage: NSView {
     shape = fingerprint()
     rows.forEach { $0.removeFromSuperview() }
     rows = []
+    backgroundRows = []
     segments.palette = palette
     segments.isHidden = agents
     footer.isHidden = showsApps
@@ -221,23 +262,41 @@ final class SessionsPage: NSView {
     } else {
       let id = current?.id
       for session in all {
+        let project = session.discovered?.project
+        let provider = session.agent ?? "Agent"
         let row = agents
           ? SessionRow(agent: session.agent ?? "Agent", tint: session.state == .running ? palette.accent : session.state == .success ? palette.green : session.tint(light: palette.isLight),
-                       title: session.agent ?? "Agent", note: session.app, status: session.shown, palette: palette)
+                       title: project ?? provider, note: project == nil ? session.app : provider + " · " + session.app,
+                       status: session.shown, palette: palette)
           : SessionRow(glyph: session.glyph, tint: session.tint(light: palette.isLight), title: session.app,
-                       note: session.agent ?? session.method, status: session.shown, palette: palette, style: .session)
+                       note: project ?? session.agent ?? session.method, status: session.shown, palette: palette, style: .session)
+        if agents, let host = session.discovered?.host { row.showHost(host, icons: hosts) }
         row.isChosen = session.id == id
-        row.run = { [weak self] in self?.selected = session.id; self?.rebuild() }
+        row.run = { [weak self, id = session.id] in self?.selected = id; self?.rebuild() }
         list.addSubview(row)
         rows.append(row)
       }
-      if agents { addRecent(all) }
+      if agents {
+        for presence in hub.agentPresence {
+          let row = SessionRow(agent: presence.agent, tint: palette.accent, title: presence.label,
+                               note: "Open app", status: "", palette: palette, style: .presence)
+          row.showHost(presence.host, icons: hosts)
+          row.run = { [weak self] in self?.hub.openHost(presence.host) }
+          list.addSubview(row)
+          backgroundRows.append(row)
+        }
+        addRecent(all)
+      }
     }
     Study.set(empty, !query.isEmpty ? "No matching activity" : agents ? "No agent sessions" : filter == 1 ? "Nothing is running" : "No sessions yet", 14, 600, palette.dim)
-    Study.set(emptyHint, query.isEmpty && filter == 0 ? (agents ? "Choose New session to follow an assistant’s status file or time its work." : "Choose New watch to time an app or follow a build’s status file.") : "", 12, 400, palette.muted)
+    let hint = agents
+      ? (hub.showsRunningAgents ? "Start a supported agent in a terminal or editor on this Mac and it will appear here."
+                                : "Turn on automatic discovery in General settings or use the More menu.")
+      : "Choose Start a timer to time an app or follow a build’s status file."
+    Study.set(emptyHint, query.isEmpty && filter == 0 ? hint : "", 12, 400, palette.muted)
     emptyHint.alignment = .center
-    empty.isHidden = n > 0
-    emptyHint.isHidden = n > 0
+    empty.isHidden = n > 0 || !backgroundRows.isEmpty
+    emptyHint.isHidden = empty.isHidden
     footerLine.fill = palette.sep
     liveButton.palette = palette
     clearButton.palette = palette
@@ -273,7 +332,7 @@ final class SessionsPage: NSView {
     title.identifier = .init("title")
     list.addSubview(title)
     for (session, mark) in events {
-      let line = RecentLine(agent: session.agent ?? "Agent", text: mark.title, time: mark.date.formatted(date: .omitted, time: .shortened), palette: palette)
+      let line = RecentLine(agent: session.agent ?? "Agent", text: session.eventTitle(mark), time: mark.date.formatted(date: .omitted, time: .shortened), palette: palette)
       line.run = { [weak self] in self?.selected = session.id; self?.rebuild() }
       list.addSubview(line)
     }
@@ -293,7 +352,9 @@ final class SessionsPage: NSView {
       paneButtons.append(b)
       (agents ? pane : detail).addSubview(b)
     }
-    if session.finished == nil {
+    if let process = session.discovered, session.finished == nil {
+      if process.host != nil { add("Open app", .primary) { hub.returnToSource(id) } }
+    } else if session.finished == nil {
       if !agents || session.state != .attention {
         add(session.state == .paused ? "Resume" : "Pause") { hub.change(id, to: session.state == .paused ? .running : .paused) }
         add(agents ? "Stop" : "Stop watch") { hub.change(id, to: .stopped) }
@@ -341,7 +402,7 @@ final class SessionsPage: NSView {
     let top: CGFloat = agents ? 66 : 106, pad: CGFloat = wide ? 14 : 8
     scroll.frame = NSRect(x: 0, y: top, width: left, height: max(0, h - footH - top))
     var y: CGFloat = 3
-    for row in rows {
+    for row in rows + backgroundRows {
       let rowH: CGFloat = agents ? 66 : 64
       row.frame = NSRect(x: pad, y: y, width: left - pad * 2, height: rowH)
       y += rowH + (agents ? 3 : 0)
@@ -360,7 +421,7 @@ final class SessionsPage: NSView {
     }
     list.frame = NSRect(x: 0, y: 0, width: left, height: max(scroll.frame.height, y + 14))
     Study.place(empty, x: 12, midY: h / 2 - 12, width: left - 24)
-    emptyHint.frame = NSRect(x: 30, y: h / 2 + 4, width: left - 60, height: 36)
+    emptyHint.frame = NSRect(x: 30, y: h / 2 + 4, width: left - 60, height: 64)
     footer.frame = NSRect(x: 0, y: h - footH, width: left, height: footH)
     footerLine.frame = NSRect(x: 0, y: 0, width: left, height: 1)
     let foot: CGFloat = wide ? 19 : 13
@@ -464,7 +525,16 @@ final class BlockItem: NSMenuItem {
 }
 
 final class SessionRow: NSButton {
-  enum Style { case session, app, agent }
+  enum Style { case session, app, agent, presence }
+  private var hostIcons: AgentDashboardHosts?
+  private var bundle = ""
+
+  func showHost(_ host: AgentHost, icons: AgentDashboardHosts) {
+    bundle = host.bundle
+    hostIcons = icons
+    if !LibraryWindow.benchOffscreen { icons.request(bundle) }
+  }
+
   var run: (() -> Void)?
   var isChosen = false { didSet { needsDisplay = true } }
   private let palette: StudyPalette, style: Style, glyph: StudyIcon?, agent: String?, tint: NSColor, name: String, note: String, status: String
@@ -491,7 +561,7 @@ final class SessionRow: NSButton {
   override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill() }
   override var focusRingMaskBounds: NSRect { bounds }
   override func isAccessibilitySelected() -> Bool { isChosen }
-  override func accessibilityLabel() -> String? { [name, note, status, style == .agent ? "" : time].filter { !$0.isEmpty }.joined(separator: ", ") }
+  override func accessibilityLabel() -> String? { [name, note, status, time].filter { !$0.isEmpty }.joined(separator: ", ") }
 
   func setTime(_ value: String) { if value != time { time = value; needsDisplay = true } }
 
@@ -520,17 +590,21 @@ final class SessionRow: NSButton {
       glyph.draw(in: CGRect(x: 22.5, y: mid - 10.5, width: 21, height: 21), color: tint)
       x = 64
     }
-    let rightW: CGFloat = style == .app ? 150 : 110, textW = w - x - rightW - 14, title = isChosen ? palette.accent : palette.ink
+    let rightW: CGFloat = style == .app ? 150 : style == .presence ? 0 : hostIcons == nil ? 110 : 86
+    let textW = w - x - rightW - 14, title = isChosen ? palette.accent : palette.ink
     _ = text(name, 14, 560, title, x: x, mid: mid - 9.5, width: textW)
-    _ = text(note, 12, 400, palette.muted, x: x, mid: mid + 10, width: textW)
+    let inset: CGFloat = hostIcons == nil ? 0 : 18
+    hostIcons?.draw(bundle, fallback: .tiles, in: NSRect(x: x, y: mid + 3, width: 14, height: 14))
+    _ = text(note, 12, 400, style == .presence ? palette.accent : palette.muted,
+             x: x + inset, mid: mid + 10, width: textW - inset)
     func status(at y: CGFloat) {
       let used = text(self.status, 12, 540, tint, x: w - 13 - rightW, mid: y, width: rightW, right: true)
       tint.setFill()
       NSBezierPath(ovalIn: NSRect(x: w - 13 - used - 11.5, y: y - 3, width: 6, height: 6)).fill()
     }
     switch style {
-    case .agent: status(at: mid)
-    case .session:
+    case .presence: break
+    case .agent, .session:
       status(at: mid - 10)
       _ = text(time, 12, 400, palette.muted, x: w - 13 - rightW, mid: mid + 10, width: rightW, right: true, mono: true)
     case .app:
@@ -593,6 +667,7 @@ private final class SessionDetail: NSView {
 
   private var evidence: String {
     guard let s = session else { return "" }
+    if s.discovered != nil { return s.finished == nil ? "Running on this Mac." : "The agent process ended." }
     if s.signalUnavailable == true { return "The status file can’t be read right now." }
     if let signal = s.lastSignal { return "Last status update " + signal.formatted(date: .omitted, time: .standard) }
     return s.finished == nil ? "Counts until you stop it or \(s.app) quits." : "Ended " + (s.finished ?? Date()).formatted(date: .abbreviated, time: .shortened)
@@ -637,15 +712,16 @@ private final class SessionDetail: NSView {
       text("Session details", .study(14, 600), palette.ink, x: pad, mid: 28)
       status(28)
       AgentMark.draw(s.agent ?? "", in: NSRect(x: pad, y: 59, width: 48, height: 48))
-      text(s.agent ?? "Agent", .study(19, 600), palette.ink, x: pad + 60, mid: 73, kern: -0.55)
-      text(s.app, .study(12), palette.muted, x: pad + 60, mid: 97)
+      text(s.discovered?.project ?? s.agent ?? "Agent", .study(19, 600), palette.ink, x: pad + 60, mid: 73, kern: -0.55)
+      let subtitle = s.discovered?.project == nil ? s.app : [s.agent, s.app].compactMap { $0 }.joined(separator: " · ")
+      text(subtitle, .study(12), palette.muted, x: pad + 60, mid: 97)
       let card = NSBezierPath(roundedRect: NSRect(x: pad, y: 129, width: w - pad * 2, height: 76), xRadius: 12, yRadius: 12)
       NSGradient(starting: .study(0x25334F), ending: .study(0x151C2B))?.draw(in: card, angle: 25)
       StudyIcon.terminal.draw(in: CGRect(x: pad + 15, y: 144, width: 14, height: 14), color: .study(0xBDCCE8))
       let asking = s.state == .attention
-      text(asking ? "Waiting for your decision" : s.finished != nil ? "Session ended" : s.usesStatusFile ? "Following a status file" : "Timing this session",
+      text(s.discovered != nil ? s.shown : asking ? "Waiting for your decision" : s.finished != nil ? "Session ended" : s.usesStatusFile ? "Following a status file" : "Timing this session",
            .study(12), .study(0xBDCCE8), x: pad + 36, mid: 151, width: w - pad * 2 - 50)
-      let line = asking ? "Review in \(s.app)" : WatchSession.clock(s.elapsed(at: Date())) + " active"
+      let line = asking ? "Review in \(s.app)" : WatchSession.clock(s.elapsed(at: Date())) + (s.discovered == nil ? " active" : " elapsed")
       text(line, .monospacedSystemFont(ofSize: 13, weight: .semibold), .study(0xF8FAFE), x: pad + 15, mid: 181, width: w - pad * 2 - 30, kern: 0)
       var y: CGFloat = 205
       if asking {
@@ -657,9 +733,9 @@ private final class SessionDetail: NSView {
       y += 45
       for mark in [WatchSession.Mark(state: nil, date: s.started)] + (s.log ?? []) {
         rule(y)
-        (mark.state == .attention ? StudyIcon.shield : mark.state == .paused ? .pause : mark.state == .failure ? .close : .check)
+        (s.discovered != nil ? StudyIcon.terminal : mark.state == .attention ? .shield : mark.state == .paused ? .pause : mark.state == .failure ? .close : .check)
           .draw(in: CGRect(x: pad, y: y + 12.5, width: 14, height: 14), color: palette.dim)
-        text(mark.title, .study(13), palette.ink, x: pad + 22, mid: y + 19.5, width: w - pad * 2 - 110)
+        text(s.eventTitle(mark), .study(13), palette.ink, x: pad + 22, mid: y + 19.5, width: w - pad * 2 - 110)
         text(mark.date.formatted(date: .omitted, time: .shortened), .study(12, tabular: true), palette.muted, x: right, mid: y + 19.5, width: 90, right: true)
         y += 39
       }
@@ -671,13 +747,13 @@ private final class SessionDetail: NSView {
     let dial = NSBezierPath(roundedRect: NSRect(x: pad, y: 84.5, width: w - pad * 2, height: 76), xRadius: 12, yRadius: 12)
     NSGradient(starting: tint.withAlphaComponent(0.06), ending: tint.withAlphaComponent(0.13))?.draw(in: dial, angle: 15)
     text(WatchSession.clock(s.elapsed(at: Date())), .study(27, 615, tabular: true), palette.ink, x: pad + 16, mid: 113, kern: -0.8)
-    text(s.state == .attention ? "Waiting for review" : "Actively monitored", .study(12), palette.muted, x: pad + 16, mid: 141)
+    text(s.discovered != nil ? s.shown : s.state == .attention ? "Waiting for review" : "Actively monitored", .study(12), palette.muted, x: pad + 16, mid: 141)
     StudyIcon.pulse.draw(in: CGRect(x: right - 56, y: 104.5, width: 36, height: 36), color: tint)
     let facts = [("Started", s.started.formatted(date: .abbreviated, time: .standard)),
                  ("Ended", s.finished?.formatted(date: .abbreviated, time: .standard) ?? "Still open"),
                  ("Elapsed", WatchSession.clock((s.finished ?? Date()).timeIntervalSince(s.started))),
                  ("Paused", WatchSession.clock(s.paused)), ("Source", s.method),
-                 ("Watching for", s.usesStatusFile ? "Final status" : "\(s.app) to quit")]
+                 ("Watching for", s.discovered != nil ? "Agent exit" : s.usesStatusFile ? "Final status" : "\(s.app) to quit")]
     for (i, fact) in facts.enumerated() {
       let y = 188 + CGFloat(i) * 28
       text(fact.0, .study(13), palette.dim, x: pad, mid: y)
