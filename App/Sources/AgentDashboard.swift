@@ -107,6 +107,7 @@ final class AgentDashboard: NSView, NotchPage {
     let watches = hub.data.sessions.filter { $0.agent != nil }
     let latest = watches.compactMap { hub.agents.updated[$0.id] }.max()
     stamp.stringValue = latest.map { "Updated " + $0.formatted(date: .omitted, time: .shortened) } ?? "No reports yet"
+    sessions.invalidateDraft()
     let guide = watches.isEmpty || (index != 1 && Self.compact(hub))
     body.isHidden = guide
     empty.isHidden = !guide
