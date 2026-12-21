@@ -1,6 +1,20 @@
 # Agent sessions in Orbit
 
-Choose **Agents → New session**, an assistant and the app it runs in. A timer only measures elapsed time. **Watch Status File** follows one JSON file without granting permission to send anything. **Connect Interactive Session** explicitly enables a trusted local client to receive actions for one session. Only use that last option for an integration you trust.
+Start a supported agent in a local terminal or editor. Open **Library → Agents** to see it. **Open app** brings the owning app forward when Orbit can identify it. Elapsed time starts at process launch and includes idle time. **Ended** means Orbit last saw the agent stop appearing as a terminal session. Only an explicit report can establish an outcome.
+
+In **Settings → General → Agents**, both switches start on. Turn off **Show project folder names** to skip working directory lookups and clear the names already displayed. Turn off **Show running agents automatically** to stop discovery and clear its rows. Manual timers and connected watches remain.
+
+## What Orbit can detect
+
+Orbit matches exact local program names for Claude, Codex, Gemini, Cursor, Copilot, OpenCode, Antigravity, Rex, Grok, Aider, Amp and Goose. A matching process with a controlling terminal appears once unless another agent is its ancestor on that terminal. Separate tmux panes can have different terminals. Without a terminal, Orbit groups matching processes by agent and owning app, outside session counts. Without either a terminal or an owner, nothing appears.
+
+A helper with its own terminal or an unrelated program with the same name can look like a session. A nested session sharing its parent’s terminal can be missed. A detached tmux server or lost parent can leave the host unknown. Generic interpreters, embedded extensions, remote SSH or cloud sessions, and programs that start and exit between scans may be invisible. A working folder can change and need not be the project root.
+
+The scan uses this user’s process metadata and local app identities. When enabled, only the final working folder name reaches the display. Discovery reads no arguments, environment, prompts, replies, transcripts, logs or agent settings. Automatic sessions live in memory, including up to 100 ended entries. Manual watches have their own 100 slots. A manual watch can duplicate an automatic row because Orbit cannot establish a match from the folder or time.
+
+## Manual watches
+
+Choose **Agents → …**, an assistant and the app it runs in. A timer only measures elapsed time. **Watch Status File** follows one JSON file without granting permission to send anything. **Connect Interactive Session** explicitly enables a trusted local client to receive actions for one session. Only use that last option for an integration you trust.
 
 Missing data stays unavailable. A host app can be brought forward even if it cannot focus a specific session. An interactive client must advertise exact session opening separately. Review permissions in the original app. Orbit does not install hooks, inspect transcripts, query accounts, type into terminals or grant permissions.
 
