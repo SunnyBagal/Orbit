@@ -2526,6 +2526,7 @@ final class LibraryViewModel {
 private final class PreviewDetailRowView: NSView {
   private let keyLabel = NSTextField(labelWithString: "")
   private let valueLabel = NSTextField(labelWithString: "")
+  var probeText: (label: String, value: String) { (keyLabel.stringValue, valueLabel.stringValue) }
   private let iconView = CGImageLayerView(gravity: .resizeAspect, cornerRadius: 3)
   private let separator = FlippedLayerView(fill: LibraryPalette.border)
   private var hasIcon = false
@@ -4262,6 +4263,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     (selectedCount.isHidden ? "" : selectedCount.stringValue, copyPreviewBtn.isEnabled, primarySaveBtn.title, selectAllButton.title)
   }
   var probeCollections: CollectionsPage { collections }
+  /// The details rows on screen, as label and value.
+  var probeDetailRows: [(label: String, value: String)] { detailRowViews.filter { !$0.isHidden }.map(\.probeText) }
   var probeQuickLookOpen: Bool { quickLook != nil }
   func probeCheckbox(_ row: Int) -> StudyCheckbox? {
     (feedTable.view(atColumn: 0, row: row, makeIfNecessary: true) as? FeedClipCellView)?.checkbox
@@ -5201,6 +5204,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       return
     }
     syncInspectorTools()
+    // The details name the clip's shelves: an add or a removal changes them while the clip stays shown.
+    if let item = model.selectedItem { syncDetails(item: item, category: LibraryCategory.classify(item), isImage: item.panel == .images) }
     refreshWorkspace()
     if model.tool == nil || model.tool == .shelves || model.tool == .queue { rebuildSidebar(animatedPill: false) }
   }
