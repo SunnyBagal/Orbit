@@ -13,9 +13,7 @@ final class WorkspaceNotch {
   private(set) var rail: OrbitPanel?
   private(set) var page: (any NotchPage)?
   private var tick: Task<Void, Never>?
-  /// The chips beside the notch keep their own time, so stopping one watch never stops the open page.
-  private var chipTick: Task<Void, Never>?
-  private var chips: [OrbitPanel] = []
+  let rest = AgentDashboardRest(hub: .shared)
   private var store: ClipStore?
   private(set) var active: WorkspaceTool?
   private(set) var geometry: NotchGeometry?
@@ -87,39 +85,7 @@ final class WorkspaceNotch {
   }
 
   func indicators(_ screens: [NSScreen]) {
-    chipTick?.cancel()
-    chips.forEach { $0.orderOut(nil) }
-    chips = []
-    guard OrbitWorkspace.shared.data.featured != nil, rail == nil else { return }
-    for screen in screens {
-      let frame = NotchGeometry(screen: screen).notchRect.insetBy(dx: -Self.chipWing, dy: 0)
-      let chip = OrbitPanel.trackingWindow(frame: frame)
-      chip.ignoresMouseEvents = true
-      let face = NotchDrawing { rect in
-        guard let session = OrbitWorkspace.shared.data.featured else { return }
-        let waiting = OrbitWorkspace.shared.data.sessions.filter { $0.state == .attention }.count
-        let shape = NSBezierPath()
-        shape.appendRoundedRect(NSRect(x: 0, y: -12, width: rect.width, height: rect.height + 12), xRadius: 12, yRadius: 12)
-        NSColor.black.setFill()
-        shape.fill()
-        if waiting > 0 { NotchInk.text("● \(waiting)", 11, 600, NotchInk.orange, x: 0, mid: rect.midY, width: Self.chipWing, align: .center) }
-        else { (session.agent == nil ? StudyIcon.pulse : .agents).draw(in: CGRect(x: 14, y: rect.midY - 7, width: 14, height: 14), color: NotchInk.mint) }
-        let progress = Self.chipProgress(session, waiting: waiting)
-        NotchInk.text(progress, 11, 600, NotchInk.orange, x: rect.width - Self.chipWing - 2, mid: rect.midY, width: Self.chipWing, align: .center, tabular: true)
-      }
-      face.frame = NSRect(origin: .zero, size: frame.size)
-      chip.contentView = face
-      chip.orderFrontRegardless()
-      chips.append(chip)
-    }
-    guard !chips.isEmpty, OrbitWorkspace.shared.data.featured?.percent == nil else { return }
-    chipTick = Task { [weak self] in
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(1))
-        guard let self, !Task.isCancelled, rail == nil else { return }
-        chips.forEach { $0.contentView?.needsDisplay = true }
-      }
-    }
+    rest.configure(rail == nil && surface == nil ? screens : [])
   }
 
   private func runClock() {
@@ -164,9 +130,7 @@ final class WorkspaceNotch {
   private static let pages: [Destination] = [.home, .clipboard, .tool(.calendar), .tool(.shelves), .tool(.agents), .tool(.activity)]
 
   func showRail(_ geometry: NotchGeometry) {
-    chips.forEach { $0.orderOut(nil) }
-    chips.removeAll()
-    chipTick?.cancel()
+    rest.configure([])
     if surface == nil { tick?.cancel() }
     var controls: [StudyButton] = []
     var x: CGFloat = 5
