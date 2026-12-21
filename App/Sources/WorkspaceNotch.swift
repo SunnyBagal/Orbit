@@ -72,6 +72,15 @@ final class WorkspaceNotch {
   /// Beside the notch while something runs or asks: a count on the left, progress on the right.
   static let chipWing: CGFloat = 42
 
+  static func chipProgress(_ session: WatchSession, waiting: Int, at now: Date = Date()) -> String {
+    if let percent = session.percent { return "\(percent)%" }
+    guard waiting == 0 else { return "" }
+    let seconds = Int(session.elapsed(at: now)), hours = seconds / 3600
+    if hours == 0 { return String(format: "%02d:%02d", seconds / 60, seconds % 60) }
+    if hours < 100 { return String(format: "%dh%02d", hours, seconds / 60 % 60) }
+    return hours < 10000 ? "\(hours)h" : "\(hours / 24)d"
+  }
+
   func indicators(_ screens: [NSScreen]) {
     chipTick?.cancel()
     chips.forEach { $0.orderOut(nil) }
@@ -90,7 +99,7 @@ final class WorkspaceNotch {
         shape.fill()
         if waiting > 0 { NotchInk.text("● \(waiting)", 11, 600, NotchInk.orange, x: 0, mid: rect.midY, width: Self.chipWing, align: .center) }
         else { (session.agent == nil ? StudyIcon.pulse : .agents).draw(in: CGRect(x: 14, y: rect.midY - 7, width: 14, height: 14), color: NotchInk.mint) }
-        let progress = session.percent.map { "\($0)%" } ?? (waiting > 0 ? "" : String(session.duration.suffix(5)))
+        let progress = Self.chipProgress(session, waiting: waiting)
         NotchInk.text(progress, 11, 600, NotchInk.orange, x: rect.width - Self.chipWing - 2, mid: rect.midY, width: Self.chipWing, align: .center, tabular: true)
       }
       face.frame = NSRect(origin: .zero, size: frame.size)

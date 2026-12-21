@@ -116,8 +116,16 @@ struct WorkspaceAppProbe {
     }
     let now = Date()
     let watch = WatchSession(app: "Synthetic", bundle: "com.example.synthetic", agent: "Agent", started: now, resumed: now)
+    // N3: taking the last five characters of HH:MM:SS made the chip restart at one hour.
+    for (seconds, label) in [(3599, "59:59"), (3600, "1h00"), (3660, "1h01"), (359999, "99h59"), (360000, "100h")] {
+      let chip = WorkspaceNotch.chipProgress(watch, waiting: 0, at: now.addingTimeInterval(Double(seconds)))
+      precondition(chip == label && Study.width(chip, .study(11, 600, tabular: true)) <= WorkspaceNotch.chipWing,
+                   "N3 elapsed time wrapped or overflowed the chip")
+    }
     var build = WatchSession(app: "Synthetic build", bundle: "com.example.synthetic", agent: nil, started: now, resumed: now)
     build.percent = 64
+    precondition(WorkspaceNotch.chipProgress(build, waiting: 0) == "64%" &&
+                 WorkspaceNotch.chipProgress(watch, waiting: 1) == "", "N3 changed progress or attention priority")
     var review = watch
     review.state = .attention
     var ended = watch
