@@ -4,6 +4,7 @@ import io
 import os
 import runpy
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -384,3 +385,16 @@ exit 0
         self.assertLess(paste.index('"--owner-run"'), paste.index("let trials = Trials("))
         self.assertIn("canonicalPath(args[4])", paste)
         self.assertIn("canonicalPath(args[2]) == folder.path", paste)
+
+    def test_paste_runner_accepts_only_the_scratch_folder_the_script_makes(self):
+        # The fake-compiler case stubs the runner, so compare the real folder check with mktemp's template.
+        script = (HERE / "paste-trials.sh").read_text()
+        template = re.findall(r'mktemp -d "\$WORK/tmp/(orbit-paste-scratch[^"/X]*)(X+)"', script)
+        self.assertEqual(len(template), 1, "one scratch template in paste-trials.sh")
+        prefix, length = template[0][0], len(template[0][1])
+        paste = (HERE / "paste-trials.swift").read_text()
+        self.assertEqual(set(re.findall(r'"(orbit-paste-scratch[^"]*)"', paste)), {prefix})
+        self.assertIn(f'scratchPrefix = "{prefix}"', paste)
+        self.assertIn("scratchName.hasPrefix(scratchPrefix)", paste)
+        self.assertIn(f"scratchName.count == scratchPrefix.count + {length}", paste)
+        self.assertIn('folder.deletingLastPathComponent().lastPathComponent == "tmp"', paste)
