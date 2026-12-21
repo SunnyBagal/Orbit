@@ -96,6 +96,11 @@ final class AgentProviderRow: NSButton {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func accessibilityRole() -> NSAccessibility.Role? { pick == nil ? .image : .radioButton }
   override func isAccessibilitySelected() -> Bool { chosen }
+  override func accessibilityPerformPress() -> Bool {
+    guard let pick else { return false }
+    pick()
+    return true
+  }
   override func mouseEntered(with event: NSEvent) { hot = true; needsDisplay = true }
   override func mouseExited(with event: NSEvent) { hot = false; needsDisplay = true }
   override func keyDown(with event: NSEvent) {
@@ -154,8 +159,13 @@ class AgentUsageBody: NSScrollView {
       session.agent.map { (name: $0, id: session.id) }
     }, by: \.name)
     quotas = groups.mapValues { watches in
-      let latest = watches.max { (hub.agents.updated[$0.id] ?? .distantPast) < (hub.agents.updated[$1.id] ?? .distantPast) }!
-      return AgentQuota(hub.agents.details[latest.id], updated: hub.agents.updated[latest.id], now: now)
+      // A second watch reporting only tokens mustn't hide a quota from the first.
+      let reports = watches.filter { hub.agents.details[$0.id]?.remaining != nil }
+      let latest = (reports.isEmpty ? watches : reports).max {
+        (hub.agents.updated[$0.id] ?? .distantPast) < (hub.agents.updated[$1.id] ?? .distantPast)
+      }
+      let id = latest?.id
+      return AgentQuota(id.flatMap { hub.agents.details[$0] }, updated: id.flatMap { hub.agents.updated[$0] }, now: now)
     }
     // A newly started session may be inserted at index zero on every update.
     // Preserve the existing provider order and append only genuinely new names.
