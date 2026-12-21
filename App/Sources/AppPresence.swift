@@ -11,18 +11,28 @@ import AppKit
 ///
 /// The notch panels never come through here: they are non-activating and never change the policy.
 @MainActor
-final class AppPresence {
+final class AppPresence: NSObject {
   /// `apply` sets the activation policy (and the main menu that goes with it). `returnFocus` gets
-  /// the app that was frontmost when the first window opened, once the last one has closed.
+  /// the most recent app in front before Orbit, once the last one has closed.
   /// `isActive` says whether Orbit is the active app (`NSApp.isActive`).
   init(
     apply: @escaping (NSApplication.ActivationPolicy) -> Void,
     returnFocus: @escaping (NSRunningApplication?) -> Void,
-    isActive: @escaping () -> Bool
+    isActive: @escaping () -> Bool,
+    activations: NotificationCenter? = nil
   ) {
     self.apply = apply
     self.returnFocus = returnFocus
     self.isActive = isActive
+    super.init()
+    activations?.addObserver(self, selector: #selector(appActivated(_:)),
+                             name: NSWorkspace.didActivateApplicationNotification, object: nil)
+  }
+
+  @objc private func appActivated(_ note: Notification) {
+    guard !closeObservers.isEmpty else { return }
+    let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+    if app != .current { previousApp = app }
   }
 
   private let apply: (NSApplication.ActivationPolicy) -> Void

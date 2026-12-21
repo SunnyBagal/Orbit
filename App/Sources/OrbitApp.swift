@@ -255,7 +255,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       guard !LibraryWindow.benchOffscreen else { return }
       AppPresence.returnFocusToApp(previous)
     },
-    isActive: { NSApp.isActive }
+    isActive: { NSApp.isActive },
+    activations: NSWorkspace.shared.notificationCenter
   )
   /// Fronts the Library and checks Orbit really became active (one forced retry if not).
   private lazy var activation = AppActivation.live { [log] message in
@@ -940,9 +941,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
           guard let self else { return }
           let front = NSWorkspace.shared.frontmostApplication
           if front == target && !target.isTerminated {
-            self.delivering = false
-            guard hub.data.queue.first == first else { return }
-            self.deliverNext(paste: true)
+            guard !self.isTerminating, hub.data.queue.first == first else {
+              self.delivering = false
+              return
+            }
+            self.deliver(first, mode: mode, store: store, destination: Paster.Destination(pid: target.processIdentifier))
             return
           }
           if let front, front != .current { break }
@@ -952,7 +955,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       }
       return
     }
-    let destination = snapshotDestination(for: mode)
+    deliver(first, mode: mode, store: store, destination: snapshotDestination(for: mode))
+  }
+
+  private func deliver(_ first: String, mode: WriteMode, store: ClipStore, destination: Paster.Destination?) {
+    let hub = OrbitWorkspace.shared, paste = mode != .copyOnly
     if paste { dismissWorkspace() }
     let completion: @MainActor (Paster.Outcome) -> Void = { [weak self] outcome in
       guard let self else { return }
