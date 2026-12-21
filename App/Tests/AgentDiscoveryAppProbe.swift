@@ -77,6 +77,15 @@ enum AgentDiscoveryAppProbe {
     precondition(hub.automatic.count == 1)
     hub.applyDiscovery(replacement, at: now)
     precondition(hub.automatic[live[0].id]?.project == "Leaf")
+    precondition(hub.showsRunningAgents && hub.showsAgentProjects)
+    hub.applyDiscovery(AgentSnapshot(), at: now)
+    hub.applyDiscovery(replacement, at: now)
+    precondition(hub.automatic.count == 2)
+    hub.showsAgentProjects = false
+    precondition(!hub.showsAgentProjects && hub.automatic.values.allSatisfy { $0.project == nil })
+    hub.showsRunningAgents = false
+    hub.applyDiscovery(result, at: now)
+    precondition(!hub.showsRunningAgents && hub.agentPresence.isEmpty && hub.automatic.isEmpty)
     hub.stopDiscovery()
     precondition(hub.automatic.isEmpty && hub.data.sessions.count == 100)
     print("PASS Agent discovery synthetic tree")
