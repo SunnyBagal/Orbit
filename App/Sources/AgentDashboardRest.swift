@@ -61,6 +61,10 @@ final class AgentDashboardRest {
   private var panels: [OrbitPanel] = []
   private var current: Chips?
   private var clock: Task<Void, Never>?
+  private var pending: AgentDashboardCompletion?
+  private var cards: [OrbitPanel] = []
+  private var showingSince: Date?
+  private var retracting = false
   var blocked: () -> Bool = { false }
 
   init(hub: OrbitWorkspace) { self.hub = hub }
@@ -76,6 +80,7 @@ final class AgentDashboardRest {
     let next = screens.map { NotchGeometry(screen: $0) }
     if next.map(\.notchRect) != targets.map(\.notchRect) {
       clear()
+      dismissCards()
       targets = next
     }
     refresh()
@@ -87,26 +92,79 @@ final class AgentDashboardRest {
     current = nil
   }
 
+  func enqueue(_ session: WatchSession) {
+    guard let result = AgentDashboardCompletion(session) else { return }
+    // Coalesce a burst while busy. Discard stale results when the user returns.
+    pending = result
+    refresh()
+  }
+
+  private func dismissCards() {
+    cards.forEach { $0.orderOut(nil) }
+    cards.removeAll()
+    showingSince = nil
+    retracting = false
+  }
+
   func telemetry() {
-    if !targets.isEmpty { update() }
+    if !targets.isEmpty { update(now: Date()) }
   }
 
   private func refresh() {
     clock?.cancel()
     clock = nil
-    guard !targets.isEmpty, hub.data.featured != nil else { clear(); return }
-    update()
+    guard !targets.isEmpty else { return }
+    update(now: Date())
+    guard needsClock else { return }
     clock = Task { [weak self] in
       while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(1))
+        let delay = self?.showingSince == nil ? 1000 : 50
+        try? await Task.sleep(for: .milliseconds(delay))
         guard let self, !Task.isCancelled else { return }
-        update()
+        update(now: Date())
+        if !needsClock { return }
       }
     }
   }
 
-  private func update() {
-    guard !blocked(), let chips = Chips(hub, now: Date()) else { clear(); return }
+  private var needsClock: Bool {
+    showingSince != nil || pending != nil || hub.data.featured?.state == .running
+  }
+
+  private func update(now: Date) {
+    if let pending, now.timeIntervalSince(pending.date) > 12 { self.pending = nil }
+    guard !blocked(), hub.data.featured?.state != .attention else {
+      clear()
+      dismissCards()
+      return
+    }
+    let animated = !OrbitMotion.reduceMotion
+    if let showingSince {
+      let age = now.timeIntervalSince(showingSince)
+      if age < (animated ? 3.35 : 3) { return }
+      if animated, age < 3.7 {
+        if !retracting {
+          for (card, g) in zip(cards, targets) { AgentDashboardCompletion.retract(card, in: g) }
+          retracting = true
+        }
+        return
+      }
+      dismissCards()
+    }
+    if let pending {
+      self.pending = nil
+      clear()
+      showingSince = now
+      cards = targets.map { pending.panel(in: $0, animated: animated) }
+      cards.forEach { $0.orderFrontRegardless() }
+      if let first = cards.first {
+        NSAccessibility.post(element: first, notification: .announcementRequested, userInfo: [
+          .announcement: pending.spoken, .priority: NSAccessibilityPriorityLevel.low.rawValue,
+        ])
+      }
+      return
+    }
+    guard let chips = Chips(hub, now: now) else { clear(); return }
     guard chips != current else { return }
     if panels.isEmpty {
       panels = targets.map { g in
@@ -124,7 +182,16 @@ final class AgentDashboardRest {
       if panel.frame != rect { panel.setFrame(rect, display: false) }
       panel.contentView?.setAccessibilityLabel(chips.spoken)
       panel.contentView?.needsDisplay = true
-      if !panel.isVisible { panel.orderFrontRegardless() }
+      if !panel.isVisible {
+        if animated {
+          let fade = CABasicAnimation(keyPath: "opacity")
+          fade.fromValue = 0
+          fade.toValue = 1
+          fade.duration = 0.15
+          panel.contentView?.layer?.add(fade, forKey: "restore")
+        }
+        panel.orderFrontRegardless()
+      }
     }
   }
 }
