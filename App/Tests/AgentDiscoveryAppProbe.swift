@@ -31,6 +31,12 @@ enum AgentDiscoveryAppProbe {
     precondition(result == AgentSnapshot.classify(tree.reversed(), hosts: [2: host]))
     let stale = AgentSnapshot.classify([node(2, 1, nil, "Editor", birth: 1), node(3, 2, nil, "claude")], hosts: [2: host])
     precondition(stale.presence.isEmpty)
+    func folder(_ name: String) -> String? {
+      Array(name.utf8).withUnsafeBytes { AgentSnapshot.basename($0[...]) }
+    }
+    precondition(folder("/private/parent/Leaf") == "Leaf")
+    precondition(folder("/") == nil && folder("relative") == nil && folder("/bad\nline") == nil)
+    precondition(folder("/bad\u{202E}name") == nil && folder("/" + String(repeating: "x", count: 161)) == nil)
     print("PASS Agent discovery synthetic tree")
     #else
     throw CocoaError(.userCancelled)
