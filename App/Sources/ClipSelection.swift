@@ -433,10 +433,13 @@ extension LibraryViewModel {
       showBanner("Copy takes one image or any number of texts. Use Save for this selection.", revealURL: nil, isError: true)
       return
     }
-    let write = wanted.count > 1 ? onCopyText() : nil
+    // Taken at the press, for one clip too: anything copied while the clips are read is newer and wins.
+    let write = onCopyText()
     Task { [weak self] in
       guard let self, let found = await resolve(wanted.map(\.id)) else { return }
-      guard let write else {
+      guard wanted.count > 1 else {
+        // Asked with no text the writer writes nothing; it only says whether something newer came first.
+        if write(nil) == .superseded { return }
         // It may be past the loaded rows: it is checked and it exists, which is enough.
         return copy(found[0], listed: true, onCopied: onCopied)
       }
