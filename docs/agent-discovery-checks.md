@@ -19,7 +19,19 @@ In the assigned build slot run AgentDiscoveryAppProbe with both Orbit guards loa
 | Switches | Restore a stale folder on a later snapshot or accept a snapshot while off |
 | Library | Offer Pause on an automatic row or include background groups in the session count |
 
-For the host integration, check the badge, elapsed time, host icon, Open app, VoiceOver, empty copy and the More menu at both Library sizes. Include an unknown host and a background-only host. A folder name must never appear at rest. Use synthetic hosts and leave real agent settings alone.
+`AgentNotchAppProbe` and `AgentDashboardHostAppProbe` cover the notch the same way, with synthetic sessions and no window on screen.
+
+| Check | Deliberate change |
+| --- | --- |
+| Sessions only | Label the session panel “Live details are off” |
+| Open app | Offer it when the app is unknown |
+| Watch page | Offer Stop on a detected session |
+| Ended | Call an ended row Completed |
+| Background agents | Count them in the resting badge |
+| Resting badges | Show a clock for a detected agent |
+| Empty text | Promise “any terminal or editor” |
+
+For the host integration, check the badge, elapsed time, host icon, Open app, VoiceOver, empty copy and the More menu at both Library sizes and both notch sizes. Include an unknown host and a background-only host. A folder name must never appear at rest. Use synthetic hosts and leave real agent settings alone.
 
 ## CPU and wakeups
 
