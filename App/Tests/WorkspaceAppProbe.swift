@@ -68,7 +68,10 @@ struct WorkspaceAppProbe {
     var posts = 0
     var writes: [ItemID] = []
     var allowed = true, front: [pid_t] = []
-    let app = OrbitApp { id, mode, store, completion in
+    var environment = LaunchEnvironment()
+    environment.makeSettings = { settings }
+    environment.dismissAccessibilityWelcome = {}
+    let app = OrbitApp(environment: environment) { id, mode, store, completion in
       writes.append(id)
       Paster.paste(id, mode: mode, store: store, decision: PasteDecision { allowed },
                    pasteboard: pasteboard, frontmostApp: { front.isEmpty ? 1 : front.removeFirst() }, postCommandV: { posts += 1 }, completion: completion)
@@ -244,6 +247,28 @@ struct WorkspaceAppProbe {
     precondition(saved == shelf.id)
     drop.cancel()
     print("Firm shake, drop, shelf assignment and fixed preview paging passed")
+    // P1: hard-coded normal mode on either route leaks rich formatting under the plain default.
+    let rich = RecordingSnapshot(changeCount: 101, [
+      (PasteboardTypes.plainText, .text("Synthetic rich text")),
+      (PasteboardTypes.rtf, .bytes(Data(#"{\rtf1\ansi\b Synthetic rich text}"#.utf8)))
+    ])
+    guard case .stored(let richID) = try store.ingest(rich, context: CaptureContext(frontmostAppBundleID: nil, now: Date())) else {
+      throw CocoaError(.fileWriteUnknown)
+    }
+    for plain in [true, false] {
+      settings.values.plainTextDefault = plain
+      for queue in [false, true] {
+        pasteboard.clearContents()
+        let before = posts
+        if queue {
+          hub.update { $0.queue = [richID.rawValue] }
+          hub.pasteNext?()
+        } else { app.workspaceNotch.paste?(richID) }
+        precondition(posts == before + 1 && writes.last == richID && hub.data.queue.isEmpty, "P1 missed paste")
+        precondition(pasteboard.types?.contains(.string) == true && pasteboard.types?.contains(.rtf) == !plain,
+                     "P1 wrong formatting for \(queue ? "queue" : "shelf")")
+      }
+    }
     print("Library, sidebar selection, compact and standard window sizes, notch tooling and refresh passed")
   }
 }
