@@ -207,6 +207,18 @@ struct WorkspaceAppProbe {
     allowed = true
     front = []
     print("Copy Next and Paste Next passed with a private pasteboard and simulated Command-V")
+    // Q2: silent timeout or a different front app must neither write nor consume the head.
+    let targets = NSWorkspace.shared.runningApplications.filter { $0 != .current && !$0.isTerminated }
+    precondition(targets.count >= 2)
+    let remaining = hub.data.queue, attempts = writes.count
+    var previousHint: NSWindow?
+    for sample in [targets[1], NSRunningApplication.current] {
+      await app.awaitQueueTarget(targets[0], first: remaining[0], mode: .normal, store: store, frontmost: { sample })
+      let hint = NSApp.windows.first { $0.isVisible && $0.accessibilityLabel() == "Couldn’t return to the app. Queue unchanged." }
+      precondition(hint != nil && hint !== previousHint, "Q2 missing return failure notice")
+      precondition(hub.data.queue == remaining && writes.count == attempts && posts == 1, "Q2 delivered on failed return")
+      previousHint = hint
+    }
     try click("Clear")
     precondition(hub.data.queue.isEmpty)
     show(.library)

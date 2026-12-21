@@ -931,31 +931,42 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     let mode: WriteMode = paste ? .normal : .copyOnly
     if paste, NSApp.isActive, libraryWindow.activeWindow?.isKeyWindow == true {
       guard let target = presence.previousApp, !target.isTerminated, presence.openWindowCount == 1 else {
-        delivering = false
-        NSSound.beep()
+        queueReturnFailed()
         return
       }
       libraryWindow.close()
       Task { [weak self] in
-        for _ in 0..<25 {
-          guard let self else { return }
-          let front = NSWorkspace.shared.frontmostApplication
-          if front == target && !target.isTerminated {
-            guard !self.isTerminating, hub.data.queue.first == first else {
-              self.delivering = false
-              return
-            }
-            self.deliver(first, mode: mode, store: store, destination: Paster.Destination(pid: target.processIdentifier))
-            return
-          }
-          if let front, front != .current { break }
-          try? await Task.sleep(for: .milliseconds(20))
-        }
-        self?.delivering = false
+        await self?.awaitQueueTarget(target, first: first, mode: mode, store: store)
       }
       return
     }
     deliver(first, mode: mode, store: store, destination: snapshotDestination(for: mode))
+  }
+
+  func awaitQueueTarget(_ target: NSRunningApplication, first: String, mode: WriteMode, store: ClipStore,
+                        frontmost: () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }) async {
+    for _ in 0..<25 {
+      guard !isTerminating, !Task.isCancelled, !target.isTerminated,
+            OrbitWorkspace.shared.data.queue.first == first else { break }
+      let front = frontmost()
+      if front == target {
+        deliver(first, mode: mode, store: store, destination: Paster.Destination(pid: target.processIdentifier))
+        return
+      }
+      if let front, front != .current { break }
+      try? await Task.sleep(for: .milliseconds(20))
+    }
+    queueReturnFailed()
+  }
+
+  private func queueReturnFailed() {
+    delivering = false
+    guard !isTerminating else { return }
+    NSSound.beep()
+    if let screen = screenUnderPointer {
+      accessibilityHint.show(PasteNotice(title: "Couldn’t return to the app.", detail: "Queue unchanged."),
+                             in: NotchGeometry(screen: screen))
+    }
   }
 
   private func deliver(_ first: String, mode: WriteMode, store: ClipStore, destination: Paster.Destination?) {
