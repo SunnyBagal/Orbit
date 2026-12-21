@@ -19,7 +19,8 @@ struct AgentProcess: Sendable {
   private static let programs = [
     "claude": "Claude", "codex": "Codex", "gemini": "Gemini",
     "cursor-agent": "Cursor", "copilot": "Copilot", "opencode": "OpenCode",
-    "antigravity": "Antigravity", "rex": "Rex"
+    "antigravity": "Antigravity", "rex": "Rex", "grok": "Grok",
+    "aider": "Aider", "amp": "Amp", "goose": "Goose"
   ]
   var agent: String? { Self.programs[name] }
 }
