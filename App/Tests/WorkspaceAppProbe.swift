@@ -247,6 +247,32 @@ struct WorkspaceAppProbe {
     precondition(saved == shelf.id)
     drop.cancel()
     print("Firm shake, drop, shelf assignment and fixed preview paging passed")
+
+    // S3: a cancelled motion sample must not donate its draft to the next collection.
+    app.configureShelfDrops(drop)
+    let groups = hub.data.shelves
+    precondition(groups[0].group != groups[1].group)
+    hub.update { $0.selected = groups[0].id }
+    count += 1
+    drop.handleDragMoved(at: NSPoint(x: -4500, y: 300))
+    drop.cancel()
+    precondition(hub.data.shelves.count == groups.count, "S3 cancelled drag created a shelf")
+    hub.update { $0.selected = groups[1].id }
+    let expectedName = hub.freshShelfName(in: groups[1].group)
+    let float = hub.floatShelf
+    hub.floatShelf = { _, _ in }
+    defer { hub.floatShelf = float }
+    count += 1
+    for x in [0, 25, 110, 15, 110, 15, 110, 15] {
+      drop.handleDragMoved(at: NSPoint(x: CGFloat(x) - 4500, y: 300))
+      try await Task.sleep(for: .milliseconds(55))
+    }
+    precondition(drop.cardPanel?.cardView.newShelfGroup == groups[1].group, "S3 shake reused the cancelled collection")
+    precondition(drop.handleDrop(snapshot: RecordingSnapshot(changeCount: 102, [(PasteboardTypes.plainText, .text("Second group"))])))
+    await drop.drainForQuit()
+    precondition(hub.data.shelves.count == groups.count + 1 && hub.data.current?.group == groups[1].group &&
+                 hub.data.current?.name == expectedName && hub.data.current?.ids.count == 1, "S3 saved in the wrong collection")
+    drop.cancel()
     // P1: hard-coded normal mode on either route leaks rich formatting under the plain default.
     let rich = RecordingSnapshot(changeCount: 101, [
       (PasteboardTypes.plainText, .text("Synthetic rich text")),

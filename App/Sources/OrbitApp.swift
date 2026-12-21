@@ -841,7 +841,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         if drop?.openShelfFrame?() != nil {
           hover.stop() // Keep the tray reachable even if a leave timer was pending.
         } else { dismissWorkspace() }
-      } else if workspaceNotch.active == .shelves, let geometry = workspaceNotch.geometry {
+      } else {
+        // A draft belongs to one drag, including a drag cancelled before the shake.
+        draftShelf = nil
+        guard workspaceNotch.active == .shelves, let geometry = workspaceNotch.geometry else { return }
         hover.beginHover(in: geometry)
         hover.railRegion = workspaceNotch.railTarget
         hover.pointerCrossedBoundary(at: pointerLocation())
