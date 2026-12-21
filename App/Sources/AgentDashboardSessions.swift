@@ -13,6 +13,10 @@ final class AgentDashboardSessions: NSScrollView {
   let folder = NotchHit("Completed", run: {})
   let inspector = AgentUsageCanvas(), stats = AgentUsageCanvas()
   private let header = AgentUsageCanvas()
+  let plan = AgentDashboardPlan()
+  let toggle = StudyButton("Plan", glyph: .rows, look: .notch, palette: .night)
+  private let spinner = AgentActivityDots(spinner: true), ribbon = AgentActivityDots(spinner: false)
+  private var planWatch: UUID?
   private(set) var composer: AgentDashboardComposer?
   var review: ((UUID) -> Void)?
 
@@ -35,6 +39,20 @@ final class AgentDashboardSessions: NSScrollView {
     inspector.layer?.cornerRadius = 16
     inspector.addSubview(header)
     inspector.addSubview(stats)
+    inspector.addSubview(plan)
+    inspector.addSubview(toggle)
+    inspector.addSubview(spinner)
+    inspector.addSubview(ribbon)
+    toggle.fontSize = 11
+    toggle.run = { [weak self] in
+      guard let self else { return }
+      planWatch = planWatch == selected ? nil : selected
+      update()
+      if !OrbitMotion.reduceMotion {
+        let view: NSView = plan.isHidden ? stats : plan
+        view.enterNotch()
+      }
+    }
     column.addSubview(folder)
     folder.run = { [weak self] in
       guard let self else { return }
@@ -141,6 +159,21 @@ final class AgentDashboardSessions: NSScrollView {
       UsageInk.box(NSRect(x: rect.width - 89, y: 1, width: 89, height: 21), tint.withAlphaComponent(0.15), 11)
       NotchInk.text(status, 11, 550, tint, x: rect.width - 88, mid: 11, width: 87, align: .center)
     }
+    let working = s.state == .running && s.signalUnavailable != true && d != nil
+    spinner.update(working)
+    ribbon.update(working)
+    let steps = d?.plan ?? []
+    toggle.isHidden = steps.isEmpty
+    if planWatch != s.id || steps.isEmpty { planWatch = nil }
+    plan.isHidden = planWatch == nil
+    stats.isHidden = !plan.isHidden
+    if !steps.isEmpty {
+      let count = (d?.completed.map { String($0) } ?? "–") + "/\(steps.count)"
+      toggle.title = plan.isHidden ? "Plan " + count : count
+      toggle.setAccessibilityLabel((plan.isHidden ? "Show plan, " : "Show activity, ") + count)
+      toggle.isOn = !plan.isHidden
+      plan.update(id: s.id, steps: steps, completed: d?.completed, working: working)
+    }
     let turn = d?.turnStarted.map { start in
       WatchSession.clock((s.finished ?? now).timeIntervalSince1970 - Double(start))
     } ?? "—"
@@ -205,6 +238,10 @@ final class AgentDashboardSessions: NSScrollView {
     let inner = inspector.frame.width - 28
     header.frame = NSRect(x: 14, y: 10, width: inner, height: 44)
     stats.frame = NSRect(x: 14, y: 55, width: inner, height: h - 130)
+    toggle.frame = NSRect(x: inner - 75, y: 35, width: 89, height: 22)
+    plan.frame = NSRect(x: 14, y: 61, width: inner, height: h - 140)
+    spinner.frame = NSRect(x: inner - 98, y: 12, width: 18, height: 18)
+    ribbon.frame = NSRect(x: 14, y: h - 65, width: inner, height: 12)
     composer?.frame = NSRect(x: 14, y: h - 42, width: inner, height: 30)
   }
 }
