@@ -73,6 +73,27 @@ enum AppPresenceAppProbe {
     override var isMiniaturized: Bool { true }
   }
 
+  // Q1: remembering only the first opener would send Paste Next back to A after B → Orbit.
+  static func latestPasteTarget() throws {
+    let apps = NSWorkspace.shared.runningApplications.filter { $0 != .current }
+    try require(apps.count >= 2, "Q1 needs two distinct application identities")
+    let center = NotificationCenter()
+    var returned: NSRunningApplication?
+    let presence = AppPresence(apply: { _ in }, returnFocus: { returned = $0 }, isActive: { true },
+                               activations: center)
+    presence.willOpenWindow(frontmost: apps[0])
+    let window = makeWindow()
+    presence.didOpenWindow(window)
+    for app in [apps[1], .current] {
+      center.post(name: NSWorkspace.didActivateApplicationNotification, object: nil,
+                  userInfo: [NSWorkspace.applicationUserInfoKey: app])
+    }
+    try require(presence.previousApp == apps[1], "Q1 Paste Next retained the Library opener")
+    window.close()
+    spin()
+    try require(returned == apps[1], "Q1 closing the Library activated a different paste target")
+  }
+
   static func activationPolicy() throws {
     let fake = FakePresence()
     let presence = fake.presence
@@ -389,6 +410,7 @@ enum AppPresenceAppProbe {
     do {
       try statusItem()
       try activationPolicy()
+      try latestPasteTarget()
       try activationSequence()
       try openOrder()
       try staysRegularWhileWindowExists()
