@@ -6,7 +6,7 @@ In **Settings → General → Agents**, both switches start on. Turn off **Show 
 
 ## What Orbit can detect
 
-Orbit matches exact local program names for Claude, Codex, Gemini, Cursor, Copilot, OpenCode, Antigravity, Rex, Grok, Aider, Amp and Goose. A matching process with a controlling terminal appears once unless another agent is its ancestor on that terminal. Separate tmux panes can have different terminals. Without a terminal, Orbit groups matching processes by agent and owning app, outside session counts. Without either a terminal or an owner, nothing appears.
+Orbit matches exact local program names for Claude, Codex, Gemini, Cursor, Copilot, OpenCode, Antigravity, Rex, Grok, Aider, Amp and Goose. A matching process with a controlling terminal appears once unless another agent is its ancestor on that terminal. Separate tmux panes can have different terminals. If Orbit encounters an agent without a terminal before it reaches the owning app, it groups that agent’s terminal workers by provider as background activity. Spare workers and detached agents look alike, so the group has no timer, session count or Open app action. Without a terminal, Orbit groups matching processes by agent and owning app, outside session counts. Without either a terminal or an owner, nothing appears.
 
 A helper with its own terminal or an unrelated program with the same name can look like a session. A nested session sharing its parent’s terminal can be missed. A detached tmux server or lost parent can leave the host unknown. Generic interpreters, embedded extensions, remote SSH or cloud sessions, and programs that start and exit between scans may be invisible. A working folder can change and need not be the project root.
 
