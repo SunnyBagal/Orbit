@@ -13,14 +13,20 @@ struct StudyLibraryAppProbe {
     if !ok { throw Failure(description: "\(what) (line \(line))") }
   }
 
-  static func main() async {
-    do {
-      try await verify()
-      print("Study Library probe passed")
-    } catch {
-      print("Study Library probe failed: \(error)")
-      exit(1)
+  static func main() {
+    var finished = false
+    Task { @MainActor in
+      do {
+        try await verify()
+        print("Study Library probe passed")
+      } catch {
+        print("Study Library probe failed: \(error)")
+        exit(1)
+      }
+      finished = true
     }
+    // Button tracking can stop the loop an async main runs on, which exits zero early.
+    while !finished { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
   }
 
   /// Soft folded shapes in the study's spirit, drawn here so no file or outside picture is used.

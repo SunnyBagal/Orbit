@@ -6,13 +6,19 @@ import ClipCoreTestSupport
 
 @main @MainActor
 struct WorkspaceAppProbe {
-  static func main() async {
-    do {
-      try await verify()
-    } catch {
-      FileHandle.standardError.write(Data("Library workspace check failed.\n".utf8))
-      exit(1)
+  static func main() {
+    var finished = false
+    Task { @MainActor in
+      do {
+        try await verify()
+      } catch {
+        FileHandle.standardError.write(Data("Library workspace check failed.\n".utf8))
+        exit(1)
+      }
+      finished = true
     }
+    // Button tracking can stop the loop an async main runs on, which exits zero early.
+    while !finished { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
   }
 
   static func verify() async throws {
