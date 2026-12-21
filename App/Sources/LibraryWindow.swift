@@ -876,6 +876,7 @@ final class LibraryViewModel {
   /// Clips can be checked only while the rows on screen are the ones the view asks for. Otherwise a
   /// check could land on a clip the search is about to hide, and Delete would still reach it.
   var showsCurrentView: Bool { loadedKey == viewKey }
+  fileprivate var currentViewKey: ViewKey? { showsCurrentView ? loadedKey : nil }
 
   func resetMarks() {
     viewToken &+= 1
@@ -2292,6 +2293,7 @@ final class LibraryViewModel {
     if let pending = pendingDelete, !pending.finalized {
       commitPendingDeleteNow(pending)
     }
+    loadedKey = nil
     onChange = nil
     onUndoAnnouncement = nil
     markAllTask?.cancel()
@@ -6976,27 +6978,36 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
 
   /// Every command names how many clips it will act on.
-  private func buildSelectionMenu() -> NSMenu {
+  func buildSelectionMenu() -> NSMenu {
+    let marks = model.marks.marks, token = model.viewToken
+    guard marks.count > 1, let key = model.currentViewKey else { return NSMenu() }
+    // Select All can finish or a refresh can prune marks while AppKit tracks this menu.
+    // Never reinterpret its command as an action on a different set or the focused row.
+    let target: () -> LibraryViewModel? = { [weak model] in
+      guard let model, model.viewToken == token, model.currentViewKey == key,
+            model.marks.marks == marks else { return nil }
+      return model
+    }
     let menu = NSMenu(), n = model.marks.count, kind = ClipSaveKind(model.picked.map(\.form))
     if ClipSaveKind.canCopy(model.picked.map(\.form)) {
-      menu.addItem(makeMenuItem("Copy \(n) Clips") { [weak self] in self?.model.copyPicked() })
+      menu.addItem(makeMenuItem("Copy \(n) Clips") { target()?.copyPicked() })
     }
-    menu.addItem(makeMenuItem("Save \(n) Clips to \(kind == .text ? ".txt" : "ZIP")") { [weak self] in
-      guard let self else { return }
-      Task { await self.model.savePicked() }
+    menu.addItem(makeMenuItem("Save \(n) Clips to \(kind == .text ? ".txt" : "ZIP")") {
+      guard target() != nil else { return }
+      Task { await target()?.savePicked() }
     })
     let shelves = NSMenu()
     for shelf in OrbitWorkspace.shared.data.shelves {
-      shelves.addItem(makeMenuItem(shelf.label) { [weak self] in self?.model.addPicked(to: shelf.id) })
+      shelves.addItem(makeMenuItem(shelf.label) { target()?.addPicked(to: shelf.id) })
     }
     let add = NSMenuItem(title: "Add \(n) Clips to Shelf", action: nil, keyEquivalent: "")
     add.submenu = shelves
     menu.addItem(add)
     if model.tool == .shelves {
-      menu.addItem(makeMenuItem("Remove \(n) Clips from Shelf") { [weak self] in self?.model.removePickedFromShelf() })
+      menu.addItem(makeMenuItem("Remove \(n) Clips from Shelf") { target()?.removePickedFromShelf() })
     }
     menu.addItem(.separator())
-    menu.addItem(makeMenuItem("Delete \(n) Clips") { [weak self] in self?.model.deletePicked() })
+    menu.addItem(makeMenuItem("Delete \(n) Clips") { target()?.deletePicked() })
     return menu
   }
 
