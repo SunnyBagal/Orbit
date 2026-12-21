@@ -7,6 +7,7 @@ In the assigned build slot run AgentDiscoveryAppProbe with both Orbit guards loa
 | Check | Deliberate change |
 | --- | --- |
 | Terminal ancestry and tmux | Suppress descendants even on a different terminal |
+| Spare and detached terminal workers | Drop the terminal-less agent ancestor check and count those workers as sessions |
 | Lost parent | Drop sessions with unknown hosts |
 | Reused parent or host | Skip the parent birth ordering or host identity comparison |
 | Grok, Aider, Amp, Goose | Match helper suffixes by prefix instead of the exact program name |
