@@ -542,34 +542,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
     self.capture = capture
     if let drop = writers.drops {
-      // A shake starts a new shelf. It is kept only once the dropped item has been saved, so a
-      // cancelled or refused drop leaves no empty shelf behind.
-      drop.shelfDestination = { [weak self] in
-        guard let self else { return nil }
-        let hub = OrbitWorkspace.shared, group = hub.data.current?.group ?? "Personal"
-        if let draft = draftShelf, !hub.data.shelves.contains(where: { $0.id == draft.id }) { return (draft, hub.data.shake) }
-        let draft = Shelf(id: UUID(), tint: ShelfTint.allCases[hub.data.shelves.count % ShelfTint.allCases.count], group: group,
-                          name: hub.freshShelfName(in: group))
-        draftShelf = draft
-        return (draft, hub.data.shake)
-      }
-      drop.onShelfDrop = { [weak self] id, shelf in
-        let hub = OrbitWorkspace.shared, draft = self?.draftShelf
-        hub.update { record in
-          if let draft, draft.id == shelf, !record.shelves.contains(where: { $0.id == shelf }) {
-            record.shelves.append(draft)
-            record.selected = shelf
-          }
-          record.add(id.rawValue, to: shelf)
-        }
-        self?.draftShelf = nil
-        if let target = hub.data.shelves.first(where: { $0.id == shelf }) {
-          hub.floatShelf?(target, NSEvent.mouseLocation)
-        }
-      }
-      floatingShelf.drop = { [weak drop] shelf, snapshot in
-        drop?.handleShelfDrop(snapshot: snapshot, target: shelf) ?? false
-      }
+      configureShelfDrops(drop)
       drop.onSaveFailed = { [weak self] failure in self?.indicator.problem = .notSaved(.drop, failure) }
       drop.onPrivacyFiltered = { [weak settings] in settings?.notifyCaptureStatus() }
       drop.onSaved = { [weak self] _, _ in
@@ -582,9 +555,6 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
           self.pinsCacheValid = false
           self.pinsTask?.cancel()
         }
-      }
-      drop.onDragActiveChange = { [weak self] active in
-        if active { self?.dismissWorkspace() }
       }
       environment.startDrops(drop)
       dropToNotch = drop
@@ -856,6 +826,55 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       try store?.clearAll()
     } catch {
       rememberQuitDeletionFailure(StorageFailure(error))
+    }
+  }
+
+  func configureShelfDrops(_ drop: DropToNotchController) {
+    workspaceNotch.drops = drop
+    drop.openShelfFrame = { [weak self] in
+      guard let self, workspaceNotch.active == .shelves, OrbitWorkspace.shared.data.current?.ids.isEmpty == true else { return nil }
+      return workspaceNotch.surface?.frame
+    }
+    drop.onDragActiveChange = { [weak self, weak drop] active in
+      guard let self else { return }
+      if active {
+        if drop?.openShelfFrame?() != nil {
+          hover.stop() // Keep the tray reachable even if a leave timer was pending.
+        } else { dismissWorkspace() }
+      } else if workspaceNotch.active == .shelves, let geometry = workspaceNotch.geometry {
+        hover.beginHover(in: geometry)
+        hover.railRegion = workspaceNotch.railTarget
+        hover.pointerCrossedBoundary(at: pointerLocation())
+      }
+    }
+    // A shake starts a new shelf. It is kept only once the dropped item has been saved, so a
+    // cancelled or refused drop leaves no empty shelf behind.
+    drop.shelfDestination = { [weak self] in
+      guard let self else { return nil }
+      let hub = OrbitWorkspace.shared, group = hub.data.current?.group ?? "Personal"
+      if let draft = draftShelf, !hub.data.shelves.contains(where: { $0.id == draft.id }) { return (draft, hub.data.shake) }
+      let draft = Shelf(id: UUID(), tint: ShelfTint.allCases[hub.data.shelves.count % ShelfTint.allCases.count], group: group,
+                        name: hub.freshShelfName(in: group))
+      draftShelf = draft
+      return (draft, hub.data.shake)
+    }
+    drop.onShelfDrop = { [weak self] id, shelf in
+      let hub = OrbitWorkspace.shared, draft = self?.draftShelf
+      hub.update { record in
+        if let draft, draft.id == shelf, !record.shelves.contains(where: { $0.id == shelf }) {
+          record.shelves.append(draft)
+          record.selected = shelf
+        }
+        record.add(id.rawValue, to: shelf)
+      }
+      self?.draftShelf = nil
+      if draft?.id != shelf, self?.workspaceNotch.active == .shelves, hub.data.current?.id == shelf { return }
+      if let target = hub.data.shelves.first(where: { $0.id == shelf }) {
+        hub.floatShelf?(target, NSEvent.mouseLocation)
+      }
+    }
+    floatingShelf.drop = { [weak drop] shelf, snapshot in
+      drop?.handleShelfDrop(snapshot: snapshot, target: shelf) ?? false
     }
   }
 

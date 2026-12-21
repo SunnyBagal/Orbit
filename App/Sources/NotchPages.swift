@@ -320,6 +320,38 @@ final class NotchHomePage: NSView, NotchPage {
   }
 }
 
+/// Only the empty tray accepts a drop. Bind it to the shelf that drew the invitation.
+private final class ShelfTrayDrop: NSView {
+  var shelfID: UUID?
+  weak var drops: DropToNotchController?
+
+  override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    guard sender.draggingSourceOperationMask.contains(.copy) else { return [] }
+    wantsLayer = true
+    layer?.cornerRadius = 18
+    layer?.borderColor = NotchInk.mint.cgColor
+    layer?.borderWidth = 2
+    return .copy
+  }
+
+  override func draggingExited(_ sender: (any NSDraggingInfo)?) { layer?.borderWidth = 0 }
+  override func draggingEnded(_ sender: any NSDraggingInfo) { layer?.borderWidth = 0 }
+
+  override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+    layer?.borderWidth = 0
+    let hub = OrbitWorkspace.shared, board = sender.draggingPasteboard
+    guard window != nil, let shelf = hub.data.current, shelf.id == shelfID, shelf.ids.isEmpty,
+          sender.draggingSourceOperationMask.contains(.copy) else { return false }
+    if board.types?.contains(ClipDrag.type) == true {
+      let ids = ClipDrag.clips(in: board)
+      guard !ids.isEmpty else { return false }
+      hub.update { record in for id in ids { record.add(id, to: shelf.id) } }
+      return true
+    }
+    return drops?.handleShelfDrop(snapshot: LivePasteboardSnapshot(board), target: shelf) ?? false
+  }
+}
+
 /// Draws once; for faces that are not controls.
 final class NotchDrawing: NSView {
   private let paint: (NSRect) -> Void
@@ -566,6 +598,7 @@ final class NotchCalendarPage: NSView, NotchPage {
 
 @MainActor
 final class NotchShelfPage: NSView, NotchPage {
+  weak var drops: DropToNotchController?
   private let hub = OrbitWorkspace.shared
   private let store: ClipStore, queue: Bool
   private let thumbs = ClipThumbs()
@@ -700,16 +733,24 @@ final class NotchShelfPage: NSView, NotchPage {
     addSubview(tray)
     row.subviews.forEach { $0.removeFromSuperview() }
     if shown.isEmpty {
+      let canDrop = !queue && current != nil
       let icon = NotchDrawing { rect in
         (StudyIcon.shelf).draw(in: CGRect(x: rect.midX - 13, y: 34, width: 26, height: 26), color: .white)
-        NotchInk.text("Drop items here", 14, 600, .white, x: 0, mid: 78, width: rect.width, align: .center)
-        NotchInk.text("Add clips in the Library, or shake a file while you drag it.", 12, 400, NotchInk.quiet, x: 0, mid: 100, width: rect.width, align: .center)
+        NotchInk.text(canDrop ? "Drop items here" : "No items", 14, 600, .white, x: 0, mid: 78, width: rect.width, align: .center)
+        NotchInk.text(canDrop ? "Add clips in the Library, or shake a file while you drag it." : "Add clips in the Library.", 12, 400, NotchInk.quiet, x: 0, mid: 100, width: rect.width, align: .center)
       }
       icon.setAccessibilityElement(true)
       icon.setAccessibilityRole(.staticText)
-      icon.setAccessibilityLabel("Empty shelf. Drop items here.")
+      icon.setAccessibilityLabel(canDrop ? "Empty shelf. Drop items here." : "No items")
       icon.frame = tray.frame
       addSubview(icon)
+      if !queue, let current {
+        let target = ShelfTrayDrop(frame: tray.frame)
+        target.shelfID = current.id
+        target.drops = drops
+        target.registerForDraggedTypes(DropCardView.acceptedDraggedTypes + [ClipDrag.type])
+        addSubview(target)
+      }
     } else {
       for (i, id) in shown.prefix(400).enumerated() {
         guard let item = items[id] else { continue }

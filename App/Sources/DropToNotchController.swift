@@ -44,6 +44,7 @@ final class DropToNotchController {
   private let log = Logger(subsystem: "com.sunnybagal.orbit", category: "drop")
 
   private var eventMonitor: Any?
+  var openShelfFrame: (() -> NSRect?)?
   var shelfDestination: (() -> (Shelf, ShakeLevel)?)?
   var onShelfDrop: ((ItemID, UUID) -> Void)?
   private var shake = ShelfShake()
@@ -234,7 +235,8 @@ final class DropToNotchController {
       shouldOpenCard = geometry.notchRect.insetBy(dx: -16, dy: -16).contains(point)
     }
 
-    if shouldOpenCard {
+    // The history card would overlap the open shelf's drop target.
+    if shouldOpenCard, openShelfFrame?()?.contains(point) != true {
       let kind = DropKind.classify(types: dragAdvertisedTypes())
       showCardPanel(in: geometry, kind: kind)
     } else if !dragConfirmedByChangeCount && !DropToNotchGeometry.nearFallbackZone(in: geometry).contains(point) {

@@ -18,7 +18,8 @@ final class WorkspaceNotch {
   private var chips: [OrbitPanel] = []
   private var store: ClipStore?
   private(set) var active: WorkspaceTool?
-  private var geometry: NotchGeometry?
+  private(set) var geometry: NotchGeometry?
+  weak var drops: DropToNotchController?
   var onBoundary: ((NSPoint) -> Void)?
   var railChanged: ((NSRect?) -> Void)?
   /// The shape changed size under the pointer: the new hover area.
@@ -270,6 +271,7 @@ final class WorkspaceNotch {
     case .tool(.shelves), .tool(.queue):
       let page = NotchShelfPage(store: store, queue: destination == .tool(.queue))
       page.paste = { [weak self] in self?.paste?($0) }
+      page.drops = drops
       page.leave = { [weak self] in self?.close?() }
       return page
     case .tool(let tool):
