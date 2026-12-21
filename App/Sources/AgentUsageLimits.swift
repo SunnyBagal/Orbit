@@ -90,6 +90,7 @@ final class AgentLimitsPage: AgentUsageBody {
     let remaining = quota.remaining.map { "\($0)% left" } ?? "Unavailable"
     let used = quota.remaining.map { "\(100 - $0)% used" } ?? ""
     let tint = (quota.remaining ?? 100) < 25 ? p.dateRed : p.green
+    let pace = quota.elapsed.map { String(format: "%.0f%% of window elapsed", $0 * 100) } ?? ""
     var forecast = ""
     if let left = quota.remaining, let elapsed = quota.elapsed {
       let projection = Double(100 - left) / elapsed
@@ -98,7 +99,7 @@ final class AgentLimitsPage: AgentUsageBody {
     let claude = name == "Claude"
     let command = Self.command
     let help = "Run it yourself in Claude Code."
-    detail.describe("\(name) limits", [updated, period, reset, remaining, used, forecast, claude ? "\(command). \(help)" : ""]
+    detail.describe("\(name) limits", [updated, period, reset, remaining, used, pace, forecast, claude ? "\(command). \(help)" : ""]
       .filter { !$0.isEmpty }.joined(separator: ", "))
     detail.paint = { rect in
       UsageInk.box(rect, p.panel, 15)
