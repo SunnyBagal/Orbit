@@ -1,5 +1,6 @@
 import AppKit
 import Darwin
+import IOKit.ps
 
 /// A process instance is only a join hint. A future connector can attach a
 /// profile and source session to a stable row UUID independently of its PID.
@@ -137,5 +138,110 @@ extension AgentSnapshot {
           let name = String(bytes: path[(slash + 1)...], encoding: .utf8),
           name != ".", name != "..", AgentDetails(project: name).valid else { return nil }
     return name
+  }
+}
+
+/// One worker at a time. Launch and activation often arrive together. Collapse
+/// bursts into one refresh and retain at most one request during a read.
+@MainActor
+final class AgentDiscovery {
+  private var timer: Task<Void, Never>?
+  private var worker: Task<Void, Never>?
+  private var exits: [AgentProcess.ID: DispatchSourceProcess] = [:]
+  private var pending = false
+  private var projects = false
+  private var pageOpen: (() -> Bool)?
+  private var receive: ((AgentSnapshot) -> Void)?
+
+  static func interval(visible: Bool, onBattery: Bool) -> Int {
+    visible ? 5 : onBattery ? 30 : 10
+  }
+
+  func start(projects: Bool, pageOpen: @escaping () -> Bool, receive: @escaping (AgentSnapshot) -> Void) {
+    stop()
+    self.projects = projects
+    self.pageOpen = pageOpen
+    self.receive = receive
+    for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didActivateApplicationNotification,
+                 NSWorkspace.didWakeNotification] {
+      NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(refresh), name: name, object: nil)
+    }
+    NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged),
+      name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+    refresh()
+  }
+
+  func stop() {
+    NSWorkspace.shared.notificationCenter.removeObserver(self)
+    NotificationCenter.default.removeObserver(self)
+    receive = nil
+    pageOpen = nil
+    timer?.cancel()
+    timer = nil
+    worker?.cancel()
+    worker = nil
+    pending = false
+    for source in exits.values { source.cancel() }
+    exits.removeAll()
+  }
+
+  @objc private func visibilityChanged() {
+    if pageOpen?() == true { refresh() }
+  }
+
+  @objc func refresh() {
+    guard receive != nil else { return }
+    if worker != nil { pending = true; return }
+    schedule(after: .milliseconds(150))
+  }
+
+  private func schedule(after delay: Duration) {
+    timer?.cancel()
+    timer = Task { [weak self] in
+      try? await Task.sleep(for: delay)
+      guard !Task.isCancelled else { return }
+      self?.sweep()
+    }
+  }
+
+  private func sweep() {
+    guard receive != nil else { return }
+    var apps: [pid_t: (name: String, bundle: String)] = [:]
+    for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && !app.isTerminated {
+      if let name = app.localizedName, let bundle = app.bundleIdentifier {
+        apps[app.processIdentifier] = (name, bundle)
+      }
+    }
+    worker = Task { [weak self, apps, projects] in
+      guard !Task.isCancelled else { return }
+      let (snapshot, battery) = await Task.detached(priority: .utility) {
+        (AgentSnapshot.read(apps: apps, projects: projects), IOPSGetTimeRemainingEstimate() != kIOPSTimeRemainingUnlimited)
+      }.value
+      guard let self, !Task.isCancelled else { return }
+      worker = nil
+      if let snapshot {
+        observeExits(Set(snapshot.sessions.map(\.id)))
+        receive?(snapshot)
+      }
+      let interval = Self.interval(visible: pageOpen?() == true, onBattery: battery)
+      if pending { pending = false; refresh() }
+      else if receive != nil { schedule(after: .seconds(interval)) }
+    }
+  }
+
+  private func observeExits(_ ids: Set<AgentProcess.ID>) {
+    for id in exits.keys where !ids.contains(id) { exits.removeValue(forKey: id)?.cancel() }
+    for id in ids where exits[id] == nil {
+      let source = DispatchSource.makeProcessSource(identifier: id.pid, eventMask: .exit, queue: .main)
+      source.setEventHandler { [weak self] in
+        MainActor.assumeIsolated { self?.refresh() }
+      }
+      // A process can exit or its PID can be reused between the read and registration.
+      source.setRegistrationHandler { [weak self] in
+        MainActor.assumeIsolated { if !id.isCurrent { self?.refresh() } }
+      }
+      exits[id] = source
+      source.resume()
+    }
   }
 }
