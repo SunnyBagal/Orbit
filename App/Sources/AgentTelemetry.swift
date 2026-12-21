@@ -77,7 +77,7 @@ struct AgentLedger {
   }
 
   mutating func record(_ s: WatchSession, _ value: AgentDetails?, at date: Date) {
-    guard s.agent != nil else { return }
+    guard s.agent != nil, value?.valid != false else { return }
     details[s.id] = value
     updated[s.id] = date
     if let total = value?.tokens { Self.increment(total, at: date, in: &counts[s.id, default: Counts()]) }
@@ -191,8 +191,9 @@ struct AgentChannel: Sendable {
     return withUnsafePointer(to: &addr) { pointer in
       pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { destination in
         bytes.withUnsafeBytes { raw in
-          Darwin.sendto(fd, raw.baseAddress, raw.count, MSG_DONTWAIT, destination,
-                        socklen_t(MemoryLayout<sockaddr_un>.size)) == raw.count
+          guard let base = raw.baseAddress else { return false }
+          return Darwin.sendto(fd, base, raw.count, Int32(MSG_DONTWAIT), destination,
+                               socklen_t(MemoryLayout<sockaddr_un>.size)) == raw.count
         }
       }
     }

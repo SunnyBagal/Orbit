@@ -163,7 +163,39 @@ def serve(folder, provider, endpoint):
                 publish(folder, {"state": "Stopped"})
 
 
+def self_test():
+    """Exercise adapters and routing with generated metadata only, without any I/O."""
+    for provider, keys in COUNTERS.items():
+        usage = dict(zip(keys, [13, 21, 8]))
+        event = normalize({"state": "Watching", "usage": usage}, provider, False)
+        require(event["details"] == {"input": 13, "output": 21, "cache": 8})
+        require(normalize({"state": "Watching"}, provider, False)["details"] == {})
+    for bad in ({"remaining": 101}, {"plan": ["a"], "completed": 2}, {"rate": -1},
+                {"context": 0}, {"open": True}, {"title": "a\nb"}, {"estimatedCostUSD": float("nan")},
+                {"prompt": "x"}, {"reply": "x"}, {"text": "x"}):
+        try:
+            normalize({"state": "Watching", "details": bad}, "other", False)
+        except ValueError:
+            continue
+        raise ValueError("invalid metadata accepted")
+    sid, rid = (str(uuid.uuid4()).upper() for _ in range(2))
+    s = normalize({"state": "Watching", "details": {"session": sid, "reply": rid, "open": True}}, "other", True)
+    msg = {"session": sid, "action": "reply", "reply": rid, "text": "x"}
+    require(action(encode(msg), s) == msg)
+    for change in ({"session": rid}, {"reply": sid}, {"text": ""}, {"action": "approve"}, {"text": "x" * 1025}):
+        require(action(encode({**msg, **change}), s) is None)
+    require(action(encode(msg), {**s, "state": "Needs attention"}) is None)
+    request = encode({"session": sid, "action": "open"})
+    require(action(request, s)["action"] == "open")
+    require(action(request, {**s, "state": "Stopped"}) is None)
+    s["details"].pop("reply")
+    require(action(encode(msg), s) is None)
+    print("PASS metadata normalization, privacy checks and session routing")
+
+
 def main():
+    if sys.argv[1:] == ["--self-test"]:
+        return self_test()
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("provider", choices=sorted(COUNTERS))
     parser.add_argument("folder", type=Path)
