@@ -32,6 +32,18 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
   private let box = NSView()
   var review: ((UUID) -> Void)?
   private var busy = false
+  private var queuedReply = false
+
+  // The bridge reserves a nonce while writing. A tick during that write
+  // must not discard the draft before a possible failure restores the nonce.
+  func matches(_ s: WatchSession) -> Bool {
+    let next = Destination(s, hub: hub)
+    if next == destination { return true }
+    return (busy || queuedReply) && destination.reply != nil && next.reply == nil &&
+      hub.canContact(s.id) && hub.agents.details[s.id]?.reply == destination.reply &&
+      next.id == destination.id && next.session == destination.session && next.turn == destination.turn &&
+      next.state == destination.state && next.exact == destination.exact
+  }
   override var isFlipped: Bool { true }
 
   init(_ s: WatchSession, destination: Destination, hub: OrbitWorkspace) {
@@ -81,14 +93,14 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
   private func validate() {
     let text = field.stringValue
     let tooLong = text.utf8.count > 1024
-    send.isEnabled = !busy && destination.reply != nil && !tooLong && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    send.isEnabled = !busy && !queuedReply && destination.reply != nil && !tooLong && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     send.toolTip = tooLong ? "Reply exceeds 1,024 bytes" : "Send reply"
   }
 
   private func performContact(reply: Bool) {
     guard !busy, window != nil, !isHiddenOrHasHiddenAncestor,
           let current = hub.data.sessions.first(where: { $0.id == destination.id && $0.finished == nil }),
-          Destination(current, hub: hub) == destination else { return }
+          matches(current) else { return }
     if !reply && !destination.exact { review?(current.id); return }
     guard hub.canContact(current.id) else { return }
     validate()
@@ -101,10 +113,11 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     Task { [weak self] in
       guard let self, window != nil, !isHiddenOrHasHiddenAncestor,
             let s = hub.data.sessions.first(where: { $0.id == current.id }),
-            Destination(s, hub: hub) == destination else { self?.restore(); return }
+            matches(s) else { self?.restore(); return }
       let queued = await hub.contact(current.id, text: text, nonce: reply ? destination.reply : nil)
       guard superview != nil else { return }
       if queued && reply {
+        queuedReply = true
         field.stringValue = ""
         box.isHidden = true
         note.stringValue = "Reply queued"

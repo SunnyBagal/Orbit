@@ -1,10 +1,14 @@
 import AppKit
+import MachO
 
 @main @MainActor
 struct AgentDashboardHostAppProbe {
   static func main() {
-    let guards = ProcessInfo.processInfo.environment["DYLD_INSERT_LIBRARIES"] ?? ""
-    guard guards.contains("orbit-probe-offscreen.dylib"), guards.contains("orbit-probe-mute.dylib") else { exit(1) }
+    let loaded = (0..<_dyld_image_count()).compactMap { i -> String? in
+      guard let path = _dyld_get_image_name(i) else { return nil }
+      return URL(fileURLWithPath: String(cString: path)).lastPathComponent
+    }
+    guard loaded.contains("orbit-probe-offscreen.dylib"), loaded.contains("orbit-probe-mute.dylib") else { exit(1) }
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     let hub = OrbitWorkspace(), now = Date()
@@ -66,9 +70,11 @@ struct AgentDashboardHostAppProbe {
     footer.field.stringValue = "Synthetic draft"
     page.tick()
     precondition(sessions.composer === footer && footer.field.stringValue == "Synthetic draft")
+    press(page.tabs[2])
     hub.agents.record(watch, AgentDetails(turnStarted: 123), at: now)
     page.tick()
     precondition(sessions.composer !== footer && footer.field.stringValue.isEmpty && footer.send.run == nil)
+    press(page.tabs[1])
     let steps = (1...12).map { "Step \($0)" }
     hub.agents.record(watch, AgentDetails(plan: steps, completed: 0), at: now)
     page.tick()

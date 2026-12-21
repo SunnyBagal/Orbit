@@ -91,7 +91,7 @@ final class AgentDashboardSessions: NSScrollView {
   func invalidateDraft() {
     guard let composer else { return }
     if let s = hub.data.sessions.first(where: { $0.id == selected }),
-       composer.destination == AgentDashboardComposer.Destination(s, hub: hub) { return }
+       composer.matches(s) { return }
     composer.discard()
     self.composer = nil
   }
@@ -150,7 +150,8 @@ final class AgentDashboardSessions: NSScrollView {
 
   private func inspect(_ s: WatchSession, _ d: AgentDetails?, title: String, rate: String?) {
     let now = Date(), tint = s.tint(light: false)
-    let status = s.state == .running && d != nil ? "Working" : s.shown
+    let working = s.state == .running && s.signalUnavailable != true && d != nil
+    let status = working ? "Working" : s.shown
     let subtitle = [s.agent, d?.project ?? s.app, d?.model].compactMap { $0 }.joined(separator: " · ")
     header.describe(title, subtitle + ", " + status)
     header.paint = { rect in
@@ -159,7 +160,6 @@ final class AgentDashboardSessions: NSScrollView {
       UsageInk.box(NSRect(x: rect.width - 89, y: 1, width: 89, height: 21), tint.withAlphaComponent(0.15), 11)
       NotchInk.text(status, 11, 550, tint, x: rect.width - 88, mid: 11, width: 87, align: .center)
     }
-    let working = s.state == .running && s.signalUnavailable != true && d != nil
     spinner.update(working)
     ribbon.update(working)
     let steps = d?.plan ?? []
@@ -175,7 +175,8 @@ final class AgentDashboardSessions: NSScrollView {
       plan.update(id: s.id, steps: steps, completed: d?.completed, working: working)
     }
     let turn = d?.turnStarted.map { start in
-      WatchSession.clock((s.finished ?? now).timeIntervalSince1970 - Double(start))
+      let duration = (s.finished ?? now).timeIntervalSince1970 - Double(start)
+      return s.state == .paused || duration < 0 ? "—" : WatchSession.clock(duration)
     } ?? "—"
     let elapsed = WatchSession.clock(s.elapsed(at: now))
     let tokens = Self.number(d?.tokens)
