@@ -264,7 +264,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     log.notice("\(message, privacy: .public)")
   }
   let workspaceNotch = WorkspaceNotch()
-  private var delivering = false
+  private var delivering = false {
+    didSet { if oldValue, !delivering { recheckBadges() } }
+  }
+  private var isRecheckingBadges = false
   /// The app the person came from, while Open in notch hands focus back to it.
   private var handoff: NSRunningApplication?
   var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
@@ -544,7 +547,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     capture.onSaved = { [weak self] in self?.saveSucceeded() }
     capture.onSaveFailed = { [weak self] failure in self?.indicator.problem = .notSaved(.copy, failure) }
     capture.onTick = { OrbitWorkspace.shared.pollDiscovery(idle: $0) }
-    capture.onResume = { OrbitWorkspace.shared.pollDiscovery(idle: false) }
+    capture.onResume = { [weak self] in
+      OrbitWorkspace.shared.pollDiscovery(idle: false)
+      self?.recheckBadges() // A timer's clock stopped with the screen.
+    }
     capture.onRegexTimeout = { [weak settings] in settings?.refreshRuleStatuses() }
     capture.onIgnoreNextSkipped = { [weak settings] in settings?.notifyCaptureStatus() }
     // A bench screenshot run (`-OrbitBenchNoCapture YES`) must never pick up a live copy.
@@ -689,7 +695,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       if self?.panelMode == .hover { self?.hover.pointerCrossedBoundary(at: point) }
     }
     historyMenu.onAction = { [weak self] id, action in self?.handleMenuAction(action, id: id) }
-    historyMenu.onTracking = { [weak self] tracking in self?.trackHistoryMenu(tracking) }
+    historyMenu.onTracking = { [weak self] tracking in
+      self?.trackHistoryMenu(tracking)
+      if !tracking { self?.recheckBadges() }
+    }
   }
 
   private func startRetentionCheck(_ arguments: [String]) {
@@ -847,6 +856,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       guard let self, workspaceNotch.active == .shelves, OrbitWorkspace.shared.data.current?.ids.isEmpty == true else { return nil }
       return workspaceNotch.surface?.frame
     }
+    drop.onMouseUp = { [weak self] in self?.recheckBadges() }
     drop.onDragActiveChange = { [weak self, weak drop] active in
       guard let self else { return }
       defer { refreshActivityIndicators() }
@@ -925,6 +935,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       }
     }
     workspaceNotch.rest.regionChanged = { [weak self] in self?.fitActivityTriggers() }
+    workspaceNotch.rest.asleep = { [weak self] in self?.capture?.isPaused == true }
+    shell.onClosed = { [weak self] in self?.recheckBadges() }
+    // The Library, a sheet, an alert or a floating shelf opened, closed or was covered.
+    for name in [NSWindow.willCloseNotification, NSWindow.didChangeOcclusionStateNotification] {
+      NotificationCenter.default.addObserver(self, selector: #selector(recheckBadges), name: name, object: nil)
+    }
     workspaceNotch.rest.blocked = { [weak self] in
       guard let self else { return true }
       return isTerminating || isOpen || isClosing || shell.isVisible || workspaceNotch.rail != nil ||
@@ -938,7 +954,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     hub.onTelemetry = { [weak self] in
       guard let self else { return }
       (workspaceNotch.page as? AgentDashboard)?.tick()
-      workspaceNotch.rest.telemetry()
+      workspaceNotch.rest.refresh()
     }
     hub.onChange = { [weak self] activity in
       guard let self else { return }
@@ -1129,6 +1145,18 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private func refreshActivityIndicators() {
     workspaceNotch.indicators(NSScreen.screens.filter { settings.hoverEnabled(hasNotch: $0.safeAreaInsets.top > 0) })
     fitActivityTriggers()
+  }
+
+  /// Something that hides the closed notch's badges may have ended. Looks again once the event
+  /// that says so has settled; a burst looks once.
+  @objc private func recheckBadges() {
+    guard !isRecheckingBadges else { return }
+    isRecheckingBadges = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      isRecheckingBadges = false
+      if !isTerminating { workspaceNotch.rest.refresh() }
+    }
   }
 
   private func fitActivityTriggers() {
@@ -1661,6 +1689,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     searchSelectionAfterPinAction = nil
     search?.clearQuery()
     isClosing = false
+    recheckBadges()
   }
 
   private func releaseIdleMemory() {

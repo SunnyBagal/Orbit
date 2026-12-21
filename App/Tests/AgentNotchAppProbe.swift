@@ -140,6 +140,83 @@ enum AgentNotchAppProbe {
     hub.stopDiscovery()
     quiet.tick()
     precondition(!quiet.empty.isHidden && quiet.sessions.isHidden)
-    print("PASS Detected agents in the notch, on Watch and at rest")
+    verifyClock(hub, agents: AgentSnapshot(sessions: [known, lost]))
+    print("PASS Detected agents in the notch, on Watch and at rest, and the resting clock")
+  }
+
+  private final class Clock {
+    var time = Date()
+    var ticks: [TimeInterval] = []
+    var blocked = false
+    var asleep = false
+  }
+
+  /// At rest only a timer someone started keeps a clock, and only while its seconds show.
+  /// Time is virtual: each tick moves it on, so nothing here waits for a real second.
+  private static func verifyClock(_ hub: OrbitWorkspace, agents: AgentSnapshot) {
+    let clock = Clock()
+    let rest = AgentDashboardRest(hub: hub, now: { clock.time }, sleep: { delay in
+      clock.ticks.append(delay)
+      if clock.ticks.count > 50 { try await Task.sleep(for: .seconds(60)) }
+      clock.time += delay
+      await Task.yield()
+      try Task.checkCancellation()
+    })
+    rest.blocked = { clock.blocked }
+    rest.asleep = { clock.asleep }
+    hub.onChange = { _ in rest.refresh() }
+    hub.onTelemetry = { rest.refresh() }
+    defer { hub.onChange = nil; hub.onTelemetry = nil; rest.configure([]) }
+    /// The ticks that follow `change`: about 50, or fewer once they stop for a fifth of a second.
+    func ticks(_ change: () -> Void) -> [TimeInterval] {
+      clock.ticks.removeAll()
+      change()
+      var seen = 0, quiet = Date()
+      while clock.ticks.count < 50, Date().timeIntervalSince(quiet) < 0.2 {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        if clock.ticks.count != seen { seen = clock.ticks.count; quiet = Date() }
+      }
+      return clock.ticks
+    }
+    rest.configure([NotchGeometry(screenFrame: NSRect(x: -30000, y: -30000, width: 1440, height: 900),
+                                  menuBarHeight: 32, notchWidth: 200, panelSize: NSSize(width: 440, height: 473))])
+
+    // Detected agents alone: badges, and no repeating tick.
+    precondition(ticks { hub.applyDiscovery(agents, at: clock.time) }.isEmpty)
+    precondition(rest.current?.names == ["Claude", "Codex"])
+    // Something covers the notch, then leaves without an event. The next sweep brings the badges back.
+    clock.blocked = true
+    precondition(ticks { rest.refresh() }.isEmpty && rest.current == nil)
+    clock.blocked = false
+    precondition(ticks { hub.applyDiscovery(agents, at: clock.time) }.isEmpty && rest.current?.count == 2)
+
+    // A result waiting behind an open panel keeps a clock until it is too old to show.
+    var done = WatchSession(app: "Editor", bundle: "example.editor", agent: "Claude", started: clock.time, resumed: clock.time)
+    done.change(to: .success, at: clock.time)
+    clock.blocked = true
+    let waiting = ticks { rest.enqueue(done) }
+    precondition((12...14).contains(waiting.count) && waiting.allSatisfy { $0 == 1 })
+    clock.blocked = false
+
+    // A started timer ticks each second while its seconds show.
+    let timer = WatchSession(app: "Timer", bundle: "example.timer", agent: nil, started: clock.time, resumed: clock.time)
+    let running = ticks { hub.insertManual(timer) }
+    precondition(running.count >= 50 && running.allSatisfy { $0 == 1 })
+    precondition(rest.current?.timer?.hasPrefix("00:") == true && rest.current?.timer != "00:00")
+    clock.blocked = true
+    precondition(ticks { rest.refresh() }.isEmpty)
+    clock.blocked = false
+    clock.asleep = true
+    precondition(ticks { rest.refresh() }.isEmpty)
+    clock.asleep = false
+    precondition(ticks { rest.refresh() }.count >= 50)
+    // From one hour it shows minutes, so it wakes once a minute.
+    clock.time = timer.started.addingTimeInterval(3_610)
+    let hour = ticks { rest.refresh() }
+    precondition(hour.count >= 50 && abs(hour[0] - 50.5) < 0.01 && hour.dropFirst().allSatisfy { abs($0 - 60) < 0.01 })
+    // A percentage changes only with a report.
+    precondition(ticks { hub.update(activity: true) { $0.sessions[0].percent = 40 } }.isEmpty && rest.current?.timer == "40%")
+    precondition(ticks { hub.update(activity: true) { $0.sessions.removeAll { $0.id == timer.id } } }.isEmpty)
+    precondition(rest.current?.timer == nil && rest.current?.count == 2)
   }
 }

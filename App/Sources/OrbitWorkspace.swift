@@ -251,7 +251,10 @@ final class OrbitWorkspace {
     // Only automatic history is bounded here. Live sessions never evict timers.
     let recent = ended.sorted { $0.finished! > $1.finished! }.prefix(100)
     for row in recent { next[row.id] = automatic[row.id] }
-    guard didEnd || next != automatic || snapshot.presence != agentPresence else { return }
+    guard didEnd || next != automatic || snapshot.presence != agentPresence else {
+      onTelemetry?() // Same agents, but the closed notch may have been blocked since.
+      return
+    }
     data.sessions.removeAll { automatic[$0.id] != nil }
     data.sessions += rows
     data.sessions += recent

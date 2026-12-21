@@ -78,8 +78,18 @@ final class AgentDashboardRest {
   private var showingSince: Date?
   private var retracting = false
   var blocked: () -> Bool = { false }
+  /// The screen is locked or asleep, so no clock shows.
+  var asleep: () -> Bool = { false }
+  private let now: () -> Date
+  private let sleep: @MainActor (TimeInterval) async throws -> Void
 
-  init(hub: OrbitWorkspace) { self.hub = hub }
+  /// Only probes pass `now` and `sleep`, to count the ticks.
+  init(hub: OrbitWorkspace, now: @escaping () -> Date = { Date() },
+       sleep: @escaping @MainActor (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
+    self.hub = hub
+    self.now = now
+    self.sleep = sleep
+  }
 
   static func region(_ notch: NSRect, chips: Chips?) -> NSRect {
     guard let chips else { return notch }
@@ -88,8 +98,7 @@ final class AgentDashboardRest {
     return rect
   }
 
-  func configure(_ screens: [NSScreen]) {
-    let next = screens.map { NotchGeometry(screen: $0) }
+  func configure(_ next: [NotchGeometry]) {
     if next.map(\.notchRect) != targets.map(\.notchRect) || next.map(\.screenFrame) != targets.map(\.screenFrame) {
       clear()
       dismissCards()
@@ -131,29 +140,33 @@ final class AgentDashboardRest {
     retracting = false
   }
 
-  func telemetry() {
-    if !targets.isEmpty { update(now: Date()) }
-  }
-
-  private func refresh() {
+  /// Call after anything that can change the badges or what hides them. At rest nothing repeats.
+  func refresh() {
     clock?.cancel()
     clock = nil
     guard !targets.isEmpty else { return }
-    update(now: Date())
-    guard needsClock else { return }
-    clock = Task { [weak self] in
-      while !Task.isCancelled {
-        let delay = self?.showingSince == nil ? 1000 : 50
-        try? await Task.sleep(for: .milliseconds(delay))
+    update(now: now())
+    guard let first = nextTick else { return }
+    clock = Task { [weak self, sleep] in
+      var delay = first
+      while true {
+        do { try await sleep(delay) } catch { return }
         guard let self, !Task.isCancelled else { return }
-        update(now: Date())
-        if !needsClock { return }
+        update(now: now())
+        guard let next = nextTick else { return }
+        delay = next
       }
     }
   }
 
-  private var needsClock: Bool {
-    showingSince != nil || pending != nil || hub.data.featured?.state == .running
+  /// Seconds until the closed notch changes by itself. Nil when only an event can change it.
+  private var nextTick: TimeInterval? {
+    if showingSince != nil { return 0.05 }
+    if pending != nil { return 1 }
+    guard current?.timer != nil, !asleep(), let first = hub.data.featured, first.percent == nil else { return nil }
+    // From one hour the timer shows minutes, not seconds. Wake just after each one changes.
+    let elapsed = first.elapsed(at: now())
+    return elapsed < 3600 ? 1 : 60.5 - elapsed.truncatingRemainder(dividingBy: 60)
   }
 
   private func update(now: Date) {
