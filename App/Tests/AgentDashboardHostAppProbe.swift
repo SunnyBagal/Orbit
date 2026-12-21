@@ -46,6 +46,17 @@ struct AgentDashboardHostAppProbe {
     hub.agents.record(watch, AgentDetails(turnStarted: 123), at: now)
     page.tick()
     precondition(sessions.composer !== footer && footer.field.stringValue.isEmpty && footer.send.run == nil)
+    let steps = (1...12).map { "Step \($0)" }
+    hub.agents.record(watch, AgentDetails(plan: steps, completed: 0), at: now)
+    page.tick()
+    press(sessions.toggle)
+    for count in [1, 2, 11, 12] {
+      hub.agents.record(watch, AgentDetails(plan: steps, completed: count), at: now)
+      page.tick()
+      precondition(!sessions.plan.isHidden && sessions.stats.isHidden && sessions.plan.completed == count)
+    }
+    press(sessions.toggle)
+    precondition(sessions.plan.isHidden && !sessions.stats.isHidden)
     var second = watch
     second.id = UUID()
     hub.update { $0.sessions.insert(second, at: 0) }
