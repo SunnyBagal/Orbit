@@ -938,16 +938,21 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     workspaceNotch.navigate = { [weak self] in self?.route($0, from: $1) }
     workspaceNotch.paste = { [weak self] id in
       guard let self else { return }
-      self.dismissWorkspace()
-      self.paste(id, mode: .normal, activation: self.perfSignposts.beginPaste(), destination: self.snapshotDestination(for: .normal))
+      let mode = defaultPasteMode, destination = snapshotDestination(for: mode)
+      dismissWorkspace()
+      paste(id, mode: mode, activation: perfSignposts.beginPaste(), destination: destination)
     }
+  }
+
+  private var defaultPasteMode: WriteMode {
+    Paster.writeMode(flags: [], plainTextByDefault: settings.values.plainTextDefault)
   }
 
   private func deliverNext(paste: Bool) {
     let hub = OrbitWorkspace.shared
     guard !isTerminating, !delivering, let first = hub.data.queue.first, let store else { NSSound.beep(); return }
     delivering = true
-    let mode: WriteMode = paste ? .normal : .copyOnly
+    let mode: WriteMode = paste ? defaultPasteMode : .copyOnly
     if paste, NSApp.isActive, libraryWindow.activeWindow?.isKeyWindow == true {
       guard let target = presence.previousApp, !target.isTerminated, presence.openWindowCount == 1 else {
         queueReturnFailed()
@@ -1354,7 +1359,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       let activation = pinsSnapshot?.slots.item(at: number) != nil ? perfSignposts.beginPaste() : nil
       switch Self.resolveQuickSlot(number, snapshot: pinsSnapshot, store: store) {
       case .paste(let id):
-        let mode: WriteMode = settings.values.plainTextDefault ? .plainText : .normal
+        let mode = defaultPasteMode
         let destination = snapshotDestination(for: mode)
         paste(id, mode: mode, activation: activation ?? perfSignposts.beginPaste(), destination: destination)
       case .beep:
