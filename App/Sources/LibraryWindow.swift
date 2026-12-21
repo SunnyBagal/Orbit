@@ -6992,9 +6992,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     // Select All can finish or a refresh can prune marks while AppKit tracks this menu.
     // Never reinterpret its command as an action on a different set or the focused row.
+    // A refused command says so, as a checked command refused after it started does.
     let target: () -> LibraryViewModel? = { [weak model] in
-      guard let model, let key, model.viewToken == token, model.currentViewKey == key,
-            model.marks.marks == marks else { return nil }
+      guard let model else { NSSound.beep(); return nil }
+      guard let key, model.viewToken == token, model.currentViewKey == key, model.marks.marks == marks else {
+        model.showBanner(OrbitLibraryViewController.selectionChanged, revealURL: nil, isError: true)
+        return nil
+      }
       return model
     }
     func command(_ title: String, _ action: @escaping () -> Void) -> NSMenuItem {
@@ -7026,7 +7030,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     return menu
   }
 
-  /// What the menu says when the checks changed before it opened.
+  /// What a checked command says when the checks or the view changed before it ran.
   static let selectionChanged = "Selection changed. Check the clips and try again."
 
   private func disabledMenuItem(_ title: String) -> NSMenuItem {
