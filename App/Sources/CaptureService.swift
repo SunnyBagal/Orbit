@@ -48,6 +48,13 @@ final class CaptureService {
   private var workspaceObservers: [NSObjectProtocol] = []
   private var distributedObservers: [NSObjectProtocol] = []
   private var lastChangeCount: Int
+  /// Called on the main thread at each timed poll, so other light work can share its wake.
+  /// True while the poll runs at its idle rate.
+  var onTick: ((_ idle: Bool) -> Void)?
+  /// Called on the main thread when polling resumes after a lock or sleep.
+  var onResume: (() -> Void)?
+  /// The screen is locked or asleep, or another user's session is in front.
+  var isPaused: Bool { scheduler.isPaused }
   /// Called on the main thread after an item was stored, merged, or touched.
   var onChange: (() -> Void)?
   /// Called on the main thread when a copy was saved (stored or merged).
@@ -218,6 +225,7 @@ final class CaptureService {
       schedule = action.schedule
     }
     apply(PollScheduler.Action(pollNow: pollNow, schedule: schedule))
+    if pollNow { onResume?() }
   }
 
   private func removeObservers() {
@@ -241,6 +249,8 @@ final class CaptureService {
         MainActor.assumeIsolated {
           guard let self else { return }
           self.apply(self.scheduler.tick())
+          guard !self.isPaused else { return }
+          self.onTick?(self.scheduler.currentInterval == self.scheduler.config.idleInterval)
         }
       }
       timer.tolerance = spec.tolerance
