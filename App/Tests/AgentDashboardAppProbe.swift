@@ -35,38 +35,19 @@ enum AgentDashboardAppProbe {
     let s = WatchSession(app: "Fixture", bundle: "example.fixture", agent: "Codex", started: now, resumed: now)
     var ledger = AgentLedger()
     ledger.record(s, details, at: now)
-    ledger.record(s, details, at: now)
-    var missing = AgentLedger()
-    missing.record(s, partial?.details, at: now)
-    precondition(missing.chart([s], span: .month, now: now).series.isEmpty)
-    precondition(missing.costChart([s], span: .week, now: now).series.isEmpty)
-    var zero = details
-    zero.input = 0
-    zero.output = 0
-    missing.record(s, zero, at: now)
-    let measured = missing.chart([s], span: .month, now: now)
-    precondition(measured.series.count == 1 && measured.total == 0)
-    let next = try read(#"{"state":"Watching","details":{"input":120,"output":90}}"#)
-    ledger.record(s, next?.details, at: now)
-    for span in AgentSpan.allCases {
-      let chart = ledger.chart([s], span: span, now: now)
-      precondition(chart.total == 210 && chart.bars.reduce(0, +) == 210)
-    }
-    var other = s
-    other.id = UUID()
-    ledger.record(other, details, at: now)
-    let combined = ledger.chart([s, other, s], span: .month, now: now)
-    precondition(combined.series.count == 1 && combined.total == 410)
-    ledger.record(s, details, at: now)
-    precondition(ledger.chart([s], span: .week, now: now).total == 210)
-    precondition(ledger.costChart([s, s], span: .month, now: now).total == 1_250_000)
-    let later = Calendar.current.date(byAdding: .day, value: 7, to: now)!
-    let laterWeek = ledger.chart([s], span: .week, now: later)
-    precondition(laterWeek.series.isEmpty && laterWeek.hasPrevious && laterWeek.previous == 210)
+    precondition(ledger.details[s.id]?.tokens == 200 && ledger.updated[s.id] == now)
+    ledger.record(s, partial?.details, at: now)
+    precondition(ledger.details[s.id]?.tokens == nil && ledger.details[s.id]?.remaining == 0)
     ledger.record(s, nil, at: now)
     precondition(ledger.details[s.id] == nil)
+    ledger.record(s, details, at: now)
     ledger.keep([])
-    precondition(ledger.chart([s], span: .week, now: now).total == 0)
+    precondition(ledger.details.isEmpty && ledger.updated.isEmpty)
+    // A percentage belongs to its own window only.
+    let stamp = Int(now.timeIntervalSince1970)
+    let quota = AgentDetails(remaining: 60, periodStarted: stamp - 10, resets: stamp + 10)
+    precondition(quota.remaining(at: now) == 60)
+    precondition(quota.remaining(at: now + 10) == nil && quota.remaining(at: now - 11) == nil)
 
     let hub = OrbitWorkspace.shared
     let original = hub.data
@@ -85,7 +66,7 @@ enum AgentDashboardAppProbe {
     precondition(!String(decoding: payload, as: UTF8.self).contains("Synthetic task"))
     hub.update(activity: true) { $0.sessions = [] }
     precondition(hub.agents.details.isEmpty && hub.agents.updated.isEmpty)
-    print("PASS Agent dashboard signals, accounting, read-only access and cleanup")
+    print("PASS Agent dashboard signals, reports, read-only access and cleanup")
     #else
     throw CocoaError(.userCancelled)
     #endif
