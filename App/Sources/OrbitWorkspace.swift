@@ -167,14 +167,51 @@ final class OrbitWorkspace {
     }
   }
 
+  var showsRunningAgents: Bool {
+    get { defaults?.object(forKey: "OrbitShowRunningAgents") as? Bool ?? true }
+    set {
+      defaults?.set(newValue, forKey: "OrbitShowRunningAgents")
+      configureDiscovery()
+      onChange?(true)
+      onLibraryChange?(true)
+    }
+  }
+
+  var showsAgentProjects: Bool {
+    get { defaults?.object(forKey: "OrbitShowAgentProjects") as? Bool ?? true }
+    set {
+      defaults?.set(newValue, forKey: "OrbitShowAgentProjects")
+      if !newValue {
+        for id in automatic.keys { automatic[id]?.project = nil }
+      }
+      configureDiscovery()
+      onChange?(true)
+      onLibraryChange?(true)
+    }
+  }
+
   func startDiscovery(pageOpen: @escaping () -> Bool) {
     self.pageOpen = pageOpen
-    discovery.start(projects: true, pageOpen: pageOpen) { [weak self] in self?.applyDiscovery($0, at: Date()) }
+    configureDiscovery()
+  }
+
+  private func configureDiscovery() {
+    if !showsRunningAgents {
+      clearDiscovery()
+    } else if let pageOpen {
+      discovery.start(projects: showsAgentProjects, pageOpen: pageOpen) { [weak self] in
+        self?.applyDiscovery($0, at: Date())
+      }
+    }
   }
 
   func stopDiscovery() {
-    discovery.stop()
     pageOpen = nil
+    clearDiscovery()
+  }
+
+  private func clearDiscovery() {
+    discovery.stop()
     data.sessions.removeAll { automatic[$0.id] != nil }
     automatic.removeAll()
     agentPresence.removeAll()
@@ -183,6 +220,7 @@ final class OrbitWorkspace {
   /// Keep automatic metadata outside the Codable record and the telemetry
   /// ledger. Only a manual watch can open a channel or report an outcome.
   func applyDiscovery(_ snapshot: AgentSnapshot, at now: Date) {
+    guard showsRunningAgents else { return }
     var live: [AgentProcess.ID: UUID] = [:]
     var ended: [WatchSession] = []
     var didEnd = false

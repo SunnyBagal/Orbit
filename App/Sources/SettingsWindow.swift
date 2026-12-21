@@ -1040,6 +1040,16 @@ final class OrbitSettingsViewController: NSViewController {
         },
       ])
 
+      let workspace = OrbitWorkspace.shared
+      addCard(title: "Agents", subtitle: "Find supported agents running locally on this Mac", rows: [
+        makeToggleRow("Show running agents automatically", isOn: workspace.showsRunningAgents, width: innerW) { on in
+          workspace.showsRunningAgents = on
+        },
+        makeToggleRow("Show project folder names", isOn: workspace.showsAgentProjects, width: innerW) { on in
+          workspace.showsAgentProjects = on
+        },
+      ])
+
       var startupRows: [NSView] = [
         makeToggleRow("Launch at login", isOn: settings.values.launchAtLogin, width: innerW) { [weak self] on in
           self?.settings.setLaunchAtLogin(on)
