@@ -41,6 +41,23 @@ final class AgentDashboardHosts {
   }
 }
 
+/// What a detected session may say, in the same words on the compact list and the full page.
+struct AgentRowText {
+  let title: String
+  let source: String
+  let state: String
+  /// Only a running session whose app is known can be brought forward.
+  let host: AgentHost?
+
+  @MainActor init?(_ s: WatchSession, hub: OrbitWorkspace) {
+    guard let found = hub.automatic[s.id] else { return nil }
+    title = found.project ?? found.agent
+    source = found.project == nil ? s.app : found.agent + " · " + s.app
+    state = s.finished == nil ? "Running" : "Ended"
+    host = s.finished == nil ? found.host : nil
+  }
+}
+
 extension WatchSession {
   /// A completed turn is still a live process. Never infer success from exit.
   func dashboardStatus(_ details: AgentDetails?) -> String {
