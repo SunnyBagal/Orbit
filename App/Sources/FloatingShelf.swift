@@ -10,6 +10,8 @@ final class FloatingShelf: NSObject {
   private let thumbs = ClipThumbs()
   var copy: ((ItemID) -> Void)?
   var drop: ((Shelf, LivePasteboardSnapshot) -> Bool)?
+  /// Opens the Library on this shelf's own clips. Unset, Open shows the Collections page.
+  var open: ((UUID) -> Void)?
   static let size = NSSize(width: 246, height: 215)
   var probeCards: [UUID: NSPanel] { cards }
 
@@ -32,6 +34,7 @@ final class FloatingShelf: NSObject {
       window.appearance = NSAppearance(named: .darkAqua)
       window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
       window.title = shelf.label
+      if LibraryWindow.benchOffscreen { window.alphaValue = 0; window.ignoresMouseEvents = true; window.hasShadow = false } // never seen
       let screen = NSScreen.screens.first { $0.frame.contains(point) } ?? NSScreen.main
       if let area = screen?.visibleFrame.insetBy(dx: 6, dy: 6) {
         // Each new card steps aside from the last, so none hides another.
@@ -62,7 +65,10 @@ final class FloatingShelf: NSObject {
     if window.contentView !== surface { window.contentView = surface }
     surface.receive = { [weak self] snapshot in self?.drop?(shelf, snapshot) ?? false }
     surface.take = { ids in OrbitWorkspace.shared.update { record in for id in ids { record.add(id, to: shelf.id) } } }
-    surface.show(shelf, thumbs: thumbs, store: store, copy: { [weak self] in self?.copy?($0) }, close: { [weak self] in self?.close(shelf.id) })
+    surface.show(shelf, thumbs: thumbs, store: store, copy: { [weak self] in self?.copy?($0) }, close: { [weak self] in self?.close(shelf.id) },
+                 open: { [weak self] in
+                   if let open = self?.open { open(shelf.id) } else { OrbitWorkspace.shared.open?(.shelves) }
+                 })
   }
 }
 
@@ -116,15 +122,15 @@ private final class FloatingCard: NSView {
     ring.stroke = over ? .study(0x85CAFF) : nil
   }
 
-  func show(_ shelf: Shelf, thumbs: ClipThumbs, store: ClipStore, copy: @escaping (ItemID) -> Void, close: @escaping () -> Void) {
+  func show(_ shelf: Shelf, thumbs: ClipThumbs, store: ClipStore, copy: @escaping (ItemID) -> Void, close: @escaping () -> Void,
+            open openInLibrary: @escaping () -> Void) {
     tint = (shelf.tint ?? .blue).dot
     paint()
     setAccessibilityLabel("Floating shelf " + shelf.name)
     let ids = Array(shelf.asGrid == true ? shelf.ids.suffix(40).reversed() : shelf.ids.suffix(3))
     let open: () -> Void = {
-      let hub = OrbitWorkspace.shared
-      hub.update { $0.selected = shelf.id }
-      hub.open?(.shelves)
+      OrbitWorkspace.shared.update { $0.selected = shelf.id }
+      openInLibrary()
     }
     func build(_ items: [ItemSummary]) {
       face.subviews.forEach { $0.removeFromSuperview() }
