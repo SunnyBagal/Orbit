@@ -96,6 +96,7 @@ enum AgentDiscoveryAppProbe {
     hub.applyDiscovery(replacement, at: now)
     precondition(hub.automatic.count == 2)
     hub.showsAgentProjects = false
+    hub.applyDiscovery(replacement, at: now) // A stale result must not restore the name.
     precondition(!hub.showsAgentProjects && hub.automatic.values.allSatisfy { $0.project == nil })
     hub.showsRunningAgents = false
     hub.applyDiscovery(result, at: now)
