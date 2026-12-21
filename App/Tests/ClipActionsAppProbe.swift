@@ -335,6 +335,37 @@ enum ClipActionsAppProbe {
     try require(calendar.subviews.isEmpty, "A hidden calendar reads events again")
     calendar.isHidden = false
     try require(all(calendar).count == shown, "The calendar did not come back")
+
+    // S1: global drag recognition used to dismiss the shelf, leaving only a painted invitation.
+    let orbit = OrbitApp(), notch = orbit.workspaceNotch
+    defer { withExtendedLifetime(orbit) {} }
+    let geometry = NotchGeometry(screenFrame: NSRect(x: -5000, y: 0, width: 1440, height: 900),
+                                 menuBarHeight: 32, notchWidth: 200)
+    var sequence = 0
+    let drops = DropToNotchController(store: store, dragChangeCount: { sequence },
+      dragAdvertisedTypes: { [PasteboardTypes.plainText] },
+      screenForPoint: { _ in .init(geometry: geometry, hasPhysicalNotch: true) },
+      frontmostAppBundleID: { "com.example.synthetic" }, watchdogInterval: 0)
+    orbit.configureShelfDrops(drops)
+    let empty = Shelf(id: UUID(), group: "Test", name: "Empty")
+    hub.update { $0.shelves.append(empty); $0.selected = empty.id }
+    _ = notch.show(.shelves, in: geometry, store: store)
+    defer { drops.cancel(); notch.hide() }
+    sequence += 1
+    drops.handleDragMoved(at: NSPoint(x: -4500, y: 300))
+    guard let root = notch.surface?.contentView,
+          let tray = all(root).first(where: { $0.registeredDraggedTypes.contains(.fileURL) }) else {
+      throw Failure(description: "S1 empty shelf vanished or did not register for file drops")
+    }
+    let center = tray.convert(NSPoint(x: tray.bounds.midX, y: tray.bounds.midY), to: nil)
+    try require(root.hitTest(center) === tray && tray.registeredDraggedTypes.contains(ClipDrag.type),
+                "S1 tray is covered or ignores local clips")
+    drag.clearContents()
+    drag.setString("Synthetic shelf drop", forType: .string)
+    let info = DragStandIn(drag)
+    try require(tray.draggingEntered(info) == .copy && tray.performDragOperation(info), "S1 tray refused a drop")
+    try await wait("S1 saved drop on the displayed shelf") { hub.data.current?.id == empty.id && hub.data.current?.ids.count == 1 }
+    try require(hub.data.shelves[0].ids == [alpha.rawValue], "S1 drop changed another shelf")
   }
 }
 
