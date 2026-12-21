@@ -38,6 +38,14 @@ struct AgentDashboardHostAppProbe {
     press(page.tabs[1])
     let sessions = page.sessions
     let row = sessions.rows[watch.id]!
+    let footer = sessions.composer!
+    precondition(footer.open.title == "Open app" && !footer.send.isEnabled && footer.field.isHiddenOrHasHiddenAncestor)
+    footer.field.stringValue = "Synthetic draft"
+    page.tick()
+    precondition(sessions.composer === footer && footer.field.stringValue == "Synthetic draft")
+    hub.agents.record(watch, AgentDetails(turnStarted: 123), at: now)
+    page.tick()
+    precondition(sessions.composer !== footer && footer.field.stringValue.isEmpty && footer.send.run == nil)
     var second = watch
     second.id = UUID()
     hub.update { $0.sessions.insert(second, at: 0) }
@@ -51,7 +59,7 @@ struct AgentDashboardHostAppProbe {
     press(sessions.folder)
     precondition(!row.isHidden)
     press(row)
-    precondition(sessions.open.isHidden)
+    precondition(sessions.composer?.open.isHidden == true)
     print("Agent dashboard host checks passed")
   }
 }

@@ -361,6 +361,7 @@ final class WorkspaceNotch {
     shell.onBoundary = { [weak self] in self?.onBoundary?($0) }
     shell.open(in: g, hasNotch: notch, animated: animated)
     surface.reveal(in: g, hasNotch: notch, animated: animated, from: before)
+    surface.acceptsKeyboard = next is AgentDashboard
     surface.orderFrontRegardless()
     showRail(g)
     runClock()

@@ -13,7 +13,7 @@ final class AgentDashboardSessions: NSScrollView {
   let folder = NotchHit("Completed", run: {})
   let inspector = AgentUsageCanvas(), stats = AgentUsageCanvas()
   private let header = AgentUsageCanvas()
-  let open = StudyButton("Open app", look: .notch, palette: .night)
+  private(set) var composer: AgentDashboardComposer?
   var review: ((UUID) -> Void)?
 
   init(hub: OrbitWorkspace) {
@@ -35,11 +35,6 @@ final class AgentDashboardSessions: NSScrollView {
     inspector.layer?.cornerRadius = 16
     inspector.addSubview(header)
     inspector.addSubview(stats)
-    inspector.addSubview(open)
-    open.run = { [weak self] in
-      guard let self, let id = selected else { return }
-      review?(id)
-    }
     column.addSubview(folder)
     folder.run = { [weak self] in
       guard let self else { return }
@@ -75,6 +70,14 @@ final class AgentDashboardSessions: NSScrollView {
     value?.formatted(.number.notation(.compactName).precision(.significantDigits(1...3))) ?? "—"
   }
 
+  func invalidateDraft() {
+    guard let composer else { return }
+    if let s = hub.data.sessions.first(where: { $0.id == selected }),
+       composer.destination == AgentDashboardComposer.Destination(s, hub: hub) { return }
+    composer.discard()
+    self.composer = nil
+  }
+
   func update() {
     let sessions = hub.data.sessions.filter { $0.agent != nil }
     let ids = Set(sessions.map(\.id))
@@ -85,6 +88,7 @@ final class AgentDashboardSessions: NSScrollView {
       selected = sessions.first { $0.state == .attention }?.id ?? running.first ?? ended.first
       expanded = running.isEmpty
     } else if let selected, live.contains(selected), ended.contains(selected) { expanded = true }
+    invalidateDraft()
     live = running
     finished = ended
     folder.isHidden = ended.isEmpty
@@ -169,7 +173,12 @@ final class AgentDashboardSessions: NSScrollView {
       }
       NotchInk.text(activity, 11.5, 500, tint, x: 0, mid: 99, width: w)
     }
-    open.isHidden = s.finished != nil
+    if composer == nil {
+      let footer = AgentDashboardComposer(s, destination: .init(s, hub: hub), hub: hub)
+      footer.review = { [weak self] in self?.review?($0) }
+      inspector.addSubview(footer)
+      composer = footer
+    }
   }
 
   override func layout() {
@@ -196,6 +205,6 @@ final class AgentDashboardSessions: NSScrollView {
     let inner = inspector.frame.width - 28
     header.frame = NSRect(x: 14, y: 10, width: inner, height: 44)
     stats.frame = NSRect(x: 14, y: 55, width: inner, height: h - 130)
-    open.frame = NSRect(x: inner - 114, y: h - 42, width: 128, height: 30)
+    composer?.frame = NSRect(x: 14, y: h - 42, width: inner, height: 30)
   }
 }
