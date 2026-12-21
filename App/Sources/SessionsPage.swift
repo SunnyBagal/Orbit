@@ -197,7 +197,7 @@ final class SessionsPage: NSView {
     result.append(current?.id.uuidString ?? "")
     if agents {
       result.append(String(hub.showsRunningAgents))
-      result += hub.agentPresence.map { "\($0.host.id)/\($0.label)" }
+      result += hub.agentPresence.map { "\(String(describing: $0.host?.id))/\($0.label)" }
     }
     return result
   }
@@ -279,9 +279,14 @@ final class SessionsPage: NSView {
       if agents {
         for presence in hub.agentPresence {
           let row = SessionRow(agent: presence.agent, tint: palette.accent, title: presence.label,
-                               note: "Open app", status: "", palette: palette, style: .presence)
-          row.showHost(presence.host, icons: hosts)
-          row.run = { [weak self] in self?.hub.openHost(presence.host) }
+                               note: presence.host == nil ? "" : "Open app", status: "", palette: palette, style: .presence)
+          if let host = presence.host {
+            row.showHost(host, icons: hosts)
+            row.run = { [weak self] in self?.hub.openHost(host) }
+          } else {
+            row.isEnabled = false
+            row.setAccessibilityRole(.staticText)
+          }
           list.addSubview(row)
           backgroundRows.append(row)
         }
@@ -566,7 +571,7 @@ final class SessionRow: NSButton {
   func setTime(_ value: String) { if value != time { time = value; needsDisplay = true } }
 
   override func draw(_ dirtyRect: NSRect) {
-    if isChosen || hovering {
+    if isChosen || (isEnabled && hovering) {
       (isChosen ? palette.selected : palette.hover).setFill()
       let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 10, yRadius: 10)
       shape.fill()
@@ -592,7 +597,7 @@ final class SessionRow: NSButton {
     }
     let rightW: CGFloat = style == .app ? 150 : style == .presence ? 0 : hostIcons == nil ? 110 : 86
     let textW = w - x - rightW - 14, title = isChosen ? palette.accent : palette.ink
-    _ = text(name, 14, 560, title, x: x, mid: mid - 9.5, width: textW)
+    _ = text(name, 14, 560, title, x: x, mid: note.isEmpty ? mid : mid - 9.5, width: textW)
     let inset: CGFloat = hostIcons == nil ? 0 : 18
     hostIcons?.draw(bundle, fallback: .tiles, in: NSRect(x: x, y: mid + 3, width: 14, height: 14))
     _ = text(note, 12, 400, style == .presence ? palette.accent : palette.muted,

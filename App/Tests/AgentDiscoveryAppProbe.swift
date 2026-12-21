@@ -36,6 +36,26 @@ enum AgentDiscoveryAppProbe {
       precondition(detected.sessions.map(\.agent) == [provider] && detected.sessions[0].id.pid == 3)
       precondition(detected.presence.map(\.label) == [provider + " running in Editor"])
     }
+    // A spare and a detached worker look alike, even one shell removed.
+    let workers = [
+      node(2, 1, nil, "Editor"), node(3, 2, nil, "claude"),
+      node(4, 3, 21, "claude"), node(5, 3, nil, "sh"), node(6, 5, 22, "claude"),
+      node(7, 2, 23, "zsh"), node(8, 7, 23, "claude")
+    ]
+    let background = AgentSnapshot.Presence(agent: "Claude", host: nil)
+    let detached = AgentSnapshot.classify(workers, hosts: [:])
+    precondition(detached.sessions.map { $0.id.pid } == [8])
+    precondition(detached.presence == [background] && background.label == "Claude running in the background")
+    let owned = AgentSnapshot.classify(workers, hosts: [2: host])
+    precondition(owned.sessions.map { $0.id.pid } == [8] && owned.sessions[0].host == host)
+    precondition(owned.presence == [.init(agent: "Claude", host: host), background])
+    let mixed = AgentSnapshot.classify(workers + [node(9, 3, 24, "codex")], hosts: [:])
+    precondition(mixed.presence == [background, .init(agent: "Codex", host: nil)])
+    // Stop at the app even if an agent originally launched that app.
+    let boundary = AgentSnapshot.classify([node(10, 1, nil, "claude"), node(11, 10, nil, "Editor"),
+      node(12, 11, 25, "sh"), node(13, 12, 25, "codex")],
+      hosts: [11: AgentHost(id: .init(pid: 11, birth: 11), name: host.name, bundle: host.bundle)])
+    precondition(boundary.sessions.map { $0.id.pid } == [13] && boundary.presence.isEmpty)
     let result = AgentSnapshot.classify(tree, hosts: [2: host])
     precondition(result.sessions.map { $0.id.pid }.sorted() == [4, 9, 10, 11, 20, 22, 23, 24])
     precondition(result.sessions.first { $0.id.pid == 9 }?.host == host)
