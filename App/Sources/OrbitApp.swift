@@ -915,6 +915,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         if outcome.didWrite { self?.capture?.recordHandledChangeCount(NSPasteboard.general.changeCount) }
       }
     }
+    workspaceNotch.rest.regionChanged = { [weak self] in self?.fitActivityTriggers() }
     workspaceNotch.rest.blocked = { [weak self] in
       guard let self else { return true }
       return isTerminating || isOpen || isClosing || shell.isVisible || workspaceNotch.rail != nil ||
@@ -1113,8 +1114,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   }
 
   private func refreshActivityIndicators() {
-    let chips = AgentDashboardRest.Chips(.shared, now: Date())
     workspaceNotch.indicators(NSScreen.screens.filter { settings.hoverEnabled(hasNotch: $0.safeAreaInsets.top > 0) })
+    fitActivityTriggers()
+  }
+
+  private func fitActivityTriggers() {
+    let chips = workspaceNotch.rest.current
     for window in hoverWindows {
       guard let screen = window.screen else { continue }
       let rect = AgentDashboardRest.region(NotchGeometry(screen: screen).notchRect, chips: chips)
@@ -2007,7 +2012,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       guard let self else { return }
       if dropToNotch?.isDragActive == true { return }
       hover.pointerCrossedBoundary(at: point)
-      let target = AgentDashboardRest.region(geometry.notchRect, chips: .init(.shared, now: Date()))
+      let target = AgentDashboardRest.region(geometry.notchRect, chips: workspaceNotch.rest.current)
       guard entered, !isOpen, !workspaceNotch.isShowingTool, target.contains(point) else { return }
       hover.enterNotch(target) { [weak self] in
         guard let self, !isOpen, !workspaceNotch.isShowingTool, dropToNotch?.isDragActive != true else { return }

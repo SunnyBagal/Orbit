@@ -59,7 +59,14 @@ final class AgentDashboardRest {
   private let hub: OrbitWorkspace
   private var targets: [NotchGeometry] = []
   private var panels: [OrbitPanel] = []
-  private var current: Chips?
+  var regionChanged: (() -> Void)?
+  private(set) var current: Chips? {
+    didSet {
+      if (current == nil) != (oldValue == nil) || (current?.remaining == nil) != (oldValue?.remaining == nil) {
+        regionChanged?()
+      }
+    }
+  }
   private var clock: Task<Void, Never>?
   private var pending: AgentDashboardCompletion?
   private var cards: [OrbitPanel] = []
@@ -78,7 +85,7 @@ final class AgentDashboardRest {
 
   func configure(_ screens: [NSScreen]) {
     let next = screens.map { NotchGeometry(screen: $0) }
-    if next.map(\.notchRect) != targets.map(\.notchRect) {
+    if next.map(\.notchRect) != targets.map(\.notchRect) || next.map(\.screenFrame) != targets.map(\.screenFrame) {
       clear()
       dismissCards()
       targets = next

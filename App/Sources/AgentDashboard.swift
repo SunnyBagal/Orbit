@@ -58,7 +58,8 @@ final class AgentDashboard: NSView, NotchPage {
     func tool(_ symbol: String, _ label: String, _ run: @escaping () -> Void) {
       let b = NotchHit(label, paint: { rect, hot in
         UsageInk.box(rect, .white.withAlphaComponent(hot ? 0.23 : 0.12), rect.height / 2)
-        let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        let icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+          .withSymbolConfiguration(.init(paletteColors: [.white]))
         icon?.draw(in: rect.insetBy(dx: 6, dy: 6), from: .zero, operation: .sourceOver, fraction: 0.88, respectFlipped: true, hints: nil)
       }, run: run)
       b.toolTip = label
@@ -149,7 +150,7 @@ final class AgentDashboard: NSView, NotchPage {
     guideScroll.isHidden = !guide
     connect.isHidden = !guide
     if guide {
-      let headline = ["Follow your agents", "Connect a session", "Track token usage", "See remaining limits"][index]
+      let headline = ["No agents watched", "Connect a session", "Track token usage", "See remaining limits"][index]
       let line = "In Agents, choose New session, then a provider and app."
       let action = "Choose Watch Status File or Connect Interactive Session."
       empty.describe(headline, line + " " + action)
