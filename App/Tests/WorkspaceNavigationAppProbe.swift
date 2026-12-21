@@ -141,7 +141,7 @@ enum WorkspaceNavigationAppProbe {
         try visible(after.formatted(.dateTime.month(.wide).year()))
         try click("Today", in: notch.surface)
       case "Shelf": try visible("Inbox")
-      case "Agents": try visible("No agents watched")
+      case "Agents": try visible("No agents running")
       case "Watch":
         try visible("Fixture build")
         try click("Pause", in: notch.surface)
