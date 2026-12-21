@@ -117,6 +117,19 @@ def action(data, signal):
     return {"session": d["session"], "action": "reply", "reply": d["reply"], "text": text}
 
 
+def advance(previous, update, retired):
+    """A superseded prompt must never become actionable again."""
+    current = update["details"]
+    if previous:
+        old = previous["details"]
+        require(current["session"] == old["session"])
+        if old.get("reply") and old["reply"] != current.get("reply"):
+            require(len(retired) < 4096)
+            retired.add(old["reply"])
+    if current.get("reply") in retired:
+        current.pop("reply")
+
+
 def serve(folder, provider, endpoint):
     signal, pending, used = None, b"", set()
     with selectors.DefaultSelector() as events:
@@ -136,10 +149,8 @@ def serve(folder, provider, endpoint):
                         line, pending = pending.split(b"\n", 1)
                         require(len(line) <= 8192)
                         update = normalize(json.loads(line), provider, endpoint is not None)
-                        if signal and endpoint:
-                            require(update["details"]["session"] == signal["details"]["session"])
-                        if update["details"].get("reply") in used:
-                            update["details"].pop("reply")
+                        if endpoint:
+                            advance(signal, update, used)
                         publish(folder, update)
                         signal = update
                         if signal["state"] in FINAL:
@@ -188,7 +199,11 @@ def self_test():
     request = encode({"session": sid, "action": "open"})
     require(action(request, s)["action"] == "open")
     require(action(request, {**s, "state": "Stopped"}) is None)
-    s["details"].pop("reply")
+    retired = set()
+    cleared = {"state": "Needs attention", "details": {"session": sid}}
+    advance(s, cleared, retired)
+    advance(cleared, s, retired)
+    require("reply" not in s["details"])
     require(action(encode(msg), s) is None)
     print("PASS metadata normalization, privacy checks and session routing")
 

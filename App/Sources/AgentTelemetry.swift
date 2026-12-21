@@ -89,7 +89,7 @@ struct AgentLedger {
   private static func increment(_ total: Int, at date: Date, in c: inout Counts) {
     let cal = Calendar.current
     let delta = total - c.high
-    guard delta > 0 else { return }
+    guard delta >= 0 else { return }
     c.high = total
     func add(_ unit: Calendar.Component, _ maxCount: Int, to buckets: inout [Date: Int]) {
       guard let start = cal.dateInterval(of: unit, for: date)?.start else { return }
@@ -128,10 +128,14 @@ struct AgentLedger {
     for session in sessions {
       guard seen.insert(session.id).inserted, let name = session.agent, let c = source[session.id] else { continue }
       let buckets = span == .day ? c.hours : span == .year ? c.months : c.days
+      for (stamp, amount) in buckets where stamp >= previous && stamp < starts[0] {
+        chart.hasPrevious = true
+        chart.previous += amount
+      }
+      guard starts.contains(where: { buckets[$0] != nil }) else { continue }
       let index = chart.series.firstIndex { $0.name == name } ?? chart.series.count
       if index == chart.series.count { chart.series.append((name, Array(repeating: 0, count: span.count))) }
       for i in starts.indices { chart.series[index].values[i] += buckets[starts[i]] ?? 0 }
-      for (stamp, amount) in buckets where stamp >= previous && stamp < starts[0] { chart.hasPrevious = true; chart.previous += amount }
     }
     chart.series.sort { $0.values.reduce(0, +) > $1.values.reduce(0, +) }
     return chart
