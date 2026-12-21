@@ -31,6 +31,26 @@ final class WorkspaceNotch {
   enum Destination: Equatable {
     case home, clipboard, tool(WorkspaceTool)
 
+    static let all: [Destination] = [.home, .clipboard] + WorkspaceTool.allCases.map(Destination.tool)
+
+    /// The name kept between launches. Never rename or reuse one.
+    var saved: String {
+      switch self {
+      case .home: "workspace"
+      case .clipboard: "clipboard"
+      case .tool(.shelves): "shelf"
+      case .tool(.queue): "queue"
+      case .tool(.activity): "watch"
+      case .tool(.agents): "agents"
+      case .tool(.calendar): "calendar"
+      }
+    }
+
+    init?(saved: String?) {
+      guard let section = Self.all.first(where: { $0.saved == saved }) else { return nil }
+      self = section
+    }
+
     var name: String {
       switch self {
       case .home: "Workspace"
