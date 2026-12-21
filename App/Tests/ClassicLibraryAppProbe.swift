@@ -22,7 +22,7 @@ enum ClassicLibraryAppProbe {
     LibraryWindow.benchOffscreen = true
     do {
       try await run()
-      print("Classic Library: keys after a search passed.")
+      print("Classic Library: keys after a search, one checked copy passed.")
     } catch {
       print("Classic Library probe failed: \(error)")
       exit(1)
@@ -86,6 +86,23 @@ enum ClassicLibraryAppProbe {
     model.updateQuery("")
     try await wait("the whole history") { model.showsCurrentView && model.items.count == 15 }
     copied.removeAll()
+
+    // L15. One checked clip is read back before it is copied; a copy made meanwhile is newer and must stay.
+    // Planted bug: copyPicked takes the writer only for several clips, or ignores it for one.
+    func mark(_ ids: [ItemID]) throws {
+      model.resetMarks(); for id in ids { model.toggleMark(try item(id)) }
+      try require(model.marks.ids == ids, "Setup: checks \(model.marks.count) of \(ids.count)")
+    }
+    try mark([alpha])
+    model.copyPicked()
+    board.clearContents()
+    board.setString("newer, from another app", forType: .string)
+    try await Task.sleep(for: .milliseconds(400))
+    try require(copied.isEmpty && board.string(forType: .string) == "newer, from another app", "L15: one checked clip overwrote a newer copy")
+    model.copyPicked()
+    try await wait("one checked clip copied") { copied == [alpha] }
+    copied.removeAll()
+    model.resetMarks()
     _ = image
   }
 }

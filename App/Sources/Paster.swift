@@ -61,6 +61,7 @@ enum Paster {
   ///
   /// Call it when the person asks, and the returned writer once the texts have been read. Something
   /// copied in between, here or in another app, is newer and wins: nothing is written.
+  /// Given no text the writer writes nothing and answers `.superseded` only if something newer came first.
   static func textCopy(to pasteboard: NSPasteboard = .general) -> TextWriter {
     latestRequest += 1
     let request = latestRequest, changeCount = pasteboard.changeCount
