@@ -96,10 +96,13 @@ final class HoverInteraction {
     if let origin = switchOrigin {
       if contains(point, in: geometry) {
         endTransition()
+      } else if inRailGap(point, below: geometry) {
+        return
       } else if abs(point.x - origin.x) < 3 && abs(point.y - origin.y) < 3 {
         return
-      } else if let railRegion, point.y > origin.y && point.y < railRegion.minY &&
-                  point.x >= min(origin.x, railRegion.minX) && point.x <= max(origin.x, railRegion.maxX) {
+      } else if let railRegion, origin.y < railRegion.minY,
+                point.y >= origin.y - 10, point.y < railRegion.minY,
+                point.x >= min(origin.x, railRegion.minX) - 10, point.x <= max(origin.x, railRegion.maxX) + 10 {
         cancelTimer()
         return
       } else {
@@ -115,9 +118,7 @@ final class HoverInteraction {
         guard !interaction.contains(point, in: geometry) else { return }
         // No tracking view owns the air between windows. If the pointer
         // pauses there, observe its next motion so a lateral exit still closes.
-        if let rail = interaction.railRegion,
-           point.x >= rail.minX, point.x < rail.maxX,
-           point.y >= rail.maxY, point.y < geometry.shellRect.minY {
+        if interaction.inRailGap(point, below: geometry) {
           interaction.waitForPointerMovement()
           return
         }
@@ -125,6 +126,15 @@ final class HoverInteraction {
         interaction.onLeave()
       }
     }
+  }
+
+  // Diagonals can start anywhere along the body's lower edge. Only bridge the short
+  // vertical gap, and keep monitoring there because no window reports its exits.
+  private func inRailGap(_ point: NSPoint, below geometry: NotchGeometry) -> Bool {
+    guard let rail = railRegion else { return false }
+    let body = geometry.shellRect
+    return point.y >= rail.maxY && point.y < body.minY &&
+      point.x >= min(body.minX, rail.minX) && point.x < max(body.maxX, rail.maxX)
   }
 
   private func contains(_ point: NSPoint, in geometry: NotchGeometry) -> Bool {
