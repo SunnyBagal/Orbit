@@ -22,7 +22,7 @@ enum ClassicLibraryAppProbe {
     LibraryWindow.benchOffscreen = true
     do {
       try await run()
-      print("Classic Library: keys after a search, one checked copy, export, add to shelf, floating Open, Paper's appearance button, search on reopen passed.")
+      print("Classic Library: keys after a search, one checked copy, export, add to shelf, floating Open, Paper's appearance button, search on reopen, shelves in the details passed.")
     } catch {
       print("Classic Library probe failed: \(error)")
       exit(1)
@@ -221,5 +221,21 @@ enum ClassicLibraryAppProbe {
     model.selectScope(.all)
     try await wait("Clipboard from the sidebar") { model.activeSection == .library && model.showsCurrentView && !model.isLoadingPage }
     try require(model.query.isEmpty && searchField()?.stringValue == "", "L6: the sidebar's Clipboard carried the shelf's search into history")
+
+    // L11. The details' Shelves row follows an add while the clip stays shown. Planted bug:
+    // workspaceChanged refreshes only the inspector tools, so the row still says None.
+    guard let loose = model.items.first(where: { item in !hub.data.shelves.contains { $0.ids.contains(item.id.rawValue) } }) else {
+      throw Failure(description: "Setup: every loaded clip is on a shelf")
+    }
+    model.selectItem(loose)
+    func shelvesRow() -> String? { page.probeDetailRows.first { $0.label == "Shelves" }?.value }
+    try await wait("the clip's details") { model.selectedID == loose.id && page.probeDetailRows.count > 1 }
+    if shelvesRow() == nil, let more = views(page.view).compactMap({ $0 as? StudyButton }).first(where: { $0.title == "Show More" }) {
+      _ = more.sendAction(more.action, to: more.target)
+    }
+    try await wait("the Shelves row") { shelvesRow() == "None" }
+    model.addPicked(to: shelf.id)
+    try require(hub.data.shelves.first { $0.id == shelf.id }?.ids.contains(loose.id.rawValue) == true, "Setup: the add did not happen")
+    try require(shelvesRow() == shelf.name, "L11: the details say \(shelvesRow() ?? "nothing") after a successful add")
   }
 }
