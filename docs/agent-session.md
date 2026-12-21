@@ -1,12 +1,12 @@
 # Agent sessions in Orbit
 
-Start a supported agent in a local terminal or editor. Open **Library → Agents** to see it. **Open app** brings the owning app forward when Orbit can identify it. Elapsed time starts at process launch and includes idle time. **Ended** means Orbit last saw the agent stop appearing as a terminal session. Only an explicit report can establish an outcome.
+Start a supported agent in a terminal and it shows up by itself, with nothing to set up. While one runs, the closed notch shows its badge and how many run. Open **Agents** in the notch or **Library → Agents** for the list. Each session shows its agent, the app it runs in, its folder, the elapsed time, and Running or Ended. **Open app** brings the owning app forward when Orbit can identify it. Elapsed time starts at process launch and includes idle time. A badge does not mean the agent is working or waiting for you. Orbit cannot pause or stop a session it detected. **Ended** means Orbit last saw the agent stop appearing as a terminal session. Only an explicit report can establish an outcome.
 
 In **Settings → General → Agents**, both switches start on. Turn off **Show project folder names** to skip working directory lookups and clear the names already displayed. Turn off **Show running agents automatically** to stop discovery and clear its rows. Manual timers and connected watches remain.
 
 ## What Orbit can detect
 
-Orbit matches exact local program names for Claude, Codex, Gemini, Cursor, Copilot, OpenCode, Antigravity, Rex, Grok, Aider, Amp and Goose. A matching process with a controlling terminal appears once unless another agent is its ancestor on that terminal. Separate tmux panes can have different terminals. If Orbit encounters an agent without a terminal before it reaches the owning app, it groups that agent’s terminal workers by provider as background activity. Spare workers and detached agents look alike, so the group has no timer, session count or Open app action. Without a terminal, Orbit groups matching processes by agent and owning app, outside session counts. Without either a terminal or an owner, nothing appears.
+Orbit matches exact local program names for Claude, Codex, Gemini, Cursor, Copilot, OpenCode, Antigravity, Rex, Grok, Aider, Amp and Goose. A matching process with a controlling terminal appears once unless another agent is its ancestor on that terminal. Separate tmux panes can have different terminals. If Orbit encounters an agent without a terminal before it reaches the owning app, it groups that agent’s terminal workers by provider as background activity. Spare workers and detached agents look alike, so the group has no timer, session count or Open app action. In the notch, every background group is one plain line. Without a terminal, Orbit groups matching processes by agent and owning app, outside session counts. Without either a terminal or an owner, nothing appears.
 
 A helper with its own terminal or an unrelated program with the same name can look like a session. A nested session sharing its parent’s terminal can be missed. A detached tmux server or lost parent can leave the host unknown. Generic interpreters, embedded extensions, remote SSH or cloud sessions, and programs that start and exit between scans may be invisible. A working folder can change and need not be the project root.
 
@@ -20,7 +20,7 @@ Missing data stays unavailable. A host app can be brought forward even if it can
 
 ## Read-only status
 
-Existing small status files and the [event hook](orbit-workspace.md#local-agent-events) still work. An integration may replace the file atomically with a complete snapshot. An example using synthetic labels follows.
+Existing small status files and the [event hook](orbit-workspace.md#local-agent-events) still work. The full Agents page in the notch shows what the file reports. Orbit keeps no usage history and has no usage or limits page. An integration may replace the file atomically with a complete snapshot. An example using synthetic labels follows.
 
 ```json
 {
@@ -47,14 +47,8 @@ Only `state` is required. Allowed values are `Watching`, `Needs attention`, `Sto
 
 - Write at most 4 KiB to a regular file. Orbit observes changes and may coalesce rapid updates. Send cumulative values and the entire current plan. Omitted fields remove previous details.
 - `title`, `project`, `model`, `action`, `summary` and `period` are short display labels. Each has a 160-character limit. Only supply display-safe metadata, never prompts, replies, private paths, credentials, command arguments or transcripts. `plan` contains up to 24 labels, with `completed` denoting the length of its finished prefix.
-- `turnStarted`, `periodStarted` and `resets` are Unix seconds. `period` describes the provider quota window. `remaining` is the provider's actual percentage left. Send a start and a later reset time when available. A projected pace is an estimate. The helper never resets a quota.
-- `input` and `output` are cumulative token counts for this watch. Both are needed for a total. `cache` is shown separately. `context` is the capacity, `contextUsed` the current occupancy, and `rate` a reported tokens-per-second value. `estimatedCostUSD` is a cumulative provider estimate in US dollars. Omit unknown values, including cost. Orbit has no fallback price list.
-
-## What the charts measure
-
-The ledger lives in memory. It attributes the first observed total to the time it was first seen. Later it counts only increases above that watch's highest total, independently for tokens and estimated cost. A counter reset needs a new watch. Duplicate snapshots contribute nothing. Two separately created watches count separately. This is observed usage, not an account statement or a reconstruction of activity before connecting.
-
-The day, week, month and year views use 24 hours, 7 days, 30 days and 12 calendar months respectively, including the current bucket. A prior period is available only where observations exist. Each metric retains at most 48 hourly, 60 daily and 24 monthly buckets per watch. Clearing a finished entry removes its samples. Relaunch clears telemetry while preserving the existing basic watch record. Orbit never adds rich metadata, client paths or messages to that record.
+- `turnStarted`, `periodStarted` and `resets` are Unix seconds. `period` describes the provider quota window. `remaining` is the provider's actual percentage left. Send a start and a later reset time when available. While `remaining` is current, it appears beside the closed notch if that watch is the first one running. Orbit drops it once `resets` has passed.
+- `input` and `output` are cumulative token counts for this watch. Both are needed for a total. `cache` is shown separately. `context` is the capacity, `contextUsed` the current occupancy, and `rate` a reported tokens-per-second value. `estimatedCostUSD` is accepted, so older files stay valid, but not shown. Omit unknown values.
 
 ## Local adapters
 

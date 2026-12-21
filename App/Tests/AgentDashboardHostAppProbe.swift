@@ -29,7 +29,7 @@ struct AgentDashboardHostAppProbe {
     page.refresh()
     page.layoutSubtreeIfNeeded()
     precondition(!page.empty.isHidden && page.sessions.isHidden && !AgentDashboard.compact(hub))
-    precondition((page.empty.accessibilityValue() as? String)?.contains("any terminal or editor") == true)
+    precondition((page.empty.accessibilityValue() as? String)?.contains("in a terminal") == true)
     func press(_ button: NSButton) {
       precondition(!button.isHiddenOrHasHiddenAncestor && button.isEnabled)
       precondition(button.sendAction(button.action, to: button.target))
