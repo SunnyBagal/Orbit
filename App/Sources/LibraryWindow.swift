@@ -2044,9 +2044,12 @@ final class LibraryViewModel {
   }
 
   /// Exports the current view's text clips, including pages not loaded yet, to one `0600` `.txt` file.
+  /// It takes what the list takes: a shelf's All / Images / Text / Files and the Clipboard's sort order.
   @discardableResult
   func exportCurrentViewToSecureText() async -> URL? {
     let shelfIDs = tool == .shelves ? workspaceIDs : nil
+    let form = tool == .shelves ? shelfForm : nil
+    let order = clipOrder, names = appInfos.mapValues(\.name)
     let filter = LibraryFilter(scope: scope, query: query)
     let directory = settings.resolvedSecureTextExportDirectory
     let label = shelfIDs == nil ? scopeHeading : "Shelf"
@@ -2063,8 +2066,15 @@ final class LibraryViewModel {
           let query = filter.query.trimmingCharacters(in: .whitespacesAndNewlines)
           for id in shelfIDs {
             if textItems.count == 5_000 { break }
-            guard let item = try? store.summary(ItemID(id)), item.panel == .text,
+            guard let item = try? store.summary(ItemID(id)), item.panel == .text, form == nil || ClipForm(item) == form,
                   query.isEmpty || item.title.localizedCaseInsensitiveContains(query) else { continue }
+            textItems.append(item)
+          }
+        } else if order != .recent {
+          // The list's own order, so the same first 5,000 qualify and the file reads as the list does.
+          for entry in try ClipOrder.index(filter, in: store).ordered(by: order, names: names) {
+            if textItems.count == 5_000 { break }
+            guard let item = try? store.summary(entry.id), item.panel == .text else { continue }
             textItems.append(item)
           }
         } else {
