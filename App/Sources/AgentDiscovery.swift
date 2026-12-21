@@ -90,6 +90,7 @@ extension AgentSnapshot {
   /// A sizing call, then one current-user snapshot. On races or failure keep
   /// the previous display until the next sweep. Never infer exits from a partial read.
   static func read(apps: [pid_t: (name: String, bundle: String)], projects: Bool) -> Self? {
+    guard !Task.isCancelled else { return nil }
     let uid = getuid()
     var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: uid)]
     let stride = MemoryLayout<kinfo_proc>.stride
@@ -117,6 +118,7 @@ extension AgentSnapshot {
     var snapshot = classify(tree, hosts: hosts)
     if projects {
       for i in snapshot.sessions.indices {
+        guard !Task.isCancelled else { return nil }
         let id = snapshot.sessions[i].id
         snapshot.sessions[i].project = folder(id)
       }
@@ -147,7 +149,7 @@ extension AgentSnapshot {
 @MainActor
 final class AgentDiscovery {
   private var timer: Task<Void, Never>?
-  private var worker: Task<Void, Never>?
+  private var worker: Task<(AgentSnapshot?, Bool), Never>?
   private var exits: [AgentProcess.ID: DispatchSourceProcess] = [:]
   private var pending = false
   private var projects = false
@@ -213,12 +215,13 @@ final class AgentDiscovery {
         apps[app.processIdentifier] = (name, bundle)
       }
     }
-    worker = Task { [weak self, apps, projects] in
-      guard !Task.isCancelled else { return }
-      let (snapshot, battery) = await Task.detached(priority: .utility) {
-        (AgentSnapshot.read(apps: apps, projects: projects), IOPSGetTimeRemainingEstimate() != kIOPSTimeRemainingUnlimited)
-      }.value
-      guard let self, !Task.isCancelled else { return }
+    let read = Task.detached(priority: .utility) { [apps, projects] in
+      (AgentSnapshot.read(apps: apps, projects: projects), IOPSGetTimeRemainingEstimate() != kIOPSTimeRemainingUnlimited)
+    }
+    worker = read
+    Task { [weak self] in
+      let (snapshot, battery) = await read.value
+      guard let self, !read.isCancelled else { return }
       worker = nil
       if let snapshot {
         observeExits(Set(snapshot.sessions.map(\.id)))

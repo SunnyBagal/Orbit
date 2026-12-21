@@ -235,10 +235,12 @@ final class OrbitWorkspace {
         ended.append(row)
       }
     }
+    let showProjects = showsAgentProjects
     let rows = snapshot.sessions.map { process in
       let start = Date(timeIntervalSince1970: Double(process.id.birth) / 1_000_000)
       let id = live[process.id] ?? UUID()
       next[id] = process
+      if !showProjects { next[id]?.project = nil }
       return WatchSession(id: id, app: process.host?.name ?? "Host unknown", bundle: process.host?.bundle ?? "",
                           agent: process.agent, started: start, resumed: start)
     }
