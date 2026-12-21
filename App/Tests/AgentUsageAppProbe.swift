@@ -67,7 +67,8 @@ struct AgentUsageAppProbe {
     precondition(copies.isEmpty && value(limits.detail).contains("70% left"))
     precondition(limits.rows.count == 3 && value(overview.detail).contains("160 tokens"))
     press(copy)
-    precondition(copies == ["/limit-reset"])
+    precondition(copies == ["/usage"])
+    precondition(value(limits.detail).contains("Show limits") && copy.accessibilityLabel()?.contains("/usage") == true)
     precondition(limits.rows[1].accessibilityPerformPress())
     precondition(copy.isHidden && value(limits.detail).contains("100% used") && !value(limits.detail).contains("projected"))
     precondition(limits.rows[1].isAccessibilitySelected() && limits.rows[1].canBecomeKeyView)
@@ -102,6 +103,6 @@ struct AgentUsageAppProbe {
     hub.update(activity: true) { $0.sessions.removeAll() }
     refresh(now)
     precondition(pages.allSatisfy { $0.rows.isEmpty && value($0.detail).contains("Unavailable") })
-    precondition(copy.isHidden && copies == ["/limit-reset"])
+    precondition(copy.isHidden && copies == ["/usage"])
   }
 }
