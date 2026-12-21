@@ -840,6 +840,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
     drop.onDragActiveChange = { [weak self, weak drop] active in
       guard let self else { return }
+      defer { refreshActivityIndicators() }
       if active {
         if drop?.openShelfFrame?() != nil {
           hover.stop() // Keep the tray reachable even if a leave timer was pending.
@@ -914,10 +915,19 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         if outcome.didWrite { self?.capture?.recordHandledChangeCount(NSPasteboard.general.changeCount) }
       }
     }
+    workspaceNotch.rest.blocked = { [weak self] in
+      guard let self else { return true }
+      return isTerminating || isOpen || isClosing || shell.isVisible || workspaceNotch.rail != nil ||
+        dropToNotch?.isDragActive == true || search?.query.isEmpty == false || historyMenu.isTracking ||
+        delivering || returnWaitTimer?.isValid == true || NSEvent.pressedMouseButtons != 0 ||
+        NSApp.modalWindow != nil || presence.openWindowCount > 0 ||
+        NSApp.windows.contains { $0.isVisible && $0 is NSPanel && !($0 is OrbitPanel) && $0.styleMask.contains(.nonactivatingPanel) }
+    }
     workspaceNotch.settings = { [weak self] in self?.dismissWorkspace(); self?.showSettings() }
     hub.onTelemetry = { [weak self] in
       guard let self else { return }
       (workspaceNotch.page as? AgentDashboard)?.tick()
+      workspaceNotch.rest.telemetry()
     }
     hub.onChange = { [weak self] activity in
       guard let self else { return }
@@ -1102,11 +1112,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   }
 
   private func refreshActivityIndicators() {
-    let featured = OrbitWorkspace.shared.data.featured != nil
+    let chips = AgentDashboardRest.Chips(.shared, now: Date())
     workspaceNotch.indicators(NSScreen.screens.filter { settings.hoverEnabled(hasNotch: $0.safeAreaInsets.top > 0) })
     for window in hoverWindows {
       guard let screen = window.screen else { continue }
-      let rect = NotchGeometry(screen: screen).notchRect.insetBy(dx: featured ? -WorkspaceNotch.chipWing : 0, dy: 0)
+      let rect = AgentDashboardRest.region(NotchGeometry(screen: screen).notchRect, chips: chips)
       if window.frame != rect { window.setFrame(rect, display: false) }
     }
   }
@@ -1996,7 +2006,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       guard let self else { return }
       if dropToNotch?.isDragActive == true { return }
       hover.pointerCrossedBoundary(at: point)
-      let target = geometry.notchRect.insetBy(dx: OrbitWorkspace.shared.data.featured == nil ? 0 : -WorkspaceNotch.chipWing, dy: 0)
+      let target = AgentDashboardRest.region(geometry.notchRect, chips: .init(.shared, now: Date()))
       guard entered, !isOpen, !workspaceNotch.isShowingTool, target.contains(point) else { return }
       hover.enterNotch(target) { [weak self] in
         guard let self, !isOpen, !workspaceNotch.isShowingTool, dropToNotch?.isDragActive != true else { return }
