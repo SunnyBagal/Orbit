@@ -1180,6 +1180,10 @@ final class LibraryViewModel {
 
   func selectSection(_ section: LibrarySection) {
     let previous = tool
+    let next: WorkspaceTool? = if case .tool(let page) = section { page } else { nil }
+    // A search belongs to its page. Clear it before the new page draws its toolbar, or the field keeps
+    // showing it over results that no longer use it.
+    if next != previous { query = "" }
     activeSection = section
     if previous != tool { resetWorkspaceSelection() }
   }
@@ -1269,6 +1273,7 @@ final class LibraryViewModel {
 
   func selectScope(_ newScope: LibraryScope) {
     let switchingFromSettings = activeSection != .library
+    if tool != nil { query = "" } // a shelf's or the queue's search does not carry into Clipboard
     activeSection = .library
     guard newScope != scope || switchingFromSettings else { return }
     if newScope != scope || switchingFromSettings {

@@ -22,7 +22,7 @@ enum ClassicLibraryAppProbe {
     LibraryWindow.benchOffscreen = true
     do {
       try await run()
-      print("Classic Library: keys after a search, one checked copy, export, add to shelf, floating Open, Paper's appearance button passed.")
+      print("Classic Library: keys after a search, one checked copy, export, add to shelf, floating Open, Paper's appearance button, search on reopen passed.")
     } catch {
       print("Classic Library probe failed: \(error)")
       exit(1)
@@ -193,5 +193,33 @@ enum ClassicLibraryAppProbe {
     try require(appearanceButton()?.isEnabled == false, "L4: Paper offers a light/dark button that does nothing")
     LibraryTheme.toggleAppearance(defaults)
     try require(LibraryDesign.matchesSystem(in: defaults) && LibraryTheme.current.design == .paper, "L4: the moon on Paper turned Match system off")
+
+    // L6. A shelf's search does not follow the person to Clipboard, in the field or in the results.
+    // Planted bugs: selectSection clears the query only after the toolbar was drawn (the field keeps
+    // the shelf's search); selectScope keeps a shelf's query for the history.
+    guard let page = library.probeController else { throw Failure(description: "No controller") }
+    func searchField() -> NSTextField? {
+      views(page.view).compactMap { $0 as? NSTextField }.first { $0.isEditable && ($0.accessibilityLabel() == "Search clips" || $0.accessibilityLabel() == "Search this shelf") }
+    }
+    func searchShelf() async throws {
+      library.show(store: store, settings: settings, section: .tool(.shelves), onCopy: { id, _, done in copied.append(id); done(.init(result: .copiedOnly)) },
+                   onStoreMutated: {}, onCopyText: { Paster.textCopy(to: board) })
+      library.openShelf(shelf.id)
+      try await wait("the shelf") { model.tool == .shelves && model.showsCurrentView && !model.isLoadingPage && !model.items.isEmpty }
+      guard let field = searchField() else { throw Failure(description: "No search field") }
+      field.stringValue = "alpha"
+      model.updateQuery("alpha")
+      try await wait("the shelf's search") { model.showsCurrentView && !model.isLoadingPage && model.items.map(\.id) == [alpha] }
+    }
+    try await searchShelf()
+    library.show(store: store, settings: settings, section: .library, onCopy: { id, _, done in copied.append(id); done(.init(result: .copiedOnly)) },
+                 onStoreMutated: {}, onCopyText: { Paster.textCopy(to: board) })
+    try await wait("Clipboard") { model.activeSection == .library && model.showsCurrentView && !model.isLoadingPage }
+    try require(model.query.isEmpty && model.items.count > 1, "L6: Clipboard reopened with the shelf's search")
+    try require(searchField()?.stringValue == "", "L6: the search field still shows the shelf's search over unfiltered results")
+    try await searchShelf()
+    model.selectScope(.all)
+    try await wait("Clipboard from the sidebar") { model.activeSection == .library && model.showsCurrentView && !model.isLoadingPage }
+    try require(model.query.isEmpty && searchField()?.stringValue == "", "L6: the sidebar's Clipboard carried the shelf's search into history")
   }
 }
