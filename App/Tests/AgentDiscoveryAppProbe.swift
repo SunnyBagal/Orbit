@@ -135,8 +135,9 @@ enum AgentDiscoveryAppProbe {
     hub.connect(defaults: defaults)
     let session = AgentSnapshot.Session(id: .init(pid: 7, birth: 45_000_000), agent: "Claude", host: host, project: "Fixture")
     let presence = AgentSnapshot.Presence(agent: "Codex", host: host)
+    let background = AgentSnapshot.Presence(agent: "Claude", host: nil)
     let now = Date(timeIntervalSince1970: 60)
-    hub.applyDiscovery(AgentSnapshot(sessions: [session], presence: [presence]), at: now)
+    hub.applyDiscovery(AgentSnapshot(sessions: [session], presence: [presence, background]), at: now)
     let page = SessionsPage(frame: NSRect(x: 0, y: 0, width: 800, height: 560))
     defer { page.stop(); hub.stopDiscovery() }
     page.show(agents: true)
@@ -145,7 +146,9 @@ enum AgentDiscoveryAppProbe {
       descendants(page).compactMap { ($0 as? SessionRow)?.accessibilityLabel() }
     }
     func buttons() -> [String] { descendants(page).compactMap { ($0 as? StudyButton)?.title } }
-    precondition(labels().count == 2 && hub.data.sessions.count == 1)
+    precondition(labels().count == 3 && hub.data.sessions.count == 1)
+    let worker = descendants(page).compactMap { $0 as? SessionRow }.first { $0.accessibilityLabel() == background.label }
+    precondition(worker?.isEnabled == false && worker?.run == nil)
     precondition(labels().contains { $0.contains("Fixture, Claude · Editor, Running, ") })
     precondition(labels().contains("Codex running in Editor, Open app"))
     precondition(buttons().contains("Open app") && !buttons().contains("Pause") && !buttons().contains("Stop"))
