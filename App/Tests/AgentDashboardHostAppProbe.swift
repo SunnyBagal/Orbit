@@ -26,6 +26,11 @@ struct AgentDashboardHostAppProbe {
     precondition(AgentDashboard.compact(hub))
     hub.agents.record(watch, AgentDetails(input: 100, output: 50), at: now)
     precondition(!AgentDashboard.compact(hub))
+    hub.agents.record(watch, AgentDetails(title: "Synthetic", input: 100, output: 50, remaining: 72,
+      resets: Int(now.timeIntervalSince1970) + 60), at: now)
+    let chips = AgentDashboardRest.Chips(hub, now: now)!
+    precondition(chips.remaining == 72 && chips.count == 1 && !chips.spoken.contains("Synthetic"))
+    precondition(AgentDashboardRest.Chips(hub, now: now.addingTimeInterval(61))?.remaining == nil)
     page.tick()
     precondition(page.connect.isHidden)
     for index in [1, 2, 3, 2, 1, 0] {
