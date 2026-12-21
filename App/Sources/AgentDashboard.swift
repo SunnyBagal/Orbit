@@ -25,7 +25,7 @@ final class AgentDashboard: NSView, NotchPage {
   /// Few enough to read at a glance, with no report that needs the larger page.
   static func compact(_ hub: OrbitWorkspace) -> Bool {
     let watches = hub.data.sessions.filter { $0.agent != nil }
-    return (1...4).contains(watches.count) && watches.allSatisfy { hub.agents.details[$0.id] == nil }
+    return (1...4).contains(watches.count + hub.agentPresence.count) && watches.allSatisfy { hub.agents.details[$0.id] == nil }
   }
 
   init(hub: OrbitWorkspace) {
@@ -64,7 +64,7 @@ final class AgentDashboard: NSView, NotchPage {
 
   func tick() {
     sessions.invalidateDraft()
-    let none = !hub.data.sessions.contains { $0.agent != nil }
+    let none = hub.agentPresence.isEmpty && !hub.data.sessions.contains { $0.agent != nil }
     sessions.isHidden = none
     empty.isHidden = !none
     guard none else { sessions.update(); return }
