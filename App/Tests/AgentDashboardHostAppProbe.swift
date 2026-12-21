@@ -29,17 +29,23 @@ struct AgentDashboardHostAppProbe {
     page.frame = NSRect(x: 0, y: 0, width: 696, height: page.height(for: 696))
     page.refresh()
     page.layoutSubtreeIfNeeded()
-    precondition(!page.connect.isHidden && !AgentDashboard.compact(hub))
+    precondition(page.connect.isHidden && !AgentDashboard.compact(hub))
+    precondition((page.empty.accessibilityValue() as? String)?.contains("any terminal or editor") == true)
     var opened = 0
-    page.library = { opened += 1 }
+    page.turnOnLiveDetails = { opened += 1 }
     func press(_ button: NSButton) {
       precondition(!button.isHiddenOrHasHiddenAncestor && button.isEnabled)
       precondition(button.sendAction(button.action, to: button.target))
     }
-    press(page.connect)
-    precondition(opened == 1)
     hub.update { $0.sessions = [watch] }
     precondition(AgentDashboard.compact(hub))
+    page.tick()
+    precondition(page.empty.accessibilityLabel() == "Live details are off" && opened == 0)
+    press(page.connect)
+    press(page.tabs[1])
+    press(page.sessions.detailsButton)
+    precondition(opened == 2)
+    press(page.tabs[0])
     hub.agents.record(watch, AgentDetails(input: 100, output: 50), at: now)
     precondition(!AgentDashboard.compact(hub))
     hub.agents.record(watch, AgentDetails(title: "Synthetic", input: 100, output: 50, remaining: 72,
@@ -108,7 +114,7 @@ struct AgentDashboardHostAppProbe {
     precondition(page.handleKey(shortcut) && page.body is AgentLimitsPage)
     hub.update(activity: true) { $0.sessions.removeAll() }
     page.tick()
-    precondition(!page.connect.isHiddenOrHasHiddenAncestor && sessions.composer == nil)
+    precondition(!page.empty.isHiddenOrHasHiddenAncestor && page.connect.isHidden && sessions.composer == nil)
     print("Agent dashboard host checks passed")
   }
 }
