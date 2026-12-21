@@ -162,21 +162,21 @@ enum ClassicLibraryAppProbe {
     // as below (OrbitApp.configureWorkspace). Planted bugs: the card ignores `open` and only opens the
     // Shelves section; LibraryWindow.openShelf leaves the grid up.
     let floating = FloatingShelf()
-    floating.open = { id in
+    floating.open = { shelfID in
       library.show(store: store, settings: settings, section: .tool(.shelves), onCopy: { id, _, done in copied.append(id); done(.init(result: .copiedOnly)) },
                    onStoreMutated: {}, onCopyText: { Paster.textCopy(to: board) })
-      library.openShelf(id)
+      library.openShelf(shelfID)
     }
     hub.update { $0.shelves.append(spare); $0.shelves[1].ids = [beta.rawValue]; $0.selected = shelf.id }
     floating.show(hub.data.shelves[1], store: store, near: NSPoint(x: -5000, y: -5000))
     defer { floating.close(spare.id) }
-    var open: NSButton?
+    var openButton: NSButton?
     try await wait("Open on the floating shelf") {
-      open = floating.probeCards[spare.id]?.contentView.map(views)?.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "Open Spare in the Library" }
-      return open != nil
+      openButton = floating.probeCards[spare.id]?.contentView.map(views)?.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "Open Spare in the Library" }
+      return openButton != nil
     }
     try require(model.activeSection == .library, "Setup: the Library is not on Clipboard")
-    _ = open!.sendAction(open!.action, to: open!.target)
+    _ = openButton!.sendAction(openButton!.action, to: openButton!.target)
     try require(model.tool == .shelves && hub.data.current?.id == spare.id, "S2: Open did not go to the floating shelf")
     try await wait("the floating shelf's clips") { model.showsCurrentView && !model.isLoadingPage && model.items.map(\.id) == [beta] }
     try require(controller.probeCollections.isHidden, "S2: Open on a floating shelf shows the Collections grid")
