@@ -7,6 +7,11 @@ final class OrbitWorkspace {
   private let key = "OrbitWorkspace.v1"
   private var defaults: UserDefaults?
   private(set) var data = WorkspaceRecord()
+  var agents = AgentLedger()
+  private var connections: [UUID: AgentChannel] = [:]
+  private var consumed: [UUID: UUID] = [:]
+  var agentCompleted: ((WatchSession) -> Void)?
+  var onTelemetry: (() -> Void)?
   private var sources: [UUID: NSRunningApplication] = [:]
   private var pruning: Task<Void, Never>?
   private var readers: [UUID: Task<Void, Never>] = [:]
@@ -81,6 +86,7 @@ final class OrbitWorkspace {
 
   func update(activity: Bool = false, _ edit: (inout WorkspaceRecord) -> Void) {
     edit(&data)
+    if activity { agents.keep(Set(data.sessions.map(\.id))) }
     if let defaults, let bytes = try? JSONEncoder().encode(data) { defaults.set(bytes, forKey: key) }
     onChange?(activity)
     onLibraryChange?(activity)
@@ -129,11 +135,12 @@ final class OrbitWorkspace {
     }
   }
 
-  func start(_ app: NSRunningApplication, agent: String?, status: URL? = nil) {
+  func start(_ app: NSRunningApplication, agent: String?, status: URL? = nil, channel: AgentChannel? = nil) {
     guard !app.isTerminated, let title = app.localizedName, let bundle = app.bundleIdentifier else { return }
     let now = Date()
     let session = WatchSession(app: title, bundle: bundle, agent: agent, started: now, resumed: now)
     sources[session.id] = app
+    if let channel, channel.file == status, agent != nil { connections[session.id] = channel }
     update(activity: true) {
       $0.sessions.insert(session, at: 0)
     }
@@ -142,7 +149,7 @@ final class OrbitWorkspace {
       let drop = data.sessions.lastIndex { $0.finished != nil } ?? data.sessions.count - 1
       let id = data.sessions[drop].id
       endObservation(id)
-      update { $0.sessions.removeAll { $0.id == id } }
+      update(activity: true) { $0.sessions.removeAll { $0.id == id } }
     }
     if let status { readStatus(status, for: session.id) }
   }
@@ -182,14 +189,23 @@ final class OrbitWorkspace {
       self.needsRead.remove(id)
       self.fileObservers.removeValue(forKey: id)?.cancel()
       self.fileObservers[id] = self.observe(url, id: id)
-      let signal = await Task.detached(priority: .utility) { WatchSignal.read(url) }.value
+      let expected = self.connections[id]?.session
+      let signal = await Task.detached(priority: .utility) { () -> WatchSignal? in
+        guard let value = WatchSignal.read(url), expected == nil || value.details?.session == expected else { return nil }
+        return value
+      }.value
       guard !Task.isCancelled else { return }
       self.readers[id] = nil
       if self.needsRead.remove(id) != nil { self.scheduleRead(id) }
       if signal == nil { self.lostSignal(id); return }
       guard let session = self.data.sessions.first(where: { $0.id == id && $0.finished == nil && $0.state != .paused }) else { return }
-      guard session.signalUnavailable != (signal == nil) || session.percent != signal?.progress ||
-              session.state != (signal?.state ?? .running) else { return }
+      let stateChanged = session.signalUnavailable != (signal == nil) || session.percent != signal?.progress ||
+        session.state != (signal?.state ?? .running)
+      let detailChanged = session.agent != nil && self.agents.details[id] != signal?.details
+      guard stateChanged || detailChanged else { return }
+      self.agents.record(session, signal?.details, at: Date())
+      // Token ticks should not rewrite defaults or recreate the closed notch.
+      guard stateChanged else { self.onTelemetry?(); return }
       self.update(activity: true) { record in
         guard let i = record.sessions.firstIndex(where: { $0.id == id }) else { return }
         record.sessions[i].signalUnavailable = signal == nil
@@ -197,7 +213,10 @@ final class OrbitWorkspace {
         if signal != nil { record.sessions[i].lastSignal = Date() }
         record.sessions[i].change(to: signal?.state ?? .running, at: Date())
       }
-      if self.data.sessions.contains(where: { $0.id == id && $0.finished != nil }) { self.endObservation(id) }
+      if let done = self.data.sessions.first(where: { $0.id == id && $0.finished != nil }) {
+        self.endObservation(id)
+        if done.agent != nil && (done.state == .success || done.state == .failure) { self.agentCompleted?(done) }
+      }
     }
   }
 
@@ -213,6 +232,8 @@ final class OrbitWorkspace {
     observers.removeValue(forKey: id)?.cancel()
     fileObservers.removeValue(forKey: id)?.cancel()
     needsRead.remove(id)
+    connections[id] = nil
+    consumed[id] = nil
     statusURLs[id] = nil
     sources[id] = nil
   }
@@ -222,6 +243,33 @@ final class OrbitWorkspace {
     update(activity: true) { $0.sessions[i].change(to: state, at: Date()) }
     if data.sessions[i].finished != nil { endObservation(id) }
     else if state == .running { scheduleRead(id) }
+  }
+
+  func refreshAgents() {
+    for session in data.sessions where session.agent != nil { scheduleRead(session.id) }
+  }
+
+  func canContact(_ id: UUID) -> Bool {
+    guard let channel = connections[id], let s = data.sessions.first(where: { $0.id == id }),
+          s.state == .running || s.state == .attention else { return false }
+    return agents.details[id]?.session == channel.session
+  }
+
+  func replyID(_ id: UUID) -> UUID? {
+    guard canContact(id), data.sessions.first(where: { $0.id == id })?.state == .running,
+          let nonce = agents.details[id]?.reply, consumed[id] != nonce else { return nil }
+    return nonce
+  }
+
+  func contact(_ id: UUID, text: String?, nonce: UUID?) async -> Bool {
+    guard canContact(id), let channel = connections[id] else { return false }
+    if text != nil {
+      guard let nonce, replyID(id) == nonce else { return false }
+      consumed[id] = nonce
+    } else if agents.details[id]?.open != true || nonce != nil { return false }
+    let sent = await Task.detached(priority: .userInitiated) { channel.send(text: text, nonce: nonce) }.value
+    if !sent, let nonce, consumed[id] == nonce { consumed[id] = nil }
+    return sent
   }
 
   func stopAll() {
@@ -244,14 +292,20 @@ final class OrbitWorkspace {
 struct WatchSignal: Decodable, Equatable {
   let state: WatchSession.State
   let progress: Int?
+  let details: AgentDetails?
 
   static func read(_ url: URL) -> Self? {
-    guard url.isFileURL, (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
-          let file = try? FileHandle(forReadingFrom: url) else { return nil }
+    guard url.isFileURL else { return nil }
+    let fd = Darwin.open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+    guard fd >= 0 else { return nil }
+    let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     defer { try? file.close() }
+    var info = stat()
+    guard fstat(fd, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+          info.st_size <= 4096 else { return nil }
     guard let bytes = try? file.read(upToCount: 4097), bytes.count <= 4096,
           let signal = try? JSONDecoder().decode(Self.self, from: bytes),
-          (0...100).contains(signal.progress ?? 0),
+          (0...100).contains(signal.progress ?? 0), signal.details?.valid != false,
           [.running, .attention, .success, .failure, .stopped].contains(signal.state) else { return nil }
     return signal
   }
