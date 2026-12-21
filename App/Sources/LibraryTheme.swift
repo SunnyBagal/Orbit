@@ -65,6 +65,9 @@ enum LibraryDesign: String, CaseIterable, Sendable {
     }
   }
 
+  /// Paper has no dark variant, so the toolbar's sun and moon have nothing to switch there.
+  var switchesLightAndDark: Bool { variant(light: true) != variant(light: false) }
+
   static func stored(in defaults: UserDefaults = .standard) -> LibraryDesign {
     guard let raw = defaults.string(forKey: defaultsKey)?.trimmingCharacters(in: .whitespaces).uppercased() else {
       return fallback
@@ -368,6 +371,8 @@ struct LibraryTheme: @unchecked Sendable {
   /// The toolbar's sun and moon. Leaves "Match system" so the choice sticks.
   @MainActor
   static func toggleAppearance(_ defaults: UserDefaults = .standard) {
+    // On Paper it would only turn "Match system" off and change nothing that shows.
+    guard current.design.switchesLightAndDark else { return }
     let light = !current.isLight
     defaults.set(false, forKey: LibraryDesign.matchSystemKey)
     defaults.set(light, forKey: LibraryDesign.prefersLightKey)

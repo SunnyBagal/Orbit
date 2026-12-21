@@ -5112,7 +5112,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     Study.set(footerHint, "Space for Quick Look", 12, 400, p.muted)
     Study.set(toolbarTitle, "Orbit Library", 14, 600, p.ink)
     appearanceButton.glyph = p.isLight ? .moon : .sun
-    appearanceButton.toolTip = p.isLight ? "Dark appearance" : "Light appearance"
+    appearanceButton.isEnabled = LibraryTheme.current.design.switchesLightAndDark
+    appearanceButton.toolTip = !appearanceButton.isEnabled ? "Paper is always light" : p.isLight ? "Dark appearance" : "Light appearance"
     appearanceButton.setAccessibilityLabel(appearanceButton.toolTip)
     mediaStage.palette = p
     mediaStage.isFlat = model.tool != .shelves
