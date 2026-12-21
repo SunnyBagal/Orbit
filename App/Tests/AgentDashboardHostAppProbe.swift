@@ -88,6 +88,15 @@ struct AgentDashboardHostAppProbe {
     precondition(!row.isHidden)
     press(row)
     precondition(sessions.composer?.open.isHidden == true)
+    page.frame.size = NSSize(width: 400, height: 218)
+    page.layoutSubtreeIfNeeded()
+    precondition(sessions.frame.width <= page.frame.width && sessions.documentView!.frame.width > sessions.frame.width)
+    let shortcut = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0,
+      windowNumber: 0, context: nil, characters: "4", charactersIgnoringModifiers: "4", isARepeat: false, keyCode: 21)!
+    precondition(page.handleKey(shortcut) && page.body is AgentLimitsPage)
+    hub.update(activity: true) { $0.sessions.removeAll() }
+    page.tick()
+    precondition(!page.connect.isHiddenOrHasHiddenAncestor && sessions.composer == nil)
     print("Agent dashboard host checks passed")
   }
 }
