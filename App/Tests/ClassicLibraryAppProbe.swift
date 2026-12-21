@@ -22,7 +22,7 @@ enum ClassicLibraryAppProbe {
     LibraryWindow.benchOffscreen = true
     do {
       try await run()
-      print("Classic Library: keys after a search, one checked copy, export, add to shelf, floating Open passed.")
+      print("Classic Library: keys after a search, one checked copy, export, add to shelf, floating Open, Paper's appearance button passed.")
     } catch {
       print("Classic Library probe failed: \(error)")
       exit(1)
@@ -180,5 +180,18 @@ enum ClassicLibraryAppProbe {
     try require(model.tool == .shelves && hub.data.current?.id == spare.id, "S2: Open did not go to the floating shelf")
     try await wait("the floating shelf's clips") { model.showsCurrentView && !model.isLoadingPage && model.items.map(\.id) == [beta] }
     try require(controller.probeCollections.isHidden, "S2: Open on a floating shelf shows the Collections grid")
+
+    // L4. Paper is always light: its moon would only turn Match system off. Planted bugs: the toolbar
+    // button stays enabled as "Dark appearance"; toggleAppearance runs on Paper.
+    let designBefore = LibraryTheme.current.design
+    LibraryTheme.select(.paper, defaults: defaults, persist: false)
+    defer { LibraryTheme.select(designBefore, defaults: defaults, persist: false) }
+    func appearanceButton() -> StudyButton? {
+      library.probeController.map { views($0.view) }?.compactMap { $0 as? StudyButton }.first { $0.accessibilityLabel() == "Paper is always light" }
+    }
+    try await wait("Paper's appearance button") { LibraryTheme.current.design == .paper && appearanceButton() != nil }
+    try require(appearanceButton()?.isEnabled == false, "L4: Paper offers a light/dark button that does nothing")
+    LibraryTheme.toggleAppearance(defaults)
+    try require(LibraryDesign.matchesSystem(in: defaults) && LibraryTheme.current.design == .paper, "L4: the moon on Paper turned Match system off")
   }
 }
