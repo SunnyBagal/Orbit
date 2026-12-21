@@ -1,0 +1,30 @@
+# Checking automatic agent discovery
+
+## Offscreen checks
+
+In the assigned build slot run AgentDiscoveryAppProbe with both Orbit guards loaded. Use synthetic trees and an isolated defaults suite. The probe makes no real process sweep or host activation. Repeat with one deliberate change at a time in a disposable checkout. Each change below should fail its check. Restore the candidate between runs.
+
+| Check | Deliberate change |
+| --- | --- |
+| Terminal ancestry and tmux | Suppress descendants even on a different terminal |
+| Lost parent | Drop sessions with unknown hosts |
+| Reused parent or host | Skip the parent birth ordering or host identity comparison |
+| Grok, Aider, Amp, Goose | Match helper suffixes by prefix instead of the exact program name |
+| Detached processes | Count each owner-backed helper as a session |
+| Folder privacy | Accept a control character or keep the parent path |
+| Cadence | Use the power interval on battery |
+| Stable identity and exit | Reuse a UUID on PID alone or send an outcome callback on exit |
+| Persistence and capacity | Encode the display list or count automatic rows toward the manual limit |
+| Switches | Restore a stale folder on a later snapshot or accept a snapshot while off |
+| Library | Offer Pause on an automatic row or include background groups in the session count |
+
+For the host integration, check the badge, elapsed time, host icon, Open app, VoiceOver, empty copy and the More menu at both Library sizes. Include an unknown host and a background-only host. A folder name must never appear at rest. Use synthetic hosts and leave real agent settings alone.
+
+## CPU and wakeups
+
+Use the same signed Release candidate from /Applications. Record hardware, macOS build, Xcode, revision, history fixture, power source and synthetic process counts. Use the ordinary launch path in a dedicated test account. The isolated bench launch skips discovery, so its numbers alone cannot establish this cost. Run the frozen gates separately.
+
+1. Interleave discovery off and on for at least five fresh launches each. Keep other applications and activity fixed. Repeat with no matches and with the same synthetic agent tree. Include a matched manual timer control to distinguish the existing badge clock from scanning.
+2. Measure separately with the Library Agents page visible, closed on AC and closed on battery. Wait 120 seconds after launch, then sample for 600 seconds without changing focus. Separately replay the same sequence of app launches, activations and exits to check event bursts. Target intervals are 5, 10 and 30 seconds respectively. A sweep uses a size query and one process snapshot. Exit notifications and app events can request earlier sweeps.
+3. For Orbit’s PID alone take start and end samples of proc_pid_rusage with RUSAGE_INFO_V2 and monotonic time. Discard failed samples or a changed ri_proc_start_abstime and record why. Convert the delta of ri_user_time plus ri_system_time to elapsed CPU seconds using the platform timebase. Divide by wall seconds and multiply by 100 for percent of one core. Report the deltas of ri_pkg_idle_wkups and ri_interrupt_wkups separately per wall second. Keep only numeric counters.
+4. Report median, range, sample count, exclusions and paired differences for each condition. Compare against the unchanged idle CPU and memory budgets. If needed lengthen the intervals and repeat. Verify the disabled case has no discovery timer, subscriptions or new reads.

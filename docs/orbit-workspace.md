@@ -35,7 +35,9 @@ An active session shows elapsed time or a reported percentage. A request needing
 
 ## Live Activity and Agents
 
-Choose New watch, an app, then Start Timer to measure a session until you stop it or the host quits. Pause excludes time. By app totals the stored sessions. In Agents, New session lets you label one by assistant. When an agent asks for something, Orbit shows it and takes you to the app that asked; it cannot answer for you. These timers measure the interval you chose, including time in the background. They do not measure CPU time or detect individual terminal commands.
+[Supported local agents](agent-session.md) appear automatically. Open Agents to see sessions and grouped background processes.
+
+Choose Start a timer, an app, then Start Timer to measure a session until you stop it or the host quits. Pause excludes time. By app totals the stored sessions. The … menu in Agents lets you label one by assistant. When an agent asks for something, Orbit shows it and takes you to the app that asked; it cannot answer for you. These timers measure the interval you chose, including time in the background. They do not measure CPU time or detect individual terminal commands.
 
 For a build, run the included wrapper from the repository with a new directory and your usual command. For example, with an existing parent directory and Xcode project, use
 
@@ -43,7 +45,7 @@ For a build, run the included wrapper from the repository with a new directory a
 bash scripts/orbit-watch.sh ~/Projects/orbit-work/builds/example-run xcodebuild -scheme Orbit build
 ```
 
-Choose New watch, the host app, then Watch Status File, and select the new directory’s `status.json`. The wrapper forwards the command's output and reports its exit status. It leaves the status file for inspection. If the wrapper is forcibly terminated, stop the watch manually.
+Choose Start a timer, the host app, then Watch Status File, and select the new directory’s `status.json`. The wrapper forwards the command's output and reports its exit status. It leaves the status file for inspection. If the wrapper is forcibly terminated, stop the watch manually.
 
 A build or agent integration can instead replace a small local JSON file atomically as the task changes. For example
 
@@ -74,4 +76,4 @@ The hook discards standard input. Its output is an empty JSON object, so it supp
 | [Codex](https://developers.openai.com/codex/hooks/) | UserPromptSubmit | PermissionRequest | PostToolUse | Stop |
 | [Gemini CLI](https://geminicli.com/docs/hooks/reference/) | BeforeAgent | — | — | AfterAgent |
 
-Under Agents choose New session, the assistant and its app, then Watch Status File and the generated status.json. Stop and AfterAgent report Stopped. They do not prove a task succeeded. A subsequent turn needs a new watch. Return to the host application to review the request. A denied request may leave the attention indicator until another event arrives. Orbit never installs hooks automatically.
+Under Agents choose …, the assistant and its app, then Watch Status File and the generated status.json. Stop and AfterAgent report Stopped. They do not prove a task succeeded. A subsequent turn needs a new watch. Return to the host application to review the request. A denied request may leave the attention indicator until another event arrives. Orbit never installs hooks automatically.
