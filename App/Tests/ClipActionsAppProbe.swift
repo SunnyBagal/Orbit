@@ -26,17 +26,23 @@ enum ClipActionsAppProbe {
   }
   static func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
 
-  static func main() async {
+  static func main() {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
-    do {
-      try await run()
-      print("Clip actions: saves, checks, joined copies, staged deletes, queue undo, archives, sorting, floating and notch shelves and calendar passed.")
-    } catch {
-      print("Clip actions probe failed: \(error)")
-      exit(1)
+    var finished = false
+    Task { @MainActor in
+      do {
+        try await run()
+        print("Clip actions: saves, checks, joined copies, staged deletes, queue undo, archives, sorting, floating and notch shelves and calendar passed.")
+      } catch {
+        print("Clip actions probe failed: \(error)")
+        exit(1)
+      }
+      finished = true
     }
+    // Button tracking can stop the loop an async main runs on, which exits zero early.
+    while !finished { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
   }
 
   static func run() async throws {

@@ -12,15 +12,21 @@ enum WorkspaceNavigationAppProbe {
     return [view] + view.subviews.flatMap { descendants($0) }
   }
 
-  static func main() async {
+  static func main() {
     alarm(60)
     defer { alarm(0) }
-    do {
-      try await verify()
-    } catch {
-      trace("Navigation check failed: " + String(describing: error))
-      exit(1)
+    var finished = false
+    Task { @MainActor in
+      do {
+        try await verify()
+      } catch {
+        trace("Navigation check failed: " + String(describing: error))
+        exit(1)
+      }
+      finished = true
     }
+    // Button tracking can stop the loop an async main runs on, which exits zero early.
+    while !finished { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
   }
 
   static func trace(_ stage: String) {
