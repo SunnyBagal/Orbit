@@ -6978,37 +6978,61 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
 
   /// Every command names how many clips it will act on.
+  ///
+  /// A sort keeps the checks while its first page loads. Then the commands show disabled under a
+  /// line that says why: the menu never opens empty, and VoiceOver reads something.
   func buildSelectionMenu() -> NSMenu {
-    let marks = model.marks.marks, token = model.viewToken
-    guard marks.count > 1, let key = model.currentViewKey else { return NSMenu() }
+    let marks = model.marks.marks, token = model.viewToken, n = marks.count
+    let key = n > 1 ? model.currentViewKey : nil
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    if key == nil {
+      menu.addItem(disabledMenuItem(n > 1 ? "Loading clips…" : OrbitLibraryViewController.selectionChanged))
+      menu.addItem(.separator())
+    }
     // Select All can finish or a refresh can prune marks while AppKit tracks this menu.
     // Never reinterpret its command as an action on a different set or the focused row.
     let target: () -> LibraryViewModel? = { [weak model] in
-      guard let model, model.viewToken == token, model.currentViewKey == key,
+      guard let model, let key, model.viewToken == token, model.currentViewKey == key,
             model.marks.marks == marks else { return nil }
       return model
     }
-    let menu = NSMenu(), n = model.marks.count, kind = ClipSaveKind(model.picked.map(\.form))
-    if ClipSaveKind.canCopy(model.picked.map(\.form)) {
-      menu.addItem(makeMenuItem("Copy \(n) Clips") { target()?.copyPicked() })
+    func command(_ title: String, _ action: @escaping () -> Void) -> NSMenuItem {
+      key == nil ? disabledMenuItem(title) : makeMenuItem(title, action: action)
     }
-    menu.addItem(makeMenuItem("Save \(n) Clips to \(kind == .text ? ".txt" : "ZIP")") {
+    let kind = ClipSaveKind(marks.map(\.form))
+    if ClipSaveKind.canCopy(marks.map(\.form)) {
+      menu.addItem(command("Copy \(n) Clips") { target()?.copyPicked() })
+    }
+    menu.addItem(command("Save \(n) Clips to \(kind == .text ? ".txt" : "ZIP")") {
       guard target() != nil else { return }
       Task { await target()?.savePicked() }
     })
-    let shelves = NSMenu()
-    for shelf in OrbitWorkspace.shared.data.shelves {
-      shelves.addItem(makeMenuItem(shelf.label) { target()?.addPicked(to: shelf.id) })
+    let add = disabledMenuItem("Add \(n) Clips to Shelf")
+    if key != nil {
+      let shelves = NSMenu()
+      for shelf in OrbitWorkspace.shared.data.shelves {
+        shelves.addItem(makeMenuItem(shelf.label) { target()?.addPicked(to: shelf.id) })
+      }
+      add.submenu = shelves
+      add.isEnabled = true
     }
-    let add = NSMenuItem(title: "Add \(n) Clips to Shelf", action: nil, keyEquivalent: "")
-    add.submenu = shelves
     menu.addItem(add)
     if model.tool == .shelves {
-      menu.addItem(makeMenuItem("Remove \(n) Clips from Shelf") { target()?.removePickedFromShelf() })
+      menu.addItem(command("Remove \(n) Clips from Shelf") { target()?.removePickedFromShelf() })
     }
     menu.addItem(.separator())
-    menu.addItem(makeMenuItem("Delete \(n) Clips") { target()?.deletePicked() })
+    menu.addItem(command("Delete \(n) Clips") { target()?.deletePicked() })
     return menu
+  }
+
+  /// What the menu says when the checks changed before it opened.
+  static let selectionChanged = "Selection changed. Check the clips and try again."
+
+  private func disabledMenuItem(_ title: String) -> NSMenuItem {
+    let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+    item.isEnabled = false
+    return item
   }
 
   private func buildMenu(for item: ItemSummary) -> NSMenu {
