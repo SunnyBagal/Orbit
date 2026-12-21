@@ -924,6 +924,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         NSApp.windows.contains { $0.isVisible && $0 is NSPanel && !($0 is OrbitPanel) && $0.styleMask.contains(.nonactivatingPanel) }
     }
     workspaceNotch.settings = { [weak self] in self?.dismissWorkspace(); self?.showSettings() }
+    hub.agentCompleted = { [weak self] in self?.workspaceNotch.rest.enqueue($0) }
     hub.onTelemetry = { [weak self] in
       guard let self else { return }
       (workspaceNotch.page as? AgentDashboard)?.tick()

@@ -9,6 +9,18 @@ struct AgentDashboardHostAppProbe {
     NSApp.setActivationPolicy(.prohibited)
     let hub = OrbitWorkspace(), now = Date()
     let watch = WatchSession(app: "Synthetic", bundle: "example.test", agent: "Claude", started: now, resumed: now)
+    for state in [WatchSession.State.stopped, .ended, .success, .failure] {
+      var done = watch
+      done.change(to: state, at: now)
+      let event = AgentDashboardCompletion(done)
+      precondition((event != nil) == (state == .success || state == .failure))
+      if let event {
+        precondition(event.success == (state == .success) && !event.spoken.contains("Synthetic"))
+        let g = NotchGeometry(screenFrame: NSRect(x: -5000, y: 0, width: 800, height: 640), menuBarHeight: 32, notchWidth: 200)
+        let card = event.panel(in: g, animated: false)
+        precondition(!card.canBecomeKey && !card.canBecomeMain && !card.isVisible && card.ignoresMouseEvents)
+      }
+    }
     let page = AgentDashboard(hub: hub)
     page.frame = NSRect(x: 0, y: 0, width: 696, height: page.height(for: 696))
     page.refresh()
