@@ -49,7 +49,8 @@ class ScriptSafetyTests(unittest.TestCase):
         # Review additions and removals explicitly. A rename must not shrink the denominator.
         reviewed = """
             AccessibilityAudit AccessibilityHint AccessibilityWelcome AppPresence BugSweepRegression
-            CaptureSkipNotice CaptureWaitDestination ClipActions CompactRowBuffer ContrastAudit DeleteLastHourMenu
+            CaptureSkipNotice CaptureWaitDestination CheckedMenuFeedback ClassicLibrary ClipActions CompactRowBuffer
+            ContrastAudit DeleteLastHourMenu
             DeletePaths DeletedRow DirectPasteSettings DocumentIcon DropHoverIcon DropToNotch EmptyStatesAndLeaks
             FeedRowActionLabels FrostedSettingsHeaderPlate FrostedTheme HistoryOrdering HistoryUnavailable
             Hover IdleMemoryPurge Image LibraryActionPaths LibraryBackdrops LibraryDisplayOptions LibraryFocusRing
@@ -151,7 +152,7 @@ class ScriptSafetyTests(unittest.TestCase):
             path.write_text(start + end)
         self.assertIsNone(check(self.home, "Example", "token", 40))
         self.assertIn("count", check(self.home, "DeletedRowAppProbe", "token", 40))
-        for probe in ("ClipActions", "DocumentIcon", "LibraryActionPaths", "NotchShell",
+        for probe in ("CheckedMenuFeedback", "ClassicLibrary", "ClipActions", "DocumentIcon", "LibraryActionPaths", "NotchShell",
                       "StudyLibrary", "Workspace", "WorkspaceNavigation", "WorkspaceRecord"):
             self.assertIn("count", check(self.home, probe + "AppProbe", "token", 40))
         for bad in ("", end, start, start + end * 2, end + start,
