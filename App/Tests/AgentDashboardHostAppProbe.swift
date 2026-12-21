@@ -35,6 +35,23 @@ struct AgentDashboardHostAppProbe {
       page.tick()
       precondition(current === page.body && current.superview != nil)
     }
+    press(page.tabs[1])
+    let sessions = page.sessions
+    let row = sessions.rows[watch.id]!
+    var second = watch
+    second.id = UUID()
+    hub.update { $0.sessions.insert(second, at: 0) }
+    page.tick()
+    precondition(sessions.selected == watch.id && sessions.rows[watch.id] === row)
+    press(sessions.rows[second.id]!)
+    precondition(sessions.selected == second.id)
+    hub.update { $0.sessions[1].change(to: .success, at: now) }
+    page.tick()
+    precondition(row.isHidden)
+    press(sessions.folder)
+    precondition(!row.isHidden)
+    press(row)
+    precondition(sessions.open.isHidden)
     print("Agent dashboard host checks passed")
   }
 }
