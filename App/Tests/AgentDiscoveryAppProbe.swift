@@ -1,12 +1,19 @@
 import AppKit
+import MachO
 
 /// No real process enumeration, app activation or provider files.
 @main
 @MainActor
 enum AgentDiscoveryAppProbe {
   static func main() throws {
-    #if DEBUG && ORBIT_GUARDED_PROBE
-    try requireOrbitGuard()
+    let loaded = (0..<_dyld_image_count()).compactMap { i -> String? in
+      guard let path = _dyld_get_image_name(i) else { return nil }
+      return URL(fileURLWithPath: String(cString: path)).lastPathComponent
+    }
+    guard loaded.contains("orbit-probe-offscreen.dylib"), loaded.contains("orbit-probe-mute.dylib") else { exit(1) }
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.prohibited)
+    LibraryWindow.benchOffscreen = true
     typealias Node = AgentProcess
     func node(_ pid: Int32, _ parent: Int32, _ tty: Int32?, _ name: String, birth: UInt64? = nil) -> Node {
       Node(id: .init(pid: pid, birth: birth ?? UInt64(pid)), parent: parent, terminal: tty, name: name)
@@ -88,9 +95,42 @@ enum AgentDiscoveryAppProbe {
     precondition(!hub.showsRunningAgents && hub.agentPresence.isEmpty && hub.automatic.isEmpty)
     hub.stopDiscovery()
     precondition(hub.automatic.isEmpty && hub.data.sessions.count == 100)
-    print("PASS Agent discovery synthetic tree")
-    #else
-    throw CocoaError(.userCancelled)
-    #endif
+    try verifyPage(host: host)
+    print("PASS Agent discovery trees, lifecycle, privacy, cadence and Library rows")
+  }
+
+  private static func verifyPage(host: AgentHost) throws {
+    let hub = OrbitWorkspace.shared
+    let suite = "OrbitDiscoveryPage." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    hub.connect(defaults: defaults)
+    let session = AgentSnapshot.Session(id: .init(pid: 7, birth: 45_000_000), agent: "Claude", host: host, project: "Fixture")
+    let presence = AgentSnapshot.Presence(agent: "Codex", host: host)
+    let now = Date(timeIntervalSince1970: 60)
+    hub.applyDiscovery(AgentSnapshot(sessions: [session], presence: [presence]), at: now)
+    let page = SessionsPage(frame: NSRect(x: 0, y: 0, width: 800, height: 560))
+    defer { page.stop(); hub.stopDiscovery() }
+    page.show(agents: true)
+    func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap { descendants($0) } }
+    func labels() -> [String] {
+      descendants(page).compactMap { ($0 as? SessionRow)?.accessibilityLabel() }
+    }
+    func buttons() -> [String] { descendants(page).compactMap { ($0 as? StudyButton)?.title } }
+    precondition(labels().count == 2 && hub.data.sessions.count == 1)
+    precondition(labels().contains { $0.contains("Fixture, Claude · Editor, Running, ") })
+    precondition(labels().contains("Codex running in Editor, Open app"))
+    precondition(buttons().contains("Open app") && !buttons().contains("Pause") && !buttons().contains("Stop"))
+    precondition(hub.data.sessions[0].method == "Automatic")
+    hub.showsAgentProjects = false
+    page.refresh()
+    precondition(!labels().contains { $0.contains("Fixture") })
+    hub.applyDiscovery(AgentSnapshot(), at: now)
+    page.refresh()
+    precondition(labels() == ["Claude, Editor, Ended, 00:00:15"])
+    precondition(!buttons().contains("Open app"))
+    hub.showsRunningAgents = false
+    page.refresh()
+    precondition(labels().isEmpty)
   }
 }
