@@ -25,7 +25,6 @@ final class WorkspaceNotch {
   var navigate: ((Destination, NotchGeometry) -> Void)?
   var close: (() -> Void)?
   var settings: (() -> Void)?
-  var turnOnLiveDetails: (() -> Void)?
   var paste: ((ItemID) -> Void)?
   var railFrame: NSRect? { railTarget }
 
@@ -275,11 +274,6 @@ final class WorkspaceNotch {
       let page = AgentDashboard(hub: hub)
       page.library = { [weak self] in self?.close?(); hub.open?(.agents) }
       page.settings = { [weak self] in self?.settings?() }
-      page.turnOnLiveDetails = { [weak self] in
-        self?.close?()
-        if let setup = self?.turnOnLiveDetails { setup() }
-        else { hub.open?(.agents) }
-      }
       page.review = { [weak self] id in self?.close?(); hub.returnToSource(id) }
       return page
     case .tool(let tool):
@@ -333,13 +327,11 @@ final class WorkspaceNotch {
     surface.reveal(in: g, hasNotch: notch, animated: animated, from: before)
     if let dashboard = next as? AgentDashboard {
       surface.acceptsKeyboard = true
-      surface.initialFirstResponder = dashboard.tabs.first(where: { $0.chosen })
-      surface.keyInterceptor = { [weak self, weak dashboard] event in
-        if event.keyCode == 53, event.modifierFlags.isDisjoint(with: [.command, .option, .control]) {
-          self?.close?()
-          return true
-        }
-        return dashboard?.handleKey(event) ?? false
+      surface.initialFirstResponder = dashboard.firstRow
+      surface.keyInterceptor = { [weak self] event in
+        guard event.keyCode == 53, event.modifierFlags.isDisjoint(with: [.command, .option, .control]) else { return false }
+        self?.close?()
+        return true
       }
     } else {
       surface.keyInterceptor = nil

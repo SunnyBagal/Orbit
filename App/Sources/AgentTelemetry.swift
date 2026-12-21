@@ -22,6 +22,13 @@ struct AgentDetails: Decodable, Equatable, Sendable {
     return input + output
   }
 
+  /// One provider's own snapshot. An expired percentage never carries into the next window.
+  func remaining(at now: Date) -> Int? {
+    let stamp = Int(now.timeIntervalSince1970)
+    guard resets.map({ $0 > stamp }) ?? true, periodStarted.map({ $0 <= stamp }) ?? true else { return nil }
+    return remaining
+  }
+
   var valid: Bool {
     let lines = [title, project, model, action, summary, period].compactMap { $0 } + (plan ?? [])
     if let periodStarted, let resets, periodStarted >= resets { return false }
@@ -37,40 +44,13 @@ struct AgentDetails: Decodable, Equatable, Sendable {
   }
 }
 
-enum AgentSpan: String, CaseIterable {
-  case day = "1 day", week = "1 week", month = "1 month", year = "1 year"
-  var count: Int { switch self { case .day: 24; case .week: 7; case .month: 30; case .year: 12 } }
-  var unit: Calendar.Component { switch self { case .day: .hour; case .week, .month: .day; case .year: .month } }
-}
-
-struct AgentChart {
-  let labels: [String]
-  let starts: [Date]
-  var series: [(name: String, values: [Int])] = []
-  var previous = 0
-  var hasPrevious = false
-  var bars: [Int] { labels.indices.map { i in series.reduce(0) { $0 + $1.values[i] } } }
-  var total: Int { bars.reduce(0, +) }
-}
-
-/// Bin only increases in each watch's cumulative counters. The first observation
-/// belongs to its observation time. Keep no prompts, file paths or raw events.
+/// The latest report of each watch, in memory only. Keep no prompts, file paths or raw events.
 struct AgentLedger {
-  private struct Counts {
-    var high = 0
-    var hours: [Date: Int] = [:]
-    var days: [Date: Int] = [:]
-    var months: [Date: Int] = [:]
-  }
-  private var counts: [UUID: Counts] = [:]
-  private var costs: [UUID: Counts] = [:]
   private(set) var details: [UUID: AgentDetails] = [:]
   private(set) var updated: [UUID: Date] = [:]
 
   mutating func keep(_ ids: Set<UUID>) {
     for id in updated.keys where !ids.contains(id) {
-      counts[id] = nil
-      costs[id] = nil
       updated[id] = nil
       details[id] = nil
     }
@@ -80,65 +60,6 @@ struct AgentLedger {
     guard s.agent != nil, value?.valid != false else { return }
     details[s.id] = value
     updated[s.id] = date
-    if let total = value?.tokens { Self.increment(total, at: date, in: &counts[s.id, default: Counts()]) }
-    if let usd = value?.estimatedCostUSD {
-      Self.increment(Int((usd * 1_000_000).rounded()), at: date, in: &costs[s.id, default: Counts()])
-    }
-  }
-
-  private static func increment(_ total: Int, at date: Date, in c: inout Counts) {
-    let cal = Calendar.current
-    let delta = total - c.high
-    guard delta >= 0 else { return }
-    c.high = total
-    func add(_ unit: Calendar.Component, _ maxCount: Int, to buckets: inout [Date: Int]) {
-      guard let start = cal.dateInterval(of: unit, for: date)?.start else { return }
-      buckets[start, default: 0] += delta
-      if buckets.count > maxCount, let oldest = buckets.keys.min() { buckets[oldest] = nil }
-    }
-    add(.hour, 48, to: &c.hours)
-    add(.day, 60, to: &c.days)
-    add(.month, 24, to: &c.months)
-  }
-
-  func chart(_ sessions: [WatchSession], span: AgentSpan, now: Date) -> AgentChart {
-    chart(sessions, span: span, now: now, source: counts)
-  }
-
-  /// Integer millionths of a US dollar. No series means the provider supplied no estimate.
-  func costChart(_ sessions: [WatchSession], span: AgentSpan, now: Date) -> AgentChart {
-    chart(sessions, span: span, now: now, source: costs)
-  }
-
-  private func chart(_ sessions: [WatchSession], span: AgentSpan, now: Date, source: [UUID: Counts]) -> AgentChart {
-    let cal = Calendar.current
-    let last = cal.dateInterval(of: span.unit, for: now)?.start ?? now
-    let starts = ((1 - span.count)...0).map { cal.date(byAdding: span.unit, value: $0, to: last) ?? last }
-    let previous = cal.date(byAdding: span.unit, value: -span.count, to: starts[0]) ?? starts[0]
-    let labels = starts.map { date in
-      switch span {
-      case .day: return date.formatted(.dateTime.hour())
-      case .week: return date.formatted(.dateTime.weekday(.abbreviated))
-      case .month: return date.formatted(.dateTime.day())
-      case .year: return date.formatted(.dateTime.month(.abbreviated))
-      }
-    }
-    var chart = AgentChart(labels: labels, starts: starts)
-    var seen: Set<UUID> = []
-    for session in sessions {
-      guard seen.insert(session.id).inserted, let name = session.agent, let c = source[session.id] else { continue }
-      let buckets = span == .day ? c.hours : span == .year ? c.months : c.days
-      for (stamp, amount) in buckets where stamp >= previous && stamp < starts[0] {
-        chart.hasPrevious = true
-        chart.previous += amount
-      }
-      guard starts.contains(where: { buckets[$0] != nil }) else { continue }
-      let index = chart.series.firstIndex { $0.name == name } ?? chart.series.count
-      if index == chart.series.count { chart.series.append((name, Array(repeating: 0, count: span.count))) }
-      for i in starts.indices { chart.series[index].values[i] += buckets[starts[i]] ?? 0 }
-    }
-    chart.series.sort { $0.values.reduce(0, +) > $1.values.reduce(0, +) }
-    return chart
   }
 }
 

@@ -505,7 +505,7 @@ final class NotchSessionsPage: NSView, NotchPage {
     }) { [weak self] in self?.onOpenLibrary?() }
     title.frame = NSRect(x: 25, y: 14, width: w, height: 31)
     if agents, let onDashboard {
-      let button = StudyButton("Dashboard", glyph: .tiles, look: .notch, palette: .night, run: onDashboard)
+      let button = StudyButton("All sessions", glyph: .rows, look: .notch, palette: .night, run: onDashboard)
       button.frame = NSRect(x: 25 + w - 116, y: 14, width: 116, height: 31)
       title.frame.size.width -= 126
       addSubview(button)
