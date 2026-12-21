@@ -77,7 +77,7 @@ Sources: `tools/acceptance-driver/README.md`, `tools/acceptance-driver/run.sh`, 
 
 ### Scope by slice
 - **Slice 1 (on `main`, PR 143):** `A001`, `A003`–`A008`.
-- **Slice 2 (on `main`, PR 149):** `A002`, `A009`–`A022` (includes `--accessibility-denied` for `A020`).
+- **Slice 2 (on `main`, PR 149):** `A002`, `A009`–`A022` (includes `--accessibility-denied` for `A020`). Hovering opens the section opened last, so press the shortcut once and close the panels before the hover checks: they expect Clipboard.
 - **Slice 3 (on `main`, PR 159):** `A023`–`A028`. `A024` and `A025` quit Orbit through its own menu and launch it again; `A025` changes six harmless settings and puts them back (see below).
 - All three slices (`A001`–`A028`) are on `main`. The driver never edits `features.json`.
 - **Owner note (issue 228):** With 720 pt panels (PR 223), frozen `HoverPlan.away` in `AcceptanceTests` lands inside the panels; update that frozen away-point before expecting hover-dismiss checks (`A011`) to pass cleanly.
@@ -159,7 +159,7 @@ With the signed Release `/Applications/Orbit.app` running (and Accessibility re-
 2. Perform the workload against a scratch TextEdit document:
    - **100 hotkey opens** (B04, `HotkeyPanelsVisible`, p95 ≤ 50 ms): press Orbit's hotkey from a **closed** state, wait for both panels to appear, press `Esc` to close, repeat ×100. *(Repeat hotkey presses while already open do not emit `HotkeyPanelsVisible`.)*
    - **50 pastes** (B08, `PastePosted`, `outcome=posted`, p95 ≤ 30 ms): open Orbit and commit a paste (Return, click, or context-menu Paste) into the scratch document, repeat ×50.
-   - **Hover opens, search queries, and thumbnails** (B05–B07, all reported by `scripts/signpost-report.sh` on `main`): perform **hover opens** (`HoverPanelsVisible`, `outcome=visible`, B05 p95 ≤ 50 ms), **search queries** (`SearchResultsShown`, `outcome=shown`, B07 p95 ≤ 50 ms), and image-panel opens with thumbnails loaded (`VisibleThumbnails`, B06 p95 ≤ 100 ms).
+   - **Hover opens, search queries, and thumbnails** (do the hotkey opens first, so hovering opens Clipboard; B05–B07, all reported by `scripts/signpost-report.sh` on `main`): perform **hover opens** (`HoverPanelsVisible`, `outcome=visible`, B05 p95 ≤ 50 ms), **search queries** (`SearchResultsShown`, `outcome=shown`, B07 p95 ≤ 50 ms), and image-panel opens with thumbnails loaded (`VisibleThumbnails`, B06 p95 ≤ 100 ms).
 3. Press **`Ctrl-C`** in the terminal to stop and save `orbit-signposts.trace`.
 4. Export the `os-signpost` table and summarize it:
    ```sh

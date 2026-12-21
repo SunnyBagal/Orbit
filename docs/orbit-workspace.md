@@ -18,9 +18,9 @@ Space opens Quick Look. Shift-Space checks the clip you are on, the arrow keys k
 
 ## Notch
 
-With Open on Hover enabled, hover at the center for Clipboard or at the right edge for Calendar. A running watch takes priority over both. Choose the Saturn icon in the pill for Workspace. Right-click any icon in the pill to open that section in the Library. Edit workspace lets you move the four widgets. The new order is saved locally. Press Control–Command–V to open Clipboard directly.
+With Open on Hover enabled, hover over the notch to open the section you opened last, also after a restart. Until you have opened one, it opens Workspace. A section counts when you open it from the pill, from another page or with the shortcut, which is Clipboard. Hovering, dragging and anything Orbit does by itself never change it. The Library doesn’t count, except its Open in notch button, which opens Clipboard. Choose the Saturn icon in the pill for Workspace. Right-click any icon in the pill to open that section in the Library. Edit workspace lets you move the four widgets. The new order is saved locally. Press Control–Command–V to open Clipboard directly, whatever you opened last.
 
-An active session shows elapsed time or a reported percentage. A request needing attention takes priority. Hover opens the session and keeps it visible across updates. Open returns to its host app. Approve or deny requests there.
+An active session shows elapsed time or a reported percentage. A request needing attention takes priority. Open Watch or Agents from the pill to see it. It stays visible across updates. Open returns to its host app. Approve or deny requests there.
 
 ## Collections and the paste queue
 
