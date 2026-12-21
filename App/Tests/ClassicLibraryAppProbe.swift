@@ -22,7 +22,7 @@ enum ClassicLibraryAppProbe {
     LibraryWindow.benchOffscreen = true
     do {
       try await run()
-      print("Classic Library: keys after a search, one checked copy, export, add to shelf passed.")
+      print("Classic Library: keys after a search, one checked copy, export, add to shelf, floating Open passed.")
     } catch {
       print("Classic Library probe failed: \(error)")
       exit(1)
@@ -157,5 +157,28 @@ enum ClassicLibraryAppProbe {
     try require(destination.titleOfSelectedItem == shelf.label, "L3: the menu shows \(destination.titleOfSelectedItem ?? "nothing")")
     _ = add.sendAction(add.action, to: add.target)
     try require(hub.data.shelves.first?.ids.contains(gamma.rawValue) == true, "L3: Add to shelf did nothing after the chosen shelf was deleted")
+
+    // S2. A floating shelf's Open shows that shelf's clips, not the Collections grid. The app wires `open`
+    // as below (OrbitApp.configureWorkspace). Planted bugs: the card ignores `open` and only opens the
+    // Shelves section; LibraryWindow.openShelf leaves the grid up.
+    let floating = FloatingShelf()
+    floating.open = { id in
+      library.show(store: store, settings: settings, section: .tool(.shelves), onCopy: { id, _, done in copied.append(id); done(.init(result: .copiedOnly)) },
+                   onStoreMutated: {}, onCopyText: { Paster.textCopy(to: board) })
+      library.openShelf(id)
+    }
+    hub.update { $0.shelves.append(spare); $0.shelves[1].ids = [beta.rawValue]; $0.selected = shelf.id }
+    floating.show(hub.data.shelves[1], store: store, near: NSPoint(x: -5000, y: -5000))
+    defer { floating.close(spare.id) }
+    var open: NSButton?
+    try await wait("Open on the floating shelf") {
+      open = floating.probeCards[spare.id]?.contentView.map(views)?.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "Open Spare in the Library" }
+      return open != nil
+    }
+    try require(model.activeSection == .library, "Setup: the Library is not on Clipboard")
+    _ = open!.sendAction(open!.action, to: open!.target)
+    try require(model.tool == .shelves && hub.data.current?.id == spare.id, "S2: Open did not go to the floating shelf")
+    try await wait("the floating shelf's clips") { model.showsCurrentView && !model.isLoadingPage && model.items.map(\.id) == [beta] }
+    try require(controller.probeCollections.isHidden, "S2: Open on a floating shelf shows the Collections grid")
   }
 }

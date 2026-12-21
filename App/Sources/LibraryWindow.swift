@@ -327,6 +327,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   var isOpen: Bool { window?.isVisible == true }
   var activeWindow: NSWindow? { window }
   var activeModel: LibraryViewModel? { model }
+  /// Shows one shelf's clips, not the Collections grid (a floating shelf's Open).
+  func openShelf(_ id: UUID) { viewController?.openShelf(id, focusing: nil) }
   /// The preview text scroll view (probes verify layout-loop guards).
   var previewTextScrollView: NSScrollView? { viewController?.previewTextScrollView }
   /// Current feed scroll frame (probes verify toast overlays cause zero layout shift).
@@ -5166,7 +5168,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
 
   /// Opens a shelf from the grid, on one of its items when that item's row was chosen.
-  private func openShelf(_ id: UUID, focusing item: ItemID?) {
+  func openShelf(_ id: UUID, focusing item: ItemID?) {
     model.focusWanted = item
     model.openShelf(id)
     showShelfGrid(false)

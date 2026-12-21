@@ -875,6 +875,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       dismissWorkspace()
       floatingShelf.show(shelf, store: store, near: point)
     }
+    floatingShelf.open = { [weak self] id in
+      self?.openLibrary(section: .tool(.shelves))
+      self?.libraryWindow.openShelf(id)
+    }
     floatingShelf.copy = { [weak self] id in
       guard let self, let store else { return }
       Paster.copy(id, plainText: false, store: store) { [weak self] outcome in
