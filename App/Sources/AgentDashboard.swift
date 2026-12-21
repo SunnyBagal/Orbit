@@ -67,7 +67,8 @@ final class AgentDashboard: NSView, NotchPage {
     let none = hub.agentPresence.isEmpty && !hub.data.sessions.contains { $0.agent != nil }
     sessions.isHidden = none
     empty.isHidden = !none
-    guard none else { sessions.update(); return }
+    sessions.update()
+    guard none else { return }
     let text = AgentEmptyText(hub)
     empty.describe(text.title, text.hint)
     empty.paint = { rect in
