@@ -26,6 +26,7 @@ final class WorkspaceNotch {
   var resized: ((NotchGeometry) -> Void)?
   var navigate: ((Destination, NotchGeometry) -> Void)?
   var close: (() -> Void)?
+  var settings: (() -> Void)?
   var paste: ((ItemID) -> Void)?
   var railFrame: NSRect? { railTarget }
 
@@ -127,7 +128,7 @@ final class WorkspaceNotch {
       while !Task.isCancelled {
         try? await Task.sleep(for: .seconds(1))
         guard let self, !Task.isCancelled, let page else { return }
-        if OrbitWorkspace.shared.data.sessions.contains(where: { $0.resumed != nil }) { page.tick() }
+        if page is AgentDashboard || OrbitWorkspace.shared.data.sessions.contains(where: { $0.resumed != nil }) { page.tick() }
       }
     }
   }
@@ -271,7 +272,7 @@ final class WorkspaceNotch {
     showDestination(.tool(page), in: source, store: store)
   }
 
-  private func makePage(_ destination: Destination, store: ClipStore) -> any NotchPage {
+  private func makePage(_ destination: Destination, store: ClipStore, dashboard: Bool) -> any NotchPage {
     let hub = OrbitWorkspace.shared
     switch destination {
     case .home, .clipboard:
@@ -305,8 +306,19 @@ final class WorkspaceNotch {
       page.drops = drops
       page.leave = { [weak self] in self?.close?() }
       return page
+    case .tool(.agents) where dashboard || !AgentDashboard.compact(hub):
+      let page = AgentDashboard(hub: hub)
+      page.library = { [weak self] in self?.close?(); hub.open?(.agents) }
+      page.settings = { [weak self] in self?.settings?() }
+      page.review = { [weak self] id in self?.close?(); hub.returnToSource(id) }
+      return page
     case .tool(let tool):
       let page = NotchSessionsPage(agents: tool == .agents)
+      page.onDashboard = { [weak self] in
+        guard let self, let geometry, let store = self.store else { return }
+        let next = showDestination(.tool(.agents), in: geometry, store: store, dashboard: true)
+        resized?(next)
+      }
       page.preferred = hub.data.featured?.id
       page.onOpenLibrary = { [weak self] in self?.close?(); hub.open?(tool) }
       page.onReview = { [weak self] id in self?.close?(); hub.returnToSource(id) }
@@ -316,7 +328,8 @@ final class WorkspaceNotch {
 
   private func fitted(_ page: any NotchPage, in source: NotchGeometry) -> NotchGeometry {
     let narrow = source.screenFrame.width <= 1020
-    let width = min(source.screenFrame.width - 38, destination == .home && narrow ? 606 : destination.width)
+    let preferred: CGFloat = page is AgentDashboard ? 696 : destination == .home && narrow ? 606 : destination.width
+    let width = min(source.screenFrame.width - 38, preferred)
     let half = floor(width / 2), limit = source.screenFrame.height - source.notchRect.height - 163
     return NotchGeometry(screenFrame: source.screenFrame, menuBarHeight: source.notchRect.height, notchWidth: source.notchRect.width,
                          panelSize: NSSize(width: half, height: max(80, min(limit, page.height(for: half * 2)))))
@@ -326,12 +339,12 @@ final class WorkspaceNotch {
     (NSScreen.screens.first { $0.frame == geometry.screenFrame }?.safeAreaInsets.top ?? 0) > 0
   }
 
-  func showDestination(_ page: Destination, in source: NotchGeometry, store: ClipStore) -> NotchGeometry {
+  func showDestination(_ page: Destination, in source: NotchGeometry, store: ClipStore, dashboard: Bool = false) -> NotchGeometry {
     editing = false
     destination = page
     if case .tool(let tool) = page { active = tool } else { active = nil }
     self.store = store
-    let next = makePage(page, store: store), g = fitted(next, in: source)
+    let next = makePage(page, store: store, dashboard: dashboard), g = fitted(next, in: source)
     let before = shell.presented, animated = !OrbitMotion.reduceMotion, notch = hasNotch(g)
     let surface = self.surface ?? panel(g.panelsRect)
     self.surface = surface

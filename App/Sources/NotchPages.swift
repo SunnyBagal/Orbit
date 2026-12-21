@@ -454,6 +454,7 @@ final class NotchSessionsPage: NSView, NotchPage {
   private let agents: Bool
   var onOpenLibrary: (() -> Void)?
   var onReview: ((UUID) -> Void)?
+  var onDashboard: (() -> Void)?
   var preferred: UUID?
   private var shape: [String] = []
   private var rows: [(view: NotchHit, id: UUID)] = []
@@ -503,6 +504,12 @@ final class NotchSessionsPage: NSView, NotchPage {
       NotchInk.text(note, 12, 400, NotchInk.quiet, x: rect.width - 200, mid: rect.midY, width: 200, align: .right)
     }) { [weak self] in self?.onOpenLibrary?() }
     title.frame = NSRect(x: 25, y: 14, width: w, height: 31)
+    if agents, let onDashboard {
+      let button = StudyButton("Dashboard", glyph: .tiles, look: .notch, palette: .night, run: onDashboard)
+      button.frame = NSRect(x: 25 + w - 116, y: 14, width: 116, height: 31)
+      title.frame.size.width -= 126
+      addSubview(button)
+    }
     addSubview(title)
     let sessions = shown
     guard !sessions.isEmpty else {
