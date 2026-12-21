@@ -42,7 +42,13 @@ struct AgentDashboardHostAppProbe {
       resets: Int(now.timeIntervalSince1970) + 60), at: now)
     let chips = AgentDashboardRest.Chips(hub, now: now)!
     precondition(chips.remaining == 72 && chips.count == 1 && !chips.spoken.contains("Synthetic"))
-    precondition(AgentDashboardRest.Chips(hub, now: now.addingTimeInterval(61))?.remaining == nil)
+    let expired = AgentDashboardRest.Chips(hub, now: now.addingTimeInterval(61))
+    precondition(expired?.remaining == nil)
+    let notch = NSRect(x: 200, y: 500, width: 200, height: 32)
+    precondition(AgentDashboardRest.region(notch, chips: chips).maxX > AgentDashboardRest.region(notch, chips: expired).maxX)
+    hub.update { $0.sessions[0].state = .attention }
+    precondition(AgentDashboardRest.Chips(hub, now: now) == nil)
+    hub.update { $0.sessions[0].state = .running }
     page.tick()
     precondition(page.connect.isHidden)
     for index in [1, 2, 3, 2, 1, 0] {
