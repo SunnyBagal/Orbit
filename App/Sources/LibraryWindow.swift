@@ -4441,8 +4441,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let selectedCount = NSTextField(labelWithString: "")
   private lazy var shelfMenu = StudyPopUp(palette: study)
   private var targetShelf: UUID?
+  /// The shelf the menu shows and Add uses: the one picked while it still exists, else the open one, else the first.
+  private var resolvedTargetShelf: UUID? {
+    let data = OrbitWorkspace.shared.data
+    return [targetShelf, data.current?.id].compactMap { $0 }.first { id in data.shelves.contains { $0.id == id } } ?? data.shelves.first?.id
+  }
   private lazy var addToShelfBtn = StudyButton("Add to shelf", palette: study) { [weak self] in
-    guard let self, let id = self.targetShelf ?? OrbitWorkspace.shared.data.current?.id else { return }
+    guard let self, let id = self.resolvedTargetShelf else { return }
     self.model.addPicked(to: id)
   }
   private lazy var showInClipboardBtn = StudyButton("Show in Clipboard", look: .plain, palette: study) { [weak self] in
@@ -5265,7 +5270,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     queueButton.isOn = item.map { hub.data.queue.contains($0.id.rawValue) } ?? false
     queueButton.toolTip = queueButton.isOn ? "Remove from queue" : "Add to queue"
     queueButton.setAccessibilityLabel(queueButton.toolTip)
-    let shelves = hub.data.shelves, target = targetShelf ?? hub.data.current?.id
+    let shelves = hub.data.shelves, target = resolvedTargetShelf
+    if targetShelf != nil, targetShelf != target { targetShelf = nil } // its shelf was deleted
     shelfMenu.setChoices(shelves.map(\.label), selected: shelves.firstIndex { $0.id == target } ?? 0)
     let folder = model.saveFolder
     Study.set(folderPathLabel, (folder.path as NSString).abbreviatingWithTildeInPath, 12, 550, study.dim, kern: 0)

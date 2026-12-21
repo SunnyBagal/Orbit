@@ -22,7 +22,7 @@ enum ClassicLibraryAppProbe {
     LibraryWindow.benchOffscreen = true
     do {
       try await run()
-      print("Classic Library: keys after a search, one checked copy, export passed.")
+      print("Classic Library: keys after a search, one checked copy, export, add to shelf passed.")
     } catch {
       print("Classic Library probe failed: \(error)")
       exit(1)
@@ -136,5 +136,26 @@ enum ClassicLibraryAppProbe {
     try require(b.lowerBound < g.lowerBound, "L2: a sorted export is not in the list's order")
     model.clipOrder = .recent
     try await wait("the usual order") { model.showsCurrentView && !model.isLoadingPage && model.items.first?.id == gamma }
+
+    // L3. Add to shelf after the chosen shelf is deleted. Planted bug: Add keeps the deleted shelf's ID
+    // (`targetShelf ?? current`) while the menu shows the first shelf left, and nothing is added.
+    guard let controller = library.probeController else { throw Failure(description: "No controller") }
+    func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+    func control<T: NSControl>(_ type: T.Type, _ name: String) throws -> T {
+      guard let found = views(controller.view).compactMap({ $0 as? T }).first(where: { $0.accessibilityLabel() == name || ($0 as? NSButton)?.title == name })
+      else { throw Failure(description: "No \(name)") }
+      return found
+    }
+    model.resetMarks()
+    model.selectItem(try item(gamma))
+    let destination = try control(StudyPopUp.self, "Destination shelf"), add = try control(StudyButton.self, "Add to shelf")
+    try await wait("both shelves in the menu") { destination.numberOfItems == 2 }
+    destination.selectItem(at: 1)
+    _ = destination.sendAction(destination.action, to: destination.target)
+    hub.update { $0.shelves.removeAll { $0.id == spare.id } }
+    try await wait("the menu without the deleted shelf") { destination.numberOfItems == 1 }
+    try require(destination.titleOfSelectedItem == shelf.label, "L3: the menu shows \(destination.titleOfSelectedItem ?? "nothing")")
+    _ = add.sendAction(add.action, to: add.target)
+    try require(hub.data.shelves.first?.ids.contains(gamma.rawValue) == true, "L3: Add to shelf did nothing after the chosen shelf was deleted")
   }
 }
