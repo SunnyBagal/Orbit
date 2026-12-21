@@ -914,6 +914,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         if outcome.didWrite { self?.capture?.recordHandledChangeCount(NSPasteboard.general.changeCount) }
       }
     }
+    workspaceNotch.settings = { [weak self] in self?.dismissWorkspace(); self?.showSettings() }
+    hub.onTelemetry = { [weak self] in
+      guard let self else { return }
+      (workspaceNotch.page as? AgentDashboard)?.tick()
+    }
     hub.onChange = { [weak self] activity in
       guard let self else { return }
       if activity {
