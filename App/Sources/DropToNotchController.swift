@@ -79,6 +79,8 @@ final class DropToNotchController {
   var onPrivacyFiltered: (() -> Void)?
   /// Called on the main thread when `isDragActive` toggles.
   var onDragActiveChange: ((Bool) -> Void)?
+  /// Called on the main thread when the left button is released over another app.
+  var onMouseUp: (() -> Void)?
   /// Called on the main thread whenever `state` changes.
   var onStateChange: ((DropCardState) -> Void)?
 
@@ -144,6 +146,7 @@ final class DropToNotchController {
           self.handleDragMoved(at: NSEvent.mouseLocation)
         case .leftMouseUp:
           self.handleDragEnded()
+          self.onMouseUp?()
         default:
           break
         }
