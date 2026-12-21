@@ -538,6 +538,13 @@ extension LibraryViewModel {
     return saved
   }
 
+  /// Return, ⌘C and ⌘⌫ in the list. With nothing checked they reach the focused row, and straight after a
+  /// search is typed that row still belongs to the earlier results: the key does nothing until the rows
+  /// the search asked for are on screen (then the first of them is focused).
+  var keysReachFocus: Bool { !marks.isEmpty || showsCurrentView }
+  func copyPickedByKey() { if keysReachFocus { copyPicked() } }
+  func deletePickedByKey() { if keysReachFocus { deletePicked() } }
+
   func deletePicked() {
     guard !marks.isEmpty else {
       if let item = selectedItem { delete(item) }
