@@ -22,7 +22,7 @@ enum ClassicLibraryAppProbe {
     LibraryWindow.benchOffscreen = true
     do {
       try await run()
-      print("Classic Library: keys after a search, one checked copy passed.")
+      print("Classic Library: keys after a search, one checked copy, export passed.")
     } catch {
       print("Classic Library probe failed: \(error)")
       exit(1)
@@ -103,6 +103,38 @@ enum ClassicLibraryAppProbe {
     try await wait("one checked clip copied") { copied == [alpha] }
     copied.removeAll()
     model.resetMarks()
-    _ = image
+
+    // L2. Export takes what the list shows. Planted bugs: the shelf export skips the shelf's form filter;
+    // a sorted Clipboard export walks the store's newest-first order.
+    let shelf = Shelf(id: UUID(), group: "Personal", name: "Mixed"), spare = Shelf(id: UUID(), group: "Personal", name: "Spare")
+    hub.update { record in
+      record.shelves = [shelf, spare]
+      record.shelves[0].ids = [alpha, image].map(\.rawValue)
+      record.selected = shelf.id
+    }
+    library.show(store: store, settings: settings, section: .tool(.shelves), onCopy: { id, _, done in copied.append(id); done(.init(result: .copiedOnly)) },
+                 onStoreMutated: {}, onCopyText: { Paster.textCopy(to: board) })
+    model.openShelf(shelf.id)
+    try await wait("the mixed shelf") { model.showsCurrentView && !model.isLoadingPage && Set(model.items.map(\.id)) == [alpha, image] }
+    model.shelfForm = .image
+    try await wait("the shelf's images") { model.showsCurrentView && !model.isLoadingPage && model.items.map(\.id) == [image] }
+    let hidden = await model.exportCurrentViewToSecureText()
+    try require(hidden == nil, "L2: a shelf showing only images exported its text clip")
+    model.shelfForm = nil
+    library.show(store: store, settings: settings, section: .library, onCopy: { id, _, done in copied.append(id); done(.init(result: .copiedOnly)) },
+                 onStoreMutated: {}, onCopyText: { Paster.textCopy(to: board) })
+    change += 1 // beta copied again: two copies, then something newer
+    _ = try store.ingest(RecordingSnapshot(changeCount: change, [(PasteboardTypes.plainText, .text("beta synthetic"))]),
+                         context: CaptureContext(frontmostAppBundleID: "com.example.notes", now: start.addingTimeInterval(Double(change))))
+    let gamma = try text("gamma synthetic")
+    try await store.drainBackgroundWork()
+    model.clipOrder = .frequency
+    try await wait("most copied first") { model.showsCurrentView && !model.isLoadingPage && model.items.first?.id == beta }
+    guard let sorted = await model.exportCurrentViewToSecureText() else { throw Failure(description: "L2: the sorted export failed") }
+    let written = try String(contentsOf: sorted, encoding: .utf8)
+    guard let b = written.range(of: "beta synthetic"), let g = written.range(of: "gamma synthetic") else { throw Failure(description: "L2: the sorted export left a clip out") }
+    try require(b.lowerBound < g.lowerBound, "L2: a sorted export is not in the list's order")
+    model.clipOrder = .recent
+    try await wait("the usual order") { model.showsCurrentView && !model.isLoadingPage && model.items.first?.id == gamma }
   }
 }
