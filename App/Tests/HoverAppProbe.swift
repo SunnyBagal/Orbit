@@ -117,6 +117,37 @@ enum HoverAppProbe {
     try await Task.sleep(for: .milliseconds(110))
     try require(closed == 1, "The old hover timer closed the keyboard panels")
 
+    // N1: counting only the strip's exact width dismisses both diagonal approaches.
+    let rail = NSRect(x: seam.x - 160, y: geometry.panelsRect.minY - 51, width: 320, height: 41)
+    hover.railRegion = rail
+    hover.beginHover(in: geometry)
+    for edge in [rail.minX - 32, rail.maxX + 32] {
+      pointer = CGPoint(x: edge, y: rail.maxY + 5)
+      hover.pointerCrossedBoundary(at: pointer)
+      try await Task.sleep(for: .milliseconds(130))
+      try require(closed == 1, "N1 diagonal pause beside the rail closed the notch")
+      pointer = center(of: rail)
+      hover.pointerCrossedBoundary(at: pointer)
+    }
+    // A shorter page moved the strip up. A small initial dip must not end the approach.
+    pointer = CGPoint(x: rail.midX, y: rail.minY - 90)
+    hover.waitForPointerMovement()
+    pointer.y -= 6
+    hover.pointerCrossedBoundary(at: pointer)
+    pointer.y += 30
+    hover.pointerCrossedBoundary(at: pointer)
+    try await Task.sleep(for: .milliseconds(130))
+    try require(closed == 1, "N1 slight reversal lost the moving rail")
+    pointer = center(of: rail)
+    hover.pointerCrossedBoundary(at: pointer)
+    pointer = CGPoint(x: rail.minX - 32, y: rail.maxY + 5)
+    hover.pointerCrossedBoundary(at: pointer)
+    try await Task.sleep(for: .milliseconds(130))
+    pointer.x = geometry.panelsRect.minX - 30
+    hover.pointerCrossedBoundary(at: pointer)
+    try await eventually("N1 lateral exit from the gap left the notch open") { closed == 2 }
+    hover.railRegion = nil
+
     let panel = OrbitPanel.make(frame: geometry.rightPanelRect, color: .black, grain: 0, edge: .right)
     let leftPanel = OrbitPanel.make(frame: geometry.leftPanelRect, color: .black, grain: 0, edge: .left)
     try verifySeam(left: leftPanel, right: panel)
