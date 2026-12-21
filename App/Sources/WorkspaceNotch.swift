@@ -85,7 +85,7 @@ final class WorkspaceNotch {
   }
 
   func indicators(_ screens: [NSScreen]) {
-    rest.configure(rail == nil && surface == nil ? screens : [])
+    rest.configure(rail == nil && surface == nil ? screens.map { NotchGeometry(screen: $0) } : [])
   }
 
   private func runClock() {

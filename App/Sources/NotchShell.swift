@@ -124,6 +124,8 @@ final class NotchShell {
 
   /// The pointer crossed the edge of the strip above the panels (screen coordinates).
   var onBoundary: ((NSPoint) -> Void)?
+  /// The shape has left the screen.
+  var onClosed: (() -> Void)?
   var isVisible: Bool { window?.isVisible ?? false }
   /// The shape as last set, in screen coordinates (probes).
   var outlinePath: CGPath? { shape.path }
@@ -229,6 +231,7 @@ final class NotchShell {
       shape.removeAllAnimations()
       window.orderOut(nil)
       shadowWindow?.orderOut(nil)
+      onClosed?()
       return
     }
     let closing = generation
@@ -238,6 +241,7 @@ final class NotchShell {
         guard let self, self.generation == closing else { return }
         self.window?.orderOut(nil)
         self.shadowWindow?.orderOut(nil)
+        self.onClosed?()
       }
     }
     let rest = local(.closed(geometry, hasNotch: hasNotch))
