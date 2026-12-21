@@ -935,7 +935,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       guard let self else { return }
       if activity {
         workspaceNotch.refreshSessions()
-        refreshActivityIndicators()
+        // The terminal callback follows this change synchronously. Let it take
+        // over the existing badges before retiring the last running watch.
+        if OrbitWorkspace.shared.data.featured == nil, workspaceNotch.rest.current != nil {
+          Task { @MainActor [weak self] in self?.refreshActivityIndicators() }
+        } else { refreshActivityIndicators() }
       } else {
         floatingShelf.refresh()
         if workspaceNotch.destination == .home || workspaceNotch.active == .shelves || workspaceNotch.active == .queue {

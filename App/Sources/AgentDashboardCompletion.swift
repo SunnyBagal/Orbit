@@ -25,8 +25,10 @@ struct AgentDashboardCompletion {
     base.wantsLayer = true
     panel.contentView = base
     let shape = CAShapeLayer()
+    shape.frame = base.bounds
     shape.fillColor = NSColor.black.cgColor
-    base.layer?.addSublayer(shape)
+    base.layer?.backgroundColor = NSColor.black.cgColor
+    base.layer?.mask = shape
     let body = NSRect(x: 19, y: 0, width: w, height: frame.height)
     let target = NotchOutline(body: body, corner: 27, flare: 13).path
     if animated { NotchMotion.move(shape, to: target, from: Self.rest(frame: frame, notch: g.notchRect)) }
@@ -56,14 +58,14 @@ struct AgentDashboardCompletion {
     return panel
   }
 
-  private static func rest(frame: NSRect, notch: NSRect) -> CGPath {
-    let local = notch.offsetBy(dx: -frame.minX, dy: -frame.minY)
+  @MainActor private static func rest(frame: NSRect, notch: NSRect) -> CGPath {
+    let local = notch.insetBy(dx: -WorkspaceNotch.chipWing, dy: 0).offsetBy(dx: -frame.minX, dy: -frame.minY)
     return NotchOutline(body: local, corner: 12, flare: 0).path
   }
 
   @MainActor static func retract(_ panel: OrbitPanel, in g: NotchGeometry) {
     guard let base = panel.contentView, let content = base.subviews.first,
-          let shape = base.layer?.sublayers?.first(where: { $0 is CAShapeLayer }) as? CAShapeLayer else { return }
+          let shape = base.layer?.mask as? CAShapeLayer else { return }
     let fade = CABasicAnimation(keyPath: "opacity")
     fade.fromValue = 1
     fade.toValue = 0
