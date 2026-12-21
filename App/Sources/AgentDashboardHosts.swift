@@ -1,0 +1,55 @@
+import AppKit
+
+/// Look up each host once per page. Retain only the small raster, never the
+/// multi-resolution application icon returned by IconServices.
+@MainActor
+final class AgentDashboardHosts {
+  private let icons = NSCache<NSString, NSImage>()
+  private var requested: Set<String> = []
+  var changed: (() -> Void)?
+
+  init() { icons.totalCostLimit = 100 * 32 * 32 * 4 }
+
+  func request(_ bundle: String) {
+    guard !bundle.isEmpty, requested.insert(bundle).inserted else { return }
+    Task { [weak self] in
+      let image = await Task.detached(priority: .utility) {
+        autoreleasepool { Self.raster(bundle) }
+      }.value
+      guard let self, let image else { return }
+      let icon = NSImage(cgImage: image, size: NSSize(width: 16, height: 16))
+      icons.setObject(icon, forKey: bundle as NSString, cost: image.bytesPerRow * image.height)
+      changed?()
+    }
+  }
+
+  nonisolated private static func raster(_ bundle: String) -> CGImage? {
+    guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { return nil }
+    var rect = NSRect(x: 0, y: 0, width: 32, height: 32)
+    guard let source = NSWorkspace.shared.icon(forFile: url.path).cgImage(forProposedRect: &rect, context: nil, hints: nil),
+          let context = CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    context.interpolationQuality = .high
+    context.draw(source, in: CGRect(x: 0, y: 0, width: 32, height: 32))
+    return context.makeImage()
+  }
+
+  func draw(_ bundle: String, fallback: StudyIcon, in rect: NSRect) {
+    if let icon = icons.object(forKey: bundle as NSString) {
+      icon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    } else { fallback.draw(in: rect, color: NotchInk.quiet) }
+  }
+}
+
+extension WatchSession {
+  /// A completed turn is still a live process. Never infer success from exit.
+  func dashboardStatus(_ details: AgentDetails?) -> String {
+    if state == .attention { return "Waiting for you" }
+    if state == .ended { return "Ended" }
+    if state == .running {
+      if signalUnavailable == true { return "Unavailable" }
+      return details?.action == "Turn finished" ? "Turn finished" : "Running"
+    }
+    return shown
+  }
+}
