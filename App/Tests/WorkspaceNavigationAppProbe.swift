@@ -156,6 +156,19 @@ enum WorkspaceNavigationAppProbe {
           guard let content = $0.contentView else { return false }
           return descendants(content).contains { ($0 as? HistoryTableView)?.numberOfRows == 1 }
         }) else { throw Failure(reason: "Clipboard rows missing") }
+
+        // Q3: panel Add to Queue used to bypass Undo and leave the prior edit active.
+        guard let table = NSApp.windows.filter({ $0.isVisible }).compactMap({ $0.contentView })
+          .flatMap({ descendants($0) }).compactMap({ $0 as? HistoryTableView }).first(where: { $0.numberOfRows == 1 }),
+          let cell = table.view(atColumn: 0, row: 0, makeIfNecessary: false) as? HistoryCell,
+          let id = cell.itemID, let prior = hub.data.current?.ids.first else { throw Failure(reason: "Q3 missing panel row") }
+        hub.editQueue { $0 = [prior] }
+        guard let menu = table.onContextMenu?(id), let add = menu.item(withTitle: "Add to Queue"),
+              let action = add.action, NSApp.sendAction(action, to: add.target, from: add),
+              hub.data.queue == [prior, id.rawValue] else { throw Failure(reason: "Q3 panel enqueue") }
+        hub.undoQueueEdit()
+        guard hub.data.queue == [prior], !hub.canUndoQueue else { throw Failure(reason: "Q3 Undo skipped panel enqueue") }
+        hub.update { $0.queue = [] }
       }
       if let root = env["ORBIT_SYNTHETIC_RENDER"] {
         for (part, panel) in [("rail", notch.rail), ("content", notch.surface)] {

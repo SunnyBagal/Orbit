@@ -1749,7 +1749,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     case .paste(let mode):
       let activation = perfSignposts.beginPaste()
       activate(id, mode: mode, activation: activation)
-    case .enqueue: OrbitWorkspace.shared.update { $0.add(id.rawValue, to: nil) }
+    case .enqueue:
+      OrbitWorkspace.shared.editQueue { queue in
+        if !queue.contains(id.rawValue) { queue.append(id.rawValue) }
+      }
     case .shelf(let shelf): OrbitWorkspace.shared.update { $0.add(id.rawValue, to: shelf) }
     case .togglePin: handlePins(.toggle, item: id)
     case .preview:
