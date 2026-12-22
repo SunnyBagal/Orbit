@@ -41,7 +41,7 @@ The owner wants a clipboard manager that:
 Orbit is a Dock-less, notch-anchored clipboard manager for macOS 15+, with a status item and menu.
 
 - **Two panels** hang from the menu bar either side of the notch (or from the top centre on screens without a notch): images on the left (red, grainy), text on the right (blue, grainy).
-- **Opening:** resting the pointer on the notch opens them in **hover mode**, which is mouse-only and never takes your keystrokes. The hotkey opens them in **keyboard mode**: arrows, type-to-search, Return.
+- **Opening:** resting the pointer on the notch opens the section you last opened, or Workspace if there is none. The history panels open this way in **hover mode**, which is mouse-only and never takes your keystrokes. The hotkey opens them in **keyboard mode**: arrows, type-to-search, Return.
 - **Pasting:** Return or a single click pastes into the app you were using, which stays frontmost the whole time.
 - **Storage:** history lives in SQLite with paged queries and full-text search. Images and large representations live on disk as content-addressed blobs with pre-made thumbnails. Only what's on screen is decoded, and decoded images go into a bounded cache that's emptied after the panels have been closed for 60 s.
 - **Fidelity:** Orbit keeps the pasteboard types that apps such as Office, Figma and Notion need, within caps, and never reads types that mark a copy as secret.
