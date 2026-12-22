@@ -13,7 +13,8 @@ final class ClipOrigins {
       self.app = app; self.category = category; self.reading = reading
     }
   }
-  private let store: ClipStore
+  typealias Read = @Sendable (ItemID) -> ItemSummary?
+  private let read: Read
   private let known: NSCache<NSString, Origin> = {
     let cache = NSCache<NSString, Origin>()
     cache.countLimit = 240
@@ -25,7 +26,8 @@ final class ClipOrigins {
   private var reading = 0
   var onResolve: (([ItemID]) -> Void)?
 
-  init(store: ClipStore) { self.store = store }
+  /// Only probes pass `read`, to hold one open.
+  init(store: ClipStore, read: Read? = nil) { self.read = read ?? { try? store.summary($0) } }
 
   /// The same clip can be copied again from another app. What is known stays on show until each
   /// row that asks has been read again.
@@ -40,10 +42,10 @@ final class ClipOrigins {
       // One read for all the rows a layout pass asks about.
       await Task.yield()
       guard let self, !Task.isCancelled else { return }
-      let ids = wanted, store = self.store, reading = self.reading
+      let ids = wanted, read = self.read, reading = self.reading
       wanted = []
       let found = await Task.detached(priority: .userInitiated) {
-        ids.compactMap { id in (try? store.summary(id)).map { (id, $0.sourceApp, LibraryCategory.classify($0)) } }
+        ids.compactMap { id in read(id).map { (id, $0.sourceApp, LibraryCategory.classify($0)) } }
       }.value
       guard !Task.isCancelled else { return }
       for (id, bundle, category) in found {
