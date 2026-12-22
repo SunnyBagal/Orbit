@@ -49,19 +49,19 @@ class ScriptSafetyTests(unittest.TestCase):
         # Review additions and removals explicitly. A rename must not shrink the denominator.
         reviewed = """
             AccessibilityAudit AccessibilityHint AccessibilityWelcome AppPresence BugSweepRegression CalendarAccess
-            CaptureSkipNotice CaptureWaitDestination CheckedMenuFeedback ClassicLibrary ClipActions ClipOriginRefresh
+            CalendarDay CaptureSkipNotice CaptureWaitDestination CheckedMenuFeedback ClassicLibrary ClipActions ClipOriginRefresh
             CompactRowBuffer
             ContrastAudit DeleteLastHourMenu
             DeletePaths DeletedRow DirectPasteSettings DocumentIcon DropHoverIcon DropToNotch EmptyStatesAndLeaks
             FeedRowActionLabels FrostedSettingsHeaderPlate FrostedTheme HistoryOrdering HistoryUnavailable
             Hover IdleMemoryPurge Image LibraryActionPaths LibraryBackdrops LibraryDisplayOptions LibraryFocusRing
             LibraryHoverIntent LibraryIconsSidebar LibraryKeyboard LibraryMotion LibraryPreviewPane
-            LibraryScale LibrarySettingsSections LibrarySidebarHover LibraryThemeContrast LibraryThemeLayout
+            LibraryScale LibrarySelection LibrarySettingsSections LibrarySidebarHover LibraryThemeContrast LibraryThemeLayout
             LibraryTimeColumn LibraryUndoDelete LibraryWindow MemoryRetention MissingFile NotchHandoff NotchHoverSelection
             NotchShell PanelBackground PanelMotion PasteDestination Pins Preview PreviewPerf PreviewReuse PreviewSelection
             QuitClearScope QuitConfirmedDeletion QuitDropShutdown QuitFailureNotice QuitLateUserDeletion
             QuitOrderedDeletion QuitRepairedClearNotice SaveFailure SealedPoll Search Settings
-            SettingsSegmentedKeyboard SettingsToolbar StudyLibrary Workspace WorkspaceNavigation
+            SettingsSegmentedKeyboard SettingsToolbar StudyLibrary WatchSignal Workspace WorkspaceNavigation
             WorkspaceRecord ZoomableImage ZoomableImageResolution
         """.split()
         expected = sorted(name + "AppProbe" for name in reviewed)
