@@ -15,6 +15,7 @@ final class PasteQueueMode {
   /// What the mode touches outside the queue. Probes replace these.
   struct Environment {
     var pasteboard = NSPasteboard.general
+    var files = FileLinkChecker(deadline: 0.25)
     var isTrusted: @MainActor () -> Bool = { AXIsProcessTrusted() }
     var pasteKey: @MainActor () -> CGKeyCode = { Paster.currentPasteKeyCode() }
     /// ⌘V would go to one of Orbit's own windows.
@@ -44,6 +45,8 @@ final class PasteQueueMode {
   private struct Ready {
     let id: String
     let plan: WritePlan
+    let links: Set<Data>
+    let notice: PasteNotice?
   }
   /// A clip that one ⌘V put on the clipboard.
   private struct Offer {
@@ -51,6 +54,7 @@ final class PasteQueueMode {
     let id: String
     let changeCount: Int
     let at: TimeInterval
+    let notice: PasteNotice?
     var lastRead: TimeInterval?
     var left = false
   }
@@ -177,7 +181,7 @@ final class PasteQueueMode {
     tell?(PasteNotice(title: "Skipped \(what).", detail: left == 0 ? "The queue is empty. ⌘V is normal again." : "\(left) left in the queue."))
   }
 
-  private enum Found { case ready(Ready), gone, staged, failed }
+  private enum Found { case ready(Ready), gone, staged, noFiles(PasteNotice), failed }
 
   /// Reads the first clip now, so a press only has to write it.
   private func prepare() {
@@ -186,14 +190,20 @@ final class PasteQueueMode {
     stagedID = nil
     preparing?.cancel()
     preparingID = id
-    let store = self.store, mode = defaultMode()
+    let store = self.store, mode = defaultMode(), files = environment.files
     preparing = Task { [weak self] in
       let read = await Task.detached(priority: .userInitiated) { () -> Result<WritePlan, any Error> in
         Result { try store.writePlan(for: ItemID(id), mode: mode, remember: false) }
       }.value
-      let found: Found
+      var found: Found
       switch read {
-      case .success(let plan): found = .ready(Ready(id: id, plan: plan))
+      case .success(let plan):
+        let links = FileLinkFilter.links(in: plan)
+        if links.isEmpty { found = .ready(Ready(id: id, plan: plan, links: [], notice: nil)); break }
+        let statuses = await withCheckedContinuation { done in files.check(links) { done.resume(returning: $0) } }
+        let filtered = FileLinkFilter(plan, statuses: statuses, mode: mode, pastes: true)
+        found = filtered.plan.map { .ready(Ready(id: id, plan: $0, links: FileLinkFilter.links(in: $0), notice: filtered.notice)) }
+          ?? .noFiles(filtered.notice ?? .noFiles(1, unavailable: false))
       case .failure(ClipCoreError.unknownItem):
         // Staged for deletion, it can still come back with Undo, so it keeps its place.
         found = (try? store.missingClips([id]))?.isEmpty == true ? .staged : .gone
@@ -213,6 +223,10 @@ final class PasteQueueMode {
     case .gone:
       drop(id)
       skipped("a deleted clip")
+    case .noFiles(let notice):
+      drop(id)
+      let left = hub.data.queue.count
+      tell?(PasteNotice(title: "Skipped a clip. \(notice.title)", detail: left == 0 ? "The queue is empty. ⌘V is normal again." : "\(left) left in the queue."))
     }
   }
 
@@ -269,14 +283,19 @@ final class PasteQueueMode {
     return now - offer.at >= Timing.unread
   }
 
-  /// The clip can have been deleted since it was read.
+  /// The clip can have been deleted, or its files moved, since it was read.
   private func isStillThere(_ ready: Ready) async -> Bool {
     if case .failure(ClipCoreError.unknownItem) = Result(catching: { try store.summary(ItemID(ready.id)) }) {
       drop(ready.id)
       skipped("a deleted clip")
       return false
     }
-    return true
+    guard !ready.links.isEmpty else { return true }
+    let statuses = await withCheckedContinuation { done in environment.files.check(ready.links) { done.resume(returning: $0) } }
+    guard statuses.values.contains(where: { $0 != .present }) else { return true }
+    self.ready = nil
+    prepare() // which skips it, with a note, or keeps what is left of it
+    return false
   }
 
   private func write(_ ready: Ready) -> Bool {
@@ -299,7 +318,7 @@ final class PasteQueueMode {
       return false
     }
     try? store.recordOwnWrite(itemID: ItemID(ready.id), changeCount: board.changeCount)
-    offer = Offer(number: number, id: ready.id, changeCount: board.changeCount, at: environment.now())
+    offer = Offer(number: number, id: ready.id, changeCount: board.changeCount, at: environment.now(), notice: ready.notice)
     wrote?(board.changeCount)
     if !Self.isTracked(ready.plan) {
       Task { [weak self, environment] in
@@ -325,11 +344,12 @@ final class PasteQueueMode {
     taken.left = true
     offer = taken
     guard first else { return }
+    if let notice = taken.notice { tell?(notice) }
     ready = nil
     let left = hub.data.queue.filter { $0 != taken.id }
     if left.isEmpty {
       finish()
-      tell?(PasteNotice(title: "Queue pasted.", detail: "⌘V is normal again."))
+      if taken.notice == nil { tell?(PasteNotice(title: "Queue pasted.", detail: "⌘V is normal again.")) }
     }
     drop(taken.id)
   }
