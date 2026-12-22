@@ -37,8 +37,13 @@ The driver never edits `features.json`. The owner reads the results and decides.
 (`com.sunnybagal.orbit.testcopy`), its own data folder (`test-copy/home`) and its own settings.
 Before the run, and again before every event, menu choice and clipboard write, the driver proves
 from the system that its target is that copy: process, bundle path, bundle ID, and the one
-`orbit.sqlite` the process has open. Otherwise nothing is sent. `com.sunnybagal.orbit` and anything
-under `/Applications` are always refused; no option changes that, `--owner-run` included.
+`orbit.sqlite` the process has open, which may have no second name on disk. It also refuses while
+another Orbit or Maccy runs. Otherwise nothing is sent. `com.sunnybagal.orbit` and anything
+under `/Applications` are always refused; no option changes that, `--owner-run` included. Before the
+driver opens the copy again (A024, A025) it checks the bundle ID of the app on disk.
+
+All of this is in `Sources/DriverCore/Outbox.swift`, the driver's only way to send, write or open
+anything. `Tests/DriverCoreTests/OutboxTests.swift` runs it with a fake sender and a private pasteboard.
 
 The clipboard is shared by the whole Mac, so:
 
@@ -48,6 +53,12 @@ The clipboard is shared by the whole Mac, so:
   The hotkey, clicks and the pointer go to the whole screen, so your Orbit could react to them too.
   At the end the driver empties the clipboard if a test clip is still on it, so your Orbit finds
   nothing to save when you open it.
+- **Test clips stay out of other clipboard managers**, but only if you quit them first. A manager records
+  every test clip (about 90), and a full history drops a real clip for each. The driver finds Maccy by
+  its bundle ID and refuses while it runs; it can't know every other manager.
+- **A copy you make during the run is not overwritten.** Before each write the driver checks that the
+  clipboard still holds its own last clip. If not, the run ends and your copy stays. A copy made in the
+  moment between that check and the write can still be lost.
 - While your Orbit is quit, nothing you copy is saved in your history.
 
 This costs two checks: **A001** (half of it is TextEdit's own ⌘C, which can't name the source) and
@@ -56,8 +67,9 @@ This costs two checks: **A001** (half of it is TextEdit's own ⌘C, which can't 
 ## First run (supervised)
 
 1. In your Orbit's Settings, check that "Clear all history when quitting" is **off**. If it's on, turn
-   it off first, or quitting erases your history. Then quit Orbit from its menu. Another clipboard
-   manager, if one is running, will record the test clips; quit it too if you mind.
+   it off first, or quitting erases your history. Then quit Orbit from its menu. **Quit
+   Maccy and every other clipboard manager too.** This step is required: each would record the test
+   clips and could push your real ones out. Open them again after step 6.
 2. From the repository root: `python3 -B scripts/prepare_test_copy.py --owner-run`. If macOS asks to
    use your signing key, click **Allow**. A second Orbit icon appears in the menu bar.
 3. The copy asks for Accessibility. In System Settings → Privacy & Security → **Accessibility**, turn on
@@ -76,7 +88,7 @@ delete those folders when you like. The permissions stay as long as the signing 
 
 ## Owner command
 
-With the test copy open and your own Orbit quit, from the repository root:
+With the test copy open, and your own Orbit and every other clipboard manager quit, from the repository root:
 
 ```sh
 tools/acceptance-driver/run.sh --owner-run
@@ -118,6 +130,7 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
 
 - The test copy open, with **Accessibility** granted to Orbit Test Copy (it posts ⌘V), and no other
   Orbit running. Below, "Orbit" means the test copy.
+- **No other clipboard manager running** (First run, step 1). The driver refuses while Maccy runs.
 - The terminal app you run the command from has **Accessibility** and **Input Monitoring**
   (System Settings → Privacy & Security). The driver posts input and watches Orbit's ⌘V.
 - **TextEdit, Safari and Terminal** present. On the first run macOS asks to let your
@@ -141,7 +154,7 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
 - **Clear on quit off:** with "Clear all history when quitting" on, A025 and A024's Quit part
   report `skipped`, because quitting would erase your history.
 - Don't touch the keyboard, pointer or clipboard while it runs. Anything you copy during
-  the run ends it: the driver sends nothing more to a clip, fails what is left and says
+  the run ends it: the driver leaves it on the clipboard, sends nothing more to a clip, fails what is left and says
   "another copy happened, run again". Ctrl-C stops it and closes the scratch windows.
 
 ## What it does to your Mac
@@ -181,8 +194,8 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
   only to see the confirmation, then presses Esc (Cancel). It never accepts a Clear.
 - A027 copies three large synthetic images (2400×2400 noise PNGs, about 17 MB each), which
   stay in Orbit's history like the other synthetic copies.
-- If another clipboard manager is running, it records the synthetic copies too, as with any
-  copy. The driver never touches another app's data or settings.
+- Never touches another app's data or settings. For Maccy it only asks macOS whether an app with that
+  bundle ID is running.
 
 ## Privacy
 
