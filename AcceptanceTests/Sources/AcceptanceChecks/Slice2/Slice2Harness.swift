@@ -237,9 +237,9 @@ public enum HoverPlan {
   public static func enabled(saved: Bool?, hasNotch: Bool) -> Bool { saved ?? hasNotch }
 
   /// A point on `screen` outside the notch, both panels and the gap: below where the panels
-  /// hang (at most 440 pt under the menu bar), clamped onto the screen.
+  /// hang (at most 760 pt under the menu bar), clamped onto the screen.
   public static func away(on screen: ScreenInfo) -> CGPoint {
-    let below = screen.frame.minY + screen.menuBarHeight + 440
+    let below = screen.frame.minY + screen.menuBarHeight + 760
     return CGPoint(x: screen.frame.midX, y: min(below, screen.frame.maxY - 8))
   }
 
