@@ -4,7 +4,7 @@ import ClipCoreTestSupport
 
 /// What the closed notch keeps showing: a request for attention, and badges and timers beside other
 /// Orbit windows. Also the end time of an agent that ends behind a locked screen, and the Agents menu.
-/// Synthetic sessions. The one real process is a suspended child of this probe that never runs.
+/// Synthetic sessions. The one real process is a guarded child of this probe that only waits.
 @main
 @MainActor
 enum AgentClosedNotchAppProbe {
@@ -28,6 +28,10 @@ enum AgentClosedNotchAppProbe {
     #else
     exit(1)
     #endif
+    if CommandLine.arguments.dropFirst().first == "wait" {
+      _ = FileHandle.standardInput.readDataToEndOfFile()
+      return
+    }
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
@@ -164,19 +168,16 @@ enum AgentClosedNotchAppProbe {
   // MARK: An agent that ends behind a locked screen
 
   private static func verifyLockedExit() throws {
-    // Suspended at launch and killed there, so the program itself never runs.
-    var attributes: posix_spawnattr_t?
-    posix_spawnattr_init(&attributes)
-    defer { posix_spawnattr_destroy(&attributes) }
-    posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_START_SUSPENDED))
-    var pid: pid_t = 0
-    var arguments: [UnsafeMutablePointer<CChar>?] = [strdup("env"), nil]
-    defer { free(arguments[0]) }
-    guard posix_spawn(&pid, "/usr/bin/env", nil, &attributes, &arguments, nil) == 0 else { throw CocoaError(.fileNoSuchFile) }
+    let child = Process(), input = Pipe()
+    child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+    child.arguments = ["wait"]
+    child.standardInput = input
+    try child.run()
+    let pid = child.processIdentifier
     var info = proc_bsdinfo()
     let size = Int32(MemoryLayout.size(ofValue: info))
     guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else {
-      kill(pid, SIGKILL)
+      child.terminate()
       throw CocoaError(.fileReadUnknown)
     }
     let id = AgentProcess.ID(pid: pid, birth: info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
@@ -198,12 +199,12 @@ enum AgentClosedNotchAppProbe {
     run(0.3)
 
     locked = true
-    let before = sweeps, ended = Date()
-    kill(pid, SIGKILL)
+    let before = sweeps
+    try input.fileHandleForWriting.close()
+    check(wait(5) { !child.isRunning }, "the agent ends")
+    let ended = Date()
     found = AgentSnapshot()
     run(2)
-    var status: Int32 = 0
-    waitpid(pid, &status, 0)
     check(sweeps == before && hub.data.sessions.first?.finished == nil, "nothing sweeps behind a locked screen")
     locked = false
     hub.pollDiscovery(idle: true)
