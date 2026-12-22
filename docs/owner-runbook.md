@@ -183,8 +183,9 @@ With Accessibility re-enabled after `A020`, quit Orbit and launch the signed Rel
    xcrun xctrace export --input orbit-signposts.trace \
      --xpath '/trace-toc/run[@number="1"]/data/table[@schema="os-signpost"]' \
      --output orbit-signposts.xml
-   scripts/signpost-report.sh orbit-signposts.xml --build-sha SHA --store-rows 100000
+   scripts/signpost-report.sh orbit-signposts.xml --build-sha SHA --count-rows-of "$(pgrep -x Orbit)"
    ```
+   Keep the recorded Orbit open until then: the report counts the rows of its store itself. With `--store-rows N` instead it says the number was "typed by hand, not counted".
 5. Delete or keep `orbit-signposts.trace` and `orbit-signposts.xml` strictly local — never commit or upload them.
 
 ### What to paste back
