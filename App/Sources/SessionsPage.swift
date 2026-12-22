@@ -39,7 +39,7 @@ extension WatchSession {
   var usesStatusFile: Bool { lastSignal != nil || percent != nil || signalUnavailable == true }
   @MainActor var discovered: AgentSession? { OrbitWorkspace.shared.detected[id] }
   @MainActor var method: String {
-    if let found = discovered { return found.reporter == .herdr ? "Reported by Herdr" : "Automatic" }
+    if let found = discovered { return found.reporter == .herdr ? "Reported by Herdr" : found.reporter == .t3code ? "Reported by T3 Code" : "Automatic" }
     return usesStatusFile ? "Status file" : "Timed session"
   }
   @MainActor func eventTitle(_ mark: Mark) -> String {
