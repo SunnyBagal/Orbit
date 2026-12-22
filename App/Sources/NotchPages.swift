@@ -817,7 +817,7 @@ final class NotchShelfPage: NSView, NotchPage {
       tabRow.frame = NSRect(x: 0, y: 0, width: max(w, x), height: 40)
       addSubview(tabs)
       trayY = 102
-    }
+    } else { queueHeader(right: x0 + w) }
 
     // The tray
     let tint = self.tint, tray = NotchDrawing { rect in
@@ -871,6 +871,28 @@ final class NotchShelfPage: NSView, NotchPage {
       strip.contentView.scroll(to: NSPoint(x: min(scrolled, max(0, row.frame.width - w)), y: 0))
     }
     footer(y: trayY + 162)
+  }
+
+  // MARK: The queue's order
+
+  private func queueHeader(right: CGFloat) {
+    let hub = self.hub, mode = hub.pasteMode, paste = StudyButton("", look: .notch, palette: .night) {
+      hub.pasteMode?.toggle()
+    }
+    paste.fontSize = 13
+    paste.padding = 14
+    paste.glyphSide = 13
+    paste.showPasteMode(mode, queued: shown.count, ink: NotchInk.mint)
+    if mode?.isOn == true { paste.onFill = NotchInk.mint.mixed(0.83, with: .study(0x080809)) }
+    paste.frame = NSRect(x: right - paste.naturalWidth, y: 14, width: paste.naturalWidth, height: 32)
+    addSubview(paste)
+    guard hub.canUndoQueue else { return }
+    let undo = StudyButton("Undo", look: .notch, palette: .night) { hub.undoQueueEdit() }
+    undo.fontSize = 13
+    undo.padding = 14
+    undo.toolTip = "Undo the last change to the queue"
+    undo.frame = NSRect(x: paste.frame.minX - 8 - undo.naturalWidth, y: 14, width: undo.naturalWidth, height: 32)
+    addSubview(undo)
   }
 
   /// One press picks, two paste, as a click on a clip does elsewhere in the notch.
