@@ -2,6 +2,9 @@ import AppKit
 
 @MainActor
 enum UsageInk {
+  /// The cards of the Agents pages, a lifted one, and the box inside a card.
+  static let card = NSColor.study(0x2B2B2E), lifted = NSColor.study(0x47474C), well = NSColor.study(0x1B1B1D)
+
   static func box(_ rect: NSRect, _ color: NSColor, _ radius: CGFloat = 0) {
     guard !rect.isEmpty else { return }
     color.setFill()
