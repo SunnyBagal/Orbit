@@ -410,6 +410,13 @@ final class StudyButton: NSButton {
   required init?(coder: NSCoder) { nil }
 
   @objc private func fire() { run?() }
+  /// Dims the button when there is a reason it can't work, and gives that reason.
+  func block(_ reason: String?) {
+    guard let reason else { return }
+    isEnabled = false
+    toolTip = reason
+    setAccessibilityHelp(reason)
+  }
   override var isFlipped: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override var isEnabled: Bool { didSet { needsDisplay = true } }

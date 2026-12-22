@@ -22,6 +22,11 @@ final class OrbitWorkspace {
   var agentCompleted: ((WatchSession) -> Void)?
   var onTelemetry: (() -> Void)?
   private var sources: [UUID: NSRunningApplication] = [:]
+  /// File watches whose app has quit since they started.
+  private var quit: Set<UUID> = []
+  /// Only probes replace these, so nothing real is looked up or opened.
+  var findApp: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
+  var openApp: (URL) -> Void = { NSWorkspace.shared.openApplication(at: $0, configuration: .init()) }
   private var pruning: Task<Void, Never>?
   private var readers: [UUID: Task<Void, Never>] = [:]
   private var observers: [UUID: DispatchSourceFileSystemObject] = [:]
@@ -367,6 +372,7 @@ final class OrbitWorkspace {
     consumed[id] = nil
     statusURLs[id] = nil
     sources[id] = nil
+    quit.remove(id)
   }
 
   func change(_ id: UUID, to state: WatchSession.State) {
@@ -412,13 +418,28 @@ final class OrbitWorkspace {
 
   func returnToSource(_ id: UUID) {
     if let host = automatic[id]?.host { openHost(host); return }
-    sources[id]?.activate(options: [])
+    guard quit.contains(id) else { sources[id]?.activate(options: []); return }
+    // Opening an app the person has opened again since only brings it forward.
+    if let session = data.sessions.first(where: { $0.id == id }), let url = findApp(session.bundle) { openApp(url) }
+  }
+
+  /// Why `returnToSource` can't work: the app has quit and macOS can't find it to open it again.
+  func sourceTrouble(_ id: UUID) -> String? {
+    guard quit.contains(id), let session = data.sessions.first(where: { $0.id == id }),
+          findApp(session.bundle) == nil else { return nil }
+    return "Can’t find \(session.app) on this Mac"
   }
 
   @objc private func terminated(_ notification: Notification) {
     guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
     // The writer of a status file can outlive its host. Only the file or the person ends that watch.
-    for (id, source) in sources where source == app && statusURLs[id] == nil { change(id, to: .ended) }
+    var left = false
+    for (id, source) in sources where source == app {
+      if statusURLs[id] == nil { change(id, to: .ended) } else if quit.insert(id).inserted { left = true }
+    }
+    guard left else { return }
+    onChange?(true)
+    onLibraryChange?(true)
   }
 }
 

@@ -495,7 +495,7 @@ final class NotchSessionsPage: NSView, NotchPage {
   private func fingerprint() -> [String] {
     shown.map { s in
       let found = AgentRowText(s, hub: hub)
-      return "\(s.id)/\(s.state)/\(s.signalUnavailable ?? false)/\(found?.title ?? "")/\(found?.source ?? "")/\(found?.host != nil)"
+      return "\(s.id)/\(s.state)/\(s.signalUnavailable ?? false)/\(found?.title ?? "")/\(found?.source ?? "")/\(found?.host != nil)/\(hub.sourceTrouble(s.id) ?? "")"
     } + groups.map(\.label)
   }
   func refresh() { rebuild() }
@@ -604,7 +604,8 @@ final class NotchSessionsPage: NSView, NotchPage {
           NotchInk.text(status, 12, 400, asks ? NotchInk.orange : NotchInk.quiet, x: rect.width - 154, mid: rect.midY, width: 130, align: .right, tabular: true)
           NotchInk.text(s.app, 14, 400, NotchInk.quiet, x: 49 + used, mid: rect.midY, width: rect.width - 49 - used - 160)
           StudyIcon.right.draw(in: CGRect(x: rect.width - 14, y: rect.midY - 7, width: 14, height: 14), color: .white)
-        }) { [weak self] in if asks { self?.onReview?(id) } else { self?.onOpenLibrary?() } }
+        }) { [weak self] in if asks, hub.sourceTrouble(id) == nil { self?.onReview?(id) } else { self?.onOpenLibrary?() } }
+        row.setAccessibilityHelp(hub.sourceTrouble(id))
         row.frame = NSRect(x: 25, y: top, width: w, height: rowHeight(session))
         addSubview(row)
         rows.append((row, id))
@@ -632,6 +633,7 @@ final class NotchSessionsPage: NSView, NotchPage {
         }
         stop.padding = 14
         stop.fontSize = 13
+        if session.state == .attention { stop.block(hub.sourceTrouble(id)) }
         add(stop, stop.naturalWidth, 32)
         if session.state != .attention {
           let held = session.state == .paused
