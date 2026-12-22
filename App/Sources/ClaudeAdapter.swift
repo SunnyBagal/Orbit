@@ -56,6 +56,15 @@ actor ClaudeAdapter: AgentNewsAdapter {
     var done: [String] = []
     var agents: Set<String> = [] // subagents whose prompt is open in Claude Code
     var changed = true
+    var told: (facts: Facts, last: UInt64, at: Date)?
+
+    /// What a report says, apart from its time.
+    struct Facts: Equatable {
+      let state: AgentSession.State?, guess: Bool, started, turn: UInt64?, project, model: String?
+    }
+    func facts(_ showing: Bool) -> Facts {
+      Facts(state: shown, guess: guess, started: started, turn: turn, project: showing ? project : nil, model: model)
+    }
 
     /// What the row says: the session's own state, unless one of its subagents asks.
     var shown: AgentSession.State? { agents.isEmpty ? state : .waiting }
@@ -104,7 +113,15 @@ actor ClaudeAdapter: AgentNewsAdapter {
     drain()
     count()
     look()
+    let now = clock()
     for id in sessions.keys.sorted() where sessions[id]!.changed {
+      let session = sessions[id]!, facts = session.facts(showing)
+      if let told = session.told, told.facts == facts {
+        if told.last == session.last { sessions[id]!.changed = false; continue } // only its details changed
+        // The same again. It still counts against what others say, but a busy session says it many times a second.
+        if now >= told.at, now < told.at + 2 { continue }
+      }
+      sessions[id]!.told = (facts, session.last, now)
       if let report = report(id) { out.append(report) }
     }
     defer { out = [] }
@@ -297,7 +314,10 @@ actor ClaudeAdapter: AgentNewsAdapter {
       // A subagent's work isn't the session's. Only its prompt counts, and any later event ends that.
       if message.event == .waits {
         session.agents.insert(agent)
-        for (fd, line) in lines where line.session == id { lines[fd]!.crowded = true }
+        for (fd, line) in lines where line.session == id && !line.crowded {
+          lines[fd]!.crowded = true
+          if line.ask != nil { wake() } // its buttons go now, not at the next news
+        }
       } else {
         session.agents.remove(agent)
       }
@@ -331,7 +351,12 @@ actor ClaudeAdapter: AgentNewsAdapter {
       (session.state, session.turn) = (.working, message.at)
     case .tool, .toolDone: session.state = .working
     case .asks, .waits: session.state = .waiting
-    case .turnDone, .interrupted:
+    case .turnDone:
+      session.state = .yourTurn
+      let agents = session.agents // one in the background can still ask
+      session.rest()
+      session.agents = agents
+    case .interrupted:
       session.state = .yourTurn
       session.rest()
     case .turnFailed:
@@ -477,7 +502,7 @@ private extension ClaudeAdapter.Session {
   mutating func rest() { (turn, tools, agents, rate) = (nil, [], [], nil) }
 
   mutating func learn(_ message: ClaudeMessage) {
-    func text(_ value: String?) -> String? { value.map(ClaudeInput.line).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
+    func text(_ value: String?) -> String? { value.map { ClaudeInput.line($0).trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 } }
     title = text(message.title) ?? title
     project = text(message.project) ?? project
     if let name = text(message.model) {
