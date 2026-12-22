@@ -1,0 +1,270 @@
+import AppKit
+import Carbon.HIToolbox
+import ClipCore
+
+/// "Paste with ⌘V": while it is on, each ⌘V in another app pastes the first clip in the queue.
+///
+/// The clip goes on the clipboard when ⌘V is pressed, never before, and the same key press then
+/// goes on to the app, so nothing is typed for the person. It leaves the queue once an app has
+/// read it. The next ⌘V waits for that: an app reads the clipboard only when it gets to the key,
+/// and writing the second clip too early would paste it for the first press as well.
+///
+/// Off at launch, and nothing about it is saved.
+@MainActor
+final class PasteQueueMode {
+  /// What the mode touches outside the queue. Probes replace these.
+  struct Environment {
+    var pasteboard = NSPasteboard.general
+    var isTrusted: @MainActor () -> Bool = { AXIsProcessTrusted() }
+    var pasteKey: @MainActor () -> CGKeyCode = { Paster.currentPasteKeyCode() }
+    /// ⌘V would go to one of Orbit's own windows.
+    var ownsKeyboard: @MainActor () -> Bool = { NSApp.keyWindow != nil }
+    var now: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    var sleep: @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// A probe has no real tap, so it says here whether one would have started.
+    var startTap: @MainActor (PasteQueueTap) -> Bool = { $0.start() }
+  }
+
+  /// Why these: docs/research/paste-queue-timing.md, which also says what wasn't measured.
+  enum Timing {
+    /// An app can read several formats of one clip, one after another.
+    static let settle: TimeInterval = 0.06
+    /// Another clipboard manager may read a clip before the app does. This much time passes anyway.
+    static let gap: TimeInterval = 0.25
+    /// A file link says nothing when it is read, so it only has time.
+    static let untracked: TimeInterval = 0.4
+    /// A press waits this long, then it is taken away with a note. macOS drops a slow event tap.
+    static let hold: TimeInterval = 0.45
+    /// Nothing read the clip in this time: it wasn't pasted, so the next ⌘V offers it again.
+    static let unread: TimeInterval = 1.5
+  }
+
+  private struct Ready {
+    let id: String
+    let plan: WritePlan
+  }
+  /// A clip that one ⌘V put on the clipboard.
+  private struct Offer {
+    let number: Int
+    let id: String
+    let changeCount: Int
+    let at: TimeInterval
+    var lastRead: TimeInterval?
+    var left = false
+  }
+
+  private(set) var isOn = false
+  /// How many clips ⌘V still pastes, 0 while the mode is off.
+  var remaining: Int { isOn ? hub.data.queue.count : 0 }
+  var hasTap: Bool { tap != nil }
+
+  /// Shows a short note.
+  var tell: ((PasteNotice) -> Void)?
+  /// The switch was used without Accessibility access.
+  var explainAccess: (() -> Void)?
+  /// Reads a copy that capture hasn't seen yet, before the queue replaces it on the clipboard.
+  var captureNow: (() -> Void)?
+  var isCapturing: (() -> Bool)?
+  /// Paste next, or another paste of Orbit's, is on its way.
+  var isDelivering: (() -> Bool)?
+  var wrote: ((Int) -> Void)?
+  var defaultMode: () -> WriteMode = { .normal }
+
+  private let hub: OrbitWorkspace
+  private let store: ClipStore
+  private let environment: Environment
+  private(set) var tap: PasteQueueTap?
+  private var ready: Ready?
+  private var preparing: Task<Void, Never>?
+  private var preparingID: String?
+  private var offer: Offer?
+  private var offers = 0
+  private var layoutObserver: (any NSObjectProtocol)?
+
+  init(hub: OrbitWorkspace, store: ClipStore, environment: Environment = Environment()) {
+    self.hub = hub
+    self.store = store
+    self.environment = environment
+  }
+
+  // MARK: On and off
+
+  func toggle() { if isOn { turnOff() } else { turnOn() } }
+
+  func turnOn() {
+    guard !isOn, !hub.data.queue.isEmpty else { return }
+    guard environment.isTrusted() else { explainAccess?(); return }
+    let tap = PasteQueueTap(onLost: { [weak self] in
+      self?.turnOff(PasteNotice(title: "⌘V is normal again.", detail: "macOS stopped Orbit from seeing it."))
+    }, decide: { [weak self] key, turn in
+      await self?.pressed(key, claim: turn.claim) ?? false
+    })
+    tap.use(environment.pasteKey())
+    guard environment.startTap(tap) else { explainAccess?(); return }
+    self.tap = tap
+    layoutObserver = DistributedNotificationCenter.default().addObserver(
+      forName: Notification.Name(kTISNotifySelectedKeyboardInputSourceChanged as String), object: nil, queue: .main) { [weak self] _ in
+      MainActor.assumeIsolated { if let self { self.tap?.use(self.environment.pasteKey()) } }
+    }
+    isOn = true
+    prepare()
+    hub.pasteModeChanged()
+  }
+
+  func turnOff(_ notice: PasteNotice? = nil) {
+    guard isOn else { return }
+    end()
+    closeTap()
+    if let notice { tell?(notice) }
+    hub.pasteModeChanged()
+  }
+
+  private func end() {
+    isOn = false
+    preparing?.cancel()
+    preparing = nil
+    preparingID = nil
+    ready = nil
+    offer = nil
+  }
+
+  private func closeTap() {
+    tap?.stop()
+    tap = nil
+    layoutObserver.map(DistributedNotificationCenter.default().removeObserver)
+    layoutObserver = nil
+  }
+
+  // MARK: The queue
+
+  /// Called for every change to the queue, by hand or by a paste.
+  func queueChanged() {
+    guard isOn else { return }
+    if hub.data.queue.isEmpty { turnOff() } else { prepare() }
+  }
+
+  private enum Found { case ready(Ready), failed }
+
+  /// Reads the first clip now, so a press only has to write it.
+  private func prepare() {
+    guard isOn, let id = hub.data.queue.first, ready?.id != id, preparingID != id else { return }
+    ready = nil
+    preparing?.cancel()
+    preparingID = id
+    let store = self.store, mode = defaultMode()
+    preparing = Task { [weak self] in
+      let read = await Task.detached(priority: .userInitiated) { () -> Result<WritePlan, any Error> in
+        Result { try store.writePlan(for: ItemID(id), mode: mode, remember: false) }
+      }.value
+      let found: Found
+      switch read {
+      case .success(let plan): found = .ready(Ready(id: id, plan: plan))
+      case .failure: found = .failed
+      }
+      guard let self, !Task.isCancelled, isOn, preparingID == id else { return }
+      preparingID = nil
+      use(found, id)
+    }
+  }
+
+  private func use(_ found: Found, _ id: String) {
+    switch found {
+    case .ready(let next): ready = next
+    case .failed: turnOff(PasteNotice(title: "Couldn’t read the next clip.", detail: "⌘V is normal again. Queue unchanged."))
+    }
+  }
+
+  private func drop(_ id: String) { hub.update { $0.queue.removeAll { $0 == id } } }
+
+  // MARK: ⌘V
+
+  /// Decides one ⌘V. `true` takes it away from the app in front; otherwise the app gets it, with
+  /// the next clip on the clipboard if the mode is on. `claim` is `false` once it is too late.
+  func pressed(_ key: PasteQueueTap.Key, claim: () -> Bool = { true }) async -> Bool {
+    guard !environment.ownsKeyboard() else { return false }
+    let start = environment.now()
+    if key == .repeated { return true }
+    guard isOn else { return false }
+    if environment.pasteboard.changeCount != offer?.changeCount { captureNow?() }
+    prepare() // again, if a read is still missing
+    while isOn {
+      let now = environment.now()
+      if isClear(at: now), isCapturing?() != true, isDelivering?() != true, let ready, ready.id == hub.data.queue.first {
+        guard claim() else { break }
+        return !write(ready)
+      }
+      guard now - start < Timing.hold else { break }
+      await environment.sleep(0.004)
+    }
+    guard isOn else { return true }
+    tell?(PasteNotice(title: "Not pasted yet. Press ⌘V again.", detail: waitingFor))
+    return true
+  }
+
+  private var waitingFor: String {
+    if isCapturing?() == true { return "Orbit is still saving your last copy." }
+    return ready == nil ? "The next clip isn’t ready." : "The app hasn’t taken the last clip."
+  }
+
+  /// Whether the clip from the press before can be replaced on the clipboard.
+  private func isClear(at now: TimeInterval) -> Bool {
+    guard let offer else { return true }
+    if let read = offer.lastRead { return offer.left && now - read >= Timing.settle && now - offer.at >= Timing.gap }
+    return now - offer.at >= Timing.unread
+  }
+
+  private func write(_ ready: Ready) -> Bool {
+    let board = environment.pasteboard
+    offers += 1
+    let number = offers
+    let read: @Sendable () -> Void = { [weak self] in
+      // The app is waiting for its data: note it, and do the rest later.
+      DispatchQueue.main.async { MainActor.assumeIsolated { self?.wasRead(number) } }
+    }
+    guard let items = try? Paster.pasteboardItems(for: ready.plan, onRead: read), let first = items.first else {
+      turnOff(PasteNotice(title: "Couldn’t paste the next clip.", detail: "⌘V is normal again. Queue unchanged."))
+      return false
+    }
+    // Clipboard managers that follow nspasteboard.org leave these alone, so a read is the app's.
+    first.setString("", forType: NSPasteboard.PasteboardType(PasteboardTypes.transient))
+    board.clearContents()
+    guard board.writeObjects(items) else {
+      turnOff(PasteNotice(title: "Couldn’t paste the next clip.", detail: "⌘V is normal again. Queue unchanged."))
+      return false
+    }
+    try? store.recordOwnWrite(itemID: ItemID(ready.id), changeCount: board.changeCount)
+    offer = Offer(number: number, id: ready.id, changeCount: board.changeCount, at: environment.now())
+    wrote?(board.changeCount)
+    if !Self.isTracked(ready.plan) {
+      Task { [weak self, environment] in
+        await environment.sleep(Timing.untracked)
+        self?.wasRead(number)
+      }
+    }
+    return true
+  }
+
+  private static func isTracked(_ plan: WritePlan) -> Bool {
+    plan.items.contains { $0.contains { type, value in
+      if case .data(let data) = value { return Paster.isPromisable(type, data) }
+      return true
+    } }
+  }
+
+  /// An app took the clip: it leaves the queue, once however many formats are read.
+  private func wasRead(_ number: Int) {
+    guard isOn, var taken = offer, taken.number == number else { return }
+    taken.lastRead = environment.now()
+    let first = !taken.left
+    taken.left = true
+    offer = taken
+    guard first else { return }
+    ready = nil
+    let left = hub.data.queue.filter { $0 != taken.id }
+    if left.isEmpty {
+      turnOff()
+      tell?(PasteNotice(title: "Queue pasted.", detail: "⌘V is normal again."))
+    }
+    drop(taken.id)
+  }
+}
