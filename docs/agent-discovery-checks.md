@@ -33,7 +33,7 @@ In the assigned build slot run AgentDiscoveryAppProbe with both Orbit guards loa
 | Resting clock | Tick each second while a detected agent runs |
 | Empty text | Promise “any terminal or editor” |
 
-`AgentClosedNotchAppProbe` covers what the closed notch keeps showing, with a suspended child process that never runs.
+`AgentClosedNotchAppProbe` covers what the closed notch keeps showing, with one guarded child process that only waits.
 
 | Check | Deliberate change |
 | --- | --- |

@@ -48,7 +48,8 @@ class ScriptSafetyTests(unittest.TestCase):
     def test_full_probe_discovery_matches_reviewed_files(self):
         # Review additions and removals explicitly. A rename must not shrink the denominator.
         reviewed = """
-            AccessibilityAudit AccessibilityHint AccessibilityWelcome AppPresence BugSweepRegression CalendarAccess
+            AccessibilityAudit AccessibilityHint AccessibilityWelcome AgentClosedNotch AgentDashboard AgentDashboardHost
+            AgentDiscovery AgentNotch AppPresence BugSweepRegression CalendarAccess
             CalendarDay CaptureSkipNotice CaptureWaitDestination CheckedMenuFeedback ClassicLibrary ClipActions ClipOriginRefresh
             CompactRowBuffer
             ContrastAudit DeleteLastHourMenu
