@@ -937,14 +937,18 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     workspaceNotch.rest.regionChanged = { [weak self] in self?.fitActivityTriggers() }
     workspaceNotch.rest.asleep = { [weak self] in self?.capture?.isPaused == true }
     shell.onClosed = { [weak self] in self?.recheckBadges() }
-    // The Library, a sheet, an alert or a floating shelf opened, closed or was covered.
+    // Something that covers the notch or holds back the finished card opened, closed or was covered.
     for name in [NSWindow.willCloseNotification, NSWindow.didChangeOcclusionStateNotification] {
       NotificationCenter.default.addObserver(self, selector: #selector(recheckBadges), name: name, object: nil)
     }
     workspaceNotch.rest.blocked = { [weak self] in
       guard let self else { return true }
       return isTerminating || isOpen || isClosing || shell.isVisible || workspaceNotch.rail != nil ||
-        dropToNotch?.isDragActive == true || search?.query.isEmpty == false || historyMenu.isTracking ||
+        dropToNotch?.isDragActive == true
+    }
+    workspaceNotch.rest.holdsCard = { [weak self] in
+      guard let self else { return true }
+      return search?.query.isEmpty == false || historyMenu.isTracking ||
         delivering || returnWaitTimer?.isValid == true || NSEvent.pressedMouseButtons != 0 ||
         NSApp.modalWindow != nil || presence.openWindowCount > 0 ||
         NSApp.windows.contains { $0.isVisible && $0 is NSPanel && !($0 is OrbitPanel) && $0.styleMask.contains(.nonactivatingPanel) }
