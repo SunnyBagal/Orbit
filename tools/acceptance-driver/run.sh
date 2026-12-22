@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Owner-only acceptance run against the installed /Applications/Orbit.app (issue 138).
+# Owner-only acceptance run against the test copy of Orbit (issue 138), never the installed app.
+# Make the copy first: scripts/prepare_test_copy.py.
 # Agents never run this: it needs Accessibility and drives the real desktop.
 # Prerequisites and what it does: tools/acceptance-driver/README.md.
 # Usage: tools/acceptance-driver/run.sh --owner-run [driver options, e.g. --only A004]
@@ -7,7 +8,7 @@ set -euo pipefail
 umask 077
 
 if [[ "${1:-}" != --owner-run ]]; then
-  echo "Nothing was started. This run takes over your keyboard, pointer and clipboard, and quits and reopens Orbit." >&2
+  echo "Nothing was started. This run takes over your keyboard, pointer and clipboard, and quits and reopens the test copy of Orbit." >&2
   echo "When you're ready: tools/acceptance-driver/run.sh --owner-run [driver options]" >&2
   exit 2
 fi

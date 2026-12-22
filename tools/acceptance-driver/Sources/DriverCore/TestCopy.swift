@@ -1,0 +1,136 @@
+import AppKit
+import Darwin
+
+/// The only Orbit the driver may touch: a copy with its own bundle ID, data folder and settings,
+/// made by `scripts/prepare_test_copy.py`. The real Orbit is always refused, and no option changes that.
+public enum TestCopy {
+  public static let bundleID = "com.sunnybagal.orbit.testcopy"
+  public static let realBundleID = "com.sunnybagal.orbit"
+  /// The one source the copy's settings let in (`org.nspasteboard.source`). Every clip the driver
+  /// makes names it and no real app has it, so the copy stores nothing else that is copied.
+  public static let clipSource = "com.sunnybagal.orbit.testcopy.clips"
+
+  /// Where the copy and its data are, as real paths. Fixed, so there is nothing to point elsewhere.
+  public struct Place: Equatable, Sendable {
+    public let app: String
+    public let home: String
+    public var executable: String { app + "/Contents/MacOS/Orbit" }
+    public var storeFolder: String { home + "/Library/Application Support/Orbit" }
+    public var store: String { storeFolder + "/orbit.sqlite" }
+
+    public init(userHome: String) {
+      let folder = realPath(userHome) + "/Projects/orbit-work/test-copy"
+      app = folder + "/Orbit Test Copy.app"
+      home = folder + "/home"
+    }
+
+    /// The user's home from the account, not from the environment.
+    public static var current: Place { Place(userHome: getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) } ?? "/var/empty") }
+  }
+
+  /// What the system says about the target process now.
+  public struct Facts: Equatable, Sendable {
+    public var pid: pid_t
+    public var bundleID: String?
+    public var bundlePath: String?
+    public var executable: String?
+    /// Every `orbit.sqlite` the process has open; nil when its files can't be listed.
+    public var openStores: Set<String>?
+    /// Another Orbit is running. The hotkey, clicks and the pointer go to the whole session, so it could take them.
+    public var otherOrbit: Bool
+
+    public init(pid: pid_t, bundleID: String?, bundlePath: String?, executable: String?, openStores: Set<String>?, otherOrbit: Bool) {
+      self.pid = pid
+      self.bundleID = bundleID
+      self.bundlePath = bundlePath
+      self.executable = executable
+      self.openStores = openStores
+      self.otherOrbit = otherOrbit
+    }
+  }
+
+  /// Why nothing may be sent to this process, or nil when it is the test copy.
+  public static func refusal(_ facts: Facts, place: Place) -> String? {
+    let paths = [facts.bundlePath, facts.executable, place.app].compactMap { $0 }
+    if facts.bundleID == realBundleID || paths.contains(where: isInstalled) { return "refused: this is the installed Orbit, not the test copy" }
+    if facts.otherOrbit { return "refused: another Orbit is running; quit it first" }
+    guard facts.pid > 0, facts.bundleID == bundleID else { return "refused: the target does not have the test copy's bundle ID" }
+    guard facts.bundlePath == place.app, facts.executable == place.executable else { return "refused: the target does not run from the test copy's folder" }
+    guard let stores = facts.openStores else { return "refused: the target's open files could not be read" }
+    guard stores == [place.store] else { return "refused: the target does not have the test copy's own store open" }
+    return nil
+  }
+
+  /// Why the copy could take in a real clip, or nil when its saved settings let in only the driver's.
+  public static func settingsRefusal(_ settings: [String: Any]?) -> String? {
+    guard let settings, settings["ignoreAllAppsExceptListed"] as? Bool == true, settings["ignoredApps"] as? [String] == [clipSource] else {
+      return "refused: the test copy would store other apps' copies; prepare it again"
+    }
+    return nil
+  }
+
+  /// Checks that can't run on the copy, with the reason they are reported as skipped.
+  public static let notCovered = [
+    "A001": "half of it is TextEdit's own copy, which can't name the driver as its source, so the test copy ignores it",
+  ]
+
+  // MARK: Reading the facts
+
+  public static func facts(of pid: pid_t) -> Facts {
+    let app = NSRunningApplication(processIdentifier: pid)
+    return Facts(pid: pid, bundleID: app?.bundleIdentifier, bundlePath: app?.bundleURL.map { realPath($0.path) },
+                 executable: executable(of: pid), openStores: openFiles(of: pid).map { Set($0.filter { ($0 as NSString).lastPathComponent == "orbit.sqlite" }) },
+                 otherOrbit: orbitRuns(besides: pid))
+  }
+
+  /// Under /Applications by any spelling: another case, `..`, or the data volume's own path.
+  static func isInstalled(_ path: String) -> Bool {
+    [path, realPath(path)].contains { candidate in
+      var parts = (candidate as NSString).standardizingPath.lowercased().split(separator: "/")
+      if parts.starts(with: ["system", "volumes", "data"]) { parts.removeFirst(3) }
+      return parts.first == "applications"
+    }
+  }
+
+  public static func realPath(_ path: String) -> String {
+    guard let resolved = realpath(path, nil) else { return path }
+    defer { free(resolved) }
+    return String(cString: resolved)
+  }
+
+  static func executable(of pid: pid_t) -> String? {
+    var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+    let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
+    return length > 0 ? String(decoding: buffer[..<Int(length)], as: UTF8.self) : nil
+  }
+
+  /// Paths of the files `pid` has open, from the kernel; nil when they can't be listed.
+  static func openFiles(of pid: pid_t) -> [String]? {
+    let size = MemoryLayout<proc_fdinfo>.stride
+    let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+    guard needed > 0 else { return nil }
+    // Room for files opened between the two calls. A full buffer could hide one, so it counts as unread.
+    var list = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(needed) / size + 64)
+    let capacity = Int32(list.count * size)
+    let used = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &list, capacity)
+    guard used > 0, used < capacity else { return nil }
+    var paths: [String] = []
+    for entry in list.prefix(Int(used) / size) where entry.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) {
+      var info = vnode_fdinfowithpath()
+      let wanted = Int32(MemoryLayout<vnode_fdinfowithpath>.size)
+      // A file closed since the list was read has no path any more.
+      guard proc_pidfdinfo(pid, entry.proc_fd, PROC_PIDFDVNODEPATHINFO, &info, wanted) == wanted else { continue }
+      paths.append(withUnsafeBytes(of: &info.pvip.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) })
+    }
+    return paths
+  }
+
+  /// Any other process that is an Orbit, by the kernel's process list or by bundle ID.
+  static func orbitRuns(besides pid: pid_t) -> Bool {
+    if NSRunningApplication.runningApplications(withBundleIdentifier: realBundleID).contains(where: { !$0.isTerminated }) { return true }
+    var pids = [pid_t](repeating: 0, count: 16_384)
+    let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+    guard count > 0, count < pids.count else { return true }  // unreadable: assume the worst
+    return pids.prefix(Int(count)).contains { $0 != pid && $0 > 0 && executable(of: $0)?.hasSuffix("/Contents/MacOS/Orbit") == true }
+  }
+}

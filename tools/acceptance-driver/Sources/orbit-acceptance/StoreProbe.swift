@@ -3,7 +3,7 @@ import DriverCore
 import Foundation
 import SQLite3
 
-/// Orbit's store, opened read-only (`file:…?mode=ro`). Runs only `StoreQueries`: IDs,
+/// The test copy's store, opened read-only (`file:…?mode=ro`). Runs only `StoreQueries`: IDs,
 /// timestamps, counts, pin state and byte sizes. Never titles or representation bytes.
 final class StoreProbe {
   struct Item: Equatable {
@@ -19,15 +19,11 @@ final class StoreProbe {
 
   private var db: OpaquePointer?
 
-  static var ordinaryStore: URL {
-    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("Orbit", isDirectory: true)
-  }
-
   private let directory: URL
 
-  init(directory: URL = StoreProbe.ordinaryStore) throws {
-    self.directory = directory
+  /// The test copy's store. There is no way to name another one.
+  init(place: TestCopy.Place) throws {
+    directory = URL(fileURLWithPath: place.storeFolder, isDirectory: true)
     let file = directory.appendingPathComponent("orbit.sqlite")
     guard FileManager.default.fileExists(atPath: file.path) else { throw Failure(reason: "Orbit's store not found") }
     // mode=ro first in the query (CLAUDE.md); the flags say the same.
@@ -145,4 +141,9 @@ final class StoreProbe {
   func unpinnedRank(_ item: Item) throws -> Int {
     try count(StoreQueries.unpinnedRank, [.text(item.panel), .real(item.lastCopiedAt), .text(item.id)])
   }
+}
+
+extension StoreProbe: ClipStoreReads {
+  func newestCopyTime() throws -> Double? { try newestItem()?.lastCopiedAt }
+  func quickSlotIDs() throws -> [String] { try quickSlots().map(\.id) }
 }

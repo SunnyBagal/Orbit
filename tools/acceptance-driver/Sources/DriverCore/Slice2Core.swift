@@ -68,7 +68,8 @@ public enum MenuTitles {
 
 /// Orbit's saved settings that slice 2 reads: the "Open on hover" choices and the dwell.
 public enum OrbitPreferences {
-  public static let domain = "com.sunnybagal.orbit"
+  /// The test copy's own settings, never the installed app's.
+  public static let domain = TestCopy.bundleID
 
   public static func openOnHoverKey(notchScreens: Bool) -> String {
     notchScreens ? "OrbitOpenOnHoverNotched" : "OrbitOpenOnHoverUnnotched"

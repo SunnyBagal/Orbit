@@ -4,7 +4,7 @@ import ApplicationServices
 import Carbon.HIToolbox
 import DriverCore
 
-/// The driver as slice 3's harness (A023, A024, A026–A028), against the installed app. A025's
+/// The driver as slice 3's harness (A023, A024, A026–A028), against the test copy. A025's
 /// settings parts are in `Slice3Settings.swift`. How it observes Orbit can be fixed here after
 /// a run; what each check expects is frozen in AcceptanceTests/.
 extension Session: Slice3Harness {
@@ -38,6 +38,8 @@ extension Session: Slice3Harness {
         throw DriverError("could not mark the synthetic copy")
       }
     }
+    if case .sourceApp = marking {} else if !nameSource(item) { throw DriverError("could not mark the synthetic copy") }
+    try requireClosedCopy()
     ownChange = board.clearContents()
     guard board.writeObjects([item]) else { throw DriverError("could not write the synthetic copy") }
     if expectStored {
@@ -192,17 +194,19 @@ extension Session: Slice3Harness {
     return wait(5.0, until: { orbit.isTerminated })
   }
 
-  /// Launches /Applications/Orbit.app without activating it, then waits for its status item.
+  /// Launches the test copy without activating it, then waits for its status item and until it proves
+  /// to be the copy again. Its own `Info.plist` sends it to its data folder; so does the environment here.
   func relaunchOrbit() throws {
-    let path = "/Applications/Orbit.app"
+    guard !TestCopy.facts(of: 0).otherOrbit else { throw DriverError("refused: another Orbit is running; quit it first") }
     func running() -> NSRunningApplication? {
       NSRunningApplication.runningApplications(withBundleIdentifier: OrbitPreferences.domain)
-        .first { $0.bundleURL?.path == path && !$0.isTerminated }
+        .first { $0.bundleURL.map { TestCopy.realPath($0.path) } == place.app && !$0.isTerminated }
     }
     if running() == nil {
       let configuration = NSWorkspace.OpenConfiguration()
       configuration.activates = false
-      NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: configuration) { _, _ in }
+      configuration.environment = ["CFFIXED_USER_HOME": place.home]
+      NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: place.app), configuration: configuration) { _, _ in }
     }
     var launched: NSRunningApplication?
     guard wait(10.0, until: { launched = running(); return launched != nil }), let launched else {
@@ -212,6 +216,8 @@ extension Session: Slice3Harness {
     guard wait(10.0, until: { OrbitMenus.statusItem(launched.processIdentifier) != nil }) else {
       throw DriverError("Orbit's status item did not come back after the relaunch")
     }
+    _ = wait(5.0, until: { (try? requireTestCopy()) != nil })
+    try requireTestCopy()
     runLoopPause(1.0)  // the store opens and the hotkey registers
   }
 
@@ -264,12 +270,15 @@ extension Session: Slice3Harness {
       pixels[offset] = base[offset % 3] &+ (pixels[offset] & 0x1F)
     }
     guard let png = rep.representation(using: .png, properties: [:]) else { throw DriverError("could not encode the synthetic image") }
+    let item = NSPasteboardItem()
+    guard item.setData(png, forType: .png), nameSource(item) else { throw DriverError("could not build the synthetic image") }
+    try requireClosedCopy()
     let started = Date().timeIntervalSince1970
     ownChange = board.clearContents()
-    guard board.setData(png, forType: .png) else { throw DriverError("could not write the synthetic image") }
-    let (item, _) = try waitForCapture(size: 0, image: png, after: started - 0.05, timeout: 15)
-    imageColours[item.id] = TileColour.expected(base: base)
-    return SyntheticItem(id: item.id, label: "largeimage", size: 0, isImage: true)
+    guard board.writeObjects([item]) else { throw DriverError("could not write the synthetic image") }
+    let (stored, _) = try waitForCapture(size: 0, image: png, after: started - 0.05, timeout: 15)
+    imageColours[stored.id] = TileColour.expected(base: base)
+    return SyntheticItem(id: stored.id, label: "largeimage", size: 0, isImage: true)
   }
 
   func newestTileImage(_ item: SyntheticItem) throws -> TileImage? {
