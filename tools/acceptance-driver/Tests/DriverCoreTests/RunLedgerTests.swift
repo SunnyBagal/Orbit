@@ -133,12 +133,12 @@ struct RunLedgerTests {
   func wiring() throws {
     let all = try PrivacyTests.sources("orbit-acceptance")
     let gate = try #require(all.first { $0.name == "ClickGuard.swift" }?.text), session = try #require(all.first { $0.name == "Session.swift" }?.text)
-    #expect(gate.contains("func storeView() throws -> ClipGuard.StoreView { try ledger.storeView(store, historyLimit: historyLimit) }"))
-    #expect(gate.contains("ledger.pasteboardIsOurs(created: created, change: { board.changeCount }, marker: currentMarkerID)"))
-    #expect(gate.contains("if ClipGuard.sawOutsideCopy(on: self) { outsideCopy = true }"))
-    #expect(gate.contains("guard let captured = try ledger.ownCaptures(store, images: createdImages,"))
+    #expect(gate.contains("func storeView() throws -> ClipGuard.StoreView { try outbox.ledger.storeView(store, historyLimit: outbox.historyLimit) }"))
+    #expect(gate.contains("func pasteboardIsOurs() -> Bool { outbox.pasteboardIsOurs() }"))
+    #expect(gate.contains("if ClipGuard.sawOutsideCopy(on: self) { outbox.noteOutsideCopy() }"))
+    #expect(gate.contains("guard let captured = try outbox.ledger.ownCaptures(store, images: createdImages,"))
     #expect(gate.contains("tiles: tiles.map { .count($0.count) } ?? .unread)"))
-    #expect(session.contains("try ledger.begin(store, change: board.changeCount)"))
+    #expect(session.contains("try outbox.begin(store)"))
   }
 
   @Test("Tiles: the selected one, none, or unreadable when the grid or any tile doesn't say")

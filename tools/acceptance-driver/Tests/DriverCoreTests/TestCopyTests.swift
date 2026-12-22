@@ -132,34 +132,24 @@ struct TestCopyTests {
 
   // MARK: The driver asks
 
-  /// What sends an event, presses, so far.
+  /// What sends an event, presses, writes to the pasteboard or opens an app.
   static let raw = ["post(", "postToPid(", "CGEventPost", "tapPostEvent", "CGWarp", "AXUIElementPerformAction", "AXUIElementSetAttributeValue",
-                    "AXUIElementPostKeyboardEvent", "openApplication", "NSWorkspace.shared.open", "Process("]
+                    "AXUIElementPostKeyboardEvent", "clearContents", "writeObjects", "prepareForNewContents", "declareTypes", "openApplication",
+                    "NSWorkspace.shared.open", "Process("]
 
   /// `OutboxTests` shows that `Outbox` refuses. This shows that the driver has nothing else to send with.
-  @Test("Only Outbox sends events: the driver itself has no call that does")
+  @Test("Only Outbox sends, writes or opens: the driver itself has no call that does")
   func onlyOutbox() throws {
     for (name, text) in try PrivacyTests.sources("orbit-acceptance") {
       let code = text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
       for call in Self.raw { #expect(!code.contains(call), "\(call) in \(name)") }
+      for use in code.matches(of: /\bboard\.(\w+)/) {
+        #expect(["changeCount", "pasteboardItems"].contains(String(use.1)), "\(name) uses the pasteboard for more than its count and types")
+      }
     }
     for (name, text) in try PrivacyTests.sources("DriverCore") where name != "Outbox.swift" {
       for call in Self.raw { #expect(!text.contains(call), "\(call) in \(name)") }
     }
-  }
-
-  @Test("Every write to the pasteboard is proven first and names the driver as its source")
-  func everyCopyAsks() throws {
-    var writes = 0
-    for (name, text) in try PrivacyTests.sources("orbit-acceptance") {
-      for before in text.components(separatedBy: "ownChange = board.clearContents()").dropLast() {
-        let near = before.suffix(420)
-        if near.contains("func clearOwnClip()") { continue }
-        writes += 1
-        #expect(near.contains("try requireClosedCopy()") && near.contains("nameSource(item)"), "\(name)")
-      }
-    }
-    #expect(writes == 4, "text, image, marked copy, large image")
   }
 
   @Test("The driver's source knows no other app, store or settings")
