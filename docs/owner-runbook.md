@@ -32,7 +32,8 @@ scripts/owner-session.sh --dry-run
 # Run the guided interactive session (prompts before each step; supports --only, --skip-build, --build-sha, --allow-battery):
 scripts/owner-session.sh
 
-# With an app that is already installed, name the commit it was built from:
+# With an app that is already installed, name the commit it was built from. Only a session that also
+# runs the build step can prove the build, so the signposts step then ends in UNPROVEN at best, not PASS:
 scripts/owner-session.sh --skip-build --build-sha SHA
 ```
 
@@ -158,7 +159,10 @@ Source: `tools/acceptance-driver/README.md` (PR 149).
 
 Sources: `scripts/signpost-report.sh`, `scripts/signpost_report.py`, `bench/budgets.json`.
 
-The report ends in `Verdict: PASS` and exits `0` only when `B04`–`B08` each have at least 100 finished samples (`SPEC.md`, "Budgets and measurement method") and a p95 within budget, the store held at least 100,000 rows (`B07`), and the installed build is named. An empty, short or slow interval is a `FAIL` that says which. `scripts/owner-session.sh --only signposts --skip-build --build-sha SHA` runs steps 1, 3 and 4 for you and counts the rows itself.
+The report ends in `Verdict: PASS` and exits `0` only when `B04`–`B08` each have at least 100 finished samples (`SPEC.md`, "Budgets and measurement method") and a p95 within budget, the store held at least 100,000 rows (`B07`), the export holds one Orbit process and no interval twice, and the build is proven. An empty, short or slow interval is a `FAIL` that says which.
+
+- **Which build:** only `scripts/owner-session.sh --only build,signposts` proves it. The build step records the commit and the code hash of the app it built, and the report compares that hash with the installed app. With `--build-sha SHA` the report prints "build stated by the owner, not proven", its best verdict is `NOT PROVEN` and it exits `3`; `scripts/owner-session.sh --only signposts --skip-build --build-sha SHA` runs steps 1, 3 and 4 for you that way and counts the rows itself.
+- **Which intervals are slow:** failed, unfinished and untagged ones always. Superseded, cancelled, capture-wait and copy-only ones when they took longer than that interval's limit; shorter ones are left out. The verdict prints how many of each.
 
 With Accessibility re-enabled after `A020`, quit Orbit and launch the signed Release app on a synthetic 100,000-row store. Use the Step 3 setup and the commands in 3C, with `--scale 100000` added to `scripts/bench-seed.sh`.
 
