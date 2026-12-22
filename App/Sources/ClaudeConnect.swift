@@ -43,7 +43,7 @@ final class ClaudeConnect {
   /// What the person says yes to.
   static let explanation = [
     "Orbit adds a small helper to this folder’s settings.json. Claude Code then tells Orbit when a session starts, works, needs you or ends.",
-    "Orbit reads each session’s name, project folder, model, context size and plan limits, and what it does now: the command, or the name of the file. When Claude Code asks for permission, Orbit reads the whole command or the file’s path, so you can answer here.",
+    "Orbit reads each session’s name, project folder, model, context size and plan limits, and what it does now: the name of the file, or the whole shell command. It shows the commands that run and the last three that ended, and whether they worked, never what they printed. When Claude Code asks for permission, Orbit reads the whole command or the file’s path, so you can answer here.",
     "Your prompts, Claude’s replies and the contents of files also pass through the helper. It skips them without reading them.",
     "To count tokens, Orbit turns on Claude Code’s own telemetry and has it sent to Orbit on this Mac, not to a server. It also holds your account’s email and IDs, which Orbit skips. If you send Claude Code’s telemetry somewhere from your shell, its logs would come here instead.",
     "All of this stays in memory on this Mac. Orbit never saves commands, names or titles, only how many tokens were used each day, for 30 days.",
