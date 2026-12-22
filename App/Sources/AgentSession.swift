@@ -3,9 +3,9 @@ import Foundation
 
 /// Where a value came from. The agent itself is the session's `provider`.
 enum AgentSource: Sendable {
-  case scan, herdr, t3code, claude
+  case scan, herdr, t3code, claude, codex
   /// The agent's own word, which knows when a session began. The others know only its process or its thread.
-  var isAgent: Bool { self == .claude }
+  var isAgent: Bool { self == .claude || self == .codex }
 }
 
 /// A value with its source, its time and whether it's an estimate. No fact shows as "not available".
