@@ -141,7 +141,8 @@ final class WorkspaceNotch {
 
   private func refreshAttention() {
     guard let dot = attentionDot, let button = dot.superview as? StudyButton else { return }
-    let waiting = OrbitWorkspace.shared.data.sessions.contains { $0.agent != nil && $0.state == .attention }
+    let hub = OrbitWorkspace.shared
+    let waiting = hub.data.sessions.contains { $0.agent != nil && $0.state == .attention } || hub.desk.waits(hub.live)
     guard dot.isHidden == waiting else { return }
     dot.isHidden = !waiting
     var value = button.isOn ? "Selected" : ""
@@ -318,7 +319,7 @@ final class WorkspaceNotch {
 
   private func fitted(_ page: any NotchPage, in source: NotchGeometry) -> NotchGeometry {
     let narrow = source.screenFrame.width <= 1020
-    let preferred: CGFloat = page is AgentDashboard ? 696 : destination == .home && narrow ? 606 : destination.width
+    let preferred: CGFloat = page is AgentDashboard ? 760 : destination == .home && narrow ? 606 : destination.width
     let width = min(source.screenFrame.width - 38, preferred)
     let half = floor(width / 2), limit = source.screenFrame.height - source.notchRect.height - 163
     return NotchGeometry(screenFrame: source.screenFrame, menuBarHeight: source.notchRect.height, notchWidth: source.notchRect.width,

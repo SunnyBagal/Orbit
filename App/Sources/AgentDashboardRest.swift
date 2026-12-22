@@ -16,10 +16,8 @@ final class AgentDashboardRest {
     /// Watches that ask for a decision, and whether nothing runs beside them.
     let waiting: Int
     let alone: Bool
-    /// Clips that ⌘V still pastes from the queue; 0 while that is off.
-    let queue: Int
-    /// Nothing but the queue shows, so it has both wings to itself.
-    let onlyQueue: Bool
+    /// The icon beside the count while an agent works, not merely runs.
+    let thinking: AgentThinking?
 
     /// The first running watch, or the one that asks when nothing runs.
     static func first(_ data: WorkspaceRecord) -> WatchSession? {
@@ -45,6 +43,9 @@ final class AgentDashboardRest {
       count = running.count
       let details = first.agent == nil || alone ? nil : hub.agents.details[first.id]
       reported = details != nil
+      thinking = hub.data.sessions.contains { s in
+        s.agent != nil && s.state == .running && (hub.word(s).map { $0 == "Working" } ?? hub.agents.details[s.id].map { $0.action != "Turn finished" } ?? false)
+      } ? hub.agentThinking : nil
       remaining = details?.remaining(at: now)
       // Only a timer someone started shows a clock. A detected agent may just be idle.
       let progress = reported || hub.detected[first.id] != nil ? "" :
@@ -67,25 +68,24 @@ final class AgentDashboardRest {
       return [pasting, asking, timer.map { "Watch " + $0 }, agents, remaining.map { "\($0)% remaining" }].compactMap { $0 }.joined(separator: ", ")
     }
 
-    @MainActor func draw(_ full: NSRect) {
-      var rect = full
-      let mid = rect.midY, wing = WorkspaceNotch.chipWing, left = queue < 1000 ? "\(queue)" : "999+"
-      if onlyQueue {
-        NSColor.black.setFill()
-        NSBezierPath(roundedRect: NSRect(x: 0, y: -12, width: rect.width, height: rect.height + 12), xRadius: 12, yRadius: 12).fill()
-        StudyIcon.stack.draw(in: NSRect(x: 14, y: mid - 7, width: 14, height: 14), color: Self.queueInk)
-        NotchInk.text(left, 11, 600, Self.queueInk, x: rect.width - wing, mid: mid, width: wing, align: .center, tabular: true)
-        return
+    /// Where the moving icon goes. Nil when a timer has the wing, or nothing works.
+    @MainActor func icon(in rect: NSRect) -> NSRect? {
+      guard thinking != nil, timer == nil, !alone else { return nil }
+      let x = rect.width - (remaining == nil ? 0 : 51) - WorkspaceNotch.chipWing
+      return NSRect(x: x + 5, y: rect.midY - 7.5, width: 15, height: 15)
+    }
+
+    /// Around the count of agents while one reports.
+    @MainActor private static func ring(center: NSPoint, radius: CGFloat, tint: NSColor) {
+      for i in 0..<12 {
+        let angle = CGFloat(i) * .pi / 6, r: CGFloat = radius / 6
+        UsageInk.box(NSRect(x: center.x + cos(angle) * radius - r, y: center.y + sin(angle) * radius - r,
+                            width: 2 * r, height: 2 * r), tint.withAlphaComponent(CGFloat(i + 3) / 14), r)
       }
-      if queue > 0 {
-        UsageInk.box(NSRect(x: 0, y: 1, width: 44, height: rect.height - 2), .black, 11)
-        StudyIcon.stack.draw(in: NSRect(x: 6, y: mid - 5.5, width: 11, height: 11), color: Self.queueInk)
-        NotchInk.text(left, queue < 100 ? 11 : 8, 600, Self.queueInk, x: 18, mid: mid, width: 24, align: .center, tabular: true)
-        let move = NSAffineTransform()
-        move.translateX(by: queueRoom, yBy: 0)
-        move.concat()
-        rect.size.width -= queueRoom
-      }
+    }
+
+    @MainActor func draw(_ rect: NSRect) {
+      let mid = rect.midY, wing = WorkspaceNotch.chipWing
       let width = rect.width - (remaining == nil ? 0 : 51)
       NSColor.black.setFill()
       NSBezierPath(roundedRect: NSRect(x: 0, y: -12, width: width, height: rect.height + 12), xRadius: 12, yRadius: 12).fill()
@@ -106,8 +106,10 @@ final class AgentDashboardRest {
         return
       }
       if alone { return }
-      if reported { AgentActivityDots.ring(center: NSPoint(x: width - wing / 2, y: mid), radius: 9, tint: NotchInk.orange) }
-      NotchInk.text("\(count)", count < 10 ? (reported ? 10 : 11) : 8, 600, .white, x: width - wing, mid: mid, width: wing, align: .center)
+      if thinking != nil {
+        NotchInk.text("\(count)", count < 100 ? 11 : 9, 600, .white, x: width - wing + 21, mid: mid, width: wing - 25, align: .center)
+      } else if reported { Self.ring(center: NSPoint(x: width - wing / 2, y: mid), radius: 9, tint: NotchInk.orange) }
+      if thinking == nil { NotchInk.text("\(count)", count < 10 ? (reported ? 10 : 11) : 8, 600, .white, x: width - wing, mid: mid, width: wing, align: .center) }
       if let remaining {
         UsageInk.box(NSRect(x: width + 7, y: 1, width: 44, height: rect.height - 2), .black, 11)
         NotchInk.text("\(remaining)%", 11, 600, NotchInk.mint, x: width + 7, mid: mid, width: 44, align: .center)
@@ -130,6 +132,8 @@ final class AgentDashboardRest {
   private var pending: AgentDashboardCompletion?
   private var cards: [OrbitPanel] = []
   private var fading: [OrbitPanel] = []
+  /// A permission request, in place of the badges and the finished card.
+  private(set) lazy var banner = AgentRequestBanner(hub: hub)
   private var showingSince: Date?
   private var retracting = false
   /// Something covers the notch, so nothing shows.
@@ -162,6 +166,7 @@ final class AgentDashboardRest {
     if next.map(\.notchRect) != targets.map(\.notchRect) || next.map(\.screenFrame) != targets.map(\.screenFrame) {
       clear()
       dismissCards()
+      banner.hide()
       targets = next
     }
     refresh()
@@ -234,8 +239,10 @@ final class AgentDashboardRest {
     guard !blocked() else {
       clear()
       dismissCards()
+      banner.hide()
       return
     }
+    if banner.update(targets, animated: !OrbitMotion.reduceMotion) { clear(); dismissCards(); return }
     // A request holds back the finished card, never the badges.
     let waiting = Chips.waiting(hub.data), held = waiting > 0 || holdsCard()
     if held { dismissCards() }
@@ -278,6 +285,7 @@ final class AgentDashboardRest {
         panel.contentView = NotchDrawing { [weak self] in self?.current?.draw($0) }
         panel.contentView?.setAccessibilityElement(true)
         panel.contentView?.setAccessibilityRole(.staticText)
+        panel.contentView?.addSubview(AgentMotionView(.icon(hub.agentThinking), tint: NotchInk.mint))
         return panel
       }
     }
@@ -287,6 +295,12 @@ final class AgentDashboardRest {
       if panel.frame != rect { panel.setFrame(rect, display: false) }
       panel.contentView?.setAccessibilityLabel(chips.spoken)
       panel.contentView?.needsDisplay = true
+      if let icon = panel.contentView?.subviews.first as? AgentMotionView {
+        let place = chips.icon(in: NSRect(origin: .zero, size: rect.size))
+        if let place { icon.frame = place }
+        if let kind = chips.thinking { icon.kind = .icon(kind) }
+        icon.running = place != nil
+      }
       if !panel.isVisible {
         if animated {
           let fade = CABasicAnimation(keyPath: "opacity")
