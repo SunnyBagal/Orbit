@@ -26,6 +26,15 @@ public enum StoreQueries {
   /// Representations of a type, by count only.
   public static let representationCount = "SELECT COUNT(*) FROM representation WHERE itemId = ?1 AND type = ?2"
 
+  /// Items copied since the run began: anything here that the run didn't make is someone else's
+  /// copy. Two halves, so each uses its own index on a long history.
+  public static let capturedSince = """
+    SELECT id FROM item WHERE pinOrder IS NULL AND lastCopiedAt > ?1
+    UNION ALL SELECT id FROM item WHERE pinOrder IS NOT NULL AND lastCopiedAt > ?1
+    """
+
+  public static let panelItemCount = "SELECT COUNT(*) FROM item WHERE panel = ?1"
+
   /// ⌘1–9: the nine newest unpinned items across both panels (SPEC: Selection).
   public static let quickSlots = """
     SELECT id, panel FROM item WHERE pinOrder IS NULL ORDER BY lastCopiedAt DESC, id DESC LIMIT 9
@@ -59,7 +68,7 @@ public enum StoreQueries {
   /// The shape queries: IDs, times, counts, pins and sizes.
   public static let shapeQueries: [String] = [
     itemCount, newestItem, itemByID, plainTextBytes, representationCount, quickSlots, pinnedIDs, pinCount,
-    unpinnedRank, unpinnedInPanel, pinsInPanel,
+    unpinnedRank, unpinnedInPanel, pinsInPanel, capturedSince, panelItemCount,
   ]
   public static let markerCounts: [String] = [markerItemRows, markerIndexRows, markerPreviewRows]
   public static let all: [String] = shapeQueries + markerCounts
