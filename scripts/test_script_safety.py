@@ -49,7 +49,7 @@ class ScriptSafetyTests(unittest.TestCase):
         # Review additions and removals explicitly. A rename must not shrink the denominator.
         reviewed = """
             AccessibilityAudit AccessibilityHint AccessibilityWelcome AgentClosedNotch AgentDashboard AgentDashboardHost
-            AgentDiscovery AgentNotch AgentStatusFile AppPresence BugSweepRegression CalendarAccess
+            AgentDiscovery AgentLogin AgentNotch AgentStatusFile AppPresence BugSweepRegression CalendarAccess
             CalendarDay CaptureSkipNotice CaptureWaitDestination CheckedMenuFeedback ClassicLibrary ClipActions ClipOriginRefresh
             CompactRowBuffer
             ContrastAudit DeleteLastHourMenu
