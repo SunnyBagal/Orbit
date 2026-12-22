@@ -62,6 +62,14 @@ extension AgentAdapter {
   func close() async {}
 }
 
+/// An adapter that can show a session where it runs.
+protocol AgentJumping: Sendable {
+  /// Shows that session's own place. False when it couldn't.
+  func open(_ session: AgentSession) async -> Bool
+  /// Brings the app to the front as it is. False when it has no window.
+  func bringForward() async -> Bool
+}
+
 extension AgentSession {
   /// The app the row names: the one that reports the session, or else the one the scan found around it.
   var app: (name: String, bundle: String)? {
