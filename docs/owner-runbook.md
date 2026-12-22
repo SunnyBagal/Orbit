@@ -212,6 +212,8 @@ The JSON commands below redirect standard output into `$results`. Use the printe
 ### 3A. Live paste trials (`scripts/paste-trials.sh`, issue 30)
 Sources: `scripts/paste-trials.sh`, issue 30.
 
+> **Off for now.** The script and the session's `paste` step refuse until they are moved to the test copy: they put test clips into your real history, and each can push a real clip out when it's full.
+
 1. Leave the keyboard, mouse, and clipboard alone, with Orbit running and Accessibility + Input Monitoring + Automation granted.
 2. Run:
    ```sh
@@ -369,6 +371,8 @@ Post a short comment on each verified issue (or one combined summary referencing
 ---
 
 ## Step 5 — Deletion, Undo Toast, and Quit Checks on the Installed App
+
+> **Off for now.** The session's `delete-quit` step refuses until it is moved to the test copy. Don't do these checks by hand in the Orbit you use either: they delete its history. Use a separate macOS test account.
 
 Run this step interactively via `scripts/owner-session.sh --only delete-quit` or directly against a normal launch of the signed installed build (includes PRs 277, 281, 306, 320, 321, and 325), with **test-only history and non-sensitive copies** (use a separate macOS test account if your usual history must be kept). Benchmark launches from Step 3C (`-OrbitBenchHooks YES`) skip normal quit handling, so do not use them for this step. Start with Clear on Quit off, a recent unpinned test clip, a pinned test clip, and an older unpinned test clip last copied more than an hour ago. If no older test clip is available, mark that check pending rather than waiting an hour. Replenish test copies between destructive checks; restore your Clear on Quit preference afterwards.
 
