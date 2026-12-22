@@ -63,7 +63,7 @@ enum ClaudeFactsAppProbe {
       return changes()
     }
     func changes() -> [AgentReport] { get { [adapter] in await adapter.changes() } }
-    func news() -> AgentNews? { get { [adapter] in await adapter.news() } }
+    func news(commands: Bool = true) -> AgentNews? { get { [adapter] in await adapter.news(commands: commands) } }
     func details(_ session: String = "one") -> AgentDetails? {
       _ = news()
       say(.agentDone, "nobody", pid: 999) // makes the next news come
@@ -111,7 +111,7 @@ enum ClaudeFactsAppProbe {
     guard let own = ProcessInfo.processInfo.environment["TMPDIR"], chdir(own) == 0 else { throw CocoaError(.fileNoSuchFile) }
     for (name, part) in [("events", events), ("actions", actions), ("status line", status), ("hostile input", hostile), ("messages", messages),
                          ("facts", facts), ("states", states), ("sessions", sessions), ("many", many), ("lost notes", lost), ("away", away),
-                         ("helper", helper), ("workspace", workspace), ("other sources", others), ("token reports", reports), ("tokens", tokens), ("days", days)] as [(String, () throws -> Void)] {
+                         ("helper", helper), ("workspace", workspace), ("other sources", others), ("token reports", reports), ("tokens", tokens), ("days", days), ("commands", commands), ("commands in the app", commandsKept)] as [(String, () throws -> Void)] {
       let before = (passed, failures)
       try part()
       print("PART \(name): \(passed - before.0) passed, \(failures - before.1) missed")
@@ -127,7 +127,7 @@ enum ClaudeFactsAppProbe {
     let names: [(String, String, ClaudeEvent)] = [
       ("SessionStart", #","source":"startup""#, .started), ("SessionStart", #","source":"clear""#, .started), ("SessionStart", #","source":"compact""#, .compacted),
       ("UserPromptSubmit", #","prompt":"Secret words""#, .prompt), ("PreToolUse", #","tool_name":"Read""#, .tool),
-      ("PostToolUse", #","tool_name":"Read""#, .toolDone), ("PostToolUseFailure", #","tool_name":"Read""#, .toolDone),
+      ("PostToolUse", #","tool_name":"Read""#, .toolDone), ("PostToolUseFailure", #","tool_name":"Read""#, .toolFailed), ("PostToolBatch", "", .batchDone),
       ("PermissionRequest", #","tool_name":"Bash""#, .asks), ("Notification", #","notification_type":"permission_prompt""#, .waits),
       ("Notification", #","notification_type":"elicitation_dialog""#, .waits), ("Stop", "", .turnDone), ("StopFailure", "", .turnFailed),
       ("Interrupt", "", .interrupted), ("SessionEnd", #","reason":"other""#, .ended), ("SubagentStop", #","agent_id":"a1""#, .agentDone)]
@@ -532,6 +532,93 @@ enum ClaudeFactsAppProbe {
     check(wait { hub.detected.first?.value.state.value == .working } && hub.detected.first?.value.reporter == .herdr, "whoever says it")
     herdr(.running, desk.clock.date + 1)
     check(hub.detected.first?.value.state.value == .working, "Herdr going away doesn't take Claude Code's word")
+  }
+
+  // MARK: Commands
+
+  static func commands() {
+    let desk = Desk("commands")
+    defer { desk.close() }
+    func tell(_ rest: String, _ name: String = "PreToolUse") {
+      desk.clock.pass(0.5)
+      guard var message = hook(event(name, rest)) else { return check(false, "\(name) reads") }
+      (message.at, message.pid, message.birth) = (UInt64(desk.clock.date.timeIntervalSince1970 * 1_000_000), 501, 1_789_990_000_000_000)
+      check(message.bytes.count <= ClaudeMessage.noteLimit && desk.leave(message), "a note of \(message.bytes.count) bytes fits")
+      _ = desk.changes()
+    }
+    func run(_ id: String, _ command: String = "ls", _ more: String = "") { tell(#","tool_name":"Bash","tool_use_id":"\#(id)","tool_input":{"command":"\#(command)"}\#(more)"#) }
+    func done(_ id: String, _ name: String = "PostToolUse", _ more: String = "") { tell(#","tool_name":"Bash","tool_use_id":"\#(id)","tool_input":{"command":"ls"}\#(more)"#, name) }
+    var last: [AgentCommand] { ClaudeFactsAppProbe.get { [adapter = desk.adapter] in await adapter.commands("one") } }
+    desk.say(.prompt)
+    run("a", "npm run build\\n  && npm test")
+    check(last.map(\.text) == ["npm run build\n  && npm test"] && last[0].ended == nil && !last[0].failed && !last[0].cut, "a running command, whole")
+    check(desk.news(commands: false)?.commands.isEmpty == true, "it isn't in the news while no page shows it")
+    check(desk.news(commands: false) == nil && desk.news()?.commands[ClaudeAdapter.key("one")]?.map(\.id) == ["a"], "it is once one does")
+    done("a")
+    check(last.map(\.id) == ["a"] && last[0].ended.map { abs($0.timeIntervalSince(desk.clock.date)) < 0.001 } == true && !last[0].failed, "it ended well")
+    check(desk.news()?.commands[ClaudeAdapter.key("one")]?.first?.ended != nil, "which is news")
+    run("b"); done("b", "PostToolUseFailure", #","error":"Secret output","is_interrupt":false"#)
+    check(last.last?.failed == true && last.last?.ended != nil, "Claude Code said it failed")
+    run("c"); done("c", "PostToolUseFailure", #","error":"x","is_interrupt":true"#)
+    run("d"); done("d", "PostToolUse", #","tool_response":{"stdout":"Secret output","backgroundTaskId":"b1"}"#)
+    check(last.map(\.id) == ["a", "b"], "one that was stopped, or lives on in the background, is neither ok nor failed")
+    run("e"); tell("", "PostToolBatch")
+    check(last.map(\.id) == ["a", "b"], "one that was refused goes when its batch is over")
+    run("f"); run("g"); tell("", "PostToolBatch"); done("g")
+    check(last.map(\.id) == ["a", "b", "g"], "an end that arrives after its batch still counts")
+    run("h"); done("h"); run("i")
+    check(last.map(\.id) == ["b", "g", "h", "i"], "three that ended, and all that run")
+    for i in 0..<10 { run("p\(i)") }
+    check(last.filter { $0.ended == nil }.count == 8 && last.last?.id == "p9" && last.filter { $0.ended != nil }.count == 3, "at most 8 run")
+    tell(#","agent_id":"x","tool_name":"Bash","tool_use_id":"z","tool_input":{"command":"ls"}"#)
+    tell(#","tool_name":"Read","tool_use_id":"y","tool_input":{"file_path":"/a"}"#)
+    check(!last.contains { ["y", "z"].contains($0.id) }, "no other tool, and no subagent's")
+    desk.say(.turnDone)
+    check(last.map(\.id) == ["b", "g", "h"], "the turn's end leaves those that ended")
+    run("j", #"ls \u202Egnp.x \u001b[8m"#)
+    check(last.last?.text == "ls ⟨U+202E⟩gnp.x ⟨U+1B⟩[8m", "hidden characters show by number")
+    run("k", String(repeating: "é", count: 3900))
+    check(last.last?.cut == true && (last.last?.text.count ?? 0) > 1000 && last.last?.text.allSatisfy { $0 == "é" } == true, "a long one is cut between characters, and says so")
+    run("l", String(repeating: #"\u200B"#, count: 1000))
+    check(last.last?.cut == true && (last.last?.text.count ?? 9999) <= 4000, "one that grows is cut too")
+    let raw = hook(event("PostToolUse", #","tool_name":"Bash","tool_use_id":"q","tool_input":{"command":"ls"},"tool_response":{"stdout":"Secret output"}"#))!
+    let error = hook(event("PostToolUseFailure", #","tool_name":"Bash","tool_use_id":"q","error":"Secret output""#))!
+    let batch = hook(event("PostToolBatch", #","tool_calls":[{"tool_name":"Bash","tool_response":"Secret output"}]"#))!
+    check([raw, error, batch].allSatisfy { !String(decoding: $0.bytes, as: UTF8.self).contains("ecret") }, "no output leaves the helper")
+    desk.say(.compacted)
+    check(!last.isEmpty, "making room in the context keeps them")
+    desk.say(.started)
+    check(last.isEmpty, "a new start begins empty")
+    run("m"); done("m")
+    desk.say(.ended)
+    check(last.isEmpty && desk.news()?.commands.isEmpty == true, "the session's end takes them")
+    desk.say(.prompt, "two", pid: 502)
+    check(desk.wakes.value == 0, "no command wakes Orbit")
+  }
+
+  /// Nothing of a command is ever saved, and it goes with the source.
+  static func commandsKept() {
+    let name = "orbit-claude-commands-" + UUID().uuidString, defaults = UserDefaults(suiteName: name)!
+    let desk = Desk("kept"), hub = hub({ [desk.adapter] }, defaults, open: { false })
+    hub.pollDiscovery(idle: false)
+    _ = wait { access(ClaudeChannel.notes(in: desk.folder), F_OK) == 0 }
+    var changes = 0
+    desk.leave(desk.message(.prompt))
+    // A look is skipped while the last one runs, so look until it's there. A new row does change the page.
+    check(wait { hub.pollDiscovery(idle: false); return hub.detected.count == 1 }, "the row is there before its commands")
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+    hub.onLibraryChange = { _ in changes += 1 }
+    hub.onTelemetry = { changes += 1 }
+    for i in 0..<3 { desk.leave(desk.message(.tool) { $0.use = "u\(i)"; $0.action = "Run secret"; $0.body = "secret-command" }) }
+    check(wait { hub.pollDiscovery(idle: false); return get { [adapter = desk.adapter] in await adapter.commands("one") }.count == 3 }, "Orbit has read all three")
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+    check(desk.wakes.value == 0 && changes == 0, "with the page closed a command changes nothing on the main thread")
+    hub.update { $0.shake = .firm }
+    let record = defaults.data(forKey: "OrbitWorkspace.v1").map { String(decoding: $0, as: UTF8.self) } ?? "", whole = "\(defaults.persistentDomain(forName: name) ?? [:])"
+    let files = (try? FileManager.default.contentsOfDirectory(atPath: desk.folder)) ?? []
+    check(!record.isEmpty && !record.contains("ecret") && !whole.contains("ecret") && Set(files) == ["notes.sock", "ask.sock"], "no command in the saved record, the settings or a file")
+    hub.stopDiscovery()
+    check(wait { get { [adapter = desk.adapter] in await adapter.commands("one") }.isEmpty }, "closing the source drops them")
   }
 
   // MARK: Tokens
