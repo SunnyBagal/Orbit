@@ -39,6 +39,20 @@ The badges and the timer hide only while something covers the notch, which is an
 
 Point at a clip in Clipboard, or open a shelf in the notch, and press the queue button on it. A check means it is queued; press it again to take it out. In Clipboard, Command-E does the same for the selected clip and VoiceOver says which; the button there is for the pointer. Queue in the pill shows the clips in the order they will be pasted, with the next one marked. Drag a clip to move it. After a click on a clip, the arrow keys go from clip to clip, Option with ← or → moves it, Delete removes it and Command-Z takes back the last change. The notch and the Library show the same queue.
 
+### Paste with ⌘V
+
+Turn on **Paste with ⌘V** on the notch's Queue page or in Pins & queue. Until you do, filling the queue changes nothing about ⌘V.
+
+- Each ⌘V in another app pastes the next clip, once, however long you hold the key. After the last clip, ⌘V is normal again and pastes what the clipboard holds, which is that last clip.
+- The closed notch and the menu-bar icon show how many are left. **Stop ⌘V queue** is on the Queue page and in Pins & queue, and Stop Pasting Queue is in the menu-bar menu. The queue keeps what is left. The mode is also off after a restart.
+- You can copy while it is on. The copy goes to your history and ⌘V keeps following the queue.
+- Other shortcuts, Paste in a menu, ⌘V in Orbit's own windows and a ⌘V sent by another program are not affected. A Paste menu pastes what is on the clipboard, which can be the queue's last pasted clip.
+- A deleted clip, or one whose file is gone, is skipped with a note.
+- If you press ⌘V again before the app has read the previous clip, Orbit holds that press for a moment. If the app is still not ready, nothing is pasted, a note says so and the clip stays next.
+- In a password field, macOS hides the keys from Orbit. ⌘V is then normal and takes nothing from the queue. It pastes what is already on the clipboard, which can be the queue's last pasted clip. The next clip is never put there before its own ⌘V. Some apps, such as a terminal with secure keyboard entry on, hide the keys all the time.
+
+It needs the same Accessibility access as direct paste. The switch says so if access is missing.
+
 ## Live Activity and Agents
 
 [Supported local agents](agent-session.md) appear automatically, with badges beside the closed notch while they run. Open Agents to see sessions and grouped background processes. Agents in Herdr also show Working, Needs you or Your turn, and Open pane takes you to their pane. For that, Orbit reads each Herdr terminal’s process, agent name, state and folder name from Herdr’s local socket. It keeps no titles, messages or command arguments, and saves none of it. [What Orbit reads from Herdr](agent-session.md#what-orbit-reads-from-herdr) has the details. T3 Code’s threads can show there too, [once you turn them on](agent-session.md#threads-in-t3-code).
