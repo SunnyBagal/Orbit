@@ -201,7 +201,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
    - Whitespace-only plain text without rich text → skip.
    - Regex ignore rules run on the first ~64 KB of plain text with a ~50 ms total budget. Timeout = match: skip, log nothing, mark the rule "too slow".
 7. **Dedup:**
-   - SHA-256 over the allow-listed representations only, in a canonical order. Volatile types (Maccy's `transientTypes` list) never take part.
+   - SHA-256 over the allow-listed representations only, in a canonical order. Volatile types (Maccy's `transientTypes` list) never take part. A copy with no allow-listed representation has no hash, so it's always stored as a new item.
    - On a hash match, the **newest copy's full representation set replaces the stored one** (unknown types included), `lastCopiedAt` = now, `firstCopiedAt` and the pin are kept, and `numberOfCopies` goes up by one.
 8. **Persist:**
    - Representations over ~4 KB go to the blob store (`<sha256>`, no extension, 0600); smaller ones are stored inline.
