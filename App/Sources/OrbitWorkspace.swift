@@ -12,7 +12,7 @@ final class OrbitWorkspace {
   private(set) var lastSection = WorkspaceNotch.Destination.home
   private let sectionKey = "OrbitNotchSection"
   var agents = AgentLedger()
-  private let discovery = AgentDiscovery()
+  private let discovery: AgentDiscovery
   private(set) var automatic: [UUID: AgentSnapshot.Session] = [:]
   private(set) var agentPresence: [AgentSnapshot.Presence] = []
   private var pageOpen: (() -> Bool)?
@@ -42,6 +42,9 @@ final class OrbitWorkspace {
   /// The notch shelf's Copy and Save, for the clips it names.
   var copyClips: (([ItemID]) -> Void)?
   var saveClips: (([ItemID]) -> Void)?
+
+  /// Only probes pass `discovery`, to stay off the real process list.
+  init(discovery: AgentDiscovery = AgentDiscovery()) { self.discovery = discovery }
 
   func connect(defaults: UserDefaults) {
     self.defaults = defaults
@@ -247,7 +250,7 @@ final class OrbitWorkspace {
       if row.finished == nil, running.contains(previous.id) {
         live[previous.id] = row.id
       } else {
-        if row.finished == nil { row.change(to: .ended, at: now); didEnd = true }
+        if row.finished == nil { row.change(to: .ended, at: snapshot.ended[previous.id] ?? now); didEnd = true }
         ended.append(row)
       }
     }
