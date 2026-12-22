@@ -65,7 +65,11 @@ final class WorkspaceNotch {
   private(set) var destination: Destination = .clipboard
   var isShowingTool: Bool { surface != nil }
   private(set) var editing = false
-  var selectedDate = Date()
+  private var day = CalendarDay()
+  var selectedDate: Date {
+    get { day.date }
+    set { day.date = newValue }
+  }
 
   // MARK: At rest
 
