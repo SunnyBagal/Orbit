@@ -38,7 +38,7 @@ final class OrbitWorkspace {
       row.process.map { .init(id: $0, agent: row.provider, host: row.host, project: row.project?.value) }
     }
   }
-  private let makeAdapters: (@escaping @Sendable () -> Bool) -> [any AgentAdapter]
+  private let makeAdapters: @MainActor (@escaping @Sendable () -> Bool) -> [any AgentAdapter]
   private var round: AgentRound?
   /// The switch for folder names as adapters read it, off the main thread.
   private let folderNames = OSAllocatedUnfairLock(initialState: true)
@@ -80,16 +80,18 @@ final class OrbitWorkspace {
 
   /// Only probes pass these, to stay off the real process list and the real Herdr.
   init(discovery: AgentDiscovery = AgentDiscovery(),
-       adapters: @escaping (@escaping @Sendable () -> Bool) -> [any AgentAdapter] = OrbitWorkspace.adapters) {
+       adapters: @escaping @MainActor (@escaping @Sendable () -> Bool) -> [any AgentAdapter] = OrbitWorkspace.adapters) {
     self.discovery = discovery
     makeAdapters = adapters
   }
 
   /// Every source beside the scan, one line each. `projects` is the switch for folder names.
-  nonisolated static func adapters(projects: @escaping @Sendable () -> Bool) -> [any AgentAdapter] {
-    [
+  static func adapters(projects: @escaping @Sendable () -> Bool) -> [any AgentAdapter] {
+    let all: [(any AgentAdapter)?] = [
       HerdrAdapter(projects: projects),
+      T3CodeSetup.shared.adapter, // only while its own switch is on
     ]
+    return all.compactMap { $0 }
   }
 
   func connect(defaults: UserDefaults) {
@@ -265,7 +267,9 @@ final class OrbitWorkspace {
 
   private func configureDiscovery() {
     if !showsRunningAgents {
+      let ran = round != nil
       clearDiscovery()
+      if ran { T3CodeSetup.shared.renew() }
     } else if let pageOpen {
       let names = folderNames, shows = showsAgentProjects
       names.withLock { $0 = shows }

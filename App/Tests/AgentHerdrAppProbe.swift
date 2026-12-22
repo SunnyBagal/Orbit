@@ -172,7 +172,7 @@ enum AgentHerdrAppProbe {
     return World(hub: hub.0, server: server, window: window, table: table, raised: raised, defaults: hub.1)
   }
 
-  private static func workspace(_ adapters: @escaping (@escaping @Sendable () -> Bool) -> [any AgentAdapter])
+  private static func workspace(_ adapters: @escaping @MainActor (@escaping @Sendable () -> Bool) -> [any AgentAdapter])
     -> (OrbitWorkspace, UserDefaults) {
     let hub = OrbitWorkspace(discovery: AgentDiscovery(prepare: { _ in { nil } }), adapters: adapters)
     let defaults = UserDefaults(suiteName: "orbit-agent-herdr-" + UUID().uuidString)!
