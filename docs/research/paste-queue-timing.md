@@ -1,0 +1,35 @@
+# Two fast ⌘V presses with the paste queue
+
+An app reads the clipboard some time after ⌘V reaches it. If Orbit writes the queue's second clip before that, the first press pastes the second clip. This is what was tried to prevent it, on 2026-12-22.
+
+## Set-up
+
+A private named pasteboard and synthetic text. One process writes the clips, a second stands in for the app: for each press it waits, then reads two formats 15 ms apart. In some runs a third process stands in for another clipboard manager and reads every new clip as soon as it sees it, either honouring `org.nspasteboard.TransientType` or ignoring it. Four presses per run, one run per combination. "Wrong" means that at least one format came from another clip.
+
+## Facts
+
+Wrong pastes out of those that were let through, presses 30 ms apart, no clipboard manager:
+
+| Wait before the next clip is written | App reads after 0 ms | 40 ms | 120 ms | 300 ms | 700 ms |
+| --- | --- | --- | --- | --- | --- |
+| None | 0/4 | 3/4 | 3/4 | 3/4 | 3/4 |
+| 150 ms after the last write | 0/4 | 0/4 | 3/4 | 3/4 | 3/4 |
+| Until the first read | 0/4 | 3/4 | 3/4 | 3/4 | 2/3, 1 refused |
+| Until 60 ms after the last read | 0/4 | 0/4 | 0/4 | 0/4 | 0/2, 2 refused |
+| Both: 60 ms after the last read and 150 ms after the write | 0/4 | 0/4 | 0/4 | 0/4 | 0/2, 2 refused |
+
+- A press waited 0.4 s at most and was then refused. The longest wait that was let through was 388 ms, for the app that reads after 300 ms.
+- With a manager that honours the marker, the last two rows were also never wrong (apps at 40, 120 and 300 ms).
+- With a manager that ignores the marker and polls every 20 ms, both had 3 of 4 wrong for apps at 120 and 300 ms, and none at 40 ms. Polling every 500 ms: none wrong at 40 and 120 ms; at 300 ms 1 of 4 and 2 of 4.
+- Maccy ignores clips with the marker before it reads them (`docs/research/maccy-teardown.md`).
+- Writing one large clip took 1.6, 66.6 and 154.4 ms at once, and 0.8, 2.9 and 4.1 ms as a promise, for 1, 50 and 200 MB. Promises are served on the main thread.
+
+## Choice
+
+A clip is promised, and the next one is written only 60 ms after the last read and at least 250 ms after the write. A press that would wait longer than 0.45 s is taken away with a note.
+
+## Inferences and limits
+
+- Orbit can't tell who read a clip. A manager that ignores the marker looks like the app, so with one of those and an app that takes longer than about a quarter of a second, a fast second press can still go wrong. The 250 ms floor is there for this case. It is longer than the 150 ms measured here and wasn't itself measured with such a manager.
+- File links are written at once, so there is no read to wait for. The next clip waits 0.4 s, which is a judgement, not a measurement.
+- One run per combination, on a synthetic app. Real apps weren't tried. How long macOS lets an event tap wait wasn't measured.
