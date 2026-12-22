@@ -1510,6 +1510,14 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         if try store.summary(id).isPinned { try store.unpin(id) }
         else { try store.pin(id) }
       case .move(let offset): try store.movePin(id, by: offset)
+      case .queue:
+        OrbitWorkspace.shared.toggleQueued(id.rawValue)
+        let queued = OrbitWorkspace.shared.data.queue.contains(id.rawValue)
+        NSAccessibility.post(element: NSApp.keyWindow ?? NSApp as Any, notification: .announcementRequested, userInfo: [
+          .announcement: queued ? "Added to queue" : "Removed from queue",
+          .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+        ])
+        return
       case .delete:
         delete(id, from: store)
         return
