@@ -45,6 +45,7 @@ final class OrbitWorkspace {
   private(set) var agentPresence: [AgentSnapshot.Presence] = []
   private var pageOpen: (() -> Bool)?
   private var discoveryPaused: () -> Bool = { false }
+  private let liveStore: AgentLiveStore
   private var connections: [UUID: AgentChannel] = [:]
   private var consumed: [UUID: UUID] = [:]
   var agentCompleted: ((WatchSession) -> Void)?
@@ -87,9 +88,15 @@ final class OrbitWorkspace {
 
   /// Only probes pass these, to stay off the real process list and the real Herdr.
   init(discovery: AgentDiscovery = AgentDiscovery(),
-       adapters: @escaping @MainActor (@escaping @Sendable () -> Bool) -> [any AgentAdapter] = OrbitWorkspace.adapters) {
+       adapters: @escaping @MainActor (@escaping @Sendable () -> Bool) -> [any AgentAdapter] = OrbitWorkspace.adapters,
+       usage: URL? = ClaudeChannel.folder.map { URL(fileURLWithPath: $0 + "/usage.json") }) {
+    liveStore = AgentLiveStore(usage)
     self.discovery = discovery
     makeAdapters = adapters
+    live = liveStore
+    liveStore.locked = { [weak self] in self?.discoveryPaused() ?? true }
+    liveStore.row = { [weak self] in self?.row(of: $0) }
+    liveStore.onRequests = { [weak self] in self?.onLive?() }
   }
 
   /// Every source beside the scan, one line each. `projects` is the switch for folder names.
@@ -97,6 +104,7 @@ final class OrbitWorkspace {
     let all: [(any AgentAdapter)?] = [
       HerdrAdapter(projects: projects),
       T3CodeSetup.shared.adapter, // only while its own switch is on
+      ClaudeConnect.shared.adapter(projects: projects), // only while a folder is connected
     ]
     return all.compactMap { $0 }
   }
@@ -324,6 +332,7 @@ final class OrbitWorkspace {
         let reports = await adapter.changes()
         // Most answers are empty, and those never wake the main thread.
         if !reports.isEmpty { await self?.received(reports, in: round) }
+        if let adapter = adapter as? any AgentNewsAdapter, let news = await adapter.news() { await self?.learned(news, from: adapter, in: round) }
         round.end(adapter.source)
       }
     }
@@ -336,6 +345,34 @@ final class OrbitWorkspace {
       for i in reports.indices { reports[i].project = nil }
     }
     show(agentStore.apply(reports, at: Date()))
+  }
+
+  /// What an adapter knows beyond its rows. The reports it belongs to are already in.
+  private func learned(_ news: AgentNews, from adapter: any AgentNewsAdapter, in asked: AgentRound) {
+    guard asked === round else { return }
+    var changed = false
+    for (id, row) in detected {
+      var details = row.key.flatMap { news.details[$0] }
+      if row.ended != nil { // it keeps its name and numbers, but does nothing any more
+        details = agents.details[id]
+        details?.action = nil
+        details?.turnStarted = nil
+        details?.rate = nil
+      }
+      guard let details, agents.details[id] != details else { continue }
+      if let watch = data.sessions.first(where: { $0.id == id }) { agents.record(watch, details, at: Date()) }
+      changed = true
+    }
+    let limits = liveStore.limits
+    liveStore.take(news, from: adapter)
+    guard changed || news.spent > 0 || limits != liveStore.limits else { return }
+    onTelemetry?()
+    onLibraryChange?(true)
+  }
+
+  /// The row that stands for a session: its own, or that of the watch that names its process.
+  private func row(of key: NativeKey) -> UUID? {
+    (detected.first { $0.value.key == key } ?? linked.first { $0.value.key == key })?.key
   }
 
   /// A source came or went. All start over, so nothing a source said stays without it.
@@ -351,6 +388,7 @@ final class OrbitWorkspace {
   }
 
   private func close(_ round: AgentRound) {
+    liveStore.clear()
     Task.detached { for adapter in round.adapters { await adapter.close() } }
   }
 
@@ -410,6 +448,8 @@ final class OrbitWorkspace {
     let rows = agentStore.sessions.filter { !hidden.contains($0.id) }
     detected = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
     data.sessions += rows.map(Self.row)
+    agents.keep(Set(data.sessions.map(\.id)))
+    liveStore.arrange()
   }
 
   private func isLent(_ watch: WatchSession) -> Bool { watch.state == .attention && lent.contains(watch.id) }

@@ -514,6 +514,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       T3CodeSetup.shared.onChange = { OrbitWorkspace.shared.sourcesChanged() }
       T3CodeSetup.shared.isSwept = { OrbitWorkspace.shared.sweepsAgents }
       T3CodeSetup.shared.onWake = { OrbitWorkspace.shared.ask(only: .t3code) }
+      AgentConnect.connection = ClaudeConnect.shared
+      ClaudeConnect.shared.onChange = { OrbitWorkspace.shared.sourcesChanged() }
+      ClaudeConnect.shared.onWake = { OrbitWorkspace.shared.ask(only: .claude) }
       OrbitWorkspace.shared.startDiscovery(pageOpen: { [weak self] in
         guard let self else { return false }
         return workspaceNotch.isShowingTool || libraryWindow.isOpen
