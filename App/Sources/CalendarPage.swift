@@ -20,7 +20,10 @@ final class CalendarPage: NSView {
   var onConnectInLibrary: (() -> Void)?
   /// Synthetic events for checks. Never set in the app.
   var offscreenAgenda: [Appointment]? { didSet { rebuild() } }
+  /// The permission checks pretend to have. Read only offscreen.
+  var offscreenAccess = EKAuthorizationStatus.notDetermined
   private var events: EKEventStore?
+  private var connected = false
   private var agenda = NSScrollView.study(nil)
   private var lastSize = NSSize.zero
   private let calendar: Calendar = {
@@ -34,10 +37,13 @@ final class CalendarPage: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .EKEventStoreChanged, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(cameBack), name: NSApplication.didBecomeActiveNotification, object: nil)
   }
   required init?(coder: NSCoder) { nil }
   override var isFlipped: Bool { true }
   @objc private func changed() { rebuild() }
+  /// Access may have just been turned on in System Settings.
+  @objc private func cameBack() { if !connected { rebuild() } }
 
   /// Events are read only while the page is on screen, and none stay behind when it leaves.
   private var isShown: Bool { window != nil && !isHiddenOrHasHiddenAncestor }
@@ -72,17 +78,17 @@ final class CalendarPage: NSView {
     onSelect?(day)
   }
 
-  private func appointments(_ month: DateInterval) -> (connected: Bool, canAsk: Bool, found: [Appointment]) {
-    if LibraryWindow.benchOffscreen { return (offscreenAgenda != nil, true, offscreenAgenda ?? []) }
+  private func appointments(_ month: DateInterval) -> (access: EKAuthorizationStatus, found: [Appointment]) {
+    if LibraryWindow.benchOffscreen { return (offscreenAgenda == nil ? offscreenAccess : .fullAccess, offscreenAgenda ?? []) }
     let access = EKEventStore.authorizationStatus(for: .event)
-    guard access == .fullAccess else { return (false, access == .notDetermined, []) }
+    guard access == .fullAccess else { return (access, []) }
     let store = events ?? EKEventStore()
     events = store
     let found = store.events(matching: store.predicateForEvents(withStart: month.start, end: month.end, calendars: nil)).compactMap { event -> Appointment? in
       guard let start = event.startDate, let end = event.endDate else { return nil }
       return Appointment(title: event.title ?? "Event", startDate: start, endDate: end, isAllDay: event.isAllDay, color: event.calendar?.color ?? .systemBlue)
     }
-    return (true, false, found.sorted { $0.startDate < $1.startDate })
+    return (access, found.sorted { $0.startDate < $1.startDate })
   }
 
   private func rebuild() {
@@ -130,7 +136,8 @@ final class CalendarPage: NSView {
     let gridTop = top + 47, cell = (gridW - 24) / 7
     let names = calendar.veryShortStandaloneWeekdaySymbols
     for i in 0..<7 { add(names[(i + 1) % 7], 12, 400, inNotch ? .study(0x9999A0) : .study(palette.isLight ? 0x70707A : 0x9999A0), x: gridX + CGFloat(i) * (cell + 4), mid: gridTop + 10, width: cell, centred: true) }
-    let (connected, canAsk, found) = appointments(month), first = offset(month.start)
+    let (access, found) = appointments(month), first = offset(month.start)
+    connected = access == .fullAccess
     func touches(_ e: Appointment, _ range: DateInterval) -> Bool { e.startDate < range.end && (e.endDate > range.start || e.startDate >= range.start) }
     for number in days {
       guard let value = calendar.date(byAdding: .day, value: number - 1, to: month.start), let range = calendar.dateInterval(of: .day, for: value) else { continue }
@@ -154,11 +161,23 @@ final class CalendarPage: NSView {
 
     guard connected else {
       todayButton.frame = NSRect(x: 0, y: bottom - todayH, width: todayButton.naturalWidth, height: todayH)
-      add("Calendar isn’t connected", 14, 600, ink, x: 0, mid: agendaTop + 10, width: left)
-      add("Connect it to see each day’s events.", 12, 400, quiet, x: 0, mid: agendaTop + 31, width: left)
-      let connect = button(inNotch ? "Connect in Library" : canAsk ? "Connect Calendar…" : "Open Privacy Settings…") { [weak self] in self?.connect() }
+      let fresh = access == .notDetermined
+      let (title, why) = switch access {
+      case .notDetermined: ("Calendar isn’t connected", "Connect it to see each day’s events.")
+      case .restricted: ("Calendar is blocked", "Whoever manages this Mac has turned off calendar access for apps like Orbit.")
+      case .writeOnly: ("Orbit can’t see your events", "It may only add them. In System Settings, open Privacy & Security, then Calendars, and give Orbit Full Access.")
+      default: ("Calendar access is off", "In System Settings, open Privacy & Security, then Calendars, and give Orbit Full Access.")
+      }
+      add(title, 14, 600, ink, x: 0, mid: agendaTop + 10, width: left)
+      let reason = NSTextField(wrappingLabelWithString: "")
+      reason.isSelectable = false
+      Study.set(reason, why, 12, 400, quiet)
+      addSubview(reason)
+      reason.frame = NSRect(x: -2, y: agendaTop + 23, width: left + 2, height: ceil(reason.sizeThatFits(NSSize(width: left + 2, height: 1_000)).height))
+      if access == .restricted { return }
+      let connect = button(inNotch ? (fresh ? "Connect in Library" : "Open in Library") : fresh ? "Connect Calendar…" : "Open Privacy Settings…") { [weak self] in self?.connect() }
       if inNotch { connect.padding = 14; connect.fontSize = 13 }
-      connect.frame = NSRect(x: 0, y: agendaTop + 48, width: min(left, connect.naturalWidth), height: todayH)
+      connect.frame = NSRect(x: 0, y: reason.frame.maxY + 9, width: min(left, connect.naturalWidth), height: todayH)
       return
     }
     let mine = found.filter { touches($0, day) }
