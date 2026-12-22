@@ -1,7 +1,7 @@
 import AppKit
 
-/// Only provider marks, a count, a timer someone started and the featured watch's
-/// current quota cross into the closed notch. No folder or task name reaches these windows.
+/// Only provider marks, counts, a timer someone started and the featured watch's current
+/// quota cross into the closed notch. No folder or task name reaches these windows.
 @MainActor
 final class AgentDashboardRest {
   struct Chips: Equatable {
@@ -13,24 +13,42 @@ final class AgentDashboardRest {
     let timer: String?
     /// The first watch follows a report, so the count may wear the activity ring.
     let reported: Bool
+    /// Watches that ask for a decision, and whether nothing runs beside them.
+    let waiting: Int
+    let alone: Bool
 
-    /// Nil when nothing runs, and while a watch asks for a decision.
-    @MainActor init?(_ hub: OrbitWorkspace, now: Date) {
-      guard let first = hub.data.featured, first.state != .attention else { return nil }
+    /// The first running watch, or the one that asks when nothing runs.
+    static func first(_ data: WorkspaceRecord) -> WatchSession? {
+      data.sessions.first { $0.state == .running } ?? data.featured
+    }
+
+    static func waiting(_ data: WorkspaceRecord) -> Int { data.sessions.count { $0.state == .attention } }
+
+    /// Nil when nothing runs, and while a watch asks for a decision unless `waiting` counts it.
+    @MainActor init?(_ hub: OrbitWorkspace, now: Date, waiting: Int = 0) {
+      guard let first = Self.first(hub.data), waiting > 0 || hub.data.featured?.state != .attention else { return nil }
+      self.waiting = waiting
+      alone = first.state == .attention
       let running = hub.data.sessions.filter { $0.state == .running }.compactMap(\.agent)
       var seen: Set<String> = []
       names = Array(running.filter { seen.insert($0).inserted }.prefix(3))
       count = running.count
-      let details = first.agent == nil ? nil : hub.agents.details[first.id]
+      let details = first.agent == nil || alone ? nil : hub.agents.details[first.id]
       reported = details != nil
       remaining = details?.remaining(at: now)
       // Only a timer someone started shows a clock. A detected agent may just be idle.
-      timer = reported || hub.automatic[first.id] != nil ? nil : WorkspaceNotch.chipProgress(first, waiting: 0, at: now)
+      let progress = reported || hub.automatic[first.id] != nil ? "" :
+        WorkspaceNotch.chipProgress(first, waiting: alone ? waiting : 0, at: now)
+      timer = progress.isEmpty ? nil : progress
     }
+
+    /// Room on the left for the request when a badge already fills the wing.
+    var lead: CGFloat { waiting > 0 && !alone ? 32 : 0 }
 
     var spoken: String {
       let agents = count == 0 ? nil : "\(count) \(count == 1 ? "agent" : "agents") running, " + names.joined(separator: ", ")
-      return [timer.map { "Watch " + $0 }, agents, remaining.map { "\($0)% remaining" }].compactMap { $0 }.joined(separator: ", ")
+      let asking = waiting == 0 ? nil : waiting == 1 ? "1 needs attention" : "\(waiting) need attention"
+      return [asking, timer.map { "Watch " + $0 }, agents, remaining.map { "\($0)% remaining" }].compactMap { $0 }.joined(separator: ", ")
     }
 
     @MainActor func draw(_ rect: NSRect) {
@@ -38,11 +56,14 @@ final class AgentDashboardRest {
       let width = rect.width - (remaining == nil ? 0 : 51)
       NSColor.black.setFill()
       NSBezierPath(roundedRect: NSRect(x: 0, y: -12, width: width, height: rect.height + 12), xRadius: 12, yRadius: 12).fill()
-      if names.isEmpty {
-        StudyIcon.pulse.draw(in: NSRect(x: 14, y: mid - 7, width: 14, height: 14), color: NotchInk.mint)
+      if waiting > 0 {
+        NotchInk.text("● \(waiting)", 11, 600, NotchInk.orange, x: alone ? 0 : 8, mid: mid, width: alone ? wing : lead, align: .center)
+      }
+      if names.isEmpty, !alone {
+        StudyIcon.pulse.draw(in: NSRect(x: lead + 14, y: mid - 7, width: 14, height: 14), color: NotchInk.mint)
       }
       for i in names.indices.reversed() {
-        let x = (wing - 16 - CGFloat(names.count - 1) * 9) / 2 + CGFloat(i) * 9
+        let x = lead + (wing - 16 - CGFloat(names.count - 1) * 9) / 2 + CGFloat(i) * 9
         let badge = NSRect(x: x, y: mid - 8, width: 16, height: 16)
         UsageInk.box(badge.insetBy(dx: -1, dy: -1), .black, 6)
         AgentMark.draw(names[i], in: badge)
@@ -51,6 +72,7 @@ final class AgentDashboardRest {
         NotchInk.text(timer, 11, 600, NotchInk.orange, x: width - wing - 2, mid: mid, width: wing, align: .center, tabular: true)
         return
       }
+      if alone { return }
       if reported { AgentActivityDots.ring(center: NSPoint(x: width - wing / 2, y: mid), radius: 9, tint: NotchInk.orange) }
       NotchInk.text("\(count)", count < 10 ? (reported ? 10 : 11) : 8, 600, .white, x: width - wing, mid: mid, width: wing, align: .center)
       if let remaining {
@@ -66,7 +88,7 @@ final class AgentDashboardRest {
   var regionChanged: (() -> Void)?
   private(set) var current: Chips? {
     didSet {
-      if (current == nil) != (oldValue == nil) || (current?.remaining == nil) != (oldValue?.remaining == nil) {
+      if Self.region(.zero, chips: current) != Self.region(.zero, chips: oldValue) {
         regionChanged?()
       }
     }
@@ -95,6 +117,8 @@ final class AgentDashboardRest {
     guard let chips else { return notch }
     var rect = notch.insetBy(dx: -WorkspaceNotch.chipWing, dy: 0)
     if chips.remaining != nil { rect.size.width += 51 }
+    rect.origin.x -= chips.lead
+    rect.size.width += chips.lead
     return rect
   }
 
@@ -163,7 +187,7 @@ final class AgentDashboardRest {
   private var nextTick: TimeInterval? {
     if showingSince != nil { return 0.05 }
     if pending != nil { return 1 }
-    guard current?.timer != nil, !asleep(), let first = hub.data.featured, first.percent == nil else { return nil }
+    guard current?.timer != nil, !asleep(), let first = Chips.first(hub.data), first.percent == nil else { return nil }
     // From one hour the timer shows minutes, not seconds. Wake just after each one changes.
     let elapsed = first.elapsed(at: now())
     return elapsed < 3600 ? 1 : 60.5 - elapsed.truncatingRemainder(dividingBy: 60)
@@ -171,11 +195,14 @@ final class AgentDashboardRest {
 
   private func update(now: Date) {
     if let pending, now.timeIntervalSince(pending.date) > 12 { self.pending = nil }
-    guard !blocked(), hub.data.featured?.state != .attention else {
+    guard !blocked() else {
       clear()
       dismissCards()
       return
     }
+    // A request holds back the finished card, never the badges.
+    let waiting = Chips.waiting(hub.data), held = waiting > 0
+    if held { dismissCards() }
     let animated = !OrbitMotion.reduceMotion
     if let showingSince {
       let age = now.timeIntervalSince(showingSince)
@@ -193,7 +220,7 @@ final class AgentDashboardRest {
       }
       dismissCards()
     }
-    if let pending {
+    if !held, let pending {
       self.pending = nil
       showingSince = now
       cards = targets.map { pending.panel(in: $0, animated: animated) }
@@ -206,7 +233,7 @@ final class AgentDashboardRest {
       }
       return
     }
-    guard let chips = Chips(hub, now: now) else { clear(); return }
+    guard let chips = Chips(hub, now: now, waiting: waiting) else { clear(); return }
     guard chips != current else { return }
     if panels.isEmpty {
       panels = targets.map { g in
