@@ -51,6 +51,7 @@ final class OrbitWorkspace {
   var onTelemetry: (() -> Void)?
   /// Requests, usage and limits from the agents themselves. Nil until something can answer.
   weak var live: AgentLiveSource?
+  let desk = AgentRequestDesk()
   /// The requests changed.
   var onLive: (() -> Void)?
   /// Open couldn't show the agent itself.

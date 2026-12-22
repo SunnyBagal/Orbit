@@ -1,0 +1,152 @@
+import AppKit
+
+/// What the person did with the requests an agent waits on, shared by the card and the banner.
+/// In memory only, and forgotten with the request.
+@MainActor
+final class AgentRequestDesk {
+  enum Phase: Equatable { case asks, sent, failed }
+  struct Item: Equatable {
+    let request: AgentRequest
+    let phase: Phase
+    /// How many wait, this one included.
+    let count: Int
+    /// Privacy mode hides what it is about.
+    let covered: Bool
+  }
+
+  static let armDelay: TimeInterval = 0.5
+  static let sentStays: TimeInterval = 1.2
+  /// Only probes replace this.
+  var now: () -> Date = { Date() }
+  /// Something here changed without the source: the pages look again.
+  var changed: (() -> Void)?
+  private var phases: [UUID: Phase] = [:]
+  private var uncovered: Set<UUID> = []
+  private var announced: Set<UUID> = []
+  /// The answer just sent, which stays for a moment even when its source has already let it go.
+  private var sent: (request: AgentRequest, at: Date)?
+
+  /// The oldest request that still waits.
+  func item(_ live: AgentLiveSource?, privacy: Bool) -> Item? {
+    let requests = live?.requests ?? [], ids = Set(requests.map(\.id))
+    phases = phases.filter { ids.contains($0.key) }
+    uncovered.formIntersection(ids)
+    announced.formIntersection(ids)
+    if let sent, now().timeIntervalSince(sent.at) < Self.sentStays {
+      return Item(request: sent.request, phase: .sent, count: 1, covered: privacy)
+    }
+    sent = nil
+    let waiting = requests.filter { phases[$0.id] != .sent }
+    guard let first = waiting.first else { return nil }
+    return Item(request: first, phase: phases[first.id] ?? .asks, count: waiting.count,
+                covered: privacy && !uncovered.contains(first.id))
+  }
+
+  func waits(_ live: AgentLiveSource?) -> Bool { live?.requests.contains { phases[$0.id] != .sent } == true }
+
+  func answer(_ request: AgentRequest, _ answer: AgentRequest.Answer, _ live: AgentLiveSource?) {
+    guard let live, phases[request.id] == nil, request.answers.contains(answer) else { return }
+    // Before the call: the source may drop the request, and look here again, inside it.
+    phases[request.id] = .sent
+    sent = (request, now())
+    if live.answer(request.id, answer) {
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.sentStays + 0.05) { [weak self] in self?.changed?() }
+    } else {
+      sent = nil
+      phases[request.id] = .failed
+    }
+    changed?()
+  }
+
+  func uncover(_ id: UUID) {
+    uncovered.insert(id)
+    changed?()
+  }
+
+  /// True once for each request, so it is spoken once whatever shows it.
+  func announces(_ id: UUID) -> Bool { announced.insert(id).inserted }
+}
+
+extension AgentRequest {
+  var question: String {
+    switch kind {
+    case .command: "Run command?"
+    case .edit: "Edit file?"
+    case .other: "Use \(tool.visible)?"
+    }
+  }
+  /// "Run command · npm run build".
+  var line: String { lineAsWritten.visible }
+  /// The same before its hidden characters are made to show.
+  var lineAsWritten: String {
+    switch kind {
+    case .command: "Run command · " + body
+    case .edit: "Edit file · " + body
+    case .other: tool + " · " + body
+    }
+  }
+  /// The place it is about. Never the command.
+  func spoken(covered: Bool) -> String {
+    covered ? provider + " needs permission" : [provider + " needs permission", question, project].compactMap { $0 }.joined(separator: ", ")
+  }
+}
+
+extension String {
+  /// What a command really says: a character that can't be seen, or that reorders the others, shows as its number.
+  var visible: String {
+    guard unicodeScalars.contains(where: Self.hides) else { return self }
+    return unicodeScalars.reduce(into: "") { text, scalar in
+      if Self.hides(scalar) { text += "\\u{" + String(scalar.value, radix: 16, uppercase: true) + "}" } else { text.unicodeScalars.append(scalar) }
+    }
+  }
+  private static func hides(_ scalar: Unicode.Scalar) -> Bool {
+    if scalar == "\n" || scalar == "\t" || scalar == " " { return false }
+    switch scalar.properties.generalCategory {
+    case .control, .format, .lineSeparator, .paragraphSeparator, .spaceSeparator, .privateUse, .unassigned, .surrogate: return true
+    default: return scalar.properties.isDefaultIgnorableCodePoint
+    }
+  }
+}
+
+/// The buttons of one request. They belong to that request for good: when another takes its place, new ones are made,
+/// so a press that began on the old one can never answer the new.
+@MainActor
+final class AgentRequestButtons {
+  let deny, always, allow, show, open: StudyButton
+
+  init(_ item: AgentRequestDesk.Item, hub: OrbitWorkspace, open run: @escaping (UUID) -> Void) {
+    let request = item.request, desk = hub.desk, shown = desk.now()
+    func button(_ title: String, _ look: StudyButton.Look = .notchCircle, _ act: @escaping @MainActor () -> Void) -> StudyButton {
+      let b = StudyButton(title, look: look, palette: .night) {
+        // A press meant for what was there a moment ago does nothing.
+        guard desk.now().timeIntervalSince(shown) >= AgentRequestDesk.armDelay else { return }
+        act()
+      }
+      b.fontSize = 12
+      b.fontWeight = 550
+      b.lift = 0.18
+      return b
+    }
+    func answer(_ answer: AgentRequest.Answer) { desk.answer(request, answer, hub.live) }
+    deny = button("Deny") { answer(.deny) }
+    always = button("Always") { answer(.always) }
+    allow = button("Allow") { answer(.allow) }
+    show = button("Show") { desk.uncover(request.id) }
+    open = button("Open") { run(request.session) }
+    let asks = item.phase == .asks
+    deny.isHidden = !asks || !request.answers.contains(.deny)
+    allow.isHidden = !asks || !request.answers.contains(.allow)
+    always.isHidden = !asks || item.covered || !request.answers.contains(.always) || request.always == nil
+    show.isHidden = !asks || !item.covered
+    open.isHidden = !(item.phase == .failed || asks && request.answers.isEmpty)
+    open.toolTip = "Open \(request.provider)"
+    open.setAccessibilityLabel("Open \(request.provider)")
+    if item.covered { allow.block("Show the request first") }
+    if !item.covered, let rule = request.always?.visible {
+      let help = "Always allows: " + rule
+      always.toolTip = help
+      always.setAccessibilityHelp(help)
+    }
+    for (b, name) in [(deny, "Deny"), (always, "Always allow"), (allow, "Allow"), (show, "Show the request")] { b.setAccessibilityLabel(name) }
+  }
+}
