@@ -40,10 +40,7 @@ extension Session: Slice3Harness {
         throw DriverError("could not mark the synthetic copy")
       }
     }
-    if case .sourceApp = marking {} else if !nameSource(item) { throw DriverError("could not mark the synthetic copy") }
-    try requireClosedCopy()
-    ownChange = board.clearContents()
-    guard board.writeObjects([item]) else { throw DriverError("could not write the synthetic copy") }
+    try outbox.write(item)
     if expectStored {
       if wait(3.0, until: { (try? store.markerCounts(key).items) == 1 }) { _ = try adoptOwnCaptures() }
     } else {
@@ -267,11 +264,8 @@ extension Session: Slice3Harness {
     }
     guard let png = rep.representation(using: .png, properties: [:]) else { throw DriverError("could not encode the synthetic image") }
     let item = NSPasteboardItem()
-    guard item.setData(png, forType: .png), nameSource(item) else { throw DriverError("could not build the synthetic image") }
-    try requireClosedCopy()
-    let started = Date().timeIntervalSince1970
-    ownChange = board.clearContents()
-    guard board.writeObjects([item]) else { throw DriverError("could not write the synthetic image") }
+    guard item.setData(png, forType: .png) else { throw DriverError("could not build the synthetic image") }
+    let started = try outbox.write(item)
     let (stored, _) = try waitForCapture(size: 0, image: png, after: started - 0.05, timeout: 15)
     imageColours[stored.id] = TileColour.expected(base: base)
     return SyntheticItem(id: stored.id, label: "largeimage", size: 0, isImage: true)

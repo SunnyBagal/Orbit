@@ -63,13 +63,16 @@ struct EventInventoryTests {
     ],
   ]
 
-  /// The one launch.
-  static let writes: [String: [String]] = ["Slice3Driver.swift": ["try outbox.reopen()"]]
+  /// The four clips the driver copies (text, image, marked copy, large image) and the one launch.
+  static let writes: [String: [String]] = [
+    "Session.swift": ["return try outbox.write(item)", "let started = try outbox.write(item)"],
+    "Slice3Driver.swift": ["try outbox.write(item)", "let started = try outbox.write(item)", "try outbox.reopen()"],
+  ]
 
   private static let sends = [
     "Input.key(", "Input.chord(", "Input.type(", "Input.typeQuery(", "Input.typeThroughSession(", "Input.click(",
     "Input.rightClick(", "Input.aim(", "Input.movePointer(", "Input.sweepPointer(", "OrbitMenus.press(", "OrbitMenus.cancel(",
-    "OrbitMenus.close(", "OrbitMenus.selectTab(", "Input.systemShortcut(", "outbox?.set(", "outbox.reopen(",
+    "OrbitMenus.close(", "OrbitMenus.selectTab(", "Input.systemShortcut(", "outbox?.set(", "outbox.write(", "outbox.reopen(",
   ]
 
   private static func lines(_ text: String) -> [String] {
@@ -117,7 +120,7 @@ struct EventInventoryTests {
     let gate = try #require(all.first { $0.name == "ClickGuard.swift" }?.text)
     #expect(gate.contains("do { try ClipGuard.act(event, on: self, looks: looks, send: send) }"))
     #expect(gate.contains("catch let refusal as ClipGuard.Refusal { throw refused(refusal) }"))
-    #expect(gate.contains("if refusal == .outsideCopy { outsideCopy = true }"))
+    #expect(gate.contains("if refusal == .outsideCopy { outbox.noteOutsideCopy() }"))
     #expect(gate.components(separatedBy: "return ClickTarget.refusal(at: aim.point, index: aim.place.index, slot: aim.place.slot,").count == 2)
     #expect(gate.contains("try ClickTarget.confirm(settle: settle) { refusal(aim) }"))
     let first = try #require(all.first { $0.name == "Slice1Driver.swift" }?.text)
@@ -136,8 +139,6 @@ struct EventInventoryTests {
     for (name, text) in try PrivacyTests.sources("orbit-acceptance") {
       #expect(!text.contains("created.insert("), "\(name) must go through adoptOwnCaptures")
       #expect(text.components(separatedBy: "created.formUnion(").count - 1 == (name == "ClickGuard.swift" ? 1 : 0), "\(name)")
-      #expect(text.components(separatedBy: "board.clearContents()").count == text.components(separatedBy: "ownChange = board.clearContents()").count,
-              "an unnoted write in \(name)")
     }
   }
 

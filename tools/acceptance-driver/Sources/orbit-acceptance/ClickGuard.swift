@@ -21,13 +21,13 @@ extension Session: ClipDesk {
   }
 
   func refused(_ refusal: ClipGuard.Refusal) -> DriverError {
-    if refusal == .outsideCopy { outsideCopy = true }
+    if refusal == .outsideCopy { outbox.noteOutsideCopy() }
     return DriverError(refusal.reason)
   }
 
   /// After a check: notes a copy that happened since its last event. A store that can't be read counts as one.
   func lookForOutsideCopy() {
-    if ClipGuard.sawOutsideCopy(on: self) { outsideCopy = true }
+    if ClipGuard.sawOutsideCopy(on: self) { outbox.noteOutsideCopy() }
   }
 
   var stopRequested: Bool { orbit_acceptance.stopRequested }
@@ -46,18 +46,16 @@ extension Session: ClipDesk {
       tile: tile), textRows: rows, tiles: tiles.map { .count($0.count) } ?? .unread)
   }
 
-  func storeView() throws -> ClipGuard.StoreView { try ledger.storeView(store, historyLimit: historyLimit) }
+  func storeView() throws -> ClipGuard.StoreView { try outbox.ledger.storeView(store, historyLimit: outbox.historyLimit) }
 
   func adoptOwnCaptures() throws -> Bool {
-    guard let captured = try ledger.ownCaptures(store, images: createdImages, marker: "\(TokenFactory.prefix) \(tokens.runTag)-")
+    guard let captured = try outbox.ledger.ownCaptures(store, images: createdImages, marker: "\(TokenFactory.prefix) \(tokens.runTag)-")
     else { return false }
     created.formUnion(captured)
     return true
   }
 
-  func pasteboardIsOurs() -> Bool {
-    ledger.pasteboardIsOurs(created: created, change: { board.changeCount }, marker: currentMarkerID)
-  }
+  func pasteboardIsOurs() -> Bool { outbox.pasteboardIsOurs() }
 
   // MARK: Aiming a click
 

@@ -89,7 +89,7 @@ func runDriver() -> Int32 {
       session = made
     } catch {
       setupFailure = (error as? DriverError)?.reason ?? "event guard failed"
-      made.clearOwnClip()
+      made.outbox.clearOwnClip()
       made.stop()
     }
   }
@@ -138,7 +138,7 @@ func runDriver() -> Int32 {
   if let session {
     cleanedUp = session.targets.closeAll()
     let leftovers = session.leftoverPins()
-    session.clearOwnClip()
+    session.outbox.clearOwnClip()
     session.stop()
     if session.outsideCopy { print("Stopped: \(ClipGuard.outsideCopy).") }
     print("Synthetic orbit-acceptance items left in Orbit's history: \(session.created.count).")

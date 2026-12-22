@@ -95,7 +95,7 @@ extension Session: Slice1Harness {
       copiedAt = try writeToken(token)
       copied = ownChange
     case .textEdit:
-      try requireClosedCopy()
+      try outbox.proveClosed()
       let window = try targets.windows[.textEdit] ?? targets.window(.textEdit)
       try targets.setTextEditText(token, in: window)
       runLoopPause(0.3)

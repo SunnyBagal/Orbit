@@ -159,6 +159,10 @@ struct OutboxTests {
     #expect(Mirror(reflecting: try Bench().outbox!).children.compactMap(\.label) == [
       "target", "place", "ledger", "created", "outsideCopy", "historyLimit", "settings", "marker", "board", "system", "wire",
     ])
+    // Nor does it, or the proof, ask how the driver was started.
+    for (name, text) in try PrivacyTests.sources("DriverCore") where ["Outbox.swift", "TestCopy.swift"].contains(name) {
+      for input in ["CommandLine", "ProcessInfo", "getenv", "UserDefaults", "Options"] { #expect(!text.contains(input), "\(input) in \(name)") }
+    }
   }
 
   @Test("The keys and flags that are asked for are the ones sent")
