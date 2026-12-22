@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Owner only. Make a fresh test copy of Orbit for tools/acceptance-driver, and open it.
+
+The copy has its own bundle ID, data folder and settings, and stores only clips the driver makes.
+Your Orbit is read once, to copy the app; it must be quit before the copy is opened and while the driver runs.
+
+  python3 -B scripts/prepare_test_copy.py --owner-run [--from ORBIT.app]"""
+
+import argparse
+import os
+import plistlib
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+# tools/acceptance-driver/Sources/DriverCore/TestCopy.swift holds the same names; a test compares them.
+BUNDLE_ID = "com.sunnybagal.orbit.testcopy"
+CLIP_SOURCE = "com.sunnybagal.orbit.testcopy.clips"
+APP_NAME = "Orbit Test Copy.app"
+FOLDER = "Projects/orbit-work/test-copy"
+REAL_ID = "com.sunnybagal.orbit"
+
+
+class Refused(Exception):
+    pass
+
+
+def settings():
+    """What the copy starts with. The allow-list keeps every other app's copies out. The limits are
+    Orbit's highest, so even a copy that opened the wrong store would throw nothing away."""
+    return {"ignoreAllAppsExceptListed": True, "ignoredApps": [CLIP_SOURCE], "historyLimit": 100_000,
+            "diskBudgetMB": 1_000_000, "clearOnQuit": False, "launchAtLogin": False}
+
+
+def output(run, *command):
+    result = run([str(part) for part in command], capture_output=True, text=True)
+    if result.returncode:
+        raise Refused(f"{Path(command[0]).name} failed")
+    return (result.stdout or "") + (result.stderr or "")
+
+
+def orbit_runs(run):
+    """An Orbit of any kind: the hotkey and clicks go to the whole screen, so it could take them."""
+    return run(["/usr/bin/pgrep", "-f", r"/Contents/MacOS/Orbit( |$)"], capture_output=True, text=True).returncode != 1
+
+
+def identity(run, app):
+    """The certificate the app is signed with. The same one keeps the copy's permissions between runs."""
+    for line in output(run, "/usr/bin/codesign", "-dvv", app).splitlines():
+        if line.startswith("Authority="):
+            return line.removeprefix("Authority=")
+    raise Refused("the app to copy has no signing certificate")
+
+
+def prepare(source, folder, run=subprocess.run, stamp=None):
+    if orbit_runs(run):
+        raise Refused("Orbit is running. Quit it from its menu first; nothing was changed")
+    info = plistlib.loads((source / "Contents/Info.plist").read_bytes())
+    if info.get("CFBundleIdentifier") != REAL_ID:
+        raise Refused("the app to copy is not Orbit")
+    output(run, "/usr/bin/codesign", "--verify", "--strict", source)
+    signer = identity(run, source)
+
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if folder.resolve() != folder:
+        raise Refused("the test copy's folder is a link")
+    app, home = folder / APP_NAME, folder / "home"
+    old = folder / f"old-{stamp or time.strftime('%Y%m%d-%H%M%S')}"
+    for item in (app, home):
+        if os.path.lexists(item):
+            old.mkdir(mode=0o700, exist_ok=True)
+            item.rename(old / item.name)
+    home.mkdir(mode=0o700)
+    (home / "Library/Application Support").mkdir(mode=0o700, parents=True)
+
+    output(run, "/usr/bin/ditto", source, app)
+    # LaunchServices gives the app this environment on every launch, a double click included.
+    info.update(CFBundleIdentifier=BUNDLE_ID, CFBundleName="Orbit Test Copy", CFBundleDisplayName="Orbit Test Copy",
+                LSEnvironment={"CFFIXED_USER_HOME": str(home)})
+    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    output(run, "/usr/bin/codesign", "--force", "--options", "runtime", "--preserve-metadata=entitlements",
+           "--sign", signer, app)
+    output(run, "/usr/bin/codesign", "--verify", "--strict", app)
+    output(run, "/usr/bin/defaults", "write", BUNDLE_ID, "OrbitSettings", "-data",
+           plistlib.dumps(settings(), fmt=plistlib.FMT_BINARY).hex())
+    if orbit_runs(run):
+        raise Refused("Orbit was opened meanwhile. Quit it and start again")
+    output(run, "/usr/bin/open", "-g", app)
+    return app
+
+
+def main(arguments=None):
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--owner-run", action="store_true")
+    parser.add_argument("--from", dest="source", type=Path, default=Path("/Applications/Orbit.app"))
+    args = parser.parse_args(arguments)
+    if not args.owner_run:
+        print("Nothing was started. Agents never run this; the owner adds --owner-run.", file=sys.stderr)
+        return 2
+    try:
+        prepare(args.source, Path.home().resolve() / FOLDER)
+    except (Refused, OSError, plistlib.InvalidFileException) as problem:
+        print(f"prepare-test-copy: {problem}", file=sys.stderr)
+        return 1
+    print("The test copy is open: a second Orbit icon in the menu bar. Next: tools/acceptance-driver/README.md, First run.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
