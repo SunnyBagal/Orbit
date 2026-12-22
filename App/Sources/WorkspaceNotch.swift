@@ -141,7 +141,8 @@ final class WorkspaceNotch {
 
   private func refreshAttention() {
     guard let dot = attentionDot, let button = dot.superview as? StudyButton else { return }
-    let waiting = OrbitWorkspace.shared.data.sessions.contains { $0.agent != nil && $0.state == .attention }
+    let hub = OrbitWorkspace.shared
+    let waiting = hub.data.sessions.contains { $0.agent != nil && $0.state == .attention } || hub.desk.waits(hub.live)
     guard dot.isHidden == waiting else { return }
     dot.isHidden = !waiting
     var value = button.isOn ? "Selected" : ""
