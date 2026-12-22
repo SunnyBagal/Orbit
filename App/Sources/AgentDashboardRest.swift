@@ -62,11 +62,11 @@ final class AgentDashboardRest {
       if names.isEmpty, !alone {
         StudyIcon.pulse.draw(in: NSRect(x: lead + 14, y: mid - 7, width: 14, height: 14), color: NotchInk.mint)
       }
-      for i in names.indices.reversed() {
-        let x = lead + (wing - 16 - CGFloat(names.count - 1) * 9) / 2 + CGFloat(i) * 9
-        let badge = NSRect(x: x, y: mid - 8, width: 16, height: 16)
-        UsageInk.box(badge.insetBy(dx: -1, dy: -1), .black, 6)
-        AgentMark.draw(names[i], in: badge)
+      // Side by side, so no logo covers another. Three share the wing at a smaller size.
+      let side: CGFloat = names.count > 2 ? 12 : 16, step = side + 2
+      for i in names.indices {
+        let x = lead + (wing - side - CGFloat(names.count - 1) * step) / 2 + CGFloat(i) * step
+        AgentMark.draw(names[i], in: NSRect(x: x, y: mid - side / 2, width: side, height: side))
       }
       if let timer {
         NotchInk.text(timer, 11, 600, NotchInk.orange, x: width - wing - 2, mid: mid, width: wing, align: .center, tabular: true)
