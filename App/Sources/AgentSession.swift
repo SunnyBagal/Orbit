@@ -47,6 +47,8 @@ struct AgentReport: Sendable {
   var started, turnStarted, ended: Fact<Date>?
   var project, model, version: Fact<String>?
   var children: Fact<Int>?
+  /// The source can't vouch for this session any more, which isn't an end. Its row goes until the source is back.
+  var withdrawn = false
 }
 
 protocol AgentAdapter: Sendable {
