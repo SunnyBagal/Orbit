@@ -484,6 +484,9 @@ final class Trials {
 
 nonisolated(unsafe) var interrupted = false
 
+/// Off until the trials drive the test copy that scripts/prepare_test_copy.py makes. Turn it on only with that change.
+let usesTestCopy = false
+
 @MainActor
 func pause(_ seconds: TimeInterval) {
   RunLoop.main.run(until: Date().addingTimeInterval(seconds))
@@ -491,6 +494,11 @@ func pause(_ seconds: TimeInterval) {
 
 @MainActor
 func runTrials() -> Int32 {
+  guard usesTestCopy else {
+    let refusal = "Refused: this check still uses your installed Orbit and its real history, so it stays off until it is moved to the test copy.\n"
+    FileHandle.standardError.write(Data(refusal.utf8))
+    return 2
+  }
   let args = CommandLine.arguments
   let base = FileManager.default.homeDirectoryForCurrentUser.path + "/Projects/orbit-work/builds/"
   guard let runner = canonicalPath(args[0]), runner.hasPrefix(base + "paste-trials-") else { return 2 }
