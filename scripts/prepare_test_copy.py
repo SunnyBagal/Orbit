@@ -55,10 +55,20 @@ def identity(run, app):
     raise Refused("the app to copy has no signing certificate")
 
 
+def has_link(app):
+    """A link inside the app would lead a later write out of the copy, for example into the original."""
+    def unreadable(problem):
+        raise problem
+    return any(os.path.islink(os.path.join(folder, name))
+               for folder, folders, files in os.walk(app, onerror=unreadable) for name in folders + files)
+
+
 def prepare(source, folder, run=subprocess.run, stamp=None):
     """The app gets its real name last. Stopped at any step, no half-made copy is left that could be opened."""
     if orbit_runs(run):
         raise Refused("Orbit is running. Quit it from its menu first; nothing was changed")
+    if has_link(source):
+        raise Refused("the app to copy has a link inside")
     info = plistlib.loads((source / "Contents/Info.plist").read_bytes())
     if info.get("CFBundleIdentifier") != REAL_ID:
         raise Refused("the app to copy is not Orbit")
