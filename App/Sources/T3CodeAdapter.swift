@@ -59,6 +59,7 @@ actor T3CodeAdapter: AgentAdapter {
   private var listed = Date.distantPast, settled = Date.distantPast, connected = Date.distantPast
   private var failures = 0, retry = Date.distantPast
   private var wasRefused = false
+  private(set) var gaveBack = false // whether T3 heard of the last sign-out
 
   init(_ parts: Parts = Parts(), wake: @escaping @Sendable () -> Void) {
     self.parts = parts
@@ -173,9 +174,10 @@ actor T3CodeAdapter: AgentAdapter {
 
   /// Gives the sign-in back to T3 if it's running, then forgets it either way. False if the Keychain kept it.
   func signOut() async -> Bool {
+    gaveBack = false
     if case .running(let found) = T3CodeServer.find(in: parts.folder, process: parts.process),
        let place = try? await identify(found), let old = try? parts.tokens.read(place) {
-      await revoke(old, at: T3CodeSignIn(origin: found.origin), found)
+      gaveBack = await revoke(old, at: T3CodeSignIn(origin: found.origin), found)
     }
     disconnect()
     wasRefused = false

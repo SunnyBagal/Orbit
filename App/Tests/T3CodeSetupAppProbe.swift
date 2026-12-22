@@ -242,6 +242,28 @@ enum T3CodeSetupAppProbe {
     check("a restart has nothing to say", !test.setup.isOn && test.setup.note == nil && test.setup.adapter == nil)
     test.end()
 
+    // T3 is stopped, or doesn't answer: the key goes, but T3 still lists Orbit.
+    for stopped in [true, false] {
+      test = try Fixture()
+      try test.tokens.save(.init(value: "granted-1", expires: .distantFuture), for: "env-1")
+      test.setup.isOn = true
+      _ = await test.says("Signed in, Read only")
+      if stopped {
+        try Data().write(to: test.folder.appendingPathComponent("server-runtime.json"))
+        test.launch() // so nothing is known from before
+      } else { test.server.silent = true }
+      test.setup.isOn = false
+      check("T3 still lists Orbit, stopped \(stopped)", await test.says("up to 30 days") && test.setup.note?.text.contains("Sharing & access") == true)
+      check("and the key is gone, stopped \(stopped)", test.tokens.count == 0 && test.server.revoked == 0)
+      test.end()
+    }
+    test = try Fixture(running: false)
+    test.setup.isOn = true
+    _ = await test.says("isn’t running")
+    test.setup.isOn = false
+    check("never signed in, so T3 lists nothing", await test.says("No key is left") && test.setup.note?.text.contains("30 days") == false)
+    test.end()
+
     // The Keychain keeps the key.
     test = try Fixture()
     try test.tokens.save(.init(value: "granted-1", expires: .distantFuture), for: "env-1")

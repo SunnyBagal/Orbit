@@ -20,7 +20,7 @@ final class T3CodeSetup {
     var action: Action?
   }
 
-  private enum Leaving { case signingOut, signedOut, keyLeft }
+  private enum Leaving { case signingOut, signedOut, stillListed, keyLeft }
 
   private(set) var adapter: T3CodeAdapter?
   var onChange: (() -> Void)?
@@ -34,6 +34,7 @@ final class T3CodeSetup {
   private var last: T3CodeSignIn.Outcome? // how the last sign-in ended, until the next one
   private var leaving: Leaving?
   private static let onKey = "OrbitShowT3Code", leftKey = "OrbitT3CodeKeyLeft"
+  private static let listedKey = "OrbitT3CodeListed" // T3 has Orbit in its access list
 
   init(defaults: UserDefaults = .standard, parts: T3CodeAdapter.Parts = .init(),
        open: @escaping @MainActor (URL) -> Void = { NSWorkspace.shared.open($0) }) {
@@ -72,9 +73,10 @@ final class T3CodeSetup {
     defaults.set(true, forKey: Self.leftKey) // in case Orbit quits before it's done
     Task {
       await old.close()
-      let gone = await old.signOut()
+      let gone = await old.signOut(), listed = await !old.gaveBack && defaults.bool(forKey: Self.listedKey)
+      if !listed || gone { defaults.removeObject(forKey: Self.listedKey) }
       if gone { defaults.removeObject(forKey: Self.leftKey) }
-      leaving = gone ? .signedOut : .keyLeft
+      leaving = !gone ? .keyLeft : listed ? .stillListed : .signedOut
       if isOn { make(); refresh() }
       tell()
     }
@@ -86,9 +88,15 @@ final class T3CodeSetup {
     Task {
       let now = await adapter.check()
       guard adapter === self.adapter, now != status else { return }
-      status = now
+      show(now)
       tell()
     }
+  }
+
+  private func show(_ now: T3CodeAdapter.Status) {
+    status = now
+    if now == .connected { defaults.set(true, forKey: Self.listedKey) }
+    if now == .signInAgain { defaults.removeObject(forKey: Self.listedKey) } // T3 ended it, or its 30 days did
   }
 
   func act(_ action: Action) {
@@ -109,9 +117,11 @@ final class T3CodeSetup {
       let end = await adapter.signIn { await open($0) }
       guard adapter === self.adapter else { return }
       signingIn = false
+      if end == .done { defaults.set(true, forKey: Self.listedKey) }
       last = stopped || end == .done || end == .notRunning ? nil : end
-      status = await adapter.check()
+      let now = await adapter.check()
       guard adapter === self.adapter else { return }
+      show(now)
       tell()
     }
   }
@@ -132,6 +142,7 @@ final class T3CodeSetup {
       case nil: return nil
       case .signingOut: return .init(text: "Signing out…")
       case .signedOut: return .init(text: "Off. No key is left in this Mac’s keychain.")
+      case .stillListed: return .init(text: Self.listed)
       case .keyLeft:
         return .init(text: "Orbit couldn’t remove its key from this Mac’s keychain. Try again, or delete “Orbit: T3 Code” in Keychain Access.", action: .removeKey)
       }
@@ -158,8 +169,9 @@ final class T3CodeSetup {
     }
   }
 
-  /// The most room a note needs.
-  static let longest = Note(text: left, action: .signInAgain)
+  /// Those that need the most room.
+  static let longest = [Note(text: left, action: .signInAgain), Note(text: listed)]
+  private static let listed = "Off. No key is left in this Mac’s keychain, but T3 Code couldn’t be told. It lists Orbit for up to 30 days. You can remove it there, under Settings, Sharing & access."
   private static let left = "That was more than Read only. Orbit didn’t keep it, but T3 Code still lists it. Remove Orbit there, under Settings, Sharing & access."
   private static let old = Note(text: "This T3 Code is too old. Update it to 0.1.12 or later, then check again.", action: .check)
 }
