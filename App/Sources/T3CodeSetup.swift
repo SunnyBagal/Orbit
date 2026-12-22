@@ -101,7 +101,9 @@ final class T3CodeSetup {
     guard let adapter, !signingIn else { return }
     Task {
       let now = await look(adapter)
-      guard adapter === self.adapter, now != status else { return }
+      // Agents were switched off meanwhile, so that answer came from a closed one.
+      guard adapter === self.adapter else { return refresh() }
+      guard now != status else { return }
       show(now)
       tell()
     }
