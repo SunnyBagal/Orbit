@@ -53,7 +53,7 @@ class ScriptSafetyTests(unittest.TestCase):
             CalendarDay CaptureSkipNotice CaptureWaitDestination CheckedMenuFeedback ClassicLibrary ClipActions ClipOriginRefresh
             CompactRowBuffer
             ContrastAudit DeleteLastHourMenu
-            DeletePaths DeletedRow DirectPasteSettings DocumentIcon DropHoverIcon DropToNotch EmptyStatesAndLeaks
+            DeletePaths DeletedRow DirectPasteSettings DocumentIcon DropHoverIcon DropToNotch EarlyReturn EmptyStatesAndLeaks
             FeedRowActionLabels FrostedSettingsHeaderPlate FrostedTheme HistoryOrdering HistoryUnavailable
             Hover IdleMemoryPurge Image LibraryActionPaths LibraryBackdrops LibraryDisplayOptions LibraryFocusRing
             LibraryHoverIntent LibraryIconsSidebar LibraryKeyboard LibraryMotion LibraryPreviewPane
