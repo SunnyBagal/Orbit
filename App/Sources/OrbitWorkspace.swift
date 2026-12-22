@@ -400,6 +400,12 @@ final class OrbitWorkspace {
     return jumper(for: found) != nil ? "Open pane" : found.host != nil ? "Open app" : nil
   }
 
+  /// The live agent behind a row and the adapter that can show it.
+  private func pane(_ id: UUID) -> (AgentSession, any AgentJumping)? {
+    guard let found = detected[id] ?? linked[id], found.ended == nil, let adapter = jumper(for: found) else { return nil }
+    return (found, adapter)
+  }
+
   private func jumper(for session: AgentSession) -> (any AgentJumping)? {
     round?.adapters.first { $0.source == session.reporter } as? any AgentJumping
   }
@@ -552,10 +558,7 @@ final class OrbitWorkspace {
   }
 
   func returnToSource(_ id: UUID) {
-    if let found = detected[id] ?? linked[id], found.ended == nil, let adapter = jumper(for: found) {
-      jump(to: found, by: adapter)
-      return
-    }
+    if let (found, adapter) = pane(id) { jump(to: found, by: adapter); return }
     if let host = detected[id]?.host { openHost(host); return }
     guard quit.contains(id) else { sources[id]?.activate(options: []); return }
     // Opening an app the person has opened again since only brings it forward.
@@ -564,7 +567,7 @@ final class OrbitWorkspace {
 
   /// Why `returnToSource` can't work: the app has quit and macOS can't find it to open it again.
   func sourceTrouble(_ id: UUID) -> String? {
-    guard quit.contains(id), let session = data.sessions.first(where: { $0.id == id }),
+    guard quit.contains(id), pane(id) == nil, let session = data.sessions.first(where: { $0.id == id }),
           findApp(session.bundle) == nil else { return nil }
     return "Can’t find \(session.app) on this Mac"
   }
