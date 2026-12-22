@@ -53,6 +53,8 @@ Turn on **Paste with ⌘V** on the notch's Queue page or in Pins & queue. Until 
 
 It needs the same Accessibility access as direct paste. The switch says so if access is missing.
 
+**What Orbit sees.** To know when you press ⌘V, Orbit looks at key presses while this mode is on, and only then. It asks one thing of each: is this ⌘V? It doesn't keep, count or log any other key. When the mode is off, Orbit doesn't look at your keys for this at all. For about a second or two after the last clip it stays only so that a key you are still holding can't paste that clip twice.
+
 ## Live Activity and Agents
 
 [Supported local agents](agent-session.md) appear automatically, with badges beside the closed notch while they run. Open Agents to see sessions and grouped background processes. Agents in Herdr also show Working, Needs you or Your turn, and Open pane takes you to their pane. For that, Orbit reads each Herdr terminal’s process, agent name, state and folder name from Herdr’s local socket. It keeps no titles, messages or command arguments, and saves none of it. [What Orbit reads from Herdr](agent-session.md#what-orbit-reads-from-herdr) has the details. T3 Code’s threads can show there too, [once you turn them on](agent-session.md#threads-in-t3-code).
@@ -78,6 +80,7 @@ Valid states are `Watching`, `Needs attention`, `Stopped`, `Succeeded`, and `Fai
 ## Calendar
 
 Browse dates without a permission prompt. Calendar follows today until you choose another date, and a date chosen in the notch carries over when you open the Library from there. Today follows today again. Connect Calendar requests macOS Calendar access to show the selected day’s agenda. Orbit reads events and does not edit them.
+
 
 ## Local agent events
 
