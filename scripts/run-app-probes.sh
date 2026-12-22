@@ -249,7 +249,7 @@ EXPECTED={
 }
 CHILD_COUNTS={name:len(expected) for name,expected in EXPECTED.items()}
 CHILD_COUNTS.update(GuardTest=6,PanelBackgroundAppProbe=0,
-                    AgentClosedNotchAppProbe=0,AgentDashboardAppProbe=0,AgentDashboardHostAppProbe=0,AgentDiscoveryAppProbe=0,AgentNotchAppProbe=0,
+                    AgentClosedNotchAppProbe=1,AgentDashboardAppProbe=0,AgentDashboardHostAppProbe=0,AgentDiscoveryAppProbe=0,AgentNotchAppProbe=0,
                     CalendarAccessAppProbe=0,CheckedMenuFeedbackAppProbe=0,ClassicLibraryAppProbe=0,
                     ClipActionsAppProbe=0,DocumentIconAppProbe=0,LibraryActionPathsAppProbe=0,
                     NotchShellAppProbe=0,StudyLibraryAppProbe=0,WorkspaceAppProbe=0,
