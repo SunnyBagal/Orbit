@@ -86,7 +86,7 @@ struct TestCopyTests {
     try process.run()
     defer { process.terminate(); process.waitUntilExit() }
     let wanted = TestCopy.realPath(file.path)
-    for _ in 0..<200 where TestCopy.openFiles(of: process.processIdentifier)?.contains { $0.path == wanted } != true { usleep(10_000) }
+    for _ in 0..<200 where TestCopy.openFiles(of: process.processIdentifier)?.contains(where: { $0.path == wanted }) != true { usleep(10_000) }
     try body(process.processIdentifier)
   }
 
