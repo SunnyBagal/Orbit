@@ -79,6 +79,7 @@ struct PasteQueueNotchAppProbe {
 
     try rows(store, hub, ids)
     try tiles(store, hub, ids[4])
+    try await notchPage(store, hub, mode, ids)
     print("Pictures: \(pictures.lastPathComponent)")
   }
 
@@ -129,5 +130,89 @@ struct PasteQueueNotchAppProbe {
     try press("Remove from queue", in: tile.view)
     tile.showQueue()
     try require(hub.data.queue.isEmpty && button("Add to queue", in: tile.view) == nil, "An idle picture shows the button")
+  }
+
+  // MARK: The queue page
+
+  static let geometry = NotchGeometry(screenFrame: NSRect(x: -30000, y: -30000, width: 1440, height: 900), menuBarHeight: 32, notchWidth: 200)
+
+  static func notchPage(_ store: ClipStore, _ hub: OrbitWorkspace, _ mode: PasteQueueMode, _ ids: [String]) async throws {
+    let notch = WorkspaceNotch()
+    try require(WorkspaceNotch.Destination.tool(.queue).name == "Queue", "The queue has no name in the rail")
+    hub.onChange = { activity in if !activity { notch.refresh() } }
+    defer { hub.onChange = nil; notch.hide() }
+    hub.update { record in for id in ids { record.add(id, to: record.current!.id) } }
+
+    // A shelf page: add and take out.
+    _ = notch.showDestination(.tool(.shelves), in: geometry, store: store)
+    await pause(500)
+    try press("Add to queue", in: notch.surface?.contentView)
+    try require(hub.data.queue.count == 1 && button("Remove from queue", in: notch.surface?.contentView) != nil, "A shelf's button didn't queue its clip")
+    try picture("notch-shelf", notch.surface?.contentView)
+
+    hub.update { $0.queue = [] }
+    _ = notch.showDestination(.tool(.queue), in: geometry, store: store)
+    await pause(500)
+    try require(notch.rail?.contentView.map(all)?.contains { $0.accessibilityLabel()?.hasPrefix("Queue") == true } == true, "The rail has no way to the queue")
+    try require(button("Paste with ⌘V", in: notch.surface?.contentView)?.isEnabled == false, "An empty queue offers ⌘V")
+    try picture("notch-queue-empty", notch.surface?.contentView)
+
+    hub.update { $0.queue = ids }
+    await pause(400)
+    func page() -> NotchShelfPage? { notch.page as? NotchShelfPage }
+    func hits() -> [NotchHit] {
+      page().map(all)?.compactMap { $0 as? NotchHit }.filter { $0.drag != nil }
+        .sorted { $0.convert(NSPoint.zero, to: nil).x < $1.convert(NSPoint.zero, to: nil).x } ?? []
+    }
+    try require(hits().count == 5, "\(hits().count) cards for 5 clips")
+    try require(hits()[0].accessibilityLabel()?.hasSuffix("next, 1 of 5") == true && hits()[4].accessibilityLabel()?.hasSuffix("5 of 5") == true, "A card doesn't say its place")
+    try require(notch.surface?.isKeyWindow == false, "The queue page took the keyboard by opening")
+    try picture("notch-queue-off", notch.surface?.contentView)
+
+    // By keyboard.
+    func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = [], _ characters: String = "") {
+      page()?.keyDown(with: NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+        windowNumber: notch.surface?.windowNumber ?? 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!)
+    }
+    key(124)
+    try require(notch.surface?.firstResponder === hits()[0], "→ didn't go to the first card")
+    key(124, .option)
+    try require(hub.data.queue == [ids[1], ids[0], ids[2], ids[3], ids[4]], "⌥→ didn't move the clip")
+    try require(notch.surface?.firstResponder === hits()[1], "The keyboard didn't follow the moved clip")
+    key(124)
+    key(51)
+    try require(hub.data.queue == [ids[1], ids[0], ids[3], ids[4]] && notch.surface?.firstResponder === hits()[2], "Delete removed the wrong clip or lost the keyboard")
+    key(6, .command, "z")
+    try require(hub.data.queue == [ids[1], ids[0], ids[2], ids[3], ids[4]], "⌘Z didn't bring the clip back")
+
+    // By VoiceOver.
+    let actions = hits()[0].accessibilityCustomActions() ?? []
+    try require(actions.map(\.name) == ["Move later"] && hits()[1].accessibilityCustomActions()?.count == 2, "Moves for VoiceOver: \(actions.map(\.name))")
+    _ = actions[0].handler?()
+    try require(hub.data.queue == ids, "Move later didn't move the clip")
+
+    // By dragging: the first card to the third place, then a click that moves nothing.
+    let card = hits()[0], from = card.convert(NSPoint(x: 40, y: 50), to: nil)
+    func mouse(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
+      NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: from.y), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                         windowNumber: notch.surface!.windowNumber, context: nil, eventNumber: 5, clickCount: 1, pressure: 1)!
+    }
+    for event in [mouse(.leftMouseDragged, from.x + 20), mouse(.leftMouseDragged, from.x + 246), mouse(.leftMouseUp, from.x + 246)] { NSApp.postEvent(event, atStart: false) }
+    card.mouseDown(with: mouse(.leftMouseDown, from.x))
+    try require(hub.data.queue == [ids[1], ids[2], ids[0], ids[3], ids[4]], "The drag put the clip elsewhere")
+    try press("Undo", in: page())
+    try require(hub.data.queue == ids && !hub.canUndoQueue, "Undo didn't take the drag back")
+    NSApp.postEvent(mouse(.leftMouseUp, from.x), atStart: false)
+    hits()[0].mouseDown(with: mouse(.leftMouseDown, from.x))
+    try require(hub.data.queue == ids && !hub.canUndoQueue, "A click changed the order")
+
+    // The switch.
+    try press("Paste with ⌘V", in: page())
+    try require(mode.isOn && button("Paste with ⌘V", in: page())?.title == "Stop ⌘V queue", "The switch didn't turn on, or doesn't say how to stop")
+    try require(hub.lastSection == .tool(.queue), "Hovering the notch wouldn't open the queue")
+    await pause(200)
+    try picture("notch-queue-on", notch.surface?.contentView)
+    try press("Paste with ⌘V", in: page())
+    try require(!mode.isOn && hub.data.queue == ids, "The switch didn't turn off")
   }
 }
