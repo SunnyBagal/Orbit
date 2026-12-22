@@ -106,6 +106,8 @@ func runDriver() -> Int32 {
       record(CheckResult(id: id, status: .fail, reason: "setup: " + setupFailure))
     } else if stopRequested {
       record(CheckResult(id: id, status: .fail, reason: "run interrupted before this check"))
+    } else if let session, session.outsideCopy {
+      record(CheckResult(id: id, status: .fail, reason: ClipGuard.outsideCopy))
     } else if let session, let check {
       session.pinKeyRefused = false
       session.overPinLimit = nil
@@ -114,8 +116,11 @@ func runDriver() -> Int32 {
       catch { result = CheckResult(id: id, status: .fail, reason: "driver error: " + HarnessError.reason(error)) }
       // A ⌘P the selection guard refused fails the check, even if the check swallowed it;
       // a row action not sent because of Orbit's pin limit makes it skipped.
-      record(PinKeyGuard.apply(refused: session.pinKeyRefused, overPinLimit: session.overPinLimit, to: result))
+      // A check during which something else was copied can't pass, even if no event was refused.
+      let judged = PinKeyGuard.apply(refused: session.pinKeyRefused, overPinLimit: session.overPinLimit, to: result)
       try? session.closePanels()
+      session.lookForOutsideCopy()
+      record(ClipGuard.apply(outsideCopy: session.outsideCopy, to: judged))
     }
   }
 
@@ -124,6 +129,7 @@ func runDriver() -> Int32 {
     cleanedUp = session.targets.closeAll()
     let leftovers = session.leftoverPins()
     session.stop()
+    if session.outsideCopy { print("Stopped: \(ClipGuard.outsideCopy).") }
     print("Synthetic orbit-acceptance items left in Orbit's history: \(session.created.count).")
     PinKeyGuard.leftoverLines(leftovers).forEach { print($0) }
     session.settingsReport.forEach { print($0) }

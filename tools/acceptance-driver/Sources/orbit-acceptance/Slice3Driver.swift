@@ -38,12 +38,10 @@ extension Session: Slice3Harness {
         throw DriverError("could not mark the synthetic copy")
       }
     }
-    board.clearContents()
+    ownChange = board.clearContents()
     guard board.writeObjects([item]) else { throw DriverError("could not write the synthetic copy") }
     if expectStored {
-      if wait(3.0, until: { (try? store.markerCounts(key).items) == 1 }), let newest = try store.newestItem() {
-        created.insert(newest.id)
-      }
+      if wait(3.0, until: { (try? store.markerCounts(key).items) == 1 }) { _ = try adoptOwnCaptures() }
     } else {
       // Keep the user active, so Orbit polls every 0.5 s, for about 2 s.
       for _ in 0..<10 {
@@ -76,6 +74,7 @@ extension Session: Slice3Harness {
     guard let item = OrbitMenus.statusItem(pid), let frame = OrbitMenus.frame(item) else {
       throw DriverError("Orbit's status item was not found")
     }
+    try Input.aim(at: frame.center)
     try Input.click(at: frame.center, movement: .zero, flags: [])
     var menu: AXUIElement?
     guard wait(1.5, until: { menu = OrbitMenus.statusMenu(pid, item: item); return menu != nil }), let menu else {
@@ -266,10 +265,9 @@ extension Session: Slice3Harness {
     }
     guard let png = rep.representation(using: .png, properties: [:]) else { throw DriverError("could not encode the synthetic image") }
     let started = Date().timeIntervalSince1970
-    board.clearContents()
+    ownChange = board.clearContents()
     guard board.setData(png, forType: .png) else { throw DriverError("could not write the synthetic image") }
-    let (item, _) = try waitForCapture(size: 0, image: true, after: started - 0.05, timeout: 15)
-    created.insert(item.id)
+    let (item, _) = try waitForCapture(size: 0, image: png, after: started - 0.05, timeout: 15)
     imageColours[item.id] = TileColour.expected(base: base)
     return SyntheticItem(id: item.id, label: "largeimage", size: 0, isImage: true)
   }

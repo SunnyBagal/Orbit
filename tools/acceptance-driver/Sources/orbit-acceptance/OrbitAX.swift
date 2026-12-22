@@ -69,6 +69,14 @@ enum OrbitAX {
     return rows?.first.flatMap { axAttribute($0, kAXIndexAttribute) }
   }
 
+  /// How many rows the text list has, headings included, without reading any.
+  static func textRowCount(_ pid: pid_t, panel: CGRect) -> Int? {
+    var count: CFIndex = 0
+    guard let table = table(pid, panel: panel),
+          AXUIElementGetAttributeValueCount(table, kAXRowsAttribute as CFString, &count) == .success else { return nil }
+    return count
+  }
+
   /// Frame of display row `row` of the text list, or nil.
   static func textRowFrame(_ pid: pid_t, panel: CGRect, row: Int) -> CGRect? {
     guard row >= 0, let table = table(pid, panel: panel) else { return nil }
@@ -80,16 +88,19 @@ enum OrbitAX {
 
   /// Frames of the image tiles, in display order. Each tile is one button (`ImagePressTarget`),
   /// and nothing else in the image panel is.
-  static func tileFrames(_ pid: pid_t, panel: CGRect) -> [CGRect] {
+  static func tileFrames(_ pid: pid_t, panel: CGRect) -> [CGRect] { tiles(pid, panel: panel).map(\.frame) }
+
+  /// The image tiles in display order, and whether each is selected (nil when it doesn't say).
+  static func tiles(_ pid: pid_t, panel: CGRect) -> [(frame: CGRect, selected: Bool?)] {
     guard let window = window(pid, at: panel) else { return [] }
-    var frames: [CGRect] = []
+    var tiles: [(frame: CGRect, selected: Bool?)] = []
     walk([window]) { element, role in
       if role == kAXButtonRole as String, let frame = frame(element), frame.width >= 40, frame.height >= 40 {
-        frames.append(frame)
+        tiles.append((frame, axAttribute(element, kAXSelectedAttribute)))
       }
       return true
     }
-    return ClassicTiles.readingOrder(frames)
+    return ClassicTiles.readingOrder(tiles.map(\.frame)).compactMap { frame in tiles.first { $0.frame == frame } }
   }
 
   /// The element of `role` under global point `point` (hit test, then its ancestors).

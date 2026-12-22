@@ -6,7 +6,7 @@ import DriverCore
 /// The driver as slice 1's harness (A001, A003–A008), against the installed app.
 extension Session: Slice1Harness {
   var counts: TrialCounts { options.counts }
-  var interrupted: Bool { stopRequested }
+  var interrupted: Bool { stopRequested || outsideCopy }
   func pause(_ seconds: Double) { runLoopPause(seconds) }
 
   func prepare(_ target: TargetApp) throws {
@@ -63,7 +63,8 @@ extension Session: Slice1Harness {
         throw DriverError("the clicked item is not the newest unpinned text item")
       }
       let row = TextRows.firstHistoryRow(pinCount: try store.pinCount(panel: Panel.text.rawValue))
-      return Aim(point: textRowFrame(row, in: frames).center, index: row, slot: try slot(of: item), isTile: false)
+      return Aim(point: textRowFrame(row, in: frames).center,
+                 place: .init(id: item.id, index: row, slot: try slot(of: item), isTile: false))
     case .newestTile(let item):
       guard let stored = try store.item(item.id), stored.panel == Panel.images.rawValue,
             try store.unpinnedRank(stored) == 0 else {
@@ -73,7 +74,7 @@ extension Session: Slice1Harness {
       let tiles = OrbitAX.tileFrames(orbit.processIdentifier, panel: frames.images)
       let frame = tiles.indices.contains(pins) ? tiles[pins]
         : ClassicTiles.frame(index: ImageTiles.firstHistoryTile(pinCount: pins), panel: frames.images, pinCount: pins)
-      return Aim(point: frame.center, index: pins, slot: try slot(of: item), isTile: true)
+      return Aim(point: frame.center, place: .init(id: item.id, index: pins, slot: try slot(of: item), isTile: true))
     }
   }
 
@@ -96,16 +97,20 @@ extension Session: Slice1Harness {
       try targets.setTextEditText(token, in: window)
       runLoopPause(0.3)
       let before = board.changeCount
-      try Input.key(kVK_ANSI_A, flags: .maskCommand, to: window.pid)
-      try Input.key(kVK_ANSI_C, flags: .maskCommand, to: window.pid)
+      // ⌘A and ⌘C take whatever window TextEdit has in front, so it must be the scratch one.
+      try act(.noClip) {
+        guard targets.isFront(window) else { throw DriverError("the scratch window was not frontmost, so nothing was copied") }
+        try Input.key(kVK_ANSI_A, flags: .maskCommand, to: window.pid)
+        try Input.key(kVK_ANSI_C, flags: .maskCommand, to: window.pid)
+      }
       guard wait(1.5, every: 0.002, until: { board.changeCount != before }) else { return nil }
       copiedAt = Date().timeIntervalSince1970
     }
     // Orbit may have polled within the last ms before the driver saw the change.
-    guard let (item, seenAt) = try? waitForCapture(size: token.utf8.count, image: false, after: copiedAt - 0.05) else {
+    guard let (_, seenAt) = try? waitForCapture(size: token.utf8.count, after: copiedAt - 0.05) else {
       return nil
     }
-    created.insert(item.id)
+    ownChange = board.changeCount  // TextEdit made this copy; the store has just shown it is the run's
     return (seenAt - copiedAt) * 1000
   }
 }

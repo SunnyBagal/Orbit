@@ -90,6 +90,8 @@ extension Session {
     }
     let control = try settingsControl(setting)
     let pid = orbit.processIdentifier
+    // These keys go to Orbit's key window. Over open history panels Return would paste.
+    guard panelFrames() == nil else { throw DriverError("the history panels were open, so no setting was changed") }
     switch value {
     case .bool(let on):
       guard SettingsLabels.isToggle(setting) else { throw DriverError("\(setting.rawValue) is not a toggle") }
@@ -102,18 +104,24 @@ extension Session {
       guard OrbitMenus.focus(control) else { throw DriverError("the dwell field did not take focus") }
       try Input.key(kVK_ANSI_A, flags: .maskCommand, to: pid)
       try Input.type(String(number), to: pid)
-      try Input.key(kVK_Return, to: pid)
+      try confirmSetting(control, pid)
     case .listContains(true):
       guard setting.isList, let entry, entry == syntheticEntry(for: setting) else {
         throw DriverError("only the driver's synthetic entry is added to a list")
       }
       guard OrbitMenus.focus(control) else { throw DriverError("the \(setting.rawValue) field did not take focus") }
       try Input.type(entry, to: pid)
-      try Input.key(kVK_Return, to: pid)
+      try confirmSetting(control, pid)
     case .listContains(false):
       throw DriverError("the driver never removes list entries through the window")
     }
     runLoopPause(0.3)
+  }
+
+  /// Return in a Settings field, only while that field still has the focus and no history panel is open.
+  private func confirmSetting(_ field: AXUIElement, _ pid: pid_t) throws {
+    guard panelFrames() == nil, OrbitMenus.focus(field) else { throw DriverError("the Settings field lost the focus") }
+    try Input.key(kVK_Return, to: pid)
   }
 
   func syntheticEntry(for setting: PersistedSetting) -> String {
