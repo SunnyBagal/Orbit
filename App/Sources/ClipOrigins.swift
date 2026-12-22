@@ -8,7 +8,10 @@ final class ClipOrigins {
   final class Origin {
     let app: String?
     let category: LibraryCategory
-    init(app: String?, category: LibraryCategory) { self.app = app; self.category = category }
+    fileprivate let reading: Int
+    init(app: String?, category: LibraryCategory, reading: Int) {
+      self.app = app; self.category = category; self.reading = reading
+    }
   }
   private let store: ClipStore
   private let known: NSCache<NSString, Origin> = {
@@ -19,32 +22,38 @@ final class ClipOrigins {
   private var names: [String: String] = [:]
   private var wanted: [ItemID] = []
   private var job: Task<Void, Never>?
+  private var reading = 0
   var onResolve: (([ItemID]) -> Void)?
 
   init(store: ClipStore) { self.store = store }
 
+  /// The same clip can be copied again from another app. What is known stays on show until each
+  /// row that asks has been read again.
+  func recheck() { reading += 1 }
+
   func origin(_ id: ItemID) -> Origin? {
-    if let hit = known.object(forKey: id.rawValue as NSString) { return hit }
+    let hit = known.object(forKey: id.rawValue as NSString)
+    if let hit, hit.reading == reading { return hit }
     if !wanted.contains(id) { wanted.append(id) }
-    guard job == nil else { return nil }
+    guard job == nil else { return hit }
     job = Task { [weak self] in
       // One read for all the rows a layout pass asks about.
       await Task.yield()
       guard let self, !Task.isCancelled else { return }
-      let ids = wanted, store = self.store
+      let ids = wanted, store = self.store, reading = self.reading
       wanted = []
       let found = await Task.detached(priority: .userInitiated) {
         ids.compactMap { id in (try? store.summary(id)).map { (id, $0.sourceApp, LibraryCategory.classify($0)) } }
       }.value
       guard !Task.isCancelled else { return }
       for (id, bundle, category) in found {
-        known.setObject(Origin(app: bundle.map(name), category: category), forKey: id.rawValue as NSString)
+        known.setObject(Origin(app: bundle.map(name), category: category, reading: reading), forKey: id.rawValue as NSString)
       }
       job = nil
       onResolve?(found.map(\.0))
       if let next = wanted.first { _ = origin(next) }
     }
-    return nil
+    return hit
   }
 
   private func name(_ bundle: String) -> String {

@@ -621,6 +621,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     applyingSnapshot = true
     defer { applyingSnapshot = false }
     searchRows = nil
+    origins.recheck()
     noMatches.isHidden = true
     selectedID = snapshot.selectedID
 
