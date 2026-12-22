@@ -38,11 +38,11 @@ BUILD_RECORD = "build-record.json"
 STATED = "build stated by the owner, not proven"
 # How an interval that isn't a sample counts. These may only be left out when they were as fast as a
 # sample must be. Any other ending (failed, no outcome, an outcome this script doesn't know, or none
-# at all) is always slow. A capture wait that timed out or failed is a failed paste.
+# at all) is always slow. A capture wait that timed out or failed is a failed paste, and so
+# is a paste that only copied because Orbit had no Accessibility permission: nothing was pasted.
 SLOW_IF_OVER_LIMIT = {
     "superseded", "cancelled", "capture_wait_cancelled", "posted_after_capture_wait",
     "copied_only", "copied_only_after_capture_wait",
-    "copied_only_missing_accessibility", "copied_only_missing_accessibility_after_capture_wait",
 }
 ITEM_COUNT = "SELECT COUNT(*) FROM item"
 BUDGET_PATH = Path(__file__).resolve().parent.parent / "bench" / "budgets.json"
