@@ -8,7 +8,7 @@ import Testing
 struct TestCopyTests {
   static let place = TestCopy.Place(userHome: "/Users/someone")
   static let good = TestCopy.Facts(pid: 4242, bundleID: TestCopy.bundleID, bundlePath: place.app, executable: place.executable,
-                                   openStores: [place.store], otherOrbit: false, clipboardManager: false)
+                                   openStores: [place.store], storeLinks: 1, otherOrbit: false, clipboardManager: false)
 
   private func refused(_ change: (inout TestCopy.Facts) -> Void) -> Bool {
     var facts = Self.good
@@ -40,6 +40,7 @@ struct TestCopyTests {
     let real = "/Users/someone/Library/Application Support/Orbit/orbit.sqlite"
     #expect(refused { $0.openStores = nil } && refused { $0.openStores = [] })
     #expect(refused { $0.openStores = [real] } && refused { $0.openStores = [Self.place.store, real] })
+    #expect(refused { $0.storeLinks = 2 } && refused { $0.storeLinks = 0 })
     #expect(refused { $0.otherOrbit = true })
     #expect(refused { $0.clipboardManager = true })
   }
@@ -85,7 +86,7 @@ struct TestCopyTests {
     try process.run()
     defer { process.terminate(); process.waitUntilExit() }
     let wanted = TestCopy.realPath(file.path)
-    for _ in 0..<200 where TestCopy.openFiles(of: process.processIdentifier)?.contains(wanted) != true { usleep(10_000) }
+    for _ in 0..<200 where TestCopy.openFiles(of: process.processIdentifier)?.contains { $0.path == wanted } != true { usleep(10_000) }
     try body(process.processIdentifier)
   }
 
@@ -99,6 +100,18 @@ struct TestCopyTests {
       #expect(facts.openStores == [place.store])
       #expect(facts.executable == "/usr/bin/tail" && facts.bundleID == nil)
       #expect(TestCopy.refusal(facts, place: place) != nil)
+    }
+    // The same file under the real store's name: only its link count tells.
+    let real = home.appendingPathComponent("linked/orbit.sqlite")
+    try FileManager.default.createDirectory(at: real.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try holding(URL(fileURLWithPath: place.store)) { pid in
+      #expect(TestCopy.facts(of: pid).storeLinks == 1)
+      try FileManager.default.linkItem(at: URL(fileURLWithPath: place.store), to: real)
+      var facts = TestCopy.facts(of: pid)
+      #expect(facts.openStores == [place.store] && facts.storeLinks == 2)
+      (facts.bundleID, facts.bundlePath, facts.executable) = (TestCopy.bundleID, place.app, place.executable)
+      (facts.otherOrbit, facts.clipboardManager) = (false, false)
+      #expect(TestCopy.refusal(facts, place: place) == "refused: the test copy's store is linked to another file")
     }
     let other = home.appendingPathComponent("Library/Application Support/Orbit/orbit.sqlite")
     try holding(other) { pid in

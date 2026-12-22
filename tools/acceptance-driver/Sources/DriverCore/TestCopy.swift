@@ -40,18 +40,21 @@ public enum TestCopy {
     public var executable: String?
     /// Every `orbit.sqlite` the process has open; nil when its files can't be listed.
     public var openStores: Set<String>?
+    /// The most names any of those files has on disk. More than one: the file is also somewhere else, perhaps the real store.
+    public var storeLinks: Int
     /// Another Orbit is running. The hotkey, clicks and the pointer go to the whole session, so it could take them.
     public var otherOrbit: Bool
     /// One of `clipboardManagers` is running.
     public var clipboardManager: Bool
 
-    public init(pid: pid_t, bundleID: String?, bundlePath: String?, executable: String?, openStores: Set<String>?, otherOrbit: Bool,
+    public init(pid: pid_t, bundleID: String?, bundlePath: String?, executable: String?, openStores: Set<String>?, storeLinks: Int, otherOrbit: Bool,
                 clipboardManager: Bool) {
       self.pid = pid
       self.bundleID = bundleID
       self.bundlePath = bundlePath
       self.executable = executable
       self.openStores = openStores
+      self.storeLinks = storeLinks
       self.otherOrbit = otherOrbit
       self.clipboardManager = clipboardManager
     }
@@ -66,6 +69,7 @@ public enum TestCopy {
     guard facts.bundlePath == place.app, facts.executable == place.executable else { return "refused: the target does not run from the test copy's folder" }
     guard let stores = facts.openStores else { return "refused: the target's open files could not be read" }
     guard stores == [place.store] else { return "refused: the target does not have the test copy's own store open" }
+    guard facts.storeLinks == 1 else { return "refused: the test copy's store is linked to another file" }
     return nil
   }
 
@@ -91,11 +95,17 @@ public enum TestCopy {
 
   // MARK: Reading the facts
 
+  struct OpenFile: Equatable {
+    var path: String
+    /// Its hard links.
+    var links: Int
+  }
+
   /// The Mac the facts are read from. A test makes one up; the driver can only use `live`.
   struct System {
     var bundle: (pid_t) -> (id: String?, path: String?)
     var executable: (pid_t) -> String?
-    var openFiles: (pid_t) -> [String]?
+    var openFiles: (pid_t) -> [OpenFile]?
     /// An app with this bundle ID is running.
     var runs: (String) -> Bool
     /// Every process; nil when they can't be listed.
@@ -115,8 +125,9 @@ public enum TestCopy {
 
   static func facts(of pid: pid_t, in system: System) -> Facts {
     let bundle = system.bundle(pid)
+    let stores = system.openFiles(pid)?.filter { ($0.path as NSString).lastPathComponent == "orbit.sqlite" }
     return Facts(pid: pid, bundleID: bundle.id, bundlePath: bundle.path, executable: system.executable(pid),
-                 openStores: system.openFiles(pid).map { Set($0.filter { ($0 as NSString).lastPathComponent == "orbit.sqlite" }) },
+                 openStores: stores.map { Set($0.map(\.path)) }, storeLinks: stores?.map(\.links).max() ?? 0,
                  otherOrbit: orbitRuns(besides: pid, in: system), clipboardManager: clipboardManagers.contains(where: system.runs))
   }
 
@@ -141,8 +152,8 @@ public enum TestCopy {
     return length > 0 ? String(decoding: buffer[..<Int(length)], as: UTF8.self) : nil
   }
 
-  /// Paths of the files `pid` has open, from the kernel; nil when they can't be listed.
-  static func openFiles(of pid: pid_t) -> [String]? {
+  /// The files `pid` has open, from the kernel; nil when they can't be listed.
+  static func openFiles(of pid: pid_t) -> [OpenFile]? {
     let size = MemoryLayout<proc_fdinfo>.stride
     let needed = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
     guard needed > 0 else { return nil }
@@ -151,15 +162,16 @@ public enum TestCopy {
     let capacity = Int32(list.count * size)
     let used = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &list, capacity)
     guard used > 0, used < capacity else { return nil }
-    var paths: [String] = []
+    var files: [OpenFile] = []
     for entry in list.prefix(Int(used) / size) where entry.proc_fdtype == UInt32(PROX_FDTYPE_VNODE) {
       var info = vnode_fdinfowithpath()
       let wanted = Int32(MemoryLayout<vnode_fdinfowithpath>.size)
       // A file closed since the list was read has no path any more.
       guard proc_pidfdinfo(pid, entry.proc_fd, PROC_PIDFDVNODEPATHINFO, &info, wanted) == wanted else { continue }
-      paths.append(withUnsafeBytes(of: &info.pvip.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) })
+      let path = withUnsafeBytes(of: &info.pvip.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+      files.append(OpenFile(path: path, links: Int(info.pvip.vip_vi.vi_stat.vst_nlink)))
     }
-    return paths
+    return files
   }
 
   /// Any other process that is an Orbit, by the kernel's process list or by bundle ID.
