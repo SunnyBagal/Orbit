@@ -45,6 +45,8 @@ struct AgentSnapshot: Equatable, Sendable {
   }
   var sessions: [Session] = []
   var presence: [Presence] = []
+  /// When a session known to an earlier sweep ended, if Orbit saw it happen.
+  var ended: [AgentProcess.ID: Date] = [:]
 
   static func classify(_ tree: [AgentProcess], hosts: [pid_t: AgentHost]) -> Self {
     let nodes = Dictionary(tree.map { ($0.id.pid, $0) }, uniquingKeysWith: { _, newer in newer })
@@ -159,6 +161,8 @@ final class AgentDiscovery {
   private var burst: Task<Void, Never>?
   private var worker: Task<(AgentSnapshot?, Bool), Never>?
   private var exits: [AgentProcess.ID: DispatchSourceProcess] = [:]
+  /// Exits since the last sweep. Behind a locked screen the next one can be hours away.
+  private var ended: [AgentProcess.ID: Date] = [:]
   private var pending = false
   private var projects = false
   private var onBattery = false
@@ -210,6 +214,7 @@ final class AgentDiscovery {
     pending = false
     for source in exits.values { source.cancel() }
     exits.removeAll()
+    ended.removeAll()
   }
 
   @objc private func visibilityChanged() {
@@ -261,12 +266,20 @@ final class AgentDiscovery {
       guard let self, !read.isCancelled else { return }
       worker = nil
       onBattery = battery
-      if let snapshot {
-        observeExits(Set(snapshot.sessions.map(\.id)))
+      if var snapshot {
+        let ids = Set(snapshot.sessions.map(\.id))
+        snapshot.ended = ended
+        ended = ended.filter { ids.contains($0.key) } // Still in this read, so gone in the next.
+        observeExits(ids)
         receive?(snapshot)
       }
       if pending { pending = false; refresh() }
     }
+  }
+
+  private func exited(_ id: AgentProcess.ID) {
+    if ended[id] == nil { ended[id] = Date() }
+    refresh()
   }
 
   private func observeExits(_ ids: Set<AgentProcess.ID>) {
@@ -274,11 +287,11 @@ final class AgentDiscovery {
     for id in ids where exits[id] == nil {
       let source = DispatchSource.makeProcessSource(identifier: id.pid, eventMask: .exit, queue: .main)
       source.setEventHandler { [weak self] in
-        MainActor.assumeIsolated { self?.refresh() }
+        MainActor.assumeIsolated { self?.exited(id) }
       }
       // A process can exit or its PID can be reused between the read and registration.
       source.setRegistrationHandler { [weak self] in
-        MainActor.assumeIsolated { if !id.isCurrent { self?.refresh() } }
+        MainActor.assumeIsolated { if !id.isCurrent { self?.exited(id) } }
       }
       exits[id] = source
       source.resume()
