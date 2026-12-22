@@ -49,6 +49,10 @@ final class OrbitWorkspace {
   private var consumed: [UUID: UUID] = [:]
   var agentCompleted: ((WatchSession) -> Void)?
   var onTelemetry: (() -> Void)?
+  /// Requests, usage and limits from the agents themselves. Nil until something can answer.
+  weak var live: AgentLiveSource?
+  /// The requests changed.
+  var onLive: (() -> Void)?
   /// Open couldn't show the agent itself.
   var onOpenFailed: ((PasteNotice) -> Void)?
   private var sources: [UUID: NSRunningApplication] = [:]
