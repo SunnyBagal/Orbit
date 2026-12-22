@@ -7,7 +7,9 @@ set -euo pipefail
 #   xcrun xctrace export --input orbit-signposts.trace \
 #     --xpath '/trace-toc/run[@number="1"]/data/table[@schema="os-signpost"]' \
 #     --output orbit-signposts.xml
-#   scripts/signpost-report.sh orbit-signposts.xml --build-sha SHA --store-rows ROWS
+#   scripts/signpost-report.sh orbit-signposts.xml --build-sha SHA --count-rows-of PID
+# PID is the Orbit that was recorded, still running: the script counts its rows itself. With
+# --store-rows ROWS instead, the report says the number was typed by hand.
 # Exits 0 only when B04 to B08 each have at least 100 samples and are within budget, B07 ran on
 # 100,000 rows, and scripts/owner-session.sh built the app and recorded the trace in one session
 # (--build-record). With --build-sha the build is only stated by you: the best result is NOT PROVEN, exit 3.
