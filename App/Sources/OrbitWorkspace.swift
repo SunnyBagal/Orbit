@@ -13,7 +13,15 @@ final class OrbitWorkspace {
   private let sectionKey = "OrbitNotchSection"
   var agents = AgentLedger()
   private let discovery: AgentDiscovery
-  private(set) var automatic: [UUID: AgentSnapshot.Session] = [:]
+  /// Everything about agents is in memory only: the store and its rows here.
+  private var agentStore = AgentStore()
+  private(set) var detected: [UUID: AgentSession] = [:]
+  /// The rows with a process, as a scan names them.
+  var automatic: [UUID: AgentSnapshot.Session] {
+    detected.compactMapValues { row in
+      row.process.map { .init(id: $0, agent: row.provider, host: row.host, project: row.project?.value) }
+    }
+  }
   private(set) var agentPresence: [AgentSnapshot.Presence] = []
   private var pageOpen: (() -> Bool)?
   private var discoveryPaused: () -> Bool = { false }
@@ -114,11 +122,12 @@ final class OrbitWorkspace {
     if activity {
       let ids = Set(data.sessions.map(\.id))
       agents.keep(ids)
-      automatic = automatic.filter { ids.contains($0.key) }
+      agentStore.remove(Set(detected.keys).subtracting(ids))
+      arrangeAgents()
     }
     if let defaults {
       var saved = data
-      saved.sessions.removeAll { automatic[$0.id] != nil }
+      saved.sessions.removeAll { detected[$0.id] != nil }
       if let bytes = try? JSONEncoder().encode(saved) { defaults.set(bytes, forKey: key) }
     }
     onChange?(activity)
@@ -179,7 +188,7 @@ final class OrbitWorkspace {
   }
 
   func insertManual(_ session: WatchSession) {
-    let manual = data.sessions.filter { automatic[$0.id] == nil }
+    let manual = data.sessions.filter { detected[$0.id] == nil }
     let drop = manual.count >= 100 ? (manual.last { $0.finished != nil } ?? manual.last)?.id : nil
     if let drop { endObservation(drop) }
     update(activity: true) {
@@ -203,7 +212,8 @@ final class OrbitWorkspace {
     set {
       defaults?.set(newValue, forKey: "OrbitShowAgentProjects")
       if !newValue {
-        for id in automatic.keys { automatic[id]?.project = nil }
+        agentStore.forgetProjects()
+        arrangeAgents()
       }
       configureDiscovery()
       onChange?(true)
@@ -236,55 +246,49 @@ final class OrbitWorkspace {
 
   private func clearDiscovery() {
     discovery.stop()
-    data.sessions.removeAll { automatic[$0.id] != nil }
-    automatic.removeAll()
+    agentStore = AgentStore()
+    arrangeAgents()
     agentPresence.removeAll()
   }
 
-  /// Keep automatic metadata outside the Codable record and the telemetry
-  /// ledger. Only a manual watch can open a channel or report an outcome.
+  /// What a sweep found. Only a manual watch can open a channel or report an outcome.
   func applyDiscovery(_ snapshot: AgentSnapshot, at now: Date) {
     guard showsRunningAgents else { return }
-    var live: [AgentProcess.ID: UUID] = [:]
-    var ended: [WatchSession] = []
-    var didEnd = false
-    var next: [UUID: AgentSnapshot.Session] = [:]
-    let running = Set(snapshot.sessions.map(\.id))
-    for var row in data.sessions {
-      guard let previous = automatic[row.id] else { continue }
-      if row.finished == nil, running.contains(previous.id) {
-        live[previous.id] = row.id
-      } else {
-        // Never placed and not seen to exit: most likely a nested agent, now found under its parent.
-        if row.finished == nil, previous.unplaced, snapshot.ended[previous.id] == nil { continue }
-        if row.finished == nil { row.change(to: .ended, at: snapshot.ended[previous.id] ?? now); didEnd = true }
-        ended.append(row)
-      }
-    }
-    let showProjects = showsAgentProjects
-    let rows = snapshot.sessions.map { process in
-      let start = Date(timeIntervalSince1970: Double(process.id.birth) / 1_000_000)
-      let id = live[process.id] ?? UUID()
-      next[id] = process
-      if !showProjects { next[id]?.project = nil }
-      if automatic[id]?.unplaced == false { next[id]?.unplaced = false }
-      return WatchSession(id: id, app: process.host?.name ?? "Host unknown", bundle: process.host?.bundle ?? "",
-                          agent: process.agent, started: start, resumed: start)
-    }
-    // Only automatic history is bounded here. Live sessions never evict timers.
-    let recent = ended.sorted { $0.finished! > $1.finished! }.prefix(100)
-    for row in recent { next[row.id] = automatic[row.id] }
-    guard didEnd || next != automatic || snapshot.presence != agentPresence else {
-      onTelemetry?() // Same agents, but the closed notch may have been blocked since.
-      return
-    }
-    data.sessions.removeAll { automatic[$0.id] != nil }
-    data.sessions += rows
-    data.sessions += recent
-    automatic = next
+    let change = agentStore.apply(snapshot, projects: showsAgentProjects, at: now)
+    let grouped = snapshot.presence != agentPresence
     agentPresence = snapshot.presence
-    onChange?(true)
+    if change == .none, !grouped {
+      onTelemetry?() // Same agents, but the closed notch may have been blocked since.
+    } else {
+      show(grouped ? .rows : change)
+    }
+  }
+
+  /// Nothing is saved here. The closed notch only hears about rows, ends and requests.
+  private func show(_ change: AgentStore.Change) {
+    guard change != .none else { return }
+    arrangeAgents()
+    if change == .rows { onChange?(true) } else { onTelemetry?() }
     onLibraryChange?(true)
+  }
+
+  /// Puts the agents below the person's own watches, one row for each session.
+  private func arrangeAgents() {
+    data.sessions.removeAll { detected[$0.id] != nil }
+    detected = Dictionary(uniqueKeysWithValues: agentStore.sessions.map { ($0.id, $0) })
+    data.sessions += agentStore.sessions.map(Self.row)
+  }
+
+  private static func row(_ agent: AgentSession) -> WatchSession {
+    let start = agent.started.value
+    var row = WatchSession(id: agent.id, app: agent.app?.name ?? "Host unknown", bundle: agent.app?.bundle ?? "",
+                           agent: agent.provider, started: start, resumed: start)
+    if let ended = agent.ended {
+      row.change(to: .ended, at: ended.value)
+    } else if agent.state.value == .waiting {
+      row.state = .attention
+    }
+    return row
   }
 
   func openHost(_ host: AgentHost) {
@@ -379,7 +383,7 @@ final class OrbitWorkspace {
   }
 
   func change(_ id: UUID, to state: WatchSession.State) {
-    guard automatic[id] == nil, let i = data.sessions.firstIndex(where: { $0.id == id && $0.finished == nil }) else { return }
+    guard detected[id] == nil, let i = data.sessions.firstIndex(where: { $0.id == id && $0.finished == nil }) else { return }
     update(activity: true) { $0.sessions[i].change(to: state, at: Date()) }
     if data.sessions[i].finished != nil { endObservation(id) }
     else if state == .running { scheduleRead(id) }
@@ -420,7 +424,7 @@ final class OrbitWorkspace {
   }
 
   func returnToSource(_ id: UUID) {
-    if let host = automatic[id]?.host { openHost(host); return }
+    if let host = detected[id]?.host { openHost(host); return }
     guard quit.contains(id) else { sources[id]?.activate(options: []); return }
     // Opening an app the person has opened again since only brings it forward.
     if let session = data.sessions.first(where: { $0.id == id }), let url = findApp(session.bundle) { openApp(url) }
