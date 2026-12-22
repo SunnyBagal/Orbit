@@ -1103,6 +1103,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       if outcome.didWrite, self.performPaste == nil {
         self.capture?.recordHandledChangeCount(NSPasteboard.general.changeCount)
       }
+      if outcome.result == .pasted { hub.pasteMode?.otherPaste() }
       if paste ? outcome.result == .pasted : outcome.didWrite {
         hub.update { $0.advance(first, delivered: true) }
         if let notice = outcome.notice, let geometry = self.screenUnderPointer.map({ NotchGeometry(screen: $0) }) {
@@ -1856,6 +1857,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     if outcome.didWrite {
       capture?.recordHandledChangeCount(NSPasteboard.general.changeCount)
     }
+    if outcome.result == .pasted { OrbitWorkspace.shared.pasteMode?.otherPaste() }
     let signpost: PerformanceSignposts.PasteOutcome = switch outcome.result {
     case .pasted: .posted
     case .copiedOnly: .copiedOnly
