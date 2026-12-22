@@ -78,7 +78,7 @@ struct AgentRowText {
 
 extension WatchSession {
   /// A completed turn is still a live process. Never infer success from exit.
-  func dashboardStatus(_ details: AgentDetails?) -> String {
+  @MainActor func dashboardStatus(_ details: AgentDetails?) -> String {
     if state == .attention { return "Waiting for you" }
     if state == .ended { return "Ended" }
     if state == .running {
@@ -87,4 +87,9 @@ extension WatchSession {
     }
     return shown
   }
+}
+
+extension String {
+  /// A drawn "~12:30" as VoiceOver should say it.
+  var spokenTime: String { hasPrefix("~") ? "about " + dropFirst() : self }
 }
