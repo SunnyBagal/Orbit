@@ -59,6 +59,8 @@ extension WatchSession {
   @MainActor var isYourTurn: Bool { shown == "Your turn" }
   /// Trouble with the status file, said beside the last good state and never instead of a request.
   var trouble: String? { signalUnavailable == true && finished == nil ? "Status file can’t be read" : nil }
+  /// The agent's own logo, if it has one here. A watched app without an agent keeps its symbol.
+  var logo: CompanyLogo? { agent.flatMap(CompanyLogo.named) }
 }
 
 /// An agent's own logo. Without one, a drawn badge: warm rays, a blue prompt, a violet spark, or a neutral tile.
@@ -276,7 +278,7 @@ final class SessionsPage: NSView {
           ? SessionRow(agent: session.agent ?? "Agent", tint: session.isYourTurn ? palette.dim : session.state == .running ? palette.accent : session.state == .success ? palette.green : session.tint(light: palette.isLight),
                        title: project ?? provider, note: project == nil ? session.app : provider + " · " + session.app,
                        status: session.shown, palette: palette)
-          : SessionRow(glyph: session.glyph, tint: session.tint(light: palette.isLight), title: session.app,
+          : SessionRow(glyph: session.glyph, logo: session.logo, tint: session.tint(light: palette.isLight), title: session.app,
                        note: project ?? session.agent ?? session.method, status: session.shown, palette: palette, style: .session)
         if agents, let app = session.discovered?.app { row.showApp(app.bundle, icons: hosts) }
         row.isChosen = session.id == id
@@ -528,11 +530,12 @@ final class SessionRow: NSButton {
 
   var run: (() -> Void)?
   var isChosen = false { didSet { needsDisplay = true } }
-  private let palette: StudyPalette, style: Style, glyph: StudyIcon?, agent: String?, tint: NSColor, name: String, note: String, status: String
+  private let palette: StudyPalette, style: Style, glyph: StudyIcon?, logo: CompanyLogo?, agent: String?, tint: NSColor, name: String, note: String, status: String
   private var time = ""
   private var hovering = false
 
-  init(glyph: StudyIcon? = nil, agent: String? = nil, tint: NSColor, title: String, note: String, status: String, palette: StudyPalette, style: Style = .agent) {
+  init(glyph: StudyIcon? = nil, logo: CompanyLogo? = nil, agent: String? = nil, tint: NSColor, title: String, note: String, status: String, palette: StudyPalette, style: Style = .agent) {
+    self.logo = logo
     (self.glyph, self.agent, self.tint, name, self.note, self.status, self.palette, self.style) = (glyph, agent, tint, title, note, status, palette, style)
     super.init(frame: .zero)
     self.title = title
@@ -575,6 +578,7 @@ final class SessionRow: NSButton {
     }
     var x: CGFloat = 12
     if let agent { AgentMark.draw(agent, in: NSRect(x: 12, y: mid - 19.5, width: 39, height: 39), light: palette.isLight); x = 61 }
+    else if logo?.draw(in: NSRect(x: 13.5, y: mid - 19.5, width: 39, height: 39), light: palette.isLight) == true { x = 64 }
     else if let glyph {
       tint.withAlphaComponent(0.11).setFill()
       NSBezierPath(roundedRect: NSRect(x: 13, y: mid - 19, width: 40, height: 38), xRadius: 11, yRadius: 11).fill()
@@ -739,7 +743,8 @@ private final class SessionDetail: NSView {
     NSGradient(starting: tint.withAlphaComponent(0.06), ending: tint.withAlphaComponent(0.13))?.draw(in: dial, angle: 15)
     text(OrbitWorkspace.shared.clock(s), .study(27, 615, tabular: true), palette.ink, x: pad + 16, mid: 113, kern: -0.8)
     text(s.discovered != nil ? s.shown : s.state == .attention ? "Waiting for review" : "Actively monitored", .study(12), palette.muted, x: pad + 16, mid: 141)
-    StudyIcon.pulse.draw(in: CGRect(x: right - 56, y: 104.5, width: 36, height: 36), color: tint)
+    let badge = CGRect(x: right - 56, y: 104.5, width: 36, height: 36)
+    if s.logo?.draw(in: badge, light: palette.isLight) != true { StudyIcon.pulse.draw(in: badge, color: tint) }
     let about = OrbitWorkspace.shared.about(s)
     let facts = [("Started", s.started.formatted(date: .abbreviated, time: .standard)),
                  ("Ended", s.finished.map { about + $0.formatted(date: .abbreviated, time: .standard) } ?? "Still open"),
