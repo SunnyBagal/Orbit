@@ -13,7 +13,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from burst_footprint import ROOT, installed_orbit_pid
+import burst_footprint
+from burst_footprint import ROOT
 
 
 ACTIVE_HID_MAX_SECONDS = 60.0
@@ -108,6 +109,18 @@ def read_hid_idle_seconds():
         check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
     )
     return parse_hid_idle_seconds(result.stdout)
+
+
+def installed_orbit_pid():
+    """The one running /Applications/Orbit.app, launched the ordinary way.
+
+    A benchmark launch skips Workspace discovery and capture, so it would measure less work."""
+    pid = burst_footprint.installed_orbit_pid()
+    command = subprocess.run(["/bin/ps", "-ww", "-p", str(pid), "-o", "command="],
+                             check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+    if "-OrbitBench" in command or "-OrbitStoreDirectory" in command:
+        raise ValueError("B11 needs an ordinary launch: quit this benchmark launch and open Orbit normally")
+    return pid
 
 
 def read_power_source():

@@ -74,6 +74,11 @@ def summarize(footprint_bytes, leaks, budgets, b1_median):
     }
 
 
+def exit_status(report):
+    """0 only when both are within budget: over, a missing B1 median and unattributed leaks are not a pass."""
+    return 0 if all(report[key]["status"] == "within" for key in ("B02", "B12")) else 1
+
+
 def run_workload(pid):
     orbit_work.require_fixture(pid)
     # Compile the acceptance driver's pure panel geometry read-only. Its input harness
@@ -127,11 +132,12 @@ def main():
             "scrolls_per_panel": 2 * CYCLES_PER_MODE,
         }
         print(json.dumps(report, indent=2, sort_keys=True))
+        return exit_status(report)
     except subprocess.CalledProcessError:
-        parser.exit(1, "churn-leaks: the workload or measurement command failed\n")
+        parser.exit(2, "churn-leaks: the workload or measurement command failed\n")
     except (OSError, ValueError, KeyError) as exc:
-        parser.exit(1, f"churn-leaks: {exc}\n")
+        parser.exit(2, f"churn-leaks: {exc}\n")
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
