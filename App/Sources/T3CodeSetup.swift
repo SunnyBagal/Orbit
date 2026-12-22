@@ -100,11 +100,18 @@ final class T3CodeSetup {
   func refresh() {
     guard let adapter, !signingIn else { return }
     Task {
-      let now = await adapter.check()
+      let now = await look(adapter)
       guard adapter === self.adapter, now != status else { return }
       show(now)
       tell()
     }
+  }
+
+  /// The connection stays only for a sweep.
+  private func look(_ adapter: T3CodeAdapter) async -> T3CodeAdapter.Status {
+    let now = await adapter.check()
+    if !isSwept() { await adapter.hangUp() }
+    return now
   }
 
   private func show(_ now: T3CodeAdapter.Status) {
@@ -133,7 +140,7 @@ final class T3CodeSetup {
       signingIn = false
       if end == .done { defaults.set(true, forKey: Self.listedKey) }
       last = stopped || end == .done || end == .notRunning ? nil : end
-      let now = await adapter.check()
+      let now = await look(adapter)
       guard adapter === self.adapter else { return }
       show(now)
       tell()
