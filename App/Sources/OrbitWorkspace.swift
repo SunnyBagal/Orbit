@@ -49,6 +49,8 @@ final class OrbitWorkspace {
   private var consumed: [UUID: UUID] = [:]
   var agentCompleted: ((WatchSession) -> Void)?
   var onTelemetry: (() -> Void)?
+  /// Open couldn't show the agent itself.
+  var onOpenFailed: ((PasteNotice) -> Void)?
   private var sources: [UUID: NSRunningApplication] = [:]
   /// File watches whose app has quit since they started.
   private var quit: Set<UUID> = []
@@ -392,6 +394,27 @@ final class OrbitWorkspace {
   func clock(_ s: WatchSession, at now: Date = Date()) -> String { about(s) + WatchSession.clock(s.elapsed(at: now)) }
   func about(_ s: WatchSession) -> String { detected[s.id]?.ended?.estimated == true ? "~" : "" }
 
+  /// The button that shows a session where it runs, or nil when Orbit can't.
+  func openTitle(_ id: UUID) -> String? {
+    guard let found = detected[id] ?? linked[id], found.ended == nil else { return nil }
+    return jumper(for: found) != nil ? "Open pane" : found.host != nil ? "Open app" : nil
+  }
+
+  private func jumper(for session: AgentSession) -> (any AgentJumping)? {
+    round?.adapters.first { $0.source == session.reporter } as? any AgentJumping
+  }
+
+  private func jump(to session: AgentSession, by adapter: any AgentJumping) {
+    let app = session.app?.name ?? session.provider
+    Task { [weak self] in
+      if await adapter.open(session) { return }
+      let front = await adapter.bringForward()
+      self?.onOpenFailed?(front
+        ? PasteNotice(title: "Couldn’t open that pane.", detail: "\(app) is in front instead.")
+        : PasteNotice(title: "\(app) has no window.", detail: "Open \(app), then try again."))
+    }
+  }
+
   func openHost(_ host: AgentHost) {
     guard let app = NSRunningApplication(processIdentifier: host.id.pid), app.bundleIdentifier == host.bundle,
           host.id.isCurrent, !app.isTerminated else { return }
@@ -529,6 +552,10 @@ final class OrbitWorkspace {
   }
 
   func returnToSource(_ id: UUID) {
+    if let found = detected[id] ?? linked[id], found.ended == nil, let adapter = jumper(for: found) {
+      jump(to: found, by: adapter)
+      return
+    }
     if let host = detected[id]?.host { openHost(host); return }
     guard quit.contains(id) else { sources[id]?.activate(options: []); return }
     // Opening an app the person has opened again since only brings it forward.
