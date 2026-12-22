@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 /// Where a value came from. The agent itself is the session's `provider`.
-enum AgentSource: Sendable { case scan, herdr, t3code }
+enum AgentSource: Sendable { case scan, herdr, t3code, claude }
 
 /// A value with its source, its time and whether it's an estimate. No fact shows as "not available".
 struct Fact<Value: Equatable & Sendable>: Equatable, Sendable {
