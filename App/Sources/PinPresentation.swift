@@ -3,7 +3,7 @@ import Carbon.HIToolbox
 import ClipCore
 
 enum PinShortcuts {
-  enum Action: Equatable { case slot(Int), toggle, move(Int), delete }
+  enum Action: Equatable { case slot(Int), toggle, move(Int), delete, queue }
 
   private static let numberKeys = [
     kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5,
@@ -24,6 +24,7 @@ enum PinShortcuts {
     if let index = numberKeys.firstIndex(of: key) ?? keypadKeys.firstIndex(of: key) { return .slot(index + 1) }
     if key == kVK_Delete { return .delete }
     if characters?.lowercased() == "p" { return .toggle }
+    if characters?.lowercased() == "e" { return .queue }
     return nil
   }
 }
