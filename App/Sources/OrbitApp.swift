@@ -941,6 +941,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       hover.waitForPointerMovement()
     }
     hub.openLibrary = { [weak self] in self?.openLibrary(section: .library) }
+    hub.openCalendar = { [weak self] day in
+      self?.openLibrary(section: .tool(.calendar))
+      self?.libraryWindow.openDay(day)
+    }
     hub.copyClips = { [weak self] in self?.copyClips($0) }
     hub.saveClips = { [weak self] in self?.saveClips($0) }
     workspaceNotch.navigate = { [weak self] in self?.route($0, from: $1) }

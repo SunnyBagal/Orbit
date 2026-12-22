@@ -20,6 +20,8 @@ final class OrbitWorkspace {
   var open: ((WorkspaceTool) -> Void)?
   var openClipboard: (() -> Void)?
   var openLibrary: (() -> Void)?
+  /// Calendar in the Library, on the day the notch shows.
+  var openCalendar: ((Date) -> Void)?
   var copyNext: (() -> Void)?
   var pasteNext: (() -> Void)?
   var floatShelf: ((Shelf, NSPoint) -> Void)?

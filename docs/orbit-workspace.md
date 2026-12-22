@@ -55,7 +55,7 @@ Valid states are `Watching`, `Needs attention`, `Stopped`, `Succeeded`, and `Fai
 
 ## Calendar
 
-Browse dates without a permission prompt. Connect Calendar requests macOS Calendar access to show the selected day’s agenda. Orbit reads events and does not edit them.
+Browse dates without a permission prompt. Calendar follows today until you choose another date, and a date chosen in the notch carries over when you open the Library from there. Today follows today again. Connect Calendar requests macOS Calendar access to show the selected day’s agenda. Orbit reads events and does not edit them.
 
 
 ## Local agent events
