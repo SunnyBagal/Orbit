@@ -604,13 +604,15 @@ enum ClaudeFactsAppProbe {
     _ = wait { access(ClaudeChannel.notes(in: desk.folder), F_OK) == 0 }
     var changes = 0
     desk.leave(desk.message(.prompt))
-    hub.pollDiscovery(idle: false)
-    _ = wait { hub.detected.count == 1 }
-    hub.onLibraryChange = { _ in changes += 1 } // onTelemetry also comes with every scan
-    for i in 0..<3 { desk.leave(desk.message(.tool) { $0.use = "u\(i)"; $0.action = "Run secret"; $0.body = "secret-command" }) }
-    hub.pollDiscovery(idle: false)
+    // A look is skipped while the last one runs, so look until it's there. A new row does change the page.
+    check(wait { hub.pollDiscovery(idle: false); return hub.detected.count == 1 }, "the row is there before its commands")
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
-    check(desk.wakes.value == 0 && changes == 0, "with the page closed a command changes no row and no page")
+    hub.onLibraryChange = { _ in changes += 1 }
+    hub.onTelemetry = { changes += 1 }
+    for i in 0..<3 { desk.leave(desk.message(.tool) { $0.use = "u\(i)"; $0.action = "Run secret"; $0.body = "secret-command" }) }
+    check(wait { hub.pollDiscovery(idle: false); return get { [adapter = desk.adapter] in await adapter.commands("one") }.count == 3 }, "Orbit has read all three")
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+    check(desk.wakes.value == 0 && changes == 0, "with the page closed a command changes nothing on the main thread")
     hub.update { $0.shake = .firm }
     let record = defaults.data(forKey: "OrbitWorkspace.v1").map { String(decoding: $0, as: UTF8.self) } ?? "", whole = "\(defaults.persistentDomain(forName: name) ?? [:])"
     let files = (try? FileManager.default.contentsOfDirectory(atPath: desk.folder)) ?? []
