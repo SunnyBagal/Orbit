@@ -16,6 +16,10 @@ final class AgentDashboardRest {
     /// Watches that ask for a decision, and whether nothing runs beside them.
     let waiting: Int
     let alone: Bool
+    /// Clips that ⌘V still pastes from the queue; 0 while that is off.
+    let queue: Int
+    /// Nothing but the queue shows, so it has both wings to itself.
+    let onlyQueue: Bool
 
     /// The first running watch, or the one that asks when nothing runs.
     static func first(_ data: WorkspaceRecord) -> WatchSession? {
@@ -26,7 +30,13 @@ final class AgentDashboardRest {
 
     /// Nil when nothing runs, and while a watch asks for a decision unless `waiting` counts it.
     @MainActor init?(_ hub: OrbitWorkspace, now: Date, waiting: Int = 0) {
-      guard let first = Self.first(hub.data), waiting > 0 || hub.data.featured?.state != .attention else { return nil }
+      queue = hub.pasteMode?.remaining ?? 0
+      guard let first = Self.first(hub.data), waiting > 0 || hub.data.featured?.state != .attention else {
+        guard queue > 0 else { return nil }
+        (names, count, remaining, timer, reported, self.waiting, alone, onlyQueue) = ([], 0, nil, nil, false, 0, false, true)
+        return
+      }
+      onlyQueue = false
       self.waiting = waiting
       alone = first.state == .attention
       let running = hub.data.sessions.filter { $0.state == .running }.compactMap(\.agent)
@@ -45,14 +55,37 @@ final class AgentDashboardRest {
     /// Room on the left for the request when a badge already fills the wing.
     var lead: CGFloat { waiting > 0 && !alone ? 32 : 0 }
 
+    /// Room before everything else for the queue, when other badges fill the wings.
+    var queueRoom: CGFloat { queue > 0 && !onlyQueue ? 51 : 0 }
+    static let queueInk = NSColor.study(0x78BDFF)
+
     var spoken: String {
+      let pasting = queue == 0 ? nil : "⌘V pastes the queue, \(queue) left"
+      guard !onlyQueue else { return pasting ?? "" }
       let agents = count == 0 ? nil : "\(count) \(count == 1 ? "agent" : "agents") running, " + names.joined(separator: ", ")
       let asking = waiting == 0 ? nil : waiting == 1 ? "1 needs attention" : "\(waiting) need attention"
-      return [asking, timer.map { "Watch " + $0 }, agents, remaining.map { "\($0)% remaining" }].compactMap { $0 }.joined(separator: ", ")
+      return [pasting, asking, timer.map { "Watch " + $0 }, agents, remaining.map { "\($0)% remaining" }].compactMap { $0 }.joined(separator: ", ")
     }
 
-    @MainActor func draw(_ rect: NSRect) {
-      let mid = rect.midY, wing = WorkspaceNotch.chipWing
+    @MainActor func draw(_ full: NSRect) {
+      var rect = full
+      let mid = rect.midY, wing = WorkspaceNotch.chipWing, left = queue < 1000 ? "\(queue)" : "999+"
+      if onlyQueue {
+        NSColor.black.setFill()
+        NSBezierPath(roundedRect: NSRect(x: 0, y: -12, width: rect.width, height: rect.height + 12), xRadius: 12, yRadius: 12).fill()
+        StudyIcon.stack.draw(in: NSRect(x: 14, y: mid - 7, width: 14, height: 14), color: Self.queueInk)
+        NotchInk.text(left, 11, 600, Self.queueInk, x: rect.width - wing, mid: mid, width: wing, align: .center, tabular: true)
+        return
+      }
+      if queue > 0 {
+        UsageInk.box(NSRect(x: 0, y: 1, width: 44, height: rect.height - 2), .black, 11)
+        StudyIcon.stack.draw(in: NSRect(x: 6, y: mid - 5.5, width: 11, height: 11), color: Self.queueInk)
+        NotchInk.text(left, queue < 100 ? 11 : 8, 600, Self.queueInk, x: 18, mid: mid, width: 24, align: .center, tabular: true)
+        let move = NSAffineTransform()
+        move.translateX(by: queueRoom, yBy: 0)
+        move.concat()
+        rect.size.width -= queueRoom
+      }
       let width = rect.width - (remaining == nil ? 0 : 51)
       NSColor.black.setFill()
       NSBezierPath(roundedRect: NSRect(x: 0, y: -12, width: width, height: rect.height + 12), xRadius: 12, yRadius: 12).fill()
@@ -120,8 +153,8 @@ final class AgentDashboardRest {
     guard let chips else { return notch }
     var rect = notch.insetBy(dx: -WorkspaceNotch.chipWing, dy: 0)
     if chips.remaining != nil { rect.size.width += 51 }
-    rect.origin.x -= chips.lead
-    rect.size.width += chips.lead
+    rect.origin.x -= chips.lead + chips.queueRoom
+    rect.size.width += chips.lead + chips.queueRoom
     return rect
   }
 
