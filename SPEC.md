@@ -221,7 +221,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 - GRDB migrations. **The first migration sets `PRAGMA auto_vacuum = INCREMENTAL` before creating any table.** `PRAGMA secure_delete = ON` on every connection.
 - FTS5 table with `tokenize='trigram remove_diacritics 1'`, verified on this Mac: system `libsqlite3` 3.54.0. If support is missing, fall back to indexing Swift-folded text.
 - Queries of 1–2 characters use `LIKE` on the folded preview column, newest first, with `LIMIT`.
-- Every history query is paged (keyset on `lastCopiedAt`, id). No query loads all items. Enforced by a CI grep and the 100k-row test.
+- Every history query is paged (keyset on `lastCopiedAt`, id). No query loads all items. One exception to keyset paging: a jump to a position looks up a single key by offset. Enforced by a CI grep and the 100k-row test.
 - Data folder `~/Library/Application Support/Orbit`: 0700; contains `.metadata_never_index`; excluded from Time Machine by default (setting).
 
 ### Pasteboard writes (own writes)
