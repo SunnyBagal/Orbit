@@ -79,6 +79,9 @@ final class NotchHit: NSButton {
   @objc private func press() { run?() }
   /// How many clicks the press in progress is part of; 1 for a key or VoiceOver.
   private(set) var clicks = 1
+  /// A click here gives its panel the keyboard.
+  var takesKeyboard = false
+  override var needsPanelToBecomeKey: Bool { takesKeyboard }
   override func mouseDown(with event: NSEvent) {
     clicks = event.clickCount
     super.mouseDown(with: event)
@@ -705,6 +708,11 @@ final class NotchShelfPage: NSView, NotchPage {
   private var shownShelf: UUID?
   private var confirming = false
   private var job: Task<Void, Never>?
+  /// The queue's cards, and the one the keyboard is on.
+  private var cards: [String: ShelfItemCard] = [:]
+  private var focused: String?
+  /// The switch was used, so ⌘V should reach the app again.
+  var releaseKeyboard: (() -> Void)?
   private let strip = NSScrollView(), row = StudyBox(), tabs = NSScrollView(), tabRow = StudyBox()
   override var isFlipped: Bool { true }
 
@@ -755,6 +763,8 @@ final class NotchShelfPage: NSView, NotchPage {
   private func rebuild() {
     shown = ids
     let scrolled = strip.contentView.bounds.minX
+    let hadKeyboard = focused != nil && (window?.firstResponder as? NSView)?.isDescendant(of: row) == true
+    cards = [:]
     subviews.forEach { $0.removeFromSuperview() }
     guard bounds.width > 0 else { return }
     let w = bounds.width - 50, x0: CGFloat = 25, hub = self.hub, data = hub.data, current = data.current
@@ -872,13 +882,15 @@ final class NotchShelfPage: NSView, NotchPage {
       strip.contentView.scroll(to: NSPoint(x: min(scrolled, max(0, row.frame.width - w)), y: 0))
     }
     footer(y: trayY + 162)
+    if hadKeyboard, let focused { focus(focused) }
   }
 
   // MARK: The queue's order
 
   private func queueHeader(right: CGFloat) {
-    let hub = self.hub, mode = hub.pasteMode, paste = StudyButton("", look: .notch, palette: .night) {
+    let hub = self.hub, mode = hub.pasteMode, paste = StudyButton("", look: .notch, palette: .night) { [weak self] in
       hub.pasteMode?.toggle()
+      if hub.pasteMode?.isOn == true { self?.releaseKeyboard?() }
     }
     paste.fontSize = 13
     paste.padding = 14
@@ -897,7 +909,16 @@ final class NotchShelfPage: NSView, NotchPage {
   }
 
   private func arrange(_ card: ShelfItemCard, _ id: String, _ i: Int) {
+    cards[id] = card
     card.showPlace(i, of: shown.count) { [weak self] step in self?.move(id, by: step) }
+    card.hit.takesKeyboard = true
+  }
+
+  private func focus(_ id: String) {
+    focused = id
+    guard let card = cards[id] else { return }
+    window?.makeFirstResponder(card.hit)
+    card.scrollToVisible(card.bounds.insetBy(dx: -16, dy: 0))
   }
 
   private func move(_ id: String, by step: Int) {
@@ -906,9 +927,34 @@ final class NotchShelfPage: NSView, NotchPage {
     }
   }
 
+  /// ← → go from clip to clip, with ⌥ they move it. Delete removes it and ⌘Z takes a change back.
+  override func keyDown(with event: NSEvent) {
+    let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+    let at = (window?.firstResponder as? NotchHit).flatMap { hit in cards.first { $0.value.hit === hit }?.key } ?? focused
+    guard queue, !shown.isEmpty || flags == .command else { return super.keyDown(with: event) }
+    let i = at.flatMap(shown.firstIndex(of:))
+    switch (event.keyCode, flags) {
+    case (123, []), (124, []):
+      let step = event.keyCode == 123 ? -1 : 1
+      focus(shown[min(max(0, i.map { $0 + step } ?? 0), min(400, shown.count) - 1)])
+    case (123, .option), (124, .option):
+      guard let i else { return }
+      focused = shown[i]
+      move(shown[i], by: event.keyCode == 123 ? -1 : 1)
+    case (51, []), (117, []):
+      guard let i else { return }
+      let gone = shown[i]
+      focused = i + 1 < shown.count ? shown[i + 1] : i > 0 ? shown[i - 1] : nil
+      hub.editQueue { $0.removeAll { $0 == gone } }
+    case (_, .command) where event.charactersIgnoringModifiers?.lowercased() == "z": hub.undoQueueEdit()
+    default: super.keyDown(with: event)
+    }
+  }
+
   /// One press picks, two paste, as a click on a clip does elsewhere in the notch.
   private func press(_ id: String, twice: Bool) {
     if twice { paste?(ItemID(id)); return }
+    if queue { focus(id) }
     if let i = picked.firstIndex(of: id) { picked.remove(at: i) } else { picked.append(id) }
     confirming = false
     rebuild()
@@ -969,9 +1015,10 @@ private final class ShelfItemCard: NSView {
   var remove: (() -> Void)?
   var isPicked = false { didSet { ring.isHidden = !isPicked; hit.setAccessibilitySelected(isPicked) } }
   private let picture = StudyBox(radius: 10), ring = StudyGhostBox(radius: 12), name = NSTextField(labelWithString: "")
-  private let hit: NotchHit
+  let hit: NotchHit
   private let close: StudyButton
   override var isFlipped: Bool { true }
+
   /// In the queue: when its turn comes, and moves for VoiceOver.
   func showPlace(_ i: Int, of count: Int, move: @escaping (Int) -> Void) {
     let text = i == 0 ? "Next" : "\(i + 1)", width = Study.width(text, .study(11, 600)) + 14
