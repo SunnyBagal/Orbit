@@ -79,13 +79,23 @@ final class NotchHit: NSButton {
   @objc private func press() { run?() }
   /// How many clicks the press in progress is part of; 1 for a key or VoiceOver.
   private(set) var clicks = 1
+  /// Set where a press can also become a drag. It then runs to the end of that drag.
+  var drag: ((NSEvent) -> Void)?
   /// A click here gives its panel the keyboard.
   var takesKeyboard = false
   override var needsPanelToBecomeKey: Bool { takesKeyboard }
   override func mouseDown(with event: NSEvent) {
     clicks = event.clickCount
-    super.mouseDown(with: event)
-    clicks = 1
+    defer { clicks = 1 }
+    guard let drag else { super.mouseDown(with: event); return }
+    let start = event.locationInWindow
+    while let next = window?.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+      if next.type == .leftMouseUp {
+        if bounds.contains(convert(next.locationInWindow, from: nil)) { run?() }
+        return
+      }
+      if abs(next.locationInWindow.x - start.x) > 4 { drag(event); return }
+    }
   }
   override var isFlipped: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -711,6 +721,7 @@ final class NotchShelfPage: NSView, NotchPage {
   /// The queue's cards, and the one the keyboard is on.
   private var cards: [String: ShelfItemCard] = [:]
   private var focused: String?
+  private var dragging = false
   /// The switch was used, so ⌘V should reach the app again.
   var releaseKeyboard: (() -> Void)?
   private let strip = NSScrollView(), row = StudyBox(), tabs = NSScrollView(), tabRow = StudyBox()
@@ -743,6 +754,7 @@ final class NotchShelfPage: NSView, NotchPage {
   private var tint: NSColor { queue ? .study(0x78BDFF) : (hub.data.current?.tint ?? .blue).dot }
 
   func refresh() {
+    guard !dragging else { return } // the drop looks again
     let wanted = ids
     let shelf = queue ? nil : hub.data.current?.id
     if shelf != shownShelf { shownShelf = shelf; picked = []; confirming = false }
@@ -869,7 +881,7 @@ final class NotchShelfPage: NSView, NotchPage {
             if let i = record.shelves.firstIndex(where: { $0.id == current?.id }) { record.shelves[i].ids.removeAll { $0 == id } }
           } }
         }
-        card.frame = NSRect(x: 16 + CGFloat(i) * 123, y: 14, width: 118, height: 120)
+        card.frame = NSRect(x: Self.slot(i), y: 14, width: 118, height: 120)
         row.addSubview(card)
         if queue { arrange(card, id, i) }
       }
@@ -886,6 +898,8 @@ final class NotchShelfPage: NSView, NotchPage {
   }
 
   // MARK: The queue's order
+
+  private static func slot(_ i: Int) -> CGFloat { 16 + CGFloat(i) * 123 }
 
   private func queueHeader(right: CGFloat) {
     let hub = self.hub, mode = hub.pasteMode, paste = StudyButton("", look: .notch, palette: .night) { [weak self] in
@@ -912,6 +926,7 @@ final class NotchShelfPage: NSView, NotchPage {
     cards[id] = card
     card.showPlace(i, of: shown.count) { [weak self] step in self?.move(id, by: step) }
     card.hit.takesKeyboard = true
+    card.hit.drag = { [weak self, weak card] event in if let card { self?.drag(card, id, from: event) } }
   }
 
   private func focus(_ id: String) {
@@ -949,6 +964,40 @@ final class NotchShelfPage: NSView, NotchPage {
     case (_, .command) where event.charactersIgnoringModifiers?.lowercased() == "z": hub.undoQueueEdit()
     default: super.keyDown(with: event)
     }
+  }
+
+  /// The card follows the pointer along the tray and the others make room. Orbit's own tracking, not
+  /// a system drag, so nothing reaches a pasteboard and no drop card appears.
+  private func drag(_ card: ShelfItemCard, _ id: String, from event: NSEvent) {
+    let others = shown.filter { $0 != id }, last = min(400, shown.count) - 1
+    guard let window, last > 0, var place = shown.firstIndex(of: id) else { return }
+    dragging = true
+    row.addSubview(card, positioned: .above, relativeTo: nil)
+    let grab = row.convert(event.locationInWindow, from: nil).x - card.frame.minX
+    var at = event
+    NSEvent.startPeriodicEvents(afterDelay: 0.1, withPeriod: 0.03)
+    while let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]) {
+      if next.type == .leftMouseUp { break }
+      if next.type == .leftMouseDragged { at = next }
+      strip.contentView.autoscroll(with: at) // only past the tray's edges
+      let x = row.convert(at.locationInWindow, from: nil).x - grab
+      card.setFrameOrigin(NSPoint(x: min(max(Self.slot(0), x), Self.slot(last)), y: 14))
+      let now = min(max(0, Int(((card.frame.minX - Self.slot(0)) / 123).rounded())), last)
+      guard now != place else { continue }
+      place = now
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = OrbitMotion.reduceMotion ? 0 : 0.16
+        for (n, other) in others.enumerated() {
+          cards[other]?.animator().setFrameOrigin(NSPoint(x: Self.slot(n < place ? n : n + 1), y: 14))
+        }
+      }
+    }
+    NSEvent.stopPeriodicEvents()
+    dragging = false
+    focused = id
+    hub.placeInQueue([id], before: others.indices.contains(place) ? others[place] : nil)
+    refresh() // back in its slot, if nothing moved
+    focus(id)
   }
 
   /// One press picks, two paste, as a click on a clip does elsewhere in the notch.
@@ -997,7 +1046,13 @@ final class NotchShelfPage: NSView, NotchPage {
       if picked.count == 1, !queue { add("Paste", .right) { [weak self] in self?.paste?(ItemID(self?.picked.first ?? "")) } }
       if !picked.isEmpty { add("Deselect") { [weak self] in self?.picked = []; self?.rebuild() } }
     }
-    guard !queue else { return }
+    guard !queue else {
+      guard n > 1 else { return }
+      let hint = Study.label("Drag a clip to reorder, or use ⌥← and ⌥→ after a click. Delete removes it.", 12, 400, .study(0xABAAB3))
+      hint.frame = NSRect(x: 23, y: y + 44, width: bounds.width - 50, height: 17)
+      addSubview(hint)
+      return
+    }
     let hint = NSTextField(labelWithString: "")
     let text = NSMutableAttributedString(string: "Click", attributes: [.font: NSFont.study(12, 600), .foregroundColor: NSColor.study(0xDFDFE3), .kern: -0.16])
     text.append(NSAttributedString(string: " to select, ", attributes: [.font: NSFont.study(12), .foregroundColor: NSColor.study(0xABAAB3), .kern: -0.16]))
