@@ -2165,7 +2165,9 @@ public final class ClipStore: @unchecked Sendable {
 
   /// What to put on the pasteboard for `id`. Every plan carries the item-id marker and
   /// the original source app.
-  public func writePlan(for id: ItemID, mode: WriteMode) throws -> WritePlan {
+  /// `remember: false` reads a plan ahead of time: the pasteboard still holds an earlier item, so
+  /// capture must not take the marker there for this one. `recordOwnWrite` names it once written.
+  public func writePlan(for id: ItemID, mode: WriteMode, remember: Bool = true) throws -> WritePlan {
     if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
     let (sourceApp, reps): (String?, [StoredRepresentation]) = try db.read { db in
       guard let row = try Row.fetchOne(db, sql: "SELECT sourceApp FROM item WHERE id = ?", arguments: [id.rawValue])
@@ -2218,7 +2220,7 @@ public final class ClipStore: @unchecked Sendable {
       items[0][PasteboardTypes.source] = .data(Data(sourceApp.utf8))
     }
     // Capture recognises the marker without reading it, by remembering this item.
-    lock.withLock { lastWrittenItemID = id }
+    if remember { lock.withLock { lastWrittenItemID = id } }
     return WritePlan(items: items, itemID: id)
   }
 }
