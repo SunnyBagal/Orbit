@@ -54,8 +54,6 @@ struct ClipMarks: Equatable, Sendable {
     if marks.isEmpty { coversEverything = false }
   }
 
-  mutating func keep(_ ids: Set<ItemID>) { remove(index.subtracting(ids)) }
-
   /// The footer says "Deselect all" only when nothing in the view is left unchecked.
   func coversAll(of loaded: [ItemID], hasMore: Bool) -> Bool {
     !loaded.isEmpty && loaded.allSatisfy(index.contains) && (!hasMore || coversEverything)
@@ -351,6 +349,7 @@ extension LibraryViewModel {
   func toggleMark(_ item: ItemSummary) {
     guard containsItem(item.id), showsCurrentView else { return }
     markAllTask?.cancel()
+    if marks.isEmpty { selectionNotice = nil } // a fresh choice, not what was left of the old one
     selectItem(item)
     marks.toggle(ClipMark(id: item.id, form: ClipForm(item)))
   }
@@ -359,6 +358,7 @@ extension LibraryViewModel {
   func toggleMarkAll() {
     guard showsCurrentView else { return }
     markAllTask?.cancel()
+    selectionNotice = nil
     guard !allMarked else { marks.clear(); return }
     guard hasMorePages else {
       marks.checkAll(items.map { ClipMark(id: $0.id, form: ClipForm($0)) })
@@ -390,7 +390,7 @@ extension LibraryViewModel {
 
   /// Retention, a clear or another window can remove a checked clip without naming it.
   func dropMissingMarks() {
-    if tool == .shelves, let ids = workspaceIDs { marks.keep(Set(ids.map(ItemID.init))) }
+    if tool == .shelves, let ids = workspaceIDs { dropMarks(Set(marks.ids).subtracting(ids.map(ItemID.init)), from: "on this shelf") }
     guard !marks.isEmpty else { return }
     let ids = marks.ids, store = clips
     Task { [weak self] in
@@ -399,8 +399,31 @@ extension LibraryViewModel {
           do { _ = try store.summary(id); return false } catch ClipCoreError.unknownItem { return true } catch { return false }
         })
       }.value
-      if !missing.isEmpty { self?.marks.remove(missing) }
+      self?.dropMarks(missing, from: "in history")
     }
+  }
+
+  /// Unchecks clips the person did not uncheck, and holds the next action until that has been said.
+  func dropMarks(_ ids: Set<ItemID>, from place: String) {
+    let before = marks.count
+    marks.remove(ids)
+    let gone = before - marks.count
+    guard gone > 0 else { return }
+    holdActions("\(gone) selected \(gone == 1 ? "clip is" : "clips are") no longer \(place). Check the selection and try again.")
+  }
+
+  func holdActions(_ notice: String) {
+    selectionNotice = notice
+    // An undo on offer keeps its place. The next action says this instead.
+    if !canUndoDelete { showBanner(notice, revealURL: nil, isError: true) }
+  }
+
+  /// The selection shrank by itself since the last action or fresh choice: say so again and do nothing this once.
+  func refusesChangedSelection() -> Bool {
+    guard let notice = selectionNotice else { return false }
+    selectionNotice = nil
+    showBanner(notice, revealURL: nil, isError: true)
+    return true
   }
 
   /// Reads the checked clips back. Any that are gone are unchecked and said so, never skipped quietly.
@@ -414,6 +437,7 @@ extension LibraryViewModel {
     }
     let found = await Task.detached(priority: .userInitiated) { ClipBundle.present(wanted, in: store) }.value
     guard found.count == wanted.count else {
+      selectionNotice = nil // said here
       marks.remove(Set(wanted).subtracting(found.map(\.id)))
       let gone = wanted.count - found.count
       showBanner("\(gone) selected \(gone == 1 ? "clip is" : "clips are") no longer in history. Check the selection and try again.",
@@ -424,6 +448,7 @@ extension LibraryViewModel {
   }
 
   func copyPicked(onCopied: (@MainActor () -> Void)? = nil) {
+    if refusesChangedSelection() { return }
     if marks.isEmpty {
       if let item = selectedItem { copy(item, onCopied: onCopied) }
       return
@@ -466,6 +491,7 @@ extension LibraryViewModel {
   /// Saves every picked clip: one file for one clip or for texts, an archive for a mix.
   @discardableResult
   func savePicked(choosing: Bool = false) async -> URL? {
+    if refusesChangedSelection() { return nil }
     // Everything that decides where this goes is read now, from the clips that go there.
     let wanted = picked, kind = ClipSaveKind(wanted.map(\.form)), images = wanted.allSatisfy { $0.form == .image }
     let folder = saveFolder(images: images), privateRoot = settings.resolvedSecureTextExportDirectory
@@ -549,6 +575,7 @@ extension LibraryViewModel {
   func deletePickedByKey() { if keysReachFocus { deletePicked() } }
 
   func deletePicked() {
+    if refusesChangedSelection() { return }
     guard !marks.isEmpty else {
       if let item = selectedItem { delete(item) }
       return
@@ -561,6 +588,7 @@ extension LibraryViewModel {
   }
 
   func addPicked(to shelf: UUID) {
+    if refusesChangedSelection() { return }
     let ids = picked.map(\.id.rawValue), hub = OrbitWorkspace.shared
     guard !ids.isEmpty, let before = hub.data.shelves.first(where: { $0.id == shelf }) else { return }
     let new = ids.filter { !before.ids.contains($0) }.count
@@ -570,6 +598,7 @@ extension LibraryViewModel {
   }
 
   func removePickedFromShelf() {
+    if refusesChangedSelection() { return }
     let ids = Set(picked.map(\.id.rawValue)), hub = OrbitWorkspace.shared
     guard tool == .shelves, let shelf = hub.data.current?.id, !ids.isEmpty else { return }
     resetMarks()
