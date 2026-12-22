@@ -17,7 +17,7 @@ final class OrbitWorkspace {
   /// Only probes replace it, before anything uses it.
   static var shared = OrbitWorkspace()
   private let key = "OrbitWorkspace.v1"
-  private var defaults: UserDefaults?
+  private(set) var defaults: UserDefaults?
   private(set) var data = WorkspaceRecord()
   /// The notch section the person last opened. Hovering the closed notch opens it again.
   /// Only its name is saved, apart from the record, so an older Orbit never reads it.
@@ -49,6 +49,10 @@ final class OrbitWorkspace {
   private var consumed: [UUID: UUID] = [:]
   var agentCompleted: ((WatchSession) -> Void)?
   var onTelemetry: (() -> Void)?
+  /// Requests, usage and limits from the agents themselves. Nil until something can answer.
+  weak var live: AgentLiveSource?
+  /// The requests changed.
+  var onLive: (() -> Void)?
   /// Open couldn't show the agent itself.
   var onOpenFailed: ((PasteNotice) -> Void)?
   private var sources: [UUID: NSRunningApplication] = [:]
