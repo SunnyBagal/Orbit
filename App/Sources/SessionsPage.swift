@@ -61,7 +61,7 @@ extension WatchSession {
   var trouble: String? { signalUnavailable == true && finished == nil ? "Status file can’t be read" : nil }
 }
 
-/// An assistant's own badge: warm rays, a blue prompt, a violet spark, or a neutral tile.
+/// An agent's own logo. Without one, a drawn badge: warm rays, a blue prompt, a violet spark, or a neutral tile.
 final class AgentMark: NSView {
   let name: String
   init(_ name: String) { self.name = name; super.init(frame: .zero); wantsLayer = true; setAccessibilityElement(false) }
@@ -70,7 +70,8 @@ final class AgentMark: NSView {
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func draw(_ dirtyRect: NSRect) { Self.draw(name, in: bounds) }
 
-  static func draw(_ name: String, in rect: NSRect) {
+  static func draw(_ name: String, in rect: NSRect, light: Bool = false) {
+    if CompanyLogo.named(name)?.draw(in: rect, light: light) == true { return }
     let r = rect.width * 11 / 39, shape = NSBezierPath(roundedRect: rect, xRadius: r, yRadius: r)
     let kind = name.lowercased()
     let (colors, stops, glyph, filled): ([NSColor], [CGFloat], StudyIcon, Bool) =
@@ -573,7 +574,7 @@ final class SessionRow: NSButton {
       return ceil(s.width)
     }
     var x: CGFloat = 12
-    if let agent { AgentMark.draw(agent, in: NSRect(x: 12, y: mid - 19.5, width: 39, height: 39)); x = 61 }
+    if let agent { AgentMark.draw(agent, in: NSRect(x: 12, y: mid - 19.5, width: 39, height: 39), light: palette.isLight); x = 61 }
     else if let glyph {
       tint.withAlphaComponent(0.11).setFill()
       NSBezierPath(roundedRect: NSRect(x: 13, y: mid - 19, width: 40, height: 38), xRadius: 11, yRadius: 11).fill()
@@ -584,7 +585,7 @@ final class SessionRow: NSButton {
     let textW = w - x - rightW - 14, title = isChosen ? palette.accent : palette.ink
     _ = text(name, 14, 560, title, x: x, mid: note.isEmpty ? mid : mid - 9.5, width: textW)
     let inset: CGFloat = hostIcons == nil ? 0 : 18
-    hostIcons?.draw(bundle, fallback: .tiles, in: NSRect(x: x, y: mid + 3, width: 14, height: 14))
+    hostIcons?.draw(bundle, light: palette.isLight, fallback: .tiles, in: NSRect(x: x, y: mid + 3, width: 14, height: 14))
     _ = text(note, 12, 400, style == .presence ? palette.accent : palette.muted,
              x: x + inset, mid: mid + 10, width: textW - inset)
     func status(at y: CGFloat) {
@@ -623,7 +624,7 @@ private final class RecentLine: NSButton {
   override var isFlipped: Bool { true }
   override func draw(_ dirtyRect: NSRect) {
     let mid = bounds.midY
-    AgentMark.draw(agent, in: NSRect(x: 4, y: mid - 11.5, width: 23, height: 23))
+    AgentMark.draw(agent, in: NSRect(x: 4, y: mid - 11.5, width: 23, height: 23), light: palette.isLight)
     let label = NSAttributedString(string: text, attributes: [.font: NSFont.study(13), .foregroundColor: palette.ink, .kern: -0.16])
     label.draw(at: NSPoint(x: 37, y: (mid - label.size().height / 2).rounded()))
     let when = NSAttributedString(string: time, attributes: [.font: NSFont.study(11, tabular: true), .foregroundColor: palette.muted])
@@ -701,7 +702,7 @@ private final class SessionDetail: NSView {
     if agent {
       text("Session details", .study(14, 600), palette.ink, x: pad, mid: 28)
       status(28)
-      AgentMark.draw(s.agent ?? "", in: NSRect(x: pad, y: 59, width: 48, height: 48))
+      AgentMark.draw(s.agent ?? "", in: NSRect(x: pad, y: 59, width: 48, height: 48), light: palette.isLight)
       text(s.discovered?.project?.value ?? s.agent ?? "Agent", .study(19, 600), palette.ink, x: pad + 60, mid: 73, kern: -0.55)
       let subtitle = s.discovered?.project == nil ? s.app : [s.agent, s.app].compactMap { $0 }.joined(separator: " · ")
       text(subtitle, .study(12), palette.muted, x: pad + 60, mid: 97)
