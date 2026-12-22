@@ -213,9 +213,10 @@ struct AgentStore: Sendable {
     return Fact(value: date, source: source, at: date)
   }
 
-  /// Exact beats estimated, then the newer one wins. On a tie the old one stays.
+  /// Between two sources exact beats estimated, then the newer one wins. One source's newer answer always
+  /// replaces its older one. On a tie the old one stays.
   private static func better<Value>(_ old: Fact<Value>, _ new: Fact<Value>) -> Fact<Value> {
-    if old.estimated != new.estimated { return old.estimated ? new : old }
+    if old.estimated != new.estimated, old.estimated || old.source != new.source { return old.estimated ? new : old }
     return new.at > old.at ? new : old
   }
 
@@ -227,7 +228,7 @@ struct AgentStore: Sendable {
   /// The scan only knows that the agent runs, so any report beats it.
   private static func better(_ old: Fact<AgentSession.State>, _ new: Fact<AgentSession.State>) -> Fact<AgentSession.State> {
     if (old.source == .scan) != (new.source == .scan) { return old.source == .scan ? new : old }
-    if old.estimated != new.estimated { return old.estimated ? new : old }
+    if old.estimated != new.estimated, old.estimated || old.source != new.source { return old.estimated ? new : old }
     return new.at > old.at ? new : old
   }
 
