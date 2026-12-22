@@ -75,7 +75,8 @@ final class T3CodeLoopback: T3CodeDoor, @unchecked Sendable {
       queue.async {
         self.listener = listener
         listener.newConnectionHandler = { visit in
-          guard self.visits.count < 8 else { return visit.cancel() }
+          // Silent strangers can't keep the browser out.
+          if self.visits.count >= 8, let old = self.visits.first?.value { self.drop(old) }
           self.visits[ObjectIdentifier(visit)] = visit
           visit.start(queue: self.queue)
           self.read(visit, Data(), answer)
@@ -130,6 +131,8 @@ struct T3CodeSignIn: Sendable {
   enum Outcome: Equatable, Sendable {
     case done, notRunning, denied
     case tooMuch // more than Read only was picked, so Orbit gave it back
+    case tooMuchLeft // the same, but T3 didn't take it back, so it's still in T3's list
+    case needsUpdate // T3 has no such sign-in yet
     case timedOut, failed
   }
   enum Visit: Equatable, Sendable { case code(String), denied }

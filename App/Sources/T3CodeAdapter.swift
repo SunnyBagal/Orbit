@@ -19,7 +19,7 @@ actor T3CodeAdapter: AgentAdapter {
   struct Parts: Sendable {
     var folder = T3CodeServer.folder
     var process: T3CodeServer.Process = T3CodeServer.live
-    var web: any T3CodeTransport = T3CodeWeb()
+    var web: any T3CodeTransport = T3CodeWeb() // looks who holds the port before each request
     var tokens: any T3CodeTokens = T3CodeKeychain()
     var door: @Sendable () -> any T3CodeDoor = { T3CodeLoopback() }
     var now: @Sendable () -> Date = { Date() }
@@ -53,6 +53,7 @@ actor T3CodeAdapter: AgentAdapter {
   private var events = 0
   private var woke = false
   private var busy = false, signingIn = false, closed = false
+  private var visits: AsyncStream<T3CodeSignIn.Visit?>.Continuation? // open while Sunny is in the browser
   private var stale = true // the list must be read, whatever its time
   private var whole = false // the last list was complete
   private var listed = Date.distantPast, settled = Date.distantPast, connected = Date.distantPast
@@ -83,6 +84,12 @@ actor T3CodeAdapter: AgentAdapter {
     return outbox
   }
 
+  /// For Settings: how things stand now. Leaves what `changes()` has to tell for whoever asks for it.
+  func check() async -> Status {
+    await sync()
+    return status
+  }
+
   /// Opens exactly this thread in T3's desktop app. Never log it: it names the thread.
   func link(for key: NativeKey) -> URL? {
     guard let environment = lastEnvironment, let row = rows.values.first(where: { $0.key == key }) else { return nil }
@@ -95,6 +102,7 @@ actor T3CodeAdapter: AgentAdapter {
   /// Ends both streams. Nothing is asked or reported after it.
   func close() {
     closed = true
+    stopSignIn()
     disconnect()
     status = .notRunning
     outbox = []
@@ -114,13 +122,18 @@ actor T3CodeAdapter: AgentAdapter {
       let place = try await identify(found)
       let flow = T3CodeSignIn(origin: found.origin)
       let (visits, visit) = AsyncStream.makeStream(of: T3CodeSignIn.Visit?.self, bufferingPolicy: .bufferingOldest(1))
+      self.visits = visit
+      defer { self.visits = nil }
       let port = try await door.open { line in
         guard let end = flow.visit(line) else { return nil }
         visit.yield(end)
         return end == .denied ? "Orbit wasn't connected. You can close this page." : "Back to Orbit. You can close this page."
       }
       let back = "http://127.0.0.1:\(port)/callback"
-      let client = try JSONDecoder().decode(T3CodeSignIn.Client.self, from: await parts.web.read(flow.register(back), limit: 65_536))
+      let registered: Data
+      do { registered = try await parts.web.read(flow.register(back), limit: 65_536, from: found) }
+      catch T3CodeFailure.outdated { return .needsUpdate }
+      let client = try JSONDecoder().decode(T3CodeSignIn.Client.self, from: registered)
       guard let page = flow.page(client: client.client_id, back: back) else { return .failed }
       await show(page)
       let patience = parts.patience
@@ -135,15 +148,15 @@ actor T3CodeAdapter: AgentAdapter {
       let grant = try JSONDecoder().decode(T3CodeSignIn.Grant.self, from: await parts.web.read(flow.post("/oauth/mcp/token", [
         "grant_type": "authorization_code", "code": code, "redirect_uri": back, "client_id": client.client_id,
         "code_verifier": flow.verifier, "resource": found.origin + "/mcp"
-      ]), limit: 65_536))
+      ]), limit: 65_536, from: found))
       guard grant.usable else { return .failed }
       let new = T3CodeToken(value: grant.access_token, expires: parts.now().addingTimeInterval(min(grant.expires_in, 30 * 86_400)))
       guard grant.scope == T3CodeSignIn.scope, !closed else {
-        await revoke(new, at: flow)
-        return closed ? .failed : .tooMuch
+        let back = await revoke(new, at: flow, found)
+        return closed ? .failed : back ? .tooMuch : .tooMuchLeft
       }
       do { try parts.tokens.save(new, for: place) } catch {
-        await revoke(new, at: flow)
+        await revoke(new, at: flow, found)
         return .failed
       }
       disconnect()
@@ -155,11 +168,14 @@ actor T3CodeAdapter: AgentAdapter {
     } catch { return .failed }
   }
 
+  /// Ends the wait for the browser, and with it the listener.
+  func stopSignIn() { visits?.yield(nil) }
+
   /// Gives the sign-in back to T3 if it's running, then forgets it either way. False if the Keychain kept it.
   func signOut() async -> Bool {
     if case .running(let found) = T3CodeServer.find(in: parts.folder, process: parts.process),
        let place = try? await identify(found), let old = try? parts.tokens.read(place) {
-      await revoke(old, at: T3CodeSignIn(origin: found.origin))
+      await revoke(old, at: T3CodeSignIn(origin: found.origin), found)
     }
     disconnect()
     wasRefused = false
@@ -167,9 +183,11 @@ actor T3CodeAdapter: AgentAdapter {
     return (try? parts.tokens.remove(nil)) != nil
   }
 
-  private func revoke(_ old: T3CodeToken, at flow: T3CodeSignIn) async {
-    guard let request = try? flow.post("/oauth/mcp/revoke", ["token": old.value]) else { return }
-    _ = try? await parts.web.read(request, limit: 65_536)
+  /// False if T3 didn't get it, so it stays good there.
+  @discardableResult
+  private func revoke(_ old: T3CodeToken, at flow: T3CodeSignIn, _ found: T3CodeServer) async -> Bool {
+    guard let request = try? flow.post("/oauth/mcp/revoke", ["token": old.value]) else { return false }
+    return (try? await parts.web.read(request, limit: 65_536, from: found)) != nil
   }
 
   // MARK: The connection
@@ -177,7 +195,7 @@ actor T3CodeAdapter: AgentAdapter {
   /// The server's own ID, asked without the token, and only good if the same server still runs after it.
   private func identify(_ found: T3CodeServer) async throws -> String {
     // Whatever a server that isn't T3 answers, it says nothing about the sign-in.
-    guard let data = try? await parts.web.read(T3CodeWire.request(found.origin, "/.well-known/t3/environment"), limit: 65_536)
+    guard let data = try? await parts.web.read(T3CodeWire.request(found.origin, "/.well-known/t3/environment"), limit: 65_536, from: found)
     else { throw T3CodeFailure.unreachable }
     let place = try JSONDecoder().decode(T3CodeWire.Environment.self, from: data).environmentId
     guard (1...200).contains(place.utf8.count),
@@ -261,7 +279,7 @@ actor T3CodeAdapter: AgentAdapter {
 
   /// T3 must offer both events by stream, or it's too old.
   private func greet(_ found: T3CodeServer, _ token: T3CodeToken) async throws {
-    let data = try await parts.web.read(T3CodeWire.call(found.origin, token: token.value, method: "events/list"), limit: 1_048_576)
+    let data = try await parts.web.read(T3CodeWire.call(found.origin, token: token.value, method: "events/list"), limit: 1_048_576, from: found)
     let reply = try JSONDecoder().decode(T3CodeWire.Message<T3CodeWire.Events>.self, from: data)
     try T3CodeWire.check(reply.error)
     guard let kinds = reply.result?.events else { throw T3CodeFailure.unreachable }
@@ -321,7 +339,7 @@ actor T3CodeAdapter: AgentAdapter {
       do {
         let reply = try await web.open(T3CodeWire.call(found.origin, token: token.value, method: "events/stream", [
           "name": name, "cursor": NSNull(), "heartbeatMs": Int(T3CodeWire.heartbeat * 1_000)
-        ]), stream: true)
+        ]), stream: true, to: found)
         try T3CodeWire.check(reply.status)
         var lines = T3CodeWire.Lines()
         for try await part in reply.body {
@@ -435,7 +453,7 @@ actor T3CodeAdapter: AgentAdapter {
       if cursor > 0 { ask["cursor"] = cursor }
       let data = try await parts.web.read(T3CodeWire.call(found.origin, token: token.value, method: "tools/call", [
         "name": "t3_thread_list", "arguments": ask
-      ]), limit: 4_194_304)
+      ]), limit: 4_194_304, from: found)
       try same(mine)
       let reply = try JSONDecoder().decode(T3CodeWire.Message<T3CodeWire.Tool<T3CodeWire.Page>>.self, from: data)
       try T3CodeWire.check(reply.error)

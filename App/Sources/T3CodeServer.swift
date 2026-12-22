@@ -33,7 +33,21 @@ struct T3CodeServer: Equatable, Sendable {
           ["127.0.0.1", "localhost", "[::1]", "::1"].contains(host), parts.port == state.port,
           (1...65_535).contains(state.port), parts.user == nil, parts.password == nil,
           parts.path.isEmpty, parts.query == nil, parts.fragment == nil else { return .remote }
-    return .running(.init(process: id, origin: "http://\(host == "::1" ? "[::1]" : host):\(state.port)", started: started))
+    return .running(.init(process: id, origin: "http://\(literal(host, id, state.port).rawValue):\(state.port)", started: started))
+  }
+
+  /// Always an address, never the name localhost, which can lead to either of the two. T3 also writes
+  /// 127.0.0.1 when it listens on "::", so it's the one its process holds.
+  private static func literal(_ host: String, _ process: AgentProcess.ID, _ port: Int) -> T3CodeSocket.Host {
+    if host == "::1" || host == "[::1]" { return .six }
+    return !T3CodeSocket.holds(process, .four, port) && T3CodeSocket.holds(process, .six, port) ? .six : .four
+  }
+
+  /// Whether a request to this address, sent now, reaches T3's own process.
+  func answers(_ request: URLRequest) -> Bool {
+    guard let url = request.url, url.absoluteString.hasPrefix(origin + "/"), let port = url.port,
+          let host = [T3CodeSocket.Host.four, .six].first(where: { origin == "http://\($0.rawValue):\(port)" }) else { return false }
+    return T3CodeSocket.holds(process, host, port)
   }
 
   /// This user's process with that number, if it lives.
@@ -66,12 +80,26 @@ struct T3CodeReply: Sendable {
 /// Everything Orbit sends to T3 goes through here, so a probe can stand in for the server.
 protocol T3CodeTransport: Sendable {
   func open(_ request: URLRequest, stream: Bool) async throws -> T3CodeReply
+  /// The only way the adapter sends. The real one sends nothing unless `server` holds the port.
+  func open(_ request: URLRequest, stream: Bool, to server: T3CodeServer) async throws -> T3CodeReply
 }
 
 extension T3CodeTransport {
-  /// A whole reply, unless it's larger than `limit`.
+  /// For a stand-in, which has no port. `T3CodeWeb` has its own.
+  func open(_ request: URLRequest, stream: Bool, to server: T3CodeServer) async throws -> T3CodeReply {
+    try await open(request, stream: stream)
+  }
+
+  func read(_ request: URLRequest, limit: Int, from server: T3CodeServer) async throws -> Data {
+    try await read(open(request, stream: false, to: server), limit)
+  }
+
   func read(_ request: URLRequest, limit: Int) async throws -> Data {
-    let reply = try await open(request, stream: false)
+    try await read(open(request, stream: false), limit)
+  }
+
+  /// A whole reply, unless it's larger than `limit`.
+  private func read(_ reply: T3CodeReply, _ limit: Int) async throws -> Data {
     try T3CodeWire.check(reply.status)
     var data = Data()
     for try await part in reply.body {
@@ -84,37 +112,43 @@ extension T3CodeTransport {
 }
 
 /// Plain HTTP to this Mac: no proxy, cookies, cache or saved logins, and no redirects, which could
-/// carry the token elsewhere.
+/// carry the token elsewhere. Each request has a session, and so a connection, of its own: a kept one
+/// that broke would be opened again without a look at who holds the port now.
 final class T3CodeWeb: T3CodeTransport {
-  private let calls, streams: URLSession
+  private let protocols: [AnyClass]?
 
-  init(protocols: [AnyClass]? = nil) {
-    func session(quiet: TimeInterval, whole: TimeInterval) -> URLSession {
-      let setup = URLSessionConfiguration.ephemeral
-      setup.connectionProxyDictionary = [:]
-      setup.httpCookieStorage = nil
-      setup.urlCredentialStorage = nil
-      setup.urlCache = nil
-      setup.waitsForConnectivity = false
-      setup.timeoutIntervalForRequest = quiet
-      setup.timeoutIntervalForResource = whole
-      if let protocols { setup.protocolClasses = protocols }
-      return URLSession(configuration: setup)
-    }
-    calls = session(quiet: 10, whole: 20)
-    // Longer than two heartbeats, so only a dead stream runs out.
-    streams = session(quiet: T3CodeWire.heartbeat * 2 + 60, whole: 7 * 86_400)
+  init(protocols: [AnyClass]? = nil) { self.protocols = protocols }
+
+  private func session(quiet: TimeInterval, whole: TimeInterval) -> URLSession {
+    let setup = URLSessionConfiguration.ephemeral
+    setup.connectionProxyDictionary = [:]
+    setup.httpCookieStorage = nil
+    setup.urlCredentialStorage = nil
+    setup.urlCache = nil
+    setup.waitsForConnectivity = false
+    setup.timeoutIntervalForRequest = quiet
+    setup.timeoutIntervalForResource = whole
+    if let protocols { setup.protocolClasses = protocols }
+    return URLSession(configuration: setup)
   }
 
-  deinit {
-    calls.invalidateAndCancel()
-    streams.invalidateAndCancel()
+  func open(_ request: URLRequest, stream: Bool, to server: T3CodeServer) async throws -> T3CodeReply {
+    try await open(request, stream: stream) { server.answers(request) }
   }
 
   func open(_ request: URLRequest, stream: Bool) async throws -> T3CodeReply {
-    let task = (stream ? streams : calls).dataTask(with: request)
+    try await open(request, stream: stream) { true }
+  }
+
+  private func open(_ request: URLRequest, stream: Bool, if right: () -> Bool) async throws -> T3CodeReply {
+    // Longer than two heartbeats, so only a dead stream runs out.
+    let session = stream ? session(quiet: T3CodeWire.heartbeat * 2 + 60, whole: 7 * 86_400) : session(quiet: 10, whole: 20)
+    defer { session.finishTasksAndInvalidate() }
+    let task = session.dataTask(with: request)
     let exchange = Exchange()
     task.delegate = exchange
+    // Last, so that as little as possible comes between the look and the connection.
+    guard right() else { task.cancel(); throw T3CodeFailure.unreachable }
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { exchange.start(task, $0) }
     } onCancel: { task.cancel() }
