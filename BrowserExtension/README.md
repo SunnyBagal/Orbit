@@ -37,7 +37,9 @@ The extension sends one JSON object for each change, with exactly these four val
 
 There is no version number. A changed format gets a new helper name instead of `com.sunnybagal.orbit.chats`.
 
-## Rules for the Mac side (a later task)
+## Rules for the Mac side
+
+The code is in `App/Sources/`: `ChatMessage` (the format), `ChatChannel` (the private channel and the signature checks), `ChatHelper` (the helper's loop), `BrowserChats` (the app's list of open chats) and `ChatRegistration` (the file for each browser). The helper itself is `ChatHelper/main.swift`, built as `chats-helper` beside the app's own program. The socket is `~/Library/Application Support/com.sunnybagal.orbit.chats/app.sock`. The app's pages don't use any of this yet.
 
 **Connection**
 
@@ -78,6 +80,6 @@ One file for each browser, written when the person turns the feature on:
 | Ardia | `com.ardia.browser/Chromium/NativeMessagingHosts/` |
 | Brave | `Google/Chrome/NativeMessagingHosts/` (Brave looks in Chrome's folder) |
 
-The file is `com.sunnybagal.orbit.chats.json`. `try/setup.js` shows its contents; the app's version has the full path of the helper inside the app. Turning the feature off deletes only that file, and only if it still points to the app's own helper. The person removes the extension in the browser.
+The file is `com.sunnybagal.orbit.chats.json`. `try/setup.js` shows its contents; the app's version has the full path of the helper inside the app. Turning the feature off deletes only that file, and only if it still says exactly what the app wrote. The person removes the extension in the browser.
 
 A web store may give the extension another ID. Then that ID must be added to the file and to rule 7.
