@@ -20,10 +20,10 @@ enum AgentDashboardAppProbe {
     for invalid in [#"{"remaining":101}"#, #"{"input":-1}"#, #"{"rate":-5}"#,
                     #"{"plan":["a"],"completed":2}"#, #"{"context":0}"#] {
       let signal = try read(#"{"state":"Watching","details":\#(invalid)}"#)
-      precondition(signal == nil)
+      precondition(signal?.state == .running && signal?.details == nil)
     }
     let badWindow = try read(#"{"state":"Watching","details":{"periodStarted":104,"resets":102}}"#)
-    precondition(badWindow == nil)
+    precondition(badWindow?.state == .running && badWindow?.details == nil)
     let partial = try read(#"{"state":"Watching","details":{"input":120,"remaining":0}}"#)
     precondition(partial?.details?.tokens == nil && partial?.details?.remaining == 0)
     let oversized = try read(String(repeating: " ", count: 4097))

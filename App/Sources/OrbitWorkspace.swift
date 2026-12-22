@@ -438,8 +438,21 @@ struct WatchSignal: Decodable, Equatable {
           info.st_size <= 4096 else { return nil }
     guard let bytes = try? file.read(upToCount: 4097), bytes.count <= 4096,
           let signal = try? JSONDecoder().decode(Self.self, from: bytes),
-          (0...100).contains(signal.progress ?? 0), signal.details?.valid != false,
+          (0...100).contains(signal.progress ?? 0),
           [.running, .attention, .success, .failure, .stopped].contains(signal.state) else { return nil }
     return signal
+  }
+}
+
+extension WatchSignal {
+  private enum CodingKeys: CodingKey { case state, progress, details }
+
+  /// One bad label drops all of them, never the state they came with.
+  init(from decoder: any Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    state = try values.decode(WatchSession.State.self, forKey: .state)
+    progress = try values.decodeIfPresent(Int.self, forKey: .progress)
+    let labels = try? values.decodeIfPresent(AgentDetails.self, forKey: .details)
+    details = labels?.valid == true ? labels : nil
   }
 }
