@@ -261,6 +261,10 @@ actor HerdrAdapter: AgentAdapter, AgentJumping {
       said.state = .running
       said.at = state == .running ? agent.said?.at : now
     }
+    // A word that comes back, after Herdr was away or the agent was stopped, is newer than what was said meanwhile.
+    if let last = agent.said, let before = last.at, let at = said.at, said.state != last.state, at <= before {
+      said.at = before + 0.001
+    }
     guard always || said != agent.said else { return nil }
     agent.said = said
     pane.agent = agent
