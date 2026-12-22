@@ -37,7 +37,7 @@ final class AgentDashboardRest {
       reported = details != nil
       remaining = details?.remaining(at: now)
       // Only a timer someone started shows a clock. A detected agent may just be idle.
-      let progress = reported || hub.automatic[first.id] != nil ? "" :
+      let progress = reported || hub.detected[first.id] != nil ? "" :
         WorkspaceNotch.chipProgress(first, waiting: alone ? waiting : 0, at: now)
       timer = progress.isEmpty ? nil : progress
     }

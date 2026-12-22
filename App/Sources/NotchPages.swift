@@ -301,7 +301,7 @@ final class NotchHomePage: NSView, NotchPage {
       let session = shown()
       NotchInk.ring(session, in: NSRect(x: 0, y: 0, width: 63, height: 63))
       NotchInk.text(session?.app ?? "Nothing running", 14, 600, hot ? .study(0x78BDFF) : .white, x: 73, mid: 22, width: rect.width - 73)
-      let note = session.map { $0.percent != nil && $0.finished == nil || $0.state == .attention ? $0.shown : "\($0.shown) · \(WatchSession.clock($0.elapsed(at: Date())))" }
+      let note = session.map { $0.percent != nil && $0.finished == nil || $0.state == .attention ? $0.shown : "\($0.shown) · \(hub.clock($0))" }
       NotchInk.text(note ?? "Start a timer in the Library", 12, 400, NotchInk.quiet, x: 73, mid: 44, width: rect.width - 73)
     }) { [weak self] in self?.go?(.tool(.activity)) }
     ring.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: 63)
@@ -481,7 +481,7 @@ final class NotchSessionsPage: NSView, NotchPage {
   /// Background agents fill what the sessions leave of the four rows.
   private var groups: [AgentSnapshot.Presence] { agents ? Array(hub.agentPresence.prefix(max(0, 4 - shown.count))) : [] }
   /// A detected session needs a second line for its app and folder.
-  private func rowHeight(_ s: WatchSession) -> CGFloat { hub.automatic[s.id] == nil ? 33 : 40 }
+  private func rowHeight(_ s: WatchSession) -> CGFloat { hub.detected[s.id] == nil ? 33 : 40 }
 
   func height(for width: CGFloat) -> CGFloat {
     guard agents else {
@@ -495,7 +495,7 @@ final class NotchSessionsPage: NSView, NotchPage {
   private func fingerprint() -> [String] {
     shown.map { s in
       let found = AgentRowText(s, hub: hub)
-      return "\(s.id)/\(s.state)/\(s.signalUnavailable ?? false)/\(found?.title ?? "")/\(found?.source ?? "")/\(found?.host != nil)/\(hub.sourceTrouble(s.id) ?? "")"
+      return "\(s.id)/\(s.state)/\(s.signalUnavailable ?? false)/\(found?.title ?? "")/\(found?.source ?? "")/\(found?.open ?? "")/\(hub.word(s) ?? "")/\(hub.sourceTrouble(s.id) ?? "")"
     } + groups.map(\.label)
   }
   func refresh() { rebuild() }
@@ -506,7 +506,7 @@ final class NotchSessionsPage: NSView, NotchPage {
   }
   private func spoken(_ s: WatchSession) -> String {
     if let found = AgentRowText(s, hub: hub) {
-      return [found.title, found.source, found.state, WatchSession.clock(s.elapsed(at: Date()))].joined(separator: ", ")
+      return [found.title, found.source, found.state, hub.clock(s).spokenTime].joined(separator: ", ")
     }
     return [s.agent ?? "", s.app, s.shown, s.percent.map { "\($0)%" } ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
   }
@@ -568,13 +568,14 @@ final class NotchSessionsPage: NSView, NotchPage {
         let bundle = session.bundle, provider = session.agent ?? "", hosts = self.hosts
         hosts.request(bundle)
         var width = w
-        if found.host != nil {
-          let open = StudyButton("Open app", look: .notch, palette: .night) { [weak self] in self?.onReview?(id) }
+        if let title = found.open {
+          let open = StudyButton(title, look: .notch, palette: .night) { [weak self] in self?.onReview?(id) }
           open.fontSize = 12
           open.frame = NSRect(x: 25 + w - open.naturalWidth, y: top + 6, width: open.naturalWidth, height: 28)
           width -= open.naturalWidth + 10
           addSubview(open)
         }
+        let ink = hub.detected[id]?.state.value.ink ?? NotchInk.quiet
         let row = NotchHit(spoken(session), paint: { rect, hot in
           if hot { NSColor.white.withAlphaComponent(0.09).setFill(); NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9).fill() }
           AgentMark.draw(provider, in: NSRect(x: 0, y: rect.midY - 14.5, width: 29, height: 29))
@@ -582,9 +583,9 @@ final class NotchSessionsPage: NSView, NotchPage {
           NotchInk.text(found.title, 14, 600, .white, x: 39, mid: 11, width: text)
           hosts.draw(bundle, fallback: .tiles, in: NSRect(x: 39, y: 22, width: 14, height: 14))
           NotchInk.text(found.source, 12, 400, NotchInk.quiet, x: 57, mid: 29, width: text - 18)
-          NotchInk.text(found.state, 12, 500, found.state == "Running" ? NotchInk.mint : NotchInk.quiet,
+          NotchInk.text(found.state, 12, 500, ink,
                         x: rect.width - 74, mid: 11, width: 70, align: .right)
-          NotchInk.text(WatchSession.clock(current().elapsed(at: Date())), 12, 400, NotchInk.quiet,
+          NotchInk.text(hub.clock(current()), 12, 400, NotchInk.quiet,
                         x: rect.width - 74, mid: 29, width: 70, align: .right, tabular: true)
         }) { [weak self] in self?.onOpenLibrary?() }
         row.frame = NSRect(x: 25, y: top, width: width, height: rowHeight(session))
@@ -621,8 +622,8 @@ final class NotchSessionsPage: NSView, NotchPage {
       }
       if let found = AgentRowText(session, hub: hub) {
         // Orbit didn't start a detected agent, so it can't pause or stop it.
-        if found.host != nil {
-          let open = StudyButton("Open app", look: .notch, palette: .night) { [weak self] in self?.onReview?(id) }
+        if let title = found.open {
+          let open = StudyButton(title, look: .notch, palette: .night) { [weak self] in self?.onReview?(id) }
           open.padding = 14
           open.fontSize = 13
           add(open, open.naturalWidth, 32)
@@ -649,7 +650,7 @@ final class NotchSessionsPage: NSView, NotchPage {
         NotchInk.ring(s, in: NSRect(x: 0, y: 0, width: 63, height: 63))
         NotchInk.text(s.agent.map { "\(s.app) · \($0)" } ?? s.app, 14, 600, hot ? .study(0x78BDFF) : .white, x: 73, mid: 22, width: rect.width - 73)
         let trouble = s.state == .attention && s.trouble != nil ? " · Can’t read file" : ""
-        NotchInk.text("\(s.shown) · \(WatchSession.clock(s.elapsed(at: Date())))\(trouble)", 12, 400, s.state == .attention ? NotchInk.orange : NotchInk.quiet,
+        NotchInk.text("\(s.shown) · \(hub.clock(s))\(trouble)", 12, 400, s.state == .attention ? NotchInk.orange : NotchInk.quiet,
                       x: 73, mid: 44, width: rect.width - 73, tabular: true)
       }) { [weak self] in self?.onOpenLibrary?() }
       face.frame = NSRect(x: 25, y: y, width: right - 25, height: 63)

@@ -126,7 +126,7 @@ enum AgentNotchAppProbe {
     precondition(AgentDashboardRest.Chips(hub, now: now) == nil)
     compact.tick()
     full.tick()
-    precondition(rows(compact).count == 2 && rows(compact).allSatisfy { $0.contains(", Ended, 00:01:") } && titles(compact) == ["All sessions"])
+    precondition(rows(compact).count == 2 && rows(compact).allSatisfy { $0.contains(", Ended, about 00:01:") } && titles(compact) == ["All sessions"])
     precondition(sessions.folder.accessibilityLabel() == "Ended" && !sessions.folder.isHidden)
     precondition(sessions.rows.values.allSatisfy { $0.summary.contains(", Ended, ") && !$0.summary.contains("Completed") })
     precondition(titles(full).isEmpty)
