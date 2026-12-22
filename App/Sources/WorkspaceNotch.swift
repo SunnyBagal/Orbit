@@ -57,6 +57,7 @@ final class WorkspaceNotch {
       case .clipboard: "Clipboard"
       case .tool(.shelves): "Shelf"
       case .tool(.activity): "Watch"
+      case .tool(.queue): "Queue"
       case .tool(let tool): tool.title
       }
     }
@@ -66,6 +67,7 @@ final class WorkspaceNotch {
       case .clipboard: .clips
       case .tool(.shelves): .shelf
       case .tool(.activity): .watch
+      case .tool(.queue): .stack
       case .tool(let tool): tool.glyph
       }
     }
@@ -147,7 +149,7 @@ final class WorkspaceNotch {
     button.setAccessibilityValue(value)
   }
 
-  private static let pages: [Destination] = [.home, .clipboard, .tool(.calendar), .tool(.shelves), .tool(.agents), .tool(.activity)]
+  private static let pages: [Destination] = [.home, .clipboard, .tool(.calendar), .tool(.shelves), .tool(.queue), .tool(.agents), .tool(.activity)]
 
   func showRail(_ geometry: NotchGeometry) {
     rest.configure([])

@@ -828,15 +828,15 @@ final class NotchShelfPage: NSView, NotchPage {
     addSubview(tray)
     row.subviews.forEach { $0.removeFromSuperview() }
     if shown.isEmpty {
-      let canDrop = !queue && current != nil
+      let queue = self.queue, canDrop = !queue && current != nil
       let icon = NotchDrawing { rect in
         (StudyIcon.shelf).draw(in: CGRect(x: rect.midX - 13, y: 34, width: 26, height: 26), color: .white)
-        NotchInk.text(canDrop ? "Drop items here" : "No items", 14, 600, .white, x: 0, mid: 78, width: rect.width, align: .center)
-        NotchInk.text(canDrop ? "Add clips in the Library, or shake a file while you drag it." : "Add clips in the Library.", 12, 400, NotchInk.quiet, x: 0, mid: 100, width: rect.width, align: .center)
+        NotchInk.text(canDrop ? "Drop items here" : queue ? "Queue is empty" : "No items", 14, 600, .white, x: 0, mid: 78, width: rect.width, align: .center)
+        NotchInk.text(canDrop ? "Add clips in the Library, or shake a file while you drag it." : queue ? "Point at a clip in Clipboard or on a shelf, then press its queue button." : "Add clips in the Library.", 12, 400, NotchInk.quiet, x: 0, mid: 100, width: rect.width, align: .center)
       }
       icon.setAccessibilityElement(true)
       icon.setAccessibilityRole(.staticText)
-      icon.setAccessibilityLabel(canDrop ? "Empty shelf. Drop items here." : "No items")
+      icon.setAccessibilityLabel(canDrop ? "Empty shelf. Drop items here." : queue ? "Queue is empty. Add clips from Clipboard, a shelf or the Library." : "No items")
       icon.frame = tray.frame
       addSubview(icon)
       if !queue, let current {
