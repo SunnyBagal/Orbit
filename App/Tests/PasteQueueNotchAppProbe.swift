@@ -80,6 +80,8 @@ struct PasteQueueNotchAppProbe {
     try rows(store, hub, ids)
     try tiles(store, hub, ids[4])
     try await notchPage(store, hub, mode, ids)
+    try closedNotch(hub, mode, ids)
+    try menu()
     print("Pictures: \(pictures.lastPathComponent)")
   }
 
@@ -214,5 +216,58 @@ struct PasteQueueNotchAppProbe {
     try picture("notch-queue-on", notch.surface?.contentView)
     try press("Paste with ⌘V", in: page())
     try require(!mode.isOn && hub.data.queue == ids, "The switch didn't turn off")
+  }
+
+  // MARK: The closed notch and the menu bar
+
+  static func closedNotch(_ hub: OrbitWorkspace, _ mode: PasteQueueMode, _ ids: [String]) throws {
+    let notch = geometry.notchRect
+    func chips(_ sessions: [WatchSession], waiting: Int = 0) -> AgentDashboardRest.Chips? {
+      hub.update(activity: true) { $0.sessions = sessions }
+      return AgentDashboardRest.Chips(hub, now: Date(), waiting: waiting)
+    }
+    func draw(_ name: String, _ chips: AgentDashboardRest.Chips?) throws {
+      guard let chips else { throw Failure(description: "No badge: \(name)") }
+      let size = AgentDashboardRest.region(notch, chips: chips).size
+      let view = NotchDrawing { rect in chips.draw(rect) }
+      view.frame = NSRect(origin: .zero, size: size)
+      try picture(name, view)
+    }
+    let now = Date()
+    var agent = WatchSession(app: "Editor", bundle: "com.example.editor", agent: "Claude", started: now, resumed: now)
+    try require(chips([]) == nil, "A badge shows while the mode is off")
+    let plain = AgentDashboardRest.region(notch, chips: chips([agent]))
+    mode.turnOn()
+    let alone = chips([])
+    try require(alone?.spoken == "⌘V pastes the queue, 5 left", "Queue alone: \(alone?.spoken ?? "nothing")")
+    try require(AgentDashboardRest.region(notch, chips: alone).width == notch.width + 2 * WorkspaceNotch.chipWing, "The queue alone needs only the usual wings")
+    try draw("closed-queue-only", alone)
+    let both = chips([agent])
+    try require(both?.spoken.hasPrefix("⌘V pastes the queue, 5 left, ") == true && both?.spoken.contains("Claude") == true, "Beside an agent: \(both?.spoken ?? "nothing")")
+    let wide = AgentDashboardRest.region(notch, chips: both)
+    try require(wide.width == plain.width + 51 && wide.maxX == plain.maxX, "The queue's badge moved the others")
+    try draw("closed-queue-agent", both)
+    agent.state = .attention
+    let asking = chips([agent], waiting: 1)
+    try require(asking?.spoken.contains("1 needs attention") == true && asking?.spoken.contains("5 left") == true, "The queue hides a request")
+    try draw("closed-queue-attention", asking)
+    mode.turnOff()
+    try require(chips([]) == nil, "The badge outlived the mode")
+  }
+
+  static func menu() throws {
+    let indicator = StatusIndicator(statusItem: nil, onTryAgain: {})
+    let menu = NSMenu()
+    indicator.insertMenuItems(into: menu)
+    var stops = 0
+    indicator.stopQueue = { stops += 1 }
+    func shown() -> [NSMenuItem] { menu.items.filter { !$0.isHidden && !$0.isSeparatorItem } }
+    try require(shown().isEmpty, "The menu mentions the queue while the mode is off")
+    indicator.queueLeft = 3
+    try require(shown().map(\.title) == ["Stop Pasting Queue with ⌘V (3 Left)"] && indicator.toolTip.contains("3 left"), "The menu doesn't offer to stop")
+    menu.performActionForItem(at: menu.index(of: shown()[0]))
+    try require(stops == 1, "The menu's Stop did nothing")
+    indicator.queueLeft = 0
+    try require(shown().isEmpty && indicator.toolTip == "Orbit", "The menu kept the queue's line")
   }
 }
