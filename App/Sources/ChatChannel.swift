@@ -45,14 +45,14 @@ enum ChatChannel {
   }
 
   /// A new socket that is bound or connected to the path. It never waits and never raises SIGPIPE.
-  static func open(_ path: String, with join: (Int32, UnsafePointer<sockaddr>, socklen_t) -> Int32) -> Int32? {
+  static func open(_ path: String, type: Int32 = SOCK_STREAM, with join: (Int32, UnsafePointer<sockaddr>, socklen_t) -> Int32) -> Int32? {
     var address = sockaddr_un()
     let name = path.utf8CString
     guard name.count <= MemoryLayout.size(ofValue: address.sun_path) else { return nil }
     address.sun_family = sa_family_t(AF_UNIX)
     address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
     withUnsafeMutableBytes(of: &address.sun_path) { room in name.withUnsafeBytes { room.copyMemory(from: $0) } }
-    let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+    let fd = Darwin.socket(AF_UNIX, type, 0)
     guard fd >= 0 else { return nil }
     prepare(fd)
     let joined = withUnsafePointer(to: &address) {
