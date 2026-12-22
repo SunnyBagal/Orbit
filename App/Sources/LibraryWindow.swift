@@ -329,6 +329,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   var activeModel: LibraryViewModel? { model }
   /// Shows one shelf's clips, not the Collections grid (a floating shelf's Open).
   func openShelf(_ id: UUID) { viewController?.openShelf(id, focusing: nil) }
+  /// Calendar on the day chosen in the notch.
+  func openDay(_ day: Date) { viewController?.openDay(day) }
   /// The preview text scroll view (probes verify layout-loop guards).
   var previewTextScrollView: NSScrollView? { viewController?.previewTextScrollView }
   /// Current feed scroll frame (probes verify toast overlays cause zero layout shift).
@@ -4351,6 +4353,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let pinsQueue = PinsQueuePage()
   private let sessions = SessionsPage()
   private let calendarPage = CalendarPage(inNotch: false)
+  func openDay(_ day: Date) { calendarPage.selectedDate = day }
   private var browsingShelves = false
   private lazy var exportViewBtn: StudyButton = {
     let button = StudyButton("", glyph: .save, look: .square, palette: study) { [weak self] in self?.exportView() }

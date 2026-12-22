@@ -249,7 +249,8 @@ final class WorkspaceNotch {
     let menu = NSMenu()
     menu.addItem(BlockItem("Open in Library") { [weak self] in
       self?.close?()
-      if case .tool(let tool) = page { OrbitWorkspace.shared.open?(tool) } else { OrbitWorkspace.shared.openLibrary?() }
+      if page == .tool(.calendar), let self { OrbitWorkspace.shared.openCalendar?(selectedDate) }
+      else if case .tool(let tool) = page { OrbitWorkspace.shared.open?(tool) } else { OrbitWorkspace.shared.openLibrary?() }
     })
     return menu
   }
@@ -292,7 +293,11 @@ final class WorkspaceNotch {
         // A month with a sixth week needs one more row.
         if let geometry { fit(geometry, animated: true); railChanged?(railTarget) }
       }
-      page.calendar.onConnectInLibrary = { [weak self] in self?.close?(); hub.open?(.calendar) }
+      page.calendar.onConnectInLibrary = { [weak self] in
+        guard let self else { return }
+        close?()
+        hub.openCalendar?(selectedDate)
+      }
       return page
     case .tool(.shelves), .tool(.queue):
       let page = NotchShelfPage(store: store, queue: destination == .tool(.queue))
