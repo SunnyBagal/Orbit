@@ -226,7 +226,8 @@ final class OrbitWorkspace {
 
   @objc private func terminated(_ notification: Notification) {
     guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-    for (id, source) in sources where source == app { change(id, to: .ended) }
+    // The writer of a status file can outlive its host. Only the file or the person ends that watch.
+    for (id, source) in sources where source == app && statusURLs[id] == nil { change(id, to: .ended) }
   }
 }
 
