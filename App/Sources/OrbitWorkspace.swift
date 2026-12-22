@@ -381,6 +381,17 @@ final class OrbitWorkspace {
     return row
   }
 
+  /// What a report says about the agent behind a row. Nil leaves the row its own words.
+  func word(_ s: WatchSession) -> String? {
+    if let found = detected[s.id] { return found.word }
+    guard s.state == .running || isLent(s), let found = linked[s.id], found.ended == nil, found.state.value != .running else { return nil }
+    return found.word
+  }
+
+  /// Elapsed time, with "~" when it rests on an end that nobody saw.
+  func clock(_ s: WatchSession, at now: Date = Date()) -> String { about(s) + WatchSession.clock(s.elapsed(at: now)) }
+  func about(_ s: WatchSession) -> String { detected[s.id]?.ended?.estimated == true ? "~" : "" }
+
   func openHost(_ host: AgentHost) {
     guard let app = NSRunningApplication(processIdentifier: host.id.pid), app.bundleIdentifier == host.bundle,
           host.id.isCurrent, !app.isTerminated else { return }
