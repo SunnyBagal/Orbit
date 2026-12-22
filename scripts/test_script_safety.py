@@ -49,9 +49,9 @@ class ScriptSafetyTests(unittest.TestCase):
         # Review additions and removals explicitly. A rename must not shrink the denominator.
         reviewed = """
             AccessibilityAudit AccessibilityHint AccessibilityWelcome AgentClosedNotch AgentDashboard AgentDashboardHost
-            AgentDiscovery AgentLogin AgentNotch AgentStatusFile AppPresence BugSweepRegression CalendarAccess
-            CalendarDay CaptureSkipNotice CaptureWaitDestination CheckedMenuFeedback ClassicLibrary ClipActions ClipOriginRefresh
-            CompactRowBuffer
+            AgentDiscovery AgentLogin AgentLostLookup AgentNotch AgentStatusFile AppPresence BugSweepRegression CalendarAccess
+            CalendarDay CalendarTimeZone CaptureSkipNotice CaptureWaitDestination CheckedMenuFeedback ClassicLibrary ClipActions ClipOriginRefresh
+            ClipOriginLateRead CompactRowBuffer
             ContrastAudit DeleteLastHourMenu
             DeletePaths DeletedRow DirectPasteSettings DocumentIcon DropHoverIcon DropToNotch EarlyReturn EmptyStatesAndLeaks
             FeedRowActionLabels FrostedSettingsHeaderPlate FrostedTheme HistoryOrdering HistoryUnavailable
@@ -62,7 +62,7 @@ class ScriptSafetyTests(unittest.TestCase):
             NotchShell PanelBackground PanelMotion PasteDestination Pins Preview PreviewPerf PreviewReuse PreviewSelection
             QuitClearScope QuitConfirmedDeletion QuitDropShutdown QuitFailureNotice QuitLateUserDeletion
             QuitOrderedDeletion QuitRepairedClearNotice SaveFailure SealedPoll Search Settings
-            SettingsSegmentedKeyboard SettingsToolbar StudyLibrary WatchSignal Workspace WorkspaceNavigation
+            SettingsSegmentedKeyboard SettingsToolbar StudyLibrary WatchAppQuit WatchChannelLabel WatchSignal Workspace WorkspaceNavigation
             WorkspaceRecord ZoomableImage ZoomableImageResolution
         """.split()
         expected = sorted(name + "AppProbe" for name in reviewed)
