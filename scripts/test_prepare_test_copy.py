@@ -145,6 +145,23 @@ class PrepareTests(unittest.TestCase):
         self.assertTrue(app.is_dir())
         self.assertTrue((self.folder / "old-2" / copy.UNFINISHED).is_dir())
 
+    def test_an_app_with_a_link_inside_is_refused_before_anything_changes(self):
+        real = self.source / "Contents"
+        before = (real / "Info.plist").read_bytes()
+        whole = self.root / "Linked.app"
+        whole.mkdir()
+        (whole / "Contents").symlink_to(real)
+        deep = self.source / "Contents/Resources/deep"
+        deep.mkdir(parents=True)
+        (deep / "link").symlink_to("/nowhere")
+        for source in (whole, self.source):
+            with self.subTest(source=source.name), self.assertRaisesRegex(copy.Refused, "link"):
+                self.running = [1, 1]
+                copy.prepare(source, self.folder, run=self.run_fake, stamp="1")
+        self.assertEqual(self.calls, [])
+        self.assertFalse(self.folder.exists())
+        self.assertEqual((real / "Info.plist").read_bytes(), before)
+
     def test_without_the_owner_flag_nothing_starts(self):
         error = io.StringIO()
         with contextlib.redirect_stderr(error):
