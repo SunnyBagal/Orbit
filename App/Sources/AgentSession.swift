@@ -73,7 +73,11 @@ protocol AgentJumping: Sendable {
 extension AgentSession {
   /// The app the row names: the one that reports the session, or else the one the scan found around it.
   var app: (name: String, bundle: String)? {
-    reporter == .herdr ? (name: "Herdr", bundle: "dev.herdr.app") : host.map { (name: $0.name, bundle: $0.bundle) }
+    switch reporter {
+    case .herdr: (name: "Herdr", bundle: "dev.herdr.app")
+    case .t3code: (name: "T3 Code", bundle: "com.t3tools.t3code")
+    default: host.map { (name: $0.name, bundle: $0.bundle) }
+    }
   }
 
   /// Its state in the words of every page. Running says only that nobody reports more.
