@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Live acceptance runner for the signed Release app in /Applications.
+# Off for now: the runner refuses before it does anything, until it is moved to the test copy.
 # Run only after review, with Accessibility and Automation already granted.
 # Leave the keyboard, mouse and clipboard alone while the runner owns scratch windows.
 # Usage: scripts/paste-trials.sh --owner-run [normal trials per app] (default 17)
@@ -17,7 +18,7 @@ if [ "$#" -gt 1 ] || [[ ! "${1:-17}" =~ ^[1-9][0-9]{0,3}$ ]]; then
 fi
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-echo "Drives installed Orbit, replaces the clipboard with synthetic data and opens, focuses and closes scratch TextEdit, Safari and Terminal windows." >&2
+echo "Building the runner. If it starts, it replaces the clipboard with synthetic data and opens, focuses and closes scratch TextEdit, Safari and Terminal windows." >&2
 WORK="$(python3 -IB "$HERE/orbit_work.py" paste-trials)"
 [[ "$WORK" == "$HOME/Projects/orbit-work/builds/paste-trials-"* && -d "$WORK/tmp" \
    && "$(cd -P "$WORK/tmp" && pwd -P)" == "$WORK/tmp" ]] || exit 1
