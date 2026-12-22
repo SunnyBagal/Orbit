@@ -27,7 +27,11 @@ struct AgentStore: Sendable {
             !snapshot.sessions.contains(where: { $0.id == process && $0.agent == row.provider }) else { continue }
       let exit = snapshot.ended[process]
       // Never placed, not seen to exit and known to nobody else: most likely a nested agent, now found under its parent.
-      if exit == nil, row.reporter == nil, unplaced.contains(row.id) { remove([row.id]); continue }
+      if exit == nil, unplaced.contains(row.id) {
+        // A source that names it says when it ends, so only its own row leaves the scan.
+        if row.reporter == nil { remove([row.id]) } else { scanned.remove(row.id); unplaced.remove(row.id) }
+        continue
+      }
       end(row.id, Fact(value: exit ?? now, source: .scan, at: exit ?? now, estimated: exit == nil))
     }
     for found in snapshot.sessions {
@@ -40,11 +44,14 @@ struct AgentStore: Sendable {
         rows = [start(AgentSession(id: UUID(), provider: found.agent, process: found.id,
                                    state: Fact(value: .running, source: .scan, at: now),
                                    started: Self.birth(found.id, .scan)))]
-        if found.unplaced { unplaced.insert(sessions[rows[0]].id) }
       }
       for i in rows {
+        if !found.unplaced {
+          unplaced.remove(sessions[i].id)
+        } else if !scanned.contains(sessions[i].id) {
+          unplaced.insert(sessions[i].id)
+        }
         scanned.insert(sessions[i].id)
-        if !found.unplaced { unplaced.remove(sessions[i].id) }
         sessions[i].host = found.host
         sessions[i].state = Self.better(sessions[i].state, Fact(value: .running, source: .scan, at: now))
         sessions[i].started = Self.better(sessions[i].started, Self.birth(found.id, .scan))
