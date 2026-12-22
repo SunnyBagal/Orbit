@@ -343,6 +343,8 @@ extension LibraryViewModel {
   var picked: [ClipMark] {
     marks.isEmpty ? selectedItem.map { [ClipMark(id: $0.id, form: ClipForm($0))] } ?? [] : marks.marks
   }
+  /// Select all can check more clips than Copy, Save and Delete take at once.
+  var overLimit: Bool { marks.count > ClipBundle.limit }
   var allMarked: Bool { marks.coversAll(of: items.map(\.id), hasMore: hasMorePages) }
 
   /// A checkbox toggles one clip and focuses it. Other checks stay.
