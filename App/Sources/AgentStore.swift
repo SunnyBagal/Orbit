@@ -103,6 +103,7 @@ struct AgentStore: Sendable {
       named[id] = max(named[id] ?? time, time)
     }
     if sessions[row].process == nil { sessions[row].process = process }
+    if sessions[row].reporter == nil { sessions[row].reporter = source }
     merge(report, into: row)
     if let ended = report.end { end(id, ended) }
   }
@@ -153,6 +154,7 @@ struct AgentStore: Sendable {
     let id = sessions[target].id, other = sessions[i]
     merge(AgentReport(provider: other.provider, state: other.state, started: other.started, turnStarted: other.turnStarted,
                       project: other.project, model: other.model, version: other.version, children: other.children), into: target)
+    if sessions[target].reporter == nil { sessions[target].reporter = other.reporter }
     sessions.remove(at: i)
     named[id] = named[other.id]
     forget(other.id)
@@ -215,7 +217,7 @@ struct AgentStore: Sendable {
 
   private static func looksSame(_ a: AgentSession, _ b: AgentSession) -> Bool {
     func same<Value>(_ a: Fact<Value>?, _ b: Fact<Value>?) -> Bool { a?.value == b?.value && a?.estimated == b?.estimated }
-    return a.key == b.key && a.process == b.process && a.host == b.host && a.terminal == b.terminal &&
+    return a.key == b.key && a.process == b.process && a.host == b.host && a.reporter == b.reporter && a.terminal == b.terminal &&
       same(a.state, b.state) && same(a.started, b.started) && same(a.turnStarted, b.turnStarted) &&
       same(a.project, b.project) && same(a.model, b.model) && same(a.version, b.version) && same(a.children, b.children)
   }
