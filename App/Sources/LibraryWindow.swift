@@ -904,6 +904,8 @@ final class LibraryViewModel {
     }
   }
   var nextCursor: PageCursor?
+  /// The rows just loaded refresh the same view; the feed keeps its place once, then clears this.
+  var keepsPlace = false
   /// Rows the last `loadMore` added; the feed staggers them in once, then clears this.
   var appendedByLoadMore: Set<ItemID> = []
   var stats: LibraryStats?
@@ -1326,8 +1328,9 @@ final class LibraryViewModel {
     }
     let filter = LibraryFilter(scope: scope, query: query)
     let store = self.store
-    // libraryPage clamps to 200 rows; beyond that the reload keeps the first 200.
-    let limit = keepingLoadedCount ? min(max(50, items.count), 200) : 50
+    // A refresh reads back the rows that were loaded, so the selected clip and the scroll position stay.
+    let refreshes = keepingLoadedCount && showsCurrentView
+    let limit = refreshes ? max(50, items.count) : 50, keep = refreshes ? selectedID : nil
     // Start SQLite work immediately off-main without waiting for a MainActor task hop.
     if let ids = workspaceIDs {
       if tool == .shelves, shownShelf != OrbitWorkspace.shared.data.current?.id {
@@ -1335,17 +1338,17 @@ final class LibraryViewModel {
         resetMarks()
         selectedID = nil
       }
-      fetchWorkspace(ids, offset: 0, limit: limit, key: viewKey)
+      fetchWorkspace(ids, offset: 0, limit: limit, key: viewKey, keeping: keep, refreshes: refreshes)
       return
     }
     if clipOrder != .recent {
-      fetchOrdered(filter, limit: limit, key: key)
+      fetchOrdered(filter, limit: limit, key: key, keeping: keep, refreshes: refreshes)
       return
     }
     orderedIDs = nil
     let fetchTask: Task<LibraryPage?, Never>? = prefetch == nil
       ? Task.detached(priority: .userInitiated) {
-          try? store.libraryPage(filter: filter, after: nil, limit: limit)
+          try? Self.firstRows(filter, in: store, limit: limit, keeping: keep)
         }
       : nil
     pageTask = Task { [weak self] in
@@ -1366,6 +1369,7 @@ final class LibraryViewModel {
       if let loaded {
         items = loaded.items
         loadedKey = key
+        keepsPlace = refreshes
         nextCursor = loaded.next
         resolveApps(for: loaded.items.compactMap(\.sourceApp))
         if let selectedID, !containsItem(selectedID) {
@@ -1389,29 +1393,46 @@ final class LibraryViewModel {
     }
   }
 
+  /// How far past the rows already loaded a refresh looks for the selected clip, which newer copies push down.
+  private nonisolated static let refreshSlack = 200
+
+  /// The first `limit` rows, in store pages. Reads no more of the history than that and the slack.
+  private nonisolated static func firstRows(_ filter: LibraryFilter, in store: ClipStore, limit: Int, keeping id: ItemID?) throws -> LibraryPage {
+    var page = try store.libraryPage(filter: filter, after: nil, limit: limit)
+    var rows = page.items
+    while let next = page.next,
+          rows.count < limit || (rows.count < limit + refreshSlack && id.map { id in !rows.contains { $0.id == id } } == true) {
+      try Task.checkCancellation()
+      page = try store.libraryPage(filter: filter, after: next, limit: max(50, limit - rows.count))
+      rows += page.items
+    }
+    return LibraryPage(items: rows, next: page.next)
+  }
+
   /// Sorts the whole filtered history once, off the main thread, then pages through it.
-  private func fetchOrdered(_ filter: LibraryFilter, limit: Int, key: ViewKey) {
+  private func fetchOrdered(_ filter: LibraryFilter, limit: Int, key: ViewKey, keeping keep: ItemID?, refreshes: Bool) {
     let store = self.store, order = clipOrder, names = appInfos.mapValues(\.name)
     let work = Task.detached(priority: .userInitiated) { try? ClipOrder.index(filter, in: store).ordered(by: order, names: names).map(\.id.rawValue) }
     pageTask = Task { [weak self] in
       let ids = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
       guard !Task.isCancelled, let self else { return }
       orderedIDs = ids ?? []
-      fetchWorkspace(orderedIDs ?? [], offset: 0, limit: limit, key: key)
+      fetchWorkspace(orderedIDs ?? [], offset: 0, limit: limit, key: key, keeping: keep, refreshes: refreshes)
     }
   }
 
-  private func fetchWorkspace(_ ids: [String], offset: Int, limit: Int, key: ViewKey? = nil) {
+  private func fetchWorkspace(_ ids: [String], offset: Int, limit: Int, key: ViewKey? = nil, keeping keep: ItemID? = nil, refreshes: Bool = false) {
     // An ordered index is already filtered by the store's own search.
     let search = workspaceIDs == nil ? "" : query.trimmingCharacters(in: .whitespacesAndNewlines)
     let store = self.store, form = tool == .shelves ? shelfForm : nil
     let queued = tool == .queue
     let fetch = Task.detached(priority: .userInitiated) {
       var page: [ItemSummary] = []
-      var index = offset
-      while index < ids.count && page.count < limit && !Task.isCancelled {
+      var index = offset, missing = keep != nil
+      while index < ids.count && page.count < limit + (missing ? Self.refreshSlack : 0) && !Task.isCancelled {
         defer { index += 1 }
         guard let item = try? store.summary(ItemID(ids[index])) else { continue }
+        if item.id == keep { missing = false }
         guard form == nil || ClipForm(item) == form else { continue }
         if search.isEmpty || item.title.localizedCaseInsensitiveContains(search) { page.append(item) }
       }
@@ -1426,7 +1447,7 @@ final class LibraryViewModel {
       nextCursor = nil
       if offset == 0 { queueHead = head }
       workspaceOffset = index < ids.count ? index : nil
-      if let key { loadedKey = key }
+      if let key { loadedKey = key; keepsPlace = refreshes }
       if offset == 0 { items = page } else { items.append(contentsOf: page) }
       resolveApps(for: page.compactMap(\.sourceApp))
       onChange?(.feed)
@@ -5952,6 +5973,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     if isEmpty { syncFeedEmptyState() }
     let restingBeforeReload = restingHoverItemID()
+    let place = model.keepsPlace ? feedPlace() : []
+    model.keepsPlace = false
 
     if !forceReload && !oldRows.isEmpty && !rows.isEmpty && !showEmpty && feedTable.numberOfRows == oldRows.count {
       // Reuse existing visible FeedClipCellView instances in place rather than tearing down
@@ -6013,11 +6036,29 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       markFeedRowsSeen()
       hoveredRowIndex = nil
     }
+    restoreFeedPlace(place)
     isRefreshingHoverAfterReload = true
     hoverRestingItemAtReload = restingBeforeReload
     feedTable.refreshHover(atWindowPoint: pointerInWindow())
     hoverRestingItemAtReload = nil
     isRefreshingHoverAfterReload = false
+  }
+
+  /// The clips in view and how far each is from the top edge. Empty at the top, where new clips should appear.
+  private func feedPlace() -> [(id: ItemID, y: CGFloat)] {
+    let top = feedTable.visibleRect.minY
+    guard top > 1 else { return [] }
+    return feedVisibleItems().map { ($0.id, feedTable.rect(ofRow: $0.row).minY - top) }
+  }
+
+  /// Puts the first of those clips that is still listed back where it was.
+  private func restoreFeedPlace(_ place: [(id: ItemID, y: CGFloat)]) {
+    guard let kept = place.first(where: { model.containsItem($0.id) }), let row = probeRow(of: kept.id) else { return }
+    let moved = feedTable.rect(ofRow: row).minY - feedTable.visibleRect.minY - kept.y
+    guard abs(moved) > 0.5 else { return }
+    let clip = feedScroll.contentView
+    clip.scroll(to: clip.constrainBoundsRect(clip.bounds.offsetBy(dx: 0, dy: moved)).origin)
+    feedScroll.reflectScrolledClipView(clip)
   }
 
   // MARK: Feed stagger
