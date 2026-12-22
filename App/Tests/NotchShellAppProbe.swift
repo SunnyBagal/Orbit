@@ -179,7 +179,7 @@ enum NotchShellAppProbe {
     panel.orderFrontRegardless()
     defer { panel.orderOut(nil) }
     func order() -> [Int] {
-      (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? [])
+      (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
         .compactMap { $0[kCGWindowNumber as String] as? Int }
         .filter { $0 == window.windowNumber || $0 == panel.windowNumber }
     }
@@ -192,6 +192,9 @@ enum NotchShellAppProbe {
                 "Content must sit one level above the shell")
     try require(window.level.rawValue < NSWindow.Level.normal.rawValue, "The guard did not lower the shell")
     try require(panel.level.rawValue < NSWindow.Level.normal.rawValue, "The guard did not lower the panel")
+    // The list can leave a window out for a moment. Wait for both to appear, never for the right order.
+    let listed = ContinuousClock.now + .seconds(3)
+    while order().count < 2, ContinuousClock.now < listed { try await Task.sleep(for: .milliseconds(20)) }
     try require(panel.level > window.level && order() == [panel.windowNumber, window.windowNumber],
                 "Raising the shell covered the panels")
     let open = NotchOutline.open(geometry).offsetBy(dx: -window.frame.minX, dy: -window.frame.minY).path
