@@ -6,12 +6,13 @@ The Library opens in the Classic design unless you have picked another one. The 
 
 Clipboard is the first section. All, Text, Images and Pinned sit above the list, with the sort order beside them. Categories and Apps are filters in the sidebar; press one again to clear it.
 
-Every clip has a checkbox. Check several and the buttons under the preview act on all of them.
+Every clip has a checkbox. Check several and Copy, Save and Add to shelf act on all of them. Pin and the queue button work on one clip, so they are unavailable while other clips are checked.
 
 - **Copy** takes one clip of any kind, or any number of texts joined in the order you checked them. It is unavailable for several pictures or when a file is among them.
 - **Save** writes one picture, one text file, a copy of one file, or a ZIP for a mixture. Pictures go to your images folder. Anything that includes text or a file goes to the private folder, readable only by you.
-- **Select all** includes clips that have not been loaded yet. Searching, filtering or changing section clears the checks. Clicking a row clears them and shows that clip.
+- **Select all** includes clips that have not been loaded yet. Copy, Save and Delete take up to 5,000 clips at a time; past that they are unavailable and the count says so. Searching, filtering or changing section clears the checks. Clicking a row clears them and shows that clip.
 - If a checked clip has been removed from history, Orbit unchecks it, says so, and does nothing else until you try again.
+- When something new is copied, the list keeps the clip you are on and your place in it. **Show in Clipboard** looks through the 5,000 newest clips, and says so when a clip is further back.
 
 Space opens Quick Look. Shift-Space checks the clip you are on, the arrow keys keep your checks, and Command-A checks everything in the view. Control-Return opens the same menu as a right-click, with Copy as Plain Text, Save As and Pin.
 
