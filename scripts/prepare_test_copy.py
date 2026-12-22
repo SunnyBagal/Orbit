@@ -18,6 +18,8 @@ from pathlib import Path
 BUNDLE_ID = "com.sunnybagal.orbit.testcopy"
 CLIP_SOURCE = "com.sunnybagal.orbit.testcopy.clips"
 APP_NAME = "Orbit Test Copy.app"
+# While it's being built. No ending at all: macOS opens "Name.anything" with an app inside, but takes this for a folder.
+UNFINISHED = "Orbit Test Copy unfinished"
 FOLDER = "Projects/orbit-work/test-copy"
 REAL_ID = "com.sunnybagal.orbit"
 
@@ -54,6 +56,7 @@ def identity(run, app):
 
 
 def prepare(source, folder, run=subprocess.run, stamp=None):
+    """The app gets its real name last. Stopped at any step, no half-made copy is left that could be opened."""
     if orbit_runs(run):
         raise Refused("Orbit is running. Quit it from its menu first; nothing was changed")
     info = plistlib.loads((source / "Contents/Info.plist").read_bytes())
@@ -65,27 +68,28 @@ def prepare(source, folder, run=subprocess.run, stamp=None):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     if folder.resolve() != folder:
         raise Refused("the test copy's folder is a link")
-    app, home = folder / APP_NAME, folder / "home"
+    app, building, home = folder / APP_NAME, folder / UNFINISHED, folder / "home"
     old = folder / f"old-{stamp or time.strftime('%Y%m%d-%H%M%S')}"
-    for item in (app, home):
+    for item in (app, building, home):
         if os.path.lexists(item):
             old.mkdir(mode=0o700, exist_ok=True)
             item.rename(old / item.name)
     home.mkdir(mode=0o700)
     (home / "Library/Application Support").mkdir(mode=0o700, parents=True)
 
-    output(run, "/usr/bin/ditto", source, app)
+    output(run, "/usr/bin/defaults", "write", BUNDLE_ID, "OrbitSettings", "-data",
+           plistlib.dumps(settings(), fmt=plistlib.FMT_BINARY).hex())
+    output(run, "/usr/bin/ditto", source, building)
     # LaunchServices gives the app this environment on every launch, a double click included.
     info.update(CFBundleIdentifier=BUNDLE_ID, CFBundleName="Orbit Test Copy", CFBundleDisplayName="Orbit Test Copy",
                 LSEnvironment={"CFFIXED_USER_HOME": str(home)})
-    (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    (building / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
     output(run, "/usr/bin/codesign", "--force", "--options", "runtime", "--preserve-metadata=entitlements",
-           "--sign", signer, app)
-    output(run, "/usr/bin/codesign", "--verify", "--strict", app)
-    output(run, "/usr/bin/defaults", "write", BUNDLE_ID, "OrbitSettings", "-data",
-           plistlib.dumps(settings(), fmt=plistlib.FMT_BINARY).hex())
+           "--sign", signer, building)
+    output(run, "/usr/bin/codesign", "--verify", "--strict", building)
     if orbit_runs(run):
         raise Refused("Orbit was opened meanwhile. Quit it and start again")
+    building.rename(app)
     output(run, "/usr/bin/open", "-g", app)
     return app
 
