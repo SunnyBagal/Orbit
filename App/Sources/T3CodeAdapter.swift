@@ -53,6 +53,7 @@ actor T3CodeAdapter: AgentAdapter {
   private var answered: [String] = [] // the last questions answered, in case the two streams cross
   private var events = 0
   private var woke = false
+  private var swept = false // a sweep asks this one, so it keeps its connection until it's closed
   private var busy = false, signingIn = false, closed = false
   private var visits: AsyncStream<T3CodeSignIn.Visit?>.Continuation? // open while Sunny is in the browser
   private var stale = true // the list must be read, whatever its time
@@ -72,6 +73,7 @@ actor T3CodeAdapter: AgentAdapter {
   // MARK: What Orbit asks
 
   func snapshot() async -> [AgentReport]? {
+    swept = true
     stale = true
     whole = false
     await sync()
@@ -80,6 +82,7 @@ actor T3CodeAdapter: AgentAdapter {
   }
 
   func changes() async -> [AgentReport] {
+    swept = true
     // Before anything is read, so an event that comes meanwhile wakes Orbit again and isn't missed.
     woke = false
     // An event already says what changed, so it needs no request.
@@ -93,6 +96,17 @@ actor T3CodeAdapter: AgentAdapter {
     await sync()
     passOn()
     return status
+  }
+
+  /// After a look while agents are off. Keeps the status and nothing else: what it found would be old
+  /// by the first sweep. While another look still runs, that one hangs up.
+  func hangUp() {
+    guard !swept, !busy, !closed else { return }
+    disconnect()
+    rows = [:]
+    outbox = []
+    doubt = nil
+    settled = .distantPast
   }
 
   /// Opens exactly this thread in T3's desktop app. Never log it: it names the thread.
