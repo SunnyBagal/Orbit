@@ -270,6 +270,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private var isRecheckingBadges = false
   /// The app the person came from, while Open in notch hands focus back to it.
   private var handoff: NSRunningApplication?
+  /// A Return waiting for that app. Any later paste replaces it.
+  private var earlyReturn: Task<Void, Never>?
   var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
   private lazy var hover = HoverInteraction(pointerLocation: pointerLocation) { [weak self] in self?.dismissWorkspace() }
   private var hoverWindows: [OrbitPanel] = []
@@ -1066,6 +1068,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
   private func deliver(_ first: String, mode: WriteMode, store: ClipStore, destination: Paster.Destination?) {
     let hub = OrbitWorkspace.shared, paste = mode != .copyOnly
+    earlyReturn?.cancel()
     if paste { dismissWorkspace() }
     let completion: @MainActor (Paster.Outcome) -> Void = { [weak self] outcome in
       guard let self else { return }
@@ -1795,6 +1798,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
     // The welcome panel can be key, and would receive the ⌘V.
     environment.dismissAccessibilityWelcome()
+    earlyReturn?.cancel()
     let handoff = handoff
     close(pasting: true)
     let completion: @MainActor (Paster.Outcome) -> Void = { [weak self] outcome in
@@ -1814,9 +1818,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     guard let handoff, destination?.pid == handoff.processIdentifier,
           Self.isSwitching(environment.frontmostApp()) else { return send() }
     // Return came before that app did. If it doesn't come, Paster only copies.
-    Task {
+    earlyReturn = Task {
       _ = await returned(to: handoff, frontmost: environment.frontmostApp)
-      guard !isTerminating else { return activation.end(with: .cancelled) }
+      guard !isTerminating, !Task.isCancelled else { return activation.end(with: .cancelled) }
       send()
     }
   }
