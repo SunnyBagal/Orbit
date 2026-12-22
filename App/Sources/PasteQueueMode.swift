@@ -79,6 +79,8 @@ final class PasteQueueMode {
   private var ready: Ready?
   private var preparing: Task<Void, Never>?
   private var preparingID: String?
+  /// Deleted, but Undo can still bring it back. It is passed over only when its turn comes.
+  private var stagedID: String?
   private var offer: Offer?
   private var offers = 0
   private var lastKey: TimeInterval = 0
@@ -129,6 +131,7 @@ final class PasteQueueMode {
     preparing?.cancel()
     preparing = nil
     preparingID = nil
+    stagedID = nil
     ready = nil
     offer = nil
   }
@@ -164,12 +167,23 @@ final class PasteQueueMode {
     if hub.data.queue.isEmpty { turnOff() } else { prepare() }
   }
 
-  private enum Found { case ready(Ready), failed }
+  /// Clips left the history while the mode is on, so ⌘V passes them over.
+  func lostClips(_ count: Int) {
+    skipped(count == 1 ? "a deleted clip" : "\(count) deleted clips")
+  }
+
+  private func skipped(_ what: String) {
+    let left = hub.data.queue.count
+    tell?(PasteNotice(title: "Skipped \(what).", detail: left == 0 ? "The queue is empty. ⌘V is normal again." : "\(left) left in the queue."))
+  }
+
+  private enum Found { case ready(Ready), gone, staged, failed }
 
   /// Reads the first clip now, so a press only has to write it.
   private func prepare() {
     guard isOn, let id = hub.data.queue.first, ready?.id != id, preparingID != id else { return }
     ready = nil
+    stagedID = nil
     preparing?.cancel()
     preparingID = id
     let store = self.store, mode = defaultMode()
@@ -180,6 +194,9 @@ final class PasteQueueMode {
       let found: Found
       switch read {
       case .success(let plan): found = .ready(Ready(id: id, plan: plan))
+      case .failure(ClipCoreError.unknownItem):
+        // Staged for deletion, it can still come back with Undo, so it keeps its place.
+        found = (try? store.missingClips([id]))?.isEmpty == true ? .staged : .gone
       case .failure: found = .failed
       }
       guard let self, !Task.isCancelled, isOn, preparingID == id else { return }
@@ -191,7 +208,11 @@ final class PasteQueueMode {
   private func use(_ found: Found, _ id: String) {
     switch found {
     case .ready(let next): ready = next
+    case .staged: stagedID = id
     case .failed: turnOff(PasteNotice(title: "Couldn’t read the next clip.", detail: "⌘V is normal again. Queue unchanged."))
+    case .gone:
+      drop(id)
+      skipped("a deleted clip")
     }
   }
 
@@ -211,10 +232,18 @@ final class PasteQueueMode {
     guard isOn else { return false }
     lastKey = start
     if environment.pasteboard.changeCount != offer?.changeCount { captureNow?() }
-    prepare() // again, if a read is still missing
+    prepare() // again, if a delete was undone or a read is still missing
     while isOn {
       let now = environment.now()
+      if let stagedID, stagedID == hub.data.queue.first {
+        drop(stagedID)
+        skipped("a deleted clip")
+        continue
+      }
       if isClear(at: now), isCapturing?() != true, isDelivering?() != true, let ready, ready.id == hub.data.queue.first {
+        guard await isStillThere(ready) else { continue }
+        // The check above can take a moment, and the queue may have changed in it.
+        guard isOn, self.ready?.id == ready.id, hub.data.queue.first == ready.id else { continue }
         guard claim() else { break }
         return !write(ready)
       }
@@ -238,6 +267,16 @@ final class PasteQueueMode {
     guard let offer else { return true }
     if let read = offer.lastRead { return offer.left && now - read >= Timing.settle && now - offer.at >= Timing.gap }
     return now - offer.at >= Timing.unread
+  }
+
+  /// The clip can have been deleted since it was read.
+  private func isStillThere(_ ready: Ready) async -> Bool {
+    if case .failure(ClipCoreError.unknownItem) = Result(catching: { try store.summary(ItemID(ready.id)) }) {
+      drop(ready.id)
+      skipped("a deleted clip")
+      return false
+    }
+    return true
   }
 
   private func write(_ ready: Ready) -> Bool {
