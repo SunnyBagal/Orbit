@@ -73,7 +73,8 @@ class SignpostGateTests(unittest.TestCase):
                     self.assertEqual(failures(samples), {}, "5 of 105 leave a p95")
                     samples[name, ending] = Samples([1] * 6)
                     self.assertIn(f"6 {ending}", failures(samples)[label])
-        for ending in ("capture_wait_timed_out", "capture_wait_failed", "failed_after_capture_wait"):
+        for ending in ("capture_wait_timed_out", "capture_wait_failed", "failed_after_capture_wait",
+                       "copied_only_missing_accessibility", "copied_only_missing_accessibility_after_capture_wait"):
             samples = good()
             samples[PASTE, ending] = Samples([1] * 6)
             self.assertIn(f"6 {ending}", failures(samples)["B08"], "the paste never happened")
@@ -82,7 +83,7 @@ class SignpostGateTests(unittest.TestCase):
         cases = [(SEARCH, "B07", "superseded"), (SEARCH, "B07", "cancelled"), (HOVER, "B05", "cancelled"),
                  *((PASTE, "B08", ending) for ending in (
                      "cancelled", "capture_wait_cancelled", "posted_after_capture_wait", "copied_only",
-                     "copied_only_after_capture_wait", "copied_only_missing_accessibility"))]
+                     "copied_only_after_capture_wait"))]
         for name, label, ending in cases:
             with self.subTest(name=name, ending=ending):
                 limit = load_budgets()[KEYS[label]][1] * MS
