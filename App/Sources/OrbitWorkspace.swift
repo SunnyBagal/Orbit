@@ -255,6 +255,8 @@ final class OrbitWorkspace {
       if row.finished == nil, running.contains(previous.id) {
         live[previous.id] = row.id
       } else {
+        // Never placed and not seen to exit: most likely a nested agent, now found under its parent.
+        if row.finished == nil, previous.unplaced, snapshot.ended[previous.id] == nil { continue }
         if row.finished == nil { row.change(to: .ended, at: snapshot.ended[previous.id] ?? now); didEnd = true }
         ended.append(row)
       }
@@ -265,6 +267,7 @@ final class OrbitWorkspace {
       let id = live[process.id] ?? UUID()
       next[id] = process
       if !showProjects { next[id]?.project = nil }
+      if automatic[id]?.unplaced == false { next[id]?.unplaced = false }
       return WatchSession(id: id, app: process.host?.name ?? "Host unknown", bundle: process.host?.bundle ?? "",
                           agent: process.agent, started: start, resumed: start)
     }
