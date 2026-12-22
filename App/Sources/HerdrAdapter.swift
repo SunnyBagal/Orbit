@@ -131,6 +131,7 @@ actor HerdrAdapter: AgentAdapter, AgentJumping {
       guard left > 0, fresh.wait(Int32(left / 1_000_000) + 1) else { break }
       guard read(fresh, now) else { drop(); return silence(now) }
     }
+    if !ready { silence(now) } // it took the connection and said nothing, so its old words count for nothing
   }
 
   private func drop() {
@@ -265,7 +266,7 @@ actor HerdrAdapter: AgentAdapter, AgentJumping {
     }
     var said = Said(project: inFront ? pane.project : showing ? agent.said?.project : nil)
     let birth = Date(timeIntervalSince1970: Double(agent.process.birth) / 1_000_000)
-    if inFront, let state = HerdrMessage.state(pane.word, app: pane.app, provider: agent.provider),
+    if ready, inFront, let state = HerdrMessage.state(pane.word, app: pane.app, provider: agent.provider),
        pane.since.map({ $0 >= birth }) ?? true { // a word from before the process belongs to an earlier one
       said.state = state
       said.at = min(max(pane.since ?? agent.said?.at ?? now, lost ?? .distantPast), now)
