@@ -37,9 +37,9 @@ struct AgentStore: Sendable {
     for found in snapshot.sessions {
       var rows = sessions.indices.filter { holds($0, found.id, found.agent) }
       if rows.isEmpty {
-        // An exit that Orbit saw is final, even for a scan that began before it.
+        // An exit that Orbit saw is final, even for a scan that began before it. So is Herdr's end: its process is gone.
         guard !sessions.contains(where: {
-          $0.process == found.id && $0.provider == found.agent && $0.ended?.source == .scan && $0.ended?.estimated == false
+          $0.process == found.id && $0.provider == found.agent && ($0.ended?.source == .herdr || $0.ended?.source == .scan && $0.ended?.estimated == false)
         }) else { continue }
         rows = [start(AgentSession(id: UUID(), provider: found.agent, process: found.id,
                                    state: Fact(value: .running, source: .scan, at: now),
