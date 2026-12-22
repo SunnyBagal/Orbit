@@ -211,5 +211,65 @@ struct PasteQueueAppProbe {
     await pause(60)
     try require(hub.data.queue == [b], "The layout's own V key wasn't seen")
 
+    // A new copy midway is saved first; ⌘V keeps following the queue.
+    fill([a, b])
+    var seen = 0, saving = true
+    mode.captureNow = { seen += 1 }
+    mode.isCapturing = { saving }
+    mode.turnOn()
+    await pause(80)
+    board.clearContents()
+    board.setString("new copy", forType: .string)
+    Task { @MainActor in await pause(120); saving = false }
+    let began = ProcessInfo.processInfo.systemUptime
+    try require(await !press(), "⌘V was refused after a new copy")
+    try require(seen == 1 && ProcessInfo.processInfo.systemUptime - began > 0.1, "The new copy was replaced before it was saved")
+    await pause(60)
+    try require(pasted == ["alpha"], "⌘V pasted the new copy")
+    mode.captureNow = nil
+    mode.isCapturing = nil
+
+    // Deleted clips: known ahead, only just deleted, and still in Undo.
+    let d = try text("delta"), e = try text("epsilon"), f = try text("zeta")
+    fill([d, a])
+    try store.delete(ItemID(d))
+    mode.turnOn()
+    await pause(80)
+    try require(hub.data.queue == [a] && notes == ["Skipped a deleted clip."], "A deleted clip wasn't skipped with a note: \(notes)")
+    await press()
+    await pause(60)
+    try require(pasted == ["alpha"], "The clip after a deleted one wasn't pasted")
+    fill([e, b])
+    mode.turnOn()
+    await pause(80)
+    try store.delete(ItemID(e))
+    await press()
+    await pause(60)
+    try require(pasted == ["beta"] && notes.first == "Skipped a deleted clip.", "Deleted just before: \(pasted) \(notes)")
+    fill([f])
+    mode.turnOn()
+    await pause(80)
+    _ = try store.stageDelete([ItemID(f)])
+    try require(await press() && !mode.isOn, "The press for a deleted last clip pasted the old clipboard")
+    await pause(60)
+    try require(pasted.isEmpty && notes == ["Skipped a deleted clip."], "Deleted last clip: \(pasted) \(notes)")
+
+    // A clip whose file is gone is skipped; one with its file is pasted.
+    let file = folder.appendingPathComponent("synthetic.txt"), gone = folder.appendingPathComponent("gone.txt")
+    try Data("x".utf8).write(to: file)
+    try Data("x".utf8).write(to: gone)
+    let present = try ingest([(PasteboardTypes.fileURL, .bytes(file.dataRepresentation))])
+    let missing = try ingest([(PasteboardTypes.fileURL, .bytes(gone.dataRepresentation))])
+    try FileManager.default.removeItem(at: gone)
+    fill([missing, present, a])
+    mode.turnOn()
+    await pause(300)
+    try require(hub.data.queue == [present, a] && notes.count == 1, "A clip without its file wasn't skipped: \(notes)")
+    await press()
+    await pause(20)
+    await press()
+    await pause(300)
+    try require(pasted == ["file", "alpha"], "A file, then text: \(pasted)")
+
   }
 }
