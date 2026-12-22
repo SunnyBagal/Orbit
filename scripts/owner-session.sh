@@ -50,6 +50,7 @@ Options:
                     ID mappings without executing anything or creating any files.
   --only STEPS      Comma-separated subset of steps to run or preview.
                     Valid steps: build, preflight, signposts, paste, b09, b11, delete-quit
+                    paste and delete-quit refuse until they are moved to the test copy.
   --skip-build      Skip step 1 (build) if signed /Applications/Orbit.app is already installed.
   --build-sha SHA   Commit you say the installed app was built from. Only this session's own build
                     step proves the build, so with this the signposts step can't say PASS: it
@@ -318,10 +319,10 @@ Raw artifacts:   $RAW_DIR/
 
 Before approving a step:
   - Build exports HEAD without local signing settings, installs only into an absent path and opens signed Orbit. Use --skip-build for an existing signed app.
-  - Paste takes focus in TextEdit, Safari and Terminal and overwrites the clipboard.
+  - Paste and delete-quit refuse: they still use your installed Orbit's real history.
   - B09 launches an offscreen child, overwrites the clipboard with synthetic text and PNGs,
     moves the pointer and stops only that child. Quit normal Orbit yourself first.
-  - Signposts records running Orbit. B11 moves the pointer. Delete/quit is a manual checklist.
+  - Signposts records running Orbit. B11 moves the pointer.
 
 Privacy reminder:
   - Use synthetic / non-sensitive test copies only.
@@ -557,8 +558,16 @@ EOF
   fi
 }
 
+# These steps would fill or delete the history of the Orbit you use. The preview still shows them.
+refuse_installed() {
+  [[ "$DRY_RUN" -eq 1 ]] && return 1
+  echo "Refused: this check still uses your installed Orbit and its real history, so it stays off until it is moved to the test copy." >&2
+  set_status "$1" "REFUSED"
+}
+
 step_paste() {
   print_step_header paste
+  if refuse_installed paste; then return 0; fi
   cat <<EOF
 Hands-off rule: leave keyboard, mouse, and clipboard untouched while running (~2 min).
 Default runs 17 normal trials/app across TextEdit, Safari, and Terminal + Shift+Return & Cmd+Return (53 trials).
@@ -711,6 +720,7 @@ EOF
 
 step_delete_quit() {
   print_step_header delete-quit
+  if refuse_installed delete-quit; then return 0; fi
   cat <<EOF
 Guided manual checklist (from docs/owner-runbook.md Step 5 + Dec 15-17 checks):
   Use a NORMAL launch of signed /Applications/Orbit.app (never -OrbitBenchHooks) with
