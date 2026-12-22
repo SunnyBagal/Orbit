@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Orbit Chats",
+  "description": "Tells the clipboard app on this Mac which AI chat sites are open. Never what is in them.",
+  "version": "0.1.0",
+  "minimum_chrome_version": "110",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwu+xnZN9S6CLFMOLvmkTHlLMFuE+JCc/P5OcS/WC49c2qsxJlkXolil8t9unoJL9JqMYFn2DI0qG24LI7VrKLsYurohqGacMt0jBA68mmvEaqShEaSPXNgFbal4n2+nar7N//kVjNQBse/dU1aOeWm89HvJqn+ErPIK4NGu6G3nx31t1gQvhqghvhequFb0ht+udxBeew8z5fTBH2lUZqZaYMgZsgZ1oIegaGO15IT8+yUtNUX0P9eFeOzZ/W8LPzSDeevVwYe9mlLESzE1OAQ41vkH7lw2YPxDnQp94wP2NX+9XrVq+999cdYsBU84I6iFfh3xzYv3KHN6RwIaTMwIDAQAB",
+  "incognito": "not_allowed",
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "permissions": [
+    "nativeMessaging",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://chatgpt.com/*",
+    "https://claude.ai/*",
+    "https://gemini.google.com/*",
+    "https://grok.com/*",
+    "https://higgsfield.ai/*"
+  ]
+}
