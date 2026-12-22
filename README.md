@@ -32,6 +32,9 @@ scripts/run-app-probes.sh --task local-probes
 # 4. Generate Orbit.xcodeproj and build Release
 xcodegen generate
 xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release build
+
+# 5. Check the signed app's entitlements before installing it
+scripts/check_entitlements.py path/to/Orbit.app
 ```
 
 The AppKit runner needs cached SwiftPM repositories for GRDB.swift and KeyboardShortcuts at the pinned versions. It checks the window and sound guard before running probes. Use `scripts/run-app-probes.sh --list` to see the names without building or add `--filter DeletePaths` to the command above to run one probe. Use a distinct task name for each checkout. The runner keeps build files and logs under `~/Projects/orbit-work/builds/<task>/` and prints the evidence path for each run.
