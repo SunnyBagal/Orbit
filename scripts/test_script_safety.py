@@ -63,7 +63,7 @@ class ScriptSafetyTests(unittest.TestCase):
             NotchShell PanelBackground PanelMotion PasteDestination Pins Preview PreviewPerf PreviewReuse PreviewSelection
             QuitClearScope QuitConfirmedDeletion QuitDropShutdown QuitFailureNotice QuitLateUserDeletion
             QuitOrderedDeletion QuitRepairedClearNotice SaveFailure SealedPoll Search Settings
-            SettingsSegmentedKeyboard SettingsToolbar StudyLibrary T3CodeAdapter T3CodePort T3CodeSetup T3CodeSilence WatchAppQuit WatchChannelLabel WatchSignal Workspace WorkspaceNavigation
+            SettingsSegmentedKeyboard SettingsToolbar StudyLibrary T3CodeAdapter T3CodeLook T3CodePort T3CodeSetup T3CodeSilence WatchAppQuit WatchChannelLabel WatchSignal Workspace WorkspaceNavigation
             WorkspaceRecord ZoomableImage ZoomableImageResolution
         """.split()
         expected = sorted(name + "AppProbe" for name in reviewed)
