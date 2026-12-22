@@ -82,6 +82,7 @@ struct PasteQueueNotchAppProbe {
     try await notchPage(store, hub, mode, ids)
     try closedNotch(hub, mode, ids)
     try menu()
+    try await library(store, hub, mode, ids)
     print("Pictures: \(pictures.lastPathComponent)")
   }
 
@@ -269,5 +270,33 @@ struct PasteQueueNotchAppProbe {
     try require(stops == 1, "The menu's Stop did nothing")
     indicator.queueLeft = 0
     try require(shown().isEmpty && indicator.toolTip == "Orbit", "The menu kept the queue's line")
+  }
+
+  // MARK: The Library
+
+  static func library(_ store: ClipStore, _ hub: OrbitWorkspace, _ mode: PasteQueueMode, _ ids: [String]) async throws {
+    let suite = "orbit-paste-queue-" + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set(false, forKey: LibraryDesign.matchSystemKey)
+    hub.update { $0.queue = ids }
+    for (name, design, theme) in [("dark", "A", LibraryDesign.graphite), ("light", "B", .paper)] {
+      defaults.set(design, forKey: LibraryDesign.defaultsKey)
+      LibraryTheme.select(theme, defaults: defaults, persist: false)
+      let library = LibraryWindow()
+      library.show(store: store, settings: AppSettings(defaults: defaults), section: .tool(.queue), onCopy: { _, _, _ in }, onStoreMutated: {})
+      await pause(500)
+      let content = library.activeWindow?.contentView
+      try require(button("Paste with ⌘V", in: content)?.title == "Paste with ⌘V", "The Library has no switch")
+      try picture("library-\(name)-off", content)
+      try press("Paste with ⌘V", in: content)
+      await pause(150)
+      try require(mode.isOn && button("Paste with ⌘V", in: content)?.title == "Stop ⌘V queue", "The Library's switch doesn't follow the mode")
+      try picture("library-\(name)-on", content)
+      mode.turnOff()
+      await pause(150)
+      try require(button("Paste with ⌘V", in: content)?.title == "Paste with ⌘V", "The Library missed the mode turning off")
+      library.close()
+    }
   }
 }
