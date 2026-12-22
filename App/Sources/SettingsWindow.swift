@@ -1584,8 +1584,10 @@ final class OrbitSettingsViewController: NSViewController {
   /// Sized for the longest note, so a later one never clips or moves the page.
   private func makeT3CodeRow(width: CGFloat) -> NSView {
     let row = FlippedView(frame: NSRect(x: 0, y: 0, width: width, height: 0))
-    fillT3CodeRow(row, T3CodeSetup.longest)
-    row.frame.size.height = row.subviews.map(\.frame.maxY).max() ?? 0
+    row.frame.size.height = T3CodeSetup.longest.map { note in
+      fillT3CodeRow(row, note)
+      return row.subviews.map(\.frame.maxY).max() ?? 0
+    }.max() ?? 0
     fillT3CodeRow(row)
     t3CodeRow = row
     return row
