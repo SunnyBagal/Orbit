@@ -35,6 +35,10 @@ The badges and the timer hide only while something covers the notch, which is an
 - Shelves and the queue reference the original history entries. Retention and deletion also remove those references. Pin important clips to keep them past retention limits. Removing a shelf leaves history intact.
 - In Pins & queue, press the list button on a pin to queue it, or drag the pin into the queue. Drag queue rows, or use their arrows, to reorder. Undo takes back the last change. Copy Next advances after copying. Paste next advances after Orbit posts a paste to the destination app. If only a copy is possible, the item stays queued.
 
+### Fill and manage the queue from the notch
+
+Point at a clip in Clipboard, or open a shelf in the notch, and press the queue button on it. A check means it is queued; press it again to take it out. In Clipboard, Command-E does the same for the selected clip and VoiceOver says which; the button there is for the pointer. Queue in the pill shows the clips in the order they will be pasted, with the next one marked. Drag a clip to move it. After a click on a clip, the arrow keys go from clip to clip, Option with ← or → moves it, Delete removes it and Command-Z takes back the last change. The notch and the Library show the same queue.
+
 ## Live Activity and Agents
 
 [Supported local agents](agent-session.md) appear automatically, with badges beside the closed notch while they run. Open Agents to see sessions and grouped background processes. Agents in Herdr also show Working, Needs you or Your turn, and Open pane takes you to their pane. For that, Orbit reads each Herdr terminal’s process, agent name, state and folder name from Herdr’s local socket. It keeps no titles, messages or command arguments, and saves none of it. [What Orbit reads from Herdr](agent-session.md#what-orbit-reads-from-herdr) has the details. T3 Code’s threads can show there too, [once you turn them on](agent-session.md#threads-in-t3-code).
@@ -60,7 +64,6 @@ Valid states are `Watching`, `Needs attention`, `Stopped`, `Succeeded`, and `Fai
 ## Calendar
 
 Browse dates without a permission prompt. Calendar follows today until you choose another date, and a date chosen in the notch carries over when you open the Library from there. Today follows today again. Connect Calendar requests macOS Calendar access to show the selected day’s agenda. Orbit reads events and does not edit them.
-
 
 ## Local agent events
 
