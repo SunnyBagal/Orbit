@@ -118,16 +118,17 @@ toggle() {
 # --- runs ---
 for run in $(seq 1 "$RUNS"); do
   log "run $run/$RUNS: launch"
-  open -n -g "$INSTALLED" --args -OrbitBenchHooks YES
+  if [ "$MODE" = full ]; then
+    fixture_root="$(mktemp -d "$HOME/Projects/orbit-work/builds/mem-gate.XXXXXX")"
+    fixture_store="$fixture_root/store"
+    "$ROOT/scripts/bench-seed.sh" --db "$fixture_store"
+    open -n -g "$INSTALLED" --args -OrbitBenchHooks YES -OrbitStoreDirectory "$fixture_store"
+  else
+    open -n -g "$INSTALLED" --args -OrbitBenchHooks YES
+  fi
   pid=""
   for _ in $(seq 1 50); do pid="$(orbit_pids | head -1)"; [ -n "$pid" ] && break; sleep 0.2; done
   [ -n "$pid" ] || { echo "Orbit did not start" >&2; exit 1; }
-
-  if [ "$MODE" = full ]; then
-    # Seeding fixture-v1 into the app's store needs ClipCore ingest + app integration (features F001+).
-    log "full mode: fixture seeding not implemented yet"
-    kill "$pid"; exit 1
-  fi
 
   log "run $run: idle ${IDLE_SECONDS}s"
   sleep "$IDLE_SECONDS"
@@ -146,6 +147,7 @@ for run in $(seq 1 "$RUNS"); do
   sleep "$SETTLE_SECONDS"
   read -r after_mb peak_mb <<<"$(footprint_mb "$pid")"
   kill "$pid"; sleep 1
+  if [ "$MODE" = full ]; then rm -rf -- "$fixture_root"; fi
 
   python3 -I - "$RAW/$SHA$DIRTY-$MODE-run$run.json" <<PY
 import json, sys
