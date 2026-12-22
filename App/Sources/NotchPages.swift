@@ -861,6 +861,7 @@ final class NotchShelfPage: NSView, NotchPage {
         }
         card.frame = NSRect(x: 16 + CGFloat(i) * 123, y: 14, width: 118, height: 120)
         row.addSubview(card)
+        if queue { arrange(card, id, i) }
       }
       strip.frame = tray.frame
       row.frame = NSRect(x: 0, y: 0, width: max(w, 16 + CGFloat(min(400, shown.count)) * 123 + 8), height: 148)
@@ -893,6 +894,16 @@ final class NotchShelfPage: NSView, NotchPage {
     undo.toolTip = "Undo the last change to the queue"
     undo.frame = NSRect(x: paste.frame.minX - 8 - undo.naturalWidth, y: 14, width: undo.naturalWidth, height: 32)
     addSubview(undo)
+  }
+
+  private func arrange(_ card: ShelfItemCard, _ id: String, _ i: Int) {
+    card.showPlace(i, of: shown.count) { [weak self] step in self?.move(id, by: step) }
+  }
+
+  private func move(_ id: String, by step: Int) {
+    hub.editQueue { queue in
+      if let i = queue.firstIndex(of: id), queue.indices.contains(i + step) { queue.swapAt(i, i + step) }
+    }
   }
 
   /// One press picks, two paste, as a click on a clip does elsewhere in the notch.
@@ -961,6 +972,21 @@ private final class ShelfItemCard: NSView {
   private let hit: NotchHit
   private let close: StudyButton
   override var isFlipped: Bool { true }
+  /// In the queue: when its turn comes, and moves for VoiceOver.
+  func showPlace(_ i: Int, of count: Int, move: @escaping (Int) -> Void) {
+    let text = i == 0 ? "Next" : "\(i + 1)", width = Study.width(text, .study(11, 600)) + 14
+    let tag = NotchDrawing { rect in
+      (i == 0 ? NSColor.study(0x78BDFF) : NSColor.study(0x25252A)).setFill()
+      NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9).fill()
+      NotchInk.text(text, 11, 600, i == 0 ? .study(0x06192B) : .white, x: 0, mid: rect.midY, width: rect.width, align: .center)
+    }
+    tag.frame = NSRect(x: 6, y: 69, width: width, height: 18)
+    addSubview(tag)
+    hit.setAccessibilityLabel((hit.accessibilityLabel() ?? "") + (i == 0 ? ", next, 1 of \(count)" : ", \(i + 1) of \(count)"))
+    hit.setAccessibilityCustomActions([(-1, "Move earlier", i > 0), (1, "Move later", i < count - 1)].filter(\.2).map { step, name, _ in
+      NSAccessibilityCustomAction(name: name) { move(step); return true }
+    })
+  }
 
   init(_ item: ItemSummary, tint: NSColor, thumbs: ClipThumbs) {
     let print = FolderPrint(id: item.id, title: String(item.title.prefix(160)).split(whereSeparator: \.isWhitespace).joined(separator: " "), category: .classify(item))
