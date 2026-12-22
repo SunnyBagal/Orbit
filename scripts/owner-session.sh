@@ -473,7 +473,7 @@ Commands:
   xcrun xctrace export --input "$RAW_REL/orbit-signposts.trace" \\
     --xpath '/trace-toc/run[@number="1"]/data/table[@schema="os-signpost"]' \\
     --output "$RAW_REL/orbit-signposts.xml"
-  scripts/signpost-report.sh "$RAW_REL/orbit-signposts.xml" --build-record "$WORK/build-record.json" --code-hash CDHASH --store-rows ROWS | tee "$RESULTS_REL/signpost-report.md"
+  scripts/signpost-report.sh "$RAW_REL/orbit-signposts.xml" --build-record "$WORK/build-record.json" --code-hash CDHASH --count-rows-of PID | tee "$RESULTS_REL/signpost-report.md"
 EOF
 
   if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -541,7 +541,7 @@ EOF
        --xpath '/trace-toc/run[@number="1"]/data/table[@schema="os-signpost"]' \
        --output "$RAW_DIR/orbit-signposts.xml"; then
     scripts/signpost-report.sh "$RAW_DIR/orbit-signposts.xml" "${build[@]}" --code-hash "$code_hash" \
-      --store-rows "$rows" | tee "$RESULTS_DIR/signpost-report.md" || rc=$?
+      --count-rows-of "$pid" | tee "$RESULTS_DIR/signpost-report.md" || rc=$?
   else
     rc=1
   fi

@@ -53,7 +53,8 @@ xcrun() {{
     def test_passes_only_on_the_reports_own_verdict_and_hands_it_the_build(self):
         status, _, saved = self.step()
         self.assertEqual(status, "PASS")
-        self.assertIn(f"--build-record own/build-record.json --code-hash {CODE_HASH} --store-rows 100000", saved)
+        self.assertIn(f"--build-record own/build-record.json --code-hash {CODE_HASH} --count-rows-of 42", saved)
+        self.assertNotIn("--store-rows", saved, "the report counts the rows itself")
         self.assertNotIn("--build-sha", saved)
         for name, case in {"failed verdict": {"report": 1}, "unreadable report": {"report": 2}, "failed export": {"export": 1},
                            "unnamed build": {"sha": ""}, "relaunched app": {"pids": ("42", "43")},
