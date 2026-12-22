@@ -265,6 +265,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   }
   let workspaceNotch = WorkspaceNotch()
   private var delivering = false
+  /// The app the person came from, while Open in notch hands focus back to it.
+  private var handoff: NSRunningApplication?
   var pointerLocation: () -> NSPoint = { NSEvent.mouseLocation }
   private lazy var hover = HoverInteraction(pointerLocation: pointerLocation) { [weak self] in self?.dismissWorkspace() }
   private var hoverWindows: [OrbitPanel] = []
@@ -888,10 +890,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     hub.openClipboard = { [weak self] in
       guard let self, let screen = libraryWindow.activeWindow?.screen ?? screenUnderPointer else { return }
       let geometry = historyGeometry(NotchGeometry(screen: screen))
+      let previous = presence.openWindowCount == 1 ? presence.previousApp : nil
       libraryWindow.close()
       Task { @MainActor [weak self] in
         guard let self, !isOpen, !workspaceNotch.isShowingTool else { return }
         open(.keyboard, in: geometry)
+        handoff = previous
       }
     }
     hub.floatShelf = { [weak self] shelf, point in
@@ -973,19 +977,28 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
   func awaitQueueTarget(_ target: NSRunningApplication, first: String, mode: WriteMode, store: ClipStore,
                         frontmost: () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }) async {
+    if await returned(to: target, frontmost: frontmost, while: { OrbitWorkspace.shared.data.queue.first == first }) {
+      deliver(first, mode: mode, store: store, destination: Paster.Destination(pid: target.processIdentifier))
+    } else {
+      queueReturnFailed()
+    }
+  }
+
+  /// Waits up to half a second for `target` to be in front again. A different app in front ends the wait.
+  private func returned(to target: NSRunningApplication, frontmost: () -> NSRunningApplication?,
+                        while wanted: () -> Bool = { true }) async -> Bool {
     for _ in 0..<25 {
-      guard !isTerminating, !Task.isCancelled, !target.isTerminated,
-            OrbitWorkspace.shared.data.queue.first == first else { break }
+      guard !isTerminating, !Task.isCancelled, !target.isTerminated, wanted() else { return false }
       let front = frontmost()
-      if front == target {
-        deliver(first, mode: mode, store: store, destination: Paster.Destination(pid: target.processIdentifier))
-        return
-      }
-      if let front, front != .current { break }
+      if front == target { return true }
+      guard Self.isSwitching(front) else { return false }
       try? await Task.sleep(for: .milliseconds(20))
     }
-    queueReturnFailed()
+    return false
   }
+
+  /// Orbit, or nothing, is in front: the previous app isn't back yet.
+  private static func isSwitching(_ front: NSRunningApplication?) -> Bool { front == nil || front == .current }
 
   private func queueReturnFailed() {
     delivering = false
@@ -1567,6 +1580,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     clearStaleDim()
     perfSignposts.endSearch(.cancelled)
     panelMode = nil
+    handoff = nil
     historyApplied = false
     stopHoverTracking()
     returnWaitTimer?.invalidate()
@@ -1671,8 +1685,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   }
 
   func snapshotDestination(for mode: WriteMode) -> Paster.Destination? {
-    mode == .copyOnly ? nil :
-      Paster.Destination(pid: environment.frontmostApp()?.processIdentifier)
+    guard mode != .copyOnly else { return nil }
+    let front = environment.frontmostApp()
+    return Paster.Destination(pid: (Self.isSwitching(front) ? handoff ?? front : front)?.processIdentifier)
   }
 
   /// Shift reverses the paste default. Command copies without pasting.
@@ -1705,18 +1720,29 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
     // The welcome panel can be key, and would receive the ⌘V.
     environment.dismissAccessibilityWelcome()
+    let handoff = handoff
     close(pasting: true)
     let completion: @MainActor (Paster.Outcome) -> Void = { [weak self] outcome in
       self?.finishPaste(outcome, activation: activation)
     }
-    if let performPaste {
-      performPaste(id, mode, store, completion)
-    } else {
-      Paster.paste(id, mode: mode, store: store, destination: destination,
-                   frontmostApp: { [weak self] in
-                     guard let self, self.panelMode != .keyboard else { return nil }
-                     return environment.frontmostApp()?.processIdentifier
-                   }, completion: completion)
+    let send = { [self] in
+      if let performPaste {
+        performPaste(id, mode, store, completion)
+      } else {
+        Paster.paste(id, mode: mode, store: store, destination: destination,
+                     frontmostApp: { [weak self] in
+                       guard let self, self.panelMode != .keyboard else { return nil }
+                       return environment.frontmostApp()?.processIdentifier
+                     }, completion: completion)
+      }
+    }
+    guard let handoff, destination?.pid == handoff.processIdentifier,
+          Self.isSwitching(environment.frontmostApp()) else { return send() }
+    // Return came before that app did. If it doesn't come, Paster only copies.
+    Task {
+      _ = await returned(to: handoff, frontmost: environment.frontmostApp)
+      guard !isTerminating else { return activation.end(with: .cancelled) }
+      send()
     }
   }
 
