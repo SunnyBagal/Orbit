@@ -54,7 +54,12 @@ struct TestCopyTests {
   @Test("No option points the driver at another app")
   func options() throws {
     #expect(throws: Options.ParseError.self) { try Options.parse(["--out", "r", "--app", "/Applications/Orbit.app"]) }
-    #expect(!Options.usage.contains("app ") && !Options.usage.contains("bundle"))
+    // Every option there is. A new one has to be looked at here: it must not choose the target.
+    let source = try String(contentsOf: PrivacyTests.package.appendingPathComponent("Sources/DriverCore/Options.swift"), encoding: .utf8)
+    let options = source.components(separatedBy: "\n").filter { $0.contains("case \"--") }
+      .flatMap { $0.components(separatedBy: "\"").filter { $0.hasPrefix("--") } }
+    #expect(options == ["--out", "--only", "--trials-per-app", "--click-trials", "--latency-trials", "--hotkey",
+                        "--plain-text-default", "--accessibility-denied", "--revision"])
   }
 
   @Test("Settings: only an allow-list holding nothing but the driver's own source will do")
