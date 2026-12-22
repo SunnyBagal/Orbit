@@ -99,7 +99,10 @@ final class AgentDashboardRest {
   private var fading: [OrbitPanel] = []
   private var showingSince: Date?
   private var retracting = false
+  /// Something covers the notch, so nothing shows.
   var blocked: () -> Bool = { false }
+  /// The person is busy elsewhere in Orbit, so the finished card waits. The badges stay.
+  var holdsCard: () -> Bool = { false }
   /// The screen is locked or asleep, so no clock shows.
   var asleep: () -> Bool = { false }
   private let now: () -> Date
@@ -201,7 +204,7 @@ final class AgentDashboardRest {
       return
     }
     // A request holds back the finished card, never the badges.
-    let waiting = Chips.waiting(hub.data), held = waiting > 0
+    let waiting = Chips.waiting(hub.data), held = waiting > 0 || holdsCard()
     if held { dismissCards() }
     let animated = !OrbitMotion.reduceMotion
     if let showingSince {
