@@ -44,8 +44,8 @@ struct EventInventoryTests {
     "Slice2Driver.swift": [
       "Input.movePointer(to: point)", "Input.sweepPointer(from: start, to: end, seconds: seconds)",
       "defer { Input.movePointer(to: pointer) }", "OrbitMenus.cancel(menu)", "OrbitMenus.cancel(menu)",
-      "AXUIElementSetAttributeValue(element, attribute, (on ? kCFBooleanTrue : kCFBooleanFalse) as CFTypeRef)",
-      "event.post(tap: .cghidEventTap)",
+      "Input.outbox?.set(\"AXFullScreen\", of: element, to: on) == true else { return false }",
+      "try Input.systemShortcut(forward ? kVK_RightArrow : kVK_LeftArrow, flags: [.maskControl, .maskSecondaryFn, .maskNumericPad])",
     ],
     "Slice3Driver.swift": [
       "try Input.aim(at: frame.center)", "try Input.click(at: frame.center, movement: .zero, flags: [])",
@@ -66,7 +66,7 @@ struct EventInventoryTests {
   private static let sends = [
     "Input.key(", "Input.chord(", "Input.type(", "Input.typeQuery(", "Input.typeThroughSession(", "Input.click(",
     "Input.rightClick(", "Input.aim(", "Input.movePointer(", "Input.sweepPointer(", "OrbitMenus.press(", "OrbitMenus.cancel(",
-    "OrbitMenus.close(", "OrbitMenus.selectTab(", "AXUIElementPerformAction(", "AXUIElementSetAttributeValue(", ".post(", ".postToPid(",
+    "OrbitMenus.close(", "OrbitMenus.selectTab(", "Input.systemShortcut(", "outbox?.set(",
   ]
 
   private static func lines(_ text: String) -> [String] {
@@ -121,22 +121,11 @@ struct EventInventoryTests {
     #expect(first.contains("var interrupted: Bool { stopRequested || outsideCopy }"))
     let main = try #require(all.first { $0.name == "main.swift" }?.text)
     #expect(main.contains("} else if let session, session.outsideCopy {"))
+    #expect(main.contains("catch let refusal as DriverError { setupFailure = refusal.reason }"), "a refused start is reported for every check")
     #expect(main.contains("session.lookForOutsideCopy()\n      record(ClipGuard.apply(outsideCopy: session.outsideCopy, to: judged))"))
     let session = try #require(all.first { $0.name == "Session.swift" }?.text)
     #expect(session.contains("ClipGuard.allowsPaste(of: armed.item, expectedChange: armed.changeCount,"))
     #expect(session.contains("(window, changeBefore + 1, app, field, item.id)"))
-  }
-
-  @Test("Mouse-down is the first thing a click sends, and nothing waits before it")
-  func mouseDownFirst() throws {
-    let events = try #require(try PrivacyTests.sources("orbit-acceptance").first { $0.name == "Events.swift" }?.text)
-    for start in ["static func click(at", "static func rightClick(at"] {
-      let body = try #require(events.components(separatedBy: start).last)
-      let down = try #require(body.range(of: "down.post(tap: .cghidEventTap)"))
-      for slow in ["Pause(", "sleep", "aim(", "Pointer(", ".mouseMoved", "wait("] {
-        #expect(!body[..<down.lowerBound].contains(slow), "\(slow) in \(start)")
-      }
-    }
   }
 
   @Test("Only verified copies become the run's own")

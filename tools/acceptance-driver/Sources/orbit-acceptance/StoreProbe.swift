@@ -21,9 +21,9 @@ final class StoreProbe {
 
   private let directory: URL
 
-  /// The test copy's store. There is no way to name another one.
-  init(place: TestCopy.Place) throws {
-    directory = URL(fileURLWithPath: place.storeFolder, isDirectory: true)
+  /// The confirmed test copy's store. There is no way to name another one.
+  init(_ copy: TestCopy.Confirmed) throws {
+    directory = URL(fileURLWithPath: copy.place.storeFolder, isDirectory: true)
     let file = directory.appendingPathComponent("orbit.sqlite")
     guard FileManager.default.fileExists(atPath: file.path) else { throw Failure(reason: "Orbit's store not found") }
     // mode=ro first in the query (CLAUDE.md); the flags say the same.

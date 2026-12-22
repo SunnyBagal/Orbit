@@ -132,29 +132,20 @@ struct TestCopyTests {
 
   // MARK: The driver asks
 
-  @Test("Every way to post an event asks for the proof first, and nothing else posts")
-  func everyEventAsks() throws {
-    let all = try PrivacyTests.sources("orbit-acceptance")
-    func text(_ name: String) throws -> String { try #require(all.first { $0.name == name }?.text) }
-    /// Between the start of a function and its first event there is a proof.
-    func asks(_ body: String, before event: String) -> Bool {
-      guard let first = body.range(of: event) else { return true }
-      return body[..<first.lowerBound].contains("permit()")
+  /// What sends an event, presses, so far.
+  static let raw = ["post(", "postToPid(", "CGEventPost", "tapPostEvent", "CGWarp", "AXUIElementPerformAction", "AXUIElementSetAttributeValue",
+                    "AXUIElementPostKeyboardEvent"]
+
+  /// `OutboxTests` shows that `Outbox` refuses. This shows that the driver has nothing else to send with.
+  @Test("Only Outbox sends events: the driver itself has no call that does")
+  func onlyOutbox() throws {
+    for (name, text) in try PrivacyTests.sources("orbit-acceptance") {
+      let code = text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
+      for call in Self.raw { #expect(!code.contains(call), "\(call) in \(name)") }
     }
-    let functions = try text("Events.swift").components(separatedBy: "static func ").dropFirst()
-    let posting = functions.filter { $0.contains(".post") }
-    #expect(posting.count == 7, "key, type, unicodeKey, aim, rightClick, click, movePointer")
-    for body in posting { #expect(asks(body, before: ".post"), "\(body.prefix(30))") }
-    for body in try text("OrbitMenus.swift").components(separatedBy: "static func ").dropFirst() {
-      #expect(asks(body, before: "AXUIElementPerformAction(") && asks(body, before: "AXUIElementSetAttributeValue("), "\(body.prefix(30))")
+    for (name, text) in try PrivacyTests.sources("DriverCore") where name != "Outbox.swift" {
+      for call in Self.raw { #expect(!text.contains(call), "\(call) in \(name)") }
     }
-    let space = try #require(try text("Slice2Driver.swift").components(separatedBy: "func switchDesktopSpace(").last)
-    #expect(asks(space, before: ".post"))
-    #expect(try text("Events.swift").contains("static var permit: () throws -> Void = { throw DriverError("))
-    let session = try text("Session.swift")
-    #expect(session.components(separatedBy: "Input.permit = ").count == 2 && session.contains("Input.permit = { [unowned self] in try requireTestCopy() }"))
-    #expect(session.contains("if let reason = TestCopy.refusal(TestCopy.facts(of: orbit.processIdentifier), place: place) { throw DriverError(reason) }"))
-    for (name, text) in all where name != "Session.swift" { #expect(!text.contains("Input.permit = "), "\(name)") }
   }
 
   @Test("Every write to the pasteboard is proven first and names the driver as its source")
@@ -179,11 +170,6 @@ struct TestCopyTests {
         #expect(!code.contains(banned), "\(banned) in \(name)")
       }
     }
-    let main = try #require(try PrivacyTests.sources("orbit-acceptance").first { $0.name == "main.swift" }?.text)
-    let proof = try #require(main.range(of: "TestCopy.refusal("))
-    let store = try #require(main.range(of: "StoreProbe(place: place)"))
-    let start = try #require(main.range(of: "made.start()"))
-    #expect(proof.lowerBound < store.lowerBound && store.lowerBound < start.lowerBound)
   }
 
   @Test("The script that makes the copy and the driver agree on every name")

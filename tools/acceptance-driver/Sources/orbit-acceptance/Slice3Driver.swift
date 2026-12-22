@@ -10,14 +10,16 @@ import DriverCore
 extension Session: Slice3Harness {
   // MARK: Orbit's saved preferences (read only here)
 
-  func orbitSavedPreference(_ key: String) -> CFPropertyList? {
+  func orbitSavedPreference(_ key: String) -> CFPropertyList? { Session.orbitSavedPreference(key) }
+  static func orbitSavedPreference(_ key: String) -> CFPropertyList? {
     let domain = OrbitPreferences.domain as CFString
     CFPreferencesAppSynchronize(domain)
     return CFPreferencesCopyAppValue(key as CFString, domain)
   }
 
   /// `OrbitSettings` decoded: empty when never saved, nil when unreadable.
-  func decodedOrbitSettings() -> [String: Any]? {
+  func decodedOrbitSettings() -> [String: Any]? { Session.readOrbitSettings() }
+  static func readOrbitSettings() -> [String: Any]? {
     let raw = orbitSavedPreference(OrbitPreferences.settingsKey)
     guard let raw else { return [:] }
     guard let data = raw as? Data else { return nil }
