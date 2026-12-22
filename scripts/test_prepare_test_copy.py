@@ -20,7 +20,7 @@ class PrepareTests(unittest.TestCase):
         (self.source / "Contents/MacOS").mkdir(parents=True)
         self.write_info(copy.REAL_ID)
         self.folder = self.root / copy.FOLDER
-        self.calls, self.running, self.failing = [], [1, 1], None
+        self.calls, self.running, self.failing, self.stop_after = [], [1, 1], None, None
 
     def write_info(self, bundle_id):
         (self.source / "Contents/Info.plist").write_bytes(plistlib.dumps(
@@ -35,6 +35,8 @@ class PrepareTests(unittest.TestCase):
             target = Path(command[2]) / "Contents"
             target.mkdir(parents=True)
             (target / "Info.plist").write_bytes((Path(command[1]) / "Contents/Info.plist").read_bytes())
+        if len(self.calls) == self.stop_after:
+            raise KeyboardInterrupt
         text = "Identifier=x\nAuthority=Apple Development: Made Up\nAuthority=Root\n" if "-dvv" in command else ""
         return SimpleNamespace(returncode=int(name == self.failing), stdout="", stderr=text)
 
@@ -52,9 +54,9 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(info["LSEnvironment"], {"CFFIXED_USER_HOME": str(self.folder / "home")})
         self.assertEqual((info["CFBundleExecutable"], info["LSUIElement"]), ("Orbit", True))
         self.assertEqual((self.source / "Contents/Info.plist").read_bytes(), before, "the original is only read")
-        self.assertEqual(self.names(), ["codesign", "codesign", "ditto", "codesign", "codesign", "defaults", "open"])
-        self.assertIn("Apple Development: Made Up", self.calls[3])
-        write = self.calls[5]
+        self.assertEqual(self.names(), ["codesign", "codesign", "defaults", "ditto", "codesign", "codesign", "open"])
+        self.assertIn("Apple Development: Made Up", self.calls[4])
+        write = self.calls[2]
         self.assertEqual(write[1:5], ["write", copy.BUNDLE_ID, "OrbitSettings", "-data"])
         self.assertEqual(plistlib.loads(bytes.fromhex(write[5])), copy.settings())
         self.assertEqual(self.calls[6][1:], ["-g", str(app)])
@@ -112,6 +114,36 @@ class PrepareTests(unittest.TestCase):
         with self.assertRaisesRegex(copy.Refused, "link"):
             self.prepare()
         self.assertEqual(list((self.root / "elsewhere").iterdir()), [])
+
+    def bundle_ids(self):
+        """What macOS could open in the folder: every .app, by the ID it has now."""
+        return [plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleIdentifier"]
+                for app in self.folder.glob("*.app")]
+
+    def test_stopped_at_any_step_nothing_that_can_be_opened_is_left(self):
+        steps = ["codesign", "codesign", "defaults", "ditto", "codesign", "codesign", "open"]
+        for stop in range(1, len(steps)):
+            with self.subTest(after=f"{stop} {steps[stop - 1]}"):
+                self.calls, self.running, self.stop_after = [], [1, 1], stop
+                with self.assertRaises(KeyboardInterrupt):
+                    self.prepare(stamp=str(stop))
+                self.assertEqual(self.names(), steps[:stop])
+                self.assertEqual(self.bundle_ids(), [])
+        self.assertNotIn(".", copy.UNFINISHED, "with any ending macOS would open it")
+
+    def test_the_settings_are_written_before_there_is_anything_to_open(self):
+        self.prepare()
+        self.assertLess(self.names().index("defaults"), self.names().index("ditto"))
+
+    def test_what_a_stopped_run_left_is_set_aside_and_the_next_run_starts_fresh(self):
+        self.stop_after = 4
+        with self.assertRaises(KeyboardInterrupt):
+            self.prepare()
+        self.stop_after, self.running = None, [1, 1]
+        app = self.prepare(stamp="2")
+        self.assertEqual(self.bundle_ids(), [copy.BUNDLE_ID])
+        self.assertTrue(app.is_dir())
+        self.assertTrue((self.folder / "old-2" / copy.UNFINISHED).is_dir())
 
     def test_without_the_owner_flag_nothing_starts(self):
         error = io.StringIO()
