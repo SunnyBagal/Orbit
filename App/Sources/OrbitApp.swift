@@ -957,6 +957,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
     workspaceNotch.settings = { [weak self] in self?.dismissWorkspace(); self?.showSettings() }
     hub.agentCompleted = { [weak self] in self?.workspaceNotch.rest.enqueue($0) }
+    hub.onOpenFailed = { [weak self] notice in
+      guard let self, let screen = screenUnderPointer else { return }
+      accessibilityHint.show(notice, in: NotchGeometry(screen: screen))
+    }
     hub.onTelemetry = { [weak self] in
       guard let self else { return }
       (workspaceNotch.page as? AgentDashboard)?.tick()
