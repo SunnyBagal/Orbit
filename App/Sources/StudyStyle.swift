@@ -393,6 +393,9 @@ final class StudyButton: NSButton {
   private var hovering = false
   private var area: NSTrackingArea?
 
+  /// How much lighter than its card a `.notchCircle` is at rest.
+  var lift: CGFloat = 0.1
+
   init(_ title: String = "", glyph: StudyIcon? = nil, look: Look = .pill, palette: StudyPalette, run: (() -> Void)? = nil) {
     self.look = look
     self.palette = palette
@@ -555,7 +558,7 @@ final class StudyButton: NSButton {
       if hot { palette.hover.setFill(); shape.fill() }
     case .notch, .notchCircle:
       ink = textColor ?? .white
-      (onFill != nil ? onFill! : solid ? .study(hot ? 0x595962 : 0x34343B) : look == .notchCircle ? NSColor.white.withAlphaComponent(hot ? 0.2 : 0.1) : hot ? NSColor.white.withAlphaComponent(0.2) : .study(0x242426)).setFill()
+      (onFill != nil ? onFill! : solid ? .study(hot ? 0x595962 : 0x34343B) : look == .notchCircle ? NSColor.white.withAlphaComponent(hot ? lift + 0.1 : lift) : hot ? NSColor.white.withAlphaComponent(0.2) : .study(0x242426)).setFill()
       NSBezierPath(roundedRect: bounds, xRadius: corner, yRadius: corner).fill()
       if solid { NSColor.white.withAlphaComponent(0.19).setStroke(); shape.stroke() }
     case .rail:
