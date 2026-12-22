@@ -25,9 +25,13 @@ final class OrbitWorkspace {
   private let sectionKey = "OrbitNotchSection"
   var agents = AgentLedger()
   private let discovery: AgentDiscovery
-  /// Everything about agents is in memory only: the store and its rows here.
+  /// Everything about agents is in memory only: the store, its rows here and the two links to watches.
   private var agentStore = AgentStore()
   private(set) var detected: [UUID: AgentSession] = [:]
+  /// The agent whose process a watch's status file names. The watch's row stands for both.
+  private var linked: [UUID: AgentSession] = [:]
+  /// Watches that need you only because their agent's report says so. Never saved that way.
+  private var lent: Set<UUID> = []
   /// The rows with a process, as a scan names them.
   var automatic: [UUID: AgentSnapshot.Session] {
     detected.compactMapValues { row in
@@ -149,12 +153,15 @@ final class OrbitWorkspace {
     if activity {
       let ids = Set(data.sessions.map(\.id))
       agents.keep(ids)
-      agentStore.remove(Set(detected.keys).subtracting(ids))
+      // A removed watch takes its agent's ended row with it.
+      let twins = linked.filter { !ids.contains($0.key) && $0.value.ended != nil }.map(\.value.id)
+      agentStore.remove(Set(detected.keys).subtracting(ids).union(twins))
       arrangeAgents()
     }
     if let defaults {
       var saved = data
       saved.sessions.removeAll { detected[$0.id] != nil }
+      for i in saved.sessions.indices where isLent(saved.sessions[i]) { saved.sessions[i].state = .running }
       if let bytes = try? JSONEncoder().encode(saved) { defaults.set(bytes, forKey: key) }
     }
     onChange?(activity)
@@ -330,8 +337,36 @@ final class OrbitWorkspace {
   /// Puts the agents below the person's own watches, one row for each session.
   private func arrangeAgents() {
     data.sessions.removeAll { detected[$0.id] != nil }
-    detected = Dictionary(uniqueKeysWithValues: agentStore.sessions.map { ($0.id, $0) })
-    data.sessions += agentStore.sessions.map(Self.row)
+    linked.removeAll()
+    for i in data.sessions.indices {
+      let watch = data.sessions[i]
+      linked[watch.id] = agentNamed(by: watch)
+      let waits = linked[watch.id]?.state.value == .waiting
+      if waits, watch.state == .running {
+        data.sessions[i].state = .attention
+        lent.insert(watch.id)
+      } else if !waits || watch.state != .attention {
+        if isLent(watch) { data.sessions[i].state = .running }
+        lent.remove(watch.id)
+      }
+    }
+    lent.formIntersection(linked.keys)
+    let hidden = Set(linked.values.map(\.id))
+    let rows = agentStore.sessions.filter { !hidden.contains($0.id) }
+    detected = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+    data.sessions += rows.map(Self.row)
+  }
+
+  private func isLent(_ watch: WatchSession) -> Bool { watch.state == .attention && lent.contains(watch.id) }
+
+  /// Only the same agent, process ID and start time. An agent that outlives the watch gets its own row back.
+  private func agentNamed(by watch: WatchSession) -> AgentSession? {
+    guard let agent = watch.agent, let details = agents.details[watch.id],
+          let pid = details.process, let started = details.processStarted else { return nil }
+    return agentStore.sessions.first { row in
+      guard row.provider == agent, let process = row.process, watch.finished == nil || row.ended != nil else { return false }
+      return Int(process.pid) == pid && Int(process.birth / 1_000_000) == started
+    }
   }
 
   private static func row(_ agent: AgentSession) -> WatchSession {
@@ -397,15 +432,19 @@ final class OrbitWorkspace {
       if self.needsRead.remove(id) != nil { self.scheduleRead(id) }
       if signal == nil { self.lostSignal(id); return }
       guard let session = self.data.sessions.first(where: { $0.id == id && $0.finished == nil && $0.state != .paused }) else { return }
+      let own = self.isLent(session) ? .running : session.state
       let stateChanged = session.signalUnavailable != (signal == nil) || session.percent != signal?.progress ||
-        session.state != (signal?.state ?? .running)
+        own != (signal?.state ?? .running)
       let detailChanged = session.agent != nil && self.agents.details[id] != signal?.details
       guard stateChanged || detailChanged else { return }
       self.agents.record(session, signal?.details, at: Date())
-      // Token ticks should not rewrite defaults or recreate the closed notch.
-      guard stateChanged else { self.onTelemetry?(); return }
+      // Token ticks should not rewrite defaults or recreate the closed notch. A file that starts or
+      // stops naming an agent's process moves a row.
+      guard stateChanged || self.linked[id]?.id != self.agentNamed(by: session)?.id else { self.onTelemetry?(); return }
+      self.lent.remove(id)
       self.update(activity: true) { record in
         guard let i = record.sessions.firstIndex(where: { $0.id == id }) else { return }
+        record.sessions[i].state = own
         record.sessions[i].signalUnavailable = signal == nil
         record.sessions[i].percent = signal?.progress
         if signal != nil { record.sessions[i].lastSignal = Date() }
