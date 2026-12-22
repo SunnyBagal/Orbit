@@ -131,6 +131,14 @@ enum T3CodePortAppProbe {
     }
   }
 
+  /// The adapter opens its two streams beside the sweep, so they can arrive after it. Only then is a count final.
+  private static func settled() async throws -> Int {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while T3PortStub.streams < 2, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    check("both streams are open", T3PortStub.streams == 2)
+    return T3PortStub.requests
+  }
+
   // MARK: Cases
 
   private static func verifyRight() async throws {
@@ -178,7 +186,7 @@ enum T3CodePortAppProbe {
     check("any address is T3's too", await test.sweep() == .connected && T3PortStub.hosts == ["127.0.0.1"])
     // macOS lets another program of this user take the exact address, and it then gets every connection.
     let copy = try Copy("127.0.0.1", mine.port)
-    let before = T3PortStub.requests
+    let before = try await settled()
     check("until someone sits on the exact one", await test.sweep() == .unreachable && T3PortStub.requests == before)
     copy.end()
     check("and again once they're gone", await test.sweep() == .connected)
@@ -216,7 +224,7 @@ enum T3CodePortAppProbe {
     guard let mine = listener("127.0.0.1", 0) else { throw CocoaError(.featureUnsupported) }
     let test = try Fixture(pid: getpid(), port: mine.port)
     check("connected", await test.sweep() == .connected)
-    let before = T3PortStub.requests
+    let before = try await settled()
     close(mine.file)
     let copy = try Copy("127.0.0.1", mine.port)
     check("the next call isn't sent", await test.sweep() == .unreachable && T3PortStub.requests == before)
@@ -283,12 +291,14 @@ private final class T3PortDoor: T3CodeDoor, Sendable {
 private final class T3PortStub: URLProtocol, @unchecked Sendable {
   private struct Seen {
     var requests: [(host: String, path: String, token: Bool)] = []
+    var streams = 0
     var after: [String: @Sendable () -> Void] = [:]
   }
   private static let seen = OSAllocatedUnfairLock(uncheckedState: Seen())
   static let shown = OSAllocatedUnfairLock(initialState: 0)
   static var requests: Int { seen.withLockUnchecked { $0.requests.count } }
   static var tokens: Int { seen.withLockUnchecked { $0.requests.count { $0.token } } }
+  static var streams: Int { seen.withLockUnchecked { $0.streams } }
   static var hosts: Set<String> { seen.withLockUnchecked { Set($0.requests.map(\.host)) } }
   static var paths: [String] { seen.withLockUnchecked { $0.requests.map(\.path) } }
   static func reset() { seen.withLockUnchecked { $0 = Seen() }; shown.withLock { $0 = 0 } }
@@ -302,6 +312,7 @@ private final class T3PortStub: URLProtocol, @unchecked Sendable {
     let host = String(url.absoluteString.dropFirst("http://".count).prefix { $0 != "/" }.replacing(/:[0-9]+$/, with: ""))
     let act = Self.seen.withLockUnchecked { seen in
       seen.requests.append((host, path, request.value(forHTTPHeaderField: "Authorization") != nil))
+      if method == "events/stream" { seen.streams += 1 }
       return seen.after.removeValue(forKey: path)
     }
     let json: String? = switch (path, method) {
