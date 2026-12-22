@@ -198,20 +198,27 @@ enum Paster {
     type != PasteboardTypes.orbitItemID && type != PasteboardTypes.source && !FileLinkChecker.isFileLink(data)
   }
 
+  /// Marks the ⌘V that Orbit posts, so the paste queue never takes it for the person's.
+  nonisolated static let postedMark: Int64 = 0x4F72_6269
+
   /// ⌘V via CGEvent: combined session state, left-⌘ bit, local keyboard suppressed
   /// during the post, and layout-aware V keycode (copy-exactly #12, story 42).
   static func postCommandV() {
+    commandV().forEach { $0.post(tap: .cgSessionEventTap) }
+  }
+
+  static func commandV() -> [CGEvent] {
     let source = CGEventSource(stateID: .combinedSessionState)
     source?.setLocalEventsFilterDuringSuppressionState(
       [.permitLocalMouseEvents, .permitSystemDefinedEvents], state: .eventSuppressionStateSuppressionInterval)
     let flags = CGEventFlags(rawValue: CGEventFlags.maskCommand.rawValue | 0x000008)
     let keyCode = currentPasteKeyCode()
-    let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true)
-    let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false)
-    down?.flags = flags
-    up?.flags = flags
-    down?.post(tap: .cgSessionEventTap)
-    up?.post(tap: .cgSessionEventTap)
+    return [true, false].compactMap { down in
+      let event = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: down)
+      event?.flags = flags
+      event?.setIntegerValueField(.eventSourceUserData, value: postedMark)
+      return event
+    }
   }
 
   /// Resolves the active keyboard layout's virtual keycode for ⌘V via Carbon TIS/UCKeyTranslate.
