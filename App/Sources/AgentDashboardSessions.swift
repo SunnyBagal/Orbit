@@ -210,7 +210,8 @@ final class AgentDashboardSessions: NSScrollView {
         let chosen = row?.chosen == true, w = rect.width - 8.5
         UsageInk.box(rect, chosen ? UsageInk.lifted : hot ? .study(0x353539) : UsageInk.card, 14)
         UsageInk.box(NSRect(x: 9, y: 11, width: 28, height: 28), .white.withAlphaComponent(0.1), 14)
-        AgentMark.draw(name, in: NSRect(x: 15, y: 17, width: 16, height: 16))
+        // Small enough that the dot's rim never touches its corner.
+        AgentMark.draw(name, in: NSRect(x: 16, y: 18, width: 14, height: 14))
         UsageInk.box(NSRect(x: 28.5, y: 8, width: 11, height: 11), .black, 5.5)
         UsageInk.box(NSRect(x: 30.25, y: 9.75, width: 7.5, height: 7.5), tint, 3.75)
         @MainActor func right(_ text: String, _ size: CGFloat, _ weight: CGFloat, _ color: NSColor, _ mid: CGFloat) -> CGFloat {
