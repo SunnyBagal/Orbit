@@ -2,7 +2,11 @@ import Darwin
 import Foundation
 
 /// Where a value came from. The agent itself is the session's `provider`.
-enum AgentSource: Sendable { case scan, herdr, t3code, claude }
+enum AgentSource: Sendable {
+  case scan, herdr, t3code, claude
+  /// The agent's own word, which knows when a session began. The others know only its process or its thread.
+  var isAgent: Bool { self == .claude }
+}
 
 /// A value with its source, its time and whether it's an estimate. No fact shows as "not available".
 struct Fact<Value: Equatable & Sendable>: Equatable, Sendable {
