@@ -59,6 +59,18 @@ struct AgentStore: Sendable {
     return change(from: before)
   }
 
+  /// The person removed these rows.
+  mutating func remove(_ ids: Set<UUID>) {
+    guard !ids.isEmpty else { return }
+    sessions.removeAll { ids.contains($0.id) }
+    ids.forEach { forget($0) }
+  }
+
+  /// Folder names were switched off, whoever gave them.
+  mutating func forgetProjects() {
+    for i in sessions.indices { sessions[i].project = nil }
+  }
+
   // MARK: Joining
 
   private mutating func join(_ report: AgentReport) {
