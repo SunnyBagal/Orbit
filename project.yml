@@ -33,6 +33,10 @@ targets:
         embed: true
         copy:
           destination: executables
+      - target: ClaudeHelper
+        embed: true
+        copy:
+          destination: executables
     info:
       path: App/Info.plist
       properties:
@@ -71,5 +75,23 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.sunnybagal.orbit.chats
         SWIFT_OPTIMIZATION_LEVEL: "-Osize"
         # The bundle ID inside the program becomes the name it is signed with, which the app checks.
+        GENERATE_INFOPLIST_FILE: YES
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
+  # Started by Claude Code's hooks, not by the app. See docs/agent-session.md.
+  ClaudeHelper:
+    type: tool
+    platform: macOS
+    sources:
+      - ClaudeHelper
+      - App/Sources/ChatMessage.swift
+      - App/Sources/ChatChannel.swift
+      - App/Sources/ClaudeMessage.swift
+      - App/Sources/ClaudeInput.swift
+      - App/Sources/ClaudeHelper.swift
+    settings:
+      base:
+        PRODUCT_NAME: agents-helper
+        PRODUCT_BUNDLE_IDENTIFIER: com.sunnybagal.orbit.agents
+        SWIFT_OPTIMIZATION_LEVEL: "-Osize"
         GENERATE_INFOPLIST_FILE: YES
         CREATE_INFOPLIST_SECTION_IN_BINARY: YES
