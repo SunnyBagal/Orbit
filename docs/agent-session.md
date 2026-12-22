@@ -10,7 +10,7 @@ Orbit matches exact local program names for Claude, Codex, Gemini, Cursor, Copil
 
 A helper with its own terminal or an unrelated program with the same name can look like a session. A nested session sharing its parent’s terminal can be missed. A detached tmux server or lost parent can leave the host unknown. Generic interpreters, embedded extensions, remote SSH or cloud sessions, and programs that start and exit between scans may be invisible. A working folder can change and need not be the project root.
 
-The scan uses this user’s process metadata and local app identities. When enabled, only the final working folder name reaches the display. Discovery reads no arguments, environment, prompts, replies, transcripts, logs or agent settings. Automatic sessions live in memory, including up to 100 ended entries. Manual watches have their own 100 slots. A manual watch can duplicate an automatic row because Orbit cannot establish a match from the folder or time.
+The scan uses this user’s process metadata and local app identities. Some terminals start each shell through a process of another user, such as Terminal’s `login`, which runs as root. When an agent’s chain of parents leads to one, Orbit looks up that single process by its ID, up to four per agent, to find the app above it. It uses only that process’s parent and start time, and never lists it. When enabled, only the final working folder name reaches the display. Discovery reads no arguments, environment, prompts, replies, transcripts, logs or agent settings. Automatic sessions live in memory, including up to 100 ended entries. Manual watches have their own 100 slots. A manual watch can duplicate an automatic row because Orbit cannot establish a match from the folder or time.
 
 ## Manual watches
 
