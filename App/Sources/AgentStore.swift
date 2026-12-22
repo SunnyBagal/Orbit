@@ -138,8 +138,8 @@ struct AgentStore: Sendable {
       named[id] = max(named[id] ?? time, time)
     }
     if sessions[row].process == nil { sessions[row].process = process }
-    // The reporter can also show the session. Claude Code's hooks can't, so they give way.
-    if sessions[row].reporter == nil || sessions[row].reporter == .claude { sessions[row].reporter = source }
+    // The reporter can also show the session. Claude Code's hooks and Codex's server can't, so they give way.
+    if sessions[row].reporter == nil || [.claude, .codex].contains(sessions[row].reporter) { sessions[row].reporter = source }
     merge(report, into: row)
     if let ended = report.end { end(id, ended) }
   }
