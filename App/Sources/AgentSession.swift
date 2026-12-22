@@ -26,6 +26,7 @@ struct AgentSession: Identifiable, Equatable, Sendable {
   var key: NativeKey?
   var process: AgentProcess.ID?
   var host: AgentHost?
+  var reporter: AgentSource? // the first adapter that knew it, which can also show it
   var terminal: dev_t?
   var state: Fact<State>
   var started: Fact<Date>
