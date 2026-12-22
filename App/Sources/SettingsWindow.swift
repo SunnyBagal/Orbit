@@ -650,6 +650,7 @@ final class OrbitSettingsViewController: NSViewController {
   private let directPaste: DirectPasteAccess
   private let t3Code: T3CodeSetup
   private weak var t3CodeRow: NSView?
+  private lazy var agentConnect = AgentConnect.connection.map { AgentConnect($0) { [weak self] in self?.rebuildTabContent() } }
   private weak var directPasteStatusLabel: NSTextField?
   private weak var captureStatusLabel: NSTextField?
   private weak var capturePauseButton: NSPopUpButton?
@@ -1067,9 +1068,17 @@ final class OrbitSettingsViewController: NSViewController {
       ]
       if t3Code.isOn { agentRows += T3CodeSetup.explanation.map { makeTextRow($0, width: innerW) } }
       if t3Code.note != nil { agentRows.append(makeT3CodeRow(width: innerW)) }
+      if let agentConnect {
+        agentRows += agentConnect.rows(width: innerW, line: { self.makeControlRow(title: $0, control: $1, width: innerW) },
+                                       text: { self.makeTextRow($0, width: innerW) })
+      }
       agentRows.append(makeToggleRow("Show project folder names", isOn: workspace.showsAgentProjects, width: innerW) { on in
         workspace.showsAgentProjects = on
       })
+      agentRows.append(makeToggleRow("Privacy mode", isOn: workspace.agentPrivacy, width: innerW) { on in
+        workspace.agentPrivacy = on
+      })
+      agentRows.append(makeTextRow("Hides the titles, folders, commands and activity of your sessions. In a permission request, the detail stays covered until you click Show.", width: innerW))
       addCard(title: "Agents", subtitle: "Find supported agents running locally on this Mac", rows: agentRows)
 
       var startupRows: [NSView] = [
