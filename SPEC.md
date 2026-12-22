@@ -73,7 +73,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 
 ### Dedup and ordering
 18. As a user, I want re-copying something already in my history to move it to the top rather than duplicate it, so that the list stays clean.
-19. As a user, I want a re-copy that carries richer data (for example, the same text now with formatting) to update the stored item, so that I never lose the better version.
+19. As a user, I want a re-copy of the same content that carries extra data to update the stored item, so that I never lose the better version. The same text with and without formatting stays as two items.
 20. As a user, I want an item I paste from Orbit to move to the top without being changed, so that pasting as plain text doesn't strip its stored formatting.
 21. As a user, I want my history ordered newest first in each panel, so that recent copies are easiest to reach.
 
@@ -425,7 +425,7 @@ The owner decides whether any newly found diff is a bug or deliberate. Anything 
 | Privacy | Ignored-app copies, paused copies and regex matches: nothing stored, nothing logged |
 | Privacy | Regex timeout → copy skipped, rule flagged "too slow" (Q12) |
 | Representations | Caps: unknown type over 1 MB dropped; unknown types over 4 MB per item; allow-listed over 50 MB dropped; image choice order; TIFF→PNG lossless round-trip; GIF kept; file URL = reference only (Q4, Q6) |
-| Dedup | Same text re-copied with richer types → stored set replaced, item at top, pin kept (Q4) |
+| Dedup | Same content re-copied with extra unknown types → stored set replaced, item at top, pin kept (Q4) |
 | Selection | With 3 pins, hotkey → Return pastes the newest copy (Q8) |
 | Search | Hotkey → type a query → Return pastes into the previous app, which stays frontmost (TextEdit, Safari, Terminal) (Q9) |
 | Search | Diacritic and case folding agree between the 1–2 char and 3+ char paths; only-pins-match selects the first pin; clearing returns to the newest unpinned (Q9) |
