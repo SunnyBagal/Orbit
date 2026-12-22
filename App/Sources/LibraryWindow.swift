@@ -5060,7 +5060,6 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     removeFromShelfBtn.padding = 2
     for v in [shelfMenu, addToShelfBtn, showInClipboardBtn, removeFromShelfBtn] as [NSView] { previewDetails.addSubview(v) }
     copyPreviewBtn.fontSize = 13
-    saveAsBtn.toolTip = "Choose where to save it"
     selectedCount.alignment = .center
     for v in [selectedCount, pinButton, queueButton, lookButton, actionRule, copyPreviewBtn, primarySaveBtn, saveAsBtn] as [NSView] {
       previewCard.addSubview(v)
@@ -5302,13 +5301,18 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let picked = model.picked, forms = picked.map(\.form), kind = ClipSaveKind(forms), hub = OrbitWorkspace.shared
     selectAllButton.title = model.allMarked ? "Deselect all" : "Select all"
     selectAllButton.isHidden = model.items.isEmpty
-    let n = model.marks.count
+    let n = model.marks.count, over = model.overLimit, limit = ClipBundle.limit.formatted(.number)
+    let tooMany = "Copy, Save and Delete take up to \(limit) clips at a time"
     selectedCount.isHidden = n == 0
-    Study.set(selectedCount, "\(n.formatted(.number)) selected", 12, 400, study.muted)
-    copyPreviewBtn.isEnabled = ClipSaveKind.canCopy(forms)
-    copyPreviewBtn.toolTip = copyPreviewBtn.isEnabled ? "Copy to the clipboard (Return)" : "Copy takes one image or any number of texts"
+    Study.set(selectedCount, "\(n.formatted(.number)) selected" + (over ? ", up to \(limit) at a time" : ""), 12, 400, study.muted)
+    selectedCount.toolTip = over ? tooMany : nil
+    copyPreviewBtn.isEnabled = !over && ClipSaveKind.canCopy(forms)
+    primarySaveBtn.isEnabled = !over
+    saveAsBtn.isEnabled = !over
+    saveAsBtn.toolTip = over ? tooMany : "Choose where to save it"
+    copyPreviewBtn.toolTip = copyPreviewBtn.isEnabled ? "Copy to the clipboard (Return)" : over ? tooMany : "Copy takes one image or any number of texts"
     primarySaveBtn.title = "Save " + kind.label
-    primarySaveBtn.toolTip = kind == .archive ? "Save \(n) clips to one archive" : "Save to the folder above"
+    primarySaveBtn.toolTip = over ? tooMany : kind == .archive ? "Save \(n) clips to one archive" : "Save to the folder above"
     let item = model.selectedItem
     pinButton.isOn = item?.isPinned == true
     pinButton.glyphFilled = pinButton.isOn
@@ -7088,8 +7092,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       }
       return model
     }
-    func command(_ title: String, _ action: @escaping () -> Void) -> NSMenuItem {
-      key == nil ? disabledMenuItem(title) : makeMenuItem(title, action: action)
+    let over = model.overLimit
+    if key != nil, over {
+      menu.addItem(disabledMenuItem("Copy, Save and Delete take up to \(ClipBundle.limit.formatted(.number)) clips"))
+      menu.addItem(.separator())
+    }
+    func command(_ title: String, limited: Bool = true, _ action: @escaping () -> Void) -> NSMenuItem {
+      key == nil || (limited && over) ? disabledMenuItem(title) : makeMenuItem(title, action: action)
     }
     let kind = ClipSaveKind(marks.map(\.form))
     if ClipSaveKind.canCopy(marks.map(\.form)) {
@@ -7110,7 +7119,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     menu.addItem(add)
     if model.tool == .shelves {
-      menu.addItem(command("Remove \(n) Clips from Shelf") { target()?.removePickedFromShelf() })
+      menu.addItem(command("Remove \(n) Clips from Shelf", limited: false) { target()?.removePickedFromShelf() })
     }
     menu.addItem(.separator())
     menu.addItem(command("Delete \(n) Clips") { target()?.deletePicked() })
