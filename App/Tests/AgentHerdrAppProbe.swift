@@ -463,6 +463,11 @@ enum AgentHerdrAppProbe {
     func watch() -> WatchSession? { hub.data.sessions.first { $0.id == id } }
     check("a file that names the process: one row", w.poll { hub.data.sessions.map(\.id) == [id] })
     check("with Herdr's word and pane", watch().flatMap(hub.word) == "Working" && hub.openTitle(id) == "Open pane")
+    // The app that wrote the file quits and can't be found. Only an in-process notification says so.
+    hub.findApp = { _ in nil }
+    NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didTerminateApplicationNotification, object: NSWorkspace.shared,
+                                               userInfo: [NSWorkspace.applicationUserInfoKey: host])
+    check("without the watch's own app, the pane can still be opened", hub.openTitle(id) == "Open pane" && hub.sourceTrouble(id) == nil)
     w.server.send(word(11, "t2", "blocked", at: 61))
     check("Herdr's request shows on it", w.poll { waiting() == 1 } && watch()?.shown == "Needs you" && hub.data.sessions.count == 1)
     hub.update { _ in } // saves
@@ -481,6 +486,7 @@ enum AgentHerdrAppProbe {
     check("named again: one", w.poll { hub.data.sessions.count == 1 })
     try write("Watching", started: nil)
     check("a file that names nothing: two rows, as documented", w.poll { hub.data.sessions.count == 2 })
+    check("then the missing app is said", hub.sourceTrouble(id) != nil)
     try write("Succeeded")
     check("the watch ends and the agent runs on", w.poll { watch()?.state == .success } && w.word(20) == "Working")
     w.close()
