@@ -324,8 +324,27 @@ final class ImageGridItem: NSCollectionViewItem {
 
   override var isSelected: Bool {
     didSet {
-      if isViewLoaded { showRing() }
+      if isViewLoaded { showRing(); showQueue() }
     }
+  }
+
+  private var queueButton: StudyButton?
+
+  /// The add-to-queue button: on the picture the person is on, and on every one that is queued.
+  func showQueue() {
+    let queued = itemID.map { OrbitWorkspace.shared.data.queue.contains($0.rawValue) } ?? false
+    let shows = itemID != nil && (isSelected || queued)
+    if shows, queueButton == nil {
+      let button = StudyButton.queueToggle(on: queued) { [weak self] in
+        if let id = self?.itemID { OrbitWorkspace.shared.toggleQueued(id.rawValue) }
+      }
+      button.isHiddenFromVoiceOver = true // a held button would act on the next clip; ⌘E queues the selected one
+      view.addSubview(button)
+      queueButton = button
+      view.needsLayout = true
+    }
+    queueButton?.showQueued(queued)
+    queueButton?.isHidden = !shows
   }
 
   /// A hairline at rest; the pointed-at or selected picture gets the study's 2 pt white ring.
@@ -369,6 +388,7 @@ final class ImageGridItem: NSCollectionViewItem {
       height: pSize.height
     )
     CATransaction.commit()
+    queueButton?.frame = NSRect(x: bounds.width - 28, y: bounds.height - 28, width: 22, height: 22)
     if let badge = lazyBadge {
       let badgeW: CGFloat = badge.isHidden ? 0 : PinSlotBadge.badgeSize.width
       let badgeH = PinSlotBadge.badgeSize.height
@@ -391,6 +411,7 @@ final class ImageGridItem: NSCollectionViewItem {
     } else {
       lazyBadge?.show(nil)
     }
+    showQueue()
     view.needsLayout = true
     showThumbnail(nil)
   }
@@ -718,6 +739,9 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     showSelection()
     collectionView.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .nearestVerticalEdge)
   }
+
+  /// The queue changed: tiles already on screen follow.
+  func showQueue() { collectionView.visibleItems().forEach { ($0 as? ImageGridItem)?.showQueue() } }
 
   private func showSelection() {
     collectionView.selectionIndexPaths = selectionActive

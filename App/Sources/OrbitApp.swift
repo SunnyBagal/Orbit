@@ -1046,6 +1046,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
     guard isOpen else { return }
     textList?.showQueue()
+    imageGrid?.showQueue()
   }
 
   private var defaultPasteMode: WriteMode {
