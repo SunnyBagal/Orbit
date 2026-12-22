@@ -163,15 +163,16 @@ final class AgentDashboardSessions: NSScrollView {
       row.isHidden = s.finished != nil && !expanded
       let found = AgentRowText(s, hub: hub)
       let title = d?.title ?? d?.project ?? found?.title ?? name
-      let status = s.dashboardStatus(d)
-      let tint = status == "Turn finished" ? NotchInk.quiet : s.tint(light: false)
-      let action = status == "Running" ? d?.action ?? status : status
+      let word = hub.word(s), status = word ?? s.dashboardStatus(d)
+      let tint = status == "Turn finished" || status == "Your turn" ? NotchInk.quiet : s.tint(light: false)
+      let runs = status == "Running" || status == "Working"
+      let action = runs ? d?.action ?? status : status
       let app = found?.source ?? s.app, bundle = s.bundle, fallback = s.glyph
       hosts.request(bundle)
       let tokens = Self.number(d?.tokens)
-      let rate = status == "Running" ? d?.rate.map { $0.formatted(.number.precision(.fractionLength(0...1))) + " t/s" } : nil
-      let time = WatchSession.clock(s.elapsed(at: Date()))
-      let summary = [title, app, status, action == status ? nil : action, d?.tokens.map { "\($0) tokens" }, rate ?? time]
+      let rate = runs ? d?.rate.map { $0.formatted(.number.precision(.fractionLength(0...1))) + " t/s" } : nil
+      let time = hub.clock(s)
+      let summary = [title, app, status, action == status ? nil : action, d?.tokens.map { "\($0) tokens" }, rate ?? time.spokenTime]
         .compactMap { $0 }.joined(separator: ", ")
       if row.chosen { inspect(s, d, title: title, rate: rate) }
       guard row.summary != summary else { continue }
@@ -198,9 +199,9 @@ final class AgentDashboardSessions: NSScrollView {
   }
 
   private func inspect(_ s: WatchSession, _ d: AgentDetails?, title: String, rate: String?) {
-    let now = Date(), tint = s.tint(light: false)
-    let status = s.dashboardStatus(d)
-    let working = status == "Running" && d != nil
+    let now = Date(), status = hub.word(s) ?? s.dashboardStatus(d)
+    let tint = status == "Your turn" ? NotchInk.quiet : s.tint(light: false)
+    let working = status == "Working" || status == "Running" && d != nil
     let subtitle = [title == s.agent ? nil : s.agent, s.app, d?.project == title ? nil : d?.project, d?.model].compactMap { $0 }.joined(separator: " · ")
     header.describe(title, subtitle + ", " + status)
     header.toolTip = title + " · " + subtitle
@@ -228,7 +229,7 @@ final class AgentDashboardSessions: NSScrollView {
       let duration = (s.finished ?? now).timeIntervalSince1970 - Double(start)
       return s.state == .paused || status == "Turn finished" || duration < 0 ? "—" : WatchSession.clock(duration)
     } ?? "—"
-    let elapsed = WatchSession.clock(s.elapsed(at: now))
+    let elapsed = hub.clock(s, at: now)
     let tokens = Self.number(d?.tokens)
     let counts = [("Input", d?.input), ("Output", d?.output), ("Cache", d?.cache), ("Context", d?.context)]
     let activity = s.state == .attention ? "Review this request in the source app" : d?.action ?? d?.summary ?? s.method
@@ -236,10 +237,10 @@ final class AgentDashboardSessions: NSScrollView {
     let used = d?.contextUsed, capacity = d?.context
     if d?.hasLiveNumbers != true {
       var facts = [("Started", s.started.formatted(date: .abbreviated, time: .shortened))]
-      if let end = s.finished { facts.append((status, end.formatted(date: .abbreviated, time: .shortened))) }
+      if let end = s.finished { facts.append((status, hub.about(s) + end.formatted(date: .abbreviated, time: .shortened))) }
       if let percent = s.percent { facts.append(("Progress", "\(percent)%")) }
       if let activity = d?.action ?? d?.summary { facts.append(("Activity", activity)) }
-      stats.describe("Session", (["Elapsed " + elapsed, status] + facts.map { $0.0 + " " + $0.1 }).joined(separator: ", "))
+      stats.describe("Session", (["Elapsed " + elapsed.spokenTime, status] + facts.map { $0.0 + " " + $0.1.spokenTime }).joined(separator: ", "))
       stats.paint = { rect in
         NotchInk.text(elapsed, 22, 600, .white, x: 0, mid: 20, width: rect.width - 52, tabular: true)
         NotchInk.text("Elapsed", 11, 500, NotchInk.quiet, x: 0, mid: 22, width: rect.width, align: .right)
