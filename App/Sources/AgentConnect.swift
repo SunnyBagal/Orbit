@@ -144,3 +144,22 @@ final class AgentConnect {
     return scroll
   }
 }
+
+extension ClaudeConnect: AgentConnection {
+  var words: [String] { Self.explanation }
+  var usualFolder: URL { Self.usual }
+  /// What settings.json says wins over what Orbit remembers. An unreadable one stays listed, so Disconnect can say why.
+  var connected: [URL] {
+    let known = folders.filter { state($0) != .off }
+    return known.contains { $0.path == Self.usual.path } || state(Self.usual) != .on ? known : [Self.usual] + known
+  }
+  func proposal(_ folder: URL, connects: Bool) throws(AgentConnectTrouble) -> AgentConnectProposal {
+    do throws(Trouble) {
+      let change = try change(folder, connect: connects)
+      return AgentConnectProposal(folder: folder, connects: connects, text: change.text,
+        note: connects && !change.counts ? "This file already sends Claude Code’s telemetry somewhere else, so Orbit won’t show tokens for it." : nil) { () throws(AgentConnectTrouble) in
+        do throws(Trouble) { try self.apply(change) } catch { throw AgentConnectTrouble(words: error.words) }
+      }
+    } catch { throw AgentConnectTrouble(words: error.words) }
+  }
+}
