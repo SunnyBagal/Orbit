@@ -55,7 +55,7 @@ class ScriptSafetyTests(unittest.TestCase):
             ClipOriginLateRead CompactRowBuffer CompanyLogo CompanyLogoPages
             ContrastAudit DeleteLastHourMenu
             DeletePaths DeletedRow DirectPasteSettings DocumentIcon DropHoverIcon DropToNotch EarlyReturn EmptyStatesAndLeaks
-            FeedRowActionLabels FrostedSettingsHeaderPlate FrostedTheme HerdrAdapter HistoryOrdering HistoryUnavailable
+            FeedRowActionLabels FrostedSettingsHeaderPlate FrostedTheme HerdrAdapter HerdrClose HistoryOrdering HistoryUnavailable
             Hover IdleMemoryPurge Image LibraryActionPaths LibraryBackdrops LibraryDisplayOptions LibraryFocusRing
             LibraryHoverIntent LibraryIconsSidebar LibraryKeyboard LibraryMotion LibraryPreviewPane
             LibraryScale LibrarySelection LibrarySettingsSections LibrarySidebarHover LibraryThemeContrast LibraryThemeLayout

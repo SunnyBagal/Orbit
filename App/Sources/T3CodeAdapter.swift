@@ -101,7 +101,7 @@ actor T3CodeAdapter: AgentAdapter {
   }
 
   /// Ends both streams. Nothing is asked or reported after it.
-  func close() {
+  func close() async {
     closed = true
     stopSignIn()
     disconnect()

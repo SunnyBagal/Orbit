@@ -21,6 +21,7 @@ actor HerdrAdapter: AgentAdapter, AgentJumping {
   private var panes: [String: Pane] = [:]
   private var order = 0
   private var out: [AgentReport] = []
+  private var closed = false
 
   private struct Agent {
     let process: AgentProcess.ID
@@ -59,12 +60,14 @@ actor HerdrAdapter: AgentAdapter, AgentJumping {
   }
 
   func snapshot() -> [AgentReport]? {
+    guard !closed else { return nil }
     refresh()
     guard ready else { return nil }
     return panes.keys.sorted().compactMap { panes[$0]?.finished == nil ? report($0, always: true) : nil }
   }
 
   func changes() -> [AgentReport] {
+    guard !closed else { return [] }
     refresh()
     for (address, _) in panes.filter({ $0.value.changed != nil }).sorted(by: { $0.value.changed! < $1.value.changed! }) {
       if let report = report(address, always: false) { out.append(report) }
@@ -73,8 +76,17 @@ actor HerdrAdapter: AgentAdapter, AgentJumping {
     return out
   }
 
+  /// Hangs up, with whatever still waits in the socket. Nothing is asked or reported after it.
+  func close() async {
+    closed = true
+    drop()
+    panes = [:]
+    out = []
+  }
+
   /// Shows the session's own pane. False when Herdr has no window open or no longer has that session.
   func open(_ session: AgentSession) async -> Bool {
+    guard !closed else { return false }
     refresh()
     guard ready, let process = session.process, processes.find(process.pid)?.id == process,
           let address = panes.first(where: { $0.value.agent?.process == process && $0.value.finished == nil })?.key
