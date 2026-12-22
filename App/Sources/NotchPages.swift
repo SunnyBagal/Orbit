@@ -46,7 +46,7 @@ enum NotchInk {
     }
     if let percent = session?.percent, session?.finished == nil {
       text("\(percent)%", 16, 550, tint, x: rect.minX, mid: rect.midY, width: rect.width, align: .center, tabular: true)
-    } else {
+    } else if session?.state != .running || session?.logo?.draw(in: rect.insetBy(dx: 15, dy: 15), light: false) != true {
       let glyph: StudyIcon = session == nil ? .play : done ? .check : session?.state == .failure ? .close : session?.state == .attention ? .shield
         : session?.state == .paused ? .pause : session?.finished != nil ? .check : .pulse
       glyph.draw(in: CGRect(x: rect.midX - 10.5, y: rect.midY - 10.5, width: 21, height: 21), color: tint)
@@ -309,7 +309,9 @@ final class NotchHomePage: NSView, NotchPage {
     ringView = ring
     let line = NotchHit("Open Agents", paint: { rect, hot in
       let agent = hub.data.sessions.first { $0.agent != nil && $0.state == .attention } ?? hub.data.sessions.first { $0.agent != nil }
-      StudyIcon.burst.draw(in: CGRect(x: 0, y: rect.midY - 6, width: 12, height: 12), color: NotchInk.orange)
+      if agent?.logo?.draw(in: NSRect(x: 0, y: rect.midY - 7, width: 14, height: 14), light: false) != true {
+        StudyIcon.burst.draw(in: CGRect(x: 0, y: rect.midY - 6, width: 12, height: 12), color: NotchInk.orange)
+      }
       NotchInk.text(agent?.agent ?? "Agents", 14, 400, hot ? .study(0x78BDFF) : .white, x: 21, mid: rect.midY, width: rect.width - 110)
       NotchInk.text(agent?.shown ?? "None running", 12, 400, agent?.state == .attention ? NotchInk.orange : NotchInk.quiet,
                     x: rect.width - 100, mid: rect.midY, width: 100, align: .right)
