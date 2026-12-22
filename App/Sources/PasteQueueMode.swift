@@ -21,6 +21,8 @@ final class PasteQueueMode {
     var ownsKeyboard: @MainActor () -> Bool = { NSApp.keyWindow != nil }
     var now: @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     var sleep: @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
+    /// How long macOS waits before a held key repeats.
+    var repeatDelay: @MainActor () -> TimeInterval = { NSEvent.keyRepeatDelay }
     /// A probe has no real tap, so it says here whether one would have started.
     var startTap: @MainActor (PasteQueueTap) -> Bool = { $0.start() }
   }
@@ -79,6 +81,8 @@ final class PasteQueueMode {
   private var preparingID: String?
   private var offer: Offer?
   private var offers = 0
+  private var lastKey: TimeInterval = 0
+  private var closing: Task<Void, Never>?
   private var layoutObserver: (any NSObjectProtocol)?
 
   init(hub: OrbitWorkspace, store: ClipStore, environment: Environment = Environment()) {
@@ -93,6 +97,7 @@ final class PasteQueueMode {
 
   func turnOn() {
     guard !isOn, !hub.data.queue.isEmpty else { return }
+    closeTap()
     guard environment.isTrusted() else { explainAccess?(); return }
     let tap = PasteQueueTap(onLost: { [weak self] in
       self?.turnOff(PasteNotice(title: "⌘V is normal again.", detail: "macOS stopped Orbit from seeing it."))
@@ -129,10 +134,26 @@ final class PasteQueueMode {
   }
 
   private func closeTap() {
+    closing?.cancel()
+    closing = nil
     tap?.stop()
     tap = nil
     layoutObserver.map(DistributedNotificationCenter.default().removeObserver)
     layoutObserver = nil
+  }
+
+  /// The last clip is pasted. A key still held would now paste it again and again, so the tap
+  /// stays until no repeat can come, and takes only repeats.
+  private func finish() {
+    end()
+    closing = Task { [weak self] in
+      while let self, !Task.isCancelled {
+        let wait = min(environment.repeatDelay(), 2) + 0.15 - (environment.now() - lastKey)
+        guard wait > 0 else { closeTap(); return }
+        await environment.sleep(wait)
+      }
+    }
+    hub.pasteModeChanged()
   }
 
   // MARK: The queue
@@ -183,8 +204,12 @@ final class PasteQueueMode {
   func pressed(_ key: PasteQueueTap.Key, claim: () -> Bool = { true }) async -> Bool {
     guard !environment.ownsKeyboard() else { return false }
     let start = environment.now()
-    if key == .repeated { return true }
+    if key == .repeated {
+      lastKey = start
+      return true
+    }
     guard isOn else { return false }
+    lastKey = start
     if environment.pasteboard.changeCount != offer?.changeCount { captureNow?() }
     prepare() // again, if a read is still missing
     while isOn {
@@ -196,7 +221,9 @@ final class PasteQueueMode {
       guard now - start < Timing.hold else { break }
       await environment.sleep(0.004)
     }
-    guard isOn else { return true }
+    // After the last clip ⌘V is normal again. Stopped for any other reason, this press was meant
+    // for a clip that is gone, so it must not paste what was on the clipboard before.
+    guard isOn else { return closing == nil }
     tell?(PasteNotice(title: "Not pasted yet. Press ⌘V again.", detail: waitingFor))
     return true
   }
@@ -262,7 +289,7 @@ final class PasteQueueMode {
     ready = nil
     let left = hub.data.queue.filter { $0 != taken.id }
     if left.isEmpty {
-      turnOff()
+      finish()
       tell?(PasteNotice(title: "Queue pasted.", detail: "⌘V is normal again."))
     }
     drop(taken.id)
