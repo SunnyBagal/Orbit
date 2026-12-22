@@ -291,6 +291,7 @@ final class WorkspaceNotch {
       page.paste = { [weak self] in self?.paste?($0) }
       page.drops = drops
       page.leave = { [weak self] in self?.close?() }
+      page.releaseKeyboard = { [weak self] in self?.releaseKeyboard() }
       return page
     case .tool(.agents) where dashboard || !AgentDashboard.compact(hub):
       let page = AgentDashboard(hub: hub)
@@ -347,9 +348,12 @@ final class WorkspaceNotch {
     shell.onBoundary = { [weak self] in self?.onBoundary?($0) }
     shell.open(in: g, hasNotch: notch, animated: animated)
     surface.reveal(in: g, hasNotch: notch, animated: animated, from: before)
-    if let dashboard = next as? AgentDashboard {
+    let dashboard = next as? AgentDashboard
+    // In the queue only a click on a clip takes the keyboard, so ⌘V still reaches the app after its buttons.
+    surface.becomesKeyOnlyIfNeeded = dashboard == nil
+    if dashboard != nil || page == .tool(.queue) {
       surface.acceptsKeyboard = true
-      surface.initialFirstResponder = dashboard.firstRow
+      surface.initialFirstResponder = dashboard?.firstRow
       surface.keyInterceptor = { [weak self] event in
         guard event.keyCode == 53, event.modifierFlags.isDisjoint(with: [.command, .option, .control]) else { return false }
         self?.close?()
@@ -385,6 +389,13 @@ final class WorkspaceNotch {
     } else { mask?.removeAllAnimations(); mask?.path = open }
     showRail(g)
     resized?(g)
+  }
+
+  /// Gives the keyboard back to the app in front. The page stays open.
+  private func releaseKeyboard() {
+    guard let surface, surface.isKeyWindow else { return }
+    surface.orderOut(nil)
+    surface.orderFrontRegardless()
   }
 
   /// A session changed. The page updates in place; the shape follows only if a row came or went.
