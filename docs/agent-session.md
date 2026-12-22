@@ -49,6 +49,7 @@ Without this, Orbit sees only that Claude Code runs. **Connect** adds a small he
 | State | Claude Code's hooks: a session starts, you send a prompt, a tool starts or ends, a turn ends, a session ends. |
 | Title | The session's own name. Without one, the folder's name. |
 | Action | The current tool in short words, such as "Run npm test" or "Edit PaymentStep.tsx". Files by name only, without their folder. |
+| Commands | The whole shell commands of the main session: those that run, up to 8, and the last 3 that ended, with ok or failed. Long ones are cut and marked. |
 | Model, context, limits | Claude Code's hooks and status line. The context is what it holds now, not a total. Limits are only what Claude Code reports. |
 | Tokens and rate | Claude Code's own telemetry, one report per request, sent to Orbit on this Mac. |
 
@@ -74,7 +75,7 @@ A request leaves Orbit when it's answered, when Claude Code stops waiting, on th
 
 ### What stays private
 
-The helper gets all that Claude Code gives a hook. It steps over your prompts, Claude's replies and the contents of files without decoding them, and passes on only the facts above. The telemetry also holds your account's email and IDs, which Orbit skips. Titles, commands and file names stay in memory: never in Orbit's saved record, a log, a file or a notification. Orbit saves only the number of tokens for each day and agent, for 30 days, in `~/Library/Application Support/com.sunnybagal.orbit.agents/usage.json`.
+The helper gets all that Claude Code gives a hook. It steps over your prompts, Claude's replies and the contents of files without decoding them, and passes on only the facts above. The telemetry also holds your account's email and IDs, which Orbit skips. Of a shell command it passes on the text and whether it worked, never what it printed. Commands go when the session ends or is cleared, and when Orbit disconnects. Titles, commands and file names stay in memory: never in Orbit's saved record, a log, a file or a notification. Orbit saves only the number of tokens for each day and agent, for 30 days, in `~/Library/Application Support/com.sunnybagal.orbit.agents/usage.json`.
 
 Both sides check each other's code signature before a request is shown or answered. Another program of yours could still leave a false note about a state, but no note can answer a request. While Orbit isn't running, another program on this Mac could take its port and get the telemetry. That holds your account's email and IDs and the names of tools, but no prompts or replies unless you turned those on in Claude Code yourself.
 
