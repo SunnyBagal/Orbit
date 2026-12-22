@@ -29,6 +29,7 @@ struct LaunchEnvironment {
   /// Read once per confirmed Delete Last Hour: the end of that hour.
   var now: @Sendable () -> Date = { Date() }
   var frontmostApp: @MainActor () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
+  var makePasteMode: (ClipStore) -> PasteQueueMode = { PasteQueueMode(hub: .shared, store: $0) }
 }
 
 /// Single deletes the user asked for (panel Delete, the keyboard chord, the Library) that have
@@ -985,6 +986,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         }
       }
     }
+    configurePasteMode(hub)
     hub.copyNext = { [weak self] in self?.deliverNext(paste: false) }
     hub.pasteNext = { [weak self] in self?.deliverNext(paste: true) }
     workspaceNotch.onBoundary = { [weak self] in self?.hover.pointerCrossedBoundary(at: $0) }
@@ -1013,6 +1015,24 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       dismissWorkspace()
       paste(id, mode: mode, activation: perfSignposts.beginPaste(), destination: destination)
     }
+  }
+
+  private func configurePasteMode(_ hub: OrbitWorkspace) {
+    guard let store else { return }
+    hub.pasteMode?.turnOff()
+    let mode = environment.makePasteMode(store)
+    hub.pasteMode = mode
+    func show(_ present: @escaping (AccessibilityHintController, NotchGeometry) -> Void) {
+      guard let geometry = screenUnderPointer.map({ NotchGeometry(screen: $0) }) else { return }
+      present(accessibilityHint, geometry)
+    }
+    mode.tell = { notice in show { $0.show(notice, in: $1) } }
+    mode.explainAccess = { show { $0.show(message: "Orbit needs Accessibility access for this", in: $1) } }
+    mode.captureNow = { [weak self] in self?.capture?.captureNow() }
+    mode.isCapturing = { [weak self] in (self?.capture?.gate.capturesInFlight ?? 0) > 0 }
+    mode.isDelivering = { [weak self] in self?.delivering == true }
+    mode.wrote = { [weak self] in self?.capture?.recordHandledChangeCount($0) }
+    mode.defaultMode = { [weak self] in self?.defaultPasteMode ?? .normal }
   }
 
   private var defaultPasteMode: WriteMode {
