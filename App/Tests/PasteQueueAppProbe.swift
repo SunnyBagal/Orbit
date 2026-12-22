@@ -271,5 +271,46 @@ struct PasteQueueAppProbe {
     await pause(300)
     try require(pasted == ["file", "alpha"], "A file, then text: \(pasted)")
 
+    // A very large clip is promised, not written, so the press doesn't wait for it.
+    let large = try text(String(repeating: "synthetic ", count: 2_000_000))
+    fill([large, a])
+    mode.turnOn()
+    await pause(700)
+    let start = ProcessInfo.processInfo.systemUptime
+    try require(await !press(delay: never), "A large clip was refused")
+    let took = ProcessInfo.processInfo.systemUptime - start
+    print("20 MB clip: ⌘V held for \(Int(took * 1000)) ms")
+    try require(took < 0.2, "A large clip held ⌘V for \(took) s")
+
+    // Orbit's history stays right: preparing ahead isn't a write, and managers are asked to look away.
+    try require(board.types?.contains(.init(PasteboardTypes.transient)) == true && board.types?.contains(.init(PasteboardTypes.orbitItemID)) == true,
+                "The queue's write isn't marked")
+
+    // No access: explained, never on. An empty queue has nothing to turn on.
+    fill([a])
+    trusted = false
+    mode.turnOn()
+    try require(!mode.isOn && !mode.hasTap && explained == 1, "Without access the switch must explain itself")
+    trusted = true
+    fill([])
+    mode.turnOn()
+    try require(!mode.isOn, "An empty queue turned on")
+
+    // Stop, clear, and a restart.
+    fill([a, b])
+    mode.turnOn()
+    mode.toggle()
+    try require(!mode.isOn && !mode.hasTap && hub.data.queue == [a, b], "Stop left the tap or changed the queue")
+    mode.turnOn()
+    hub.editQueue { $0 = [] }
+    try require(!mode.isOn && !mode.hasTap, "Clearing the queue left the mode on")
+    hub.undoQueueEdit()
+    try require(hub.data.queue == [a, b] && !mode.isOn, "Undo turned the mode on")
+    mode.turnOn()
+    let saved = try JSONEncoder().encode(hub.data)
+    try require(try JSONDecoder().decode(WorkspaceRecord.self, from: saved).queue == [a, b]
+                && !String(decoding: saved, as: UTF8.self).lowercased().contains("pastemode"), "The mode is saved with the queue")
+    newMode()
+    try require(!mode.isOn && !mode.hasTap && hub.data.queue == [a, b], "The mode is on after a restart")
   }
 }
