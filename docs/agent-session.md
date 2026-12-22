@@ -2,7 +2,7 @@
 
 Start a supported agent in a terminal and it shows up by itself, with nothing to set up. While one runs, the closed notch shows its badge and how many run. Open **Agents** in the notch or **Library → Agents** for the list. Each session shows its agent, the app it runs in, its folder, the elapsed time and a state. **Open app** brings the owning app forward when Orbit can identify it. Elapsed time starts at process launch and includes idle time. Orbit cannot pause or stop a session it detected. **Ended** means the agent stopped appearing as a terminal session. If its process ended while the screen was locked, the row still has the time it ended. When nobody saw the end, its time has a ~ in front. Only an explicit report can establish an outcome.
 
-In **Settings → General → Agents**, both switches start on. Turn off **Show project folder names** to skip working directory lookups and clear the names already displayed, including those from Herdr. Turn off **Show running agents automatically** to stop discovery, close the connection to Herdr and clear the rows. Manual timers and connected watches remain.
+In **Settings → General → Agents**, both switches start on. Turn off **Show project folder names** to skip working directory lookups and clear the names already displayed, including those from Herdr. Turn off **Show running agents automatically** to stop discovery, close the connections to Herdr and T3 Code and clear the rows. Manual timers and connected watches remain.
 
 ## States
 
@@ -14,11 +14,11 @@ In **Settings → General → Agents**, both switches start on. Turn off **Show 
 | Your turn | Its turn is over and it waits for your next message. |
 | Ended | Its process is gone. |
 
-Working, Needs you and Your turn come only from a program that knows, which today is Herdr.
+Working, Needs you and Your turn come only from a program that knows, which today is Herdr or T3 Code.
 
 ## Agents in Herdr
 
-If Herdr runs on this Mac, its agents show their state here with nothing to set up, and the row names Herdr as the app. **Open pane** brings Herdr forward on that agent’s own pane. If Herdr can’t show the pane, Orbit brings Herdr forward as it is and says so. If Herdr has no window, Orbit says that. When Herdr quits, its agents go back to Running until it returns.
+If Herdr runs on this Mac, its agents show their state here with nothing to set up, and the row names Herdr as the app. **Open pane** brings Herdr forward on that agent’s own pane. If Herdr can’t show the pane, Orbit brings Herdr forward as it is and says so. If Herdr has no window, Orbit says that. When Herdr quits or stops answering a new connection, its agents go back to Running until it speaks again. **Likely** in front of a state means that Herdr didn’t say since when.
 
 ### What Orbit reads from Herdr
 
@@ -27,6 +27,16 @@ Orbit listens on Herdr’s own local socket, for this user only, and never start
 Herdr’s messages also carry titles, the agent’s last message and command arguments. They reach Orbit with the rest, and Orbit drops them without decoding, showing or keeping them. Everything else stays in memory and is never saved. The only thing Orbit sends is the request to listen and, when you press Open pane, which pane to show.
 
 Herdr’s agent and the one Orbit found are the same session when the process ID and its start time match. Orbit finds Herdr only at its usual place, not on a custom socket.
+
+## Threads in T3 Code
+
+Turn on **Show T3 Code threads** in **Settings → General → Agents** to see T3 Code’s threads as rows too. It’s off until you do. Orbit then asks T3 Code for **Read only** access, which you approve in your browser. A row names T3 Code as its app and shows Working, Needs you or Your turn. A thread that failed or was stopped shows as Your turn. The rows have no Open button yet.
+
+### What Orbit reads from T3 Code
+
+Read only access could read all your T3 Code conversations. Orbit asks only for the list of threads and for a signal when one needs an answer or got it. From these it uses each thread’s ID, its state, whether it waits for you, when it was created, and its agent and model. The list also carries titles, which Orbit drops without showing or keeping them. The rows stay in memory and are never saved.
+
+The key is in this Mac’s keychain, and turning the switch off removes it. Orbit talks only to T3 Code on this Mac, and sends nothing unless T3 Code’s own process holds the address. Orbit isn’t made by T3.
 
 ## What Orbit can detect
 
