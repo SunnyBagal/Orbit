@@ -63,10 +63,13 @@ struct EventInventoryTests {
     ],
   ]
 
+  /// The one launch.
+  static let writes: [String: [String]] = ["Slice3Driver.swift": ["try outbox.reopen()"]]
+
   private static let sends = [
     "Input.key(", "Input.chord(", "Input.type(", "Input.typeQuery(", "Input.typeThroughSession(", "Input.click(",
     "Input.rightClick(", "Input.aim(", "Input.movePointer(", "Input.sweepPointer(", "OrbitMenus.press(", "OrbitMenus.cancel(",
-    "OrbitMenus.close(", "OrbitMenus.selectTab(", "Input.systemShortcut(", "outbox?.set(",
+    "OrbitMenus.close(", "OrbitMenus.selectTab(", "Input.systemShortcut(", "outbox?.set(", "outbox.reopen(",
   ]
 
   private static func lines(_ text: String) -> [String] {
@@ -77,7 +80,7 @@ struct EventInventoryTests {
   func complete() throws {
     for (name, text) in try PrivacyTests.sources("orbit-acceptance") where name != "Events.swift" && name != "OrbitMenus.swift" {
       let found = Self.lines(text).filter { line in !line.hasPrefix("//") && Self.sends.contains(where: line.contains) }
-      #expect(found.sorted() == ((Self.gated[name] ?? []) + (Self.free[name] ?? [])).sorted(), "events in \(name)")
+      #expect(found.sorted() == ((Self.gated[name] ?? []) + (Self.free[name] ?? []) + (Self.writes[name] ?? [])).sorted(), "events in \(name)")
     }
   }
 
