@@ -184,3 +184,7 @@ json.dump(summary, open(out, "w"), indent=2)
 print(json.dumps(summary["metrics"], indent=2))
 PY
 log "summary: ${SUMMARY#$ROOT/}"
+if [ "$MODE" = full ]; then
+  log "full mode: budgets not checked and B3-B10, B12, B13 not measured here; compare the summary with bench/budgets.json"
+  exit 1
+fi
