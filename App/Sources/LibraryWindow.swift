@@ -5323,6 +5323,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     queueButton.isOn = item.map { hub.data.queue.contains($0.id.rawValue) } ?? false
     queueButton.toolTip = queueButton.isOn ? "Remove from queue" : "Add to queue"
     queueButton.setAccessibilityLabel(queueButton.toolTip)
+    // Both act on the clip shown above. With other clips checked that is not what Copy and Save act on.
+    let oneTarget = picked.isEmpty || picked.map(\.id) == [item?.id]
+    for b in [pinButton, queueButton] {
+      b.isEnabled = oneTarget
+      if !oneTarget { b.toolTip = "Pin and queue work on one clip. Clear the checks, or right-click a clip." }
+    }
     let shelves = hub.data.shelves, target = resolvedTargetShelf
     if targetShelf != nil, targetShelf != target { targetShelf = nil } // its shelf was deleted
     shelfMenu.setChoices(shelves.map(\.label), selected: shelves.firstIndex { $0.id == target } ?? 0)
