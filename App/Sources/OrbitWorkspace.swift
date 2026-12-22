@@ -184,6 +184,7 @@ final class OrbitWorkspace {
       guard !Task.isCancelled else { return }
       self.readers[id] = nil
       if self.needsRead.remove(id) != nil { self.scheduleRead(id) }
+      if signal == nil { self.lostSignal(id); return }
       guard let session = self.data.sessions.first(where: { $0.id == id && $0.finished == nil && $0.state != .paused }) else { return }
       guard session.signalUnavailable != (signal == nil) || session.percent != signal?.progress ||
               session.state != (signal?.state ?? .running) else { return }
@@ -196,6 +197,13 @@ final class OrbitWorkspace {
       }
       if self.data.sessions.contains(where: { $0.id == id && $0.finished != nil }) { self.endObservation(id) }
     }
+  }
+
+  /// A failed read says nothing about the task. The last good state and progress stay.
+  private func lostSignal(_ id: UUID) {
+    guard let i = data.sessions.firstIndex(where: { $0.id == id && $0.finished == nil && $0.state != .paused }),
+          data.sessions[i].signalUnavailable != true else { return }
+    update(activity: true) { $0.sessions[i].signalUnavailable = true }
   }
 
   private func endObservation(_ id: UUID) {

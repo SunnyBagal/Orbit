@@ -40,6 +40,8 @@ extension WatchSession {
     let n = Int(max(0, seconds))
     return String(format: "%02d:%02d:%02d", n / 3600, n / 60 % 60, n % 60)
   }
+  /// Trouble with the status file, said beside the last good state and never instead of a request.
+  var trouble: String? { signalUnavailable == true && finished == nil ? "Status file can’t be read" : nil }
 }
 
 /// An assistant's own badge: warm rays, a blue prompt, a violet spark, or a neutral tile.
@@ -178,7 +180,10 @@ final class SessionsPage: NSView {
     }
     let all = sessions
     for (row, session) in zip(rows, all) { row.setTime(WatchSession.clock(session.elapsed(at: now))) }
-    if let current { detail.update(current) }
+    if let current {
+      detail.update(current)
+      Study.set(paneNote, current.trouble ?? current.method, 12, 400, palette.muted)
+    }
   }
 
   private func rebuild() {
@@ -301,7 +306,6 @@ final class SessionsPage: NSView {
     }
     paneLine.isHidden = !agents
     paneNote.isHidden = !agents
-    Study.set(paneNote, session.method, 12, 400, palette.muted)
   }
 
   private func clearEnded() {
@@ -561,7 +565,7 @@ private final class SessionDetail: NSView {
   func update(_ session: WatchSession) { self.session = session; describe(); needsDisplay = true }
   private func describe() {
     guard let session else { return }
-    setAccessibilityLabel([session.agent ?? session.app, session.shown, WatchSession.clock(session.elapsed(at: Date())), session.percent.map { "\($0) percent" } ?? ""]
+    setAccessibilityLabel([session.agent ?? session.app, session.shown, WatchSession.clock(session.elapsed(at: Date())), session.percent.map { "\($0) percent" } ?? "", session.trouble ?? ""]
       .filter { !$0.isEmpty }.joined(separator: ", "))
   }
 

@@ -51,7 +51,7 @@ A build or agent integration can instead replace a small local JSON file atomica
 {"state":"Watching","progress":65}
 ```
 
-Valid states are `Watching`, `Needs attention`, `Stopped`, `Succeeded`, and `Failed`. Progress is optional and must be an integer from 0 through 100. Only an explicit terminal state ends a build watch, so quitting the host app leaves it running. Orbit follows local filesystem notifications. Rapid intermediate states may be missed. Use a separate file for each task. Orbit reads up to 4 KiB of JSON and stores session metadata locally. It does not save the status path, transcripts, or commands. Clear ended removes completed sessions.
+Valid states are `Watching`, `Needs attention`, `Stopped`, `Succeeded`, and `Failed`. Progress is optional and must be an integer from 0 through 100. Only an explicit terminal state ends a build watch, so quitting the host app leaves it running. Orbit follows local filesystem notifications. Rapid intermediate states may be missed. If the file can’t be read for a while, the last state and progress stay and Orbit says so beside them. Use a separate file for each task. Orbit reads up to 4 KiB of JSON and stores session metadata locally. It does not save the status path, transcripts, or commands. Clear ended removes completed sessions.
 
 ## Calendar
 
