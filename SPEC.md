@@ -13,7 +13,7 @@
 | **Representation** | One pasteboard type and its data within an item |
 | **Blob** | A representation's bytes stored as a content-addressed file |
 | **Own write** | A pasteboard write made by Orbit |
-| **Image panel / Text panel** | The two panels either side of the notch |
+| **Image panel / Text panel** | The two panels, side by side under the notch |
 | **Hover mode / Keyboard mode** | Panels opened by pointer dwell / by the hotkey |
 | **Shadow week** | Cutover phase 1: Orbit and Maccy both capture |
 
@@ -40,7 +40,7 @@ The owner wants a clipboard manager that:
 
 Orbit is a Dock-less, notch-anchored clipboard manager for macOS 15+, with a status item and menu.
 
-- **Two panels** hang from the menu bar either side of the notch (or from the top centre on screens without a notch): images on the left (red, grainy), text on the right (blue, grainy).
+- **Two panels** hang side by side, with no gap, centred under the notch (or at the top centre on screens without a notch): images on the left, text on the right, on a background you choose.
 - **Opening:** resting the pointer on the notch opens them in **hover mode**, which is mouse-only and never takes your keystrokes. The hotkey opens them in **keyboard mode**: arrows, type-to-search, Return.
 - **Pasting:** Return or a single click pastes into the app you were using, which stays frontmost the whole time.
 - **Storage:** history lives in SQLite with paged queries and full-text search. Images and large representations live on disk as content-addressed blobs with pre-made thumbnails. Only what's on screen is decoded, and decoded images go into a bounded cache that's emptied after the panels have been closed for 60 s.
@@ -81,7 +81,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 22. As a user, I want the panels to open when I rest the pointer on the notch for about 200 ms, so that history is one gesture away.
 23. As a user, I want passing quickly over menu bar items near the notch not to open the panels, so that it never gets in my way.
 24. As a user, I want hover-opened panels not to take my keystrokes, so that typing in my current app is never interrupted.
-25. As a user, I want hover-opened panels to close about 300 ms after my pointer leaves the notch, both panels and the gap between them, so that they get out of the way but don't close while I move between panels.
+25. As a user, I want hover-opened panels to close about 300 ms after my pointer leaves the notch, both panels and the open side preview, so that they get out of the way but don't close while I move between panels.
 26. As a user, I want a hotkey (⌃⌘V during the shadow week, ⇧⌘C after cutover, configurable) to open the panels in keyboard mode, or to switch hover-opened panels into keyboard mode, so that I never need the mouse.
 27. As a user, I want pressing the hotkey again while open to move the selection down one item, so that I can step to older copies quickly.
 28. As a user, I want the initial selection to be my newest copy (never a pin), so that hotkey → Return always pastes the last thing I copied.
@@ -109,8 +109,8 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 
 ### Search
 44. As a user in keyboard mode, I want to just start typing to search both panels, so that search needs no extra click.
-45. As a user, I want a faint "Type to search" pill under the notch in keyboard mode, so that I know search exists.
-46. As a user in hover mode, I want a small magnifier I can click to start searching, so that I can search without the hotkey.
+45. As a user, I want a search bar at the top of the text panel, so that I know search exists.
+46. As a user in hover mode, I want to click the search bar to start searching, so that I can search without the hotkey.
 47. As a user, I want search to ignore case and accents, so that "creme" finds "Crème".
 48. As a user, I want results newest first, with matching pins in their own section, so that the order is predictable.
 49. As a user, I want results within about 50 ms of each keystroke, even with 100,000 items, so that search feels instant.
@@ -174,7 +174,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
   - `pin` / `unpin` / `reorderPin` / `delete` / `clear`
   - `evict()`
   - `writePlan(id, mode: normal|plainText|copyOnly) → pasteboard plan`
-- **App target** (AppKit): status item and menu; notch geometry and hover-tracking window; the two panels (`NSCollectionView` image grid, `NSTableView` text list); search pill; preview; Settings (SwiftUI in `NSHostingView`); the pasteboard poller; the pasteboard writer (lazy providers); `CGEvent` paste; hotkey (KeyboardShortcuts); `SMAppService`.
+- **App target** (AppKit): status item and menu; notch geometry and hover-tracking window; the two panels (`NSCollectionView` image grid, `NSTableView` text list); search bar; preview; Settings (SwiftUI in `NSHostingView`); the pasteboard poller; the pasteboard writer (lazy providers); `CGEvent` paste; hotkey (KeyboardShortcuts); `SMAppService`.
 - **Acceptance suite** (separate target or scripts): drives the signed Release build from outside through the real pasteboard, `CGEvent` and Accessibility queries. It doesn't import app internals.
 - **Bench** (`scripts/mem-gate.sh`, `bench/workload/`, `bench/budgets.json`): owner-protected; agents may not edit them.
 
@@ -237,15 +237,15 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 
 ### Panels and interaction
 - **Placement:**
-  - Notch geometry comes from the screen's safe-area / auxiliary top areas. Two non-activating `NSPanel` subclasses (~440×360 pt, ~20 pt radius) hang either side of the notch; on screens without a notch they hang from the top centre of the active screen.
+  - Notch geometry comes from the screen's safe-area / auxiliary top areas. Two non-activating `NSPanel` subclasses (~440×720 pt, shorter on small screens) hang side by side, centred under the notch; on screens without a notch they hang from the top centre of the active screen.
   - The size is set once when the panels open; no animated resize.
 - **Spaces and full screen:** the panels and the hover window appear over full-screen apps and on every Space. `collectionBehavior` includes `.canJoinAllSpaces` and `.fullScreenAuxiliary`, and the window level sits above full-screen app windows. Maccy had to fix this in 2.0.
 - **Hover mode:**
   - A transparent window over the notch with an `NSTrackingArea` and a ~200 ms dwell (tunable). It ignores fast pass-overs.
   - Controlled by the **"Open on hover"** setting, per screen type: **on by default for notch screens, off by default for screens without a notch** (hotkey only there).
   - The panels **don't become key**.
-  - They close when the pointer has been outside the **union of the notch, both panels and the gap between them** for ~300 ms, on Esc, or after a paste. The pointer-left close applies to hover mode only.
-  - Clicking the magnifier or pill switches to keyboard mode. **Pressing the hotkey while hover-opened also switches to keyboard mode.** The panels stay open and the selection is kept.
+  - They close when the pointer has been outside the **union of the notch, both panels and the open side preview** for ~300 ms, on Esc, or after a paste. The pointer-left close applies to hover mode only.
+  - Clicking the search bar switches to keyboard mode. **Pressing the hotkey while hover-opened also switches to keyboard mode.** The panels stay open and the selection is kept.
 - **Keyboard mode** (hotkey): the panels become key without activating Orbit. They close on Esc (after clearing any query), a paste, or a click outside. The hotkey pressed again does **not** close them; it moves the selection down.
 - **Hotkey:** ⌃⌘V during the shadow week; ⇧⌘C at cutover phase 2; configurable (must include ⌘ or ⌃). Pressing it again while open in keyboard mode moves the selection down one item. Releasing the modifiers does nothing.
 - **Accessibility permission (first run and whenever it's missing):**
@@ -265,8 +265,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
   - ←/→ switch panels; arrows move within a panel.
 - **Keys:** Return = paste; ⇧ = plain text; ⌘ = copy only; Space = preview only when the query is empty; ⌘Y = preview always; ⌘⌫ = delete; ⌘P = pin; ⌥⌘↑/↓ = reorder pin.
 - **Right-click menu:** Paste · Paste as plain text · Pin/Unpin · Preview · Delete.
-- **Search pill** under the notch, filtering both panels:
-  - Keyboard mode shows it faintly ("Type to search"); hover mode shows a magnifier.
+- **Search bar** at the top of the text panel, filtering both panels:
   - Each keystroke cancels the previous query, which runs off the main thread.
   - Matching pins appear in their own section; the selection goes to the first unpinned match, or the first pin if only pins match.
   - Empty states: "No images" / "No text matches". Return with no matches does nothing.
@@ -347,7 +346,7 @@ These are checked against Maccy's behaviour (teardown references in brackets) du
 | DD-14 | Own writes are recognised by `com.sunnybagal.orbit.item-id` (checked before any data read) or the recorded `changeCount`; only touch the item | Own write is re-captured and deduped | Q5 |
 | DD-15 | Plain-text paste converts RTF/HTML-only items to text | Pastes normally if there's no `.string` | Q2 |
 | DD-16 | Return with no search matches does nothing | Copies the query as a new item | Q9 |
-| DD-17 | Hover-opened panels never take keystrokes; type-to-search pill under the notch; Space previews only with an empty query, ⌘Y always | Search field focused on open; auto-preview after 1.5 s | Q11 |
+| DD-17 | Hover-opened panels never take keystrokes; search bar in the text panel; resting on a text row for about 0.6 s opens a side preview; Space previews only with an empty query, ⌘Y always | Search field focused on open | Q11 |
 | DD-18 | Ignore list matched against `org.nspasteboard.source` first, frontmost app as fallback; pre-seeded with Passwords and Keychain Access | Frontmost app only; empty list | Q12 |
 | DD-19 | Retention: 1,000 items + 1 GB disk (DB + WAL + blobs) + optional age; `auto_vacuum` incremental | 200 items (max 999), count only | Q7 |
 | DD-20 | At rest: `secure_delete`, Time Machine exclusion, `.metadata_never_index`, 0700/0600 | None of these | Q7, Q12 |
@@ -417,7 +416,7 @@ The owner decides whether any newly found diff is a bug or deliberate. Anything 
 | Clicks | ⌘-click copies only and ⇧-click pastes plain text; neither selects more than one row or tile (multi-selection disabled) |
 | Permission | Accessibility denied → Return/click copies only, the "press ⌘V" hint appears, the explanation offers to open System Settings, and nothing is posted with `CGEvent`. Granting it later → the next Return pastes without a relaunch |
 | Spaces | Panels open by hotkey and by hover over a full-screen app (e.g. Safari full screen) and on a second Space, and paste into that app |
-| Hover | The pointer moving from the left panel to the right panel through the gap doesn't close them; leaving the union for ~300 ms does. Hotkey while hover-opened → keyboard mode, panels stay open |
+| Hover | The pointer moving from the left panel to the right panel doesn't close them; leaving the union for ~300 ms does. Hotkey while hover-opened → keyboard mode, panels stay open |
 | Hover | "Open on hover" off → dwelling on the notch doesn't open the panels; default is off on a screen without a notch |
 | Own writes | One test **per write path** (normal, plain text, ⌘1–9, ⌘ copy-only): the marker is present, nothing new is created, contents are unchanged, the item moves to the top (Q5) |
 | Own writes | Marker stripped by the receiving app → the recorded-`changeCount` guard still treats it as an own write (Q5) |
