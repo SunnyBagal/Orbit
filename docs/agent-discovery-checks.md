@@ -33,6 +33,17 @@ In the assigned build slot run AgentDiscoveryAppProbe with both Orbit guards loa
 | Resting clock | Tick each second while a detected agent runs |
 | Empty text | Promise “any terminal or editor” |
 
+`AgentClosedNotchAppProbe` covers what the closed notch keeps showing, with a suspended child process that never runs.
+
+| Check | Deliberate change |
+| --- | --- |
+| Attention | Show no badge while a session needs attention |
+| Timer beside a request | Take the clock from the session that asks |
+| Other Orbit windows | Hide the badges for whatever holds back the finished card |
+| Finished card | Show it beside a floating panel or a request |
+| Locked exit | Close the row at the time of the next sweep |
+| Agents menu | Offer Connect Interactive Session |
+
 For the host integration, check the badge, elapsed time, host icon, Open app, VoiceOver, empty copy and the More menu at both Library sizes and both notch sizes. Include an unknown host and a background-only host. A folder name must never appear at rest. Use synthetic hosts and leave real agent settings alone.
 
 ## CPU and wakeups

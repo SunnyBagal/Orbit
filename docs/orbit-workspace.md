@@ -20,7 +20,9 @@ Space opens Quick Look. Shift-Space checks the clip you are on, the arrow keys k
 
 With Open on Hover enabled, hover over the notch to open the section you opened last, also after a restart. Until you have opened one, it opens Workspace. A section counts when you open it from the pill, from another page or with the shortcut, which is Clipboard. Hovering, dragging and anything Orbit does by itself never change it. The Library doesn’t count, except its Open in notch button, which opens Clipboard. Choose the Saturn icon in the pill for Workspace. Right-click any icon in the pill to open that section in the Library. Edit workspace lets you move the four widgets. The new order is saved locally. Press Control–Command–V to open Clipboard directly, whatever you opened last.
 
-An active session shows elapsed time or a reported percentage. A request needing attention takes priority. Open Watch or Agents from the pill to see it. It stays visible across updates. Open returns to its host app. Approve or deny requests there.
+An active session shows elapsed time or a reported percentage beside the closed notch. When a followed session needs attention, an orange dot appears there too, with how many are waiting. Other badges and the timer stay beside it. Hovering still opens the section you opened last, so open Watch or Agents from the pill to see the request. It stays until the session reports something else. Open returns to its host app. Approve or deny requests there.
+
+The badges and the timer hide only while something covers the notch, which is an open panel or page, or a drag. They stay while the Library is open or minimized, beside a floating shelf and while capture is paused. The short note that an agent finished or failed is stricter: it waits for a request to be answered and for other Orbit windows to close, and is dropped after a few seconds.
 
 ## Collections and the paste queue
 
