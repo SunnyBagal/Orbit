@@ -4,7 +4,7 @@ import ApplicationServices
 import Carbon.HIToolbox
 import DriverCore
 
-/// The driver as slice 2's harness (A002, A009–A022), against the installed app. How it
+/// The driver as slice 2's harness (A002, A009–A022), against the test copy. How it
 /// observes Orbit (window frames, Accessibility roles and counts, the store) can be fixed
 /// here after a run; what each check expects is frozen in AcceptanceTests/.
 extension Session: Slice2Harness {
@@ -260,6 +260,7 @@ extension Session: Slice2Harness {
           let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else {
       throw DriverError("could not build a keystroke")
     }
+    try Input.permit()
     for event in [down, up] {
       event.flags = [.maskControl, .maskSecondaryFn, .maskNumericPad]
       event.post(tap: .cghidEventTap)
@@ -320,7 +321,7 @@ extension Session: Slice2Harness {
   /// Prints one instruction and waits up to 3 minutes for the owner to press Return in the
   /// driver's terminal. The bytes read are discarded.
   func waitForOwnerToGrantAccessibility() -> Bool {
-    print("A020: turn Orbit back on in System Settings → Privacy & Security → Accessibility, "
+    print("A020: turn Orbit Test Copy back on in System Settings → Privacy & Security → Accessibility, "
           + "then press Return here (3 minutes).")
     var input = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
     let deadline = Date().addingTimeInterval(180)

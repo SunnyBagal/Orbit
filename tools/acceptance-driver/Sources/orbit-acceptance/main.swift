@@ -35,8 +35,10 @@ func runDriver() -> Int32 {
     hasScreenWithoutNotch: screens.contains { $0.safeAreaInsets.top == 0 },
     // A021 puts the TextEdit scratch window into full screen; it reports skipped if that fails.
     fullScreenAppAvailable: NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") != nil)
-  let orbit = NSRunningApplication.runningApplications(withBundleIdentifier: "com.sunnybagal.orbit")
-    .first { $0.bundleURL?.path == "/Applications/Orbit.app" }
+  // The only Orbit this driver knows. No option names another one.
+  let place = TestCopy.Place.current
+  let copies = NSRunningApplication.runningApplications(withBundleIdentifier: TestCopy.bundleID)
+  let orbit = copies.count == 1 ? copies.first : nil
   let version = orbit?.bundleURL.flatMap(Bundle.init(url:))?
     .object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
   let info = RunInfo(driverRevision: options.revision, orbitVersion: version,
@@ -63,9 +65,11 @@ func runDriver() -> Int32 {
   if !AXIsProcessTrusted() || !CGPreflightPostEventAccess() || !CGPreflightListenEventAccess() {
     setupFailure = "the terminal running the driver needs Accessibility and Input Monitoring"
   } else if orbit == nil {
-    setupFailure = "Orbit is not running from /Applications/Orbit.app"
+    setupFailure = "the test copy is not running exactly once (scripts/prepare_test_copy.py)"
+  } else if let orbit, let refusal = TestCopy.refusal(TestCopy.facts(of: orbit.processIdentifier), place: place) {
+    setupFailure = refusal
   } else {
-    do { store = try StoreProbe() }
+    do { store = try StoreProbe(place: place) }
     catch { setupFailure = (error as? StoreProbe.Failure)?.reason ?? "Orbit's store could not be opened" }
   }
 
@@ -78,13 +82,15 @@ func runDriver() -> Int32 {
   if setupFailure == nil, let orbit, let store, let scratchPath, let resolved = canonicalPath(scratchPath) {
     var generator = SystemRandomNumberGenerator()
     let tokens = TokenFactory(runTag: TokenFactory.randomTag(using: &generator))
-    let made = Session(options: options, orbit: orbit, store: store,
+    let made = Session(options: options, orbit: orbit, place: place, store: store,
                        targets: Targets(scratch: URL(fileURLWithPath: resolved, isDirectory: true)), tokens: tokens)
     do {
       try made.start()
       session = made
     } catch {
       setupFailure = (error as? DriverError)?.reason ?? "event guard failed"
+      made.clearOwnClip()
+      made.stop()
     }
   }
 
@@ -101,6 +107,8 @@ func runDriver() -> Int32 {
     if selected && resolved.conflicts.contains(id) {
       record(CheckResult(id: id, status: .fail, reason: "more than one check claims this ID"))
     } else if let reason = Planner.skipReason(for: id, check: check, profile: profile, selected: options.only) {
+      record(.skipped(id, reason))
+    } else if let reason = TestCopy.notCovered[id] {
       record(.skipped(id, reason))
     } else if let setupFailure {
       record(CheckResult(id: id, status: .fail, reason: "setup: " + setupFailure))
@@ -128,6 +136,7 @@ func runDriver() -> Int32 {
   if let session {
     cleanedUp = session.targets.closeAll()
     let leftovers = session.leftoverPins()
+    session.clearOwnClip()
     session.stop()
     if session.outsideCopy { print("Stopped: \(ClipGuard.outsideCopy).") }
     print("Synthetic orbit-acceptance items left in Orbit's history: \(session.created.count).")

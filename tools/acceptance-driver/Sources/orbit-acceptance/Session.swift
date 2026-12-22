@@ -4,7 +4,7 @@ import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
 
-/// One driver run against the installed app: the event guard, the panels, synthetic copies,
+/// One driver run against the test copy (`TestCopy`): the event guard, the panels, synthetic copies,
 /// pins and observed writes. `Slice1Driver.swift` makes it the harness for slice 1's checks.
 @MainActor
 final class Session {
@@ -36,10 +36,15 @@ final class Session {
   private(set) var labels: [String: String] = [:]
   /// The images among `created`.
   var createdImages: Set<String> = []
-  /// Orbit's newest copy when the run began. Anything newer must be the run's own (`ClipGuard`).
-  private(set) var newestAtStart = 0.0
-  /// The pasteboard's change count after the last write known to be the run's.
-  var ownChange = 0
+  /// When the run began and which pasteboard is its own (`ClipGuard`).
+  var ledger = RunLedger()
+  var ownChange: Int {
+    get { ledger.ownChange }
+    set { ledger.ownChange = newValue }
+  }
+  let place: TestCopy.Place
+  /// The copy's saved history limit, read with its settings.
+  private(set) var historyLimit = 0
   /// Someone else's copy was seen: no check goes on, and the run must be repeated.
   var outsideCopy = false
   /// What the driver typed into Orbit's query since the panels opened or Esc.
@@ -53,13 +58,40 @@ final class Session {
   /// A025: one line per changed setting, restored or not, for the run summary.
   var settingsReport: [String] = []
 
-  init(options: Options, orbit: NSRunningApplication, store: StoreProbe, targets: Targets, tokens: TokenFactory) {
+  init(options: Options, orbit: NSRunningApplication, place: TestCopy.Place, store: StoreProbe, targets: Targets, tokens: TokenFactory) {
     self.options = options
+    self.place = place
     self.orbit = orbit
     initialOrbitPID = orbit.processIdentifier
     self.store = store
     self.targets = targets
     self.tokens = tokens
+  }
+
+  // MARK: - The test copy
+
+  /// Throws unless Orbit's process is the test copy right now. `Input` and `OrbitMenus` ask before every event.
+  func requireTestCopy() throws {
+    if let reason = TestCopy.refusal(TestCopy.facts(of: orbit.processIdentifier), place: place) { throw DriverError(reason) }
+  }
+
+  /// Before every write to the pasteboard: the copy is there, and stores the driver's clips only.
+  func requireClosedCopy() throws {
+    try requireTestCopy()
+    let settings = decodedOrbitSettings()
+    if let reason = TestCopy.settingsRefusal(settings) { throw DriverError(reason) }
+    historyLimit = settings?["historyLimit"] as? Int ?? 1_000
+  }
+
+  /// Marks a made-up clip as the driver's, the one source the copy stores.
+  func nameSource(_ item: NSPasteboardItem) -> Bool {
+    item.setData(Data(TestCopy.clipSource.utf8), forType: NSPasteboard.PasteboardType(CopyMarking.sourceType))
+  }
+
+  /// Empties the pasteboard if it still holds the run's clip, so the real Orbit finds nothing to save when it's opened again.
+  func clearOwnClip() {
+    guard ledger.holdsOwnClip(created: created, change: { board.changeCount }, marker: currentMarkerID) else { return }
+    ownChange = board.clearContents()
   }
 
   // MARK: - Event guard
@@ -68,8 +100,9 @@ final class Session {
   /// window, which is frontmost with its input focused, and the pasteboard holds exactly
   /// Orbit's write of the item under test. A paste can never land anywhere but a scratch window.
   func start() throws {
-    ownChange = board.changeCount
-    newestAtStart = try store.newestItem()?.lastCopiedAt ?? 0
+    try requireClosedCopy()
+    Input.permit = { [unowned self] in try requireTestCopy() }
+    try ledger.begin(store, change: board.changeCount)
     let mask = CGEventMask(1 << CGEventType.keyDown.rawValue | 1 << CGEventType.keyUp.rawValue)
     let tap = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                 eventsOfInterest: mask, callback: { _, type, event, data in
@@ -93,6 +126,8 @@ final class Session {
         self?.totalActivations += 1
       }
     }
+    // `ClipGuard` takes a grid without tiles for one it couldn't read, so there is always one.
+    _ = try copyImage()
   }
 
   func stop() {
@@ -173,9 +208,10 @@ final class Session {
   func writeToken(_ token: String) throws -> Double {
     let item = NSPasteboardItem()
     let rich = Data("{\\rtf1\\ansi \\b \(token)}".utf8)
-    guard item.setString(token, forType: .string), item.setData(rich, forType: .rtf) else {
+    guard item.setString(token, forType: .string), item.setData(rich, forType: .rtf), nameSource(item) else {
       throw DriverError("could not build the synthetic copy")
     }
+    try requireClosedCopy()
     let started = now
     ownChange = board.clearContents()
     guard board.writeObjects([item]) else { throw DriverError("could not write the synthetic copy") }
@@ -240,11 +276,14 @@ final class Session {
     guard let png = rep.representation(using: .png, properties: [:]) else {
       throw DriverError("could not encode the synthetic image")
     }
+    let item = NSPasteboardItem()
+    guard item.setData(png, forType: .png), nameSource(item) else { throw DriverError("could not build the synthetic image") }
+    try requireClosedCopy()
     let started = now
     ownChange = board.clearContents()
-    guard board.setData(png, forType: .png) else { throw DriverError("could not write the synthetic image") }
-    let (item, _) = try waitForCapture(size: 0, image: png, after: started - 0.05)
-    return SyntheticItem(id: item.id, label: "image\(imageCount)", size: 0, isImage: true)
+    guard board.writeObjects([item]) else { throw DriverError("could not write the synthetic image") }
+    let (stored, _) = try waitForCapture(size: 0, image: png, after: started - 0.05)
+    return SyntheticItem(id: stored.id, label: "image\(imageCount)", size: 0, isImage: true)
   }
 
   // MARK: - Pins

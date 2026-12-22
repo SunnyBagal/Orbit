@@ -3,7 +3,7 @@ import AppKit
 import Carbon.HIToolbox
 import DriverCore
 
-/// The driver as slice 1's harness (A001, A003–A008), against the installed app.
+/// The driver as slice 1's harness (A001, A003–A008), against the test copy.
 extension Session: Slice1Harness {
   var counts: TrialCounts { options.counts }
   var interrupted: Bool { stopRequested || outsideCopy }
@@ -17,7 +17,7 @@ extension Session: Slice1Harness {
 
   func pin(_ item: SyntheticItem) throws { try pinNewest(item) }
   func pinCount(_ panel: Panel) throws -> Int { try store.pinCount(panel: panel.rawValue) }
-  func quickSlotIDs() throws -> [String] { try store.quickSlots().map(\.id) }
+  func quickSlotIDs() throws -> [String] { try store.quickSlotIDs() }
 
   func openPanels() throws { _ = try showPanels() }
   func selectedTextRows() -> Int? {
@@ -89,10 +89,13 @@ extension Session: Slice1Harness {
   func timeCapture(_ label: String, from source: CopySource) throws -> Double? {
     let token = tokens.make(label)
     let copiedAt: Double
+    var copied = 0
     switch source {
     case .pasteboard:
       copiedAt = try writeToken(token)
+      copied = ownChange
     case .textEdit:
+      try requireClosedCopy()
       let window = try targets.windows[.textEdit] ?? targets.window(.textEdit)
       try targets.setTextEditText(token, in: window)
       runLoopPause(0.3)
@@ -103,14 +106,14 @@ extension Session: Slice1Harness {
         try Input.key(kVK_ANSI_A, flags: .maskCommand, to: window.pid)
         try Input.key(kVK_ANSI_C, flags: .maskCommand, to: window.pid)
       }
-      guard wait(1.5, every: 0.002, until: { board.changeCount != before }) else { return nil }
+      guard wait(1.5, every: 0.002, until: { copied = board.changeCount; return copied != before }) else { return nil }
       copiedAt = Date().timeIntervalSince1970
     }
     // Orbit may have polled within the last ms before the driver saw the change.
     guard let (_, seenAt) = try? waitForCapture(size: token.utf8.count, after: copiedAt - 0.05) else {
       return nil
     }
-    ownChange = board.changeCount  // TextEdit made this copy; the store has just shown it is the run's
+    ownChange = copied  // TextEdit made this copy; the store has just shown it is the run's. A later one is not.
     return (seenAt - copiedAt) * 1000
   }
 }

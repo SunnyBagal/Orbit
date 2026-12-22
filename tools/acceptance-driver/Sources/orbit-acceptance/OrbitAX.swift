@@ -88,11 +88,12 @@ enum OrbitAX {
 
   /// Frames of the image tiles, in display order. Each tile is one button (`ImagePressTarget`),
   /// and nothing else in the image panel is.
-  static func tileFrames(_ pid: pid_t, panel: CGRect) -> [CGRect] { tiles(pid, panel: panel).map(\.frame) }
+  static func tileFrames(_ pid: pid_t, panel: CGRect) -> [CGRect] { (tiles(pid, panel: panel) ?? []).map(\.frame) }
 
   /// The image tiles in display order, and whether each is selected (nil when it doesn't say).
-  static func tiles(_ pid: pid_t, panel: CGRect) -> [(frame: CGRect, selected: Bool?)] {
-    guard let window = window(pid, at: panel) else { return [] }
+  /// nil when the image window can't be read.
+  static func tiles(_ pid: pid_t, panel: CGRect) -> [(frame: CGRect, selected: Bool?)]? {
+    guard let window = window(pid, at: panel) else { return nil }
     var tiles: [(frame: CGRect, selected: Bool?)] = []
     walk([window]) { element, role in
       if role == kAXButtonRole as String, let frame = frame(element), frame.width >= 40, frame.height >= 40 {

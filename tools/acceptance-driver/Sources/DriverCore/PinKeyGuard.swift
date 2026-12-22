@@ -98,8 +98,13 @@ public enum PinKeyGuard {
     let counts = try pinCounts()
     if let reason = overPinLimit(textPins: counts.text, imagePins: counts.images) { return .overPinLimit(reason) }
     try activateTextList()
+    var movedFrom: Int?
     for _ in 0...max(maxMoves, 0) {
-      switch step(selectedRow: selectedRow(), item: item, rows: try rows(), driverItems: driverItems) {
+      let row = selectedRow()
+      // Orbit hasn't handled the last arrow yet. Another one now would overshoot under the ⌘P.
+      if row != nil, row == movedFrom { continue }
+      movedFrom = row
+      switch step(selectedRow: row, item: item, rows: try rows(), driverItems: driverItems) {
       case .pressPinKey:
         try withoutActuallyEscaping(pressPinKey) { try guarded($0) }
         return .pressed

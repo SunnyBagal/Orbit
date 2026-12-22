@@ -27,9 +27,7 @@ extension Session: ClipDesk {
 
   /// After a check: notes a copy that happened since its last event. A store that can't be read counts as one.
   func lookForOutsideCopy() {
-    do { try ClipGuard.act(.noClip, on: self) {} }
-    catch ClipGuard.Refusal.interrupted {}
-    catch { outsideCopy = true }
+    if ClipGuard.sawOutsideCopy(on: self) { outsideCopy = true }
   }
 
   var stopRequested: Bool { orbit_acceptance.stopRequested }
@@ -39,41 +37,26 @@ extension Session: ClipDesk {
     guard let frames = panelFrames() else { return .init(selection: .unknown, textRows: nil) }
     let pid = orbit.processIdentifier
     let tiles = OrbitAX.tiles(pid, panel: frames.images)
-    let tile: ClipGuard.TileSelection = if let index = tiles.firstIndex(where: { $0.selected == true }) { .tile(index) }
-      else if tiles.contains(where: { $0.selected == nil }) { .unreadable } else { .none }
+    let tile = ClipGuard.TileSelection(tiles?.map(\.selected))
     let rows = OrbitAX.textRowCount(pid, panel: frames.text)
     let keys = labels.map { (TokenFactory.searchKey(runTag: tokens.runTag, label: $0.value), $0.key) }
     return .init(selection: ClipGuard.selection(
-      typed: typed, queryLength: OrbitAX.searchField(pid, panel: frames.text)?.characters, rows: rows, tiles: tiles.count,
+      typed: typed, queryLength: OrbitAX.searchField(pid, panel: frames.text)?.characters, rows: rows, tiles: tiles?.count,
       ours: Dictionary(keys, uniquingKeysWith: { _, last in last }), row: OrbitAX.selectedTextRow(pid, panel: frames.text),
-      tile: tile), textRows: rows)
+      tile: tile), textRows: rows, tiles: tiles.map { .count($0.count) } ?? .unread)
   }
 
-  /// `captured` is read last, so nothing captured before that read is missed.
-  func storeView() throws -> ClipGuard.StoreView {
-    let (text, images) = (Panel.text.rawValue, Panel.images.rawValue)
-    return ClipGuard.StoreView(
-      text: .init(pins: try store.pinnedIDs(panel: text), unpinned: try store.unpinnedIDs(panel: text)),
-      images: .init(pins: try store.pinnedIDs(panel: images), unpinned: try store.unpinnedIDs(panel: images)),
-      slots: try quickSlotIDs(), textItems: try store.itemCount(panel: text),
-      captured: try store.capturedIDs(after: newestAtStart))
-  }
+  func storeView() throws -> ClipGuard.StoreView { try ledger.storeView(store, historyLimit: historyLimit) }
 
   func adoptOwnCaptures() throws -> Bool {
-    let captured = Set(try store.capturedIDs(after: newestAtStart))
-    let marked = try store.markedItems("\(TokenFactory.prefix) \(tokens.runTag)-")
-    guard ClipGuard.allOurs(captured: captured, images: createdImages.intersection(captured), marked: marked),
-          Set(try store.capturedIDs(after: newestAtStart)) == captured else { return false }
+    guard let captured = try ledger.ownCaptures(store, images: createdImages, marker: "\(TokenFactory.prefix) \(tokens.runTag)-")
+    else { return false }
     created.formUnion(captured)
     return true
   }
 
   func pasteboardIsOurs() -> Bool {
-    let change = board.changeCount
-    if change == ownChange { return true }
-    guard let id = currentMarkerID(), created.contains(id), board.changeCount == change else { return false }
-    ownChange = change
-    return true
+    ledger.pasteboardIsOurs(created: created, change: { board.changeCount }, marker: currentMarkerID)
   }
 
   // MARK: Aiming a click

@@ -19,9 +19,9 @@ public protocol ClipDesk: AnyObject {
   func settle()
 }
 
-/// The one gate for every event that opens the panels or acts on a clip. It looks at the screen
-/// first (slow), then reads the store and the pasteboard's change count (fast), and sends in the
-/// same breath: only when nothing but this run's items was captured since the run began, and
+/// The second layer: `TestCopy` already keeps every event off a real clip. The one gate for every event
+/// that opens the panels or acts on a clip. It looks at the screen, reads the store, looks at the
+/// screen again and then at the pasteboard's change count, and sends in the same breath: only when nothing but this run's items was captured since the run began, and
 /// every clip the event would act on is one of them. IDs and order only, never content.
 public enum ClipGuard {
   public static let outsideCopy = "another copy happened, run again"
@@ -93,17 +93,29 @@ public enum ClipGuard {
   }
 
   /// The selected tile's place, none selected, or tiles whose selection can't be read.
-  public enum TileSelection: Equatable, Sendable { case tile(Int), none, unreadable }
+  public enum TileSelection: Equatable, Sendable {
+    case tile(Int), none, unreadable
+
+    /// From what each tile says about itself in display order; nil when the grid couldn't be read.
+    public init(_ selected: [Bool?]?) {
+      guard let selected else { self = .unreadable; return }
+      if let index = selected.firstIndex(of: true) { self = .tile(index) }
+      else { self = selected.contains(nil) ? .unreadable : .none }
+    }
+  }
 
   /// `typed` is what the driver typed since the panels opened; `ours` maps each of the run's search keys to its item.
-  public static func selection(typed: String, queryLength: Int?, rows: Int?, tiles: Int, ours: [String: String],
+  /// `tiles` is nil when the image window can't be read. Without a query, no tiles at all counts as
+  /// unread too: the run copies an image before it sends anything.
+  public static func selection(typed: String, queryLength: Int?, rows: Int?, tiles: Int?, ours: [String: String],
                                row: Int?, tile: TileSelection) -> Selection {
-    guard let length = queryLength ?? (typed.isEmpty ? 0 : nil), let rows else { return .unknown }
+    guard let length = queryLength ?? (typed.isEmpty ? 0 : nil), let rows, let tiles else { return .unknown }
     if length > 0 {
       guard length == typed.count, tiles == 0 else { return .unknown }
       if rows == 0 { return .nothing }
       return rows == 1 ? ours[typed].map(Selection.result) ?? .unknown : .unknown
     }
+    guard tiles > 0 else { return .unknown }
     switch tile {
     case .tile(let index): return .tile(index)
     case .unreadable: return .unknown
@@ -111,13 +123,18 @@ public enum ClipGuard {
     }
   }
 
+  /// How many tiles the image grid has on screen. The driver always asks; only made-up desks don't.
+  public enum Tiles: Equatable, Sendable { case count(Int), unread, notAsked }
+
   public struct Shown: Equatable, Sendable {
     public var selection: Selection
     public var textRows: Int?
+    public var tiles: Tiles
 
-    public init(selection: Selection, textRows: Int?) {
+    public init(selection: Selection, textRows: Int?, tiles: Tiles = .notAsked) {
       self.selection = selection
       self.textRows = textRows
+      self.tiles = tiles
     }
   }
 
@@ -130,13 +147,21 @@ public enum ClipGuard {
     /// All text items, pins included.
     public var textItems: Int
     public var captured: [String]
+    /// All images, pins included.
+    public var imageItems: Int
+    /// The history is full: a new copy pushes an old one out and no count changes, so an
+    /// out-of-date list can't be told from a current one.
+    public var atLimit: Bool
 
-    public init(text: PinKeyGuard.TextRows, images: PinKeyGuard.TextRows, slots: [String], textItems: Int, captured: [String]) {
+    public init(text: PinKeyGuard.TextRows, images: PinKeyGuard.TextRows, slots: [String], textItems: Int, captured: [String],
+                imageItems: Int? = nil, atLimit: Bool = false) {
       self.text = text
       self.images = images
       self.slots = slots
       self.textItems = textItems
       self.captured = captured
+      self.imageItems = imageItems ?? images.pins.count + images.unpinned.count
+      self.atLimit = atLimit
     }
 
     /// Rows the text list has once it shows this store. Another number means it shows an older one.
@@ -144,16 +169,30 @@ public enum ClipGuard {
       text.pins.isEmpty ? textItems : textItems + (textItems > text.pins.count ? 2 : 1)
     }
     var tiles: [String] { images.pins + images.unpinned }
+
+    /// The grid shows this store: all its images, or as many as fit when there are more than that.
+    func shows(_ tiles: Tiles) -> Bool {
+      switch tiles {
+      case .count(let count): count == imageItems || (count >= ClipGuard.fullGrid && count < imageItems)
+      case .unread: false
+      case .notAsked: true
+      }
+    }
   }
+
+  /// Fewer tiles than this always fit, so the grid must show every image the store has.
+  static let fullGrid = 9
 
   /// The items an event would act on; nil stands for one that can't be told or isn't the one wanted.
   static func targets(of event: Event, shown: Shown, in store: StoreView) -> [String?] {
-    func item(row: Int) -> String? { shown.textRows == store.textRows ? store.text.itemID(atRow: row) : nil }
+    let current = shown.textRows == store.textRows && !store.atLimit
+    func item(row: Int) -> String? { current ? store.text.itemID(atRow: row) : nil }
+    func item(tile: Int) -> String? { store.shows(shown.tiles) && !store.atLimit ? item(at: tile, in: store.tiles) : nil }
     func item(at index: Int, in list: [String]) -> String? { list.indices.contains(index) ? list[index] : nil }
     func selected() -> String? {
       switch shown.selection {
       case .row(let row): item(row: row)
-      case .tile(let index): item(at: index, in: store.tiles)
+      case .tile(let index): item(tile: index)
       case .result(let id): id
       case .nothing, .unknown: nil
       }
@@ -176,9 +215,9 @@ public enum ClipGuard {
       let other = place + (up ? -1 : 1)
       return store.text.pins.indices.contains(other) ? [id, store.text.pins[other]] : [id]
     case .quickSlot(let number, let wanted):
-      return [only(wanted, item(at: number - 1, in: store.slots))]
+      return [only(wanted, current ? item(at: number - 1, in: store.slots) : nil)]
     case .click(let place):
-      return at(place, place.isTile ? item(at: place.index, in: store.tiles) : item(row: place.index))
+      return at(place, place.isTile ? item(tile: place.index) : item(row: place.index))
     case .menuEntry(let place):
       return at(place, place.isTile ? item(at: place.index, in: store.tiles) : store.text.itemID(atRow: place.index))
     }
@@ -186,13 +225,13 @@ public enum ClipGuard {
 
   private static func readsScreen(_ event: Event) -> Bool {
     switch event {
-    case .noClip, .quickSlot, .menuEntry: false
-    case .selected, .returnKey, .movePin, .click: true
+    case .noClip, .menuEntry: false
+    case .selected, .returnKey, .movePin, .click, .quickSlot: true
     }
   }
 
-  /// Why `event` must not be sent now, or nil. The last three things it reads are the store, the
-  /// pasteboard's change count and Ctrl-C.
+  /// Why `event` must not be sent now, or nil. The screen is read before and after the store, so a
+  /// selection that moved meanwhile is noticed; the pasteboard's change count and Ctrl-C come last.
   @MainActor
   static func refusal(of event: Event, on desk: some ClipDesk) throws -> Refusal? {
     if desk.stopRequested { return .interrupted }
@@ -204,9 +243,10 @@ public enum ClipGuard {
       guard desk.created.isSuperset(of: store.captured) else { return .outsideCopy }
     }
     let targets = targets(of: event, shown: shown, in: store)
+    let moved = readsScreen(event) && desk.shown() != shown
     guard desk.pasteboardIsOurs() else { return .outsideCopy }
     if desk.stopRequested { return .interrupted }
-    return targets.allSatisfy { $0.map(desk.created.contains) ?? false } ? nil : .notOurs
+    return !moved && targets.allSatisfy { $0.map(desk.created.contains) ?? false } ? nil : .notOurs
   }
 
   /// Sends `event` with `send`, or throws a `Refusal` and sends nothing. While the lists are still
@@ -218,6 +258,16 @@ public enum ClipGuard {
       guard refusal == .notOurs, look < looks else { throw refusal }
       desk.settle()
     }
+  }
+
+  /// After a check: whether a copy that isn't the run's happened since its last event. A store that
+  /// can't be read counts as one.
+  @MainActor
+  public static func sawOutsideCopy(on desk: some ClipDesk) -> Bool {
+    do { try act(.noClip, on: desk) {} }
+    catch Refusal.interrupted { return false }
+    catch { return true }
+    return false
   }
 
   /// Every captured item is the run's: its images are known by ID, and the store holds exactly as

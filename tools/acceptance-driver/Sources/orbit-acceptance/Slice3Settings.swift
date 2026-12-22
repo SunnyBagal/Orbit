@@ -25,7 +25,7 @@ struct SavedSettingsState {
   var decoded: [String: Any]? { SavedSettings.decode(settings) }
 }
 
-/// A025 against the installed app: changes go through Orbit's Settings window; the put-back
+/// A025 against the test copy: changes go through Orbit's Settings window; the put-back
 /// writes the saved values while Orbit is quit, then launches it again.
 extension Session {
   private func currentSettingsState() -> SavedSettingsState? {

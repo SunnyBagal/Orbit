@@ -69,13 +69,19 @@ extension Chord.Modifiers {
 
 /// Synthetic input. Keys for Orbit's panels go straight to Orbit's process, so a focus
 /// change can never send them into another app; the hotkey goes through the session.
+/// Nothing is sent, not even a pointer move, unless `permit` proves the target is the test copy.
+@MainActor
 enum Input {
+  /// Set by `Session`. Until then every event is refused.
+  static var permit: () throws -> Void = { throw DriverError("refused: no test copy was confirmed") }
+
   static func key(_ keyCode: Int, flags: CGEventFlags = [], to pid: pid_t? = nil) throws {
     let source = CGEventSource(stateID: .combinedSessionState)
     guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(keyCode), keyDown: true),
           let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(keyCode), keyDown: false) else {
       throw DriverError("could not build a keystroke")
     }
+    try permit()
     for event in [down, up] {
       event.flags = flags
       if let pid { event.postToPid(pid) } else { event.post(tap: .cgSessionEventTap) }
@@ -94,6 +100,7 @@ enum Input {
             let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_A), keyDown: false) else {
         throw DriverError("could not build a keystroke")
       }
+      try permit()
       for event in [down, up] {
         event.flags = []
         event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
@@ -132,6 +139,7 @@ enum Input {
           let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(virtualKey), keyDown: false) else {
       throw DriverError("could not build a keystroke")
     }
+    try permit()
     for event in [down, up] {
       event.flags = []
       event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
@@ -144,6 +152,7 @@ enum Input {
     guard let move = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: .mouseMoved,
                              mouseCursorPosition: point, mouseButton: .left) else { throw DriverError("could not move the pointer") }
     move.flags = flags
+    try permit()
     move.post(tap: .cghidEventTap)
     runLoopPause(0.08)
   }
@@ -158,6 +167,7 @@ enum Input {
       throw DriverError("could not build a right-click")
     }
     down.setIntegerValueField(.mouseEventClickState, value: 1)
+    try permit()
     down.post(tap: .cghidEventTap)
     runLoopPause(0.04)
     up.setIntegerValueField(.mouseEventClickState, value: 1)
@@ -189,6 +199,7 @@ enum Input {
     }
     down.flags = flags
     down.setIntegerValueField(.mouseEventClickState, value: 1)
+    try permit()
     down.post(tap: .cghidEventTap)
     runLoopPause(0.04)
     if movement.dx != 0 || movement.dy != 0 {
@@ -204,7 +215,9 @@ enum Input {
     up.post(tap: .cghidEventTap)
   }
 
+  /// Resting on the notch opens the panels, so a move needs the proof too; without it the pointer stays.
   static func movePointer(to point: CGPoint) {
+    guard (try? permit()) != nil else { return }
     let source = CGEventSource(stateID: .hidSystemState)
     CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
       .post(tap: .cghidEventTap)
