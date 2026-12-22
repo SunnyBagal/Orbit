@@ -9,7 +9,7 @@ actor ClaudeAdapter: AgentNewsAdapter {
   static let tested: Set<String> = ["2.1.355", "2.1.356"]
   /// The requests that ended since the last call.
   typealias Reader = (Date) -> [ClaudeTokens.Request]
-  static let sessionLimit = 200, requestLimit = 32
+  static let sessionLimit = 200, requestLimit = 32, runningLimit = 8, endedLimit = 3, commandLimit = 4000
   private static let room = 1 << 20 // bytes of notes that can wait, some thousands
 
   nonisolated let source = AgentSource.claude
@@ -37,7 +37,7 @@ actor ClaudeAdapter: AgentNewsAdapter {
   private var limits: [AgentLimit] = []
   private var updated: Date?
   private var out: [AgentReport] = []
-  private var fresh = false
+  private var fresh = false, freshCommands = false
   private var showing = true // folder names are on
 
   fileprivate struct Session {
@@ -54,8 +54,10 @@ actor ClaudeAdapter: AgentNewsAdapter {
     var rate: Double?
     var tools: [(use: String, words: String)] = []
     var done: [String] = []
+    var commands: [Command] = []
     var agents: Set<String> = [] // subagents whose prompt is open in Claude Code
     var changed = true
+    struct Command { var value: AgentCommand; var isOver = false } // over: its batch is, and no end came yet
     var told: (facts: Facts, last: UInt64, at: Date)?
 
     /// What a report says, apart from its time.
@@ -128,14 +130,25 @@ actor ClaudeAdapter: AgentNewsAdapter {
     return out
   }
 
-  func news() -> AgentNews? {
-    guard fresh else { return nil }
+  func news() -> AgentNews? { tell(commands: false) }
+  // Async like the protocol's own version, or callers would get that one instead.
+  func news(commands: Bool) async -> AgentNews? { tell(commands: commands) }
+
+  private func tell(commands: Bool) -> AgentNews? {
+    guard fresh || commands && freshCommands else { return nil }
     fresh = false
+    if commands { freshCommands = false }
     var news = AgentNews(asks: lines.values.compactMap { shown($0) }, limits: limits, updated: updated, spent: spent)
     spent = 0
-    for session in sessions.values { news.details[session.key] = details(session) }
+    for session in sessions.values {
+      news.details[session.key] = details(session)
+      if commands, !session.shownCommands.isEmpty { news.commands[session.key] = session.shownCommands }
+    }
     return news
   }
+
+  /// Only for probes: a session's commands without asking for news.
+  func commands(_ session: String) -> [AgentCommand] { sessions[session]?.shownCommands ?? [] }
 
   func close() async {
     closed = true
@@ -308,7 +321,7 @@ actor ClaudeAdapter: AgentNewsAdapter {
       }
     }
     var session = sessions[id]!
-    defer { sessions[id]?.changed = true; fresh = true }
+    defer { sessions[id]?.changed = true; (fresh, freshCommands) = (true, true) }
     updated = clock()
     if let agent = message.agent {
       // A subagent's work isn't the session's. Only its prompt counts, and any later event ends that.
@@ -333,11 +346,14 @@ actor ClaudeAdapter: AgentNewsAdapter {
     if message.event == .tool, let use = message.use, let words = message.action, !session.done.contains(use),
        message.at >= session.turn ?? 0 {
       session.tools = (session.tools + [(use, words)]).suffix(16)
+      if let body = message.body { session.run(use, body, cut: message.cut, at: Self.date(message.at)) }
     }
-    if message.event == .toolDone, let use = message.use {
+    if [.toolDone, .toolFailed, .toolGone].contains(message.event), let use = message.use {
+      session.end(use, message.event, at: Self.date(message.at))
       session.tools.removeAll { $0.use == use }
       session.done = (session.done + [use]).suffix(16)
     }
+    if message.event == .batchDone { session.batchDone(Self.date(message.at)) }
     guard message.at > session.last else { sessions[id] = session; return id }
     session.last = message.at
     session.guess = false
@@ -346,10 +362,11 @@ actor ClaudeAdapter: AgentNewsAdapter {
       session.state = .yourTurn
       session.started = message.at
       session.rest()
+      session.commands = []
     case .prompt:
       session.rest()
       (session.state, session.turn) = (.working, message.at)
-    case .tool, .toolDone: session.state = .working
+    case .tool, .toolDone, .toolFailed, .toolGone, .batchDone: session.state = .working
     case .asks, .waits: session.state = .waiting
     case .turnDone:
       session.state = .yourTurn
@@ -499,7 +516,38 @@ actor ClaudeAdapter: AgentNewsAdapter {
 }
 
 private extension ClaudeAdapter.Session {
-  mutating func rest() { (turn, tools, agents, rate) = (nil, [], [], nil) }
+  /// Between turns nothing runs. A command whose end never came is neither ok nor failed, so it goes.
+  mutating func rest() {
+    (turn, tools, agents, rate) = (nil, [], [], nil)
+    commands.removeAll { $0.value.ended == nil }
+  }
+
+  var shownCommands: [AgentCommand] { commands.filter { !$0.isOver }.map(\.value) }
+
+  mutating func run(_ use: String, _ body: String, cut: Bool, at: Date) {
+    guard !commands.contains(where: { $0.value.id == use }) else { return }
+    let text = ClaudeAdapter.visible(body), long = text.count > ClaudeAdapter.commandLimit
+    commands.append(Command(value: AgentCommand(id: use, text: long ? String(text.prefix(ClaudeAdapter.commandLimit)) : text, cut: cut || long, started: at)))
+    let running = commands.filter { $0.value.ended == nil }
+    if running.count > ClaudeAdapter.runningLimit { commands.removeAll { $0.value.id == running[0].value.id } }
+  }
+
+  mutating func end(_ use: String, _ event: ClaudeEvent, at: Date) {
+    guard let i = commands.firstIndex(where: { $0.value.id == use && $0.value.ended == nil }) else { return }
+    if event == .toolGone { commands.remove(at: i); return }
+    commands[i].isOver = false
+    commands[i].value.ended = at
+    commands[i].value.failed = event == .toolFailed
+    let ended = commands.filter { $0.value.ended != nil }.sorted { $0.value.ended! < $1.value.ended! }
+    if ended.count > ClaudeAdapter.endedLimit { commands.removeAll { $0.value.id == ended[0].value.id } }
+  }
+
+  /// Every tool of the batch is settled, the refused ones too. An end can still be on its way.
+  mutating func batchDone(_ at: Date) {
+    tools = []
+    commands.removeAll { $0.isOver }
+    for i in commands.indices where commands[i].value.ended == nil && commands[i].value.started <= at { commands[i].isOver = true }
+  }
 
   mutating func learn(_ message: ClaudeMessage) {
     func text(_ value: String?) -> String? { value.map { ClaudeInput.line($0).trimmingCharacters(in: .whitespaces) }.flatMap { $0.isEmpty ? nil : $0 } }
