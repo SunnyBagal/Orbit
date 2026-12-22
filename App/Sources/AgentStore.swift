@@ -138,7 +138,8 @@ struct AgentStore: Sendable {
       named[id] = max(named[id] ?? time, time)
     }
     if sessions[row].process == nil { sessions[row].process = process }
-    if sessions[row].reporter == nil { sessions[row].reporter = source }
+    // The reporter can also show the session. Claude Code's hooks can't, so they give way.
+    if sessions[row].reporter == nil || sessions[row].reporter == .claude { sessions[row].reporter = source }
     merge(report, into: row)
     if let ended = report.end { end(id, ended) }
   }
@@ -235,6 +236,8 @@ struct AgentStore: Sendable {
   /// The scan only knows that the agent runs, so any report beats it.
   private static func better(_ old: Fact<AgentSession.State>, _ new: Fact<AgentSession.State>) -> Fact<AgentSession.State> {
     if (old.source == .scan) != (new.source == .scan) { return old.source == .scan ? new : old }
+    // One source that lost sight of a session doesn't make another forget it.
+    if new.value == .running, old.value != .running, old.source != new.source { return old }
     if old.estimated != new.estimated, old.estimated || old.source != new.source { return old.estimated ? new : old }
     return new.at > old.at ? new : old
   }
