@@ -1,0 +1,95 @@
+import Foundation
+
+/// One request as its adapter holds it, before it's joined to a row. In memory only.
+struct AgentAsk: Equatable, Sendable {
+  let id: UUID
+  let key: NativeKey
+  let provider: String
+  var project: String?
+  let kind: AgentRequest.Kind
+  let tool, body: String
+  var note: String?
+  let asked: Date
+  var answers: Set<AgentRequest.Answer>
+  var always: String?
+}
+
+/// What an adapter knows beyond its reports. The details and requests are everything it knows now.
+struct AgentNews: Sendable {
+  var details: [NativeKey: AgentDetails] = [:]
+  var asks: [AgentAsk] = []
+  var limits: [AgentLimit] = []
+  var updated: Date?
+  /// Tokens used since the last news.
+  var spent = 0
+}
+
+/// An adapter with more to tell than a row holds. Claude Code is the first, Codex can be the next.
+protocol AgentNewsAdapter: AgentAdapter {
+  nonisolated var provider: String { get }
+  /// Nil when nothing has changed since the last call, so the main thread stays asleep.
+  func news() async -> AgentNews?
+  /// Sends one answer on the request's own connection, now or never. False when it wasn't sent.
+  nonisolated func answer(_ id: UUID, _ answer: AgentRequest.Answer) -> Bool
+}
+
+/// The one source the Agents pages read. OrbitWorkspace owns it and gives it the news.
+@MainActor
+final class AgentLiveStore: AgentLiveSource {
+  private var news: [AgentSource: AgentNews] = [:]
+  private var adapters: [AgentSource: any AgentNewsAdapter] = [:]
+  private lazy var log = AgentUsageLog(file)
+  private let file: URL?
+  private(set) var requests: [AgentRequest] = []
+  /// Nothing is answered behind a locked or sleeping screen.
+  var locked: () -> Bool = { false }
+  /// The row that stands for a session.
+  var row: (NativeKey) -> UUID? = { _ in nil }
+  var onRequests: (() -> Void)?
+
+  init(_ file: URL?) { self.file = file }
+
+  var usage: [AgentUsageDay] { log.usage(at: Date()) }
+  var updated: Date? { news.values.compactMap(\.updated).max() }
+  var limits: [AgentLimit] {
+    let now = Date()
+    return news.values.flatMap(\.limits).filter { $0.resets.map { $0 > now } ?? true }
+  }
+
+  func take(_ new: AgentNews, from adapter: any AgentNewsAdapter) {
+    news[adapter.source] = new
+    adapters[adapter.source] = adapter
+    if new.spent > 0 { log.add(new.spent, adapter.provider, at: Date()) }
+    arrange()
+  }
+
+  /// The sources were closed: nothing of theirs stays, except the days already counted.
+  func clear() {
+    news = [:]
+    if !adapters.isEmpty { log.save(at: Date()) }
+    adapters = [:]
+    arrange()
+  }
+
+  /// Also when rows changed: a request shows only while it has one.
+  func arrange() {
+    let now: [AgentRequest] = news.values.flatMap(\.asks).sorted { ($0.asked, $0.id.uuidString) < ($1.asked, $1.id.uuidString) }.compactMap { ask in
+      guard let row = row(ask.key) else { return nil }
+      return AgentRequest(id: ask.id, session: row, provider: ask.provider, project: ask.project, kind: ask.kind, tool: ask.tool,
+                          body: ask.body, note: ask.note, asked: ask.asked, answers: ask.answers, always: ask.always)
+    }
+    guard now != requests else { return }
+    requests = now
+    onRequests?()
+  }
+
+  func answer(_ id: UUID, _ answer: AgentRequest.Answer) -> Bool {
+    guard !locked(), let request = requests.first(where: { $0.id == id }), request.answers.contains(answer),
+          let source = news.first(where: { $0.value.asks.contains { $0.id == id } })?.key, let adapter = adapters[source] else { return false }
+    // Whatever comes of it, this card has had its one answer.
+    let sent = adapter.answer(id, answer)
+    news[source]?.asks.removeAll { $0.id == id }
+    arrange()
+    return sent
+  }
+}
