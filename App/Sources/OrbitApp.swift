@@ -970,6 +970,14 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       (workspaceNotch.page as? AgentDashboard)?.tick()
       workspaceNotch.rest.refresh()
     }
+    let requests: () -> Void = { [weak self] in
+      self?.workspaceNotch.refreshSessions()
+      self?.workspaceNotch.rest.refresh()
+    }
+    hub.onLive = requests
+    hub.desk.changed = requests
+    workspaceNotch.rest.banner.view = { [weak self] in self?.route(.tool(.agents), from: $0) }
+    workspaceNotch.rest.banner.open = { OrbitWorkspace.shared.returnToSource($0) }
     hub.onChange = { [weak self] activity in
       guard let self else { return }
       if activity {
