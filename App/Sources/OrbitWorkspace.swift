@@ -327,7 +327,7 @@ final class OrbitWorkspace {
       self.fileObservers[id] = self.observe(url, id: id)
       let expected = self.connections[id]?.session
       let signal = await Task.detached(priority: .utility) { () -> WatchSignal? in
-        guard let value = WatchSignal.read(url), expected == nil || value.details?.session == expected else { return nil }
+        guard let value = WatchSignal.read(url), expected == nil || value.session == expected else { return nil }
         return value
       }.value
       guard !Task.isCancelled else { return }
@@ -447,6 +447,8 @@ struct WatchSignal: Decodable, Equatable {
   let state: WatchSession.State
   let progress: Int?
   let details: AgentDetails?
+  /// Whose file this is. It is still known when a label drops `details`.
+  var session: UUID?
 
   static func read(_ url: URL) -> Self? {
     guard url.isFileURL else { return nil }
@@ -467,6 +469,7 @@ struct WatchSignal: Decodable, Equatable {
 
 extension WatchSignal {
   private enum CodingKeys: CodingKey { case state, progress, details }
+  private struct Owner: Decodable { let session: UUID? }
 
   /// One bad label drops all of them, never the state they came with.
   init(from decoder: any Decoder) throws {
@@ -475,5 +478,6 @@ extension WatchSignal {
     progress = try values.decodeIfPresent(Int.self, forKey: .progress)
     let labels = try? values.decodeIfPresent(AgentDetails.self, forKey: .details)
     details = labels?.valid == true ? labels : nil
+    session = (try? values.decodeIfPresent(Owner.self, forKey: .details))?.session
   }
 }
