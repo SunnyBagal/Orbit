@@ -276,6 +276,24 @@ final class HistoryCell: NSTableCellView {
   private let appField = NSTextField(labelWithString: "")
   var isHeading = false
   private var lazyBadge: PinSlotBadge?
+  private var queueButton: StudyButton?
+
+  /// The add-to-queue button: on the row the person is on, and on every row that is queued.
+  func showQueue(selected: Bool) {
+    let queued = itemID.map { OrbitWorkspace.shared.data.queue.contains($0.rawValue) } ?? false
+    let shows = itemID != nil && (selected || queued)
+    if shows, queueButton == nil {
+      let button = StudyButton.queueToggle(on: queued) { [weak self] in
+        if let id = self?.itemID { OrbitWorkspace.shared.toggleQueued(id.rawValue) }
+      }
+      button.isHiddenFromVoiceOver = true // a held button would act on the next clip; ⌘E queues the selected one
+      addSubview(button)
+      queueButton = button
+    }
+    guard let queueButton else { return }
+    queueButton.showQueued(queued)
+    if queueButton.isHidden == shows { queueButton.isHidden = !shows; needsLayout = true }
+  }
 
   /// The clip's kind at once from its title, then its app once that has been read.
   func showOrigin(_ category: LibraryCategory?, app: String?) {
@@ -341,6 +359,10 @@ final class HistoryCell: NSTableCellView {
     super.layout()
     let badgeWidth: CGFloat = (lazyBadge?.isHidden ?? true) ? 0 : PinSlotBadge.badgeSize.width
     var right = bounds.width - 9
+    if let queueButton, !queueButton.isHidden {
+      queueButton.frame = NSRect(x: right - 24, y: ((bounds.height - 24) / 2).rounded(), width: 24, height: 24)
+      right -= 32
+    }
     kind.frame = NSRect(x: 9, y: ((bounds.height - 29) / 2).rounded(), width: 29, height: 29)
     if let badge = lazyBadge {
       let badgeHeight = PinSlotBadge.badgeSize.height
@@ -662,6 +684,13 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     }
   }
 
+  /// The queue or the selection changed: rows already on screen follow, without a reload.
+  func showQueue() {
+    table.enumerateAvailableRowViews { rowView, row in
+      (rowView.view(atColumn: 0) as? HistoryCell)?.showQueue(selected: row == self.table.selectedRow)
+    }
+  }
+
   func updateSlots(_ slots: QuickSlots) {
     self.slots = slots
     if let visible = visibleRows() {
@@ -748,6 +777,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   }
 
   func tableViewSelectionDidChange(_ notification: Notification) {
+    showQueue()
     guard !applyingSnapshot, (0..<rowCount).contains(table.selectedRow) else { return }
     userHasMoved = true
     let row = table.selectedRow
@@ -841,6 +871,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     cell.bindPressTarget(item.id, owner: self)
     cell.showBadge(item.id.flatMap(slots.badge(for:)))
     cell.isHeading = item.id == nil
+    cell.showQueue(selected: row == tableView.selectedRow)
     cell.textField?.font = .systemFont(ofSize: 14, weight: item.id == nil ? .semibold : .regular)
     let origin = item.id.flatMap(origins.origin)
     cell.showOrigin(item.id == nil ? nil : origin?.category ?? .suggested(byTitle: item.title),

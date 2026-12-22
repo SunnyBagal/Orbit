@@ -491,7 +491,9 @@ final class StudyButton: NSButton {
 
   // What `OrbitButton` promises too: one named button for VoiceOver, and a keyboard stop that a click
   // does not take, so the list keeps its arrow keys and Return.
-  override func isAccessibilityElement() -> Bool { true }
+  /// For a button on a view that is reused for other clips, where VoiceOver gets an action instead.
+  var isHiddenFromVoiceOver = false { didSet { cell?.setAccessibilityElement(!isHiddenFromVoiceOver) } }
+  override func isAccessibilityElement() -> Bool { !isHiddenFromVoiceOver }
   override func accessibilityRole() -> NSAccessibility.Role? { .button }
   override func accessibilityLabel() -> String? {
     if let label = super.accessibilityLabel(), !label.isEmpty { return label }

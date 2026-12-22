@@ -1044,6 +1044,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       indicator.queueLeft = left
       workspaceNotch.rest.refresh()
     }
+    guard isOpen else { return }
+    textList?.showQueue()
   }
 
   private var defaultPasteMode: WriteMode {
