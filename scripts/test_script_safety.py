@@ -52,7 +52,7 @@ class ScriptSafetyTests(unittest.TestCase):
             AgentDiscovery AgentHerdr AgentHerdrCost AgentLogin AgentLostLookup AgentNotch AgentSession AgentSources
             AgentStatusFile AppPresence BrowserChats BugSweepRegression CalendarAccess ChatRegistration
             CalendarDay CalendarTimeZone CaptureSkipNotice CaptureWaitDestination CheckedMenuFeedback ClassicLibrary ClipActions ClipOriginRefresh
-            ClipOriginLateRead CompactRowBuffer
+            ClipOriginLateRead CompactRowBuffer CompanyLogo CompanyLogoPages
             ContrastAudit DeleteLastHourMenu
             DeletePaths DeletedRow DirectPasteSettings DocumentIcon DropHoverIcon DropToNotch EarlyReturn EmptyStatesAndLeaks
             FeedRowActionLabels FrostedSettingsHeaderPlate FrostedTheme HerdrAdapter HistoryOrdering HistoryUnavailable
