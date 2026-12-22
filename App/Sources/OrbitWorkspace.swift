@@ -304,6 +304,22 @@ final class OrbitWorkspace {
     show(agentStore.apply(reports, at: Date()))
   }
 
+  /// A source came or went. All start over, so nothing a source said stays without it.
+  func sourcesChanged() {
+    guard let old = round else { return }
+    close(old)
+    round = nil
+    agentStore.remove(Set(agentStore.sessions.filter { $0.reporter != nil && ($0.ended == nil || $0.reporter == .t3code) }.map(\.id)))
+    arrangeAgents()
+    configureDiscovery()
+    onChange?(true)
+    onLibraryChange?(true)
+  }
+
+  private func close(_ round: AgentRound) {
+    Task.detached { for adapter in round.adapters { await adapter.close() } }
+  }
+
   func stopDiscovery() {
     pageOpen = nil
     clearDiscovery()
@@ -311,9 +327,7 @@ final class OrbitWorkspace {
 
   private func clearDiscovery() {
     discovery.stop()
-    if let round {
-      Task.detached { for adapter in round.adapters { await adapter.close() } }
-    }
+    if let round { close(round) }
     round = nil
     agentStore = AgentStore()
     arrangeAgents()
