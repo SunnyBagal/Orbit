@@ -1,7 +1,8 @@
 """Judge Orbit's performance intervals from an xctrace os-signpost export against the budgets.
 
 Exits 0 only when every budgeted interval (B04 to B08) has enough samples and is within its budget,
-B07 ran on a large enough store, and the build that was measured is known."""
+B07 ran on a large enough store, the trace holds one process and no interval twice, and the owner
+session that recorded it also built the app. Exits 3 when only the build is unproven, 1 on a fail."""
 
 import argparse
 import json
@@ -33,6 +34,16 @@ NS_PER_MS = 1_000_000
 # trials, p50 and p95". bench/budgets.json repeats it for B4 and B5 as "trials": 100.
 MIN_TRIALS = 100
 BUILD_SHA = re.compile(r"[0-9a-f]{7,40}")
+BUILD_RECORD = "build-record.json"
+STATED = "build stated by the owner, not proven"
+# How an interval that isn't a sample counts. These may only be left out when they were as fast as a
+# sample must be. Any other ending (failed, no outcome, an outcome this script doesn't know, or none
+# at all) is always slow. A capture wait that timed out or failed is a failed paste.
+SLOW_IF_OVER_LIMIT = {
+    "superseded", "cancelled", "capture_wait_cancelled", "posted_after_capture_wait",
+    "copied_only", "copied_only_after_capture_wait",
+    "copied_only_missing_accessibility", "copied_only_missing_accessibility_after_capture_wait",
+}
 ITEM_COUNT = "SELECT COUNT(*) FROM item"
 BUDGET_PATH = Path(__file__).resolve().parent.parent / "bench" / "budgets.json"
 
@@ -41,6 +52,13 @@ BUDGET_PATH = Path(__file__).resolve().parent.parent / "bench" / "budgets.json"
 class Samples:
     durations_ns: list[int] = field(default_factory=list)
     incomplete: int = 0
+
+
+@dataclass
+class Build:
+    """The commit the measured app was built from. Proven only by the record of the session that built it."""
+    sha: str = ""
+    proven: bool = False
 
 
 def resolve(cell, references):
@@ -89,16 +107,40 @@ def events(node):
         yield int(timestamp), phase, (pid, name, identifier), outcome
 
 
-def parse_export(source):
+def read_tables(source):
+    """Orbit's interval events in time order, one list per os-signpost table."""
     root = ET.parse(source).getroot()
     nodes = root.findall("./node/schema[@name='os-signpost']/..")
     if not nodes:
         raise ValueError("Expected an xctrace export of the os-signpost table")
+    return [sorted(events(node), key=lambda event: event[0]) for node in nodes]
 
+
+def trace_problems(tables):
+    """Why the samples of this export can't be counted as one run of one app."""
+    seen, repeated, processes = set(), 0, set()
+    for table in tables:
+        for timestamp, phase, key, _ in table:
+            processes.add(key[0])
+            repeated += (timestamp, phase, key) in seen
+            seen.add((timestamp, phase, key))
+    problems = []
+    if repeated:
+        problems.append(f"{repeated} events are in the export more than once")
+    if len(processes) > 1:
+        problems.append(f"it mixes {len(processes)} processes")
+    return problems
+
+
+def parse_export(source):
+    return collect(read_tables(source))
+
+
+def collect(tables):
     samples = defaultdict(Samples)
-    for node in nodes:
+    for table in tables:
         pending = {}
-        for timestamp, phase, key, outcome in sorted(events(node), key=lambda event: event[0]):
+        for timestamp, phase, key, outcome in table:
             _, name, _ = key
             if phase == "Begin":
                 if key in pending:
@@ -144,15 +186,37 @@ def nearest_rank_p95(ordered):
     return ordered[(95 * len(ordered) + 99) // 100 - 1]
 
 
-def judge(samples, budgets, minimums, rows_needed, build_sha, store_rows):
+def other_endings(samples, name, counted, limit_ns):
+    """The intervals of `name` that aren't samples: how many rank as slow and how many are left out, by ending."""
+    slow, left_out = defaultdict(int), defaultdict(int)
+    for (other, outcome), group in samples.items():
+        if other != name:
+            continue
+        if group.incomplete:
+            slow["unfinished"] += group.incomplete
+        if outcome == counted:
+            continue
+        for duration in group.durations_ns:
+            if outcome in SLOW_IF_OVER_LIMIT and duration <= limit_ns:
+                left_out[outcome] += 1
+            else:
+                slow[outcome or "untagged"] += 1
+    return dict(slow), dict(left_out)
+
+
+def counts_text(counts):
+    return ", ".join(f"{count} {ending}" for ending, count in sorted(counts.items())) or "none"
+
+
+def judge(samples, budgets, minimums, rows_needed, build, store_rows, problems=()):
     """Every reason this trace is not a pass, as (label, interval name, reasons); no reasons is a pass.
 
-    An interval that never finished has no duration. It ranks as slower than any budget, so opens
-    that hang or are abandoned can't leave a fast-looking p95 behind."""
-    verdicts = []
+    Slow endings (`other_endings`) join the samples and rank as slower than any budget, so opens that
+    hang, searches that are overtaken and pastes that fail can't leave a fast-looking p95 behind."""
+    verdicts = [("Trace", "export", list(problems))] if problems else []
     for (name, outcome), (label, limit) in budgets.items():
         durations = samples.get((name, outcome), Samples()).durations_ns
-        unfinished = sum(group.incomplete for (other, _), group in samples.items() if other == name)
+        slow, _ = other_endings(samples, name, outcome, limit * NS_PER_MS)
         needed = minimums[label]
         reasons = []
         if not durations:
@@ -160,36 +224,56 @@ def judge(samples, budgets, minimums, rows_needed, build_sha, store_rows):
         elif len(durations) < needed:
             reasons.append(f"short: {len(durations)} of {needed} samples")
         if durations:
-            p95 = nearest_rank_p95(sorted(durations) + [float("inf")] * unfinished)
+            p95 = nearest_rank_p95(sorted(durations) + [float("inf")] * sum(slow.values()))
             if p95 == float("inf"):
-                reasons.append(f"over budget: {unfinished} intervals never finished, too many for a p95")
+                reasons.append(f"over budget: too many slow endings for a p95 ({counts_text(slow)})")
             elif p95 > limit * NS_PER_MS:
                 reasons.append(f"over budget: p95 {p95 / NS_PER_MS:.6f} ms, limit {limit:g} ms")
         rows = rows_needed.get(label, 0)
         if rows and (store_rows is None or store_rows < rows):
             reasons.append(f"small store: {'unknown' if store_rows is None else store_rows} of {rows} rows")
         verdicts.append((label, name, reasons))
-    if not build_sha or not BUILD_SHA.fullmatch(build_sha):
+    if not build.sha or not BUILD_SHA.fullmatch(build.sha):
         verdicts.append(("Build", "installed app", ["the commit it was built from is not recorded"]))
     return verdicts
+
+
+def recorded_build(record, export, code_hash):
+    """The build in `record`, which owner-session.sh writes in its own folder right after it built and
+    installed the app: only for a trace from that same folder, and only while the app is still that one."""
+    session = record.absolute().parent
+    if record.name != BUILD_RECORD or record.is_symlink() or not session.name.startswith("owner-session-") \
+            or session.resolve() not in export.resolve().parents:
+        raise ValueError("The build record is not from the session that recorded this trace")
+    build = json.loads(record.read_text(encoding="utf-8"))
+    if not re.fullmatch(r"[0-9a-f]{40}", str(build["commit"])):
+        raise ValueError("The build record names no commit")
+    if not code_hash or build["code_hash"] != code_hash:
+        raise ValueError("The installed app is not the one this session built")
+    return Build(build["commit"], proven=True)
 
 
 def passed(verdicts):
     return bool(verdicts) and not any(reasons for _, _, reasons in verdicts)
 
 
-def render_verdict(verdicts, samples, budgets, build_sha, code_hash, store_rows):
+def render_verdict(verdicts, samples, budgets, build, code_hash, store_rows):
     counts = {label: len(samples.get(key, Samples()).durations_ns) for key, (label, _) in budgets.items()}
+    verdict = "FAIL" if not passed(verdicts) else "PASS" if build.proven else f"NOT PROVEN, {STATED}"
     lines = [
-        f"Verdict: {'PASS' if passed(verdicts) else 'FAIL'}",
+        f"Verdict: {verdict}",
         "",
-        f"- Installed build: {build_sha or 'unknown'}",
+        f"- Installed build: {build.sha or 'unknown'}" + (f" ({STATED})" if build.sha and not build.proven else ""),
         f"- Installed code hash: {code_hash or 'not recorded'}",
         f"- Store rows: {'unknown' if store_rows is None else store_rows}",
     ]
     for label, name, reasons in verdicts:
         count = f", {counts[label]} samples" if label in counts else ""
-        lines.append(f"- {label} {name}{count}: {'FAIL, ' + '; '.join(reasons) if reasons else 'PASS'}")
+        lines.append(f"- {label} {name}{count}: {'FAIL, ' + '; '.join(reasons) if reasons else 'within budget'}")
+    lines.append("- Other endings, counted as slow / left out because they were within the limit:")
+    for (name, outcome), (label, limit) in budgets.items():
+        slow, left_out = other_endings(samples, name, outcome, limit * NS_PER_MS)
+        lines.append(f"  - {label} (limit {limit:g} ms): {counts_text(slow)} / {counts_text(left_out)}")
     lines.append("- B08 also needs 50/50 correct pastes on this build (scripts/paste-trials.sh).")
     return "\n".join(lines)
 
@@ -254,7 +338,9 @@ def render_report(samples, budgets):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("export", type=Path, metavar="EXPORT.xml", nargs="?")
-    parser.add_argument("--build-sha", help="commit the installed app was built from")
+    build_source = parser.add_mutually_exclusive_group()
+    build_source.add_argument("--build-sha", default="", help=f"commit you say the app was built from; never a plain PASS ({STATED})")
+    build_source.add_argument("--build-record", type=Path, help=f"{BUILD_RECORD} of the owner session that built and measured the app")
     parser.add_argument("--code-hash", help="CDHash of the installed app")
     parser.add_argument("--store-rows", type=int, help="rows in the store Orbit had open while recording")
     parser.add_argument("--table-only", action="store_true",
@@ -268,14 +354,18 @@ def main():
             return 0
         if args.export is None:
             parser.error("EXPORT.xml is required")
-        samples, budgets = parse_export(args.export), load_budgets()
+        tables, budgets = read_tables(args.export), load_budgets()
+        samples, problems = collect(tables), trace_problems(tables)
         print(render_report(samples, budgets))
         if args.table_only:
             print("\nNo verdict: this table alone is not a pass.")
-            return 0
-        verdicts = judge(samples, budgets, *load_minimums(), args.build_sha, args.store_rows)
-        print("\n" + render_verdict(verdicts, samples, budgets, args.build_sha, args.code_hash, args.store_rows))
-        return 0 if passed(verdicts) else 1
+            if problems:
+                print(f"Don't use it: {'; '.join(problems)}.")
+            return 1 if problems else 0
+        build = recorded_build(args.build_record, args.export, args.code_hash) if args.build_record else Build(args.build_sha)
+        verdicts = judge(samples, budgets, *load_minimums(), build, args.store_rows, problems)
+        print("\n" + render_verdict(verdicts, samples, budgets, build, args.code_hash, args.store_rows))
+        return 1 if not passed(verdicts) else 0 if build.proven else 3
     except subprocess.CalledProcessError:
         parser.exit(2, "signpost-report: could not read the running Orbit\n")
     except (ET.ParseError, OSError, ValueError, KeyError, sqlite3.Error) as exc:

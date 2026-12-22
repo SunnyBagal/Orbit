@@ -9,7 +9,10 @@ set -euo pipefail
 #     --output orbit-signposts.xml
 #   scripts/signpost-report.sh orbit-signposts.xml --build-sha SHA --store-rows ROWS
 # Exits 0 only when B04 to B08 each have at least 100 samples and are within budget, B07 ran on
-# 100,000 rows, and the installed build is named. scripts/owner-session.sh fills both in.
+# 100,000 rows, and scripts/owner-session.sh built the app and recorded the trace in one session
+# (--build-record). With --build-sha the build is only stated by you: the best result is NOT PROVEN, exit 3.
+# Failed, unfinished and untagged intervals count as slow; superseded, cancelled, capture-wait and
+# copy-only ones count as slow when they took longer than the interval's limit.
 # B05 compares visible hover opens and B07 compares shown search results. Other outcomes still appear in the report.
 # B06 compares completed VisibleThumbnails intervals.
 
