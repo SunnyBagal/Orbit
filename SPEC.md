@@ -237,7 +237,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 
 ### Panels and interaction
 - **Placement:**
-  - Notch geometry comes from the screen's safe-area / auxiliary top areas. Two non-activating `NSPanel` subclasses (~440×720 pt, shorter on small screens) hang side by side, centred under the notch; on screens without a notch they hang from the top centre of the active screen.
+  - Notch geometry comes from the screen's safe-area / auxiliary top areas. Two non-activating `NSPanel` subclasses (~440×473 pt, shorter on small screens) hang side by side, centred under the notch; on screens without a notch they hang from the top centre of the active screen.
   - The size is set once when the panels open; no animated resize.
 - **Spaces and full screen:** the panels and the hover window appear over full-screen apps and on every Space. `collectionBehavior` includes `.canJoinAllSpaces` and `.fullScreenAuxiliary`, and the window level sits above full-screen app windows. Maccy had to fix this in 2.0.
 - **Hover mode:**
