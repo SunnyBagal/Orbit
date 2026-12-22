@@ -25,6 +25,8 @@ final class T3CodeSetup {
   private(set) var adapter: T3CodeAdapter?
   var onChange: (() -> Void)?
   var onWake: (() -> Void)?
+  /// Whether Orbit's sweeps ask the adapter. If not, nobody but Settings does.
+  var isSwept: () -> Bool = { true }
 
   private let defaults: UserDefaults
   private let parts: T3CodeAdapter.Parts

@@ -265,6 +265,8 @@ final class OrbitWorkspace {
     configureDiscovery()
   }
 
+  var sweepsAgents: Bool { round != nil }
+
   private func configureDiscovery() {
     if !showsRunningAgents {
       let ran = round != nil
