@@ -29,6 +29,10 @@ targets:
         product: ClipCore
       - package: KeyboardShortcuts
         product: KeyboardShortcuts
+      - target: ChatHelper
+        embed: true
+        copy:
+          destination: executables
     info:
       path: App/Info.plist
       properties:
@@ -52,3 +56,20 @@ targets:
         CODE_SIGN_IDENTITY: "Apple Development"
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  # Started by the browser, not by the app. See BrowserExtension/README.md.
+  ChatHelper:
+    type: tool
+    platform: macOS
+    sources:
+      - ChatHelper
+      - App/Sources/ChatMessage.swift
+      - App/Sources/ChatChannel.swift
+      - App/Sources/ChatHelper.swift
+    settings:
+      base:
+        PRODUCT_NAME: chats-helper
+        PRODUCT_BUNDLE_IDENTIFIER: com.sunnybagal.orbit.chats
+        SWIFT_OPTIMIZATION_LEVEL: "-Osize"
+        # The bundle ID inside the program becomes the name it is signed with, which the app checks.
+        GENERATE_INFOPLIST_FILE: YES
+        CREATE_INFOPLIST_SECTION_IN_BINARY: YES
