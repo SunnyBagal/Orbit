@@ -77,6 +77,7 @@ class ScriptSafetyTests(unittest.TestCase):
         self.assertEqual({name: counts[name] for name in expected if counts.get(name)}, {
             "DeletePathsAppProbe": 51, "DeletedRowAppProbe": 9, "QuitFailureNoticeAppProbe": 15,
             "QuitRepairedClearNoticeAppProbe": 27, "AccessibilityAuditAppProbe": 20,
+            "AgentClosedNotchAppProbe": 1,
         })
 
     def test_listing_rejects_fail_on_either_stream(self):
