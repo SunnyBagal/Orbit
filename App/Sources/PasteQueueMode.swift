@@ -88,6 +88,8 @@ final class PasteQueueMode {
   private var offer: Offer?
   private var offers = 0
   private var lastKey: TimeInterval = 0
+  /// Until then the app may still have to read something else that Orbit pasted.
+  private var busyUntil: TimeInterval = 0
   private var closing: Task<Void, Never>?
   private var layoutObserver: (any NSObjectProtocol)?
 
@@ -271,6 +273,9 @@ final class PasteQueueMode {
     return true
   }
 
+  /// Paste next, or a paste from the panel, just posted its own ⌘V.
+  func otherPaste() { busyUntil = environment.now() + Timing.untracked }
+
   private var waitingFor: String {
     if isCapturing?() == true { return "Orbit is still saving your last copy." }
     return ready == nil ? "The next clip isn’t ready." : "The app hasn’t taken the last clip."
@@ -278,6 +283,7 @@ final class PasteQueueMode {
 
   /// Whether the clip from the press before can be replaced on the clipboard.
   private func isClear(at now: TimeInterval) -> Bool {
+    guard now >= busyUntil else { return false }
     guard let offer else { return true }
     if let read = offer.lastRead { return offer.left && now - read >= Timing.settle && now - offer.at >= Timing.gap }
     return now - offer.at >= Timing.unread
