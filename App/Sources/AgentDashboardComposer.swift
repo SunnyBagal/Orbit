@@ -13,6 +13,8 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     let state: WatchSession.State
     /// Set for a detected session, whose app may be unknown.
     let found: AgentSnapshot.Session?
+    /// Why Open app can't work.
+    let trouble: String?
 
     @MainActor init(_ s: WatchSession, hub: OrbitWorkspace) {
       let d = hub.agents.details[s.id]
@@ -23,6 +25,7 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
       found = hub.automatic[s.id]
       reply = hub.replyID(id)
       exact = hub.canContact(id) && d?.open == true
+      trouble = exact ? nil : hub.sourceTrouble(id)
     }
   }
 
@@ -76,9 +79,10 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     open.isHidden = s.finished != nil || (destination.found != nil && destination.found?.host == nil)
     open.title = destination.exact ? "Open session" : "Open app"
     open.run = { [weak self] in self?.performContact(reply: false) }
+    open.block(destination.trouble)
     addSubview(open)
-    note.stringValue = destination.found != nil ? "" : s.finished != nil ? s.shown : s.state == .attention ? "Review in the source app" :
-      destination.reply == nil ? "Replies unavailable" : ""
+    note.stringValue = destination.found != nil ? "" : s.finished != nil ? s.shown : destination.trouble ??
+      (s.state == .attention ? "Review in the source app" : destination.reply == nil ? "Replies unavailable" : "")
   }
   required init?(coder: NSCoder) { nil }
 
@@ -140,7 +144,7 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
 
   private func restore() {
     busy = false
-    open.isEnabled = true
+    open.isEnabled = destination.trouble == nil
     field.isEditable = true
     validate()
   }

@@ -192,7 +192,7 @@ final class SessionsPage: NSView {
   private func fingerprint() -> [String] {
     if showsApps { return apps.map { "\($0.name)/\($0.sessions.count)/\($0.running)" } }
     var result = sessions.map { s in
-      "\(s.id)/\(s.shown)/\(s.percent == nil)/\(s.log?.count ?? 0)/\(s.app)/\(s.bundle)/\(s.discovered?.project ?? "")"
+      "\(s.id)/\(s.shown)/\(s.percent == nil)/\(s.log?.count ?? 0)/\(s.app)/\(s.bundle)/\(s.discovered?.project ?? "")/\(hub.sourceTrouble(s.id) ?? "")"
     }
     result.append(current?.id.uuidString ?? "")
     if agents {
@@ -222,7 +222,7 @@ final class SessionsPage: NSView {
     for (row, session) in zip(rows, all) { row.setTime(WatchSession.clock(session.elapsed(at: now))) }
     if let current {
       detail.update(current)
-      Study.set(paneNote, current.trouble ?? current.method, 12, 400, palette.muted)
+      Study.set(paneNote, current.trouble ?? hub.sourceTrouble(current.id) ?? current.method, 12, 400, palette.muted)
     }
   }
 
@@ -366,6 +366,7 @@ final class SessionsPage: NSView {
       // Orbit reads a status. The decision belongs to the app that asked.
       if session.state == .attention { add("Review in \(session.app)", .primary) { hub.returnToSource(id) } }
       else { add("Open \(session.app)", agents ? .primary : .pill) { hub.returnToSource(id) } }
+      paneButtons.last?.block(hub.sourceTrouble(id))
     } else {
       add("Remove entry") { hub.update(activity: true) { $0.sessions.removeAll { $0.id == id } } }
     }
