@@ -115,6 +115,42 @@ protocol AgentJumping: Sendable {
   func bringForward() async -> Bool
 }
 
+/// What became of one reply.
+enum AgentReply: Equatable, Sendable {
+  enum Refusal: Sendable {
+    case text // empty, too long, or not plain text
+    case busy // another reply is still on its way
+    case gone // that session isn't there any more
+    case asks // it shows a permission question or another one
+    case notYourTurn // it is working, in trouble, or doesn't say
+    case moved // it had another turn, or changed its word, since `session` was read
+    case unsure // it waits, but its host has no way to send only while that stays true
+    case silent // its host didn't answer
+  }
+  case sent // the text went in, which never means the agent accepted it
+  case refused(Refusal) // nothing was typed
+  case unknown // it may have gone in, so only the person can decide to try again
+
+  static let limit = 4000
+
+  /// The text as it may be sent, with plain line feeds. Nil when it may not be.
+  static func text(_ raw: String) -> String? {
+    let text = raw.replacingOccurrences(of: "\r\n", with: "\n")
+    guard text.unicodeScalars.count <= limit, !text.allSatisfy(\.isWhitespace),
+          text.unicodeScalars.allSatisfy({
+            $0 == "\n" || !($0.properties.generalCategory == .control || $0.properties.isBidiControl
+              || $0 == "\u{2028}" || $0 == "\u{2029}")
+          }) else { return nil }
+    return text
+  }
+}
+
+/// An adapter that can hand a session its next message.
+protocol AgentReplying: Sendable {
+  /// Sends `text` once, for one press of the person's own. Never kept, repeated or sent later.
+  func reply(_ text: String, to session: AgentSession) async -> AgentReply
+}
+
 extension AgentSession {
   /// The app the row names: the one that reports the session, or else the one the scan found around it.
   var app: (name: String, bundle: String)? {
