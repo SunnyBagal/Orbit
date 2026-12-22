@@ -9,10 +9,10 @@ struct TestCopyFactsTests {
   static let copy: pid_t = 4242
 
   /// A Mac where the test copy runs alone.
-  static func mac(running: Set<String> = [], others: [pid_t: String] = [:], files: [String]? = [place.store]) -> TestCopy.System {
+  static func mac(running: Set<String> = [], others: [pid_t: String] = [:], files: [String]? = [place.store], links: Int = 1) -> TestCopy.System {
     TestCopy.System(bundle: { $0 == copy ? (TestCopy.bundleID, place.app) : (nil, nil) },
                     executable: { $0 == copy ? place.executable : others[$0] },
-                    openFiles: { $0 == copy ? files : nil },
+                    openFiles: { $0 == copy ? files?.map { TestCopy.OpenFile(path: $0, links: links) } : nil },
                     runs: { running.contains($0) },
                     processes: { [copy, 1] + others.keys })
   }
@@ -49,6 +49,12 @@ struct TestCopyFactsTests {
       #expect(TestCopy.facts(of: Self.copy, in: Self.mac(files: files)).openStores == [Self.place.store, real])
       #expect(refusal(Self.mac(files: files)) == "refused: the target does not have the test copy's own store open")
     }
+  }
+
+  @Test("A store that has a second name on disk is refused")
+  func linkedStore() {
+    #expect(refusal(Self.mac(links: 2)) == "refused: the test copy's store is linked to another file")
+    #expect(refusal(Self.mac(links: 0)) != nil)
   }
 
   @Test("The live reading: this process is listed, and running apps are found by their ID")
