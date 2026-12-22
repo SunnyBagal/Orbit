@@ -884,6 +884,7 @@ final class NotchShelfPage: NSView, NotchPage {
         card.frame = NSRect(x: Self.slot(i), y: 14, width: 118, height: 120)
         row.addSubview(card)
         if queue { arrange(card, id, i) }
+        else { card.showQueued(data.queue.contains(id)) { hub.toggleQueued(id) } }
       }
       strip.frame = tray.frame
       row.frame = NSRect(x: 0, y: 0, width: max(w, 16 + CGFloat(min(400, shown.count)) * 123 + 8), height: 148)
@@ -1072,7 +1073,15 @@ private final class ShelfItemCard: NSView {
   private let picture = StudyBox(radius: 10), ring = StudyGhostBox(radius: 12), name = NSTextField(labelWithString: "")
   let hit: NotchHit
   private let close: StudyButton
+  private var queued: StudyButton?
   override var isFlipped: Bool { true }
+
+  /// On a shelf: puts the clip in the paste queue or takes it out.
+  func showQueued(_ on: Bool, _ toggle: @escaping () -> Void) {
+    let button = StudyButton.queueToggle(on: on, run: toggle)
+    queued = button
+    addSubview(button)
+  }
 
   /// In the queue: when its turn comes, and moves for VoiceOver.
   func showPlace(_ i: Int, of count: Int, move: @escaping (Int) -> Void) {
@@ -1128,5 +1137,6 @@ private final class ShelfItemCard: NSView {
     hit.frame = NSRect(x: 0, y: 6, width: 110, height: 112)
     Study.place(name, x: 0, midY: 108, width: 110)
     close.frame = NSRect(x: 95, y: 1, width: 20, height: 20)
+    queued?.frame = NSRect(x: 84, y: 67, width: 20, height: 20)
   }
 }

@@ -156,6 +156,11 @@ final class OrbitWorkspace {
     update { $0.queue = queueEdit.before.filter { !left.contains($0) } + added }
   }
 
+  /// In the queue or out of it, from any clip's queue button.
+  func toggleQueued(_ id: String) {
+    editQueue { queue in if queue.contains(id) { queue.removeAll { $0 == id } } else { queue.append(id) } }
+  }
+
   /// The ⌘V mode went on or off, or an item was pasted: every page that shows the queue follows.
   func pasteModeChanged() {
     onChange?(false)
