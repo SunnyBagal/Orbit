@@ -77,7 +77,7 @@ enum AgentLiveLookAppProbe {
         project: a.project.map { Fact(value: $0, source: .herdr, at: now) })
     }
     let source = Source(reports)
-    let hub = OrbitWorkspace(discovery: AgentDiscovery(prepare: { _ in { AgentSnapshot() } })) { _ in [source] }
+    let hub = OrbitWorkspace(discovery: AgentDiscovery(prepare: { _ in { AgentSnapshot() } }), adapters: { _ in [source] }, usage: nil)
     hub.connect(defaults: UserDefaults(suiteName: "orbit-agent-look-" + UUID().uuidString)!)
     hub.live = live
     hub.startDiscovery(pageOpen: { false }, paused: { false })
