@@ -11,10 +11,17 @@ struct Appointment {
 
 /// The day a calendar shows: today, moving on at midnight, until the person picks another.
 struct CalendarDay {
-  private var picked: Date?
+  /// Year, month and day. A moment would fall on another day after a time zone change.
+  private var picked: DateComponents?
+  /// In the zone the page draws in: `TimeZone.current` can lag behind it.
+  private var calendar: Calendar {
+    var c = Calendar(identifier: .gregorian)
+    c.timeZone = Calendar.autoupdatingCurrent.timeZone
+    return c
+  }
   var date: Date {
-    get { picked ?? Date() }
-    set { picked = Calendar.autoupdatingCurrent.isDateInToday(newValue) ? nil : newValue }
+    get { picked.flatMap { calendar.date(from: $0) } ?? Date() }
+    set { picked = calendar.isDateInToday(newValue) ? nil : calendar.dateComponents([.era, .year, .month, .day], from: newValue) }
   }
 }
 
@@ -39,11 +46,12 @@ final class CalendarPage: NSView {
   private var connected = false
   private var agenda = NSScrollView.study(nil)
   private var lastSize = NSSize.zero
-  private let calendar: Calendar = {
+  /// Made on each use: a changed copy keeps the time zone it was made in.
+  private var calendar: Calendar {
     var c = Calendar.autoupdatingCurrent
     c.firstWeekday = 2
     return c
-  }()
+  }
 
   init(inNotch: Bool) {
     self.inNotch = inNotch
@@ -52,6 +60,7 @@ final class CalendarPage: NSView {
     NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .EKEventStoreChanged, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(cameBack), name: NSApplication.didBecomeActiveNotification, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(dayChanged), name: .NSCalendarDayChanged, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(dayChanged), name: .NSSystemTimeZoneDidChange, object: nil)
   }
   required init?(coder: NSCoder) { nil }
   override var isFlipped: Bool { true }
