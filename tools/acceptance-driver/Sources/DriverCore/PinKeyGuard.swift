@@ -84,7 +84,7 @@ public enum PinKeyGuard {
   /// once the selection is confirmed. Sends no key at all when either panel has more than
   /// `pinLimit` pins. Returns `.refused`, with ⌘P not sent, when it can't confirm the
   /// selection within `maxMoves` arrow keys. The store and selection are read again before
-  /// every step, so a list that changes under the driver stops it.
+  /// every step, so a list that changes under the driver stops it. `guarded` sends ⌘P (`ClipGuard`).
   public static func press(
     item: String, driverItems: Set<String>, maxMoves: Int,
     pinCounts: () throws -> (text: Int, images: Int),
@@ -92,6 +92,7 @@ public enum PinKeyGuard {
     rows: () throws -> TextRows,
     selectedRow: () -> Int?,
     move: (_ up: Bool) throws -> Void,
+    guarded: (_ send: () throws -> Void) throws -> Void = { try $0() },
     pressPinKey: () throws -> Void
   ) throws -> Outcome {
     let counts = try pinCounts()
@@ -100,7 +101,7 @@ public enum PinKeyGuard {
     for _ in 0...max(maxMoves, 0) {
       switch step(selectedRow: selectedRow(), item: item, rows: try rows(), driverItems: driverItems) {
       case .pressPinKey:
-        try pressPinKey()
+        try withoutActuallyEscaping(pressPinKey) { try guarded($0) }
         return .pressed
       case .up: try move(true)
       case .down: try move(false)
