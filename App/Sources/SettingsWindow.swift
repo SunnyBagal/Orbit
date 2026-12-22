@@ -1121,6 +1121,9 @@ final class OrbitSettingsViewController: NSViewController {
         rows: [makeControlRow(title: "Preview on hover", control: picker, width: innerW)]
       )
 
+      addCard(title: "Agents", subtitle: "How the Agents pages and the closed notch look. The preview uses sample numbers.",
+              rows: [AgentLookSettings(hub: .shared, width: contentWidth - 32)])
+
     case .history:
       var limitRows: [NSView] = [
         makeNumberRow("Unpinned items to keep", value: settings.values.historyLimit, width: innerW) { [weak self] val in
