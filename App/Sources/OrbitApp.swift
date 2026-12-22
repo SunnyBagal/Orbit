@@ -28,6 +28,7 @@ struct LaunchEnvironment {
   var runClearAlert: (NSAlert) -> NSApplication.ModalResponse = { NSApp.activate(); return $0.runModal() }
   /// Read once per confirmed Delete Last Hour: the end of that hour.
   var now: @Sendable () -> Date = { Date() }
+  var frontmostApp: @MainActor () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
 }
 
 /// Single deletes the user asked for (panel Delete, the keyboard chord, the Library) that have
@@ -714,7 +715,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     } else {
       if isOpen { close() }
       // No store: Settings is the only app window. It gets the same Dock icon, menu bar and ⌘W.
-      presence.openWindow(frontmost: NSWorkspace.shared.frontmostApplication, activation: windowActivation) {
+      presence.openWindow(frontmost: environment.frontmostApp(), activation: windowActivation) {
         settingsWindow.show(settings: settings)
         return NSApp.windows.first { $0.title == "Orbit Settings" && $0.isVisible }
       }
@@ -727,7 +728,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private func openLibrary(section: LibrarySection) {
     guard store != nil || explainUnavailableHistory(), let store else { return }
     dismissWorkspace()
-    presence.openWindow(frontmost: NSWorkspace.shared.frontmostApplication, activation: windowActivation) {
+    presence.openWindow(frontmost: environment.frontmostApp(), activation: windowActivation) {
       showLibraryWindow(store: store, section: section)
       return libraryWindow.activeWindow
     }
@@ -1669,9 +1670,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     returnWaitTimer = timer
   }
 
-  private func snapshotDestination(for mode: WriteMode) -> Paster.Destination? {
+  func snapshotDestination(for mode: WriteMode) -> Paster.Destination? {
     mode == .copyOnly ? nil :
-      Paster.Destination(pid: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+      Paster.Destination(pid: environment.frontmostApp()?.processIdentifier)
   }
 
   /// Shift reverses the paste default. Command copies without pasting.
@@ -1714,7 +1715,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       Paster.paste(id, mode: mode, store: store, destination: destination,
                    frontmostApp: { [weak self] in
                      guard let self, self.panelMode != .keyboard else { return nil }
-                     return NSWorkspace.shared.frontmostApplication?.processIdentifier
+                     return environment.frontmostApp()?.processIdentifier
                    }, completion: completion)
     }
   }
