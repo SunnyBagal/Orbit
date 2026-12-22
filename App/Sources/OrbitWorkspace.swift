@@ -71,6 +71,8 @@ final class OrbitWorkspace {
   var openLibrary: (() -> Void)?
   /// Calendar in the Library, on the day the notch shows.
   var openCalendar: ((Date) -> Void)?
+  /// "Paste with ⌘V". Set by the app; nil until history is open.
+  var pasteMode: PasteQueueMode?
   var copyNext: (() -> Void)?
   var pasteNext: (() -> Void)?
   var floatShelf: ((Shelf, NSPoint) -> Void)?
@@ -152,8 +154,16 @@ final class OrbitWorkspace {
     update { $0.queue = queueEdit.before.filter { !left.contains($0) } + added }
   }
 
+  /// The ⌘V mode went on or off, or an item was pasted: every page that shows the queue follows.
+  func pasteModeChanged() {
+    onChange?(false)
+    onLibraryChange?(false)
+  }
+
   func update(activity: Bool = false, _ edit: (inout WorkspaceRecord) -> Void) {
+    let queued = data.queue
     edit(&data)
+    if data.queue != queued { pasteMode?.queueChanged() }
     if activity {
       let ids = Set(data.sessions.map(\.id))
       agents.keep(ids)
