@@ -13,6 +13,8 @@ struct AgentDetails: Decodable, Equatable, Sendable {
   var period: String?
   var periodStarted, resets: Int?
   var estimatedCostUSD: Double?
+  /// The agent's process ID and its start in whole Unix seconds. Both together tell which agent this is.
+  var process, processStarted: Int?
   // Only a separately connected session may act on these capabilities.
   var session, reply: UUID?
   var open: Bool?
@@ -39,7 +41,8 @@ struct AgentDetails: Decodable, Equatable, Sendable {
     } } && [input, output, cache, context, contextUsed].compactMap { $0 }.allSatisfy { (0...1_000_000_000_000).contains($0) }
       && context != 0 && (0...100).contains(remaining ?? 0)
       && (0...1_000_000).contains(rate ?? 0)
-      && [turnStarted, periodStarted, resets].compactMap { $0 }.allSatisfy { (0...32_503_680_000).contains($0) }
+      && (1...Int(Int32.max)).contains(process ?? 1)
+      && [turnStarted, periodStarted, resets, processStarted].compactMap { $0 }.allSatisfy { (0...32_503_680_000).contains($0) }
       && (plan?.count ?? 0) <= 24 && (0...(plan?.count ?? 0)).contains(completed ?? 0)
   }
 }
