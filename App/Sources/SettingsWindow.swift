@@ -1070,6 +1070,10 @@ final class OrbitSettingsViewController: NSViewController {
       agentRows.append(makeToggleRow("Show project folder names", isOn: workspace.showsAgentProjects, width: innerW) { on in
         workspace.showsAgentProjects = on
       })
+      agentRows.append(makeToggleRow("Privacy mode", isOn: workspace.agentPrivacy, width: innerW) { on in
+        workspace.agentPrivacy = on
+      })
+      agentRows.append(makeTextRow("Hides the titles, folders, commands and activity of your sessions. In a permission request, the detail stays covered until you click Show.", width: innerW))
       addCard(title: "Agents", subtitle: "Find supported agents running locally on this Mac", rows: agentRows)
 
       var startupRows: [NSView] = [
