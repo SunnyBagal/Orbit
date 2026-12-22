@@ -57,7 +57,7 @@ final class AgentDashboardRest {
       NSColor.black.setFill()
       NSBezierPath(roundedRect: NSRect(x: 0, y: -12, width: width, height: rect.height + 12), xRadius: 12, yRadius: 12).fill()
       if waiting > 0 {
-        NotchInk.text("● \(waiting)", 11, 600, NotchInk.orange, x: alone ? 0 : 8, mid: mid, width: alone ? wing : lead, align: .center)
+        NotchInk.text("● \(waiting)", 11, 600, NotchInk.orange, x: alone ? 0 : 4, mid: mid, width: alone ? wing : lead, align: .center)
       }
       if names.isEmpty, !alone {
         StudyIcon.pulse.draw(in: NSRect(x: lead + 14, y: mid - 7, width: 14, height: 14), color: NotchInk.mint)
