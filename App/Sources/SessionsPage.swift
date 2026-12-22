@@ -181,7 +181,7 @@ final class SessionsPage: NSView {
     let q = query.trimmingCharacters(in: .whitespaces)
     let all = hub.data.sessions.filter { session in
       (!agents || session.agent != nil) && (agents || filter == 0 || filter == 3 || (filter == 1) == (session.finished == nil))
-        && (q.isEmpty || [session.app, session.agent ?? "", session.shown, session.method, session.discovered?.project?.value ?? ""].contains { $0.localizedCaseInsensitiveContains(q) })
+        && (q.isEmpty || [session.app, session.agent ?? "", session.shown, session.method, session.folder ?? ""].contains { $0.localizedCaseInsensitiveContains(q) })
     }
     // Requests first, then what is running, then the newest.
     func rank(_ s: WatchSession) -> Int { s.state == .attention ? 0 : s.finished == nil ? 1 : 2 }
@@ -202,7 +202,7 @@ final class SessionsPage: NSView {
   private func fingerprint() -> [String] {
     if showsApps { return apps.map { "\($0.name)/\($0.sessions.count)/\($0.running)" } }
     var result = sessions.map { s in
-      "\(s.id)/\(s.shown)/\(s.percent == nil)/\(s.log?.count ?? 0)/\(s.app)/\(s.bundle)/\(s.discovered?.project?.value ?? "")/\(s.method)/\(hub.openTitle(s.id) ?? "")/\(hub.sourceTrouble(s.id) ?? "")"
+      "\(s.id)/\(s.shown)/\(s.percent == nil)/\(s.log?.count ?? 0)/\(s.app)/\(s.bundle)/\(s.folder ?? "")/\(s.method)/\(hub.openTitle(s.id) ?? "")/\(hub.sourceTrouble(s.id) ?? "")"
     }
     result.append(current?.id.uuidString ?? "")
     if agents {
@@ -272,7 +272,7 @@ final class SessionsPage: NSView {
     } else {
       let id = current?.id
       for session in all {
-        let project = session.discovered?.project?.value
+        let project = session.folder
         let provider = session.agent ?? "Agent"
         let row = agents
           ? SessionRow(agent: session.agent ?? "Agent", tint: session.isYourTurn ? palette.dim : session.state == .running ? palette.accent : session.state == .success ? palette.green : session.tint(light: palette.isLight),
@@ -707,8 +707,8 @@ private final class SessionDetail: NSView {
       text("Session details", .study(14, 600), palette.ink, x: pad, mid: 28)
       status(28)
       AgentMark.draw(s.agent ?? "", in: NSRect(x: pad, y: 59, width: 48, height: 48), light: palette.isLight)
-      text(s.discovered?.project?.value ?? s.agent ?? "Agent", .study(19, 600), palette.ink, x: pad + 60, mid: 73, kern: -0.55)
-      let subtitle = s.discovered?.project == nil ? s.app : [s.agent, s.app].compactMap { $0 }.joined(separator: " · ")
+      text(s.folder ?? s.agent ?? "Agent", .study(19, 600), palette.ink, x: pad + 60, mid: 73, kern: -0.55)
+      let subtitle = s.folder == nil ? s.app : [s.agent, s.app].compactMap { $0 }.joined(separator: " · ")
       text(subtitle, .study(12), palette.muted, x: pad + 60, mid: 97)
       let card = NSBezierPath(roundedRect: NSRect(x: pad, y: 129, width: w - pad * 2, height: 76), xRadius: 12, yRadius: 12)
       NSGradient(starting: .study(0x25334F), ending: .study(0x151C2B))?.draw(in: card, angle: 25)
