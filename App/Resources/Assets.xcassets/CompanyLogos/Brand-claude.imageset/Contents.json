@@ -1,0 +1,15 @@
+{
+  "images": [
+    {
+      "filename": "claude-ai-icon.svg",
+      "idiom": "universal"
+    }
+  ],
+  "info": {
+    "version": 1,
+    "author": "xcode"
+  },
+  "properties": {
+    "preserves-vector-representation": true
+  }
+}
