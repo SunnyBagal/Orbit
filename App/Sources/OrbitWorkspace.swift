@@ -5,11 +5,19 @@ import os
 /// The adapters from one switching on to the next switching off. An answer to an earlier one is dropped.
 private final class AgentRound: Sendable {
   let adapters: [any AgentAdapter]
-  private let busy = OSAllocatedUnfairLock(initialState: Set<AgentSource>())
+  /// The sources at work, and whether each has called for another look meanwhile.
+  private let busy = OSAllocatedUnfairLock(initialState: [AgentSource: Bool]())
   init(_ adapters: [any AgentAdapter]) { self.adapters = adapters }
-  /// False while that adapter still works on its last call.
-  func begin(_ source: AgentSource) -> Bool { busy.withLock { $0.insert(source).inserted } }
-  func end(_ source: AgentSource) { busy.withLock { _ = $0.remove(source) } }
+  /// False while that adapter still works on its last call. One that called itself is then asked again after it.
+  func begin(_ source: AgentSource, called: Bool) -> Bool {
+    busy.withLock {
+      if $0[source] == nil { $0[source] = false; return true }
+      if called { $0[source] = true }
+      return false
+    }
+  }
+  /// True when it has to be asked again.
+  func end(_ source: AgentSource) -> Bool { busy.withLock { $0.removeValue(forKey: source) ?? false } }
 }
 
 @MainActor
@@ -46,6 +54,7 @@ final class OrbitWorkspace {
   private var pageOpen: (() -> Bool)?
   private var discoveryPaused: () -> Bool = { false }
   private let liveStore: AgentLiveStore
+  private var newsAt: [AgentSource: Date] = [:]
   private var connections: [UUID: AgentChannel] = [:]
   private var consumed: [UUID: UUID] = [:]
   var agentCompleted: ((WatchSession) -> Void)?
@@ -289,6 +298,7 @@ final class OrbitWorkspace {
         agentStore.forgetProjects()
         arrangeAgents()
       }
+      newsAt = [:] // titles can be folder names
       configureDiscovery()
       onChange?(true)
       onLibraryChange?(true)
@@ -327,16 +337,25 @@ final class OrbitWorkspace {
   /// Asks every adapter, or only the one that has just said it has news.
   func ask(only source: AgentSource? = nil) {
     guard let round, !discoveryPaused() else { return }
-    let open = pageOpen?() ?? false
-    for adapter in round.adapters where (source == nil || adapter.source == source) && round.begin(adapter.source) {
+    let now = Date(), isOpen = pageOpen?() ?? false
+    for adapter in round.adapters where (source == nil || adapter.source == source) && round.begin(adapter.source, called: source != nil) {
+      // Titles, actions and numbers matter only on a page. Without one they come with a request, or once a minute.
+      let last = newsAt[adapter.source] ?? .distantPast, wantsNews = isOpen || source != nil || now >= last + 60 || now < last
+      if wantsNews { newsAt[adapter.source] = now }
       Task.detached(priority: .utility) { [weak self] in
         let reports = await adapter.changes()
         // Most answers are empty, and those never wake the main thread.
-        if !reports.isEmpty { await self?.received(reports, in: round) }
-        if let adapter = adapter as? any AgentNewsAdapter, let news = await adapter.news(commands: open) { await self?.learned(news, from: adapter, in: round) }
-        round.end(adapter.source)
+        let teller = wantsNews ? adapter as? any AgentNewsAdapter : nil, news = await teller?.news()
+        if !reports.isEmpty || news != nil { await self?.take(reports, news, from: teller, in: round) }
+        if round.end(adapter.source) { await self?.ask(only: adapter.source) }
       }
     }
+  }
+
+  /// Both in one go, so the main thread wakes once.
+  private func take(_ reports: [AgentReport], _ news: AgentNews?, from adapter: (any AgentNewsAdapter)?, in round: AgentRound) {
+    if !reports.isEmpty { received(reports, in: round) }
+    if let news, let adapter { learned(news, from: adapter, in: round) }
   }
 
   private func received(_ reports: [AgentReport], in asked: AgentRound) {
@@ -391,6 +410,7 @@ final class OrbitWorkspace {
 
   private func close(_ round: AgentRound) {
     liveStore.clear()
+    newsAt = [:]
     Task.detached { for adapter in round.adapters { await adapter.close() } }
   }
 
