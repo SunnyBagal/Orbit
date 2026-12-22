@@ -1,9 +1,21 @@
 import AppKit
 import ClipCore
+import os
+
+/// The adapters from one switching on to the next switching off. An answer to an earlier one is dropped.
+private final class AgentRound: Sendable {
+  let adapters: [any AgentAdapter]
+  private let busy = OSAllocatedUnfairLock(initialState: Set<AgentSource>())
+  init(_ adapters: [any AgentAdapter]) { self.adapters = adapters }
+  /// False while that adapter still works on its last call.
+  func begin(_ source: AgentSource) -> Bool { busy.withLock { $0.insert(source).inserted } }
+  func end(_ source: AgentSource) { busy.withLock { _ = $0.remove(source) } }
+}
 
 @MainActor
 final class OrbitWorkspace {
-  static let shared = OrbitWorkspace()
+  /// Only probes replace it, before anything uses it.
+  static var shared = OrbitWorkspace()
   private let key = "OrbitWorkspace.v1"
   private var defaults: UserDefaults?
   private(set) var data = WorkspaceRecord()
@@ -22,6 +34,10 @@ final class OrbitWorkspace {
       row.process.map { .init(id: $0, agent: row.provider, host: row.host, project: row.project?.value) }
     }
   }
+  private let makeAdapters: (@escaping @Sendable () -> Bool) -> [any AgentAdapter]
+  private var round: AgentRound?
+  /// The switch for folder names as adapters read it, off the main thread.
+  private let folderNames = OSAllocatedUnfairLock(initialState: true)
   private(set) var agentPresence: [AgentSnapshot.Presence] = []
   private var pageOpen: (() -> Bool)?
   private var discoveryPaused: () -> Bool = { false }
@@ -56,8 +72,19 @@ final class OrbitWorkspace {
   var copyClips: (([ItemID]) -> Void)?
   var saveClips: (([ItemID]) -> Void)?
 
-  /// Only probes pass `discovery`, to stay off the real process list.
-  init(discovery: AgentDiscovery = AgentDiscovery()) { self.discovery = discovery }
+  /// Only probes pass these, to stay off the real process list and the real Herdr.
+  init(discovery: AgentDiscovery = AgentDiscovery(),
+       adapters: @escaping (@escaping @Sendable () -> Bool) -> [any AgentAdapter] = OrbitWorkspace.adapters) {
+    self.discovery = discovery
+    makeAdapters = adapters
+  }
+
+  /// Every source beside the scan, one line each. `projects` is the switch for folder names.
+  nonisolated static func adapters(projects: @escaping @Sendable () -> Bool) -> [any AgentAdapter] {
+    [
+      HerdrAdapter(projects: projects),
+    ]
+  }
 
   func connect(defaults: UserDefaults) {
     self.defaults = defaults
@@ -231,13 +258,37 @@ final class OrbitWorkspace {
     if !showsRunningAgents {
       clearDiscovery()
     } else if let pageOpen {
+      let names = folderNames, shows = showsAgentProjects
+      names.withLock { $0 = shows }
+      if round == nil { round = AgentRound(makeAdapters { names.withLock { $0 } }) }
       discovery.start(projects: showsAgentProjects, pageOpen: pageOpen, paused: discoveryPaused) { [weak self] in
         self?.applyDiscovery($0, at: Date())
       }
     }
   }
 
-  func pollDiscovery(idle: Bool) { discovery.poll(idle: idle) }
+  /// The only thing that starts a sweep or asks an adapter. It runs on the clipboard check's own wake.
+  func pollDiscovery(idle: Bool) {
+    discovery.poll(idle: idle)
+    guard let round, !discoveryPaused() else { return }
+    for adapter in round.adapters where round.begin(adapter.source) {
+      Task.detached(priority: .utility) { [weak self] in
+        let reports = await adapter.changes()
+        // Most answers are empty, and those never wake the main thread.
+        if !reports.isEmpty { await self?.received(reports, in: round) }
+        round.end(adapter.source)
+      }
+    }
+  }
+
+  private func received(_ reports: [AgentReport], in asked: AgentRound) {
+    guard asked === round else { return }
+    var reports = reports
+    if !showsAgentProjects {
+      for i in reports.indices { reports[i].project = nil }
+    }
+    show(agentStore.apply(reports, at: Date()))
+  }
 
   func stopDiscovery() {
     pageOpen = nil
@@ -246,6 +297,10 @@ final class OrbitWorkspace {
 
   private func clearDiscovery() {
     discovery.stop()
+    if let round {
+      Task.detached { for adapter in round.adapters { await adapter.close() } }
+    }
+    round = nil
     agentStore = AgentStore()
     arrangeAgents()
     agentPresence.removeAll()
