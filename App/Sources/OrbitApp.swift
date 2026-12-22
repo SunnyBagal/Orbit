@@ -511,6 +511,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     configureHistoryPanels(store: store, geometry: geometry)
     if benchStore == nil && !environment.isBenchLaunch() {
       T3CodeSetup.shared.onChange = { OrbitWorkspace.shared.sourcesChanged() }
+      T3CodeSetup.shared.isSwept = { OrbitWorkspace.shared.sweepsAgents }
       T3CodeSetup.shared.onWake = { OrbitWorkspace.shared.ask(only: .t3code) }
       OrbitWorkspace.shared.startDiscovery(pageOpen: { [weak self] in
         guard let self else { return false }
