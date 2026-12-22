@@ -8,7 +8,7 @@ import Testing
 struct TestCopyTests {
   static let place = TestCopy.Place(userHome: "/Users/someone")
   static let good = TestCopy.Facts(pid: 4242, bundleID: TestCopy.bundleID, bundlePath: place.app, executable: place.executable,
-                                   openStores: [place.store], otherOrbit: false)
+                                   openStores: [place.store], otherOrbit: false, clipboardManager: false)
 
   private func refused(_ change: (inout TestCopy.Facts) -> Void) -> Bool {
     var facts = Self.good
@@ -41,6 +41,7 @@ struct TestCopyTests {
     #expect(refused { $0.openStores = nil } && refused { $0.openStores = [] })
     #expect(refused { $0.openStores = [real] } && refused { $0.openStores = [Self.place.store, real] })
     #expect(refused { $0.otherOrbit = true })
+    #expect(refused { $0.clipboardManager = true })
   }
 
   @Test("The copy's place, ID and settings domain are never the real ones")
@@ -103,7 +104,8 @@ struct TestCopyTests {
     try holding(other) { pid in
       var facts = TestCopy.facts(of: pid)
       #expect(facts.openStores == [TestCopy.realPath(other.path)])
-      (facts.bundleID, facts.bundlePath, facts.executable, facts.otherOrbit) = (TestCopy.bundleID, place.app, place.executable, false)
+      (facts.bundleID, facts.bundlePath, facts.executable) = (TestCopy.bundleID, place.app, place.executable)
+      (facts.otherOrbit, facts.clipboardManager) = (false, false)
       #expect(TestCopy.refusal(facts, place: place) == "refused: the target does not have the test copy's own store open")
     }
   }

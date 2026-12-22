@@ -10,6 +10,10 @@ public enum TestCopy {
   /// makes names it and no real app has it, so the copy stores nothing else that is copied.
   public static let clipSource = "com.sunnybagal.orbit.testcopy.clips"
 
+  /// Clipboard managers that would record every test clip and push real ones out when full. They are
+  /// only looked up among the running apps, by these IDs.
+  static let clipboardManagers = ["org.p0deje.Maccy"]
+
   /// Where the copy and its data are, as real paths. Fixed, so there is nothing to point elsewhere.
   public struct Place: Equatable, Sendable {
     public let app: String
@@ -38,14 +42,18 @@ public enum TestCopy {
     public var openStores: Set<String>?
     /// Another Orbit is running. The hotkey, clicks and the pointer go to the whole session, so it could take them.
     public var otherOrbit: Bool
+    /// One of `clipboardManagers` is running.
+    public var clipboardManager: Bool
 
-    public init(pid: pid_t, bundleID: String?, bundlePath: String?, executable: String?, openStores: Set<String>?, otherOrbit: Bool) {
+    public init(pid: pid_t, bundleID: String?, bundlePath: String?, executable: String?, openStores: Set<String>?, otherOrbit: Bool,
+                clipboardManager: Bool) {
       self.pid = pid
       self.bundleID = bundleID
       self.bundlePath = bundlePath
       self.executable = executable
       self.openStores = openStores
       self.otherOrbit = otherOrbit
+      self.clipboardManager = clipboardManager
     }
   }
 
@@ -53,11 +61,18 @@ public enum TestCopy {
   public static func refusal(_ facts: Facts, place: Place) -> String? {
     let paths = [facts.bundlePath, facts.executable, place.app].compactMap { $0 }
     if facts.bundleID == realBundleID || paths.contains(where: isInstalled) { return "refused: this is the installed Orbit, not the test copy" }
-    if facts.otherOrbit { return "refused: another Orbit is running; quit it first" }
+    if let reason = crowded(facts) { return reason }
     guard facts.pid > 0, facts.bundleID == bundleID else { return "refused: the target does not have the test copy's bundle ID" }
     guard facts.bundlePath == place.app, facts.executable == place.executable else { return "refused: the target does not run from the test copy's folder" }
     guard let stores = facts.openStores else { return "refused: the target's open files could not be read" }
     guard stores == [place.store] else { return "refused: the target does not have the test copy's own store open" }
+    return nil
+  }
+
+  /// Why nothing may be sent or opened whatever the target is: another app would take part in the run.
+  static func crowded(_ facts: Facts) -> String? {
+    if facts.otherOrbit { return "refused: another Orbit is running; quit it first" }
+    if facts.clipboardManager { return "refused: Maccy is running and would record the test clips; quit it first" }
     return nil
   }
 
@@ -76,11 +91,33 @@ public enum TestCopy {
 
   // MARK: Reading the facts
 
-  public static func facts(of pid: pid_t) -> Facts {
-    let app = NSRunningApplication(processIdentifier: pid)
-    return Facts(pid: pid, bundleID: app?.bundleIdentifier, bundlePath: app?.bundleURL.map { realPath($0.path) },
-                 executable: executable(of: pid), openStores: openFiles(of: pid).map { Set($0.filter { ($0 as NSString).lastPathComponent == "orbit.sqlite" }) },
-                 otherOrbit: orbitRuns(besides: pid))
+  /// The Mac the facts are read from. A test makes one up; the driver can only use `live`.
+  struct System {
+    var bundle: (pid_t) -> (id: String?, path: String?)
+    var executable: (pid_t) -> String?
+    var openFiles: (pid_t) -> [String]?
+    /// An app with this bundle ID is running.
+    var runs: (String) -> Bool
+    /// Every process; nil when they can't be listed.
+    var processes: () -> [pid_t]?
+
+    static var live: System {
+      System(bundle: { pid in
+        let app = NSRunningApplication(processIdentifier: pid)
+        return (app?.bundleIdentifier, app?.bundleURL.map { realPath($0.path) })
+      }, executable: TestCopy.executable, openFiles: TestCopy.openFiles, runs: { id in
+        NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated }
+      }, processes: TestCopy.processes)
+    }
+  }
+
+  public static func facts(of pid: pid_t) -> Facts { facts(of: pid, in: .live) }
+
+  static func facts(of pid: pid_t, in system: System) -> Facts {
+    let bundle = system.bundle(pid)
+    return Facts(pid: pid, bundleID: bundle.id, bundlePath: bundle.path, executable: system.executable(pid),
+                 openStores: system.openFiles(pid).map { Set($0.filter { ($0 as NSString).lastPathComponent == "orbit.sqlite" }) },
+                 otherOrbit: orbitRuns(besides: pid, in: system), clipboardManager: clipboardManagers.contains(where: system.runs))
   }
 
   /// Under /Applications by any spelling: another case, `..`, or the data volume's own path.
@@ -126,11 +163,15 @@ public enum TestCopy {
   }
 
   /// Any other process that is an Orbit, by the kernel's process list or by bundle ID.
-  static func orbitRuns(besides pid: pid_t) -> Bool {
-    if NSRunningApplication.runningApplications(withBundleIdentifier: realBundleID).contains(where: { !$0.isTerminated }) { return true }
+  static func orbitRuns(besides pid: pid_t, in system: System) -> Bool {
+    if system.runs(realBundleID) { return true }
+    guard let pids = system.processes() else { return true }  // unreadable: assume the worst
+    return pids.contains { $0 != pid && $0 > 0 && system.executable($0)?.hasSuffix("/Contents/MacOS/Orbit") == true }
+  }
+
+  static func processes() -> [pid_t]? {
     var pids = [pid_t](repeating: 0, count: 16_384)
     let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-    guard count > 0, count < pids.count else { return true }  // unreadable: assume the worst
-    return pids.prefix(Int(count)).contains { $0 != pid && $0 > 0 && executable(of: $0)?.hasSuffix("/Contents/MacOS/Orbit") == true }
+    return count > 0 && count < pids.count ? Array(pids.prefix(Int(count))) : nil
   }
 }
