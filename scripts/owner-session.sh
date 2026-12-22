@@ -34,6 +34,8 @@ SKIP_BUILD=0
 ALLOW_BATTERY=0
 ONLY_STEPS=""
 BUILD_SHA=""
+# Written only by this session's build step, after it installed what it built.
+BUILD_RECORD=""
 
 ALL_STEPS=(build preflight signposts paste b09 b11 delete-quit)
 
@@ -49,8 +51,9 @@ Options:
   --only STEPS      Comma-separated subset of steps to run or preview.
                     Valid steps: build, preflight, signposts, paste, b09, b11, delete-quit
   --skip-build      Skip step 1 (build) if signed /Applications/Orbit.app is already installed.
-  --build-sha SHA   Commit the installed app was built from. The signposts step needs it unless
-                    this session's build step installed the app: the app itself doesn't carry it.
+  --build-sha SHA   Commit you say the installed app was built from. Only this session's own build
+                    step proves the build, so with this the signposts step can't say PASS: it
+                    prints "build stated by the owner, not proven" (UNPROVEN at best).
   --allow-battery   Pass --allow-battery to scripts/cpu-wakeups.sh (recorded; battery runs
                     never produce a passing official gate verdict).
   -h, --help        Show this help and exit.
@@ -261,8 +264,17 @@ installed_pid() {
   [[ "$pids" =~ ^[0-9]+$ ]] && printf '%s' "$pids"
 }
 # Only the code hash: the rest of codesign's output names the signing identity.
-installed_code_hash() {
-  /usr/bin/codesign -dvvv /Applications/Orbit.app 2>&1 | sed -n 's/^CDHash=\([0-9a-f]*\)$/\1/p'
+code_hash_of() {
+  /usr/bin/codesign -dvvv "$1" 2>&1 | sed -n 's/^CDHash=\([0-9a-f]*\)$/\1/p'
+}
+installed_code_hash() { code_hash_of /Applications/Orbit.app; }
+# The commit this session built and the code hash of what it built, for scripts/signpost_report.py.
+# The report compares that hash with the installed app's, so a replaced app doesn't match.
+write_build_record() {
+  local commit="$1" code_hash
+  code_hash="$(code_hash_of "$WORK/source/build/DerivedData/Build/Products/Release/Orbit.app")" && [[ "$commit" =~ ^[0-9a-f]{40}$ && "$code_hash" =~ ^[0-9a-f]+$ ]] || return 1
+  (set -o noclobber; printf '{"commit": "%s", "code_hash": "%s"}\n' "$commit" "$code_hash" > "$WORK/build-record.json") || return 1
+  BUILD_RECORD="$WORK/build-record.json"
 }
 bench_running() {
   [[ -n "$BENCH_PID" ]] && jobs -pr | grep -Fxq "$BENCH_PID"
@@ -384,10 +396,13 @@ EOF
   if [[ "$rc" -eq 1 ]]; then set_status build "SKIPPED"; return 0; fi
   if [[ "$rc" -eq 2 ]]; then set_status build "SKIPPED"; return 99; fi
 
-  echo "Build SHA: $(git rev-parse --short HEAD)"
+  # One commit for the whole step, even if HEAD moves meanwhile.
+  local commit
+  commit="$(git rev-parse --verify HEAD)"
+  echo "Build SHA: $(git rev-parse --short "$commit")"
   echo "Power:     $(pmset -g batt | head -1)"
   if can_install && mkdir "$WORK/source" \
-    && git archive HEAD | tar -xf - -C "$WORK/source" \
+    && git archive "$commit" | tar -xf - -C "$WORK/source" \
     && (cd "$WORK/source" && xcodegen generate \
       && xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release \
            -derivedDataPath build/DerivedData build > "$RAW_DIR/xcodebuild-release.log" 2>&1 \
@@ -398,7 +413,8 @@ EOF
       && open /Applications/Orbit.app); then
     echo "Installed signed /Applications/Orbit.app (raw build log: $RAW_REL/xcodebuild-release.log)."
     read -r -p "Confirm Accessibility/Input Monitoring/Automation permissions, then press Enter..." _ || true
-    BUILD_SHA="$GIT_SHA"
+    BUILD_SHA="$(git rev-parse --short "$commit")"
+    write_build_record "$commit" || echo "The build could not be recorded, so the signposts step can't prove it." >&2
     set_status build "PASS"
   else
     echo "FAIL: install requires a vacant path, closed Orbit and a successful signed build. Inspect local log: $RAW_REL/xcodebuild-release.log" >&2
@@ -446,6 +462,9 @@ Workload against a scratch TextEdit document (synthetic copies only), at least 1
   - B07 (SearchResultsShown, outcome=shown, p95 <= 50 ms): keystrokes in the search field.
   - B08 (PastePosted, outcome=posted, p95 <= 30 ms): pastes (Return / click / context menu).
   PASS needs all five: an empty, short or slow interval, a smaller store or an unnamed build is a FAIL.
+  Failed, unfinished and untagged intervals count as slow. So do superseded, cancelled, capture-wait and
+  copy-only ones that took longer than the limit. PASS also needs this session's own build step: with
+  --build-sha the build is stated by the owner, not proven, and the best result is UNPROVEN.
   - Press Ctrl-C in this terminal when done recording to stop xctrace and generate the table.
 
 Commands:
@@ -454,7 +473,7 @@ Commands:
   xcrun xctrace export --input "$RAW_REL/orbit-signposts.trace" \\
     --xpath '/trace-toc/run[@number="1"]/data/table[@schema="os-signpost"]' \\
     --output "$RAW_REL/orbit-signposts.xml"
-  scripts/signpost-report.sh "$RAW_REL/orbit-signposts.xml" --build-sha SHA --code-hash CDHASH --store-rows ROWS | tee "$RESULTS_REL/signpost-report.md"
+  scripts/signpost-report.sh "$RAW_REL/orbit-signposts.xml" --build-record "$WORK/build-record.json" --code-hash CDHASH --store-rows ROWS | tee "$RESULTS_REL/signpost-report.md"
 EOF
 
   if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -479,6 +498,12 @@ EOF
     echo "FAIL: need one running, signed /Applications/Orbit.app and its store." >&2
     set_status signposts "FAIL"
     return 0
+  fi
+  local build=(--build-sha "$BUILD_SHA")
+  if [[ -n "$BUILD_RECORD" ]]; then
+    build=(--build-record "$BUILD_RECORD")
+  else
+    echo "Build stated by the owner, not proven: this trace can't give a plain PASS."
   fi
   echo "Installed build $BUILD_SHA, $rows rows in its store."
   if [[ "$rows" -lt 100000 ]]; then
@@ -514,11 +539,18 @@ EOF
 
   if xcrun xctrace export --input "$RAW_DIR/orbit-signposts.trace" \
        --xpath '/trace-toc/run[@number="1"]/data/table[@schema="os-signpost"]' \
-       --output "$RAW_DIR/orbit-signposts.xml" \
-    && scripts/signpost-report.sh "$RAW_DIR/orbit-signposts.xml" --build-sha "$BUILD_SHA" --code-hash "$code_hash" \
-         --store-rows "$rows" | tee "$RESULTS_DIR/signpost-report.md"; then
+       --output "$RAW_DIR/orbit-signposts.xml"; then
+    scripts/signpost-report.sh "$RAW_DIR/orbit-signposts.xml" "${build[@]}" --code-hash "$code_hash" \
+      --store-rows "$rows" | tee "$RESULTS_DIR/signpost-report.md" || rc=$?
+  else
+    rc=1
+  fi
+  if [[ "$rc" -eq 0 && -n "$BUILD_RECORD" ]]; then
     echo "Saved shape-only Markdown report to $RESULTS_REL/signpost-report.md (raw trace kept local in $RAW_REL/)."
     set_status signposts "PASS"
+  elif [[ "$rc" -eq 3 ]]; then
+    echo "NOT PROVEN: within budget, but the build is stated by the owner ($RESULTS_REL/signpost-report.md)." >&2
+    set_status signposts "UNPROVEN"
   else
     echo "FAIL: the export failed, or the verdict in $RESULTS_REL/signpost-report.md is FAIL." >&2
     set_status signposts "FAIL"
