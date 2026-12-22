@@ -279,8 +279,13 @@ final class OrbitWorkspace {
   /// The only thing that starts a sweep or asks an adapter. It runs on the clipboard check's own wake.
   func pollDiscovery(idle: Bool) {
     discovery.poll(idle: idle)
+    ask()
+  }
+
+  /// Asks every adapter, or only the one that has just said it has news.
+  func ask(only source: AgentSource? = nil) {
     guard let round, !discoveryPaused() else { return }
-    for adapter in round.adapters where round.begin(adapter.source) {
+    for adapter in round.adapters where (source == nil || adapter.source == source) && round.begin(adapter.source) {
       Task.detached(priority: .utility) { [weak self] in
         let reports = await adapter.changes()
         // Most answers are empty, and those never wake the main thread.
