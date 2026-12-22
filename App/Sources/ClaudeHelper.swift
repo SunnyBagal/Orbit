@@ -9,7 +9,7 @@ enum ClaudeHelper {
                   isApp: (Int32) -> Bool = { ChatChannel.isOurs($0, ChatChannel.app) }) {
     let mode = arguments.dropFirst().first
     if mode == "status" { return status(then: arguments.dropFirst(2).first, folder, input) }
-    guard mode == "hook", getenv("GROK_SESSION_ID") == nil else { return } // Grok runs Claude Code's hooks too
+    guard mode == "hook" else { return }
     let folder = folder.flatMap { ChatChannel.isPrivateFolder($0) ? $0 : nil }
     var room = [UInt8](repeating: 0, count: 64 * 1024)
     func more() -> [UInt8] {
@@ -19,13 +19,17 @@ enum ClaudeHelper {
         return count > 0 ? Array(room.prefix(count)) : []
       }
     }
-    guard let folder, ChatChannel.socketID(ClaudeChannel.notes(in: folder)) != nil,
+    // Grok runs Claude Code's hooks too, and those aren't Claude Code's sessions.
+    guard getenv("GROK_SESSION_ID") == nil, let folder, ChatChannel.socketID(ClaudeChannel.notes(in: folder)) != nil,
           let me = started(), let parent = birth(getppid()) else {
       while !more().isEmpty {} // the app is away; Claude Code still expects its input to be read
       return
     }
     let project = getenv("CLAUDE_PROJECT_DIR").map { String(cString: $0) }
-    guard let message = try? ClaudeInput.hook(ClaudeInput(more), at: me, pid: getppid(), birth: parent, project: project) else { return }
+    guard let message = try? ClaudeInput.hook(ClaudeInput(more), at: me, pid: getppid(), birth: parent, project: project) else {
+      while !more().isEmpty {}
+      return
+    }
     if message.event == .asks { ask(message, folder, output, isApp) } else { note(message, folder) }
   }
 
