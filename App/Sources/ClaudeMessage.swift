@@ -5,6 +5,8 @@ import Darwin
 
 enum ClaudeEvent: UInt8, Sendable {
   case started = 1, compacted, prompt, tool, toolDone, asks, waits, turnDone, turnFailed, interrupted, ended, agentDone, status
+  // How a tool ended, when it isn't simply done: with an error, without a result Orbit could name, or with its whole batch.
+  case toolFailed, toolGone, batchDone
 }
 
 /// A rule Claude Code itself suggested for one request, held exactly as it came.
@@ -87,6 +89,16 @@ struct ClaudeMessage: Equatable, Sendable {
       put(.rulePlace, [rule.place.rawValue])
     }
     return out
+  }
+
+  /// Shortens the command, between two characters, until the note fits.
+  mutating func fit() {
+    guard bytes.count > Self.noteLimit, let text = body?.unicodeScalars else { return }
+    cut = true // first, as the mark takes room too
+    let over = bytes.count - Self.noteLimit
+    var left = body!.utf8.count - over, end = text.startIndex
+    while end < text.endIndex, left >= UTF8.width(text[end]) { left -= UTF8.width(text[end]); end = text.index(after: end) }
+    body = String(text[..<end])
   }
 
   /// Every value once, known, whole and in range. Anything else is nil.

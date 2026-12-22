@@ -7,7 +7,7 @@ struct ClaudeSettings {
   /// The hooks Orbit adds. `wait` ones hold Claude Code until the helper ends; the others run beside it.
   static let events: [(name: String, matcher: String?, wait: Int?)] = [
     ("SessionStart", nil, nil), ("UserPromptSubmit", nil, nil), ("PreToolUse", nil, nil), ("PostToolUse", nil, nil),
-    ("PostToolUseFailure", nil, nil), ("PermissionRequest", nil, 3600),
+    ("PostToolUseFailure", nil, nil), ("PostToolBatch", nil, nil), ("PermissionRequest", nil, 3600),
     ("Notification", "permission_prompt|elicitation_dialog|elicitation_url_dialog", nil),
     ("Stop", nil, nil), ("StopFailure", nil, nil), ("SubagentStop", nil, nil), ("Interrupt", nil, 5), ("SessionEnd", nil, 2),
   ]
