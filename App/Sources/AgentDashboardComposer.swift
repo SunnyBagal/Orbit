@@ -35,9 +35,11 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
   private let hub: OrbitWorkspace
   let field = NSTextField()
   let send = StudyButton("", glyph: .up, look: .notchCircle, palette: .night)
-  let open = StudyButton("Open app", look: .notch, palette: .night)
+  let open = StudyButton("Open app", look: .notchCircle, palette: .night)
   private let note = Study.label("", 11, 450, NotchInk.quiet)
   private let box = NSView()
+  /// The field as it looks where Orbit has no way to send a reply, with the reason as its tooltip.
+  let off = AgentUsageCanvas()
   var review: ((UUID) -> Void)?
   private var busy = false
   private var queuedReply = false
@@ -59,17 +61,20 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     self.destination = destination
     super.init(frame: .zero)
     addSubview(note)
+    addSubview(off)
     addSubview(box)
     box.wantsLayer = true
-    box.layer?.backgroundColor = NSColor.study(0x313134).cgColor
-    box.layer?.cornerRadius = 15
+    box.layer?.backgroundColor = Self.fill.cgColor
+    box.layer?.borderColor = Self.rim.cgColor
+    box.layer?.borderWidth = 1
+    box.layer?.cornerRadius = 15.5
     box.isHidden = destination.reply == nil
     field.isBordered = false
     field.drawsBackground = false
     field.usesSingleLineMode = true
     field.font = .study(12, 450)
     field.textColor = .white
-    field.placeholderString = "Reply to \(s.agent ?? "agent")"
+    field.placeholderString = "Reply to \(s.agent ?? "agent")..."
     field.setAccessibilityLabel(field.placeholderString ?? "Reply")
     field.delegate = self
     box.addSubview(field)
@@ -79,12 +84,46 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     send.run = { [weak self] in self?.performContact(reply: true) }
     box.addSubview(send)
     open.isHidden = s.finished != nil || (destination.detected && destination.opens == nil)
-    open.title = destination.exact ? "Open session" : destination.opens ?? "Open app"
+    // A pane is the session's own place.
+    open.title = destination.exact || destination.opens == "Open pane" ? "Open session" : destination.opens ?? "Open app"
+    open.lift = 0.18
     open.run = { [weak self] in self?.performContact(reply: false) }
     open.block(destination.trouble)
+    open.fontSize = 12
+    open.fontWeight = 550
     addSubview(open)
-    note.stringValue = destination.detected ? "" : s.finished != nil ? s.shown : destination.trouble ??
-      (s.state == .attention ? "Review in the source app" : destination.reply == nil ? "Replies unavailable" : "")
+    let trouble = destination.trouble, place = field.placeholderString ?? "Reply"
+    let reason = destination.trouble ?? (s.state == .attention ? "Answer the request first" : "Orbit can’t send a reply to this session")
+    off.isHidden = destination.reply != nil || s.finished != nil
+    off.toolTip = reason
+    off.describe(place, "Unavailable. " + reason)
+    off.setAccessibilityRole(.staticText)
+    off.paint = { rect in
+      UsageInk.box(rect, Self.fill, rect.height / 2)
+      let rim = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: rect.height / 2, yRadius: rect.height / 2)
+      Self.rim.setStroke()
+      rim.stroke()
+      NotchInk.text(trouble ?? place, 11.5, 500, .study(0x9A9AA2), x: 14, mid: rect.midY, width: rect.width - 48)
+      let send = NSRect(x: rect.width - 26, y: rect.midY - 10.5, width: 21, height: 21)
+      UsageInk.box(send, .white.withAlphaComponent(0.12), 10.5)
+      Self.arrow(in: send, .study(0xB4B4BB))
+    }
+    note.stringValue = s.finished != nil && !destination.detected ? s.shown : ""
+  }
+
+  private static let fill = NSColor.study(0x3A3A3E), rim = NSColor.white.withAlphaComponent(0.13)
+  private static func arrow(in rect: NSRect, _ color: NSColor) {
+    let path = NSBezierPath()
+    path.move(to: NSPoint(x: rect.midX, y: rect.midY + 4))
+    path.line(to: NSPoint(x: rect.midX, y: rect.midY - 4))
+    path.move(to: NSPoint(x: rect.midX - 3.5, y: rect.midY - 0.5))
+    path.line(to: NSPoint(x: rect.midX, y: rect.midY - 4))
+    path.line(to: NSPoint(x: rect.midX + 3.5, y: rect.midY - 0.5))
+    path.lineWidth = 1.4
+    path.lineCapStyle = .round
+    path.lineJoinStyle = .round
+    color.setStroke()
+    path.stroke()
   }
   required init?(coder: NSCoder) { nil }
 
@@ -153,11 +192,13 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
 
   override func layout() {
     super.layout()
-    let w = bounds.width
-    open.frame = NSRect(x: w - 128, y: 0, width: 128, height: 30)
-    note.frame = NSRect(x: 4, y: 7, width: w - 142, height: 16)
-    box.frame = NSRect(x: 0, y: 0, width: w - 138, height: 30)
-    field.frame = NSRect(x: 10, y: 6, width: box.frame.width - 44, height: 18)
-    send.frame = NSRect(x: box.frame.width - 27, y: 3, width: 24, height: 24)
+    let w = bounds.width, h = bounds.height, button = min(142, w * 0.36)
+    let room = open.isHidden ? w : w - button - 10
+    open.frame = NSRect(x: w - button, y: 0, width: button, height: h)
+    note.frame = NSRect(x: 4, y: 7, width: room - 4, height: 16)
+    off.frame = NSRect(x: 0, y: 0, width: room, height: h)
+    box.frame = off.frame
+    field.frame = NSRect(x: 12, y: (h - 18) / 2, width: room - 46, height: 18)
+    send.frame = NSRect(x: room - 26, y: (h - 21) / 2, width: 21, height: 21)
   }
 }

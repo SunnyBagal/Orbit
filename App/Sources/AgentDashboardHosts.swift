@@ -82,8 +82,9 @@ struct AgentRowText {
 
   @MainActor init?(_ s: WatchSession, hub: OrbitWorkspace) {
     guard let found = hub.detected[s.id] else { return nil }
-    title = found.project?.value ?? found.provider
-    source = found.project == nil ? s.app : found.provider + " · " + s.app
+    let project = hub.agentPrivacy ? nil : found.project?.value
+    title = project ?? found.provider
+    source = project == nil ? s.app : found.provider + " · " + s.app
     state = found.word
     open = hub.openTitle(s.id)
   }
