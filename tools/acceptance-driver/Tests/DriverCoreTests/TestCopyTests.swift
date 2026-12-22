@@ -134,7 +134,7 @@ struct TestCopyTests {
 
   /// What sends an event, presses, so far.
   static let raw = ["post(", "postToPid(", "CGEventPost", "tapPostEvent", "CGWarp", "AXUIElementPerformAction", "AXUIElementSetAttributeValue",
-                    "AXUIElementPostKeyboardEvent"]
+                    "AXUIElementPostKeyboardEvent", "openApplication", "NSWorkspace.shared.open", "Process("]
 
   /// `OutboxTests` shows that `Outbox` refuses. This shows that the driver has nothing else to send with.
   @Test("Only Outbox sends events: the driver itself has no call that does")
