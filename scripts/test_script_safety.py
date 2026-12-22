@@ -49,12 +49,13 @@ class ScriptSafetyTests(unittest.TestCase):
         # Review additions and removals explicitly. A rename must not shrink the denominator.
         reviewed = """
             AccessibilityAudit AccessibilityHint AccessibilityWelcome AgentClosedNotch AgentDashboard AgentDashboardHost
-            AgentDiscovery AgentLogin AgentLostLookup AgentNotch AgentStatusFile AppPresence BugSweepRegression CalendarAccess
+            AgentDiscovery AgentHerdr AgentHerdrCost AgentLogin AgentLostLookup AgentNotch AgentSession AgentSources
+            AgentStatusFile AppPresence BrowserChats BugSweepRegression CalendarAccess ChatRegistration
             CalendarDay CalendarTimeZone CaptureSkipNotice CaptureWaitDestination CheckedMenuFeedback ClassicLibrary ClipActions ClipOriginRefresh
             ClipOriginLateRead CompactRowBuffer
             ContrastAudit DeleteLastHourMenu
             DeletePaths DeletedRow DirectPasteSettings DocumentIcon DropHoverIcon DropToNotch EarlyReturn EmptyStatesAndLeaks
-            FeedRowActionLabels FrostedSettingsHeaderPlate FrostedTheme HistoryOrdering HistoryUnavailable
+            FeedRowActionLabels FrostedSettingsHeaderPlate FrostedTheme HerdrAdapter HistoryOrdering HistoryUnavailable
             Hover IdleMemoryPurge Image LibraryActionPaths LibraryBackdrops LibraryDisplayOptions LibraryFocusRing
             LibraryHoverIntent LibraryIconsSidebar LibraryKeyboard LibraryMotion LibraryPreviewPane
             LibraryScale LibrarySelection LibrarySettingsSections LibrarySidebarHover LibraryThemeContrast LibraryThemeLayout
@@ -62,7 +63,7 @@ class ScriptSafetyTests(unittest.TestCase):
             NotchShell PanelBackground PanelMotion PasteDestination Pins Preview PreviewPerf PreviewReuse PreviewSelection
             QuitClearScope QuitConfirmedDeletion QuitDropShutdown QuitFailureNotice QuitLateUserDeletion
             QuitOrderedDeletion QuitRepairedClearNotice SaveFailure SealedPoll Search Settings
-            SettingsSegmentedKeyboard SettingsToolbar StudyLibrary WatchAppQuit WatchChannelLabel WatchSignal Workspace WorkspaceNavigation
+            SettingsSegmentedKeyboard SettingsToolbar StudyLibrary T3CodeAdapter T3CodePort T3CodeSetup WatchAppQuit WatchChannelLabel WatchSignal Workspace WorkspaceNavigation
             WorkspaceRecord ZoomableImage ZoomableImageResolution
         """.split()
         expected = sorted(name + "AppProbe" for name in reviewed)
