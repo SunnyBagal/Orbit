@@ -139,19 +139,24 @@ enum Input {
     }
   }
 
-  /// One right-click at `point` (opens a context menu).
+  /// Puts the pointer on `point` and lets Orbit's tracking areas see it, before the last check and the click.
+  static func aim(at point: CGPoint, flags: CGEventFlags = []) throws {
+    guard let move = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: .mouseMoved,
+                             mouseCursorPosition: point, mouseButton: .left) else { throw DriverError("could not move the pointer") }
+    move.flags = flags
+    move.post(tap: .cghidEventTap)
+    runLoopPause(0.08)
+  }
+
+  /// One right-click at `point`, where `aim` put the pointer (opens a context menu). Mouse-down comes first, at once.
   static func rightClick(at point: CGPoint) throws {
     let source = CGEventSource(stateID: .hidSystemState)
-    guard let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point,
-                             mouseButton: .right),
-          let down = CGEvent(mouseEventSource: source, mouseType: .rightMouseDown, mouseCursorPosition: point,
+    guard let down = CGEvent(mouseEventSource: source, mouseType: .rightMouseDown, mouseCursorPosition: point,
                              mouseButton: .right),
           let up = CGEvent(mouseEventSource: source, mouseType: .rightMouseUp, mouseCursorPosition: point,
                            mouseButton: .right) else {
       throw DriverError("could not build a right-click")
     }
-    move.post(tap: .cghidEventTap)
-    runLoopPause(0.08)
     down.setIntegerValueField(.mouseEventClickState, value: 1)
     down.post(tap: .cghidEventTap)
     runLoopPause(0.04)
@@ -171,21 +176,17 @@ enum Input {
 
   static var pointer: CGPoint { CGEvent(source: nil)?.location ?? .zero }
 
-  /// One click at `point`, moving by `movement` between mouse-down and mouse-up.
+  /// One click at `point`, where `aim` put the pointer. Mouse-down comes at once; the pointer then
+  /// moves by `movement` before mouse-up.
   static func click(at point: CGPoint, movement: CGVector, flags: CGEventFlags) throws {
     let source = CGEventSource(stateID: .hidSystemState)
     let end = CGPoint(x: point.x + movement.dx, y: point.y + movement.dy)
-    guard let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point,
-                             mouseButton: .left),
-          let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point,
+    guard let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point,
                              mouseButton: .left),
           let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: end,
                            mouseButton: .left) else {
       throw DriverError("could not build a click")
     }
-    move.flags = flags
-    move.post(tap: .cghidEventTap)
-    runLoopPause(0.08)
     down.flags = flags
     down.setIntegerValueField(.mouseEventClickState, value: 1)
     down.post(tap: .cghidEventTap)

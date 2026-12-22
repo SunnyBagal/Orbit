@@ -94,6 +94,18 @@ final class StoreProbe {
     return (items, index)
   }
 
+  /// Rows holding `key`, the driver's own marker (a count only).
+  func markedItems(_ key: String) throws -> Int {
+    try count(StoreQueries.markerItemRows, [.text(MarkedCopies.likePattern(key))])
+  }
+
+  /// IDs of the items copied after `time`.
+  func capturedIDs(after time: Double) throws -> [String] {
+    try query(StoreQueries.capturedSince, [.real(time)]) { Self.text($0, 0) }
+  }
+
+  func itemCount(panel: String) throws -> Int { try count(StoreQueries.panelItemCount, [.text(panel)]) }
+
   /// Whether Orbit's blob store holds a file with this name (existence only, never opened).
   func blobExists(_ name: String) -> Bool {
     guard name.count == 64, name.allSatisfy({ $0.isHexDigit && !$0.isUppercase }) else { return false }

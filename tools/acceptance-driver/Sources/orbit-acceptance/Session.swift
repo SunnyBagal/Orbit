@@ -22,7 +22,7 @@ final class Session {
 
   private var eventTap: CFMachPort?
   private var activationObserver: NSObjectProtocol?
-  private var armed: (window: ScratchWindow, changeCount: Int, app: AXUIElement, field: AXUIElement)?
+  private var armed: (window: ScratchWindow, changeCount: Int, app: AXUIElement, field: AXUIElement, item: String)?
   private var orbitPasteKeyDowns = 0
   private var vetoed = false
   private var activations = 0
@@ -32,8 +32,18 @@ final class Session {
   private var imageCount = 0
   /// Synthetic items stored by this run (left in history; pins are removed).
   var created: Set<String> = []
-  /// Each synthetic item's safe label (synthetic), for the leftover-pin summary.
-  private var labels: [String: String] = [:]
+  /// Each synthetic item's safe label (synthetic), for its search key and the leftover-pin summary.
+  private(set) var labels: [String: String] = [:]
+  /// The images among `created`.
+  var createdImages: Set<String> = []
+  /// Orbit's newest copy when the run began. Anything newer must be the run's own (`ClipGuard`).
+  private(set) var newestAtStart = 0.0
+  /// The pasteboard's change count after the last write known to be the run's.
+  var ownChange = 0
+  /// Someone else's copy was seen: no check goes on, and the run must be repeated.
+  var outsideCopy = false
+  /// What the driver typed into Orbit's query since the panels opened or Esc.
+  var typed = ""
   /// Whether the history panels have been open since nothing was (`panels()`).
   var historyWasOpen = false
   /// A027: the colour each large image's thumbnail averages, by item ID.
@@ -56,8 +66,10 @@ final class Session {
 
   /// Counts every ⌘V Orbit posts and blocks it unless a trial is armed for the scratch
   /// window, which is frontmost with its input focused, and the pasteboard holds exactly
-  /// Orbit's write. A paste can never land anywhere but a scratch window.
+  /// Orbit's write of the item under test. A paste can never land anywhere but a scratch window.
   func start() throws {
+    ownChange = board.changeCount
+    newestAtStart = try store.newestItem()?.lastCopiedAt ?? 0
     let mask = CGEventMask(1 << CGEventType.keyDown.rawValue | 1 << CGEventType.keyUp.rawValue)
     let tap = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
                                 eventsOfInterest: mask, callback: { _, type, event, data in
@@ -101,11 +113,13 @@ final class Session {
           event.flags.contains(.maskCommand) else { return true }
     if type == .keyDown { orbitPasteKeyDowns += 1 }
     if type == .keyDown { totalOrbitPasteKeyDowns += 1 }
-    guard !stopRequested, let armed, board.changeCount == armed.changeCount,
+    guard !stopRequested, let armed,
           event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(armed.window.pid),
           targets.isFront(armed.window),
           let focused: AXUIElement = axAttribute(armed.app, kAXFocusedUIElementAttribute),
-          CFEqual(focused, armed.field) else {
+          CFEqual(focused, armed.field),
+          ClipGuard.allowsPaste(of: armed.item, expectedChange: armed.changeCount,
+                                change: { board.changeCount }, marker: currentMarkerID) else {
       vetoed = true
       return false
     }
@@ -131,7 +145,8 @@ final class Session {
   /// Presses the hotkey and waits for both panels (keyboard mode).
   func showPanels() throws -> PanelFrames {
     guard panelFrames() == nil else { throw DriverError("panels were already open before the hotkey") }
-    try Input.chord(options.hotkey)
+    typed = ""
+    try act(.noClip) { try Input.chord(options.hotkey) }
     var frames: PanelFrames?
     guard wait(1.5, until: { frames = panelFrames(); return frames != nil }), let frames else {
       throw DriverError("hotkey did not open the panels")
@@ -162,21 +177,25 @@ final class Session {
       throw DriverError("could not build the synthetic copy")
     }
     let started = now
-    board.clearContents()
+    ownChange = board.clearContents()
     guard board.writeObjects([item]) else { throw DriverError("could not write the synthetic copy") }
     return started
   }
 
   /// Waits until Orbit's newest item is the copy just made: copied at or after `start`,
-  /// in the right panel, with the expected size. Returns it and when the driver saw it.
-  func waitForCapture(size: Int, image: Bool, after start: Double,
+  /// in the right panel, with the expected size (text) or the blob of these exact bytes (`image`).
+  /// Then everything captured since the run began must be the run's, or it throws. Returns the
+  /// item, now in `created`, and when the driver saw it.
+  func waitForCapture(size: Int, image: Data? = nil, after start: Double,
                       timeout: TimeInterval = 3) throws -> (item: StoreProbe.Item, seenAt: Double) {
+    let blob = image.map(MarkedCopies.blobName)
     var found: StoreProbe.Item?
     var seenAt = 0.0
     let ok = try wait(timeout, every: 0.01) {
       guard let newest = try store.newestItem(), newest.lastCopiedAt >= start else { return false }
-      if image {
-        guard newest.panel == "images", try store.representations(newest.id, type: "public.png") > 0 else { return false }
+      if let blob {
+        guard newest.panel == "images", try store.representations(newest.id, type: "public.png") > 0,
+              store.blobExists(blob) else { return false }
       } else {
         guard newest.panel == "text", try store.plainTextBytes(newest.id) == size else { return false }
       }
@@ -185,14 +204,18 @@ final class Session {
       return true
     }
     guard ok, let found else { throw DriverError("Orbit did not capture the synthetic copy") }
+    if image != nil { createdImages.insert(found.id) }
+    guard try adoptOwnCaptures() else {
+      createdImages.remove(found.id)
+      throw refused(.outsideCopy)
+    }
     return (found, seenAt)
   }
 
   func copyText(_ label: String) throws -> SyntheticItem {
     let token = tokens.make(label)
     let started = try writeToken(token)
-    let (item, _) = try waitForCapture(size: token.utf8.count, image: false, after: started - 0.05)
-    created.insert(item.id)
+    let (item, _) = try waitForCapture(size: token.utf8.count, after: started - 0.05)
     labels[item.id] = TokenFactory.safeLabel(label)
     return SyntheticItem(id: item.id, label: TokenFactory.safeLabel(label), size: token.utf8.count, isImage: false)
   }
@@ -218,10 +241,9 @@ final class Session {
       throw DriverError("could not encode the synthetic image")
     }
     let started = now
-    board.clearContents()
+    ownChange = board.clearContents()
     guard board.setData(png, forType: .png) else { throw DriverError("could not write the synthetic image") }
-    let (item, _) = try waitForCapture(size: 0, image: true, after: started - 0.05)
-    created.insert(item.id)
+    let (item, _) = try waitForCapture(size: 0, image: png, after: started - 0.05)
     return SyntheticItem(id: item.id, label: "image\(imageCount)", size: 0, isImage: true)
   }
 
@@ -295,6 +317,7 @@ final class Session {
         try sendKey(up ? .up : .down, [])
         _ = wait(0.5, until: { selectedTextRow() != from })
       },
+      guarded: { send in try act(.selected(item.id), send: send) },
       pressPinKey: { try Input.key(kVK_ANSI_P, flags: .maskCommand, to: pid) })
     switch outcome {
     case .pressed: return
@@ -357,17 +380,26 @@ final class Session {
     orbitPasteKeyDowns = 0
     vetoed = false
     activations = 0
-    armed = path.pastes ? (window, changeBefore + 1, app, field) : nil
+    armed = path.pastes ? (window, changeBefore + 1, app, field, item.id) : nil
     guard eventTap.map({ CGEvent.tapIsEnabled(tap: $0) }) == true else { throw DriverError("event guard stopped") }
     let pointer = Input.pointer
+    defer { if clickAim != nil { Input.movePointer(to: pointer) } }
 
     switch action {
     case .key(let key, let modifiers):
-      try Input.key(try key.keyCode, flags: modifiers.cgFlags, to: orbit.processIdentifier)
+      let event: ClipGuard.Event = switch key {
+      case .returnKey: .returnKey(item.id)
+      case .digit(let digit): .quickSlot(digit, item.id)
+      }
+      try act(event) {
+        try Input.key(try key.keyCode, flags: modifiers.cgFlags, to: orbit.processIdentifier)
+      }
     case .click(_, let movement, let modifiers):
-      guard let clickAim else { throw DriverError("the click had no target") }
-      try confirm(clickAim)
-      try Input.click(at: clickAim.point, movement: movement, flags: modifiers.cgFlags)
+      guard let clickAim, clickAim.place.id == item.id else { throw DriverError("the click had no target") }
+      try confirm(clickAim, flags: modifiers.cgFlags)
+      try act(.click(clickAim.place)) {
+        try Input.click(at: clickAim.point, movement: movement, flags: modifiers.cgFlags)
+      }
     }
 
     let expectedDelta = path.pastes ? item.pasteDelta : 0

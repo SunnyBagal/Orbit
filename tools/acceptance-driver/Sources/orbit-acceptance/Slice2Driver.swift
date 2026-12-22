@@ -64,21 +64,38 @@ extension Session: Slice2Harness {
     Input.sweepPointer(from: start, to: end, seconds: seconds)
   }
 
-  func pressHotkey() throws { try Input.chord(options.hotkey) }
+  func pressHotkey() throws { try act(.noClip) { try Input.chord(options.hotkey) } }
 
   func sendKey(_ key: PanelKey, _ modifiers: KeyModifiers) throws {
     if PinKeyGuard.changesItems(key, modifiers) { try requireModelledRows() }
-    try Input.key(key.keyCode, flags: modifiers.cgFlags.union(key.extraFlags), to: orbit.processIdentifier)
+    let send = { try Input.key(key.keyCode, flags: modifiers.cgFlags.union(key.extraFlags), to: self.orbit.processIdentifier) }
+    if let event = ClipGuard.event(for: key, modifiers) {
+      try act(event, send: send)
+    } else {
+      typed = ""
+      try send()
+    }
     runLoopPause(0.05)
   }
 
-  func typeQuery(_ text: String) throws { try Input.typeQuery(text, to: orbit.processIdentifier) }
+  /// Letters only edit the query. A space typed into an empty query would open a preview, so it
+  /// waits until the letters before it have arrived.
+  func typeQuery(_ text: String) throws {
+    for (index, part) in text.split(separator: " ", omittingEmptySubsequences: false).enumerated() {
+      if index > 0 {
+        guard wait(1.0, until: { queryLength() == typed.count }), !typed.isEmpty else { throw DriverError("the query was not typed") }
+      }
+      let piece = (index > 0 ? " " : "") + part
+      try act(.noClip) { try Input.typeQuery(piece, to: orbit.processIdentifier) }
+      typed += piece
+    }
+  }
 
   func typeThroughSystem(_ text: String, expecting target: TargetApp) throws {
     guard let window = targets.windows[target], targets.isFront(window) else {
       throw DriverError("the scratch window was not frontmost, so the driver did not type")
     }
-    try Input.typeThroughSession(text)
+    try act(.noClip) { try Input.typeThroughSession(text) }
   }
 
   func searchQuery(for item: SyntheticItem) -> String {
@@ -140,8 +157,9 @@ extension Session: Slice2Harness {
 
   func copySelectedItem() throws -> String? {
     guard panelFrames() != nil else { throw DriverError("panels were not open") }
+    try requireModelledRows()
     let before = board.changeCount
-    try Input.key(kVK_Return, flags: .maskCommand, to: orbit.processIdentifier)
+    try act(.returnKey(nil)) { try Input.key(kVK_Return, flags: .maskCommand, to: orbit.processIdentifier) }
     guard wait(1.5, until: { board.changeCount != before }) else {
       try? closePanels()
       return nil
@@ -161,6 +179,7 @@ extension Session: Slice2Harness {
     guard let frames = panelFrames() else { throw DriverError("panels were not open") }
     let target = try point(for: spot, in: frames)
     let pointer = Input.pointer
+    defer { Input.movePointer(to: pointer) }
     let pid = orbit.processIdentifier
     // Pin and Delete change Orbit's data: only on a text row, and like every click only once the
     // row under the pointer is confirmed to be the driver's item.
@@ -170,7 +189,7 @@ extension Session: Slice2Harness {
       }
     }
     try confirm(target)
-    try Input.rightClick(at: target.point)
+    try act(.click(target.place)) { try Input.rightClick(at: target.point) }
     var opened: AXUIElement?
     guard wait(1.5, until: { opened = OrbitMenus.openMenu(pid); return opened != nil }), let menu = opened else {
       throw DriverError("no context menu appeared")
@@ -179,13 +198,17 @@ extension Session: Slice2Harness {
     let found = OrbitMenus.entries(menu)
     var pressed = true
     if let choose, let item = found.first(where: { $0.entry == choose }) {
-      pressed = OrbitMenus.press(item.element)
+      do {
+        try act(.menuEntry(target.place), looks: 1) { pressed = OrbitMenus.press(item.element) }
+      } catch {
+        OrbitMenus.cancel(menu)
+        throw error
+      }
     } else {
       OrbitMenus.cancel(menu)
       if choose != nil { pressed = false }
     }
     _ = wait(1.0, until: { OrbitMenus.openMenu(pid) == nil })
-    Input.movePointer(to: pointer)
     guard pressed else { throw DriverError("the menu entry could not be chosen") }
     return found.map(\.entry)
   }
@@ -270,7 +293,8 @@ extension Session: Slice2Harness {
     var front = true
     var hint = false
     var explanation = accessibilityPromptShown()
-    try Input.key(kVK_Return, to: orbit.processIdentifier)
+    try requireModelledRows()
+    try act(.returnKey(item.id)) { try Input.key(kVK_Return, to: orbit.processIdentifier) }
     _ = wait(2.0) {
       front = front && targets.isFront(window)
       // The hint carries the explanation and its Settings button. The rail has buttons too, so
