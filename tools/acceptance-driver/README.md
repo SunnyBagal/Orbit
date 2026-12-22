@@ -1,8 +1,8 @@
 # Acceptance driver
 
-Runs Orbit's acceptance IDs (`A001`–`A028` in `features.json`) against the installed
-`/Applications/Orbit.app` in one owner run, and writes one JSON result per ID. It drives the
-app from outside, as SPEC seam 2 describes: the real pasteboard, `CGEvent` input and
+Runs Orbit's acceptance IDs (`A001`–`A028` in `features.json`) against a **test copy** of Orbit
+in one owner run, and writes one JSON result per ID. It can't run on your own Orbit (see
+"Only the test copy"). It drives the app from outside, as SPEC seam 2 describes: the real pasteboard, `CGEvent` input and
 Accessibility queries. It imports no app code.
 
 **Only the owner runs it.** It needs Accessibility and takes over the keyboard, pointer and
@@ -30,9 +30,53 @@ no list is edited. An ID no check claims reports `skipped` ("not built").
 
 The driver never edits `features.json`. The owner reads the results and decides.
 
+## Only the test copy
+
+`scripts/prepare_test_copy.py` copies the installed app to
+`~/Projects/orbit-work/test-copy/Orbit Test Copy.app` and gives it its own bundle ID
+(`com.sunnybagal.orbit.testcopy`), its own data folder (`test-copy/home`) and its own settings.
+Before the run, and again before every event, menu choice and clipboard write, the driver proves
+from the system that its target is that copy: process, bundle path, bundle ID, and the one
+`orbit.sqlite` the process has open. Otherwise nothing is sent. `com.sunnybagal.orbit` and anything
+under `/Applications` are always refused; no option changes that, `--owner-run` included.
+
+The clipboard is shared by the whole Mac, so:
+
+- **Your copies stay out of the test copy.** Its settings are "Ignore all apps except those listed",
+  with one made-up source in the list. Only the driver's clips name that source.
+- **Test clips stay out of your history.** The driver refuses to run while any other Orbit is running.
+  The hotkey, clicks and the pointer go to the whole screen, so your Orbit could react to them too.
+  At the end the driver empties the clipboard if a test clip is still on it, so your Orbit finds
+  nothing to save when you open it.
+- While your Orbit is quit, nothing you copy is saved in your history.
+
+This costs two checks: **A001** (half of it is TextEdit's own ⌘C, which can't name the source) and
+**A023** (its frozen rule skips it when the allow-list is on). Both report `skipped`.
+
+## First run (supervised)
+
+1. In your Orbit's Settings, check that "Clear all history when quitting" is **off**. If it's on, turn
+   it off first, or quitting erases your history. Then quit Orbit from its menu. Another clipboard
+   manager, if one is running, will record the test clips; quit it too if you mind.
+2. From the repository root: `python3 -B scripts/prepare_test_copy.py --owner-run`. If macOS asks to
+   use your signing key, click **Allow**. A second Orbit icon appears in the menu bar.
+3. The copy asks for Accessibility. In System Settings → Privacy & Security → **Accessibility**, turn on
+   **Orbit Test Copy** and your terminal app. Under **Input Monitoring** and **Screen & System Audio
+   Recording**, turn on the terminal app; macOS may ask to reopen the terminal.
+4. Try one check first: `tools/acceptance-driver/run.sh --owner-run --only A008`. macOS asks whether the
+   terminal may control **TextEdit**; click **Allow**. A line that starts "setup: refused" means the
+   target wasn't proven and nothing was sent.
+5. The full run: `tools/acceptance-driver/run.sh --owner-run`. Allow **Safari** and **Terminal** when
+   asked. Hands off the keyboard, pointer and clipboard until it ends.
+6. Quit the test copy from its menu. If the run was killed (not Ctrl-C), copy any word first, so no
+   test clip is left on the clipboard. Then open your own Orbit.
+
+Each `prepare_test_copy.py` starts with an empty history and moves the last copy to `test-copy/old-…`;
+delete those folders when you like. The permissions stay as long as the signing certificate does.
+
 ## Owner command
 
-From the repository root:
+With the test copy open and your own Orbit quit, from the repository root:
 
 ```sh
 tools/acceptance-driver/run.sh --owner-run
@@ -56,14 +100,14 @@ Use each option once. Driver options go after `--owner-run`, for example
 | `--plain-text-default` | off | Say this if Orbit's "paste as plain text by default" is on. |
 | `--accessibility-denied` | off | A020's separate run: see below. |
 
-A full run takes roughly 35 minutes. Twice it quits Orbit through its own menu and launches
+A full run takes roughly 35 minutes. Twice it quits the test copy through its own menu and launches
 it again (A024, A025); it never does that while "Clear all history when quitting" is on.
 
 ### A020: Accessibility denied (separate run)
 
 A020 reports `skipped` in a normal run. To run it:
 
-1. Turn Orbit off in System Settings → Privacy & Security → Accessibility.
+1. Turn Orbit Test Copy off in System Settings → Privacy & Security → Accessibility.
 2. Run `tools/acceptance-driver/run.sh --owner-run --only A020 --accessibility-denied`.
 3. When the driver asks, turn Orbit back on and press Return in the terminal (within
    3 minutes). It then checks that Return pastes without relaunching Orbit.
@@ -72,8 +116,8 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
 
 ## Prerequisites
 
-- Orbit installed and running from `/Applications/Orbit.app`, with **Accessibility** granted
-  to Orbit (it posts ⌘V).
+- The test copy open, with **Accessibility** granted to Orbit Test Copy (it posts ⌘V), and no other
+  Orbit running. Below, "Orbit" means the test copy.
 - The terminal app you run the command from has **Accessibility** and **Input Monitoring**
   (System Settings → Privacy & Security). The driver posts input and watches Orbit's ⌘V.
 - **TextEdit, Safari and Terminal** present. On the first run macOS asks to let your
@@ -93,7 +137,7 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
 - **Capture running:** A023 and A024 report `skipped` while capture is paused in Orbit's
   menu. A023 also needs Orbit's default ignore lists: if you removed every default ignored
   type or app, that part reports `skipped`; with "Ignore all apps except those listed" on,
-  A023 reports `skipped`.
+  as in the test copy, A023 reports `skipped`.
 - **Clear on quit off:** with "Clear all history when quitting" on, A025 and A024's Quit part
   report `skipped`, because quitting would erase your history.
 - Don't touch the keyboard, pointer or clipboard while it runs. Anything you copy during
@@ -111,7 +155,8 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
   about 90); delete them or let retention evict them. Pins the checks make (A003, A018,
   A019) are unpinned at the end, unless Ctrl-C or another copy ended the run: then the summary
   lists them for you to unpin. Only the driver's own items are pinned, reordered or
-  deleted, and only after the selection is confirmed to be on one of them. Your clipboard ends up holding one of these synthetic items.
+  deleted, and only after the selection is confirmed to be on one of them. What was on your clipboard
+  is lost, and the clipboard ends up empty.
 - Every ⌘P the driver presses to pin or unpin goes through one selection check: → makes the
   text list active, ↑/↓ move to the item, and ⌘P is sent only when the selected row's store
   ID is the driver's own item. If that can't be confirmed, nothing more is pressed, the check
@@ -148,7 +193,7 @@ Results record shape only: counts, timings, booleans and fixed phrases written b
   ID). Never text, images or other data.
 - **Target apps:** reads sizes only (TextEdit's character count, the Safari page's length
   counter, the Terminal byte counter).
-- **Orbit's store:** opened read-only (`file:…?mode=ro`); runs only the statements in
+- **The test copy's store:** opened read-only (`file:…?mode=ro`); runs only the statements in
   `StoreQueries`: IDs, panel, timestamps, copy counts, pin state and plain-text byte sizes.
   Never selects titles, previews, the search index or representation bytes. A023 counts
   (`COUNT(*)` only) the item rows and search-index rows matching the driver's own synthetic
@@ -171,10 +216,13 @@ Results record shape only: counts, timings, booleans and fixed phrases written b
 ## Before every click and key
 
 Everything the driver sends that can open the panels or paste, pin, move or delete a clip goes
-through `ClipGuard.act`. Right before the event it reads what Orbit shows, then the store again
-(IDs and order only), then the pasteboard's change count, and sends the event only if:
+through `ClipGuard.act`, the second layer behind the test copy. Right before the event it reads what
+Orbit shows, then the store (IDs and order only), then the screen again, then the pasteboard's change
+count, and sends the event only if:
 
 - the item it would act on, by its place in the store now, is one this run created;
+- the lists on screen show as many rows and tiles as the store has, and the history isn't full;
+- the selection didn't move meanwhile;
 - nothing else was captured since the run began, and the pasteboard still holds the run's own last
   write (a copy Orbit hasn't stored yet counts: a Return would wait for it and paste it);
 - Ctrl-C wasn't pressed.

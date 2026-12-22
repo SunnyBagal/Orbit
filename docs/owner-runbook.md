@@ -87,7 +87,7 @@ Sources: `tools/acceptance-driver/README.md`, `tools/acceptance-driver/run.sh`, 
 - **Owner note (issue 228):** With 720 pt panels (PR 223), frozen `HoverPlan.away` in `AcceptanceTests` lands inside the panels; update that frozen away-point before expecting hover-dismiss checks (`A011`) to pass cleanly.
 
 ### Prerequisites & hands-off rule
-- `/Applications/Orbit.app` running with Accessibility granted.
+- A **test copy** of Orbit running with Accessibility granted, and your own Orbit quit. The driver refuses to run on `/Applications/Orbit.app`. Make the copy with `python3 -B scripts/prepare_test_copy.py --owner-run`; the first run, step by step, is in `tools/acceptance-driver/README.md` ("First run"). Below, "Orbit" means the test copy.
 - Terminal app has Accessibility, Input Monitoring, and Automation for TextEdit, Safari, and Terminal.
 - Orbit's paste settings as shipped, or pass the matching flags below.
 - **Do not touch the keyboard, pointer, or clipboard while it runs** (~35 min with all three slices). `Ctrl-C` stops the run and closes its scratch windows.
@@ -127,6 +127,7 @@ If a click trial fails with "did not click: …", the driver didn't find its own
 - **No Screen Recording for the terminal:** `A026` skips.
 - **Capture paused in Orbit's menu:** `A023` and `A024` skip. `A023` also skips with "Ignore all apps except those listed" on, and its ignored-type or ignored-app part skips if you removed every default entry of that list.
 - **"Clear all history when quitting" on:** `A025` and `A024`'s Quit part skip (quitting would erase the history).
+- **On the test copy, always:** `A001` and `A023` (the copy stores only clips the driver marks as its own).
 - **Always:** `A025` skips, after running, for the settings it never changes (hotkey, launch at login, limits, age limit, clear on quit, Time Machine exclusion, ignored apps). `A028` skips: a Release build has no outside way to count live rows and tiles.
 - **Every thumbnail ready before the first look:** `A027`'s placeholder part skips.
 - **Excluded by `--only`:** reports `skipped`.
@@ -141,12 +142,12 @@ If a click trial fails with "did not click: …", the driver didn't find its own
 ### Separate `A020` run (Accessibility off)
 Source: `tools/acceptance-driver/README.md` (PR 149).
 
-1. Turn **Orbit** off in **System Settings → Privacy & Security → Accessibility**.
+1. Turn **Orbit Test Copy** off in **System Settings → Privacy & Security → Accessibility**.
 2. Run:
    ```sh
    tools/acceptance-driver/run.sh --owner-run --only A020 --accessibility-denied
    ```
-3. When the driver prompts you, turn **Orbit** back on in Accessibility and press **Return** in the terminal (within 3 minutes). It verifies Return pastes without relaunching Orbit.
+3. When the driver prompts you, turn **Orbit Test Copy** back on in Accessibility and press **Return** in the terminal (within 3 minutes). It verifies Return pastes without relaunching Orbit.
    *(If Orbit still posts ⌘V while supposed to be off, Accessibility was still enabled and `A020` reports `skipped`.)*
 
 ### What to paste back
