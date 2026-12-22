@@ -138,27 +138,21 @@ final class Session {
   }
 
   private func allows(_ type: CGEventType, event: CGEvent) -> Bool {
-    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-      vetoed = true
-      if let eventTap { CGEvent.tapEnable(tap: eventTap, enable: true) }
-      return false
-    }
-    guard event.getIntegerValueField(.eventSourceUnixProcessID) == Int64(orbit.processIdentifier),
-          event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_ANSI_V),
-          event.flags.contains(.maskCommand) else { return true }
-    if type == .keyDown { orbitPasteKeyDowns += 1 }
-    if type == .keyDown { totalOrbitPasteKeyDowns += 1 }
-    guard !stopRequested, let armed,
-          event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(armed.window.pid),
+    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput, let eventTap { CGEvent.tapEnable(tap: eventTap, enable: true) }
+    return PasteTap.allows(type, event, orbit: orbit.processIdentifier, pasteKey: kVK_ANSI_V, pasted: { type in
+      if type == .keyDown { orbitPasteKeyDowns += 1 }
+      if type == .keyDown { totalOrbitPasteKeyDowns += 1 }
+    }, mayPaste: { mayPaste(event) }, blocked: { vetoed = true })
+  }
+
+  /// Orbit's ⌘V is the one the running trial waits for, and would land in its scratch window.
+  private func mayPaste(_ event: CGEvent) -> Bool {
+    guard !stopRequested, let armed, event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(armed.window.pid),
           targets.isFront(armed.window),
           let focused: AXUIElement = axAttribute(armed.app, kAXFocusedUIElementAttribute),
-          CFEqual(focused, armed.field),
-          ClipGuard.allowsPaste(of: armed.item, expectedChange: armed.changeCount,
-                                change: { board.changeCount }, marker: currentMarkerID) else {
-      vetoed = true
-      return false
-    }
-    return true
+          CFEqual(focused, armed.field) else { return false }
+    return ClipGuard.allowsPaste(of: armed.item, expectedChange: armed.changeCount,
+                                 change: { board.changeCount }, marker: currentMarkerID)
   }
 
   // MARK: - Panels
