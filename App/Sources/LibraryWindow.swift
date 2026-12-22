@@ -855,9 +855,11 @@ final class LibraryViewModel {
     loadFirstPage()
   }
   func showInClipboard() {
-    focusWanted = picked.first?.id
+    if refusesChangedSelection() { return }
+    let wanted = picked.first?.id
     query = ""
     selectScope(.all)
+    focusWanted = wanted
   }
   var shelfForm: ClipForm? {
     didSet { if shelfForm != oldValue { resetMarks(); loadFirstPage() } }
@@ -1282,6 +1284,7 @@ final class LibraryViewModel {
 
   func selectScope(_ newScope: LibraryScope) {
     let switchingFromSettings = activeSection != .library
+    focusWanted = nil
     if tool != nil { query = "" } // a shelf's or the queue's search does not carry into Clipboard
     activeSection = .library
     guard newScope != scope || switchingFromSettings else { return }
@@ -1301,6 +1304,7 @@ final class LibraryViewModel {
 
   func updateQuery(_ newQuery: String) {
     query = newQuery
+    focusWanted = nil
     resetMarks()
     searchDebounceTask?.cancel()
     searchDebounceTask = Task { [weak self] in
@@ -5257,7 +5261,11 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       model.selectItem(item)
       feedTable.scrollRowToVisible(row)
     } else if model.hasMorePages, model.items.count < 5_000 { model.loadMore() }
-    else { model.focusWanted = nil }
+    else {
+      model.focusWanted = nil
+      model.showBanner(model.hasMorePages ? "That clip is too far back to show here. Search for it, or use it from its shelf."
+        : "That clip is no longer in this list.", revealURL: nil, isError: true)
+    }
   }
 
   func showQuickLook(_ item: ItemSummary? = nil) {
