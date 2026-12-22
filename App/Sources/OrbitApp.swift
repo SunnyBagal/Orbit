@@ -981,6 +981,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         } else { refreshActivityIndicators() }
       } else {
         floatingShelf.refresh()
+        showPasteMode()
         if workspaceNotch.destination == .home || workspaceNotch.active == .shelves || workspaceNotch.active == .queue {
           workspaceNotch.refresh()
         }
@@ -1033,6 +1034,15 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     mode.isDelivering = { [weak self] in self?.delivering == true }
     mode.wrote = { [weak self] in self?.capture?.recordHandledChangeCount($0) }
     mode.defaultMode = { [weak self] in self?.defaultPasteMode ?? .normal }
+    indicator.stopQueue = { [weak mode] in mode?.turnOff() }
+  }
+
+  /// Everything outside the queue's own pages that shows the queue or its ⌘V mode.
+  private func showPasteMode() {
+    let left = OrbitWorkspace.shared.pasteMode?.remaining ?? 0
+    if indicator.queueLeft != left {
+      indicator.queueLeft = left
+    }
   }
 
   private var defaultPasteMode: WriteMode {

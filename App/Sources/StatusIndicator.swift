@@ -39,6 +39,11 @@ final class StatusIndicator: NSObject {
   var isPaused = false { didSet { if isPaused != oldValue { update() } } }
   var problem: StatusProblem? { didSet { if problem != oldValue { update() } } }
 
+  /// How many clips ⌘V still pastes from the queue: a number beside the icon, and a line that stops it.
+  var queueLeft = 0 { didSet { if queueLeft != oldValue { update() } } }
+  var stopQueue: (() -> Void)?
+  private let queueItem = NSMenuItem(title: "", action: #selector(stopPasting), keyEquivalent: "")
+
   private(set) var image: NSImage?
   private(set) var toolTip = "Orbit"
   private weak var statusItem: NSStatusItem?
@@ -53,12 +58,13 @@ final class StatusIndicator: NSObject {
     super.init()
     problemLine.isEnabled = false
     tryAgainItem.target = self
+    queueItem.target = self
     update()
   }
 
   /// Puts the problem lines first in `menu`. They stay hidden until there is a problem.
   func insertMenuItems(into menu: NSMenu) {
-    for (index, item) in [problemLine, tryAgainItem, separator].enumerated() { menu.insertItem(item, at: index) }
+    for (index, item) in [problemLine, tryAgainItem, separator, queueItem].enumerated() { menu.insertItem(item, at: index) }
   }
 
   private func update() {
@@ -78,8 +84,12 @@ final class StatusIndicator: NSObject {
     image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: label) }
       ?? BrandIcons.menuBar(accessibilityDescription: label)
       ?? NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: label)
-    toolTip = tip
+    toolTip = queueLeft == 0 ? tip : tip + " — ⌘V pastes the queue, \(queueLeft) left"
     statusItem?.button?.image = image
+    statusItem?.button?.imagePosition = queueLeft == 0 ? .imageOnly : .imageLeading
+    statusItem?.button?.title = queueLeft == 0 ? "" : " \(queueLeft)"
+    queueItem.title = "Stop Pasting Queue with ⌘V (\(queueLeft) Left)"
+    queueItem.isHidden = queueLeft == 0
     statusItem?.button?.toolTip = toolTip
 
     problemLine.title = problem?.menuTitle ?? ""
@@ -89,6 +99,7 @@ final class StatusIndicator: NSObject {
   }
 
   @objc private func tryAgain() { onTryAgain() }
+  @objc private func stopPasting() { stopQueue?() }
 }
 
 /// Explains why history isn't open, when the user asks for it.
