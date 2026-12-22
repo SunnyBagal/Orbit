@@ -55,11 +55,9 @@ protocol AgentAdapter: Sendable {
   func snapshot() async -> [AgentReport]?
   /// Changes since the last call, oldest first. An adapter has no timer of its own.
   func changes() async -> [AgentReport]
-  /// Agents were switched off, so nothing is asked again.
+  /// Agents were switched off: hang up, and answer nothing from now on.
+  /// No default here. In async code an empty one would win over an adapter's own `close()` that isn't async.
   func close() async
-}
-extension AgentAdapter {
-  func close() async {}
 }
 
 /// An adapter that can show a session where it runs.
