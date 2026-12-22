@@ -87,7 +87,7 @@ Sources: `tools/acceptance-driver/README.md`, `tools/acceptance-driver/run.sh`, 
 - **Owner note (issue 228):** With 720 pt panels (PR 223), frozen `HoverPlan.away` in `AcceptanceTests` lands inside the panels; update that frozen away-point before expecting hover-dismiss checks (`A011`) to pass cleanly.
 
 ### Prerequisites & hands-off rule
-- A **test copy** of Orbit running with Accessibility granted, and your own Orbit quit. The driver refuses to run on `/Applications/Orbit.app`. Make the copy with `python3 -B scripts/prepare_test_copy.py --owner-run`; the first run, step by step, is in `tools/acceptance-driver/README.md` ("First run"). Below, "Orbit" means the test copy.
+- A **test copy** of Orbit running with Accessibility granted, and your own Orbit, Maccy and every other clipboard manager quit. Quitting them is required: a manager would record the test clips and could push your real ones out. The driver refuses to run on `/Applications/Orbit.app`, and while Maccy or another Orbit runs. Make the copy with `python3 -B scripts/prepare_test_copy.py --owner-run`; the first run, step by step, is in `tools/acceptance-driver/README.md` ("First run"). Below, "Orbit" means the test copy.
 - Terminal app has Accessibility, Input Monitoring, and Automation for TextEdit, Safari, and Terminal.
 - Orbit's paste settings as shipped, or pass the matching flags below.
 - **Do not touch the keyboard, pointer, or clipboard while it runs** (~35 min with all three slices). `Ctrl-C` stops the run and closes its scratch windows.
