@@ -825,6 +825,8 @@ final class LibraryViewModel {
   /// Checked clips. Every change of what the list shows clears them, so an action never reaches a
   /// clip the person can no longer see.
   var marks = ClipMarks() { didSet { if marks != oldValue { onChange?(.marks) } } }
+  /// What to say before the next action, when checked clips went away without the person unchecking them.
+  var selectionNotice: String?
   private(set) var viewToken = 0
   var markAllTask: Task<Void, Never>?
   let onCopyText: () -> Paster.TextWriter
@@ -884,6 +886,7 @@ final class LibraryViewModel {
     viewToken &+= 1
     markAllTask?.cancel()
     markAllTask = nil
+    selectionNotice = nil
     marks.clear()
   }
 
@@ -1137,7 +1140,9 @@ final class LibraryViewModel {
   }
 
   /// A successful single delete must not depend on the next page read succeeding.
+  /// The Library's own deletes uncheck their clips first, so a check found here was lost to another window.
   func removeDeletedItem(_ id: ItemID) {
+    dropMarks([id], from: "in history")
     removeDeletedItems([id])
   }
 
@@ -1245,6 +1250,7 @@ final class LibraryViewModel {
     locationCache.removeAll()
     appInfos.removeAll()
     statusBanner = nil
+    let hadMarks = !marks.isEmpty
     resetMarks()
     categoryCounts = [:]
     items.removeAll()
@@ -1262,6 +1268,7 @@ final class LibraryViewModel {
     onChange?(.preview)
     onChange?(.sidebar)
     onChange?(.banner)
+    if hadMarks { holdActions("The checked clips were cleared with the history. Check the selection and try again.") }
     scheduleRefresh()
   }
 
@@ -6821,7 +6828,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   /// Rows drag onto floating shelves. A checked row carries every checked clip with it.
   func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
     guard feedRows.indices.contains(row), case .item(let item) = feedRows[row] else { return nil }
-    let ids = model.marks.contains(item.id) ? model.marks.ids : [item.id]
+    let checked = model.marks.contains(item.id)
+    if checked, model.refusesChangedSelection() { return nil }
+    let ids = checked ? model.marks.ids : [item.id]
     return ClipDrag.item(for: ids.map(\.rawValue))
   }
 
