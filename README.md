@@ -49,3 +49,4 @@ Install the signed Release `Orbit.app` into `/Applications/Orbit.app` and grant 
 - `docs/cutover.md` — three-phase Maccy → Orbit cutover guide
 - `docs/adr/` — architecture decision records (`0001-stack.md`, `0002-open-source-distribution.md`)
 - `LICENSE` — MIT
+- `App/Resources/Assets.xcassets/CompanyLogos/README.md` — the product logos: trademarks of their owners, not covered by the MIT licence, no endorsement
