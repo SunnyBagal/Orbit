@@ -80,6 +80,16 @@ struct ClassicLayoutTests {
                     seen: .init(index: 0, frame: Self.text, badges: [1])) != nil, "the search field")
   }
 
+  @Test("A refused look is never taken for a yes: it looks again, then throws the last reason")
+  func confirm() throws {
+    var looks = 0
+    #expect(throws: HarnessError("no row")) { try ClickTarget.confirm(looks: 4, settle: {}, look: { looks += 1; return "no row" }) }
+    #expect(looks == 4)
+    looks = 0
+    try ClickTarget.confirm(looks: 4, settle: {}, look: { looks += 1; return looks < 3 ? "filling" : nil })
+    #expect(looks == 3)
+  }
+
   @Test("The old 32 pt model aimed at the search field and at the wrong rows")
   func oldModelIsRefused() {
     let rows = (0..<9).map { ClassicRows.frame(row: $0, panel: Self.text) }
@@ -181,28 +191,9 @@ struct ClassicLayoutTests {
   }
 }
 
-/// The wiring no unit test can drive: every click passes the confirmation first.
-@Suite("Confirmed clicks in the driver's source")
-struct ConfirmedClickTests {
-  @Test("Both kinds of click are sent straight after the target is confirmed, and from nowhere else")
-  func confirmedClicks() throws {
-    let all = try PrivacyTests.sources("orbit-acceptance")
-    for (call, file, confirmation) in [("Input.click(", "Session.swift", "try confirm(clickAim)"),
-                                       ("Input.rightClick(", "Slice2Driver.swift", "try confirm(target)")] {
-      for (name, text) in all {
-        // The status menu's click is aimed at Orbit's own menu bar item, not at a clip.
-        let clips = text.replacingOccurrences(of: "Input.click(at: frame.center, movement: .zero, flags: [])", with: "")
-        #expect(clips.components(separatedBy: call).count - 1 == (name == file ? 1 : 0), "\(call) in \(name)")
-      }
-      let text = try #require(all.first { $0.name == file }?.text)
-      let before = try #require(text.components(separatedBy: call).first).split(separator: "\n")
-      #expect(before.dropLast().last?.trimmingCharacters(in: .whitespaces) == confirmation)
-    }
-    let menu = try #require(all.first { $0.name == "Slice3Driver.swift" }?.text)
-    #expect(menu.components(separatedBy: "Input.click(").count == 2)
-    #expect(menu.contains("let item = OrbitMenus.statusItem(pid), let frame = OrbitMenus.frame(item)"))
-  }
-
+/// Which clicks the driver sends, and what stands before each, is in `EventInventoryTests`.
+@Suite("Old layout in the driver's source")
+struct OldLayoutTests {
   @Test("No live code uses the 32 pt rows or square tiles, or reads a quick slot's place from its badge")
   func oldFramesUnused() throws {
     for (name, text) in try PrivacyTests.sources("orbit-acceptance") {

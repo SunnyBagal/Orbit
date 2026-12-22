@@ -107,9 +107,9 @@ public enum ClickTarget {
   /// The farthest a click moves between mouse-down and mouse-up (A005: 0–3 px), and 1 pt more.
   public static let movement: CGFloat = 4
 
-  /// Why the driver must not click at `point`, or nil when it may. Two separate facts must agree:
-  /// the place in the list, from the store's order, and the ⌘1–⌘9 badge, which Orbit draws from
-  /// the item's ID. A list that changed since the store was read fails at least one of them.
+  /// Why the driver must not click at `point`, or nil when what is drawn there looks like the item:
+  /// its place in the list, its ⌘1–⌘9 badge and room to move. That isn't proof. A newer clip takes
+  /// over both the place and ⌘1, so `ClipGuard` asks the store right before the click.
   public static func refusal(at point: CGPoint, index: Int, slot: Int?, list: CGRect, seen: Seen?) -> String? {
     guard let slot else { return "did not click: the item has no quick slot to confirm it by" }
     guard let seen else { return "did not click: no row or tile could be read under the pointer" }
@@ -120,6 +120,16 @@ public enum ClickTarget {
     }
     guard seen.badges == [slot] else { return "did not click: the row or tile does not carry the item's badge" }
     return nil
+  }
+
+  /// Returns once `look` finds no reason against the click; throws its last reason after `looks` looks.
+  public static func confirm(looks: Int = 50, settle: () -> Void, look: () -> String?) throws {
+    var refusal = look()
+    for _ in 1..<max(looks, 1) where refusal != nil {
+      settle()
+      refusal = look()
+    }
+    if let refusal { throw HarnessError(refusal) }
   }
 }
 
