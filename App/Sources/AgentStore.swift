@@ -61,7 +61,7 @@ struct AgentStore: Sendable {
 
   mutating func apply(_ reports: [AgentReport], at now: Date) -> Change {
     let before = sessions
-    for report in reports { join(report) }
+    for report in reports { if report.withdrawn { withdraw(report, now) } else { join(report) } }
     return change(from: before)
   }
 
@@ -75,6 +75,16 @@ struct AgentStore: Sendable {
   /// Folder names were switched off, whoever gave them.
   mutating func forgetProjects() {
     for i in sessions.indices { sessions[i].project = nil }
+  }
+
+  /// Only what a scan sees for itself stays, as plain Running.
+  private mutating func withdraw(_ report: AgentReport, _ now: Date) {
+    guard let key = report.key, let i = sessions.firstIndex(where: { $0.ended == nil && $0.key == key }) else { return }
+    if scanned.contains(sessions[i].id) {
+      sessions[i].state = Fact(value: .running, source: .scan, at: now)
+    } else {
+      remove([sessions[i].id])
+    }
   }
 
   // MARK: Joining

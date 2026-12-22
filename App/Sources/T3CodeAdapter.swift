@@ -33,6 +33,7 @@ actor T3CodeAdapter: AgentAdapter {
     var model: Fact<String>?
     var open: Set<String> = [] // questions known by their own ID
     var touched = 0 // the event count when an event last changed it
+    var away = false // nobody vouches for it now, so Orbit shows no row
   }
 
   nonisolated let source = AgentSource.t3code
@@ -58,6 +59,8 @@ actor T3CodeAdapter: AgentAdapter {
   private var whole = false // the last list was complete
   private var listed = Date.distantPast, settled = Date.distantPast, connected = Date.distantPast
   private var failures = 0, retry = Date.distantPast
+  private var doubt: Date? // when T3 stopped saying how the rows stand
+  private static let grace: TimeInterval = 30 // the longest a row may stay after that
   private var wasRefused = false
   private(set) var gaveBack = false // whether T3 heard of the last sign-out
 
@@ -72,7 +75,7 @@ actor T3CodeAdapter: AgentAdapter {
     stale = true
     whole = false
     await sync()
-    if whole { return rows.values.filter { $0.ended == nil && ($0.state != nil || $0.started != nil) }.map(report) }
+    if whole { return rows.values.filter { $0.ended == nil && !$0.away && ($0.state != nil || $0.started != nil) }.map(report) }
     return status == .notRunning && server == nil && !closed ? [] : nil
   }
 
@@ -88,6 +91,7 @@ actor T3CodeAdapter: AgentAdapter {
   /// For Settings: how things stand now. Leaves what `changes()` has to tell for whoever asks for it.
   func check() async -> Status {
     await sync()
+    passOn()
     return status
   }
 
@@ -180,6 +184,7 @@ actor T3CodeAdapter: AgentAdapter {
       gaveBack = await revoke(old, at: T3CodeSignIn(origin: found.origin), found)
     }
     disconnect()
+    withdraw()
     wasRefused = false
     status = .signIn
     return (try? parts.tokens.remove(nil)) != nil
@@ -224,17 +229,46 @@ actor T3CodeAdapter: AgentAdapter {
       status = .remote
     case .gone:
       // A file removed while its server still lives isn't an end yet.
-      if let server, parts.process(server.process.pid) == server.process { return }
+      if let server, parts.process(server.process.pid) == server.process { return wait() }
       leave()
-    case .unreadable: return
+    case .unreadable: wait()
     }
   }
 
+  /// Nothing says any more where T3 serves, so its last words hold only for a while.
+  private func wait() {
+    guard server != nil else { return }
+    stale = true // the list is read as soon as the file is back
+    let time = parts.now()
+    if doubt == nil { doubt = time }
+    guard overdue(time) else { return }
+    disconnect()
+    withdraw()
+    status = .unreachable
+  }
+
+  private func overdue(_ time: Date) -> Bool { doubt.map { time.timeIntervalSince($0) >= Self.grace } ?? false }
+
   private func sync(with found: T3CodeServer) async {
-    let time = parts.now(), mine = generation
+    let time = parts.now()
     if let token, token.expires <= time { return refuse() }
     // These wait for Sunny or for another server, never for a retry.
-    guard ![.signIn, .signInAgain, .needsUpdate].contains(status), time >= retry else { return }
+    guard ![.signIn, .signInAgain, .needsUpdate].contains(status) else { return }
+    guard time >= retry else {
+      if overdue(time) { withdraw() }
+      return
+    }
+    // A T3 that takes a request and says nothing holds the rows no longer than one that's gone.
+    let left = Self.grace - (doubt.map { time.timeIntervalSince($0) } ?? 0)
+    let mine = generation
+    let pass = Task { await ask(found, time, mine) }
+    let limit = Task { try await Task.sleep(for: .seconds(max(1, left))); pass.cancel() }
+    await pass.value
+    limit.cancel()
+  }
+
+  private func ask(_ found: T3CodeServer, _ time: Date, _ mine: Int) async {
+    guard mine == generation, !closed else { return } // closed or signed out before this began
     do {
       if environment == nil {
         let place = try await identify(found)
@@ -251,7 +285,7 @@ actor T3CodeAdapter: AgentAdapter {
       if token == nil {
         guard let saved = try parts.tokens.read(environment) else {
           status = wasRefused ? .signInAgain : .signIn
-          return
+          return withdraw()
         }
         token = saved
         if saved.expires <= time { return refuse() }
@@ -271,7 +305,7 @@ actor T3CodeAdapter: AgentAdapter {
       if time.timeIntervalSince(connected) >= 60 { failures = 0 }
     } catch {
       guard mine == generation else { return }
-      fail(error)
+      fail(error, since: time)
     }
   }
 
@@ -290,18 +324,24 @@ actor T3CodeAdapter: AgentAdapter {
     }
   }
 
-  private func fail(_ error: any Error) {
+  /// `since` is when the pass began that got no answer.
+  private func fail(_ error: any Error, since: Date) {
     switch error as? T3CodeFailure {
     case .refused: refuse()
     case .outdated:
       disconnect()
+      withdraw()
       status = .needsUpdate
     default:
       // The server is asked who it is again before it gets the token again.
       disconnect()
       status = .unreachable
       failures += 1
-      retry = parts.now().addingTimeInterval(min(300, 5 * pow(2, Double(min(failures, 7) - 1))))
+      let time = parts.now(), again = doubt != nil
+      retry = time.addingTimeInterval(min(300, 5 * pow(2, Double(min(failures, 7) - 1))))
+      if !again { doubt = since }
+      // The rows may stay through one retry, and this was it.
+      if again || overdue(time) { withdraw() }
     }
   }
 
@@ -309,9 +349,26 @@ actor T3CodeAdapter: AgentAdapter {
   private func refuse() {
     if let environment { try? parts.tokens.remove(environment) }
     disconnect()
+    withdraw()
     wasRefused = true
     status = .signInAgain
   }
+
+  /// Takes back what was said of each live thread, which isn't an end. The rows wait here for T3's next list.
+  private func withdraw() {
+    doubt = nil
+    settled = .distantPast // some may be put away meanwhile
+    for id in rows.keys where rows[id]?.ended == nil && rows[id]?.away == false { takeBack(id) }
+  }
+
+  private func takeBack(_ id: String) {
+    rows[id]?.away = true
+    rows[id]?.open = []
+    put(id)
+  }
+
+  /// A row that goes is news, whoever noticed it.
+  private func passOn() { if outbox.contains(where: \.withdrawn) { tell() } }
 
   /// Drops the connection. The rows stay as last seen.
   private func disconnect() {
@@ -327,6 +384,7 @@ actor T3CodeAdapter: AgentAdapter {
   private func leave() {
     disconnect()
     server = nil
+    doubt = nil
     status = .notRunning
     let time = parts.now()
     for id in rows.keys { end(id, at: time) }
@@ -349,7 +407,8 @@ actor T3CodeAdapter: AgentAdapter {
         }
       } catch { reason = error }
       guard mine == generation else { return }
-      fail(reason)
+      fail(reason, since: parts.now())
+      passOn()
     }
   }
 
@@ -378,7 +437,7 @@ actor T3CodeAdapter: AgentAdapter {
     switch event.type {
     case T3CodeWire.needsInput:
       guard !answered.contains(question) else { return }
-      guard var row = rows[thread], row.ended == nil else {
+      guard var row = rows[thread], row.ended == nil, !row.away else {
         // Not listed yet. The list says who it is.
         stale = true
         return tell()
@@ -392,7 +451,7 @@ actor T3CodeAdapter: AgentAdapter {
       if answered.count > 200 { answered.removeFirst(100) }
       // The list may know of another question that came before this connection.
       stale = true
-      guard var row = rows[thread], row.ended == nil else { return }
+      guard var row = rows[thread], row.ended == nil, !row.away else { return }
       row.open.remove(question)
       row.touched = events
       rows[thread] = row
@@ -416,6 +475,7 @@ actor T3CodeAdapter: AgentAdapter {
     let before = events, mine = generation
     stale = false
     do {
+      let gone = Set(rows.lazy.filter(\.value.away).map(\.key))
       let now = try await threads(found, token, ["statuses": ["preparing", "queued", "starting", "running", "waiting"]])
       try same(mine)
       listed = time
@@ -425,9 +485,11 @@ actor T3CodeAdapter: AgentAdapter {
         let ids = Set(now.threads.lazy.filter { !$0.hidden }.map(\.id))
         for (id, row) in rows where row.ended == nil && row.touched <= before && !ids.contains(id) {
           rows[id]?.open = []
+          comeBack(id)
           _ = set(id, .yourTurn, time)
         }
       }
+      doubt = nil
       // Whether a finished thread was put away. T3 has no event for it, so look now and then.
       guard time.timeIntervalSince(settled) >= 300, rows.values.contains(where: { $0.state?.value == .yourTurn }) else { return }
       settled = time
@@ -435,7 +497,11 @@ actor T3CodeAdapter: AgentAdapter {
       try same(mine)
       guard open.whole else { return }
       let ids = Set(open.threads.lazy.filter { !$0.hidden }.map(\.id))
-      for (id, row) in rows where row.state?.value == .yourTurn && row.touched <= before && !ids.contains(id) { end(id, at: time) }
+      for (id, row) in rows where row.state?.value == .yourTurn && row.touched <= before && !ids.contains(id) {
+        // Put away while nobody told Orbit: its row is gone already, so it just stays away.
+        if gone.contains(id) { takeBack(id) }
+        end(id, at: time)
+      }
     } catch {
       stale = true
       throw error
@@ -482,6 +548,7 @@ actor T3CodeAdapter: AgentAdapter {
       rows[thread.id] = Row(thread: thread.id, provider: provider, key: key(thread.id, provider), started: started)
       news = started != nil
     }
+    if comeBack(thread.id) { news = true }
     if !thread.waiting { rows[thread.id]?.open = [] }
     if let model = thread.model, rows[thread.id]?.model?.value != model {
       rows[thread.id]?.model = Fact(value: model, source: .t3code, at: time)
@@ -517,8 +584,18 @@ actor T3CodeAdapter: AgentAdapter {
     return true
   }
 
+  /// T3 vouches for it again. Its old state is no longer known, so the next one is news.
+  @discardableResult
+  private func comeBack(_ id: String) -> Bool {
+    guard rows[id]?.away == true else { return false }
+    rows[id]?.away = false
+    rows[id]?.state = nil
+    return true
+  }
+
   private func end(_ id: String, at time: Date) {
     guard rows[id]?.ended == nil else { return }
+    if rows[id]?.away == true { rows[id] = nil; return } // no row, so no end to show
     rows[id]?.state = Fact(value: .ended, source: .t3code, at: time)
     rows[id]?.ended = Fact(value: time, source: .t3code, at: time, estimated: true)
     rows[id]?.open = []
@@ -536,6 +613,6 @@ actor T3CodeAdapter: AgentAdapter {
 
   private func report(_ row: Row) -> AgentReport {
     AgentReport(provider: row.provider, key: row.key, process: server?.process, sharedProcess: true,
-                state: row.state, started: row.started, ended: row.ended, model: row.model)
+                state: row.state, started: row.started, ended: row.ended, model: row.model, withdrawn: row.away)
   }
 }
