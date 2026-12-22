@@ -375,4 +375,21 @@ extension StudyButton {
     setAccessibilityLabel("Paste with ⌘V")
     setAccessibilityHelp(toolTip)
   }
+
+  /// The small round button on a clip in the notch.
+  static func queueToggle(on: Bool, run: @escaping () -> Void) -> StudyButton {
+    let button = StudyButton("", look: .notchCircle, palette: .night, run: run)
+    button.solid = true
+    button.glyphSide = 12
+    button.showQueued(on)
+    return button
+  }
+
+  func showQueued(_ on: Bool) {
+    isOn = on
+    glyph = on ? .check : .stack
+    textColor = on ? NotchInk.mint : nil
+    toolTip = on ? "Remove from queue" : "Add to queue"
+    setAccessibilityLabel(toolTip)
+  }
 }
