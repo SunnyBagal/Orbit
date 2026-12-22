@@ -648,6 +648,8 @@ final class OrbitSettingsViewController: NSViewController {
   private let documentView = FlippedView()
 
   private let directPaste: DirectPasteAccess
+  private let t3Code: T3CodeSetup
+  private weak var t3CodeRow: NSView?
   private weak var directPasteStatusLabel: NSTextField?
   private weak var captureStatusLabel: NSTextField?
   private weak var capturePauseButton: NSPopUpButton?
@@ -657,11 +659,13 @@ final class OrbitSettingsViewController: NSViewController {
   init(
     settings: AppSettings,
     onRevealFolder: @escaping (URL) -> Void,
-    directPaste: DirectPasteAccess = DirectPasteAccess()
+    directPaste: DirectPasteAccess = DirectPasteAccess(),
+    t3Code: T3CodeSetup = .shared
   ) {
     self.settings = settings
     self.onRevealFolder = onRevealFolder
     self.directPaste = directPaste
+    self.t3Code = t3Code
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -752,6 +756,10 @@ final class OrbitSettingsViewController: NSViewController {
       self, selector: #selector(captureStatusDidChange(_:)),
       name: AppSettings.captureStatusDidChange, object: nil
     )
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(t3CodeDidChange(_:)),
+      name: T3CodeSetup.didChange, object: t3Code
+    )
     if usesWindowToolbar {
       titleLabel.isHidden = true
       subtitleLabel.isHidden = true
@@ -771,6 +779,12 @@ final class OrbitSettingsViewController: NSViewController {
     }
     refreshDirectPasteStatus()
     refreshCaptureStatus()
+    if selectedTab == .general { t3Code.refresh() }
+  }
+
+  /// Fills only its own row, so a shortcut being recorded or a number being typed survives.
+  @objc private func t3CodeDidChange(_ notification: Notification) {
+    if let t3CodeRow { fillT3CodeRow(t3CodeRow) }
   }
 
   @objc private func captureStatusDidChange(_ notification: Notification) {
@@ -844,6 +858,7 @@ final class OrbitSettingsViewController: NSViewController {
     updateTabStyles()
     layoutChrome(animatedPill: false)
     rebuildTabContent()
+    if selectedTab == .general { t3Code.refresh() }
   }
 
   private func selectTab(_ tab: Tab) {
@@ -1041,14 +1056,21 @@ final class OrbitSettingsViewController: NSViewController {
       ])
 
       let workspace = OrbitWorkspace.shared
-      addCard(title: "Agents", subtitle: "Find supported agents running locally on this Mac", rows: [
+      var agentRows: [NSView] = [
         makeToggleRow("Show running agents automatically", isOn: workspace.showsRunningAgents, width: innerW) { on in
           workspace.showsRunningAgents = on
         },
-        makeToggleRow("Show project folder names", isOn: workspace.showsAgentProjects, width: innerW) { on in
-          workspace.showsAgentProjects = on
+        makeToggleRow("Show T3 Code threads", isOn: t3Code.isOn, width: innerW) { [weak self] on in
+          self?.t3Code.isOn = on
+          self?.rebuildTabContent()
         },
-      ])
+      ]
+      if t3Code.isOn { agentRows += T3CodeSetup.explanation.map { makeTextRow($0, width: innerW) } }
+      if t3Code.note != nil { agentRows.append(makeT3CodeRow(width: innerW)) }
+      agentRows.append(makeToggleRow("Show project folder names", isOn: workspace.showsAgentProjects, width: innerW) { on in
+        workspace.showsAgentProjects = on
+      })
+      addCard(title: "Agents", subtitle: "Find supported agents running locally on this Mac", rows: agentRows)
 
       var startupRows: [NSView] = [
         makeToggleRow("Launch at login", isOn: settings.values.launchAtLogin, width: innerW) { [weak self] on in
@@ -1557,6 +1579,45 @@ final class OrbitSettingsViewController: NSViewController {
     let row = FlippedView(frame: NSRect(x: 0, y: 0, width: width, height: below ? button.frame.maxY : textH))
     [title, status, hint, button].forEach { row.addSubview($0) }
     return row
+  }
+
+  /// Sized for the longest note, so a later one never clips or moves the page.
+  private func makeT3CodeRow(width: CGFloat) -> NSView {
+    let row = FlippedView(frame: NSRect(x: 0, y: 0, width: width, height: 0))
+    fillT3CodeRow(row, T3CodeSetup.longest)
+    row.frame.size.height = row.subviews.map(\.frame.maxY).max() ?? 0
+    fillT3CodeRow(row)
+    t3CodeRow = row
+    return row
+  }
+
+  private func fillT3CodeRow(_ row: NSView, _ sample: T3CodeSetup.Note? = nil) {
+    row.subviews.forEach { $0.removeFromSuperview() }
+    guard let note = sample ?? t3Code.note else { return }
+    let button = note.action.map { action in
+      let button = OrbitPillButton(
+        title: action.rawValue,
+        fontSize: 12,
+        weight: .semibold,
+        textColor: LibraryPalette.accent,
+        fill: LibraryPalette.accentFill,
+        hoverFill: LibraryPalette.accentFillHover
+      )
+      button.accessibilityName = "T3 Code: " + action.rawValue
+      button.onPress = { [weak self] in self?.t3Code.act(action) }
+      return button
+    }
+    let width = row.frame.width, buttonW = button.map { ceil($0.fittingWidth) } ?? 0
+    let below = width - buttonW - 12 < 190
+    let textW = below || button == nil ? width : width - buttonW - 12
+    let status = wrappedLabel(note.text, size: 12, color: LibraryPalette.primaryText, width: textW)
+    status.setAccessibilityLabel("T3 Code: " + note.text)
+    row.addSubview(status)
+    guard let button else { return }
+    button.frame = below
+      ? NSRect(x: 0, y: status.frame.maxY + 8, width: buttonW, height: 26)
+      : NSRect(x: width - buttonW, y: 0, width: buttonW, height: 26)
+    row.addSubview(button)
   }
 
   private func makeExportRow(
