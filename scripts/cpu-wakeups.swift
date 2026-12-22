@@ -129,7 +129,10 @@ enum CPUWakeupsPointerDriver {
     }
   }
 
+  /// The shape behind the panels is at the status-bar level, the panels one above it
+  /// (`OrbitPanel.contentLevel`).
   private static let statusLayer = Int(CGWindowLevelForKey(.statusWindow))
+  private static let panelLayer = statusLayer + 1
 
   private static func panelWindows(_ pid: pid_t) -> [CGRect]? {
     let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
@@ -138,7 +141,7 @@ enum CPUWakeupsPointerDriver {
     }
     return windows.compactMap { info in
       guard info[kCGWindowOwnerPID as String] as? pid_t == pid,
-            let layer = info[kCGWindowLayer as String] as? Int, layer == statusLayer,
+            let layer = info[kCGWindowLayer as String] as? Int, layer == statusLayer || layer == panelLayer,
             let dictionary = info[kCGWindowBounds as String] as? NSDictionary,
             let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary),
             bounds.width >= 300, bounds.height >= 200 else { return nil }

@@ -91,7 +91,7 @@ enum ChurnLeaksDriver {
         if hoverOpen { try move(to: hover) }
         else { try key(hotkeyCode, flags: hotkey.flags) }
         guard let panels = wait(4, until: {
-          panelWindows(pid).flatMap { PanelFrames.find(in: $0, statusLayer: statusLayer) }
+          panelWindows(pid).flatMap { PanelFrames.find(in: $0, statusLayer: panelLayer) }
         }) else {
           throw DriverFailure(hoverOpen ? "hover did not open both panels" : "hotkey did not open both panels")
         }
@@ -107,14 +107,17 @@ enum ChurnLeaksDriver {
     }
   }
 
+  /// The shape behind the panels is at the status-bar level, the panels one above it
+  /// (`OrbitPanel.contentLevel`). Closed means neither is left.
   private static let statusLayer = Int(CGWindowLevelForKey(.statusWindow))
+  private static let panelLayer = statusLayer + 1
 
   private static func panelWindows(_ pid: pid_t) -> [WindowInfo]? {
     let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
     guard let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
     return windows.compactMap { info in
       guard info[kCGWindowOwnerPID as String] as? pid_t == pid,
-            let layer = info[kCGWindowLayer as String] as? Int, layer == statusLayer,
+            let layer = info[kCGWindowLayer as String] as? Int, layer == statusLayer || layer == panelLayer,
             let number = info[kCGWindowNumber as String] as? Int,
             let dictionary = info[kCGWindowBounds as String] as? NSDictionary,
             let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary),
