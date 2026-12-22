@@ -7,9 +7,11 @@ set -euo pipefail
 #   xcrun xctrace export --input orbit-signposts.trace \
 #     --xpath '/trace-toc/run[@number="1"]/data/table[@schema="os-signpost"]' \
 #     --output orbit-signposts.xml
-#   scripts/signpost-report.sh orbit-signposts.xml
+#   scripts/signpost-report.sh orbit-signposts.xml --build-sha SHA --store-rows ROWS
+# Exits 0 only when B04 to B08 each have at least 100 samples and are within budget, B07 ran on
+# 100,000 rows, and the installed build is named. scripts/owner-session.sh fills both in.
 # B05 compares visible hover opens and B07 compares shown search results. Other outcomes still appear in the report.
 # B06 compares completed VisibleThumbnails intervals.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec python3 "$SCRIPT_DIR/signpost_report.py" "$@"
+exec python3 -B "$SCRIPT_DIR/signpost_report.py" "$@"
