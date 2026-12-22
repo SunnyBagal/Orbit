@@ -37,6 +37,8 @@ struct AgentSnapshot: Equatable, Sendable {
     let agent: String
     let host: AgentHost?
     var project: String?
+    /// A parent couldn't be looked up, so this may be nested in another agent.
+    var unplaced = false
   }
   struct Presence: Equatable, Sendable {
     let agent: String
@@ -58,14 +60,14 @@ struct AgentSnapshot: Equatable, Sendable {
     candidate: for node in nodes.values.filter({ $0.agent != nil }).sorted(by: { $0.id.pid < $1.id.pid }) {
       guard let agent = node.agent, hosts[node.id.pid]?.id != node.id else { continue }
       var host: AgentHost?
-      var child = node, seen: Set<pid_t> = [node.id.pid], crossed = 0
+      var child = node, seen: Set<pid_t> = [node.id.pid], crossed = 0, unplaced = false
       func above(_ pid: pid_t) -> AgentProcess? {
         if let known = nodes[pid] { return known }
         guard pid > 1, crossed < 4 else { return nil }
         crossed += 1
-        if let asked = others[pid] { return asked }
-        let found = lookup(pid)
+        let found: AgentProcess? = others[pid] ?? lookup(pid)
         others[pid] = .some(found)
+        unplaced = found == nil
         return found
       }
       while let parent = above(child.parent), parent.id.birth <= child.id.birth,
@@ -86,7 +88,7 @@ struct AgentSnapshot: Equatable, Sendable {
         child = parent
       }
       if node.terminal != nil {
-        result.sessions.append(Session(id: node.id, agent: agent, host: host))
+        result.sessions.append(Session(id: node.id, agent: agent, host: host, unplaced: unplaced))
       } else if let host, !result.presence.contains(where: { $0.agent == agent && $0.host?.bundle == host.bundle }) {
         result.presence.append(Presence(agent: agent, host: host))
       }
