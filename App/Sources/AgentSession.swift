@@ -1,0 +1,57 @@
+import Darwin
+import Foundation
+
+/// Where a value came from. The agent itself is the session's `provider`.
+enum AgentSource: Sendable { case scan, herdr, t3code }
+
+/// A value with its source, its time and whether it's an estimate. No fact shows as "not available".
+struct Fact<Value: Equatable & Sendable>: Equatable, Sendable {
+  let value: Value
+  let source: AgentSource
+  let at: Date
+  var estimated = false
+}
+
+/// One session as its agent names it, with no readable ID, folder or profile name.
+struct NativeKey: Hashable, Sendable {
+  let provider: String
+  let digest: String // SHA-256 of provider, profile folder and session ID
+}
+
+/// One agent session, in memory only. Never make it Codable: it must not reach the saved record.
+struct AgentSession: Identifiable, Equatable, Sendable {
+  enum State: Sendable { case running, working, waiting, yourTurn, ended }
+  let id: UUID // Orbit's own, so the row never changes identity
+  let provider: String
+  var key: NativeKey?
+  var process: AgentProcess.ID?
+  var host: AgentHost?
+  var terminal: dev_t?
+  var state: Fact<State>
+  var started: Fact<Date>
+  var turnStarted, ended: Fact<Date>?
+  var project, model, version: Fact<String>?
+  var children: Fact<Int>?
+}
+
+/// What one source says about one session. Nil means the source doesn't say.
+/// `provider` must be the name the scan uses (`AgentProcess.agent`), or the two never join.
+/// A report needs at least one fact, which gives its time and source, and a key or its own process.
+struct AgentReport: Sendable {
+  var provider: String
+  var key: NativeKey?
+  var process: AgentProcess.ID?
+  var sharedProcess = false // a server's process, which says nothing about one session
+  var state: Fact<AgentSession.State>?
+  var started, turnStarted, ended: Fact<Date>?
+  var project, model, version: Fact<String>?
+  var children: Fact<Int>?
+}
+
+protocol AgentAdapter: Sendable {
+  var source: AgentSource { get }
+  /// All that's true now. Nil means it couldn't tell, empty means there are none.
+  func snapshot() async -> [AgentReport]?
+  /// Changes since the last call, oldest first. An adapter has no timer of its own.
+  func changes() async -> [AgentReport]
+}
