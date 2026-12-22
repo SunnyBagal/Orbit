@@ -11,8 +11,9 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     let reply: UUID?
     let exact: Bool
     let state: WatchSession.State
-    /// Set for a detected session, whose app may be unknown.
-    let found: AgentSnapshot.Session?
+    let detected: Bool
+    /// What shows a detected session. Nil when its app is unknown.
+    let opens: String?
     /// Why Open app can't work.
     let trouble: String?
 
@@ -22,7 +23,8 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
       session = d?.session
       turn = d?.turnStarted
       state = s.state
-      found = hub.automatic[s.id]
+      detected = hub.detected[s.id] != nil
+      opens = hub.openTitle(s.id)
       reply = hub.replyID(id)
       exact = hub.canContact(id) && d?.open == true
       trouble = exact ? nil : hub.sourceTrouble(id)
@@ -76,12 +78,12 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     send.setAccessibilityLabel("Send reply")
     send.run = { [weak self] in self?.performContact(reply: true) }
     box.addSubview(send)
-    open.isHidden = s.finished != nil || (destination.found != nil && destination.found?.host == nil)
-    open.title = destination.exact ? "Open session" : "Open app"
+    open.isHidden = s.finished != nil || (destination.detected && destination.opens == nil)
+    open.title = destination.exact ? "Open session" : destination.opens ?? "Open app"
     open.run = { [weak self] in self?.performContact(reply: false) }
     open.block(destination.trouble)
     addSubview(open)
-    note.stringValue = destination.found != nil ? "" : s.finished != nil ? s.shown : destination.trouble ??
+    note.stringValue = destination.detected ? "" : s.finished != nil ? s.shown : destination.trouble ??
       (s.state == .attention ? "Review in the source app" : destination.reply == nil ? "Replies unavailable" : "")
   }
   required init?(coder: NSCoder) { nil }
