@@ -6,24 +6,34 @@ import AppKit
 final class AgentDashboardHosts {
   private let icons = NSCache<NSString, NSImage>()
   private var requested: Set<String> = []
+  private var unreadable: Set<String> = []
+  private let read: @Sendable (String) -> CGImage?
   var changed: (() -> Void)?
 
-  init() { icons.totalCostLimit = 100 * 32 * 32 * 4 }
+  init(read: @escaping @Sendable (String) -> CGImage? = AgentDashboardHosts.raster) {
+    self.read = read
+    icons.totalCostLimit = 100 * 32 * 32 * 4
+  }
 
   func request(_ bundle: String) {
     guard !bundle.isEmpty, requested.insert(bundle).inserted else { return }
-    Task { [weak self] in
+    Task { [weak self, read] in
       let image = await Task.detached(priority: .utility) {
-        autoreleasepool { Self.raster(bundle) }
+        autoreleasepool { read(bundle) }
       }.value
-      guard let self, let image else { return }
+      guard let self else { return }
+      guard let image else {
+        unreadable.insert(bundle)
+        changed?()
+        return
+      }
       let icon = NSImage(cgImage: image, size: NSSize(width: 16, height: 16))
       icons.setObject(icon, forKey: bundle as NSString, cost: image.bytesPerRow * image.height)
       changed?()
     }
   }
 
-  nonisolated private static func raster(_ bundle: String) -> CGImage? {
+  nonisolated static func raster(_ bundle: String) -> CGImage? {
     guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { return nil }
     var rect = NSRect(x: 0, y: 0, width: 32, height: 32)
     guard let source = NSWorkspace.shared.icon(forFile: url.path).cgImage(forProposedRect: &rect, context: nil, hints: nil),
@@ -34,10 +44,13 @@ final class AgentDashboardHosts {
     return context.makeImage()
   }
 
-  func draw(_ bundle: String, fallback: StudyIcon, in rect: NSRect) {
+  /// The app's real icon. Its logo only once that turned out unreadable, so one never flashes before the other.
+  func draw(_ bundle: String, light: Bool = false, fallback: StudyIcon, in rect: NSRect) {
     if let icon = icons.object(forKey: bundle as NSString) {
       icon.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-    } else { fallback.draw(in: rect, color: NotchInk.quiet) }
+    } else if !unreadable.contains(bundle) || CompanyLogo.app(bundle)?.draw(in: rect, light: light) != true {
+      fallback.draw(in: rect, color: NotchInk.quiet)
+    }
   }
 }
 
