@@ -23,6 +23,7 @@ actor HerdrAdapter: AgentAdapter, AgentJumping {
   private var order = 0
   private var out: [AgentReport] = []
   private var closed = false
+  private var replying = false
 
   private struct Agent {
     let process: AgentProcess.ID
@@ -103,9 +104,7 @@ actor HerdrAdapter: AgentAdapter, AgentJumping {
   func show(_ session: AgentSession) async -> AgentShown {
     guard !closed else { return .missing }
     refresh()
-    guard ready, let process = session.process, processes.find(process.pid)?.id == process,
-          let address = panes.first(where: { $0.value.agent?.process == process && $0.value.finished == nil })?.key
-    else { return .missing }
+    guard ready, let address = self.address(of: session) else { return false }
     let window = window
     guard let pid = await Task.detached(operation: { HerdrLink.focus(address, at: window) }).value else { return .missing }
     return await front(pid, false) ? .front : .behind
@@ -483,6 +482,132 @@ enum HerdrMessage: Decodable {
   }
 }
 
+// MARK: Replies
+
+extension HerdrAdapter: AgentReplying {
+  private func address(of session: AgentSession) -> String? {
+    guard let process = session.process, processes.find(process.pid)?.id == process else { return nil }
+    return panes.first { $0.value.agent?.process == process && $0.value.finished == nil }?.key
+  }
+
+  /// What `hc send` does, never with `--force`, on a connection of its own that ends with this call. Hanging up also takes back a send
+  /// that Herdr still holds, so nothing goes in later.
+  ///
+  /// As it starts to type, Herdr types nothing if the agent asks something, or is no longer `idle` when it was. It has no
+  /// such condition for `done`: an agent that went back to work since the look gets the text as its next message.
+  /// Herdr doesn't check again before the Return that follows its paste 0.2 seconds later: a question that opens in between gets that Return.
+  func reply(_ text: String, to session: AgentSession) async -> AgentReply {
+    guard let text = AgentReply.text(text) else { return .refused(.text) }
+    guard !closed else { return .refused(.silent) }
+    guard !replying else { return .refused(.busy) }
+    replying = true
+    defer { replying = false }
+    refresh()
+    guard ready else { return .refused(.silent) }
+    guard session.ended == nil, let process = session.process, let address = self.address(of: session) else { return .refused(.gone) }
+
+    // What Herdr says at this moment, which also shows that it answers before it gets any text.
+    guard let link = HerdrLink(socket, HerdrCall(id: 2, method: "terminal.get", params: .init(terminal: address))),
+          let look = await answer(2, on: link, within: 1), !closed else { return .refused(.silent) }
+    if let no = refusal(look, session, process, address) { return .refused(no) }
+
+    // Nothing waits between that check and the first bytes.
+    let call = HerdrCall(id: 3, method: "terminal.send", params: .init(terminal: address, text: text, only: look.terminal?.status?.state == "idle" ? "idle" : nil))
+    guard await put(call.line, on: link),
+          let said = await answer(3, on: link, within: 10, while: { processes.find(process.pid)?.id == process })
+    else { return .unknown }
+    switch said.error {
+    case nil: return .sent
+    case "blocked": return .refused(.asks)
+    case "status_mismatch": return .refused(.notYourTurn)
+    case "finished", "not_found": return .refused(.gone)
+    default: return .unknown // Herdr can also fail after it typed
+    }
+  }
+
+  /// Why this session can't have a reply now. Nil when it can.
+  private func refusal(_ look: HerdrAnswer, _ session: AgentSession, _ process: AgentProcess.ID, _ address: String) -> AgentReply.Refusal? {
+    if let error = look.error { return error == "not_found" ? .gone : .silent }
+    guard let now = look.terminal else { return .silent }
+    var pane = Pane()
+    (pane.root, pane.front) = (now.pid, now.front?.pid)
+    guard now.address == address, now.live, find(pane)?.id == process else { return .gone }
+    guard now.status?.state != "blocked", !look.helpers.contains("blocked") else { return .asks }
+    guard HerdrMessage.state(now.status?.state, app: now.status?.app, provider: session.provider) == .yourTurn else { return .notYourTurn }
+    // The person answers the turn their row showed, not a later one.
+    guard session.state.value == .yourTurn, session.state.source == source, let since = now.since,
+          since >= Date(timeIntervalSince1970: Double(process.birth) / 1_000_000), since <= session.state.at else { return .moved }
+    // A helper that still works can wake a `done` agent, and Herdr has no "only if done" to notice it.
+    return now.status?.state == "idle" || !look.helpers.contains("working") ? nil : .unsure
+  }
+
+  /// Herdr's answer to one call. Nil when it stays away, hangs up or makes no sense, or when `wanted` ends.
+  private func answer(_ id: Int, on link: HerdrLink, within seconds: Double, while wanted: () -> Bool = { true }) async -> HerdrAnswer? {
+    let end = ContinuousClock.now + .seconds(seconds)
+    while true {
+      var found: HerdrAnswer?
+      let open = link.read { line in
+        guard let answer = try? JSONDecoder().decode(HerdrAnswer.self, from: line) else { return false }
+        if found == nil, answer.id == id || answer.error != nil { found = answer }
+        return true
+      }
+      if let found { return found }
+      guard open == true, !closed, wanted(), .now < end,
+            (try? await Task.sleep(for: .milliseconds(20))) != nil else { return nil }
+    }
+  }
+
+  /// Writes one line, which can be more than the socket holds. A line cut short is no request, so it does nothing.
+  private func put(_ line: [UInt8], on link: HerdrLink) async -> Bool {
+    let end = ContinuousClock.now + .seconds(1)
+    var rest = line[...]
+    while let count = link.write(rest) {
+      rest = rest.dropFirst(count)
+      if rest.isEmpty { return true }
+      guard !closed, .now < end, (try? await Task.sleep(for: .milliseconds(5))) != nil else { return false }
+    }
+    return false
+  }
+}
+
+/// One call with an answer. Only what Orbit asks for or needs from it.
+struct HerdrCall: Encodable {
+  struct Params: Encodable {
+    let terminal: String
+    var text, only: String?
+    private enum CodingKeys: String, CodingKey { case terminal, text, only = "if" }
+  }
+  let jsonrpc = "2.0"
+  let id: Int
+  let method: String
+  let params: Params
+  var line: [UInt8] { Array((try? JSONEncoder().encode(self)) ?? Data()) + [10] }
+}
+
+struct HerdrAnswer: Decodable {
+  let id: Int?
+  let error: String? // its kind, never its message
+  let terminal: HerdrTerminal? // what `terminal.get` found
+  let helpers: Set<String> // the states of the agent's helpers
+
+  private enum Key: String, CodingKey { case id, error, data, kind, result, records }
+  init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: Key.self)
+    id = try c.decodeIfPresent(Int.self, forKey: .id)
+    if c.contains(.error) {
+      let data = try? c.nestedContainer(keyedBy: Key.self, forKey: .error).nestedContainer(keyedBy: Key.self, forKey: .data)
+      error = (try? data?.decode(String.self, forKey: .kind)) ?? "?"
+      terminal = nil
+      helpers = []
+      return
+    }
+    error = nil
+    terminal = try? c.decode(HerdrTerminal.self, forKey: .result)
+    let records = try c.nestedContainer(keyedBy: Key.self, forKey: .result).decodeIfPresent([String: HerdrStatus].self, forKey: .records)
+    helpers = Set((records ?? [:]).values.map { $0.state })
+  }
+}
+
 // MARK: Socket
 
 /// One connection. Nothing here waits, except `wait` and `focus` with their own limits.
@@ -495,11 +620,15 @@ final class HerdrLink {
 
   /// Never starts Herdr: with nobody listening, connecting just fails.
   convenience init?(_ path: String) {
+    self.init(path, first: #"{"jsonrpc":"2.0","id":\#(Self.subscribe),"method":"events.subscribe","params":{}}"# + "\n")
+  }
+
+  convenience init?(_ path: String, _ call: HerdrCall) { self.init(path, first: String(decoding: call.line, as: UTF8.self)) }
+
+  private convenience init?(_ path: String, first: String) {
     guard let fd = Self.connect(path) else { return nil }
     self.init(fd)
-    let hello = #"{"jsonrpc":"2.0","id":1,"method":"hello","params":{"generation":1}}"#
-    let events = #"{"jsonrpc":"2.0","id":\#(Self.subscribe),"method":"events.subscribe","params":{}}"#
-    guard Self.write(fd, hello + "\n" + events + "\n") else { return nil }
+    guard Self.write(fd, #"{"jsonrpc":"2.0","id":1,"method":"hello","params":{"generation":1}}"# + "\n" + first) else { return nil }
   }
 
   private init(_ fd: Int32) { self.fd = fd }
@@ -533,6 +662,12 @@ final class HerdrLink {
   private static func write(_ fd: Int32, _ text: String) -> Bool {
     let bytes = Array(text.utf8)
     return Darwin.write(fd, bytes, bytes.count) == bytes.count
+  }
+
+  /// How much went out: 0 when there's no room now, nil when the connection is over.
+  func write(_ bytes: ArraySlice<UInt8>) -> Int? {
+    let count = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+    return count >= 0 ? count : errno == EAGAIN || errno == EINTR ? 0 : nil
   }
 
   func wait(_ milliseconds: Int32) -> Bool {
