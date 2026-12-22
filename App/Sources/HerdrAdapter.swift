@@ -4,7 +4,7 @@ import Darwin
 /// Which agents run in Herdr, from the socket of its core (`hc`, protocol generation 1, `events.subscribe`).
 /// No timer and no thread: events wait in the socket until Orbit asks, on a wake it already has.
 /// Herdr's messages also carry titles, messages and arguments. Those are never decoded into a value or kept.
-actor HerdrAdapter: AgentAdapter {
+actor HerdrAdapter: AgentAdapter, AgentJumping {
   nonisolated let source = AgentSource.herdr
   private let socket, window: String
   private let projects: @Sendable () -> Bool
@@ -83,6 +83,13 @@ actor HerdrAdapter: AgentAdapter {
     let shown = await Task.detached { HerdrLink.focus(address, at: window) }.value
     if shown { await raise() }
     return shown
+  }
+
+  func bringForward() async -> Bool {
+    let window = window
+    guard await Task.detached(operation: { HerdrLink.answers(window) }).value else { return false }
+    await raise()
+    return true
   }
 
   @MainActor static func raiseHerdr() {
@@ -470,6 +477,13 @@ final class HerdrLink {
       searched = buffer.count
       if buffer.count > Self.limit { return nil }
     }
+    return true
+  }
+
+  /// Whether a Herdr window listens there.
+  static func answers(_ path: String) -> Bool {
+    guard let fd = connect(path) else { return false }
+    Darwin.close(fd)
     return true
   }
 
