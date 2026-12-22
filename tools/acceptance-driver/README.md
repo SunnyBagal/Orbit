@@ -86,9 +86,10 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
 - **Spaces:** A021 puts the TextEdit scratch window into full screen and back. Its
   second-Space part needs a second desktop Space (Mission Control) and the "Move left/right a
   space" shortcuts (⌃← / ⌃→) on; without them A021 reports `skipped`.
-- **Screen Recording:** A026 measures contrast from Orbit's rendered pixels, which needs
-  Screen Recording for the terminal app (System Settings → Privacy & Security → Screen &
-  System Audio Recording). Without it A026 reports `skipped`; the driver never asks for it.
+- **Screen Recording:** A026 measures contrast, and A027 tells a placeholder from a thumbnail,
+  from Orbit's rendered pixels. That needs Screen Recording for the terminal app (System
+  Settings → Privacy & Security → Screen & System Audio Recording). Without it A026 reports
+  `skipped` and A027 fails; the driver never asks for it.
 - **Capture running:** A023 and A024 report `skipped` while capture is paused in Orbit's
   menu. A023 also needs Orbit's default ignore lists: if you removed every default ignored
   type or app, that part reports `skipped`; with "Ignore all apps except those listed" on,
@@ -159,10 +160,18 @@ Results record shape only: counts, timings, booleans and fixed phrases written b
   way), a check mark on a status-menu item, and the value of those mapped controls only, as a
   bool or a number. List entries in Settings (your ignored apps, types and rules) are never
   read.
-- **Orbit's pixels (A026):** two panel windows are captured into memory, turned into
-  luminance numbers at once and dropped. No image is written, encoded or kept.
-- **Orbit's windows:** frames from the window server tell the panels, the search pill (hover
-  or keyboard mode), the preview and any new window (A020's hint) apart.
+- **Orbit's pixels (A026, A027):** the panel windows are captured into memory, turned into
+  luminance and average-colour numbers at once and dropped. No image is written, encoded or kept.
+- **Orbit's windows:** frames and levels from the window server tell the panels, a Workspace
+  section, the preview and A020's hint apart. The search field's role gives the mode: a text
+  field in keyboard mode, a static text in hover mode.
+
+## Before every click
+
+`Session.point(for:in:)` finds the item's row or tile from the store's order and the frame
+Accessibility gives it (`ClassicLayout.swift` is the fallback). `confirm(_:)` then hit-tests the
+point and clicks only if the row or tile there has the item's place in the list **and** its own
+⌘1–⌘9 badge. Otherwise the trial fails with "did not click: …" and nothing is sent.
 
 `Tests/DriverCoreTests/PrivacyTests.swift` checks these rules in the driver's source, and
 `AcceptanceTests/Tests/AcceptanceChecksTests/CheckSourceRulesTests.swift` checks that the checks
@@ -220,7 +229,7 @@ never counts as passing.
 | A023 | Concealed, transient and auto-generated copies, one with a default ignored type and one whose source is a default ignored app (4.6 KB each, so a stored copy would leave a blob): each must leave no item row, search-index entry or blob file. A normal copy after each must be stored once. |
 | A024 | The status menu offers Settings, Pause (until resumed / 15 min / 1 h), Ignore Next Copy, Clear History, Clear All and Quit. Each pause shows the paused mark (clear of open panels), skips a copy, and Resume restores capture. Ignore Next Copy is checked and skips exactly one copy. Both Clears ask for confirmation; Esc cancels and nothing is removed. Settings opens its window. Quit exits Orbit, and a pause survives the relaunch. |
 | A025 | Changes the six harmless settings through the Settings window, checks they're saved, relaunches Orbit, checks each held (saved, shown in the window, and the synthetic type and rule still skip copies) and that no other setting moved, then puts everything back. Reports `skipped` for the settings it won't change. |
-| A026 | 3× open the panels with two synthetic rows on top: black text (the darkest pixels of the second row) against each panel's background (2nd-percentile luminance of a strip, grain included) must reach 4.5:1. Needs Screen Recording. |
+| A026 | 3× open the panels with two synthetic rows on top: the second row's text (the light end of its title for light text on a dark panel, the dark end otherwise) against the closest part of each panel's background must reach 4.5:1. Needs Screen Recording. |
 | A027 | 3× a no-match query empties both lists and shows an empty-state label in each; Esc brings the rows back. 3× a new large image's tile shows the placeholder, then its thumbnail, which stays. If every thumbnail was ready at the first look, that part reports `skipped`. |
 | A028 | Reports `skipped`: counting Orbit's live rows and tiles needs an in-process hook, which a Release build doesn't have. The in-process probe `App/Tests/EmptyStatesAndLeaksAppProbe.swift` covers it. |
 
