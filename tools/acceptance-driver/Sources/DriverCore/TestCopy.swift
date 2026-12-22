@@ -1,3 +1,4 @@
+import AcceptanceChecks
 import AppKit
 import Darwin
 
@@ -80,6 +81,18 @@ public enum TestCopy {
     return nil
   }
 
+  /// Why the app at the copy's place may not be opened, or nil. Read from disk just before: the bundle could
+  /// have been swapped while the copy was quit.
+  static func openRefusal(place: Place, in system: System) -> String? {
+    if let reason = crowded(facts(of: 0, in: system)) { return reason }
+    let info = place.app + "/Contents/Info.plist"
+    guard [place.app, info, place.executable].allSatisfy({ realPath($0) == $0 }),
+          let data = FileManager.default.contents(atPath: info),
+          let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+          plist["CFBundleIdentifier"] as? String == bundleID else { return "refused: the app in the test copy's place is not the test copy" }
+    return nil
+  }
+
   /// Why the copy could take in a real clip, or nil when its saved settings let in only the driver's.
   public static func settingsRefusal(_ settings: [String: Any]?) -> String? {
     guard let settings, settings["ignoreAllAppsExceptListed"] as? Bool == true, settings["ignoredApps"] as? [String] == [clipSource] else {
@@ -92,6 +105,21 @@ public enum TestCopy {
   public static let notCovered = [
     "A001": "half of it is TextEdit's own copy, which can't name the driver as its source, so the test copy ignores it",
   ]
+
+  /// Proof that a process was the test copy, needed to open its store or make an `Outbox`. Only `confirm` gives one.
+  public struct Confirmed {
+    public let pid: pid_t
+    public let place: Place
+    fileprivate init(pid: pid_t, place: Place) { (self.pid, self.place) = (pid, place) }
+  }
+
+  /// The run's start: throws unless `pid` is the test copy, alone.
+  public static func confirm(_ pid: pid_t, place: Place) throws -> Confirmed { try confirm(pid, place: place, in: .live) }
+
+  static func confirm(_ pid: pid_t, place: Place, in system: System) throws -> Confirmed {
+    if let reason = refusal(facts(of: pid, in: system), place: place) { throw HarnessError(reason) }
+    return Confirmed(pid: pid, place: place)
+  }
 
   // MARK: Reading the facts
 
