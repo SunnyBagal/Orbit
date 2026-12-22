@@ -4,7 +4,7 @@
 # Walks the owner through every check that only the owner can run on a signed Release build:
 #   1. build       - Build & install signed Release /Applications/Orbit.app (Step 0)
 #   2. preflight   - Read-only preflight check (scripts/preflight-check.sh)
-#   3. signposts   - xctrace os_signpost recording + scripts/signpost-report.sh (B04, B05, B08; optional B06/B07)
+#   3. signposts   - xctrace os_signpost recording + scripts/signpost-report.sh (B04 to B08)
 #   4. paste       - Live paste trials via scripts/paste-trials.sh (B08 50/50 pastes + issue 30)
 #   5. b09         - Copy-to-visible latency on a disposable store via scripts/copy-latency.sh (B09)
 #   6. b11         - Pointer-moving CPU and active vs idle wakeups via scripts/cpu-wakeups.sh (B11)
@@ -19,7 +19,7 @@
 #
 # Usage:
 #   scripts/owner-session.sh --dry-run [--only STEPS] [--skip-build] [--allow-battery]
-#   scripts/owner-session.sh [--only STEPS] [--skip-build] [--allow-battery]
+#   scripts/owner-session.sh [--only STEPS] [--skip-build --build-sha SHA] [--allow-battery]
 #
 # Agents MUST run --dry-run only and MUST NOT execute against /Applications/Orbit.app or the real clipboard.
 
@@ -33,6 +33,7 @@ DRY_RUN=0
 SKIP_BUILD=0
 ALLOW_BATTERY=0
 ONLY_STEPS=""
+BUILD_SHA=""
 
 ALL_STEPS=(build preflight signposts paste b09 b11 delete-quit)
 
@@ -48,6 +49,8 @@ Options:
   --only STEPS      Comma-separated subset of steps to run or preview.
                     Valid steps: build, preflight, signposts, paste, b09, b11, delete-quit
   --skip-build      Skip step 1 (build) if signed /Applications/Orbit.app is already installed.
+  --build-sha SHA   Commit the installed app was built from. The signposts step needs it unless
+                    this session's build step installed the app: the app itself doesn't carry it.
   --allow-battery   Pass --allow-battery to scripts/cpu-wakeups.sh (recorded; battery runs
                     never produce a passing official gate verdict).
   -h, --help        Show this help and exit.
@@ -86,6 +89,14 @@ while [[ $# -gt 0 ]]; do
     --allow-battery)
       ALLOW_BATTERY=1
       shift
+      ;;
+    --build-sha)
+      BUILD_SHA="${2:-}"
+      if [[ ! "$BUILD_SHA" =~ ^[0-9a-f]{7,40}$ ]]; then
+        echo "owner-session: --build-sha requires a commit SHA (7 to 40 hex digits)" >&2
+        exit 2
+      fi
+      shift 2
       ;;
     --only)
       if [[ $# -lt 2 || -z "${2:-}" ]]; then
@@ -151,6 +162,13 @@ fi
 
 cd "$ROOT"
 
+if [[ -n "$BUILD_SHA" ]]; then
+  BUILD_SHA="$(git rev-parse --verify --quiet --short "$BUILD_SHA^{commit}")" || {
+    echo "owner-session: --build-sha is not a commit in this repository" >&2
+    exit 2
+  }
+fi
+
 GIT_SHA="$(git rev-parse --short HEAD 2>/dev/null || printf 'unknown')"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 RESULTS_REL="bench/results/owner-session-${GIT_SHA}-${STAMP}"
@@ -204,7 +222,7 @@ step_flips() {
   case "$1" in
     build)       printf 'none (prerequisite for all installed-app A*/B*/D* checks)' ;;
     preflight)   printf 'none (verifies signing, AC power, permissions/metadata)' ;;
-    signposts)   printf 'B04, B05, B08 (+ B06, B07 if exercised in trace; pair B08 with paste)' ;;
+    signposts)   printf 'B04, B05, B06, B07, B08 (pair B08 with paste)' ;;
     paste)       printf 'B08 (50/50 pastes, paired with signposts PastePosted p95 <= 30 ms; issue 30)' ;;
     b09)         printf 'B09 (copy-to-visible <= 1.0 s while HIDIdleTime < 60 s)' ;;
     b11)         printf 'B11 (pointer-moving/still CPU and active/idle wakeups on AC)' ;;
@@ -216,7 +234,7 @@ step_title() {
   case "$1" in
     build)       printf 'Step 1 [build]: Build and install from HEAD without local signing settings. Use --skip-build for the installed signed app.' ;;
     preflight)   printf 'Step 2 [preflight]: Read-only preflight check' ;;
-    signposts)   printf 'Step 3 [signposts]: Signpost latency trace (B04, B05, B08; optional B06, B07)' ;;
+    signposts)   printf 'Step 3 [signposts]: Signpost latency trace (B04 to B08)' ;;
     paste)       printf 'Step 4 [paste]: Live paste trials (B08 50/50 pastes + issue 30)' ;;
     b09)         printf 'Step 5 [b09]: Copy-to-visible latency on disposable store (B09)' ;;
     b11)         printf 'Step 6 [b11]: Pointer-moving CPU & active/idle wakeups (B11)' ;;
@@ -235,6 +253,16 @@ no_orbit() {
 }
 can_install() {
   no_orbit && [[ ! -e /Applications/Orbit.app && ! -L /Applications/Orbit.app ]]
+}
+# The one running Orbit from /Applications, or nothing.
+installed_pid() {
+  local pids
+  pids="$(/usr/bin/pgrep -f '^/Applications/Orbit\.app/Contents/MacOS/Orbit( |$)')" || return 1
+  [[ "$pids" =~ ^[0-9]+$ ]] && printf '%s' "$pids"
+}
+# Only the code hash: the rest of codesign's output names the signing identity.
+installed_code_hash() {
+  /usr/bin/codesign -dvvv /Applications/Orbit.app 2>&1 | sed -n 's/^CDHash=\([0-9a-f]*\)$/\1/p'
 }
 bench_running() {
   [[ -n "$BENCH_PID" ]] && jobs -pr | grep -Fxq "$BENCH_PID"
@@ -269,7 +297,8 @@ print_banner() {
 ========================================================================
 Orbit Owner Release-Readiness Session — $mode
 ========================================================================
-Commit SHA:      $GIT_SHA
+Commit SHA:      $GIT_SHA (this checkout)
+Installed build: ${BUILD_SHA:-not given; the build step or --build-sha names it}
 Selected steps:  ${SELECTED_STEPS[*]}
 Session root:    $WORK/
 Summary output:  $RESULTS_DIR/
@@ -369,6 +398,7 @@ EOF
       && open /Applications/Orbit.app); then
     echo "Installed signed /Applications/Orbit.app (raw build log: $RAW_REL/xcodebuild-release.log)."
     read -r -p "Confirm Accessibility/Input Monitoring/Automation permissions, then press Enter..." _ || true
+    BUILD_SHA="$GIT_SHA"
     set_status build "PASS"
   else
     echo "FAIL: install requires a vacant path, closed Orbit and a successful signed build. Inspect local log: $RAW_REL/xcodebuild-release.log" >&2
@@ -406,12 +436,16 @@ EOF
 step_signposts() {
   print_step_header signposts
   cat <<EOF
-Workload against a scratch TextEdit document (synthetic copies only; docs/owner-runbook.md Step 2 & T90-budgets.md):
-  - B04 (HotkeyPanelsVisible, p95 <= 50 ms): 100 hotkey opens from CLOSED state + Esc.
-  - B05 (HoverPanelsVisible, outcome=visible, p95 <= 50 ms): hover opens on notch.
-  - B08 (PastePosted, outcome=posted, p95 <= 30 ms): 50 pastes (Return / click / context menu).
-  - Optional in same trace: search queries (B07 SearchResultsShown, p95 <= 50 ms; requires 100k store)
-    and image-panel opens (B06 VisibleThumbnails, p95 <= 100 ms).
+First launch the installed app on a seeded 100,000-row store (docs/owner-runbook.md Step 2). B07 needs those rows.
+
+Workload against a scratch TextEdit document (synthetic copies only), at least 100 of each (SPEC.md, "Budgets and measurement method"):
+  - B04 (HotkeyPanelsVisible, p95 <= 50 ms): hotkey opens from CLOSED state, then Esc.
+  - B05 (HoverPanelsVisible, outcome=visible, p95 <= 50 ms): hover opens on the notch, after one hotkey open.
+    A hover that brings back a Workspace section isn't timed, so open Clipboard with the hotkey first.
+  - B06 (VisibleThumbnails, p95 <= 100 ms): opens with images in view, left open until they fill.
+  - B07 (SearchResultsShown, outcome=shown, p95 <= 50 ms): keystrokes in the search field.
+  - B08 (PastePosted, outcome=posted, p95 <= 30 ms): pastes (Return / click / context menu).
+  PASS needs all five: an empty, short or slow interval, a smaller store or an unnamed build is a FAIL.
   - Press Ctrl-C in this terminal when done recording to stop xctrace and generate the table.
 
 Commands:
@@ -420,7 +454,7 @@ Commands:
   xcrun xctrace export --input "$RAW_REL/orbit-signposts.trace" \\
     --xpath '/trace-toc/run[@number="1"]/data/table[@schema="os-signpost"]' \\
     --output "$RAW_REL/orbit-signposts.xml"
-  scripts/signpost-report.sh "$RAW_REL/orbit-signposts.xml" | tee "$RESULTS_REL/signpost-report.md"
+  scripts/signpost-report.sh "$RAW_REL/orbit-signposts.xml" --build-sha SHA --code-hash CDHASH --store-rows ROWS | tee "$RESULTS_REL/signpost-report.md"
 EOF
 
   if [[ "$DRY_RUN" -eq 1 ]]; then
@@ -432,6 +466,24 @@ EOF
   prompt_step signposts || rc=$?
   if [[ "$rc" -eq 1 ]]; then set_status signposts "SKIPPED"; return 0; fi
   if [[ "$rc" -eq 2 ]]; then set_status signposts "SKIPPED"; return 99; fi
+
+  # Find out before the workload, not after it, that the trace couldn't pass.
+  local pid rows code_hash
+  if [[ -z "$BUILD_SHA" ]]; then
+    echo "FAIL: name the installed build with --build-sha SHA." >&2
+    set_status signposts "FAIL"
+    return 0
+  fi
+  if ! pid="$(installed_pid)" || ! rows="$(scripts/signpost-report.sh --count-rows-of "$pid")" \
+      || ! code_hash="$(installed_code_hash)" || [[ -z "$code_hash" ]]; then
+    echo "FAIL: need one running, signed /Applications/Orbit.app and its store." >&2
+    set_status signposts "FAIL"
+    return 0
+  fi
+  echo "Installed build $BUILD_SHA, $rows rows in its store."
+  if [[ "$rows" -lt 100000 ]]; then
+    echo "This store is too small for B07, so this trace can't pass. Press Ctrl-C to stop the session, or record it for the table only."
+  fi
 
   echo "Recording os_signpost attached to Orbit. Perform the workload now, then press Ctrl-C to stop..."
   local path
@@ -448,6 +500,12 @@ EOF
     --output "$RAW_DIR/orbit-signposts.trace" || true
   trap - INT
 
+  if [[ "$(installed_pid)" != "$pid" || "$(installed_code_hash)" != "$code_hash" ]]; then
+    echo "FAIL: Orbit quit, relaunched or was replaced while recording." >&2
+    set_status signposts "FAIL"
+    return 0
+  fi
+
   if [[ ! -e "$RAW_DIR/orbit-signposts.trace" ]]; then
     echo "FAIL: trace bundle not found at $RAW_REL/orbit-signposts.trace" >&2
     set_status signposts "FAIL"
@@ -457,11 +515,12 @@ EOF
   if xcrun xctrace export --input "$RAW_DIR/orbit-signposts.trace" \
        --xpath '/trace-toc/run[@number="1"]/data/table[@schema="os-signpost"]' \
        --output "$RAW_DIR/orbit-signposts.xml" \
-    && scripts/signpost-report.sh "$RAW_DIR/orbit-signposts.xml" | tee "$RESULTS_DIR/signpost-report.md"; then
+    && scripts/signpost-report.sh "$RAW_DIR/orbit-signposts.xml" --build-sha "$BUILD_SHA" --code-hash "$code_hash" \
+         --store-rows "$rows" | tee "$RESULTS_DIR/signpost-report.md"; then
     echo "Saved shape-only Markdown report to $RESULTS_REL/signpost-report.md (raw trace kept local in $RAW_REL/)."
     set_status signposts "PASS"
   else
-    echo "FAIL: xctrace export or signpost-report.sh failed." >&2
+    echo "FAIL: the export failed, or the verdict in $RESULTS_REL/signpost-report.md is FAIL." >&2
     set_status signposts "FAIL"
   fi
 }
@@ -721,6 +780,7 @@ render_summary() {
 
 ========================================================================
 Owner Session Summary (SHA: $GIT_SHA)
+Installed build: ${BUILD_SHA:-not given}
 ========================================================================
 Summary dir: $RESULTS_REL/
 Raw dir:     $RAW_REL/
@@ -736,13 +796,15 @@ EOF
   done
   cat <<EOF
 
+B08 passes only when both signposts and paste say PASS for the same installed build.
+
 Remaining owner checks outside this short session (see docs/owner-runbook.md):
   - tools/acceptance-driver/run.sh --owner-run                            -> A001-A028
     (A020 on its own: add --only A020 --accessibility-denied)
   - scripts/mem-gate.sh --mode full (after owner issue 124 edit)          -> B01
   - scripts/churn-leaks.sh --owner-run                                    -> B02, B12
   - scripts/burst-footprint.sh --owner-run                                -> B03
-  - scripts/scale-footprint.sh --owner-run                                -> B10
+  - scripts/scale-footprint.sh --owner-run, and B04/B07 at both sizes     -> B10
   - scripts/retention-check.sh --owner-run                                -> B13
   - Installed-app drag/drop-to-notch manual checks                        -> D001-D004
 
