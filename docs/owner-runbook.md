@@ -23,19 +23,22 @@ Build products and evidence stay under `~/Projects/orbit-work/builds/<task>/`. T
 
 ## Guided One-Sitting Session (`scripts/owner-session.sh`)
 
-To run the remaining owner-only release-readiness checks in one guided sitting (signed Release build & install, preflight, `B04`/`B05`/`B08` signposts, live paste trials, `B09` copy latency, pointer-moving `B11` CPU/wakeups, and Step 5 deletion/quit checks), use [`scripts/owner-session.sh`](../scripts/owner-session.sh):
+To run the remaining owner-only release-readiness checks in one guided sitting (signed Release build & install, preflight, `B04`–`B08` signposts, live paste trials, `B09` copy latency, pointer-moving `B11` CPU/wakeups, and Step 5 deletion/quit checks), use [`scripts/owner-session.sh`](../scripts/owner-session.sh):
 
 ```sh
 # Preview every step, exact commands, output paths, and features.json IDs without running anything:
 scripts/owner-session.sh --dry-run
 
-# Run the guided interactive session (prompts before each step; supports --only, --skip-build, --allow-battery):
+# Run the guided interactive session (prompts before each step; supports --only, --skip-build, --build-sha, --allow-battery):
 scripts/owner-session.sh
+
+# With an app that is already installed, name the commit it was built from:
+scripts/owner-session.sh --skip-build --build-sha SHA
 ```
 
 - **Live sessions** require an interactive terminal. The session asks before each step and passes `--owner-run` to the live tools for you. Use `scripts/owner-session.sh --skip-build` for an existing signed installation. The build step uses a clean archive of HEAD, so it excludes untracked signing settings. It requires Orbit to be closed and the install path to be vacant.
 - **Session files** live outside the checkout. The script prints the session root under `~/Projects/orbit-work/builds/owner-session-<unique>/`. Inside it, review summaries in `bench/results/owner-session-<sha>-<timestamp>/`. Keep traces, XML and build logs in `bench/results/raw/owner-session-<sha>-<timestamp>/` private.
-- **End-of-session summary:** prints pass/fail/skip status per step and lists which `features.json` IDs (`B04`, `B05`, `B08`, `B09`, `B11`, plus optional `B06`/`B07`) each passing result can flip. Full acceptance (`A001`–`A028`), `B01` (`scripts/mem-gate.sh --mode full`), `B02`/`B12`, `B03`, `B10`, `B13`, and `D001`–`D004` remain in Steps 1, 3B–3D, 3G–3H, and 4 below.
+- **End-of-session summary:** prints pass/fail/skip status per step and lists which `features.json` IDs (`B04`–`B09`, `B11`) each passing result can flip. `B08` needs both the signposts and the paste step to pass on the same installed build. Full acceptance (`A001`–`A028`), `B01` (`scripts/mem-gate.sh --mode full`), `B02`/`B12`, `B03`, `B10`, `B13`, and `D001`–`D004` remain in Steps 1, 3B–3D, 3G–3H, and 4 below.
 
 ---
 
@@ -108,6 +111,11 @@ Supported options (from `tools/acceptance-driver/Sources/DriverCore/Options.swif
 | `--plain-text-default` | off | Pass if Orbit's "paste as plain text by default" is enabled. |
 | `--accessibility-denied` | off | Separate `A020` run; see below. |
 
+### Before the hover checks (`A009`–`A012`, `A021`)
+Stop or unfeature any running watch or agent session in Workspace. While one is featured, a hover on the notch shows its page and not Clipboard, and these checks fail. The driver opens Clipboard once by itself before hovering. A Workspace section that opens where nothing should counts as a failure.
+
+If a click trial fails with "did not click: …", the driver didn't find its own clip under the pointer and sent nothing. Leave the Mac alone and run that ID again.
+
 ### Hardware & environment conditions that produce `skipped`
 `skipped` never counts as `pass`. Expect `skipped` when:
 - **No notch screen:** `A009` and `A012` skip.
@@ -123,7 +131,7 @@ Supported options (from `tools/acceptance-driver/Sources/DriverCore/Options.swif
 - **Excluded by `--only`:** reports `skipped`.
 
 ### Slice 3 prerequisites and what it changes
-- **Screen Recording** for the terminal app (System Settings → Privacy & Security → Screen & System Audio Recording), for `A026`'s pixel contrast. The driver never asks for it.
+- **Screen Recording** for the terminal app (System Settings → Privacy & Security → Screen & System Audio Recording), for `A026`'s pixel contrast and `A027`'s placeholders. The driver never asks for it.
 - Capture running (not paused) and "Clear all history when quitting" off.
 - `A025` changes, through Orbit's Settings window: "Paste as plain text by default", both "Open on hover" toggles, the hover dwell (by 10 ms), one synthetic ignored pasteboard type and one synthetic regex rule. It then quits Orbit, writes back exactly what was saved, and relaunches it. The console prints one `A025 setting restored: …` or `A025 setting NOT restored: …` line per setting, with what to set back by hand.
 - `A024` pauses and resumes capture, arms Ignore Next Copy, opens Settings and quits Orbit. It opens both Clear confirmations only to press Esc (Cancel); it never accepts a Clear.
@@ -150,28 +158,32 @@ Source: `tools/acceptance-driver/README.md` (PR 149).
 
 Sources: `scripts/signpost-report.sh`, `scripts/signpost_report.py`, `bench/budgets.json`.
 
-With the signed Release `/Applications/Orbit.app` running (and Accessibility re-enabled after `A020`):
+The report ends in `Verdict: PASS` and exits `0` only when `B04`–`B08` each have at least 100 finished samples (`SPEC.md`, "Budgets and measurement method") and a p95 within budget, the store held at least 100,000 rows (`B07`), and the installed build is named. An empty, short or slow interval is a `FAIL` that says which. `scripts/owner-session.sh --only signposts --skip-build --build-sha SHA` runs steps 1, 3 and 4 for you and counts the rows itself.
+
+With Accessibility re-enabled after `A020`, quit Orbit and launch the signed Release app on a synthetic 100,000-row store. Use the Step 3 setup and the commands in 3C, with `--scale 100000` added to `scripts/bench-seed.sh`.
 
 1. Start recording in a terminal:
    ```sh
    xcrun xctrace record --instrument os_signpost --attach Orbit --output orbit-signposts.trace
    ```
-2. Perform the workload against a scratch TextEdit document:
+2. Perform the workload against a scratch TextEdit document. Do a few more than 100 of each: an interval that never finishes counts as a slow one.
    - **100 hotkey opens** (B04, `HotkeyPanelsVisible`, p95 ≤ 50 ms): press Orbit's hotkey from a **closed** state, wait for both panels to appear, press `Esc` to close, repeat ×100. *(Repeat hotkey presses while already open do not emit `HotkeyPanelsVisible`.)*
-   - **50 pastes** (B08, `PastePosted`, `outcome=posted`, p95 ≤ 30 ms): open Orbit and commit a paste (Return, click, or context-menu Paste) into the scratch document, repeat ×50.
-   - **Hover opens, search queries, and thumbnails** (do the hotkey opens first, so hovering opens Clipboard; B05–B07, all reported by `scripts/signpost-report.sh` on `main`): perform **hover opens** (`HoverPanelsVisible`, `outcome=visible`, B05 p95 ≤ 50 ms), **search queries** (`SearchResultsShown`, `outcome=shown`, B07 p95 ≤ 50 ms), and image-panel opens with thumbnails loaded (`VisibleThumbnails`, B06 p95 ≤ 100 ms).
+   - **100 pastes** (B08, `PastePosted`, `outcome=posted`, p95 ≤ 30 ms): open Orbit and commit a paste (Return, click, or context-menu Paste) into the scratch document, repeat ×100. The 50/50 correct pastes come from Step 3A.
+   - **100 Clipboard hover opens** (B05, `HoverPanelsVisible`, `outcome=visible`, p95 ≤ 50 ms): open Clipboard with the hotkey once first, then rest on the notch, leave, repeat ×100. A hover that brings back another section, or a featured watch, isn't timed.
+   - **100 opens with images in view** (B06, `VisibleThumbnails`, p95 ≤ 100 ms): the opens above count if you leave the panels up until the thumbnails fill.
+   - **100 search keystrokes** (B07, `SearchResultsShown`, `outcome=shown`, p95 ≤ 50 ms): type in the search field and let each result show.
 3. Press **`Ctrl-C`** in the terminal to stop and save `orbit-signposts.trace`.
 4. Export the `os-signpost` table and summarize it:
    ```sh
    xcrun xctrace export --input orbit-signposts.trace \
      --xpath '/trace-toc/run[@number="1"]/data/table[@schema="os-signpost"]' \
      --output orbit-signposts.xml
-   scripts/signpost-report.sh orbit-signposts.xml
+   scripts/signpost-report.sh orbit-signposts.xml --build-sha SHA --store-rows 100000
    ```
 5. Delete or keep `orbit-signposts.trace` and `orbit-signposts.xml` strictly local — never commit or upload them.
 
 ### What to paste back
-- The Markdown table printed by `scripts/signpost-report.sh` (interval, outcome, count, p50/p95/max ms, incomplete count, p95 budget status), plus the installed build SHA and power source.
+- Everything `scripts/signpost-report.sh` prints (the table, the verdict, the installed build, the rows and the counts), plus the power source.
 
 ---
 
@@ -238,7 +250,7 @@ Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, issue 124, PR 130.
 
    The script runs 25 hotkey cycles followed by 25 hover cycles, scrolls both panels in each cycle, and samples footprint 90 seconds after the final close. It then records only the process-wide leak count and byte total. If the B1 median is pending, omit `--b1-median-mib "$B1_MEDIAN_MIB"` to collect the absolute comparison. A nonzero leak count requires local attribution to app code before B12 can be judged.
    - **Dec 16 memory changes (PRs 301, 316):** Panels now pack displayed rows into a contiguous `CompactRowBuffer` with lazy `PinSlotBadge`s and purge idle view pools and SQLite page cache after 60 s closed. On macOS 27, `xzone_malloc` can keep freed empty slabs resident (~33 MiB settled even when 0 Orbit panel views remain live), so record both the settled footprint and the `leaks` totals in your report.
-4. Share the summary JSON and the installed build SHA. Use a new synthetic store and a fresh launch for each repeat.
+4. Share the summary JSON and the installed build SHA. Exit status `0` means `B02` and `B12` are both `within`; `1` means over budget, no B1 median, or leaks still to attribute; `2` means the trial could not complete. The leaks are counted after this churn, in the same process: a `leaks` run on a fresh or bench-toggled app is not B12. Use a new synthetic store and a fresh launch for each repeat.
 
 ### 3D. Storage retention (`scripts/retention-check.sh`, issue 116)
 
@@ -254,7 +266,7 @@ Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, issue 124, PR 130.
 
 `scripts/mem-gate.sh` measures pointer-still idle CPU/wakeups only. Run `scripts/cpu-wakeups.sh` to verify all four B11 limits from `bench/budgets.json` (pointer-moving CPU ≤ 1.0%, pointer-still CPU ≤ 0.3%, active wakeups ≤ 2.5/s while `HIDIdleTime < 60 s`, and idle wakeups ≤ 0.6/s after `HIDIdleTime >= 60 s`; DD-26):
 
-1. With the signed Release `/Applications/Orbit.app` running on AC power, both panels closed, Open on Hover enabled, and terminal Accessibility granted, leave the keyboard and pointer alone (~21 min for both 10-minute phases plus the 62 s HID idle wait).
+1. With the signed Release `/Applications/Orbit.app` opened the ordinary way (the script refuses a launch with `-OrbitBench…` or `-OrbitStoreDirectory`, which skips Workspace discovery and capture) on AC power, both panels closed, Open on Hover enabled, and terminal Accessibility granted, leave the keyboard and pointer alone (~21 min for both 10-minute phases plus the 62 s HID idle wait).
 2. Run from the repository root:
    ```sh
    scripts/cpu-wakeups.sh --owner-run > "$results/orbit-b11.json"
@@ -289,7 +301,8 @@ Compares Orbit's idle `phys_footprint` at 1,000 rows vs 100,000 rows against `B1
    The script verifies signed `/Applications/Orbit.app`, seeds fresh disposable 1,000-row and 100,000-row stores via `scripts/bench-seed.sh`, launches `/Applications/Orbit.app/Contents/MacOS/Orbit` with `-OrbitBenchHooks YES -OrbitStoreDirectory` in interleaved A/B order, samples `footprint`, cleans up the scratch stores, and checks both the median delta (≤ 2.0 MiB) and the 10% single-run ceiling (≤ 2.2 MiB).
    - Optional flags: `--runs N` (default `5`; fewer than `5` reports `status: "incomplete"`), `--idle-seconds S` (default `120`; shorter reports `"incomplete"`), `--allow-battery` (recorded; never produces a passing gate verdict).
    - **Dec 16–17 scale improvements:** PR 301 added fast-path pin/FTS search for `B07` at 100,000 rows, and Library at scale (indexed category/app queries, in-place cell reuse, warm-open prefetch, batched delete/export) keeps warm Library opens and scope switches responsive on 100k-row stores.
-3. **What to paste back (on issue 94):** the shape-only JSON in `$results/orbit-b10.json` and the installed build SHA. Exit status `0` means `B10.status == "within"`; `1` means over budget or incomplete; `2` means the trial could not complete.
+3. Pair it with the latencies: on the same installed build, record Step 2 once on a 1,000-row store (`scripts/signpost-report.sh orbit-signposts.xml --table-only`) and once on the 100,000-row store, at least 100 hotkey opens and 100 searches each. B10 needs `B04` and `B07` "unchanged within noise" (`SPEC.md`); the script checks only the footprint, so its exit status `0` alone is not B10.
+4. **What to paste back (on issue 94):** both Step 2 tables, the shape-only JSON in `$results/orbit-b10.json` and the installed build SHA. Exit status `0` means the footprint half, `B10.status`, is `within`; `1` means over budget or incomplete; `2` means the trial could not complete.
 
 ### 3H. Image capture burst footprint (`scripts/burst-footprint.sh`, B03, issue 84)
 
@@ -314,7 +327,7 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 | **134** | `A024` — Menu bar items (`Settings…`, `Pause Capture` Until Resumed / 15 Min / 1 Hour, paused symbol + under-notch mark not covering open panels, pause survives relaunch, `Resume`, `Ignore Next Copy` checked & skips 1 copy, `Delete Last Hour…`, `Clear History` & `Clear All` confirmations, `About Orbit` just above `Quit` [PR 298], `Quit`) | **covered by driver ID `A024`** (Slice 3; Quit part needs clear on quit off). **manual:** accept a Clear only on a disposable synthetic store, if wanted; the driver only cancels. Also spot-check `About Orbit` above `Quit`. |
 | **134** | `A026` — Text contrast ≥ 4.5:1 on rendered pixels of both panels, plus **Frosted** theme Light/Dark plates (PRs 299, 313, 325) | **covered by driver ID `A026`** (Slice 3; needs Screen Recording; measured in the current appearance). **manual:** switch Library to **Frosted** (follows system Light/Dark) and spot-check header/embedded-Settings title plate and secondary text legibility in both Light and Dark appearances; note Library row Copy flashes a checkmark rather than a toast (PR 296) and row Copy/More buttons announce clip kind only (PR 325). |
 | **134** | `A027` — Empty states (`"No images"`, `"No text matches"`) and image placeholders while thumbnails load | **covered by driver ID `A027`** (Slice 3; empty states on a search miss). **manual:** `"No images"` in a fully empty history, on a disposable store only. |
-| **134** | `A028` — Rows and tiles deallocate when scrolled away and on close (`CompactRowBuffer` + lazy `PinSlotBadge` + 60 s idle view-pool purge, PRs 301, 316) | Driver ID `A028` reports `skipped` (no outside hook in a Release build). Step 3C records process-wide leak totals. Use Instruments Allocations to inspect row and tile lifetimes locally. |
+| **134** | `A028` — Rows and tiles deallocate when scrolled away and on close (`CompactRowBuffer` + lazy `PinSlotBadge` + 60 s idle view-pool purge, PRs 301, 316) | Driver ID `A028` reports `skipped` (no outside hook in a Release build). Step 3C records process-wide leak totals. Use Instruments Allocations to inspect row and tile lifetimes locally. Check twice: right after closing, no row or tile may still hold a clip; cached thumbnails and empty pooled views may stay until the purge 60 s after closing, and must be gone after it. |
 | **127** | `A025` — Settings window (standard toolbar for sections [PR 285], keyboard-reachable Hover Preview group [PR 325]) & embedded **Library → Settings** section bar (`⌘1`–`⌘5` + **Open in Window** [PRs 309, 313]) + persistence across relaunch (global shortcut recorder + `⌘`/`⌃` modifier rule, app picker for ignore list, default paste mode, limits, filters, regex rules, Time Machine exclusion switch, launch-at-login / Login Items approval, clear-on-quit including pins) | **partly covered by driver ID `A025`** (Slice 3: plain-text default, both hover toggles, dwell, ignored types, regex rules; the rest checked unchanged only, so it reports `skipped`). **manual:** standalone Settings toolbar tabs and `Library → Settings` section bar (`⌘1`–`⌘5`, **Open in Window**), hotkey recorder (verify non-`⌘`/`⌃` shortcuts revert with notice), `Choose App…` app picker, limits, Time Machine switch, launch at login, and clear-on-quit (including pins) only against a disposable/synthetic store. |
 | **127** | Independent hover toggles per screen type & configured hover dwell | Default per screen type: **covered by driver ID `A012`** (Slice 2). **manual:** toggle Open on Hover independently on notch and non-notch screens, adjust dwell time, relaunch, and verify persistence. |
 | **116** | `B13` — 1 GB storage retention on installed app (DB + WAL + blobs under budget, oldest unpinned evicted first, pins intact, zero orphan blobs, incremental vacuum shrinks DB) | Run `scripts/retention-check.sh --owner-run` in **Step 3D** and attach the JSON report. |
@@ -329,7 +342,7 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 | **94** | `A015` — `Esc` clears query then closes; Return with no matches does nothing | **covered by driver ID `A015`** (Slice 2). |
 | **94** | In-panel search bar promotes hover mode to keyboard mode | **manual:** open panels by hover, click the search bar at the top of the text panel, and confirm typing filters results without activating Orbit. |
 | **94** | `B07` — Search latency (`SearchResultsShown` p50, p95) | **manual:** collect via Step 2 signpost trace (`scripts/signpost-report.sh` reports `SearchResultsShown` `outcome=shown` against the 50 ms p95 budget). |
-| **94** | `B10` footprint and latency at 1,000 and 100,000 items | Run `scripts/scale-footprint.sh --owner-run` in **Step 3G** and attach `$results/orbit-b10.json` for the footprint delta; collect 100,000-row `B07` search latency via Step 2 signpost trace. |
+| **94** | `B10` footprint and latency at 1,000 and 100,000 items | Run `scripts/scale-footprint.sh --owner-run` in **Step 3G** and attach `$results/orbit-b10.json` for the footprint delta; pair it with `B04` and `B07` from Step 2 traces at both sizes (Step 3G, item 3). |
 | **85** | `A009` — Notch hover dwell opens panels; fast pass stays closed | **covered by driver ID `A009`** (Slice 2; requires notch screen). |
 | **85** | `A010` — Keystrokes reach active app while hover panels are open | **covered by driver ID `A010`** (Slice 2). |
 | **85** | `A011` — Traverse gap stays open, leaving closes after delay, hotkey promotes preserving selection | **covered by driver ID `A011`** (Slice 2). |
