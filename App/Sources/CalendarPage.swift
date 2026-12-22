@@ -9,13 +9,26 @@ struct Appointment {
   let color: NSColor
 }
 
+/// The day a calendar shows: today, moving on at midnight, until the person picks another.
+struct CalendarDay {
+  private var picked: Date?
+  var date: Date {
+    get { picked ?? Date() }
+    set { picked = Calendar.autoupdatingCurrent.isDateInToday(newValue) ? nil : newValue }
+  }
+}
+
 /// A Monday-first month beside the chosen day's agenda. The Library and the notch show the same
 /// view; the notch's is on black. Calendar access is asked for only from its own button.
 @MainActor
 final class CalendarPage: NSView {
   let inNotch: Bool
   var palette = StudyPalette.night { didSet { rebuild() } }
-  var selectedDate = Date() { didSet { rebuild() } }
+  private var day = CalendarDay() { didSet { rebuild() } }
+  var selectedDate: Date {
+    get { day.date }
+    set { day.date = newValue }
+  }
   var onSelect: ((Date) -> Void)?
   var onConnectInLibrary: (() -> Void)?
   /// Synthetic events for checks. Never set in the app.
@@ -38,12 +51,15 @@ final class CalendarPage: NSView {
     wantsLayer = true
     NotificationCenter.default.addObserver(self, selector: #selector(changed), name: .EKEventStoreChanged, object: nil)
     NotificationCenter.default.addObserver(self, selector: #selector(cameBack), name: NSApplication.didBecomeActiveNotification, object: nil)
+    NotificationCenter.default.addObserver(self, selector: #selector(dayChanged), name: .NSCalendarDayChanged, object: nil)
   }
   required init?(coder: NSCoder) { nil }
   override var isFlipped: Bool { true }
   @objc private func changed() { rebuild() }
   /// Access may have just been turned on in System Settings.
   @objc private func cameBack() { if !connected { rebuild() } }
+  /// Foundation doesn't say which thread this arrives on.
+  @objc nonisolated private func dayChanged() { Task { @MainActor [weak self] in self?.rebuild() } }
 
   /// Events are read only while the page is on screen, and none stay behind when it leaves.
   private var isShown: Bool { window != nil && !isHiddenOrHasHiddenAncestor }
