@@ -124,7 +124,7 @@ enum AgentReply: Equatable, Sendable {
     case asks // it shows a permission question or another one
     case notYourTurn // it is working, in trouble, or doesn't say
     case moved // it had another turn, or changed its word, since `session` was read
-    case unsure // it waits, but its host has no way to send only while that stays true
+    case unsure // its turn is over, but a helper still works and could wake it
     case silent // its host didn't answer
   }
   case sent // the text went in, which never means the agent accepted it
