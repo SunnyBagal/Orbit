@@ -1,0 +1,553 @@
+import CryptoKit
+import Foundation
+
+/// Claude Code's own word on its sessions, from the hooks the person connected (ClaudeConnect).
+/// Notes wait in a socket that Orbit empties on the clipboard check it makes anyway. Only a request wakes it.
+/// Everything is in memory: titles, commands and file names are never saved or logged.
+actor ClaudeAdapter: AgentNewsAdapter {
+  /// The versions whose late answers were tried and never reached another request (T284's check).
+  static let tested: Set<String> = ["2.1.355", "2.1.356"]
+  /// The requests that ended since the last call.
+  typealias Reader = (Date) -> [ClaudeTokens.Request]
+  static let sessionLimit = 200, requestLimit = 32
+  private static let room = 1 << 20 // bytes of notes that can wait, some thousands
+
+  nonisolated let source = AgentSource.claude
+  private nonisolated let queue = DispatchSerialQueue(label: ClaudeChannel.name, qos: .utility)
+  nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+  private let folder: String?
+  private let reader: @Sendable () -> Reader?
+  private let projects: @Sendable () -> Bool
+  private let isHelper: @Sendable (Int32) -> Bool
+  private let version: @Sendable (pid_t) -> String?
+  private let alive: @Sendable (AgentProcess.ID) -> Bool
+  private let clock: @Sendable () -> Date
+  private let wake: @Sendable () -> Void
+
+  private var notes: ClaudeDoor?
+  private var door: ClaudeDoor?
+  private var tokens: Reader?
+  private var spent = 0
+  private var closed = false
+  private var retry = Date.distantPast, tried = Date.distantPast, looked = Date.distantPast
+  private var sessions: [String: Session] = [:]
+  private var over: [(session: String, at: UInt64)] = []
+  private var lines: [Int32: Line] = [:]
+  private var limits: [AgentLimit] = []
+  private var updated: Date?
+  private var out: [AgentReport] = []
+  private var fresh = false
+  private var showing = true // folder names are on
+
+  fileprivate struct Session {
+    let key: NativeKey
+    let process: AgentProcess.ID
+    var state: AgentSession.State?
+    var guess = false
+    var last: UInt64 = 0 // the newest event that set the state
+    var started, turn: UInt64?
+    var project, title, model: String?
+    var named = false // the model's own display name, which beats its ID
+    var context, contextUsed: Int?
+    var used = (input: 0, output: 0, cache: 0) // since Orbit first heard of it
+    var rate: Double?
+    var tools: [(use: String, words: String)] = []
+    var done: [String] = []
+    var agents: Set<String> = [] // subagents whose prompt is open in Claude Code
+    var changed = true
+
+    /// What the row says: the session's own state, unless one of its subagents asks.
+    var shown: AgentSession.State? { agents.isEmpty ? state : .waiting }
+  }
+
+  /// One helper's connection. It carries one request, and gets at most one answer.
+  private struct Line {
+    let source: DispatchSourceRead
+    let since: Date
+    var bytes: [UInt8] = []
+    var ask: AgentAsk?
+    var session = ""
+    var at: UInt64 = 0
+    var crowded = false // another request of this session was open at the same time
+  }
+
+  /// `projects` is the switch for folder names. `wake` is called for a request that came or went, and for nothing else.
+  /// Only probes pass the rest.
+  init(projects: @escaping @Sendable () -> Bool, wake: @escaping @Sendable () -> Void,
+       tokens: @escaping @Sendable () -> Reader? = { nil }, folder: String? = ClaudeChannel.folder,
+       isHelper: @escaping @Sendable (Int32) -> Bool = { ChatChannel.isOurs($0, ClaudeChannel.name) },
+       version: @escaping @Sendable (pid_t) -> String? = ClaudeAdapter.version,
+       alive: @escaping @Sendable (AgentProcess.ID) -> Bool = { $0.isCurrent },
+       clock: @escaping @Sendable () -> Date = { Date() }) {
+    (self.projects, self.wake, self.folder, reader) = (projects, wake, folder, tokens)
+    (self.isHelper, self.version, self.alive, self.clock) = (isHelper, version, alive, clock)
+  }
+
+  // MARK: AgentAdapter
+
+  func snapshot() -> [AgentReport]? {
+    open()
+    drain()
+    guard notes != nil else { return nil }
+    out = []
+    return sessions.keys.sorted().compactMap { report($0) }
+  }
+
+  func changes() -> [AgentReport] {
+    if projects() != showing {
+      showing.toggle()
+      fresh = true
+      for id in sessions.keys { sessions[id]!.changed = true }
+    }
+    open()
+    drain()
+    count()
+    look()
+    for id in sessions.keys.sorted() where sessions[id]!.changed {
+      if let report = report(id) { out.append(report) }
+    }
+    defer { out = [] }
+    return out
+  }
+
+  func news() -> AgentNews? {
+    guard fresh else { return nil }
+    fresh = false
+    var news = AgentNews(asks: lines.values.compactMap { shown($0) }, limits: limits, updated: updated, spent: spent)
+    spent = 0
+    for session in sessions.values { news.details[session.key] = details(session) }
+    return news
+  }
+
+  func close() async {
+    closed = true
+    for fd in Array(lines.keys) { hangUp(fd) }
+    door?.close()
+    notes?.close()
+    (door, notes, tokens) = (nil, nil, nil)
+    (sessions, over, limits, out) = ([:], [], [], [])
+  }
+
+  // MARK: The two ways in
+
+  /// Opens them on the first check, and again when another copy of Orbit had them. It never waits.
+  private func open() {
+    let now = clock()
+    guard !closed, notes == nil, now >= retry, let folder else { return }
+    retry = now + 5
+    guard let notes = ClaudeDoor(folder, ClaudeChannel.notes(in: folder), SOCK_DGRAM, room: Self.room) else { return }
+    guard let door = ClaudeDoor(folder, ClaudeChannel.requests(in: folder), SOCK_STREAM, room: 0) else { return notes.close() }
+    (self.notes, self.door) = (notes, door)
+    door.listen(on: queue) { [weak self] in self?.assumeIsolated { $0.accept() } }
+  }
+
+  /// Reads the notes that wait. No note has ever woken Orbit.
+  private func drain() {
+    guard let notes else { return }
+    var room = [UInt8](repeating: 0, count: ClaudeMessage.noteLimit + 1), waiting: [ClaudeMessage] = [], total = 0
+    while true {
+      let count = recv(notes.fd, &room, room.count, MSG_DONTWAIT)
+      if count < 0, errno == EINTR { continue }
+      guard count >= 0 else { break }
+      total += max(count, 64)
+      if count <= ClaudeMessage.noteLimit, let message = ClaudeMessage(Array(room.prefix(count))), message.event != .asks { waiting.append(message) }
+    }
+    for message in waiting.sorted(by: { $0.at < $1.at }) { take(message) }
+    if total > Self.room / 4 { doubt() }
+  }
+
+  /// The tokens of the requests that ended since the last check.
+  private func count() {
+    let now = clock()
+    guard !closed else { return }
+    if tokens == nil, now >= tried + 5 {
+      tried = now
+      tokens = reader()
+    }
+    for request in tokens?(now) ?? [] {
+      spent += request.input + request.output
+      updated = now
+      fresh = true
+      guard var session = sessions[request.session] else { continue }
+      session.used = (session.used.input + request.input, session.used.output + request.output, session.used.cache + request.cache)
+      if session.turn != nil, let rate = request.rate { session.rate = rate }
+      sessions[request.session] = session
+    }
+  }
+
+  /// So many notes waited that some may have been lost, as behind a long lock. What a session did last isn't known.
+  private func doubt() {
+    for id in sessions.keys {
+      sessions[id]!.state = .running
+      sessions[id]!.tools = []
+      sessions[id]!.agents = []
+      sessions[id]!.turn = nil
+      sessions[id]!.last = stamp(clock())
+      sessions[id]!.changed = true
+    }
+    for fd in Array(lines.keys) { hangUp(fd) }
+    fresh = true
+  }
+
+  private func accept() {
+    guard let door else { return }
+    let fd = Darwin.accept(door.fd, nil, nil)
+    guard fd >= 0 else {
+      // Without a free file number the door would stay ready and spin, so it closes instead.
+      if ![EAGAIN, EINTR, ECONNABORTED].contains(errno) { door.close() }
+      return
+    }
+    ChatChannel.prepare(fd)
+    guard isHelper(fd) else { Darwin.close(fd); return }
+    if lines.count >= Self.requestLimit {
+      // One that never said what it wants makes room. A real request is never pushed out.
+      guard let idle = lines.filter({ $0.value.ask == nil }).min(by: { $0.value.since < $1.value.since })?.key else { Darwin.close(fd); return }
+      hangUp(idle)
+    }
+    let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+    source.setEventHandler { [weak self] in self?.assumeIsolated { $0.read(fd) } }
+    source.setCancelHandler { Darwin.close(fd) }
+    lines[fd] = Line(source: source, since: clock())
+    source.activate()
+  }
+
+  private func read(_ fd: Int32) {
+    guard var line = lines[fd] else { return }
+    var room = [UInt8](repeating: 0, count: 32 * 1024)
+    let count = Darwin.read(fd, &room, room.count)
+    if count < 0, errno == EAGAIN || errno == EINTR { return }
+    // Its helper has gone, or says more than its one request.
+    guard count > 0, line.ask == nil else { return hangUp(fd) }
+    line.bytes += room.prefix(count)
+    guard line.bytes.count >= 4 else { lines[fd] = line; return }
+    let length = line.bytes.prefix(4).reversed().reduce(0) { $0 << 8 | Int($1) }
+    guard (1...ClaudeMessage.askLimit).contains(length), line.bytes.count <= 4 + length else { return hangUp(fd) }
+    guard line.bytes.count == 4 + length else { lines[fd] = line; return }
+    drain() // an answer given in the terminal comes before this request
+    guard let message = ClaudeMessage(Array(line.bytes.dropFirst(4))), message.event == .asks, let id = take(message),
+          sessions[id]!.last == message.at else { return hangUp(fd) }
+    line.bytes = []
+    line.ask = ask(message, sessions[id]!)
+    (line.session, line.at) = (id, message.at)
+    let others = lines.filter { $0.value.ask != nil && $0.value.session == id }.keys
+    line.crowded = !others.isEmpty || !sessions[id]!.agents.isEmpty
+    for other in others { lines[other]!.crowded = true }
+    lines[fd] = line
+    fresh = true
+    wake()
+  }
+
+  /// Closes one connection. Its helper then ends without an answer, so Claude Code's own prompt stays.
+  private func hangUp(_ fd: Int32) {
+    guard let line = lines.removeValue(forKey: fd) else { return }
+    line.source.cancel()
+    if line.ask != nil { fresh = true; wake() }
+  }
+
+  nonisolated func answer(_ id: UUID, _ answer: AgentRequest.Answer) -> Bool {
+    queue.sync { assumeIsolated { $0.send(id, answer) } }
+  }
+
+  private func send(_ id: UUID, _ answer: AgentRequest.Answer) -> Bool {
+    drain() // the person may have answered in the terminal a moment ago
+    guard let (fd, line) = lines.first(where: { $0.value.ask?.id == id }), shown(line)?.answers.contains(answer) == true else { return false }
+    let byte = switch answer {
+    case .deny: ClaudeAnswer.deny.rawValue
+    case .always: ClaudeAnswer.always.rawValue
+    case .allow: ClaudeAnswer.allow.rawValue
+    }
+    let sent = Darwin.send(fd, [byte], 1, 0) == 1
+    if sent, sessions[line.session]?.state == .waiting, !lines.contains(where: { $0.key != fd && $0.value.session == line.session && $0.value.ask != nil }) {
+      sessions[line.session]!.state = .working
+      sessions[line.session]!.guess = true // sent, which doesn't prove that Claude Code took it
+      sessions[line.session]!.last = max(stamp(clock()), line.at + 1)
+      sessions[line.session]!.changed = true
+    }
+    hangUp(fd)
+    return sent
+  }
+
+  // MARK: Events
+
+  /// Returns the session's ID when the message counts.
+  @discardableResult
+  private func take(_ message: ClaudeMessage) -> String? {
+    let id = message.session, now = stamp(clock())
+    let process = AgentProcess.ID(pid: message.pid, birth: message.birth)
+    guard message.at >= message.birth, message.at <= now + 1_000_000,
+          !over.contains(where: { $0.session == id && $0.at >= message.at }) else { return nil }
+    if let known = sessions[id], known.process != process {
+      guard process.birth > known.process.birth || !alive(known.process) else { return nil }
+      sessions[id] = nil // resumed in a new process
+    }
+    if sessions[id] == nil {
+      guard message.event != .ended, sessions.count < Self.sessionLimit, alive(process) else { return nil }
+      sessions[id] = Session(key: Self.key(id), process: process)
+      // One process has one session at a time, so an older one was left.
+      for (other, session) in sessions where other != id && session.process == process {
+        if session.last > message.at { sessions[id] = nil; return nil }
+        leave(other, at: message.at)
+      }
+    }
+    var session = sessions[id]!
+    defer { sessions[id]?.changed = true; fresh = true }
+    updated = clock()
+    if let agent = message.agent {
+      // A subagent's work isn't the session's. Only its prompt counts, and any later event ends that.
+      if message.event == .waits {
+        session.agents.insert(agent)
+        for (fd, line) in lines where line.session == id { lines[fd]!.crowded = true }
+      } else {
+        session.agents.remove(agent)
+      }
+      sessions[id] = session
+      return id
+    }
+    session.learn(message)
+    if message.event == .status {
+      learn(message)
+      sessions[id] = session
+      return id
+    }
+    if message.event == .tool, let use = message.use, let words = message.action, !session.done.contains(use),
+       message.at >= session.turn ?? 0 {
+      session.tools = (session.tools + [(use, words)]).suffix(16)
+    }
+    if message.event == .toolDone, let use = message.use {
+      session.tools.removeAll { $0.use == use }
+      session.done = (session.done + [use]).suffix(16)
+    }
+    guard message.at > session.last else { sessions[id] = session; return id }
+    session.last = message.at
+    session.guess = false
+    switch message.event {
+    case .started:
+      session.state = .yourTurn
+      session.started = message.at
+      session.rest()
+    case .prompt:
+      session.rest()
+      (session.state, session.turn) = (.working, message.at)
+    case .tool, .toolDone: session.state = .working
+    case .asks, .waits: session.state = .waiting
+    case .turnDone, .interrupted:
+      session.state = .yourTurn
+      session.rest()
+    case .turnFailed:
+      session.state = .waiting
+      session.rest()
+    case .ended:
+      sessions[id] = session
+      leave(id, at: message.at)
+      return nil
+    case .compacted, .agentDone, .status: break
+    }
+    sessions[id] = session
+    // The next event of a session ends its card. A reminder of the same prompt isn't one.
+    if message.event != .asks, message.event != .waits {
+      for (fd, line) in lines where line.session == id && line.at < message.at { hangUp(fd) }
+    }
+    return id
+  }
+
+  /// The session is over: Claude Code said so, or its process has another one or is gone.
+  private func leave(_ id: String, at: UInt64, guess: Bool = false) {
+    guard let session = sessions.removeValue(forKey: id) else { return }
+    over = (over + [(id, at)]).suffix(64)
+    let end = Fact(value: Self.date(at), source: source, at: Self.date(at), estimated: guess)
+    out.append(AgentReport(provider: Self.name, key: session.key, process: session.process,
+                           state: Fact(value: .ended, source: source, at: end.at, estimated: guess), ended: end))
+    for (fd, line) in lines where line.session == id { hangUp(fd) }
+    fresh = true
+  }
+
+  /// Ends what no event will: a process that was killed. Every 5 seconds at most, on a check Orbit makes anyway.
+  private func look() {
+    let now = clock()
+    guard now >= looked + 5 || now < looked else { return }
+    looked = now
+    for (id, session) in sessions where !alive(session.process) { leave(id, at: stamp(now), guess: true) }
+  }
+
+  private func learn(_ message: ClaudeMessage) {
+    let at = Self.date(message.at)
+    for (name, window) in [("5 hours", message.fiveHours), ("7 days", message.sevenDays)] {
+      guard let window else { continue }
+      let old = limits.firstIndex { $0.window == name }
+      if let old, limits[old].at > at { continue }
+      let new = AgentLimit(provider: Self.name, window: name, used: Int(window.used),
+                           resets: window.resets > 0 && window.resets < 32_503_680_000 ? Date(timeIntervalSince1970: Double(window.resets)) : nil, at: at)
+      if let old { limits[old] = new } else { limits.append(new) }
+    }
+  }
+
+  // MARK: What it says
+
+  private func report(_ id: String) -> AgentReport? {
+    guard let session = sessions[id] else { return nil }
+    sessions[id]!.changed = false
+    let at = Self.date(max(session.last, session.process.birth))
+    func fact(_ text: String?) -> Fact<String>? { text.map { Fact(value: $0, source: source, at: at) } }
+    func fact(_ time: UInt64?) -> Fact<Date>? { time.map { Fact(value: Self.date($0), source: source, at: Self.date($0)) } }
+    return AgentReport(provider: Self.name, key: session.key, process: session.process,
+                       state: Fact(value: session.shown ?? .running, source: source, at: at, estimated: session.guess || session.shown == nil),
+                       started: fact(session.started), turnStarted: fact(session.turn),
+                       project: showing ? fact(session.project) : nil, model: fact(session.model))
+  }
+
+  private func details(_ session: Session) -> AgentDetails {
+    let project = showing ? session.project : nil
+    var details = AgentDetails()
+    details.title = session.title ?? project
+    details.project = project
+    details.model = session.model
+    details.action = session.tools.last?.words
+    details.context = session.context
+    details.contextUsed = session.contextUsed
+    details.turnStarted = session.turn.map { Int($0 / 1_000_000) }
+    if session.used.output > 0 { (details.input, details.output, details.cache) = (session.used.input, session.used.output, session.used.cache) }
+    details.rate = session.rate
+    return details
+  }
+
+  private func ask(_ message: ClaudeMessage, _ session: Session) -> AgentAsk {
+    let tool = message.tool ?? "", body = message.body ?? ""
+    let kind: AgentRequest.Kind = tool == "Bash" ? .command : ["Edit", "Write", "NotebookEdit"].contains(tool) ? .edit : .other
+    var ask = AgentAsk(id: UUID(), key: session.key, provider: Self.name, project: session.project, kind: kind,
+                       tool: ClaudeInput.line(tool), body: body.isEmpty ? ClaudeInput.line(tool) : Self.visible(body),
+                       note: message.note.map(ClaudeInput.line), asked: Self.date(message.at), answers: [])
+    guard kind != .other, message.whole, !message.cut, Self.isPlain(body), let version = version(message.pid), Self.tested.contains(version) else { return ask }
+    ask.answers = [.deny, .allow]
+    if let rule = message.rule, rule.tool == tool, Self.isPlain(rule.content), !rule.content.contains(where: \.isNewline) {
+      ask.answers.insert(.always)
+      ask.always = "\(rule.tool)(\(rule.content)), " + rule.place.words
+    }
+    return ask
+  }
+
+  private func shown(_ line: Line) -> AgentAsk? {
+    guard var ask = line.ask else { return nil }
+    if !showing { ask.project = nil }
+    if line.crowded { (ask.answers, ask.always) = ([], nil) }
+    return ask
+  }
+
+  /// The whole of it can be read at a glance: nothing hidden, not too long, no gap that pushes a part out of sight.
+  static func isPlain(_ text: String) -> Bool {
+    guard !text.isEmpty, text.utf8.count <= 4000, !text.unicodeScalars.contains(where: \.isHidden) else { return false }
+    let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+    return lines.count <= 60 && !text.contains("\n\n\n") && !text.contains(String(repeating: " ", count: 40)) && !text.contains("\t\t\t\t\t\t\t\t")
+  }
+
+  /// Hidden characters by their number, so the box shows that they are there.
+  static func visible(_ text: String) -> String {
+    var shown = ""
+    for scalar in text.unicodeScalars {
+      if scalar.isHidden { shown += "⟨U+" + String(scalar.value, radix: 16, uppercase: true) + "⟩" } else { shown.unicodeScalars.append(scalar) }
+    }
+    return shown
+  }
+
+  /// "claude-opus-5-5" is "Opus 5.5". Anything of another shape stays as it is.
+  static func modelName(_ id: String) -> String {
+    guard let match = id.wholeMatch(of: /claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?(?:\[.*\])?/) else { return id }
+    return match.1.capitalized + " " + match.2 + (match.3.map { "." + $0 } ?? "")
+  }
+
+  nonisolated let provider = ClaudeAdapter.name
+  private static let name = "Claude"
+  private static func date(_ stamp: UInt64) -> Date { Date(timeIntervalSince1970: Double(stamp) / 1_000_000) }
+  private func stamp(_ date: Date) -> UInt64 { UInt64(max(0, date.timeIntervalSince1970) * 1_000_000) }
+
+  /// Session IDs are unique on their own, so the folder isn't part of it.
+  static func key(_ session: String) -> NativeKey { NativeKey(provider: name, digest: SHA256.hash(data: Data((name + "\n" + session).utf8)).map { String(format: "%02x", $0) }.joined()) }
+
+  /// From where the program is installed: …/claude/versions/2.1.355. Nil for any other kind of install.
+  @Sendable static func version(_ pid: pid_t) -> String? {
+    var room = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+    guard proc_pidpath(pid, &room, UInt32(room.count)) > 0 else { return nil }
+    let parts = String(decoding: room.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self).split(separator: "/")
+    guard parts.count >= 3, parts[parts.count - 3] == "claude", parts[parts.count - 2] == "versions" else { return nil }
+    return String(parts.last!)
+  }
+}
+
+private extension ClaudeAdapter.Session {
+  mutating func rest() { (turn, tools, agents, rate) = (nil, [], [], nil) }
+
+  mutating func learn(_ message: ClaudeMessage) {
+    func text(_ value: String?) -> String? { value.map(ClaudeInput.line).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } }
+    title = text(message.title) ?? title
+    project = text(message.project) ?? project
+    if let name = text(message.model) {
+      if message.event == .status { (model, named) = (name, true) } else if !named { model = ClaudeAdapter.modelName(name) }
+    }
+    func count(_ value: UInt64?) -> Int? { value.flatMap { (1...1_000_000_000_000).contains($0) ? Int($0) : nil } }
+    context = count(message.context) ?? context
+    contextUsed = count(message.contextUsed) ?? contextUsed
+  }
+}
+
+extension ClaudeRule.Place {
+  /// Where Claude Code keeps the rule.
+  var words: String {
+    switch self {
+    case .session: "for this session"
+    case .localSettings: "in this project, for you"
+    case .projectSettings: "in this project, for everyone"
+    case .userSettings: "in every project"
+    }
+  }
+}
+
+/// A socket of Orbit's own in the private folder. Its actor alone uses it.
+final class ClaudeDoor {
+  let fd: Int32
+  private let path: String
+  private let id: ino_t
+  private var source: DispatchSourceRead?
+  private var isOpen = true
+
+  /// Nil when the folder isn't private, or something else has the place.
+  init?(_ folder: String, _ path: String, _ type: Int32, room: Int) {
+    let new = path + ".new"
+    guard mkdir(folder, 0o700) == 0 || errno == EEXIST, ChatChannel.isPrivateFolder(folder),
+          Self.isFree(path, type), Self.isFree(new, type) else { return nil }
+    unlink(new)
+    guard let fd = ChatChannel.open(new, type: type, with: { bind($0, $1, $2) }) else { return nil }
+    var size = Int32(room)
+    // Renamed only once it's ready: a helper that sees the name can use it. This also replaces a leftover.
+    guard room == 0 || setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &size, 4) == 0, chmod(new, 0o600) == 0,
+          type != SOCK_STREAM || Darwin.listen(fd, 32) == 0,
+          let id = ChatChannel.socketID(new), rename(new, path) == 0 else { Darwin.close(fd); unlink(new); return nil }
+    (self.fd, self.path, self.id) = (fd, path, id)
+  }
+
+  /// Nothing there, or a socket of ours that nobody listens to any more.
+  private static func isFree(_ path: String, _ type: Int32) -> Bool {
+    var info = stat()
+    if lstat(path, &info) != 0 { return errno == ENOENT }
+    guard info.st_uid == getuid(), info.st_mode & S_IFMT == S_IFSOCK else { return false }
+    guard let fd = ChatChannel.open(path, type: type, with: { connect($0, $1, $2) }) else { return errno == ECONNREFUSED }
+    Darwin.close(fd)
+    return false
+  }
+
+  func listen(on queue: DispatchQueue, _ handler: @escaping @Sendable () -> Void) {
+    let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+    source.setEventHandler(handler: handler)
+    source.setCancelHandler { [fd] in Darwin.close(fd) }
+    self.source = source
+    source.activate()
+  }
+
+  func close() {
+    guard isOpen else { return }
+    isOpen = false
+    if ChatChannel.socketID(path) == id { unlink(path) } // never another copy's
+    if let source { source.cancel() } else { Darwin.close(fd) }
+  }
+
+  deinit { close() }
+}
