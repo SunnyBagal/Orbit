@@ -329,10 +329,14 @@ enum T3CodeAdapterAppProbe {
     // An event newer than a list on its way wins over it.
     test.server.threads[1].waiting = false
     _ = await test.sweep()
-    test.server.duringList = { test.server.send(asks: "q5", thread: "new") }
+    let server = test.server, counted = test.wakes
+    server.holdList = {
+      server.send(asks: "q5", thread: "new")
+      for _ in 0..<1_000 where counted.count < 4 { try? await Task.sleep(for: .milliseconds(2)) }
+    }
     let crossed = await test.sweep()
     let late = await until { test.wakes.count == 4 }
-    test.server.duringList = nil
+    server.holdList = nil
     let after = crossed.isEmpty ? await test.adapter.changes() : crossed
     check("a list can't undo a newer question", late && states(after) == [.waiting])
 
@@ -688,7 +692,6 @@ private final class T3CodeFakeServer: T3CodeTransport, @unchecked Sendable {
   var offered = ["thread.needs_input", "thread.input_resolved", "thread.run_settled"]
   var threads: [Thread] = []
   var listBody: String?
-  var duringList: (() -> Void)?
   var holdList: (@Sendable () async -> Void)? // between the answer and its arrival
 
   private var alive: [pid_t: UInt64] = [700: 1_699_999_190 * 1_000_000]
@@ -802,11 +805,9 @@ private final class T3CodeFakeServer: T3CodeTransport, @unchecked Sendable {
     let page = found.dropFirst(from).prefix(limit)
     var next: Any = from + limit < found.count ? from + limit : NSNull()
     if stuckCursor { next = 100 }
-    let answer = reply(["jsonrpc": "2.0", "id": 1, "result": ["resultType": "complete", "structuredContent": [
+    return reply(["jsonrpc": "2.0", "id": 1, "result": ["resultType": "complete", "structuredContent": [
       "projectId": NSNull(), "threads": page.map(\.json), "nextCursor": next, "total": found.count
     ] as [String: Any], "content": [["type": "text", "text": "Secret title"]]] as [String: Any]])
-    duringList?()
-    return answer
   }
 
   private func token(_ fields: [String: String]) -> T3CodeReply {
