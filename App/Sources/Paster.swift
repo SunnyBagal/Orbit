@@ -162,12 +162,16 @@ enum Paster {
 
   private enum PlanError: Error { case invalidRepresentation }
 
-  static func pasteboardItems(for plan: WritePlan) throws -> [NSPasteboardItem] {
+  /// With `onRead`, everything but markers and file links is promised, so writing a large item is
+  /// quick and `onRead` tells when an app takes one of its types.
+  static func pasteboardItems(for plan: WritePlan, onRead: (@Sendable () -> Void)? = nil) throws -> [NSPasteboardItem] {
     try plan.items.map { entries in
       let item = NSPasteboardItem()
-      var deferred: [String: Data] = [:]
+      var deferred: [String: (data: Data, converts: Bool)] = [:]
       for (type, value) in entries {
         switch value {
+        case .data(let data) where onRead != nil && isPromisable(type, data):
+          deferred[type] = (data, false)
         case .data(let data):
           guard item.setData(data, forType: NSPasteboard.PasteboardType(type)) else {
             throw PlanError.invalidRepresentation
@@ -177,16 +181,21 @@ enum Paster {
                 case .data(let original) = entries[fromType] else {
             throw PlanError.invalidRepresentation
           }
-          deferred[type] = original
+          deferred[type] = (original, true)
         }
       }
       if !deferred.isEmpty {
-        let provider = LazyImageProvider(sources: deferred)
+        let provider = PlanProvider(sources: deferred, onRead: onRead)
         let types = deferred.keys.sorted().map { NSPasteboard.PasteboardType($0) }
         guard item.setDataProvider(provider, forTypes: types) else { throw PlanError.invalidRepresentation }
       }
       return item
     }
+  }
+
+  /// A file link is always written at once: macOS gives a sandboxed app access to the file then.
+  static func isPromisable(_ type: String, _ data: Data) -> Bool {
+    type != PasteboardTypes.orbitItemID && type != PasteboardTypes.source && !FileLinkChecker.isFileLink(data)
   }
 
   /// ⌘V via CGEvent: combined session state, left-⌘ bit, local keyboard suppressed
@@ -265,14 +274,20 @@ enum Paster {
 
 /// Uses the bytes retained by the plan, with no read from the pasteboard.
 /// AppKit calls this only when a receiving app requests a promised format.
-private final class LazyImageProvider: NSObject, NSPasteboardItemDataProvider {
-  private let sources: [String: Data]
+private final class PlanProvider: NSObject, NSPasteboardItemDataProvider {
+  private let sources: [String: (data: Data, converts: Bool)]
+  private let onRead: (@Sendable () -> Void)?
 
-  init(sources: [String: Data]) { self.sources = sources }
+  init(sources: [String: (data: Data, converts: Bool)], onRead: (@Sendable () -> Void)?) {
+    self.sources = sources
+    self.onRead = onRead
+  }
 
   func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem,
                   provideDataForType type: NSPasteboard.PasteboardType) {
-    guard let original = sources[type.rawValue] else { return }
+    guard let (original, converts) = sources[type.rawValue] else { return }
+    defer { onRead?() }
+    guard converts else { item.setData(original, forType: type); return }
     autoreleasepool {
       let options = [kCGImageSourceShouldCache: false] as CFDictionary
       guard let source = CGImageSourceCreateWithData(original as CFData, options) else { return }
