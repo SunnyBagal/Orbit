@@ -63,8 +63,20 @@ final class T3CodeSetup {
 
   private func make() {
     (status, last, leaving, signingIn) = (nil, nil, nil, false)
-    adapter = T3CodeAdapter(parts) { [weak self] in Task { @MainActor in self?.onWake?() } }
+    adapter = fresh()
     onChange?()
+  }
+
+  private func fresh() -> T3CodeAdapter {
+    T3CodeAdapter(parts) { [weak self] in Task { @MainActor in self?.onWake?() } }
+  }
+
+  /// Agents were switched off, which closed the adapter for good. The next one is ready for when they're on again.
+  func renew() {
+    guard adapter != nil else { return }
+    signingIn = false
+    adapter = fresh()
+    tell()
   }
 
   /// Closed first, so a sign-in that ends just now can't leave a key behind.
