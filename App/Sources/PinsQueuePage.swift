@@ -62,6 +62,9 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
   private lazy var reverse = StudyButton("", glyph: .reverse, look: .square, palette: palette) { [weak self] in self?.hub.editQueue { $0.reverse() } }
   private lazy var undo = StudyButton("Undo", palette: palette) { [weak self] in self?.hub.undoQueueEdit() }
   private lazy var clear = StudyButton("Clear", palette: palette) { [weak self] in self?.hub.editQueue { $0.removeAll() } }
+  /// "Paste with ⌘V", over the list it pastes from.
+  private lazy var pasteMode = StudyButton("Paste with ⌘V", glyph: .stack, palette: palette) { [weak self] in self?.hub.pasteMode?.toggle() }
+  private let pasteModeNote = NSTextField(labelWithString: "")
   private let queueScroll = NSScrollView.study(nil)
   private let queueDoc = StudyBox()
   private let next = NextPreview()
@@ -91,7 +94,7 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     reverse.setAccessibilityLabel("Reverse order")
     pasteNext.glyphTrails = true
     pasteNext.glyphSide = 13
-    for v in [queueTitle, queueCount, reverse, undo, clear, queueScroll, emptyIcon, emptyTitle, emptyNote, queueLine, copyNext, pasteNext] as [NSView] {
+    for v in [queueTitle, queueCount, reverse, undo, clear, pasteMode, pasteModeNote, queueScroll, emptyIcon, emptyTitle, emptyNote, queueLine, copyNext, pasteNext] as [NSView] {
       pane.addSubview(v)
     }
     emptyIcon.image = StudyIcon.stack.image(31)
@@ -128,7 +131,7 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     queueLine.fill = palette.sep
     next.palette = palette
     emptyIcon.contentTintColor = palette.dim
-    for b in [browse, reverse, undo, clear, copyNext, pasteNext] { b.palette = palette }
+    for b in [browse, reverse, undo, clear, pasteMode, copyNext, pasteNext] { b.palette = palette }
     tiles.values.forEach { $0.palette = palette }
     Study.set(heading, "Pins & queue", 24, 650, palette.ink, kern: -0.85)
     Study.set(pinNote, "Pin a clip from Clipboard to keep it here.", 13, 400, palette.dim)
@@ -183,7 +186,9 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     undo.isHidden = !hub.canUndoQueue
     clear.isHidden = queue.isEmpty
     for v in [emptyIcon, emptyTitle, emptyNote] as [NSView] { v.isHidden = !queue.isEmpty }
-    queueScroll.isHidden = queue.isEmpty
+    pasteMode.showPasteMode(hub.pasteMode, queued: queue.count, ink: palette.accent)
+    Study.set(pasteModeNote, hub.pasteMode?.isOn == true ? "\(queue.count.formatted(.number)) left" : "Each ⌘V pastes the next clip", 12, 400, palette.dim)
+    for v in [pasteMode, pasteModeNote, queueScroll] as [NSView] { v.isHidden = queue.isEmpty }
     copyNext.isHidden = queue.isEmpty
     pasteNext.isHidden = queue.isEmpty
     if shown { next.show(model?.queueHead, thumbs: thumbs) }
@@ -223,7 +228,10 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
       x -= b.naturalWidth + 6
     }
     reverse.frame = NSRect(x: x - 27, y: 14.5, width: 27, height: 27)
-    queueScroll.frame = NSRect(x: 0, y: 56, width: side, height: max(0, h - 56 - footH))
+    pasteMode.frame = NSRect(x: 19, y: 52, width: pasteMode.naturalWidth, height: 28)
+    Study.place(pasteModeNote, x: pasteMode.frame.maxX + 8, midY: 66, width: right - pasteMode.frame.maxX - 8)
+    let top: CGFloat = 92
+    queueScroll.frame = NSRect(x: 0, y: top, width: side, height: max(0, h - top - footH))
     let rows = CGFloat(table.numberOfRows) * 51
     next.frame = NSRect(x: inner, y: 1, width: side - inner * 2, height: 146)
     table.pageWidth = side - inner * 2

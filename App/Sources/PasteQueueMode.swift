@@ -360,3 +360,18 @@ final class PasteQueueMode {
     drop(taken.id)
   }
 }
+
+extension StudyButton {
+  /// The switch itself, worded the same in the notch and the Library.
+  func showPasteMode(_ mode: PasteQueueMode?, queued: Int, ink: NSColor) {
+    let on = mode?.isOn == true
+    title = on ? "Stop ⌘V queue" : "Paste with ⌘V"
+    glyph = on ? .close : .stack
+    textColor = on ? ink : nil
+    isEnabled = on || queued > 0 && mode != nil
+    isOn = on
+    toolTip = on ? "⌘V pastes the queue, \(queued) left. Click to stop." : "Each ⌘V pastes the next clip in the queue"
+    setAccessibilityLabel("Paste with ⌘V")
+    setAccessibilityHelp(toolTip)
+  }
+}
