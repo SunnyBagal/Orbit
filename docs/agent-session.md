@@ -14,7 +14,7 @@ In **Settings → General → Agents**, both switches start on. Turn off **Show 
 | Your turn | Its turn is over and it waits for your next message. |
 | Ended | Its process is gone. |
 
-Working, Needs you and Your turn come only from a program that knows, which today is Herdr or T3 Code.
+Working, Needs you and Your turn come only from a program that knows. Today those are Herdr, T3 Code, and Claude Code itself once you connect it.
 
 ## Agents in Herdr
 
@@ -38,6 +38,48 @@ Read only access could read all your T3 Code conversations. Orbit asks only for 
 
 The key is in this Mac’s keychain, and turning the switch off removes it. Orbit talks only to T3 Code on this Mac, and sends nothing unless T3 Code’s own process holds the address. Orbit isn’t made by T3.
 
+## Claude Code, connected
+
+Without this, Orbit sees only that Claude Code runs. **Connect** adds a small helper of Orbit's to the `settings.json` of one Claude Code folder. Orbit shows the exact change first, writes it only after you agree, and keeps the file as it was beside it, as `settings.json.before-orbit`. **Disconnect** takes out Orbit's own lines and nothing else. Your other hooks and your status line stay in place and keep working. Orbit leaves a file alone if it isn't valid JSON or if it changed after you saw the change. A session that is already open may need a restart before all of it counts.
+
+### What Orbit gets
+
+| Fact | Where it comes from |
+| --- | --- |
+| State | Claude Code's hooks: a session starts, you send a prompt, a tool starts or ends, a turn ends, a session ends. |
+| Title | The session's own name. Without one, the folder's name. |
+| Action | The current tool in short words, such as "Run npm test" or "Edit PaymentStep.tsx". Files by name only, without their folder. |
+| Model, context, limits | Claude Code's hooks and status line. The context is what it holds now, not a total. Limits are only what Claude Code reports. |
+| Tokens and rate | Claude Code's own telemetry, one report per request, sent to Orbit on this Mac. |
+
+Input is what the model read new, including what it wrote to its cache. Cache is what it read from there. Tokens are counted from when Orbit first hears of a session, and only while Orbit runs and the screen isn't locked, so they can be less than the session's whole. The rate is the session's last request: its output over the whole time that request took.
+
+The helper passes each event on and ends. Claude Code doesn't wait for it, except for a permission request and for a moment when a session ends. If Orbit isn't running, nothing waits. Ordinary events never wake Orbit: it reads them on the clipboard check it makes anyway.
+
+### Permission requests
+
+When Claude Code asks for permission in its main session, Orbit can show the request with **Deny** and **Allow**. Orbit says **Sent**, not approved, because only Claude Code knows what it did with the answer. The question also stays in the terminal. Answer in one place: a key pressed there just after Orbit's answer can reach the next question. If Orbit is slow, closed or gone, it gives no answer, and the terminal's question works as always.
+
+**Always** appears only when Claude Code itself suggests exactly one rule for a named command or file. Orbit shows that rule and where Claude Code would keep it, and sends back that rule only.
+
+Some requests can only be opened, not answered:
+
+- one from a subagent, or two open at once in one session
+- a question or a plan
+- a command that is very long or cut, has hidden or direction-changing characters, or has a value Orbit doesn't know
+- anything while the screen is locked
+- a version of Claude Code that Orbit's late answers weren't tested with. The list ships with the app. Only the native install, under `~/.local/share/claude/versions`, tells Orbit its version.
+
+A request leaves Orbit when it's answered, when Claude Code stops waiting, on the session's next event and when Orbit quits.
+
+### What stays private
+
+The helper gets all that Claude Code gives a hook. It steps over your prompts, Claude's replies and the contents of files without decoding them, and passes on only the facts above. The telemetry also holds your account's email and IDs, which Orbit skips. Titles, commands and file names stay in memory: never in Orbit's saved record, a log, a file or a notification. Orbit saves only the number of tokens for each day and agent, for 30 days, in `~/Library/Application Support/com.sunnybagal.orbit.agents/usage.json`.
+
+Both sides check each other's code signature before a request is shown or answered. Another program of yours could still leave a false note about a state, but no note can answer a request. While Orbit isn't running, another program on this Mac could take its port and get the telemetry. That holds your account's email and IDs and the names of tools, but no prompts or replies unless you turned those on in Claude Code yourself.
+
+If a `settings.json` already sends telemetry somewhere, Orbit leaves that alone and shows no tokens. It can't see telemetry you set up in your shell, whose logs would then come to Orbit instead.
+
 ## What Orbit can detect
 
 Orbit matches exact local program names for Claude, Codex, Gemini, Cursor, Copilot, OpenCode, Antigravity, Rex, Grok, Aider, Amp and Goose. A matching process with a controlling terminal appears once unless another agent is its ancestor on that terminal. Separate tmux panes can have different terminals. If Orbit encounters an agent without a terminal before it reaches the owning app, it groups that agent’s terminal workers by provider as background activity. Spare workers and detached agents look alike, so the group has no timer, session count or Open app action. In the notch, every background group is one plain line. Without a terminal, Orbit groups matching processes by agent and owning app, outside session counts. Without either a terminal or an owner, nothing appears.
@@ -50,11 +92,11 @@ The scan uses this user’s process metadata and local app identities. Some term
 
 Choose **Agents → …**, an assistant and the app it runs in. A timer only measures elapsed time. **Watch Status File** follows one JSON file without granting permission to send anything. This release has no way to connect a session that Orbit can reply to.
 
-Missing data stays unavailable. A host app can be brought forward even if it cannot focus a specific session. Review permissions in the original app. Orbit does not install hooks, inspect transcripts, query accounts, type into terminals or grant permissions.
+Missing data stays unavailable. A host app can be brought forward even if it cannot focus a specific session. Orbit does not inspect transcripts, query accounts or type into terminals. It adds hooks only to a Claude Code folder you [connect](#claude-code-connected), and answers a permission request only when you press the button. Review all other permissions in the original app.
 
 ## Read-only status
 
-Existing small status files and the [event hook](orbit-workspace.md#local-agent-events) still work. The full Agents page in the notch shows what the file reports. Orbit keeps no usage history and has no usage or limits page. An integration may replace the file atomically with a complete snapshot. An example using synthetic labels follows.
+Existing small status files and the [event hook](orbit-workspace.md#local-agent-events) still work. The full Agents page in the notch shows what the file reports. A status file adds nothing to the usage Orbit keeps. An integration may replace the file atomically with a complete snapshot. An example using synthetic labels follows.
 
 ```json
 {
