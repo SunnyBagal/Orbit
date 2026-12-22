@@ -318,7 +318,7 @@ final class WorkspaceNotch {
 
   private func fitted(_ page: any NotchPage, in source: NotchGeometry) -> NotchGeometry {
     let narrow = source.screenFrame.width <= 1020
-    let preferred: CGFloat = page is AgentDashboard ? 696 : destination == .home && narrow ? 606 : destination.width
+    let preferred: CGFloat = page is AgentDashboard ? 760 : destination == .home && narrow ? 606 : destination.width
     let width = min(source.screenFrame.width - 38, preferred)
     let half = floor(width / 2), limit = source.screenFrame.height - source.notchRect.height - 163
     return NotchGeometry(screenFrame: source.screenFrame, menuBarHeight: source.notchRect.height, notchWidth: source.notchRect.width,
