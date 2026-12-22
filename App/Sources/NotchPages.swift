@@ -533,7 +533,7 @@ final class NotchSessionsPage: NSView, NotchPage {
           let s = current()
           AgentMark.draw(s.agent ?? "", in: NSRect(x: 0, y: 2, width: 29, height: 29))
           let used = NotchInk.text(s.agent ?? "Agent", 14, 600, .white, x: 39, mid: rect.midY, width: 160)
-          let status = asks ? "Review request" : s.percent.map { "\($0)%" } ?? s.shown
+          let status = asks ? "Review request" : s.trouble != nil ? s.shown : s.percent.map { "\($0)%" } ?? s.shown
           NotchInk.text(status, 12, 400, asks ? NotchInk.orange : NotchInk.quiet, x: rect.width - 154, mid: rect.midY, width: 130, align: .right, tabular: true)
           NotchInk.text(s.app, 14, 400, NotchInk.quiet, x: 49 + used, mid: rect.midY, width: rect.width - 49 - used - 160)
           StudyIcon.right.draw(in: CGRect(x: rect.width - 14, y: rect.midY - 7, width: 14, height: 14), color: .white)
@@ -570,10 +570,12 @@ final class NotchSessionsPage: NSView, NotchPage {
         let s = current()
         NotchInk.ring(s, in: NSRect(x: 0, y: 0, width: 63, height: 63))
         NotchInk.text(s.agent.map { "\(s.app) · \($0)" } ?? s.app, 14, 600, hot ? .study(0x78BDFF) : .white, x: 73, mid: 22, width: rect.width - 73)
-        NotchInk.text("\(s.shown) · \(WatchSession.clock(s.elapsed(at: Date())))", 12, 400, s.state == .attention ? NotchInk.orange : NotchInk.quiet,
+        let trouble = s.state == .attention && s.trouble != nil ? " · Can’t read file" : ""
+        NotchInk.text("\(s.shown) · \(WatchSession.clock(s.elapsed(at: Date())))\(trouble)", 12, 400, s.state == .attention ? NotchInk.orange : NotchInk.quiet,
                       x: 73, mid: 44, width: rect.width - 73, tabular: true)
       }) { [weak self] in self?.onOpenLibrary?() }
       face.frame = NSRect(x: 25, y: y, width: right - 25, height: 63)
+      face.setAccessibilityHelp(session.trouble)
       addSubview(face)
       rows.append((face, id))
     }
