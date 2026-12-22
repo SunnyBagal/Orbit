@@ -64,15 +64,26 @@ struct AgentRowText {
   let title: String
   let source: String
   let state: String
-  /// Only a running session whose app is known can be brought forward.
-  let host: AgentHost?
+  /// What the button that shows it says. Nil when Orbit can't bring it forward.
+  let open: String?
 
   @MainActor init?(_ s: WatchSession, hub: OrbitWorkspace) {
-    guard let found = hub.automatic[s.id] else { return nil }
-    title = found.project ?? found.agent
-    source = found.project == nil ? s.app : found.agent + " · " + s.app
-    state = s.finished == nil ? "Running" : "Ended"
-    host = s.finished == nil ? found.host : nil
+    guard let found = hub.detected[s.id] else { return nil }
+    title = found.project?.value ?? found.provider
+    source = found.project == nil ? s.app : found.provider + " · " + s.app
+    state = found.word
+    open = hub.openTitle(s.id)
+  }
+}
+
+extension AgentSession.State {
+  /// On the notch's black: green runs, orange needs you, and a finished turn is quiet.
+  @MainActor var ink: NSColor {
+    switch self {
+    case .running, .working: NotchInk.mint
+    case .waiting: NotchInk.orange
+    case .yourTurn, .ended: NotchInk.quiet
+    }
   }
 }
 
