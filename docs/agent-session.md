@@ -1,6 +1,6 @@
 # Agent sessions in Orbit
 
-Start a supported agent in a terminal and it shows up by itself, with nothing to set up. While one runs, the closed notch shows its badge and how many run. Open **Agents** in the notch or **Library → Agents** for the list. Each session shows its agent, the app it runs in, its folder, the elapsed time, and Running or Ended. **Open app** brings the owning app forward when Orbit can identify it. Elapsed time starts at process launch and includes idle time. A badge does not mean the agent is working or waiting for you. Orbit cannot pause or stop a session it detected. **Ended** means Orbit last saw the agent stop appearing as a terminal session. Only an explicit report can establish an outcome.
+Start a supported agent in a terminal and it shows up by itself, with nothing to set up. While one runs, the closed notch shows its badge and how many run. Open **Agents** in the notch or **Library → Agents** for the list. Each session shows its agent, the app it runs in, its folder, the elapsed time, and Running or Ended. **Open app** brings the owning app forward when Orbit can identify it. Elapsed time starts at process launch and includes idle time. A badge does not mean the agent is working or waiting for you. Orbit cannot pause or stop a session it detected. **Ended** means the agent stopped appearing as a terminal session. If its process ended while the screen was locked, the row still has the time it ended. Only an explicit report can establish an outcome.
 
 In **Settings → General → Agents**, both switches start on. Turn off **Show project folder names** to skip working directory lookups and clear the names already displayed. Turn off **Show running agents automatically** to stop discovery and clear its rows. Manual timers and connected watches remain.
 
@@ -14,9 +14,9 @@ The scan uses this user’s process metadata and local app identities. When enab
 
 ## Manual watches
 
-Choose **Agents → …**, an assistant and the app it runs in. A timer only measures elapsed time. **Watch Status File** follows one JSON file without granting permission to send anything. **Connect Interactive Session** explicitly enables a trusted local client to receive actions for one session. Only use that last option for an integration you trust.
+Choose **Agents → …**, an assistant and the app it runs in. A timer only measures elapsed time. **Watch Status File** follows one JSON file without granting permission to send anything. This release has no way to connect a session that Orbit can reply to.
 
-Missing data stays unavailable. A host app can be brought forward even if it cannot focus a specific session. An interactive client must advertise exact session opening separately. Review permissions in the original app. Orbit does not install hooks, inspect transcripts, query accounts, type into terminals or grant permissions.
+Missing data stays unavailable. A host app can be brought forward even if it cannot focus a specific session. Review permissions in the original app. Orbit does not install hooks, inspect transcripts, query accounts, type into terminals or grant permissions.
 
 ## Read-only status
 
@@ -71,10 +71,12 @@ Do not repeat the same metric under `details` and `usage`. Unknown fields are re
 
 ## Interactive client contract
 
+Not offered in this release: no menu item connects a session. This describes the bridge for a later one.
+
 A trusted parent may add `--interactive` with private pipes for both stdin and stdout. Keep the folder path short enough that the full `orbit.sock` path is under 104 UTF-8 bytes. Never redirect message output to a file, a terminal, a shell or a logger. The parent must handle JSON messages as data, validate its current session and turn again, and route only to its own supported client API.
 
 1. Supply a stable UUID in `details.session` on every snapshot. Set `details.open` to true only when exact navigation is supported. For a normal conversation turn accepting free text, include a fresh UUID in `details.reply`. This UUID is a one-use capability for the current turn. Remove it as soon as the turn changes or is cancelled. Do not supply it for permission or decision requests. Never recycle IDs.
-2. The user explicitly selects **Connect Interactive Session** and the bridge's `status.json`. Orbit checks the private directory, session and local endpoint. The ordinary file watcher remains read-only even if the same fields are present.
+2. The user explicitly connects the session by choosing the bridge's `status.json`. Orbit checks the private directory, session and local endpoint. The ordinary file watcher remains read-only even if the same fields are present.
 3. Only an explicit user action should call the contact API. The app re-reads the selected signal and checks the endpoint before queueing a datagram. The bridge cross-checks the current snapshot and forwards a newline-delimited object to its parent. `action` is `open` with `session`, or `reply` with `session`, the one-time `reply` UUID and `text`. The UUID strings use uppercase hex. A reply is limited to 1024 UTF-8 bytes and its encoded envelope to 2048 bytes. The bridge consumes the nonce before forwarding. A queued request does not prove that the host acted on it.
 4. A bridge retires up to 4096 consumed or superseded reply IDs in one lifetime. Start a fresh session to reconnect. A terminal event, pause, unavailable status or mismatched session prevents new replies. Changes of activity, termination or loss of the selected app must leave permission decisions in the source.
 
