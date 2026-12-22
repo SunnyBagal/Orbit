@@ -14,9 +14,21 @@ struct AgentAsk: Equatable, Sendable {
   var always: String?
 }
 
+/// One command an agent ran or runs. In memory only: never saved, never logged.
+struct AgentCommand: Identifiable, Equatable, Sendable {
+  let id: String // the agent's own ID of the call
+  let text: String // the whole command, with hidden characters shown by their number
+  var cut = false // longer than fits a note
+  let started: Date
+  var ended: Date? // nil while it runs
+  var failed = false // the agent said so, never guessed
+}
+
 /// What an adapter knows beyond its reports. The details and requests are everything it knows now.
 struct AgentNews: Sendable {
   var details: [NativeKey: AgentDetails] = [:]
+  /// Each session's running commands and the last finished ones, oldest first.
+  var commands: [NativeKey: [AgentCommand]] = [:]
   var asks: [AgentAsk] = []
   var limits: [AgentLimit] = []
   var updated: Date?
@@ -29,8 +41,14 @@ protocol AgentNewsAdapter: AgentAdapter {
   nonisolated var provider: String { get }
   /// Nil when nothing has changed since the last call, so the main thread stays asleep.
   func news() async -> AgentNews?
+  /// The same, told whether a page shows commands now. While none does, a command alone is not news.
+  func news(commands: Bool) async -> AgentNews?
   /// Sends one answer on the request's own connection, now or never. False when it wasn't sent.
   nonisolated func answer(_ id: UUID, _ answer: AgentRequest.Answer) -> Bool
+}
+
+extension AgentNewsAdapter {
+  func news(commands: Bool) async -> AgentNews? { await news() }
 }
 
 /// The one source the Agents pages read. OrbitWorkspace owns it and gives it the news.
