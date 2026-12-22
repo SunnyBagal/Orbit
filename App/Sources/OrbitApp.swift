@@ -1042,6 +1042,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     let left = OrbitWorkspace.shared.pasteMode?.remaining ?? 0
     if indicator.queueLeft != left {
       indicator.queueLeft = left
+      workspaceNotch.rest.refresh()
     }
   }
 
