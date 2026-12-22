@@ -215,7 +215,7 @@ enum AgentDiscoveryAppProbe {
     precondition(!labels().contains { $0.contains("Fixture") })
     hub.applyDiscovery(AgentSnapshot(), at: now)
     page.refresh()
-    precondition(labels() == ["Claude, Editor, Ended, 00:00:15"])
+    precondition(labels() == ["Claude, Editor, Ended, about 00:00:15"])
     precondition(!buttons().contains("Open app"))
     hub.showsRunningAgents = false
     page.refresh()
