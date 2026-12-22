@@ -35,6 +35,8 @@ NS_PER_MS = 1_000_000
 MIN_TRIALS = 100
 BUILD_SHA = re.compile(r"[0-9a-f]{7,40}")
 BUILD_RECORD = "build-record.json"
+COUNTED = "counted in the store of the running Orbit"
+TYPED = "typed by hand, not counted"
 STATED = "build stated by the owner, not proven"
 # How an interval that isn't a sample counts. These may only be left out when they were as fast as a
 # sample must be. Any other ending (failed, no outcome, an outcome this script doesn't know, or none
@@ -257,7 +259,7 @@ def passed(verdicts):
     return bool(verdicts) and not any(reasons for _, _, reasons in verdicts)
 
 
-def render_verdict(verdicts, samples, budgets, build, code_hash, store_rows):
+def render_verdict(verdicts, samples, budgets, build, code_hash, store_rows, counted):
     counts = {label: len(samples.get(key, Samples()).durations_ns) for key, (label, _) in budgets.items()}
     verdict = "FAIL" if not passed(verdicts) else "PASS" if build.proven else f"NOT PROVEN, {STATED}"
     lines = [
@@ -265,7 +267,7 @@ def render_verdict(verdicts, samples, budgets, build, code_hash, store_rows):
         "",
         f"- Installed build: {build.sha or 'unknown'}" + (f" ({STATED})" if build.sha and not build.proven else ""),
         f"- Installed code hash: {code_hash or 'not recorded'}",
-        f"- Store rows: {'unknown' if store_rows is None else store_rows}",
+        f"- Store rows: {'unknown' if store_rows is None else f'{store_rows} ({COUNTED if counted else TYPED})'}",
     ]
     for label, name, reasons in verdicts:
         count = f", {counts[label]} samples" if label in counts else ""
@@ -342,14 +344,15 @@ def main():
     build_source.add_argument("--build-sha", default="", help=f"commit you say the app was built from; never a plain PASS ({STATED})")
     build_source.add_argument("--build-record", type=Path, help=f"{BUILD_RECORD} of the owner session that built and measured the app")
     parser.add_argument("--code-hash", help="CDHash of the installed app")
-    parser.add_argument("--store-rows", type=int, help="rows in the store Orbit had open while recording")
+    rows_source = parser.add_mutually_exclusive_group()
+    rows_source.add_argument("--store-rows", type=int, help=f"rows you say Orbit's store had while recording; reported as {TYPED}")
     parser.add_argument("--table-only", action="store_true",
                         help="print the table without a verdict, for example for B10's 1,000-row trace")
-    parser.add_argument("--count-rows-of", metavar="PID",
-                        help="print the row count of the store this running Orbit has open, and stop")
+    rows_source.add_argument("--count-rows-of", metavar="PID",
+                             help="count the rows of the store this running Orbit has open; without EXPORT.xml, print them and stop")
     args = parser.parse_args()
     try:
-        if args.count_rows_of:
+        if args.count_rows_of and args.export is None:
             print(running_store_rows(args.count_rows_of))
             return 0
         if args.export is None:
@@ -363,8 +366,9 @@ def main():
                 print(f"Don't use it: {'; '.join(problems)}.")
             return 1 if problems else 0
         build = recorded_build(args.build_record, args.export, args.code_hash) if args.build_record else Build(args.build_sha)
-        verdicts = judge(samples, budgets, *load_minimums(), build, args.store_rows, problems)
-        print("\n" + render_verdict(verdicts, samples, budgets, build, args.code_hash, args.store_rows))
+        rows = running_store_rows(args.count_rows_of) if args.count_rows_of else args.store_rows
+        verdicts = judge(samples, budgets, *load_minimums(), build, rows, problems)
+        print("\n" + render_verdict(verdicts, samples, budgets, build, args.code_hash, rows, bool(args.count_rows_of)))
         return 1 if not passed(verdicts) else 0 if build.proven else 3
     except subprocess.CalledProcessError:
         parser.exit(2, "signpost-report: could not read the running Orbit\n")

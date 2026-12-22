@@ -180,6 +180,22 @@ class SignpostGateTests(unittest.TestCase):
         self.assertIn("B07 (limit 50 ms): 1 failed, 2 superseded, 3 unfinished / 7 superseded", text)
         self.assertIn("B04 (limit 50 ms): none / none", text)
 
+    def test_typed_rows_are_called_typed_and_counted_ones_are_counted_by_the_script_itself(self):
+        def run(*args):
+            with patch.object(signpost_report, "collect", return_value=good()), \
+                 patch.object(signpost_report, "trace_problems", return_value=[]), \
+                 patch.object(signpost_report, "running_store_rows", return_value=100_001) as count:
+                code, text = self.run_main(FIXTURE, "--build-sha", "1a2b3c4", *args)
+            return code, text, count.call_args_list
+        code, text, counted = run("--store-rows", 100_000)
+        self.assertEqual((code, counted), (3, []))
+        self.assertIn("Store rows: 100000 (typed by hand, not counted)\n", text)
+        code, text, counted = run("--count-rows-of", 42)
+        self.assertEqual((code, [call.args for call in counted]), (3, [("42",)]))
+        self.assertIn("Store rows: 100001 (counted in the store of the running Orbit)\n", text)
+        self.assertIn("Store rows: unknown\n", run()[1])
+        self.assertEqual(run("--store-rows", 100_000, "--count-rows-of", 42)[0], 2)
+
     def test_table_only_says_it_is_no_verdict_and_flags_are_never_abbreviated(self):
         code, text = self.run_main(FIXTURE, "--table-only")
         self.assertEqual(code, 1)
