@@ -36,7 +36,6 @@ func runDriver() -> Int32 {
     // A021 puts the TextEdit scratch window into full screen; it reports skipped if that fails.
     fullScreenAppAvailable: NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.TextEdit") != nil)
   // The only Orbit this driver knows. No option names another one.
-  let place = TestCopy.Place.current
   let copies = NSRunningApplication.runningApplications(withBundleIdentifier: TestCopy.bundleID)
   let orbit = copies.count == 1 ? copies.first : nil
   let version = orbit?.bundleURL.flatMap(Bundle.init(url:))?
@@ -61,16 +60,17 @@ func runDriver() -> Int32 {
 
   // Preflight: anything missing fails every selected built check with the reason.
   var setupFailure: String?
-  var store: StoreProbe?
+  var confirmed: (copy: TestCopy.Confirmed, store: StoreProbe)?
   if !AXIsProcessTrusted() || !CGPreflightPostEventAccess() || !CGPreflightListenEventAccess() {
     setupFailure = "the terminal running the driver needs Accessibility and Input Monitoring"
-  } else if orbit == nil {
-    setupFailure = "the test copy is not running exactly once (scripts/prepare_test_copy.py)"
-  } else if let orbit, let refusal = TestCopy.refusal(TestCopy.facts(of: orbit.processIdentifier), place: place) {
-    setupFailure = refusal
-  } else {
-    do { store = try StoreProbe(place: place) }
+  } else if let orbit {
+    do {
+      let copy = try TestCopy.confirm(orbit.processIdentifier, place: .current)
+      confirmed = (copy, try StoreProbe(copy))
+    } catch let refusal as DriverError { setupFailure = refusal.reason }
     catch { setupFailure = (error as? StoreProbe.Failure)?.reason ?? "Orbit's store could not be opened" }
+  } else {
+    setupFailure = "the test copy is not running exactly once (scripts/prepare_test_copy.py)"
   }
 
   let scratchTemplate = (NSTemporaryDirectory() as NSString).appendingPathComponent("orbit-acceptance.XXXXXXXX")
@@ -79,10 +79,10 @@ func runDriver() -> Int32 {
   if setupFailure == nil && scratchPath == nil { setupFailure = "could not create a scratch directory" }
 
   var session: Session?
-  if setupFailure == nil, let orbit, let store, let scratchPath, let resolved = canonicalPath(scratchPath) {
+  if setupFailure == nil, let orbit, let confirmed, let scratchPath, let resolved = canonicalPath(scratchPath) {
     var generator = SystemRandomNumberGenerator()
     let tokens = TokenFactory(runTag: TokenFactory.randomTag(using: &generator))
-    let made = Session(options: options, orbit: orbit, place: place, store: store,
+    let made = Session(options: options, orbit: orbit, copy: confirmed.copy, store: confirmed.store,
                        targets: Targets(scratch: URL(fileURLWithPath: resolved, isDirectory: true)), tokens: tokens)
     do {
       try made.start()
@@ -129,6 +129,8 @@ func runDriver() -> Int32 {
       try? session.closePanels()
       session.lookForOutsideCopy()
       record(ClipGuard.apply(outsideCopy: session.outsideCopy, to: judged))
+    } else {
+      record(CheckResult(id: id, status: .fail, reason: "setup: the run did not start"))
     }
   }
 

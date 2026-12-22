@@ -10,7 +10,9 @@ import Carbon.HIToolbox
 final class Session {
   let options: Options
   /// The running Orbit. Slice 3 quits it and launches it again (A024, A025).
-  var orbit: NSRunningApplication
+  var orbit: NSRunningApplication { didSet { outbox.target = orbit.processIdentifier } }
+  /// Everything the driver sends, writes or opens goes through here, proven first.
+  let outbox: Outbox
   /// The process the run started with (`orbitProcessUnchanged`).
   let initialOrbitPID: pid_t
   let store: StoreProbe
@@ -58,9 +60,10 @@ final class Session {
   /// A025: one line per changed setting, restored or not, for the run summary.
   var settingsReport: [String] = []
 
-  init(options: Options, orbit: NSRunningApplication, place: TestCopy.Place, store: StoreProbe, targets: Targets, tokens: TokenFactory) {
+  init(options: Options, orbit: NSRunningApplication, copy: TestCopy.Confirmed, store: StoreProbe, targets: Targets, tokens: TokenFactory) {
     self.options = options
-    self.place = place
+    place = copy.place
+    outbox = Outbox(copy, settings: { Session.readOrbitSettings() }, marker: { Session.markerID(on: $0) })
     self.orbit = orbit
     initialOrbitPID = orbit.processIdentifier
     self.store = store
@@ -101,7 +104,7 @@ final class Session {
   /// Orbit's write of the item under test. A paste can never land anywhere but a scratch window.
   func start() throws {
     try requireClosedCopy()
-    Input.permit = { [unowned self] in try requireTestCopy() }
+    Input.outbox = outbox
     try ledger.begin(store, change: board.changeCount)
     let mask = CGEventMask(1 << CGEventType.keyDown.rawValue | 1 << CGEventType.keyUp.rawValue)
     let tap = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
@@ -131,6 +134,7 @@ final class Session {
   }
 
   func stop() {
+    Input.outbox = nil
     if let eventTap { CFMachPortInvalidate(eventTap) }
     eventTap = nil
     if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
@@ -374,14 +378,15 @@ final class Session {
 
   // MARK: - The item-id marker
 
-  private var marker: NSPasteboard.PasteboardType { NSPasteboard.PasteboardType(PasteboardShape.marker) }
+  private static let marker = NSPasteboard.PasteboardType(PasteboardShape.marker)
 
   /// The item ID in the marker on the pasteboard's first item (Orbit's random ID, not content).
-  func currentMarkerID() -> String? {
+  func currentMarkerID() -> String? { Session.markerID(on: board) }
+  static func markerID(on board: NSPasteboard) -> String? {
     board.pasteboardItems?.first?.data(forType: marker).flatMap { String(data: $0, encoding: .utf8) }
   }
 
-  func markedItemCount() -> Int { (board.pasteboardItems ?? []).filter { $0.types.contains(marker) }.count }
+  func markedItemCount() -> Int { (board.pasteboardItems ?? []).filter { $0.types.contains(Session.marker) }.count }
 
   // MARK: - One write
 

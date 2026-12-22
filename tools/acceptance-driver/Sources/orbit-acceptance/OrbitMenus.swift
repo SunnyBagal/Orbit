@@ -47,13 +47,11 @@ enum OrbitMenus {
   }
 
   static func press(_ element: AXUIElement) -> Bool {
-    guard (try? Input.permit()) != nil else { return false }
-    return AXUIElementPerformAction(element, kAXPressAction as CFString) == .success
+    Input.outbox?.press(element) ?? false
   }
 
   static func cancel(_ menu: AXUIElement) {
-    guard (try? Input.permit()) != nil else { return }
-    _ = AXUIElementPerformAction(menu, kAXCancelAction as CFString)
+    Input.outbox?.cancel(menu)
   }
 
   // MARK: Status menu (slice 3)
@@ -151,8 +149,8 @@ enum OrbitMenus {
 
   /// Gives the field keyboard focus and reports whether it has it.
   static func focus(_ field: AXUIElement) -> Bool {
-    guard (try? Input.permit()) != nil else { return false }
-    _ = AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    guard let outbox = Input.outbox else { return false }
+    _ = outbox.set(kAXFocusedAttribute, of: field, to: true)
     return (axAttribute(field, kAXFocusedAttribute) as Bool?) == true
   }
 

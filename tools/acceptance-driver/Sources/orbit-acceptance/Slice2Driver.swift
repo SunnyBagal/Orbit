@@ -239,8 +239,7 @@ extension Session: Slice2Harness {
     if (axAttribute(element, "AXFullScreen") as Bool?) == on { return true }
     var settable = DarwinBoolean(false)
     guard AXUIElementIsAttributeSettable(element, attribute, &settable) == .success, settable.boolValue,
-          AXUIElementSetAttributeValue(element, attribute, (on ? kCFBooleanTrue : kCFBooleanFalse) as CFTypeRef)
-            == .success else { return false }
+          Input.outbox?.set("AXFullScreen", of: element, to: on) == true else { return false }
     let reached = wait(4.0, until: { (axAttribute(element, "AXFullScreen") as Bool?) == on })
     runLoopPause(1.2)  // the Space transition
     return reached
@@ -254,17 +253,7 @@ extension Session: Slice2Harness {
     guard shown() == forward else {
       throw DriverError(forward ? "the scratch window was not on screen" : "the scratch window was already on screen")
     }
-    let source = CGEventSource(stateID: .hidSystemState)
-    let code = CGKeyCode(forward ? kVK_RightArrow : kVK_LeftArrow)
-    guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
-          let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else {
-      throw DriverError("could not build a keystroke")
-    }
-    try Input.permit()
-    for event in [down, up] {
-      event.flags = [.maskControl, .maskSecondaryFn, .maskNumericPad]
-      event.post(tap: .cghidEventTap)
-    }
+    try Input.systemShortcut(forward ? kVK_RightArrow : kVK_LeftArrow, flags: [.maskControl, .maskSecondaryFn, .maskNumericPad])
     let changed = wait(2.5, until: { shown() != forward })
     runLoopPause(0.8)  // the Space transition
     return changed
