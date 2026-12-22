@@ -91,9 +91,28 @@ extension Session: Slice2Harness {
     onScreenWindows(orbit.processIdentifier).map { WindowInfo(number: Int($0.number), layer: $0.layer, bounds: $0.bounds) }
   }
 
-  func panels() -> PanelsObservation { OrbitWindows.panels(in: orbitWindows(), statusLayer: statusLayer) }
-  func queryLength() -> Int? { OrbitAX.queryLength(orbit.processIdentifier) }
-  func previewOpen() -> Bool { OrbitWindows.previewOpen(in: orbitWindows()) }
+  /// The history panels, or a Workspace section that opened instead of them: with "Open on hover"
+  /// off, or on a fast pass, nothing may open (A009, A012). A section that takes the place of
+  /// history panels already open is not "still open", so those panels read as closed.
+  func panels() -> PanelsObservation {
+    let frames = panelFrames()
+    if frames != nil {
+      historyWasOpen = true
+    } else {
+      let section = OrbitWindows.sectionOpen(in: orbitWindows(), statusLayer: statusLayer)
+      if !section { historyWasOpen = false }
+      return PanelsObservation(state: section && !historyWasOpen ? .openUnknownMode : .closed)
+    }
+    return OrbitWindows.panels(frames, searchField: frames.flatMap {
+      OrbitAX.searchField(orbit.processIdentifier, panel: $0.text)?.kind
+    })
+  }
+  func queryLength() -> Int? {
+    panelFrames().flatMap { OrbitAX.searchField(orbit.processIdentifier, panel: $0.text)?.characters }
+  }
+  func previewOpen() -> Bool {
+    OrbitWindows.previewOpen(in: orbitWindows(), panels: panelFrames(), statusLayer: statusLayer)
+  }
 
   func inputSize(_ target: TargetApp) throws -> Int {
     guard let window = targets.windows[target] else { throw DriverError("\(target.rawValue) was not prepared") }
@@ -133,7 +152,9 @@ extension Session: Slice2Harness {
     return id
   }
 
-  func selectedTextRow() -> Int? { OrbitAX.selectedTextRow(orbit.processIdentifier) }
+  func selectedTextRow() -> Int? {
+    panelFrames().flatMap { OrbitAX.selectedTextRow(orbit.processIdentifier, panel: $0.text) }
+  }
 
   func contextMenu(on spot: Trigger.Spot, choose: MenuEntry?) throws -> [MenuEntry] {
     try requireModelledRows()  // before the right-click: no menu is opened over the pin limit
@@ -141,16 +162,15 @@ extension Session: Slice2Harness {
     let target = try point(for: spot, in: frames)
     let pointer = Input.pointer
     let pid = orbit.processIdentifier
-    // Pin and Delete change Orbit's data: act only on a row confirmed, by hit test, to be the
-    // driver's item (the first history row, which `point(for:in:)` checked is that item).
+    // Pin and Delete change Orbit's data: only on a text row, and like every click only once the
+    // row under the pointer is confirmed to be the driver's item.
     if choose == .pin || choose == .delete || choose == .unpin {
-      guard case .newestRow = spot,
-            OrbitAX.textRow(at: target, pid)
-              == TextRows.firstHistoryRow(pinCount: try store.pinCount(panel: Panel.text.rawValue)) else {
+      guard case .newestRow = spot else {
         throw DriverError("could not confirm the clicked row is the driver's item")
       }
     }
-    try Input.rightClick(at: target)
+    try confirm(target)
+    try Input.rightClick(at: target.point)
     var opened: AXUIElement?
     guard wait(1.5, until: { opened = OrbitMenus.openMenu(pid); return opened != nil }), let menu = opened else {
       throw DriverError("no context menu appeared")
@@ -249,14 +269,19 @@ extension Session: Slice2Harness {
     let changeBefore = board.changeCount
     var front = true
     var hint = false
-    var explanation = OrbitAX.hasButtonOutsidePanels(orbit.processIdentifier) || accessibilityPromptShown()
+    var explanation = accessibilityPromptShown()
     try Input.key(kVK_Return, to: orbit.processIdentifier)
     _ = wait(2.0) {
       front = front && targets.isFront(window)
-      if !OrbitWindows.appeared(orbitWindows(), since: before, statusLayer: statusLayer).isEmpty { hint = true }
-      return hint && board.changeCount != changeBefore
+      // The hint carries the explanation and its Settings button. The rail has buttons too, so
+      // only a button inside the new hint counts. It fades after 1.5 s: look while it is up.
+      for window in OrbitWindows.hints(in: orbitWindows(), since: before, statusLayer: statusLayer) {
+        hint = true
+        explanation = explanation || OrbitAX.hasButton(orbit.processIdentifier, inWindowAt: window.bounds)
+      }
+      return hint && explanation && board.changeCount != changeBefore
     }
-    explanation = explanation || OrbitAX.hasButtonOutsidePanels(orbit.processIdentifier) || accessibilityPromptShown()
+    explanation = explanation || accessibilityPromptShown()
     _ = wait(0.35) {
       front = front && targets.isFront(window)
       return false

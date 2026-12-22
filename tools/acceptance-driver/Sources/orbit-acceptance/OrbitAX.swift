@@ -33,11 +33,7 @@ enum OrbitAX {
     return CGRect(origin: position, size: size)
   }
 
-  /// Depth-first walk over Orbit's windows, bounded so a large table can't stall the run.
-  private static func walk(_ pid: pid_t, visit: (AXUIElement, String) -> Bool) {
-    walk(windows(pid), visit: visit)
-  }
-
+  /// Depth-first walk, bounded so a large table can't stall the run.
   private static func walk(_ roots: [AXUIElement], visit: (AXUIElement, String) -> Bool) {
     var stack: [(AXUIElement, Int)] = roots.map { ($0, 0) }
     var visited = 0
@@ -50,83 +46,112 @@ enum OrbitAX {
     }
   }
 
-  /// Selected rows in the text list (`AXSelectedRows`), or nil if the table isn't found.
-  static func selectedTextRows(_ pid: pid_t) -> Int? {
-    var count: Int?
-    walk(pid) { element, role in
-      guard role == kAXTableRole as String else { return true }
-      let rows: [AXUIElement]? = axAttribute(element, kAXSelectedRowsAttribute)
-      count = rows?.count ?? 0
-      return false
+  /// The text panel's table. Scoped to that panel: the Library window has tables of its own.
+  private static func table(_ pid: pid_t, panel: CGRect) -> AXUIElement? {
+    guard let window = window(pid, at: panel) else { return nil }
+    var table: AXUIElement?
+    walk([window]) { element, role in
+      if role == kAXTableRole as String { table = element }
+      return table == nil
     }
-    return count
+    return table
+  }
+
+  /// Selected rows in the text list (`AXSelectedRows`), or nil if the table isn't found.
+  static func selectedTextRows(_ pid: pid_t, panel: CGRect) -> Int? {
+    table(pid, panel: panel).map { ((axAttribute($0, kAXSelectedRowsAttribute) as [AXUIElement]?) ?? []).count }
   }
 
   /// The text list's selected display row (`AXIndex` of the selected row), or nil.
-  static func selectedTextRow(_ pid: pid_t) -> Int? {
-    var index: Int?
-    walk(pid) { element, role in
-      guard role == kAXTableRole as String else { return true }
-      let rows: [AXUIElement]? = axAttribute(element, kAXSelectedRowsAttribute)
-      index = rows?.first.flatMap { axAttribute($0, kAXIndexAttribute) }
-      return false
-    }
-    return index
+  static func selectedTextRow(_ pid: pid_t, panel: CGRect) -> Int? {
+    guard let table = table(pid, panel: panel) else { return nil }
+    let rows: [AXUIElement]? = axAttribute(table, kAXSelectedRowsAttribute)
+    return rows?.first.flatMap { axAttribute($0, kAXIndexAttribute) }
   }
 
-  /// The text list's display row under global point `point` (hit test, then `AXIndex` of the
-  /// enclosing row), or nil.
-  static func textRow(at point: CGPoint, _ pid: pid_t) -> Int? {
+  /// Frame of display row `row` of the text list, or nil.
+  static func textRowFrame(_ pid: pid_t, panel: CGRect, row: Int) -> CGRect? {
+    guard row >= 0, let table = table(pid, panel: panel) else { return nil }
+    var values: CFArray?
+    guard AXUIElementCopyAttributeValues(table, kAXRowsAttribute as CFString, row, 1, &values) == .success,
+          let element = (values as? [AXUIElement])?.first else { return nil }
+    return frame(element)
+  }
+
+  /// Frames of the image tiles, in display order. Each tile is one button (`ImagePressTarget`),
+  /// and nothing else in the image panel is.
+  static func tileFrames(_ pid: pid_t, panel: CGRect) -> [CGRect] {
+    guard let window = window(pid, at: panel) else { return [] }
+    var frames: [CGRect] = []
+    walk([window]) { element, role in
+      if role == kAXButtonRole as String, let frame = frame(element), frame.width >= 40, frame.height >= 40 {
+        frames.append(frame)
+      }
+      return true
+    }
+    return ClassicTiles.readingOrder(frames)
+  }
+
+  /// The element of `role` under global point `point` (hit test, then its ancestors).
+  private static func element(at point: CGPoint, _ pid: pid_t, role wanted: String) -> AXUIElement? {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.5)
     var hit: AXUIElement?
     guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &hit) == .success,
           var element = hit else { return nil }
     for _ in 0..<8 {
-      if role(element) == kAXRowRole as String { return axAttribute(element, kAXIndexAttribute) }
+      if role(element) == wanted { return element }
       guard let parent: AXUIElement = axAttribute(element, kAXParentAttribute) else { return nil }
       element = parent
     }
     return nil
   }
 
-  /// Characters in the search field (`AXNumberOfCharacters`), never its text. The field is
-  /// the text field in the 30 pt search pill window.
-  static func queryLength(_ pid: pid_t) -> Int? {
-    let pills = windows(pid).filter { frame($0).map { abs($0.height - OrbitWindows.pillHeight) <= 4 } ?? false }
-    var count: Int?
-    walk(pills) { element, role in
-      guard role == kAXTextFieldRole as String else { return true }
-      count = axAttribute(element, kAXNumberOfCharactersAttribute)
-      return false
-    }
-    return count
+  /// The text row under `point`: its display row, frame and badges.
+  static func seenRow(at point: CGPoint, _ pid: pid_t, panels: PanelFrames) -> ClickTarget.Seen? {
+    guard let row = element(at: point, pid, role: kAXRowRole as String), let frame = frame(row) else { return nil }
+    return ClickTarget.Seen(index: axAttribute(row, kAXIndexAttribute), frame: frame,
+                            badges: slots(inside: frame, pid, panels: panels))
   }
 
-  /// Whether any of Orbit's windows, other than the panels and short auxiliary windows,
-  /// holds a button (an alert or explanation). Roles only.
-  static func hasButtonOutsidePanels(_ pid: pid_t) -> Bool {
-    let allWindows = windows(pid)
-    let frames = allWindows.compactMap(frame)
-    let panelFrames = frames.filter(PanelFrames.isPanelFrame).sorted { $0.minX < $1.minX }
-    let matchedPanels: [CGRect] = if panelFrames.count == 2,
-                                     abs(panelFrames[0].minY - panelFrames[1].minY) <= PanelFrames.tolerance,
-                                     abs(panelFrames[0].height - panelFrames[1].height) <= PanelFrames.tolerance,
-                                     panelFrames[1].minX >= panelFrames[0].maxX - PanelFrames.tolerance {
-      panelFrames
-    } else {
-      []
+  /// The image tile under `point`: its place among the tiles, frame and badges.
+  static func seenTile(at point: CGPoint, _ pid: pid_t, panels: PanelFrames) -> ClickTarget.Seen? {
+    guard let tile = element(at: point, pid, role: kAXButtonRole as String), let frame = frame(tile) else { return nil }
+    let index = tileFrames(pid, panel: panels.images).firstIndex {
+      abs($0.minX - frame.minX) <= 1 && abs($0.minY - frame.minY) <= 1
     }
-    let others = allWindows.filter { window in
-      guard let frame = frame(window) else { return false }
-      let isPanel = matchedPanels.contains {
-        abs($0.minX - frame.minX) <= 1 && abs($0.minY - frame.minY) <= 1
-          && abs($0.width - frame.width) <= 1 && abs($0.height - frame.height) <= 1
-      } || PanelFrames.isPanelFrame(frame)
-      return !isPanel && frame.height > 40  // not a panel, pill, or notch hover window
+    return ClickTarget.Seen(index: index, frame: frame, badges: slots(inside: frame, pid, panels: panels))
+  }
+
+  private static func slots(inside frame: CGRect, _ pid: pid_t, panels: PanelFrames) -> [Int] {
+    badges(pid, panels: panels).filter { frame.contains($0.center) }.map(\.slot).sorted()
+  }
+
+  /// The search field at the top of the text panel: whether it takes typing (its role) and how
+  /// many characters it holds (`AXNumberOfCharacters`), never its text.
+  static func searchField(_ pid: pid_t, panel: CGRect) -> (kind: OrbitWindows.SearchField, characters: Int?)? {
+    guard let window = window(pid, at: panel) else { return nil }
+    let strip = ClassicPanel.searchField(in: panel)
+    var found: (OrbitWindows.SearchField, Int?)?
+    walkOutsideTables(window) { element, role in
+      let kind: OrbitWindows.SearchField? = switch role {
+      case kAXTextFieldRole: .textField
+      case kAXStaticTextRole: .staticText
+      default: nil
+      }
+      // The "Paused" tag in the same strip is a short static text.
+      guard let kind, let frame = frame(element), frame.width >= 120, strip.contains(frame.center) else { return true }
+      found = (kind, axAttribute(element, kAXNumberOfCharactersAttribute))
+      return false
     }
+    return found.map { (kind: $0.0, characters: $0.1) }
+  }
+
+  /// Whether the Orbit window drawn at `bounds` holds a button. Roles only.
+  static func hasButton(_ pid: pid_t, inWindowAt bounds: CGRect) -> Bool {
+    guard let window = window(pid, at: bounds) else { return false }
     var found = false
-    walk(others) { _, role in
+    walk([window]) { _, role in
       found = role == kAXButtonRole as String
       return !found
     }
@@ -152,34 +177,33 @@ enum OrbitAX {
     }
   }
 
-  /// Visible static texts wider than a badge, outside any table (the empty-state label).
-  private static func hasWideLabel(_ root: AXUIElement) -> Bool {
-    var found = false
+  /// Depth-first walk that doesn't enter a table, so a long history can't stall it.
+  private static func walkOutsideTables(_ root: AXUIElement, visit: (AXUIElement, String) -> Bool) {
     var stack: [(AXUIElement, Int)] = [(root, 0)]
     var visited = 0
-    while let (element, depth) = stack.popLast(), visited < 4_000, !found {
+    while let (element, depth) = stack.popLast(), visited < 4_000 {
       visited += 1
       guard let role = role(element), role != kAXTableRole as String else { continue }
-      if role == kAXStaticTextRole as String, let frame = frame(element), frame.width > 40, frame.height > 0 { found = true }
+      if !visit(element, role) { return }
       if depth < 16, let children: [AXUIElement] = axAttribute(element, kAXChildrenAttribute) {
         stack.append(contentsOf: children.map { ($0, depth + 1) })
       }
     }
+  }
+
+  /// The empty-state label: a static text wider than a badge in `list`, outside any table. The
+  /// "Images" title and the search field are above the lists, so they don't count.
+  private static func hasWideLabel(_ root: AXUIElement, in list: CGRect) -> Bool {
+    var found = false
+    walkOutsideTables(root) { element, role in
+      if role == kAXStaticTextRole as String, let frame = frame(element), frame.width > 40, frame.height > 0,
+         list.contains(frame.center) { found = true }
+      return !found
+    }
     return found
   }
 
-  /// Frames of the image views in the panel drawn at `panel`.
-  static func imageFrames(_ pid: pid_t, panel: CGRect) -> [CGRect]? {
-    guard let window = window(pid, at: panel) else { return nil }
-    var frames: [CGRect] = []
-    walk([window]) { element, role in
-      if role == kAXImageRole as String, let frame = frame(element), frame.width > 0 { frames.append(frame) }
-      return true
-    }
-    return frames
-  }
-
-  /// What the two lists show: the text table's row count, image tiles (thumbnail views) and
+  /// What the two lists show: the text table's row count, image tiles and
   /// whether each panel shows an empty-state label. Counts and roles only.
   static func listStates(_ pid: pid_t, panels: PanelFrames) -> ListStates {
     var rows: Int?
@@ -190,18 +214,21 @@ enum OrbitAX {
         rows = (axAttribute(element, kAXRowsAttribute) as [AXUIElement]?)?.count
         return false
       }
-      textLabel = hasWideLabel(text)
+      textLabel = hasWideLabel(text, in: ClassicPanel.textList(in: panels.text))
     }
-    let images = imageFrames(pid, panel: panels.images)
-    let imagesLabel = window(pid, at: panels.images).map(hasWideLabel) ?? false
-    return ListStates(textRows: rows, textEmptyLabel: textLabel, imageTiles: images.map { TileImages.tileCount(imageFrames: $0) },
+    let images = window(pid, at: panels.images)
+    let imagesLabel = images.map { hasWideLabel($0, in: ClassicPanel.imageList(in: panels.images)) } ?? false
+    return ListStates(textRows: rows, textEmptyLabel: textLabel,
+                      imageTiles: images.map { _ in tileFrames(pid, panel: panels.images).count },
                       imagesEmptyLabel: imagesLabel)
   }
 
-  /// Visible quick-slot badges and where they are.
-  static func badges(_ pid: pid_t) -> [Badge] {
+  /// Visible quick-slot badges in the two panels and where they are.
+  static func badges(_ pid: pid_t, panels: PanelFrames) -> [Badge] {
     var badges: [Badge] = []
-    walk(pid) { element, role in
+    // Only the rows on screen: walking a long history would run out before reaching the first ones.
+    let rows: [AXUIElement] = table(pid, panel: panels.text).flatMap { axAttribute($0, kAXVisibleRowsAttribute) } ?? []
+    walk(rows + [window(pid, at: panels.images)].compactMap { $0 }) { element, role in
       guard role == kAXStaticTextRole as String, let frame = frame(element),
             frame.width > 0, frame.width <= 40, frame.height > 0, frame.height <= 24 else { return true }
       let value: String? = axAttribute(element, kAXValueAttribute)

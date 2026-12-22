@@ -228,18 +228,18 @@ extension Session: Slice3Harness {
     guard let rank = unpinned.firstIndex(of: row.id), rank >= 1, rank <= 5 else {
       throw DriverError("the sampled row is not one of the driver's visible, unselected rows")
     }
-    let rowFrame = TextRows.frame(row: TextRows.firstHistoryRow(pinCount: try store.pinCount(panel: Panel.text.rawValue)) + rank,
-                                  panel: frames.text)
+    let pins = try store.pinCount(panel: Panel.text.rawValue)
+    let rowFrame = textRowFrame(TextRows.firstHistoryRow(pinCount: pins) + rank, in: frames)
     guard let images = OrbitPixels.capture(pid: orbit.processIdentifier, frame: frames.images),
           let text = OrbitPixels.capture(pid: orbit.processIdentifier, frame: frames.text) else { return nil }
     let strip = { (size: CGSize) in Luminance.backgroundStrip(panelSize: size) }
-    let local = rowFrame.offsetBy(dx: -frames.text.minX, dy: -frames.text.minY).insetBy(dx: 12, dy: 4)
-    guard let imagesBackground = Luminance.percentile(OrbitPixels.luminances(images, in: strip(frames.images.size)),
-                                                      Luminance.backgroundPercentile),
-          let textBackground = Luminance.percentile(OrbitPixels.luminances(text, in: strip(frames.text.size)),
-                                                    Luminance.backgroundPercentile),
-          let darkest = OrbitPixels.luminances(text, in: local).min() else { return nil }
-    return PanelLuminance(imagesBackground: imagesBackground, textBackground: textBackground, text: darkest)
+    let title = Luminance.title(in: rowFrame.offsetBy(dx: -frames.text.minX, dy: -frames.text.minY))
+    guard let ink = Luminance.ink(row: OrbitPixels.luminances(text, in: title)),
+          let imagesBackground = Luminance.worstBackground(OrbitPixels.luminances(images, in: strip(frames.images.size)),
+                                                           lightText: ink.isLight),
+          let textBackground = Luminance.worstBackground(OrbitPixels.luminances(text, in: strip(frames.text.size)),
+                                                         lightText: ink.isLight) else { return nil }
+    return PanelLuminance(imagesBackground: imagesBackground, textBackground: textBackground, text: ink.value)
   }
 
   func listStates() -> ListStates {
@@ -260,7 +260,7 @@ extension Session: Slice3Harness {
     }
     arc4random_buf(pixels, side * side * 3)
     var generator = SystemRandomNumberGenerator()
-    let base = (0..<3).map { _ in UInt8.random(in: 32...223, using: &generator) }
+    let base = TileColour.distinct((0..<3).map { _ in UInt8.random(in: 32...223, using: &generator) })
     for offset in 0..<(side * side * 3) {
       pixels[offset] = base[offset % 3] &+ (pixels[offset] & 0x1F)
     }
@@ -270,6 +270,7 @@ extension Session: Slice3Harness {
     guard board.setData(png, forType: .png) else { throw DriverError("could not write the synthetic image") }
     let (item, _) = try waitForCapture(size: 0, image: true, after: started - 0.05, timeout: 15)
     created.insert(item.id)
+    imageColours[item.id] = TileColour.expected(base: base)
     return SyntheticItem(id: item.id, label: "largeimage", size: 0, isImage: true)
   }
 
@@ -279,10 +280,14 @@ extension Session: Slice3Harness {
     guard let stored = try store.item(item.id), stored.panel == Panel.images.rawValue, try store.unpinnedRank(stored) == 0 else {
       throw DriverError("the large image is not the newest unpinned image")
     }
+    guard let expected = imageColours[item.id] else { throw DriverError("the large image is not this run's") }
+    guard screenCaptureAllowed else { throw DriverError("telling a placeholder from a thumbnail needs Screen Recording") }
     let pins = try store.pinCount(panel: Panel.images.rawValue)
-    let tile = ImageTiles.frame(index: ImageTiles.firstHistoryTile(pinCount: pins), panel: frames.images, pinCount: pins)
-    guard let images = OrbitAX.imageFrames(orbit.processIdentifier, panel: frames.images) else { return nil }
-    return TileImages.state(imageFrames: images, tile: tile)
+    let tiles = OrbitAX.tileFrames(orbit.processIdentifier, panel: frames.images)
+    guard tiles.indices.contains(pins),
+          let pixels = OrbitPixels.capture(pid: orbit.processIdentifier, frame: frames.images) else { return nil }
+    let sample = TileColour.sample(in: tiles[pins]).offsetBy(dx: -frames.images.minX, dy: -frames.images.minY)
+    return TileColour.state(mean: OrbitPixels.mean(pixels, in: sample), expected: expected)
   }
 
   /// A Release build exposes no count of live rows and tiles to another process.

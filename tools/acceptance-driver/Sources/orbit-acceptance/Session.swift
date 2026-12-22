@@ -17,6 +17,7 @@ final class Session {
   let targets: Targets
   var tokens: TokenFactory
   let board = NSPasteboard.general
+  /// The shape behind the panels, hints and the paused mark. The panels are one level above it.
   let statusLayer = Int(CGWindowLevelForKey(.statusWindow))
 
   private var eventTap: CFMachPort?
@@ -33,6 +34,10 @@ final class Session {
   var created: Set<String> = []
   /// Each synthetic item's safe label (synthetic), for the leftover-pin summary.
   private var labels: [String: String] = [:]
+  /// Whether the history panels have been open since nothing was (`panels()`).
+  var historyWasOpen = false
+  /// A027: the colour each large image's thumbnail averages, by item ID.
+  var imageColours: [String: TileColour.RGB] = [:]
   /// A025: Orbit's saved settings held to put back, by snapshot token. Never printed.
   var settingsSnapshots: [Int: SavedSettingsState] = [:]
   /// A025: one line per changed setting, restored or not, for the run summary.
@@ -112,7 +117,15 @@ final class Session {
   func panelFrames() -> PanelFrames? {
     let windows = onScreenWindows(orbit.processIdentifier)
       .map { WindowInfo(number: Int($0.number), layer: $0.layer, bounds: $0.bounds) }
-    return PanelFrames.find(in: windows, statusLayer: statusLayer)
+    return PanelFrames.find(in: windows, statusLayer: ClassicPanel.layer(statusLayer: statusLayer))
+  }
+
+  /// Opens and closes the panels with the hotkey, so the next hover shows Clipboard and not a
+  /// Workspace section left open before the run.
+  func primeClipboard() throws {
+    guard panelFrames() == nil else { return }
+    _ = try showPanels()
+    try closePanels()
   }
 
   /// Presses the hotkey and waits for both panels (keyboard mode).
@@ -274,13 +287,13 @@ final class Session {
       rows: { PinKeyGuard.TextRows(pins: try store.pinnedIDs(panel: "text"), unpinned: try store.unpinnedIDs(panel: "text")) },
       selectedRow: {
         var row: Int?
-        _ = wait(0.5, until: { row = OrbitAX.selectedTextRow(pid); return row != nil })
+        _ = wait(0.5, until: { row = selectedTextRow(); return row != nil })
         return row
       },
       move: { up in
-        let from = OrbitAX.selectedTextRow(pid)
+        let from = selectedTextRow()
         try sendKey(up ? .up : .down, [])
-        _ = wait(0.5, until: { OrbitAX.selectedTextRow(pid) != from })
+        _ = wait(0.5, until: { selectedTextRow() != from })
       },
       pressPinKey: { try Input.key(kVK_ANSI_P, flags: .maskCommand, to: pid) })
     switch outcome {
@@ -338,8 +351,8 @@ final class Session {
 
     let frames = try showPanels()
     let action = try trigger()
-    var clickPoint = CGPoint.zero
-    if case .click(let spot, _, _) = action { clickPoint = try point(for: spot, in: frames) }
+    var clickAim: Aim?
+    if case .click(let spot, _, _) = action { clickAim = try point(for: spot, in: frames) }
     let changeBefore = board.changeCount
     orbitPasteKeyDowns = 0
     vetoed = false
@@ -352,7 +365,9 @@ final class Session {
     case .key(let key, let modifiers):
       try Input.key(try key.keyCode, flags: modifiers.cgFlags, to: orbit.processIdentifier)
     case .click(_, let movement, let modifiers):
-      try Input.click(at: clickPoint, movement: movement, flags: modifiers.cgFlags)
+      guard let clickAim else { throw DriverError("the click had no target") }
+      try confirm(clickAim)
+      try Input.click(at: clickAim.point, movement: movement, flags: modifiers.cgFlags)
     }
 
     let expectedDelta = path.pastes ? item.pasteDelta : 0

@@ -2,8 +2,8 @@ import AppKit
 import DriverCore
 import ScreenCaptureKit
 
-/// Rendered pixels of one of Orbit's panels (A026). The panels show clipboard history, so the
-/// pixels stay in this process's memory: callers turn them into luminance numbers at once,
+/// Rendered pixels of one of Orbit's panels (A026, A027). The panels show clipboard history, so the
+/// pixels stay in this process's memory: callers turn them into luminance or colour averages at once,
 /// and nothing here writes, encodes or keeps an image. Needs Screen Recording for the
 /// terminal; the driver only checks for it and never asks for it.
 @MainActor
@@ -78,6 +78,13 @@ enum OrbitPixels {
     }
     guard drawn else { return nil }
     return Pixels(rgba: rgba, width: width, height: height, scale: CGFloat(width) / max(pointWidth, 1))
+  }
+
+  /// Average red, green and blue (0–255) in `rect` (points, relative to the window's top-left).
+  static func mean(_ pixels: Pixels, in rect: CGRect) -> TileColour.RGB? {
+    let scaled = CGRect(x: rect.minX * pixels.scale, y: rect.minY * pixels.scale,
+                        width: rect.width * pixels.scale, height: rect.height * pixels.scale)
+    return TileColour.mean(rgba: pixels.rgba, width: pixels.width, height: pixels.height, in: scaled)
   }
 
   /// Luminances in `rect` (points, relative to the window's top-left).
