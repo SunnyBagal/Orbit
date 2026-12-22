@@ -120,6 +120,7 @@ enum AgentHerdrTruthAppProbe {
     verifySilentReturn()
     verifyNoTime()
     verifyNested()
+    verifyLateSweep()
     print("CHECKS \(passed) passed, \(missed) missed")
     if missed > 0 { exit(1) }
     print("PASS Herdr's words are shown only while it vouches for them")
@@ -163,6 +164,31 @@ enum AgentHerdrTruthAppProbe {
     first.server.send(missedList([terminal("t2", 20, "working")], seq: 11))
     check("the same word with its time is exact, however old", first.poll { first.word(20) == "Working" })
     first.close()
+  }
+
+  /// A sweep that began before Herdr's end still lists the agent. Its process is gone, so it can't be back.
+  private static func verifyLateSweep() {
+    let id = AgentProcess.ID(pid: 30, birth: 1_700_000_000_000_000), next = AgentProcess.ID(pid: 30, birth: 1_700_000_500_000_000)
+    let time = { Date(timeIntervalSince1970: 1_700_000_100 + $0) }
+    func scan(_ ids: [AgentProcess.ID]) -> AgentSnapshot {
+      var scan = AgentSnapshot()
+      scan.sessions = ids.map { .init(id: $0, agent: "Claude", host: nil) }
+      return scan
+    }
+    for exact in [true, false] {
+      let name = exact ? "an exact end" : "an estimated end"
+      var store = AgentStore()
+      _ = store.apply(scan([id]), projects: true, at: time(0))
+      let end = Fact(value: time(10), source: .herdr, at: time(10), estimated: !exact)
+      _ = store.apply([AgentReport(provider: "Claude", process: id,
+                                   state: Fact(value: .ended, source: .herdr, at: time(10), estimated: !exact), ended: end)], at: time(10))
+      _ = store.apply(scan([id]), projects: true, at: time(11))
+      check("\(name): a late sweep adds no row", store.sessions.map(\.ended) == [end])
+      _ = store.apply(scan([]), projects: true, at: time(15))
+      check("\(name): and no second Ended one", store.sessions.map(\.ended) == [end])
+      _ = store.apply(scan([next]), projects: true, at: time(500))
+      check("\(name): the next agent with that number is new", store.sessions.count == 2 && store.sessions.first?.ended == nil)
+    }
   }
 
   private static func verifyNested() {
