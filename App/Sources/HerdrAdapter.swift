@@ -69,7 +69,9 @@ actor HerdrAdapter: AgentAdapter, AgentJumping {
   func changes() -> [AgentReport] {
     guard !closed else { return [] }
     refresh()
-    for (address, _) in panes.filter({ $0.value.changed != nil }).sorted(by: { $0.value.changed! < $1.value.changed! }) {
+    // While Herdr says nothing, Orbit looks itself whether its agents still run.
+    let due = panes.filter { _, pane in pane.changed != nil || (!ready && pane.agent.map { !alive($0) } ?? false) }
+    for (address, _) in due.sorted(by: { $0.value.changed ?? 0 < $1.value.changed ?? 0 }) {
       if let report = report(address, always: false) { out.append(report) }
     }
     defer { out = [] }
