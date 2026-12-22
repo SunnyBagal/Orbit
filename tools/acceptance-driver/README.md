@@ -97,7 +97,8 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
 - **Clear on quit off:** with "Clear all history when quitting" on, A025 and A024's Quit part
   report `skipped`, because quitting would erase your history.
 - Don't touch the keyboard, pointer or clipboard while it runs. Anything you copy during
-  the run can fail a check. Ctrl-C stops it and closes the scratch windows.
+  the run ends it: the driver sends nothing more to a clip, fails what is left and says
+  "another copy happened, run again". Ctrl-C stops it and closes the scratch windows.
 
 ## What it does to your Mac
 
@@ -108,7 +109,8 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
 - Copies only synthetic text (`orbit-acceptance <run tag>-<label> xxx…`) and small
   single-colour PNGs it makes itself. These stay in Orbit's history (the run prints how many,
   about 90); delete them or let retention evict them. Pins the checks make (A003, A018,
-  A019) are unpinned at the end. Only the driver's own items are pinned, reordered or
+  A019) are unpinned at the end, unless Ctrl-C or another copy ended the run: then the summary
+  lists them for you to unpin. Only the driver's own items are pinned, reordered or
   deleted, and only after the selection is confirmed to be on one of them. Your clipboard ends up holding one of these synthetic items.
 - Every ⌘P the driver presses to pin or unpin goes through one selection check: → makes the
   text list active, ↑/↓ move to the item, and ⌘P is sent only when the selected row's store
@@ -166,7 +168,23 @@ Results record shape only: counts, timings, booleans and fixed phrases written b
   section, the preview and A020's hint apart. The search field's role gives the mode: a text
   field in keyboard mode, a static text in hover mode.
 
-## Before every click
+## Before every click and key
+
+Everything the driver sends that can open the panels or paste, pin, move or delete a clip goes
+through `ClipGuard.act`. Right before the event it reads what Orbit shows, then the store again
+(IDs and order only), then the pasteboard's change count, and sends the event only if:
+
+- the item it would act on, by its place in the store now, is one this run created;
+- nothing else was captured since the run began, and the pasteboard still holds the run's own last
+  write (a copy Orbit hasn't stored yet counts: a Return would wait for it and paste it);
+- Ctrl-C wasn't pressed.
+
+Another copy ends the whole run with "another copy happened, run again". A copy that lands in the
+moment between that last look and Orbit handling the event can't be seen. Esc, pointer moves,
+Orbit's status menu and its Settings window don't act on a clip and aren't gated;
+`Tests/DriverCoreTests/EventInventoryTests.swift` lists every event of both kinds.
+
+Clicks also have to look right:
 
 `Session.point(for:in:)` finds the item's row or tile from the store's order and the frame
 Accessibility gives it (`ClassicLayout.swift` is the fallback). `confirm(_:)` then hit-tests the
