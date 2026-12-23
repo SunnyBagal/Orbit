@@ -32,8 +32,9 @@ final class PasteQueueMode {
   enum Timing {
     /// An app can read several formats of one clip, one after another.
     static let settle: TimeInterval = 0.06
-    /// Another clipboard manager may read a clip before the app does. This much time passes anyway.
-    static let gap: TimeInterval = 0.25
+    /// This much time passes anyway. Only the first read of each format is told, so an app that asks
+    /// again would get the next clip. Another clipboard manager may also read before the app does.
+    static let gap: TimeInterval = 0.35
     /// Nothing says when another paste of Orbit's is read, so it only has time.
     static let otherPaste: TimeInterval = 0.4
     /// A press waits this long, then it is taken away with a note. macOS drops a slow event tap.
