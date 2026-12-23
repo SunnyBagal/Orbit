@@ -193,6 +193,19 @@ enum Paster {
     }
   }
 
+  /// Reads what `pasteboardItems(for:onRead:)` promised, so the clipboard keeps it without Orbit, as
+  /// after an ordinary paste. Later reads aren't told. Picture conversions stay promises there too.
+  static func keepPromises(_ types: [Set<String>], on pasteboard: NSPasteboard) {
+    for (item, types) in zip(pasteboard.pasteboardItems ?? [], types) {
+      for type in types { autoreleasepool { _ = item.data(forType: NSPasteboard.PasteboardType(type)) } }
+    }
+  }
+
+  /// The types of each item that the clipboard gets as they are.
+  static func plainTypes(_ plan: WritePlan) -> [Set<String>] {
+    plan.items.map { Set($0.compactMap { if case .data = $1 { $0 } else { nil } }) }
+  }
+
   private static func isMarker(_ type: String) -> Bool {
     type == PasteboardTypes.orbitItemID || type == PasteboardTypes.source
   }
