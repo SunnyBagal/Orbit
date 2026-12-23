@@ -121,6 +121,7 @@ enum ClaudeRequestsAppProbe {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
+    setenv("CLAUDE_CODE_SESSION_ATTENDED", "1", 1)
     // Socket paths are short, so they are relative to this run's own folder.
     guard let own = ProcessInfo.processInfo.environment["TMPDIR"], chdir(own) == 0 else { throw CocoaError(.fileNoSuchFile) }
     for (name, part) in [("answers", answers), ("open only", openOnly), ("always", always), ("the end of a card", ends), ("two at once", two),

@@ -6,7 +6,7 @@ import Darwin
 enum ClaudeHelper {
   /// `orbit-hook`, or `orbit-status` with the status line the person had before.
   static func run(arguments: [String], folder: String?, input: Int32 = 0, output: Int32 = 1, started: () -> UInt64? = { birth(getpid()) },
-                  isApp: (Int32) -> Bool = { ChatChannel.isOurs($0, ChatChannel.app) }) {
+                  isAttended: () -> Bool = { ClaudeHelper.isAttended }, isApp: (Int32) -> Bool = { ChatChannel.isOurs($0, ChatChannel.app) }) {
     let mode = arguments.dropFirst().first
     if mode == "orbit-status" { return status(then: arguments.dropFirst(2).first, folder, input) }
     guard mode == "orbit-hook" else { return }
@@ -30,8 +30,15 @@ enum ClaudeHelper {
       while !more().isEmpty {}
       return
     }
-    if message.event == .asks { ask(message, folder, output, isApp) } else { note(message, folder) }
+    guard message.event == .asks else { return note(message, folder) }
+    guard isAttended() else { return }
+    ask(message, folder, output, isApp)
   }
+
+  /// Whether a person can answer in the terminal. In every other run, as with `claude -p` or the Agent SDK, no question
+  /// stands beside Orbit's, and Claude Code would wait for this helper alone. The word isn't documented: it was found by
+  /// trying, and has to be tried again with each new version (docs/agent-session.md).
+  static var isAttended: Bool { getenv("CLAUDE_CODE_SESSION_ATTENDED").map { String(cString: $0) } == "1" }
 
   /// Leaves a note for the app's next look. If there's no room or nobody there, it's lost: never wait.
   private static func note(_ message: ClaudeMessage, _ folder: String) {
