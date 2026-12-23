@@ -34,6 +34,11 @@ final class AgentRequestBanner {
   func update(_ targets: [NotchGeometry], animated: Bool) -> Bool {
     let next = targets.isEmpty ? nil : hub.desk.item(hub, fresh: true)
     guard next != item || targets.map(\.notchRect) != places.map(\.notchRect) else { return item != nil }
+    if let next, let item, next.differsInTitleOnly(from: item), targets.map(\.notchRect) == places.map(\.notchRect) {
+      self.item = next
+      faces.forEach { $0.write(next) }
+      return true
+    }
     let grows = item == nil
     // The same shape for the next one, unless its note needs another height.
     let refits = !grows && zip(faces, places).contains { face, g in next.map { Self.drop($0, width: Self.width(in: g)) != face.frame.height } ?? false }
@@ -151,7 +156,6 @@ final class AgentRequestBanner {
 
     func show(_ item: AgentRequestDesk.Item, hub: OrbitWorkspace, view run: @escaping () -> Void, open: @escaping (UUID) -> Void,
               connect: @escaping (String) -> Void = { _ in }) {
-      self.item = item
       trailing.forEach { $0.0.removeFromSuperview() }
       let request = item.request, line = request.line
       let made = AgentRequestButtons(item, hub: hub, open: open, connect: connect)
@@ -176,6 +180,14 @@ final class AgentRequestBanner {
       trailing = item.hint != nil ? [(made.connect, 106), (made.open, 84)].filter { !$0.0.isHidden }
         : [(made.open, 64), (made.allow, 64), (look, 64), (made.deny, 62)].filter { $0.0 === look ? view != nil : !$0.0.isHidden }
       trailing.forEach { addSubview($0.0) }
+      write(item)
+      needsLayout = true
+    }
+
+    /// The words, beside the buttons that stand there.
+    func write(_ item: AgentRequestDesk.Item) {
+      self.item = item
+      let request = item.request, line = request.line, note = AgentRequestBanner.note(item, width: bounds.width)
       let provider = request.provider
       let title = switch item.phase {
       case .asks: provider + " " + (item.hint?.asks ?? "needs permission")
@@ -207,7 +219,6 @@ final class AgentRequestBanner {
           note.text.draw(with: NSRect(x: Self.left, y: mid + 21, width: rect.width - Self.left - Self.right, height: note.height), options: [.usesLineFragmentOrigin])
         }
       }
-      needsLayout = true
     }
 
     override func layout() {
