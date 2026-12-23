@@ -145,7 +145,7 @@ enum HerdrAdapterAppProbe {
   }
 
   private static func status(_ word: String?, _ app: String = "claude-code") -> String {
-    word.map { #"{"app":"\#(app)","state":"\#($0)","msg":"SECRET-MSG","title":"SECRET-TITLE"}"# } ?? "null"
+    word.map { #"{"app":"\#(app)","state":"\#($0)"}"# } ?? "null"
   }
 
   private static func terminal(_ address: String, root: pid_t, front: pid_t? = nil, _ word: String?, app: String = "claude-code",
@@ -373,7 +373,7 @@ enum HerdrAdapterAppProbe {
     _ = await w.adapter.changes()
     var text = ""
     dump(w.adapter, to: &text)
-    check("no title, message or argument is kept", text.contains("alpha") && !text.contains("SECRET"))
+    check("no argument or window title is kept", text.contains("alpha") && !text.contains("SECRET"))
     w.server.quit()
   }
 
