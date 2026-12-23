@@ -715,6 +715,9 @@ enum CodexLiveAppProbe {
     let spaced = waiting("q"), card = asked(spaced, "0", params("ls", offers: #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["git","commit -m"]}}]"#))
     check(card?.always == "Commands that start with “git 'commit -m'”, in every project that uses this Codex folder, and outside Codex’s sandbox", "where each word of a rule ends can be seen")
     spaced.close()
+    let path = waiting("q2"), found = asked(path, "0", params("ls", offers: #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["=ls","-l"]}}]"#))
+    check(found?.always == "Commands that start with “'=ls' -l”, in every project that uses this Codex folder, and outside Codex’s sandbox", "a word that zsh would take for a path stands in quotes: \(found?.always ?? "")")
+    path.close()
     // Not for a person, or not Orbit's: no card, and above all no reply.
     let desk = waiting("n") { $0.threads.edit { $0["two"] = thread("two") } }
     for (number, method) in [("5", "item/tool/call"), ("6", "account/chatgptAuthTokens/refresh"), ("7", "attestation/generate"), ("8", "later/request")] { desk.server.ask(number, method, #"{"threadId":"one"}"#, thread: "one") }
