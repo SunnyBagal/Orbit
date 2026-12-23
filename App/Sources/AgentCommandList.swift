@@ -79,6 +79,7 @@ final class AgentCommandList: NSView {
       }
       for (i, c) in done.enumerated() {
         let mid = foot + (CGFloat(i) + 0.5) * Self.line, fade = CGFloat([0.62, 0.5, 0.4][i])
+        guard mid + 6 <= rect.height + 1 else { break }
         let words = (c.failed ? "failed" : "ok") + "  " + time(c), width = Study.width(words, .study(10, 500, tabular: true)) + 2
         NotchInk.text(words, 10, 500, c.failed ? NotchInk.red.withAlphaComponent(0.85) : .white.withAlphaComponent(fade),
                       x: rect.width - width, mid: mid, width: width, align: .right, tabular: true)
