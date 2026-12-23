@@ -87,7 +87,7 @@ enum AgentInkAppProbe {
     check(boxes.isEmpty, "\(boxes.count) that no font here has: \(spans(boxes))")
     check(unseen.isEmpty, "\(unseen.count) marks that don't show: \(spans(unseen))")
     // Signs that join pictures can't be seen themselves, so each is held between two that can.
-    for text in ["😀\u{FE0F}", "❤\u{FE0F}\u{FE0F}", "😀\u{200D}", "\u{200D}😀", "😀\u{200D}\u{200D}😀", "a\u{FE0F}", "क\u{200D}", "क\u{94D}\u{200D}", "\u{200C}", "\u{FFFC}", "a\u{FFFC}b", "\u{3021}", "\u{2033}", "👍\u{1F3FB}\u{1F3FB}", "\u{1F3FB}"] {
+    for text in ["😀\u{FE0F}", "❤\u{FE0F}\u{FE0F}", "😀\u{200D}", "\u{200D}😀", "😀\u{200D}\u{200D}😀", "a\u{FE0F}", "क\u{200D}", "क\u{94D}\u{200D}", "\u{200C}", "\u{FFFC}", "a\u{FFFC}b", "\u{3021}", "\u{2033}", "\u{133}", "l\u{133}st", "👍\u{1F3FB}\u{1F3FB}", "\u{1F3FB}"] {
       check(!AgentText(text).isPlain, "marked: " + text.unicodeScalars.map(code).joined(separator: " "))
     }
     print("CHECKS \(passed) passed, \(failures) missed")
