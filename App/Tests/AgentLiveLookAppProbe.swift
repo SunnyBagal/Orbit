@@ -350,6 +350,33 @@ enum AgentLiveLookAppProbe {
       check(card.noteFits == fits && b?.allow.isHidden == !fits && b?.open.isHidden == fits && b?.deny.isHidden == false && (fits || b?.always.isHidden == true), "a note of \(one.note!.count) signs: Allow only when all of it shows")
       try save(card, "card-note-\(n)")
     }
+    // A rule of Always is agreed to only when all of it can be read. The longest that fits is found word by word.
+    func rule(_ count: Int) -> (words: String, isWhole: Bool, buttons: AgentRequestButtons?) {
+      var one = request(hub, "swift build")
+      one.always = (1...count).map { "swift-build-\($0)" }.joined(separator: " ")
+      live.requests = [one]
+      full.tick()
+      card.needsLayout = true
+      card.layoutSubtreeIfNeeded()
+      let text = "Always allows: " + one.always!, line = descendants(card).first { $0.accessibilityLabel() == text && !$0.isHiddenOrHasHiddenAncestor }
+      let needs = (text as NSString).boundingRect(with: NSSize(width: card.bounds.width - 32, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin, attributes: [.font: NSFont.study(11, 450)]).height
+      let isWhole = line.map { $0.frame.height >= needs && $0.frame.minY >= card.command.frame.maxY && $0.frame.maxY <= card.bounds.height - 45 } ?? false
+      return (text, isWhole, card.buttons)
+    }
+    let first = (1...200).first { rule($0).buttons?.always.isHidden == true } ?? 0
+    check(first > 20, "a rule too long for the card has no Always, one of several lines has: \(first)")
+    if first > 1 {
+      let fits = rule(first - 1)
+      check(fits.buttons?.always.isHidden == false && fits.isWhole && fits.buttons?.always.toolTip == fits.words, "the longest rule that fits: Always, and every word of it above the buttons")
+      try save(card, "card-rule-fits")
+      for count in [first, 200] {
+        let long = rule(count)
+        check(long.buttons?.always.isHidden == true && !long.isWhole
+          && !descendants(card).contains { $0 is AgentUsageCanvas && !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel()?.hasPrefix("Always allows: ") == true }, "a rule of \(count) words: no Always and no part of the rule")
+        check(long.buttons?.allow.isHidden == false && long.buttons?.deny.isHidden == false, "Allow and Deny stay beside a rule of \(count) words")
+      }
+      try save(card, "card-rule-long")
+    }
     let tricky = "echo a\u{202E}b\u{200B}c\u{7}"
     live.requests = [request(hub, tricky)]
     full.tick()
