@@ -60,7 +60,7 @@ enum AgentPageAppProbe {
   static func descendants(_ view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap(descendants) }
   static func words(_ view: NSView) -> [String] {
     ([view] + descendants(view)).filter { !$0.isHiddenOrHasHiddenAncestor }.flatMap { v in
-      [v.accessibilityLabel(), v.toolTip, (v as? NSTextField)?.stringValue, (v as? NSTextView)?.string, (v as? StudyButton)?.title].compactMap { $0 }
+      [v.accessibilityLabel(), v.accessibilityValue() as? String, v.toolTip, (v as? NSTextField)?.stringValue, (v as? NSTextView)?.string, (v as? StudyButton)?.title].compactMap { $0 }
     }
   }
 
@@ -91,7 +91,7 @@ enum AgentPageAppProbe {
     Pane(msg: "Wrote the report", state: .yourTurn, since: 88_000),
     Pane(name: "review", msg: "Which of the two should stay?", state: .waiting, since: 900, ask: .question),
     Pane(name: "queue-limits", msg: "cargo test queue", state: .working, since: 64, provider: "Codex", project: "library"),
-    Pane(name: "docs", msg: "Updated the user guide", state: .yourTurn, since: 7_300, provider: "Codex", project: "docs"),
+    Pane(name: "user-guide", msg: "Updated the user guide", state: .yourTurn, since: 7_300, provider: "Codex", project: "docs"),
     Pane(name: "a-very-long-name-for-a-pane-that-does-one-thing-after-another", msg: "Comparing every still of the recording with ours, one after another, and writing each difference down", state: .working, since: 4_000),
     Pane(name: "timer", state: .yourTurn, since: 260),
   ]
@@ -100,10 +100,16 @@ enum AgentPageAppProbe {
     AgentReport(provider: p.provider, key: NativeKey(provider: p.provider, digest: "\(i)"),
       process: .init(pid: pid_t(70_000 + i), birth: UInt64((now.timeIntervalSince1970 - 3 * 86_400) * 1_000_000)),
       state: Fact(value: p.state, source: .herdr, at: now.addingTimeInterval(-p.since)),
-      started: Fact(value: now.addingTimeInterval(-(p.began ?? 3 * 86_400 + Double(i))), source: p.began == nil ? .herdr : .claude, at: now),
+      started: Fact(value: now.addingTimeInterval(-3 * 86_400 - Double(i)), source: .herdr, at: now),
       project: Fact(value: p.project, source: .herdr, at: now),
       said: AgentSaid(place: "t\(i + 2)", name: p.name, title: p.title, words: p.msg, ask: p.ask, progress: p.progress, jobs: p.jobs, job: p.job,
                       since: now.addingTimeInterval(-p.since)))
+  }
+
+  /// What Claude Code itself says about the same session.
+  private static func own(_ i: Int, _ p: Pane) -> AgentReport? {
+    p.began.map { AgentReport(provider: p.provider, key: NativeKey(provider: p.provider, digest: "\(i)"),
+                              started: Fact(value: now.addingTimeInterval(-$0), source: .claude, at: now)) }
   }
 
   private static func world(_ panes: [Pane]) -> (hub: OrbitWorkspace, source: Source, live: Live) {
@@ -113,7 +119,7 @@ enum AgentPageAppProbe {
     hub.live = live
     OrbitWorkspace.shared = hub
     hub.startDiscovery(pageOpen: { true }, paused: { false })
-    let reports = panes.enumerated().map { report($0, $1) }
+    let reports = panes.enumerated().map { report($0, $1) } + panes.enumerated().compactMap { own($0, $1) }
     Task { await source.say(reports) }
     check(wait(hub) { hub.data.sessions.count == panes.count }, "\(panes.count) panes, as many rows", hub.data.sessions.count)
     return (hub, source, live)
@@ -151,20 +157,48 @@ enum AgentPageAppProbe {
 
   // MARK: Pictures
 
+  /// Sunny's folders, with nothing connected.
+  private static func unconnected() -> Connection {
+    let claude = Connection()
+    AgentConnectSheet.home = .init(claude: claude, codex: nil, folder: home, defaults: UserDefaults(suiteName: "orbit-page-" + UUID().uuidString)!)
+    return claude
+  }
+  /// All that a page says, without its times.
+  private static func still(_ page: AgentDashboard) -> [String] {
+    words(page).map { $0.replacingOccurrences(of: #"\d+[dhms]( \d+[ms])?"#, with: "#", options: .regularExpression) }
+  }
+
   static func many() throws {
-    AgentConnectSheet.home = .init()
+    let claude = unconnected()
     let (hub, _, live) = world(thirteen)
     // The hint would take the page, so these are put aside here and drawn below.
-    let begun = DispatchTime.now(), full = AgentDashboard(hub: hub)
-    full.frame = NSRect(x: 0, y: 0, width: 760, height: full.height(for: 760))
-    full.refresh()
-    full.layoutSubtreeIfNeeded()
-    let rep = full.bitmapImageRepForCachingDisplay(in: full.bounds)!
-    full.cacheDisplay(in: full.bounds, to: rep)
-    let first = Double(DispatchTime.now().uptimeNanoseconds - begun.uptimeNanoseconds) / 1e6
-    print(String(format: "FIRST full frame with 13 agents %.1f ms", first))
-    check(first < 100, "the first full frame in under 100 ms", first)
+    // The very first one of the process, then the page made again.
+    var full: AgentDashboard! = nil, times: [Double] = []
+    for _ in 0..<6 {
+      var marks = [DispatchTime.now()]
+      func mark() { marks.append(DispatchTime.now()) }
+      full = AgentDashboard(hub: hub)
+      mark()
+      full.frame = NSRect(x: 0, y: 0, width: 760, height: full.height(for: 760))
+      full.refresh()
+      mark()
+      full.layoutSubtreeIfNeeded()
+      mark()
+      let rep = full.bitmapImageRepForCachingDisplay(in: full.bounds)!
+      full.cacheDisplay(in: full.bounds, to: rep)
+      mark()
+      let parts = zip(marks, marks.dropFirst()).map { Double($1.uptimeNanoseconds - $0.uptimeNanoseconds) / 1e6 }
+      times.append(parts.reduce(0, +))
+      print("FRAME with 13 agents " + String(format: "%.1f ms", times.last!) + ": made, filled, laid out, drawn " + parts.map { String(format: "%.1f", $0) }.joined(separator: " "))
+    }
+    check(times[0] < 100, "the first full frame in under 100 ms", times)
     try save(full, "13-first-frame", scale: 2.592)
+    let begun = still(full)
+    check(!full.card.isHidden && full.card.buttons?.connect.isHidden == false, "the first frame is the card with Turn on Allow")
+    for _ in 0..<20 { hub.pollDiscovery(idle: false); RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)); full.tick() }
+    full.layoutSubtreeIfNeeded()
+    check(still(full) == begun, "and says the same a moment later", (begun, still(full)))
+    check(claude.reads.isEmpty, "the page reads no settings by itself", claude.reads)
     let titles = hub.data.sessions.compactMap { AgentWords($0.id, hub: hub)?.title }
     check(Set(titles).count == 13, "thirteen different titles", titles)
     // Sunny's complaint: a folder and "Working..." say nothing.
@@ -185,9 +219,27 @@ enum AgentPageAppProbe {
       row.pick?()
       full.layoutSubtreeIfNeeded()
       try save(full, name, scale: 2.592)
+      check(full.offer.isHidden == (name == "13-chosen-asks"), "\(title): the offer to connect stands in its middle, or Turn on Allow at its foot")
+    }
+    // One that asks takes no text: it would go into its question.
+    if let foot = full.sessions.composer {
+      check(foot.field.isHiddenOrHasHiddenAncestor && foot.off.isHidden, "an agent that asks has no reply field")
+      check(!foot.open.isHidden && foot.open.title == "Open pane" && !foot.turnOn.isHidden, "but Open pane and Turn on Allow, as on the card", foot.open.title)
+    }
+    if let one = id(hub, "Review"), let row = full.sessions.rows[one] {
+      row.pick?()
+      full.layoutSubtreeIfNeeded()
+      let foot = full.sessions.composer
+      check(foot?.off.isHidden == true && foot?.turnOn.isHidden == true && foot?.open.title == "Open pane", "a question has Open pane alone")
+      check(words(full).contains { $0.contains("“Which of the two should stay?”") }, "the agent's own question in quotes")
+      try save(full, "13-chosen-question", scale: 2.592)
+    }
+    if let one = id(hub, "Paste queue") {
+      full.sessions.rows[one]?.pick?()
+      check(!words(full).contains { $0.contains("“Asks to run") }, "what Herdr knows isn't in quotes")
     }
     // Only Claude Code can have a reply; it has one when its turn is over.
-    for (title, reply, off) in [("Live codex", true, false), ("Agents page", false, true), ("Docs", false, false), ("Queue limits", false, false)] {
+    for (title, reply, off) in [("Live codex", true, false), ("Agents page", false, true), ("User guide", false, false), ("Queue limits", false, false)] {
       guard let one = id(hub, title), let row = full.sessions.rows[one] else { check(false, "a row called \(title)", titles); continue }
       row.pick?()
       full.layoutSubtreeIfNeeded()
@@ -199,14 +251,17 @@ enum AgentPageAppProbe {
     try connected()
     _ = live
     for n in [1, 4, 40] {
-      let some = world((0..<n).map { i in var p = thirteen[(i * 5 + 5) % 13]; p.name = p.name.map { $0 + (i >= 13 ? " \(i)" : "") }; p.ask = nil; if p.state == .waiting { p.state = .working }; return p }).hub
+      let (some, _, kept) = world((0..<n).map { i in var p = thirteen[(i * 5 + 5) % 13]; p.name = p.name.map { $0 + (i >= 13 ? " \(i)" : "") }; p.ask = nil; if p.state == .waiting { p.state = .working }; return p })
       try save(page(some), "\(n)-agents", scale: 2.592)
       some.stopDiscovery()
+      _ = kept
     }
   }
 
   /// The same panes, connected: starts, numbers and commands for the Claude rows.
   static func connected() throws {
+    let claude = unconnected()
+    claude.chosen = [claude.usualFolder]
     var panes = thirteen
     (panes[0].began, panes[2].began, panes[5].began) = (2_400, 1_900, 515)
     let (hub, _, live) = world(panes), full = page(hub)
@@ -230,6 +285,15 @@ enum AgentPageAppProbe {
       check(words(full).contains { $0.contains("Session") } , "a session's own time")
       try save(full, "13-connected-command", scale: 2.592)
       check(words(full).contains { $0.contains("tee retention.log") }, "the whole command is on the page")
+      check(words(full).contains { $0.contains("Opus 5.6 · Herdr") } && !words(full).contains { $0.contains("Host unknown") }, "the app that shows it, and no unknown host")
+      let list = full.sessions.commands
+      check(list.seen == 3 && list.unseen == 0, "all lines of the running command are in sight", (list.seen, list.unseen))
+      check(list.command.frame.height.truncatingRemainder(dividingBy: AgentCommandList.line) == 0, "no half line", list.command.frame.height)
+      _ = hub.agents.record(one, [AgentCommand(id: "4", text: "for file in " + (1...40).map { "Sources/File\($0).swift" }.joined(separator: " ") + "; do swiftformat $file; done", started: now.addingTimeInterval(-18))])
+      full.refresh()
+      full.layoutSubtreeIfNeeded()
+      check(list.unseen > 0 && list.command.overflows, "a longer one says that it goes on, and scrolls", (list.seen, list.unseen))
+      try save(full, "13-connected-long-command", scale: 2.592)
     }
     if let one = id(hub, "Split checkout into steps") { full.sessions.rows[one]?.pick?(); full.layoutSubtreeIfNeeded(); try save(full, "13-connected", scale: 2.592) }
     hub.agentPrivacy = true
@@ -253,8 +317,8 @@ enum AgentPageAppProbe {
       hub.data.sessions.filter { list.rows[$0.id]?.isHidden == false }.sorted { list.rows[$0.id]!.frame.minY < list.rows[$1.id]!.frame.minY }
         .compactMap { hub.detected[$0.id]?.state.value }
     }
-    let rank: [AgentSession.State: Int] = [.waiting: 0, .working: 1, .yourTurn: 2]
-    let ranks = top().map { rank[$0] ?? 3 }
+    // An agent whose jobs still work counts as working.
+    let ranks = hub.data.sessions.sorted { list.rows[$0.id]!.frame.minY < list.rows[$1.id]!.frame.minY }.compactMap { AgentWords($0.id, hub: hub)?.rank }
     check(ranks.count == 13 && ranks == ranks.sorted(), "needs you, then working, then your turn", top())
     guard let chosen = id(hub, "Timer"), let row = list.rows[chosen] else { return check(false, "a row to choose") }
     row.pick?()
@@ -337,7 +401,7 @@ enum AgentPageAppProbe {
     face.layoutSubtreeIfNeeded()
     try save(face, "A3-banner-unconnected", scale: 2.592)
     let said = words(face).joined(separator: "\n")
-    check(said.contains("Claude asks for permission") && said.contains("Paste queue"), "it says what Herdr knows", said)
+    check(said.contains("Claude asks for permission") && said.contains("Paste queue · Asks to run a command"), "it says what Herdr knows", said)
     check(!buttons.connect.isHidden && !buttons.open.isHidden && buttons.allow.isHidden && buttons.deny.isHidden, "Turn on Allow and Open pane, and no Allow that can't work")
     check(buttons.open.title == "Open pane", "Open pane", buttons.open.title)
     hub.desk.now = { Date().addingTimeInterval(1) }
@@ -350,9 +414,12 @@ enum AgentPageAppProbe {
     banner.hide()
 
     let full = page(hub)
-    check(!full.card.isHidden, "the open page shows the card")
+    check(!full.card.isHidden && words(full.card).contains { $0.contains("Asks to run a command") }, "the open page shows the card with the agent's own words")
     try save(full, "A1-card-unconnected", scale: 2.592)
     check(claude.reads.isEmpty, "nothing was read so far", claude.reads)
+    full.card.buttons?.connect.run?()
+    check(full.sheet.isHidden, "a press in the first half second was meant for what was there before")
+    hub.desk.now = { Date().addingTimeInterval(1) }
     full.card.buttons?.connect.run?()
     full.layoutSubtreeIfNeeded()
     check(claude.reads.isEmpty == false || full.sheet.isHidden == false, "Turn on Allow opens the sheet")
@@ -370,6 +437,7 @@ enum AgentPageAppProbe {
     check(claude.reads == [".claude-b"] && claude.writes == 0, "then only that folder's file, and nothing is written", (claude.reads, claude.writes))
     try save(full, "sheet-change", scale: 2.592)
     check(words(full.sheet).contains { $0.contains("SessionStart") } && words(full.sheet).contains { $0.contains("small helper") }, "the exact lines and what Orbit reads")
+    check(!full.sheet.more.isHidden, "a sign that the text goes on")
     press("Cancel")
     check(claude.writes == 0, "Cancel writes nothing")
     press("Connect Claude Code, ~/.claude-b")
@@ -380,15 +448,44 @@ enum AgentPageAppProbe {
     check(full.sheet.isHidden, "Done closes it")
     hub.stopDiscovery()
 
-    // The offer on top of the page, and its close button.
+    // The offer in the middle of an agent that isn't connected, and its close button.
     claude.chosen = []
-    let calm = world([thirteen[0], thirteen[3], thirteen[5]]).hub, quiet = page(calm)
+    let (calm, _, still) = world([thirteen[0], thirteen[3], thirteen[5]]), quiet = page(calm)
     check(!quiet.offer.isHidden, "one line offers to connect")
+    check(quiet.sessions.inspector.bounds.contains(quiet.offer.frame), "inside the session")
+    check(quiet.sessions.documentView!.frame.height <= quiet.sessions.contentSize.height + 0.5, "and cuts nothing off", quiet.sessions.documentView!.frame.height)
     try save(quiet, "offer", scale: 2.592)
     quiet.offer.no.run?()
     quiet.layoutSubtreeIfNeeded()
     check(quiet.offer.isHidden && page(calm).offer.isHidden, "closed once, it stays away")
     calm.stopDiscovery()
+
+    try watch()
+
+    // A question that only its pane can answer leaves the list in sight, with that row chosen.
+    let (asks, _, last) = world([thirteen[0], thirteen[8]]), list = page(asks)
+    check(list.card.isHidden && list.sessions.selected == id(asks, "Review") && list.tabs.tabs[1].asks, "a question for its pane leaves the list in sight")
+    try save(list, "question-unconnected", scale: 2.592)
+    asks.stopDiscovery()
+    _ = (live, still, last)
+  }
+
+  /// The Watch list: three rows with their own titles, and a way to the others.
+  static func watch() throws {
+    let (hub, _, live) = world(thirteen), list = NotchSessionsPage(agents: false)
+    var opened = 0
+    list.onDashboard = { opened += 1 }
+    list.frame = NSRect(x: 0, y: 0, width: 450, height: list.height(for: 450))
+    list.refresh()
+    list.layoutSubtreeIfNeeded()
+    try save(list, "watch-list", scale: 2.592)
+    let said = words(list)
+    check(said.contains { $0.hasPrefix("Paste queue") } && said.contains { $0.hasPrefix("Review") }, "those that ask come first, by their titles", said)
+    check(!said.contains { $0.contains("72h") || $0.contains("3d") }, "no pane's age", said)
+    let all = descendants(list).compactMap { $0 as? StudyButton }.first { $0.title == "All agents" }
+    all?.run?()
+    check(opened == 1, "All agents leads to the ones that have no room")
+    hub.stopDiscovery()
     _ = live
   }
 
