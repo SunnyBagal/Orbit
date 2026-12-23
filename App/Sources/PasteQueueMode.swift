@@ -351,11 +351,15 @@ final class PasteQueueMode {
   }
 
   /// Whether the clip from the press before can be replaced on the clipboard.
-  private func isClear(at now: TimeInterval) -> Bool {
-    guard now >= busyUntil else { return false }
-    guard let offer, offer.reached, offer.changeCount == environment.pasteboard.changeCount else { return true }
-    if let read = offer.lastRead { return offer.left && now - read >= Timing.settle && now - offer.at >= Timing.gap }
-    return now - offer.at >= Timing.unread
+  private func isClear(at now: TimeInterval) -> Bool { now >= busyUntil && !isOnItsWay(at: now) }
+
+  /// ⌘V has put a clip on the clipboard and its app may still have to read it, also after Stop.
+  var isHandingOver: Bool { isOnItsWay(at: environment.now()) }
+
+  private func isOnItsWay(at now: TimeInterval) -> Bool {
+    guard let offer, offer.reached, offer.changeCount == environment.pasteboard.changeCount else { return false }
+    if let read = offer.lastRead { return !offer.left || now - read < Timing.settle || now - offer.at < Timing.gap }
+    return now - offer.at < Timing.unread
   }
 
   /// The clip can have been deleted, or its files moved, since it was read.
