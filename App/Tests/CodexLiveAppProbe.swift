@@ -49,7 +49,7 @@ enum CodexLiveAppProbe {
     let home: String, path: String
     private let door: Int32
     let callers = Box<[Caller]>([]), threads = Box<[String: String]>([:]), answers = Box<[String]>([])
-    let version = Box("0.179.0"), silent = Box(false), claims = Box<String?>(nil), head = Box<String?>(nil), limits = Box<String?>(nil)
+    let version = Box("0.179.0"), silent = Box(false), claims = Box<String?>(nil), shuts = Box(false), head = Box<String?>(nil), limits = Box<String?>(nil)
     /// Requests still open, sent again to whoever joins.
     let open = Box<[(thread: String, text: String)]>([])
 
@@ -142,7 +142,7 @@ enum CodexLiveAppProbe {
         reply(#"{"userAgent":"orbit/\#(version.value) (Mac OS 27.3.0; arm64) unknown (orbit; 1)","codexHome":\#(CodexMessage.json(claims.value ?? home)),"platformFamily":"unix","platformOs":"macos"}"#)
       case "thread/loaded/list": reply(#"{"data":\#(CodexMessage.json(threads.value.keys.sorted())),"nextCursor":null}"#)
       case "thread/read", "thread/resume":
-        guard let body = threads.value[thread] else { return caller.say(#"{"error":{"code":-32600,"message":"no such thread"},"id":\#(id)}"#) }
+        guard let body = threads.value[thread], method == "thread/read" || !shuts.value else { return caller.say(#"{"error":{"code":-32600,"message":"no such thread"},"id":\#(id)}"#) }
         if method == "thread/resume" {
           if params?["excludeTurns"] as? Bool != true || params?.count != 2 { caller.heard.edit { $0.append("LOUD") } }
           caller.joined.edit { $0.insert(thread) }
@@ -714,6 +714,26 @@ enum CodexLiveAppProbe {
     desk.server.resolve("7", thread: "one"); desk.server.resolve(#""1""#, thread: "one"); desk.look()
     check(desk.card?.id == other.id, "another number ends another request, and a text isn't a number")
     desk.close()
+
+    let again = waiting("e7"), first = asked(again, "0", params("ls"))
+    for caller in again.server.callers.value where caller.joined.value.contains("one") { caller.say(again.server.open.value[0].text) }
+    again.look()
+    check(first != nil && again.last.asks.map(\.id) == [first!.id] && again.card?.answers.isEmpty == false, "the same request told twice is one card")
+    again.showing.value = false; again.look()
+    check(again.card != nil && again.card?.project == nil, "with folder names off the card has none")
+    again.server.open.value = []
+    again.server.tell("thread/closed", #"{"threadId":"one"}"#); again.look()
+    again.server.status("one", waits)
+    for _ in 0..<3 { again.look() }
+    check(again.last.details[again.key()] != nil && again.last.asks.isEmpty, "a session that is opened again doesn't bring back its old card")
+    again.close()
+
+    let late = waiting("e8") { $0.shuts.value = true }
+    check(late.server.callers.value.allSatisfy(\.joined.value.isEmpty), "a server that lets nobody in")
+    late.server.shuts.value = false
+    for _ in 0..<2 { late.look() }
+    check(late.server.callers.value.filter { $0.joined.value == ["one"] }.count == 2, "is asked again")
+    late.close()
   }
 
   /// Where a command or an edit really lands, when the card comes and when Allow is pressed.
@@ -1088,7 +1108,7 @@ enum CodexLiveAppProbe {
     let herdr = AgentSession(id: UUID(), provider: "Codex", process: here.id, reporter: .herdr, state: now, started: start)
     let bare = AgentSession(id: UUID(), provider: "Codex", process: here.id, state: now, started: start)
     func after(_ rows: [AgentSession], folders: Bool = true, _ act: (CodexClients, (Double, [CodexClients.Listed], [AgentSnapshot.Session]) -> Void) -> Void) -> [UUID] {
-      let clients = CodexClients(server: { $0.birth == 1 ? $1.first : CodexClients.server(of: $0, among: $1) }) // one of them is made up
+      let clients = CodexClients(server: { $0.birth <= 2 ? $1.first : CodexClients.server(of: $0, among: $1) }) // two of them are made up
       act(clients) { ahead, listed, terminals in
         clients.skip(ahead)
         clients.list([path: listed], for: ObjectIdentifier(clients))
@@ -1117,6 +1137,10 @@ enum CodexLiveAppProbe {
     check(kept([own], [bare, session], folders: false) == one, "a row that only the scan knows goes all the same")
     let twin = AgentSession(id: UUID(), provider: "Codex", process: here.id, state: now, started: start)
     check(kept([away], [bare, twin]) == [bare.id, twin.id], "two terminals and one session on the list: both terminals stay")
+    var ended = bare
+    ended.ended = Fact(value: Date(), source: .scan, at: Date())
+    let more = [1, 2].map { AgentSession(id: UUID(), provider: "Codex", process: .init(pid: getpid(), birth: $0), state: now, started: start) }
+    check(after([ended] + more + [session]) { _, step in step(0, [own], [here] + more.map { .init(id: $0.process!, agent: "Codex", host: nil) }) } == (more + [session]).map(\.id), "an ended terminal's row goes, also with more terminals than sessions")
     let clients = CodexClients()
     clients.list(["/private/tmp/another": [own]], for: ObjectIdentifier(clients)); clients.look(at: [here], folders: true)
     check(clients.once([bare, session]).map(\.id) == [bare.id, session.id], "a terminal on another server keeps its row")

@@ -184,7 +184,7 @@ enum ClaudeRequestsAppProbe {
     func link(_ name: String, _ target: String) { symlink(target, project + "/" + name) }
     mkdir(project + "/src", 0o700); mkdir(out + "/deep", 0o700)
     for path in [project + "/src/a", out + "/b"] { manager.createFile(atPath: path, contents: Data()) }
-    link("in", "src"); link("away", out); link("twice", "away"); link("up", "../outside"); link("file", out + "/b"); link("new", out + "/not-there"); link("loop", "loop"); link("home", ".")
+    link("in", "src"); link("away", out); link("twice", "away"); link("up", "../outside"); link("file", out + "/b"); link("new", out + "/not-there"); link("ahead", "none/../../outside/b"); link("loop", "loop"); link("home", ".")
     func command(_ cwd: String) -> String { request("Bash", #""command":"ls""#, cwd: cwd) }
     func edit(_ path: String) -> String { request("Write", #""file_path":"\#(path)","content":"x""#) }
     func see(_ text: String, _ words: String?, _ answers: Set<AgentRequest.Answer>, _ what: String) {
@@ -211,6 +211,7 @@ enum ClaudeRequestsAppProbe {
     see(edit(project + "/in/a"), "Really changes src/a.", both, "a file through a link inside")
     see(edit(project + "/file"), "Really changes \(shown(out))/b, outside the project.", [], "a file that is a link")
     see(edit(project + "/new"), "Really changes \(shown(out))/not-there, outside the project.", [], "a link to a file that isn't there yet")
+    see(edit(project + "/ahead"), unsureFile, [], "a link that goes back up from a folder that isn't there")
     see(edit(project + "/twice/x/y"), "Really changes \(shown(out))/x/y, outside the project.", [], "a new file through two links")
     see(edit(project + "/src/../../outside/b"), unsureFile, [], "a way back up in a file's path")
     see(edit("src/a"), nil, both, "a path from the project's folder")
@@ -261,7 +262,7 @@ enum ClaudeRequestsAppProbe {
       ("r\u{336}m\u{336} x", "r⟨U+336⟩m⟨U+336⟩"), ("l\u{338}s", "⟨U+338⟩"), ("ls a\u{20DD}", "⟨U+20DD⟩"), ("ls x\u{35C}y", "⟨U+35C⟩"), ("ls a\u{301}\u{301}\u{301}\u{301}", "⟨U+301⟩"),
       ("ls \u{2215}etc", "⟨U+2215⟩"), ("ls \u{2044}etc", "⟨U+2044⟩"), ("a \u{37E} b", "⟨U+37E⟩"), ("a \u{2223} b", "⟨U+2223⟩"), ("a \u{1C0} b", "⟨U+1C0⟩"), ("ls \u{2010}x", "⟨U+2010⟩"), ("rm \u{2013}rf x", "⟨U+2013⟩"), ("rm \u{2212}rf", "⟨U+2212⟩"),
       ("echo \u{201C}a\u{201D}", "⟨U+201C⟩"), ("echo \u{2018}a\u{2019}", "⟨U+2018⟩"), ("ls\u{200B}", "⟨U+200B⟩"), ("ls \u{E0041}", "⟨U+E0041⟩"), ("a\u{200D}b", "⟨U+200D⟩"), ("ls\u{FE0F}", "⟨U+FE0F⟩"), ("ls \u{2800}x", "⟨U+2800⟩"), ("ls \u{3164}", "⟨U+3164⟩"),
-      ("ls \u{13A1}m", "⟨U+13A1⟩"), ("chmod \u{663}77", "⟨U+663⟩"), ("ls \u{27E8}U+61\u{27E9}", "⟨U+27E8⟩"), ("ls\r\nrm x", "⟨U+D⟩"), ("ls \u{1B}[8m", "⟨U+1B⟩"), ("ls \u{26A}", "⟨U+26A⟩"),
+      ("ls \u{13A1}m", "⟨U+13A1⟩"), ("chmod \u{663}77", "⟨U+663⟩"), ("ls \u{27E8}U+61\u{27E9}", "⟨U+27E8⟩"), ("ls\r\nrm x", "⟨U+D⟩"), ("ls \u{1B}[8m", "⟨U+1B⟩"), ("ls \u{26A}", "⟨U+26A⟩"), ("ls \u{61B} x", "⟨U+61B⟩"),
       ("ls" + String(repeating: " ", count: 47) + "; rm x", "ls⟨47 spaces⟩; rm x"), ("ls" + String(repeating: "\t", count: 9) + "; rm x", "ls⟨72 spaces⟩; rm x"), ("ls\n" + String(repeating: " ", count: 200) + "rm x", "⟨200 spaces⟩"),
       ("ls" + String(repeating: "\n", count: 30) + "rm x", "ls⟨29 empty lines⟩\nrm x"), ("ls" + String(repeating: " \n", count: 30) + "rm x", "⟨29 empty lines⟩"),
     ]

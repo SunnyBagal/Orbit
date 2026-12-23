@@ -284,6 +284,7 @@ enum ClaudeFactsAppProbe {
     check(state(desk.say(.waits)) == .waiting, "a prompt in the terminal needs you")
     check(state(desk.say(.toolDone)) == .working, "and then it works again")
     check(state(desk.say(.turnDone)) == .yourTurn, "a finished turn is yours")
+    check(state(desk.say(.asks) { ($0.tool, $0.body) = ("Bash", "ls") }) == .yourTurn, "a request that comes as a note, past the check of who asks, changes nothing")
     desk.say(.prompt)
     check(state(desk.say(.interrupted)) == .yourTurn, "so is a stopped one")
     desk.say(.prompt)
