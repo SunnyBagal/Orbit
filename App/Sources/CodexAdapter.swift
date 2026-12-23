@@ -9,7 +9,7 @@ import Foundation
 /// because a joined thread stays loaded. Titles, commands and file names are in memory only.
 actor CodexAdapter: AgentNewsAdapter {
   /// The versions whose late answers were tried and never reached another request (T284's check).
-  static let tested: Set<String> = ["0.179.0"]
+  static let tested: Set<String> = ["0.179.0", "0.180.0"]
   static let threadLimit = 200, requestLimit = 32
   private static let patience = 0.1 // seconds that one check may wait for a server's replies
   private static let flood = 0.2 // and that it may read from a server that never stops
@@ -44,6 +44,7 @@ actor CodexAdapter: AgentNewsAdapter {
     var calls: [Int: (call: Call, at: Date)] = [:]
     var next = 1
     var joined: Set<String> = []
+    var refused: [String: (times: Int, until: Date)] = [:] // sessions the server didn't let Orbit join
     var isReady = false
     init(_ pipe: CodexPipe) { self.pipe = pipe }
     /// Replies that come at once. The limits can take the server a trip to its own maker.
@@ -59,6 +60,7 @@ actor CodexAdapter: AgentNewsAdapter {
     var threads: [String: Row] = [:]
     var unread: [String] = []
     var limits: [AgentLimit] = []
+    var version: String? // as it says itself
     var path: String? // the socket it is or was connected to
   }
 
@@ -92,8 +94,10 @@ actor CodexAdapter: AgentNewsAdapter {
     let number: CodexMessage.ID
     let thread: String
     let message: CodexMessage
+    let bytes: [UInt8] // as it came
+    let project: AgentPlace.Folder?
     let asked: Date
-    var isCrowded = false // another request of this session was open at the same time
+    var isCrowded = false // another request of this session was open at the same time, or had its number
     var told: AgentAsk? // what the person sees
   }
 
@@ -241,8 +245,11 @@ actor CodexAdapter: AgentNewsAdapter {
   private func fail(_ i: Int) {
     homes[i].failures += 1
     homes[i].status = .unreachable
-    hangUp(i, retry: clock() + min(60, 5 * pow(2, Double(min(homes[i].failures, 5) - 1))))
+    hangUp(i, retry: clock() + Self.pause(homes[i].failures))
   }
+
+  /// Before the next try, in seconds: longer each time, and never more than a minute.
+  private static func pause(_ failures: Int) -> Double { min(60, 5 * pow(2, Double(min(failures, 5) - 1))) }
 
   /// Waits a moment for replies that are on their way, so a join or a new connection doesn't take several checks.
   private func settle(_ i: Int) {
@@ -305,11 +312,13 @@ actor CodexAdapter: AgentNewsAdapter {
   /// Joins what works, leaves what rests, and reads what's new.
   private func follow(_ i: Int) {
     guard let facts = homes[i].facts, facts.isReady else { return }
+    let now = clock()
     let reading = facts.calls.values.count { if case .read = $0.call { true } else { false } }
     for id in homes[i].unread.prefix(max(0, 50 - reading)) { send(facts, .read(id), "thread/read", #"{"threadId":\#(CodexMessage.json(id))}"#) }
     homes[i].unread.removeFirst(min(homes[i].unread.count, max(0, 50 - reading)))
     for link in [facts, homes[i].requests].compactMap({ $0 }) where link.isReady {
       for (id, row) in homes[i].threads where row.isActive && !link.joined.contains(id) {
+        if let until = link.refused[id]?.until, now < until, until <= now + 60 { continue }
         link.joined.insert(id)
         send(link, .join(id), "thread/resume", #"{"threadId":\#(CodexMessage.json(id)),"excludeTurns":true}"#)
       }
@@ -328,7 +337,7 @@ actor CodexAdapter: AgentNewsAdapter {
   private func take(_ i: Int, _ link: Link, _ bytes: [UInt8]) {
     guard let message = CodexMessage(bytes) else { return }
     if message.method == nil { return reply(i, link, message) }
-    if let number = message.id { return ask(i, link, number, message) }
+    if let number = message.id { return ask(i, link, number, message, bytes) }
     if message.method == "serverRequest/resolved" {
       guard let number = message.resolved else { return }
       return drop { $0.link === link && $0.number == number }
@@ -349,7 +358,8 @@ actor CodexAdapter: AgentNewsAdapter {
       (homes[i].failures, homes[i].retry) = (0, .distantPast)
       send(link, .list, "thread/loaded/list", "{}")
       send(link, .limits, "account/rateLimits/read", "null")
-      let isTested = Self.version(agent).map(Self.tested.contains) == true
+      homes[i].version = Self.version(agent)
+      let isTested = homes[i].version.map(Self.tested.contains) == true
       homes[i].status = isTested ? .connected : .untested
       if isTested {
         // Without the second one, nothing could be answered in time or taken back.
@@ -364,6 +374,10 @@ actor CodexAdapter: AgentNewsAdapter {
       homes[i].unread = Array(loaded.prefix(Self.threadLimit))
     case .limits: if !message.failed { learn(i, limits: message) }
     case .read(let id), .join(let id):
+      if case .join = call {
+        let times = (link.refused[id]?.times ?? 0) + 1
+        link.refused[id] = message.failed ? (times, clock() + Self.pause(times)) : nil
+      }
       if message.failed { link.joined.remove(id) }
       if link === homes[i].facts, let thread = message.thread, thread.id == id { learn(i, thread) }
     case .leave: break
@@ -484,7 +498,7 @@ actor CodexAdapter: AgentNewsAdapter {
   /// The server let go of the session: nobody has it open any more.
   private func end(_ i: Int, _ id: String, guess: Bool = false) {
     guard let row = homes[i].threads.removeValue(forKey: id) else { return }
-    for link in [homes[i].facts, homes[i].requests] { link?.joined.remove(id) }
+    for link in [homes[i].facts, homes[i].requests] { link?.joined.remove(id); link?.refused[id] = nil }
     drop { $0.home == i && $0.thread == id }
     let now = max(clock(), row.at + 0.001), end = Fact(value: now, source: source, at: now, estimated: guess)
     if over.count >= 400, let oldest = over.min(by: { $0.value < $1.value })?.key { over[oldest] = nil }
@@ -500,13 +514,20 @@ actor CodexAdapter: AgentNewsAdapter {
   private static let known = ["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/tool/requestUserInput",
                               "item/permissions/requestApproval", "mcpServer/elicitation/request"]
 
-  private func ask(_ i: Int, _ link: Link, _ number: CodexMessage.ID, _ message: CodexMessage) {
+  private func ask(_ i: Int, _ link: Link, _ number: CodexMessage.ID, _ message: CodexMessage, _ bytes: [UInt8]) {
+    var isTaken = false
+    if let old = asks.firstIndex(where: { $0.link === link && $0.number == number }) {
+      guard asks[old].bytes != bytes else { return } // the same one, told again
+      // Two with one number: nobody could say which of them an answer reaches. The old card goes, and the new one only opens.
+      asks.remove(at: old)
+      (fresh, isTaken) = (true, true)
+    }
     // The second connection has them all. Without one, for an untested version, they can only be shown.
     guard link === homes[i].requests || homes[i].requests == nil, let method = message.method, Self.known.contains(method),
-          let thread = message.threadID, link.joined.contains(thread), homes[i].threads[thread] != nil,
-          !asks.contains(where: { $0.link === link && $0.number == number }), asks.count < Self.requestLimit else { return }
+          let thread = message.threadID, link.joined.contains(thread), let row = homes[i].threads[thread], asks.count < Self.requestLimit else { return }
     let now = clock(), said = message.started.map { Date(timeIntervalSince1970: Double($0) / 1000) }
-    var ask = Ask(home: i, link: link, number: number, thread: thread, message: message, asked: said.map { $0 < now && $0 > now - 7 * 86_400 ? $0 : now } ?? now)
+    var ask = Ask(home: i, link: link, number: number, thread: thread, message: message, bytes: bytes, project: AgentPlace.folder(row.folder),
+                  asked: said.map { $0 < now && $0 > now - 7 * 86_400 ? $0 : now } ?? now, isCrowded: isTaken)
     let root = root(i, thread)
     for other in asks.indices where asks[other].home == i && self.root(i, asks[other].thread) == root { (asks[other].isCrowded, ask.isCrowded) = (true, true) }
     // The files were named on the other connection just before.
@@ -542,18 +563,22 @@ actor CodexAdapter: AgentNewsAdapter {
       whole = !changes.isEmpty && changes.allSatisfy { !$0.isCut && !$0.path.isEmpty && !$0.path.utf8.contains(0x0A) && $0.to?.utf8.contains(0x0A) != true && ["add", "delete", "update"].contains($0.kind) }
       if !changes.isEmpty { place = AgentPlace.look(changes.flatMap { [$0.path, $0.to].compactMap { $0 } }, runs: false, project: row.folder) }
     }
+    place = place.since(ask.project)
     let tool = method.contains("commandExecution") ? "commandExecution" : method.contains("fileChange") ? "fileChange" : method.split(separator: "/").dropFirst().joined(separator: "/")
     var card = AgentAsk(id: ask.id, key: top.key, provider: Self.name, project: showing ? top.project : nil, kind: kind, tool: tool,
                         body: body.isEmpty ? tool : ClaudeAdapter.visible(body),
                         place: place.words, note: AgentAsk.quote(message.reason, by: Self.name), asked: ask.asked, answers: [])
+    if kind != .other, homes[ask.home].status == .untested {
+      card.place = [place.words, AgentAsk.untried(Self.name, homes[ask.home].version)].compactMap { $0 }.joined(separator: " ")
+    }
     guard whole, place.isInside, ClaudeAdapter.isPlain(body), message.others.isEmpty, message.place ?? "local" == "local",
           ask.link === homes[ask.home].requests, homes[ask.home].status == .connected,
           !ask.isCrowded, row.parent == nil, !helperWaits(ask.home, ask.thread) else { return card }
     if reply(ask, .allow) != nil { card.answers.insert(.allow) }
     if reply(ask, .deny) != nil { card.answers.insert(.deny) }
-    if let rule = rule(ask) {
+    if let rule = rule(ask), case let words = AgentText(name: rule.map(Self.quoted).joined(separator: " ")), words.isPlain {
       card.answers.insert(.always)
-      card.always = "Commands that start with " + rule.map(Self.quoted).joined(separator: " ") + ", in every project that uses this Codex folder, and outside Codex’s sandbox"
+      card.always = "Commands that start with " + words.shown + ", in every project that uses this Codex folder, and outside Codex’s sandbox"
     }
     return card
   }

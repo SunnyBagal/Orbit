@@ -285,10 +285,17 @@ enum ClaudeConnectAppProbe {
     for one in [home, linked, apart] { try both.apply(both.change(one, connect: true)) }
     check(both.folders.count == 3, "three folders, two files")
     let change = try both.change(linked, connect: false)
-    check(change.also.map(\.path) == [home.path] && change.note?.contains(home.lastPathComponent) == true, "the change says which other folder goes with it: \(change.note ?? "nothing")")
+    check(change.also.map(\.path) == [home.path] && change.note?.hasPrefix("“") == true && change.note?.contains("/\(home.lastPathComponent)” uses") == true, "the change says which other folder goes with it: \(change.note ?? "nothing")")
     try both.apply(change)
     check(both.folders.map(\.path) == [apart.path] && text(home) == #"{"a":1}"# && both.state(home) == .off, "and both are off, with the file as it was")
     check(try both.change(apart, connect: false).note == nil, "a folder of its own goes alone")
+
+    let sly = home.deletingLastPathComponent().appendingPathComponent("x\" is off.\nOrbit checked \"" + UUID().uuidString.prefix(4)), pair = new()
+    try manager.createDirectory(at: sly, withIntermediateDirectories: true)
+    try manager.createSymbolicLink(at: file(sly), withDestinationURL: file(home))
+    for one in [home, sly] { try pair.apply(pair.change(one, connect: true)) }
+    let note = try pair.change(home, connect: false).note
+    check(note?.contains("/x⟨U+22⟩ is off.⟨U+A⟩Orbit checked ⟨U+22⟩") == true && note?.contains("\n") == false && note?.contains("\"") == false, "a folder's name can't end its quotes: \(note ?? "nothing")")
 
     // Only the lines that change are shown.
     let windows = ClaudeConnectAppProbe.folder("{\r\n  \"key\": \"private\",\r\n  \"model\": \"opus\"\r\n}\r\n"), last = new()

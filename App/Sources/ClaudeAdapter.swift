@@ -7,7 +7,7 @@ import Security
 /// Everything is in memory: titles, commands and file names are never saved or logged.
 actor ClaudeAdapter: AgentNewsAdapter {
   /// The versions whose late answers were tried and never reached another request (T284's check).
-  static let tested: Set<String> = ["2.1.355", "2.1.356"]
+  static let tested: Set<String> = ["2.1.355", "2.1.356", "2.1.357"]
   /// The requests that ended since the last call.
   typealias Reader = (Date) -> [ClaudeTokens.Request]
   static let sessionLimit = 200, requestLimit = 32, runningLimit = 8, endedLimit = 3, commandLimit = 4000
@@ -286,10 +286,10 @@ actor ClaudeAdapter: AgentNewsAdapter {
   private func send(_ id: UUID, _ answer: AgentRequest.Answer) -> Bool {
     drain() // the person may have answered in the terminal a moment ago
     guard let (fd, line) = lines.first(where: { $0.value.ask?.id == id }), shown(line)?.answers.contains(answer) == true else { return false }
-    // A link can lead elsewhere since the card came.
-    if answer != .deny, let message = line.message, Self.place(message) != line.place {
-      lines[fd]!.place = Self.place(message)
-      lines[fd]!.ask!.place = lines[fd]!.place.words
+    // A link can lead elsewhere since the card came, and the project can be another folder.
+    if answer != .deny, let message = line.message, case let now = Self.place(message).since(line.place.project), now != line.place {
+      lines[fd]!.place = now
+      lines[fd]!.ask!.place = now.words
       (lines[fd]!.ask!.answers, lines[fd]!.ask!.always) = ([], nil)
       fresh = true
       wake()
@@ -488,13 +488,17 @@ actor ClaudeAdapter: AgentNewsAdapter {
     var ask = AgentAsk(id: UUID(), key: session.key, provider: Self.name, project: session.project, kind: kind,
                        tool: ClaudeInput.line(tool), body: body.isEmpty ? ClaudeInput.line(tool) : Self.visible(body),
                        place: place.words, note: AgentAsk.quote(message.note, by: Self.name), asked: Self.date(message.at), answers: [])
-    guard kind != .other, place.isInside, message.whole, !message.cut, Self.isPlain(body), let version = version(message.pid), Self.tested.contains(version),
+    guard kind != .other else { return ask }
+    let version = version(message.pid), isTested = version.map(Self.tested.contains) == true
+    if !isTested { ask.place = [place.words, AgentAsk.untried("Claude Code", version)].compactMap { $0 }.joined(separator: " ") }
+    guard isTested, place.isInside, message.whole, !message.cut, Self.isPlain(body),
           alive(AgentProcess.ID(pid: message.pid, birth: message.birth)) else { return ask }
     ask.answers = [.deny, .allow]
-    if let rule = message.rule, rule.tool == tool, Self.isPlain(rule.content), !rule.content.contains(where: \.isNewline),
-       let reach = rule.place.words(message.reach) {
+    if let rule = message.rule, rule.tool == tool, let reach = rule.place.words(message.reach) {
+      let words = AgentText(name: "\(rule.tool)(\(rule.content))")
+      guard words.isPlain else { return ask } // its reach stands behind it, and has to be clear
       ask.answers.insert(.always)
-      ask.always = "\(rule.tool)(\(rule.content)), " + reach
+      ask.always = words.shown + ", " + reach
     }
     return ask
   }

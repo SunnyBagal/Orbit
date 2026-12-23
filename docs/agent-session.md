@@ -96,13 +96,13 @@ Some requests can only be opened, not answered:
 - a command that is very long or cut, has characters that [could mislead](#what-a-card-shows), or has a value Orbit doesn't know
 - a command that runs, or an edit that lands, [outside the project](#where-it-lands)
 - anything while the screen is locked
-- a version of Claude Code that Orbit's late answers weren't tested with. The list ships with the app. Orbit reads the version from the part of the running program that Anthropic signed, so another program can't pass for Claude Code. An install through npm runs in Node and has no such part.
+- a version of Claude Code that Orbit's late answers weren't tested with. The card says so. The list ships with the app, today 2.1.355, 2.1.356 and 2.1.357. Orbit reads the version from the part of the running program that Anthropic signed, so another program can't pass for Claude Code. An install through npm runs in Node and has no such part.
 
 A request leaves Orbit when it's answered, when Claude Code stops waiting, on the session's next event and when Orbit quits.
 
 ### Where it lands
 
-A link in a project can lead anywhere, and an agent asks about the name, not about the place. Orbit follows every link and compares the real place with the real project folder. If that's another place inside the project, the card names it. If it's outside, the card says so with the real place, and there is no Allow. The same goes when Orbit can't tell: `..` in a path, a circle of links, a folder without rights, a disk that isn't in this Mac. Orbit looks again when you press Allow and sends nothing if the place has changed. In the moment after that, the agent itself decides, as it does in the terminal. For a command Orbit knows only the folder it starts in, not what the command does from there.
+A link in a project can lead anywhere, and an agent asks about the name, not about the place. Orbit follows every link and compares the real place with the real project folder. If that's another place inside the project, the card names it. If it's outside, the card says so with the real place, and there is no Allow. A disk that is mounted inside the project counts as another place too: the card says so, and there is no Allow. The same goes when Orbit can't tell: `..` in a path, a circle of links, a folder without rights, a disk that isn't in this Mac. Orbit looks again when you press Allow and sends nothing if the place has changed, or if the project's own folder is another one than when the request came. In the moment after that, the agent itself decides, as it does in the terminal. For a command Orbit knows only the folder it starts in, not what the command does from there.
 
 ### What a card shows
 
@@ -118,7 +118,7 @@ A command has to read like what runs. A character that could be taken for anothe
 
 Accents, emoji, and names such as `会議メモ.txt`, `отчёт.txt` or `हिन्दी.txt` stay as they are. Some ordinary commands lose their Allow by this: those with curly quotes, a no-break space, or the narrow one (U+202F) that macOS puts into the names of screenshots. Answer them in the terminal.
 
-The words of the card itself are Orbit's. What the agent gives as its reason stands in quotes after its name, such as *Claude says: “Builds it”*.
+The words of the card itself are Orbit's. The names of files and folders, rules, and what the agent gives as its reason stand in quotes there, such as *Runs in “src”* or *Claude says: “Builds it”*. Nothing in them can end those quotes: in a name a quote or a line break shows as its number, and then there is no Allow. In a reason, quotes become single ones. A rule with a double quote in it has no Always.
 
 ### When a new version comes
 
@@ -176,7 +176,8 @@ Some requests can only be opened, not answered:
 - a command that is very long or cut or has characters that [could mislead](#what-a-card-shows), and anything Orbit can't show whole
 - a command that runs, or an edit that lands, [outside the project](#where-it-lands)
 - anything while the screen is locked
-- a version of Codex whose late answers weren't tested with Orbit. The list ships with the app, today 0.179.0.
+- a version of Codex whose late answers weren't tested with Orbit. The card says so. The list ships with the app, today 0.179.0 and 0.180.0.
+- one whose number stood for another request that was still open: the first card goes, and nothing is sent for it
 
 Codex runs a command in a shell. The card leaves that out only for the system's own `zsh`, `bash` and `sh`. Any other program in its place is shown.
 
