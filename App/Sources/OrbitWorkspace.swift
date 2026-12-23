@@ -346,7 +346,7 @@ final class OrbitWorkspace {
       Task.detached(priority: .utility) { [weak self] in
         let reports = await adapter.changes()
         // Most answers are empty, and those never wake the main thread.
-        let teller = wantsNews ? adapter as? any AgentNewsAdapter : nil, news = await teller?.news()
+        let teller = wantsNews ? adapter as? any AgentNewsAdapter : nil, news = await teller?.news(commands: isOpen)
         if !reports.isEmpty || news != nil { await self?.take(reports, news, from: teller, in: round) }
         if round.end(adapter.source) { await self?.ask(only: adapter.source) }
       }

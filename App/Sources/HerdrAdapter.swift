@@ -5,7 +5,7 @@ import Darwin
 /// No timer and no thread: events wait in the socket until Orbit asks, on a wake it already has.
 /// Of the agent's own words it takes the newest few, cleaned, in memory only. Arguments and the terminal's title are
 /// never decoded into a value or kept.
-actor HerdrAdapter: AgentAdapter, AgentJumping {
+actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
   nonisolated let source = AgentSource.herdr
   private let socket, window: String
   private let projects: @Sendable () -> Bool
@@ -104,7 +104,7 @@ actor HerdrAdapter: AgentAdapter, AgentJumping {
   func show(_ session: AgentSession) async -> AgentShown {
     guard !closed else { return .missing }
     refresh()
-    guard ready, let address = self.address(of: session) else { return false }
+    guard ready, let address = self.address(of: session) else { return .missing }
     let window = window
     guard let pid = await Task.detached(operation: { HerdrLink.focus(address, at: window) }).value else { return .missing }
     return await front(pid, false) ? .front : .behind
