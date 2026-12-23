@@ -339,6 +339,13 @@ enum CodexLiveAppProbe {
       while quiet < 30 { settle(0.004); let new = pipe.read().map { String(decoding: $0, as: UTF8.self) }; all += new; quiet = new.isEmpty ? quiet + 1 : 0 }
       return all
     }
+    // The system's own name service is another user's program on every Mac. Orbit hangs up before it says a word.
+    let other = "/var/run/mDNSResponder", joined = ChatChannel.open(other, with: { Darwin.connect($0, $1, $2) })
+    var user = uid_t.max, group = gid_t.max
+    check(joined.map { getpeereid($0, &user, &group) } == 0 && user != getuid(), "another user's program can be reached")
+    if let joined { Darwin.close(joined) }
+    check(CodexPipe(other) == nil, "but nothing is asked of it")
+
     var (server, line, caller) = pipe("w1")
     check(!line.send(Array("early".utf8)) && line.isOpen, "nothing is said before the way is open")
     _ = texts(line)
