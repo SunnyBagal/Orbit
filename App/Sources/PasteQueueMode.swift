@@ -57,6 +57,8 @@ final class PasteQueueMode {
     let notice: PasteNotice?
     var lastRead: TimeInterval?
     var left = false
+    /// `false` when the app never got the press, so nothing will read the clip for it.
+    var reached = true
   }
 
   private(set) var isOn = false
@@ -109,8 +111,8 @@ final class PasteQueueMode {
     guard environment.isTrusted() else { explainAccess?(); return }
     let tap = PasteQueueTap(onLost: { [weak self] in
       self?.turnOff(PasteNotice(title: "⌘V is normal again.", detail: "macOS stopped Orbit from seeing it."))
-    }, decide: { [weak self] key, turn in
-      await self?.pressed(key, claim: turn.claim) ?? false
+    }, onMissed: { [weak self] in self?.missed($0) }, decide: { [weak self] turn in
+      await self?.pressed(claim: turn.claim) ?? .normal
     })
     tap.use(environment.pasteKey())
     guard environment.startTap(tap) else { explainAccess?(); return }
@@ -158,7 +160,7 @@ final class PasteQueueMode {
     end()
     closing = Task { [weak self] in
       while let self, !Task.isCancelled {
-        let wait = min(environment.repeatDelay(), 2) + 0.15 - (environment.now() - lastKey)
+        let wait = min(environment.repeatDelay(), 2) + 0.15 - (environment.now() - max(lastKey, tap?.lastDrop ?? 0))
         guard wait > 0 else { closeTap(); return }
         await environment.sleep(wait)
       }
@@ -237,16 +239,11 @@ final class PasteQueueMode {
 
   // MARK: ⌘V
 
-  /// Decides one ⌘V. `true` takes it away from the app in front; otherwise the app gets it, with
-  /// the next clip on the clipboard if the mode is on. `claim` is `false` once it is too late.
-  func pressed(_ key: PasteQueueTap.Key, claim: () -> Bool = { true }) async -> Bool {
-    guard !environment.ownsKeyboard() else { return false }
+  /// Decides one ⌘V. `claim` is `false` once it is too late to paste for it.
+  func pressed(claim: () -> Bool) async -> PasteQueueTap.Answer {
+    guard isOn, !environment.ownsKeyboard() else { return .normal }
     let start = environment.now()
-    if key == .repeated {
-      lastKey = start
-      return true
-    }
-    guard isOn else { return false }
+    var late = false
     lastKey = start
     if environment.pasteboard.changeCount != offer?.changeCount { captureNow?() }
     prepare() // again, if a delete was undone or a read is still missing
@@ -261,17 +258,31 @@ final class PasteQueueMode {
         guard await isStillThere(ready) else { continue }
         // The check above can take a moment, and the queue may have changed in it.
         guard isOn, self.ready?.id == ready.id, hub.data.queue.first == ready.id else { continue }
-        guard claim() else { break }
-        return !write(ready)
+        guard claim() else { late = true; break }
+        return write(ready) ? .paste : .take
       }
       guard now - start < Timing.hold else { break }
       await environment.sleep(0.004)
     }
     // After the last clip ⌘V is normal again. Stopped for any other reason, this press was meant
     // for a clip that is gone, so it must not paste what was on the clipboard before.
-    guard isOn else { return closing == nil }
-    tell?(PasteNotice(title: "Not pasted yet. Press ⌘V again.", detail: waitingFor))
-    return true
+    guard isOn else { return closing == nil ? .take : .normal }
+    notPasted(late ? Self.busy : waitingFor)
+    return .take
+  }
+
+  private static let busy = "Orbit was busy."
+
+  /// The tap took a press before it was answered. Orbit was too busy, and the app never got it.
+  private func missed(_ answer: PasteQueueTap.Answer) {
+    if answer == .paste { offer?.reached = false }
+    notPasted(Self.busy)
+  }
+
+  /// Every ⌘V taken away from the app ends here, or in a note that says why the mode went off.
+  private func notPasted(_ why: String) {
+    tell?(isOn ? PasteNotice(title: "Not pasted yet. Press ⌘V again.", detail: why)
+      : PasteNotice(title: "Nothing pasted. ⌘V is normal again.", detail: why))
   }
 
   /// Paste next, or a paste from the panel, just posted its own ⌘V.
@@ -285,7 +296,7 @@ final class PasteQueueMode {
   /// Whether the clip from the press before can be replaced on the clipboard.
   private func isClear(at now: TimeInterval) -> Bool {
     guard now >= busyUntil else { return false }
-    guard let offer else { return true }
+    guard let offer, offer.reached else { return true }
     if let read = offer.lastRead { return offer.left && now - read >= Timing.settle && now - offer.at >= Timing.gap }
     return now - offer.at >= Timing.unread
   }

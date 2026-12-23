@@ -11,49 +11,82 @@ import os
 final class PasteQueueTap: @unchecked Sendable {
   enum Key: Equatable, Sendable { case press, repeated }
 
-  /// One ⌘V. Whoever comes first settles it: the queue by claiming it, or the tap by giving up.
+  /// What becomes of one ⌘V.
+  enum Answer: Sendable {
+    /// The app gets it, with the next clip on the clipboard.
+    case paste
+    /// It is taken away from the app, and a note says so.
+    case take
+    /// It isn't the queue's: the app gets an ordinary ⌘V.
+    case normal
+  }
+
+  /// One ⌘V. Whoever comes first settles it: the queue by answering, or the tap by giving up.
   final class Turn: @unchecked Sendable {
-    private enum State { case open, claimed, expired }
+    private enum State { case open, claimed, answered(Answer), expired }
     private let lock = NSLock()
     private let decided = DispatchSemaphore(value: 0)
     private var state = State.open
-    private var takes = true
 
     /// `false` once the tap has given up and taken the press away: write nothing for it.
-    func claim() -> Bool { lock.withLock { if state == .open { state = .claimed }; return state == .claimed } }
-
-    func finish(takesPress: Bool) {
-      lock.withLock { takes = takesPress }
-      decided.signal()
+    func claim() -> Bool {
+      lock.withLock {
+        guard case .open = state else { return false }
+        state = .claimed
+        return true
+      }
     }
 
-    /// Whether to take the press away. A press nobody decided in time is taken: letting it through
-    /// would paste the previous item again.
-    func wait(_ limit: TimeInterval) -> Bool {
-      if decided.wait(timeout: .now() + limit) == .success { return lock.withLock { takes } }
-      let claimed = lock.withLock { if state == .open { state = .expired }; return state == .claimed }
-      guard claimed, decided.wait(timeout: .now() + limit) == .success else { return true }
-      return lock.withLock { takes }
+    /// `false` when the tap has given up: the app never got this press, whatever the answer.
+    func finish(_ answer: Answer) -> Bool {
+      let inTime = lock.withLock {
+        if case .expired = state { return false }
+        state = .answered(answer)
+        return true
+      }
+      decided.signal()
+      return inTime
+    }
+
+    /// Waits once. A press nobody answered in time is taken: letting it through would paste the
+    /// previous item again.
+    func wait(_ limit: TimeInterval) -> Answer {
+      _ = decided.wait(timeout: .now() + limit)
+      return lock.withLock {
+        if case .answered(let answer) = state { return answer }
+        state = .expired
+        return .take
+      }
     }
   }
 
-  /// Longer than the queue itself makes a press wait, for a main thread that is busy.
+  /// The longest a press holds the keyboard. Longer than the queue itself makes a press wait, for
+  /// a main thread that is busy.
   private static let limit: TimeInterval = 0.6
 
-  private let decide: @MainActor (Key, Turn) async -> Bool
+  private let decide: @MainActor (Turn) async -> PasteQueueTap.Answer
+  /// The tap gave up on a press and took it, before this answer came.
+  private let onMissed: @MainActor (PasteQueueTap.Answer) -> Void
   /// macOS switched the tap off and it could not be switched on again.
   private let onLost: @MainActor () -> Void
   private let lock = NSLock()
   private var keyCode: Int64 = 0
+  /// What a held key's repeats do: go on after an ordinary ⌘V, otherwise nothing.
+  private var dropsRepeats = true
+  private var droppedAt: TimeInterval = 0
   private var tap: CFMachPort?
   private var loop: CFRunLoop?
 
-  init(onLost: @escaping @MainActor () -> Void, decide: @escaping @MainActor (Key, Turn) async -> Bool) {
+  init(onLost: @escaping @MainActor () -> Void, onMissed: @escaping @MainActor (Answer) -> Void,
+       decide: @escaping @MainActor (Turn) async -> Answer) {
     self.onLost = onLost
+    self.onMissed = onMissed
     self.decide = decide
   }
 
   var isRunning: Bool { lock.withLock { tap != nil } }
+  /// When a held key last tried to repeat, in system uptime.
+  var lastDrop: TimeInterval { lock.withLock { droppedAt } }
 
   /// The key that types V with ⌘ in the current layout.
   func use(_ code: CGKeyCode) { lock.withLock { keyCode = Int64(code) } }
@@ -117,9 +150,21 @@ final class PasteQueueTap: @unchecked Sendable {
       return false
     }
     guard type == .keyDown, let key = Self.key(event, pasteKey: lock.withLock { keyCode }) else { return false }
+    // One press pastes one item, however long it is held, so its repeats have nothing to wait for.
+    if key == .repeated {
+      return lock.withLock {
+        if dropsRepeats { droppedAt = ProcessInfo.processInfo.systemUptime }
+        return dropsRepeats
+      }
+    }
     let turn = Turn()
-    Task { @MainActor [decide] in turn.finish(takesPress: await decide(key, turn)) }
-    return turn.wait(Self.limit)
+    Task { @MainActor [decide, onMissed] in
+      let answer = await decide(turn)
+      if !turn.finish(answer), answer != .take { onMissed(answer) }
+    }
+    let answer = turn.wait(Self.limit)
+    lock.withLock { dropsRepeats = answer != .normal }
+    return answer == .take
   }
 
   /// Plain ⌘V from the person's keyboard, or nil. A ⌘V that a program posts, Orbit included, pastes
