@@ -996,7 +996,8 @@ final class NotchShelfPage: NSView, NotchPage {
     NSEvent.stopPeriodicEvents()
     dragging = false
     focused = id
-    hub.placeInQueue([id], before: others.indices.contains(place) ? others[place] : nil)
+    // This clip, or the one it was put before, may have been pasted during the drag.
+    hub.placeInQueue([id], before: others.dropFirst(place).first(where: hub.data.queue.contains), moving: true)
     refresh() // back in its slot, if nothing moved
     focus(id)
   }
