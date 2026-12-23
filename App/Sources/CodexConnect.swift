@@ -16,7 +16,8 @@ final class CodexConnect {
     "Orbit reads each session’s name, project folder, model, tokens, context size and plan limits, and what it does now, such as the name of a file. It keeps the whole text of the commands Codex runs: up to eight at work and the last three that ended. When Codex asks for permission, Orbit reads the whole command or the files’ paths, so you can answer here.",
     "Codex also sends its replies, the output of commands and the changes in files. Orbit refuses those it can, and skips the rest without reading them.",
     "All of this stays in memory on this Mac. Orbit never saves commands, names or titles, only how many tokens were used each day, for 30 days.",
-    "Always in Orbit adds the rule that Codex suggests to this Codex folder. It then counts in every project.",
+    "Always in Orbit adds the rule that Codex suggests to this Codex folder. It then counts in every project that uses the folder, and those commands run outside Codex’s sandbox.",
+    "The answers are only for work inside the session’s project. A command or an edit that lands elsewhere, also through a link, can only be opened.",
     "Only a session on Codex’s shared server can be read and answered here. One started with --no-daemon isn’t on it: start it without --no-daemon if you want to answer it from Orbit. In Herdr, Codex’s commands then run outside Herdr, which asks for --no-daemon for that reason.",
   ]
 

@@ -521,33 +521,31 @@ actor CodexAdapter: AgentNewsAdapter {
   private func card(_ ask: Ask) -> AgentAsk? {
     guard let row = homes[ask.home].threads[ask.thread], let top = homes[ask.home].threads[root(ask.home, ask.thread)] else { return nil }
     let message = ask.message, method = message.method ?? ""
-    var kind = AgentRequest.Kind.other, body = "", whole = false, folder: String?
+    var kind = AgentRequest.Kind.other, body = "", whole = false, place = AgentPlace.Finding()
     if method.contains("commandExecution"), message.kind ?? "command" == "command", let command = message.command, !command.value.isEmpty {
       kind = .command
       body = Self.plain(command.value)
       whole = !command.cut && message.folder?.cut != true && ClaudeAdapter.isPlain(command.value)
-      if let place = message.folder?.value, place != row.folder {
-        folder = Self.inside(place, row.folder)
-        whole = whole && !place.unicodeScalars.contains(where: \.isHidden) && place.count <= 100
-      }
+      place = AgentPlace.look([message.folder?.value].compactMap { $0 }, runs: true, project: row.folder)
     } else if method.contains("fileChange") {
       kind = .edit
       let changes = message.itemID.flatMap { row.files[$0] } ?? []
       body = changes.map { Self.line($0, row.folder) }.joined(separator: "\n")
       whole = !changes.isEmpty && changes.allSatisfy { !$0.isCut && !$0.path.isEmpty && !$0.path.contains("\n") && $0.to?.contains("\n") != true && ["add", "delete", "update"].contains($0.kind) }
+      if !changes.isEmpty { place = AgentPlace.look(changes.flatMap { [$0.path, $0.to].compactMap { $0 } }, runs: false, project: row.folder) }
     }
     let tool = method.contains("commandExecution") ? "commandExecution" : method.contains("fileChange") ? "fileChange" : method.split(separator: "/").dropFirst().joined(separator: "/")
-    let note = [folder.map { "In \($0)." }, message.reason].compactMap { $0 }.joined(separator: " ")
     var card = AgentAsk(id: ask.id, key: top.key, provider: Self.name, project: showing ? top.project : nil, kind: kind, tool: tool,
-                        body: body.isEmpty ? tool : ClaudeAdapter.visible(body), note: note.isEmpty ? nil : ClaudeInput.line(note), asked: ask.asked, answers: [])
-    guard whole, ClaudeAdapter.isPlain(body), message.others.isEmpty, message.place ?? "local" == "local",
+                        body: body.isEmpty ? tool : ClaudeAdapter.visible(body),
+                        place: place.words, note: AgentAsk.quote(message.reason, by: Self.name), asked: ask.asked, answers: [])
+    guard whole, place.isInside, ClaudeAdapter.isPlain(body), message.others.isEmpty, message.place ?? "local" == "local",
           ask.link === homes[ask.home].requests, homes[ask.home].status == .connected,
           !ask.isCrowded, row.parent == nil, !helperWaits(ask.home, ask.thread) else { return card }
     if reply(ask, .allow) != nil { card.answers.insert(.allow) }
     if reply(ask, .deny) != nil { card.answers.insert(.deny) }
     if let rule = rule(ask) {
       card.answers.insert(.always)
-      card.always = "Commands that start with " + rule.map(Self.quoted).joined(separator: " ") + ", in every project"
+      card.always = "Commands that start with " + rule.map(Self.quoted).joined(separator: " ") + ", in every project that uses this Codex folder, and outside Codex’s sandbox"
     }
     return card
   }
@@ -690,10 +688,11 @@ actor CodexAdapter: AgentNewsAdapter {
     return String(path.dropFirst(folder.count + 1))
   }
 
-  /// Codex runs a command as `/bin/zsh -lc '…'`. This is the command inside, or all of it when it has any other shape.
+  /// Codex runs a command as `/bin/zsh -lc '…'`. This is the command inside, or all of it when it has any other shape
+  /// or when that isn't one of the system's own shells: another program can have the same name.
   static func plain(_ command: String) -> String {
-    guard let shell = command.prefixMatch(of: #/(?:/[a-z/]+/)?(?:zsh|bash|sh) -l?c /#) else { return command }
-    var rest = command[shell.range.upperBound...], inner = ""
+    guard let shell = shells.first(where: command.hasPrefix) else { return command }
+    var rest = command.dropFirst(shell.count), inner = ""
     while let first = rest.first {
       rest.removeFirst()
       switch first {
@@ -721,6 +720,9 @@ actor CodexAdapter: AgentNewsAdapter {
     }
     return inner.isEmpty ? command : inner
   }
+
+  /// Not a regular expression: Swift would build it anew for each command, which was most of the cost of busy sessions.
+  private static let shells = ["zsh", "bash", "sh"].flatMap { ["/bin/\($0) -lc ", "/bin/\($0) -c "] }
 
   /// One word of a rule, so that where it ends can be seen.
   private static func quoted(_ word: String) -> String {
