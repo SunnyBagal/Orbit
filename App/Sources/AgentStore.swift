@@ -108,6 +108,7 @@ struct AgentStore: Sendable {
     }
     let holders = process.map { id in sessions.indices.filter { holds($0, id, report.provider) } } ?? []
     let row: Int
+    var place: AgentSaid?
     if let key = report.key, let known = sessions.firstIndex(where: {
       $0.ended == nil && $0.key == key && ($0.process == nil || process == nil || $0.process == process)
     }) {
@@ -123,6 +124,8 @@ struct AgentStore: Sendable {
       if holders.count == 1 {
         let old = sessions[holders[0]].id
         guard time > named[old] ?? .distantPast else { return } // About a session before this one.
+        // The next session in the same pane has its name, and none of its words.
+        place = sessions[holders[0]].said.map { AgentSaid(place: $0.place, name: $0.name) }
         end(old, Fact(value: time, source: source, at: time, estimated: true))
       } else if holders.count > 1, report.key == nil {
         return // Either row could be meant.
@@ -132,6 +135,7 @@ struct AgentStore: Sendable {
         started: process.map { Self.birth($0, source) } ?? report.started ??
           Fact(value: time, source: source, at: time, estimated: true)))
     }
+    if let place { sessions[row].said = place }
     let id = sessions[row].id
     if let key = report.key {
       sessions[row].key = key

@@ -29,6 +29,7 @@ enum AgentWordsAppProbe {
     verifyHostile()
     verifyTimes()
     verifyOrder()
+    verifyClear()
     verifyPrivacy()
     verifyCommands()
     print("CHECKS \(passed) passed, \(failed.count) missed")
@@ -289,6 +290,26 @@ enum AgentWordsAppProbe {
     w.server.send(event(11, "t2", says("blocked"), since: 1) + event(12, "t4", says("done"), since: 1))
     check("the order follows the states", w.poll { w.words(20)?.rank == .needsYou && w.words(22)?.rank == .yourTurn } && order().first == "One" && order().last == "Three", order())
     check("the chosen row stays chosen", page.sessions.selected == id)
+    w.close()
+  }
+
+  /// `/clear`: one session ends, the next begins in the same pane.
+  private static func verifyClear() {
+    let w = world([20, 21], [terminal("t2", 20, name: "one", says("working", #""msg":"Old words""#), since: 90),
+                             terminal("t3", 21, name: "two", says("working", #""msg":"Other""#), since: 80)])
+    w.claude.reports.value = [report(20, "one")]
+    let page = dashboard(w.hub)
+    check("a row with a key", w.poll { w.id(20).flatMap { w.hub.detected[$0]?.key } != nil })
+    guard let old = w.id(20) else { return check("a row", false) }
+    page.refresh()
+    page.sessions.rows[old]?.pick?()
+    var next = report(20, "next")
+    next.state = Fact(value: .yourTurn, source: .claude, at: Date())
+    w.claude.reports.value = [next]
+    check("the next session has a row of its own", w.poll { w.id(20) != nil && w.id(20) != old })
+    page.refresh()
+    check("the choice stays with the pane", page.sessions.selected == w.id(20) && page.sessions.selected != old)
+    check("which keeps its name and none of the old words", w.words(20)?.title == "One" && w.words(20)?.line != "Old words", w.words(20) as Any)
     w.close()
   }
 
