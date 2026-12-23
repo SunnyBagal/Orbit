@@ -217,6 +217,12 @@ struct PasteQueueGateAppProbe {
     while mode.hasTap, presses < 40 { _ = await strike([0]); presses += 1; await pause(50) }
     check("tap closes although ⌘V is pressed on and on", !mode.hasTap, "after \(presses) more presses")
 
+    // The keyboard moves to an Orbit window while a press waits
+    await begin(Array(ids.prefix(3)))
+    async let two = strike([0, 30]); await pause(150); own = true
+    let moved = await two; own = false; await pause(50)
+    check("Orbit's own window gets the keyboard while a ⌘V waits: nothing in it, a note, and the clip stays", pasted == ["1:one"] && moved[1].taken && notes == ["Not pasted yet. Press ⌘V again."] && hub.data.queue.count == 2, "\(pasted), \(show(moved)), \(hub.data.queue.count) left of 3")
+
     // Another paste of Orbit's was just posted
     await begin(Array(ids.prefix(2)))
     mode.otherPaste()

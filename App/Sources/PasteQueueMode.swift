@@ -309,6 +309,8 @@ final class PasteQueueMode {
         guard await isStillThere(ready) else { continue }
         // The check above can take a moment, and the queue may have changed in it.
         guard isOn, self.ready?.id == ready.id, hub.data.queue.first == ready.id else { continue }
+        // The person may have gone to one of Orbit's windows during the wait. The clip isn't for it.
+        guard !environment.ownsKeyboard() else { notPasted("An Orbit window came to the front."); return .take }
         guard claim() else { late = true; break }
         return write(ready) ? .paste : .take
       }

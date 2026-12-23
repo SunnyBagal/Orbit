@@ -46,7 +46,7 @@ Turn on **Paste with ⌘V** on the notch's Queue page or in Pins & queue. Until 
 - Each ⌘V in another app pastes the next clip, once, however long you hold the key. After the last clip, ⌘V is normal again and pastes what the clipboard holds, which is that last clip.
 - The closed notch and the menu-bar icon show how many are left. **Stop ⌘V queue** is on the Queue page and in Pins & queue, and Stop Pasting Queue is in the menu-bar menu. The queue keeps what is left. The mode is also off after a restart.
 - You can copy while it is on. The copy goes to your history and ⌘V keeps following the queue.
-- Other shortcuts, Paste in a menu, ⌘V in Orbit's own windows and a ⌘V sent by another program are not affected. A Paste menu pastes what is on the clipboard, which can be the queue's last pasted clip.
+- Other shortcuts, Paste in a menu, ⌘V in Orbit's own windows and a ⌘V sent by another program are not affected. A Paste menu pastes what is on the clipboard, which can be the queue's last pasted clip. If an Orbit window comes to the front while a ⌘V waits, that ⌘V pastes nothing and a note says so.
 - A deleted clip, or one whose file is gone, is skipped with a note.
 - If you press ⌘V again before the app has read the previous clip, Orbit holds that press for a moment. If the app is still not ready, nothing is pasted, a note says so and the clip stays next. One press holds the keyboard for about half a second at most, however long you hold it.
 - A clip leaves the queue when an app reads it, not before. That also holds if you stop the queue just after ⌘V: the clip the app took doesn't come back.
