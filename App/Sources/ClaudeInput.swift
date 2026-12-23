@@ -18,6 +18,13 @@ struct ClaudeInput {
 
   // MARK: JSON
 
+  /// Steps over the plain bytes of a text: up to a quote, a backslash, a control character or the end of what has come.
+  private mutating func run() -> ArraySlice<UInt8> {
+    let start = at
+    while at < room.count, room[at] >= 0x20, room[at] != UInt8(ascii: "\""), room[at] != UInt8(ascii: "\\") { at += 1 }
+    return room[start..<at]
+  }
+
   private mutating func peek() -> UInt8? {
     if at == room.count { (room, at) = (more(), 0) }
     return at < room.count ? room[at] : nil
@@ -47,11 +54,12 @@ struct ClaudeInput {
     guard try token() == UInt8(ascii: "{") else { try skip(); return false }
     at += 1
     if try token() == UInt8(ascii: "}") { at += 1; return true }
-    var seen: Set<String> = []
+    var seen: [String] = [], more: Set<String> = [] // most have a few keys, and a set costs more than it saves there
     while true {
       guard try token() == UInt8(ascii: "\"") else { throw Refused() }
       let key = try string(256)
-      guard seen.insert(key.value).inserted else { throw Refused() }
+      guard !seen.contains(key.value) else { throw Refused() }
+      if seen.count < 16 { seen.append(key.value) } else if !more.insert(key.value).inserted { throw Refused() }
       try take(":")
       try each(&self, key.cut ? "" : key.value)
       if try token() == UInt8(ascii: ",") { at += 1; continue }
@@ -102,6 +110,7 @@ struct ClaudeInput {
   private mutating func skipString() throws {
     at += 1
     while true {
+      _ = run()
       let byte = try next()
       if byte == UInt8(ascii: "\"") { return }
       if byte == UInt8(ascii: "\\") { _ = try next() }
@@ -151,6 +160,9 @@ struct ClaudeInput {
       return !cut
     }
     while true {
+      let plain = run(), left = cut ? 0 : limit - bytes.count
+      if plain.count > left { cut = true }
+      bytes += plain.prefix(left)
       let byte = try next()
       switch byte {
       case UInt8(ascii: "\""):
