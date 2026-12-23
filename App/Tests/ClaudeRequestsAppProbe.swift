@@ -271,7 +271,7 @@ enum ClaudeRequestsAppProbe {
 
   static func texts() {
     let plain = ["ls -la ~/Code", "git commit -m 'Añade café à la crème'", "echo 'fertig ✅ 🎉 👩‍💻 ❤️ 1️⃣ 🇮🇳'", "cat 'हिन्दी फ़ाइल.txt'", "cat 会議メモ.txt", "open 東京2026.pdf", "cat 'отчёт за год.txt'", "cat письмо_и_ответ.txt",
-                 "cat 'Файл с данными.csv'", "cat αρχείο.txt", "cat 한국어.txt", "cat ไฟล์.txt", "cat தமிழ்.txt", "npm test && echo done…", "a\n  b\n\nc", "cd x\n\tmake", "printf 'don’t'", "echo 5 € – 3 €", "vim Tiếng_Việt.md", "ls 'İstanbul ğüşöç'", "echo Größe", "echo 25 °C", "git commit -m '✨ ➕ Añade → 5 £ ± 1 ✓'", "open 'Report – final.pdf'", "echo 10–20", "cat '「メモ」、一覧。.txt'", "echo '👍🏽 ok'"]
+                 "cat 'Файл с данными.csv'", "cat αρχείο.txt", "cat 한국어.txt", "cat ノート.txt", "cat データ.txt", "echo そーー", "cat 第一章.txt", "cat 一般.txt", "cat 二一.txt", "cat エロー", "cat ไฟล์.txt", "cat தமிழ்.txt", "npm test && echo done…", "a\n  b\n\nc", "cd x\n\tmake", "printf 'don’t'", "echo 5 € – 3 €", "vim Tiếng_Việt.md", "ls 'İstanbul ğüşöç'", "echo Größe", "echo 25 °C", "git commit -m '✨ ➕ Añade → 5 £ ± 1 ✓'", "open 'Report – final.pdf'", "echo 10–20", "cat '「メモ」、一覧。.txt'", "echo '👍🏽 ok'"]
     for text in plain { check(ClaudeAdapter.isPlain(text) && ClaudeAdapter.visible(text) == text, "stays as it is: \(text) is \(ClaudeAdapter.visible(text))") }
     let odd: [(String, String)] = [
       ("rm \u{5D0}\u{5D1} x", "⟨U+5D0⟩⟨U+5D1⟩"), ("cat \u{645}\u{644}\u{641}", "⟨U+645⟩"), ("ls \u{202E}x", "⟨U+202E⟩"), ("ls \u{2066}x", "⟨U+2066⟩"),
@@ -280,7 +280,7 @@ enum ClaudeRequestsAppProbe {
       ("r\u{336}m\u{336} x", "r⟨U+336⟩m⟨U+336⟩"), ("l\u{338}s", "⟨U+338⟩"), ("ls a\u{20DD}", "⟨U+20DD⟩"), ("ls x\u{35C}y", "⟨U+35C⟩"), ("ls a\u{301}\u{301}\u{301}\u{301}", "⟨U+301⟩"),
       ("ls \u{2215}etc", "⟨U+2215⟩"), ("ls \u{2044}etc", "⟨U+2044⟩"), ("a \u{37E} b", "⟨U+37E⟩"), ("a \u{2223} b", "⟨U+2223⟩"), ("a \u{1C0} b", "⟨U+1C0⟩"), ("ls \u{2010}x", "⟨U+2010⟩"), ("rm \u{2013}rf x", "⟨U+2013⟩"), ("rm \u{2212}rf", "⟨U+2212⟩"),
       ("echo \u{201C}a\u{201D}", "⟨U+201C⟩"), ("echo \u{2018}a\u{2019}", "⟨U+2018⟩"), ("ls\u{200B}", "⟨U+200B⟩"), ("ls \u{E0041}", "⟨U+E0041⟩"), ("a\u{200D}b", "⟨U+200D⟩"), ("ls\u{FE0F}", "⟨U+FE0F⟩"), ("ls \u{2800}x", "⟨U+2800⟩"), ("ls \u{3164}", "⟨U+3164⟩"),
-      ("ls \u{13A1}m", "⟨U+13A1⟩"), ("chmod \u{663}77", "⟨U+663⟩"), ("ls \u{27E8}U+61\u{27E9}", "⟨U+27E8⟩"), ("ls\r\nrm x", "⟨U+D⟩"), ("ls \u{1B}[8m", "⟨U+1B⟩"), ("ls \u{26A}", "⟨U+26A⟩"), ("ls \u{61B} x", "⟨U+61B⟩"),
+      ("ls \u{13A1}m", "⟨U+13A1⟩"), ("chmod \u{663}77", "⟨U+663⟩"), ("ls 丨丨 rm x", "⟨U+4E28⟩⟨U+4E28⟩"), ("ls 漢丨丨漢", "⟨U+4E28⟩⟨U+4E28⟩"), ("ls ㅣㅣ x", "⟨U+3163⟩⟨U+3163⟩"), ("ls ーーforce", "⟨U+30FC⟩⟨U+30FC⟩"), ("ls ーー推", "⟨U+30FC⟩⟨U+30FC⟩"), ("ls ㅡㅡ x", "⟨U+3161⟩⟨U+3161⟩"), ("ls \u{27E8}U+61\u{27E9}", "⟨U+27E8⟩"), ("ls\r\nrm x", "⟨U+D⟩"), ("ls \u{1B}[8m", "⟨U+1B⟩"), ("ls \u{26A}", "⟨U+26A⟩"), ("ls \u{61B} x", "⟨U+61B⟩"),
       ("ls" + String(repeating: " ", count: 47) + "; rm x", "ls⟨47 spaces⟩; rm x"), ("ls" + String(repeating: "\t", count: 9) + "; rm x", "ls⟨72 spaces⟩; rm x"), ("ls\n" + String(repeating: " ", count: 200) + "rm x", "⟨200 spaces⟩"),
       ("ls" + String(repeating: "\n", count: 30) + "rm x", "ls⟨29 empty lines⟩\nrm x"), ("ls" + String(repeating: " \n", count: 30) + "rm x", "⟨29 empty lines⟩"),
     ]
