@@ -613,7 +613,7 @@ enum CodexLiveAppProbe {
     defer { desk.close() }
     let card = asked(desk, "0", params("npm run build"))
     check(card?.kind == .command && card?.tool == "commandExecution" && card?.body == "npm run build" && card?.note == "Codex says: “Builds it”" && card?.project == "storefront" && card?.provider == "Codex", "the card says what is asked")
-    check(card?.answers == [.allow, .deny, .always] && card?.always == "Commands that start with npm run build, in every project that uses this Codex folder, and outside Codex’s sandbox", "its answers, and the exact rule")
+    check(card?.answers == [.allow, .deny, .always] && card?.always == "Commands that start with “npm run build”, in every project that uses this Codex folder, and outside Codex’s sandbox", "its answers, and the exact rule")
     check(card.map { abs($0.asked.timeIntervalSinceNow + 2) < 1 } == true && card?.key == desk.key() && desk.state() == .waiting, "the clock starts when Codex asked, on the session's row")
     check(desk.adapter.answer(card!.id, .allow) && said(desk) == [#"{"id":0,"result":{"decision":"accept"}}"#], "allow")
     desk.look()
@@ -638,7 +638,7 @@ enum CodexLiveAppProbe {
     check(files.map { desk.adapter.answer($0.id, .deny) } == true && said(desk) == [#"{"id":4,"result":{"decision":"decline"}}"#], "no to files")
     desk.server.resolve("4", thread: "one"); desk.server.status("one", busy); desk.look()
     let below = asked(desk, "5", params("ls", cwd: folder + "/api"))
-    check(below?.place == "Runs in api." && below?.note == "Codex says: “Builds it”" && below?.answers.contains(.allow) == true, "another folder is named")
+    check(below?.place == "Runs in “api”." && below?.note == "Codex says: “Builds it”" && below?.answers.contains(.allow) == true, "another folder is named")
     check(!String(reflecting: desk.last).contains("SECRET"), "no contents of files")
   }
 
@@ -666,6 +666,7 @@ enum CodexLiveAppProbe {
     }
     // Rules that can't be shown whole, or more than one.
     for (i, offers) in [#"["accept","cancel",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a"]}},{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["b"]}}]"#, #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a\u202E"]}}]"#,
+                        #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a\", once. \""]}}]"#, #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a'b"]}}]"#, #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a\nb"]}}]"#,
                         #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":[]}}]"#, #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a"],"more":1}}]"#,
                         #"["accept",{"applyNetworkPolicyAmendment":{"network_policy_amendment":{"host":"a","action":"allow"}}}]"#, #"["accept","acceptForSession"]"#, #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a",1]}}]"#].enumerated() {
       let desk = waiting("r\(i)"), card = asked(desk, "0", params("ls", offers: offers))
@@ -673,7 +674,7 @@ enum CodexLiveAppProbe {
       desk.close()
     }
     let spaced = waiting("q"), card = asked(spaced, "0", params("ls", offers: #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["git","commit -m"]}}]"#))
-    check(card?.always == "Commands that start with git 'commit -m', in every project that uses this Codex folder, and outside Codex’s sandbox", "where each word of a rule ends can be seen")
+    check(card?.always == "Commands that start with “git 'commit -m'”, in every project that uses this Codex folder, and outside Codex’s sandbox", "where each word of a rule ends can be seen")
     spaced.close()
     // Not for a person, or not Orbit's: no card, and above all no reply.
     let desk = waiting("n") { $0.threads.edit { $0["two"] = thread("two") } }
@@ -762,15 +763,15 @@ enum CodexLiveAppProbe {
       desk.close()
     }
     see(project, [], nil, true, "the project")
-    see(project + "/turn", [], "Runs in src.", true, "a link inside")
-    see(project + "/away", [], "Runs in \(shown), outside the project.", false, "a link out")
-    see(project + "/twice", [], "Runs in \(shown), outside the project.", false, "a link to a link")
+    see(project + "/turn", [], "Runs in “src”.", true, "a link inside")
+    see(project + "/away", [], "Runs in “\(shown)”, outside the project.", false, "a link out")
+    see(project + "/twice", [], "Runs in “\(shown)”, outside the project.", false, "a link to a link")
     see(project + "/src/../../out", [], "Orbit can’t tell where this really runs.", false, "a way back up")
     see(nil, [change(project + "/src/a")], nil, true, "a file")
-    see(nil, [change(project + "/src/a"), change(project + "/twice/n", "add")], "Really changes \(shown)/n, outside the project.", false, "one of two files through links")
-    see(nil, [change(project + "/file")], "Really changes \(shown)/b, outside the project.", false, "a file that is a link")
-    see(nil, [change(project + "/src/a", to: project + "/away/a")], "Really changes \(shown)/a, outside the project.", false, "a move out")
-    see(nil, [change("/etc/c", "add")], "Really changes /private/etc/c, outside the project.", false, "a file elsewhere")
+    see(nil, [change(project + "/src/a"), change(project + "/twice/n", "add")], "Really changes “\(shown)/n”, outside the project.", false, "one of two files through links")
+    see(nil, [change(project + "/file")], "Really changes “\(shown)/b”, outside the project.", false, "a file that is a link")
+    see(nil, [change(project + "/src/a", to: project + "/away/a")], "Really changes “\(shown)/a”, outside the project.", false, "a move out")
+    see(nil, [change("/etc/c", "add")], "Really changes “/private/etc/c”, outside the project.", false, "a file elsewhere")
     see(nil, [change(project + "/a\nDelete b")], "Orbit can’t tell which file this really changes.", false, "a name of two lines")
     // To Swift a slash and a sign that joins it are one character. To the system the slash is still there.
     for mark in ["\u{1F3FB}", "\u{301}", "\u{200D}", "\u{FE0F}", "\u{20E3}", "\u{E0061}"] {
@@ -779,7 +780,7 @@ enum CodexLiveAppProbe {
       n += 1
       edits.server.tell("item/started", item(#""type":"fileChange","changes":[\#(change(project + "/away/" + mark + "x"))]"#, "f", turn: turn(Date()), start: 1), thread: "one")
       let file = asked(edits, "0", edit, #"{"threadId":"one","turnId":"t","itemId":"f","startedAtMs":1,"reason":"In src.","grantRoot":null}"#)
-      check(file?.answers == [] && file?.place?.hasPrefix("Really changes \(shown)/") == true && file?.place?.hasSuffix(", outside the project.") == true && file.map { !edits.adapter.answer($0.id, .allow) } == true && said(edits).isEmpty, "\(code) behind a link's slash: \(file?.place ?? "nothing")")
+      check(file?.answers == [] && file?.place?.hasPrefix("Really changes “\(shown)/") == true && file?.place?.hasSuffix(", outside the project.") == true && file.map { !edits.adapter.answer($0.id, .allow) } == true && said(edits).isEmpty, "\(code) behind a link's slash: \(file?.place ?? "nothing")")
       mkdir(out + "/" + mark + "f", 0o700)
       let work = asked(folders, "0", params("touch here", cwd: project + "/away/" + mark + "f"))
       check(work?.answers == [] && work?.place?.hasSuffix(", outside the project.") == true && work.map { !folders.adapter.answer($0.id, .allow) } == true && said(folders).isEmpty, "\(code) in a work folder behind a link: \(work?.place ?? "nothing")")
@@ -790,7 +791,7 @@ enum CodexLiveAppProbe {
     unlink(project + "/turn"); symlink(out, project + "/turn")
     check(card.map { !turning.adapter.answer($0.id, .allow) } == true && said(turning).isEmpty, "not when the link has turned since")
     turning.look()
-    check(turning.card?.answers.isEmpty == true && turning.card?.place == "Runs in \(shown), outside the project.", "and the card says so")
+    check(turning.card?.answers.isEmpty == true && turning.card?.place == "Runs in “\(shown)”, outside the project.", "and the card says so")
     turning.close()
   }
 

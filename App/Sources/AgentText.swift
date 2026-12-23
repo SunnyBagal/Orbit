@@ -34,6 +34,18 @@ struct AgentText: Equatable, Sendable {
     isPlain = !isOdd && !all.isEmpty && text.utf8.count <= 4000 && all.count { $0 == "\n" } < 60
   }
 
+  /// A name from outside in a sentence of Orbit's own, in quotes that nothing in it can end: what could pass for one of
+  /// them, and a line break, stand there as their number.
+  init(name: String) {
+    let text = Self(name), all = Array(text.shown.unicodeScalars)
+    var out = String.UnicodeScalarView(), isOdd = false
+    for (i, scalar) in all.enumerated() {
+      let isPair = scalar == "'" && (i > 0 && all[i - 1] == "'" || i + 1 < all.count && all[i + 1] == "'")
+      if scalar == "\"" || scalar == "\n" || isPair { out += "⟨U+\(String(scalar.value, radix: 16, uppercase: true))⟩".unicodeScalars; isOdd = true } else { out.append(scalar) }
+    }
+    (shown, isPlain) = ("“" + String(out) + "”", text.isPlain && !isOdd)
+  }
+
   /// The size of a gap that would push what follows out of sight. Nil for an ordinary one.
   private static func gap(_ gap: ArraySlice<Unicode.Scalar>, atStart: Bool) -> String? {
     let parts = gap.split(separator: "\n", omittingEmptySubsequences: false).map { $0.reduce(0) { $0 + ($1 == "\t" ? 8 : 1) } }

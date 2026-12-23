@@ -118,7 +118,7 @@ A command has to read like what runs. A character that could be taken for anothe
 
 Accents, emoji, and names such as `会議メモ.txt`, `отчёт.txt` or `हिन्दी.txt` stay as they are. Some ordinary commands lose their Allow by this: those with curly quotes, a no-break space, or the narrow one (U+202F) that macOS puts into the names of screenshots. Answer them in the terminal.
 
-The words of the card itself are Orbit's. What the agent gives as its reason stands in quotes after its name, such as *Claude says: “Builds it”*.
+The words of the card itself are Orbit's. The names of files and folders, rules, and what the agent gives as its reason stand in quotes there, such as *Runs in “src”* or *Claude says: “Builds it”*. Nothing in them can end those quotes: in a name a quote or a line break shows as its number, and then there is no Allow. In a reason, quotes become single ones. A rule with a double quote in it has no Always.
 
 ### When a new version comes
 

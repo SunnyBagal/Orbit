@@ -491,10 +491,11 @@ actor ClaudeAdapter: AgentNewsAdapter {
     guard kind != .other, place.isInside, message.whole, !message.cut, Self.isPlain(body), let version = version(message.pid), Self.tested.contains(version),
           alive(AgentProcess.ID(pid: message.pid, birth: message.birth)) else { return ask }
     ask.answers = [.deny, .allow]
-    if let rule = message.rule, rule.tool == tool, Self.isPlain(rule.content), !rule.content.contains(where: \.isNewline),
-       let reach = rule.place.words(message.reach) {
+    if let rule = message.rule, rule.tool == tool, let reach = rule.place.words(message.reach) {
+      let words = AgentText(name: "\(rule.tool)(\(rule.content))")
+      guard words.isPlain else { return ask } // its reach stands behind it, and has to be clear
       ask.answers.insert(.always)
-      ask.always = "\(rule.tool)(\(rule.content)), " + reach
+      ask.always = words.shown + ", " + reach
     }
     return ask
   }

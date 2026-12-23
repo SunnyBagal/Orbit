@@ -21,11 +21,11 @@ enum AgentPlace {
       guard let place = real(path) else { return unsure }
       guard let part = below(place, root) else { outside.append(place); continue }
       // Named when the card's own path says something else.
-      if runs ? !part.isEmpty : part != below(path, project) && place != path { linked.append(part.isEmpty ? "the project’s folder" : part) }
+      if runs ? !part.isEmpty : part != below(path, project) && place != path { linked.append(part) }
     }
     if !outside.isEmpty { return Finding(words: "\(runs ? "Runs in" : "Really changes") \(list(outside.map(short))), outside the project.") }
     if linked.isEmpty { return Finding(isInside: true) }
-    return Finding(words: "\(runs ? "Runs in" : "Really changes") \(list(linked)).", isInside: linked.allSatisfy { AgentText($0).isPlain })
+    return Finding(words: "\(runs ? "Runs in" : "Really changes") \(list(linked)).", isInside: linked.allSatisfy { $0.isEmpty || AgentText(name: $0).isPlain })
   }
 
   private static let slash = UInt8(ascii: "/")
@@ -38,11 +38,11 @@ enum AgentPlace {
   }
 
   private static func list(_ places: [String]) -> String {
-    let shown = places.prefix(3).map { AgentText($0).shown }.joined(separator: ", ")
+    let shown = places.prefix(3).map { $0.isEmpty ? "the project’s folder" : AgentText(name: $0).shown }.joined(separator: ", ")
     return places.count > 3 ? shown + " and \(places.count - 3) more" : shown
   }
 
-  private static func short(_ path: String) -> String {
+  static func short(_ path: String) -> String {
     guard let user = getpwuid(getuid()), let home = user.pointee.pw_dir.map({ String(cString: $0) }), let part = below(path, home) else { return path }
     return part.isEmpty ? "~" : "~/" + part
   }

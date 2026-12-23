@@ -551,9 +551,9 @@ actor CodexAdapter: AgentNewsAdapter {
           !ask.isCrowded, row.parent == nil, !helperWaits(ask.home, ask.thread) else { return card }
     if reply(ask, .allow) != nil { card.answers.insert(.allow) }
     if reply(ask, .deny) != nil { card.answers.insert(.deny) }
-    if let rule = rule(ask) {
+    if let rule = rule(ask), case let words = AgentText(name: rule.map(Self.quoted).joined(separator: " ")), words.isPlain {
       card.answers.insert(.always)
-      card.always = "Commands that start with " + rule.map(Self.quoted).joined(separator: " ") + ", in every project that uses this Codex folder, and outside Codex’s sandbox"
+      card.always = "Commands that start with " + words.shown + ", in every project that uses this Codex folder, and outside Codex’s sandbox"
     }
     return card
   }

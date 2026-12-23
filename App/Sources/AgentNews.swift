@@ -17,8 +17,13 @@ struct AgentAsk: Equatable, Sendable {
   /// The agent's own words, so that none of them can pass for Orbit's. Nil when it said nothing.
   static func quote(_ words: String?, by agent: String) -> String? {
     guard let words else { return nil }
-    let plain = words.replacing(/[“”„‟]/, with: "\"").replacing(/[‘‛]/, with: "'")
-    let line = AgentText(ClaudeInput.line(plain)).shown.trimmingCharacters(in: .whitespaces)
+    // Every quote of its own becomes a single one, and two of those side by side one. What else looks like a quote is a number.
+    var plain = String.UnicodeScalarView()
+    for scalar in ClaudeInput.line(words).unicodeScalars {
+      let new: Unicode.Scalar = "\"“”„‟‘’‛".unicodeScalars.contains(scalar) ? "'" : scalar
+      if new != "'" || plain.last != "'" { plain.append(new) }
+    }
+    let line = AgentText(String(plain)).shown.trimmingCharacters(in: .whitespaces)
     return line.isEmpty ? nil : "\(agent) says: “\(line)”"
   }
 }

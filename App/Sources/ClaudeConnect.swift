@@ -28,7 +28,7 @@ final class ClaudeConnect {
     /// What the person should know besides the text.
     var note: String? {
       if !also.isEmpty {
-        let names = also.map { AgentText(($0.path as NSString).abbreviatingWithTildeInPath).shown }.joined(separator: ", ")
+        let names = also.map { AgentText(name: AgentPlace.short($0.path)).shown }.joined(separator: ", ")
         return "\(names) \(also.count == 1 ? "uses" : "use") this same file, so this disconnects \(also.count == 1 ? "it" : "them") too."
       }
       return connects && !counts ? "This file already sends Claude Code’s telemetry somewhere else, so Orbit won’t show tokens for it." : nil
