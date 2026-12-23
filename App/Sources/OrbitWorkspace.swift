@@ -529,6 +529,26 @@ final class OrbitWorkspace {
     return (found, adapter)
   }
 
+  /// A session that can have a reply now, as its row shows it, and the adapter that can hand it over.
+  private func replier(_ id: UUID) -> (AgentSession, any AgentReplying)? {
+    guard var found = detected[id] ?? linked[id], found.ended == nil, found.state.value == .yourTurn, found.process != nil,
+          AgentReply.refusal("a", for: found) == nil, let since = found.said?.since,
+          let adapter = round?.adapters.first(where: { $0 is any AgentReplying }) as? any AgentReplying else { return nil }
+    // Another source can have said that the turn is over. The turn itself is the one Herdr reported.
+    found.state = Fact(value: .yourTurn, source: .herdr, at: since)
+    return (found, adapter)
+  }
+
+  /// Since when the turn that a reply would answer is over. Nil when there is no way to reply.
+  func replyTurn(_ id: UUID) -> Date? { replier(id)?.0.state.at }
+
+  /// Sends one text for one press, to the turn the person saw.
+  func reply(_ id: UUID, _ text: String, turn: Date) async -> AgentReply {
+    guard let (session, adapter) = replier(id) else { return .refused(.notYourTurn) }
+    guard session.state.at == turn else { return .refused(.moved) }
+    return await adapter.reply(text, to: session)
+  }
+
   private func jumper(for session: AgentSession) -> (any AgentJumping)? {
     round?.adapters.first { $0.source == session.reporter } as? any AgentJumping
   }
