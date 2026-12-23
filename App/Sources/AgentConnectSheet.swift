@@ -198,7 +198,7 @@ final class AgentConnectSheet: NSView {
     if drawn != bounds.width { drawn = bounds.width; rebuild() }
     title.frame = NSRect(x: 15, y: 13, width: bounds.width - 30, height: 20)
     scroll.frame = NSRect(x: 16, y: 42, width: bounds.width - 32, height: max(0, bounds.height - 42 - 52))
-    more.isHidden = body.frame.height <= scroll.frame.height + 0.5
+    more.isHidden = body.frame.height - scroll.frame.height < 13 // less than a line is only its margin
     Study.place(more, x: 16, midY: bounds.height - 27, width: 160)
     var x = bounds.width - 15
     for b in foot.reversed() {
