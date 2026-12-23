@@ -79,6 +79,10 @@ The helper gets all that Claude Code gives a hook. It steps over your prompts, C
 
 Both sides check each other's code signature before a request is shown or answered. Another program of yours could still leave a false note about a state, but no note can answer a request. While Orbit isn't running, another program on this Mac could take its port and get the telemetry. That holds your account's email and IDs and the names of tools, but no prompts or replies unless you turned those on in Claude Code yourself.
 
+A session that is already open when you connect its folder takes up the hooks and the status line at once, so its row, its commands and its requests work without a restart. Claude Code reads its telemetry settings only when it starts, so that session's tokens stay "not available" until you quit it and start it again, for example with `claude --continue`. `/clear` isn't enough.
+
+If one of your own hooks answers `ask`, the question reaches Orbit like any other, also in auto mode, and you can answer it in Orbit or in the terminal. Claude Code suggests no rule for it, so there is no Always.
+
 If a `settings.json` already sends telemetry somewhere, Orbit leaves that alone and shows no tokens. It can't see telemetry you set up in your shell, whose logs would then come to Orbit instead.
 
 ## What Orbit can detect
