@@ -376,6 +376,21 @@ enum AgentLoadingAppProbe {
     check(table.filter { $0.hasPrefix("700x278 numbers") }.allSatisfy { !$0.hasSuffix(" 0 pt") }, "beside numbers at the notch's size there is room", table.filter { $0.hasPrefix("700x278 numbers") })
     check(table.filter { $0.contains("numbers, commands 4") }.allSatisfy { !$0.hasSuffix(" 104 pt") || $0.hasPrefix("960") }, "smaller beside numbers")
 
+    // Beside each other in every card, also with longer numbers.
+    for size in sizes {
+      for (label, cache, input) in [("17.3M", 17_300_000, 59_000), ("117.3M", 117_300_000, 159_000)] {
+        var more = numbers
+        (more.cache, more.input) = (cache, input)
+        let hub = world(more, []), list = list(hub, size), width = list.stats.frame.width
+        let last = Study.width("Context", .study(11.25, 500)) + 5 + Study.width("252K", .study(11.25, 600))
+        let ink = columns(list.stats, width, 64...84), from = Int(width - last)
+        check(!ink[(from - 9)...(from - 2)].contains(true) && ink[..<(from - 9)].contains(true), "\(Int(size.width)), cache \(label): clear of Context",
+              ink[(from - 20)...from].map { $0 ? "x" : "." }.joined())
+        try save(list, "row-\(label)-\(Int(size.width))")
+        hub.stopDiscovery()
+      }
+    }
+
     // Where it has no place.
     var steps = few
     (steps.plan, steps.completed) = (["Read", "Write", "Check"], 1)
