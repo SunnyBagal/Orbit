@@ -9,6 +9,8 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     let session: UUID?
     let turn: Int?
     let reply: UUID?
+    /// The turn a reply through the session's pane answers.
+    let pane: Date?
     let exact: Bool
     let state: WatchSession.State
     let detected: Bool
@@ -26,6 +28,7 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
       detected = hub.detected[s.id] != nil
       opens = hub.openTitle(s.id)
       reply = hub.replyID(id)
+      pane = reply == nil ? hub.replyTurn(id) : nil
       exact = hub.canContact(id) && d?.open == true
       trouble = exact ? nil : hub.sourceTrouble(id)
     }
@@ -43,12 +46,16 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
   var review: ((UUID) -> Void)?
   private var busy = false
   private var queuedReply = false
+  /// What became of the last press stays readable for a moment, also when the session has moved on.
+  private var telling = false
+  private var canReply: Bool { destination.reply != nil || destination.pane != nil }
 
   // The bridge reserves a nonce while writing. A tick during that write
   // must not discard the draft before a possible failure restores the nonce.
   func matches(_ s: WatchSession) -> Bool {
     let next = Destination(s, hub: hub)
     if next == destination { return true }
+    if destination.pane != nil, busy || telling { return next.id == destination.id }
     return (busy || queuedReply) && destination.reply != nil && next.reply == nil &&
       hub.canContact(s.id) && hub.agents.details[s.id]?.reply == destination.reply &&
       next.id == destination.id && next.session == destination.session && next.turn == destination.turn &&
@@ -68,7 +75,7 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     box.layer?.borderColor = Self.rim.cgColor
     box.layer?.borderWidth = 1
     box.layer?.cornerRadius = 15.5
-    box.isHidden = destination.reply == nil
+    box.isHidden = !canReply
     field.isBordered = false
     field.drawsBackground = false
     field.usesSingleLineMode = true
@@ -94,7 +101,8 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     addSubview(open)
     let trouble = destination.trouble, place = field.placeholderString ?? "Reply"
     let reason = destination.trouble ?? (s.state == .attention ? "Answer the request first" : "Orbit can’t send a reply to this session")
-    off.isHidden = destination.reply != nil || s.finished != nil
+    // Only Claude Code can have a reply. The others get no field that never works, and the button takes its room.
+    off.isHidden = canReply || s.finished != nil || s.agent != ClaudeAdapter.name
     off.toolTip = reason
     off.describe(place, "Unavailable. " + reason)
     off.setAccessibilityRole(.staticText)
@@ -108,7 +116,7 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
       UsageInk.box(send, .white.withAlphaComponent(0.12), 10.5)
       Self.arrow(in: send, .study(0xB4B4BB))
     }
-    note.stringValue = s.finished != nil && !destination.detected ? s.shown : ""
+    note.stringValue = s.finished != nil && !destination.detected ? s.shown : off.isHidden && box.isHidden ? destination.trouble ?? "" : ""
   }
 
   private static let fill = NSColor.study(0x3A3A3E), rim = NSColor.white.withAlphaComponent(0.13)
@@ -140,9 +148,10 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
 
   private func validate() {
     let text = field.stringValue
-    let tooLong = text.utf8.count > 1024
-    send.isEnabled = !busy && !queuedReply && destination.reply != nil && !tooLong && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    send.toolTip = tooLong ? "Reply exceeds 1,024 bytes" : "Send reply"
+    let pane = destination.pane != nil
+    let tooLong = pane ? text.unicodeScalars.count > AgentReply.limit : text.utf8.count > 1024
+    send.isEnabled = !busy && !telling && !queuedReply && canReply && !tooLong && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    send.toolTip = tooLong ? pane ? "Reply is longer than 4,000 characters" : "Reply exceeds 1,024 bytes" : "Send reply"
   }
 
   private func performContact(reply: Bool) {
@@ -150,6 +159,7 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
           let current = hub.data.sessions.first(where: { $0.id == destination.id && $0.finished == nil }),
           matches(current) else { return }
     if !reply && !destination.exact { review?(current.id); return }
+    if reply, let turn = destination.pane { replyInPane(current.id, turn); return }
     guard hub.canContact(current.id) else { return }
     validate()
     guard !reply || send.isEnabled else { return }
@@ -183,6 +193,57 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     }
   }
 
+  /// Once for this press. The text stays in the field unless it surely went in.
+  private func replyInPane(_ id: UUID, _ turn: Date) {
+    validate()
+    guard send.isEnabled else { return }
+    let text = field.stringValue
+    busy = true
+    field.isEditable = false
+    send.isEnabled = false
+    Task { [weak self, hub] in
+      let got = await hub.reply(id, text, turn: turn)
+      guard let self, superview != nil else { return }
+      if got == .sent { field.stringValue = "" }
+      let words = Self.words(got)
+      telling = true
+      box.isHidden = true
+      note.stringValue = words.short
+      note.toolTip = words.long
+      restore()
+      NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [
+        .announcement: words.long, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+      try? await Task.sleep(for: .seconds(got == .sent ? 2 : 6))
+      guard superview != nil else { return }
+      telling = false
+      box.isHidden = false
+      note.stringValue = ""
+      note.toolTip = nil
+      validate()
+    }
+  }
+
+  /// What a press did, short for the field's place and whole for its tooltip and VoiceOver.
+  static func words(_ reply: AgentReply) -> (short: String, long: String) {
+    switch reply {
+    case .sent: ("Sent", "Sent")
+    case .unknown: ("It may have gone in. Look in its pane.", "Orbit doesn’t know whether the text went in. Look in the session’s pane before you send it again.")
+    case .refused(let why):
+      switch why {
+      case .text: ("Not sent: this text can’t go in", "Not sent. A reply is plain text of up to 4,000 characters.")
+      case .agent: ("Only Claude Code can have a reply", "Not sent. For now only Claude Code sessions can have a reply from Orbit.")
+      case .command: ("Not sent: it starts with / or !", "Not sent. Claude Code would run a text that starts with / or ! instead of reading it.")
+      case .busy: ("Not sent: another one is on its way", "Not sent. Another reply is still on its way.")
+      case .gone: ("Not sent: that session is gone", "Not sent. That session isn’t there any more.")
+      case .asks: ("Not sent: it asks you something", "Not sent. The session asks something. Answer that first.")
+      case .notYourTurn: ("Not sent: it isn’t your turn", "Not sent. The session works, or doesn’t say that its turn is over.")
+      case .moved: ("Not sent: it had another turn", "Not sent. The session had another turn since the one you saw.")
+      case .unsure: ("Not sent: its helper still works", "Not sent. A helper of this session still works and could wake it.")
+      case .silent: ("Not sent: Herdr didn’t answer", "Not sent. Herdr didn’t answer.")
+      }
+    }
+  }
+
   private func restore() {
     busy = false
     open.isEnabled = destination.trouble == nil
@@ -193,8 +254,8 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
   override func layout() {
     super.layout()
     let w = bounds.width, h = bounds.height, button = min(142, w * 0.36)
-    let room = open.isHidden ? w : w - button - 10
-    open.frame = NSRect(x: w - button, y: 0, width: button, height: h)
+    let room = open.isHidden ? w : w - button - 10, alone = off.isHidden && box.isHidden && note.stringValue.isEmpty
+    open.frame = alone ? bounds : NSRect(x: w - button, y: 0, width: button, height: h)
     note.frame = NSRect(x: 4, y: 7, width: room - 4, height: 16)
     off.frame = NSRect(x: 0, y: 0, width: room, height: h)
     box.frame = off.frame
