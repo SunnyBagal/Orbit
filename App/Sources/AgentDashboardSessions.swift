@@ -7,6 +7,8 @@ final class AgentDashboardSessions: NSScrollView {
   private let list = NSScrollView()
   private(set) var rows: [UUID: AgentProviderRow] = [:]
   private(set) var selected: UUID?
+  /// The process of the chosen session while it runs.
+  private var place: AgentProcess.ID?
   private var live: [UUID] = [], finished: [UUID] = []
   private var expanded = false
   private var visible: [UUID] { live + (expanded ? finished : []) }
@@ -22,7 +24,7 @@ final class AgentDashboardSessions: NSScrollView {
   let toggle = StudyButton("Plan", glyph: .rows, look: .notch, palette: .night)
   private let spinner: AgentMotionView, ribbon: AgentMotionView
   private var pillWidth: CGFloat = 0
-  private var commandTop: CGFloat = 0
+  private var commandTop: CGFloat = 0, commandFoot: CGFloat = 72
   /// What each row and the right side said last, to fade in only what is new.
   private var shown: [UUID: String] = [:]
   private var inspected: (id: UUID, words: String)?
@@ -169,10 +171,13 @@ final class AgentDashboardSessions: NSScrollView {
     for id in rows.keys where !ids.contains(id) { rows.removeValue(forKey: id)?.removeFromSuperview() }
     let running = sessions.filter { $0.finished == nil }.map(\.id)
     let ended = sessions.filter { $0.finished != nil }.map(\.id)
+    // `/clear` ends one session and starts another in the same pane: the choice stays with the pane.
+    if let place, let selected, !running.contains(selected), let next = running.first(where: { hub.detected[$0]?.process == place }) { self.selected = next }
     if selected.map({ !ids.contains($0) }) ?? true {
       selected = sessions.first { $0.state == .attention }?.id ?? running.first ?? ended.first
       expanded = running.isEmpty
     } else if let selected, live.contains(selected), ended.contains(selected) { expanded = true }
+    place = selected.flatMap { hub.detected[$0] }.flatMap { $0.ended == nil ? $0.process : nil }
     invalidateDraft()
     // Discovery can prepend a whole app's sessions. Keep the existing rows
     // under the pointer and append newcomers to the scrolling column.
@@ -339,7 +344,7 @@ final class AgentDashboardSessions: NSScrollView {
     inspected = (s.id, said)
     // Privacy mode hides commands everywhere, and VoiceOver reads what this view holds.
     commands.show(hidden ? [] : hub.agents.commands[s.id] ?? [], at: now, activity: 0)
-    commandTop = d?.hasLiveNumbers == true ? 128 : 84
+    let lists = !commands.isHidden
     let runs = AgentCommandList.newest(hidden ? [] : hub.agents.commands[s.id] ?? []) != nil
     @MainActor func clocks(_ rect: NSRect, _ soft: NSColor) -> CGFloat {
       // Each as wide as it needs, so a long one never runs into the next.
@@ -352,6 +357,9 @@ final class AgentDashboardSessions: NSScrollView {
       }
       return right
     }
+    // A running command stands where the activity line would say it again.
+    commandTop = runs ? 91 : 118
+    commandFoot = working ? 72 : 52
     let spokenTimes = times.map { $0.label + " " + $0.value }
     if d?.hasLiveNumbers != true {
       var facts: [(String, String)] = []
@@ -359,15 +367,17 @@ final class AgentDashboardSessions: NSScrollView {
       if let end = s.finished { facts.append((status, hub.about(s) + end.formatted(date: .abbreviated, time: .shortened))) }
       if let percent = s.percent { facts.append(("Progress", "\(percent)%")) }
       if restart { facts.append(("Tokens", "After a restart")) }
+      let factTop: CGFloat = runs ? 58 : 84
+      commandTop = facts.isEmpty ? runs ? 48 : 70 : factTop + CGFloat(facts.count) * 21 - 6
       stats.describe("Session", ([activity, status] + spokenTimes + facts.map { $0.0 + " " + $0.1.spokenTime }).joined(separator: ", "))
       // No counts, so what it does takes their place.
       stats.paint = { rect in
         let soft = NSColor.study(0xADADB4), room = clocks(rect, soft)
         let line = NSAttributedString(string: activity, attributes: [
           .font: NSFont.study(15, 600), .foregroundColor: words?.rank == .yourTurn ? soft : NSColor.white, .kern: -0.2])
-        line.draw(with: NSRect(x: 0, y: 3, width: max(120, room - 6), height: runs ? 40 : 60), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        line.draw(with: NSRect(x: 0, y: 3, width: max(120, room - 6), height: runs ? 20 : facts.isEmpty ? 60 : 70), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         for (i, fact) in facts.enumerated() {
-          let y = 84 + CGFloat(i) * 21
+          let y = factTop + CGFloat(i) * 21
           NotchInk.text(fact.0, 11.5, 450, soft, x: 0, mid: y, width: 90)
           NotchInk.text(fact.1, 11.5, 500, .white, x: 90, mid: y, width: rect.width - 90, align: .right)
         }
@@ -404,9 +414,10 @@ final class AgentDashboardSessions: NSScrollView {
             x += NotchInk.text(value, 11.25, 600, .white, x: x, mid: 74, width: 60) + 15.5
           }
         }
+        guard !runs else { return }
         let line = NSAttributedString(string: activity, attributes: [
           .font: NSFont.study(11.5, 550), .foregroundColor: s.state == .attention ? tint : .study(0xDADADF), .kern: -0.16])
-        line.draw(with: NSRect(x: 0, y: 98, width: w, height: runs ? 17 : 34), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        line.draw(with: NSRect(x: 0, y: 98, width: w, height: lists ? 17 : 34), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
       }
     }
     if composer == nil {
@@ -446,7 +457,7 @@ final class AgentDashboardSessions: NSScrollView {
     let inner = inspector.frame.width - 32
     header.frame = NSRect(x: 16, y: 12, width: inner, height: 44)
     stats.frame = NSRect(x: 16, y: 58, width: inner, height: h - 130)
-    commands.frame = NSRect(x: 16, y: stats.frame.minY + commandTop, width: inner, height: max(0, h - 74 - stats.frame.minY - commandTop))
+    commands.frame = NSRect(x: 16, y: stats.frame.minY + commandTop, width: inner, height: max(0, h - commandFoot - stats.frame.minY - commandTop))
     toggle.frame = NSRect(x: 16 + inner - 89, y: 38, width: 89, height: 21)
     plan.frame = NSRect(x: 16, y: 64, width: inner, height: h - 138)
     spinner.frame = NSRect(x: 16 + inner - pillWidth - 25, y: 17, width: 16, height: 16)
