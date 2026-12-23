@@ -895,7 +895,7 @@ enum CodexLiveAppProbe {
     locked.close()
     for version in CodexAdapter.tested.sorted() {
       let tried = waiting("v" + version.suffix(3)) { $0.version.value = version }, card = asked(tried, "0", params("ls"))
-      check(card?.answers == [.allow, .deny] && card?.place == nil && tried.adapter.answer(card!.id, .allow), "\(version) was tried, so it's answered")
+      check(card?.answers == [.allow, .deny, .always] && card?.place == nil && tried.adapter.answer(card!.id, .allow), "\(version) was tried, so it's answered")
       tried.close()
     }
     let untested = waiting("w3") { $0.version.value = "0.181.0" }
