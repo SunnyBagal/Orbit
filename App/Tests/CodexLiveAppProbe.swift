@@ -914,6 +914,7 @@ enum CodexLiveAppProbe {
     func changes() async -> [AgentReport] { [report] }
     func open(_ session: AgentSession) async -> Bool { opened.append(session.process); return true }
     func bringForward() async -> Bool { true }
+    func close() async {}
     private var report: AgentReport { AgentReport(provider: "Codex", process: process, state: Fact(value: .working, source: .herdr, at: Date())) }
   }
 
