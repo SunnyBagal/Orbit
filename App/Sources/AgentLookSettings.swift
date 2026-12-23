@@ -5,7 +5,7 @@ import AppKit
 final class AgentLookSettings: NSView {
   private let hub: OrbitWorkspace
   let usage = AgentUsageCanvas(), session = AgentUsageCanvas()
-  let strip: AgentMotionView, icon: AgentMotionView
+  let square: AgentMotionView, icon: AgentMotionView
   private(set) var groups: [AgentLookGroup] = []
   override var isFlipped: Bool { true }
 
@@ -22,7 +22,7 @@ final class AgentLookSettings: NSView {
 
   init(hub: OrbitWorkspace, width: CGFloat) {
     self.hub = hub
-    strip = AgentMotionView(.strip(hub.agentEffect))
+    square = AgentMotionView(.square(hub.agentEffect))
     icon = AgentMotionView(.icon(hub.agentThinking))
     super.init(frame: NSRect(x: 0, y: 0, width: width, height: 0))
     for card in [usage, session] {
@@ -35,8 +35,8 @@ final class AgentLookSettings: NSView {
       addSubview(card)
     }
     session.addSubview(icon)
-    session.addSubview(strip)
-    strip.running = true
+    session.addSubview(square)
+    square.running = true
     icon.running = true
     let chart = Self.sample
     groups = [
@@ -46,11 +46,11 @@ final class AgentLookSettings: NSView {
         picture.paint = { chart.draw(AgentChartStyle.allCases[i], in: $0.insetBy(dx: $0.width * 0.2, dy: $0.height * 0.24), small: true) }
         return picture
       }) { [weak self] in hub.agentChart = AgentChartStyle.allCases[$0]; self?.changed(dimming: self?.session) },
-      AgentLookGroup("Task effect", "A moving strip under the session while the agent works.", AgentEffect.allCases.map(\.rawValue),
-                     chosen: AgentEffect.allCases.firstIndex(of: hub.agentEffect) ?? 0, picture: { i in
-        AgentPictureFrame(AgentMotionView(.strip(AgentEffect.allCases[i])), NSSize(width: 58.5, height: 15))
+      AgentLookGroup("Loading square", "A square that moves beside the task while the agent works.", AgentEffect.allCases.map(\.rawValue),
+                     chosen: AgentEffect.allCases.firstIndex(of: hub.agentEffect) ?? 0, tile: 90, picture: { i in
+        AgentPictureFrame(AgentMotionView(.square(AgentEffect.allCases[i])), NSSize(width: 48, height: 48))
       }) { [weak self] in hub.agentEffect = AgentEffect.allCases[$0]; self?.changed(dimming: self?.usage) },
-      AgentLookGroup("Thinking icon", "Beside the status and in the wing of the closed notch.", AgentThinking.allCases.map(\.rawValue),
+      AgentLookGroup("Working icon", "Beside the status and in the wing of the closed notch.", AgentThinking.allCases.map(\.rawValue),
                      chosen: AgentThinking.allCases.firstIndex(of: hub.agentThinking) ?? 0, picture: { i in
         AgentPictureFrame(AgentMotionView(.icon(AgentThinking.allCases[i])), NSSize(width: 21, height: 21))
       }) { [weak self] in hub.agentThinking = AgentThinking.allCases[$0]; self?.changed(dimming: self?.usage) },
@@ -73,7 +73,7 @@ final class AgentLookSettings: NSView {
   }
 
   private func update() {
-    strip.kind = .strip(hub.agentEffect)
+    square.kind = .square(hub.agentEffect)
     icon.kind = .icon(hub.agentThinking)
     let chart = Self.sample, style = hub.agentChart
     usage.describe("Preview of the usage chart, sample numbers", style.rawValue)
@@ -89,25 +89,25 @@ final class AgentLookSettings: NSView {
       NotchInk.text("Claude · storefront · Opus 5.5", 10.5, 450, .study(0xADADB4), x: 12, mid: 36, width: rect.width - 110)
       NotchInk.text("tokens", 10.5, 500, .study(0xADADB4), x: rect.width - 72, mid: 22, width: 60, align: .right)
       NotchInk.text("152K", 17.5, 700, .white, x: rect.width - 130, mid: 20, width: 80, align: .right)
-      NotchInk.text("Working...", 11, 550, NotchInk.mint, x: 33, mid: 61.5, width: 120)
-      NotchInk.text("16 tok/s", 10.5, 550, NotchInk.mint, x: rect.width - 92, mid: 61.5, width: 80, align: .right)
+      NotchInk.text("Edit SettingsPage.swift", 12.5, 600, .white, x: 90, mid: 62, width: rect.width - 102)
+      NotchInk.text("Working...", 11, 550, NotchInk.mint, x: 111, mid: 82.5, width: 100)
+      NotchInk.text("16 tok/s", 10.5, 550, NotchInk.mint, x: rect.width - 92, mid: 82.5, width: 80, align: .right)
     }
   }
 
   private func arrange() {
     let w = bounds.width, wide = w >= 600, gap: CGFloat = 32
     let left = wide ? floor((w - gap) * 0.515) : w, right = wide ? w - gap - left : w
-    let group: CGFloat = AgentLookGroup.height(for: right), pitch = group + 26
-    let choices = 3 * group + 2 * 26, preview: CGFloat = 123 + 9 + 99
-    var y: CGFloat = wide ? max(4, (choices - preview) / 2) : 4
+    var y: CGFloat = 4
     usage.frame = NSRect(x: 0, y: y, width: left, height: 123)
     y += 132
-    session.frame = NSRect(x: 0, y: y, width: left, height: 99)
-    icon.frame = NSRect(x: 13, y: 53, width: 14, height: 14)
-    strip.frame = NSRect(x: 12, y: 75, width: left - 24, height: 14)
-    y = wide ? 4 : y + 99 + 22
-    for (i, view) in groups.enumerated() {
-      view.frame = NSRect(x: wide ? left + gap : 0, y: y + CGFloat(i) * pitch, width: right, height: group)
+    session.frame = NSRect(x: 0, y: y, width: left, height: 130)
+    icon.frame = NSRect(x: 90, y: 74, width: 16, height: 16)
+    square.frame = NSRect(x: 12, y: 53, width: 64, height: 64)
+    y = wide ? 4 : y + 130 + 22
+    for view in groups {
+      view.frame = NSRect(x: wide ? left + gap : 0, y: y, width: right, height: view.height)
+      y = view.frame.maxY + 26
     }
     setFrameSize(NSSize(width: w, height: (groups.last?.frame.maxY ?? 0) + 6))
   }
@@ -130,21 +130,22 @@ final class AgentPictureFrame: NSView {
   }
 }
 
-/// One choice of three. One Tab stop, on the chosen tile; the arrows move the choice.
+/// One choice, three to a row. One Tab stop, on the chosen tile; the arrows move the choice.
 @MainActor
 final class AgentLookGroup: NSView {
   private(set) var tiles: [AgentLookTile] = []
   private let heading: NSTextField, note: NSTextField
   private let pick: (Int) -> Void
+  private let tileHeight: CGFloat
   override var isFlipped: Bool { true }
 
-  static func height(for width: CGFloat) -> CGFloat { 44 + tile(width).height }
-  private static func tile(_ width: CGFloat) -> NSSize { NSSize(width: floor((width - 16) / 3), height: 70) }
+  var height: CGFloat { 44 + CGFloat((tiles.count + 2) / 3) * (tileHeight + 8) - 8 }
 
-  init(_ title: String, _ words: String, _ names: [String], chosen: Int, picture: (Int) -> NSView, pick: @escaping (Int) -> Void) {
+  init(_ title: String, _ words: String, _ names: [String], chosen: Int, tile height: CGFloat = 70, picture: (Int) -> NSView, pick: @escaping (Int) -> Void) {
     heading = NSTextField(labelWithString: title)
     note = NSTextField(labelWithString: words)
     self.pick = pick
+    tileHeight = height
     super.init(frame: .zero)
     setAccessibilityElement(true)
     setAccessibilityRole(.radioGroup)
@@ -161,8 +162,11 @@ final class AgentLookGroup: NSView {
     for (i, name) in names.enumerated() {
       let tile = AgentLookTile(name, picture: picture(i))
       tile.run = { [weak self] in self?.choose(i) }
-      tile.step = { [weak self] d in
-        guard let self, tiles.indices.contains(i + d) else { return }
+      tile.step = { [weak self] step, rows in
+        guard let self else { return }
+        // Up and down go to the next row when there is one.
+        let d = rows && tiles.count > 3 ? 3 * step : step
+        guard tiles.indices.contains(i + d) else { return }
         window?.makeFirstResponder(tiles[i + d])
         choose(i + d)
       }
@@ -183,8 +187,10 @@ final class AgentLookGroup: NSView {
     super.layout()
     heading.frame = NSRect(x: 0, y: 0, width: bounds.width, height: 17)
     note.frame = NSRect(x: 0, y: 18, width: bounds.width, height: 16)
-    let size = Self.tile(bounds.width)
-    for (i, tile) in tiles.enumerated() { tile.frame = NSRect(x: CGFloat(i) * (size.width + 8), y: 44, width: size.width, height: size.height) }
+    let width = floor((bounds.width - 16) / 3)
+    for (i, tile) in tiles.enumerated() {
+      tile.frame = NSRect(x: CGFloat(i % 3) * (width + 8), y: 44 + CGFloat(i / 3) * (tileHeight + 8), width: width, height: tileHeight)
+    }
   }
 }
 
@@ -192,7 +198,7 @@ final class AgentLookGroup: NSView {
 final class AgentLookTile: NSButton {
   private let picture: NSView, ground = NSView(), badge = AgentUsageCanvas()
   var run: (() -> Void)?
-  var step: ((Int) -> Void)?
+  var step: ((Int, _ rows: Bool) -> Void)?
   var chosen = false { didSet { badge.isHidden = !chosen; needsDisplay = true } }
   private var hot = false
   override var isFlipped: Bool { true }
@@ -245,10 +251,10 @@ final class AgentLookTile: NSButton {
     guard event.modifierFlags.isDisjoint(with: [.command, .option, .control]) else { super.keyDown(with: event); return }
     let back = userInterfaceLayoutDirection == .rightToLeft ? 1 : -1
     switch event.keyCode {
-    case 123: step?(back)
-    case 124: step?(-back)
-    case 126: step?(-1)
-    case 125: step?(1)
+    case 123: step?(back, false)
+    case 124: step?(-back, false)
+    case 126: step?(-1, true)
+    case 125: step?(1, true)
     case 49, 36, 76: run?()
     default: super.keyDown(with: event)
     }

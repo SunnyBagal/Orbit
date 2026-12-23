@@ -22,9 +22,13 @@ final class AgentDashboardSessions: NSScrollView {
   let plan = AgentDashboardPlan()
   let commands = AgentCommandList()
   let toggle = StudyButton("Plan", glyph: .rows, look: .notch, palette: .night)
-  private let spinner: AgentMotionView, ribbon: AgentMotionView
+  private let spinner: AgentMotionView
+  let square: AgentMotionView
+  /// What the square leaves room for, and the side that came of it.
+  private var room = AgentSquareRoom(), fitted: (id: UUID?, room: AgentSquareRoom, size: NSSize, side: CGFloat)?
+  private var works = false
   private var pillWidth: CGFloat = 0
-  private var commandTop: CGFloat = 0, commandFoot: CGFloat = 72
+  private var commandTop: CGFloat = 0
   /// What each row and the right side said last, to fade in only what is new.
   private var shown: [UUID: String] = [:]
   private var inspected: (id: UUID, words: String)?
@@ -67,7 +71,7 @@ final class AgentDashboardSessions: NSScrollView {
   init(hub: OrbitWorkspace) {
     self.hub = hub
     spinner = AgentMotionView(.icon(hub.agentThinking))
-    ribbon = AgentMotionView(.strip(hub.agentEffect))
+    square = AgentMotionView(.square(hub.agentEffect))
     super.init(frame: .zero)
     for scroll in [self, list] {
       scroll.drawsBackground = false
@@ -88,9 +92,10 @@ final class AgentDashboardSessions: NSScrollView {
     inspector.addSubview(stats)
     inspector.addSubview(plan)
     inspector.addSubview(commands)
+    commands.isHidden = true // until there is one, so that the words have its room
     inspector.addSubview(toggle)
     inspector.addSubview(spinner)
-    inspector.addSubview(ribbon)
+    inspector.addSubview(square)
     inspector.addSubview(offer)
     toggle.fontSize = 11
     toggle.run = { [weak self] in
@@ -308,9 +313,10 @@ final class AgentDashboardSessions: NSScrollView {
       NotchInk.text(pill, 11, 550, tint.mixed(0.25, with: .white), x: left, mid: 13, width: pillWidth, align: .center)
     }
     spinner.kind = .icon(hub.agentThinking)
-    ribbon.kind = .strip(hub.agentEffect)
+    square.kind = .square(hub.agentEffect)
     spinner.running = working
-    ribbon.running = working
+    works = working
+    if !working { square.running = false }
     toggle.isHidden = steps.isEmpty
     if planWatch != s.id || steps.isEmpty { planWatch = nil }
     plan.isHidden = planWatch == nil
@@ -364,7 +370,8 @@ final class AgentDashboardSessions: NSScrollView {
     }
     // A running command stands where the activity line would say it again.
     commandTop = runs ? 91 : 118
-    commandFoot = working ? 72 : 52
+    let beside = times.reduce(0) { $0 + 14 + max(Study.width($1.value, .study(16.5, 650, tabular: true)), Study.width($1.label, .study(10.5, 500))) }
+    room = AgentSquareRoom(commands: lists ? hub.agents.commands[s.id] ?? [] : [])
     // One that asks has Turn on Allow at its foot instead.
     offer.isHidden = !(AgentConnectSheet.suggests && s.agent == "Claude" && s.finished == nil && s.state != .attention && d == nil && plan.isHidden)
     let spokenTimes = times.map { $0.label + " " + $0.value }
@@ -378,11 +385,14 @@ final class AgentDashboardSessions: NSScrollView {
       commandTop = facts.isEmpty ? runs ? 48 : 70 : factTop + CGFloat(facts.count) * 21 - 6
       stats.describe("Session", ([activity, status] + spokenTimes + facts.map { $0.0 + " " + $0.1.spokenTime }).joined(separator: ", "))
       // No counts, so what it does takes their place.
+      let line = NSAttributedString(string: activity, attributes: [
+        .font: NSFont.study(15, 600), .foregroundColor: words?.rank == .yourTurn ? NSColor.study(0xADADB4) : NSColor.white, .kern: -0.2])
+      let height: CGFloat = runs ? 20 : facts.isEmpty ? 60 : 70
+      room.say(line, height: height, beside: beside + 6)
+      room.keep(facts.map { 96 + Study.width($0.1, .study(11.5, 500)) } + [beside + 126])
       stats.paint = { rect in
         let soft = NSColor.study(0xADADB4), room = clocks(rect, soft)
-        let line = NSAttributedString(string: activity, attributes: [
-          .font: NSFont.study(15, 600), .foregroundColor: words?.rank == .yourTurn ? soft : NSColor.white, .kern: -0.2])
-        line.draw(with: NSRect(x: 0, y: 3, width: max(120, room - 6), height: runs ? 20 : facts.isEmpty ? 60 : 70), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        line.draw(with: NSRect(x: 0, y: 3, width: max(120, room - 6), height: height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         for (i, fact) in facts.enumerated() {
           let y = factTop + CGFloat(i) * 21
           NotchInk.text(fact.0, 11.5, 450, soft, x: 0, mid: y, width: 90)
@@ -392,6 +402,10 @@ final class AgentDashboardSessions: NSScrollView {
     } else {
       stats.describe("Activity", (["\(tokens) tokens", rate ?? "Rate unavailable", "Context used \(Self.number(used))"] + spokenTimes + metrics + [activity]).joined(separator: ", "))
       let speed = rate.map { $0.replacingOccurrences(of: "t/s", with: "tok/s") }
+      let line = NSAttributedString(string: activity, attributes: [
+        .font: NSFont.study(11.5, 550), .foregroundColor: s.state == .attention ? tint : .study(0xDADADF), .kern: -0.16])
+      if !runs { room.say(line, height: lists ? 17 : 34) }
+      room.keep(AgentSquareRoom.rows(tokens: tokens, speed: speed, times: beside, counts: counts.map { ($0.0, $0.1.map(Self.number)) }, coming: coming))
       stats.paint = { rect in
         let w = rect.width, soft = NSColor.study(0xADADB4)
         var x = NotchInk.text(tokens, 29, 700, .white, x: 0, mid: 24.5, width: w * 0.4, tabular: true) + 8
@@ -422,11 +436,10 @@ final class AgentDashboardSessions: NSScrollView {
           }
         }
         guard !runs else { return }
-        let line = NSAttributedString(string: activity, attributes: [
-          .font: NSFont.study(11.5, 550), .foregroundColor: s.state == .attention ? tint : .study(0xDADADF), .kern: -0.16])
         line.draw(with: NSRect(x: 0, y: 98, width: w, height: lists ? 17 : 34), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
       }
     }
+    room.commandTop = commandTop
     if composer == nil {
       let footer = AgentDashboardComposer(s, destination: .init(s, hub: hub), hub: hub)
       footer.review = { [weak self] in self?.review?($0) }
@@ -434,6 +447,15 @@ final class AgentDashboardSessions: NSScrollView {
       inspector.addSubview(footer)
       composer = footer
     }
+  }
+
+  /// The square's side. A number that grows by a digit and back doesn't make it breathe.
+  private func fit(_ size: NSSize) -> CGFloat {
+    if let fitted, fitted.room == room, fitted.size == size, fitted.id == selected { return fitted.side }
+    var side = room.side(in: size, commands: commands)
+    if let fitted, fitted.id == selected, fitted.size == size, side > fitted.side, side - fitted.side < 24 { side = fitted.side }
+    fitted = (selected, room, size, side)
+    return side
   }
 
   override func layout() {
@@ -465,13 +487,16 @@ final class AgentDashboardSessions: NSScrollView {
     inspector.frame = NSRect(x: left + gap, y: 0, width: w - left - gap, height: h)
     let inner = inspector.frame.width - 32
     header.frame = NSRect(x: 16, y: 12, width: inner, height: 44)
-    stats.frame = NSRect(x: 16, y: 58, width: inner, height: h - 130)
-    commands.frame = NSRect(x: 16, y: stats.frame.minY + commandTop, width: inner, height: max(0, h - commandFoot - stats.frame.minY - commandTop))
+    let side = works && plan.isHidden ? fit(NSSize(width: inner, height: (offer.isHidden ? h - 52 : h - 126) - 58)) : 0
+    let aside = side > 0 ? side + AgentSquareRoom.gap : 0, below = side > 0 && room.reaches(side) ? aside : 0
+    square.frame = NSRect(x: 16, y: 58 + AgentSquareRoom.top, width: side, height: side)
+    square.running = side > 0
+    stats.frame = NSRect(x: 16 + aside, y: 58, width: inner - aside, height: h - 130)
+    commands.frame = NSRect(x: 16 + below, y: stats.frame.minY + commandTop, width: inner - below, height: max(0, h - 52 - stats.frame.minY - commandTop))
     offer.frame = NSRect(x: 16, y: h - 72 - 46, width: inner, height: 34)
     toggle.frame = NSRect(x: 16 + inner - 89, y: 38, width: 89, height: 21)
     plan.frame = NSRect(x: 16, y: 64, width: inner, height: h - 138)
     spinner.frame = NSRect(x: 16 + inner - pillWidth - 25, y: 17, width: 16, height: 16)
-    ribbon.frame = NSRect(x: 16, y: h - 68, width: inner, height: 14)
     composer?.frame = NSRect(x: 15, y: h - 44, width: inner + 1, height: 31)
   }
 }
