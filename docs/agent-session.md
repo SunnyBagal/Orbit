@@ -96,7 +96,7 @@ Some requests can only be opened, not answered:
 - a command that is very long or cut, has characters that [could mislead](#what-a-card-shows), or has a value Orbit doesn't know
 - a command that runs, or an edit that lands, [outside the project](#where-it-lands)
 - anything while the screen is locked
-- a version of Claude Code that Orbit's late answers weren't tested with. The list ships with the app. Orbit reads the version from the part of the running program that Anthropic signed, so another program can't pass for Claude Code. An install through npm runs in Node and has no such part.
+- a version of Claude Code that Orbit's late answers weren't tested with. The card says so. The list ships with the app, today 2.1.355, 2.1.356 and 2.1.357. Orbit reads the version from the part of the running program that Anthropic signed, so another program can't pass for Claude Code. An install through npm runs in Node and has no such part.
 
 A request leaves Orbit when it's answered, when Claude Code stops waiting, on the session's next event and when Orbit quits.
 
@@ -176,7 +176,8 @@ Some requests can only be opened, not answered:
 - a command that is very long or cut or has characters that [could mislead](#what-a-card-shows), and anything Orbit can't show whole
 - a command that runs, or an edit that lands, [outside the project](#where-it-lands)
 - anything while the screen is locked
-- a version of Codex whose late answers weren't tested with Orbit. The list ships with the app, today 0.179.0.
+- a version of Codex whose late answers weren't tested with Orbit. The card says so. The list ships with the app, today 0.179.0 and 0.180.0.
+- one whose number stood for another request that was still open: the first card goes, and nothing is sent for it
 
 Codex runs a command in a shell. The card leaves that out only for the system's own `zsh`, `bash` and `sh`. Any other program in its place is shown.
 

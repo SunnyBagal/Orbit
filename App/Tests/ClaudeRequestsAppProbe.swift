@@ -390,10 +390,14 @@ enum ClaudeRequestsAppProbe {
     for version in ["2.1.354", "2.1.3555", "2.2.0", "", nil] {
       app.version.value = version
       none(request(), "version \(version ?? "unknown")")
+      let (helper, card) = app.ask(request())
+      check(card?.place == (version.map { "Orbit hasn’t been tried with Claude Code “\($0)” yet, so you can only open this." } ?? "Orbit can’t tell which version of Claude Code this is, so you can only open this.") && card?.note?.hasPrefix(card!.place!) == true, "and the card says why: \(card?.place ?? "nothing")")
+      app.note(.toolDone)
+      _ = wait { helper.ended }
     }
-    app.version.value = "2.1.356"
+    app.version.value = "2.1.357"
     let (fine, card) = app.ask(request("Bash", #""command":"ls","dangerouslyDisableSandbox":false,"timeout":5,"run_in_background":true"#))
-    check(card?.answers == [.deny, .allow], "2.1.356 and harmless values are fine")
+    check(card?.answers == [.deny, .allow], "2.1.357 and harmless values are fine")
     app.locked.value = true
     check(!app.live.answer(card!.id, .allow) && !fine.ended, "a locked screen answers nothing")
     app.locked.value = false

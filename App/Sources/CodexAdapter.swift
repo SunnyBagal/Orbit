@@ -9,7 +9,7 @@ import Foundation
 /// because a joined thread stays loaded. Titles, commands and file names are in memory only.
 actor CodexAdapter: AgentNewsAdapter {
   /// The versions whose late answers were tried and never reached another request (T284's check).
-  static let tested: Set<String> = ["0.179.0"]
+  static let tested: Set<String> = ["0.179.0", "0.180.0"]
   static let threadLimit = 200, requestLimit = 32
   private static let patience = 0.1 // seconds that one check may wait for a server's replies
   private static let flood = 0.2 // and that it may read from a server that never stops
@@ -60,6 +60,7 @@ actor CodexAdapter: AgentNewsAdapter {
     var threads: [String: Row] = [:]
     var unread: [String] = []
     var limits: [AgentLimit] = []
+    var version: String? // as it says itself
     var path: String? // the socket it is or was connected to
   }
 
@@ -357,7 +358,8 @@ actor CodexAdapter: AgentNewsAdapter {
       (homes[i].failures, homes[i].retry) = (0, .distantPast)
       send(link, .list, "thread/loaded/list", "{}")
       send(link, .limits, "account/rateLimits/read", "null")
-      let isTested = Self.version(agent).map(Self.tested.contains) == true
+      homes[i].version = Self.version(agent)
+      let isTested = homes[i].version.map(Self.tested.contains) == true
       homes[i].status = isTested ? .connected : .untested
       if isTested {
         // Without the second one, nothing could be answered in time or taken back.
@@ -566,6 +568,9 @@ actor CodexAdapter: AgentNewsAdapter {
     var card = AgentAsk(id: ask.id, key: top.key, provider: Self.name, project: showing ? top.project : nil, kind: kind, tool: tool,
                         body: body.isEmpty ? tool : ClaudeAdapter.visible(body),
                         place: place.words, note: AgentAsk.quote(message.reason, by: Self.name), asked: ask.asked, answers: [])
+    if kind != .other, homes[ask.home].status == .untested {
+      card.place = [place.words, AgentAsk.untried(Self.name, homes[ask.home].version)].compactMap { $0 }.joined(separator: " ")
+    }
     guard whole, place.isInside, ClaudeAdapter.isPlain(body), message.others.isEmpty, message.place ?? "local" == "local",
           ask.link === homes[ask.home].requests, homes[ask.home].status == .connected,
           !ask.isCrowded, row.parent == nil, !helperWaits(ask.home, ask.thread) else { return card }

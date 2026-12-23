@@ -26,6 +26,12 @@ struct AgentAsk: Equatable, Sendable {
     let line = AgentText(String(plain)).shown.trimmingCharacters(in: .whitespaces)
     return line.isEmpty ? nil : "\(agent) says: “\(line)”"
   }
+
+  /// Why a card has only Open when nobody has tried Orbit's answers with this version of the agent.
+  static func untried(_ agent: String, _ version: String?) -> String {
+    guard let version else { return "Orbit can’t tell which version of \(agent) this is, so you can only open this." }
+    return "Orbit hasn’t been tried with \(agent) \(AgentText(name: version).shown) yet, so you can only open this."
+  }
 }
 
 /// One command an agent ran or runs. In memory only: never saved, never logged.

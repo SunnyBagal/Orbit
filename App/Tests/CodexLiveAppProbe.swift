@@ -655,7 +655,7 @@ enum CodexLiveAppProbe {
       ("files Orbit wasn't told of", edit, #"{"threadId":"one","turnId":"t","itemId":"never","startedAtMs":1,"reason":null,"grantRoot":null}"#, { _ in }),
       ("a question", "item/tool/requestUserInput", #"{"threadId":"one","turnId":"t","itemId":"q","questions":[{"question":"SECRET"}]}"#, { _ in }),
       ("a form", "mcpServer/elicitation/request", #"{"threadId":"one","turnId":"t","message":"SECRET"}"#, { _ in }),
-      ("an untested version", command, params("ls"), { $0.version.value = "0.180.0" }),
+      ("an untested version", command, params("ls"), { $0.version.value = "0.181.0" }),
     ]
     for (i, (what, method, body, set)) in cases.enumerated() {
       let desk = waiting("o\(i)", set), card = asked(desk, "0", method, body)
@@ -893,7 +893,12 @@ enum CodexLiveAppProbe {
     locked.look()
     check(locked.last.asks.isEmpty, "and is gone")
     locked.close()
-    let untested = waiting("w3") { $0.version.value = "0.180.0" }
+    for version in CodexAdapter.tested.sorted() {
+      let tried = waiting("v" + version.suffix(3)) { $0.version.value = version }, card = asked(tried, "0", params("ls"))
+      check(card?.answers == [.allow, .deny] && card?.place == nil && tried.adapter.answer(card!.id, .allow), "\(version) was tried, so it's answered")
+      tried.close()
+    }
+    let untested = waiting("w3") { $0.version.value = "0.181.0" }
     untested.server.ask("0", command, params("ls"), thread: "one")
     check(untested.glance() == 1 && untested.glance() == 0, "a request found by a check wakes Orbit, once")
     untested.close()
