@@ -539,7 +539,7 @@ actor CodexAdapter: AgentNewsAdapter {
       kind = .edit
       let changes = message.itemID.flatMap { row.files[$0] } ?? []
       body = changes.map { Self.line($0, row.folder) }.joined(separator: "\n")
-      whole = !changes.isEmpty && changes.allSatisfy { !$0.isCut && !$0.path.isEmpty && !$0.path.contains("\n") && $0.to?.contains("\n") != true && ["add", "delete", "update"].contains($0.kind) }
+      whole = !changes.isEmpty && changes.allSatisfy { !$0.isCut && !$0.path.isEmpty && !$0.path.utf8.contains(0x0A) && $0.to?.utf8.contains(0x0A) != true && ["add", "delete", "update"].contains($0.kind) }
       if !changes.isEmpty { place = AgentPlace.look(changes.flatMap { [$0.path, $0.to].compactMap { $0 } }, runs: false, project: row.folder) }
     }
     let tool = method.contains("commandExecution") ? "commandExecution" : method.contains("fileChange") ? "fileChange" : method.split(separator: "/").dropFirst().joined(separator: "/")
@@ -699,35 +699,50 @@ actor CodexAdapter: AgentNewsAdapter {
 
   /// Codex runs a command as `/bin/zsh -lc '…'`. This is the command inside, or all of it when it has any other shape
   /// or when that isn't one of the system's own shells: another program can have the same name.
+  /// Byte by byte, as the shell reads it: to Swift a quote and a mark on it are one other character.
   static func plain(_ command: String) -> String {
-    guard let shell = shells.first(where: command.hasPrefix) else { return command }
-    var rest = command.dropFirst(shell.count), inner = ""
-    while let first = rest.first {
-      rest.removeFirst()
+    guard let shell = shells.first(where: { command.utf8.starts(with: $0.utf8) }) else { return command }
+    let all = Array(command.utf8), quote = UInt8(ascii: "'"), double = UInt8(ascii: "\""), escape = UInt8(ascii: "\\"), line = UInt8(ascii: "\n")
+    var at = shell.utf8.count, inner: [UInt8] = []
+    while at < all.count {
+      let first = all[at]
+      at += 1
       switch first {
-      case "'":
-        guard let end = rest.firstIndex(of: "'") else { return command }
-        inner += rest[..<end]
-        rest = rest[rest.index(after: end)...]
-      case "\"":
+      case quote:
+        guard let end = all[at...].firstIndex(of: quote) else { return command }
+        inner += all[at..<end]
+        at = end + 1
+      case double:
         while true {
-          guard let next = rest.popFirst() else { return command }
-          if next == "\"" { break }
-          if next == "$" || next == "`" { return command } // the outer shell would change these first
-          guard next == "\\" else { inner.append(next); continue }
-          guard let escaped = rest.popFirst() else { return command }
-          if !"\"\\$`".contains(escaped) { inner.append("\\") }
-          inner.append(escaped)
+          guard at < all.count else { return command }
+          let next = all[at]
+          at += 1
+          if next == double { break }
+          if next == UInt8(ascii: "$") || next == UInt8(ascii: "`") { return command } // the outer shell would change these first
+          guard next == escape else { inner.append(next); continue }
+          guard at < all.count, all[at] != line else { return command }
+          if !"\"\\$`".utf8.contains(all[at]) { inner.append(escape) }
+          inner.append(all[at])
+          at += 1
         }
-      case "\\":
-        guard let escaped = rest.popFirst(), !escaped.isNewline else { return command }
-        inner.append(escaped)
+      case escape:
+        guard at < all.count, all[at] != line else { return command }
+        inner.append(all[at])
+        at += 1
       default:
-        guard first.isLetter || first.isNumber || "-_./=:,@%+".contains(first) else { return command } // more than one word, or shell signs
+        guard isBare(first), first != UInt8(ascii: "=") || !inner.isEmpty else { return command } // more than one word, or shell signs
         inner.append(first)
       }
     }
-    return inner.isEmpty ? command : inner
+    return inner.isEmpty ? command : String(decoding: inner, as: UTF8.self)
+  }
+
+  /// Means only itself to a shell, also without quotes. But zsh takes `=ls` for the path of `ls`.
+  private static func isBare(_ byte: UInt8) -> Bool {
+    switch byte {
+    case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "0")...UInt8(ascii: "9"): true
+    default: "-_./=:,@%+".utf8.contains(byte)
+    }
   }
 
   /// Not a regular expression: Swift would build it anew for each command, which was most of the cost of busy sessions.
@@ -735,7 +750,7 @@ actor CodexAdapter: AgentNewsAdapter {
 
   /// One word of a rule, so that where it ends can be seen.
   private static func quoted(_ word: String) -> String {
-    !word.isEmpty && word.allSatisfy { $0.isLetter || $0.isNumber || "-_./=:,@%+".contains($0) } ? word : "'" + word.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+    !word.isEmpty && word.utf8.first != UInt8(ascii: "=") && word.utf8.allSatisfy(isBare) ? word : ClaudeSettings.shell(word)
   }
 
   static func window(_ minutes: Int) -> String {
@@ -756,7 +771,11 @@ actor CodexAdapter: AgentNewsAdapter {
   }
 
   private static func same(_ a: String, _ b: String) -> Bool {
-    URL(fileURLWithPath: a).resolvingSymlinksInPath().path == URL(fileURLWithPath: b).resolvingSymlinksInPath().path
+    guard let a = realpath(a, nil) else { return false }
+    defer { free(a) }
+    guard let b = realpath(b, nil) else { return false }
+    defer { free(b) }
+    return strcmp(a, b) == 0
   }
 
   static func key(_ thread: String, in folder: String) -> NativeKey {

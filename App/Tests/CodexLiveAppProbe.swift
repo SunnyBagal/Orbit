@@ -277,7 +277,12 @@ enum CodexLiveAppProbe {
       ("/bin/zsh -lc 'npm run build'", "npm run build"), (#"/bin/zsh -lc "npm run build""#, "npm run build"), ("bash -lc ls", "bash -lc ls"), ("/tmp/evil/zsh -lc 'x'", "/tmp/evil/zsh -lc 'x'"), ("/opt/homebrew/bin/bash -lc 'x'", "/opt/homebrew/bin/bash -lc 'x'"), ("/bin/bash -lc ls", "ls"), ("/bin/bash -c 'a && b'", "a && b"),
       (#"/bin/zsh -lc 'echo '"'"'hi'"'"''"#, "echo 'hi'"), (#"/bin/zsh -lc 'it'\''s'"#, "it's"), (#"/bin/zsh -lc "a \"b\" \$c""#, #"a "b" $c"#),
       // Any other shape stays whole.
+      // To Swift a quote and a mark on it are one other character. To the shell the quote ends there, and the rest runs.
+      ("/bin/zsh -lc 'ls '\u{301}; touch x '", "/bin/zsh -lc 'ls '\u{301}; touch x '"), ("/bin/zsh -lc \"ls \"\u{1F3FB}; touch x \"", "/bin/zsh -lc \"ls \"\u{1F3FB}; touch x \""), ("/bin/zsh -lc 'ls '\u{200D}\n'x'", "/bin/zsh -lc 'ls '\u{200D}\n'x'"),
+      ("/bin/zsh -lc \"a\\\nb\"", "/bin/zsh -lc \"a\\\nb\""), ("/bin/zsh -lc 'ls é'", "ls é"), ("/bin/zsh -lc \"ls 'e\u{301}'\"", "ls 'e\u{301}'"),
       ("/bin/zsh -lc 'npm test' extra", "/bin/zsh -lc 'npm test' extra"), (#"/bin/zsh -lc "$(rm x)""#, #"/bin/zsh -lc "$(rm x)""#), ("/bin/zsh -lc 'open", "/bin/zsh -lc 'open"),
+      ("/bin/zsh -lc \"echo \\\"\u{E33}\\\" ; touch made ; echo \\\"x'\\\"\"", "echo \"\u{E33}\" ; touch made ; echo \"x'\""), // each quote as the shell reads it
+      ("/bin/zsh -lc =ls", "/bin/zsh -lc =ls"), ("/bin/zsh -lc ''=ls", "/bin/zsh -lc ''=ls"), ("/bin/zsh -lc a=b", "a=b"), // zsh would look for ls
       ("/bin/zsh -lc ls; rm x", "/bin/zsh -lc ls; rm x"), ("npm test", "npm test"), ("/bin/zsh -lc ''", "/bin/zsh -lc ''"), ("evil -lc 'x'", "evil -lc 'x'"),
     ] { check(CodexAdapter.plain(command) == plain, "the command inside \(command)") }
     check(CodexAdapter.version("orbit/0.179.0 (Mac OS 27.3.0; arm64) unknown") == "0.179.0" && CodexAdapter.version("x") == nil, "the server's version")
