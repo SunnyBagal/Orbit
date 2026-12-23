@@ -89,7 +89,7 @@ struct AgentRowText {
     title = words.title
     source = title == found.provider ? s.app : found.provider + " · " + s.app
     state = words.state
-    line = words.line == words.state ? nil : words.line
+    line = words.news
     open = hub.openTitle(s.id)
   }
 }

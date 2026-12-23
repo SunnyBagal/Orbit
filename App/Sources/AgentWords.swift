@@ -13,6 +13,8 @@ struct AgentWords: Equatable {
   let title: String
   /// What it does now, or did last.
   let line: String
+  /// The line, unless it only repeats the state.
+  var news: String? { line == state || line == "Working..." ? nil : line }
   /// The state alone, in a word or two.
   let state: String
   let rank: Rank

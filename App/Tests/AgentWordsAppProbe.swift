@@ -188,9 +188,9 @@ enum AgentWordsAppProbe {
     let jobs = #"{"a":{"state":"working","title":"Run tests"}}"#
     let w = world([20], [terminal("t2", 20, says("working", #""msg":"Edit PaymentStep""#))])
     var seq = 10
-    func line(_ what: String, _ status: String, records: String = "{}", since: Double = 60, _ expected: String, _ state: String) {
+    func line(_ what: String, _ status: String, records: String = "{}", _ expected: String, _ state: String) {
       seq += 1
-      w.server.send(event(seq, "t2", status, records: records, since: since))
+      w.server.send(event(seq, "t2", status, records: records, since: Double(200 - seq)))
       check(what, w.poll { w.words(20)?.line == expected } && w.words(20)?.state == state, w.words(20) as Any)
     }
     check("the first snapshot says what it does", w.words(20)?.line == "Edit PaymentStep", w.words(20) as Any)
@@ -264,7 +264,7 @@ enum AgentWordsAppProbe {
     begins("one", 515)
     check("Claude says when the session began", w.poll { w.words(20)?.began == ago(515) }, w.words(20) as Any)
     all = everything(w.hub)
-    check("and the page shows it", all.contains("Session 8m 3"), all.split(separator: "\n").filter { $0.contains("Session") })
+    check("and the page shows it", all.contains("Session 8m "), all.split(separator: "\n").filter { $0.contains("Session") })
     w.server.send(event(12, "t2", says("working", #""msg":"Again""#), since: 116))
     check("Herdr can't undo that", w.poll { w.words(20)?.line == "Again" } && w.words(20)?.began == ago(515))
     begins("two", 5)

@@ -32,6 +32,7 @@ final class AgentCommandList: NSView {
     text.defaultParagraphStyle = style
     text.typingAttributes = [.font: Self.font, .foregroundColor: NSColor.study(0xEDEDEF), .paragraphStyle: style]
     text.setAccessibilityLabel("Running command")
+    _ = text.layoutManager // the height comes from it, so it has to be there before the container is measured
     command.documentView = text
     command.drawsBackground = false
     command.hasVerticalScroller = true

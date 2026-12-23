@@ -267,7 +267,7 @@ enum AgentHerdrAppProbe {
       check("\(name) is \(expected)", w.poll { w.word(20) == expected } && w.session(20)?.state == state)
       // The same word on every page.
       let page = library()
-      check("Library says \(expected)", rows(page).contains { $0.contains("alpha, Claude · Herdr, \(expected)") })
+      check("Library says \(expected)", rows(page).contains { $0.contains("alpha, \(name == "error" ? "Reports an error" : "Claude · Herdr"), \(expected)") })
       page.stop()
       check("notch says \(expected)", descendants(compact(w.hub)).contains {
         ($0 as? NotchHit)?.accessibilityLabel()?.contains("alpha, Claude · Herdr, \(expected)") == true })
