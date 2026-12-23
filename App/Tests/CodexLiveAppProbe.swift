@@ -993,9 +993,9 @@ enum CodexLiveAppProbe {
     let session = AgentSession(id: UUID(), provider: "Codex", key: key, reporter: .codex, state: now, started: start)
     let herdr = AgentSession(id: UUID(), provider: "Codex", process: here.id, reporter: .herdr, state: now, started: start)
     let bare = AgentSession(id: UUID(), provider: "Codex", process: here.id, state: now, started: start)
-    func kept(_ listed: [CodexClients.Listed], _ rows: [AgentSession], folders: Bool = true) -> [UUID] {
+    func kept(_ listed: [CodexClients.Listed], _ rows: [AgentSession], folders: Bool = true, on server: String? = nil) -> [UUID] {
       let clients = CodexClients()
-      clients.list([path: listed], for: ObjectIdentifier(clients))
+      clients.list([server ?? path: listed], for: ObjectIdentifier(clients))
       for _ in 0..<2 { clients.look(at: [here], folders: folders) }
       return clients.once(rows).map(\.id)
     }
@@ -1005,6 +1005,7 @@ enum CodexLiveAppProbe {
     check(kept([own, .init(key: desk.key("two"), folder: "/elsewhere")], [herdr, session]) == [herdr.id, session.id], "more sessions than terminals: both")
     check(kept([own], [herdr, session], folders: false) == [herdr.id, session.id], "with folder names off no folder is read: both")
     check(kept([own], [bare, session], folders: false) == [session.id], "a row that only the scan knows goes all the same")
+    check(kept([own], [bare, session], on: "/private/tmp/another") == [bare.id, session.id], "a terminal on another server keeps its row")
     let twin = AgentSession(id: UUID(), provider: "Codex", process: here.id, state: now, started: start)
     check(kept([away], [bare, twin]) == [bare.id, twin.id], "two terminals and one session on the list: both terminals stay")
     let claude = AgentSession(id: UUID(), provider: "Claude", process: here.id, state: now, started: start)
