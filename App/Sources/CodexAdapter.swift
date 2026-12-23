@@ -12,6 +12,7 @@ actor CodexAdapter: AgentNewsAdapter {
   static let tested: Set<String> = ["0.179.0"]
   static let threadLimit = 200, requestLimit = 32
   private static let patience = 0.1 // seconds that one check may wait for a server's replies
+  private static let flood = 0.2 // and that it may read from a server that never stops
 
   enum Status: Equatable, Sendable { case notRunning, unreachable, connected, untested }
 
@@ -272,9 +273,13 @@ actor CodexAdapter: AgentNewsAdapter {
   }
 
   /// Takes everything that waits, the facts first: what a request is about comes there.
-  private func drain(_ i: Int) {
+  /// Each has its own time, so many facts can't hold up a request. The next check goes on from there.
+  /// False when there may be more about the requests than it read.
+  @discardableResult
+  private func drain(_ i: Int) -> Bool {
+    var isWhole = true
     for link in [homes[i].facts, homes[i].requests].compactMap({ $0 }) {
-      let isFacts = link === homes[i].facts
+      let isFacts = link === homes[i].facts, end = DispatchTime.now() + Self.flood
       while true {
         if !link.isReady, link.calls.isEmpty, link.pipe.isOpen {
           // The way in must be open before the first word.
@@ -282,16 +287,18 @@ actor CodexAdapter: AgentNewsAdapter {
           hello(link, without: isFacts ? CodexMessage.unwanted : CodexMessage.unwanted + CodexMessage.wanted)
           if link.calls.isEmpty { break }
         }
-        let messages = link.pipe.read()
-        for bytes in messages { take(i, link, bytes) }
-        // The system holds only 8 KB, so more may be right behind it.
-        guard !messages.isEmpty, link.pipe.isOpen, CodexPipe.wait([link.pipe], 1) else { break }
+        let before = link.pipe.received
+        for bytes in link.pipe.read() { take(i, link, bytes) }
+        // The system holds only 8 KB, so more may be right behind it. Often that's the rest of one long message.
+        guard link.pipe.received != before, link.pipe.isOpen, CodexPipe.wait([link.pipe], link.pipe.isPartway ? 5 : 1) else { break }
+        guard DispatchTime.now() < end else { isWhole = isWhole && isFacts; break }
       }
       guard link.pipe.isOpen, link === homes[i].facts || link === homes[i].requests else {
         if link === homes[i].facts || link === homes[i].requests { fail(i) }
-        return
+        return false
       }
     }
+    return isWhole
   }
 
   /// Joins what works, leaves what rests, and reads what's new.
@@ -576,7 +583,7 @@ actor CodexAdapter: AgentNewsAdapter {
   private func send(_ id: UUID, _ answer: AgentRequest.Answer) -> Bool {
     guard let i = asks.first(where: { $0.id == id })?.home else { return false }
     defer { call() }
-    drain(i) // it may have been answered in the terminal a moment ago
+    guard drain(i) else { return false } // it may have been answered in the terminal a moment ago
     // Exactly what the person saw, still open, on the connection it came on.
     guard let ask = asks.first(where: { $0.id == id }), let card = card(ask), card == ask.told, card.answers.contains(answer),
           let decision = reply(ask, answer) else { return false }
