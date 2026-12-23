@@ -445,7 +445,7 @@ struct CodexMessage {
   static func json(_ text: String) -> String { String(decoding: (try? JSONEncoder().encode(text)) ?? Data("\"\"".utf8), as: UTF8.self) }
   static func json(_ list: [String]) -> String { "[" + list.map(json).joined(separator: ",") + "]" }
 
-  /// Everything the server can announce in 0.179.0, except the few that Orbit uses.
+  /// Everything the server can announce in 0.179.0 and 0.180.0, except the few that Orbit uses.
   /// Among them are all the streams of text, and `turn/completed`, which carries the last reply.
   static let unwanted = """
     account/gatewayOAuth/changed account/login/completed account/updated app/list/updated autoApprovalReview/strictReviewRequired

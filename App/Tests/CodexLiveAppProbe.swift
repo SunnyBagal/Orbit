@@ -259,7 +259,7 @@ enum CodexLiveAppProbe {
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
     for (name, part) in [("words", words), ("messages", messages), ("connection", wire), ("facts", facts), ("states", states), ("quiet joining", joins), ("commands", commands),
-                         ("cards", cards), ("open only", openOnly), ("links", links), ("guards", guards), ("floods", floods), ("the end of a card", ends), ("calls", calls), ("late and doubled", late), ("restart", restart),
+                         ("cards", cards), ("open only", openOnly), ("links", links), ("guards", guards), ("floods", floods), ("the end of a card", ends), ("calls", calls), ("late and doubled", late), ("a number used twice", reused), ("restart", restart),
                          ("two homes", homes), ("many", many), ("silence", silence), ("workspace", workspace), ("one row each", once), ("the switch", connect)] as [(String, () throws -> Void)] {
       let before = (passed, failures)
       try part()
@@ -613,7 +613,7 @@ enum CodexLiveAppProbe {
     defer { desk.close() }
     let card = asked(desk, "0", params("npm run build"))
     check(card?.kind == .command && card?.tool == "commandExecution" && card?.body == "npm run build" && card?.note == "Codex says: “Builds it”" && card?.project == "storefront" && card?.provider == "Codex", "the card says what is asked")
-    check(card?.answers == [.allow, .deny, .always] && card?.always == "Commands that start with npm run build, in every project that uses this Codex folder, and outside Codex’s sandbox", "its answers, and the exact rule")
+    check(card?.answers == [.allow, .deny, .always] && card?.always == "Commands that start with “npm run build”, in every project that uses this Codex folder, and outside Codex’s sandbox", "its answers, and the exact rule")
     check(card.map { abs($0.asked.timeIntervalSinceNow + 2) < 1 } == true && card?.key == desk.key() && desk.state() == .waiting, "the clock starts when Codex asked, on the session's row")
     check(desk.adapter.answer(card!.id, .allow) && said(desk) == [#"{"id":0,"result":{"decision":"accept"}}"#], "allow")
     desk.look()
@@ -638,7 +638,7 @@ enum CodexLiveAppProbe {
     check(files.map { desk.adapter.answer($0.id, .deny) } == true && said(desk) == [#"{"id":4,"result":{"decision":"decline"}}"#], "no to files")
     desk.server.resolve("4", thread: "one"); desk.server.status("one", busy); desk.look()
     let below = asked(desk, "5", params("ls", cwd: folder + "/api"))
-    check(below?.place == "Runs in api." && below?.note == "Codex says: “Builds it”" && below?.answers.contains(.allow) == true, "another folder is named")
+    check(below?.place == "Runs in “api”." && below?.note == "Codex says: “Builds it”" && below?.answers.contains(.allow) == true, "another folder is named")
     check(!String(reflecting: desk.last).contains("SECRET"), "no contents of files")
   }
 
@@ -655,7 +655,7 @@ enum CodexLiveAppProbe {
       ("files Orbit wasn't told of", edit, #"{"threadId":"one","turnId":"t","itemId":"never","startedAtMs":1,"reason":null,"grantRoot":null}"#, { _ in }),
       ("a question", "item/tool/requestUserInput", #"{"threadId":"one","turnId":"t","itemId":"q","questions":[{"question":"SECRET"}]}"#, { _ in }),
       ("a form", "mcpServer/elicitation/request", #"{"threadId":"one","turnId":"t","message":"SECRET"}"#, { _ in }),
-      ("an untested version", command, params("ls"), { $0.version.value = "0.180.0" }),
+      ("an untested version", command, params("ls"), { $0.version.value = "0.181.0" }),
     ]
     for (i, (what, method, body, set)) in cases.enumerated() {
       let desk = waiting("o\(i)", set), card = asked(desk, "0", method, body)
@@ -666,6 +666,7 @@ enum CodexLiveAppProbe {
     }
     // Rules that can't be shown whole, or more than one.
     for (i, offers) in [#"["accept","cancel",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a"]}},{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["b"]}}]"#, #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a\u202E"]}}]"#,
+                        #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a\", once. \""]}}]"#, #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a'b"]}}]"#, #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a\nb"]}}]"#,
                         #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":[]}}]"#, #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a"],"more":1}}]"#,
                         #"["accept",{"applyNetworkPolicyAmendment":{"network_policy_amendment":{"host":"a","action":"allow"}}}]"#, #"["accept","acceptForSession"]"#, #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a",1]}}]"#].enumerated() {
       let desk = waiting("r\(i)"), card = asked(desk, "0", params("ls", offers: offers))
@@ -673,7 +674,7 @@ enum CodexLiveAppProbe {
       desk.close()
     }
     let spaced = waiting("q"), card = asked(spaced, "0", params("ls", offers: #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["git","commit -m"]}}]"#))
-    check(card?.always == "Commands that start with git 'commit -m', in every project that uses this Codex folder, and outside Codex’s sandbox", "where each word of a rule ends can be seen")
+    check(card?.always == "Commands that start with “git 'commit -m'”, in every project that uses this Codex folder, and outside Codex’s sandbox", "where each word of a rule ends can be seen")
     spaced.close()
     // Not for a person, or not Orbit's: no card, and above all no reply.
     let desk = waiting("n") { $0.threads.edit { $0["two"] = thread("two") } }
@@ -735,8 +736,19 @@ enum CodexLiveAppProbe {
 
     let late = waiting("e8") { $0.shuts.value = true }
     check(late.server.callers.value.allSatisfy(\.joined.value.isEmpty), "a server that lets nobody in")
+    // It isn't asked again and again: after 5 seconds, then 10, 20 and 40, then once a minute.
+    func tries() -> Int { settle(0.02); return late.server.callers.value.map { $0.heard.value.count { $0 == "thread/resume" } }.max() ?? 0 }
+    for _ in 0..<20 { late.look() }
+    check(tries() == 1, "a refused session waits: asked \(tries()) times in 20 checks")
+    var times: [Int] = []
+    for second in 1...200 { // the real time that goes by meanwhile comes on top, so a wait can look a little shorter
+      let before = tries()
+      late.ahead.value = Double(second); late.look()
+      if tries() > before { times.append(second) }
+    }
+    check(zip(zip([0] + times, times).map { $1 - $0 }, [5, 10, 20, 40, 60, 60]).allSatisfy { $0 <= $1 + 1 && $0 >= $1 * 4 / 5 } && times.count == 6, "longer each time: after \(times) seconds")
     late.server.shuts.value = false
-    for _ in 0..<2 { late.look() }
+    for step in [230.0, 262] { late.ahead.value = step; late.look() }
     check(late.server.callers.value.filter { $0.joined.value == ["one"] }.count == 2, "is asked again")
     late.close()
   }
@@ -762,15 +774,15 @@ enum CodexLiveAppProbe {
       desk.close()
     }
     see(project, [], nil, true, "the project")
-    see(project + "/turn", [], "Runs in src.", true, "a link inside")
-    see(project + "/away", [], "Runs in \(shown), outside the project.", false, "a link out")
-    see(project + "/twice", [], "Runs in \(shown), outside the project.", false, "a link to a link")
+    see(project + "/turn", [], "Runs in “src”.", true, "a link inside")
+    see(project + "/away", [], "Runs in “\(shown)”, outside the project.", false, "a link out")
+    see(project + "/twice", [], "Runs in “\(shown)”, outside the project.", false, "a link to a link")
     see(project + "/src/../../out", [], "Orbit can’t tell where this really runs.", false, "a way back up")
     see(nil, [change(project + "/src/a")], nil, true, "a file")
-    see(nil, [change(project + "/src/a"), change(project + "/twice/n", "add")], "Really changes \(shown)/n, outside the project.", false, "one of two files through links")
-    see(nil, [change(project + "/file")], "Really changes \(shown)/b, outside the project.", false, "a file that is a link")
-    see(nil, [change(project + "/src/a", to: project + "/away/a")], "Really changes \(shown)/a, outside the project.", false, "a move out")
-    see(nil, [change("/etc/c", "add")], "Really changes /private/etc/c, outside the project.", false, "a file elsewhere")
+    see(nil, [change(project + "/src/a"), change(project + "/twice/n", "add")], "Really changes “\(shown)/n”, outside the project.", false, "one of two files through links")
+    see(nil, [change(project + "/file")], "Really changes “\(shown)/b”, outside the project.", false, "a file that is a link")
+    see(nil, [change(project + "/src/a", to: project + "/away/a")], "Really changes “\(shown)/a”, outside the project.", false, "a move out")
+    see(nil, [change("/etc/c", "add")], "Really changes “/private/etc/c”, outside the project.", false, "a file elsewhere")
     see(nil, [change(project + "/a\nDelete b")], "Orbit can’t tell which file this really changes.", false, "a name of two lines")
     // To Swift a slash and a sign that joins it are one character. To the system the slash is still there.
     for mark in ["\u{1F3FB}", "\u{301}", "\u{200D}", "\u{FE0F}", "\u{20E3}", "\u{E0061}"] {
@@ -779,18 +791,35 @@ enum CodexLiveAppProbe {
       n += 1
       edits.server.tell("item/started", item(#""type":"fileChange","changes":[\#(change(project + "/away/" + mark + "x"))]"#, "f", turn: turn(Date()), start: 1), thread: "one")
       let file = asked(edits, "0", edit, #"{"threadId":"one","turnId":"t","itemId":"f","startedAtMs":1,"reason":"In src.","grantRoot":null}"#)
-      check(file?.answers == [] && file?.place?.hasPrefix("Really changes \(shown)/") == true && file?.place?.hasSuffix(", outside the project.") == true && file.map { !edits.adapter.answer($0.id, .allow) } == true && said(edits).isEmpty, "\(code) behind a link's slash: \(file?.place ?? "nothing")")
+      check(file?.answers == [] && file?.place?.hasPrefix("Really changes “\(shown)/") == true && file?.place?.hasSuffix(", outside the project.") == true && file.map { !edits.adapter.answer($0.id, .allow) } == true && said(edits).isEmpty, "\(code) behind a link's slash: \(file?.place ?? "nothing")")
       mkdir(out + "/" + mark + "f", 0o700)
       let work = asked(folders, "0", params("touch here", cwd: project + "/away/" + mark + "f"))
       check(work?.answers == [] && work?.place?.hasSuffix(", outside the project.") == true && work.map { !folders.adapter.answer($0.id, .allow) } == true && said(folders).isEmpty, "\(code) in a work folder behind a link: \(work?.place ?? "nothing")")
       edits.close(); folders.close()
+    }
+    // Another disk inside the project, as every Mac has one at /dev.
+    let whole = waiting("yd") { server in server.threads.edit { $0["one"] = $0["one"]!.replacingOccurrences(of: #""cwd":"\#(folder)""#, with: #""cwd":"/""#) } }
+    let disk = asked(whole, "0", params("touch here", cwd: "/dev"))
+    check(disk?.place == "Runs in “dev”, on another disk that is mounted inside the project." && disk?.answers == [] && disk.map { !whole.adapter.answer($0.id, .allow) } == true && said(whole).isEmpty, "a disk inside the project: \(disk?.place ?? "nothing")")
+    whole.close()
+    // The project's own folder is another one by then, though its name and all in it look the same.
+    mkdir(out + "/src", 0o700)
+    for (i, cwd) in [project, project + "/src"].enumerated() {
+      let moved = desk("ym\(i)"), card = asked(moved, "0", params("touch here", cwd: cwd))
+      check(card?.answers.contains(.allow) == true, "it can be allowed at first")
+      rename(project, project + "-was"); symlink(out, project)
+      check(card.map { !moved.adapter.answer($0.id, .allow) } == true && said(moved).isEmpty, "not once the project's folder was swapped for a link")
+      moved.look()
+      check(moved.card?.answers.isEmpty == true && moved.card?.place == "The project’s folder is another one since this request came.", "and the card says so: \(moved.card?.place ?? "nothing")")
+      unlink(project); rename(project + "-was", project)
+      moved.close()
     }
     let turning = desk("yt"), card = asked(turning, "0", params("touch here", cwd: project + "/turn"))
     check(card?.answers.contains(.allow) == true, "it can be allowed at first")
     unlink(project + "/turn"); symlink(out, project + "/turn")
     check(card.map { !turning.adapter.answer($0.id, .allow) } == true && said(turning).isEmpty, "not when the link has turned since")
     turning.look()
-    check(turning.card?.answers.isEmpty == true && turning.card?.place == "Runs in \(shown), outside the project.", "and the card says so")
+    check(turning.card?.answers.isEmpty == true && turning.card?.place == "Runs in “\(shown)”, outside the project.", "and the card says so")
     turning.close()
   }
 
@@ -864,7 +893,12 @@ enum CodexLiveAppProbe {
     locked.look()
     check(locked.last.asks.isEmpty, "and is gone")
     locked.close()
-    let untested = waiting("w3") { $0.version.value = "0.180.0" }
+    for version in CodexAdapter.tested.sorted() {
+      let tried = waiting("v" + version.suffix(3)) { $0.version.value = version }, card = asked(tried, "0", params("ls"))
+      check(card?.answers == [.allow, .deny] && card?.place == nil && tried.adapter.answer(card!.id, .allow), "\(version) was tried, so it's answered")
+      tried.close()
+    }
+    let untested = waiting("w3") { $0.version.value = "0.181.0" }
     untested.server.ask("0", command, params("ls"), thread: "one")
     check(untested.glance() == 1 && untested.glance() == 0, "a request found by a check wakes Orbit, once")
     untested.close()
@@ -898,6 +932,24 @@ enum CodexLiveAppProbe {
     desk.look()
     check(desk.card?.body == "b" && desk.adapter.answer(desk.card!.id, .allow) && said(desk).count == 1, "the new files need a yes of their own")
     desk.close()
+  }
+
+  /// Its number stands for another request while the first is open.
+  static func reused() {
+    let desk = waiting("lr"), first = asked(desk, "0", params("ls"))!
+    let second = asked(desk, "0", params("rm x", item: "d"))
+    check(!desk.adapter.answer(first.id, .allow) && !desk.adapter.answer(first.id, .deny) && said(desk).isEmpty, "nothing is sent for the first")
+    check(desk.last.asks.count == 1 && second?.body == "rm x" && second?.answers == [] && !desk.adapter.answer(second!.id, .allow) && said(desk).isEmpty, "its card goes, and the other one only opens")
+    desk.server.resolve("0", thread: "one"); desk.server.status("one", busy); desk.look()
+    let third = asked(desk, "0", params("ls"))
+    check(third?.answers.contains(.allow) == true && desk.adapter.answer(third!.id, .allow) && said(desk).count == 1, "once that's over the number is free again")
+    desk.close()
+    // It comes just before the click, and what it asks isn't Orbit's at all.
+    let click = waiting("ls"), card = asked(click, "0", params("ls"))!
+    for caller in click.server.callers.value where caller.joined.value.contains("one") { caller.say(#"{"method":"later/request","id":0,"params":{"threadId":"one"}}"#) }
+    usleep(50_000)
+    check(!click.adapter.answer(card.id, .allow) && said(click).isEmpty, "also when it comes a moment before the click")
+    click.close()
   }
 
   static func restart() {

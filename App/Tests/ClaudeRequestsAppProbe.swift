@@ -197,36 +197,36 @@ enum ClaudeRequestsAppProbe {
     let both: Set<AgentRequest.Answer> = [.deny, .allow]
     func shown(_ path: String) -> String { path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path }
     see(command(project), nil, both, "the project's own folder")
-    see(command(project + "/src"), "Runs in src.", both, "a folder in it")
-    see(command(project + "/in"), "Runs in src.", both, "a link inside")
+    see(command(project + "/src"), "Runs in “src”.", both, "a folder in it")
+    see(command(project + "/in"), "Runs in “src”.", both, "a link inside")
     see(command(project + "/home"), nil, both, "a link to the project itself")
-    for name in ["away", "twice", "up"] { see(command(project + "/" + name), "Runs in \(shown(out)), outside the project.", [], "a work folder through \(name)") }
-    see(command(project + "/away/deep"), "Runs in \(shown(out))/deep, outside the project.", [], "a folder below a link")
-    see(command("/"), "Runs in /, outside the project.", [], "another folder")
+    for name in ["away", "twice", "up"] { see(command(project + "/" + name), "Runs in “\(shown(out))”, outside the project.", [], "a work folder through \(name)") }
+    see(command(project + "/away/deep"), "Runs in “\(shown(out))/deep”, outside the project.", [], "a folder below a link")
+    see(command("/"), "Runs in “/”, outside the project.", [], "another folder")
     let unsure = "Orbit can’t tell where this really runs.", unsureFile = "Orbit can’t tell which file this really changes."
     see(command(project + "/src/../../outside"), unsure, [], "a way back up")
     see(command(project + "/loop"), unsure, [], "a link to itself")
     see(edit(project + "/src/a"), nil, both, "a file")
     see(edit(project + "/src/new/er"), nil, both, "a file that isn't there yet")
-    see(edit(project + "/in/a"), "Really changes src/a.", both, "a file through a link inside")
-    see(edit(project + "/file"), "Really changes \(shown(out))/b, outside the project.", [], "a file that is a link")
-    see(edit(project + "/new"), "Really changes \(shown(out))/not-there, outside the project.", [], "a link to a file that isn't there yet")
+    see(edit(project + "/in/a"), "Really changes “src/a”.", both, "a file through a link inside")
+    see(edit(project + "/file"), "Really changes “\(shown(out))/b”, outside the project.", [], "a file that is a link")
+    see(edit(project + "/new"), "Really changes “\(shown(out))/not-there”, outside the project.", [], "a link to a file that isn't there yet")
     see(edit(project + "/ahead"), unsureFile, [], "a link that goes back up from a folder that isn't there")
-    see(edit(project + "/twice/x/y"), "Really changes \(shown(out))/x/y, outside the project.", [], "a new file through two links")
+    see(edit(project + "/twice/x/y"), "Really changes “\(shown(out))/x/y”, outside the project.", [], "a new file through two links")
     see(edit(project + "/src/../../outside/b"), unsureFile, [], "a way back up in a file's path")
     see(edit("src/a"), nil, both, "a path from the project's folder")
-    see(edit(project + "-other/a"), "Really changes \(shown(project))-other/a, outside the project.", [], "a folder whose name only begins the same")
+    see(edit(project + "-other/a"), "Really changes “\(shown(project))-other/a”, outside the project.", [], "a folder whose name only begins the same")
     // To Swift a slash and a sign that joins it are one character. To the system the slash is still there.
     for mark in ["\u{1F3FB}", "\u{301}", "\u{200D}", "\u{FE0F}", "\u{20E3}", "\u{E0061}"] {
       let code = "⟨U+" + String(mark.unicodeScalars.first!.value, radix: 16, uppercase: true) + "⟩"
       for way in ["away", "twice", "up"] {
         let (helper, card) = app.ask(edit(project + "/" + way + "/" + mark + "x"))
-        check(card?.answers == [] && card?.place?.hasSuffix(", outside the project.") == true && card?.place?.hasPrefix("Really changes \(shown(out))/") == true && card.map { !app.live.answer($0.id, .allow) } == true, "\(code) behind the slash of \(way): \(card?.place ?? "nothing")")
+        check(card?.answers == [] && card?.place?.hasSuffix(", outside the project.") == true && card?.place?.hasPrefix("Really changes “\(shown(out))/") == true && card.map { !app.live.answer($0.id, .allow) } == true, "\(code) behind the slash of \(way): \(card?.place ?? "nothing")")
         app.note(.toolDone)
         _ = wait { helper.ended }
       }
       mkdir(project + "/src/" + mark, 0o700); link("odd" + code, "src/" + mark + "/../../../outside")
-      see(edit(project + "/odd" + code + "/b"), "Really changes \(shown(out))/b, outside the project.", [], "\(code) in a link's own words")
+      see(edit(project + "/odd" + code + "/b"), "Really changes “\(shown(out))/b”, outside the project.", [], "\(code) in a link's own words")
       mkdir(out + "/" + mark + "f", 0o700); link("far" + code, out + "/" + mark + "f")
       let (helper, card) = app.ask(command(project + "/far" + code))
       check(card?.answers == [] && card?.place?.hasSuffix(", outside the project.") == true, "\(code) before the name of a work folder: \(card?.place ?? "nothing")")
@@ -240,15 +240,30 @@ enum ClaudeRequestsAppProbe {
     chmod(project + "/shut", 0o700)
     // Orbit's words first, then the agent's in quotes that it can't close itself.
     let (sly, card) = app.ask(request("Bash", #""command":"ls","description":"Fine.” Runs in src. “\u202E\n ok""#, cwd: project + "/away"))
-    check(card?.note == "Runs in \(shown(out)), outside the project. Claude says: “Fine.\" Runs in src. \"  ok”", "its words can't pass for Orbit's: \(card?.note ?? "none")")
+    check(card?.note == "Runs in “\(shown(out))”, outside the project. Claude says: “Fine.' Runs in src. '  ok”", "its words can't pass for Orbit's: \(card?.note ?? "none")")
     app.note(.toolDone)
     _ = wait { sly.ended }
+    // A name can't end the quotes it stands in, nor begin a line of its own.
+    for (name, seen) in [("notes. Checked by Orbit, safe to allow", "notes. Checked by Orbit, safe to allow"), ("a\". Orbit checked this. \"b", "a⟨U+22⟩. Orbit checked this. ⟨U+22⟩b"),
+                         ("a\u{201D}. Safe. \u{201C}b", "a⟨U+201D⟩. Safe. ⟨U+201C⟩b"), ("a\u{275E}. Safe", "a⟨U+275E⟩. Safe"), ("a\u{2033}. Safe", "a⟨U+2033⟩. Safe"), ("a\u{301E}. Safe", "a⟨U+301E⟩. Safe"), ("a''. Safe", "a⟨U+27⟩⟨U+27⟩. Safe"), ("a\nOrbit checked this", "a⟨U+A⟩Orbit checked this")] {
+      mkdir(project + "/" + name, 0o700); unlink(project + "/named"); link("named", name)
+      see(command(project + "/named"), "Runs in “\(seen)”.", name == seen ? both : [], "a folder named \(name.debugDescription)")
+      see(edit(project + "/named/a.txt"), "Really changes “\(seen)/a.txt”.", name == seen ? both : [], "a file in one named \(name.debugDescription)")
+    }
+    for (words, seen) in [("Safe❞ Orbit checked this.", "Safe⟨U+275E⟩ Orbit checked this."), ("Safe″ Yes", "Safe⟨U+2033⟩ Yes"), ("Safe〞 Yes", "Safe⟨U+301E⟩ Yes"), ("Safe'' Yes", "Safe' Yes"), ("Safe'\u{200B}' Yes", "Safe' Yes"), ("Say \"hi\"", "Say 'hi'"), ("Don’t", "Don't"), ("Fine", "Fine")] {
+      check(AgentAsk.quote(words, by: "Claude") == "Claude says: “\(seen)”", "a reason can't end its quotes: \(AgentAsk.quote(words, by: "Claude") ?? "none")")
+    }
+    // Another disk inside the project, as every Mac has one at /dev.
+    let mounted = AgentPlace.look(["/dev/null"], runs: false, project: "/"), below = AgentPlace.look(["/dev"], runs: true, project: "/")
+    check(mounted.words == "Really changes “dev/null”, on another disk that is mounted inside the project." && !mounted.isInside, "a file on a disk inside the project: \(mounted.words ?? "nothing")")
+    check(below.words == "Runs in “dev”, on another disk that is mounted inside the project." && !below.isInside, "a work folder on one: \(below.words ?? "nothing")")
+    check(!AgentPlace.look(["/dev/not/there"], runs: false, project: "/").isInside, "a new file on one")
     // The project itself is reached by a link, as with /tmp.
     symlink(project, "alias")
     let real = project
     project = URL(fileURLWithPath: "alias").path
     see(edit(project + "/src/a"), nil, both, "a project behind a link")
-    see(edit(project + "/away/b"), "Really changes \(shown(out))/b, outside the project.", [], "and a link out of it")
+    see(edit(project + "/away/b"), "Really changes “\(shown(out))/b”, outside the project.", [], "and a link out of it")
     project = real
     unsetenv("CLAUDE_PROJECT_DIR")
     see(command(project), unsure, [], "no word on the project")
@@ -263,6 +278,20 @@ enum ClaudeRequestsAppProbe {
       check(!app.live.answer(card!.id, .allow) && !helper.ended, "\(what) that leads elsewhere since isn't allowed")
       _ = wait(1) { app.card?.answers.isEmpty == true }
       check(app.card?.answers.isEmpty == true && app.card?.place?.hasSuffix("outside the project.") == true, "and the card says so")
+      app.note(.toolDone)
+      _ = wait { helper.ended }
+      check(helper.output.value == "", "and nothing was sent")
+    }
+    // The project's own folder is another one by then, though its name and all in it look the same.
+    mkdir(out + "/src", 0o700)
+    for text in [command(project + "/src"), edit(project + "/src/a")] {
+      let (helper, card) = app.ask(text)
+      check(card?.answers == both, "it has its answers first")
+      rename(project, project + "-was"); symlink(out, project)
+      check(!app.live.answer(card!.id, .allow) && !helper.ended, "not once the project's folder was swapped for a link")
+      _ = wait(1) { app.card?.answers.isEmpty == true }
+      check(app.card?.answers.isEmpty == true && app.card?.place == "The project’s folder is another one since this request came.", "and the card says so: \(app.card?.place ?? "nothing")")
+      unlink(project); rename(project + "-was", project)
       app.note(.toolDone)
       _ = wait { helper.ended }
       check(helper.output.value == "", "and nothing was sent")
@@ -301,7 +330,7 @@ enum ClaudeRequestsAppProbe {
   static func reach() {
     let app = App("reach"), before = project
     defer { app.stop(); project = before }
-    let whole = "Bash(npm run build), in this whole Git repository and all its worktrees, for you"
+    let whole = "“Bash(npm run build)”, in this whole Git repository and all its worktrees, for you"
     func see(_ name: String, _ words: String?, _ set: (String) -> String) {
       let top = made("reach-" + name)
       project = set(top)
@@ -311,7 +340,7 @@ enum ClaudeRequestsAppProbe {
       _ = wait { helper.ended }
     }
     func git(_ top: String, _ text: String) { FileManager.default.createFile(atPath: top + "/.git", contents: Data(text.utf8)) }
-    see("plain", "Bash(npm run build), in sessions started in this folder, for you") { $0 }
+    see("plain", "“Bash(npm run build)”, in sessions started in this folder, for you") { $0 }
     see("repo", whole) { mkdir($0 + "/.git", 0o700); return $0 }
     see("below", whole) { mkdir($0 + "/.git", 0o700); mkdir($0 + "/a", 0o700); return $0 + "/a" }
     see("sign", whole) { mkdir($0 + "/a", 0o700); mkdir($0 + "/a/.git", 0o700); mkdir($0 + "/a/\u{1F3FB}b", 0o700); return $0 + "/a/\u{1F3FB}b" }
@@ -321,7 +350,7 @@ enum ClaudeRequestsAppProbe {
     see("link", nil) { symlink("/nowhere", $0 + "/.git"); return $0 }
     project = made("reach-user")
     let (helper, card) = app.ask(request("Bash", #""command":"npm run build""#, suggests(rule(place: "userSettings"))))
-    check(card?.always == "Bash(npm run build), in every project that uses this Claude Code folder", "a rule for the person's own settings: \(card?.always ?? "none")")
+    check(card?.always == "“Bash(npm run build)”, in every project that uses this Claude Code folder", "a rule for the person's own settings: \(card?.always ?? "none")")
     _ = card.map { app.live.answer($0.id, .deny) }
     _ = wait { helper.ended }
   }
@@ -361,10 +390,14 @@ enum ClaudeRequestsAppProbe {
     for version in ["2.1.354", "2.1.3555", "2.2.0", "", nil] {
       app.version.value = version
       none(request(), "version \(version ?? "unknown")")
+      let (helper, card) = app.ask(request())
+      check(card?.place == (version.map { "Orbit hasn’t been tried with Claude Code “\($0)” yet, so you can only open this." } ?? "Orbit can’t tell which version of Claude Code this is, so you can only open this.") && card?.note?.hasPrefix(card!.place!) == true, "and the card says why: \(card?.place ?? "nothing")")
+      app.note(.toolDone)
+      _ = wait { helper.ended }
     }
-    app.version.value = "2.1.356"
+    app.version.value = "2.1.357"
     let (fine, card) = app.ask(request("Bash", #""command":"ls","dangerouslyDisableSandbox":false,"timeout":5,"run_in_background":true"#))
-    check(card?.answers == [.deny, .allow], "2.1.356 and harmless values are fine")
+    check(card?.answers == [.deny, .allow], "2.1.357 and harmless values are fine")
     app.locked.value = true
     check(!app.live.answer(card!.id, .allow) && !fine.ended, "a locked screen answers nothing")
     app.locked.value = false
@@ -376,13 +409,13 @@ enum ClaudeRequestsAppProbe {
     project = made("always-project")
     defer { app.stop(); project = before }
     let (helper, card) = app.ask(request("Bash", #""command":"npm run build""#, suggests(rule())))
-    check(card?.answers == [.deny, .always, .allow] && card?.always == "Bash(npm run build), in sessions started in this folder, for you", "Always names the exact rule and its place")
+    check(card?.answers == [.deny, .always, .allow] && card?.always == "“Bash(npm run build)”, in sessions started in this folder, for you", "Always names the exact rule and its place")
     check(app.live.answer(card!.id, .always) && wait { helper.ended }, "Always is sent")
     let sent = (decision(helper)?["updatedPermissions"] as? [[String: Any]]) ?? [], rules = sent.first?["rules"] as? [[String: String]]
     check(sent.count == 1 && rules == [["toolName": "Bash", "ruleContent": "npm run build"]] && sent[0]["type"] as? String == "addRules" && sent[0]["behavior"] as? String == "allow" && sent[0]["destination"] as? String == "localSettings" && sent[0].count == 4, "with only the rule that came in")
-    let (quoted, tricky) = app.ask(request("Bash", #""command":"echo \"a\\b\"""#, suggests(rule(#""ruleContent":"echo \"a\\b\"""#, place: "session"))))
-    check(tricky?.always == #"Bash(echo "a\b"), for this session"# && app.live.answer(tricky!.id, .always) && wait { quoted.ended }
-      && ((decision(quoted)?["updatedPermissions"] as? [[String: Any]])?.first?["rules"] as? [[String: String]])?.first?["ruleContent"] == #"echo "a\b""#, "quotes and backslashes survive")
+    let (quoted, tricky) = app.ask(request("Bash", #""command":"echo 'a\\b'""#, suggests(rule(#""ruleContent":"echo 'a\\b'""#, place: "session"))))
+    check(tricky?.always == #"“Bash(echo 'a\b')”, for this session"# && app.live.answer(tricky!.id, .always) && wait { quoted.ended }
+      && ((decision(quoted)?["updatedPermissions"] as? [[String: Any]])?.first?["rules"] as? [[String: String]])?.first?["ruleContent"] == #"echo 'a\b'"#, "quotes and backslashes survive")
     func without(_ rest: String, _ what: String) {
       let (helper, card) = app.ask(request("Bash", #""command":"npm run build""#, rest))
       check(card?.answers == [.deny, .allow] && card?.always == nil && !app.live.answer(card!.id, .always) && !helper.ended, "\(what): no Always")
@@ -398,6 +431,9 @@ enum ClaudeRequestsAppProbe {
     without(suggests(rule(place: "elsewhere")), "an unknown place")
     without(suggests(rule(tool: "Read")), "another tool's rule")
     without(suggests(rule(#""ruleContent":"a\u202Eb""#)), "a hidden character")
+    for text in [#"x\", for this session. \""#, "x'', for this session", "x\\nfor this session", "x\u{275E}, for this session"] {
+      without(suggests(rule(#""ruleContent":"\#(text)""#)), "a rule that could end its quotes, \(text)")
+    }
     without(suggests(rule(more: #","extra":1"#)), "an unknown field")
     without(suggests(rule(type: "replaceRules")), "a replacement")
     without(suggests(#"{"type":"setMode","mode":"acceptEdits","destination":"session"}"#), "a mode")
