@@ -517,6 +517,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       AgentConnect.connection = ClaudeConnect.shared
       ClaudeConnect.shared.onChange = { OrbitWorkspace.shared.sourcesChanged() }
       ClaudeConnect.shared.onWake = { OrbitWorkspace.shared.ask(only: .claude) }
+      CodexConnect.shared.onChange = { OrbitWorkspace.shared.sourcesChanged() }
+      CodexConnect.shared.onWake = { OrbitWorkspace.shared.ask(only: .codex) }
       OrbitWorkspace.shared.startDiscovery(pageOpen: { [weak self] in
         guard let self else { return false }
         return workspaceNotch.isShowingTool || libraryWindow.isOpen
