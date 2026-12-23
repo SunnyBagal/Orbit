@@ -51,8 +51,17 @@ struct AgentDetails: Decodable, Equatable, Sendable {
 struct AgentLedger {
   private(set) var details: [UUID: AgentDetails] = [:]
   private(set) var updated: [UUID: Date] = [:]
+  private(set) var commands: [UUID: [AgentCommand]] = [:]
+
+  /// False when they are what was known.
+  mutating func record(_ id: UUID, _ value: [AgentCommand]) -> Bool {
+    guard commands[id] ?? [] != value else { return false }
+    commands[id] = value.isEmpty ? nil : value
+    return true
+  }
 
   mutating func keep(_ ids: Set<UUID>) {
+    for id in commands.keys where !ids.contains(id) { commands[id] = nil }
     for id in updated.keys where !ids.contains(id) {
       updated[id] = nil
       details[id] = nil
