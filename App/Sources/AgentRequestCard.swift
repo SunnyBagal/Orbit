@@ -142,16 +142,17 @@ final class AgentRequestCard: NSView {
   private var noteHeight: CGFloat = 20
   /// False when even its four lines don't hold all of it. Then it ends in an ellipsis, and the tooltip has the rest.
   private(set) var noteFits = true
-  private static let noteLines: CGFloat = 14, moreRoom: CGFloat = 132
+  static let noteLines: CGFloat = 14
+  private static let moreRoom: CGFloat = 132
 
-  private func noteText(_ words: String, strong: Bool) -> NSAttributedString {
+  static func noteText(_ words: String, strong: Bool) -> NSAttributedString {
     let style = NSMutableParagraphStyle()
-    (style.minimumLineHeight, style.maximumLineHeight) = (Self.noteLines, Self.noteLines)
+    (style.minimumLineHeight, style.maximumLineHeight) = (noteLines, noteLines)
     return NSAttributedString(string: words, attributes: [.font: NSFont.study(11, strong ? 550 : 450), .kern: -0.16, .paragraphStyle: style,
                                                           .foregroundColor: strong ? NSColor.white : .study(0xB4B4BB)])
   }
   private func measureNote(_ item: AgentRequestDesk.Item) {
-    let words = noteWords(item), text = noteText(words, strong: isStrong(item)), width = bounds.width - 32
+    let words = noteWords(item), text = Self.noteText(words, strong: isStrong(item)), width = bounds.width - 32
     (noteHeight, noteFits) = (20, true)
     guard !words.isEmpty, text.size().width > width - Self.moreRoom else { return }
     let needs = ceil(text.boundingRect(with: NSSize(width: width - Self.moreRoom, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin]).height)
@@ -177,7 +178,7 @@ final class AgentRequestCard: NSView {
   private func describeNote(_ item: AgentRequestDesk.Item) {
     let words = noteWords(item)
     let more = !item.covered && command.overflows ? "Scroll to see all of it" : nil
-    let strong = isStrong(item), lines = noteHeight > 20 ? noteText(words, strong: strong) : nil
+    let strong = isStrong(item), lines = noteHeight > 20 ? Self.noteText(words, strong: strong) : nil
     note.isHidden = words.isEmpty && more == nil
     note.describe(words, more ?? "")
     note.setAccessibilityRole(.staticText)
@@ -228,7 +229,18 @@ final class AgentRequestCard: NSView {
     clock.frame = NSRect(x: w - 133, y: 23.5, width: 120, height: 16)
     placeDial()
     placeRule()
-    if let item { measureNote(item) }
+    if let item, let b = buttons, bounds.width > 320 { // not yet in its place before that
+      measureNote(item)
+      // Allow stands only where all that is said about the request can be read. The rule of Always gives way first.
+      if !noteFits, ruleHeight > 0 {
+        b.always.isHidden = true
+        placeRule()
+        measureNote(item)
+      }
+      if !noteFits, !b.allow.isHidden {
+        (b.allow.isHidden, b.always.isHidden, b.open.isHidden) = (true, true, false)
+      }
+    }
     let extra = noteHeight - 20
     command.frame = NSRect(x: 15, y: 59, width: w - 30, height: 139 - ruleHeight - extra)
     text.textContainer?.containerSize = NSSize(width: command.contentSize.width - 24, height: .greatestFiniteMagnitude)
