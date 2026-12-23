@@ -3,8 +3,9 @@ import Darwin
 
 /// Which agents run in Herdr, from the socket of its core (`hc`, protocol generation 1, `events.subscribe`).
 /// No timer and no thread: events wait in the socket until Orbit asks, on a wake it already has.
-/// Herdr's messages also carry titles, messages and arguments. Those are never decoded into a value or kept.
-actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
+/// Of the agent's own words it takes the newest few, cleaned, in memory only. Arguments and the terminal's title are
+/// never decoded into a value or kept.
+actor HerdrAdapter: AgentAdapter, AgentJumping {
   nonisolated let source = AgentSource.herdr
   private let socket, window: String
   private let projects: @Sendable () -> Bool
@@ -33,11 +34,14 @@ actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
     var state: AgentSession.State?
     var at: Date?
     var project: String?
+    var words = AgentSaid()
   }
   private struct Pane {
     var root, front: pid_t?
     var project: String?
-    var word, app: String?
+    var name: String?
+    var status: HerdrStatus?
+    var jobs: [(id: String, title: String?)] = [] // those that work, the newest last
     var since: Date?
     var finished: Date?
     var agent: Agent?
@@ -177,9 +181,10 @@ actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
       seq = number
       switch event {
       case .terminal(let terminal): _ = put(terminal, now)
-      case .status(let status, let since):
+      case .status(let status, let records, let since):
         change(address) {
-          ($0.word, $0.app) = (status?.state, status?.app)
+          $0.status = status
+          Self.take(records, on: &$0)
           if let since { $0.since = since }
         }
       case .front(let front): change(address) { set(front, on: &$0) }
@@ -196,11 +201,19 @@ actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
     if panes[address] == nil { panes[address] = Pane() }
     change(address) {
       $0.root = terminal.pid
-      ($0.word, $0.app, $0.since) = (terminal.status?.state, terminal.status?.app, terminal.since)
+      ($0.name, $0.status, $0.since) = (terminal.name, terminal.status, terminal.since)
+      Self.take(terminal.records, on: &$0)
       set(terminal.front, on: &$0)
       if terminal.live { $0.finished = nil } else { finish(&$0, terminal.finished, now) }
     }
     return true
+  }
+
+  /// Herdr keeps no order, so the job Orbit saw last is the newest.
+  private static func take(_ records: [String: HerdrStatus], on pane: inout Pane) {
+    let working = records.filter { $0.value.state == "working" }
+    let known = pane.jobs.map(\.id).filter { working[$0] != nil }
+    pane.jobs = (known + working.keys.filter { !known.contains($0) }.sorted()).map { ($0, working[$0]!.title ?? working[$0]!.msg) }
   }
 
   private func finish(_ pane: inout Pane, _ at: Date?, _ now: Date) {
@@ -229,7 +242,7 @@ actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
     for (address, pane) in panes {
       guard var agent = pane.agent, let state = agent.said?.state, state != .running else { continue }
       lost = now
-      agent.said = Said(state: .running, at: now, project: agent.said?.project)
+      agent.said = Said(state: .running, at: now, project: agent.said?.project, words: Self.place(agent))
       panes[address]?.agent = agent
       if alive(agent) { out.append(running(agent, now)) }
     }
@@ -237,8 +250,11 @@ actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
 
   private func alive(_ agent: Agent) -> Bool { processes.find(agent.process.pid)?.id == agent.process }
 
+  /// Where it is, without what it said there.
+  private static func place(_ agent: Agent) -> AgentSaid { AgentSaid(place: agent.said?.words.place, name: agent.said?.words.name) }
+
   private func running(_ agent: Agent, _ now: Date) -> AgentReport {
-    AgentReport(provider: agent.provider, process: agent.process, state: Fact(value: .running, source: source, at: now))
+    AgentReport(provider: agent.provider, process: agent.process, state: Fact(value: .running, source: source, at: now), said: Self.place(agent))
   }
 
   /// Settles which agent a pane holds and what there is to say about it. Ends go to `out`.
@@ -279,14 +295,18 @@ actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
     }
     var said = Said(project: inFront ? pane.project : showing ? agent.said?.project : nil)
     let birth = Date(timeIntervalSince1970: Double(agent.process.birth) / 1_000_000)
-    if ready, inFront, let state = HerdrMessage.state(pane.word, app: pane.app, provider: agent.provider),
+    if ready, inFront, let state = HerdrMessage.state(pane.status?.state, app: pane.status?.app, provider: agent.provider),
        pane.since.map({ $0 >= birth }) ?? true { // a word from before the process belongs to an earlier one
       said.state = state
+      said.words = AgentSaid(title: pane.status?.title, words: pane.status?.msg, ask: state == .waiting ? pane.status?.ask : nil,
+                             failed: pane.status?.state == "error", progress: state == .working ? pane.status?.progress : nil,
+                             jobs: pane.jobs.count, job: pane.jobs.last?.title, since: pane.since)
       said.at = min(max(pane.since ?? agent.said?.at ?? now, lost ?? .distantPast), now)
     } else if let state = agent.said?.state {
       said.state = .running
       said.at = state == .running ? agent.said?.at : now
     }
+    (said.words.place, said.words.name) = (address, pane.name)
     // A word that comes back, after Herdr was away or the agent was stopped, is newer than what was said meanwhile.
     if let last = agent.said, let before = last.at, let at = said.at, said.state != last.state, at <= before {
       said.at = before + 0.001
@@ -297,7 +317,7 @@ actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
     return AgentReport(provider: agent.provider, process: agent.process,
       state: said.state.map { Fact(value: $0, source: source, at: said.at ?? now, estimated: pane.since == nil) },
       started: Fact(value: birth, source: source, at: now),
-      project: said.project.map { Fact(value: $0, source: source, at: now, estimated: true) })
+      project: said.project.map { Fact(value: $0, source: source, at: now, estimated: true) }, said: said.words)
   }
 
   /// The agent in front of a pane: on the pane's own terminal device, so a reused process ID never passes.
@@ -336,7 +356,36 @@ struct HerdrProcesses: Sendable {
 // MARK: Messages
 
 /// Only the fields Orbit uses. Everything else in a message is skipped.
-struct HerdrStatus: Decodable { let state: String; let app: String? }
+/// Its texts are cleaned as they are read.
+struct HerdrStatus: Decodable {
+  let state: String
+  let app, title, msg: String?
+  let ask: AgentSaid.Ask?
+  let progress: Int?
+
+  private enum Key: CodingKey { case state, app, kind, progress, title, msg }
+  init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: Key.self)
+    state = try c.decode(String.self, forKey: .state)
+    func text(_ key: Key) -> String? { AgentSaid.clean(try? c.decodeIfPresent(String.self, forKey: key)) }
+    app = try c.decodeIfPresent(String.self, forKey: .app)
+    (title, msg) = (text(.title), text(.msg))
+    ask = (try? c.decodeIfPresent(String.self, forKey: .kind)).flatMap(AgentSaid.Ask.init)
+    progress = (try? c.decodeIfPresent(Int.self, forKey: .progress)).flatMap { (0...100).contains($0) ? $0 : nil }
+  }
+
+  /// Jobs by their ID. One that makes no sense is left out.
+  struct Records: Decodable {
+    let all: [String: HerdrStatus]
+    private struct Loose: Decodable {
+      let status: HerdrStatus?
+      init(from decoder: any Decoder) throws { status = try? HerdrStatus(from: decoder) }
+    }
+    init(from decoder: any Decoder) throws {
+      all = try decoder.singleValueContainer().decode([String: Loose].self).compactMapValues(\.status)
+    }
+  }
+}
 struct HerdrFront: Decodable { let pid: pid_t; let cwd: String? }
 
 struct HerdrTerminal: Decodable {
@@ -344,17 +393,21 @@ struct HerdrTerminal: Decodable {
   let live: Bool
   let pid: pid_t?
   let front: HerdrFront?
+  let name: String?
   let status: HerdrStatus?
+  let records: [String: HerdrStatus]
   let since, finished: Date?
 
-  private enum Key: String, CodingKey { case address, state, pid, foreground, status, status_ms, finished_ms }
+  private enum Key: String, CodingKey { case address, state, pid, foreground, name, status, records, status_ms, finished_ms }
   init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: Key.self)
     address = try c.decode(String.self, forKey: .address)
     live = try c.decode(String.self, forKey: .state) == "live"
     pid = try c.decodeIfPresent(pid_t.self, forKey: .pid)
     front = try c.decodeIfPresent(HerdrFront.self, forKey: .foreground)
+    name = AgentSaid.clean(try? c.decodeIfPresent(String.self, forKey: .name))
     status = try c.decodeIfPresent(HerdrStatus.self, forKey: .status)
+    records = (try? c.decodeIfPresent(HerdrStatus.Records.self, forKey: .records))?.all ?? [:]
     since = try c.decodeIfPresent(UInt64.self, forKey: .status_ms).map(HerdrMessage.date)
     finished = try c.decodeIfPresent(UInt64.self, forKey: .finished_ms).map(HerdrMessage.date)
   }
@@ -367,12 +420,12 @@ struct HerdrTerminal: Decodable {
 
 enum HerdrMessage: Decodable {
   enum Event {
-    case terminal(HerdrTerminal), status(HerdrStatus?, Date?), front(HerdrFront?), lost, finished(Date?)
+    case terminal(HerdrTerminal), status(HerdrStatus?, [String: HerdrStatus], Date?), front(HerdrFront?), lost, finished(Date?)
   }
   case snapshot(UInt64, [HerdrTerminal]), event(UInt64, String, Event), failed, other
 
   private enum Key: String, CodingKey {
-    case id, method, error, result, params, seq, terminals, type, terminal, data, status, status_ms, finished_ms
+    case id, method, error, result, params, seq, terminals, type, terminal, data, status, records, status_ms, finished_ms
   }
   /// One terminal that makes no sense is left out; the others stay.
   private struct Loose: Decodable {
@@ -408,6 +461,7 @@ enum HerdrMessage: Decodable {
       event = type == "finished"
         ? .finished(try data.decodeIfPresent(UInt64.self, forKey: .finished_ms).map(Self.date))
         : .status(try data.decodeIfPresent(HerdrStatus.self, forKey: .status),
+                  (try? data.decodeIfPresent(HerdrStatus.Records.self, forKey: .records))?.all ?? [:],
                   try data.decodeIfPresent(UInt64.self, forKey: .status_ms).map(Self.date))
     }
     self = .event(seq, try body.decode(String.self, forKey: .terminal), event)

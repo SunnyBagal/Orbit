@@ -2,7 +2,11 @@ import Darwin
 import Foundation
 
 /// Where a value came from. The agent itself is the session's `provider`.
-enum AgentSource: Sendable { case scan, herdr, t3code, claude }
+enum AgentSource: Sendable {
+  case scan, herdr, t3code, claude
+  /// The agent's own word, which knows when a session began. The others know only its process or its thread.
+  var isAgent: Bool { self == .claude }
+}
 
 /// A value with its source, its time and whether it's an estimate. No fact shows as "not available".
 struct Fact<Value: Equatable & Sendable>: Equatable, Sendable {
@@ -16,6 +20,27 @@ struct Fact<Value: Equatable & Sendable>: Equatable, Sendable {
 struct NativeKey: Hashable, Sendable {
   let provider: String
   let digest: String // SHA-256 of provider, profile folder and session ID
+}
+
+/// What a host passes on of the agent's own words. In memory only: never saved, never logged, and Privacy mode hides it.
+/// Whoever fills it has cleaned every text with `clean`.
+struct AgentSaid: Equatable, Sendable {
+  enum Ask: String, Sendable { case permission, question, auth }
+  var place: String? // the host's own short name for the place, such as t7
+  var name, title, words: String? // the place's name, the session's title, and what the agent says it does
+  var ask: Ask?
+  var failed = false
+  var progress: Int?
+  var jobs = 0 // background jobs that still work
+  var job: String? // the newest of them
+  var since: Date? // when its state last changed
+
+  /// One line of at most 120 characters with nothing hidden in it, or nil.
+  static func clean(_ text: String?) -> String? {
+    guard let text else { return nil }
+    let line = ClaudeInput.line(String(text.unicodeScalars.prefix(2_000))).trimmingCharacters(in: .whitespaces)
+    return line.isEmpty ? nil : line
+  }
 }
 
 /// One agent session, in memory only. Never make it Codable: it must not reach the saved record.
@@ -33,6 +58,12 @@ struct AgentSession: Identifiable, Equatable, Sendable {
   var turnStarted, ended: Fact<Date>?
   var project, model, version: Fact<String>?
   var children: Fact<Int>?
+  var said: AgentSaid?
+
+  /// When this session began, only if the agent itself said so. A process start is no such thing.
+  var began: Date? { started.source.isAgent && !started.estimated ? started.value : nil }
+  /// Its turn is over, but jobs it started still work.
+  var awaitsJobs: Bool { state.value == .yourTurn && (said?.jobs ?? 0) > 0 }
 }
 
 /// What one source says about one session. Nil means the source doesn't say.
@@ -47,6 +78,8 @@ struct AgentReport: Sendable {
   var started, turnStarted, ended: Fact<Date>?
   var project, model, version: Fact<String>?
   var children: Fact<Int>?
+  /// All its source passes on now, in place of what it passed on before. Nil leaves that as it was.
+  var said: AgentSaid?
   /// The source can't vouch for this session any more, which isn't an end. Its row goes until the source is back.
   var withdrawn = false
 }
@@ -98,7 +131,7 @@ extension AgentSession {
     case .running: "Running"
     case .working: "Working"
     case .waiting: "Needs you"
-    case .yourTurn: "Your turn"
+    case .yourTurn: awaitsJobs ? "Waiting" : "Your turn"
     case .ended: "Ended"
     }
     let guess = state.estimated && ended == nil && state.value != .running
