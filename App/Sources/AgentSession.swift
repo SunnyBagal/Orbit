@@ -58,7 +58,13 @@ struct AgentSession: Identifiable, Equatable, Sendable {
   var turnStarted, ended: Fact<Date>?
   var project, model, version: Fact<String>?
   var children: Fact<Int>?
-  var said: AgentSaid?
+  var said: AgentSaid? {
+    get { if case .words(let said) = apart { said } else { nil } }
+    set { apart = newValue.map { .words($0) } }
+  }
+  /// The words stand apart from the record: most sessions have none, and lists of records are copied often.
+  indirect enum Apart: Equatable, Sendable { case words(AgentSaid) }
+  var apart: Apart?
 
   /// When this session began, only if the agent itself said so. A process start is no such thing.
   var began: Date? { started.source.isAgent && !started.estimated ? started.value : nil }
