@@ -131,9 +131,9 @@ final class OrbitWorkspace {
   func forget(_ ids: Set<String>) {
     queueEdit?.before.removeAll { ids.contains($0) }
     queueEdit?.after.removeAll { ids.contains($0) }
-    let lost = data.queue.count { ids.contains($0) }, pasting = pasteMode?.isOn == true
+    let lost = data.queue.filter(ids.contains), skipped = lost.isEmpty ? 0 : pasteMode?.losing(lost) ?? 0
     update { $0.forget(ids) }
-    if pasting, lost > 0 { pasteMode?.lostClips(lost) }
+    if skipped > 0 { pasteMode?.lostClips(skipped) }
   }
 
   /// Every queue edit made by hand can be taken back once.
