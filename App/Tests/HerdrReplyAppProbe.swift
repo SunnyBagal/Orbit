@@ -187,6 +187,32 @@ enum HerdrReplyAppProbe {
       let got = await w.reply(text)
       check("refused: a command, \(text.debugDescription)", got == .refused(.command) && w.core.sends.value.count == 1)
     }
+    // To Swift "!" and a mark on it are one other character. To Claude Code it's still a command.
+    for mark in ["\u{1F3FB}", "\u{301}", "\u{200D}", "\u{FE0F}", "\u{20E3}", "\u{338}", "\u{E0061}"] {
+      for text in ["!" + mark + "; touch x", "/" + mark + "clear", " \n!" + mark] {
+        let got = await w.reply(text)
+        check("refused: a command, \(text.unicodeScalars.map { String($0.value, radix: 16) })", got == .refused(.command) && w.core.sends.value.count == 1)
+      }
+    }
+    for mark in ["\u{FEFF}", "\u{200B}", "\u{2060}", "\u{AD}", "\u{FE0F}", "\u{A0}", "\u{3000}", "\u{2800}"] {
+      for text in [mark + "/clear", mark + "! touch x", " " + mark + "hello"] {
+        let got = await w.reply(text)
+        check("refused: a sign first that can't be seen, \(text.unicodeScalars.map { String($0.value, radix: 16) })", got == .refused(.text) && w.core.sends.value.count == 1)
+      }
+    }
+    // Alone they end the session.
+    for word in ["exit", "quit", ":q", ":q!", ":wq", ":wq!"] {
+      for text in [word, " " + word + " ", "\n" + word + "\r\n", word + "\u{200B}"] {
+        let got = await w.reply(text)
+        check("refused: a word that ends it, \(text.debugDescription)", got == .refused(.command) && w.core.sends.value.count == 1)
+      }
+    }
+    // A stroke at the end makes the Return a new line, so the text would stay unsent.
+    for text in ["hi \\", "hi \\\u{200B}"] {
+      let got = await w.reply(text)
+      check("refused: a stroke at the end, \(text.debugDescription)", got == .refused(.text) && w.core.sends.value.count == 1)
+    }
+    for text in ["Exit", "exit now", "hi \\ ", "hi \\\n", "how do I quit?", "a\\b", "hello\nexit", "ok!", "a /b", "é!", "👍🏽 go", "1️⃣ first", "«oui»", "नहीं"] { check("may go: \(text)", AgentReply.refusal(text, for: w.session) == nil) }
     for agent in ["Codex", "Gemini", "claude", ""] {
       let row = AgentSession(id: UUID(), provider: agent, process: w.session.process, state: w.session.state, started: w.session.started)
       check("refused: a reply to \(agent.debugDescription)", await w.adapter.reply("go on", to: row) == .refused(.agent) && w.core.sends.value.count == 1)
