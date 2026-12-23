@@ -103,7 +103,7 @@ struct StudyLibraryAppProbe {
     let notch = app.workspaceNotch
     let expected: [(WorkspaceNotch.Destination, String, CGFloat, CGFloat)] = [
       (.home, "home", 1080, 227), (.tool(.calendar), "date", 668, 326), (.tool(.shelves), "shelf", 696, 382),
-      (.tool(.agents), "agents", 510, 241), (.tool(.activity), "watch", 450, 335)]
+      (.tool(.agents), "agents", 760, 405), (.tool(.activity), "watch", 450, 335)]
     for (page, name, width, height) in expected {
       let g = notch.showDestination(page, in: source, store: store)
       if let calendar = (notch.page as? NotchCalendarPage)?.calendar {
