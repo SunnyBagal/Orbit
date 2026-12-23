@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Security
 
 /// Claude Code's own word on its sessions, from the hooks the person connected (ClaudeConnect).
 /// Notes wait in a socket that Orbit empties on the clipboard check it makes anyway. Only a request wakes it.
@@ -493,13 +494,19 @@ actor ClaudeAdapter: AgentNewsAdapter {
   /// Session IDs are unique on their own, so the folder isn't part of it.
   static func key(_ session: String) -> NativeKey { NativeKey(provider: name, digest: SHA256.hash(data: Data((name + "\n" + session).utf8)).map { String(format: "%02x", $0) }.joined()) }
 
-  /// From where the program is installed: …/claude/versions/2.1.355. Nil for any other kind of install.
-  @Sendable static func version(_ pid: pid_t) -> String? {
-    var room = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-    guard proc_pidpath(pid, &room, UInt32(room.count)) > 0 else { return nil }
-    let parts = String(decoding: room.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self).split(separator: "/")
-    guard parts.count >= 3, parts[parts.count - 3] == "claude", parts[parts.count - 2] == "versions" else { return nil }
-    return String(parts.last!)
+  /// The version of the running program, from the part its maker signed. The name of its folder proves nothing.
+  /// Nil for any other program, and for Claude Code from npm, which runs in Node.
+  @Sendable static func version(_ pid: pid_t) -> String? { version(pid, by: ChatChannel.requirement("com.anthropic.claude-code", team: "Q6L2SF6YDW")) }
+
+  static func version(_ pid: pid_t, by rule: String) -> String? {
+    var file: SecStaticCode?, found: CFDictionary?
+    // The second check covers the Info.plist that has the number, and leaves out the 80 MB of code that the first one saw run.
+    guard let code = ChatChannel.program(pid), ChatChannel.matches(code, rule),
+          SecCodeCopyStaticCode(code, [], &file) == errSecSuccess, let file,
+          SecStaticCodeCheckValidity(file, SecCSFlags(rawValue: kSecCSDoNotValidateExecutable | kSecCSDoNotValidateResources), nil) == errSecSuccess,
+          SecCodeCopySigningInformation(file, SecCSFlags(rawValue: kSecCSSigningInformation), &found) == errSecSuccess,
+          let info = (found as? [String: Any])?[kSecCodeInfoPList as String] as? [String: Any] else { return nil }
+    return info["CFBundleShortVersionString"] as? String
   }
 }
 
