@@ -119,6 +119,8 @@ protocol AgentJumping: Sendable {
 enum AgentReply: Equatable, Sendable {
   enum Refusal: Sendable {
     case text // empty, too long, or not plain text
+    case agent // only Claude Code can have one
+    case command // it starts with / or !, which Claude Code would run and not read
     case busy // another reply is still on its way
     case gone // that session isn't there any more
     case asks // it shows a permission question or another one
@@ -143,9 +145,19 @@ enum AgentReply: Equatable, Sendable {
           }) else { return nil }
     return text
   }
+
+  /// Why this text can't go to that session, whatever the session does now. Nil when it can.
+  static func refusal(_ text: String, for session: AgentSession) -> Refusal? {
+    guard session.provider == ClaudeAdapter.name else { return .agent }
+    guard let text = Self.text(text) else { return .text }
+    return text.first { !$0.isWhitespace }.map { "/!".contains($0) } == true ? .command : nil
+  }
 }
 
 /// An adapter that can hand a session its next message.
+///
+/// Only Claude Code sessions have replies. Its prompt keeps a text that comes at the wrong moment as text. In the other
+/// agents nobody has tried what a text does to a question that opens just then: Enter could say yes to it.
 protocol AgentReplying: Sendable {
   /// Sends `text` once, for one press of the person's own. Never kept, repeated or sent later.
   func reply(_ text: String, to session: AgentSession) async -> AgentReply

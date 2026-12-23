@@ -497,6 +497,7 @@ extension HerdrAdapter: AgentReplying {
   /// such condition for `done`: an agent that went back to work since the look gets the text as its next message.
   /// Herdr doesn't check again before the Return that follows its paste 0.2 seconds later: a question that opens in between gets that Return.
   func reply(_ text: String, to session: AgentSession) async -> AgentReply {
+    if let no = AgentReply.refusal(text, for: session) { return .refused(no) }
     guard let text = AgentReply.text(text) else { return .refused(.text) }
     guard !closed else { return .refused(.silent) }
     guard !replying else { return .refused(.busy) }
