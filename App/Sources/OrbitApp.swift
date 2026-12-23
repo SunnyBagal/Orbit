@@ -1056,6 +1056,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private func deliverNext(paste: Bool) {
     let hub = OrbitWorkspace.shared
     guard !isTerminating, !delivering, let first = hub.data.queue.first, let store else { NSSound.beep(); return }
+    // That clip is still first in the queue, and would be given out twice.
+    guard hub.pasteMode?.isHandingOver != true else {
+      NSSound.beep()
+      hub.pasteMode?.tell?(PasteNotice(title: "Not yet. Try again.", detail: "The app is still taking the last clip."))
+      return
+    }
     delivering = true
     let mode: WriteMode = paste ? defaultPasteMode : .copyOnly
     if paste, NSApp.isActive, libraryWindow.activeWindow?.isKeyWindow == true {
