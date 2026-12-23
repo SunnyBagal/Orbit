@@ -44,6 +44,7 @@ actor CodexAdapter: AgentNewsAdapter {
     var calls: [Int: (call: Call, at: Date)] = [:]
     var next = 1
     var joined: Set<String> = []
+    var refused: [String: (times: Int, until: Date)] = [:] // sessions the server didn't let Orbit join
     var isReady = false
     init(_ pipe: CodexPipe) { self.pipe = pipe }
     /// Replies that come at once. The limits can take the server a trip to its own maker.
@@ -242,8 +243,11 @@ actor CodexAdapter: AgentNewsAdapter {
   private func fail(_ i: Int) {
     homes[i].failures += 1
     homes[i].status = .unreachable
-    hangUp(i, retry: clock() + min(60, 5 * pow(2, Double(min(homes[i].failures, 5) - 1))))
+    hangUp(i, retry: clock() + Self.pause(homes[i].failures))
   }
+
+  /// Before the next try, in seconds: longer each time, and never more than a minute.
+  private static func pause(_ failures: Int) -> Double { min(60, 5 * pow(2, Double(min(failures, 5) - 1))) }
 
   /// Waits a moment for replies that are on their way, so a join or a new connection doesn't take several checks.
   private func settle(_ i: Int) {
@@ -306,11 +310,13 @@ actor CodexAdapter: AgentNewsAdapter {
   /// Joins what works, leaves what rests, and reads what's new.
   private func follow(_ i: Int) {
     guard let facts = homes[i].facts, facts.isReady else { return }
+    let now = clock()
     let reading = facts.calls.values.count { if case .read = $0.call { true } else { false } }
     for id in homes[i].unread.prefix(max(0, 50 - reading)) { send(facts, .read(id), "thread/read", #"{"threadId":\#(CodexMessage.json(id))}"#) }
     homes[i].unread.removeFirst(min(homes[i].unread.count, max(0, 50 - reading)))
     for link in [facts, homes[i].requests].compactMap({ $0 }) where link.isReady {
       for (id, row) in homes[i].threads where row.isActive && !link.joined.contains(id) {
+        if let until = link.refused[id]?.until, now < until, until <= now + 60 { continue }
         link.joined.insert(id)
         send(link, .join(id), "thread/resume", #"{"threadId":\#(CodexMessage.json(id)),"excludeTurns":true}"#)
       }
@@ -365,6 +371,10 @@ actor CodexAdapter: AgentNewsAdapter {
       homes[i].unread = Array(loaded.prefix(Self.threadLimit))
     case .limits: if !message.failed { learn(i, limits: message) }
     case .read(let id), .join(let id):
+      if case .join = call {
+        let times = (link.refused[id]?.times ?? 0) + 1
+        link.refused[id] = message.failed ? (times, clock() + Self.pause(times)) : nil
+      }
       if message.failed { link.joined.remove(id) }
       if link === homes[i].facts, let thread = message.thread, thread.id == id { learn(i, thread) }
     case .leave: break
@@ -485,7 +495,7 @@ actor CodexAdapter: AgentNewsAdapter {
   /// The server let go of the session: nobody has it open any more.
   private func end(_ i: Int, _ id: String, guess: Bool = false) {
     guard let row = homes[i].threads.removeValue(forKey: id) else { return }
-    for link in [homes[i].facts, homes[i].requests] { link?.joined.remove(id) }
+    for link in [homes[i].facts, homes[i].requests] { link?.joined.remove(id); link?.refused[id] = nil }
     drop { $0.home == i && $0.thread == id }
     let now = max(clock(), row.at + 0.001), end = Fact(value: now, source: source, at: now, estimated: guess)
     if over.count >= 400, let oldest = over.min(by: { $0.value < $1.value })?.key { over[oldest] = nil }

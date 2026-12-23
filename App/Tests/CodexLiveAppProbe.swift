@@ -736,8 +736,19 @@ enum CodexLiveAppProbe {
 
     let late = waiting("e8") { $0.shuts.value = true }
     check(late.server.callers.value.allSatisfy(\.joined.value.isEmpty), "a server that lets nobody in")
+    // It isn't asked again and again: after 5 seconds, then 10, 20 and 40, then once a minute.
+    func tries() -> Int { settle(0.02); return late.server.callers.value.map { $0.heard.value.count { $0 == "thread/resume" } }.max() ?? 0 }
+    for _ in 0..<20 { late.look() }
+    check(tries() == 1, "a refused session waits: asked \(tries()) times in 20 checks")
+    var times: [Int] = []
+    for second in 1...200 { // the real time that goes by meanwhile comes on top, so a wait can look a little shorter
+      let before = tries()
+      late.ahead.value = Double(second); late.look()
+      if tries() > before { times.append(second) }
+    }
+    check(zip(zip([0] + times, times).map { $1 - $0 }, [5, 10, 20, 40, 60, 60]).allSatisfy { $0 <= $1 + 1 && $0 >= $1 * 4 / 5 } && times.count == 6, "longer each time: after \(times) seconds")
     late.server.shuts.value = false
-    for _ in 0..<2 { late.look() }
+    for step in [230.0, 262] { late.ahead.value = step; late.look() }
     check(late.server.callers.value.filter { $0.joined.value == ["one"] }.count == 2, "is asked again")
     late.close()
   }
