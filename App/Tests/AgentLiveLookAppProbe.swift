@@ -204,6 +204,13 @@ enum AgentLiveLookAppProbe {
                  always: answers.contains(.always) ? "Bash(npm run build:*), in every project that uses this Claude Code folder" : nil)
   }
 
+  /// Without a word beside its command.
+  static func bare(_ request: AgentRequest) -> AgentRequest {
+    var request = request
+    (request.place, request.note) = (nil, nil)
+    return request
+  }
+
   static func press(_ button: NSButton?) {
     guard let button, button.isEnabled, !button.isHidden else { return check(false, "a button to press: \(button?.title ?? "none")") }
     _ = button.sendAction(button.action, to: button.target)
@@ -313,6 +320,25 @@ enum AgentLiveLookAppProbe {
       check(card.subviews.filter { !$0.isHidden && $0 is AgentUsageCanvas && $0.frame.height < 100 }.allSatisfy { $0.frame.minY >= card.command.frame.maxY - 1 && $0.frame.maxY <= card.bounds.height - 40 }, "between the command and the buttons: \(i)")
       try save(card, "card-only-open-\(i)")
     }
+    // The first time it shows, before it has its size.
+    let early = AgentRequestCard(hub: hub)
+    early.show(hub.desk.item(hub).map { .init(request: request(hub), phase: .asks, count: $0.count, covered: false) })
+    early.frame = card.frame
+    early.layoutSubtreeIfNeeded()
+    check(early.noteFits && early.buttons?.allow.isHidden == false, "Allow is there though it was made without a size")
+    // One that doesn't fit even so: nothing can be allowed beside words that can't be read. The rule of Always goes first.
+    for (n, fits) in [(1, true), (12, false)] {
+      var one = request(hub, "rm -r build")
+      one.note = "Runs in " + String(repeating: "a-long-folder-name/", count: n * 4) + "site, outside the project."
+      live.requests = [one]
+      full.tick()
+      full.layoutSubtreeIfNeeded()
+      card.needsLayout = true
+      card.layoutSubtreeIfNeeded()
+      let b = card.buttons
+      check(card.noteFits == fits && b?.allow.isHidden == !fits && b?.open.isHidden == fits && b?.deny.isHidden == false && (fits || b?.always.isHidden == true), "a note of \(one.note!.count) signs: Allow only when all of it shows")
+      try save(card, "card-note-\(n)")
+    }
     let tricky = "echo a\u{202E}b\u{200B}c\u{7}"
     live.requests = [request(hub, tricky)]
     full.tick()
@@ -348,7 +374,7 @@ enum AgentLiveLookAppProbe {
     rest.configure([notch])
     let banner = rest.banner
     check(rest.current != nil && banner.panels.isEmpty, "badges at rest, no banner")
-    live.requests = [request(hub)]
+    live.requests = [bare(request(hub))]
     rest.refresh()
     guard let panel = banner.panels.first, let face = banner.faces.first else { return check(false, "a banner") }
     check(rest.current == nil, "the badges give way")
@@ -371,7 +397,7 @@ enum AgentLiveLookAppProbe {
     var viewed = 0
     banner.view = { _ in viewed += 1 }
     for (name, body) in [("long", String(repeating: "npm run build && ", count: 9)), ("lines", "npm ci\nrm notes.txt"), ("hidden", "echo a\u{202E}b")] {
-      live.requests = [request(hub, body)]
+      live.requests = [bare(request(hub, body))]
       rest.refresh()
       let face = banner.faces.first
       check(face?.view != nil && face?.buttons?.allow.isHidden == true && face?.buttons?.deny.isHidden == false, "\(name): View in place of Allow")
@@ -380,6 +406,30 @@ enum AgentLiveLookAppProbe {
       if let view = face?.view { view.run?() }
     }
     check(viewed == 3, "View opens the page")
+
+    // Whatever the card says beside the command has to be read before Allow, however short it is.
+    for (name, place, note) in [("place", "Runs in old/site.", "Runs in old/site."), ("link", "Really changes secrets/keys.txt.", "Really changes secrets/keys.txt."),
+                                ("words", nil, "Claude says “Clean up”"), ("both", "Runs in old/site.", "Runs in old/site. Claude says “Clean up”"),
+                                ("place alone", "Runs in old/site.", nil)] as [(String, String?, String?)] {
+      // It takes the place of one that could be allowed here, first another request and then the same one.
+      for same in [false, true] {
+        let plain = bare(request(hub, "rm -r build"))
+        live.requests = [plain]
+        rest.refresh()
+        let old = banner.faces.first?.buttons
+        check(old?.allow.isHidden == false && banner.faces.first?.view == nil, "\(name): without a note, Allow")
+        var noted = same ? plain : bare(request(hub, "rm -r build"))
+        (noted.place, noted.note) = (place, note)
+        live.requests = [noted]
+        rest.refresh()
+        clock = clock.addingTimeInterval(1)
+        let face = banner.faces.first, seen = viewed, answered = live.answered.count
+        check(face?.view != nil && face?.buttons?.allow.isHidden == true && face?.buttons?.always.superview == nil && face?.buttons?.deny.isHidden == false, "\(name): a note, so View and Deny, no Allow")
+        face?.view?.run?()
+        check(viewed == seen + 1 && live.answered.count == answered, "\(name): View answers nothing")
+        if name == "place", let face { face.layoutSubtreeIfNeeded(); try save(face, "banner-note") }
+      }
+    }
 
     live.requests = [request(hub, ago: 20), request(hub, "ls", ago: 3, agent: "Codex")]
     rest.refresh()

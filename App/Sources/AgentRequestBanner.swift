@@ -117,7 +117,7 @@ final class AgentRequestBanner {
     /// Nearer the banner's lower edge than the camera above it.
     static let mid: CGFloat = 51.5
     private(set) var buttons: AgentRequestButtons?
-    /// In place of Allow while some of the request can't be read here.
+    /// In place of Allow while some of what the card says about the request can't be read here: a long command, or any note.
     private(set) var view: StudyButton?
     private let text = AgentUsageCanvas()
     private var trailing: [(StudyButton, CGFloat)] = []
@@ -143,12 +143,12 @@ final class AgentRequestBanner {
       let look = StudyButton("View", look: .notchHot, palette: .night, run: run)
       look.fontSize = 12
       look.fontWeight = 550
-      look.toolTip = "Show the whole request"
-      look.setAccessibilityHelp("Show the whole request")
+      look.toolTip = "Show the whole request, to allow it there"
+      look.setAccessibilityHelp("Show the whole request, to allow it there")
       made.allow.look = .notchHot
       // Two buttons at most, so the room for the words is known before they are measured.
       let room = bounds.width - 72.5 - 21 - 62 - 64 - 7 - 14
-      let whole = !item.covered && !line.contains(where: \.isNewline) && !line.contains("\t") && line == request.lineAsWritten
+      let whole = !item.covered && request.note == nil && request.place == nil && !line.contains(where: \.isNewline) && !line.contains("\t") && line == request.lineAsWritten
         && ceil((line as NSString).size(withAttributes: [.font: Self.font]).width) <= room
       let allows = !made.allow.isHidden
       made.allow.isHidden = !allows || !whole

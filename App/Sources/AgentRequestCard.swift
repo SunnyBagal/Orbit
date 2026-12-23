@@ -228,7 +228,18 @@ final class AgentRequestCard: NSView {
     clock.frame = NSRect(x: w - 133, y: 23.5, width: 120, height: 16)
     placeDial()
     placeRule()
-    if let item { measureNote(item) }
+    if let item, let b = buttons, bounds.width > 320 { // not yet in its place before that
+      measureNote(item)
+      // Allow stands only where all that is said about the request can be read. The rule of Always gives way first.
+      if !noteFits, ruleHeight > 0 {
+        b.always.isHidden = true
+        placeRule()
+        measureNote(item)
+      }
+      if !noteFits, !b.allow.isHidden {
+        (b.allow.isHidden, b.always.isHidden, b.open.isHidden) = (true, true, false)
+      }
+    }
     let extra = noteHeight - 20
     command.frame = NSRect(x: 15, y: 59, width: w - 30, height: 139 - ruleHeight - extra)
     text.textContainer?.containerSize = NSSize(width: command.contentSize.width - 24, height: .greatestFiniteMagnitude)
