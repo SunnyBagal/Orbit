@@ -93,7 +93,10 @@ final class PasteQueueMode {
   private var stagedID: String?
   private var offer: Offer?
   private var offers = 0
+  /// When a ⌘V last reached the queue, or was still waiting for its clip.
   private var lastKey: TimeInterval = 0
+  /// The mode went off because the last clip was pasted.
+  private var isPasted = false
   /// Counts the notes that say why the mode went off, for a ⌘V that was waiting then.
   private var endings = 0
   /// Until then the app may still have to read something else that Orbit pasted.
@@ -117,6 +120,7 @@ final class PasteQueueMode {
     guard environment.isTrusted() else { explainAccess?(); return }
     let tap = PasteQueueTap(onLost: { [weak self] in
       self?.turnOff(PasteNotice(title: "⌘V is normal again.", detail: "macOS stopped Orbit from seeing it."))
+      self?.closeTap()
     }, onMissed: { [weak self] in self?.missed($0) }, decide: { [weak self] turn in
       await self?.pressed(claim: turn.claim) ?? .normal
     })
@@ -128,6 +132,8 @@ final class PasteQueueMode {
       MainActor.assumeIsolated { if let self { self.tap?.use(self.environment.pasteKey()) } }
     }
     isOn = true
+    isPasted = false
+    lastKey = 0
     prepare()
     hub.openedSection(.tool(.queue)) // hovering the notch shows the queue, with its switch
     hub.pasteModeChanged()
@@ -136,7 +142,7 @@ final class PasteQueueMode {
   func turnOff(_ notice: PasteNotice? = nil) {
     guard isOn else { return }
     end()
-    closeTap()
+    closeTapAfterRepeats()
     if let notice {
       endings += 1
       tell?(notice)
@@ -171,18 +177,30 @@ final class PasteQueueMode {
     layoutObserver = nil
   }
 
-  /// The last clip is pasted. A key still held would now paste it again and again, so the tap
-  /// stays until no repeat can come, and takes only repeats.
+  /// The last clip is pasted.
   private func finish() {
     end()
-    closing = Task { [weak self] in
-      while let self, !Task.isCancelled {
-        let wait = min(environment.repeatDelay(), 2) + 0.15 - (environment.now() - max(lastKey, tap?.lastDrop ?? 0))
-        guard wait > 0 else { closeTap(); return }
-        await environment.sleep(wait)
+    isPasted = true
+    closeTapAfterRepeats()
+    hub.pasteModeChanged()
+  }
+
+  /// A key still held would now paste what is on the clipboard again and again, so the tap stays
+  /// until no repeat can come, and takes only repeats. Without a recent ⌘V it closes at once.
+  private func closeTapAfterRepeats() {
+    guard repeatsFor > 0 else { closeTap(); return }
+    // Holds on to the mode, which may be replaced meanwhile: the tap has to be closed.
+    closing = Task { [self] in
+      while !Task.isCancelled {
+        guard repeatsFor > 0 else { closeTap(); return }
+        await environment.sleep(repeatsFor)
       }
     }
-    hub.pasteModeChanged()
+  }
+
+  /// How long a key that is still held can take to repeat.
+  private var repeatsFor: TimeInterval {
+    min(environment.repeatDelay(), 2) + 0.15 - (environment.now() - max(lastKey, tap?.lastDrop ?? 0))
   }
 
   // MARK: The queue
@@ -277,11 +295,11 @@ final class PasteQueueMode {
     guard isOn, !environment.ownsKeyboard() else { return .normal }
     let start = environment.now(), told = endings
     var late = false
-    lastKey = start
     if environment.pasteboard.changeCount != offer?.changeCount { captureNow?() }
     prepare() // again, if a delete was undone, a setting changed or a read is still missing
     while isOn {
       let now = environment.now()
+      lastKey = now
       if let stagedID, stagedID == hub.data.queue.first {
         drop(stagedID)
         skipped("a deleted clip")
@@ -300,7 +318,7 @@ final class PasteQueueMode {
     // After the last clip ⌘V is normal again. Stopped for any other reason, this press was meant
     // for a clip that is gone, so it must not paste what was on the clipboard before.
     guard isOn else {
-      guard closing == nil else { return .normal }
+      guard !isPasted else { return .normal }
       if endings == told { notPasted("The queue stopped while ⌘V was waiting.") }
       return .take
     }
