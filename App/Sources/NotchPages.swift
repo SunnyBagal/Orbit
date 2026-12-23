@@ -461,61 +461,46 @@ enum NotchPaper {
   }
 }
 
-// MARK: - Agents and Watch
+// MARK: - Watch
 
 @MainActor
 final class NotchSessionsPage: NSView, NotchPage {
   private let hub = OrbitWorkspace.shared
-  private let agents: Bool
   var onOpenLibrary: (() -> Void)?
   var onReview: ((UUID) -> Void)?
   var onDashboard: (() -> Void)?
   var preferred: UUID?
   private var shape: [String] = []
   private var rows: [(view: NotchHit, id: UUID)] = []
-  private let hosts = AgentDashboardHosts()
   override var isFlipped: Bool { true }
 
-  init(agents: Bool) {
-    self.agents = agents
+  init() {
     super.init(frame: .zero)
     wantsLayer = true
-    hosts.changed = { [weak self] in self?.rows.forEach { $0.view.needsDisplay = true } }
   }
   required init?(coder: NSCoder) { nil }
 
-  /// The request or running work first, then the rest; as many as read at a glance.
+  /// The request or running work first, then the rest; three read at a glance.
   private var shown: [WatchSession] {
-    let all = hub.data.sessions.filter { !agents || $0.agent != nil }
     func rank(_ s: WatchSession) -> Int {
       if s.id == preferred, s.finished == nil { return -1 }
       if s.finished != nil { return 3 }
       return s.state == .attention ? 0 : AgentWords(s.id, hub: hub)?.rank == .yourTurn ? 2 : 1
     }
-    let sorted = all.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
-    if agents { return Array(sorted.prefix(4)) }
+    let sorted = hub.data.sessions.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
     let live = sorted.filter { $0.finished == nil }
     return Array((live.isEmpty ? Array(sorted.prefix(1)) : live).prefix(3))
   }
-  /// Background agents fill what the sessions leave of the four rows.
-  private var groups: [AgentSnapshot.Presence] { agents ? Array(hub.agentPresence.prefix(max(0, 4 - shown.count))) : [] }
-  /// A detected session needs a second line for its app and folder.
-  private func rowHeight(_ s: WatchSession) -> CGFloat { hub.detected[s.id] == nil ? 33 : 40 }
-
   func height(for width: CGFloat) -> CGFloat {
-    guard agents else {
-      let n = CGFloat(max(1, shown.count))
-      return 14 + 47 + n * 63 + (n - 1) * 14 + 25
-    }
-    let heights = shown.map(rowHeight) + groups.map { _ in 24 }
-    return 14 + 47 + (heights.isEmpty ? 33 : heights.reduce(0, +) + CGFloat(heights.count - 1) * 12) + 25
+    let n = CGFloat(max(1, shown.count))
+    return 14 + 47 + n * 63 + (n - 1) * 14 + 25
   }
 
   private func fingerprint() -> [String] {
     shown.map { s in
       let found = AgentRowText(s, hub: hub)
       return "\(s.id)/\(s.state)/\(s.signalUnavailable ?? false)/\(found?.title ?? "")/\(found?.source ?? "")/\(found?.open ?? "")/\(found?.line ?? "")/\(hub.word(s) ?? "")/\(hub.sourceTrouble(s.id) ?? "")"
-    } + groups.map(\.label)
+    }
   }
   func refresh() { rebuild() }
   func tick() {
@@ -536,104 +521,44 @@ final class NotchSessionsPage: NSView, NotchPage {
     rows = []
     subviews.forEach { $0.removeFromSuperview() }
     guard bounds.width > 0 else { return }
-    let w = bounds.width - 50, hub = self.hub, agents = self.agents
-    let waiting = hub.data.sessions.filter { $0.state == .attention && (!agents || $0.agent != nil) }.count
-    let live = hub.data.sessions.filter { $0.finished == nil && (!agents || $0.agent != nil) }.count
-    let room = agents ? 4 : 3
-    let title = NotchHit("Open \(agents ? "Agents" : "Live Activity") in the Library", paint: { rect, hot in
-      NotchInk.text(agents ? "Agents" : "Watch", 17, 600, hot ? .study(0x78BDFF) : .white, x: 0, mid: rect.midY, width: 200, kern: -0.45)
-      let note = agents && waiting > 0 ? (waiting == 1 ? "1 needs attention" : "\(waiting) need attention")
-        : live > room ? "\(live) running, \(room) shown" : live == 0 ? (agents ? "No sessions" : "Nothing running") : "\(live) running"
+    let w = bounds.width - 50, hub = self.hub
+    let live = hub.data.sessions.count { $0.finished == nil }, room = 3
+    let title = NotchHit("Open Live Activity in the Library", paint: { rect, hot in
+      NotchInk.text("Watch", 17, 600, hot ? .study(0x78BDFF) : .white, x: 0, mid: rect.midY, width: 200, kern: -0.45)
+      let note = live > room ? "\(live) running, \(room) shown" : live == 0 ? "Nothing running" : "\(live) running"
       NotchInk.text(note, 12, 400, NotchInk.quiet, x: rect.width - 200, mid: rect.midY, width: 200, align: .right)
     }) { [weak self] in self?.onOpenLibrary?() }
     title.frame = NSRect(x: 25, y: 14, width: w, height: 31)
-    // Watch lists three. When agents are among those it leaves out, this is the way to them.
-    let more = !agents && live > room && hub.data.sessions.contains { $0.finished == nil && $0.agent != nil }
-    if let onDashboard, more || agents && !(shown.isEmpty && groups.isEmpty) {
-      let button = StudyButton(agents ? "All sessions" : "All agents", glyph: .rows, look: .notch, palette: .night, run: onDashboard)
+    // When agents are among those that have no room here, this is the way to them.
+    if let onDashboard, live > room, hub.data.sessions.contains(where: { $0.finished == nil && $0.agent != nil }) {
+      let button = StudyButton("All agents", glyph: .rows, look: .notch, palette: .night, run: onDashboard)
       button.frame = NSRect(x: 25 + w - button.naturalWidth, y: 14, width: button.naturalWidth, height: 31)
       title.frame.size.width -= button.naturalWidth + 10
       addSubview(button)
     }
     addSubview(title)
-    let sessions = shown, groups = self.groups
-    guard !sessions.isEmpty || !groups.isEmpty else {
-      let text = AgentEmptyText(hub)
+    let sessions = shown
+    guard !sessions.isEmpty else {
       let face = NotchDrawing { rect in
-        if !agents { NotchInk.ring(nil, in: NSRect(x: 0, y: 0, width: 63, height: 63)) }
-        NotchInk.text(agents ? text.title : "Nothing running", 14, 600, .white, x: agents ? 0 : 73, mid: agents ? 7 : 22, width: 220)
-        if agents {
-          NotchInk.text(text.hint, 12, 400, NotchInk.quiet,
-                        x: 0, mid: 26, width: rect.width)
-        } else { NotchInk.text("Time an app or follow a build", 12, 400, NotchInk.quiet, x: 73, mid: 44, width: 220) }
+        NotchInk.ring(nil, in: NSRect(x: 0, y: 0, width: 63, height: 63))
+        NotchInk.text("Nothing running", 14, 600, .white, x: 73, mid: 22, width: 220)
+        NotchInk.text("Time an app or follow a build", 12, 400, NotchInk.quiet, x: 73, mid: 44, width: 220)
       }
       face.setAccessibilityElement(true)
       face.setAccessibilityRole(.staticText)
-      face.setAccessibilityLabel(agents ? text.title + ". " + text.hint : "Nothing running")
-      face.frame = NSRect(x: 25, y: 61, width: w, height: agents ? 33 : 63)
+      face.setAccessibilityLabel("Nothing running")
+      face.frame = NSRect(x: 25, y: 61, width: w, height: 63)
       addSubview(face)
-      if !agents {
-        let start = StudyButton("Start a timer", look: .notchHot, palette: .night) { [weak self] in self?.onOpenLibrary?() }
-        start.padding = 14
-        start.fontSize = 13
-        start.frame = NSRect(x: 25 + w - start.naturalWidth, y: face.frame.midY - 16, width: start.naturalWidth, height: 32)
-        addSubview(start)
-      }
+      let start = StudyButton("Start a timer", look: .notchHot, palette: .night) { [weak self] in self?.onOpenLibrary?() }
+      start.padding = 14
+      start.fontSize = 13
+      start.frame = NSRect(x: 25 + w - start.naturalWidth, y: face.frame.midY - 16, width: start.naturalWidth, height: 32)
+      addSubview(start)
       return
     }
-    var top: CGFloat = 61
     for (i, session) in sessions.enumerated() {
       let id = session.id
       func current() -> WatchSession { hub.data.sessions.first { $0.id == id } ?? session }
-      if agents, let found = AgentRowText(session, hub: hub) {
-        let bundle = session.bundle, provider = session.agent ?? "", hosts = self.hosts
-        hosts.request(bundle)
-        var width = w
-        if let title = found.open {
-          let open = StudyButton(title, look: .notch, palette: .night) { [weak self] in self?.onReview?(id) }
-          open.fontSize = 12
-          open.frame = NSRect(x: 25 + w - open.naturalWidth, y: top + 6, width: open.naturalWidth, height: 28)
-          width -= open.naturalWidth + 10
-          addSubview(open)
-        }
-        let ink = found.words.ink
-        let row = NotchHit(spoken(session), paint: { rect, hot in
-          if hot { NSColor.white.withAlphaComponent(0.09).setFill(); NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9).fill() }
-          AgentMark.draw(provider, in: NSRect(x: 0, y: rect.midY - 14.5, width: 29, height: 29))
-          let text = rect.width - 39 - 76
-          NotchInk.text(found.title, 14, 600, .white, x: 39, mid: 11, width: text)
-          hosts.draw(bundle, fallback: .tiles, in: NSRect(x: 39, y: 22, width: 14, height: 14))
-          NotchInk.text(found.line ?? found.source, 12, 400, NotchInk.quiet, x: 57, mid: 29, width: text - 18)
-          NotchInk.text(found.state, 12, 500, ink,
-                        x: rect.width - 74, mid: 11, width: 70, align: .right)
-          NotchInk.text(found.words.corner(at: Date()), 12, 400, NotchInk.quiet,
-                        x: rect.width - 74, mid: 29, width: 70, align: .right, tabular: true)
-        }) { [weak self] in self?.onOpenLibrary?() }
-        row.frame = NSRect(x: 25, y: top, width: width, height: rowHeight(session))
-        addSubview(row)
-        rows.append((row, id))
-        top += rowHeight(session) + 12
-        continue
-      }
-      if agents {
-        let asks = session.state == .attention
-        let row = NotchHit(spoken(session), paint: { rect, hot in
-          if hot { NSColor.white.withAlphaComponent(0.09).setFill(); NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9).fill() }
-          let s = current()
-          AgentMark.draw(s.agent ?? "", in: NSRect(x: 0, y: 2, width: 29, height: 29))
-          let used = NotchInk.text(s.agent ?? "Agent", 14, 600, .white, x: 39, mid: rect.midY, width: 160)
-          let status = asks ? "Review request" : s.trouble != nil ? s.shown : s.percent.map { "\($0)%" } ?? s.shown
-          NotchInk.text(status, 12, 400, asks ? NotchInk.orange : NotchInk.quiet, x: rect.width - 154, mid: rect.midY, width: 130, align: .right, tabular: true)
-          NotchInk.text(s.app, 14, 400, NotchInk.quiet, x: 49 + used, mid: rect.midY, width: rect.width - 49 - used - 160)
-          StudyIcon.right.draw(in: CGRect(x: rect.width - 14, y: rect.midY - 7, width: 14, height: 14), color: .white)
-        }) { [weak self] in if asks, hub.sourceTrouble(id) == nil { self?.onReview?(id) } else { self?.onOpenLibrary?() } }
-        row.setAccessibilityHelp(hub.sourceTrouble(id))
-        row.frame = NSRect(x: 25, y: top, width: w, height: rowHeight(session))
-        addSubview(row)
-        rows.append((row, id))
-        top += rowHeight(session) + 12
-        continue
-      }
       let y = 61 + CGFloat(i) * 77
       var right = 25 + w
       func add(_ button: StudyButton, _ width: CGFloat, _ height: CGFloat) {
@@ -679,18 +604,6 @@ final class NotchSessionsPage: NSView, NotchPage {
       face.setAccessibilityHelp(session.trouble)
       addSubview(face)
       rows.append((face, id))
-    }
-    for group in groups {
-      let line = NotchDrawing { rect in
-        AgentMark.draw(group.agent, in: NSRect(x: 5, y: rect.midY - 9.5, width: 19, height: 19))
-        NotchInk.text(group.label, 12, 400, NotchInk.quiet, x: 39, mid: rect.midY, width: rect.width - 39)
-      }
-      line.setAccessibilityElement(true)
-      line.setAccessibilityRole(.staticText)
-      line.setAccessibilityLabel(group.label)
-      line.frame = NSRect(x: 25, y: top, width: w, height: 24)
-      addSubview(line)
-      top += 36
     }
   }
 }

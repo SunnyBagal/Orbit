@@ -307,6 +307,48 @@ enum AgentPageAppProbe {
   // MARK: Order, movement and replies
 
   /// Those that need you, those at work, those whose turn is over. The chosen row stays chosen, and nothing moves off a window.
+  /// In a window, rows glide to their new places and new words fade in. With Reduce Motion they are just there.
+  static func glides() {
+    AgentConnectSheet.home = .init()
+    let still = AgentMotionView.reduceMotion
+    defer { AgentMotionView.reduceMotion = still }
+    for reduced in [false, true] {
+      AgentMotionView.reduceMotion = { reduced }
+      // Nobody asks here: a request would stand in front of the list, and what is hidden doesn't glide.
+      let calm = thirteen.filter { $0.state != .waiting }, last = calm.count - 1
+      let (hub, source, live) = world(calm), full = page(hub), list = full.sessions
+      let panel = OrbitPanel.shellWindow(frame: NSRect(x: -30000, y: -30000, width: 760, height: full.frame.height))
+      panel.contentView?.addSubview(full)
+      full.tick()
+      full.layoutSubtreeIfNeeded()
+      check(!list.isHidden, "the list is in sight")
+      func keys(_ name: String) -> Int { list.rows.values.count { $0.layer?.animation(forKey: name) != nil } }
+      list.rows.values.forEach { $0.layer?.removeAllAnimations() }
+      full.tick()
+      full.layoutSubtreeIfNeeded()
+      check(keys("place") == 0 && keys(kCATransition) == 0, "nothing new: nothing moves", (keys("place"), keys(kCATransition)))
+      guard let chosen = id(hub, "Timer"), let row = list.rows[chosen] else { return check(false, "a row to move") }
+      let before = row.frame.minY
+      var next = calm[last]
+      (next.state, next.msg, next.since) = (.working, "Counting seconds", 0)
+      let news = report(last, next)
+      Task { await source.say([news]) }
+      check(wait(hub) { hub.detected[chosen]?.state.value == .working }, "it goes to work")
+      full.tick()
+      full.layoutSubtreeIfNeeded()
+      check(row.frame.minY < before, "it belongs higher up", (before, row.frame.minY))
+      if reduced {
+        check(keys("place") == 0 && keys(kCATransition) == 0, "Reduce Motion: it is there at once", (keys("place"), keys(kCATransition)))
+      } else {
+        check(row.layer?.animation(forKey: "place") != nil && row.layer?.animation(forKey: kCATransition) != nil, "it glides there, and its new words fade in", row.layer?.animationKeys() as Any)
+        check(keys(kCATransition) == 1, "only the one with new words fades", keys(kCATransition))
+      }
+      full.removeFromSuperview()
+      hub.stopDiscovery()
+      _ = live
+    }
+  }
+
   static func order() {
     AgentConnectSheet.home = .init()
     let (hub, source, live) = world(thirteen), full = page(hub), list = full.sessions
@@ -443,6 +485,7 @@ enum AgentPageAppProbe {
     press("Connect Claude Code, ~/.claude-b")
     press("Connect Claude Code, ~/.claude-b")
     check(claude.writes == 1 && claude.chosen.count == 1, "Connect writes once")
+    check(full.sheet.more.isHidden, "no sign on a sheet that is whole")
     try save(full, "sheet-connected", scale: 2.592)
     press("Done")
     check(full.sheet.isHidden, "Done closes it")
@@ -472,7 +515,7 @@ enum AgentPageAppProbe {
 
   /// The Watch list: three rows with their own titles, and a way to the others.
   static func watch() throws {
-    let (hub, _, live) = world(thirteen), list = NotchSessionsPage(agents: false)
+    let (hub, _, live) = world(thirteen), list = NotchSessionsPage()
     var opened = 0
     list.onDashboard = { opened += 1 }
     list.frame = NSRect(x: 0, y: 0, width: 450, height: list.height(for: 450))
@@ -510,6 +553,7 @@ enum AgentPageAppProbe {
     try FileManager.default.createDirectory(at: home.appendingPathComponent(".claude-empty"), withIntermediateDirectories: true)
     try many()
     order()
+    glides()
     press()
     replies()
     try hint()

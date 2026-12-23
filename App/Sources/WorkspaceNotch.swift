@@ -262,7 +262,7 @@ final class WorkspaceNotch {
     showDestination(.tool(page), in: source, store: store)
   }
 
-  private func makePage(_ destination: Destination, store: ClipStore, dashboard: Bool) -> any NotchPage {
+  private func makePage(_ destination: Destination, store: ClipStore) -> any NotchPage {
     let hub = OrbitWorkspace.shared
     switch destination {
     case .home, .clipboard:
@@ -297,17 +297,17 @@ final class WorkspaceNotch {
       page.leave = { [weak self] in self?.close?() }
       page.releaseKeyboard = { [weak self] in self?.releaseKeyboard() }
       return page
-    case .tool(.agents) where dashboard || !AgentDashboard.compact(hub):
+    case .tool(.agents):
       let page = AgentDashboard(hub: hub)
       page.library = { [weak self] in self?.close?(); hub.open?(.agents) }
       page.settings = { [weak self] in self?.settings?() }
       page.review = { [weak self] id in self?.close?(); hub.returnToSource(id) }
       return page
     case .tool(let tool):
-      let page = NotchSessionsPage(agents: tool == .agents)
+      let page = NotchSessionsPage()
       page.onDashboard = { [weak self] in
         guard let self, let geometry, let store = self.store else { return }
-        let next = showDestination(.tool(.agents), in: geometry, store: store, dashboard: true)
+        let next = showDestination(.tool(.agents), in: geometry, store: store)
         resized?(next)
       }
       page.preferred = hub.data.featured?.id
@@ -330,12 +330,12 @@ final class WorkspaceNotch {
     (NSScreen.screens.first { $0.frame == geometry.screenFrame }?.safeAreaInsets.top ?? 0) > 0
   }
 
-  func showDestination(_ page: Destination, in source: NotchGeometry, store: ClipStore, dashboard: Bool = false) -> NotchGeometry {
+  func showDestination(_ page: Destination, in source: NotchGeometry, store: ClipStore) -> NotchGeometry {
     editing = false
     destination = page
     if case .tool(let tool) = page { active = tool } else { active = nil }
     self.store = store
-    let next = makePage(page, store: store, dashboard: dashboard), g = fitted(next, in: source)
+    let next = makePage(page, store: store), g = fitted(next, in: source)
     let before = shell.presented, animated = !OrbitMotion.reduceMotion, notch = hasNotch(g)
     let surface = self.surface ?? panel(g.panelsRect)
     self.surface = surface

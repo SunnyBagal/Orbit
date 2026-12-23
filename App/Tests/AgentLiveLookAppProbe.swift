@@ -227,7 +227,8 @@ enum AgentLiveLookAppProbe {
     check(!buttons.deny.isHidden && !buttons.always.isHidden && !buttons.allow.isHidden && buttons.show.isHidden && buttons.open.isHidden, "Deny, Always, Allow")
     check(buttons.always.toolTip == "Always allows: Bash(npm run build:*), in every project that uses this Claude Code folder" && buttons.always.accessibilityHelp() == buttons.always.toolTip, "Always shows its exact rule")
     for b in [buttons.deny, buttons.always, buttons.allow] { check(b.keyEquivalent.isEmpty, "\(b.title) has no shortcut") }
-    check(said.contains("Always allows: Bash(npm run build:*), in every project that uses this Claude Code folder"), "how far Always reaches is on the card, before a press")
+    check(descendants(card).contains { $0 is AgentUsageCanvas && !$0.isHiddenOrHasHiddenAncestor && $0.frame.height > 0
+      && $0.accessibilityLabel() == "Always allows: Bash(npm run build:*), in every project that uses this Claude Code folder" }, "how far Always reaches is on the card, before a press")
     try save(card, "A1-card", scale: 2.592)
     press(buttons.allow)
     clock = base.addingTimeInterval(0.4)
@@ -405,10 +406,10 @@ enum AgentLiveLookAppProbe {
     let list = SessionsPage(frame: NSRect(x: 0, y: 0, width: 960, height: 640))
     list.show(agents: true)
     list.layoutSubtreeIfNeeded()
-    let compact = NotchSessionsPage(agents: true)
-    compact.frame = NSRect(x: 0, y: 0, width: 510, height: 300)
-    compact.refresh()
-    check(leaks([full, list, compact]).isEmpty, "no title, folder, command or activity anywhere: \(leaks([full, list, compact]).count)")
+    let watch = NotchSessionsPage()
+    watch.frame = NSRect(x: 0, y: 0, width: 450, height: 300)
+    watch.refresh()
+    check(leaks([full, list, watch]).isEmpty, "no title, folder, command or activity anywhere: \(leaks([full, list, watch]).count)")
     let said = words(full)
     check(said.contains { $0.contains("Hidden") } && said.contains { $0.contains("Working...") } && said.contains { $0.contains("152K") || $0.contains("152000") }, "Hidden, Working..., and the numbers stay")
     press(full.sessions.folder)
@@ -474,6 +475,15 @@ enum AgentLiveLookAppProbe {
     var far = Calendar(identifier: .gregorian)
     far.timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
     check(AgentUsageChart([AgentUsageDay(day: far.startOfDay(for: now), provider: "Claude", tokens: 5)], now: now).first ?? 0 >= 28, "a day counted in another zone keeps its place")
+    // At noon and late in the evening, here and further east.
+    for hour in [12, 23] {
+      let then = today.addingTimeInterval(Double(hour) * 3600 + 1800)
+      for east in [0, 5, 9, 13] {
+        far.timeZone = TimeZone(secondsFromGMT: TimeZone.current.secondsFromGMT(for: then) + east * 3600)!
+        let one = AgentUsageChart([AgentUsageDay(day: far.startOfDay(for: then), provider: "Claude", tokens: 5)], now: then)
+        check(one.total(last: 2) == 5, "at \(hour):30, counted \(east) hours further east, it is on the chart: \(String(describing: one.first))")
+      }
+    }
     for style in AgentChartStyle.allCases {
       hub.agentChart = style
       for tab in [0, 2] {
