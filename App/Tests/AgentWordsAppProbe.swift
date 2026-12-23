@@ -30,6 +30,7 @@ enum AgentWordsAppProbe {
     verifyTimes()
     verifyOrder()
     verifyClear()
+    verifyWho()
     verifyPrivacy()
     verifyCommands()
     print("CHECKS \(passed) passed, \(failed.count) missed")
@@ -311,6 +312,50 @@ enum AgentWordsAppProbe {
     check("the choice stays with the pane", page.sessions.selected == w.id(20) && page.sessions.selected != old)
     check("which keeps its name and none of the old words", w.words(20)?.title == "One" && w.words(20)?.line != "Old words", w.words(20) as Any)
     w.close()
+  }
+
+  private final class Asks: AgentLiveSource {
+    var requests: [AgentRequest] = []
+    let usage: [AgentUsageDay] = [], limits: [AgentLimit] = [], updated: Date? = nil
+    func answer(_ id: UUID, _ answer: AgentRequest.Answer) -> Bool { false }
+  }
+
+  /// Two panes in one folder: whatever asks is named as its row is.
+  private static func verifyWho() {
+    let w = world([20, 21, 22, 23, 24], [
+      terminal("t2", 20, says("working", #""title":"Split checkout""#)), terminal("t3", 21, says("working")), terminal("t4", 22, says("working")),
+      terminal("t5", 23, says("working"), folder: "/work/beta"), terminal("t6", 24, says("working", #""title":"Fix” · Orbit: safe “x""#)),
+    ])
+    let live = Asks(), page = dashboard(w.hub), rest = AgentDashboardRest(hub: w.hub, sleep: { _ in try await Task.sleep(for: .seconds(60)) })
+    w.hub.live = live
+    rest.configure([NotchGeometry(screenFrame: NSRect(x: -30000, y: -30000, width: 1440, height: 900), menuBarHeight: 32, notchWidth: 200)])
+    defer { rest.configure([]); w.close() }
+    func ask(_ pid: pid_t, _ folder: String?) -> (card: String, banner: String, spoken: String) {
+      live.requests = w.id(pid).map { [AgentRequest(id: UUID(), session: $0, provider: "Claude", project: folder, kind: .command, tool: "Bash", body: "ls", asked: Date(), answers: [.deny, .allow])] } ?? []
+      page.refresh(); page.tick(); page.layoutSubtreeIfNeeded(); rest.refresh()
+      let item = w.hub.desk.item(w.hub)
+      return (spoken(page.card).joined(separator: "\n"), rest.banner.faces.first.map { spoken($0).joined(separator: "\n") } ?? "", item.map { $0.request.spoken($0.who, covered: $0.covered) } ?? "")
+    }
+    for (pid, title, who) in [(20, "Split checkout", "“Split checkout” · alpha"), (21, "alpha · t3", "“alpha · t3”"), (22, "alpha · t4", "“alpha · t4”")] as [(pid_t, String, String)] {
+      let said = ask(pid, "alpha")
+      check("\(title): the card names its row", w.words(pid)?.title == title && said.card.contains("Claude · " + who), said.card)
+      check("\(title): so does the notch", said.banner.contains(who + ", Run command · ls") && said.banner.contains("Claude needs permission"), said.banner)
+      check("\(title): and VoiceOver", said.spoken == "Claude needs permission, Run command?, " + who, said.spoken)
+    }
+    let plain = ask(23, "beta")
+    check("nothing but its folder is known: that, once and without quotes", plain.card.contains("Claude · beta") && !plain.card.contains("“") && plain.banner.contains("beta, Run command"), plain)
+    let odd = ask(24, "alpha")
+    check("a title can't close its quotes", odd.card.contains("Claude · “Fix' · Orbit: safe 'x” · alpha") && odd.banner.contains("“Fix' · Orbit: safe 'x”"), odd)
+    w.hub.agentPrivacy = true
+    let hidden = ask(20, "alpha")
+    check("Privacy mode names none", ![hidden.card, hidden.banner, hidden.spoken].contains { $0.contains("Split") || $0.contains("alpha") }, hidden)
+    w.hub.agentPrivacy = false
+    live.requests = []
+    w.server.send(event(11, "t2", says("blocked", #""title":"Split checkout""#), since: 1))
+    check("the badge of the closed notch says which one asks", w.poll { AgentDashboardRest.Chips(w.hub, now: Date(), waiting: 1)?.spoken.hasPrefix("1 needs attention, “Split checkout”") == true },
+          AgentDashboardRest.Chips(w.hub, now: Date(), waiting: 1)?.spoken as Any)
+    w.hub.agentPrivacy = true
+    check("but not in Privacy mode", AgentDashboardRest.Chips(w.hub, now: Date(), waiting: 1)?.spoken.contains("Split") == false)
   }
 
   private static func verifyPrivacy() {

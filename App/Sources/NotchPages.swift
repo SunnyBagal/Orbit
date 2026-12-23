@@ -18,9 +18,9 @@ enum NotchInk {
 
   @discardableResult
   static func text(_ value: String, _ size: CGFloat, _ weight: CGFloat, _ color: NSColor, x: CGFloat, mid: CGFloat, width: CGFloat,
-                   align: NSTextAlignment = .natural, kern: CGFloat = -0.16, tabular: Bool = false) -> CGFloat {
+                   align: NSTextAlignment = .natural, kern: CGFloat = -0.16, tabular: Bool = false, cut: NSLineBreakMode = .byTruncatingTail) -> CGFloat {
     let style = NSMutableParagraphStyle()
-    style.lineBreakMode = .byTruncatingTail
+    style.lineBreakMode = cut
     style.alignment = align
     let string = NSAttributedString(string: value, attributes: [
       .font: NSFont.study(size, weight, tabular: tabular), .foregroundColor: color, .kern: kern, .paragraphStyle: style])

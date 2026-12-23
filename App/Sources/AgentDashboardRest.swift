@@ -1,7 +1,8 @@
 import AppKit
 
 /// Only provider marks, counts, a timer someone started and the featured watch's current
-/// quota cross into the closed notch. No folder or task name reaches these windows.
+/// quota cross into the closed notch. A task or a folder is named only when its agent asks: by the banner in sight,
+/// by the badge for VoiceOver.
 @MainActor
 final class AgentDashboardRest {
   struct Chips: Equatable {
@@ -16,6 +17,8 @@ final class AgentDashboardRest {
     /// Watches that ask for a decision, and whether nothing runs beside them.
     let waiting: Int
     let alone: Bool
+    /// The one agent that asks, by the title of its row. Only spoken: the wing has no room for it.
+    let who: String?
     /// The icon beside the count while an agent works, not merely runs.
     let thinking: AgentThinking?
 
@@ -31,12 +34,14 @@ final class AgentDashboardRest {
       queue = hub.pasteMode?.remaining ?? 0
       guard let first = Self.first(hub.data), waiting > 0 || hub.data.featured?.state != .attention else {
         guard queue > 0 else { return nil }
-        (names, count, remaining, timer, reported, self.waiting, alone, onlyQueue) = ([], 0, nil, nil, false, 0, false, true)
+        (names, count, remaining, timer, reported, self.waiting, alone, who, thinking, onlyQueue) = ([], 0, nil, nil, false, 0, false, nil, nil, true)
         return
       }
       onlyQueue = false
       self.waiting = waiting
       alone = first.state == .attention
+      let asks = waiting == 1 ? hub.data.sessions.first { $0.state == .attention } : nil
+      who = asks.flatMap { s in AgentWords(s.id, hub: hub).flatMap { $0.title == s.agent ? nil : $0.title.quoted } }
       let running = hub.data.sessions.filter { $0.state == .running }.compactMap(\.agent)
       var seen: Set<String> = []
       names = Array(running.filter { seen.insert($0).inserted }.prefix(3))
@@ -64,7 +69,7 @@ final class AgentDashboardRest {
       let pasting = queue == 0 ? nil : "⌘V pastes the queue, \(queue) left"
       guard !onlyQueue else { return pasting ?? "" }
       let agents = count == 0 ? nil : "\(count) \(count == 1 ? "agent" : "agents") running, " + names.joined(separator: ", ")
-      let asking = waiting == 0 ? nil : waiting == 1 ? "1 needs attention" : "\(waiting) need attention"
+      let asking = waiting == 0 ? nil : waiting == 1 ? "1 needs attention" + (who.map { ", " + $0 } ?? "") : "\(waiting) need attention"
       return [pasting, asking, timer.map { "Watch " + $0 }, agents, remaining.map { "\($0)% remaining" }].compactMap { $0 }.joined(separator: ", ")
     }
 

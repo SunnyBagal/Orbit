@@ -239,7 +239,7 @@ enum AgentLiveLookAppProbe {
     full.layoutSubtreeIfNeeded()
     check(!card.isHidden && full.sessions.isHidden, "a request takes the page's whole body")
     var said = words(card)
-    check(said.contains("Run command?") && said.contains("Claude · storefront") && card.text.string == "npm run build", "the question, the place and the command")
+    check(said.contains("Run command?") && said.contains("Claude · \(AgentWords(live.requests[0].session, hub: hub)!.title.quoted) · storefront") && card.text.string == "npm run build", "the question, the place and the command")
     check(card.clock.stringValue == "4s" && said.contains { $0.contains("Build the shop for release") }, "its clock and description: \(card.clock.stringValue)")
     guard let buttons = card.buttons else { return check(false, "buttons") }
     check(!buttons.deny.isHidden && !buttons.always.isHidden && !buttons.allow.isHidden && buttons.show.isHidden && buttons.open.isHidden, "Deny, Always, Allow")
@@ -390,9 +390,10 @@ enum AgentLiveLookAppProbe {
     guard let panel = banner.panels.first, let face = banner.faces.first else { return check(false, "a banner") }
     check(rest.current == nil, "the badges give way")
     check(!panel.canBecomeKey && !panel.canBecomeMain && !panel.isKeyWindow && NSApp.keyWindow == nil && panel.styleMask.contains(.nonactivatingPanel), "it can't take the keyboard")
-    check(words(face).contains("Claude needs permission") && words(face).contains("Run command · npm run build"), "who and what")
+    check(words(face).contains("Claude needs permission") && words(face).contains { $0.hasSuffix(", Run command · npm run build") }, "who and what")
     check(face.view == nil && face.buttons?.allow.isHidden == false && face.buttons?.deny.isHidden == false, "Deny and Allow")
     face.layoutSubtreeIfNeeded()
+    check(words(face).contains { $0.contains(AgentWords(live.requests[0].session, hub: hub)!.title.quoted) } && ink(face, NSRect(x: 72.5, y: 17, width: 200, height: 14)) > 40, "which one, on a line above")
     try save(face, "A3-banner", scale: 2.592)
     press(face.buttons?.allow)
     check(live.answered.isEmpty, "nothing in the first half second")
