@@ -28,11 +28,11 @@ final class AgentCommandList: NSView {
     text.textContainer?.lineFragmentPadding = 0
     text.isVerticallyResizable = true
     let style = NSMutableParagraphStyle()
-    (style.minimumLineHeight, style.maximumLineHeight, style.lineBreakMode) = (Self.line, Self.line, .byCharWrapping)
+    (style.minimumLineHeight, style.maximumLineHeight, style.lineBreakMode) = (Self.line, Self.line, .byWordWrapping)
     text.defaultParagraphStyle = style
     text.typingAttributes = [.font: Self.font, .foregroundColor: NSColor.study(0xEDEDEF), .paragraphStyle: style]
     text.setAccessibilityLabel("Running command")
-    _ = text.layoutManager // the height comes from it, so it has to be there before the container is measured
+    text.layoutManager?.delegate = self // the height comes from it, so it has to be there before the container is measured
     command.documentView = text
     command.drawsBackground = false
     command.hasVerticalScroller = true
@@ -74,12 +74,15 @@ final class AgentCommandList: NSView {
     face.paint = { [weak self] rect in
       guard let self else { return }
       if runs {
-        let words = others > 0 ? "\(clock) · \(others + 1) run" : clock
+        var words = others > 0 ? "\(clock) · \(others + 1) run" : clock
+        // A command that goes on below its room says so, in the second line when there is one.
+        let below = unseen == 1 ? "1 more line" : "\(unseen) more lines"
+        if unseen > 0, seen < 2 { words += " · " + below }
         NotchInk.text(words, 10.5, 550, NotchInk.mint, x: rect.width - 110, mid: Self.line / 2 + 0.5, width: 110, align: .right, tabular: true)
+        if unseen > 0, seen > 1 { NotchInk.text(below, 10, 500, NotchInk.orange, x: rect.width - 84, mid: Self.line * 1.5, width: 84, align: .right) }
       }
-      for (i, c) in done.enumerated() {
+      for (i, c) in done.prefix(kept).enumerated() {
         let mid = foot + (CGFloat(i) + 0.5) * Self.line, fade = CGFloat([0.62, 0.5, 0.4][i])
-        guard mid + 6 <= rect.height + 1 else { break }
         let words = (c.failed ? "failed" : "ok") + "  " + time(c), width = Study.width(words, .study(10, 500, tabular: true)) + 2
         NotchInk.text(words, 10, 500, c.failed ? NotchInk.red.withAlphaComponent(0.85) : .white.withAlphaComponent(fade),
                       x: rect.width - width, mid: mid, width: width, align: .right, tabular: true)
@@ -92,8 +95,10 @@ final class AgentCommandList: NSView {
     }
   }
 
-  /// Where the finished ones start.
-  private var foot: CGFloat = 0
+  /// Where the finished ones start, and how many have room.
+  private var foot: CGFloat = 0, kept = 0
+  /// Lines of the running command in sight, and those below.
+  private(set) var seen = 0, unseen = 0
 
   override func layout() {
     super.layout()
@@ -102,16 +107,29 @@ final class AgentCommandList: NSView {
     // The container follows the text's own width.
     text.setFrameSize(NSSize(width: room, height: max(1, text.frame.height)))
     text.textContainer?.containerSize = NSSize(width: room, height: .greatestFiniteMagnitude)
-    var height: CGFloat = 0
+    let lines = max(1, Int((bounds.height + 0.5) / Self.line)), was = (foot, kept, seen, unseen)
     if running != nil, let container = text.textContainer, let manager = text.layoutManager {
       manager.ensureLayout(for: container)
-      height = ceil(manager.usedRect(for: container).height)
-      let shown = min(height, max(Self.line, bounds.height - CGFloat(finished.count) * Self.line))
-      command.frame = NSRect(x: 0, y: 0, width: room, height: shown)
-      text.frame = NSRect(x: 0, y: 0, width: room, height: max(height, shown))
-      height = shown
+      let height = ceil(manager.usedRect(for: container).height), wants = max(1, Int((height / Self.line).rounded()))
+      // The running one comes first. One that is longer than its room still leaves the last finished one in sight.
+      kept = min(finished.count, max(lines - wants, lines > 2 ? 1 : 0))
+      seen = min(wants, lines - kept)
+      unseen = wants - seen
+      command.frame = NSRect(x: 0, y: 0, width: room, height: CGFloat(seen) * Self.line)
+      text.frame = NSRect(x: 0, y: 0, width: room, height: max(height, command.frame.height))
+      foot = command.frame.height + (bounds.height - CGFloat(seen + kept) * Self.line > 4 ? 4 : 0)
+    } else {
+      (seen, unseen, foot) = (0, 0, top)
+      kept = min(finished.count, max(0, Int((bounds.height + 0.5 - top) / Self.line)))
     }
-    let next = running == nil ? top : height + (bounds.height - height > CGFloat(finished.count) * Self.line + 4 ? 4 : 0)
-    if foot != next { foot = next; face.needsDisplay = true }
+    if was != (foot, kept, seen, unseen) { face.needsDisplay = true }
+  }
+}
+
+extension AgentCommandList: @preconcurrency NSLayoutManagerDelegate {
+  /// A line ends at a space, not after a slash, so a path stays whole when it fits.
+  func layoutManager(_ layoutManager: NSLayoutManager, shouldBreakLineByWordBeforeCharacterAt index: Int) -> Bool {
+    guard index > 0, let string = layoutManager.textStorage?.mutableString, index <= string.length else { return true }
+    return UnicodeScalar(string.character(at: index - 1)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
   }
 }
