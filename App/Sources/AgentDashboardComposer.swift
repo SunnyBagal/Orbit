@@ -37,13 +37,16 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
   let destination: Destination
   private let hub: OrbitWorkspace
   let field = NSTextField()
-  let send = StudyButton("", glyph: .up, look: .notchCircle, palette: .night)
+  let send = StudyButton("", glyph: .send, look: .notchCircle, palette: .night)
   let open = StudyButton("Open app", look: .notchCircle, palette: .night)
+  /// Beside Open while the agent asks for permission and nobody connected it.
+  let turnOn = StudyButton("Turn on Allow", look: .notchHot, palette: .night)
   private let note = Study.label("", 11, 450, NotchInk.quiet)
   private let box = NSView()
   /// The field as it looks where Orbit has no way to send a reply, with the reason as its tooltip.
   let off = AgentUsageCanvas()
   var review: ((UUID) -> Void)?
+  var connect: ((String) -> Void)?
   private var busy = false
   private var queuedReply = false
   /// What became of the last press stays readable for a moment, also when the session has moved on.
@@ -81,28 +84,39 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     field.usesSingleLineMode = true
     field.font = .study(12, 450)
     field.textColor = .white
-    field.placeholderString = "Reply to \(s.agent ?? "agent")..."
-    field.setAccessibilityLabel(field.placeholderString ?? "Reply")
+    let place = "Reply to \(s.agent ?? "agent")..."
+    field.placeholderAttributedString = NSAttributedString(string: place, attributes: [.font: NSFont.study(12, 450), .foregroundColor: NSColor.study(0xAEAEB6)])
+    field.setAccessibilityLabel(place)
     field.delegate = self
     box.addSubview(field)
+    send.glyphSide = 11
     send.isEnabled = false
     send.toolTip = "Send reply"
     send.setAccessibilityLabel("Send reply")
     send.run = { [weak self] in self?.performContact(reply: true) }
     box.addSubview(send)
     open.isHidden = s.finished != nil || (destination.detected && destination.opens == nil)
-    // A pane is the session's own place.
-    open.title = destination.exact || destination.opens == "Open pane" ? "Open session" : destination.opens ?? "Open app"
+    open.title = destination.exact ? "Open session" : destination.opens ?? "Open app"
     open.lift = 0.18
     open.run = { [weak self] in self?.performContact(reply: false) }
     open.block(destination.trouble)
     open.fontSize = 12
     open.fontWeight = 550
     addSubview(open)
-    let trouble = destination.trouble, place = field.placeholderString ?? "Reply"
-    let reason = destination.trouble ?? (s.state == .attention ? "Answer the request first" : "Orbit can’t send a reply to this session")
+    let provider = s.agent ?? "", asks = s.state == .attention
+    turnOn.isHidden = !(asks && hub.agents.details[s.id] == nil && hub.detected[s.id]?.said?.ask == .permission && AgentConnectSheet.offers(provider))
+    turnOn.toolTip = "Shows what connecting \(provider) changes, before anything does"
+    turnOn.fontSize = 12
+    turnOn.fontWeight = 550
+    turnOn.run = { [weak self] in self?.connect?(provider) }
+    addSubview(turnOn)
+    let trouble = destination.trouble
+    // A field that waits says for what. Where it never works it stays as quiet as its place.
+    let later = trouble ?? (hub.repliesLater(s.id) ? "Reply when its turn is over" : nil)
+    let reason = later ?? "Orbit can’t send a reply to this session"
     // Only Claude Code can have a reply. The others get no field that never works, and the button takes its room.
-    off.isHidden = canReply || s.finished != nil || s.agent != ClaudeAdapter.name
+    // One that asks has none either: a text would go into its question.
+    off.isHidden = canReply || asks || s.finished != nil || s.agent != ClaudeAdapter.name
     off.toolTip = reason
     off.describe(place, "Unavailable. " + reason)
     off.setAccessibilityRole(.staticText)
@@ -111,10 +125,10 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
       let rim = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: rect.height / 2, yRadius: rect.height / 2)
       Self.rim.setStroke()
       rim.stroke()
-      NotchInk.text(trouble ?? place, 11.5, 500, .study(0x9A9AA2), x: 14, mid: rect.midY, width: rect.width - 48)
+      NotchInk.text(later ?? place, 11.5, 500, .study(0x8A8A92), x: 14, mid: rect.midY, width: rect.width - 48)
       let send = NSRect(x: rect.width - 26, y: rect.midY - 10.5, width: 21, height: 21)
-      UsageInk.box(send, .white.withAlphaComponent(0.12), 10.5)
-      Self.arrow(in: send, .study(0xB4B4BB))
+      UsageInk.box(send, .white.withAlphaComponent(0.06), 10.5)
+      Self.arrow(in: send, .study(0x6E6E76))
     }
     note.stringValue = s.finished != nil && !destination.detected ? s.shown : off.isHidden && box.isHidden ? destination.trouble ?? "" : ""
   }
@@ -141,6 +155,7 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     send.isEnabled = false
     send.run = nil
     open.run = nil
+    turnOn.run = nil
     removeFromSuperview()
   }
 
@@ -254,6 +269,12 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
   override func layout() {
     super.layout()
     let w = bounds.width, h = bounds.height, button = min(142, w * 0.36)
+    if !turnOn.isHidden {
+      // As on the card.
+      open.frame = NSRect(x: 0, y: 0, width: 129, height: h)
+      turnOn.frame = open.isHidden ? bounds : NSRect(x: w - 216, y: 0, width: 216, height: h)
+      return
+    }
     let room = open.isHidden ? w : w - button - 10, alone = off.isHidden && box.isHidden && note.stringValue.isEmpty
     open.frame = alone ? bounds : NSRect(x: w - button, y: 0, width: button, height: h)
     note.frame = NSRect(x: 4, y: 7, width: room - 4, height: 16)

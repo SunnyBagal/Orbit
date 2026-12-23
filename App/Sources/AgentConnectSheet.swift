@@ -32,12 +32,14 @@ final class AgentConnectSheet: NSView {
     default: false
     }
   }
-  /// The line on top of the page: while no folder is connected, until the person closes it.
+  /// The line in a session: while no folder is connected, until the person closes it.
   static var suggests: Bool { home.claude.map(\.chosen.isEmpty) == true && !home.defaults.bool(forKey: closed) }
   static func closeSuggestion() { home.defaults.set(true, forKey: closed) }
 
   private var connect: AgentConnect?
   private var showsCodex = false
+  /// Beside the buttons while some of the text is out of sight: nobody should agree to words they haven't seen.
+  let more = Study.label("Scroll to read all of it", 11, 500, NotchInk.orange)
   private let title = Study.label("", 14, 600, .white), scroll = NSScrollView(), body = StudyBox()
   private(set) var buttons: [StudyButton] = []
   private(set) var foot: [StudyButton] = []
@@ -60,6 +62,7 @@ final class AgentConnectSheet: NSView {
     scroll.documentView = body
     addSubview(title)
     addSubview(scroll)
+    addSubview(more)
     setAccessibilityElement(false)
   }
   required init?(coder: NSCoder) { nil }
@@ -91,7 +94,7 @@ final class AgentConnectSheet: NSView {
   }
 
   private func button(_ words: String, _ spoken: String, strong: Bool = false, _ run: @escaping () -> Void) -> StudyButton {
-    let b = StudyButton(words, look: strong ? .notchHot : .notch, palette: .night, run: run)
+    let b = StudyButton(words, look: strong ? .notchHot : .notchCircle, palette: .night, run: run)
     b.fontSize = 12
     b.setAccessibilityLabel(spoken)
     buttons.append(b)
@@ -195,6 +198,8 @@ final class AgentConnectSheet: NSView {
     if drawn != bounds.width { drawn = bounds.width; rebuild() }
     title.frame = NSRect(x: 15, y: 13, width: bounds.width - 30, height: 20)
     scroll.frame = NSRect(x: 16, y: 42, width: bounds.width - 32, height: max(0, bounds.height - 42 - 52))
+    more.isHidden = body.frame.height <= scroll.frame.height + 0.5
+    Study.place(more, x: 16, midY: bounds.height - 27, width: 160)
     var x = bounds.width - 15
     for b in foot.reversed() {
       let width = max(110, b.naturalWidth)
@@ -204,7 +209,7 @@ final class AgentConnectSheet: NSView {
   }
 }
 
-/// One line on top of the sessions while no folder is connected. Closed once, it stays away.
+/// One line in the middle of a Claude Code session while no folder is connected. Closed once, it stays away.
 @MainActor
 final class AgentConnectOffer: NSView {
   private let face = AgentUsageCanvas()
@@ -218,11 +223,11 @@ final class AgentConnectOffer: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     isHidden = true
-    let words = "Connect Claude Code to see its commands and to allow or deny from here."
+    let words = "Connect Claude Code to see its commands here"
     face.describe(words, "")
     face.setAccessibilityRole(.staticText)
     face.paint = { rect in
-      UsageInk.box(rect, UsageInk.card, 11)
+      UsageInk.box(rect, UsageInk.well, 11)
       NotchInk.text(words, 11.5, 500, .study(0xDADADF), x: 13, mid: rect.midY, width: rect.width - 140)
     }
     addSubview(face)
@@ -239,7 +244,7 @@ final class AgentConnectOffer: NSView {
   override func layout() {
     super.layout()
     face.frame = bounds
-    no.frame = NSRect(x: bounds.width - 29, y: 5, width: 22, height: 22)
-    yes.frame = NSRect(x: no.frame.minX - yes.naturalWidth - 6, y: 4, width: yes.naturalWidth, height: 24)
+    no.frame = NSRect(x: bounds.width - 30, y: 6, width: 22, height: 22)
+    yes.frame = NSRect(x: no.frame.minX - yes.naturalWidth - 6, y: 5, width: yes.naturalWidth, height: 24)
   }
 }
