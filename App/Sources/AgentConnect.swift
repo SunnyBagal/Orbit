@@ -9,9 +9,13 @@ protocol AgentConnection: AnyObject {
   var usualFolder: URL { get }
   /// The folders the person has connected.
   var connected: [URL] { get }
+  /// The same from memory: reads no file.
+  var chosen: [URL] { get }
   /// The exact change, to show first. Writes nothing.
   func proposal(_ folder: URL, connects: Bool) throws(AgentConnectTrouble) -> AgentConnectProposal
 }
+
+extension AgentConnection { var chosen: [URL] { connected } }
 
 struct AgentConnectTrouble: Error, Equatable { let words: String }
 
@@ -117,7 +121,7 @@ final class AgentConnect {
   }
 
   /// The change itself, all of it. The arrow and page keys scroll it.
-  private static func box(_ change: String, width: CGFloat) -> NSView {
+  static func box(_ change: String, width: CGFloat) -> NSView {
     let scroll = AgentRequestCard.Command(), view = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: 0))
     view.isEditable = false
     view.isSelectable = false
@@ -148,6 +152,7 @@ final class AgentConnect {
 extension ClaudeConnect: AgentConnection {
   var words: [String] { Self.explanation }
   var usualFolder: URL { Self.usual }
+  var chosen: [URL] { folders }
   /// What settings.json says wins over what Orbit remembers. An unreadable one stays listed, so Disconnect can say why.
   var connected: [URL] {
     let known = folders.filter { state($0) != .off }

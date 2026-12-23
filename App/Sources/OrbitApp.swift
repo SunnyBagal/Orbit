@@ -515,6 +515,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       T3CodeSetup.shared.isSwept = { OrbitWorkspace.shared.sweepsAgents }
       T3CodeSetup.shared.onWake = { OrbitWorkspace.shared.ask(only: .t3code) }
       AgentConnect.connection = ClaudeConnect.shared
+      AgentConnectSheet.home = .init(claude: ClaudeConnect.shared, codex: CodexConnect.shared)
       ClaudeConnect.shared.onChange = { OrbitWorkspace.shared.sourcesChanged() }
       ClaudeConnect.shared.onWake = { OrbitWorkspace.shared.ask(only: .claude) }
       CodexConnect.shared.onChange = { OrbitWorkspace.shared.sourcesChanged() }
@@ -983,6 +984,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     hub.desk.changed = requests
     workspaceNotch.rest.banner.view = { [weak self] in self?.route(.tool(.agents), from: $0) }
     workspaceNotch.rest.banner.open = { OrbitWorkspace.shared.returnToSource($0) }
+    workspaceNotch.rest.banner.connect = { [weak self] provider, geometry in
+      self?.route(.tool(.agents), from: geometry)
+      (self?.workspaceNotch.page as? AgentDashboard)?.connect(provider)
+    }
     hub.onChange = { [weak self] activity in
       guard let self else { return }
       if activity {

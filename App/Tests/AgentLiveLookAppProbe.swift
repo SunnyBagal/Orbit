@@ -142,9 +142,16 @@ enum AgentLiveLookAppProbe {
     live.updated = Calendar.current.date(bySettingHour: 9, minute: 41, second: 0, of: Date())
     let hub = world(four(), live: live), full = page(hub), list = full.sessions
     guard let first = hub.data.sessions.first(where: { hub.agents.details[$0.id]?.rate == 14 }), let row = list.rows[first.id] else { return check(false, "a row for Claude") }
+    _ = hub.agents.record(first.id, [
+      AgentCommand(id: "1", text: "git status --short", started: Date(timeIntervalSinceNow: -88), ended: Date(timeIntervalSinceNow: -87)),
+      AgentCommand(id: "2", text: "npm install", started: Date(timeIntervalSinceNow: -80), ended: Date(timeIntervalSinceNow: -51)),
+      AgentCommand(id: "3", text: "npm run lint", started: Date(timeIntervalSinceNow: -40), ended: Date(timeIntervalSinceNow: -31), failed: true),
+      AgentCommand(id: "4", text: "npm run typecheck", started: Date(timeIntervalSinceNow: -12)),
+    ])
     _ = row.sendAction(row.action, to: row.target)
     full.tick()
     let said = words(full)
+    check(said.contains("npm run typecheck") && said.contains { $0.contains("Failed after 9s: npm run lint") && $0.contains("OK after 29s: npm install") }, "the running command and the last ones, with state and time")
     for tab in ["Overview", "Sessions", "Usage", "Limits"] { check(said.contains(tab), "a tab for \(tab)") }
     check(full.tabs.selected == 1 && !full.tabs.isHiddenOrHasHiddenAncestor, "Sessions is the page that opens")
     check(said.contains { $0.hasSuffix("9:41") && $0.hasPrefix("Updated") }, "Updated 9:41")
@@ -194,7 +201,7 @@ enum AgentLiveLookAppProbe {
                       answers: Set<AgentRequest.Answer> = [.deny, .always, .allow], agent: String = "Claude") -> AgentRequest {
     AgentRequest(id: UUID(), session: hub.data.sessions.first { $0.agent == agent }!.id, provider: agent, project: "storefront", kind: kind,
                  tool: "Bash", body: body, note: "Build the shop for release", asked: base.addingTimeInterval(-ago), answers: answers,
-                 always: answers.contains(.always) ? "Bash(npm run build:*)" : nil)
+                 always: answers.contains(.always) ? "Bash(npm run build:*), in every project that uses this Claude Code folder" : nil)
   }
 
   static func press(_ button: NSButton?) {
@@ -218,8 +225,9 @@ enum AgentLiveLookAppProbe {
     check(card.clock.stringValue == "4s" && said.contains { $0.contains("Build the shop for release") }, "its clock and description: \(card.clock.stringValue)")
     guard let buttons = card.buttons else { return check(false, "buttons") }
     check(!buttons.deny.isHidden && !buttons.always.isHidden && !buttons.allow.isHidden && buttons.show.isHidden && buttons.open.isHidden, "Deny, Always, Allow")
-    check(buttons.always.toolTip == "Always allows: Bash(npm run build:*)" && buttons.always.accessibilityHelp() == buttons.always.toolTip, "Always shows its exact rule")
+    check(buttons.always.toolTip == "Always allows: Bash(npm run build:*), in every project that uses this Claude Code folder" && buttons.always.accessibilityHelp() == buttons.always.toolTip, "Always shows its exact rule")
     for b in [buttons.deny, buttons.always, buttons.allow] { check(b.keyEquivalent.isEmpty, "\(b.title) has no shortcut") }
+    check(said.contains("Always allows: Bash(npm run build:*), in every project that uses this Claude Code folder"), "how far Always reaches is on the card, before a press")
     try save(card, "A1-card", scale: 2.592)
     press(buttons.allow)
     clock = base.addingTimeInterval(0.4)

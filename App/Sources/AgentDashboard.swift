@@ -25,6 +25,7 @@ final class AgentDashboard: NSView, NotchPage {
   let empty = AgentUsageCanvas()
   let pages: AgentPages
   let card: AgentRequestCard
+  let sheet = AgentConnectSheet(), offer = AgentConnectOffer()
   /// The request the person put aside to see their sessions.
   private var aside: UUID?
   let sessions: AgentDashboardSessions
@@ -33,7 +34,7 @@ final class AgentDashboard: NSView, NotchPage {
   /// Few enough to read at a glance, with no report that needs the larger page.
   static func compact(_ hub: OrbitWorkspace) -> Bool {
     let watches = hub.data.sessions.filter { $0.agent != nil }
-    guard hub.live == nil else { return false }
+    guard hub.live == nil, AgentConnectSheet.home.claude == nil else { return false }
     return (1...4).contains(watches.count + hub.agentPresence.count) && watches.allSatisfy { hub.agents.details[$0.id] == nil }
   }
 
@@ -83,6 +84,12 @@ final class AgentDashboard: NSView, NotchPage {
     addSubview(content)
     content.addSubview(sessions)
     content.addSubview(empty)
+    for view in [card, sheet, offer] as [NSView] { content.addSubview(view) }
+    card.open = { [weak self] in self?.review?($0) }
+    card.connect = { [weak self] in self?.connect($0) }
+    sheet.done = { [weak self] in self?.tick() }
+    offer.connect = { [weak self] in self?.connect() }
+    offer.close = { [weak self] in AgentConnectSheet.closeSuggestion(); self?.tick() }
   }
   required init?(coder: NSCoder) { nil }
 
@@ -93,7 +100,7 @@ final class AgentDashboard: NSView, NotchPage {
   func refresh() { tick() }
 
   private func show(_ tab: Int) {
-    if tab == 1, tabs.selected == 1, let id = hub.desk.item(hub.live, privacy: false)?.request.id {
+    if tab == 1, tabs.selected == 1, let id = hub.desk.item(hub)?.request.id {
       // Sessions again: from the request to the sessions, and back.
       aside = card.isHidden ? nil : id
       wanted = card.isHidden
@@ -106,21 +113,30 @@ final class AgentDashboard: NSView, NotchPage {
     if !OrbitMotion.reduceMotion { (tab == 1 ? sessions : pages).enterNotch() }
   }
 
+  /// The Connect sheet, over the page. Orbit writes nothing before the change was on it.
+  func connect(_ provider: String? = nil) {
+    if tabs.selected != 1 { show(1) }
+    layoutSubtreeIfNeeded()
+    sheet.show(provider)
+    tick()
+    needsLayout = true
+  }
+
   /// The person asked for the card, so a draft no longer holds it back.
   private var wanted = false
 
   /// The request to show. One with a draft in the reply field under it waits behind the tab's dot.
   private func showCard() {
-    let item = hub.desk.item(hub.live, privacy: hub.agentPrivacy)
+    let item = hub.desk.item(hub)
     if item?.request.id != card.item?.request.id, item?.request.id != aside { aside = nil }
     let drafting = card.isHidden && !wanted && sessions.composer?.field.stringValue.isEmpty == false
     let shows = tabs.selected == 1 && item != nil && item?.request.id != aside && !drafting
     if item == nil { wanted = false }
-    card.show(shows ? item : nil)
+    card.show(shows && sheet.isHidden ? item : nil)
     tabs.tabs[1].asks = item?.phase == .asks && !shows
     guard shows, let item, item.phase == .asks, hub.desk.announces(item.request.id) else { return }
     NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [
-      .announcement: item.request.spoken(covered: item.covered), .priority: NSAccessibilityPriorityLevel.high.rawValue,
+      .announcement: item.hint.map(item.request.spoken) ?? item.request.spoken(covered: item.covered), .priority: NSAccessibilityPriorityLevel.high.rawValue,
     ])
   }
 
@@ -132,15 +148,17 @@ final class AgentDashboard: NSView, NotchPage {
       addSubview(tabs)
       addSubview(updated)
       content.addSubview(pages)
-      content.addSubview(card)
-      card.open = { [weak self] in self?.review?($0) }
       needsLayout = true
     }
     eye?.setAccessibilityValue(hub.agentPrivacy ? "On" : "Off")
     eye?.needsDisplay = true
     updated.stringValue = live?.updated.map { "Updated " + $0.formatted(.dateTime.hour(.defaultDigits(amPM: .omitted)).minute()) } ?? ""
     if live == nil { tabs.selected = 1 }
-    if live != nil { showCard() }
+    if !sheet.isHidden, tabs.selected != 1 { sheet.hide() }
+    showCard()
+    let suggests = tabs.selected == 1 && card.isHidden && sheet.isHidden && AgentConnectSheet.suggests
+      && hub.detected.values.contains { $0.provider == "Claude" && $0.ended == nil }
+    if offer.isHidden == suggests { offer.isHidden = !suggests; needsLayout = true }
     pages.isHidden = tabs.selected == 1
     pages.show(tabs.selected)
     guard pages.isHidden else {
@@ -150,8 +168,8 @@ final class AgentDashboard: NSView, NotchPage {
     }
     let none = hub.agentPresence.isEmpty && !hub.data.sessions.contains { $0.agent != nil }
     // Under the card nothing can be reached or moves.
-    sessions.isHidden = none || !card.isHidden
-    empty.isHidden = !none || !card.isHidden
+    sessions.isHidden = none || !card.isHidden || !sheet.isHidden
+    empty.isHidden = !none || !card.isHidden || !sheet.isHidden
     sessions.update()
     guard none else { return }
     let text = AgentEmptyText(hub)
@@ -178,6 +196,9 @@ final class AgentDashboard: NSView, NotchPage {
     tabs.frame = NSRect(x: pad, y: mid - AgentTabs.height / 2, width: min(room, tabs.naturalWidth), height: AgentTabs.height)
     Study.place(updated, x: tabs.frame.maxX + 8, midY: mid, width: right - 8 - tabs.frame.maxX - 8)
     content.frame = NSRect(x: pad, y: 68, width: width, height: max(0, bounds.height - 95))
-    for view in [sessions, empty, pages, card] { view.frame = content.bounds }
+    for view in [empty, pages, card, sheet] as [NSView] { view.frame = content.bounds }
+    let top: CGFloat = offer.isHidden ? 0 : 40
+    offer.frame = NSRect(x: 0, y: 0, width: width, height: 32)
+    sessions.frame = NSRect(x: 0, y: top, width: width, height: max(0, content.bounds.height - top))
   }
 }

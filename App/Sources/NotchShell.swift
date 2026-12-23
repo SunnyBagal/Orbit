@@ -78,7 +78,8 @@ enum NotchMotion {
   /// Closing settles without passing its size: past it, the shape would sink inside the notch.
   static let closeTiming = CAMediaTimingFunction(controlPoints: 0.21, 0.93, 0.27, 1)
 
-  static func move(_ layer: CALayer, _ key: String = "path", to path: CGPath, from start: CGPath? = nil, timing: CAMediaTimingFunction = timing) {
+  static func move(_ layer: CALayer, _ key: String = "path", to path: CGPath, from start: CGPath? = nil, timing: CAMediaTimingFunction = timing,
+                   duration: CFTimeInterval = duration) {
     let shown = (layer.presentation() ?? layer).value(forKey: key)
     let move = CABasicAnimation(keyPath: key)
     move.fromValue = start ?? shown
