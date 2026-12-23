@@ -179,6 +179,7 @@ struct AgentStore: Sendable {
     var row = sessions.remove(at: i)
     row.state = Fact(value: .ended, source: ended.source, at: ended.at, estimated: ended.estimated)
     row.ended = ended
+    row.said = row.said.map { AgentSaid(place: $0.place, name: $0.name, title: $0.title) }
     let place = sessions.firstIndex { $0.ended.map { $0.value <= ended.value } ?? false } ?? sessions.endIndex
     sessions.insert(row, at: place)
     let live = sessions.firstIndex { $0.ended != nil } ?? sessions.endIndex
@@ -189,7 +190,7 @@ struct AgentStore: Sendable {
   private mutating func fold(_ i: Int, into target: Int) -> Int {
     let id = sessions[target].id, other = sessions[i]
     merge(AgentReport(provider: other.provider, state: other.state, started: other.started, turnStarted: other.turnStarted,
-                      project: other.project, model: other.model, version: other.version, children: other.children), into: target)
+                      project: other.project, model: other.model, version: other.version, children: other.children, said: other.said), into: target)
     if sessions[target].reporter == nil { sessions[target].reporter = other.reporter }
     sessions.remove(at: i)
     named[id] = named[other.id]
@@ -207,7 +208,12 @@ struct AgentStore: Sendable {
 
   private mutating func merge(_ report: AgentReport, into i: Int) {
     if let state = report.state, state.value != .ended { sessions[i].state = Self.better(sessions[i].state, state) }
-    if let started = report.started { sessions[i].started = Self.better(sessions[i].started, started) }
+    if let started = report.started {
+      let old = sessions[i].started
+      // A session's own start beats its process's, however often the process is looked at.
+      sessions[i].started = old.source.isAgent != started.source.isAgent ? (started.source.isAgent ? started : old) : Self.better(old, started)
+    }
+    if let said = report.said { sessions[i].said = said }
     sessions[i].turnStarted = Self.either(sessions[i].turnStarted, report.turnStarted)
     sessions[i].project = Self.either(sessions[i].project, report.project)
     sessions[i].model = Self.either(sessions[i].model, report.model)
@@ -216,9 +222,10 @@ struct AgentStore: Sendable {
   }
 
   /// The kernel's start time dates from the start itself, so a source that knows the session's own start wins.
+  /// Whoever named the process, this is never the agent's own word.
   private static func birth(_ process: AgentProcess.ID, _ source: AgentSource) -> Fact<Date> {
     let date = Date(timeIntervalSince1970: Double(process.birth) / 1_000_000)
-    return Fact(value: date, source: source, at: date)
+    return Fact(value: date, source: source.isAgent ? .scan : source, at: date)
   }
 
   /// Between two sources exact beats estimated, then the newer one wins. One source's newer answer always
@@ -257,7 +264,7 @@ struct AgentStore: Sendable {
 
   private static func looksSame(_ a: AgentSession, _ b: AgentSession) -> Bool {
     func same<Value>(_ a: Fact<Value>?, _ b: Fact<Value>?) -> Bool { a?.value == b?.value && a?.estimated == b?.estimated }
-    return a.key == b.key && a.process == b.process && a.host == b.host && a.reporter == b.reporter && a.terminal == b.terminal &&
+    return a.key == b.key && a.process == b.process && a.host == b.host && a.reporter == b.reporter && a.terminal == b.terminal && a.said == b.said &&
       same(a.state, b.state) && same(a.started, b.started) && same(a.turnStarted, b.turnStarted) &&
       same(a.project, b.project) && same(a.model, b.model) && same(a.version, b.version) && same(a.children, b.children)
   }
