@@ -288,7 +288,7 @@ enum AgentLiveLookAppProbe {
     full.tick()
     clock = clock.addingTimeInterval(1)
     said = words(card)
-    check(said.contains("Answer this in Claude.") && card.buttons?.allow.isHidden == true && card.buttons?.deny.isHidden == true, "no answers: it says where")
+    check(said.contains { $0.hasPrefix("Answer this in Claude. Build the shop") } && card.buttons?.allow.isHidden == true && card.buttons?.deny.isHidden == true, "no answers: it says where")
     try save(card, "card-elsewhere")
     press(card.buttons?.open)
     check(opened == elsewhere.session, "Open goes to its app")
