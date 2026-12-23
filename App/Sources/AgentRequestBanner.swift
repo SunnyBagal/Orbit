@@ -50,7 +50,7 @@ final class AgentRequestBanner {
     }
     if next.phase == .asks, hub.desk.announces(next.request.id), let panel = panels.first {
       NSAccessibility.post(element: panel, notification: .announcementRequested, userInfo: [
-        .announcement: next.hint.map(next.request.spoken) ?? next.request.spoken(covered: next.covered), .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        .announcement: next.hint.map(next.request.spoken) ?? next.request.spoken(next.who, covered: next.covered), .priority: NSAccessibilityPriorityLevel.high.rawValue,
       ])
     }
     return true
@@ -183,8 +183,10 @@ final class AgentRequestBanner {
       case .failed: "Not sent"
       }
       let detail = item.hint.map { [$0.about == provider ? nil : $0.about, $0.said].compactMap { $0 }.joined(separator: " · ") } ?? (item.covered ? "Requires approval" : line.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
+      // On a line of its own, above: the command keeps all of its room.
+      let who = item.hint == nil ? item.who : nil
       let count = item.count > 1 ? "1 of \(item.count)" : ""
-      text.describe(title, [item.covered || item.hint != nil ? detail : line, note?.text.string ?? "", count].filter { !$0.isEmpty }.joined(separator: ", "))
+      text.describe(title, [who ?? "", item.covered || item.hint != nil ? detail : line, note?.text.string ?? "", count].filter { !$0.isEmpty }.joined(separator: ", "))
       text.setAccessibilityRole(.staticText)
       let words = trailing.reduce(21) { $0 + $1.1 + 7 }
       text.paint = { rect in
@@ -194,6 +196,7 @@ final class AgentRequestBanner {
         UsageInk.box(NSRect(x: 48, y: mid + 7.5, width: 16, height: 16), .black, 8)
         NSImage.hand(9, NotchInk.orange)?.drawCentered(at: NSPoint(x: 56, y: mid + 15.5))
         let width = rect.width - Self.left - words
+        if let who { NotchInk.text(who, 11, 500, NotchInk.quiet, x: Self.left, mid: mid - 27.5, width: rect.width - Self.left - Self.right, cut: .byTruncatingMiddle) }
         let used = NotchInk.text(title, 14, 600, .white, x: Self.left, mid: mid - 9.5, width: width)
         if !count.isEmpty { NotchInk.text(count, 11, 500, NotchInk.quiet, x: Self.left + used + 8, mid: mid - 9, width: 60) }
         let style = NSMutableParagraphStyle()

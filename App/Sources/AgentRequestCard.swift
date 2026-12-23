@@ -100,13 +100,13 @@ final class AgentRequestCard: NSView {
     let request = item.request, covered = item.covered
     let hint = item.hint
     let title = hint.map { $0.asks.prefix(1).uppercased() + $0.asks.dropFirst() } ?? (covered ? "Requires approval" : request.question)
-    let place = [request.provider, hint.map { $0.about == request.provider ? nil : $0.about } ?? (covered ? nil : request.project)].compactMap { $0 }.joined(separator: " · ")
+    let place = [request.provider, hint.map { $0.about == request.provider ? nil : $0.about } ?? item.who].compactMap { $0 }.joined(separator: " · ")
     face.describe(title, [place, hint?.said, hint?.explanation].compactMap { $0 }.joined(separator: ". "))
     face.paint = { [weak self] rect in
       UsageInk.box(NSRect(x: 14.5, y: 15.5, width: 30, height: 30), NotchInk.orange.withAlphaComponent(0.24), 15)
       NSImage.hand(14, NotchInk.orange)?.draw(in: NSRect(x: 22, y: 22.5, width: 15, height: 16), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
       NotchInk.text(title, 13.75, 600, .white, x: 55, mid: 22.5, width: rect.width - 170)
-      NotchInk.text(place, 11, 450, .study(0xADADB4), x: 55, mid: 39.5, width: rect.width - 170)
+      NotchInk.text(place, 11, 450, .study(0xADADB4), x: 55, mid: 39.5, width: rect.width - 170, cut: .byTruncatingMiddle)
       let box = NSRect(x: 15, y: 59, width: rect.width - 30, height: covered || hint != nil ? 161 : 139 - (self?.ruleHeight ?? 0) - (self?.noteHeight ?? 20) + 20)
       UsageInk.box(box, UsageInk.well, 12)
       if let hint {

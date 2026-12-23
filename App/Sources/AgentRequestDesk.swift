@@ -14,6 +14,16 @@ final class AgentRequestDesk {
     let covered: Bool
     /// Set when Orbit knows that an agent asks, but not what.
     var hint: AgentHint?
+    /// The title of its row, which says which of two panes asks. Nil when nothing but the agent's name is known.
+    var title: String?
+
+    /// Which one asks, after the agent's name: the title in quotes, as it can be anybody's words, then the project.
+    var who: String? {
+      guard !covered else { return nil }
+      guard let title, title != request.project else { return request.project }
+      let project = request.project.flatMap { title.hasPrefix($0 + " · ") ? nil : $0 }
+      return [title.quoted, project].compactMap { $0 }.joined(separator: " · ")
+    }
   }
 
   static let armDelay: TimeInterval = 0.5
@@ -33,7 +43,11 @@ final class AgentRequestDesk {
   /// The oldest request that still waits, else the newest agent that asks something Orbit can't answer.
   /// The closed notch wants only `fresh` ones of those.
   func item(_ hub: OrbitWorkspace, fresh: Bool = false) -> Item? {
-    if let item = item(hub.live, privacy: hub.agentPrivacy) { return item }
+    if var item = item(hub.live, privacy: hub.agentPrivacy) {
+      item.title = AgentWords(item.request.session, hub: hub)?.title
+      if item.title == item.request.provider { item.title = nil }
+      return item
+    }
     let hints = hints(hub).filter { !fresh || hintLeft($0.request) > 0 }
     // The page offers first what a switch would bring here.
     let first = fresh ? hints.first : hints.first { $0.hint.connects } ?? hints.first
@@ -114,12 +128,15 @@ extension AgentRequest {
   }
   /// The place it is about. Never the command.
   func spoken(_ hint: AgentHint) -> String { [provider + " " + hint.asks, hint.about == provider ? nil : hint.about].compactMap { $0 }.joined(separator: ", ") }
-  func spoken(covered: Bool) -> String {
-    covered ? provider + " needs permission" : [provider + " needs permission", question, project].compactMap { $0 }.joined(separator: ", ")
+  func spoken(_ who: String?, covered: Bool) -> String {
+    covered ? provider + " needs permission" : [provider + " needs permission", question, who].compactMap { $0 }.joined(separator: ", ")
   }
 }
 
 extension String {
+  /// In quotes that nothing in it can close.
+  var quoted: String { "“" + visible.map { "\"“”„‟".contains($0) ? "'" : String($0) }.joined() + "”" }
+
   /// What a command really says: a character that can't be seen, or that reorders the others, shows as its number.
   var visible: String {
     guard unicodeScalars.contains(where: Self.hides) else { return self }
