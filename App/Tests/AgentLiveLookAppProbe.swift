@@ -13,6 +13,7 @@ enum AgentLiveLookAppProbe {
   private actor Source: AgentAdapter, AgentJumping {
     func open(_ session: AgentSession) async -> Bool { true }
     func bringForward() async -> Bool { true }
+    func close() async {}
     nonisolated let source = AgentSource.herdr
     private var waiting: [AgentReport]
     init(_ waiting: [AgentReport]) { self.waiting = waiting }
