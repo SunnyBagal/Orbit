@@ -248,6 +248,12 @@ struct PasteQueueNotchAppProbe {
     let wide = AgentDashboardRest.region(notch, chips: both)
     try require(wide.width == plain.width + 51 && wide.maxX == plain.maxX, "The queue's badge moved the others")
     try draw("closed-queue-agent", both)
+    // The icon of a working agent keeps its place at the right, so it never comes over the queue's badge.
+    hub.agents.record(agent, AgentDetails(input: 100, output: 50), at: now)
+    let busy = chips([agent])
+    let busyWide = AgentDashboardRest.region(notch, chips: busy).size, icon = busy?.icon(in: NSRect(origin: .zero, size: busyWide))
+    try require(busy?.thinking != nil && icon.map { $0.minX >= 51 + notch.width && $0.maxX <= busyWide.width } == true, "The working icon beside the queue: \(String(describing: icon)) of \(busyWide)")
+    try draw("closed-queue-working", busy)
     agent.state = .attention
     let asking = chips([agent], waiting: 1)
     try require(asking?.spoken.contains("1 needs attention") == true && asking?.spoken.contains("5 left") == true, "The queue hides a request")
