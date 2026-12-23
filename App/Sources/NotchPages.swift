@@ -34,9 +34,7 @@ enum NotchInk {
     let path = NSBezierPath(ovalIn: rect.insetBy(dx: 2.5, dy: 2.5))
     path.lineWidth = 5
     let tint = session?.state == .attention ? orange : session?.state == .failure ? red : mint
-    // An agent keeps its logo inside, so the ring alone says that it asks.
-    let agent = session?.finished == nil ? session?.agent : nil, asks = agent != nil && session?.state == .attention
-    tint.mixed(asks ? 0 : 0.82, with: .black).setStroke()
+    tint.mixed(0.82, with: .black).setStroke()
     path.stroke()
     let done = session?.state == .success, part = done ? 1 : CGFloat(session?.percent ?? 0) / 100
     if part > 0 {
@@ -48,8 +46,6 @@ enum NotchInk {
     }
     if let percent = session?.percent, session?.finished == nil {
       text("\(percent)%", 16, 550, tint, x: rect.minX, mid: rect.midY, width: rect.width, align: .center, tabular: true)
-    } else if let agent, session?.state != .paused {
-      AgentMark.draw(agent, in: rect.insetBy(dx: 15, dy: 15))
     } else if session?.state != .running || session?.logo?.draw(in: rect.insetBy(dx: 15, dy: 15), light: false) != true {
       let glyph: StudyIcon = session == nil ? .play : done ? .check : session?.state == .failure ? .close : session?.state == .attention ? .shield
         : session?.state == .paused ? .pause : session?.finished != nil ? .check : .pulse
