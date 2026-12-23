@@ -440,8 +440,8 @@ struct ClaudeInput {
 
   /// The last part of a path.
   static func last(_ path: String?) -> String? {
-    guard let name = path?.split(separator: "/").last, name != ".", name != ".." else { return nil }
-    let shown = line(String(name))
+    guard let name = path?.utf8.split(separator: UInt8(ascii: "/")).last.map({ String(decoding: $0, as: UTF8.self) }), name != ".", name != ".." else { return nil }
+    let shown = line(name)
     return shown.isEmpty ? nil : shown
   }
 

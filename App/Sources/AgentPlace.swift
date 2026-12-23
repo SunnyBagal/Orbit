@@ -2,6 +2,8 @@ import Darwin
 
 /// Where an edit or a command would really land. A link in a project can lead anywhere, and an agent asks about the
 /// name, not about the place. Claude Code and Codex both use this, when the card comes and again when Allow is pressed.
+/// Paths are taken apart and compared as bytes, as the system does. To Swift a slash and a sign that joins it are one
+/// character, which is no slash.
 enum AgentPlace {
   /// What Orbit adds to a card in its own words, and whether Allow may stand there.
   struct Finding: Equatable, Sendable {
@@ -15,7 +17,7 @@ enum AgentPlace {
     guard let project, let root = real(project), !paths.isEmpty,
           !paths.contains(where: { $0.contains(where: \.isNewline) }) else { return unsure } // a second line would look like a second file
     var outside: [String] = [], linked: [String] = []
-    for path in paths.map({ $0.hasPrefix("/") ? $0 : project + "/" + $0 }) {
+    for path in paths.map({ $0.utf8.first == slash ? $0 : project + "/" + $0 }) {
       guard let place = real(path) else { return unsure }
       guard let part = below(place, root) else { outside.append(place); continue }
       // Named when the card's own path says something else.
@@ -26,11 +28,13 @@ enum AgentPlace {
     return Finding(words: "\(runs ? "Runs in" : "Really changes") \(list(linked)).", isInside: linked.allSatisfy { AgentText($0).isPlain })
   }
 
+  private static let slash = UInt8(ascii: "/")
+
   /// The part below that folder, empty for the folder itself.
-  private static func below(_ path: String, _ folder: String) -> String? {
-    if path == folder { return "" }
-    let start = folder.hasSuffix("/") ? folder : folder + "/"
-    return path.hasPrefix(start) ? String(path.dropFirst(start.count)) : nil
+  static func below(_ path: String, _ folder: String) -> String? {
+    if path.utf8.elementsEqual(folder.utf8) { return "" }
+    let start = folder.utf8.last == slash ? folder : folder + "/"
+    return path.utf8.starts(with: start.utf8) ? String(decoding: path.utf8.dropFirst(start.utf8.count), as: UTF8.self) : nil
   }
 
   private static func list(_ places: [String]) -> String {
@@ -49,8 +53,8 @@ enum AgentPlace {
   /// Nil when that can't be told: a folder without rights, a circle of links, `..` in the path, or a disk that could
   /// keep Orbit waiting. It reads names only and opens nothing.
   static func real(_ path: String) -> String? {
-    guard path.hasPrefix("/"), !path.utf8.contains(0) else { return nil }
-    func parts(_ path: String) -> [Substring] { path.split(separator: "/").filter { $0 != "." }.reversed() }
+    guard path.utf8.first == slash, !path.utf8.contains(0) else { return nil }
+    func parts(_ path: String) -> [String] { path.utf8.split(separator: slash).map { String(decoding: $0, as: UTF8.self) }.filter { $0 != "." }.reversed() }
     let far = farAway()
     var left = parts(path), found = "", rest = "", links = 0
     guard !left.contains("..") else { return nil }
@@ -60,7 +64,7 @@ enum AgentPlace {
         rest += "/" + part
         continue
       }
-      if part == ".." { found = String(found[..<(found.lastIndex(of: "/") ?? found.startIndex)]); continue }
+      if part == ".." { found = String(decoding: found.utf8[..<(found.utf8.lastIndex(of: slash) ?? found.startIndex)], as: UTF8.self); continue }
       let next = found + "/" + part
       guard !far.contains(where: { below(next, $0) != nil }) else { return nil }
       var info = stat()
@@ -72,7 +76,7 @@ enum AgentPlace {
         var room = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
         let count = readlink(next, &room, Int(PATH_MAX))
         guard links <= 32, count > 0, let target = String(validating: room.prefix(count).map(UInt8.init(bitPattern:)), as: UTF8.self) else { return nil }
-        if target.hasPrefix("/") { found = "" }
+        if target.utf8.first == slash { found = "" }
         left += parts(target)
       } else {
         found = next

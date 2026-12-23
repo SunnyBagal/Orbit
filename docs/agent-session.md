@@ -109,10 +109,13 @@ A command has to read like what runs. A character that could be taken for anothe
 
 - Hidden characters, and letters from right to left, which turn the words around them around: always marked. That includes Arabic and Hebrew file names.
 - One word mixes no alphabets. In a word that mixes Latin letters with Cyrillic, Greek or Armenian ones, the others are marked. So is a Cyrillic, Greek or Armenian word whose letters all look Latin. Chinese, Japanese and Korean may stand beside Latin letters.
-- Full-width and mathematical letters, marks that strike a letter through or don't belong to it, and signs that look like those of the shell, such as `∕`, `–` in front of a word and curly quotes: marked.
+- Full-width and mathematical letters, and marks that strike a letter through or don't belong to it: marked.
+- Any other sign from outside ASCII is marked unless Orbit knows it can be read and can't be taken for one of the shell's. Emoji and a short list, such as `€`, `→`, `✓` and `、`, stay. Quotes, strokes, dots and dashes don't, and neither do spaces that aren't the plain one.
+- Two or more upright strokes side by side, such as `丨丨`, and two or more level ones at the start of a word, such as `ーー`: marked, because they look like `||` and `--`.
+- Characters that no font of the system has, mostly rare Han from U+20000 on: marked. They would all show as the same box.
 - More than 16 spaces inside a line, 40 in front of one, or more than one empty line: shown as their size.
 
-Accents, emoji, and names such as `会議メモ.txt`, `отчёт.txt` or `हिन्दी.txt` stay as they are.
+Accents, emoji, and names such as `会議メモ.txt`, `отчёт.txt` or `हिन्दी.txt` stay as they are. Some ordinary commands lose their Allow by this: those with curly quotes, a no-break space, or the narrow one (U+202F) that macOS puts into the names of screenshots. Answer them in the terminal.
 
 The words of the card itself are Orbit's. What the agent gives as its reason stands in quotes after its name, such as *Claude says: “Builds it”*.
 
@@ -159,7 +162,7 @@ Orbit makes two connections. Facts come on the first and wait until the clipboar
 
 Each connected session shows once. At the scan, the kernel says which Codex terminals hold a connection to a server Orbit is connected to, and that server lists their sessions itself, so the scan's own rows for them are left out. If the server lists fewer sessions than it has terminals, they stay, because one could be missing.
 
-Neither side says which terminal shows which session. Folders don't prove it, because `codex -C` works in another one than its terminal's. Orbit joins the two only when nothing else is left: the server has one session and one terminal, both in the same folder, and the session has rested for two minutes with that terminal there. Codex would have let go of a session without a window by then. A session that was there when any terminal of that server closed is never joined. Then the session's row can also open that terminal, or its pane in Herdr. Otherwise a row that Herdr reports shows beside the session's own, and a session's row can't open anything. Without folder names Orbit reads no folder and joins none.
+Neither side says which terminal shows which session, and nothing around it proves it. `codex -C` works in another folder than its terminal's, a program that is no terminal can hold a session, and a terminal can stand at a menu without one. So a session's row never opens a terminal or a pane, and a row that Herdr reports shows beside the session's own.
 
 ### Permission requests
 

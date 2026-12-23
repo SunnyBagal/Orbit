@@ -124,6 +124,14 @@ enum ClaudeConnectAppProbe {
     check(line?["padding"] as? Int == 2 && command.hasPrefix("'\(helper)' orbit-status "), "the status line keeps its other settings")
     check(ClaudeSettings.wrapped(command)?.then == old, "and holds the person's own command whole")
     check(ClaudeSettings.wrapped(old) == nil && ClaudeSettings.wrapped("'\(helper)' orbit-status 'a' 'b'") == nil && ClaudeSettings.wrapped("'\(helper)' status 'a'") == nil && ClaudeSettings.wrapped("'/x/agents-helper' orbit-status") == nil && ClaudeSettings.wrapped("") == nil, "only Orbit's own is taken for Orbit's")
+    // To Swift a quote and a mark on it are one other character. To the shell the quote is still there.
+    for text in ["'\u{301}", "printf 'a'\u{1F3FB}; b", "it'\u{200D}'s", "'\u{FE0F}' '", " \u{301}b ' \u{301}", "\\'\u{301}'"] {
+      let back = ClaudeSettings.wrapped(ClaudeSettings.shell(helper) + " orbit-status " + ClaudeSettings.shell(text))?.then
+      check(back.map { Array($0.utf8) } == Array(text.utf8), "comes back byte for byte: \(text)")
+      // One word for the shell: between single quotes, and each of its own as '\'' whatever stands on it.
+      let word: [UInt8] = [39] + text.utf8.flatMap { (byte: UInt8) -> [UInt8] in byte == 39 ? [39, 92, 39, 39] : [byte] } + [39]
+      check(Array(ClaudeSettings.shell(text).utf8) == word, "one word for a shell: \(text)")
+    }
     // The person changes the line while connected: Orbit's part is gone, and theirs stays.
     let own = text(folder).replacingOccurrences(of: ClaudeSettings.quoted(command), with: "\"mine.sh\"")
     try Data(own.utf8).write(to: file(folder))

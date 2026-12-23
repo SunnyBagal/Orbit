@@ -184,7 +184,7 @@ enum ClaudeRequestsAppProbe {
     func link(_ name: String, _ target: String) { symlink(target, project + "/" + name) }
     mkdir(project + "/src", 0o700); mkdir(out + "/deep", 0o700)
     for path in [project + "/src/a", out + "/b"] { manager.createFile(atPath: path, contents: Data()) }
-    link("in", "src"); link("away", out); link("twice", "away"); link("up", "../outside"); link("file", out + "/b"); link("new", out + "/not-there"); link("loop", "loop"); link("home", ".")
+    link("in", "src"); link("away", out); link("twice", "away"); link("up", "../outside"); link("file", out + "/b"); link("new", out + "/not-there"); link("ahead", "none/../../outside/b"); link("loop", "loop"); link("home", ".")
     func command(_ cwd: String) -> String { request("Bash", #""command":"ls""#, cwd: cwd) }
     func edit(_ path: String) -> String { request("Write", #""file_path":"\#(path)","content":"x""#) }
     func see(_ text: String, _ words: String?, _ answers: Set<AgentRequest.Answer>, _ what: String) {
@@ -211,10 +211,29 @@ enum ClaudeRequestsAppProbe {
     see(edit(project + "/in/a"), "Really changes src/a.", both, "a file through a link inside")
     see(edit(project + "/file"), "Really changes \(shown(out))/b, outside the project.", [], "a file that is a link")
     see(edit(project + "/new"), "Really changes \(shown(out))/not-there, outside the project.", [], "a link to a file that isn't there yet")
+    see(edit(project + "/ahead"), unsureFile, [], "a link that goes back up from a folder that isn't there")
     see(edit(project + "/twice/x/y"), "Really changes \(shown(out))/x/y, outside the project.", [], "a new file through two links")
     see(edit(project + "/src/../../outside/b"), unsureFile, [], "a way back up in a file's path")
     see(edit("src/a"), nil, both, "a path from the project's folder")
     see(edit(project + "-other/a"), "Really changes \(shown(project))-other/a, outside the project.", [], "a folder whose name only begins the same")
+    // To Swift a slash and a sign that joins it are one character. To the system the slash is still there.
+    for mark in ["\u{1F3FB}", "\u{301}", "\u{200D}", "\u{FE0F}", "\u{20E3}", "\u{E0061}"] {
+      let code = "⟨U+" + String(mark.unicodeScalars.first!.value, radix: 16, uppercase: true) + "⟩"
+      for way in ["away", "twice", "up"] {
+        let (helper, card) = app.ask(edit(project + "/" + way + "/" + mark + "x"))
+        check(card?.answers == [] && card?.place?.hasSuffix(", outside the project.") == true && card?.place?.hasPrefix("Really changes \(shown(out))/") == true && card.map { !app.live.answer($0.id, .allow) } == true, "\(code) behind the slash of \(way): \(card?.place ?? "nothing")")
+        app.note(.toolDone)
+        _ = wait { helper.ended }
+      }
+      mkdir(project + "/src/" + mark, 0o700); link("odd" + code, "src/" + mark + "/../../../outside")
+      see(edit(project + "/odd" + code + "/b"), "Really changes \(shown(out))/b, outside the project.", [], "\(code) in a link's own words")
+      mkdir(out + "/" + mark + "f", 0o700); link("far" + code, out + "/" + mark + "f")
+      let (helper, card) = app.ask(command(project + "/far" + code))
+      check(card?.answers == [] && card?.place?.hasSuffix(", outside the project.") == true, "\(code) before the name of a work folder: \(card?.place ?? "nothing")")
+      app.note(.toolDone)
+      _ = wait { helper.ended }
+      check(ClaudeInput.last("/Users/x/" + mark + "shop")?.contains("x") != true, "\(code): the project's name is only the last part")
+    }
     mkdir(project + "/shut", 0o700); mkdir(project + "/shut/in", 0o700); chmod(project + "/shut", 0)
     see(edit(project + "/shut/in/a"), unsureFile, [], "a folder without rights")
     see(command(project + "/shut/in"), unsure, [], "a work folder without rights")
@@ -252,7 +271,7 @@ enum ClaudeRequestsAppProbe {
 
   static func texts() {
     let plain = ["ls -la ~/Code", "git commit -m 'Añade café à la crème'", "echo 'fertig ✅ 🎉 👩‍💻 ❤️ 1️⃣ 🇮🇳'", "cat 'हिन्दी फ़ाइल.txt'", "cat 会議メモ.txt", "open 東京2026.pdf", "cat 'отчёт за год.txt'", "cat письмо_и_ответ.txt",
-                 "cat 'Файл с данными.csv'", "cat αρχείο.txt", "cat 한국어.txt", "cat ไฟล์.txt", "cat தமிழ்.txt", "npm test && echo done…", "a\n  b\n\nc", "cd x\n\tmake", "printf 'don’t'", "echo 5 € – 3 €", "vim Tiếng_Việt.md", "ls 'İstanbul ğüşöç'", "echo Größe", "echo 25 °C"]
+                 "cat 'Файл с данными.csv'", "cat αρχείο.txt", "cat 한국어.txt", "cat ノート.txt", "cat データ.txt", "echo そーー", "cat 第一章.txt", "cat 一般.txt", "cat 二一.txt", "cat エロー", "cat ไฟล์.txt", "cat தமிழ்.txt", "npm test && echo done…", "a\n  b\n\nc", "cd x\n\tmake", "printf 'don’t'", "echo 5 € – 3 €", "vim Tiếng_Việt.md", "ls 'İstanbul ğüşöç'", "echo Größe", "echo 25 °C", "git commit -m '✨ ➕ Añade → 5 £ ± 1 ✓'", "open 'Report – final.pdf'", "echo 10–20", "cat '「メモ」、一覧。.txt'", "echo '👍🏽 ok'"]
     for text in plain { check(ClaudeAdapter.isPlain(text) && ClaudeAdapter.visible(text) == text, "stays as it is: \(text) is \(ClaudeAdapter.visible(text))") }
     let odd: [(String, String)] = [
       ("rm \u{5D0}\u{5D1} x", "⟨U+5D0⟩⟨U+5D1⟩"), ("cat \u{645}\u{644}\u{641}", "⟨U+645⟩"), ("ls \u{202E}x", "⟨U+202E⟩"), ("ls \u{2066}x", "⟨U+2066⟩"),
@@ -261,10 +280,20 @@ enum ClaudeRequestsAppProbe {
       ("r\u{336}m\u{336} x", "r⟨U+336⟩m⟨U+336⟩"), ("l\u{338}s", "⟨U+338⟩"), ("ls a\u{20DD}", "⟨U+20DD⟩"), ("ls x\u{35C}y", "⟨U+35C⟩"), ("ls a\u{301}\u{301}\u{301}\u{301}", "⟨U+301⟩"),
       ("ls \u{2215}etc", "⟨U+2215⟩"), ("ls \u{2044}etc", "⟨U+2044⟩"), ("a \u{37E} b", "⟨U+37E⟩"), ("a \u{2223} b", "⟨U+2223⟩"), ("a \u{1C0} b", "⟨U+1C0⟩"), ("ls \u{2010}x", "⟨U+2010⟩"), ("rm \u{2013}rf x", "⟨U+2013⟩"), ("rm \u{2212}rf", "⟨U+2212⟩"),
       ("echo \u{201C}a\u{201D}", "⟨U+201C⟩"), ("echo \u{2018}a\u{2019}", "⟨U+2018⟩"), ("ls\u{200B}", "⟨U+200B⟩"), ("ls \u{E0041}", "⟨U+E0041⟩"), ("a\u{200D}b", "⟨U+200D⟩"), ("ls\u{FE0F}", "⟨U+FE0F⟩"), ("ls \u{2800}x", "⟨U+2800⟩"), ("ls \u{3164}", "⟨U+3164⟩"),
-      ("ls \u{13A1}m", "⟨U+13A1⟩"), ("chmod \u{663}77", "⟨U+663⟩"), ("ls \u{27E8}U+61\u{27E9}", "⟨U+27E8⟩"), ("ls\r\nrm x", "⟨U+D⟩"), ("ls \u{1B}[8m", "⟨U+1B⟩"), ("ls \u{26A}", "⟨U+26A⟩"),
+      ("ls \u{13A1}m", "⟨U+13A1⟩"), ("chmod \u{663}77", "⟨U+663⟩"), ("ls 丨丨 rm x", "⟨U+4E28⟩⟨U+4E28⟩"), ("ls 漢丨丨漢", "⟨U+4E28⟩⟨U+4E28⟩"), ("ls ㅣㅣ x", "⟨U+3163⟩⟨U+3163⟩"), ("ls ーーforce", "⟨U+30FC⟩⟨U+30FC⟩"), ("ls ーー推", "⟨U+30FC⟩⟨U+30FC⟩"), ("ls ㅡㅡ x", "⟨U+3161⟩⟨U+3161⟩"), ("ls \u{27E8}U+61\u{27E9}", "⟨U+27E8⟩"), ("ls\r\nrm x", "⟨U+D⟩"), ("ls \u{1B}[8m", "⟨U+1B⟩"), ("ls \u{26A}", "⟨U+26A⟩"), ("ls \u{61B} x", "⟨U+61B⟩"),
       ("ls" + String(repeating: " ", count: 47) + "; rm x", "ls⟨47 spaces⟩; rm x"), ("ls" + String(repeating: "\t", count: 9) + "; rm x", "ls⟨72 spaces⟩; rm x"), ("ls\n" + String(repeating: " ", count: 200) + "rm x", "⟨200 spaces⟩"),
       ("ls" + String(repeating: "\n", count: 30) + "rm x", "ls⟨29 empty lines⟩\nrm x"), ("ls" + String(repeating: " \n", count: 30) + "rm x", "⟨29 empty lines⟩"),
     ]
+    // Every sign that reads like one of the shell's, whatever its name.
+    let families = ["a quote": "′″‴⁗‵‶‷ʹʺʻʼʽˈˊˋˮ˝´¨‘’‚‛“”„‟‹›«»❛❜❝❞〝〞〟＂＇｀꞉՚׳״", "a slash": "⁄∕⧸⫽⟋╱⼃㇒〳ヽ∖⧵⧹⟍╲﹨＼／", "a semicolon or a colon": "\u{37E}；﹔⁏؛：﹕∶꞉ː˸։፡𝇈",
+      "a pipe": "｜∣│┃┆┊❘❙❚⏐⎮¦‖ǀǁ￨丨㇑᛫ᅵ৷𝍩꠰𐄇𐌠", "an ampersand": "＆﹠⅋🙰", "a dollar": "＄﹩💲", "a hyphen": "‐‑‒−˗⁃－﹣➖–⸺⸻﹘⁓〜౼㆒",
+      "a star": "＊﹡∗⁎✱✲✳✴❇⋆٭", "a dot": "．․‥·∙⋅꘎﹒", "a bracket": "（）﹙﹚❨❩⟮⟯［］｛｝❴❵⦃⦄＜＞﹤﹥˂˃❮❯〈〉〈〉⟨⟩", "a tilde": "～∼˜〰", "a hash or an equals sign": "＃﹟＝﹦゠⹀🟰", "a caret": "＾ˆ⌃‸", "an exclamation mark": "！﹗ǃ‼⁉", "an at sign or a percent": "＠﹫％﹪٪"]
+    for (what, signs) in families {
+      for sign in signs.unicodeScalars {
+        let code = "⟨U+" + String(sign.value, radix: 16, uppercase: true) + "⟩"
+        for text in ["ls \(sign)x", "ls x\(sign)", "echo \(sign)done; touch made \(sign)"] { check(!ClaudeAdapter.isPlain(text) && ClaudeAdapter.visible(text).contains(code), "looks like \(what), \(code), in \(ClaudeAdapter.visible(text))") }
+      }
+    }
     for (text, mark) in odd { check(!ClaudeAdapter.isPlain(text) && ClaudeAdapter.visible(text).contains(mark), "marked, and no Allow: \(ClaudeAdapter.visible(text)) for \(mark)") }
   }
 
@@ -285,6 +314,7 @@ enum ClaudeRequestsAppProbe {
     see("plain", "Bash(npm run build), in sessions started in this folder, for you") { $0 }
     see("repo", whole) { mkdir($0 + "/.git", 0o700); return $0 }
     see("below", whole) { mkdir($0 + "/.git", 0o700); mkdir($0 + "/a", 0o700); return $0 + "/a" }
+    see("sign", whole) { mkdir($0 + "/a", 0o700); mkdir($0 + "/a/.git", 0o700); mkdir($0 + "/a/\u{1F3FB}b", 0o700); return $0 + "/a/\u{1F3FB}b" }
     see("worktree", whole) { git($0, "gitdir: /Users/x/main/.git/worktrees/b\n"); return $0 }
     see("submodule", nil) { git($0, "gitdir: ../.git/modules/b\n"); return $0 }
     see("odd", nil) { git($0, "something else"); return $0 }

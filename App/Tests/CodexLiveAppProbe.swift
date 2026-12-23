@@ -49,7 +49,7 @@ enum CodexLiveAppProbe {
     let home: String, path: String
     private let door: Int32
     let callers = Box<[Caller]>([]), threads = Box<[String: String]>([:]), answers = Box<[String]>([])
-    let version = Box("0.179.0"), silent = Box(false), claims = Box<String?>(nil), head = Box<String?>(nil), limits = Box<String?>(nil)
+    let version = Box("0.179.0"), silent = Box(false), claims = Box<String?>(nil), shuts = Box(false), head = Box<String?>(nil), limits = Box<String?>(nil)
     /// Requests still open, sent again to whoever joins.
     let open = Box<[(thread: String, text: String)]>([])
 
@@ -142,7 +142,7 @@ enum CodexLiveAppProbe {
         reply(#"{"userAgent":"orbit/\#(version.value) (Mac OS 27.3.0; arm64) unknown (orbit; 1)","codexHome":\#(CodexMessage.json(claims.value ?? home)),"platformFamily":"unix","platformOs":"macos"}"#)
       case "thread/loaded/list": reply(#"{"data":\#(CodexMessage.json(threads.value.keys.sorted())),"nextCursor":null}"#)
       case "thread/read", "thread/resume":
-        guard let body = threads.value[thread] else { return caller.say(#"{"error":{"code":-32600,"message":"no such thread"},"id":\#(id)}"#) }
+        guard let body = threads.value[thread], method == "thread/read" || !shuts.value else { return caller.say(#"{"error":{"code":-32600,"message":"no such thread"},"id":\#(id)}"#) }
         if method == "thread/resume" {
           if params?["excludeTurns"] as? Bool != true || params?.count != 2 { caller.heard.edit { $0.append("LOUD") } }
           caller.joined.edit { $0.insert(thread) }
@@ -277,7 +277,12 @@ enum CodexLiveAppProbe {
       ("/bin/zsh -lc 'npm run build'", "npm run build"), (#"/bin/zsh -lc "npm run build""#, "npm run build"), ("bash -lc ls", "bash -lc ls"), ("/tmp/evil/zsh -lc 'x'", "/tmp/evil/zsh -lc 'x'"), ("/opt/homebrew/bin/bash -lc 'x'", "/opt/homebrew/bin/bash -lc 'x'"), ("/bin/bash -lc ls", "ls"), ("/bin/bash -c 'a && b'", "a && b"),
       (#"/bin/zsh -lc 'echo '"'"'hi'"'"''"#, "echo 'hi'"), (#"/bin/zsh -lc 'it'\''s'"#, "it's"), (#"/bin/zsh -lc "a \"b\" \$c""#, #"a "b" $c"#),
       // Any other shape stays whole.
+      // To Swift a quote and a mark on it are one other character. To the shell the quote ends there, and the rest runs.
+      ("/bin/zsh -lc 'ls '\u{301}; touch x '", "/bin/zsh -lc 'ls '\u{301}; touch x '"), ("/bin/zsh -lc \"ls \"\u{1F3FB}; touch x \"", "/bin/zsh -lc \"ls \"\u{1F3FB}; touch x \""), ("/bin/zsh -lc 'ls '\u{200D}\n'x'", "/bin/zsh -lc 'ls '\u{200D}\n'x'"),
+      ("/bin/zsh -lc \"a\\\nb\"", "/bin/zsh -lc \"a\\\nb\""), ("/bin/zsh -lc 'ls é'", "ls é"), ("/bin/zsh -lc \"ls 'e\u{301}'\"", "ls 'e\u{301}'"),
       ("/bin/zsh -lc 'npm test' extra", "/bin/zsh -lc 'npm test' extra"), (#"/bin/zsh -lc "$(rm x)""#, #"/bin/zsh -lc "$(rm x)""#), ("/bin/zsh -lc 'open", "/bin/zsh -lc 'open"),
+      ("/bin/zsh -lc \"echo \\\"\u{E33}\\\" ; touch made ; echo \\\"x'\\\"\"", "echo \"\u{E33}\" ; touch made ; echo \"x'\""), // each quote as the shell reads it
+      ("/bin/zsh -lc =ls", "/bin/zsh -lc =ls"), ("/bin/zsh -lc ''=ls", "/bin/zsh -lc ''=ls"), ("/bin/zsh -lc a=b", "a=b"), // zsh would look for ls
       ("/bin/zsh -lc ls; rm x", "/bin/zsh -lc ls; rm x"), ("npm test", "npm test"), ("/bin/zsh -lc ''", "/bin/zsh -lc ''"), ("evil -lc 'x'", "evil -lc 'x'"),
     ] { check(CodexAdapter.plain(command) == plain, "the command inside \(command)") }
     check(CodexAdapter.version("orbit/0.179.0 (Mac OS 27.3.0; arm64) unknown") == "0.179.0" && CodexAdapter.version("x") == nil, "the server's version")
@@ -714,6 +719,26 @@ enum CodexLiveAppProbe {
     desk.server.resolve("7", thread: "one"); desk.server.resolve(#""1""#, thread: "one"); desk.look()
     check(desk.card?.id == other.id, "another number ends another request, and a text isn't a number")
     desk.close()
+
+    let again = waiting("e7"), first = asked(again, "0", params("ls"))
+    for caller in again.server.callers.value where caller.joined.value.contains("one") { caller.say(again.server.open.value[0].text) }
+    again.look()
+    check(first != nil && again.last.asks.map(\.id) == [first!.id] && again.card?.answers.isEmpty == false, "the same request told twice is one card")
+    again.showing.value = false; again.look()
+    check(again.card != nil && again.card?.project == nil, "with folder names off the card has none")
+    again.server.open.value = []
+    again.server.tell("thread/closed", #"{"threadId":"one"}"#); again.look()
+    again.server.status("one", waits)
+    for _ in 0..<3 { again.look() }
+    check(again.last.details[again.key()] != nil && again.last.asks.isEmpty, "a session that is opened again doesn't bring back its old card")
+    again.close()
+
+    let late = waiting("e8") { $0.shuts.value = true }
+    check(late.server.callers.value.allSatisfy(\.joined.value.isEmpty), "a server that lets nobody in")
+    late.server.shuts.value = false
+    for _ in 0..<2 { late.look() }
+    check(late.server.callers.value.filter { $0.joined.value == ["one"] }.count == 2, "is asked again")
+    late.close()
   }
 
   /// Where a command or an edit really lands, when the card comes and when Allow is pressed.
@@ -747,6 +772,19 @@ enum CodexLiveAppProbe {
     see(nil, [change(project + "/src/a", to: project + "/away/a")], "Really changes \(shown)/a, outside the project.", false, "a move out")
     see(nil, [change("/etc/c", "add")], "Really changes /private/etc/c, outside the project.", false, "a file elsewhere")
     see(nil, [change(project + "/a\nDelete b")], "Orbit can’t tell which file this really changes.", false, "a name of two lines")
+    // To Swift a slash and a sign that joins it are one character. To the system the slash is still there.
+    for mark in ["\u{1F3FB}", "\u{301}", "\u{200D}", "\u{FE0F}", "\u{20E3}", "\u{E0061}"] {
+      let code = "⟨U+" + String(mark.unicodeScalars.first!.value, radix: 16, uppercase: true) + "⟩"
+      let edits = desk("ye\(n)"), folders = desk("yf\(n)")
+      n += 1
+      edits.server.tell("item/started", item(#""type":"fileChange","changes":[\#(change(project + "/away/" + mark + "x"))]"#, "f", turn: turn(Date()), start: 1), thread: "one")
+      let file = asked(edits, "0", edit, #"{"threadId":"one","turnId":"t","itemId":"f","startedAtMs":1,"reason":"In src.","grantRoot":null}"#)
+      check(file?.answers == [] && file?.place?.hasPrefix("Really changes \(shown)/") == true && file?.place?.hasSuffix(", outside the project.") == true && file.map { !edits.adapter.answer($0.id, .allow) } == true && said(edits).isEmpty, "\(code) behind a link's slash: \(file?.place ?? "nothing")")
+      mkdir(out + "/" + mark + "f", 0o700)
+      let work = asked(folders, "0", params("touch here", cwd: project + "/away/" + mark + "f"))
+      check(work?.answers == [] && work?.place?.hasSuffix(", outside the project.") == true && work.map { !folders.adapter.answer($0.id, .allow) } == true && said(folders).isEmpty, "\(code) in a work folder behind a link: \(work?.place ?? "nothing")")
+      edits.close(); folders.close()
+    }
     let turning = desk("yt"), card = asked(turning, "0", params("touch here", cwd: project + "/turn"))
     check(card?.answers.contains(.allow) == true, "it can be allowed at first")
     unlink(project + "/turn"); symlink(out, project + "/turn")
@@ -1028,7 +1066,7 @@ enum CodexLiveAppProbe {
     }
     func poll(_ hub: OrbitWorkspace) { hub.pollDiscovery(idle: false); settle(0.15) }
     func scan(_ hub: OrbitWorkspace, _ sessions: [AgentSnapshot.Session]) {
-      CodexClients.shared.look(at: sessions, folders: true)
+      CodexClients.shared.look(at: sessions)
       hub.applyDiscovery(AgentSnapshot(sessions: sessions), at: Date())
     }
     func rows(_ hub: OrbitWorkspace) -> [String] {
@@ -1062,20 +1100,20 @@ enum CodexLiveAppProbe {
     for _ in 0..<3 { scan(both, [here]) }
     check(rows(both) == ["here", "session "], "the same folder proves nothing, so both show: \(rows(both))")
     check(both.detected.filter { $0.value.process == nil && $0.value.ended == nil }.allSatisfy { both.openTitle($0.key) != "Open pane" }, "and the session has no Open pane")
-    CodexClients.shared.skip(CodexClients.proof - 5); scan(both, [here])
-    check(rows(both) == ["here", "session "], "not yet either: \(rows(both))")
-    CodexClients.shared.skip(10); scan(both, [here])
-    let row = both.detected.first { $0.value.ended == nil }
-    check(rows(both) == ["session here"] && row.map { both.openTitle($0.key) } == "Open pane" && row?.value.key == CodexAdapter.key("one", in: second.home), "one that rests this long without going has a window, and there is only one: \(rows(both))")
+    // Such as a program that is no terminal and holds the session, while the terminal stands at a menu.
+    for ahead in [115.0, 10, 4000, 90_000] {
+      CodexClients.shared.skip(ahead); scan(both, [here])
+      check(rows(both) == ["here", "session "] && both.detected.filter { $0.value.key != nil && $0.value.ended == nil }.allSatisfy { $0.value.process == nil && both.openTitle($0.key) != "Open pane" }, "nor does any time that passes: \(rows(both))")
+    }
     let next = rests("two")
     second.threads.edit { $0["two"] = next }
     second.tell("thread/started", #"{"thread":\#(next)}"#)
     poll(both)
-    check(rows(both) == ["here", "session ", "session "], "a second session parts them at once, before the next scan: \(rows(both))")
+    check(rows(both) == ["here", "session ", "session "], "a second session has its own row: \(rows(both))")
     second.threads.edit { $0["one"] = nil }
     second.tell("thread/closed", #"{"threadId":"one"}"#)
     poll(both); scan(both, [here]); scan(both, [here])
-    check(rows(both) == ["here", "session "], "another session than before has to prove itself: \(rows(both))")
+    check(rows(both) == ["here", "session "], "when the first one goes, the other still opens nothing: \(rows(both))")
     both.stopDiscovery(); settle()
     second.stop()
 
@@ -1087,41 +1125,35 @@ enum CodexLiveAppProbe {
     let session = AgentSession(id: UUID(), provider: "Codex", key: key, reporter: .codex, state: now, started: start)
     let herdr = AgentSession(id: UUID(), provider: "Codex", process: here.id, reporter: .herdr, state: now, started: start)
     let bare = AgentSession(id: UUID(), provider: "Codex", process: here.id, state: now, started: start)
-    func after(_ rows: [AgentSession], folders: Bool = true, _ act: (CodexClients, (Double, [CodexClients.Listed], [AgentSnapshot.Session]) -> Void) -> Void) -> [UUID] {
-      let clients = CodexClients(server: { $0.birth == 1 ? $1.first : CodexClients.server(of: $0, among: $1) }) // one of them is made up
+    func after(_ rows: [AgentSession], _ act: (CodexClients, (Double, [NativeKey], [AgentSnapshot.Session]) -> Void) -> Void) -> [AgentSession] {
+      let clients = CodexClients(server: { $0.birth <= 2 ? $1.first : CodexClients.server(of: $0, among: $1) }) // two of them are made up
       act(clients) { ahead, listed, terminals in
         clients.skip(ahead)
         clients.list([path: listed], for: ObjectIdentifier(clients))
-        clients.look(at: terminals, folders: folders)
+        clients.look(at: terminals)
       }
-      return clients.once(rows).map(\.id)
+      return clients.once(rows)
     }
-    func kept(_ listed: [CodexClients.Listed], _ rows: [AgentSession], folders: Bool = true) -> [UUID] {
-      after(rows, folders: folders) { _, step in step(0, listed, [here]); step(130, listed, [here]) }
+    func kept(_ listed: [NativeKey], _ rows: [AgentSession]) -> [UUID] {
+      after(rows) { _, step in step(0, listed, [here]); step(130, listed, [here]); step(90_000, listed, [here]) }.map(\.id)
     }
-    let own = CodexClients.Listed(key: key, folder: place, rests: true), away = CodexClients.Listed(key: key, folder: "/elsewhere", rests: true), works = CodexClients.Listed(key: key, folder: place)
-    let one = [session.id], all = [herdr.id, session.id], pairs = [herdr, session]
-    check(kept([own], pairs) == one, "one pane, one session, one folder, at rest for two minutes: one row")
-    check(kept([away], pairs) == all, "a session in another folder, as with codex -C: both")
-    check(kept([own, .init(key: desk.key("two"), folder: "/elsewhere", rests: true)], pairs) == all, "more sessions than terminals: both")
-    check(kept([own], pairs, folders: false) == all, "with folder names off no folder is read: both")
-    check(kept([works], pairs) == all, "one that works may have lost its terminal: both")
-    check(after(pairs) { _, step in step(0, [own], [here]); step(60, [works], [here]); step(1, [own], [here]); step(70, [own], [here]) } == all, "the two minutes are in one piece")
-    check(after(pairs) { _, step in step(0, [own], []); step(130, [own], [here]) } == all, "and with the terminal there all the time")
-    check(after(pairs) { _, step in step(0, [own], [here]); step(130, [own], [here]); step(1, [works], [here]) } == one, "once proven it stays when it works")
-    check(after(pairs) { _, step in step(0, [own], [here]); step(130, [own], [here]); step(1, [own], []); step(1, [own], [here]) } == all, "but not when the terminal was gone")
-    // A closed terminal's session beside a terminal that shows none yet. However long Codex keeps it.
     let gone = AgentSnapshot.Session(id: AgentProcess.ID(pid: getpid(), birth: 1), agent: "Codex", host: nil)
-    check(after(pairs) { _, step in step(0, [own], [here, gone]); step(1, [own], [here]); step(130, [own], [here]); step(4000, [own], [here]) } == all, "a session that a closed terminal may have left: both")
-    check(after([bare, session]) { _, step in step(0, [own], [here, gone]); step(1, [own], [here]) }  == [bare.id, session.id], "and the row that only the scan knows stays too")
-    check(kept([own], [bare, session], folders: false) == one, "a row that only the scan knows goes all the same")
+    let alone = after([herdr, session]) { _, step in step(0, [key], [here]); step(130, [key], [here]); step(90_000, [key], [here]) }
+    check(alone.map(\.id) == [herdr.id, session.id] && alone[1].process == nil && alone[1].terminal == nil && alone[1].reporter == .codex, "one pane and one session, for however long: both rows, and the session's has no terminal")
+    check(kept([key], [bare, session]) == [session.id], "a row that only the scan knows goes")
+    check(after([bare, session]) { _, step in step(0, [key], [here, gone]); step(1, [key], [here]) }.map(\.id) == [bare.id, session.id], "not while the session may be one that a closed terminal left")
+    check(after([bare, session]) { _, step in step(0, [key], [here, gone]); step(1, [key], [here]); step(130, [key], [here]) }.map(\.id) == [session.id], "after that it goes")
     let twin = AgentSession(id: UUID(), provider: "Codex", process: here.id, state: now, started: start)
-    check(kept([away], [bare, twin]) == [bare.id, twin.id], "two terminals and one session on the list: both terminals stay")
+    check(kept([key], [bare, twin]) == [bare.id, twin.id], "two terminals and one session on the list: both terminals stay")
+    var ended = bare
+    ended.ended = Fact(value: Date(), source: .scan, at: Date())
+    let more = [1, 2].map { AgentSession(id: UUID(), provider: "Codex", process: .init(pid: getpid(), birth: $0), state: now, started: start) }
+    check(after([ended] + more + [session]) { _, step in step(0, [key], [here] + more.map { .init(id: $0.process!, agent: "Codex", host: nil) }) }.map(\.id) == (more + [session]).map(\.id), "an ended terminal's row goes, also with more terminals than sessions")
     let clients = CodexClients()
-    clients.list(["/private/tmp/another": [own]], for: ObjectIdentifier(clients)); clients.look(at: [here], folders: true)
+    clients.list(["/private/tmp/another": [key]], for: ObjectIdentifier(clients)); clients.look(at: [here])
     check(clients.once([bare, session]).map(\.id) == [bare.id, session.id], "a terminal on another server keeps its row")
     let claude = AgentSession(id: UUID(), provider: "Claude", process: here.id, state: now, started: start)
-    check(kept([own], [claude, session]) == [claude.id, session.id], "another agent's row is never touched")
+    check(kept([key], [claude, session]) == [claude.id, session.id], "another agent's row is never touched")
     desk.close()
     UserDefaults(suiteName: "orbit-codex-once")!.removePersistentDomain(forName: "orbit-codex-once")
   }
