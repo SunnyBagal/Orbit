@@ -512,8 +512,9 @@ extension HerdrAdapter: AgentReplying {
           let look = await answer(2, on: link, within: 1), !closed else { return .refused(.silent) }
     if let no = refusal(look, session, process, address) { return .refused(no) }
 
-    // Nothing waits between that check and the first bytes.
-    let call = HerdrCall(id: 3, method: "terminal.send", params: .init(terminal: address, text: text, only: look.terminal?.status?.state == "idle" ? "idle" : nil))
+    // Nothing waits between that check and the first bytes. The space closes Claude Code's menus: behind ":bug" one of
+    // emoji is open, and the Return would pick from it and send nothing. Claude Code takes the space off again.
+    let call = HerdrCall(id: 3, method: "terminal.send", params: .init(terminal: address, text: text + " ", only: look.terminal?.status?.state == "idle" ? "idle" : nil))
     guard await put(call.line, on: link),
           let said = await answer(3, on: link, within: 10, while: { processes.find(process.pid)?.id == process })
     else { return .unknown }
