@@ -114,6 +114,7 @@ final class OrbitWorkspace {
       HerdrAdapter(projects: projects),
       T3CodeSetup.shared.adapter, // only while its own switch is on
       ClaudeConnect.shared.adapter(projects: projects), // only while a folder is connected
+      CodexConnect.shared.adapter(projects: projects), // only while its switch is on
     ]
     return all.compactMap { $0 }
   }
