@@ -219,5 +219,6 @@ enum ClaudeConnectAppProbe {
     try Data("{".utf8).write(to: file(one))
     check(connect.state(one) == .unreadable && connect.state(folder(nil)) == .off, "the state is what the file says")
     check(ClaudeConnect.explanation.allSatisfy { !$0.isEmpty }, "there are words for the person")
+    check(ClaudeConnect.explanation.contains { $0.contains("already open") && $0.contains("tokens") }, "they say what an open session can't tell")
   }
 }
