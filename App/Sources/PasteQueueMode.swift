@@ -191,6 +191,16 @@ final class PasteQueueMode {
     if hub.data.queue.isEmpty { turnOff() } else { prepare() }
   }
 
+  /// Clips are about to leave the history and the queue. Returns how many of them ⌘V passes over:
+  /// not the one it has just put on the clipboard, which its app still gets.
+  func losing(_ ids: [String]) -> Int {
+    guard isOn else { return 0 }
+    guard let offer, !offer.left, ids.contains(offer.id), !isClear(at: environment.now()) else { return ids.count }
+    // It was the last one, so a key still held would paste it again.
+    if hub.data.queue.allSatisfy(ids.contains) { finish() }
+    return ids.count - 1
+  }
+
   /// Clips left the history while the mode is on, so ⌘V passes them over.
   func lostClips(_ count: Int) {
     skipped(count == 1 ? "a deleted clip" : "\(count) deleted clips")
