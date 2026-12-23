@@ -9,7 +9,7 @@ final class AgentRequestDesk {
     let request: AgentRequest
     let phase: Phase
     /// How many wait, this one included.
-    let count: Int
+    var count: Int
     /// Privacy mode hides what it is about.
     let covered: Bool
     /// Set when Orbit knows that an agent asks, but not what.
@@ -25,13 +25,13 @@ final class AgentRequestDesk {
       return [title.quoted, project].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// The same but for the title of its row, which can change at any time. Then there is nothing new to agree to, and the
-    /// buttons stay: a press on them, their first moment and the keyboard's place go on.
-    func differsInTitleOnly(from other: Item) -> Bool {
+    /// The same but for the title of its row and how many wait behind it, which can change at any time. Then there is nothing
+    /// new to agree to, and the buttons stay: a press on them, their first moment and the keyboard's place go on.
+    func asksTheSame(as other: Item) -> Bool {
       var same = other
-      same.title = title
+      (same.title, same.count) = (title, count)
       if let hint { same.hint?.about = hint.about }
-      return self == same && self != other
+      return self == same
     }
   }
 

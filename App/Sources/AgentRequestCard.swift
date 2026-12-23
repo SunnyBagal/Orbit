@@ -69,7 +69,7 @@ final class AgentRequestCard: NSView {
     isHidden = next == nil
     if let next { tickClock(next) }
     guard next != item || entering else { return }
-    if !entering, let next, let old = item, next.differsInTitleOnly(from: old) {
+    if !entering, let next, let old = item, next.asksTheSame(as: old) {
       item = next
       drawFace(next)
       return
@@ -110,7 +110,7 @@ final class AgentRequestCard: NSView {
     describeNote(item)
   }
 
-  /// What asks and who, the only place that says the title.
+  /// What asks and who, the only place that says the title. The clock says how many wait.
   private func drawFace(_ item: AgentRequestDesk.Item) {
     let request = item.request, covered = item.covered
     let hint = item.hint

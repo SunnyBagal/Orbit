@@ -34,7 +34,7 @@ final class AgentRequestBanner {
   func update(_ targets: [NotchGeometry], animated: Bool) -> Bool {
     let next = targets.isEmpty ? nil : hub.desk.item(hub, fresh: true)
     guard next != item || targets.map(\.notchRect) != places.map(\.notchRect) else { return item != nil }
-    if let next, let item, next.differsInTitleOnly(from: item), targets.map(\.notchRect) == places.map(\.notchRect) {
+    if let next, let item, next.asksTheSame(as: item), targets.map(\.notchRect) == places.map(\.notchRect) {
       self.item = next
       faces.forEach { $0.write(next) }
       return true

@@ -1,7 +1,7 @@
 import AppKit
 
-/// An agent's title changes while its request stands: the buttons, their guard time and the keyboard stay, only the title is
-/// drawn anew. Anything that changes what is allowed still makes new buttons. Made-up agents, real mouse events, no window
+/// An agent's title, or how many wait behind it, changes while its request stands: the buttons, their guard time and the
+/// keyboard stay, only that is drawn anew. Anything that changes what is allowed still makes new buttons. Made-up agents, real mouse events, no window
 /// on the screen.
 @main @MainActor
 enum AgentTitlePressAppProbe {
@@ -117,7 +117,7 @@ enum AgentTitlePressAppProbe {
     func rename(_ i: Int, _ title: String? = nil, project: String = "Orbit") {
       count += 1
       let id = session(i)
-      _ = hub.agents.record(hub.data.sessions.first { $0.id == id }!, AgentDetails(title: title ?? "Title \(count)", project: project, model: "Opus 5.6"), at: Date())
+      hub.agents.record(hub.data.sessions.first { $0.id == id }!, AgentDetails(title: title ?? "Title \(count)", project: project, model: "Opus 5.6"), at: Date())
       look()
     }
     func title(_ i: Int) -> String { AgentWords(session(i), hub: hub)!.title }
@@ -160,6 +160,56 @@ enum AgentTitlePressAppProbe {
       check(d.live.got.isEmpty, "\(name): a new title doesn't end the first moment", d.live.got.count)
       d.later(0.3); click(button()); once("the first moment isn't counted again")
     }
+    d.end()
+  }
+
+  /// Others come and go behind the first request, then the first one goes.
+  static func counts() {
+    let d = Desk()
+    for (name, answer, button) in spots(d) {
+      let a = d.ask(0, "touch a"), b = d.ask(1, "rm -r shop")
+      let cases: [(String, [AgentRequest], @MainActor () -> Void)] = [
+        ("a second comes while held", [a], { d.set([a, b]) }), ("the second leaves while held", [a, b], { d.set([a]) }),
+        ("a second comes and leaves while held", [a], { d.set([a, b]); d.set([a]) }),
+        ("a second comes with a new title while held", [a], { d.live.requests = [a, b]; d.rename(0) }),
+      ]
+      for (what, before, change) in cases {
+        d.set(before); d.later(0.55)
+        let old = button()
+        click(old, held: change)
+        check(d.live.got.count == 1 && d.live.got.allSatisfy { $0 == (a.id, answer) }, "\(name): \(what): answers that request, once", d.live.got.map { ($0.0 == a.id, $0.1) })
+        d.clear()
+      }
+      d.set([a]); d.later(0.3); d.set([a, b]); click(button())
+      check(d.live.got.isEmpty, "\(name): a second one doesn't end the first moment", d.live.got.count)
+      d.later(0.3); click(button())
+      check(d.live.got.count == 1 && d.live.got.allSatisfy { $0 == (a.id, answer) }, "\(name): nor starts it again", d.live.got.count)
+      d.clear()
+      // The second takes the place of the first.
+      d.set([a, b]); d.later(0.55)
+      let old = button()
+      click(old) { d.set([b]) }
+      check(d.live.got.isEmpty && button() !== old, "\(name): the first goes while held: new buttons, no answer", d.live.got.map { $0.0 == b.id })
+      d.set([a, b]); d.set([b]); click(button())
+      check(d.live.got.isEmpty, "\(name): the second in its place: the first moment is guarded", d.live.got.count)
+      d.later(0.55); click(button())
+      check(d.live.got.count == 1 && d.live.got.allSatisfy { $0 == (b.id, answer) }, "\(name): then it is answered", d.live.got.count)
+      d.clear()
+    }
+    // Drawn and said as if both had been there from the start. Two hours on, so the time in the corner stands still.
+    let a = d.ask(0, "touch a"), b = d.ask(1, "rm -r shop")
+    d.later(7200); d.set([a])
+    let (card, face) = (d.page.card, d.face!), held = d.card, notchHeld = face.buttons!
+    let one = (picture(card, card.bounds), picture(face, face.bounds))
+    d.set([a, b])
+    check(d.card === held && d.face === face && face.buttons === notchHeld, "the same buttons with a second behind")
+    check(card.clock.stringValue.hasPrefix("1 of 2 · ") && card.clock.accessibilityLabel()?.hasPrefix("Request 1 of 2, asked") == true && words(face).contains("1 of 2"), "card and notch say 1 of 2")
+    let two = (picture(card, card.bounds), picture(face, face.bounds))
+    d.set([a])
+    check(card.clock.accessibilityLabel()?.hasPrefix("Asked") == true && !words(face).contains("1 of"), "and no longer when it left")
+    check(picture(card, card.bounds) == one.0 && picture(face, face.bounds) == one.1 && two.0 != one.0 && two.1 != one.1, "drawn as before again")
+    d.set([]); d.set([a, b])
+    check(d.card !== held && picture(card, card.bounds) == two.0 && picture(d.face!, d.face!.bounds) == two.1, "drawn like one made anew")
     d.end()
   }
 
@@ -316,7 +366,7 @@ enum AgentTitlePressAppProbe {
     NSApp.appearance = NSAppearance(named: .darkAqua)
     setvbuf(stdout, nil, _IOLBF, 0)
     AgentConnectSheet.home = .init()
-    for (name, part) in [("presses", presses), ("keyboard", keyboard), ("drawing", drawing), ("changes", changes), ("hints", hints)] as [(String, () -> Void)] {
+    for (name, part) in [("presses", presses), ("counts", counts), ("keyboard", keyboard), ("drawing", drawing), ("changes", changes), ("hints", hints)] as [(String, () -> Void)] {
       let was = (passed, missed)
       part()
       print("PART \(name): \(passed - was.0) passed, \(missed - was.1) missed")
