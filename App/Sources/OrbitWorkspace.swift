@@ -433,7 +433,7 @@ final class OrbitWorkspace {
   func applyDiscovery(_ snapshot: AgentSnapshot, at now: Date) {
     guard showsRunningAgents else { return }
     let change = agentStore.apply(snapshot, projects: showsAgentProjects, at: now)
-    let grouped = snapshot.presence != agentPresence
+    let grouped = snapshot.presence != agentPresence || CodexClients.shared.changed()
     agentPresence = snapshot.presence
     if change == .none, !grouped {
       onTelemetry?() // Same agents, but the closed notch may have been blocked since.
@@ -468,7 +468,7 @@ final class OrbitWorkspace {
     }
     lent.formIntersection(linked.keys)
     let hidden = Set(linked.values.map(\.id))
-    let rows = agentStore.sessions.filter { !hidden.contains($0.id) }
+    let rows = CodexClients.shared.once(agentStore.sessions.filter { !hidden.contains($0.id) })
     detected = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
     data.sessions += rows.map(Self.row)
     agents.keep(Set(data.sessions.map(\.id)))

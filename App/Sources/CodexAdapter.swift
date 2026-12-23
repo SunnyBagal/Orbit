@@ -17,7 +17,7 @@ actor CodexAdapter: AgentNewsAdapter {
 
   nonisolated let source = AgentSource.codex
   nonisolated let provider = CodexAdapter.name
-  private static let name = "Codex"
+  static let name = "Codex"
   private nonisolated let queue = DispatchSerialQueue(label: "com.sunnybagal.orbit.codex", qos: .utility)
   nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
@@ -32,6 +32,7 @@ actor CodexAdapter: AgentNewsAdapter {
   private var updated: Date?
   private var spent = 0
   private var fresh = false, closed = false
+  private var listed: [String: [CodexClients.Listed]] = [:] // what CodexClients was told
   private var showing = true // folder names are on
 
   private enum Call { case hello, list, limits, read(String), join(String), leave }
@@ -57,6 +58,7 @@ actor CodexAdapter: AgentNewsAdapter {
     var threads: [String: Row] = [:]
     var unread: [String] = []
     var limits: [AgentLimit] = []
+    var path: String? // the socket it is or was connected to
   }
 
   fileprivate struct Row { // its own steps are at the end of this file
@@ -158,6 +160,7 @@ actor CodexAdapter: AgentNewsAdapter {
     rest()
     for i in homes.indices { (homes[i].threads, homes[i].limits, homes[i].status) = ([:], [], .notRunning) }
     (out, over) = ([], [:])
+    list()
   }
 
   func status(_ folder: String) -> Status? { homes.first { $0.folder == folder }?.status }
@@ -173,6 +176,19 @@ actor CodexAdapter: AgentNewsAdapter {
       settle(i)
     }
     call()
+    list()
+  }
+
+  /// The sessions with a row, by server. They stay while Orbit has hung up, and so does this.
+  private func list() {
+    var now: [String: [CodexClients.Listed]] = [:]
+    for home in homes {
+      let rows = home.threads.sorted { $0.key < $1.key }.map(\.value).filter { $0.parent == nil && !$0.isPassing }
+      if let path = home.path, !rows.isEmpty { now[path] = rows.map { .init(key: $0.key, folder: $0.folder) } }
+    }
+    guard now != listed else { return }
+    listed = now
+    CodexClients.shared.list(now, for: ObjectIdentifier(self))
   }
 
   /// Orbit asks for news only when a page is open, once a minute, or when it's called. So every way a card can change ends here.
@@ -203,7 +219,7 @@ actor CodexAdapter: AgentNewsAdapter {
     }
     homes[i].status = .unreachable // until it answers
     homes[i].isSlow = false
-    homes[i].facts = Link(pipe)
+    (homes[i].facts, homes[i].path) = (Link(pipe), path)
   }
 
   private func hangUp(_ i: Int, retry: Date) {
