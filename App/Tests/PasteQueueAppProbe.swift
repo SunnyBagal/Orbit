@@ -103,7 +103,7 @@ struct PasteQueueAppProbe {
     guard delay != never else { return }
     Task { @MainActor in
       await pause(delay)
-      pasted.append(board.string(forType: .string) ?? (board.types?.contains(.fileURL) == true ? "file" : "nothing"))
+      pasted.append(board.string(forType: .string) ?? (board.data(forType: .fileURL) != nil ? "file" : "nothing"))
     }
   }
 
