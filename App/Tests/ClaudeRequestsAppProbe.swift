@@ -285,7 +285,7 @@ enum ClaudeRequestsAppProbe {
       ("ls" + String(repeating: "\n", count: 30) + "rm x", "ls⟨29 empty lines⟩\nrm x"), ("ls" + String(repeating: " \n", count: 30) + "rm x", "⟨29 empty lines⟩"),
     ]
     // Every sign that reads like one of the shell's, whatever its name.
-    let families = ["a quote": "′″‴⁗‵‶‷ʹʺʻʼʽˈˊˋˮ˝´¨‘’‚‛“”„‟‹›«»❛❜❝❞〝〞〟＂＇｀꞉՚׳״", "a slash": "⁄∕⧸⫽⟋╱⼃㇒〳ヽ∖⧵⧹⟍╲﹨＼／", "a semicolon or a colon": ";；﹔⁏؛：﹕∶꞉ː˸։፡𝇈",
+    let families = ["a quote": "′″‴⁗‵‶‷ʹʺʻʼʽˈˊˋˮ˝´¨‘’‚‛“”„‟‹›«»❛❜❝❞〝〞〟＂＇｀꞉՚׳״", "a slash": "⁄∕⧸⫽⟋╱⼃㇒〳ヽ∖⧵⧹⟍╲﹨＼／", "a semicolon or a colon": "\u{37E}；﹔⁏؛：﹕∶꞉ː˸։፡𝇈",
       "a pipe": "｜∣│┃┆┊❘❙❚⏐⎮¦‖ǀǁ￨丨㇑᛫ᅵ৷𝍩꠰𐄇𐌠", "an ampersand": "＆﹠⅋🙰", "a dollar": "＄﹩💲", "a hyphen": "‐‑‒−˗⁃－﹣➖–⸺⸻﹘⁓〜౼㆒",
       "a star": "＊﹡∗⁎✱✲✳✴❇⋆٭", "a dot": "．․‥·∙⋅꘎﹒", "a bracket": "（）﹙﹚❨❩⟮⟯［］｛｝❴❵⦃⦄＜＞﹤﹥˂˃❮❯〈〉〈〉⟨⟩", "a tilde": "～∼˜〰", "a hash or an equals sign": "＃﹟＝﹦゠⹀🟰", "a caret": "＾ˆ⌃‸", "an exclamation mark": "！﹗ǃ‼⁉", "an at sign or a percent": "＠﹫％﹪٪"]
     for (what, signs) in families {
