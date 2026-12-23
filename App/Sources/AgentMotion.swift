@@ -80,19 +80,30 @@ final class AgentMotionView: NSView {
 
   private func build(_ icon: AgentThinking, in layer: CALayer) {
     let scale = window?.backingScaleFactor ?? 2, side = min(bounds.width, bounds.height)
-    let picture = CALayer(), count = 36
+    // A globe looks the same again once each dot has taken the next one's place.
+    let picture = CALayer(), count = icon == .globe ? 14 : 36, loop = icon == .globe ? 1 / CGFloat(Self.globeDots) : 1
     picture.frame = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
     picture.contentsScale = scale
-    let frames = (0..<count).compactMap { Self.picture(icon, side: side, phase: CGFloat($0) / CGFloat(count), tint: tint, scale: scale) }
+    let frames = (0..<count).compactMap { Self.picture(icon, side: side, phase: loop * CGFloat($0) / CGFloat(count), tint: tint, scale: scale) }
     picture.contents = frames.first
     layer.addSublayer(picture)
     let play = CAKeyframeAnimation(keyPath: "contents")
     play.values = frames
     play.calculationMode = .discrete
-    play.duration = 1.8
+    play.duration = Self.turn(icon) * Double(loop)
     play.repeatCount = .infinity
     movers = [(picture, play)]
   }
+
+  /// Seconds for one turn.
+  static func turn(_ icon: AgentThinking) -> Double {
+    switch icon {
+    case .orbits: 1.85
+    case .globe: 4.2
+    case .ring: 1.43
+    }
+  }
+  private static let globeDots = 7
 
   private static func picture(_ icon: AgentThinking, side: CGFloat, phase: CGFloat, tint: NSColor, scale: CGFloat) -> CGImage? {
     let pixels = Int((side * scale).rounded())
@@ -115,14 +126,15 @@ final class AgentMotionView: NSView {
     switch icon {
     case .ring:
       for i in 0..<12 {
-        let lag = (phase - CGFloat(i) / 12 + 2).truncatingRemainder(dividingBy: 1), light = 1 - lag
+        // Each dot brightens until the light reaches it, then goes dim at once.
+        let light = 1 - (CGFloat(i) / 12 - phase + 2).truncatingRemainder(dividingBy: 1)
         let angle = turn * CGFloat(i) / 12 - .pi / 2
         dot(cos(angle) * r * 0.82, sin(angle) * r * 0.82, r * (0.09 + 0.08 * light), 0.25 + 0.75 * light)
       }
     case .globe:
       for (row, latitude) in [-0.95, -0.32, 0.32, 0.95].enumerated() {
-        for i in 0..<8 {
-          let angle = turn * (CGFloat(i) / 8 + phase / 4 + CGFloat(row % 2) / 16), depth = (cos(angle) + 1) / 2
+        for i in 0..<globeDots {
+          let angle = turn * ((CGFloat(i) + CGFloat(row % 2) / 2) / CGFloat(globeDots) + phase), depth = (cos(angle) + 1) / 2
           dot(sin(angle) * cos(latitude) * r * 0.86, sin(latitude) * r * 0.86, r * (0.07 + 0.09 * depth), 0.12 + 0.88 * depth * depth)
         }
       }
@@ -162,6 +174,7 @@ final class AgentMotionView: NSView {
     light.mask = grid
     layer.addSublayer(unlit)
     layer.addSublayer(light)
+    guard effect != .dots else { return twinkle(columns, top, in: light) }
     for row in 0..<3 {
       let period = Self.period(effect), wide = columns + period
       guard let picture = Self.light(effect, row: row, columns: wide, tint: tint) else { continue }
@@ -182,13 +195,53 @@ final class AgentMotionView: NSView {
     }
   }
 
-  private static func period(_ effect: AgentEffect) -> Int { effect == .dots ? 61 : 34 }
-  /// Columns each second.
-  private static func speed(_ effect: AgentEffect, row: Int) -> Double {
+  /// Dots that brighten and fade where they are, each in its own time.
+  private func twinkle(_ columns: Int, _ top: CGFloat, in light: CALayer) {
+    let picture = CALayer(), count = Int(Self.twinkleLoop * 15)
+    let frames = (0..<count).compactMap { Self.twinkles(columns, phase: CGFloat($0) / CGFloat(count), tint: tint) }
+    // A pixel for each dot, and the grid cuts the dot out of it.
+    picture.frame = CGRect(x: (Self.dotSide - Self.columnStep) / 2, y: top + (Self.dotSide - Self.rowStep) / 2,
+                           width: CGFloat(columns) * Self.columnStep, height: 3 * Self.rowStep)
+    picture.magnificationFilter = .nearest
+    picture.contents = frames.first
+    light.addSublayer(picture)
+    let play = CAKeyframeAnimation(keyPath: "contents")
+    play.values = frames
+    play.calculationMode = .discrete
+    play.duration = Self.twinkleLoop
+    play.repeatCount = .infinity
+    play.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 15)
+    movers.append((picture, play))
+  }
+  static let twinkleLoop = 8.8
+
+  /// How bright one dot is, 0 to 1. It is lit a little over half of the time, about every 2.2 seconds.
+  static func twinkle(row: Int, column: Int, phase: CGFloat) -> CGFloat {
+    // Fixed and patternless, never a sampled series.
+    let n = (UInt32(truncatingIfNeeded: column * 3 + row + 1) &* 2_654_435_761) ^ (UInt32(truncatingIfNeeded: column / 4 + 7) &* 40_503_001)
+    let pulses: CGFloat = [4, 4, 4, 3, 5, 4, 4, 4][Int(n >> 5) % 8], start = CGFloat(n >> 16) / 65_536, peak = 0.8 + CGFloat(n >> 9 & 15) / 75
+    return max(0, sin(2 * .pi * (phase * pulses + start)) + 0.1) / 1.1 * peak
+  }
+
+  private static func twinkles(_ columns: Int, phase: CGFloat, tint: NSColor) -> CGImage? {
+    guard let context = CGContext(data: nil, width: columns, height: 3, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+    for row in 0..<3 {
+      for column in 0..<columns {
+        context.setFillColor(tint.withAlphaComponent(twinkle(row: row, column: column, phase: phase)).cgColor)
+        context.fill(CGRect(x: column, y: 2 - row, width: 1, height: 1))
+      }
+    }
+    return context.makeImage()
+  }
+
+  private static func period(_ effect: AgentEffect) -> Int { effect == .wave ? 31 : 67 }
+  /// Columns each second, to the right.
+  static func speed(_ effect: AgentEffect, row: Int) -> Double {
     switch effect {
-    case .dots: 5
-    case .wave: 9
-    case .lanes: [9, 6.5, 8][row]
+    case .dots: 0
+    case .wave: 10.4
+    case .lanes: [7.5, 11.2, 4.6][row]
     }
   }
 
@@ -196,16 +249,14 @@ final class AgentMotionView: NSView {
   static func brightness(_ effect: AgentEffect, row: Int, column: Int) -> CGFloat {
     let c = column % period(effect)
     switch effect {
-    case .dots:
-      // Fixed and patternless, never a sampled series.
-      let n = (UInt32(truncatingIfNeeded: c * 3 + row + 1) &* 2_654_435_761) ^ (UInt32(truncatingIfNeeded: c / 4 + 7) &* 40_503_001)
-      return [0, 0, 0, 0.35, 0.6, 1, 1, 0][Int(n >> 25) % 8]
+    case .dots: return twinkle(row: row, column: column, phase: 0)
     case .wave:
       let height = 1.55 + 1.75 * sin(2 * .pi * CGFloat(c) / CGFloat(period(effect)))
       return min(1, max(0, height - CGFloat(2 - row) + 0.55))
     case .lanes:
-      let place = (c + [0, 19, 9][row]) % period(effect), length = [21, 17, 19][row]
-      return place >= length ? 0 : min(1, CGFloat(min(place + 1, (length - place) * 3)) / 7)
+      // Dim in front, brightest at its end.
+      let place = (c + [0, 40, 20][row]) % period(effect), length = [48, 40, 29][row]
+      return place >= length ? 0 : 1 - 0.5 * CGFloat(place) / CGFloat(length - 1)
     }
   }
 
