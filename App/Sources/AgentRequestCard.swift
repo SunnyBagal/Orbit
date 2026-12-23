@@ -101,7 +101,7 @@ final class AgentRequestCard: NSView {
     let hint = item.hint
     let title = hint.map { $0.asks.prefix(1).uppercased() + $0.asks.dropFirst() } ?? (covered ? "Requires approval" : request.question)
     let place = [request.provider, hint.map { $0.about == request.provider ? nil : $0.about } ?? (covered ? nil : request.project)].compactMap { $0 }.joined(separator: " · ")
-    face.describe(title, [place, hint?.explanation].compactMap { $0 }.joined(separator: ". "))
+    face.describe(title, [place, hint?.said, hint?.explanation].compactMap { $0 }.joined(separator: ". "))
     face.paint = { [weak self] rect in
       UsageInk.box(NSRect(x: 14.5, y: 15.5, width: 30, height: 30), NotchInk.orange.withAlphaComponent(0.24), 15)
       NSImage.hand(14, NotchInk.orange)?.draw(in: NSRect(x: 22, y: 22.5, width: 15, height: 16), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
@@ -110,11 +110,20 @@ final class AgentRequestCard: NSView {
       let box = NSRect(x: 15, y: 59, width: rect.width - 30, height: covered || hint != nil ? 161 : 139 - (self?.ruleHeight ?? 0))
       UsageInk.box(box, UsageInk.well, 12)
       if let hint {
-        let words = NSAttributedString(string: hint.explanation, attributes: [
-          .font: NSFont.study(12.5, 500), .foregroundColor: NSColor.study(0xC9C9CF), .kern: -0.16,
-          .paragraphStyle: { let p = NSMutableParagraphStyle(); (p.alignment, p.lineSpacing) = (.center, 3); return p }()])
-        let room = NSRect(x: box.midX - 150, y: box.midY - 20, width: 300, height: 60)
-        words.draw(with: room, options: [.usesLineFragmentOrigin])
+        let style = NSMutableParagraphStyle()
+        (style.alignment, style.lineSpacing) = (.center, 3)
+        let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
+        @MainActor func text(_ words: String, _ size: CGFloat, _ weight: CGFloat, _ color: NSColor, _ width: CGFloat) -> (NSAttributedString, NSSize) {
+          let text = NSAttributedString(string: words, attributes: [.font: NSFont.study(size, weight), .foregroundColor: color, .kern: -0.16, .paragraphStyle: style])
+          return (text, NSSize(width: width, height: min(60, ceil(text.boundingRect(with: NSSize(width: width, height: 60), options: options).height))))
+        }
+        // What is known about it, then what Orbit can do about it.
+        let lines = [hint.said.map { text($0, 14, 600, .white, box.width - 60) }, text(hint.explanation, 12.5, 500, .study(0xC9C9CF), 300)].compactMap { $0 }
+        var y = box.midY - (lines.reduce(CGFloat(lines.count - 1) * 9) { $0 + $1.1.height }) / 2
+        for (words, size) in lines {
+          words.draw(with: NSRect(origin: NSPoint(x: box.midX - size.width / 2, y: y), size: size), options: options)
+          y += size.height + 9
+        }
       }
       if covered {
         NSImage(systemSymbolName: "eye.slash", accessibilityDescription: nil)?

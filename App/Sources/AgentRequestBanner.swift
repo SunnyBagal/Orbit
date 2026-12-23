@@ -162,7 +162,7 @@ final class AgentRequestBanner {
       case .sent: "Sent"
       case .failed: "Not sent"
       }
-      let detail = item.hint.map { $0.about == provider ? "" : $0.about } ?? (item.covered ? "Requires approval" : line.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
+      let detail = item.hint.map { [$0.about == provider ? nil : $0.about, $0.said].compactMap { $0 }.joined(separator: " · ") } ?? (item.covered ? "Requires approval" : line.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
       let count = item.count > 1 ? "1 of \(item.count)" : ""
       text.describe(title, [item.covered || item.hint != nil ? detail : line, count].filter { !$0.isEmpty }.joined(separator: ", "))
       text.setAccessibilityRole(.staticText)
