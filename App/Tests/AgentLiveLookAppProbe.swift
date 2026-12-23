@@ -399,6 +399,34 @@ enum AgentLiveLookAppProbe {
   }
 
   /// Presses whatever state the button is in, as a press that began earlier would.
+  /// What stands at the right of a finished command, as it is painted and not as it is spoken.
+  static func finished() throws {
+    let list = AgentCommandList(), now = Date()
+    list.frame = NSRect(x: 0, y: 0, width: 400, height: 50)
+    list.show([AgentCommand(id: "1", text: "true", started: now.addingTimeInterval(-60), ended: now.addingTimeInterval(-50)),
+               AgentCommand(id: "2", text: "false", started: now.addingTimeInterval(-40), ended: now.addingTimeInterval(-30), failed: true)], at: now, activity: 0)
+    list.layoutSubtreeIfNeeded()
+    let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 800, pixelsHigh: 100, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                               colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    rep.size = list.bounds.size
+    list.cacheDisplay(in: list.bounds, to: rep)
+    // The newest stands first. Each word is told by its own width and colour.
+    for (row, words, isRed) in [(0, "failed  10s", true), (1, "ok  10s", false)] {
+      var left = 800, reds = 0
+      for y in Int(CGFloat(row) * AgentCommandList.line * 2) + 2..<Int(CGFloat(row + 1) * AgentCommandList.line * 2) - 2 {
+        for x in 400..<800 {
+          guard let c = rep.colorAt(x: x, y: y), c.alphaComponent > 0.2 else { continue }
+          left = min(left, x)
+          if c.redComponent > c.greenComponent + 0.15 { reds += 1 }
+        }
+      }
+      let wide = Study.width(words, .study(10, 500, tabular: true))
+      check(abs(CGFloat(800 - left) / 2 - wide) < 3.5, "\(words) is painted, \(CGFloat(800 - left) / 2) pt of \(wide)")
+      check(isRed ? reds > 20 : reds == 0, "\(words) \(isRed ? "in red" : "not in red"): \(reds)")
+    }
+    try save(list, "commands-finished")
+  }
+
   static func press2(_ button: StudyButton?) { button?.run?() }
 
   static let notch = NotchGeometry(screenFrame: NSRect(x: -30000, y: -30000, width: 1440, height: 900), menuBarHeight: 32, notchWidth: 200)
@@ -781,7 +809,7 @@ enum AgentLiveLookAppProbe {
     guard let folder = ProcessInfo.processInfo.environment["TMPDIR"], chdir(folder) == 0 else { throw CocoaError(.fileNoSuchFile) }
     try logos()
     let only = CommandLine.arguments.dropFirst().first
-    for (name, run) in [("sessions", sessions), ("card", card), ("banner", banner), ("privacy", privacy), ("pages", pages), ("look", look), ("connect", connect)] as [(String, () throws -> Void)]
+    for (name, run) in [("sessions", sessions), ("card", card), ("finished", finished), ("banner", banner), ("privacy", privacy), ("pages", pages), ("look", look), ("connect", connect)] as [(String, () throws -> Void)]
       where only == nil || only == name { try run() }
     print("PICTURES " + FileManager.default.currentDirectoryPath + "/pictures")
     print("CHECKS \(passed) passed, \(missed) missed")
