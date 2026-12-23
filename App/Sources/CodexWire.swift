@@ -12,6 +12,10 @@ final class CodexPipe {
   private(set) var isOpen = true
   private var source: DispatchSourceRead?
   private var room: [UInt8] = [], at = 0
+  private var part = [UInt8](repeating: 0, count: 64 << 10)
+  private(set) var received = 0 // bytes, ever
+  /// A message has begun and its end isn't here yet.
+  var isPartway: Bool { skip > 0 || isPartial || !room.isEmpty }
   private var isUpgraded = false
   private var skip = 0, isPartial = false // what's left of a dropped message
   private let proof: String
@@ -85,14 +89,16 @@ final class CodexPipe {
 
   // MARK: In
 
-  /// Every whole message that waits now.
+  /// Every whole message that waits now, or that came in the first megabyte of more.
   func read() -> [[UInt8]] {
-    var messages: [[UInt8]] = [], part = [UInt8](repeating: 0, count: 64 << 10)
-    while isOpen {
+    var messages: [[UInt8]] = []
+    let start = received
+    while isOpen, received - start < 1 << 20 {
       let count = Darwin.read(fd, &part, part.count)
       if count < 0, errno == EINTR { continue }
       if count < 0, errno == EAGAIN { break }
       guard count > 0 else { close(); break }
+      received += count
       room += part.prefix(count)
       take(&messages)
       room.removeFirst(at)
