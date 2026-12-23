@@ -204,6 +204,17 @@ enum AgentLiveLookAppProbe {
                  always: answers.contains(.always) ? "Bash(npm run build:*), in every project that uses this Claude Code folder" : nil)
   }
 
+  /// How many bright points stand in a part of a view, at one point each.
+  static func ink(_ view: NSView, _ part: NSRect) -> Int {
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width), pixelsHigh: Int(view.bounds.height), bitsPerSample: 8,
+      samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return 0 }
+    rep.size = view.bounds.size
+    view.cacheDisplay(in: view.bounds, to: rep)
+    return (Int(part.minY)..<Int(part.maxY)).reduce(0) { sum, y in
+      sum + (Int(part.minX)..<min(Int(part.maxX), rep.pixelsWide)).count { (rep.colorAt(x: $0, y: y)?.brightnessComponent ?? 0) > 0.35 && (rep.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.35 }
+    }
+  }
+
   /// Without a word beside its command.
   static func bare(_ request: AgentRequest) -> AgentRequest {
     var request = request
@@ -407,30 +418,49 @@ enum AgentLiveLookAppProbe {
     }
     check(viewed == 3, "View opens the page")
 
-    // Whatever the card says beside the command has to be read before Allow, however short it is.
-    for (name, place, note) in [("place", "Runs in old/site.", "Runs in old/site."), ("link", "Really changes secrets/keys.txt.", "Really changes secrets/keys.txt."),
-                                ("words", nil, "Claude says “Clean up”"), ("both", "Runs in old/site.", "Runs in old/site. Claude says “Clean up”"),
-                                ("place alone", "Runs in old/site.", nil)] as [(String, String?, String?)] {
-      // It takes the place of one that could be allowed here, first another request and then the same one.
+    // Whatever the card says beside the command can be read before Allow: whole in the notch, or on the card.
+    let long = "Claude says: “Clean up what the old build left behind, then look whether anything else was still in that folder”"
+    for (name, place, note, lines) in [
+      ("words", nil, "Claude says: “Clean up”", 1), ("place", "Runs in old/site.", "Runs in old/site.", 1),
+      ("link", "Really changes secrets/keys.txt.", "Really changes secrets/keys.txt.", 1),
+      ("both", "Runs in old/site.", "Runs in old/site. " + long, 2),
+      ("a little too long", "Runs in old/site.", "Runs in old/site. " + long + " and one more of its sentences, which needs a third line", 0),
+      ("a place that the note leaves out", "Runs in old/site.", "Claude says: “Clean up”", -1), ("a place without a note", "Runs in old/site.", nil, 0),
+    ] as [(String, String?, String?, Int)] {
+      // It takes the place of one without a note, first another request and then the same one.
       for same in [false, true] {
         let plain = bare(request(hub, "rm -r build"))
         live.requests = [plain]
         rest.refresh()
-        let old = banner.faces.first?.buttons
-        check(old?.allow.isHidden == false && banner.faces.first?.view == nil, "\(name): without a note, Allow")
+        check(banner.faces.first?.buttons?.allow.isHidden == false && banner.faces.first?.view == nil && banner.faces.first?.note == nil, "\(name): without a note, Allow")
         var noted = same ? plain : bare(request(hub, "rm -r build"))
         (noted.place, noted.note) = (place, note)
         live.requests = [noted]
         rest.refresh()
         clock = clock.addingTimeInterval(1)
-        let face = banner.faces.first, seen = viewed, answered = live.answered.count
-        check(face?.view != nil && face?.buttons?.allow.isHidden == true && face?.buttons?.always.superview == nil && face?.buttons?.deny.isHidden == false, "\(name): a note, so View and Deny, no Allow")
-        face?.view?.run?()
-        check(viewed == seen + 1 && live.answered.count == answered, "\(name): View answers nothing")
-        if name == "place", let face { face.layoutSubtreeIfNeeded(); try save(face, "banner-note") }
+        guard let face = banner.faces.first, let b = face.buttons else { check(false, "\(name): a banner"); continue }
+        face.layoutSubtreeIfNeeded()
+        let added = CGFloat(max(lines, lines < 0 ? 1 : 0)) * 14
+        check(b.allow.isHidden == (lines < 1) && (face.view != nil) == (lines < 1) && !b.deny.isHidden && b.always.superview == nil, lines < 1 ? "\(name): View and Deny, no Allow" : "\(name): Allow and Deny")
+        check(face.note == (lines == 0 ? nil : note) && words(face).contains { $0.contains("rm -r build" + (lines == 0 ? "" : ", " + note!)) }, "\(name): the note whole or not at all: \(face.note ?? "none")")
+        check(face.frame.height == 88 + added && banner.panels.first?.frame.height == notch.notchRect.height + 88 + added && banner.panels.count == 1, "\(name): room for \(lines) lines: \(face.frame)")
+        for line in 0..<max(lines, 0) { check(ink(face, NSRect(x: 72.5, y: 72.5 + CGFloat(line) * 14, width: 420, height: 14)) > 40, "\(name): line \(line + 1) is drawn") }
+        try save(face, "banner-note-" + name.replacingOccurrences(of: " ", with: "-"))
+        if lines < 1 {
+          let seen = viewed, answered = live.answered.count
+          face.view?.run?()
+          check(viewed == seen + 1 && live.answered.count == answered, "\(name): View answers nothing")
+        }
       }
     }
-
+    // Covered, a note shows nowhere, and nothing can be allowed.
+    hub.agentPrivacy = true
+    var noted = bare(request(hub, "rm -r build"))
+    noted.note = "Claude says: “Clean up”"
+    live.requests = [noted]
+    rest.refresh()
+    check(banner.faces.first?.note == nil && banner.faces.first?.view != nil && banner.faces.first?.buttons?.allow.isHidden == true && banner.faces.first?.frame.height == 88, "in Privacy mode View, and no note")
+    hub.agentPrivacy = false
     live.requests = [request(hub, ago: 20), request(hub, "ls", ago: 3, agent: "Codex")]
     rest.refresh()
     check(banner.faces.first.map { words($0).contains { $0.contains("1 of 2") } } == true, "two wait: 1 of 2")
