@@ -405,7 +405,8 @@ final class AgentDashboardSessions: NSScrollView {
       let line = NSAttributedString(string: activity, attributes: [
         .font: NSFont.study(11.5, 550), .foregroundColor: s.state == .attention ? tint : .study(0xDADADF), .kern: -0.16])
       if !runs { room.say(line, height: lists ? 17 : 34) }
-      room.keep(AgentSquareRoom.rows(tokens: tokens, speed: speed, times: beside, counts: counts.map { ($0.0, $0.1.map(Self.number)) }, coming: coming))
+      let rows = AgentSquareRoom.rows(tokens: tokens, speed: speed, times: beside, counts: counts.map { ($0.0, $0.1.map(Self.number)) }, coming: coming)
+      room.keep(rows)
       stats.paint = { rect in
         let w = rect.width, soft = NSColor.study(0xADADB4)
         var x = NotchInk.text(tokens, 29, 700, .white, x: 0, mid: 24.5, width: w * 0.4, tabular: true) + 8
@@ -416,6 +417,8 @@ final class AgentDashboardSessions: NSScrollView {
         if let used, let capacity, capacity > 0 {
           UsageInk.box(NSRect(x: 0, y: 51, width: w * min(1, CGFloat(used) / CGFloat(capacity)), height: 5.5), .study(0xEDEDEF), 2.75)
         }
+        // In a narrow card the gaps give way first, then the little squares, so that no number runs into the next.
+        let short = rows[1] - 10.5 - w, marked = short <= 13, tight = min(6.5, max(0, marked ? short : short - 31.5) / 2)
         x = 0
         for (i, metric) in counts.enumerated() {
           if metric.1 == nil {
@@ -430,9 +433,9 @@ final class AgentDashboardSessions: NSScrollView {
             NotchInk.text(metric.0, 11.25, 500, soft, x: w - width - label - 5, mid: 74, width: label + 1)
             NotchInk.text(value, 11.25, 600, .white, x: w - width - 1, mid: 74, width: width + 1)
           } else {
-            UsageInk.box(NSRect(x: x, y: 71.5, width: 5, height: 5), .white.withAlphaComponent([0.95, 0.7, 0.45][i]), 1.2)
+            if marked { UsageInk.box(NSRect(x: x, y: 71.5, width: 5, height: 5), .white.withAlphaComponent([0.95, 0.7, 0.45][i]), 1.2) } else { x -= 10.5 }
             x += NotchInk.text(metric.0, 11.25, 500, soft, x: x + 10.5, mid: 74, width: 60) + 16.5
-            x += NotchInk.text(value, 11.25, 600, .white, x: x, mid: 74, width: 60) + 15.5
+            x += NotchInk.text(value, 11.25, 600, .white, x: x, mid: 74, width: 60) + 15.5 - tight
           }
         }
         guard !runs else { return }
