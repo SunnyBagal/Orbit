@@ -133,7 +133,7 @@ final class AgentDashboard: NSView, NotchPage {
     tabs.tabs[1].asks = item?.phase == .asks && !shows
     guard shows, let item, item.phase == .asks, hub.desk.announces(item.request.id) else { return }
     NSAccessibility.post(element: self, notification: .announcementRequested, userInfo: [
-      .announcement: item.hint.map(item.request.spoken) ?? item.request.spoken(covered: item.covered), .priority: NSAccessibilityPriorityLevel.high.rawValue,
+      .announcement: item.hint.map(item.request.spoken) ?? item.request.spoken(item.who, covered: item.covered), .priority: NSAccessibilityPriorityLevel.high.rawValue,
     ])
   }
 
