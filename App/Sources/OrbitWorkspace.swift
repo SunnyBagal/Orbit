@@ -463,6 +463,10 @@ final class OrbitWorkspace {
     Task { [weak self] in
       if await adapter.open(session) { return }
       let front = await adapter.bringForward()
+      if !front, await (adapter as? any AgentWindowed)?.hasWindow() == true {
+        self?.onOpenFailed?(.stayedBehind(app))
+        return
+      }
       self?.onOpenFailed?(front
         ? PasteNotice(title: "Couldn’t open that pane.", detail: "\(app) is in front instead.")
         : PasteNotice(title: "\(app) has no window.", detail: "Open \(app), then try again."))
