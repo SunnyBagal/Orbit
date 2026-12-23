@@ -120,7 +120,7 @@ enum AgentReply: Equatable, Sendable {
   enum Refusal: Sendable {
     case text // empty, too long, or not plain text
     case agent // only Claude Code can have one
-    case command // it starts with / or !, which Claude Code would run and not read
+    case command // Claude Code would run it and not read it: it starts with / or !, or is only a word such as exit
     case busy // another reply is still on its way
     case gone // that session isn't there any more
     case asks // it shows a permission question or another one
@@ -134,6 +134,8 @@ enum AgentReply: Equatable, Sendable {
   case unknown // it may have gone in, so only the person can decide to try again
 
   static let limit = 4000
+  /// Alone in a text, and spelled just so, these end a Claude Code session. Found by trying.
+  private static let ending: Set = ["exit", "quit", ":q", ":q!", ":wq", ":wq!"]
 
   /// The text as it may be sent, with plain line feeds. Nil when it may not be.
   static func text(_ raw: String) -> String? {
@@ -150,7 +152,13 @@ enum AgentReply: Equatable, Sendable {
   static func refusal(_ text: String, for session: AgentSession) -> Refusal? {
     guard session.provider == ClaudeAdapter.name else { return .agent }
     guard let text = Self.text(text) else { return .text }
-    return text.first { !$0.isWhitespace }.map { "/!".contains($0) } == true ? .command : nil
+    // Sign by sign: to Swift "!" and a mark on it are one other character, to Claude Code it's still a command.
+    guard let first = text.unicodeScalars.first(where: { $0 != " " && $0 != "\n" }) else { return .text }
+    let seen = String(String.UnicodeScalarView(text.unicodeScalars.filter { !$0.isHidden }))
+    if first == "/" || first == "!" || ending.contains(seen.trimmingCharacters(in: .whitespacesAndNewlines)) { return .command }
+    // Claude Code keeps these in its input line, where the next text would join them. A sign first that can't be seen is
+    // taken out and what is behind it waits, and a stroke at the end turns the Return into a new line.
+    return first.isHidden || seen.utf8.last == UInt8(ascii: "\\") ? .text : nil
   }
 }
 
