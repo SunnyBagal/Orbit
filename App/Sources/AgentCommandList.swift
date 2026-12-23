@@ -98,6 +98,8 @@ final class AgentCommandList: NSView {
     super.layout()
     face.frame = bounds
     let room = bounds.width - 84
+    // The container follows the text's own width.
+    text.setFrameSize(NSSize(width: room, height: max(1, text.frame.height)))
     text.textContainer?.containerSize = NSSize(width: room, height: .greatestFiniteMagnitude)
     var height: CGFloat = 0
     if running != nil, let container = text.textContainer, let manager = text.layoutManager {

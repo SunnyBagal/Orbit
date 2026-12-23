@@ -13,8 +13,12 @@ struct AgentWords: Equatable {
   let title: String
   /// What it does now, or did last.
   let line: String
-  /// The line, unless it only repeats the state.
-  var news: String? { line == state || line == "Working..." ? nil : line }
+  /// The line, when a source said it.
+  let news: String?
+  /// The same with room for a sentence, never the state again.
+  let detail: String
+  /// Privacy mode keeps back what it does now.
+  let conceals: Bool
   /// The state alone, in a word or two.
   let state: String
   let rank: Rank
@@ -44,18 +48,36 @@ struct AgentWords: Equatable {
     moves = state == .working || agent.awaitsJobs
     self.state = agent.word
     let now = hidden ? nil : told?.action ?? said?.words
+    conceals = hidden && state == .working && (told?.action ?? said?.words) != nil
     let percent = said?.progress.map { " · \($0)%" } ?? ""
-    line = switch state {
+    news = switch state {
     case .waiting: Self.asks(said)
-    case .working: (now ?? "Working...") + percent
+    case .working: now.map { $0 + percent }
     case .yourTurn where agent.awaitsJobs:
       "Waiting for " + (jobs == 1 ? "1 job" : "\(jobs) jobs") + (hidden ? "" : said?.job.map { " · " + $0 } ?? "")
-    case .yourTurn: now ?? agent.word
-    case .running: now ?? agent.word
-    case .ended: agent.word
+    case .yourTurn, .running: now
+    case .ended: nil
+    }
+    line = news ?? {
+      switch state {
+      case .waiting: "Asks you something"
+      case .working: hidden ? "Working..." : percent.isEmpty ? "Working, no details yet" : "Working" + percent
+      case .yourTurn: "Turn finished"
+      case .running, .ended: agent.word
+      }
+    }()
+    // The row says that it asks, and the state is beside it. Here is what it said itself, or what to do.
+    let own = hidden ? nil : said?.words
+    detail = switch state {
+    case .waiting: own.map { "“\($0)”" } ?? (said?.failed == true ? "Open its pane to see what went wrong." : "Open its pane to see what it asks.")
+    case _ where conceals: "Hidden"
+    case .working: news ?? (hidden ? line : "It works, and hasn’t said on what.")
+    case .yourTurn: news ?? (hidden ? line : "It hasn’t said what it did.")
+    case .running: news ?? "Nothing reports yet what it does."
+    case .ended: line
     }
     since = switch state {
-    case .working: agent.turnStarted?.value ?? said?.since
+    case .working: agent.turnStarted?.value ?? said?.since ?? told?.turnStarted.map { Date(timeIntervalSince1970: Double($0)) }
     case .waiting, .yourTurn: said?.since ?? (agent.state.source.isAgent ? agent.state.at : nil)
     case .running, .ended: nil
     }
@@ -70,12 +92,12 @@ struct AgentWords: Equatable {
     guessed = agent.ended?.estimated == true
   }
 
-  private static func asks(_ said: AgentSaid?) -> String {
+  private static func asks(_ said: AgentSaid?) -> String? {
     switch said?.ask {
     case .permission: "Asks for permission"
     case .question: "Asks a question"
     case .auth: "Asks you to sign in"
-    case nil: said?.failed == true ? "Reports an error" : "Needs you"
+    case nil: said?.failed == true ? "Reports an error" : nil
     }
   }
 
