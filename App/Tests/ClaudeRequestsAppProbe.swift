@@ -401,6 +401,16 @@ enum ClaudeRequestsAppProbe {
     close(fd)
     check(!app.live.answer(card!.id, .allow) && app.live.requests.isEmpty && wait { held.ended } && held.output.value == "", "a click just after an answer in the terminal sends nothing")
 
+    // So many notes wait that some may be lost, and one of them could have been the answer in the terminal.
+    let (lostHelper, lostCard) = app.ask(request())
+    let pile = ChatChannel.open(ClaudeChannel.notes(in: app.folder), type: SOCK_DGRAM, with: { connect($0, $1, $2) })!
+    (message.session, message.event) = ("elsewhere", .status)
+    var piled = 0
+    while piled < 100_000, send(pile, message.bytes, message.bytes.count, MSG_DONTWAIT) > 0 { piled += 1 }
+    close(pile)
+    check(lostCard != nil && !app.live.answer(lostCard!.id, .allow) && app.live.requests.isEmpty && wait { lostHelper.ended } && lostHelper.output.value == "", "after \(piled) notes at once a click sends nothing, and the card goes")
+    (message.session, message.event) = ("one", .toolDone)
+
     // The helper ends first, as when Claude Code stops it.
     var ask = message
     (ask.event, ask.tool, ask.body, ask.use) = (.asks, "Bash", "ls", nil)
