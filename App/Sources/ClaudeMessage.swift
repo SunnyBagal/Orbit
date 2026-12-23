@@ -16,6 +16,10 @@ struct ClaudeRule: Equatable, Sendable {
   let place: Place
 }
 
+/// The sessions that share the settings Claude Code keeps for a project: those of one folder, or of a whole Git
+/// repository with every folder and worktree in it. Tried with 2.1.356.
+enum ClaudeReach: UInt8, Sendable { case folder = 1, repository }
+
 struct ClaudeMessage: Equatable, Sendable {
   /// One datagram, and one request on its own connection.
   static let noteLimit = 4096, askLimit = 24 * 1024
@@ -40,10 +44,12 @@ struct ClaudeMessage: Equatable, Sendable {
   var cut = false
   var whole = true // nothing in the request but what the card can show
   var rule: ClaudeRule?
+  var folder, root: String? // where the tool would work and the project, as whole paths
+  var reach: ClaudeReach?
 
   private enum Tag: UInt8 {
     case event = 1, session, at, pid, birth, agent, project, model, title, use, action, context, contextUsed
-    case fiveHours, sevenDays, tool, body, note, cut, partial, ruleTool, ruleContent, rulePlace
+    case fiveHours, sevenDays, tool, body, note, cut, partial, ruleTool, ruleContent, rulePlace, folder, root, reach
   }
 
   init(event: ClaudeEvent, session: String, at: UInt64, pid: Int32, birth: UInt64) {
@@ -88,6 +94,9 @@ struct ClaudeMessage: Equatable, Sendable {
       put(.ruleContent, rule.content)
       put(.rulePlace, [rule.place.rawValue])
     }
+    put(.folder, folder)
+    put(.root, root)
+    if let reach { put(.reach, [reach.rawValue]) }
     return out
   }
 
@@ -153,6 +162,9 @@ struct ClaudeMessage: Equatable, Sendable {
     note = text(.note, 1024)
     cut = byte(.cut) != nil
     whole = byte(.partial) == nil
+    folder = text(.folder, 4096)
+    root = text(.root, 4096)
+    reach = byte(.reach).flatMap(ClaudeReach.init)
     if let tool = text(.ruleTool, 256), let content = text(.ruleContent, 1024),
        let place = byte(.rulePlace).flatMap(ClaudeRule.Place.init) {
       rule = ClaudeRule(tool: tool, content: content, place: place)

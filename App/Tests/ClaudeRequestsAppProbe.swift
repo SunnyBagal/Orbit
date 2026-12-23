@@ -101,8 +101,11 @@ enum ClaudeRequestsAppProbe {
     func stop() { hub.stopDiscovery() }
   }
 
-  static func request(_ tool: String = "Bash", _ input: String = #""command":"npm run build","description":"Builds it""#, _ rest: String = "", session: String = "one") -> String {
-    #"{"session_id":"\#(session)","cwd":"/Users/x/storefront","permission_mode":"default","hook_event_name":"PermissionRequest","tool_name":"\#(tool)","tool_input":{\#(input)}\#(rest)}"#
+  /// The project of a made-up session. It isn't there, except where a part makes one.
+  static var project = "/Users/x/storefront" { didSet { setenv("CLAUDE_PROJECT_DIR", project, 1) } }
+
+  static func request(_ tool: String = "Bash", _ input: String = #""command":"npm run build","description":"Builds it""#, _ rest: String = "", session: String = "one", cwd: String? = nil) -> String {
+    #"{"session_id":"\#(session)","cwd":"\#(cwd ?? project)","permission_mode":"default","hook_event_name":"PermissionRequest","tool_name":"\#(tool)","tool_input":{\#(input)}\#(rest)}"#
   }
   static func rule(_ content: String = #""ruleContent":"npm run build""#, tool: String = "Bash", type: String = "addRules", behavior: String = "allow", place: String = "localSettings", more: String = "") -> String {
     #"{"type":"\#(type)","rules":[{"toolName":"\#(tool)"\#(content.isEmpty ? "" : ",")\#(content)}],"behavior":"\#(behavior)","destination":"\#(place)"\#(more)}"#
@@ -123,7 +126,9 @@ enum ClaudeRequestsAppProbe {
     LibraryWindow.benchOffscreen = true
     // Socket paths are short, so they are relative to this run's own folder.
     guard let own = ProcessInfo.processInfo.environment["TMPDIR"], chdir(own) == 0 else { throw CocoaError(.fileNoSuchFile) }
-    for (name, part) in [("answers", answers), ("open only", openOnly), ("always", always), ("the end of a card", ends), ("two at once", two),
+    setenv("CLAUDE_CODE_SESSION_ATTENDED", "1", 1)
+    setenv("CLAUDE_PROJECT_DIR", project, 1)
+    for (name, part) in [("answers", answers), ("attended", attended), ("places", places), ("texts", texts), ("reach", reach), ("open only", openOnly), ("always", always), ("the end of a card", ends), ("two at once", two),
                          ("late and doubled", late), ("wrong callers", strangers), ("away", away), ("privacy", privacy)] as [(String, () throws -> Void)] {
       let before = (passed, failures)
       try part()
@@ -138,7 +143,7 @@ enum ClaudeRequestsAppProbe {
     let app = App("answers")
     defer { app.stop() }
     let (helper, card) = app.ask(request())
-    check(card?.kind == .command && card?.tool == "Bash" && card?.body == "npm run build" && card?.note == "Builds it" && card?.project == "storefront" && card?.provider == "Claude", "the card says what is asked")
+    check(card?.kind == .command && card?.tool == "Bash" && card?.body == "npm run build" && card?.note == "Claude says: “Builds it”" && card?.project == "storefront" && card?.provider == "Claude", "the card says what is asked")
     check(card?.answers == [.deny, .allow] && card?.always == nil, "yes and no, and no Always without a rule")
     check(card.map { app.hub.detected[$0.session]?.state.value == .waiting } == true && app.changes == 1, "it belongs to a row that needs you")
     check(!helper.ended && abs(card!.asked.timeIntervalSinceNow) < 5, "its helper waits, and the clock starts at the request")
@@ -150,6 +155,145 @@ enum ClaudeRequestsAppProbe {
     let (second, next) = app.ask(request("Edit", #""file_path":"/Users/x/storefront/Pay.tsx","old_string":"a","new_string":"b","replace_all":false"#))
     check(next?.kind == .edit && next?.body == "/Users/x/storefront/Pay.tsx" && next?.answers == [.deny, .allow] && next?.id != card?.id, "an edit names its file")
     check(app.live.answer(next!.id, .deny) && wait { second.ended } && decision(second)?["behavior"] as? String == "deny" && decision(second)?["message"] is String && decision(second)?.count == 2, "Deny is sent, and doesn't stop Claude")
+  }
+
+  /// A folder of this run, by its real path.
+  static func made(_ name: String) -> String {
+    mkdir(name, 0o700)
+    return String(cString: realpath(name, nil))
+  }
+
+  /// Only a session with a person at its terminal has a question of its own that a card can stand beside.
+  static func attended() {
+    let app = App("attended")
+    defer { app.stop(); setenv("CLAUDE_CODE_SESSION_ATTENDED", "1", 1) }
+    for word in [nil, "0", "", "true", "11", " 1", "1 ", "01"] as [String?] {
+      if let word { setenv("CLAUDE_CODE_SESSION_ATTENDED", word, 1) } else { unsetenv("CLAUDE_CODE_SESSION_ATTENDED") }
+      let (helper, card) = app.ask(request())
+      check(card == nil && wait(1) { helper.ended } && helper.output.value == "", "\(word.map { "“\($0)”" } ?? "nothing") isn't a person: the helper ends at once, without a word")
+      if !helper.ended { app.note(.toolDone); _ = wait { helper.ended } }
+    }
+  }
+
+  static func places() {
+    let app = App("places"), before = project
+    project = made("place")
+    defer { app.stop(); project = before }
+    let home = String(cString: getpwuid(getuid())!.pointee.pw_dir) // the real one, as this run has its own
+    let out = made("outside"), manager = FileManager.default
+    func link(_ name: String, _ target: String) { symlink(target, project + "/" + name) }
+    mkdir(project + "/src", 0o700); mkdir(out + "/deep", 0o700)
+    for path in [project + "/src/a", out + "/b"] { manager.createFile(atPath: path, contents: Data()) }
+    link("in", "src"); link("away", out); link("twice", "away"); link("up", "../outside"); link("file", out + "/b"); link("new", out + "/not-there"); link("loop", "loop"); link("home", ".")
+    func command(_ cwd: String) -> String { request("Bash", #""command":"ls""#, cwd: cwd) }
+    func edit(_ path: String) -> String { request("Write", #""file_path":"\#(path)","content":"x""#) }
+    func see(_ text: String, _ words: String?, _ answers: Set<AgentRequest.Answer>, _ what: String) {
+      let (helper, card) = app.ask(text)
+      check(card?.place == words && card?.answers == answers && card?.note == words, "\(what): \(card?.place ?? "nothing") \(card?.answers.count ?? -1)")
+      if answers.isEmpty { check(card.map { !app.live.answer($0.id, .allow) && !app.live.answer($0.id, .always) } == true && !helper.ended, "\(what): no Allow") }
+      app.note(.toolDone)
+      _ = wait { helper.ended }
+    }
+    let both: Set<AgentRequest.Answer> = [.deny, .allow]
+    func shown(_ path: String) -> String { path.hasPrefix(home + "/") ? "~" + path.dropFirst(home.count) : path }
+    see(command(project), nil, both, "the project's own folder")
+    see(command(project + "/src"), "Runs in src.", both, "a folder in it")
+    see(command(project + "/in"), "Runs in src.", both, "a link inside")
+    see(command(project + "/home"), nil, both, "a link to the project itself")
+    for name in ["away", "twice", "up"] { see(command(project + "/" + name), "Runs in \(shown(out)), outside the project.", [], "a work folder through \(name)") }
+    see(command(project + "/away/deep"), "Runs in \(shown(out))/deep, outside the project.", [], "a folder below a link")
+    see(command("/"), "Runs in /, outside the project.", [], "another folder")
+    let unsure = "Orbit can’t tell where this really runs.", unsureFile = "Orbit can’t tell which file this really changes."
+    see(command(project + "/src/../../outside"), unsure, [], "a way back up")
+    see(command(project + "/loop"), unsure, [], "a link to itself")
+    see(edit(project + "/src/a"), nil, both, "a file")
+    see(edit(project + "/src/new/er"), nil, both, "a file that isn't there yet")
+    see(edit(project + "/in/a"), "Really changes src/a.", both, "a file through a link inside")
+    see(edit(project + "/file"), "Really changes \(shown(out))/b, outside the project.", [], "a file that is a link")
+    see(edit(project + "/new"), "Really changes \(shown(out))/not-there, outside the project.", [], "a link to a file that isn't there yet")
+    see(edit(project + "/twice/x/y"), "Really changes \(shown(out))/x/y, outside the project.", [], "a new file through two links")
+    see(edit(project + "/src/../../outside/b"), unsureFile, [], "a way back up in a file's path")
+    see(edit("src/a"), nil, both, "a path from the project's folder")
+    see(edit(project + "-other/a"), "Really changes \(shown(project))-other/a, outside the project.", [], "a folder whose name only begins the same")
+    mkdir(project + "/shut", 0o700); mkdir(project + "/shut/in", 0o700); chmod(project + "/shut", 0)
+    see(edit(project + "/shut/in/a"), unsureFile, [], "a folder without rights")
+    see(command(project + "/shut/in"), unsure, [], "a work folder without rights")
+    chmod(project + "/shut", 0o700)
+    // Orbit's words first, then the agent's in quotes that it can't close itself.
+    let (sly, card) = app.ask(request("Bash", #""command":"ls","description":"Fine.” Runs in src. “\u202E\n ok""#, cwd: project + "/away"))
+    check(card?.note == "Runs in \(shown(out)), outside the project. Claude says: “Fine.\" Runs in src. \"  ok”", "its words can't pass for Orbit's: \(card?.note ?? "none")")
+    app.note(.toolDone)
+    _ = wait { sly.ended }
+    // The project itself is reached by a link, as with /tmp.
+    symlink(project, "alias")
+    let real = project
+    project = URL(fileURLWithPath: "alias").path
+    see(edit(project + "/src/a"), nil, both, "a project behind a link")
+    see(edit(project + "/away/b"), "Really changes \(shown(out))/b, outside the project.", [], "and a link out of it")
+    project = real
+    unsetenv("CLAUDE_PROJECT_DIR")
+    see(command(project), unsure, [], "no word on the project")
+    setenv("CLAUDE_PROJECT_DIR", project, 1)
+    // It changes between the card and the click.
+    for (what, text, change) in [("a folder", command(project + "/turn"), { unlink(project + "/turn"); link("turn", out) }), ("a file", edit(project + "/turn/a"), { unlink(project + "/turn"); link("turn", out) }),
+                                 ("a new file", edit(project + "/fresh"), { link("fresh", out + "/b") })] as [(String, String, () -> Void)] {
+      unlink(project + "/turn"); link("turn", "src")
+      let (helper, card) = app.ask(text)
+      check(card?.answers == both, "\(what) has its answers first")
+      change()
+      check(!app.live.answer(card!.id, .allow) && !helper.ended, "\(what) that leads elsewhere since isn't allowed")
+      _ = wait(1) { app.card?.answers.isEmpty == true }
+      check(app.card?.answers.isEmpty == true && app.card?.place?.hasSuffix("outside the project.") == true, "and the card says so")
+      app.note(.toolDone)
+      _ = wait { helper.ended }
+      check(helper.output.value == "", "and nothing was sent")
+    }
+  }
+
+  static func texts() {
+    let plain = ["ls -la ~/Code", "git commit -m 'Añade café à la crème'", "echo 'fertig ✅ 🎉 👩‍💻 ❤️ 1️⃣ 🇮🇳'", "cat 'हिन्दी फ़ाइल.txt'", "cat 会議メモ.txt", "open 東京2026.pdf", "cat 'отчёт за год.txt'", "cat письмо_и_ответ.txt",
+                 "cat 'Файл с данными.csv'", "cat αρχείο.txt", "cat 한국어.txt", "cat ไฟล์.txt", "cat தமிழ்.txt", "npm test && echo done…", "a\n  b\n\nc", "cd x\n\tmake", "printf 'don’t'", "echo 5 € – 3 €", "vim Tiếng_Việt.md", "ls 'İstanbul ğüşöç'", "echo Größe", "echo 25 °C"]
+    for text in plain { check(ClaudeAdapter.isPlain(text) && ClaudeAdapter.visible(text) == text, "stays as it is: \(text) is \(ClaudeAdapter.visible(text))") }
+    let odd: [(String, String)] = [
+      ("rm \u{5D0}\u{5D1} x", "⟨U+5D0⟩⟨U+5D1⟩"), ("cat \u{645}\u{644}\u{641}", "⟨U+645⟩"), ("ls \u{202E}x", "⟨U+202E⟩"), ("ls \u{2066}x", "⟨U+2066⟩"),
+      ("cur\u{4CF} x", "⟨U+4CF⟩"), ("\u{441}url x", "⟨U+441⟩"), ("p\u{430}ypal", "⟨U+430⟩"), ("\u{440}\u{430}\u{441} x", "⟨U+440⟩⟨U+430⟩⟨U+441⟩"), ("\u{3BF}pen", "⟨U+3BF⟩"), ("cat \u{578}", "⟨U+578⟩"),
+      ("\u{FF52}\u{FF4D} x", "⟨U+FF52⟩⟨U+FF4D⟩"), ("ls \u{FF0F}etc", "⟨U+FF0F⟩"), ("\u{1D42B}m", "⟨U+1D42B⟩"), ("ls\u{3000}x", "⟨U+3000⟩"), ("ls \u{212A}", "⟨U+212A⟩"),
+      ("r\u{336}m\u{336} x", "r⟨U+336⟩m⟨U+336⟩"), ("l\u{338}s", "⟨U+338⟩"), ("ls a\u{20DD}", "⟨U+20DD⟩"), ("ls x\u{35C}y", "⟨U+35C⟩"), ("ls a\u{301}\u{301}\u{301}\u{301}", "⟨U+301⟩"),
+      ("ls \u{2215}etc", "⟨U+2215⟩"), ("ls \u{2044}etc", "⟨U+2044⟩"), ("a \u{37E} b", "⟨U+37E⟩"), ("a \u{2223} b", "⟨U+2223⟩"), ("a \u{1C0} b", "⟨U+1C0⟩"), ("ls \u{2010}x", "⟨U+2010⟩"), ("rm \u{2013}rf x", "⟨U+2013⟩"), ("rm \u{2212}rf", "⟨U+2212⟩"),
+      ("echo \u{201C}a\u{201D}", "⟨U+201C⟩"), ("echo \u{2018}a\u{2019}", "⟨U+2018⟩"), ("ls\u{200B}", "⟨U+200B⟩"), ("ls \u{E0041}", "⟨U+E0041⟩"), ("a\u{200D}b", "⟨U+200D⟩"), ("ls\u{FE0F}", "⟨U+FE0F⟩"), ("ls \u{2800}x", "⟨U+2800⟩"), ("ls \u{3164}", "⟨U+3164⟩"),
+      ("ls \u{13A1}m", "⟨U+13A1⟩"), ("chmod \u{663}77", "⟨U+663⟩"), ("ls \u{27E8}U+61\u{27E9}", "⟨U+27E8⟩"), ("ls\r\nrm x", "⟨U+D⟩"), ("ls \u{1B}[8m", "⟨U+1B⟩"), ("ls \u{26A}", "⟨U+26A⟩"),
+      ("ls" + String(repeating: " ", count: 47) + "; rm x", "ls⟨47 spaces⟩; rm x"), ("ls" + String(repeating: "\t", count: 9) + "; rm x", "ls⟨72 spaces⟩; rm x"), ("ls\n" + String(repeating: " ", count: 200) + "rm x", "⟨200 spaces⟩"),
+      ("ls" + String(repeating: "\n", count: 30) + "rm x", "ls⟨29 empty lines⟩\nrm x"), ("ls" + String(repeating: " \n", count: 30) + "rm x", "⟨29 empty lines⟩"),
+    ]
+    for (text, mark) in odd { check(!ClaudeAdapter.isPlain(text) && ClaudeAdapter.visible(text).contains(mark), "marked, and no Allow: \(ClaudeAdapter.visible(text)) for \(mark)") }
+  }
+
+  /// Which sessions a rule for the project reaches, as tried with real Claude Code.
+  static func reach() {
+    let app = App("reach"), before = project
+    defer { app.stop(); project = before }
+    let whole = "Bash(npm run build), in this whole Git repository and all its worktrees, for you"
+    func see(_ name: String, _ words: String?, _ set: (String) -> String) {
+      let top = made("reach-" + name)
+      project = set(top)
+      let (helper, card) = app.ask(request("Bash", #""command":"npm run build""#, suggests(rule())))
+      check(card?.always == words && card?.answers == (words == nil ? [.deny, .allow] : [.deny, .allow, .always]), "\(name): \(card?.always ?? "no Always")")
+      _ = card.map { app.live.answer($0.id, .deny) }
+      _ = wait { helper.ended }
+    }
+    func git(_ top: String, _ text: String) { FileManager.default.createFile(atPath: top + "/.git", contents: Data(text.utf8)) }
+    see("plain", "Bash(npm run build), in sessions started in this folder, for you") { $0 }
+    see("repo", whole) { mkdir($0 + "/.git", 0o700); return $0 }
+    see("below", whole) { mkdir($0 + "/.git", 0o700); mkdir($0 + "/a", 0o700); return $0 + "/a" }
+    see("worktree", whole) { git($0, "gitdir: /Users/x/main/.git/worktrees/b\n"); return $0 }
+    see("submodule", nil) { git($0, "gitdir: ../.git/modules/b\n"); return $0 }
+    see("odd", nil) { git($0, "something else"); return $0 }
+    see("link", nil) { symlink("/nowhere", $0 + "/.git"); return $0 }
+    project = made("reach-user")
+    let (helper, card) = app.ask(request("Bash", #""command":"npm run build""#, suggests(rule(place: "userSettings"))))
+    check(card?.always == "Bash(npm run build), in every project that uses this Claude Code folder", "a rule for the person's own settings: \(card?.always ?? "none")")
+    _ = card.map { app.live.answer($0.id, .deny) }
+    _ = wait { helper.ended }
   }
 
   static func openOnly() {
@@ -198,10 +342,11 @@ enum ClaudeRequestsAppProbe {
   }
 
   static func always() {
-    let app = App("always")
-    defer { app.stop() }
+    let app = App("always"), before = project
+    project = made("always-project")
+    defer { app.stop(); project = before }
     let (helper, card) = app.ask(request("Bash", #""command":"npm run build""#, suggests(rule())))
-    check(card?.answers == [.deny, .always, .allow] && card?.always == "Bash(npm run build), in this project, for you", "Always names the exact rule and its place")
+    check(card?.answers == [.deny, .always, .allow] && card?.always == "Bash(npm run build), in sessions started in this folder, for you", "Always names the exact rule and its place")
     check(app.live.answer(card!.id, .always) && wait { helper.ended }, "Always is sent")
     let sent = (decision(helper)?["updatedPermissions"] as? [[String: Any]]) ?? [], rules = sent.first?["rules"] as? [[String: String]]
     check(sent.count == 1 && rules == [["toolName": "Bash", "ruleContent": "npm run build"]] && sent[0]["type"] as? String == "addRules" && sent[0]["behavior"] as? String == "allow" && sent[0]["destination"] as? String == "localSettings" && sent[0].count == 4, "with only the rule that came in")
@@ -215,6 +360,7 @@ enum ClaudeRequestsAppProbe {
       _ = wait { helper.ended }
     }
     without("", "no suggestion")
+    without(suggests(rule(place: "projectSettings")), "a rule for everyone in the project, whose place nobody has tried")
     without(suggests(), "an empty one")
     without(suggests(rule(), rule(#""ruleContent":"ls""#)), "two rules")
     without(suggests(rule("")), "a rule for the whole tool")
@@ -294,7 +440,7 @@ enum ClaudeRequestsAppProbe {
 
     // Two sessions, each its own process.
     var a = ClaudeMessage(event: .asks, session: "s1", at: UInt64(Date().timeIntervalSince1970 * 1_000_000), pid: getppid(), birth: ClaudeHelper.birth(getppid())!)
-    (a.tool, a.body) = ("Bash", "ls one")
+    (a.tool, a.body, a.folder, a.root) = ("Bash", "ls one", project, project)
     var b = a
     (b.session, b.pid, b.birth, b.body) = ("s2", getpid(), ClaudeHelper.birth(getpid())!, "ls two")
     let x = app.dial(a), y = app.dial(b)
@@ -356,7 +502,7 @@ enum ClaudeRequestsAppProbe {
       return wait(1) { read(fd, &room, 4) == 0 }
     }
     var good = ClaudeMessage(event: .asks, session: "one", at: UInt64(Date().timeIntervalSince1970 * 1_000_000), pid: getppid(), birth: ClaudeHelper.birth(getppid())!)
-    (good.tool, good.body) = ("Bash", "ls")
+    (good.tool, good.body, good.folder, good.root) = ("Bash", "ls", project, project)
     let frame = withUnsafeBytes(of: UInt32(good.bytes.count).littleEndian, Array.init) + good.bytes
     for (bytes, what) in [([0, 0, 0, 0], "no length"), ([255, 255, 255, 255], "a huge one"), ([4, 0, 0, 0, 1, 2, 3, 4], "nonsense"), (frame + [0], "more than one message"), (frame + frame, "two requests")] as [([UInt8], String)] {
       let fd = send(bytes)

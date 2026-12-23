@@ -8,10 +8,19 @@ struct AgentAsk: Equatable, Sendable {
   var project: String?
   let kind: AgentRequest.Kind
   let tool, body: String
-  var note: String?
+  var place: String? // Orbit's own words on where it would land, when that isn't simply the project
+  var note: String? // the agent's own words, in quotes under its name
   let asked: Date
   var answers: Set<AgentRequest.Answer>
   var always: String?
+
+  /// The agent's own words, so that none of them can pass for Orbit's. Nil when it said nothing.
+  static func quote(_ words: String?, by agent: String) -> String? {
+    guard let words else { return nil }
+    let plain = words.replacing(/[“”„‟]/, with: "\"").replacing(/[‘‛]/, with: "'")
+    let line = AgentText(ClaudeInput.line(plain)).shown.trimmingCharacters(in: .whitespaces)
+    return line.isEmpty ? nil : "\(agent) says: “\(line)”"
+  }
 }
 
 /// One command an agent ran or runs. In memory only: never saved, never logged.
@@ -94,7 +103,8 @@ final class AgentLiveStore: AgentLiveSource {
     let now: [AgentRequest] = news.values.flatMap(\.asks).sorted { ($0.asked, $0.id.uuidString) < ($1.asked, $1.id.uuidString) }.compactMap { ask in
       guard let row = row(ask.key) else { return nil }
       return AgentRequest(id: ask.id, session: row, provider: ask.provider, project: ask.project, kind: ask.kind, tool: ask.tool,
-                          body: ask.body, note: ask.note, asked: ask.asked, answers: ask.answers, always: ask.always)
+                          body: ask.body, place: ask.place,
+                          note: ask.place == nil && ask.note == nil ? nil : [ask.place, ask.note].compactMap { $0 }.joined(separator: " "), asked: ask.asked, answers: ask.answers, always: ask.always)
     }
     guard now != requests else { return }
     requests = now
