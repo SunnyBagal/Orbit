@@ -48,7 +48,7 @@ final class PasteQueueMode {
     let links: Set<Data>
     let notice: PasteNotice?
   }
-  /// A clip that one ⌘V put on the clipboard.
+  /// A clip that one ⌘V put on the clipboard. It outlives the mode: an app can still read it.
   private struct Offer {
     let number: Int
     let id: String
@@ -147,7 +147,6 @@ final class PasteQueueMode {
     preparingID = nil
     stagedID = nil
     ready = nil
-    offer = nil
   }
 
   private func closeTap() {
@@ -307,7 +306,7 @@ final class PasteQueueMode {
   /// Whether the clip from the press before can be replaced on the clipboard.
   private func isClear(at now: TimeInterval) -> Bool {
     guard now >= busyUntil else { return false }
-    guard let offer, offer.reached else { return true }
+    guard let offer, offer.reached, offer.changeCount == environment.pasteboard.changeCount else { return true }
     if let read = offer.lastRead { return offer.left && now - read >= Timing.settle && now - offer.at >= Timing.gap }
     return now - offer.at >= Timing.unread
   }
@@ -352,9 +351,10 @@ final class PasteQueueMode {
     return true
   }
 
-  /// An app took the clip: it leaves the queue, once however many formats are read.
+  /// An app took the clip: it leaves the queue, once however many formats are read, also when the
+  /// mode was stopped in between.
   private func wasRead(_ number: Int) {
-    guard isOn, var taken = offer, taken.number == number else { return }
+    guard var taken = offer, taken.number == number else { return }
     taken.lastRead = environment.now()
     let first = !taken.left
     taken.left = true
@@ -363,7 +363,7 @@ final class PasteQueueMode {
     if let notice = taken.notice { tell?(notice) }
     ready = nil
     let left = hub.data.queue.filter { $0 != taken.id }
-    if left.isEmpty {
+    if isOn, left.isEmpty {
       finish()
       if taken.notice == nil { tell?(PasteNotice(title: "Queue pasted.", detail: "⌘V is normal again.")) }
     }
