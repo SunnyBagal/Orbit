@@ -27,7 +27,7 @@ enum ClaudeRequestsAppProbe {
       let (from, to, said, end) = (into[0], out[1], out[0], into[1]), output = output
       Thread.detachNewThread { _ = write(end, bytes, bytes.count); close(end) }
       Thread.detachNewThread {
-        ClaudeHelper.run(arguments: ["agents-helper", "hook"], folder: folder, input: from, output: to,
+        ClaudeHelper.run(arguments: ["agents-helper", "orbit-hook"], folder: folder, input: from, output: to,
                          started: { UInt64(Date().timeIntervalSince1970 * 1_000_000) }, isApp: { _ in isApp })
         close(to); close(from)
         let words = FileHandle(fileDescriptor: said, closeOnDealloc: true).readDataToEndOfFile()

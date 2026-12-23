@@ -92,6 +92,7 @@ targets:
       base:
         PRODUCT_NAME: agents-helper
         PRODUCT_BUNDLE_IDENTIFIER: com.sunnybagal.orbit.agents
+        ENABLE_HARDENED_RUNTIME: YES
         SWIFT_OPTIMIZATION_LEVEL: "-Osize"
         GENERATE_INFOPLIST_FILE: YES
         CREATE_INFOPLIST_SECTION_IN_BINARY: YES
