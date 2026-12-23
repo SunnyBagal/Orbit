@@ -280,7 +280,7 @@ final class SessionsPage: NSView {
         let words = session.discovered == nil ? nil : AgentWords(session.id, hub: hub)
         let project = words.map { $0.title == session.agent ? nil : $0.title } ?? session.folder
         let provider = session.agent ?? "Agent"
-        let does = words.flatMap { $0.line == $0.state ? nil : $0.line }
+        let does = words?.news
         let row = agents
           ? SessionRow(agent: session.agent ?? "Agent", tint: session.isYourTurn ? palette.dim : session.state == .running ? palette.accent : session.state == .success ? palette.green : session.tint(light: palette.isLight),
                        title: project ?? provider, note: does ?? (project == nil ? session.app : provider + " · " + session.app),
@@ -726,7 +726,7 @@ private final class SessionDetail: NSView {
       let asking = s.state == .attention
       text(s.discovered != nil ? s.shown : asking ? "Waiting for your decision" : s.finished != nil ? "Session ended" : s.usesStatusFile ? "Following a status file" : "Timing this session",
            .study(12), .study(0xBDCCE8), x: pad + 36, mid: 151, width: w - pad * 2 - 50)
-      let line = words.map { $0.line == $0.state ? $0.spokenTime(at: Date()) ?? "" : $0.line }
+      let line = words.map { $0.news ?? $0.spokenTime(at: Date()) ?? "" }
         ?? (asking ? "Review in \(s.app)" : OrbitWorkspace.shared.clock(s) + " active")
       text(line, .monospacedSystemFont(ofSize: 13, weight: .semibold), .study(0xF8FAFE), x: pad + 15, mid: 181, width: w - pad * 2 - 30, kern: 0)
       var y: CGFloat = 205

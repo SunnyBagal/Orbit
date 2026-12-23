@@ -207,7 +207,7 @@ enum HerdrAdapterAppProbe {
     let first = await w.adapter.changes()
     check("blocked waits for you", said(first) == ["20 waiting"])
     var seq = 10
-    for (name, app, expected) in [("error", "claude-code", []), ("working", "claude-code", ["20 working"]),
+    for (name, app, expected) in [("error", "claude-code", ["20 waiting"]), ("working", "claude-code", ["20 working"]),
                                   ("idle", "claude-code", ["20 yourTurn"]), ("dancing", "claude-code", ["20 running"]),
                                   ("working", "claude-code", ["20 working"]), ("done", "other-tool", ["20 running"])] {
       seq += 1
