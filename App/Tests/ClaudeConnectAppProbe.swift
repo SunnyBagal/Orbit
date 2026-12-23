@@ -132,6 +132,9 @@ enum ClaudeConnectAppProbe {
       let word: [UInt8] = [39] + text.utf8.flatMap { (byte: UInt8) -> [UInt8] in byte == 39 ? [39, 92, 39, 39] : [byte] } + [39]
       check(Array(ClaudeSettings.shell(text).utf8) == word, "one word for a shell: \(text)")
     }
+    for line in ["'a'é'", "'a'b", "'a"] {
+      check(ClaudeSettings.wrapped(ClaudeSettings.shell(helper) + " orbit-status " + line) == nil, "a line that Orbit never writes isn't its own: \(line)")
+    }
     // The person changes the line while connected: Orbit's part is gone, and theirs stays.
     let own = text(folder).replacingOccurrences(of: ClaudeSettings.quoted(command), with: "\"mine.sh\"")
     try Data(own.utf8).write(to: file(folder))
