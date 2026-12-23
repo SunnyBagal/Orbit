@@ -260,7 +260,7 @@ enum CodexLiveAppProbe {
     LibraryWindow.benchOffscreen = true
     for (name, part) in [("words", words), ("messages", messages), ("connection", wire), ("facts", facts), ("states", states), ("quiet joining", joins), ("commands", commands),
                          ("cards", cards), ("open only", openOnly), ("the end of a card", ends), ("calls", calls), ("late and doubled", late), ("restart", restart),
-                         ("two homes", homes), ("many", many), ("silence", silence), ("workspace", workspace), ("the switch", connect)] as [(String, () throws -> Void)] {
+                         ("two homes", homes), ("many", many), ("silence", silence), ("workspace", workspace), ("one row each", once), ("the switch", connect)] as [(String, () throws -> Void)] {
       let before = (passed, failures)
       try part()
       print("PART \(name): \(passed - before.0) passed, \(failures - before.1) missed")
@@ -537,6 +537,13 @@ enum CodexLiveAppProbe {
     server.callers.value = []
     desk.look(); desk.look()
     check(desk.state() == .working && server.callers.value.count == 2 && desk.last.asks.count == 1, "then it connects again, and the open request is back")
+    // 105 tokens, then 900 while Orbit is away, then a request of 110.
+    server.tell("thread/tokenUsage/updated", usage((100, 0, 5), (100, 0, 5), turn: turn(Date())), thread: "one"); desk.look()
+    let first = desk.last.spent
+    _ = get { [adapter = desk.adapter] in await adapter.rest() }
+    desk.look(); desk.look()
+    server.tell("thread/tokenUsage/updated", usage((1100, 0, 15), (100, 0, 10), turn: turn(Date())), thread: "one"); desk.look()
+    check(first == 105 && desk.last.spent == 110, "tokens used while Orbit was away aren't counted: \(first), \(desk.last.spent)")
   }
 
   static func commands() {
@@ -562,7 +569,7 @@ enum CodexLiveAppProbe {
     for i in 0..<9 { say("r\(i)", "wait \(i)", at: 3010 + i) }
     check(list.map(\.id) == ["b", "c", "d"] + (1..<9).map { "r\($0)" }, "at most the newest eight that run")
     say("g", "echo \u{202E}" + String(repeating: "x", count: 9000), at: 3002)
-    check(list.last.map { $0.cut && !$0.text.unicodeScalars.contains(where: \.isHidden) } == true, "a long one says it's cut, and nothing in it is hidden")
+    check(wait { list.last?.cut == true } && list.last.map { $0.cut && !$0.text.unicodeScalars.contains(where: \.isHidden) } == true, "a long one says it's cut, and nothing in it is hidden")
     check(desk.wakes.value == 0 && !String(reflecting: desk.last).contains("SECRET"), "no wake for any of them, and no output")
     desk.server.status("one", idle)
     check(list.map(\.id) == ["b", "c", "d"], "when the turn ends, those without an end go and the last three stay")
@@ -895,6 +902,115 @@ enum CodexLiveAppProbe {
     check(wait { server.callers.value.allSatisfy { recv($0.fd, nil, 0, MSG_PEEK | MSG_DONTWAIT) == 0 } } && hub.live?.requests.isEmpty == true, "switched off, it hangs up")
     server.stop()
     defaults.removePersistentDomain(forName: suite)
+  }
+
+  /// Stands in for Herdr: it reports the terminal's process, and can show its pane.
+  actor Pane: AgentAdapter, AgentJumping {
+    nonisolated let source = AgentSource.herdr
+    let process: AgentProcess.ID
+    private(set) var opened: [AgentProcess.ID?] = []
+    init(_ process: AgentProcess.ID) { self.process = process }
+    func snapshot() async -> [AgentReport]? { [report] }
+    func changes() async -> [AgentReport] { [report] }
+    func open(_ session: AgentSession) async -> Bool { opened.append(session.process); return true }
+    func bringForward() async -> Bool { true }
+    private var report: AgentReport { AgentReport(provider: "Codex", process: process, state: Fact(value: .working, source: .herdr, at: Date())) }
+  }
+
+  /// A terminal on a connected server and its session on that server's list are one row. This process is the terminal: it holds Orbit's own connection.
+  static func once() {
+    let here = AgentSnapshot.Session(id: AgentSnapshot.process(getpid())!.id, agent: "Codex", host: nil)
+    let other = AgentSnapshot.Session(id: AgentSnapshot.process(getppid())!.id, agent: "Codex", host: nil)
+    let place = FileManager.default.currentDirectoryPath
+    func at(_ place: String, _ id: String) -> String { thread(id, busy).replacingOccurrences(of: folder, with: place) }
+    func hub(_ server: Server, _ pane: Pane? = nil) -> OrbitWorkspace {
+      let hub = OrbitWorkspace(discovery: AgentDiscovery(prepare: { _ in { nil } }), adapters: {
+        [CodexAdapter([server.home], projects: $0, wake: {})] + (pane.map { [$0] } ?? [])
+      }, usage: nil)
+      hub.connect(defaults: UserDefaults(suiteName: "orbit-codex-once")!)
+      hub.startDiscovery(pageOpen: { false }, paused: { false })
+      return hub
+    }
+    func poll(_ hub: OrbitWorkspace) { hub.pollDiscovery(idle: false); settle(0.15) }
+    func scan(_ hub: OrbitWorkspace, _ sessions: [AgentSnapshot.Session]) {
+      CodexClients.shared.look(at: sessions, folders: true)
+      hub.applyDiscovery(AgentSnapshot(sessions: sessions), at: Date())
+    }
+    func rows(_ hub: OrbitWorkspace) -> [String] {
+      hub.detected.values.filter { $0.ended == nil }.map { ($0.key == nil ? "" : "session ") + ($0.process == here.id ? "here" : $0.process == nil ? "" : "other") }.sorted()
+    }
+
+    // Only the scan knows the terminal.
+    let server = Server("n1")
+    server.threads.value = ["one": at("/elsewhere", "one")]
+    let plain = hub(server)
+    scan(plain, [here])
+    check(rows(plain) == ["here"], "before Orbit is connected, the scan's row: \(rows(plain))")
+    poll(plain); poll(plain)
+    for _ in 0..<3 { scan(plain, [here]) }
+    check(rows(plain) == ["session "], "connected, the session shows once, and nothing is claimed about its terminal: \(rows(plain))")
+    scan(plain, [here, other])
+    check(rows(plain) == ["other", "session "], "a terminal that isn't on that server keeps its row: \(rows(plain))")
+    server.threads.value = [:]
+    server.tell("thread/closed", #"{"threadId":"one"}"#)
+    poll(plain); scan(plain, [here])
+    check(rows(plain) == ["here"], "with no session on the list for this terminal, its row is there: \(rows(plain))")
+    plain.stopDiscovery(); settle()
+    server.stop()
+
+    // Herdr has the terminal in a pane.
+    let second = Server("n2"), pane = Pane(here.id)
+    second.threads.value = ["one": at(place, "one")]
+    let both = hub(second, pane)
+    poll(both); poll(both)
+    scan(both, [here])
+    check(rows(both) == ["here", "session "], "at the first scan both show, as the list may be a moment behind: \(rows(both))")
+    scan(both, [here])
+    let row = both.detected.first { $0.value.ended == nil }
+    check(rows(both) == ["session here"] && row?.value.state.value == .working, "one terminal and one session in that folder: one row: \(rows(both))")
+    check(row.map { both.openTitle($0.key) } == "Open pane" && row?.value.key == CodexAdapter.key("one", in: second.home), "it's the session's, with Herdr's Open pane")
+    let next = at(place, "two")
+    second.threads.edit { $0["two"] = next }
+    second.tell("thread/started", #"{"thread":\#(next)}"#)
+    poll(both)
+    check(rows(both) == ["here", "session ", "session "], "a second session there parts them at once, before the next scan: \(rows(both))")
+    scan(both, [here]); scan(both, [here])
+    check(rows(both) == ["here", "session ", "session "], "with a second session there either could be meant, so all show: \(rows(both))")
+    second.threads.edit { $0["one"] = nil }
+    second.tell("thread/closed", #"{"threadId":"one"}"#)
+    poll(both); scan(both, [here])
+    check(rows(both) == ["here", "session "], "another session than before has to be seen twice too: \(rows(both))")
+    scan(both, [here])
+    check(rows(both) == ["session here"] && both.detected.first { $0.value.ended == nil }?.value.key == CodexAdapter.key("two", in: second.home), "then it's the new one's: \(rows(both))")
+    both.stopDiscovery(); settle()
+    second.stop()
+
+    // The rule by itself.
+    let third = Server("n3")
+    third.threads.value = ["one": at(place, "one")]
+    let desk = Desk(third), path = CodexAdapter.socket(in: third.home)!, key = desk.key(), now = Fact(value: AgentSession.State.working, source: .herdr, at: Date())
+    let start = Fact(value: Date(), source: AgentSource.herdr, at: Date())
+    let session = AgentSession(id: UUID(), provider: "Codex", key: key, reporter: .codex, state: now, started: start)
+    let herdr = AgentSession(id: UUID(), provider: "Codex", process: here.id, reporter: .herdr, state: now, started: start)
+    let bare = AgentSession(id: UUID(), provider: "Codex", process: here.id, state: now, started: start)
+    func kept(_ listed: [CodexClients.Listed], _ rows: [AgentSession], folders: Bool = true) -> [UUID] {
+      let clients = CodexClients()
+      clients.list([path: listed], for: ObjectIdentifier(clients))
+      for _ in 0..<2 { clients.look(at: [here], folders: folders) }
+      return clients.once(rows).map(\.id)
+    }
+    let own = CodexClients.Listed(key: key, folder: place), away = CodexClients.Listed(key: key, folder: "/elsewhere")
+    check(kept([own], [herdr, session]) == [session.id], "one pane, one session, one folder: one row")
+    check(kept([away], [herdr, session]) == [herdr.id, session.id], "a session in another folder: both")
+    check(kept([own, .init(key: desk.key("two"), folder: "/elsewhere")], [herdr, session]) == [herdr.id, session.id], "more sessions than terminals: both")
+    check(kept([own], [herdr, session], folders: false) == [herdr.id, session.id], "with folder names off no folder is read: both")
+    check(kept([own], [bare, session], folders: false) == [session.id], "a row that only the scan knows goes all the same")
+    let twin = AgentSession(id: UUID(), provider: "Codex", process: here.id, state: now, started: start)
+    check(kept([away], [bare, twin]) == [bare.id, twin.id], "two terminals and one session on the list: both terminals stay")
+    let claude = AgentSession(id: UUID(), provider: "Claude", process: here.id, state: now, started: start)
+    check(kept([own], [claude, session]) == [claude.id, session.id], "another agent's row is never touched")
+    desk.close()
+    UserDefaults(suiteName: "orbit-codex-once")!.removePersistentDomain(forName: "orbit-codex-once")
   }
 
   static func connect() {
