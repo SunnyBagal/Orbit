@@ -7,11 +7,14 @@ import ClipCore
 enum ClipDrag {
   static let type = NSPasteboard.PasteboardType("com.sunnybagal.orbit.clip-drag")
   private static var current: (token: String, ids: [String])?
+  /// The clips come from the queue itself, so dropping them there only moves them.
+  private(set) static var fromQueue = false
 
-  static func item(for ids: [String]) -> NSPasteboardItem {
+  static func item(for ids: [String], fromQueue: Bool = false) -> NSPasteboardItem {
     let token = UUID().uuidString, item = NSPasteboardItem()
     item.setString(token, forType: type)
     current = (token, ids)
+    self.fromQueue = fromQueue
     return item
   }
   static func clips(in pasteboard: NSPasteboard) -> [String] {
@@ -23,7 +26,9 @@ enum ClipDrag {
 
 extension OrbitWorkspace {
   /// Puts clips before another, or at the end. One already queued moves instead of repeating.
-  func placeInQueue(_ ids: [String], before target: String?) {
+  /// `moving` clips are only moved: one that was pasted during the drag stays out.
+  func placeInQueue(_ ids: [String], before target: String?, moving onlyQueued: Bool = false) {
+    let ids = onlyQueued ? ids.filter(data.queue.contains) : ids
     let moving = Set(ids)
     guard !ids.isEmpty, target.map({ !moving.contains($0) }) ?? true else { return }
     editQueue { queue in
@@ -120,7 +125,7 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     table.registerForDraggedTypes([ClipDrag.type])
     table.setDraggingSourceOperationMask([.move, .copy], forLocal: true)
     table.draggingDestinationFeedbackStyle = .gap
-    pane.onDrop = { [weak self] ids in self?.hub.placeInQueue(ids, before: nil) }
+    pane.onDrop = { [weak self] ids in self?.hub.placeInQueue(ids, before: nil, moving: ClipDrag.fromQueue) }
     recolor()
   }
   required init?(coder: NSCoder) { nil }
@@ -322,7 +327,7 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
   func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
     guard let items = model?.items, items.indices.contains(row) else { return nil }
-    return ClipDrag.item(for: [items[row].id.rawValue])
+    return ClipDrag.item(for: [items[row].id.rawValue], fromQueue: true)
   }
   func tableView(_ tableView: NSTableView, validateDrop info: NSDraggingInfo, proposedRow row: Int,
                  proposedDropOperation operation: NSTableView.DropOperation) -> NSDragOperation {
@@ -333,7 +338,7 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
   func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
     let ids = ClipDrag.clips(in: info.draggingPasteboard)
     guard !ids.isEmpty, let items = model?.items else { return false }
-    hub.placeInQueue(ids, before: items.indices.contains(row) ? items[row].id.rawValue : nil)
+    hub.placeInQueue(ids, before: items.indices.contains(row) ? items[row].id.rawValue : nil, moving: ClipDrag.fromQueue)
     return true
   }
   func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
