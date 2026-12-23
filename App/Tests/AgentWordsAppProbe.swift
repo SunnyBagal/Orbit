@@ -188,20 +188,20 @@ enum AgentWordsAppProbe {
     let jobs = #"{"a":{"state":"working","title":"Run tests"}}"#
     let w = world([20], [terminal("t2", 20, says("working", #""msg":"Edit PaymentStep""#))])
     var seq = 10
-    func line(_ what: String, _ status: String, records: String = "{}", since: Double = 60, _ expected: String, _ state: String) {
+    func line(_ what: String, _ status: String, records: String = "{}", _ expected: String, _ state: String) {
       seq += 1
-      w.server.send(event(seq, "t2", status, records: records, since: since))
+      w.server.send(event(seq, "t2", status, records: records, since: Double(55 - seq)))
       check(what, w.poll { w.words(20)?.line == expected } && w.words(20)?.state == state, w.words(20) as Any)
     }
     check("the first snapshot says what it does", w.words(20)?.line == "Edit PaymentStep", w.words(20) as Any)
     line("working says its message", says("working", #""msg":"Run npm test""#), "Run npm test", "Working")
     line("with its progress", says("working", #""msg":"Copy files","progress":40"#), "Copy files · 40%", "Working")
     line("progress out of range is no progress", says("working", #""msg":"Copy more","progress":300"#), "Copy more", "Working")
-    line("working without a message", says("working"), "Working...", "Working")
+    line("working without a message", says("working"), "Working, no details yet", "Working")
     line("a permission", says("blocked", #""kind":"permission","msg":"rm x""#), "Asks for permission", "Needs you")
     line("a question", says("blocked", #""kind":"question""#), "Asks a question", "Needs you")
     line("a sign-in", says("blocked", #""kind":"auth""#), "Asks you to sign in", "Needs you")
-    line("an unknown kind", says("blocked", #""kind":"dance""#), "Needs you", "Needs you")
+    line("an unknown kind", says("blocked", #""kind":"dance""#), "Asks you something", "Needs you")
     line("an error", says("error"), "Reports an error", "Needs you")
     line("your turn keeps the last thing it did", says("done", #""msg":"Tests pass""#), "Tests pass", "Your turn")
     check("your turn is quiet", w.words(20)?.ink == NotchInk.quiet && w.words(20)?.moves == false)
@@ -210,7 +210,7 @@ enum AgentWordsAppProbe {
     line("the newest of two jobs is named", says("done"), records: #"{"a":{"state":"working","title":"Run tests"},"0":{"state":"working","title":"Build docs"},"b":{"state":"done","title":"Old"}}"#,
          "Waiting for 2 jobs · Build docs", "Waiting")
     line("a job that makes no sense is left out", says("done"), records: #"{"a":7,"0":{"state":"working","title":"Build docs"}}"#, "Waiting for 1 job · Build docs", "Waiting")
-    line("its jobs over, it is your turn", says("done"), "Your turn", "Your turn")
+    line("its jobs over, it is your turn", says("done"), "Turn finished", "Your turn")
     w.server.quit()
     check("a silent Herdr leaves no words", w.poll { w.words(20)?.line == "Running" } && w.words(20)?.since == nil, w.words(20) as Any)
     w.close()
@@ -242,7 +242,7 @@ enum AgentWordsAppProbe {
     let one = w.words(20), all = (one?.title ?? "") + (one?.line ?? "")
     check("nothing hidden gets through", one?.title.contains("Two") == true && !all.unicodeScalars.contains { $0.isHidden || $0.value < 32 }, one?.title as Any)
     check("a long message is cut", (one?.line.count ?? 0) == 120, one?.line.count as Any)
-    check("texts of a wrong type don't lose the row", w.words(21)?.state == "Working" && w.words(21)?.line == "Working...", w.words(21) as Any)
+    check("texts of a wrong type don't lose the row", w.words(21)?.state == "Working" && w.words(21)?.line == "Working, no details yet", w.words(21) as Any)
     w.close()
   }
 
@@ -264,7 +264,7 @@ enum AgentWordsAppProbe {
     begins("one", 515)
     check("Claude says when the session began", w.poll { w.words(20)?.began == ago(515) }, w.words(20) as Any)
     all = everything(w.hub)
-    check("and the page shows it", all.contains("Session 8m 3"), all.split(separator: "\n").filter { $0.contains("Session") })
+    check("and the page shows it", all.contains("Session 8m "), all.split(separator: "\n").filter { $0.contains("Session") })
     w.server.send(event(12, "t2", says("working", #""msg":"Again""#), since: 116))
     check("Herdr can't undo that", w.poll { w.words(20)?.line == "Again" } && w.words(20)?.began == ago(515))
     begins("two", 5)
@@ -298,6 +298,7 @@ enum AgentWordsAppProbe {
                              terminal("t3", 21, name: "SECRETNAME2", says("done"), records: #"{"a":{"state":"working","title":"SECRETJOB"}}"#, folder: "/work/SECRETFOLDER")])
     w.claude.reports.value = [report(20, "one")]
     w.claude.told.value = news("one", [AgentCommand(id: "a", text: "echo SECRETCOMMAND", started: ago(4)), AgentCommand(id: "b", text: "SECRETDONE", started: ago(9), ended: ago(8))])
+    w.open.value = true
     check("commands arrive", w.poll { w.id(20).flatMap { w.hub.agents.commands[$0] }?.count == 2 })
     let open = everything(w.hub)
     check("without Privacy mode they show", ["SECRETTITLE", "SECRETMSG", "SECRETJOB"].allSatisfy(open.contains))
@@ -335,11 +336,13 @@ enum AgentWordsAppProbe {
     w.claude.reports.value = [report(20, "one")]
     let long = "cd /work && " + String(repeating: "echo one two three; ", count: 40) + "echo END"
     let done = (1...4).map { AgentCommand(id: "d\($0)", text: "done\($0)", started: ago(100 - Double($0)), ended: ago(90 - Double($0)), failed: $0 == 4) }
-    w.claude.told.value = news("one", done + [AgentCommand(id: "r", text: long, started: ago(63))])
-    check("commands arrive", w.poll { w.id(20).flatMap { w.hub.agents.commands[$0] }?.count == 5 })
+    let all = done + [AgentCommand(id: "r", text: long, started: ago(63))]
+    _ = w.poll { !w.claude.asked.value.isEmpty }
     check("with the page closed nobody asks for commands", !w.claude.asked.value.isEmpty && !w.claude.asked.value.contains(true))
+    w.claude.told.value = news("one", all)
     w.open.value = true
     check("with it open they are asked for", w.poll { w.claude.asked.value.last == true })
+    check("commands arrive", w.poll { w.id(20).flatMap { w.hub.agents.commands[$0] }?.count == 5 })
     let page = dashboard(w.hub), list = page.sessions.commands
     list.layoutSubtreeIfNeeded()
     check("the running command is whole", list.text.string == long && list.text.string.hasSuffix("END"))

@@ -32,6 +32,7 @@ final class AgentCommandList: NSView {
     text.defaultParagraphStyle = style
     text.typingAttributes = [.font: Self.font, .foregroundColor: NSColor.study(0xEDEDEF), .paragraphStyle: style]
     text.setAccessibilityLabel("Running command")
+    _ = text.layoutManager // the height comes from it, so it has to be there before the container is measured
     command.documentView = text
     command.drawsBackground = false
     command.hasVerticalScroller = true
@@ -97,6 +98,8 @@ final class AgentCommandList: NSView {
     super.layout()
     face.frame = bounds
     let room = bounds.width - 84
+    // The container follows the text's own width.
+    text.setFrameSize(NSSize(width: room, height: max(1, text.frame.height)))
     text.textContainer?.containerSize = NSSize(width: room, height: .greatestFiniteMagnitude)
     var height: CGFloat = 0
     if running != nil, let container = text.textContainer, let manager = text.layoutManager {

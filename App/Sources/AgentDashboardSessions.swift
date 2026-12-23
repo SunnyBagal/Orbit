@@ -23,6 +23,37 @@ final class AgentDashboardSessions: NSScrollView {
   private let spinner: AgentMotionView, ribbon: AgentMotionView
   private var pillWidth: CGFloat = 0
   private var commandTop: CGFloat = 0
+  /// What each row and the right side said last, to fade in only what is new.
+  private var shown: [UUID: String] = [:]
+  private var inspected: (id: UUID, words: String)?
+
+  static let fade: TimeInterval = 0.2, glide: TimeInterval = 0.32
+
+  /// The new drawing comes in over the old one. Nothing moves with Reduce Motion or off a window.
+  private static func crossfade(_ view: NSView) {
+    guard view.window != nil, !AgentMotionView.reduceMotion(), let layer = view.layer else { return }
+    let fade = CATransition()
+    fade.type = .fade
+    fade.duration = Self.fade
+    fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+    layer.add(fade, forKey: "words")
+  }
+
+  /// From where it was to where it belongs. One that is new or was hidden just appears.
+  private static func glide(_ view: NSView, to frame: NSRect) {
+    let old = view.frame
+    view.frame = frame
+    guard old.minY != frame.minY, old.height == frame.height, view.window != nil, !view.isHiddenOrHasHiddenAncestor,
+          !AgentMotionView.reduceMotion(), let layer = view.layer else { return }
+    let move = CABasicAnimation(keyPath: "position.y")
+    let now = layer.animation(forKey: "place") == nil ? 0 : (layer.presentation()?.position.y ?? layer.position.y) - layer.position.y
+    move.isAdditive = true
+    move.fromValue = now != 0 ? now : old.minY - frame.minY
+    move.toValue = 0
+    move.duration = Self.glide
+    move.timingFunction = OrbitMotion.easeSmoothOut
+    layer.add(move, forKey: "place")
+  }
   private var planWatch: UUID?
   private(set) var composer: AgentDashboardComposer?
   var review: ((UUID) -> Void)?
@@ -134,6 +165,7 @@ final class AgentDashboardSessions: NSScrollView {
   func update() {
     let sessions = hub.data.sessions.filter { $0.agent != nil }
     let ids = Set(sessions.map(\.id))
+    for id in shown.keys where !ids.contains(id) { shown[id] = nil }
     for id in rows.keys where !ids.contains(id) { rows.removeValue(forKey: id)?.removeFromSuperview() }
     let running = sessions.filter { $0.finished == nil }.map(\.id)
     let ended = sessions.filter { $0.finished != nil }.map(\.id)
@@ -214,6 +246,10 @@ final class AgentDashboardSessions: NSScrollView {
         .compactMap { $0 }.joined(separator: ", ")
       if row.chosen { inspect(s, d, status: status, acts: told?.action != nil || told?.summary != nil, title: title, rate: rate, words: words) }
       guard row.summary != summary else { continue }
+      // Only new words fade in. A time that goes on doesn't.
+      let spoken = [title, status, action].joined(separator: "\n")
+      if let old = shown[id], old != spoken { Self.crossfade(row) }
+      shown[id] = spoken
       row.summary = summary
       row.toolTip = summary
       // An agent says how long its turn or its state has lasted, a watch how long it has run.
@@ -291,9 +327,16 @@ final class AgentDashboardSessions: NSScrollView {
     }
     let tokens = Self.number(d?.tokens)
     let counts = [("Input", d?.input), ("Output", d?.output), ("Cache", d?.cache), ("Context", d?.context)]
-    let activity = words?.line ?? (s.state == .attention ? "Review this request in the source app" : hidden && acts ? "Hidden" : d?.action ?? d?.summary ?? s.method)
-    let metrics = counts.map { $0.0 + " " + Self.number($0.1) }
+    let activity = words?.detail ?? (s.state == .attention ? "Review this request in the source app" : hidden && acts ? "Hidden" : d?.action ?? d?.summary ?? s.method)
+    // A number on its way keeps its place, quietly. One that never comes leaves none.
+    let coming = working && hub.detected[s.id]?.began != nil
+    let metrics = counts.filter { $0.1 != nil }.map { $0.0 + " " + Self.number($0.1) }
+    // Claude Code counts tokens for Orbit only in sessions that started after Connect.
+    let restart = d != nil && d?.tokens == nil && s.agent == "Claude" && hub.detected[s.id].map { $0.key != nil && $0.began == nil && $0.ended == nil } == true
     let used = d?.contextUsed, capacity = d?.context
+    let said = [title, subtitle, pill, activity].joined(separator: "\n")
+    if let inspected, inspected.words != said { [header, stats].forEach(Self.crossfade) }
+    inspected = (s.id, said)
     // Privacy mode hides commands everywhere, and VoiceOver reads what this view holds.
     commands.show(hidden ? [] : hub.agents.commands[s.id] ?? [], at: now, activity: 0)
     commandTop = d?.hasLiveNumbers == true ? 128 : 84
@@ -315,6 +358,7 @@ final class AgentDashboardSessions: NSScrollView {
       if words == nil { facts.append(("Started", s.started.formatted(date: .abbreviated, time: .shortened))) }
       if let end = s.finished { facts.append((status, hub.about(s) + end.formatted(date: .abbreviated, time: .shortened))) }
       if let percent = s.percent { facts.append(("Progress", "\(percent)%")) }
+      if restart { facts.append(("Tokens", "After a restart")) }
       stats.describe("Session", ([activity, status] + spokenTimes + facts.map { $0.0 + " " + $0.1.spokenTime }).joined(separator: ", "))
       // No counts, so what it does takes their place.
       stats.paint = { rect in
@@ -343,6 +387,12 @@ final class AgentDashboardSessions: NSScrollView {
         }
         x = 0
         for (i, metric) in counts.enumerated() {
+          if metric.1 == nil {
+            guard coming else { continue }
+            UsageInk.box(NSRect(x: i == 3 ? w - 74 : x, y: 70, width: i == 3 ? 74 : 62, height: 8), .white.withAlphaComponent(0.08), 4)
+            if i < 3 { x += 77 }
+            continue
+          }
           let value = Self.number(metric.1), width = Study.width(value, .study(11.25, 600))
           if i == 3 {
             let label = Study.width(metric.0, .study(11.25, 500))
@@ -376,7 +426,7 @@ final class AgentDashboardSessions: NSScrollView {
     var y: CGFloat = 0
     func place(_ ids: [UUID]) {
       for id in ids {
-        rows[id]?.frame = NSRect(x: 0, y: y, width: left, height: 49)
+        if let row = rows[id] { Self.glide(row, to: NSRect(x: 0, y: y, width: left, height: 49)) }
         y += 52
       }
     }
@@ -387,7 +437,7 @@ final class AgentDashboardSessions: NSScrollView {
     }
     if !finished.isEmpty {
       if y > 0 { y += 8 }
-      folder.frame = NSRect(x: 0, y: y, width: left, height: 61)
+      Self.glide(folder, to: NSRect(x: 0, y: y, width: left, height: 61))
       y += 61
       if expanded { y += 5; place(finished) }
     }
