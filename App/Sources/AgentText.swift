@@ -8,7 +8,9 @@ import Foundation
 /// - Letters from right to left always show as numbers: they turn the words around them around.
 /// - A word mixes no alphabets, and one of Cyrillic, Greek or Armenian has a letter that Latin doesn't.
 /// - A mark belongs to its letter. One that strikes a letter through never does.
-/// - Signs that look like those of the shell, and letters that are only another form of a plain one, show as numbers.
+/// - A sign from outside ASCII shows as its number, unless it is an emoji or on a short list that nobody can take for
+///   one of the shell's: there are too many quotes, strokes, dots and dashes to name them all. So do letters that are
+///   only another form of a plain one.
 struct AgentText: Equatable, Sendable {
   let shown: String
   /// All of it can be read as it is, and it isn't too long for that.
@@ -83,15 +85,24 @@ struct AgentText: Equatable, Sendable {
       if before?.properties.canonicalCombiningClass == .virama { return after?.properties.isAlphabetic != true }
       return scalar == "\u{200C}" || !(before == "\u{FE0F}" || before?.isPicture == true) || after?.isPicture != true
     }
-    if scalar.isHidden || scalar.isRightToLeft || signs.contains(scalar) { return true }
-    if dashes.contains(scalar) { return after?.properties.isAlphabetic == true && (before == nil || before!.isGap) }
+    if scalar.isHidden || scalar.isRightToLeft || twinPictures.contains(scalar) { return true }
+    if scalar.properties.isEmojiModifier { return before?.properties.isEmojiModifierBase != true }
+    if scalar == "\u{2013}" { // it looks most like the plain one: clear only by itself or between numbers
+      let isByItself = before?.isGap != false && after?.isGap != false, isRange = [before, after].allSatisfy { $0.map { ("0"..."9").contains($0) } == true }
+      return !isByItself && !isRange
+    }
+    if dashes.contains(scalar) { return after?.isGap == false && before?.isGap != false }
     if scalar == "\u{2019}" { return !(before?.properties.isAlphabetic == true && after?.properties.isAlphabetic == true) }
     if strokes.contains(scalar) { return !(before.map(isJoined) == true || after.map(isJoined) == true) }
-    if scalar == "\u{964}" || scalar == "\u{965}" { return before.map { (0x900...0xDFF).contains($0.value) } != true }
+    if scalar == "\u{964}" || scalar == "\u{965}" || scalar == "\u{970}" { return before.map { (0x900...0xDFF).contains($0.value) } != true }
     switch scalar.properties.generalCategory {
     case .nonspacingMark, .spacingMark, .enclosingMark: return isLooseMark(all, i)
     case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: if !isKnownLetter(scalar) { return true }
     case .decimalNumber: if [before, after].compactMap({ $0 }).contains(where: { $0.isASCII && $0.isWord }) { return true }
+    case .connectorPunctuation, .dashPunctuation, .openPunctuation, .closePunctuation, .initialPunctuation, .finalPunctuation, .otherPunctuation,
+         .mathSymbol, .currencySymbol, .modifierSymbol, .otherSymbol, .spaceSeparator:
+      return !scalar.isPicture && !signs.contains(scalar) && !forms.contains(scalar)
+    case .otherNumber: return !forms.contains(scalar) // old counting signs are mostly strokes
     default: break
     }
     // Another form of a plain character: full-width, mathematical, a ligature.
@@ -143,11 +154,14 @@ struct AgentText: Equatable, Sendable {
   private static func set(_ text: String) -> Set<Unicode.Scalar> { Set(text.unicodeScalars) }
   /// Letters with a Latin twin.
   private static let twins = set("аеорсухкьіјѕһԁԛԝӏүАВЕЅІЈКМНОРСТУХҮԚԜӀ" + "οορνυικϲϳΑΒΕΖΗΙΚΜΝΟΡΤΥΧϹͿ" + "օոսհցզյգՕՏՍԼ")
-  /// Signs that look like the shell's own, and the ones Orbit marks odd characters with.
-  private static let signs = set("⟨⟩⁄∕⧸⟋╱∖⧵⟍╲∣│┃❘⏐ǀ¦‖ǃˋ´′‵ʹʺ‘‚‛“”„‟‹›˂˃∼˜∗⁎․‥։ː∶꞉ꓽ‐‑‒−˗⁃➖")
-  private static let dashes = set("–—―─━")
+  /// Signs that look like nothing in ASCII. Never one that reads as a quote, a stroke, a dot, a dash, an arrowhead or a
+  /// currency's S, nor the brackets that Orbit marks odd characters with.
+  private static let signs = set("€£¥₹₩₽₺¢§¶°©®•¿¡±÷≈≠≤≥∞√∑∆π←↑→↓↔⇒⇐⇔⌘⌥⇧✓✗✘★☆●○■□◆◇☐☑☒♪、。「」『』【】《》")
+  /// Emoji that do.
+  private static let twinPictures = set("➖✖✳✴❇‼⁉〰▪▫💲🟰")
+  private static let dashes = set("—―─━")
   /// Han and kana that are only a stroke, clear beside others of their kind.
-  private static let strokes = set("ノ丿丨ㅣ一ーㅡ丶〇ニ二ハ八エ工ロ口卜ト")
+  private static let strokes = set("ノ丿丨ㅣㄧㆍᅳᅵᆞ一ーㅡ丶ヽヾ〇ニ二ハ八エ工ロ口卜ト")
   private static let forms = set("ªº²³¹¼½¾™℠№℃℉…")
 }
 

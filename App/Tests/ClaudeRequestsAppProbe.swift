@@ -271,7 +271,7 @@ enum ClaudeRequestsAppProbe {
 
   static func texts() {
     let plain = ["ls -la ~/Code", "git commit -m 'Añade café à la crème'", "echo 'fertig ✅ 🎉 👩‍💻 ❤️ 1️⃣ 🇮🇳'", "cat 'हिन्दी फ़ाइल.txt'", "cat 会議メモ.txt", "open 東京2026.pdf", "cat 'отчёт за год.txt'", "cat письмо_и_ответ.txt",
-                 "cat 'Файл с данными.csv'", "cat αρχείο.txt", "cat 한국어.txt", "cat ไฟล์.txt", "cat தமிழ்.txt", "npm test && echo done…", "a\n  b\n\nc", "cd x\n\tmake", "printf 'don’t'", "echo 5 € – 3 €", "vim Tiếng_Việt.md", "ls 'İstanbul ğüşöç'", "echo Größe", "echo 25 °C"]
+                 "cat 'Файл с данными.csv'", "cat αρχείο.txt", "cat 한국어.txt", "cat ไฟล์.txt", "cat தமிழ்.txt", "npm test && echo done…", "a\n  b\n\nc", "cd x\n\tmake", "printf 'don’t'", "echo 5 € – 3 €", "vim Tiếng_Việt.md", "ls 'İstanbul ğüşöç'", "echo Größe", "echo 25 °C", "git commit -m '✨ ➕ Añade → 5 £ ± 1 ✓'", "open 'Report – final.pdf'", "echo 10–20", "cat '「メモ」、一覧。.txt'", "echo '👍🏽 ok'"]
     for text in plain { check(ClaudeAdapter.isPlain(text) && ClaudeAdapter.visible(text) == text, "stays as it is: \(text) is \(ClaudeAdapter.visible(text))") }
     let odd: [(String, String)] = [
       ("rm \u{5D0}\u{5D1} x", "⟨U+5D0⟩⟨U+5D1⟩"), ("cat \u{645}\u{644}\u{641}", "⟨U+645⟩"), ("ls \u{202E}x", "⟨U+202E⟩"), ("ls \u{2066}x", "⟨U+2066⟩"),
@@ -284,6 +284,16 @@ enum ClaudeRequestsAppProbe {
       ("ls" + String(repeating: " ", count: 47) + "; rm x", "ls⟨47 spaces⟩; rm x"), ("ls" + String(repeating: "\t", count: 9) + "; rm x", "ls⟨72 spaces⟩; rm x"), ("ls\n" + String(repeating: " ", count: 200) + "rm x", "⟨200 spaces⟩"),
       ("ls" + String(repeating: "\n", count: 30) + "rm x", "ls⟨29 empty lines⟩\nrm x"), ("ls" + String(repeating: " \n", count: 30) + "rm x", "⟨29 empty lines⟩"),
     ]
+    // Every sign that reads like one of the shell's, whatever its name.
+    let families = ["a quote": "′″‴⁗‵‶‷ʹʺʻʼʽˈˊˋˮ˝´¨‘’‚‛“”„‟‹›«»❛❜❝❞〝〞〟＂＇｀꞉՚׳״", "a slash": "⁄∕⧸⫽⟋╱⼃㇒〳ヽ∖⧵⧹⟍╲﹨＼／", "a semicolon or a colon": ";；﹔⁏؛：﹕∶꞉ː˸։፡𝇈",
+      "a pipe": "｜∣│┃┆┊❘❙❚⏐⎮¦‖ǀǁ￨丨㇑᛫ᅵ৷𝍩꠰𐄇𐌠", "an ampersand": "＆﹠⅋🙰", "a dollar": "＄﹩💲", "a hyphen": "‐‑‒−˗⁃－﹣➖–⸺⸻﹘⁓〜౼㆒",
+      "a star": "＊﹡∗⁎✱✲✳✴❇⋆٭", "a dot": "．․‥·∙⋅꘎﹒", "a bracket": "（）﹙﹚❨❩⟮⟯［］｛｝❴❵⦃⦄＜＞﹤﹥˂˃❮❯〈〉〈〉⟨⟩", "a tilde": "～∼˜〰", "a hash or an equals sign": "＃﹟＝﹦゠⹀🟰", "a caret": "＾ˆ⌃‸", "an exclamation mark": "！﹗ǃ‼⁉", "an at sign or a percent": "＠﹫％﹪٪"]
+    for (what, signs) in families {
+      for sign in signs.unicodeScalars {
+        let code = "⟨U+" + String(sign.value, radix: 16, uppercase: true) + "⟩"
+        for text in ["ls \(sign)x", "ls x\(sign)", "echo \(sign)done; touch made \(sign)"] { check(!ClaudeAdapter.isPlain(text) && ClaudeAdapter.visible(text).contains(code), "looks like \(what), \(code), in \(ClaudeAdapter.visible(text))") }
+      }
+    }
     for (text, mark) in odd { check(!ClaudeAdapter.isPlain(text) && ClaudeAdapter.visible(text).contains(mark), "marked, and no Allow: \(ClaudeAdapter.visible(text)) for \(mark)") }
   }
 
