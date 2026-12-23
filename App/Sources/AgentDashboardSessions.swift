@@ -67,7 +67,7 @@ final class AgentDashboardSessions: NSScrollView {
   init(hub: OrbitWorkspace) {
     self.hub = hub
     spinner = AgentMotionView(.icon(hub.agentThinking))
-    ribbon = AgentMotionView(.strip(hub.agentEffect))
+    ribbon = AgentMotionView(.square(hub.agentEffect))
     super.init(frame: .zero)
     for scroll in [self, list] {
       scroll.drawsBackground = false
@@ -308,7 +308,7 @@ final class AgentDashboardSessions: NSScrollView {
       NotchInk.text(pill, 11, 550, tint.mixed(0.25, with: .white), x: left, mid: 13, width: pillWidth, align: .center)
     }
     spinner.kind = .icon(hub.agentThinking)
-    ribbon.kind = .strip(hub.agentEffect)
+    ribbon.kind = .square(hub.agentEffect)
     spinner.running = working
     ribbon.running = working
     toggle.isHidden = steps.isEmpty
