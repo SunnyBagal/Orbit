@@ -255,6 +255,7 @@ enum ClaudeConnectAppProbe {
     chmod(file(shut).path, 0o444)
     let no = trouble { try third.apply(third.change(shut, connect: true)) }
     check(no == .readOnly && no?.words.contains("read-only") == true && text(shut) == #"{"a":1}"# && names(shut) == ["settings.json"] && third.folders.isEmpty, "a read-only file is left alone, and Orbit says why")
+    check(trouble { _ = try third.change(shut, connect: true) } == .readOnly, "already before the change is shown")
     chmod(file(shut).path, 0o644)
     let wanted = try third.change(shut, connect: true)
     chmod(file(shut).path, 0o444)
@@ -264,6 +265,11 @@ enum ClaudeConnectAppProbe {
     chmod(file(shut).path, 0o400)
     let on = text(shut)
     check(trouble { try third.apply(third.change(shut, connect: false)) } == .readOnly && text(shut) == on && third.folders.count == 1, "Disconnect too, and it stays listed")
+
+    // Someone put a handler of their own beside Orbit's.
+    let shared = ClaudeConnectAppProbe.folder(#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"\#(helper)","args":["orbit-hook"]},{"type":"command","command":"mine"}]}]}}"#), fourth = new()
+    try fourth.apply(fourth.change(shared, connect: false))
+    check(text(shared) == #"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"mine"}]}]}}"#, "a handler beside Orbit's stays: \(text(shared))")
 
     // Two folders, one file.
     let home = ClaudeConnectAppProbe.folder(#"{"a":1}"#), linked = ClaudeConnectAppProbe.folder(nil), apart = ClaudeConnectAppProbe.folder("{}"), both = new()
