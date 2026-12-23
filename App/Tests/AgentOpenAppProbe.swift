@@ -121,11 +121,15 @@ enum AgentOpenAppProbe {
     let greeting = #"{"jsonrpc":"2.0","id":1,"result":{"generation":1}}"# + "\n"
       + #"{"jsonrpc":"2.0","id":2,"result":{"channel":null,"seq":10,"terminals":[{"address":"t2","state":"live","pid":20,"cwd":"/","labels":{},"foreground":{"pid":20,"name":"claude","argv":[],"cwd":"/tmp/alpha"},"status":{"app":"claude-code","state":"working"},"status_ms":\#(now),"finished_ms":null}]}}"# + "\n"
     let core = Server("core.sock", lines: 2, reply: greeting)
-    let raised = Shared<[pid_t]>([]), comes = Shared(true)
+    let raised = Shared<[pid_t]>([]), comes = Shared([true]), again = Shared(0)
     let hub = OrbitWorkspace(discovery: AgentDiscovery(prepare: { _ in { AgentSnapshot() } }), adapters: { projects in
       [HerdrAdapter(projects: projects, socket: "core.sock", window: "window.sock",
                     processes: HerdrProcesses(find: { $0 == 20 ? agent : nil }, group: { _ in [] }),
-                    front: { raised.value.append($0); return comes.value })]
+                    front: { window, late in
+                      raised.value.append(window)
+                      if late { again.value += 1 }
+                      return comes.value.count > 1 ? comes.value.removeFirst() : comes.value[0]
+                    })]
     })
     hub.connect(defaults: UserDefaults(suiteName: "orbit-agent-open-" + UUID().uuidString)!)
     var said: [PasteNotice] = []
@@ -143,17 +147,32 @@ enum AgentOpenAppProbe {
     try? await Task.sleep(for: .milliseconds(200))
     check("and nothing is said", said.count == 1, said)
 
-    comes.value = false
+    comes.value = [false, true]
+    raised.value = []
+    hub.returnToSource(id)
+    check("it comes at the second, short try", await wait { raised.value.count == 2 } && again.value == 1, (raised.value, again.value))
+    try? await Task.sleep(for: .milliseconds(200))
+    check("the pane shows and Herdr is in front: nothing is said, and no third try", said.count == 1 && raised.value.count == 2, said)
+
+    comes.value = [false]
     hub.returnToSource(id)
     check("it stays behind: a notice says so, never silence", await wait { said.count == 2 } && said.last == .stayedBehind("Herdr"), said)
 
-    comes.value = true
+    comes.value = [true]
     window.answer(#"{"error":"no running terminal"}"# + "\n")
     hub.returnToSource(id)
     check("no such pane: Herdr comes forward, and a notice", await wait { said.count == 3 } && said.last?.title == "Couldn’t open that pane.", said)
     window.quit()
     hub.stopDiscovery()
     core.quit()
+  }
+
+  /// No real app: it only has a name.
+  private final class StandIn: NSRunningApplication, @unchecked Sendable {
+    override var localizedName: String? { "Made Up" }
+    override var bundleIdentifier: String? { "example.made.up" }
+    override var processIdentifier: pid_t { 0 }
+    override var isTerminated: Bool { false }
   }
 
   private static func verifyHost() async {
@@ -163,5 +182,16 @@ enum AgentOpenAppProbe {
     hub.onOpenFailed = { said.append($0) }
     hub.openHost(AgentHost(id: .init(pid: 0, birth: 1), name: "Editor", bundle: "example.editor"))
     check("an app that quit: a notice", said.count == 1 && said[0].title == "Editor isn’t running any more.", said)
+
+    // A watch on an app: this process stands in for it.
+    hub.front = AppFront(ask: { _ in false }, isFront: { _ in false }, runs: { _ in false }, patience: .milliseconds(40))
+    let host = StandIn()
+    hub.start(host, agent: nil)
+    guard let id = hub.data.sessions.first?.id else { return check("a watch to open", false) }
+    hub.returnToSource(id)
+    check("its app has quit: that is said, not the Dock", await wait { said.count == 2 } && said.last == .quit("Made Up"), said)
+    hub.front = AppFront(ask: { _ in true }, insist: { _ in }, isFront: { _ in false }, runs: { _ in true }, patience: .milliseconds(40))
+    hub.returnToSource(id)
+    check("it runs and stays behind: the Dock", await wait { said.count == 3 } && said.last == .stayedBehind("Made Up"), said)
   }
 }

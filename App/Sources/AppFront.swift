@@ -12,9 +12,12 @@ struct AppFront {
   var ask: @MainActor (pid_t) -> Bool = Self.activate
   var insist: @MainActor (pid_t) async -> Void = Self.press
   var isFront: @MainActor (pid_t) -> Bool = { NSWorkspace.shared.frontmostApplication?.processIdentifier == $0 }
+  var runs: @MainActor (pid_t) -> Bool = { $0 > 0 && NSRunningApplication(processIdentifier: $0)?.isTerminated == false }
   /// How long each request has, looked at every `step`.
   var patience: Duration = .milliseconds(600)
   static let step: Duration = .milliseconds(40)
+  /// For a second try, when the first one has waited already.
+  static var again: AppFront { AppFront(patience: .milliseconds(120)) }
 
   func bring(_ pid: pid_t) async -> Bool {
     guard ask(pid) else { return false }
@@ -67,6 +70,9 @@ extension NSRunningApplication {
 }
 
 extension PasteNotice {
+  static func quit(_ app: String) -> PasteNotice {
+    PasteNotice(title: "\(app) isn’t running any more.", detail: "Open \(app) again to go on.")
+  }
   /// The app runs, and macOS didn't let it come forward.
   static func stayedBehind(_ app: String) -> PasteNotice {
     PasteNotice(title: "\(app) didn’t come forward.", detail: "Click it in the Dock to see it.")

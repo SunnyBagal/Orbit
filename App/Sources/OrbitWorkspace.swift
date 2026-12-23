@@ -461,9 +461,18 @@ final class OrbitWorkspace {
   private func jump(to session: AgentSession, by adapter: any AgentJumping) {
     let app = session.app?.name ?? session.provider
     Task { [weak self] in
-      if await adapter.open(session) { return }
+      let windowed = adapter as? any AgentWindowed
+      if let windowed {
+        switch await windowed.show(session) {
+        case .front: return
+        case .behind:
+          if !(await windowed.nudge()) { self?.onOpenFailed?(.stayedBehind(app)) }
+          return
+        case .missing: break
+        }
+      } else if await adapter.open(session) { return }
       let front = await adapter.bringForward()
-      if !front, await (adapter as? any AgentWindowed)?.hasWindow() == true {
+      if !front, await windowed?.hasWindow() == true {
         self?.onOpenFailed?(.stayedBehind(app))
         return
       }
@@ -476,7 +485,7 @@ final class OrbitWorkspace {
   func openHost(_ host: AgentHost) {
     guard let app = NSRunningApplication(processIdentifier: host.id.pid), app.identity?.bundle == host.bundle,
           host.id.isCurrent, !app.isTerminated else {
-      onOpenFailed?(PasteNotice(title: "\(host.name) isn’t running any more.", detail: "Open \(host.name) again to go on."))
+      onOpenFailed?(.quit(host.name))
       return
     }
     bring(host.id.pid, host.name)
@@ -487,7 +496,8 @@ final class OrbitWorkspace {
 
   private func bring(_ pid: pid_t, _ name: String) {
     Task { [weak self, front] in
-      if !(await front.bring(pid)) { self?.onOpenFailed?(.stayedBehind(name)) }
+      guard !(await front.bring(pid)) else { return }
+      self?.onOpenFailed?(front.runs(pid) ? .stayedBehind(name) : .quit(name))
     }
   }
 

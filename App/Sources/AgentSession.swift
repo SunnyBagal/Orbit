@@ -62,8 +62,15 @@ protocol AgentAdapter: Sendable {
   func close() async
 }
 
-/// An adapter that knows whether its app has a window, whether or not it could be brought forward.
+/// What became of showing a session where it runs.
+enum AgentShown: Sendable { case front, behind, missing }
+
+/// An adapter that can tell its app's window from the session in it.
 protocol AgentWindowed: Sendable {
+  /// `behind`: the session shows, but its window didn't come to the front.
+  func show(_ session: AgentSession) async -> AgentShown
+  /// One more short try after `behind`. False when the window is still not in front.
+  func nudge() async -> Bool
   func hasWindow() async -> Bool
 }
 
