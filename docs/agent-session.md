@@ -14,7 +14,7 @@ In **Settings → General → Agents**, both switches start on. Turn off **Show 
 | Your turn | Its turn is over and it waits for your next message. |
 | Ended | Its process is gone. |
 
-Working, Needs you and Your turn come only from a program that knows. Today those are Herdr, T3 Code, and Claude Code itself once you connect it.
+Working, Needs you and Your turn come only from a program that knows. Today those are Herdr, T3 Code, and Claude Code and Codex themselves once you connect them.
 
 ## Agents in Herdr
 
@@ -51,11 +51,6 @@ The key is in this Mac’s keychain, and turning the switch off removes it. Orbi
 ## Claude Code, connected
 
 Without this, Orbit sees only that Claude Code runs. **Connect** adds a small helper of Orbit's to the `settings.json` of one Claude Code folder. Orbit shows the exact change first, writes it only after you agree, and keeps the file as it was beside it, as `settings.json.before-orbit`. **Disconnect** takes out Orbit's own lines and nothing else. Your other hooks and your status line stay in place and keep working. Orbit leaves a file alone if it isn't valid JSON or if it changed after you saw the change. A session that is already open may need a restart before all of it counts.
-## Codex, connected
-
-Codex runs one server for each Codex folder (`CODEX_HOME`), and its terminal sessions share it. Once you switch a folder on, Orbit connects to that server and listens. It's off until you do. Orbit changes no setting, file or hook of Codex, and never starts, stops, updates or restarts the server. A session started with `--no-daemon` is outside the server: Orbit then knows only what the scan or a host such as Herdr says, and can't answer for it. To answer a session from Orbit, start it without `--no-daemon`.
-
-Herdr's own guide says Codex must run with `--no-daemon`, "or its commands execute outside hc" (0.1.23). Without it, the server runs the commands and not the terminal in Herdr. So they aren't part of that Herdr terminal. Orbit changes neither setting.
 
 ### What Orbit gets
 
@@ -99,6 +94,17 @@ A session that is already open when you connect its folder takes up the hooks an
 If one of your own hooks answers `ask`, the question reaches Orbit like any other, also in auto mode, and you can answer it in Orbit or in the terminal. Claude Code suggests no rule for it, so there is no Always.
 
 If a `settings.json` already sends telemetry somewhere, Orbit leaves that alone and shows no tokens. It can't see telemetry you set up in your shell, whose logs would then come to Orbit instead.
+
+## Codex, connected
+
+Codex runs one server for each Codex folder (`CODEX_HOME`), and its terminal sessions share it. Once you switch a folder on, Orbit connects to that server and listens. It's off until you do. Orbit changes no setting, file or hook of Codex, and never starts, stops, updates or restarts the server. A session started with `--no-daemon` is outside the server: Orbit then knows only what the scan or a host such as Herdr says, and can't answer for it. To answer a session from Orbit, start it without `--no-daemon`.
+
+Herdr's own guide says Codex must run with `--no-daemon`, "or its commands execute outside hc" (0.1.23). Without it, the server runs the commands and not the terminal in Herdr. So they aren't part of that Herdr terminal. Orbit changes neither setting.
+
+### What Orbit gets
+
+| Fact | Where it comes from |
+| --- | --- |
 | State | The server's own state for each session. Codex unloads a session about a minute after its last window closes, and only then does it show Ended. |
 | Title | The session's name. Without one, the folder's name. Your first message is never used. |
 | Action | The current tool in short words, such as "Run cargo test" or "Edit limiter.rs". Files by name only, without their folder. |
@@ -141,10 +147,9 @@ The scan uses this user’s process metadata and local app identities. Some term
 
 ## Manual watches
 
-Choose **Agents → …**, an assistant and the app it runs in. A timer only measures elapsed time. **Watch Status File** follows one JSON file without granting permission to send anything. This release has no way to connect a session that Orbit can reply to.
+Choose **Agents → …**, an assistant and the app it runs in. A timer only measures elapsed time. **Watch Status File** follows one JSON file without granting permission to send anything. A session watched this way can't be answered from Orbit.
 
-Missing data stays unavailable. A host app can be brought forward even if it cannot focus a specific session. Orbit does not inspect transcripts, query accounts or type into terminals. It adds hooks only to a Claude Code folder you [connect](#claude-code-connected), and answers a permission request only when you press the button. Review all other permissions in the original app.
-Missing data stays unavailable. A host app can be brought forward even if it cannot focus a specific session. Review permissions in the original app. Orbit does not install hooks, inspect transcripts, query accounts or grant permissions. The only text it puts into a terminal is a reply that you send through Herdr.
+Missing data stays unavailable. A host app can be brought forward even if it cannot focus a specific session. Orbit does not inspect transcripts or query accounts. It adds hooks only to a Claude Code folder you [connect](#claude-code-connected), and answers a permission request only when you press the button. The only text it puts into a terminal is a reply that you send through Herdr. Review all other permissions in the original app.
 
 ## Read-only status
 
