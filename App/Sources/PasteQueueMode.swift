@@ -55,6 +55,7 @@ final class PasteQueueMode {
     let changeCount: Int
     let at: TimeInterval
     let notice: PasteNotice?
+    let types: [Set<String>]
     var lastRead: TimeInterval?
     var left = false
     /// `false` when the app never got the press, so nothing will read the clip for it.
@@ -147,6 +148,15 @@ final class PasteQueueMode {
     preparingID = nil
     stagedID = nil
     ready = nil
+    settleOffer()
+  }
+
+  /// No ⌘V of the queue follows, so a clip that was read no longer has to be a promise, which would
+  /// be lost if Orbit crashed. One that wasn't read stays a promise: that is how a read is seen.
+  private func settleOffer() {
+    guard !isOn, let taken = offer, taken.left else { return }
+    offer = nil
+    if environment.pasteboard.changeCount == taken.changeCount { Paster.keepPromises(taken.types, on: environment.pasteboard) }
   }
 
   private func closeTap() {
@@ -346,7 +356,7 @@ final class PasteQueueMode {
       return false
     }
     try? store.recordOwnWrite(itemID: ItemID(ready.id), changeCount: board.changeCount)
-    offer = Offer(number: number, id: ready.id, changeCount: board.changeCount, at: environment.now(), notice: ready.notice)
+    offer = Offer(number: number, id: ready.id, changeCount: board.changeCount, at: environment.now(), notice: ready.notice, types: Paster.plainTypes(ready.plan))
     wrote?(board.changeCount)
     return true
   }
@@ -368,6 +378,7 @@ final class PasteQueueMode {
       if taken.notice == nil { tell?(PasteNotice(title: "Queue pasted.", detail: "⌘V is normal again.")) }
     }
     hub.pasted(taken.id)
+    settleOffer()
   }
 }
 
