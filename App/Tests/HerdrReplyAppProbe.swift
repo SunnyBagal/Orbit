@@ -56,6 +56,7 @@ enum HerdrReplyAppProbe {
     let onLook = Shared<@Sendable () -> Void>({}), onSend = Shared<@Sendable () -> Void>({})
     let sends = Shared([[String: Any]]())
     let methods = Shared([String]())
+    let feed = Shared<Int32>(-1) // the connection that carries the events
     let hungUp = Shared(0) // connections that carried a send and then closed
     private let listener: Int32
 
@@ -97,7 +98,9 @@ enum HerdrReplyAppProbe {
           let body: String?
           switch method {
           case "hello": body = #""result":{"generation":1}"#
-          case "events.subscribe": body = #""result":{"channel":null,"seq":10,"terminals":[\#(listed.value)]}"#
+          case "events.subscribe":
+            feed.value = fd
+            body = #""result":{"channel":null,"seq":10,"terminals":[\#(listed.value)]}"#
           case "terminal.get":
             body = looked.value.map { $0.hasPrefix("\"error\"") ? $0 : #""result":\#($0)"# }
             onLook.value()
@@ -238,6 +241,15 @@ enum HerdrReplyAppProbe {
     w.session = session()
     w.session.process = nil
     check("refused: a row without a process", refused(await w.tried(), .gone))
+
+    // Herdr said that the pane finished, its program is still going, and another answer still calls it live.
+    let over = await world(), told = Array((#"{"jsonrpc":"2.0","method":"event","params":{"seq":11,"type":"finished","terminal":"t2","data":{"finished_ms":\#(ms(80))}}}"# + "\n").utf8)
+    _ = Darwin.write(over.core.feed.value, told, told.count)
+    try? await Task.sleep(for: .milliseconds(50))
+    _ = await over.adapter.changes()
+    let looks = over.core.methods.value.count
+    check("refused: a pane that Herdr called finished", refused(await over.tried(), .gone))
+    check("and Herdr isn't asked again", over.core.methods.value.count == looks)
 
     w.session = session()
     let core = w.core, table = w.table
