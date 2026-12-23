@@ -26,10 +26,12 @@ Wrong pastes out of those that were let through, presses 30 ms apart, no clipboa
 
 ## Choice
 
-A clip is promised, and the next one is written only 60 ms after the last read and at least 250 ms after the write. A press that would wait longer than 0.45 s is taken away with a note.
+A clip is promised, file links included, and the next one is written only 60 ms after the last read and at least 350 ms after the write. A press that would wait longer than 0.45 s is taken away with a note.
 
 ## Inferences and limits
 
-- Orbit can't tell who read a clip. A manager that ignores the marker looks like the app, so with one of those and an app that takes longer than about a quarter of a second, a fast second press can still go wrong. The 250 ms floor is there for this case. It is longer than the 150 ms measured here and wasn't itself measured with such a manager.
-- File links are written at once, so there is no read to wait for. The next clip waits 0.4 s, which is a judgement, not a measurement.
+- Orbit can't tell who read a clip. A manager that ignores the marker looks like the app, so with one of those and an app that takes longer than about a quarter of a second, a fast second press can still go wrong. The 350 ms floor helps there. It is longer than the 150 ms measured here and wasn't itself measured with such a manager.
+- Orbit is told about the first read of each format only. The floor was 250 ms at first: an app that read the same format again after 300 ms got the next clip, and so did one that read a second format 100 ms after a slow first one. At 350 ms both get the first clip whole. An app that takes longer than that between reads can still get the next clip.
+- An app that reads later than 1.5 s after ⌘V can get the clip twice: by then Orbit offers it again.
+- A promised file link gave a sandboxed test reader access to the file, just as a link written at once did, one run each. Real sandboxed apps weren't tried. Orbit has to be running when the link is read.
 - One run per combination, on a synthetic app. Real apps weren't tried. How long macOS lets an event tap wait wasn't measured.
