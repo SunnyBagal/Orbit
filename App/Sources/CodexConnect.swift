@@ -17,7 +17,7 @@ final class CodexConnect {
     "Codex also sends its replies, the output of commands and the changes in files. Orbit refuses those it can, and skips the rest without reading them.",
     "All of this stays in memory on this Mac. Orbit never saves commands, names or titles, only how many tokens were used each day, for 30 days.",
     "Always in Orbit adds the rule that Codex suggests to this Codex folder. It then counts in every project.",
-    "Only sessions on Codex’s shared server show up. One started with --no-daemon doesn’t.",
+    "Only a session on Codex’s shared server can be read and answered here. One started with --no-daemon isn’t on it: start it without --no-daemon if you want to answer it from Orbit. In Herdr, Codex’s commands then run outside Herdr, which asks for --no-daemon for that reason.",
   ]
 
   private let defaults: UserDefaults
