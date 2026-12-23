@@ -34,8 +34,8 @@ final class PasteQueueMode {
     static let settle: TimeInterval = 0.06
     /// Another clipboard manager may read a clip before the app does. This much time passes anyway.
     static let gap: TimeInterval = 0.25
-    /// A file link says nothing when it is read, so it only has time.
-    static let untracked: TimeInterval = 0.4
+    /// Nothing says when another paste of Orbit's is read, so it only has time.
+    static let otherPaste: TimeInterval = 0.4
     /// A press waits this long, then it is taken away with a note. macOS drops a slow event tap.
     static let hold: TimeInterval = 0.45
     /// Nothing read the clip in this time: it wasn't pasted, so the next ⌘V offers it again.
@@ -297,7 +297,7 @@ final class PasteQueueMode {
   }
 
   /// Paste next, or a paste from the panel, just posted its own ⌘V.
-  func otherPaste() { busyUntil = environment.now() + Timing.untracked }
+  func otherPaste() { busyUntil = environment.now() + Timing.otherPaste }
 
   private var waitingFor: String {
     if isCapturing?() == true { return "Orbit is still saving your last copy." }
@@ -349,20 +349,7 @@ final class PasteQueueMode {
     try? store.recordOwnWrite(itemID: ItemID(ready.id), changeCount: board.changeCount)
     offer = Offer(number: number, id: ready.id, changeCount: board.changeCount, at: environment.now(), notice: ready.notice)
     wrote?(board.changeCount)
-    if !Self.isTracked(ready.plan) {
-      Task { [weak self, environment] in
-        await environment.sleep(Timing.untracked)
-        self?.wasRead(number)
-      }
-    }
     return true
-  }
-
-  private static func isTracked(_ plan: WritePlan) -> Bool {
-    plan.items.contains { $0.contains { type, value in
-      if case .data(let data) = value { return Paster.isPromisable(type, data) }
-      return true
-    } }
   }
 
   /// An app took the clip: it leaves the queue, once however many formats are read.

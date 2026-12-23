@@ -162,15 +162,15 @@ enum Paster {
 
   private enum PlanError: Error { case invalidRepresentation }
 
-  /// With `onRead`, everything but markers and file links is promised, so writing a large item is
-  /// quick and `onRead` tells when an app takes one of its types.
+  /// With `onRead`, everything but markers is promised, so writing a large item is quick and
+  /// `onRead` tells when an app takes one of its types.
   static func pasteboardItems(for plan: WritePlan, onRead: (@Sendable () -> Void)? = nil) throws -> [NSPasteboardItem] {
     try plan.items.map { entries in
       let item = NSPasteboardItem()
       var deferred: [String: (data: Data, converts: Bool)] = [:]
       for (type, value) in entries {
         switch value {
-        case .data(let data) where onRead != nil && isPromisable(type, data):
+        case .data(let data) where onRead != nil && !isMarker(type):
           deferred[type] = (data, false)
         case .data(let data):
           guard item.setData(data, forType: NSPasteboard.PasteboardType(type)) else {
@@ -193,9 +193,8 @@ enum Paster {
     }
   }
 
-  /// A file link is always written at once: macOS gives a sandboxed app access to the file then.
-  static func isPromisable(_ type: String, _ data: Data) -> Bool {
-    type != PasteboardTypes.orbitItemID && type != PasteboardTypes.source && !FileLinkChecker.isFileLink(data)
+  private static func isMarker(_ type: String) -> Bool {
+    type == PasteboardTypes.orbitItemID || type == PasteboardTypes.source
   }
 
   /// Marks the ⌘V that Orbit posts, so the paste queue never takes it for the person's.
