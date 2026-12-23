@@ -281,9 +281,7 @@ final class AgentDiscovery {
   static func processes(projects: Bool) -> Read {
     var apps: [pid_t: (name: String, bundle: String)] = [:]
     for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular && !app.isTerminated {
-      if let name = app.localizedName, let bundle = app.bundleIdentifier {
-        apps[app.processIdentifier] = (name, bundle)
-      }
+      if let found = app.identity { apps[app.processIdentifier] = found }
     }
     return { [apps] in AgentSnapshot.read(apps: apps, projects: projects) }
   }

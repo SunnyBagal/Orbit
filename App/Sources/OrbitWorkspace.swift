@@ -474,9 +474,21 @@ final class OrbitWorkspace {
   }
 
   func openHost(_ host: AgentHost) {
-    guard let app = NSRunningApplication(processIdentifier: host.id.pid), app.bundleIdentifier == host.bundle,
-          host.id.isCurrent, !app.isTerminated else { return }
-    app.activate(options: [])
+    guard let app = NSRunningApplication(processIdentifier: host.id.pid), app.identity?.bundle == host.bundle,
+          host.id.isCurrent, !app.isTerminated else {
+      onOpenFailed?(PasteNotice(title: "\(host.name) isn’t running any more.", detail: "Open \(host.name) again to go on."))
+      return
+    }
+    bring(host.id.pid, host.name)
+  }
+
+  /// Only probes replace this.
+  var front = AppFront()
+
+  private func bring(_ pid: pid_t, _ name: String) {
+    Task { [weak self, front] in
+      if !(await front.bring(pid)) { self?.onOpenFailed?(.stayedBehind(name)) }
+    }
   }
 
   // Watch the parent for atomic replacement and the selected file for in-place
@@ -612,7 +624,7 @@ final class OrbitWorkspace {
   func returnToSource(_ id: UUID) {
     if let (found, adapter) = pane(id) { jump(to: found, by: adapter); return }
     if let host = detected[id]?.host { openHost(host); return }
-    guard quit.contains(id) else { sources[id]?.activate(options: []); return }
+    guard quit.contains(id) else { if let app = sources[id] { bring(app.processIdentifier, app.localizedName ?? app.identity?.name ?? "The app") }; return }
     // Opening an app the person has opened again since only brings it forward.
     if let session = data.sessions.first(where: { $0.id == id }), let url = findApp(session.bundle) { openApp(url) }
   }
