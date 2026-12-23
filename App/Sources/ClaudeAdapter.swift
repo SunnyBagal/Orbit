@@ -475,21 +475,9 @@ actor ClaudeAdapter: AgentNewsAdapter {
     return ask
   }
 
-  /// The whole of it can be read at a glance: nothing hidden, not too long, no gap that pushes a part out of sight.
-  static func isPlain(_ text: String) -> Bool {
-    guard !text.isEmpty, text.utf8.count <= 4000, !text.unicodeScalars.contains(where: \.isHidden) else { return false }
-    let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-    return lines.count <= 60 && !text.contains("\n\n\n") && !text.contains(String(repeating: " ", count: 40)) && !text.contains("\t\t\t\t\t\t\t\t")
-  }
-
-  /// Hidden characters by their number, so the box shows that they are there.
-  static func visible(_ text: String) -> String {
-    var shown = ""
-    for scalar in text.unicodeScalars {
-      if scalar.isHidden { shown += "⟨U+" + String(scalar.value, radix: 16, uppercase: true) + "⟩" } else { shown.unicodeScalars.append(scalar) }
-    }
-    return shown
-  }
+  /// The whole of it can be read at a glance, as it is.
+  static func isPlain(_ text: String) -> Bool { AgentText(text).isPlain }
+  static func visible(_ text: String) -> String { AgentText(text).shown }
 
   /// "claude-opus-5-5" is "Opus 5.5". Anything of another shape stays as it is.
   static func modelName(_ id: String) -> String {
