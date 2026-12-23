@@ -34,7 +34,9 @@ enum NotchInk {
     let path = NSBezierPath(ovalIn: rect.insetBy(dx: 2.5, dy: 2.5))
     path.lineWidth = 5
     let tint = session?.state == .attention ? orange : session?.state == .failure ? red : mint
-    tint.mixed(0.82, with: .black).setStroke()
+    // An agent keeps its logo inside, so the ring alone says that it asks.
+    let agent = session?.finished == nil ? session?.agent : nil, asks = agent != nil && session?.state == .attention
+    tint.mixed(asks ? 0 : 0.82, with: .black).setStroke()
     path.stroke()
     let done = session?.state == .success, part = done ? 1 : CGFloat(session?.percent ?? 0) / 100
     if part > 0 {
@@ -46,6 +48,8 @@ enum NotchInk {
     }
     if let percent = session?.percent, session?.finished == nil {
       text("\(percent)%", 16, 550, tint, x: rect.minX, mid: rect.midY, width: rect.width, align: .center, tabular: true)
+    } else if let agent, session?.state != .paused {
+      AgentMark.draw(agent, in: rect.insetBy(dx: 15, dy: 15))
     } else if session?.state != .running || session?.logo?.draw(in: rect.insetBy(dx: 15, dy: 15), light: false) != true {
       let glyph: StudyIcon = session == nil ? .play : done ? .check : session?.state == .failure ? .close : session?.state == .attention ? .shield
         : session?.state == .paused ? .pause : session?.finished != nil ? .check : .pulse
@@ -487,7 +491,11 @@ final class NotchSessionsPage: NSView, NotchPage {
   /// The request or running work first, then the rest; as many as read at a glance.
   private var shown: [WatchSession] {
     let all = hub.data.sessions.filter { !agents || $0.agent != nil }
-    func rank(_ s: WatchSession) -> Int { s.id == preferred && s.finished == nil ? -1 : s.state == .attention ? 0 : s.finished == nil ? 1 : 2 }
+    func rank(_ s: WatchSession) -> Int {
+      if s.id == preferred, s.finished == nil { return -1 }
+      if s.finished != nil { return 3 }
+      return s.state == .attention ? 0 : AgentWords(s.id, hub: hub)?.rank == .yourTurn ? 2 : 1
+    }
     let sorted = all.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
     if agents { return Array(sorted.prefix(4)) }
     let live = sorted.filter { $0.finished == nil }
@@ -543,8 +551,10 @@ final class NotchSessionsPage: NSView, NotchPage {
       NotchInk.text(note, 12, 400, NotchInk.quiet, x: rect.width - 200, mid: rect.midY, width: 200, align: .right)
     }) { [weak self] in self?.onOpenLibrary?() }
     title.frame = NSRect(x: 25, y: 14, width: w, height: 31)
-    if agents, let onDashboard, !(shown.isEmpty && groups.isEmpty) {
-      let button = StudyButton("All sessions", glyph: .rows, look: .notch, palette: .night, run: onDashboard)
+    // Watch lists three. When agents are among those it leaves out, this is the way to them.
+    let more = !agents && live > room && hub.data.sessions.contains { $0.finished == nil && $0.agent != nil }
+    if let onDashboard, more || agents && !(shown.isEmpty && groups.isEmpty) {
+      let button = StudyButton(agents ? "All sessions" : "All agents", glyph: .rows, look: .notch, palette: .night, run: onDashboard)
       button.frame = NSRect(x: 25 + w - button.naturalWidth, y: 14, width: button.naturalWidth, height: 31)
       title.frame.size.width -= button.naturalWidth + 10
       addSubview(button)
@@ -663,9 +673,10 @@ final class NotchSessionsPage: NSView, NotchPage {
       let face = NotchHit(spoken(session), paint: { rect, hot in
         let s = current()
         NotchInk.ring(s, in: NSRect(x: 0, y: 0, width: 63, height: 63))
-        NotchInk.text(s.agent.map { "\(s.app) · \($0)" } ?? s.app, 14, 600, hot ? .study(0x78BDFF) : .white, x: 73, mid: 22, width: rect.width - 73)
+        let words = hub.detected[s.id] == nil ? nil : AgentWords(s.id, hub: hub)
+        NotchInk.text(words?.title ?? s.agent.map { "\(s.app) · \($0)" } ?? s.app, 14, 600, hot ? .study(0x78BDFF) : .white, x: 73, mid: 22, width: rect.width - 73)
         let trouble = s.state == .attention && s.trouble != nil ? " · Can’t read file" : ""
-        NotchInk.text([s.shown, hub.time(s)].filter { !$0.isEmpty }.joined(separator: " · ") + trouble, 12, 400, s.state == .attention ? NotchInk.orange : NotchInk.quiet,
+        NotchInk.text([words?.line ?? s.shown, hub.time(s)].filter { !$0.isEmpty }.joined(separator: " · ") + trouble, 12, 400, s.state == .attention ? NotchInk.orange : NotchInk.quiet,
                       x: 73, mid: 44, width: rect.width - 73, tabular: true)
       }) { [weak self] in self?.onOpenLibrary?() }
       face.frame = NSRect(x: 25, y: y, width: right - 25, height: 63)
