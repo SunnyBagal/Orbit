@@ -36,6 +36,8 @@ First Orbit asks Herdr about that one terminal. It sends nothing unless the same
 
 - **A question can open while Herdr types.** Herdr presses Return about 0.2 seconds after the paste, without looking again. If a permission question opens in that moment, the Return can answer it. Herdr has no setting that prevents this. An agent that waits for you rarely asks something by itself, but a task it left in the background could cause it.
 - **An agent that says `done` has one check less.** `done` is the other word for a finished turn, and Herdr can’t make it a condition. Orbit doesn’t send if one of that agent’s helpers is still working. If the agent itself starts working again just before Herdr types, it gets your text while it works.
+- **Only Claude Code, for now.** Real Claude Code ignored a Return for about 0.175 seconds after a question opened, which leaves little room for the case above: none of 76 texts sent right around such a question answered it. That was tried with 2.1.355 and 2.1.356. Nobody has tried it with Codex or the other agents, so Orbit refuses to send them a reply.
+- **No commands.** Claude Code runs a text that starts with `/` or `!` instead of reading it. Orbit refuses such a reply. Type it in the terminal.
 - **Text only.** A reply has at most 4,000 characters. Orbit refuses control characters, including tabs, and characters that change the reading direction. Line breaks go in as part of the text, not as separate Return presses, as long as the agent accepts pasted text the usual way.
 
 ## Threads in T3 Code
@@ -50,7 +52,12 @@ The key is in this Mac’s keychain, and turning the switch off removes it. Orbi
 
 ## Claude Code, connected
 
-Without this, Orbit sees only that Claude Code runs. **Connect** adds a small helper of Orbit's to the `settings.json` of one Claude Code folder. Orbit shows the exact change first, writes it only after you agree, and keeps the file as it was beside it, as `settings.json.before-orbit`. **Disconnect** takes out Orbit's own lines and nothing else. Your other hooks and your status line stay in place and keep working. Orbit leaves a file alone if it isn't valid JSON or if it changed after you saw the change. A session that is already open may need a restart before all of it counts.
+Without this, Orbit sees only that Claude Code runs. **Connect** adds a small helper of Orbit's to the `settings.json` of one Claude Code folder. Orbit shows the exact change first, writes it only after you agree, and keeps the file as it was beside it, as `settings.json.before-orbit`. If a file with that name is there already, it stays, and the copy gets a number. Your other hooks and your status line stay in place and keep working.
+
+**Disconnect** gives the file back byte for byte if nobody has changed it since. Otherwise it takes out Orbit's own lines and nothing else. The copy stays; delete it when you like. If there was no file before, an empty one (`{}`) is left. When two connected folders use one linked file, disconnecting one disconnects both, and Orbit says so first. Orbit leaves a file alone if it isn't valid JSON, if it's read-only, or if it changed after you saw the change.
+
+**Disconnect before you delete Orbit.** Your status line runs inside Orbit's helper, so without Orbit it would be gone until you take Orbit's lines out of `settings.json`. Permission questions in the terminal work either way.
+ A session that is already open may need a restart before all of it counts.
 
 ### What Orbit gets
 
@@ -69,25 +76,54 @@ The helper passes each event on and ends. Claude Code doesn't wait for it, excep
 
 ### Permission requests
 
-When Claude Code asks for permission in its main session, Orbit can show the request with **Deny** and **Allow**. Orbit says **Sent**, not approved, because only Claude Code knows what it did with the answer. The question also stays in the terminal. Answer in one place: a key pressed there just after Orbit's answer can reach the next question. If Orbit is slow, closed or gone, it gives no answer, and the terminal's question works as always.
+When Claude Code asks for permission in its main session, and a person can answer in its terminal, Orbit can show the request with **Deny** and **Allow**. A run that nobody can answer, such as `claude -p` or the Agent SDK, never waits for Orbit: the helper ends at once. Orbit says **Sent**, not approved, because only Claude Code knows what it did with the answer. The question also stays in the terminal. Answer in one place: a key pressed there just after Orbit's answer can reach the next question. If Orbit is slow, closed or gone, it gives no answer, and the terminal's question works as always.
 
-**Always** appears only when Claude Code itself suggests exactly one rule for a named command or file. Orbit shows that rule and where Claude Code would keep it, and sends back that rule only.
+**Always** appears only when Claude Code itself suggests exactly one rule for a named command or file. Orbit shows that rule and exactly how far it reaches, and sends back that rule only. A rule for the project counts in the whole Git repository, with every folder and worktree of it. Without Git it counts for sessions started in that folder. When Orbit can't tell, as in a Git submodule, there is no Always.
+
+An edit's card names the file, not what changes in it. **Where it lands** and **What a card shows** below hold for Claude Code and Codex alike.
 
 Some requests can only be opened, not answered:
 
 - one from a subagent, or two open at once in one session
 - a question or a plan
-- a command that is very long or cut, has hidden or direction-changing characters, or has a value Orbit doesn't know
+- a command that is very long or cut, has characters that [could mislead](#what-a-card-shows), or has a value Orbit doesn't know
+- a command that runs, or an edit that lands, [outside the project](#where-it-lands)
 - anything while the screen is locked
-- a version of Claude Code that Orbit's late answers weren't tested with. The list ships with the app. Only the native install, under `~/.local/share/claude/versions`, tells Orbit its version.
+- a version of Claude Code that Orbit's late answers weren't tested with. The list ships with the app. Orbit reads the version from the part of the running program that Anthropic signed, so another program can't pass for Claude Code. An install through npm runs in Node and has no such part.
 
 A request leaves Orbit when it's answered, when Claude Code stops waiting, on the session's next event and when Orbit quits.
 
+### Where it lands
+
+A link in a project can lead anywhere, and an agent asks about the name, not about the place. Orbit follows every link and compares the real place with the real project folder. If that's another place inside the project, the card names it. If it's outside, the card says so with the real place, and there is no Allow. The same goes when Orbit can't tell: `..` in a path, a circle of links, a folder without rights, a disk that isn't in this Mac. Orbit looks again when you press Allow and sends nothing if the place has changed. In the moment after that, the agent itself decides, as it does in the terminal. For a command Orbit knows only the folder it starts in, not what the command does from there.
+
+### What a card shows
+
+A command has to read like what runs. A character that could be taken for another one stands there as its number, such as `⟨U+202E⟩`, and a long gap as its size, such as `⟨47 spaces⟩`. Then there is no Allow. The rule:
+
+- Hidden characters, and letters from right to left, which turn the words around them around: always marked. That includes Arabic and Hebrew file names.
+- One word mixes no alphabets. In a word that mixes Latin letters with Cyrillic, Greek or Armenian ones, the others are marked. So is a Cyrillic, Greek or Armenian word whose letters all look Latin. Chinese, Japanese and Korean may stand beside Latin letters.
+- Full-width and mathematical letters, marks that strike a letter through or don't belong to it, and signs that look like those of the shell, such as `∕`, `–` in front of a word and curly quotes: marked.
+- More than 16 spaces inside a line, 40 in front of one, or more than one empty line: shown as their size.
+
+Accents, emoji, and names such as `会議メモ.txt`, `отчёт.txt` or `हिन्दी.txt` stay as they are.
+
+The words of the card itself are Orbit's. What the agent gives as its reason stands in quotes after its name, such as *Claude says: “Builds it”*.
+
+### When a new version comes
+
+Orbit's answers to a new Claude Code version stay off until these were tried with it, in a made-up home:
+
+1. `CLAUDE_CODE_SESSION_ATTENDED` is `1` in a hook of a session at a terminal, and isn't in `claude -p`, `claude -p` started in a terminal, and the Agent SDK. This word isn't documented. It was found by trying. If it goes, no session asks Orbit.
+2. An answer that comes late, twice or after the terminal's own does no harm.
+3. A rule for the project reaches the folders that the card names.
+4. The running program has the signature and the version Orbit expects.
+
 ### What stays private
 
-The helper gets all that Claude Code gives a hook. It steps over your prompts, Claude's replies and the contents of files without decoding them, and passes on only the facts above. The telemetry also holds your account's email and IDs, which Orbit skips. Of a shell command it passes on the text and whether it worked, never what it printed. Commands go when the session ends or is cleared, and when Orbit disconnects. Titles, commands and file names stay in memory: never in Orbit's saved record, a log, a file or a notification. Orbit saves only the number of tokens for each day and agent, for 30 days, in `~/Library/Application Support/com.sunnybagal.orbit.agents/usage.json`.
+The helper gets all that Claude Code gives a hook. It steps over your prompts, Claude's replies and the contents of files without decoding them, and passes on only the facts above. The telemetry also holds your account's email and IDs, which Orbit skips. Of a shell command it passes on the text and whether it worked, never what it printed. Commands go when the session ends or is cleared, and when Orbit disconnects. Titles, commands and file names stay in memory: never in Orbit's saved record, a log, a file or a notification. Orbit saves only the number of tokens for each day and agent, for 30 days, in `~/Library/Application Support/com.sunnybagal.orbit.agents/usage.json`. Its settings also hold the paths of the folders you connected, where the copy of each `settings.json` is, a checksum of both files, and the port and the secret word that telemetry comes with.
 
-Both sides check each other's code signature before a request is shown or answered. Another program of yours could still leave a false note about a state, but no note can answer a request. While Orbit isn't running, another program on this Mac could take its port and get the telemetry. That holds your account's email and IDs and the names of tools, but no prompts or replies unless you turned those on in Claude Code yourself.
+Both sides check each other's code signature before a request is shown or answered. Another program of yours could still leave a false note about a state, but no note can answer a request. It could also start Orbit's helper itself and put a made-up question in Orbit. Its answer goes back to that program only, so nothing runs that it couldn't run anyway, and without Claude Code's signature the question has no buttons. While Orbit isn't running, another program on this Mac could take its port and get the telemetry. That holds your account's email and IDs and the names of tools, but no prompts or replies unless you turned those on in Claude Code yourself.
 
 A session that is already open when you connect its folder takes up the hooks and the status line at once, so its row, its commands and its requests work without a restart. Claude Code reads its telemetry settings only when it starts, so that session's tokens stay "not available" until you quit it and start it again, for example with `claude --continue`. `/clear` isn't enough.
 
@@ -117,19 +153,22 @@ Orbit makes two connections. Facts come on the first and wait until the clipboar
 
 Each connected session shows once. At the scan, the kernel says which Codex terminals hold a connection to a server Orbit is connected to, and that server lists their sessions itself, so the scan's own rows for them are left out. If the server lists fewer sessions than it has terminals, they stay, because one could be missing.
 
-Neither side says which terminal shows which session. Orbit joins the two only when nothing else could be meant: the server has as many sessions as terminals, one terminal and one session are in the same folder, and two scans in a row say so. Then the session's row can also open that terminal, or its pane in Herdr. Otherwise a row that Herdr reports shows beside the session's own, and a session's row can't open anything. Without folder names Orbit reads no folder and joins none.
+Neither side says which terminal shows which session. Folders don't prove it, because `codex -C` works in another one than its terminal's. Orbit joins the two only when nothing else is left: the server has one session and one terminal, both in the same folder, and the session has rested for two minutes with that terminal there. Codex would have let go of a session without a window by then. A session that was there when any terminal of that server closed is never joined. Then the session's row can also open that terminal, or its pane in Herdr. Otherwise a row that Herdr reports shows beside the session's own, and a session's row can't open anything. Without folder names Orbit reads no folder and joins none.
 
 ### Permission requests
 
-A request shows with **Deny** and **Allow**, and stays in the terminal too. The first answer counts, and Orbit says **Sent** because Codex doesn't confirm whose it was. Orbit sends only answers that the server offers with that request. For a command, Codex's own no also ends the turn, as in the terminal. **Always** appears only when the server offers a rule. It lets every command that starts with those words run without asking, in every project that uses this Codex folder, and Codex keeps it in `rules/default.rules` there.
+A request shows with **Deny** and **Allow**, and stays in the terminal too. The first answer counts, and Orbit says **Sent** because Codex doesn't confirm whose it was. Orbit sends only answers that the server offers with that request. For a command, Codex's own no also ends the turn, as in the terminal. **Always** appears only when the server offers a rule. It lets every command that starts with those words run without asking and outside Codex's sandbox, in every project that uses this Codex folder. The card says so. Codex keeps it in `rules/default.rules` there.
 
 Some requests can only be opened, not answered:
 
 - one from a helper agent, or two open at once in one session
 - a question, a form, network access or extra rights
-- a command that is very long or cut, or has hidden or direction-changing characters, and anything Orbit can't show whole
+- a command that is very long or cut or has characters that [could mislead](#what-a-card-shows), and anything Orbit can't show whole
+- a command that runs, or an edit that lands, [outside the project](#where-it-lands)
 - anything while the screen is locked
 - a version of Codex whose late answers weren't tested with Orbit. The list ships with the app, today 0.179.0.
+
+Codex runs a command in a shell. The card leaves that out only for the system's own `zsh`, `bash` and `sh`. Any other program in its place is shown.
 
 A request leaves Orbit when it's answered anywhere, when its turn ends and when the connection closes. Codex numbers its requests from 0 again after a restart, so an answer goes out only on the connection its request came on, never after reconnecting.
 
