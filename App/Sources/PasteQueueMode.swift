@@ -45,6 +45,7 @@ final class PasteQueueMode {
 
   private struct Ready {
     let id: String
+    let mode: WriteMode
     let plan: WritePlan
     let links: Set<Data>
     let notice: PasteNotice?
@@ -87,6 +88,7 @@ final class PasteQueueMode {
   private var ready: Ready?
   private var preparing: Task<Void, Never>?
   private var preparingID: String?
+  private var preparingMode = WriteMode.normal
   /// Deleted, but Undo can still bring it back. It is passed over only when its turn comes.
   private var stagedID: String?
   private var offer: Offer?
@@ -214,14 +216,18 @@ final class PasteQueueMode {
 
   private enum Found { case ready(Ready), gone, staged, noFiles(PasteNotice), failed }
 
-  /// Reads the first clip now, so a press only has to write it.
+  /// Reads the first clip now, so a press only has to write it. Reads it again if the setting for
+  /// plain text has changed since.
   private func prepare() {
-    guard isOn, let id = hub.data.queue.first, ready?.id != id, preparingID != id else { return }
+    let mode = defaultMode()
+    guard isOn, let id = hub.data.queue.first, ready?.id != id || ready?.mode != mode,
+          preparingID != id || preparingMode != mode else { return }
     ready = nil
     stagedID = nil
     preparing?.cancel()
     preparingID = id
-    let store = self.store, mode = defaultMode(), files = environment.files
+    preparingMode = mode
+    let store = self.store, files = environment.files
     preparing = Task { [weak self] in
       let read = await Task.detached(priority: .userInitiated) { () -> Result<WritePlan, any Error> in
         Result { try store.writePlan(for: ItemID(id), mode: mode, remember: false) }
@@ -230,10 +236,10 @@ final class PasteQueueMode {
       switch read {
       case .success(let plan):
         let links = FileLinkFilter.links(in: plan)
-        if links.isEmpty { found = .ready(Ready(id: id, plan: plan, links: [], notice: nil)); break }
+        if links.isEmpty { found = .ready(Ready(id: id, mode: mode, plan: plan, links: [], notice: nil)); break }
         let statuses = await withCheckedContinuation { done in files.check(links) { done.resume(returning: $0) } }
         let filtered = FileLinkFilter(plan, statuses: statuses, mode: mode, pastes: true)
-        found = filtered.plan.map { .ready(Ready(id: id, plan: $0, links: FileLinkFilter.links(in: $0), notice: filtered.notice)) }
+        found = filtered.plan.map { .ready(Ready(id: id, mode: mode, plan: $0, links: FileLinkFilter.links(in: $0), notice: filtered.notice)) }
           ?? .noFiles(filtered.notice ?? .noFiles(1, unavailable: false))
       case .failure(ClipCoreError.unknownItem):
         // Staged for deletion, it can still come back with Undo, so it keeps its place.
@@ -273,7 +279,7 @@ final class PasteQueueMode {
     var late = false
     lastKey = start
     if environment.pasteboard.changeCount != offer?.changeCount { captureNow?() }
-    prepare() // again, if a delete was undone or a read is still missing
+    prepare() // again, if a delete was undone, a setting changed or a read is still missing
     while isOn {
       let now = environment.now()
       if let stagedID, stagedID == hub.data.queue.first {
