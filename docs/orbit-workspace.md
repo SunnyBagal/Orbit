@@ -51,12 +51,14 @@ Turn on **Paste with ⌘V** on the notch's Queue page or in Pins & queue. Until 
 - A deleted clip, or one whose file is gone, is skipped with a note.
 - If you press ⌘V again before the app has read the previous clip, Orbit holds that press for a moment. If the app is still not ready, nothing is pasted, a note says so and the clip stays next. One press holds the keyboard for about half a second at most, however long you hold it.
 - A clip leaves the queue when an app reads it, not before. That also holds if you stop the queue just after ⌘V: the clip the app took doesn't come back.
+- If Orbit crashes after a ⌘V but before the app has read the clip, that clip is gone from the clipboard. It is still in the queue and in your history.
 - In a password field, macOS hides the keys from Orbit. ⌘V is then normal and takes nothing from the queue. It pastes what is already on the clipboard, which can be the queue's last pasted clip. The next clip is never put there before its own ⌘V. Some apps, such as a terminal with secure keyboard entry on, hide the keys all the time.
 
-Two things can still paste the wrong clip:
+Three things can still paste the wrong clip:
 
 - **A very slow app.** If an app takes more than about a second and a half to read the clipboard and you press ⌘V again before it does, it can get the same clip twice.
 - **Another clipboard manager.** Most leave Orbit's queued clips alone. One that reads them anyway looks to Orbit like the app you paste into. A fast second ⌘V can then paste the wrong clip, and a clip can leave the queue although the app never took it.
+- **An overloaded Mac.** If the Mac is so busy that an app pauses between reading two formats of a clip, such as its text and its styling, and you press ⌘V again meanwhile, it can get the first from one clip and the second from the next.
 
 It needs the same Accessibility access as direct paste. The switch says so if access is missing.
 
