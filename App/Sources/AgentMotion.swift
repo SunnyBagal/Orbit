@@ -16,7 +16,8 @@ final class AgentMotionView: NSView {
   /// An agent works. The view is hidden otherwise.
   var running = false { didSet { isHidden = !running; refresh() } }
   private let tint: NSColor
-  private var movers: [(layer: CALayer, animation: CAAnimation)] = []
+  /// The animation is made when it first plays: its pictures cost too much for a page that is just opening.
+  private var movers: [(layer: CALayer, animation: () -> CAAnimation)] = []
   private var built = NSSize.zero
   private(set) var isMoving = false
 
@@ -56,7 +57,7 @@ final class AgentMotionView: NSView {
     guard moves != isMoving else { return }
     isMoving = moves
     for mover in movers {
-      if moves { mover.layer.add(mover.animation, forKey: "activity") } else { mover.layer.removeAnimation(forKey: "activity") }
+      if moves { mover.layer.add(mover.animation(), forKey: "activity") } else { mover.layer.removeAnimation(forKey: "activity") }
     }
   }
 
@@ -84,15 +85,17 @@ final class AgentMotionView: NSView {
     let picture = CALayer(), count = icon == .globe ? 14 : 36, loop = icon == .globe ? 1 / CGFloat(Self.globeDots) : 1
     picture.frame = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
     picture.contentsScale = scale
-    let frames = (0..<count).compactMap { Self.picture(icon, side: side, phase: loop * CGFloat($0) / CGFloat(count), tint: tint, scale: scale) }
-    picture.contents = frames.first
+    let tint = self.tint
+    picture.contents = Self.picture(icon, side: side, phase: 0, tint: tint, scale: scale)
     layer.addSublayer(picture)
-    let play = CAKeyframeAnimation(keyPath: "contents")
-    play.values = frames
-    play.calculationMode = .discrete
-    play.duration = Self.turn(icon) * Double(loop)
-    play.repeatCount = .infinity
-    movers = [(picture, play)]
+    movers = [(picture, {
+      let play = CAKeyframeAnimation(keyPath: "contents")
+      play.values = (0..<count).compactMap { Self.picture(icon, side: side, phase: loop * CGFloat($0) / CGFloat(count), tint: tint, scale: scale) }
+      play.calculationMode = .discrete
+      play.duration = Self.turn(icon) * Double(loop)
+      play.repeatCount = .infinity
+      return play
+    })]
   }
 
   /// Seconds for one turn.
@@ -191,27 +194,29 @@ final class AgentMotionView: NSView {
       slide.duration = Double(period) / Self.speed(effect, row: row)
       slide.repeatCount = .infinity
       slide.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 20)
-      movers.append((lane, slide))
+      movers.append((lane, { slide }))
     }
   }
 
   /// Dots that brighten and fade where they are, each in its own time.
   private func twinkle(_ columns: Int, _ top: CGFloat, in light: CALayer) {
     let picture = CALayer(), count = Int(Self.twinkleLoop * 15)
-    let frames = (0..<count).compactMap { Self.twinkles(columns, phase: CGFloat($0) / CGFloat(count), tint: tint) }
     // A pixel for each dot, and the grid cuts the dot out of it.
     picture.frame = CGRect(x: (Self.dotSide - Self.columnStep) / 2, y: top + (Self.dotSide - Self.rowStep) / 2,
                            width: CGFloat(columns) * Self.columnStep, height: 3 * Self.rowStep)
     picture.magnificationFilter = .nearest
-    picture.contents = frames.first
+    picture.contents = Self.twinkles(columns, phase: 0, tint: tint)
     light.addSublayer(picture)
-    let play = CAKeyframeAnimation(keyPath: "contents")
-    play.values = frames
-    play.calculationMode = .discrete
-    play.duration = Self.twinkleLoop
-    play.repeatCount = .infinity
-    play.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 15)
-    movers.append((picture, play))
+    let tint = self.tint
+    movers.append((picture, {
+      let play = CAKeyframeAnimation(keyPath: "contents")
+      play.values = (0..<count).compactMap { Self.twinkles(columns, phase: CGFloat($0) / CGFloat(count), tint: tint) }
+      play.calculationMode = .discrete
+      play.duration = Self.twinkleLoop
+      play.repeatCount = .infinity
+      play.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 15)
+      return play
+    }))
   }
   static let twinkleLoop = 8.8
 
