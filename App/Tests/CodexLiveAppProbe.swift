@@ -583,6 +583,15 @@ enum CodexLiveAppProbe {
 
   /// Codex names a command before it asks about it. Its time counts from the answer, or isn't known.
   static func times() {
+    // In a deep folder little of a cut path is shown, so its length alone doesn't give it away.
+    let deep = folder + String(repeating: "/" + String(repeating: "p", count: 60), count: 3)
+    for (i, name) in ["b", String(repeating: "a/", count: 4000) + "b"].enumerated() {
+      let desk = waiting("g\(i + 5)") { $0.threads.edit { $0["one"] = $0["one"]!.replacingOccurrences(of: #""cwd":"\#(folder)""#, with: #""cwd":"\#(deep)""#) } }
+      desk.server.tell("item/started", item(#""type":"fileChange","changes":[{"path":"\#(deep)/\#(name)","kind":{"type":"update","move_path":null},"diff":""}]"#, "f", turn: turn(Date()), start: 1), thread: "one")
+      let card = asked(desk, "0", edit, #"{"threadId":"one","turnId":"t","itemId":"f","startedAtMs":1}"#)
+      check(card != nil && card?.answers.contains(.allow) == (i == 0), i == 0 ? "a whole path in a deep folder can be allowed" : "one that was cut can't")
+      desk.close()
+    }
     let desk = waiting("t0"), begun = turn(Date())
     defer { desk.close() }
     func now() -> Int { Int(Date().timeIntervalSince1970 * 1000) }
