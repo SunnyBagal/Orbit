@@ -2,23 +2,26 @@ import AppKit
 
 /// How the Agents pages draw thirty days of tokens.
 enum AgentChartStyle: String, CaseIterable { case bars = "Bars", area = "Area", line = "Line" }
-/// The strip that moves under a session while its agent works.
-enum AgentEffect: String, CaseIterable { case dots = "Dots", wave = "Wave", lanes = "Lanes" }
+/// The square that moves beside a session's words while its agent works.
+enum AgentEffect: String, CaseIterable {
+  case halftone = "Halftone", ascii = "ASCII", blocks = "Blocks", dither = "Dither", letters = "Letters"
+  case rain = "Rain", build = "Build", ripple = "Ripple", orbits = "Orbits"
+}
 /// The mark beside a working status, and in the wing of the closed notch.
-enum AgentThinking: String, CaseIterable { case orbits = "Orbits", globe = "Globe", ring = "Ring" }
+enum AgentThinking: String, CaseIterable { case orbit = "Orbit", twoMoons = "Two moons", system = "System" }
 
-/// The look of the Agents pages. Only the names of these choices are saved.
+/// The look of the Agents pages. Only the names of these choices are saved. A name that is gone means the first choice.
 extension OrbitWorkspace {
   var agentChart: AgentChartStyle {
     get { choice("OrbitAgentChart") ?? .bars }
     set { choose(newValue.rawValue, "OrbitAgentChart") }
   }
   var agentEffect: AgentEffect {
-    get { choice("OrbitAgentEffect") ?? .dots }
+    get { choice("OrbitAgentEffect") ?? .halftone }
     set { choose(newValue.rawValue, "OrbitAgentEffect") }
   }
   var agentThinking: AgentThinking {
-    get { choice("OrbitAgentThinking") ?? .orbits }
+    get { choice("OrbitAgentThinking") ?? .orbit }
     set { choose(newValue.rawValue, "OrbitAgentThinking") }
   }
   /// Privacy mode: titles, folders, commands and activity stay hidden wherever Orbit shows an agent.

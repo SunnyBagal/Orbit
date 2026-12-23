@@ -605,35 +605,37 @@ enum AgentLiveLookAppProbe {
     for (width, name) in [(728.0, "B1"), (480, "look-narrow")] {
       let card = AgentLookSettings(hub: hub, width: width)
       card.layoutSubtreeIfNeeded()
-      check(card.groups.count == 3 && card.groups.allSatisfy { $0.tiles.count == 3 && $0.tiles.filter(\.chosen).count == 1 }, "\(name): three choices of three")
+      check(card.groups.map(\.tiles.count) == [3, 9, 3] && card.groups.allSatisfy { $0.tiles.filter(\.chosen).count == 1 }, "\(name): three choices of three, nine and three")
       check(card.groups.flatMap(\.tiles).allSatisfy { $0.accessibilityRole() == .radioButton && $0.accessibilityLabel()?.isEmpty == false }, "\(name): each a radio button")
       try saveSettings(card, name)
     }
     let card = AgentLookSettings(hub: hub, width: 728)
     let said = words(card)
-    for text in ["The same thirty days, drawn the way you read them best.", "A moving strip under the session while the agent works.",
+    for text in ["The same thirty days, drawn the way you read them best.", "A square that moves beside the task while the agent works.",
                  "Beside the status and in the wing of the closed notch."] { check(said.contains(text), text) }
     press(card.groups[0].tiles[2])
     press(card.groups[1].tiles[1])
-    check(hub.agentChart == .line && hub.agentEffect == .wave && hub.agentThinking == .orbits && changes == 2, "a choice is saved and told at once")
+    check(hub.agentChart == .line && hub.agentEffect == .ascii && hub.agentThinking == .orbit && changes == 2, "a choice is saved and told at once")
     card.layoutSubtreeIfNeeded()
     try saveSettings(card, "B2")
     card.groups[2].tiles[0].keyDown(with: key(124))
     card.groups[2].tiles[1].keyDown(with: key(124))
-    check(hub.agentThinking == .ring && card.icon.kind == .icon(.ring), "the arrows move the choice")
-    check(descendants(full).compactMap { $0 as? AgentMotionView }.map(\.kind).contains(.icon(.ring)), "the open page follows")
+    check(hub.agentThinking == .system && card.icon.kind == .icon(.system), "the arrows move the choice")
+    check(descendants(full).compactMap { $0 as? AgentMotionView }.map(\.kind).contains(.icon(.system)), "the open page follows")
     try saveSettings(card, "B3")
     let rest = AgentDashboardRest(hub: hub, sleep: { _ in try await Task.sleep(for: .seconds(60)) })
     rest.configure([notch])
-    check(rest.current?.thinking == .ring, "and the closed notch")
+    check(rest.current?.thinking == .system, "and the closed notch")
     let again = OrbitWorkspace()
     again.connect(defaults: hub.defaults!)
-    check(again.agentChart == .line && again.agentEffect == .wave && again.agentThinking == .ring, "and the next launch")
+    check(again.agentChart == .line && again.agentEffect == .ascii && again.agentThinking == .system, "and the next launch")
 
     // Motion: only in a window that can be seen, with an agent at work, and never with Reduce Motion.
     let panel = OrbitPanel.shellWindow(frame: NSRect(x: -30000, y: -30000, width: 300, height: 60))
-    let strip = AgentMotionView(.strip(.dots))
-    strip.frame = NSRect(x: 10, y: 10, width: 200, height: 14)
+    panel.orderFrontRegardless() // under the guard, out of sight: Core Animation drops what plays in a window that isn\'t in
+    defer { panel.orderOut(nil) }
+    let strip = AgentMotionView(.square(.halftone))
+    strip.frame = NSRect(x: 10, y: 10, width: 44, height: 44)
     panel.contentView?.addSubview(strip)
     AgentMotionView.reduceMotion = { false }
     AgentMotionView.isSeen = { _ in true }
@@ -641,9 +643,9 @@ enum AgentLiveLookAppProbe {
     check(!strip.isMoving && strip.isHidden, "no agent at work: still")
     strip.running = true
     check(strip.isMoving, "at work and seen: it moves")
-    for kind in [AgentMotionView.Kind.strip(.wave), .strip(.lanes), .icon(.orbits), .icon(.globe), .icon(.ring)] {
+    for kind in AgentEffect.allCases.map(AgentMotionView.Kind.square) + AgentThinking.allCases.map(AgentMotionView.Kind.icon) {
       strip.kind = kind
-      check(strip.isMoving && moving(strip) > 0, "\(kind) moves")
+      check(strip.isMoving && wait { moving(strip) > 0 }, "\(kind) moves")
     }
     NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
     check(!strip.isMoving && moving(strip) == 0, "asleep: it stops")
@@ -722,7 +724,7 @@ enum AgentLiveLookAppProbe {
   }
 
   static func moving(_ view: NSView) -> Int {
-    func count(_ layer: CALayer) -> Int { (layer.animationKeys()?.count ?? 0) + (layer.sublayers ?? []).reduce(0) { $0 + count($1) } }
+    func count(_ layer: CALayer) -> Int { (layer.animationKeys()?.count ?? 0) + ((layer.sublayers ?? []) + [layer.mask].compactMap { $0 }).reduce(0) { $0 + count($1) } }
     return view.layer.map(count) ?? 0
   }
   static func key(_ code: UInt16) -> NSEvent {
