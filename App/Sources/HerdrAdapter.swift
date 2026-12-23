@@ -4,12 +4,12 @@ import Darwin
 /// Which agents run in Herdr, from the socket of its core (`hc`, protocol generation 1, `events.subscribe`).
 /// No timer and no thread: events wait in the socket until Orbit asks, on a wake it already has.
 /// Herdr's messages also carry titles, messages and arguments. Those are never decoded into a value or kept.
-actor HerdrAdapter: AgentAdapter, AgentJumping {
+actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
   nonisolated let source = AgentSource.herdr
   private let socket, window: String
   private let projects: @Sendable () -> Bool
   private let processes: HerdrProcesses
-  private let raise: @MainActor @Sendable () -> Void
+  private let front: @MainActor @Sendable (pid_t) async -> Bool
   private let clock: @Sendable () -> Date
 
   private var link: HerdrLink?
@@ -49,14 +49,20 @@ actor HerdrAdapter: AgentAdapter, AgentJumping {
        socket: String = NSHomeDirectory() + "/.local/state/herdr-core/default/default.sock",
        window: String = NSHomeDirectory() + "/.config/herdr-app/herdr-app.sock",
        processes: HerdrProcesses = .kernel,
-       raise: @escaping @MainActor @Sendable () -> Void = HerdrAdapter.raiseHerdr,
+       front: @escaping @MainActor @Sendable (pid_t) async -> Bool = { await AppFront().bring($0) },
        clock: @escaping @Sendable () -> Date = { Date() }) {
     self.projects = projects
     self.socket = socket
     self.window = window
     self.processes = processes
-    self.raise = raise
+    self.front = front
     self.clock = clock
+  }
+
+  /// For probes that only count how often the window is raised.
+  init(projects: @escaping @Sendable () -> Bool, socket: String, window: String, processes: HerdrProcesses = .kernel,
+       raise: @escaping @MainActor @Sendable () -> Void, clock: @escaping @Sendable () -> Date = { Date() }) {
+    self.init(projects: projects, socket: socket, window: window, processes: processes, front: { _ in raise(); return true }, clock: clock)
   }
 
   func snapshot() -> [AgentReport]? {
@@ -86,7 +92,8 @@ actor HerdrAdapter: AgentAdapter, AgentJumping {
     out = []
   }
 
-  /// Shows the session's own pane. False when Herdr has no window open or no longer has that session.
+  /// Shows the session's own pane. False when Herdr has no window open, no longer has that
+  /// session, or didn't come to the front.
   func open(_ session: AgentSession) async -> Bool {
     guard !closed else { return false }
     refresh()
@@ -94,20 +101,19 @@ actor HerdrAdapter: AgentAdapter, AgentJumping {
           let address = panes.first(where: { $0.value.agent?.process == process && $0.value.finished == nil })?.key
     else { return false }
     let window = window
-    let shown = await Task.detached { HerdrLink.focus(address, at: window) }.value
-    if shown { await raise() }
-    return shown
+    guard let pid = await Task.detached(operation: { HerdrLink.focus(address, at: window) }).value else { return false }
+    return await front(pid)
   }
 
   func bringForward() async -> Bool {
     let window = window
-    guard await Task.detached(operation: { HerdrLink.answers(window) }).value else { return false }
-    await raise()
-    return true
+    guard let pid = await Task.detached(operation: { HerdrLink.listener(window) }).value else { return false }
+    return await front(pid)
   }
 
-  @MainActor static func raiseHerdr() {
-    NSRunningApplication.runningApplications(withBundleIdentifier: "dev.herdr.app").first?.activate(options: [])
+  func hasWindow() async -> Bool {
+    let window = window
+    return await Task.detached { HerdrLink.listener(window) }.value != nil
   }
 
   // MARK: The stream
@@ -499,30 +505,37 @@ final class HerdrLink {
     return true
   }
 
-  /// Whether a Herdr window listens there.
-  static func answers(_ path: String) -> Bool {
-    guard let fd = connect(path) else { return false }
-    Darwin.close(fd)
-    return true
+  /// The process of the Herdr window that listens there. The socket names it whatever way it was started: through a link
+  /// macOS gives it no bundle ID to look for.
+  static func listener(_ path: String) -> pid_t? {
+    guard let fd = connect(path) else { return nil }
+    defer { Darwin.close(fd) }
+    return listener(fd)
+  }
+
+  private static func listener(_ fd: Int32) -> pid_t? {
+    var pid: pid_t = 0, size = socklen_t(MemoryLayout<pid_t>.size)
+    return getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 && pid > 0 ? pid : nil
   }
 
   /// `herdr-app do agent.focus --terminal <address>`, without starting a program.
-  static func focus(_ address: String, at path: String) -> Bool {
-    guard HerdrTerminal.local(address), let fd = connect(path) else { return false }
+  /// The window's process once the pane shows, else nil.
+  static func focus(_ address: String, at path: String) -> pid_t? {
+    guard HerdrTerminal.local(address), let fd = connect(path) else { return nil }
     let link = HerdrLink(fd)
-    guard write(fd, #"{"do":"agent.focus","args":{"terminal":"\#(address)"}}"# + "\n") else { return false }
+    guard let pid = listener(fd), write(fd, #"{"do":"agent.focus","args":{"terminal":"\#(address)"}}"# + "\n") else { return nil }
     let deadline = DispatchTime.now().uptimeNanoseconds + 2_000_000_000
     var shown: Bool?
     while shown == nil {
       let left = Int64(deadline) - Int64(DispatchTime.now().uptimeNanoseconds)
-      guard left > 0, link.wait(Int32(left / 1_000_000) + 1) else { return false }
+      guard left > 0, link.wait(Int32(left / 1_000_000) + 1) else { return nil }
       let open = link.read { line in
         let reply = try? JSONSerialization.jsonObject(with: line) as? [String: Any]
         shown = reply.map { $0["error"] == nil } ?? false
         return true
       }
-      if open != true { return shown ?? false }
+      if open != true { break }
     }
-    return shown ?? false
+    return shown == true ? pid : nil
   }
 }
