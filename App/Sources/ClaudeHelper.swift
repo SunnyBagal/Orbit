@@ -60,7 +60,9 @@ enum ClaudeHelper {
       }
       guard errno == ENOENT else { return nil }
       if place == "/" { return .folder }
-      place = place.lastIndex(of: "/").map { $0 == place.startIndex ? "/" : String(place[..<$0]) } ?? "/"
+      // By bytes: a sign that joins the slash would hide it from Swift.
+      let end = place.utf8.lastIndex(of: UInt8(ascii: "/")) ?? place.startIndex
+      place = end == place.startIndex ? "/" : String(decoding: place.utf8[..<end], as: UTF8.self)
     }
   }
 

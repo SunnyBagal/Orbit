@@ -47,7 +47,7 @@ struct ClaudeSettings {
     guard let command = handler["command"]?.text, handler["args"]?.items?.map(\.text) == [hook] else { return false }
     return isHelper(command)
   }
-  private static func isHelper(_ path: String) -> Bool { path.hasSuffix(".app/Contents/MacOS/agents-helper") }
+  private static func isHelper(_ path: String) -> Bool { path.utf8.reversed().starts(with: ".app/Contents/MacOS/agents-helper".utf8.reversed()) }
 
   /// The status line that was there before, inside Orbit's own. Nil when it isn't Orbit's.
   static func wrapped(_ command: String) -> (helper: String, then: String?)? {
@@ -194,30 +194,36 @@ struct ClaudeSettings {
     return String(decoding: data, as: UTF8.self)
   }
 
-  /// One word for the shell, whatever is in it.
-  static func shell(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }
+  /// One word for the shell, whatever is in it. By bytes, as the shell reads: to Swift a quote and a mark on it are
+  /// one other character, and Foundation finds no quote there either.
+  static func shell(_ text: String) -> String {
+    let parts = text.utf8.split(separator: UInt8(ascii: "'"), omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
+    return "'" + parts.joined(separator: #"'\''"#) + "'"
+  }
 
   /// The words of a line that `shell` made. Anything else is nil.
   private static func split(_ line: String) -> [String]? {
-    var words: [String] = [], rest = line[...]
-    while !rest.isEmpty {
-      var word = ""
-      if rest.hasPrefix("'") {
+    let line = Array(line.utf8), quote = UInt8(ascii: "'"), space = UInt8(ascii: " ")
+    var words: [String] = [], at = 0
+    while at < line.count {
+      var word: [UInt8] = []
+      if line[at] == quote {
         while true {
-          guard rest.hasPrefix("'"), let end = rest.dropFirst().firstIndex(of: "'") else { return nil }
-          word += rest[rest.index(after: rest.startIndex)..<end]
-          rest = rest[rest.index(after: end)...]
-          guard rest.hasPrefix(#"\'"#) else { break }
-          word += "'"
-          rest = rest.dropFirst(2)
+          guard at < line.count, line[at] == quote, let end = line[(at + 1)...].firstIndex(of: quote) else { return nil }
+          word += line[(at + 1)..<end]
+          at = end + 1
+          guard line[at...].starts(with: #"\'"#.utf8) else { break }
+          word.append(quote)
+          at += 2
         }
       } else {
-        word = String(rest.prefix { $0 != " " })
-        rest = rest.dropFirst(word.count)
+        let end = line[at...].firstIndex(of: space) ?? line.count
+        word += line[at..<end]
+        at = end
       }
-      words.append(word)
-      guard rest.isEmpty || rest.hasPrefix(" ") else { return nil }
-      rest = rest.dropFirst()
+      words.append(String(decoding: word, as: UTF8.self))
+      guard at == line.count || line[at] == space else { return nil }
+      at += 1
     }
     return words
   }
