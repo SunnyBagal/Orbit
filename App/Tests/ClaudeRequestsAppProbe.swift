@@ -216,6 +216,24 @@ enum ClaudeRequestsAppProbe {
     see(edit(project + "/src/../../outside/b"), unsureFile, [], "a way back up in a file's path")
     see(edit("src/a"), nil, both, "a path from the project's folder")
     see(edit(project + "-other/a"), "Really changes \(shown(project))-other/a, outside the project.", [], "a folder whose name only begins the same")
+    // To Swift a slash and a sign that joins it are one character. To the system the slash is still there.
+    for mark in ["\u{1F3FB}", "\u{301}", "\u{200D}", "\u{FE0F}", "\u{20E3}", "\u{E0061}"] {
+      let code = "⟨U+" + String(mark.unicodeScalars.first!.value, radix: 16, uppercase: true) + "⟩"
+      for way in ["away", "twice", "up"] {
+        let (helper, card) = app.ask(edit(project + "/" + way + "/" + mark + "x"))
+        check(card?.answers == [] && card?.place?.hasSuffix(", outside the project.") == true && card?.place?.hasPrefix("Really changes \(shown(out))/") == true && card.map { !app.live.answer($0.id, .allow) } == true, "\(code) behind the slash of \(way): \(card?.place ?? "nothing")")
+        app.note(.toolDone)
+        _ = wait { helper.ended }
+      }
+      mkdir(project + "/src/" + mark, 0o700); link("odd" + code, "src/" + mark + "/../../../outside")
+      see(edit(project + "/odd" + code + "/b"), "Really changes \(shown(out))/b, outside the project.", [], "\(code) in a link's own words")
+      mkdir(out + "/" + mark + "f", 0o700); link("far" + code, out + "/" + mark + "f")
+      let (helper, card) = app.ask(command(project + "/far" + code))
+      check(card?.answers == [] && card?.place?.hasSuffix(", outside the project.") == true, "\(code) before the name of a work folder: \(card?.place ?? "nothing")")
+      app.note(.toolDone)
+      _ = wait { helper.ended }
+      check(ClaudeInput.last("/Users/x/" + mark + "shop")?.contains("x") != true, "\(code): the project's name is only the last part")
+    }
     mkdir(project + "/shut", 0o700); mkdir(project + "/shut/in", 0o700); chmod(project + "/shut", 0)
     see(edit(project + "/shut/in/a"), unsureFile, [], "a folder without rights")
     see(command(project + "/shut/in"), unsure, [], "a work folder without rights")
@@ -286,6 +304,7 @@ enum ClaudeRequestsAppProbe {
     see("plain", "Bash(npm run build), in sessions started in this folder, for you") { $0 }
     see("repo", whole) { mkdir($0 + "/.git", 0o700); return $0 }
     see("below", whole) { mkdir($0 + "/.git", 0o700); mkdir($0 + "/a", 0o700); return $0 + "/a" }
+    see("sign", whole) { mkdir($0 + "/a", 0o700); mkdir($0 + "/a/.git", 0o700); mkdir($0 + "/a/\u{1F3FB}b", 0o700); return $0 + "/a/\u{1F3FB}b" }
     see("worktree", whole) { git($0, "gitdir: /Users/x/main/.git/worktrees/b\n"); return $0 }
     see("submodule", nil) { git($0, "gitdir: ../.git/modules/b\n"); return $0 }
     see("odd", nil) { git($0, "something else"); return $0 }

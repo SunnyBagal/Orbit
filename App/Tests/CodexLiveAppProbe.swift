@@ -767,6 +767,19 @@ enum CodexLiveAppProbe {
     see(nil, [change(project + "/src/a", to: project + "/away/a")], "Really changes \(shown)/a, outside the project.", false, "a move out")
     see(nil, [change("/etc/c", "add")], "Really changes /private/etc/c, outside the project.", false, "a file elsewhere")
     see(nil, [change(project + "/a\nDelete b")], "Orbit can’t tell which file this really changes.", false, "a name of two lines")
+    // To Swift a slash and a sign that joins it are one character. To the system the slash is still there.
+    for mark in ["\u{1F3FB}", "\u{301}", "\u{200D}", "\u{FE0F}", "\u{20E3}", "\u{E0061}"] {
+      let code = "⟨U+" + String(mark.unicodeScalars.first!.value, radix: 16, uppercase: true) + "⟩"
+      let edits = desk("ye\(n)"), folders = desk("yf\(n)")
+      n += 1
+      edits.server.tell("item/started", item(#""type":"fileChange","changes":[\#(change(project + "/away/" + mark + "x"))]"#, "f", turn: turn(Date()), start: 1), thread: "one")
+      let file = asked(edits, "0", edit, #"{"threadId":"one","turnId":"t","itemId":"f","startedAtMs":1,"reason":"In src.","grantRoot":null}"#)
+      check(file?.answers == [] && file?.place?.hasPrefix("Really changes \(shown)/") == true && file?.place?.hasSuffix(", outside the project.") == true && file.map { !edits.adapter.answer($0.id, .allow) } == true && said(edits).isEmpty, "\(code) behind a link's slash: \(file?.place ?? "nothing")")
+      mkdir(out + "/" + mark + "f", 0o700)
+      let work = asked(folders, "0", params("touch here", cwd: project + "/away/" + mark + "f"))
+      check(work?.answers == [] && work?.place?.hasSuffix(", outside the project.") == true && work.map { !folders.adapter.answer($0.id, .allow) } == true && said(folders).isEmpty, "\(code) in a work folder behind a link: \(work?.place ?? "nothing")")
+      edits.close(); folders.close()
+    }
     let turning = desk("yt"), card = asked(turning, "0", params("touch here", cwd: project + "/turn"))
     check(card?.answers.contains(.allow) == true, "it can be allowed at first")
     unlink(project + "/turn"); symlink(out, project + "/turn")

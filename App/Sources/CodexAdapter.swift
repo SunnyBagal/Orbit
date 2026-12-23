@@ -692,8 +692,9 @@ actor CodexAdapter: AgentNewsAdapter {
 
   /// The part below the session's own folder, or else the whole path.
   private static func inside(_ path: String, _ folder: String?) -> String {
-    guard let folder, folder.count > 1, path.hasPrefix(folder + "/"), !path.contains("/../"), !path.hasSuffix("/..") else { return path }
-    return String(path.dropFirst(folder.count + 1))
+    guard let folder, folder != "/", let part = AgentPlace.below(path, folder), !part.isEmpty,
+          !part.utf8.split(separator: UInt8(ascii: "/")).contains(where: { $0.elementsEqual("..".utf8) }) else { return path }
+    return part
   }
 
   /// Codex runs a command as `/bin/zsh -lc '…'`. This is the command inside, or all of it when it has any other shape
