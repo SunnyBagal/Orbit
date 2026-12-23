@@ -107,7 +107,7 @@ final class AgentRequestCard: NSView {
       NSImage.hand(14, NotchInk.orange)?.draw(in: NSRect(x: 22, y: 22.5, width: 15, height: 16), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
       NotchInk.text(title, 13.75, 600, .white, x: 55, mid: 22.5, width: rect.width - 170)
       NotchInk.text(place, 11, 450, .study(0xADADB4), x: 55, mid: 39.5, width: rect.width - 170)
-      let box = NSRect(x: 15, y: 59, width: rect.width - 30, height: covered || hint != nil ? 161 : 139 - (self?.ruleHeight ?? 0))
+      let box = NSRect(x: 15, y: 59, width: rect.width - 30, height: covered || hint != nil ? 161 : 139 - (self?.ruleHeight ?? 0) - (self?.noteHeight ?? 20) + 20)
       UsageInk.box(box, UsageInk.well, 12)
       if let hint {
         let style = NSMutableParagraphStyle()
@@ -138,9 +138,33 @@ final class AgentRequestCard: NSView {
     describeNote(item)
   }
 
-  private func describeNote(_ item: AgentRequestDesk.Item) {
+  /// How tall the note is: what Orbit has to say about a request wraps instead of losing its end.
+  private var noteHeight: CGFloat = 20
+  /// False when even its four lines don't hold all of it. Then it ends in an ellipsis, and the tooltip has the rest.
+  private(set) var noteFits = true
+  private static let noteLines: CGFloat = 14, moreRoom: CGFloat = 132
+
+  private func noteText(_ words: String, strong: Bool) -> NSAttributedString {
+    let style = NSMutableParagraphStyle()
+    (style.minimumLineHeight, style.maximumLineHeight) = (Self.noteLines, Self.noteLines)
+    return NSAttributedString(string: words, attributes: [.font: NSFont.study(11, strong ? 550 : 450), .kern: -0.16, .paragraphStyle: style,
+                                                          .foregroundColor: strong ? NSColor.white : .study(0xB4B4BB)])
+  }
+  private func measureNote(_ item: AgentRequestDesk.Item) {
+    let words = noteWords(item), text = noteText(words, strong: isStrong(item)), width = bounds.width - 32
+    (noteHeight, noteFits) = (20, true)
+    guard !words.isEmpty, text.size().width > width - Self.moreRoom else { return }
+    let needs = ceil(text.boundingRect(with: NSSize(width: width - Self.moreRoom, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin]).height)
+    // The command keeps at least two lines, and scrolls.
+    let room = min(4 * Self.noteLines, 139 - ruleHeight - 52 + 14)
+    noteHeight = min(needs, floor(room / Self.noteLines) * Self.noteLines) + 6
+    noteFits = needs <= noteHeight - 6
+  }
+
+  private func isStrong(_ item: AgentRequestDesk.Item) -> Bool { item.phase != .asks || item.request.answers.isEmpty }
+  private func noteWords(_ item: AgentRequestDesk.Item) -> String {
     let request = item.request
-    let words = switch item.phase {
+    return switch item.phase {
     case _ where item.hint != nil: ""
     case .sent: "Sent"
     case .failed: "Not sent. Answer in \(request.provider)."
@@ -148,14 +172,23 @@ final class AgentRequestCard: NSView {
     case .asks where request.answers.isEmpty: (["Answer this in \(request.provider)."] + [item.covered ? nil : request.note?.visible].compactMap { $0 }).joined(separator: " ")
     case .asks: item.covered ? "" : request.note?.visible ?? ""
     }
+  }
+
+  private func describeNote(_ item: AgentRequestDesk.Item) {
+    let words = noteWords(item)
     let more = !item.covered && command.overflows ? "Scroll to see all of it" : nil
-    let strong = item.phase != .asks || request.answers.isEmpty
+    let strong = isStrong(item), lines = noteHeight > 20 ? noteText(words, strong: strong) : nil
     note.isHidden = words.isEmpty && more == nil
     note.describe(words, more ?? "")
     note.setAccessibilityRole(.staticText)
     note.toolTip = words
     note.paint = { rect in
       let right = more.map { Study.width($0, .study(11, 500)) + 8 } ?? 0
+      if let lines {
+        lines.draw(with: NSRect(x: 0, y: 3, width: rect.width - Self.moreRoom, height: rect.height - 6), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        if let more { NotchInk.text(more, 11, 500, NotchInk.orange, x: rect.width - right, mid: 3 + Self.noteLines / 2, width: right, align: .right) }
+        return
+      }
       NotchInk.text(words, 11, strong ? 550 : 450, strong ? .white : .study(0xB4B4BB), x: 0, mid: rect.midY, width: rect.width - right - 4)
       if let more { NotchInk.text(more, 11, 500, NotchInk.orange, x: rect.width - right, mid: rect.midY, width: right, align: .right) }
     }
@@ -195,14 +228,16 @@ final class AgentRequestCard: NSView {
     clock.frame = NSRect(x: w - 133, y: 23.5, width: 120, height: 16)
     placeDial()
     placeRule()
-    command.frame = NSRect(x: 15, y: 59, width: w - 30, height: 139 - ruleHeight)
+    if let item { measureNote(item) }
+    let extra = noteHeight - 20
+    command.frame = NSRect(x: 15, y: 59, width: w - 30, height: 139 - ruleHeight - extra)
     text.textContainer?.containerSize = NSSize(width: command.contentSize.width - 24, height: .greatestFiniteMagnitude)
     if let container = text.textContainer, let manager = text.layoutManager {
       manager.ensureLayout(for: container)
       text.frame = NSRect(x: 0, y: 0, width: command.contentSize.width,
                           height: max(command.contentSize.height, ceil(manager.usedRect(for: container).height) + 24))
     }
-    note.frame = NSRect(x: 16, y: 206 - ruleHeight, width: w - 32, height: 20)
+    note.frame = NSRect(x: 16, y: 206 - ruleHeight - extra, width: w - 32, height: noteHeight)
     // Without a description the rule takes its place, clear of the buttons.
     rule.frame = NSRect(x: 16, y: 225 - ruleHeight, width: w - 32, height: ruleHeight)
     if let item { describeNote(item) }
