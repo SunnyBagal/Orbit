@@ -42,6 +42,15 @@ struct AgentCommand: Identifiable, Equatable, Sendable {
   let started: Date
   var ended: Date? // nil while it runs
   var failed = false // the agent said so, never guessed
+  var asked = false // a person was asked first, so `started` is when the agent wanted it, not when it ran
+  var answered: Date? // Orbit's own yes, the only answer whose time it knows
+  var took: TimeInterval? // as the agent measured it, without any wait
+
+  /// How long it has run, or ran. The wait for an answer is no part of it, and nil means that nobody knows.
+  func time(at now: Date) -> TimeInterval? {
+    if ended != nil, let took { return took }
+    return (asked ? answered : started).map { max(0, (ended ?? now).timeIntervalSince($0)) }
+  }
 }
 
 /// What an adapter knows beyond its reports. The details and requests are everything it knows now.

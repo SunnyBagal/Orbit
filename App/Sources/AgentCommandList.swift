@@ -50,7 +50,7 @@ final class AgentCommandList: NSView {
   func show(_ all: [AgentCommand], at now: Date, activity: CGFloat) {
     let next = Self.newest(all), done = Array(all.filter { $0.ended != nil }.sorted { $0.ended! < $1.ended! }.suffix(3).reversed())
     let more = max(0, all.count { $0.ended == nil } - 1)
-    let time = next.map { WatchSession.span(now.timeIntervalSince($0.started)) } ?? ""
+    let time = next?.time(at: now).map(WatchSession.span) ?? ""
     let changed = next != running || done != finished
     guard changed || time != clock || more != others || top != activity else { return }
     if next?.id != running?.id || next?.text != running?.text {
@@ -67,23 +67,24 @@ final class AgentCommandList: NSView {
 
   private func describe() {
     let done = finished
-    func time(_ c: AgentCommand) -> String { WatchSession.span(c.ended!.timeIntervalSince(c.started)) }
-    let spoken = [running == nil ? nil : "Command runs for " + clock] + done.map { "\($0.failed ? "Failed" : "OK") after \(time($0)): \($0.text)" }
+    func time(_ c: AgentCommand) -> String? { c.time(at: c.ended!).map(WatchSession.span) }
+    let spoken = [running == nil ? nil : clock.isEmpty ? "Command runs" : "Command runs for " + clock]
+      + done.map { ($0.failed ? "Failed" : "OK") + (time($0).map { " after " + $0 } ?? "") + ": " + $0.text }
     face.describe("Commands", spoken.compactMap { $0 }.joined(separator: ". "))
     let others = others, clock = clock, runs = running != nil
     face.paint = { [weak self] rect in
       guard let self else { return }
       if runs {
-        var words = others > 0 ? "\(clock) · \(others + 1) run" : clock
+        var words = [clock, others > 0 ? "\(others + 1) run" : ""].filter { !$0.isEmpty }.joined(separator: " · ")
         // A command that goes on below its room says so, in the second line when there is one.
         let below = unseen == 1 ? "1 more line" : "\(unseen) more lines"
-        if unseen > 0, seen < 2 { words += " · " + below }
+        if unseen > 0, seen < 2 { words += (words.isEmpty ? "" : " · ") + below }
         NotchInk.text(words, 10.5, 550, NotchInk.mint, x: rect.width - 110, mid: Self.line / 2 + 0.5, width: 110, align: .right, tabular: true)
         if unseen > 0, seen > 1 { NotchInk.text(below, 10, 500, NotchInk.orange, x: rect.width - 84, mid: Self.line * 1.5, width: 84, align: .right) }
       }
       for (i, c) in done.prefix(kept).enumerated() {
         let mid = foot + (CGFloat(i) + 0.5) * Self.line, fade = CGFloat([0.62, 0.5, 0.4][i])
-        let words = (c.failed ? "failed" : "ok") + "  " + time(c), width = Study.width(words, .study(10, 500, tabular: true)) + 2
+        let words = (c.failed ? "failed" : "ok") + (time(c).map { "  " + $0 } ?? ""), width = Study.width(words, .study(10, 500, tabular: true)) + 2
         NotchInk.text(words, 10, 500, c.failed ? NotchInk.red.withAlphaComponent(0.85) : .white.withAlphaComponent(fade),
                       x: rect.width - width, mid: mid, width: width, align: .right, tabular: true)
         let style = NSMutableParagraphStyle()

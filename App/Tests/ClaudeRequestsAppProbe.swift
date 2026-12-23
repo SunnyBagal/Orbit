@@ -57,16 +57,18 @@ enum ClaudeRequestsAppProbe {
     var changes = 0
     var live: any AgentLiveSource { hub.live! }
     var card: AgentRequest? { live.requests.first }
-    private var adapter: ClaudeAdapter?
+    private let made = Box<ClaudeAdapter?>(nil)
 
     init(_ name: String, polls: Bool = true) {
       folder = ClaudeRequestsAppProbe.folder(name)
       self.name = "orbit-claude-requests-" + UUID().uuidString
       defaults = UserDefaults(suiteName: self.name)!
       let own = Hub()
-      let hub = OrbitWorkspace(discovery: AgentDiscovery(prepare: { _ in { nil } }), adapters: { [folder, version, trusted, wakes] projects in
-        [ClaudeAdapter(projects: projects, wake: { wakes.value += 1; Task { @MainActor in own.hub?.ask(only: .claude) } }, folder: folder,
-                       isHelper: { _ in trusted.value }, version: { _ in version.value })]
+      let hub = OrbitWorkspace(discovery: AgentDiscovery(prepare: { _ in { nil } }), adapters: { [folder, version, trusted, wakes, made] projects in
+        let adapter = ClaudeAdapter(projects: projects, wake: { wakes.value += 1; Task { @MainActor in own.hub?.ask(only: .claude) } }, folder: folder,
+                       isHelper: { _ in trusted.value }, version: { _ in version.value })
+        made.value = adapter
+        return [adapter]
       }, usage: nil)
       self.hub = hub
       own.hub = hub
@@ -99,6 +101,13 @@ enum ClaudeRequestsAppProbe {
       return fd
     }
     func stop() { hub.stopDiscovery() }
+    /// The session's commands, as its adapter has them.
+    var commands: [AgentCommand] {
+      let adapter = made.value!, all = Box<[AgentCommand]?>(nil)
+      Task { all.value = await adapter.commands("one") }
+      _ = ClaudeRequestsAppProbe.wait { all.value != nil }
+      return all.value ?? []
+    }
   }
 
   /// The project of a made-up session. It isn't there, except where a part makes one.
@@ -128,7 +137,7 @@ enum ClaudeRequestsAppProbe {
     guard let own = ProcessInfo.processInfo.environment["TMPDIR"], chdir(own) == 0 else { throw CocoaError(.fileNoSuchFile) }
     setenv("CLAUDE_CODE_SESSION_ATTENDED", "1", 1)
     setenv("CLAUDE_PROJECT_DIR", project, 1)
-    for (name, part) in [("answers", answers), ("attended", attended), ("places", places), ("texts", texts), ("reach", reach), ("open only", openOnly), ("always", always), ("the end of a card", ends), ("two at once", two),
+    for (name, part) in [("answers", answers), ("attended", attended), ("places", places), ("texts", texts), ("reach", reach), ("open only", openOnly), ("always", always), ("the end of a card", ends), ("two at once", two), ("times", times),
                          ("late and doubled", late), ("wrong callers", strangers), ("away", away), ("privacy", privacy)] as [(String, () throws -> Void)] {
       let before = (passed, failures)
       try part()
@@ -526,6 +535,70 @@ enum ClaudeRequestsAppProbe {
     check(app.live.answer(cards.first { $0.body == "ls two" }!.id, .deny) && read(y, &got, 4) == 1 && got[0] == ClaudeAnswer.deny.rawValue, "the answer goes to its own")
     check(read(x, &got, 4) == -1 && errno == EAGAIN && app.live.requests.map(\.body) == ["ls one"], "and only there")
     close(x); close(y)
+  }
+
+  /// A command's time counts from the answer. What nobody knows has no time.
+  static func times() {
+    let app = App("times"), list = AgentCommandList()
+    defer { app.stop() }
+    func start(_ id: String, _ body: String, ago: TimeInterval = 0) {
+      app.note(.tool) { $0.use = id; $0.action = "Run it"; $0.body = body; $0.at -= UInt64(ago * 1_000_000) }
+    }
+    func end(_ id: String, took: Int? = nil) {
+      let text = #"{"session_id":"one","cwd":"\#(project)","hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"\#(id)"\#(took.map { #","duration_ms":\#($0)"# } ?? "")}"#
+      let read = (try? ClaudeInput.hook(ClaudeInput(Array(text.utf8)), at: 20, pid: 500, birth: 10)) ?? nil
+      app.note(.toolDone) { $0.use = read?.use; $0.took = read?.took }
+    }
+    func one(_ id: String) -> AgentCommand? { app.commands.first { $0.id == id } }
+    func said(_ id: String) -> String {
+      list.show(one(id).map { [$0] } ?? [], at: Date(), activity: 0)
+      return list.subviews.compactMap { $0.accessibilityLabel() == "Commands" ? $0.accessibilityValue() as? String : nil }.joined()
+    }
+    func ask(_ body: String) -> (Helper, AgentRequest?) { app.ask(request("Bash", #""command":"\#(body)""#)) }
+    app.note(.prompt) { $0.at -= 60_000_000 } // before all of its commands
+
+    start("a", "./quick", ago: 5)
+    let (first, card) = ask("./quick")
+    check(one("a").map { $0.asked && $0.time(at: Date()) == nil } == true && said("a") == "Command runs", "while you are asked, no time: \(said("a"))")
+    settle(1.1)
+    check(card.map { app.live.answer($0.id, .allow) } == true && wait { first.ended }, "Allow")
+    check(one("a")?.time(at: Date()).map { $0 < 1 } == true, "it runs from the answer: \(one("a")?.time(at: Date()) ?? -1)")
+    end("a")
+    check(one("a").map { $0.ended!.timeIntervalSince($0.started) > 5 } == true && said("a") == "OK after 0s: ./quick", "one that ends at once took 0s: \(said("a"))")
+
+    start("b", "./there", ago: 5)
+    let (second, _) = ask("./there")
+    end("b")
+    check(wait { second.ended } && one("b")?.ended != nil && said("b") == "OK: ./there", "answered in the terminal: no time: \(said("b"))")
+    start("c", "./told", ago: 5)
+    let (third, _) = ask("./told")
+    end("c", took: 2300)
+    check(wait { third.ended } && said("c") == "OK after 2s: ./told", "unless Claude Code says how long it ran: \(said("c"))")
+    start("d", "./free", ago: 5)
+    check(one("d")?.asked == false && said("d") == "Command runs for 5s", "one nobody was asked about runs from its start: \(said("d"))")
+    end("d")
+    check(said("d") == "OK after 5s: ./free", "and ends with it: \(said("d"))")
+
+    // Its own note can come after its prompt, and a prompt can come without its words.
+    let (late, lateCard) = ask("./late")
+    start("e", "./late", ago: 5)
+    check(one("e")?.asked == true && one("e")?.time(at: Date()) == nil, "a note behind its prompt")
+    check(lateCard.map { app.live.answer($0.id, .allow) } == true && wait { late.ended } && one("e")?.time(at: Date()).map { $0 < 1 } == true, "still counts from the answer")
+    app.note(.waits)
+    check(one("e")?.time(at: Date()) != nil, "a reminder changes nothing for one that had its answer")
+    start("f", "./unseen")
+    app.note(.waits)
+    check(one("f").map { $0.asked && $0.time(at: Date()) == nil } == true, "a prompt Orbit never saw: no time")
+    end("e"); end("f")
+    start("g", "./twin"); start("h", "./twin")
+    let (twin, twinCard) = ask("./twin")
+    check(twinCard.map { app.live.answer($0.id, .allow) } == true && wait { twin.ended } && [one("g"), one("h")].allSatisfy { $0 != nil && $0?.time(at: Date()) == nil }, "two that read the same: nobody knows which, so no time")
+    end("g"); end("h")
+    start("i", "./both"); start("j", "./free")
+    let (both, _) = ask("./both")
+    check(one("i")?.asked == true && one("j")?.asked == false, "only the one that is asked about waits")
+    app.note(.turnDone)
+    _ = wait { both.ended }
   }
 
   static func late() {

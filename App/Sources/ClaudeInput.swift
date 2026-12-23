@@ -222,7 +222,7 @@ struct ClaudeInput {
   static func hook(_ input: Self, at: UInt64, pid: Int32, birth: UInt64, project: String? = nil) throws -> ClaudeMessage? {
     var input = input
     var name, session, model, title, use, agent, kind, source: String?, cwd: Text?
-    var tool: String?, wanted = Wanted(), isStopped = false, isAside = false, rule: ClaudeRule?, context: UInt64?
+    var tool: String?, wanted = Wanted(), isStopped = false, isAside = false, rule: ClaudeRule?, context: UInt64?, took: UInt64?
     guard try input.object({ input, key in
       switch key {
       case "hook_event_name": name = try input.text(64)?.value
@@ -239,6 +239,7 @@ struct ClaudeInput {
         if key == "context_window_size" { context = try input.whole() } else { try input.skip() }
       }
       case "tool_input": try input.want(&wanted)
+      case "duration_ms": took = try input.whole()
       case "is_interrupt": isStopped = try input.plain(8) == "true"
       case "tool_response": _ = try input.object { input, key in // only whether it went to the background, never the output
         if key == "backgroundTaskId" { isAside = try input.plain(128) != "null" } else { try input.skip() }
@@ -276,6 +277,7 @@ struct ClaudeInput {
     message.title = title
     message.use = use
     message.context = context
+    if event == .toolDone || event == .toolFailed { message.took = took }
     if event == .tool, agent == nil, let tool {
       message.action = wanted.action(tool)
       if tool == "Bash", let command = wanted.command {

@@ -258,7 +258,7 @@ enum CodexLiveAppProbe {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
-    for (name, part) in [("words", words), ("messages", messages), ("connection", wire), ("facts", facts), ("states", states), ("quiet joining", joins), ("commands", commands),
+    for (name, part) in [("words", words), ("messages", messages), ("connection", wire), ("facts", facts), ("states", states), ("quiet joining", joins), ("commands", commands), ("times", times),
                          ("cards", cards), ("open only", openOnly), ("links", links), ("guards", guards), ("floods", floods), ("the end of a card", ends), ("calls", calls), ("late and doubled", late), ("a number used twice", reused), ("restart", restart),
                          ("two homes", homes), ("many", many), ("silence", silence), ("workspace", workspace), ("one row each", once), ("the switch", connect)] as [(String, () throws -> Void)] {
       let before = (passed, failures)
@@ -579,6 +579,39 @@ enum CodexLiveAppProbe {
     desk.server.status("one", idle)
     check(list.map(\.id) == ["b", "c", "d"], "when the turn ends, those without an end go and the last three stay")
     desk.close()
+  }
+
+  /// Codex names a command before it asks about it. Its time counts from the answer, or isn't known.
+  static func times() {
+    let desk = waiting("t0"), begun = turn(Date())
+    defer { desk.close() }
+    func now() -> Int { Int(Date().timeIntervalSince1970 * 1000) }
+    func start(_ id: String) {
+      desk.server.tell("item/started", item(run("/bin/zsh -lc './\(id)'"), id, turn: begun, start: now() - 5000), thread: "one")
+      desk.look()
+    }
+    func end(_ id: String) -> AgentCommand? {
+      desk.server.tell("item/completed", item(run("./\(id)").replacingOccurrences(of: "inProgress", with: "completed"), id, turn: begun, start: 1, end: now()), thread: "one")
+      _ = wait { desk.look(); return one(id)?.ended != nil }
+      return one(id)
+    }
+    func one(_ id: String) -> AgentCommand? { desk.last.commands[desk.key()]?.first { $0.id == id } }
+    start("a")
+    let card = asked(desk, "0", params("./a", item: "a"))
+    check(one("a").map { $0.asked && $0.time(at: Date()) == nil } == true, "while you are asked, no time")
+    check(card.map { desk.adapter.answer($0.id, .allow) } == true, "Allow")
+    desk.server.resolve("0", thread: "one"); desk.server.status("one", busy); desk.look()
+    check(one("a")?.time(at: Date()).map { $0 < 2 } == true, "it runs from the answer")
+    let a = end("a")
+    check(a?.time(at: Date()).map { $0 < 2 } == true && a.map { $0.ended!.timeIntervalSince($0.started) > 4 } == true, "and that is how long it took")
+    start("b")
+    _ = asked(desk, "1", params("./b", item: "b"))
+    desk.server.resolve("1", thread: "one"); desk.server.status("one", busy); desk.look()
+    let b = end("b")
+    check(b?.ended != nil && b?.asked == true && b?.time(at: Date()) == nil, "answered in the terminal: no time")
+    start("c")
+    let c = end("c")
+    check(c?.asked == false && c?.time(at: Date()).map { $0 > 4 && $0 < 8 } == true, "nobody was asked: from its start")
   }
 
   // MARK: Requests
