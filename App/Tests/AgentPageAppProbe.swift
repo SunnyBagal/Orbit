@@ -65,8 +65,18 @@ enum AgentPageAppProbe {
   }
 
   struct Pane {
-    var name: String? = nil, title: String? = nil, msg: String? = nil, state: AgentSession.State, since: TimeInterval
-    var provider = "Claude", project = "Orbit", ask: AgentSaid.Ask? = nil, jobs = 0, job: String? = nil, progress: Int? = nil, began: TimeInterval? = nil
+    var name: String? = nil
+    var title: String? = nil
+    var msg: String? = nil
+    var state: AgentSession.State
+    var since: TimeInterval
+    var provider = "Claude"
+    var project = "Orbit"
+    var ask: AgentSaid.Ask? = nil
+    var jobs = 0
+    var job: String? = nil
+    var progress: Int? = nil
+    var began: TimeInterval? = nil
   }
 
   /// Thirteen panes, nearly all Claude Code, most in one folder, open for days.

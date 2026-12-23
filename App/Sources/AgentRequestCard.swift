@@ -136,7 +136,7 @@ final class AgentRequestCard: NSView {
     case .sent: "Sent"
     case .failed: "Not sent. Answer in \(request.provider)."
     // The reason comes with it, when Orbit has one.
-    case .asks where request.answers.isEmpty: item.covered ? "Answer this in \(request.provider)." : request.note?.visible ?? "Answer this in \(request.provider)."
+    case .asks where request.answers.isEmpty: (["Answer this in \(request.provider)."] + [item.covered ? nil : request.note?.visible].compactMap { $0 }).joined(separator: " ")
     case .asks: item.covered ? "" : request.note?.visible ?? ""
     }
     let more = !item.covered && command.overflows ? "Scroll to see all of it" : nil
