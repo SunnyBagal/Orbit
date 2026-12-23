@@ -169,10 +169,39 @@ struct PasteQueueGateAppProbe {
     _ = await strike([0, 20, 40, 60, 80]); await pause(100)
     check("5 presses for 3 clips: the rest are normal and paste the last clip", pasted.sorted() == ["1:one", "2:two", "3:three", "4:three", "5:three"], "\(pasted)")
 
-    // A held key
+    // The queue ends by a skip, Stop or Clear while the key is still down
+    let gone = folder.appendingPathComponent("gone.txt")
+    func missing() throws -> String {
+      try Data("x".utf8).write(to: gone)
+      let id = try ingest([(PasteboardTypes.fileURL, .bytes(gone.dataRepresentation)), (extra.rawValue, .text(UUID().uuidString))])
+      return id
+    }
     func passed(_ seen: [Seen]) -> String { "\(seen.dropFirst().filter { !$0.taken }.count) of \(seen.count - 1) repeats reached the app, pasted \(pasted.count)x, notes \(notes)" }
+    let lost = try missing()
+    try FileManager.default.removeItem(at: gone)
+    await begin([ids[0], lost])
+    var seen = await hold(held); await pause(200)
+    check("last clip's file is gone, ⌘V held: one paste", pasted == ["1:one"], passed(seen))
+    let dead = try clip("dead one")
+    await begin([ids[0], dead])
+    try store.delete(ItemID(dead))
+    seen = await hold(held); await pause(200)
+    check("last clip was deleted, ⌘V held: one paste", pasted == ["1:one"], passed(seen))
+    let staged = try clip("staged one")
+    await begin([staged])
+    _ = try store.stageDelete([ItemID(staged)])
+    seen = await hold(held); await pause(200)
+    check("only clip was deleted, ⌘V held: nothing pasted", pasted.isEmpty, passed(seen))
+    for name in ["Stop", "Clear"] {
+      await begin(Array(ids.prefix(3)))
+      async let row = hold(held)
+      await pause(150)
+      if name == "Stop" { mode.turnOff() } else { hub.editQueue { $0 = [] } }
+      seen = await row; await pause(100)
+      check("\(name) while ⌘V is held: one paste", pasted == ["1:one"], passed(seen))
+    }
     await begin([ids[0], ids[1]])
-    var seen = await hold(held); await pause(100)
+    seen = await hold(held); await pause(100)
     check("two clips, ⌘V held: one paste", pasted == ["1:one"] && hub.data.queue == [ids[1]], passed(seen))
 
     // How long the tap stays

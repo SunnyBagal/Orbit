@@ -264,7 +264,7 @@ struct PasteQueueTurnsAppProbe {
     await begin(ids)
     _ = await strike([0], reads: [Read(after: 200, type: .string)])
     mode.turnOff()
-    await pause(300)
+    await pause(600) // the tap stays as long as a held key could still repeat
     check(pasted == ["1:one"] && hub.data.queue == [ids[1], ids[2]] && !mode.isOn && !mode.hasTap, "Stop before the app reads: the clip is used", "\(pasted), \(hub.data.queue.count) left of 3")
     mode.turnOn()
     await pause(80)

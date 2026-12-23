@@ -59,7 +59,7 @@ Two things can still paste the wrong clip:
 
 It needs the same Accessibility access as direct paste. The switch says so if access is missing.
 
-**What Orbit sees.** To know when you press ⌘V, Orbit looks at key presses while this mode is on, and only then. It asks one thing of each: is this ⌘V? It doesn't keep, count or log any other key. When the mode is off, Orbit doesn't look at your keys for this at all. For about a second or two after the last clip it stays only so that a key you are still holding can't paste that clip twice.
+**What Orbit sees.** To know when you press ⌘V, Orbit looks at key presses while this mode is on, and only then. It asks one thing of each: is this ⌘V? It doesn't keep, count or log any other key. When the mode is off, Orbit doesn't look at your keys for this at all. One exception: if the mode ends just after a ⌘V, because of the last clip, Stop or Clear, it stays for about a second or two, only so that a key you are still holding can't paste again.
 
 ## Live Activity and Agents
 
