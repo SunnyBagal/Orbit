@@ -79,6 +79,8 @@ actor ClaudeAdapter: AgentNewsAdapter {
     let since: Date
     var bytes: [UInt8] = []
     var ask: AgentAsk?
+    var message: ClaudeMessage?
+    var place = AgentPlace.Finding() // what the card says about it
     var session = ""
     var at: UInt64 = 0
     var crowded = false // another request of this session was open at the same time
@@ -259,8 +261,9 @@ actor ClaudeAdapter: AgentNewsAdapter {
     guard let message = ClaudeMessage(Array(line.bytes.dropFirst(4))), message.event == .asks, let id = take(message),
           sessions[id]!.last == message.at else { return hangUp(fd) }
     line.bytes = []
-    line.ask = ask(message, sessions[id]!)
-    (line.session, line.at) = (id, message.at)
+    line.place = Self.place(message)
+    line.ask = ask(message, sessions[id]!, line.place)
+    (line.message, line.session, line.at) = (message, id, message.at)
     let others = lines.filter { $0.value.ask != nil && $0.value.session == id }.keys
     line.crowded = !others.isEmpty || !sessions[id]!.agents.isEmpty
     for other in others { lines[other]!.crowded = true }
@@ -283,6 +286,15 @@ actor ClaudeAdapter: AgentNewsAdapter {
   private func send(_ id: UUID, _ answer: AgentRequest.Answer) -> Bool {
     drain() // the person may have answered in the terminal a moment ago
     guard let (fd, line) = lines.first(where: { $0.value.ask?.id == id }), shown(line)?.answers.contains(answer) == true else { return false }
+    // A link can lead elsewhere since the card came.
+    if answer != .deny, let message = line.message, Self.place(message) != line.place {
+      lines[fd]!.place = Self.place(message)
+      lines[fd]!.ask!.place = lines[fd]!.place.words
+      (lines[fd]!.ask!.answers, lines[fd]!.ask!.always) = ([], nil)
+      fresh = true
+      wake()
+      return false
+    }
     let byte = switch answer {
     case .deny: ClaudeAnswer.deny.rawValue
     case .always: ClaudeAnswer.always.rawValue
@@ -454,17 +466,35 @@ actor ClaudeAdapter: AgentNewsAdapter {
     return details
   }
 
-  private func ask(_ message: ClaudeMessage, _ session: Session) -> AgentAsk {
-    let tool = message.tool ?? "", body = message.body ?? ""
-    let kind: AgentRequest.Kind = tool == "Bash" ? .command : ["Edit", "Write", "NotebookEdit"].contains(tool) ? .edit : .other
+  /// Where it would land. A command works in its folder, an edit on its file.
+  private static func place(_ message: ClaudeMessage) -> AgentPlace.Finding {
+    switch kind(message) {
+    case .command: AgentPlace.look([message.folder].compactMap { $0 }, runs: true, project: message.root)
+    case .edit: AgentPlace.look([message.body].compactMap { $0 }, runs: false, project: message.root)
+    case .other: AgentPlace.Finding()
+    }
+  }
+
+  private static func kind(_ message: ClaudeMessage) -> AgentRequest.Kind {
+    switch message.tool {
+    case "Bash": .command
+    case "Edit", "Write", "NotebookEdit": .edit
+    default: .other
+    }
+  }
+
+  private func ask(_ message: ClaudeMessage, _ session: Session, _ place: AgentPlace.Finding) -> AgentAsk {
+    let tool = message.tool ?? "", body = message.body ?? "", kind = Self.kind(message)
     var ask = AgentAsk(id: UUID(), key: session.key, provider: Self.name, project: session.project, kind: kind,
                        tool: ClaudeInput.line(tool), body: body.isEmpty ? ClaudeInput.line(tool) : Self.visible(body),
-                       note: message.note.map(ClaudeInput.line), asked: Self.date(message.at), answers: [])
-    guard kind != .other, message.whole, !message.cut, Self.isPlain(body), let version = version(message.pid), Self.tested.contains(version) else { return ask }
+                       place: place.words, note: AgentAsk.quote(message.note, by: Self.name), asked: Self.date(message.at), answers: [])
+    guard kind != .other, place.isInside, message.whole, !message.cut, Self.isPlain(body), let version = version(message.pid), Self.tested.contains(version),
+          alive(AgentProcess.ID(pid: message.pid, birth: message.birth)) else { return ask }
     ask.answers = [.deny, .allow]
-    if let rule = message.rule, rule.tool == tool, Self.isPlain(rule.content), !rule.content.contains(where: \.isNewline) {
+    if let rule = message.rule, rule.tool == tool, Self.isPlain(rule.content), !rule.content.contains(where: \.isNewline),
+       let reach = rule.place.words(message.reach) {
       ask.answers.insert(.always)
-      ask.always = "\(rule.tool)(\(rule.content)), " + rule.place.words
+      ask.always = "\(rule.tool)(\(rule.content)), " + reach
     }
     return ask
   }
@@ -487,7 +517,7 @@ actor ClaudeAdapter: AgentNewsAdapter {
   }
 
   nonisolated let provider = ClaudeAdapter.name
-  private static let name = "Claude"
+  static let name = "Claude"
   private static func date(_ stamp: UInt64) -> Date { Date(timeIntervalSince1970: Double(stamp) / 1_000_000) }
   private func stamp(_ date: Date) -> UInt64 { UInt64(max(0, date.timeIntervalSince1970) * 1_000_000) }
 
@@ -558,13 +588,14 @@ private extension ClaudeAdapter.Session {
 }
 
 extension ClaudeRule.Place {
-  /// Where Claude Code keeps the rule.
-  var words: String {
+  /// Exactly how far the rule reaches. Nil when Orbit can't say, and then there is no Always.
+  func words(_ reach: ClaudeReach?) -> String? {
     switch self {
     case .session: "for this session"
-    case .localSettings: "in this project, for you"
-    case .projectSettings: "in this project, for everyone"
-    case .userSettings: "in every project"
+    // Kept in the main checkout, also when a worktree asked. Each folder and worktree of the repository follows it.
+    case .localSettings: reach.map { $0 == .repository ? "in this whole Git repository and all its worktrees, for you" : "in sessions started in this folder, for you" }
+    case .projectSettings: nil // where it goes hasn't been tried
+    case .userSettings: "in every project that uses this Claude Code folder"
     }
   }
 }

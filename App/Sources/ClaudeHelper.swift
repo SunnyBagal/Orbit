@@ -26,12 +26,13 @@ enum ClaudeHelper {
       return
     }
     let project = getenv("CLAUDE_PROJECT_DIR").map { String(cString: $0) }
-    guard let message = try? ClaudeInput.hook(ClaudeInput(more), at: me, pid: getppid(), birth: parent, project: project) else {
+    guard var message = try? ClaudeInput.hook(ClaudeInput(more), at: me, pid: getppid(), birth: parent, project: project) else {
       while !more().isEmpty {}
       return
     }
     guard message.event == .asks else { return note(message, folder) }
     guard isAttended() else { return }
+    if message.rule?.place == .localSettings { message.reach = reach(project) }
     ask(message, folder, output, isApp)
   }
 
@@ -39,6 +40,29 @@ enum ClaudeHelper {
   /// stands beside Orbit's, and Claude Code would wait for this helper alone. The word isn't documented: it was found by
   /// trying, and has to be tried again with each new version (docs/agent-session.md).
   static var isAttended: Bool { getenv("CLAUDE_CODE_SESSION_ATTENDED").map { String(cString: $0) } == "1" }
+
+  /// Who shares the project's settings. Nil when it isn't sure, as in a Git submodule.
+  /// The app doesn't look itself: reading a file in some folders would make macOS ask the person.
+  static func reach(_ project: String?) -> ClaudeReach? {
+    guard let project, let whole = realpath(project, nil) else { return nil }
+    defer { free(whole) }
+    var place = String(cString: whole)
+    while true {
+      var info = stat()
+      let git = (place == "/" ? "" : place) + "/.git"
+      if lstat(git, &info) == 0 {
+        if info.st_mode & S_IFMT == S_IFDIR { return .repository }
+        guard info.st_mode & S_IFMT == S_IFREG, let file = fopen(git, "r") else { return nil }
+        defer { fclose(file) }
+        var line = [CChar](repeating: 0, count: 5000)
+        guard fgets(&line, 5000, file) != nil else { return nil }
+        return strncmp(line, "gitdir: ", 8) == 0 && strstr(line, "/.git/worktrees/") != nil ? .repository : nil
+      }
+      guard errno == ENOENT else { return nil }
+      if place == "/" { return .folder }
+      place = place.lastIndex(of: "/").map { $0 == place.startIndex ? "/" : String(place[..<$0]) } ?? "/"
+    }
+  }
 
   /// Leaves a note for the app's next look. If there's no room or nobody there, it's lost: never wait.
   private static func note(_ message: ClaudeMessage, _ folder: String) {

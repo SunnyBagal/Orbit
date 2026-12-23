@@ -11,7 +11,8 @@ struct AgentRequest: Identifiable, Equatable, Sendable {
   let kind: Kind
   let tool: String // the agent's own name for the tool
   let body: String // the whole command, or the file it wants to change
-  var note: String? // the agent's own description
+  var place: String? // Orbit's own words on where it would land. With no answers, the reason can be here.
+  var note: String? // `place`, then the agent's own words in quotes under its name, so neither can pass for the other
   let asked: Date
   var answers: Set<Answer> // empty: it can only be answered in its own app
   var always: String? // the exact rule Always would add

@@ -209,13 +209,13 @@ struct ClaudeInput {
   /// One hook event. Nil for an event Orbit doesn't follow.
   static func hook(_ input: Self, at: UInt64, pid: Int32, birth: UInt64, project: String? = nil) throws -> ClaudeMessage? {
     var input = input
-    var name, session, cwd, model, title, use, agent, kind, source: String?
+    var name, session, model, title, use, agent, kind, source: String?, cwd: Text?
     var tool: String?, wanted = Wanted(), isStopped = false, isAside = false, rule: ClaudeRule?, context: UInt64?
     guard try input.object({ input, key in
       switch key {
       case "hook_event_name": name = try input.text(64)?.value
       case "session_id": session = try input.text(128)?.value
-      case "cwd": cwd = try input.text(4096)?.value
+      case "cwd": cwd = try input.text(4096)
       case "model": model = try input.text(256)?.value
       case "session_title": title = try input.text(400)?.value
       case "tool_name": tool = try input.text(200)?.value
@@ -259,7 +259,7 @@ struct ClaudeInput {
     }
     var message = ClaudeMessage(event: event, session: session, at: at, pid: pid, birth: birth)
     message.agent = agent
-    message.project = last(project ?? cwd)
+    message.project = last(project ?? cwd?.value)
     message.model = model
     message.title = title
     message.use = use
@@ -280,6 +280,8 @@ struct ClaudeInput {
       message.note = wanted.note?.value
       message.whole = body != nil && wanted.others.isSubset(of: Self.harmless[tool] ?? [])
       message.rule = rule
+      message.folder = cwd?.cut == true ? nil : cwd?.value
+      message.root = project
     }
     return message
   }
