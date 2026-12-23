@@ -1,0 +1,166 @@
+import Foundation
+
+/// A command, a path or a reason that someone else wrote, as Orbit shows it.
+///
+/// What it shows has to read like what runs. A character that could be taken for another one, that can't be seen or
+/// that moves its neighbours stands there as its number, and a long gap as its size. Then the text isn't plain, and
+/// such a request has no Allow. Accents, emoji and whole words in another script stay as they are:
+/// - Letters from right to left always show as numbers: they turn the words around them around.
+/// - A word mixes no alphabets, and one of Cyrillic, Greek or Armenian has a letter that Latin doesn't.
+/// - A mark belongs to its letter. One that strikes a letter through never does.
+/// - Signs that look like those of the shell, and letters that are only another form of a plain one, show as numbers.
+struct AgentText: Equatable, Sendable {
+  let shown: String
+  /// All of it can be read as it is, and it isn't too long for that.
+  let isPlain: Bool
+
+  init(_ text: String) {
+    let all = Array(text.unicodeScalars)
+    let odd = all.allSatisfy(\.isShown) ? [] : Self.odd(all)
+    var out = String.UnicodeScalarView(), isOdd = false, i = 0
+    while i < all.count {
+      if all[i].isGap {
+        let end = all[i...].firstIndex { !$0.isGap } ?? all.count
+        if let words = Self.gap(all[i..<end], atStart: i == 0) { out += words.unicodeScalars; isOdd = true } else { out += all[i..<end] }
+        i = end
+      } else {
+        if !odd.isEmpty, odd[i] { out += "⟨U+\(String(all[i].value, radix: 16, uppercase: true))⟩".unicodeScalars; isOdd = true } else { out.append(all[i]) }
+        i += 1
+      }
+    }
+    shown = String(out)
+    isPlain = !isOdd && !all.isEmpty && text.utf8.count <= 4000 && all.count { $0 == "\n" } < 60
+  }
+
+  /// The size of a gap that would push what follows out of sight. Nil for an ordinary one.
+  private static func gap(_ gap: ArraySlice<Unicode.Scalar>, atStart: Bool) -> String? {
+    let parts = gap.split(separator: "\n", omittingEmptySubsequences: false).map { $0.reduce(0) { $0 + ($1 == "\t" ? 8 : 1) } }
+    if parts.count > 3 { return "⟨\(parts.count - 2) empty lines⟩\n" }
+    // Behind a word little is usual, in front of a line more.
+    let isLong = parts.enumerated().contains { $1 > ($0 == 0 && !atStart ? 16 : 40) }
+    return isLong ? "⟨\(parts.reduce(0, +)) spaces⟩" + (parts.count > 1 ? "\n" : "") : nil
+  }
+
+  // MARK: Which characters are odd
+
+  private enum Script { case latin, greek, cyrillic, armenian, other, joined, none }
+
+  private static func odd(_ all: [Unicode.Scalar]) -> [Bool] {
+    var odd = all.indices.map { isOdd(all, $0) }
+    var start = 0
+    while start < all.count {
+      guard all[start].isWord else { start += 1; continue }
+      let end = all[start...].firstIndex { !$0.isWord } ?? all.count
+      let word = start..<end, scripts = Set(word.lazy.map { script(all[$0]) }).subtracting([.none, .joined])
+      if scripts.count > 1 {
+        for i in word where script(all[i]) != .latin && script(all[i]) != .none && script(all[i]) != .joined { odd[i] = true }
+      } else if let one = scripts.first, [.greek, .cyrillic, .armenian].contains(one), word.allSatisfy({ script(all[$0]) != one || twins.contains(all[$0]) }) {
+        // Every letter looks Latin. One letter alone is a word of its own beside a word that is clearly of that script.
+        let isAlone = word.count == 1 && (isClear(all, before: start, one) || isClear(all, after: end, one))
+        if !isAlone { for i in word where script(all[i]) == one { odd[i] = true } }
+      }
+      start = end
+    }
+    return odd
+  }
+
+  /// The word next to it, one space or line away, has a letter of that script that Latin doesn't have.
+  private static func isClear(_ all: [Unicode.Scalar], before i: Int, _ one: Script) -> Bool {
+    guard i >= 2, " _-".unicodeScalars.contains(all[i - 1]) else { return false }
+    return all[..<(i - 1)].reversed().prefix { $0.isWord }.contains { script($0) == one && !twins.contains($0) }
+  }
+  private static func isClear(_ all: [Unicode.Scalar], after i: Int, _ one: Script) -> Bool {
+    guard i + 1 < all.count, " _-".unicodeScalars.contains(all[i]) else { return false }
+    return all[(i + 1)...].prefix { $0.isWord }.contains { script($0) == one && !twins.contains($0) }
+  }
+
+  private static func isOdd(_ all: [Unicode.Scalar], _ i: Int) -> Bool {
+    let scalar = all[i], before = i > 0 ? all[i - 1] : nil, after = i + 1 < all.count ? all[i + 1] : nil
+    if scalar.isASCII { return scalar.isHidden }
+    if scalar == "\u{FE0F}" { return !(before?.isPicture == true || after == "\u{20E3}" && before.map { "0123456789#*".unicodeScalars.contains($0) } == true) }
+    if scalar == "\u{20E3}" { return before != "\u{FE0F}" }
+    if scalar == "\u{200D}" || scalar == "\u{200C}" {
+      if before?.properties.canonicalCombiningClass == .virama { return after?.properties.isAlphabetic != true }
+      return scalar == "\u{200C}" || !(before == "\u{FE0F}" || before?.isPicture == true) || after?.isPicture != true
+    }
+    if scalar.isHidden || scalar.isRightToLeft || signs.contains(scalar) { return true }
+    if dashes.contains(scalar) { return after?.properties.isAlphabetic == true && (before == nil || before!.isGap) }
+    if scalar == "\u{2019}" { return !(before?.properties.isAlphabetic == true && after?.properties.isAlphabetic == true) }
+    if strokes.contains(scalar) { return !(before.map(isJoined) == true || after.map(isJoined) == true) }
+    if scalar == "\u{964}" || scalar == "\u{965}" { return before.map { (0x900...0xDFF).contains($0.value) } != true }
+    switch scalar.properties.generalCategory {
+    case .nonspacingMark, .spacingMark, .enclosingMark: return isLooseMark(all, i)
+    case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter: if !isKnownLetter(scalar) { return true }
+    case .decimalNumber: if [before, after].compactMap({ $0 }).contains(where: { $0.isASCII && $0.isWord }) { return true }
+    default: break
+    }
+    // Another form of a plain character: full-width, mathematical, a ligature.
+    return !forms.contains(scalar) && String(scalar).precomposedStringWithCompatibilityMapping.unicodeScalars.allSatisfy(\.isASCII)
+  }
+
+  /// A mark that makes no letter with what is before it.
+  private static func isLooseMark(_ all: [Unicode.Scalar], _ i: Int) -> Bool {
+    let mark = all[i]
+    guard mark.properties.canonicalCombiningClass != .overlay, mark.properties.generalCategory != .enclosingMark,
+          let base = all[..<i].lastIndex(where: { !$0.isMark }) else { return true }
+    if mark.value >= 0x900, !(0x1AB0...0x1DFF).contains(mark.value), !(0x20D0...0x20FF).contains(mark.value), !(0xFE20...0xFE2F).contains(mark.value) {
+      return i - base > 4 || script(all[base]) != .other && !isJoined(all[base])
+    }
+    var whole = String.UnicodeScalarView()
+    whole.append(contentsOf: all[base...i])
+    let letter = String(whole).precomposedStringWithCanonicalMapping.unicodeScalars
+    return letter.count != 1 || !letter.first!.properties.isAlphabetic || !letter.first!.isASCII && !isKnownLetter(letter.first!)
+  }
+
+  /// Letters in everyday use somewhere. Rare Latin ones, small capitals and old scripts mostly serve as look-alikes.
+  private static func isKnownLetter(_ scalar: Unicode.Scalar) -> Bool {
+    switch script(scalar) {
+    case .latin:
+      let value = scalar.value
+      return value != 0x17F && (0xAA...0x17F).contains(value) || (0x1E00...0x1EFF).contains(value) || (0x1CD...0x1DC).contains(value)
+        || (0x218...0x21B).contains(value) || [0x1A0, 0x1A1, 0x1AF, 0x1B0].contains(value)
+    case .none: return false
+    default: return true
+    }
+  }
+
+  private static func isJoined(_ scalar: Unicode.Scalar) -> Bool { script(scalar) == .joined }
+
+  private static func script(_ scalar: Unicode.Scalar) -> Script {
+    guard scalar.properties.isAlphabetic else { return .none }
+    switch scalar.value {
+    case ..<0x2B0, 0x1D00...0x1DBF, 0x1E00...0x1EFF, 0x2C60...0x2C7F, 0xA720...0xA7FF, 0xAB30...0xAB6F: return .latin
+    case 0x370...0x3FF, 0x1F00...0x1FFF: return .greek
+    case 0x400...0x52F: return .cyrillic
+    case 0x531...0x587: return .armenian
+    case 0x900...0x109F, 0x10D0...0x10FF, 0x1200...0x137F, 0x1780...0x18AF: return .other
+    // Written without spaces, and often beside Latin words.
+    case 0x1100...0x11FF, 0x3005...0x3007, 0x3040...0x31FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xAC00...0xD7A3, 0x20000...0x323AF: return .joined
+    default: return .none
+    }
+  }
+
+  private static func set(_ text: String) -> Set<Unicode.Scalar> { Set(text.unicodeScalars) }
+  /// Letters with a Latin twin.
+  private static let twins = set("аеорсухкьіјѕһԁԛԝӏүАВЕЅІЈКМНОРСТУХҮԚԜӀ" + "οορνυικϲϳΑΒΕΖΗΙΚΜΝΟΡΤΥΧϹͿ" + "օոսհցզյգՕՏՍԼ")
+  /// Signs that look like the shell's own, and the ones Orbit marks odd characters with.
+  private static let signs = set("⟨⟩⁄∕⧸⟋╱∖⧵⟍╲∣│┃❘⏐ǀ¦‖ǃˋ´′‵ʹʺ‘‚‛“”„‟‹›˂˃∼˜∗⁎․‥։ː∶꞉ꓽ‐‑‒−˗⁃➖")
+  private static let dashes = set("–—―─━")
+  /// Han and kana that are only a stroke, clear beside others of their kind.
+  private static let strokes = set("ノ丿丨ㅣ一ーㅡ丶〇ニ二ハ八エ工ロ口卜ト")
+  private static let forms = set("ªº²³¹¼½¾™℠№℃℉…")
+}
+
+private extension Unicode.Scalar {
+  var isShown: Bool { (" "..."~").contains(self) || self == "\n" || self == "\t" }
+  var isGap: Bool { self == " " || self == "\n" || self == "\t" }
+  var isMark: Bool { [.nonspacingMark, .spacingMark, .enclosingMark].contains(properties.generalCategory) }
+  var isWord: Bool { properties.isAlphabetic || isMark || ("0"..."9").contains(self) }
+  var isPicture: Bool { !isASCII && properties.isEmoji }
+  var isRightToLeft: Bool {
+    switch value {
+    case 0x590...0x8FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF, 0x1E800...0x1EFFF: true
+    default: false
+    }
+  }
+}
