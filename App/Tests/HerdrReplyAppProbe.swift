@@ -178,6 +178,18 @@ enum HerdrReplyAppProbe {
     check("a fresh look comes just before it", w.core.methods.value.suffix(3) == ["hello", "terminal.get", "terminal.send"])
     await until { w.core.hungUp.value == 1 }
     check("and Orbit hangs up after it", w.core.hungUp.value == 1)
+    // A command for Claude Code, and any other agent: nothing is even asked.
+    let asked = w.core.methods.value.count
+    for text in ["/clear", "!rm x", "  /clear", "\n!ls", "/", "!"] {
+      let got = await w.reply(text)
+      check("refused: a command, \(text.debugDescription)", got == .refused(.command) && w.core.sends.value.count == 1)
+    }
+    for agent in ["Codex", "Gemini", "claude", ""] {
+      let row = AgentSession(id: UUID(), provider: agent, process: w.session.process, state: w.session.state, started: w.session.started)
+      check("refused: a reply to \(agent.debugDescription)", await w.adapter.reply("go on", to: row) == .refused(.agent) && w.core.sends.value.count == 1)
+    }
+    check("and Herdr hears nothing of them", w.core.methods.value.count == asked)
+    check("a slash inside a text is fine", await w.reply("see a/b!") == .sent)
     var text = ""
     dump(w.adapter, to: &text)
     check("nothing of it is kept", !text.contains("second"))
