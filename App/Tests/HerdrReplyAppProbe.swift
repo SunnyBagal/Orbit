@@ -358,6 +358,9 @@ enum HerdrReplyAppProbe {
       let asked = w.core.methods.value.count
       check("refused text: " + name, refused(await w.tried(text), .text) && w.core.methods.value.count == asked)
     }
+    for blank in ["", " ", "\n", " \r\n ", "\u{3000}"] {
+      check("nothing to send: " + blank.debugDescription, AgentReply.text(blank) == nil)
+    }
     let good: [(String, String, String?)] = [
       ("4,000 characters", String(repeating: "é", count: 4000), nil),
       ("4,000 of four bytes each, more than a socket holds", String(repeating: "😀", count: 4000), nil),
