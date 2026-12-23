@@ -69,6 +69,11 @@ final class AgentRequestCard: NSView {
     isHidden = next == nil
     if let next { tickClock(next) }
     guard next != item || entering else { return }
+    if !entering, let next, let old = item, next.differsInTitleOnly(from: old) {
+      item = next
+      drawFace(next)
+      return
+    }
     item = next
     for b in all { b.removeFromSuperview() }
     buttons = nil
@@ -97,6 +102,16 @@ final class AgentRequestCard: NSView {
   }
 
   private func draw(_ item: AgentRequestDesk.Item) {
+    let request = item.request, covered = item.covered
+    drawFace(item)
+    command.isHidden = covered || item.hint != nil
+    text.string = covered ? "" : request.body.visible
+    text.setAccessibilityLabel(request.kind == .command ? "Command" : request.kind == .edit ? "File" : "Request")
+    describeNote(item)
+  }
+
+  /// What asks and who, the only place that says the title.
+  private func drawFace(_ item: AgentRequestDesk.Item) {
     let request = item.request, covered = item.covered
     let hint = item.hint
     let title = hint.map { $0.asks.prefix(1).uppercased() + $0.asks.dropFirst() } ?? (covered ? "Requires approval" : request.question)
@@ -132,10 +147,6 @@ final class AgentRequestCard: NSView {
         NotchInk.text("Privacy mode", 12, 500, .study(0xADADB4), x: box.minX, mid: box.minY + 77, width: box.width, align: .center)
       }
     }
-    command.isHidden = covered || hint != nil
-    text.string = covered ? "" : request.body.visible
-    text.setAccessibilityLabel(request.kind == .command ? "Command" : request.kind == .edit ? "File" : "Request")
-    describeNote(item)
   }
 
   /// How tall the note is: what Orbit has to say about a request wraps instead of losing its end.
