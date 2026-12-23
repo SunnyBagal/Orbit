@@ -12,6 +12,7 @@ actor CodexAdapter: AgentNewsAdapter {
   static let tested: Set<String> = ["0.179.0"]
   static let threadLimit = 200, requestLimit = 32
   private static let patience = 0.1 // seconds that one check may wait for a server's replies
+  private static let flood = 0.2 // and that it may read from a server that never stops
 
   enum Status: Equatable, Sendable { case notRunning, unreachable, connected, untested }
 
@@ -272,9 +273,13 @@ actor CodexAdapter: AgentNewsAdapter {
   }
 
   /// Takes everything that waits, the facts first: what a request is about comes there.
-  private func drain(_ i: Int) {
+  /// Each has its own time, so many facts can't hold up a request. The next check goes on from there.
+  /// False when there may be more about the requests than it read.
+  @discardableResult
+  private func drain(_ i: Int) -> Bool {
+    var isWhole = true
     for link in [homes[i].facts, homes[i].requests].compactMap({ $0 }) {
-      let isFacts = link === homes[i].facts
+      let isFacts = link === homes[i].facts, end = DispatchTime.now() + Self.flood
       while true {
         if !link.isReady, link.calls.isEmpty, link.pipe.isOpen {
           // The way in must be open before the first word.
@@ -282,16 +287,18 @@ actor CodexAdapter: AgentNewsAdapter {
           hello(link, without: isFacts ? CodexMessage.unwanted : CodexMessage.unwanted + CodexMessage.wanted)
           if link.calls.isEmpty { break }
         }
-        let messages = link.pipe.read()
-        for bytes in messages { take(i, link, bytes) }
-        // The system holds only 8 KB, so more may be right behind it.
-        guard !messages.isEmpty, link.pipe.isOpen, CodexPipe.wait([link.pipe], 1) else { break }
+        let before = link.pipe.received
+        for bytes in link.pipe.read() { take(i, link, bytes) }
+        // The system holds only 8 KB, so more may be right behind it. Often that's the rest of one long message.
+        guard link.pipe.received != before, link.pipe.isOpen, CodexPipe.wait([link.pipe], link.pipe.isPartway ? 5 : 1) else { break }
+        guard DispatchTime.now() < end else { isWhole = isWhole && isFacts; break }
       }
       guard link.pipe.isOpen, link === homes[i].facts || link === homes[i].requests else {
         if link === homes[i].facts || link === homes[i].requests { fail(i) }
-        return
+        return false
       }
     }
+    return isWhole
   }
 
   /// Joins what works, leaves what rests, and reads what's new.
@@ -521,33 +528,31 @@ actor CodexAdapter: AgentNewsAdapter {
   private func card(_ ask: Ask) -> AgentAsk? {
     guard let row = homes[ask.home].threads[ask.thread], let top = homes[ask.home].threads[root(ask.home, ask.thread)] else { return nil }
     let message = ask.message, method = message.method ?? ""
-    var kind = AgentRequest.Kind.other, body = "", whole = false, folder: String?
+    var kind = AgentRequest.Kind.other, body = "", whole = false, place = AgentPlace.Finding()
     if method.contains("commandExecution"), message.kind ?? "command" == "command", let command = message.command, !command.value.isEmpty {
       kind = .command
       body = Self.plain(command.value)
       whole = !command.cut && message.folder?.cut != true && ClaudeAdapter.isPlain(command.value)
-      if let place = message.folder?.value, place != row.folder {
-        folder = Self.inside(place, row.folder)
-        whole = whole && !place.unicodeScalars.contains(where: \.isHidden) && place.count <= 100
-      }
+      place = AgentPlace.look([message.folder?.value].compactMap { $0 }, runs: true, project: row.folder)
     } else if method.contains("fileChange") {
       kind = .edit
       let changes = message.itemID.flatMap { row.files[$0] } ?? []
       body = changes.map { Self.line($0, row.folder) }.joined(separator: "\n")
       whole = !changes.isEmpty && changes.allSatisfy { !$0.isCut && !$0.path.isEmpty && !$0.path.contains("\n") && $0.to?.contains("\n") != true && ["add", "delete", "update"].contains($0.kind) }
+      if !changes.isEmpty { place = AgentPlace.look(changes.flatMap { [$0.path, $0.to].compactMap { $0 } }, runs: false, project: row.folder) }
     }
     let tool = method.contains("commandExecution") ? "commandExecution" : method.contains("fileChange") ? "fileChange" : method.split(separator: "/").dropFirst().joined(separator: "/")
-    let note = [folder.map { "In \($0)." }, message.reason].compactMap { $0 }.joined(separator: " ")
     var card = AgentAsk(id: ask.id, key: top.key, provider: Self.name, project: showing ? top.project : nil, kind: kind, tool: tool,
-                        body: body.isEmpty ? tool : ClaudeAdapter.visible(body), note: note.isEmpty ? nil : ClaudeInput.line(note), asked: ask.asked, answers: [])
-    guard whole, ClaudeAdapter.isPlain(body), message.others.isEmpty, message.place ?? "local" == "local",
+                        body: body.isEmpty ? tool : ClaudeAdapter.visible(body),
+                        place: place.words, note: AgentAsk.quote(message.reason, by: Self.name), asked: ask.asked, answers: [])
+    guard whole, place.isInside, ClaudeAdapter.isPlain(body), message.others.isEmpty, message.place ?? "local" == "local",
           ask.link === homes[ask.home].requests, homes[ask.home].status == .connected,
           !ask.isCrowded, row.parent == nil, !helperWaits(ask.home, ask.thread) else { return card }
     if reply(ask, .allow) != nil { card.answers.insert(.allow) }
     if reply(ask, .deny) != nil { card.answers.insert(.deny) }
     if let rule = rule(ask) {
       card.answers.insert(.always)
-      card.always = "Commands that start with " + rule.map(Self.quoted).joined(separator: " ") + ", in every project"
+      card.always = "Commands that start with " + rule.map(Self.quoted).joined(separator: " ") + ", in every project that uses this Codex folder, and outside Codex’s sandbox"
     }
     return card
   }
@@ -578,7 +583,7 @@ actor CodexAdapter: AgentNewsAdapter {
   private func send(_ id: UUID, _ answer: AgentRequest.Answer) -> Bool {
     guard let i = asks.first(where: { $0.id == id })?.home else { return false }
     defer { call() }
-    drain(i) // it may have been answered in the terminal a moment ago
+    guard drain(i) else { return false } // it may have been answered in the terminal a moment ago
     // Exactly what the person saw, still open, on the connection it came on.
     guard let ask = asks.first(where: { $0.id == id }), let card = card(ask), card == ask.told, card.answers.contains(answer),
           let decision = reply(ask, answer) else { return false }
@@ -690,10 +695,11 @@ actor CodexAdapter: AgentNewsAdapter {
     return String(path.dropFirst(folder.count + 1))
   }
 
-  /// Codex runs a command as `/bin/zsh -lc '…'`. This is the command inside, or all of it when it has any other shape.
+  /// Codex runs a command as `/bin/zsh -lc '…'`. This is the command inside, or all of it when it has any other shape
+  /// or when that isn't one of the system's own shells: another program can have the same name.
   static func plain(_ command: String) -> String {
-    guard let shell = command.prefixMatch(of: #/(?:/[a-z/]+/)?(?:zsh|bash|sh) -l?c /#) else { return command }
-    var rest = command[shell.range.upperBound...], inner = ""
+    guard let shell = shells.first(where: command.hasPrefix) else { return command }
+    var rest = command.dropFirst(shell.count), inner = ""
     while let first = rest.first {
       rest.removeFirst()
       switch first {
@@ -721,6 +727,9 @@ actor CodexAdapter: AgentNewsAdapter {
     }
     return inner.isEmpty ? command : inner
   }
+
+  /// Not a regular expression: Swift would build it anew for each command, which was most of the cost of busy sessions.
+  private static let shells = ["zsh", "bash", "sh"].flatMap { ["/bin/\($0) -lc ", "/bin/\($0) -c "] }
 
   /// One word of a rule, so that where it ends can be seen.
   private static func quoted(_ word: String) -> String {
