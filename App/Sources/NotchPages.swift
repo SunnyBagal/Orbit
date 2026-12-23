@@ -314,7 +314,7 @@ final class NotchHomePage: NSView, NotchPage {
       let session = shown()
       NotchInk.ring(session, in: NSRect(x: 0, y: 0, width: 63, height: 63))
       NotchInk.text(session?.app ?? "Nothing running", 14, 600, hot ? .study(0x78BDFF) : .white, x: 73, mid: 22, width: rect.width - 73)
-      let note = session.map { $0.percent != nil && $0.finished == nil || $0.state == .attention ? $0.shown : "\($0.shown) · \(hub.clock($0))" }
+      let note = session.map { $0.percent != nil && $0.finished == nil || $0.state == .attention ? $0.shown : [$0.shown, hub.time($0)].filter { !$0.isEmpty }.joined(separator: " · ") }
       NotchInk.text(note ?? "Start a timer in the Library", 12, 400, NotchInk.quiet, x: 73, mid: 44, width: rect.width - 73)
     }) { [weak self] in self?.go?(.tool(.activity)) }
     ring.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: 63)
@@ -510,7 +510,7 @@ final class NotchSessionsPage: NSView, NotchPage {
   private func fingerprint() -> [String] {
     shown.map { s in
       let found = AgentRowText(s, hub: hub)
-      return "\(s.id)/\(s.state)/\(s.signalUnavailable ?? false)/\(found?.title ?? "")/\(found?.source ?? "")/\(found?.open ?? "")/\(hub.word(s) ?? "")/\(hub.sourceTrouble(s.id) ?? "")"
+      return "\(s.id)/\(s.state)/\(s.signalUnavailable ?? false)/\(found?.title ?? "")/\(found?.source ?? "")/\(found?.open ?? "")/\(found?.line ?? "")/\(hub.word(s) ?? "")/\(hub.sourceTrouble(s.id) ?? "")"
     } + groups.map(\.label)
   }
   func refresh() { rebuild() }
@@ -521,7 +521,7 @@ final class NotchSessionsPage: NSView, NotchPage {
   }
   private func spoken(_ s: WatchSession) -> String {
     if let found = AgentRowText(s, hub: hub) {
-      return [found.title, found.source, found.state, hub.clock(s).spokenTime].joined(separator: ", ")
+      return [found.title, found.source, found.state, found.line, found.words.spokenTime(at: Date())].compactMap { $0 }.joined(separator: ", ")
     }
     return [s.agent ?? "", s.app, s.shown, s.percent.map { "\($0)%" } ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
   }
@@ -590,17 +590,17 @@ final class NotchSessionsPage: NSView, NotchPage {
           width -= open.naturalWidth + 10
           addSubview(open)
         }
-        let ink = hub.detected[id]?.state.value.ink ?? NotchInk.quiet
+        let ink = found.words.ink
         let row = NotchHit(spoken(session), paint: { rect, hot in
           if hot { NSColor.white.withAlphaComponent(0.09).setFill(); NSBezierPath(roundedRect: rect, xRadius: 9, yRadius: 9).fill() }
           AgentMark.draw(provider, in: NSRect(x: 0, y: rect.midY - 14.5, width: 29, height: 29))
           let text = rect.width - 39 - 76
           NotchInk.text(found.title, 14, 600, .white, x: 39, mid: 11, width: text)
           hosts.draw(bundle, fallback: .tiles, in: NSRect(x: 39, y: 22, width: 14, height: 14))
-          NotchInk.text(found.source, 12, 400, NotchInk.quiet, x: 57, mid: 29, width: text - 18)
+          NotchInk.text(found.line ?? found.source, 12, 400, NotchInk.quiet, x: 57, mid: 29, width: text - 18)
           NotchInk.text(found.state, 12, 500, ink,
                         x: rect.width - 74, mid: 11, width: 70, align: .right)
-          NotchInk.text(hub.clock(current()), 12, 400, NotchInk.quiet,
+          NotchInk.text(found.words.corner(at: Date()), 12, 400, NotchInk.quiet,
                         x: rect.width - 74, mid: 29, width: 70, align: .right, tabular: true)
         }) { [weak self] in self?.onOpenLibrary?() }
         row.frame = NSRect(x: 25, y: top, width: width, height: rowHeight(session))
@@ -665,7 +665,7 @@ final class NotchSessionsPage: NSView, NotchPage {
         NotchInk.ring(s, in: NSRect(x: 0, y: 0, width: 63, height: 63))
         NotchInk.text(s.agent.map { "\(s.app) · \($0)" } ?? s.app, 14, 600, hot ? .study(0x78BDFF) : .white, x: 73, mid: 22, width: rect.width - 73)
         let trouble = s.state == .attention && s.trouble != nil ? " · Can’t read file" : ""
-        NotchInk.text("\(s.shown) · \(hub.clock(s))\(trouble)", 12, 400, s.state == .attention ? NotchInk.orange : NotchInk.quiet,
+        NotchInk.text([s.shown, hub.time(s)].filter { !$0.isEmpty }.joined(separator: " · ") + trouble, 12, 400, s.state == .attention ? NotchInk.orange : NotchInk.quiet,
                       x: 73, mid: 44, width: rect.width - 73, tabular: true)
       }) { [weak self] in self?.onOpenLibrary?() }
       face.frame = NSRect(x: 25, y: y, width: right - 25, height: 63)
