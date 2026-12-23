@@ -41,6 +41,9 @@ The key is in this Mac’s keychain, and turning the switch off removes it. Orbi
 ## Claude Code, connected
 
 Without this, Orbit sees only that Claude Code runs. **Connect** adds a small helper of Orbit's to the `settings.json` of one Claude Code folder. Orbit shows the exact change first, writes it only after you agree, and keeps the file as it was beside it, as `settings.json.before-orbit`. **Disconnect** takes out Orbit's own lines and nothing else. Your other hooks and your status line stay in place and keep working. Orbit leaves a file alone if it isn't valid JSON or if it changed after you saw the change. A session that is already open may need a restart before all of it counts.
+## Codex, connected
+
+Codex runs one server for each Codex folder (`CODEX_HOME`), and its terminal sessions share it. Once you switch a folder on, Orbit connects to that server and listens. It's off until you do. Orbit changes no setting, file or hook of Codex, and never starts, stops, updates or restarts the server. A session outside the server, such as one started with `--no-daemon`, stays as the scan sees it: Running.
 
 ### What Orbit gets
 
@@ -84,6 +87,35 @@ A session that is already open when you connect its folder takes up the hooks an
 If one of your own hooks answers `ask`, the question reaches Orbit like any other, also in auto mode, and you can answer it in Orbit or in the terminal. Claude Code suggests no rule for it, so there is no Always.
 
 If a `settings.json` already sends telemetry somewhere, Orbit leaves that alone and shows no tokens. It can't see telemetry you set up in your shell, whose logs would then come to Orbit instead.
+| State | The server's own state for each session. Codex unloads a session about a minute after its last window closes, and only then does it show Ended. |
+| Title | The session's name. Without one, the folder's name. Your first message is never used. |
+| Action | The current tool in short words, such as "Run cargo test" or "Edit limiter.rs". Files by name only, without their folder. |
+| Commands | The shell commands Codex itself runs, whole: the newest eight at work and the last three that ended. Failed only when Codex says so. Left out: those you type into Codex, a helper's, one that was refused or interrupted, and one that outlives its turn, because Orbit has left the session by then. |
+| Tokens, context | Codex's count after each request to the model. Input leaves out what came from the cache, which stands apart. |
+| Rate | The last request's output over the time from its start to its last word or tool. Without a sure start there is no rate. |
+| Limits | What Codex itself reports. Orbit asks once for each connection, and Codex asks with its own sign-in. Orbit never sees that. |
+
+Orbit makes two connections. Facts come on the first and wait until the clipboard check that Orbit makes anyway. The second refuses everything except permission requests, so only a request wakes Orbit. It joins a session while that works and leaves when it rests, so Orbit doesn't keep a finished session loaded. When the screen locks or sleeps Orbit hangs up, because the server would otherwise store all that Orbit doesn't read. Tokens used in that time aren't in the day's count.
+
+A connected session and the terminal program the scan finds can be two rows. The server doesn't say which program a session belongs to, and Orbit doesn't guess.
+
+### Permission requests
+
+A request shows with **Deny** and **Allow**, and stays in the terminal too. The first answer counts, and Orbit says **Sent** because Codex doesn't confirm whose it was. Orbit sends only answers that the server offers with that request. For a command, Codex's own no also ends the turn, as in the terminal. **Always** appears only when the server offers a rule. It lets every command that starts with those words run without asking, in every project that uses this Codex folder, and Codex keeps it in `rules/default.rules` there.
+
+Some requests can only be opened, not answered:
+
+- one from a helper agent, or two open at once in one session
+- a question, a form, network access or extra rights
+- a command that is very long or cut, or has hidden or direction-changing characters, and anything Orbit can't show whole
+- anything while the screen is locked
+- a version of Codex whose late answers weren't tested with Orbit. The list ships with the app, today 0.179.0.
+
+A request leaves Orbit when it's answered anywhere, when its turn ends and when the connection closes. Codex numbers its requests from 0 again after a restart, so an answer goes out only on the connection its request came on, never after reconnecting.
+
+### What stays private
+
+Codex sends its replies, the output of commands and the changes in files to whoever has joined a session. Orbit refuses the streams the server lets it refuse, and steps over the rest without decoding it. Titles, commands and file names stay in memory: never in Orbit's saved record, a log, a file or a notification.
 
 ## What Orbit can detect
 
