@@ -73,7 +73,7 @@ Without this, Orbit sees only that Claude Code runs. **Connect** adds a small he
 | State | Claude Code's hooks: a session starts, you send a prompt, a tool starts or ends, a turn ends, a session ends. |
 | Title | The session's own name. Without one, the folder's name. |
 | Action | The current tool in short words, such as "Run npm test" or "Edit PaymentStep.tsx". Files by name only, without their folder. |
-| Commands | The whole shell commands of the main session: those that run, up to 8, and the last 3 that ended, with ok or failed. Long ones are cut and marked. |
+| Commands | The whole shell commands of the main session: those that run, up to 8, and the last 3 that ended, with ok or failed, and how long each ran. The wait for your answer doesn’t count. If you answered in the terminal, a running one has no time. Long ones are cut and marked. |
 | Model, context, limits | Claude Code's hooks and status line. The context is what it holds now, not a total. Limits are only what Claude Code reports. |
 | Tokens and rate | Claude Code's own telemetry, one report per request, sent to Orbit on this Mac. |
 
@@ -120,6 +120,8 @@ Accents, emoji, and names such as `会議メモ.txt`, `отчёт.txt` or `ह�
 
 The words of the card itself are Orbit's. The names of files and folders, rules, and what the agent gives as its reason stand in quotes there, such as *Runs in “src”* or *Claude says: “Builds it”*. Nothing in them can end those quotes: in a name a quote or a line break shows as its number, and then there is no Allow. In a reason, quotes become single ones. A rule with a double quote in it has no Always.
 
+The card and the grown notch name the agent as its row on the Agents page does, with a title in quotes, so you know which of two panes in one folder asks. Privacy mode leaves that out.
+
 **Allow** stands only where you can read everything that comes with a request. The grown notch shows a note of up to two lines whole, under the command. When the command or the note is longer, or Privacy mode covers them, it offers **View** and **Deny**, and **Allow** is on the card. If a note is too long even for the card, the card offers **Deny** and **Open**.
 
 ### When a new version comes
@@ -156,7 +158,7 @@ Herdr's own guide says Codex must run with `--no-daemon`, "or its commands execu
 | State | The server's own state for each session. Codex unloads a session about a minute after its last window closes, and only then does it show Ended. |
 | Title | The session's name. Without one, the folder's name. Your first message is never used. |
 | Action | The current tool in short words, such as "Run cargo test" or "Edit limiter.rs". Files by name only, without their folder. |
-| Commands | The shell commands Codex itself runs, whole: the newest eight at work and the last three that ended. Failed only when Codex says so. Left out: those you type into Codex, a helper's, one that was refused or interrupted, and one that outlives its turn, because Orbit has left the session by then. |
+| Commands | The shell commands Codex itself runs, whole: the newest eight at work and the last three that ended. The time of one you were asked about counts from Orbit’s Allow. Answered elsewhere, it has none. Failed only when Codex says so. Left out: those you type into Codex, a helper's, one that was refused or interrupted, and one that outlives its turn, because Orbit has left the session by then. |
 | Tokens, context | Codex's count after each request to the model. Input leaves out what came from the cache, which stands apart. |
 | Rate | The last request's output over the time from its start to its last word or tool. Without a sure start there is no rate. |
 | Limits | What Codex itself reports. Orbit asks once for each connection, and Codex asks with its own sign-in. Orbit never sees that. |
