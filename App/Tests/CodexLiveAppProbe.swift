@@ -697,6 +697,12 @@ enum CodexLiveAppProbe {
       check(!String(reflecting: desk.last).contains("SECRET") && card.map { !$0.body.isEmpty && !$0.body.unicodeScalars.contains(where: \.isHidden) } == true, "the card shows no more than it may for \(what)")
       desk.close()
     }
+    // Why it only opens is said, also behind what is said about the place.
+    for (i, (cwd, before)) in [(folder, ""), (folder + "/api", "Runs in “api”. ")].enumerated() {
+      let desk = waiting("u\(i)") { $0.version.value = "0.181.0" }, card = asked(desk, "0", params("ls", cwd: cwd))
+      check(card?.place == before + "Orbit hasn’t been tried with Codex “0.181.0” yet, so you can only open this." && card?.answers.isEmpty == true, "an untested version is named: \(card?.place ?? "")")
+      desk.close()
+    }
     // Rules that can't be shown whole, or more than one.
     for (i, offers) in [#"["accept","cancel",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a"]}},{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["b"]}}]"#, #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a\u202E"]}}]"#,
                         #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a\", once. \""]}}]"#, #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a'b"]}}]"#, #"["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["a\nb"]}}]"#,
