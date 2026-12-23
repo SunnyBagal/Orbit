@@ -156,6 +156,9 @@ final class WorkspaceNotch {
     if surface == nil { tick?.cancel() }
     var controls: [StudyButton] = []
     var x: CGFloat = 5
+    // The queue's button shares the width the others had without it.
+    let icons = CGFloat(Self.pages.count { $0 != destination } + (destination == .home ? 2 : 1))
+    let iconStep = 42 * (icons - 1) / icons
     func add(_ name: String, _ glyph: StudyIcon, side: CGFloat = 17, on: Bool = false, look: StudyButton.Look = .rail, _ run: @escaping () -> Void) -> StudyButton {
       let b = StudyButton(on || look == .notchHot ? name : "", glyph: glyph, look: look, palette: .night, run: run)
       b.identifier = NSUserInterfaceItemIdentifier(name)
@@ -168,9 +171,9 @@ final class WorkspaceNotch {
       b.setAccessibilityLabel(name)
       b.setAccessibilityValue(on ? "Selected" : "")
       b.toolTip = name
-      let width = max(41, b.naturalWidth)
-      b.frame = NSRect(x: x, y: 5, width: width, height: 31)
-      x += width + 1
+      let step = b.title.isEmpty ? iconStep : max(41, b.naturalWidth) + 1
+      b.frame = NSRect(x: x.rounded(), y: 5, width: (x + step).rounded() - x.rounded() - 1, height: 31)
+      x += step
       controls.append(b)
       return b
     }
@@ -183,7 +186,7 @@ final class WorkspaceNotch {
           self.navigate?(page, geometry)
         }
         if page == .tool(.agents) {
-          let dot = StudyDot(frame: NSRect(x: b.frame.width - 13, y: 5, width: 6, height: 6))
+          let dot = StudyDot(frame: NSRect(x: b.title.isEmpty ? (b.frame.width / 2 + 7.5).rounded() : b.frame.width - 13, y: 5, width: 6, height: 6))
           dot.fill = NotchInk.orange
           dot.isHidden = true
           b.addSubview(dot)
@@ -195,7 +198,7 @@ final class WorkspaceNotch {
       if destination == .home { _ = add("Edit workspace", .edit, side: 16) { [weak self] in self?.setEditing(true) } }
       _ = add("Collapse", .down, side: 16) { [weak self] in self?.close?() }
     }
-    let width = x - 1 + 5
+    let width = x.rounded() - 1 + 5
     let rect = NSRect(x: floor(geometry.screenFrame.midX - width / 2), y: geometry.panelsRect.minY - 51, width: width, height: 41)
     let bar = rail ?? panel(rect)
     let heading = rail == nil ? nil : railTarget
