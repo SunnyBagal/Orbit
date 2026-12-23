@@ -14,7 +14,9 @@ struct AgentUsageChart: Equatable {
     start = calendar.date(byAdding: .day, value: 1 - Self.days, to: today) ?? today
     for day in usage where day.tokens >= 0 {
       // Counted in another time zone, a day may start on this one's evening before: its noon is still inside it.
-      let place = calendar.dateComponents([.day], from: start, to: calendar.startOfDay(for: day.day.addingTimeInterval(43_200))).day ?? -1
+      var place = calendar.dateComponents([.day], from: start, to: calendar.startOfDay(for: day.day.addingTimeInterval(43_200))).day ?? -1
+      // Further east tomorrow may have begun already: what was counted there belongs to today.
+      if place == Self.days, day.day <= now { place -= 1 }
       guard (0..<Self.days).contains(place) else { continue }
       first = min(first ?? place, place)
       let i = lines.firstIndex { $0.provider == day.provider } ?? lines.count
