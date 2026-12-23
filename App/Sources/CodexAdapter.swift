@@ -93,9 +93,10 @@ actor CodexAdapter: AgentNewsAdapter {
     let number: CodexMessage.ID
     let thread: String
     let message: CodexMessage
+    let bytes: [UInt8] // as it came
     let project: AgentPlace.Folder?
     let asked: Date
-    var isCrowded = false // another request of this session was open at the same time
+    var isCrowded = false // another request of this session was open at the same time, or had its number
     var told: AgentAsk? // what the person sees
   }
 
@@ -335,7 +336,7 @@ actor CodexAdapter: AgentNewsAdapter {
   private func take(_ i: Int, _ link: Link, _ bytes: [UInt8]) {
     guard let message = CodexMessage(bytes) else { return }
     if message.method == nil { return reply(i, link, message) }
-    if let number = message.id { return ask(i, link, number, message) }
+    if let number = message.id { return ask(i, link, number, message, bytes) }
     if message.method == "serverRequest/resolved" {
       guard let number = message.resolved else { return }
       return drop { $0.link === link && $0.number == number }
@@ -511,13 +512,20 @@ actor CodexAdapter: AgentNewsAdapter {
   private static let known = ["item/commandExecution/requestApproval", "item/fileChange/requestApproval", "item/tool/requestUserInput",
                               "item/permissions/requestApproval", "mcpServer/elicitation/request"]
 
-  private func ask(_ i: Int, _ link: Link, _ number: CodexMessage.ID, _ message: CodexMessage) {
+  private func ask(_ i: Int, _ link: Link, _ number: CodexMessage.ID, _ message: CodexMessage, _ bytes: [UInt8]) {
+    var isTaken = false
+    if let old = asks.firstIndex(where: { $0.link === link && $0.number == number }) {
+      guard asks[old].bytes != bytes else { return } // the same one, told again
+      // Two with one number: nobody could say which of them an answer reaches. The old card goes, and the new one only opens.
+      asks.remove(at: old)
+      (fresh, isTaken) = (true, true)
+    }
     // The second connection has them all. Without one, for an untested version, they can only be shown.
     guard link === homes[i].requests || homes[i].requests == nil, let method = message.method, Self.known.contains(method),
-          let thread = message.threadID, link.joined.contains(thread), let row = homes[i].threads[thread],
-          !asks.contains(where: { $0.link === link && $0.number == number }), asks.count < Self.requestLimit else { return }
+          let thread = message.threadID, link.joined.contains(thread), let row = homes[i].threads[thread], asks.count < Self.requestLimit else { return }
     let now = clock(), said = message.started.map { Date(timeIntervalSince1970: Double($0) / 1000) }
-    var ask = Ask(home: i, link: link, number: number, thread: thread, message: message, project: AgentPlace.folder(row.folder), asked: said.map { $0 < now && $0 > now - 7 * 86_400 ? $0 : now } ?? now)
+    var ask = Ask(home: i, link: link, number: number, thread: thread, message: message, bytes: bytes, project: AgentPlace.folder(row.folder),
+                  asked: said.map { $0 < now && $0 > now - 7 * 86_400 ? $0 : now } ?? now, isCrowded: isTaken)
     let root = root(i, thread)
     for other in asks.indices where asks[other].home == i && self.root(i, asks[other].thread) == root { (asks[other].isCrowded, ask.isCrowded) = (true, true) }
     // The files were named on the other connection just before.

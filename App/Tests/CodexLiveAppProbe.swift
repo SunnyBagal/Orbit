@@ -259,7 +259,7 @@ enum CodexLiveAppProbe {
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
     for (name, part) in [("words", words), ("messages", messages), ("connection", wire), ("facts", facts), ("states", states), ("quiet joining", joins), ("commands", commands),
-                         ("cards", cards), ("open only", openOnly), ("links", links), ("guards", guards), ("floods", floods), ("the end of a card", ends), ("calls", calls), ("late and doubled", late), ("restart", restart),
+                         ("cards", cards), ("open only", openOnly), ("links", links), ("guards", guards), ("floods", floods), ("the end of a card", ends), ("calls", calls), ("late and doubled", late), ("a number used twice", reused), ("restart", restart),
                          ("two homes", homes), ("many", many), ("silence", silence), ("workspace", workspace), ("one row each", once), ("the switch", connect)] as [(String, () throws -> Void)] {
       let before = (passed, failures)
       try part()
@@ -927,6 +927,24 @@ enum CodexLiveAppProbe {
     desk.look()
     check(desk.card?.body == "b" && desk.adapter.answer(desk.card!.id, .allow) && said(desk).count == 1, "the new files need a yes of their own")
     desk.close()
+  }
+
+  /// Its number stands for another request while the first is open.
+  static func reused() {
+    let desk = waiting("lr"), first = asked(desk, "0", params("ls"))!
+    let second = asked(desk, "0", params("rm x", item: "d"))
+    check(!desk.adapter.answer(first.id, .allow) && !desk.adapter.answer(first.id, .deny) && said(desk).isEmpty, "nothing is sent for the first")
+    check(desk.last.asks.count == 1 && second?.body == "rm x" && second?.answers == [] && !desk.adapter.answer(second!.id, .allow) && said(desk).isEmpty, "its card goes, and the other one only opens")
+    desk.server.resolve("0", thread: "one"); desk.server.status("one", busy); desk.look()
+    let third = asked(desk, "0", params("ls"))
+    check(third?.answers.contains(.allow) == true && desk.adapter.answer(third!.id, .allow) && said(desk).count == 1, "once that's over the number is free again")
+    desk.close()
+    // It comes just before the click, and what it asks isn't Orbit's at all.
+    let click = waiting("ls"), card = asked(click, "0", params("ls"))!
+    for caller in click.server.callers.value where caller.joined.value.contains("one") { caller.say(#"{"method":"later/request","id":0,"params":{"threadId":"one"}}"#) }
+    usleep(50_000)
+    check(!click.adapter.answer(card.id, .allow) && said(click).isEmpty, "also when it comes a moment before the click")
+    click.close()
   }
 
   static func restart() {
