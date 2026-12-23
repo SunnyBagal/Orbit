@@ -32,17 +32,10 @@ enum AgentNotchAppProbe {
     func titles(_ view: NSView) -> [String] {
       descendants(view).compactMap { $0 as? StudyButton }.filter { !$0.isHiddenOrHasHiddenAncestor }.map(\.title)
     }
-    func rows(_ view: NSView) -> [String] {
-      descendants(view).compactMap { ($0 as? NotchHit)?.accessibilityLabel() }.filter { !$0.hasPrefix("Open ") }
-    }
-    func lines(_ view: NSView) -> [String] {
-      descendants(view).compactMap { ($0 as? NotchDrawing).flatMap { $0.isAccessibilityElement() ? $0.accessibilityLabel() : nil } }
-    }
-    func list(agents: Bool) -> NotchSessionsPage {
-      let page = NotchSessionsPage(agents: agents)
+    func watch() -> NotchSessionsPage {
+      let page = NotchSessionsPage()
       page.onDashboard = {}
-      let width: CGFloat = agents ? 510 : 450
-      page.frame = NSRect(x: 0, y: 0, width: width, height: page.height(for: width))
+      page.frame = NSRect(x: 0, y: 0, width: 450, height: page.height(for: 450))
       page.refresh()
       return page
     }
@@ -60,46 +53,49 @@ enum AgentNotchAppProbe {
 
     // Step 5: the empty pages, with the list on and off.
     precondition(AgentDashboardRest.Chips(hub, now: now) == nil)
-    var empty = lines(list(agents: true))
-    precondition(empty.count == 1 && empty[0].hasPrefix("No agents running. ") && empty[0].contains("in a terminal"))
-    precondition(titles(list(agents: true)).isEmpty)
-    precondition(!empty[0].contains("editor") && dashboard().empty.accessibilityLabel() == "No agents running")
-    precondition(titles(list(agents: false)) == ["Start a timer"])
+    func hint(_ page: AgentDashboard, title: String = "No agents running") -> String {
+      precondition(!page.empty.isHidden && page.sessions.isHidden && page.empty.accessibilityLabel() == title)
+      return page.empty.accessibilityValue() as? String ?? ""
+    }
+    var empty = dashboard()
+    precondition(hint(empty).contains("in a terminal") && !hint(empty).contains("editor") && titles(empty).isEmpty)
+    precondition(titles(watch()) == ["Start a timer"])
     hub.showsRunningAgents = false
-    empty = lines(list(agents: true))
-    precondition(empty.count == 1 && empty[0].contains("Turn on Show running agents automatically"))
+    empty = dashboard()
+    precondition(hint(empty, title: "Running agents are hidden").contains("Turn on Show running agents automatically") && titles(empty).isEmpty)
     hub.showsRunningAgents = true
 
-    // Step 3: the compact page.
+    // Step 3: the page.
     hub.applyDiscovery(AgentSnapshot(sessions: [known, lost], presence: groups), at: now)
     let knownID = hub.automatic.first { $0.value.host != nil }!.key
     let lostID = hub.automatic.first { $0.value.host == nil }!.key
-    precondition(AgentDashboard.compact(hub))
-    let compact = list(agents: true)
-    precondition(rows(compact).count == 2 && rows(compact)[0].hasPrefix("Fixture, Claude · Editor, Running, 00:01:"))
-    precondition(rows(compact)[1].hasPrefix("Codex, Host unknown, Running, 00:01:"))
-    precondition(titles(compact) == ["All sessions", "Open app"] && lines(compact) == grouped)
-    precondition(compact.subviews.allSatisfy { compact.bounds.contains($0.frame) })
-    let ordered = compact.subviews.filter { $0 is NotchDrawing || ($0 as? NotchHit)?.accessibilityLabel()?.hasPrefix("Open ") == false }
-      .sorted { $0.frame.minY < $1.frame.minY }
-    precondition(zip(ordered, ordered.dropFirst()).allSatisfy { $0.frame.maxY < $1.frame.minY })
-    var opened: [UUID] = []
-    compact.onReview = { opened.append($0) }
-    press(descendants(compact).compactMap { $0 as? StudyButton }.first { $0.title == "Open app" }!)
-    precondition(opened == [knownID])
-
     // The Watch page may show the same sessions, never a control over them.
-    precondition(titles(list(agents: false)) == ["Open app"])
+    precondition(titles(watch()) == ["Open app"])
 
-    // The full page.
     let full = dashboard()
     let sessions = full.sessions
-    precondition(sessions.rows.count == 2 && sessions.groups.map { $0.accessibilityLabel() } == grouped)
+    precondition(!sessions.isHidden && sessions.rows.count == 2 && sessions.groups.map { $0.accessibilityLabel() } == grouped)
     precondition(sessions.groups.allSatisfy { $0.accessibilityRole() == .staticText && $0.accessibilityValue() as? String == "" })
-    precondition(sessions.rows[knownID]!.summary.hasPrefix("Fixture, Claude · Editor, Running, 00:01:"))
-    precondition(sessions.rows[lostID]!.summary.hasPrefix("Codex, Host unknown, Running, 00:01:"))
+    // Nobody told since when it works, so there is no time: its process's age says nothing about the work.
+    precondition(sessions.rows[knownID]!.summary == "Fixture, Claude · Editor, Running", sessions.rows[knownID]!.summary)
+    precondition(sessions.rows[lostID]!.summary == "Codex, Host unknown, Running", sessions.rows[lostID]!.summary)
+    // The known one first, then the lost one, then the background ones; nothing overlaps, nothing is wider than its list.
+    let ordered = [sessions.rows[knownID]!, sessions.rows[lostID]!] + sessions.groups
+    precondition(zip(ordered, ordered.dropFirst()).allSatisfy { $0.frame.maxY < $1.frame.minY })
+    precondition(ordered.allSatisfy { !$0.isHidden && $0.frame.width > 0 && $0.superview!.bounds.contains($0.frame) })
+    precondition(full.subviews.allSatisfy { $0.isHidden || full.bounds.contains($0.frame) })
     press(sessions.rows[knownID]!)
     precondition(titles(full) == ["Open app"])
+    // Open works only on a page that stands in a window, as it does in the notch.
+    let panel = OrbitPanel.shellWindow(frame: NSRect(x: -30000, y: -30000, width: full.frame.width, height: full.frame.height))
+    panel.contentView?.addSubview(full)
+    var opened: [UUID] = [], library = 0
+    full.review = { opened.append($0) }
+    full.library = { library += 1 }
+    press(descendants(full).compactMap { $0 as? StudyButton }.first { $0.title == "Open app" && !$0.isHiddenOrHasHiddenAncestor }!)
+    precondition(opened == [knownID] && library == 0, "\(opened.count) \(library)")
+    press(descendants(full).compactMap { $0 as? NotchHit }.first { $0.accessibilityLabel() == "Manage agents in Library" }!)
+    precondition(opened == [knownID] && library == 1)
     press(sessions.rows[lostID]!)
     precondition(titles(full).isEmpty)
 
@@ -111,31 +107,29 @@ enum AgentNotchAppProbe {
     hub.insertManual(timer)
     let both = AgentDashboardRest.Chips(hub, now: now)!
     precondition(both.names == chips.names && both.timer == "00:00")
-    precondition(titles(list(agents: false)).filter { $0 == "Stop" }.count == 1)
+    precondition(titles(watch()).filter { $0 == "Stop" }.count == 1)
     hub.update(activity: true) { $0.sessions.removeAll { $0.id == timer.id } }
 
-    // The folder name leaves both pages with its setting.
+    // The folder name leaves the page with its setting.
     hub.showsAgentProjects = false
-    compact.tick()
     full.tick()
-    precondition(rows(compact)[0].hasPrefix("Claude, Editor, Running, "))
-    precondition(sessions.rows[knownID]!.summary.hasPrefix("Claude, Editor, Running, "))
+    precondition(sessions.rows[knownID]!.summary == "Claude, Editor, Running", sessions.rows[knownID]!.summary)
 
     // An exit is Ended. It never reads as a result, and the badges leave.
     hub.applyDiscovery(AgentSnapshot(presence: groups), at: now)
     precondition(AgentDashboardRest.Chips(hub, now: now) == nil)
-    compact.tick()
     full.tick()
-    precondition(rows(compact).count == 2 && rows(compact).allSatisfy { $0.contains(", Ended, about 00:01:") } && titles(compact) == ["All sessions"])
     precondition(sessions.folder.accessibilityLabel() == "Completed" && !sessions.folder.isHidden)
-    precondition(sessions.rows.values.allSatisfy { $0.summary.contains(", Ended, ") && !$0.summary.contains("Completed") })
+    precondition(sessions.rows.count == 2 && sessions.rows.values.allSatisfy {
+      $0.summary.contains(", Ended, ended ") && $0.summary.hasSuffix(" ago") && !$0.summary.contains("Completed")
+    }, sessions.rows.values.map(\.summary).joined(separator: "\n"))
     precondition(titles(full).isEmpty)
 
     // Background agents alone keep the page, with no session, choice or badge.
     hub.update(activity: true) { $0.sessions.removeAll() }
     let quiet = dashboard()
-    precondition(AgentDashboard.compact(hub) && quiet.empty.isHidden && quiet.sessions.selected == nil && quiet.sessions.inspector.isHidden)
-    precondition(quiet.sessions.groups.count == 2 && lines(list(agents: true)) == grouped)
+    precondition(quiet.empty.isHidden && quiet.sessions.selected == nil && quiet.sessions.inspector.isHidden)
+    precondition(!quiet.sessions.isHidden && quiet.sessions.groups.map { $0.accessibilityLabel() } == grouped && titles(quiet).isEmpty)
     precondition(AgentDashboardRest.Chips(hub, now: now) == nil)
     hub.stopDiscovery()
     quiet.tick()

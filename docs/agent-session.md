@@ -194,7 +194,9 @@ The scan uses this user’s process metadata and local app identities. Some term
 
 Herdr says that an agent asks for permission, but not what it asks. The closed notch then grows for 12 seconds with what is known, and after that the badge counts it. The banner and the card on the Agents page offer **Open pane** and, for permission questions of Claude Code and Codex, **Turn on Allow**, which opens the Connect sheet. Orbit never types an answer into a terminal.
 
-The sheet has one row for each Claude Code folder: the usual `~/.claude`, and every other folder in your home folder whose name starts with `.claude-` or `.claude_` and that holds a `settings.json`. To list them Orbit looks at names only. It reads a folder's `settings.json` after you press **Connect…** on its row, and writes nothing before you have seen the exact change and pressed **Connect**. Orbit can't tell which folder a running agent uses. While none is connected, one line on the Agents page offers this; once closed, it stays away.
+The sheet has one row for each Claude Code folder: the usual `~/.claude`, and every other folder in your home folder whose name starts with `.claude-` or `.claude_` and that holds a `settings.json`. To list them Orbit looks at names only. It reads a folder's `settings.json` after you press **Connect…** on its row, and writes nothing before you have seen the exact change and pressed **Connect**. Orbit can't tell which folder a running agent uses. While none is connected, a line inside each Claude Code session on the Agents page offers this; once closed, it stays away.
+
+While an agent asks, its session has no reply field, because the text would go into the question. **Open pane** and **Turn on Allow** stand there instead.
 
 ## Manual watches
 

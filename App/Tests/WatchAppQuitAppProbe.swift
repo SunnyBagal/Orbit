@@ -75,8 +75,8 @@ enum WatchAppQuitAppProbe {
     let watch = SessionsPage(frame: agents.frame)
     watch.show(agents: false)
     watch.layoutSubtreeIfNeeded()
-    func notchPage(agents: Bool) -> NotchSessionsPage {
-      let page = NotchSessionsPage(agents: agents)
+    func notchPage() -> NotchSessionsPage {
+      let page = NotchSessionsPage()
       page.frame = NSRect(x: 0, y: 0, width: 510, height: 240)
       page.onReview = { hub.returnToSource($0) }
       page.refresh()
@@ -122,7 +122,7 @@ enum WatchAppQuitAppProbe {
       check(opened == [place], "Review opens the app again")
     }
     opened = []
-    button("Review", in: notchPage(agents: false))?.performClick(nil)
+    button("Review", in: notchPage())?.performClick(nil)
     check(opened == [place], "notch: Review opens the app again")
     check(composer().open.isEnabled, "notch dashboard: Open app is available")
 
@@ -130,9 +130,9 @@ enum WatchAppQuitAppProbe {
     opened = []
     agents.refresh()
     check(button(review, in: agents)?.isEnabled == false, "Review is unavailable without the app")
-    let small = button("Review", in: notchPage(agents: false))
+    let small = button("Review", in: notchPage())
     check(small?.isEnabled == false && small?.toolTip == reason, "notch: Review is unavailable, with the reason")
-    let list = notchPage(agents: true)
+    let list = notchPage()
     var library = 0
     list.onOpenLibrary = { library += 1 }
     descendants(list).compactMap { $0 as? NotchHit }.first { $0.accessibilityLabel()?.contains("Needs review") == true }?.performClick(nil)

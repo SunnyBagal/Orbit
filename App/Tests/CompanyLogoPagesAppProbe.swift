@@ -93,12 +93,10 @@ enum CompanyLogoPagesAppProbe {
         page.stop()
       }
     }
-    for agents in [true, false] {
-      let page = NotchSessionsPage(agents: agents), width: CGFloat = agents ? 510 : 450
-      page.frame = NSRect(x: 0, y: 0, width: width, height: page.height(for: width))
-      page.refresh()
-      try add("notch-\(agents ? "agents" : "watch")", page, page.frame.size, ground: .black)
-    }
+    let watch = NotchSessionsPage()
+    watch.frame = NSRect(x: 0, y: 0, width: 450, height: watch.height(for: 450))
+    watch.refresh()
+    try add("notch-watch", watch, watch.frame.size, ground: .black)
     let dashboard = AgentDashboard(hub: hub)
     dashboard.frame = NSRect(x: 0, y: 0, width: 696, height: dashboard.height(for: 696))
     dashboard.refresh()
