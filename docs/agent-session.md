@@ -43,7 +43,9 @@ The key is in this Mac’s keychain, and turning the switch off removes it. Orbi
 Without this, Orbit sees only that Claude Code runs. **Connect** adds a small helper of Orbit's to the `settings.json` of one Claude Code folder. Orbit shows the exact change first, writes it only after you agree, and keeps the file as it was beside it, as `settings.json.before-orbit`. **Disconnect** takes out Orbit's own lines and nothing else. Your other hooks and your status line stay in place and keep working. Orbit leaves a file alone if it isn't valid JSON or if it changed after you saw the change. A session that is already open may need a restart before all of it counts.
 ## Codex, connected
 
-Codex runs one server for each Codex folder (`CODEX_HOME`), and its terminal sessions share it. Once you switch a folder on, Orbit connects to that server and listens. It's off until you do. Orbit changes no setting, file or hook of Codex, and never starts, stops, updates or restarts the server. A session outside the server, such as one started with `--no-daemon`, stays as the scan sees it: Running.
+Codex runs one server for each Codex folder (`CODEX_HOME`), and its terminal sessions share it. Once you switch a folder on, Orbit connects to that server and listens. It's off until you do. Orbit changes no setting, file or hook of Codex, and never starts, stops, updates or restarts the server. A session started with `--no-daemon` is outside the server: Orbit then knows only what the scan or a host such as Herdr says, and can't answer for it. To answer a session from Orbit, start it without `--no-daemon`.
+
+Herdr's own guide says Codex must run with `--no-daemon`, "or its commands execute outside hc" (0.1.23). Without it, the server runs the commands and not the terminal in Herdr. So they aren't part of that Herdr terminal. Orbit changes neither setting.
 
 ### What Orbit gets
 
@@ -97,7 +99,9 @@ If a `settings.json` already sends telemetry somewhere, Orbit leaves that alone 
 
 Orbit makes two connections. Facts come on the first and wait until the clipboard check that Orbit makes anyway. The second refuses everything except permission requests, so only a request wakes Orbit. It joins a session while that works and leaves when it rests, so Orbit doesn't keep a finished session loaded. When the screen locks or sleeps Orbit hangs up, because the server would otherwise store all that Orbit doesn't read. Tokens used in that time aren't in the day's count.
 
-A connected session and the terminal program the scan finds can be two rows. The server doesn't say which program a session belongs to, and Orbit doesn't guess.
+Each connected session shows once. At the scan, the kernel says which Codex terminals hold a connection to a server Orbit is connected to, and that server lists their sessions itself, so the scan's own rows for them are left out. If the server lists fewer sessions than it has terminals, they stay, because one could be missing.
+
+Neither side says which terminal shows which session. Orbit joins the two only when nothing else could be meant: the server has as many sessions as terminals, one terminal and one session are in the same folder, and two scans in a row say so. Then the session's row can also open that terminal, or its pane in Herdr. Otherwise a row that Herdr reports shows beside the session's own, and a session's row can't open anything. Without folder names Orbit reads no folder and joins none.
 
 ### Permission requests
 
