@@ -11,6 +11,7 @@ enum AgentRestCostAppProbe {
     init(_ waiting: [AgentReport]) { self.waiting = waiting }
     func snapshot() async -> [AgentReport]? { nil }
     func changes() async -> [AgentReport] { defer { waiting = [] }; return waiting }
+    func close() async {}
   }
 
   private static func usage() -> (wakes: UInt64, cpu: Double) {
