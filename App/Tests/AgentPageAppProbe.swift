@@ -510,7 +510,27 @@ enum AgentPageAppProbe {
     check(list.card.isHidden && list.sessions.selected == id(asks, "Review") && list.tabs.tabs[1].asks, "a question for its pane leaves the list in sight")
     try save(list, "question-unconnected", scale: 2.592)
     asks.stopDiscovery()
-    _ = (live, still, last)
+
+    // A connected agent's request comes by itself, so nothing offers to connect it, not even in the moment before.
+    let (known, _, soon) = world([thirteen[1], thirteen[0]]), asker = id(known, "Paste queue"), notch = AgentRequestBanner(hub: known)
+    check(known.desk.hints(known).first?.hint.connects == true, "as long as it isn't connected, it is offered")
+    if let asker, let s = known.data.sessions.first(where: { $0.id == asker }) {
+      known.agents.record(s, AgentDetails(project: s.folder, model: "Opus 5.6"), at: Date())
+      let early = page(known)
+      early.sessions.rows[asker]?.pick?()
+      early.layoutSubtreeIfNeeded()
+      check(known.desk.hints(known).isEmpty && early.card.isHidden, "a connected agent that asks, before its request is here: no card", known.desk.hints(known).map(\.hint))
+      check(!notch.update([g], animated: false), "and the notch doesn't grow yet")
+      check(early.sessions.selected == asker && early.sessions.composer?.turnOn.isHidden == true && early.offer.isHidden, "no Turn on Allow at the foot of its row either")
+      soon.requests = [AgentRequest(id: UUID(), session: asker, provider: "Claude", project: s.folder, kind: .command, tool: "Bash", body: "npm run build", asked: Date(), answers: [.deny, .allow])]
+      early.tick()
+      early.layoutSubtreeIfNeeded()
+      check(!early.card.isHidden && early.card.buttons?.allow.isHidden == false && early.card.buttons?.connect.isHidden == true, "then Allow, and nothing to turn on")
+      check(notch.update([g], animated: false) && notch.faces.first?.buttons?.connect.isHidden == true, "in the notch too")
+      notch.hide()
+    } else { check(false, "the pane that asks") }
+    known.stopDiscovery()
+    _ = (live, still, last, soon)
   }
 
   /// The Watch list: three rows with their own titles, and a way to the others.
