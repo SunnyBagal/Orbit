@@ -177,7 +177,7 @@ enum HerdrReplyAppProbe {
     check("sent once", got == .sent && sent.count == 1)
     check("to that pane, only while idle", sent.first?["terminal"] as? String == "t2" && sent.first?["if"] as? String == "idle")
     check("never forced, no other field", Set(sent.first?.keys.map { $0 } ?? []) == ["terminal", "text", "if"])
-    check("the text arrives whole, its line break as text", sent.first?["text"] as? String == "first line\nsecond \"line\" 👩‍💻")
+    check("the text arrives whole, its line break as text", sent.first?["text"] as? String == "first line\nsecond \"line\" 👩‍💻 ")
     check("a fresh look comes just before it", w.core.methods.value.suffix(3) == ["hello", "terminal.get", "terminal.send"])
     await until { w.core.hungUp.value == 1 }
     check("and Orbit hangs up after it", w.core.hungUp.value == 1)
@@ -363,10 +363,12 @@ enum HerdrReplyAppProbe {
       ("4,000 of four bytes each, more than a socket holds", String(repeating: "😀", count: 4000), nil),
       ("Windows line breaks", "a\r\nb", "a\nb"), ("joined emoji and Hebrew", "👩‍💻 שלום", nil),
       ("words that look like a request", #"","if":null,"force":true,"x":""#, nil),
+      // Without a space behind it Claude Code would open a menu there, and the Return would pick from that.
+      ("an emoji shortcut", "status :bug", nil), ("one on a line of its own", "see:\n:bu", nil), ("a file's name", "look at @ma", nil),
     ]
     for (name, text, expected) in good {
       let got = await w.reply(text), sent = w.core.sends.value.last
-      check("sent text: " + name, got == .sent && (sent?["text"] as? String) == (expected ?? text) && sent?.count == 3)
+      check("sent text: " + name, got == .sent && (sent?["text"] as? String) == (expected ?? text) + " " && sent?.count == 3)
     }
   }
 

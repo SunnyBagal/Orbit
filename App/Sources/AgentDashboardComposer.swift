@@ -245,9 +245,9 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     case .unknown: ("It may have gone in. Look in its pane.", "Orbit doesn’t know whether the text went in. Look in the session’s pane before you send it again.")
     case .refused(let why):
       switch why {
-      case .text: ("Not sent: this text can’t go in", "Not sent. A reply is plain text of up to 4,000 characters.")
+      case .text: ("Not sent: this text can’t go in", "Not sent. Write plain text of up to 4,000 characters, without a backslash at the end. If it looks right, type its start again: a sign that can’t be seen may stand there.")
       case .agent: ("Only Claude Code can have a reply", "Not sent. For now only Claude Code sessions can have a reply from Orbit.")
-      case .command: ("Not sent: it starts with / or !", "Not sent. Claude Code would run a text that starts with / or ! instead of reading it.")
+      case .command: ("Not sent: Claude Code would run it", "Not sent. Claude Code runs a text that starts with / or !, and exit, quit, :q or :wq alone closes the session. Put a word in front, and it reads it.")
       case .busy: ("Not sent: another one is on its way", "Not sent. Another reply is still on its way.")
       case .gone: ("Not sent: that session is gone", "Not sent. That session isn’t there any more.")
       case .asks: ("Not sent: it asks you something", "Not sent. The session asks something. Answer that first.")
