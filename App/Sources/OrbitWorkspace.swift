@@ -542,6 +542,12 @@ final class OrbitWorkspace {
   /// Since when the turn that a reply would answer is over. Nil when there is no way to reply.
   func replyTurn(_ id: UUID) -> Date? { replier(id)?.0.state.at }
 
+  /// It works now, and can have a reply once its turn is over.
+  func repliesLater(_ id: UUID) -> Bool {
+    guard let found = detected[id] ?? linked[id], found.ended == nil, found.state.value == .working, found.process != nil else { return false }
+    return AgentReply.refusal("a", for: found) == nil && found.said != nil && round?.adapters.contains { $0 is any AgentReplying } == true
+  }
+
   /// Sends one text for one press, to the turn the person saw.
   func reply(_ id: UUID, _ text: String, turn: Date) async -> AgentReply {
     guard let (session, adapter) = replier(id) else { return .refused(.notYourTurn) }

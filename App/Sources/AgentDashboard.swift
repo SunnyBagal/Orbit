@@ -21,11 +21,12 @@ final class AgentDashboard: NSView, NotchPage {
   private let updated = Study.label("", 11, 450, .study(0xA0A0A8), tabular: true)
   private(set) var tools: [NSButton] = []
   private(set) var eye: NotchHit?
-  private let content = NSView()
+  private let content = StudyBox()
   let empty = AgentUsageCanvas()
   let pages: AgentPages
   let card: AgentRequestCard
-  let sheet = AgentConnectSheet(), offer = AgentConnectOffer()
+  let sheet = AgentConnectSheet()
+  var offer: AgentConnectOffer { sessions.offer }
   /// The request the person put aside to see their sessions.
   private var aside: UUID?
   let sessions: AgentDashboardSessions
@@ -84,11 +85,12 @@ final class AgentDashboard: NSView, NotchPage {
     addSubview(content)
     content.addSubview(sessions)
     content.addSubview(empty)
-    for view in [card, sheet, offer] as [NSView] { content.addSubview(view) }
+    for view in [card, sheet] as [NSView] { content.addSubview(view) }
     card.open = { [weak self] in self?.review?($0) }
     card.connect = { [weak self] in self?.connect($0) }
     sheet.done = { [weak self] in self?.tick() }
     offer.connect = { [weak self] in self?.connect() }
+    sessions.connect = { [weak self] in self?.connect($0) }
     offer.close = { [weak self] in AgentConnectSheet.closeSuggestion(); self?.tick() }
   }
   required init?(coder: NSCoder) { nil }
@@ -125,12 +127,14 @@ final class AgentDashboard: NSView, NotchPage {
   /// The person asked for the card, so a draft no longer holds it back.
   private var wanted = false
 
-  /// The request to show. One with a draft in the reply field under it waits behind the tab's dot.
+  /// The request to show. One with a draft in the reply field under it waits behind the tab's dot. So does a question that
+  /// only its own pane can answer: its row says all that is known, and the others stay in sight.
   private func showCard() {
     let item = hub.desk.item(hub)
     if item?.request.id != card.item?.request.id, item?.request.id != aside { aside = nil }
     let drafting = card.isHidden && !wanted && sessions.composer?.field.stringValue.isEmpty == false
     let shows = tabs.selected == 1 && item != nil && item?.request.id != aside && !drafting
+      && (item?.hint?.connects != false || wanted)
     if item == nil { wanted = false }
     card.show(shows && sheet.isHidden ? item : nil)
     tabs.tabs[1].asks = item?.phase == .asks && !shows
@@ -156,9 +160,6 @@ final class AgentDashboard: NSView, NotchPage {
     if live == nil { tabs.selected = 1 }
     if !sheet.isHidden, tabs.selected != 1 { sheet.hide() }
     showCard()
-    let suggests = tabs.selected == 1 && card.isHidden && sheet.isHidden && AgentConnectSheet.suggests
-      && hub.detected.values.contains { $0.provider == "Claude" && $0.ended == nil }
-    if offer.isHidden == suggests { offer.isHidden = !suggests; needsLayout = true }
     pages.isHidden = tabs.selected == 1
     pages.show(tabs.selected)
     guard pages.isHidden else {
@@ -196,9 +197,6 @@ final class AgentDashboard: NSView, NotchPage {
     tabs.frame = NSRect(x: pad, y: mid - AgentTabs.height / 2, width: min(room, tabs.naturalWidth), height: AgentTabs.height)
     Study.place(updated, x: tabs.frame.maxX + 8, midY: mid, width: right - 8 - tabs.frame.maxX - 8)
     content.frame = NSRect(x: pad, y: 68, width: width, height: max(0, bounds.height - 95))
-    for view in [empty, pages, card, sheet] as [NSView] { view.frame = content.bounds }
-    let top: CGFloat = offer.isHidden ? 0 : 40
-    offer.frame = NSRect(x: 0, y: 0, width: width, height: 32)
-    sessions.frame = NSRect(x: 0, y: top, width: width, height: max(0, content.bounds.height - top))
+    for view in [empty, pages, card, sheet, sessions] as [NSView] { view.frame = content.bounds }
   }
 }
