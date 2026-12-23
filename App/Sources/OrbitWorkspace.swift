@@ -327,12 +327,13 @@ final class OrbitWorkspace {
   /// Asks every adapter, or only the one that has just said it has news.
   func ask(only source: AgentSource? = nil) {
     guard let round, !discoveryPaused() else { return }
+    let open = pageOpen?() ?? false
     for adapter in round.adapters where (source == nil || adapter.source == source) && round.begin(adapter.source) {
       Task.detached(priority: .utility) { [weak self] in
         let reports = await adapter.changes()
         // Most answers are empty, and those never wake the main thread.
         if !reports.isEmpty { await self?.received(reports, in: round) }
-        if let adapter = adapter as? any AgentNewsAdapter, let news = await adapter.news() { await self?.learned(news, from: adapter, in: round) }
+        if let adapter = adapter as? any AgentNewsAdapter, let news = await adapter.news(commands: open) { await self?.learned(news, from: adapter, in: round) }
         round.end(adapter.source)
       }
     }
@@ -352,6 +353,7 @@ final class OrbitWorkspace {
     guard asked === round else { return }
     var changed = false
     for (id, row) in detected {
+      if let key = row.key, row.ended == nil, news.details[key] != nil, agents.record(id, news.commands[key] ?? []) { changed = true }
       var details = row.key.flatMap { news.details[$0] }
       if row.ended != nil { // it keeps its name and numbers, but does nothing any more
         details = agents.details[id]
@@ -483,8 +485,15 @@ final class OrbitWorkspace {
     return found.word
   }
 
+  /// The agent a row stands for: its own, or the one a watch's status file names.
+  func agent(_ id: UUID) -> AgentSession? { detected[id] ?? linked[id] }
+
   /// Elapsed time, with "~" when it rests on an end that nobody saw.
   func clock(_ s: WatchSession, at now: Date = Date()) -> String { about(s) + WatchSession.clock(s.elapsed(at: now)) }
+  /// What a row's corner says: a watch's own clock, or how long an agent's turn or state has lasted. Never a process's age.
+  func time(_ s: WatchSession, at now: Date = Date()) -> String {
+    detected[s.id] == nil ? clock(s, at: now) : AgentWords(s.id, hub: self)?.corner(at: now) ?? ""
+  }
   func about(_ s: WatchSession) -> String { detected[s.id]?.ended?.estimated == true ? "~" : "" }
 
   /// The button that shows a session where it runs, or nil when Orbit can't.
