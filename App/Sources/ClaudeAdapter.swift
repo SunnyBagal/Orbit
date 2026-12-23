@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import Security
 
 /// Claude Code's own word on its sessions, from the hooks the person connected (ClaudeConnect).
 /// Notes wait in a socket that Orbit empties on the clipboard check it makes anyway. Only a request wakes it.
@@ -475,21 +476,9 @@ actor ClaudeAdapter: AgentNewsAdapter {
     return ask
   }
 
-  /// The whole of it can be read at a glance: nothing hidden, not too long, no gap that pushes a part out of sight.
-  static func isPlain(_ text: String) -> Bool {
-    guard !text.isEmpty, text.utf8.count <= 4000, !text.unicodeScalars.contains(where: \.isHidden) else { return false }
-    let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
-    return lines.count <= 60 && !text.contains("\n\n\n") && !text.contains(String(repeating: " ", count: 40)) && !text.contains("\t\t\t\t\t\t\t\t")
-  }
-
-  /// Hidden characters by their number, so the box shows that they are there.
-  static func visible(_ text: String) -> String {
-    var shown = ""
-    for scalar in text.unicodeScalars {
-      if scalar.isHidden { shown += "⟨U+" + String(scalar.value, radix: 16, uppercase: true) + "⟩" } else { shown.unicodeScalars.append(scalar) }
-    }
-    return shown
-  }
+  /// The whole of it can be read at a glance, as it is.
+  static func isPlain(_ text: String) -> Bool { AgentText(text).isPlain }
+  static func visible(_ text: String) -> String { AgentText(text).shown }
 
   /// "claude-opus-5-5" is "Opus 5.5". Anything of another shape stays as it is.
   static func modelName(_ id: String) -> String {
@@ -505,13 +494,19 @@ actor ClaudeAdapter: AgentNewsAdapter {
   /// Session IDs are unique on their own, so the folder isn't part of it.
   static func key(_ session: String) -> NativeKey { NativeKey(provider: name, digest: SHA256.hash(data: Data((name + "\n" + session).utf8)).map { String(format: "%02x", $0) }.joined()) }
 
-  /// From where the program is installed: …/claude/versions/2.1.355. Nil for any other kind of install.
-  @Sendable static func version(_ pid: pid_t) -> String? {
-    var room = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
-    guard proc_pidpath(pid, &room, UInt32(room.count)) > 0 else { return nil }
-    let parts = String(decoding: room.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self).split(separator: "/")
-    guard parts.count >= 3, parts[parts.count - 3] == "claude", parts[parts.count - 2] == "versions" else { return nil }
-    return String(parts.last!)
+  /// The version of the running program, from the part its maker signed. The name of its folder proves nothing.
+  /// Nil for any other program, and for Claude Code from npm, which runs in Node.
+  @Sendable static func version(_ pid: pid_t) -> String? { version(pid, by: ChatChannel.requirement("com.anthropic.claude-code", team: "Q6L2SF6YDW")) }
+
+  static func version(_ pid: pid_t, by rule: String) -> String? {
+    var file: SecStaticCode?, found: CFDictionary?
+    // The second check covers the Info.plist that has the number, and leaves out the 80 MB of code that the first one saw run.
+    guard let code = ChatChannel.program(pid), ChatChannel.matches(code, rule),
+          SecCodeCopyStaticCode(code, [], &file) == errSecSuccess, let file,
+          SecStaticCodeCheckValidity(file, SecCSFlags(rawValue: kSecCSDoNotValidateExecutable | kSecCSDoNotValidateResources), nil) == errSecSuccess,
+          SecCodeCopySigningInformation(file, SecCSFlags(rawValue: kSecCSSigningInformation), &found) == errSecSuccess,
+          let info = (found as? [String: Any])?[kSecCodeInfoPList as String] as? [String: Any] else { return nil }
+    return info["CFBundleShortVersionString"] as? String
   }
 }
 

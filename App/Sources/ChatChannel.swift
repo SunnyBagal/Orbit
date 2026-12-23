@@ -93,12 +93,16 @@ enum ChatChannel {
 
   /// The browser that started this process, if it is one we know and it's still there.
   static func parent() -> ChatBrowser? {
-    var id = getppid()
-    guard id > 1, let number = CFNumberCreate(nil, .sInt32Type, &id),
-          let code = program(kSecGuestAttributePid, number),
+    let id = getppid()
+    guard id > 1, let code = program(id),
           let browser = ChatBrowser.allCases.first(where: { matches(code, $0.requirement) }),
           getppid() == id else { return nil }
     return browser
+  }
+
+  static func program(_ id: pid_t) -> SecCode? {
+    var id = id
+    return CFNumberCreate(nil, .sInt32Type, &id).flatMap { program(kSecGuestAttributePid, $0) }
   }
 
   static func matches(_ code: SecCode, _ text: String) -> Bool {
