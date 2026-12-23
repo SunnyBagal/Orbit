@@ -159,7 +159,7 @@ Orbit makes two connections. Facts come on the first and wait until the clipboar
 
 Each connected session shows once. At the scan, the kernel says which Codex terminals hold a connection to a server Orbit is connected to, and that server lists their sessions itself, so the scan's own rows for them are left out. If the server lists fewer sessions than it has terminals, they stay, because one could be missing.
 
-Neither side says which terminal shows which session. Folders don't prove it, because `codex -C` works in another one than its terminal's. Orbit joins the two only when nothing else is left: the server has one session and one terminal, both in the same folder, and the session has rested for two minutes with that terminal there. Codex would have let go of a session without a window by then. A session that was there when any terminal of that server closed is never joined. Then the session's row can also open that terminal, or its pane in Herdr. Otherwise a row that Herdr reports shows beside the session's own, and a session's row can't open anything. Without folder names Orbit reads no folder and joins none.
+Neither side says which terminal shows which session, and nothing around it proves it. `codex -C` works in another folder than its terminal's, a program that is no terminal can hold a session, and a terminal can stand at a menu without one. So a session's row never opens a terminal or a pane, and a row that Herdr reports shows beside the session's own.
 
 ### Permission requests
 

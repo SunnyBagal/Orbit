@@ -1061,7 +1061,7 @@ enum CodexLiveAppProbe {
     }
     func poll(_ hub: OrbitWorkspace) { hub.pollDiscovery(idle: false); settle(0.15) }
     func scan(_ hub: OrbitWorkspace, _ sessions: [AgentSnapshot.Session]) {
-      CodexClients.shared.look(at: sessions, folders: true)
+      CodexClients.shared.look(at: sessions)
       hub.applyDiscovery(AgentSnapshot(sessions: sessions), at: Date())
     }
     func rows(_ hub: OrbitWorkspace) -> [String] {
@@ -1095,20 +1095,20 @@ enum CodexLiveAppProbe {
     for _ in 0..<3 { scan(both, [here]) }
     check(rows(both) == ["here", "session "], "the same folder proves nothing, so both show: \(rows(both))")
     check(both.detected.filter { $0.value.process == nil && $0.value.ended == nil }.allSatisfy { both.openTitle($0.key) != "Open pane" }, "and the session has no Open pane")
-    CodexClients.shared.skip(CodexClients.proof - 5); scan(both, [here])
-    check(rows(both) == ["here", "session "], "not yet either: \(rows(both))")
-    CodexClients.shared.skip(10); scan(both, [here])
-    let row = both.detected.first { $0.value.ended == nil }
-    check(rows(both) == ["session here"] && row.map { both.openTitle($0.key) } == "Open pane" && row?.value.key == CodexAdapter.key("one", in: second.home), "one that rests this long without going has a window, and there is only one: \(rows(both))")
+    // Such as a program that is no terminal and holds the session, while the terminal stands at a menu.
+    for ahead in [115.0, 10, 4000, 90_000] {
+      CodexClients.shared.skip(ahead); scan(both, [here])
+      check(rows(both) == ["here", "session "] && both.detected.filter { $0.value.key != nil && $0.value.ended == nil }.allSatisfy { $0.value.process == nil && both.openTitle($0.key) != "Open pane" }, "nor does any time that passes: \(rows(both))")
+    }
     let next = rests("two")
     second.threads.edit { $0["two"] = next }
     second.tell("thread/started", #"{"thread":\#(next)}"#)
     poll(both)
-    check(rows(both) == ["here", "session ", "session "], "a second session parts them at once, before the next scan: \(rows(both))")
+    check(rows(both) == ["here", "session ", "session "], "a second session has its own row: \(rows(both))")
     second.threads.edit { $0["one"] = nil }
     second.tell("thread/closed", #"{"threadId":"one"}"#)
     poll(both); scan(both, [here]); scan(both, [here])
-    check(rows(both) == ["here", "session "], "another session than before has to prove itself: \(rows(both))")
+    check(rows(both) == ["here", "session "], "when the first one goes, the other still opens nothing: \(rows(both))")
     both.stopDiscovery(); settle()
     second.stop()
 
@@ -1120,45 +1120,35 @@ enum CodexLiveAppProbe {
     let session = AgentSession(id: UUID(), provider: "Codex", key: key, reporter: .codex, state: now, started: start)
     let herdr = AgentSession(id: UUID(), provider: "Codex", process: here.id, reporter: .herdr, state: now, started: start)
     let bare = AgentSession(id: UUID(), provider: "Codex", process: here.id, state: now, started: start)
-    func after(_ rows: [AgentSession], folders: Bool = true, _ act: (CodexClients, (Double, [CodexClients.Listed], [AgentSnapshot.Session]) -> Void) -> Void) -> [UUID] {
+    func after(_ rows: [AgentSession], _ act: (CodexClients, (Double, [NativeKey], [AgentSnapshot.Session]) -> Void) -> Void) -> [AgentSession] {
       let clients = CodexClients(server: { $0.birth <= 2 ? $1.first : CodexClients.server(of: $0, among: $1) }) // two of them are made up
       act(clients) { ahead, listed, terminals in
         clients.skip(ahead)
         clients.list([path: listed], for: ObjectIdentifier(clients))
-        clients.look(at: terminals, folders: folders)
+        clients.look(at: terminals)
       }
-      return clients.once(rows).map(\.id)
+      return clients.once(rows)
     }
-    func kept(_ listed: [CodexClients.Listed], _ rows: [AgentSession], folders: Bool = true) -> [UUID] {
-      after(rows, folders: folders) { _, step in step(0, listed, [here]); step(130, listed, [here]) }
+    func kept(_ listed: [NativeKey], _ rows: [AgentSession]) -> [UUID] {
+      after(rows) { _, step in step(0, listed, [here]); step(130, listed, [here]); step(90_000, listed, [here]) }.map(\.id)
     }
-    let own = CodexClients.Listed(key: key, folder: place, rests: true), away = CodexClients.Listed(key: key, folder: "/elsewhere", rests: true), works = CodexClients.Listed(key: key, folder: place)
-    let one = [session.id], all = [herdr.id, session.id], pairs = [herdr, session]
-    check(kept([own], pairs) == one, "one pane, one session, one folder, at rest for two minutes: one row")
-    check(kept([away], pairs) == all, "a session in another folder, as with codex -C: both")
-    check(kept([own, .init(key: desk.key("two"), folder: "/elsewhere", rests: true)], pairs) == all, "more sessions than terminals: both")
-    check(kept([own], pairs, folders: false) == all, "with folder names off no folder is read: both")
-    check(kept([works], pairs) == all, "one that works may have lost its terminal: both")
-    check(after(pairs) { _, step in step(0, [own], [here]); step(60, [works], [here]); step(1, [own], [here]); step(70, [own], [here]) } == all, "the two minutes are in one piece")
-    check(after(pairs) { _, step in step(0, [own], []); step(130, [own], [here]) } == all, "and with the terminal there all the time")
-    check(after(pairs) { _, step in step(0, [own], [here]); step(130, [own], [here]); step(1, [works], [here]) } == one, "once proven it stays when it works")
-    check(after(pairs) { _, step in step(0, [own], [here]); step(130, [own], [here]); step(1, [own], []); step(1, [own], [here]) } == all, "but not when the terminal was gone")
-    // A closed terminal's session beside a terminal that shows none yet. However long Codex keeps it.
     let gone = AgentSnapshot.Session(id: AgentProcess.ID(pid: getpid(), birth: 1), agent: "Codex", host: nil)
-    check(after(pairs) { _, step in step(0, [own], [here, gone]); step(1, [own], [here]); step(130, [own], [here]); step(4000, [own], [here]) } == all, "a session that a closed terminal may have left: both")
-    check(after([bare, session]) { _, step in step(0, [own], [here, gone]); step(1, [own], [here]) }  == [bare.id, session.id], "and the row that only the scan knows stays too")
-    check(kept([own], [bare, session], folders: false) == one, "a row that only the scan knows goes all the same")
+    let alone = after([herdr, session]) { _, step in step(0, [key], [here]); step(130, [key], [here]); step(90_000, [key], [here]) }
+    check(alone.map(\.id) == [herdr.id, session.id] && alone[1].process == nil && alone[1].terminal == nil && alone[1].reporter == .codex, "one pane and one session, for however long: both rows, and the session's has no terminal")
+    check(kept([key], [bare, session]) == [session.id], "a row that only the scan knows goes")
+    check(after([bare, session]) { _, step in step(0, [key], [here, gone]); step(1, [key], [here]) }.map(\.id) == [bare.id, session.id], "not while the session may be one that a closed terminal left")
+    check(after([bare, session]) { _, step in step(0, [key], [here, gone]); step(1, [key], [here]); step(130, [key], [here]) }.map(\.id) == [session.id], "after that it goes")
     let twin = AgentSession(id: UUID(), provider: "Codex", process: here.id, state: now, started: start)
-    check(kept([away], [bare, twin]) == [bare.id, twin.id], "two terminals and one session on the list: both terminals stay")
+    check(kept([key], [bare, twin]) == [bare.id, twin.id], "two terminals and one session on the list: both terminals stay")
     var ended = bare
     ended.ended = Fact(value: Date(), source: .scan, at: Date())
     let more = [1, 2].map { AgentSession(id: UUID(), provider: "Codex", process: .init(pid: getpid(), birth: $0), state: now, started: start) }
-    check(after([ended] + more + [session]) { _, step in step(0, [own], [here] + more.map { .init(id: $0.process!, agent: "Codex", host: nil) }) } == (more + [session]).map(\.id), "an ended terminal's row goes, also with more terminals than sessions")
+    check(after([ended] + more + [session]) { _, step in step(0, [key], [here] + more.map { .init(id: $0.process!, agent: "Codex", host: nil) }) }.map(\.id) == (more + [session]).map(\.id), "an ended terminal's row goes, also with more terminals than sessions")
     let clients = CodexClients()
-    clients.list(["/private/tmp/another": [own]], for: ObjectIdentifier(clients)); clients.look(at: [here], folders: true)
+    clients.list(["/private/tmp/another": [key]], for: ObjectIdentifier(clients)); clients.look(at: [here])
     check(clients.once([bare, session]).map(\.id) == [bare.id, session.id], "a terminal on another server keeps its row")
     let claude = AgentSession(id: UUID(), provider: "Claude", process: here.id, state: now, started: start)
-    check(kept([own], [claude, session]) == [claude.id, session.id], "another agent's row is never touched")
+    check(kept([key], [claude, session]) == [claude.id, session.id], "another agent's row is never touched")
     desk.close()
     UserDefaults(suiteName: "orbit-codex-once")!.removePersistentDomain(forName: "orbit-codex-once")
   }

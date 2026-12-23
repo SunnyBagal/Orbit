@@ -33,7 +33,7 @@ actor CodexAdapter: AgentNewsAdapter {
   private var updated: Date?
   private var spent = 0
   private var fresh = false, closed = false
-  private var listed: [String: [CodexClients.Listed]] = [:] // what CodexClients was told
+  private var listed: [String: [NativeKey]] = [:] // what CodexClients was told
   private var showing = true // folder names are on
 
   private enum Call { case hello, list, limits, read(String), join(String), leave }
@@ -183,10 +183,10 @@ actor CodexAdapter: AgentNewsAdapter {
 
   /// The sessions with a row, by server. They stay while Orbit has hung up, and so does this.
   private func list() {
-    var now: [String: [CodexClients.Listed]] = [:]
+    var now: [String: [NativeKey]] = [:]
     for home in homes {
-      let rows = home.threads.sorted { $0.key < $1.key }.map(\.value).filter { $0.parent == nil && !$0.isPassing }, isHere = home.facts?.isReady == true
-      if let path = home.path, !rows.isEmpty { now[path] = rows.map { .init(key: $0.key, folder: $0.folder, rests: isHere && $0.status == .idle) } }
+      let rows = home.threads.sorted { $0.key < $1.key }.map(\.value).filter { $0.parent == nil && !$0.isPassing }
+      if let path = home.path, !rows.isEmpty { now[path] = rows.map(\.key) }
     }
     guard now != listed else { return }
     listed = now
