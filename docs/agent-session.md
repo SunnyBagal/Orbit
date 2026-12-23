@@ -120,6 +120,8 @@ Accents, emoji, and names such as `会議メモ.txt`, `отчёт.txt` or `ह�
 
 The words of the card itself are Orbit's. The names of files and folders, rules, and what the agent gives as its reason stand in quotes there, such as *Runs in “src”* or *Claude says: “Builds it”*. Nothing in them can end those quotes: in a name a quote or a line break shows as its number, and then there is no Allow. In a reason, quotes become single ones. A rule with a double quote in it has no Always.
 
+**Allow** stands only where you can read everything that comes with a request. The grown notch shows a note of up to two lines whole, under the command. When the command or the note is longer, or Privacy mode covers them, it offers **View** and **Deny**, and **Allow** is on the card. If a note is too long even for the card, the card offers **Deny** and **Open**.
+
 ### When a new version comes
 
 Orbit's answers to a new Claude Code version stay off until these were tried with it, in a made-up home:

@@ -216,7 +216,8 @@ enum AgentDiscoveryAppProbe {
     precondition(!labels().contains { $0.contains("Fixture") })
     hub.applyDiscovery(AgentSnapshot(), at: now)
     page.refresh()
-    precondition(labels() == ["Claude, Editor, Ended, about 00:00:15"])
+    // How long ago it ended, which is known, and no longer how old its process was.
+    precondition(labels().count == 1 && labels()[0].hasPrefix("Claude, Editor, Ended, ended ") && labels()[0].hasSuffix(" ago"), labels().joined(separator: "; "))
     precondition(!buttons().contains("Open app"))
     hub.showsRunningAgents = false
     page.refresh()
