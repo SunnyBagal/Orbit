@@ -90,6 +90,8 @@ final class PasteQueueMode {
   private var offer: Offer?
   private var offers = 0
   private var lastKey: TimeInterval = 0
+  /// Counts the notes that say why the mode went off, for a ⌘V that was waiting then.
+  private var endings = 0
   /// Until then the app may still have to read something else that Orbit pasted.
   private var busyUntil: TimeInterval = 0
   private var closing: Task<Void, Never>?
@@ -131,7 +133,10 @@ final class PasteQueueMode {
     guard isOn else { return }
     end()
     closeTap()
-    if let notice { tell?(notice) }
+    if let notice {
+      endings += 1
+      tell?(notice)
+    }
     hub.pasteModeChanged()
   }
 
@@ -183,6 +188,7 @@ final class PasteQueueMode {
 
   private func skipped(_ what: String) {
     let left = hub.data.queue.count
+    if left == 0 { endings += 1 }
     tell?(PasteNotice(title: "Skipped \(what).", detail: left == 0 ? "The queue is empty. ⌘V is normal again." : "\(left) left in the queue."))
   }
 
@@ -231,6 +237,7 @@ final class PasteQueueMode {
     case .noFiles(let notice):
       drop(id)
       let left = hub.data.queue.count
+      if left == 0 { endings += 1 }
       tell?(PasteNotice(title: "Skipped a clip. \(notice.title)", detail: left == 0 ? "The queue is empty. ⌘V is normal again." : "\(left) left in the queue."))
     }
   }
@@ -242,7 +249,7 @@ final class PasteQueueMode {
   /// Decides one ⌘V. `claim` is `false` once it is too late to paste for it.
   func pressed(claim: () -> Bool) async -> PasteQueueTap.Answer {
     guard isOn, !environment.ownsKeyboard() else { return .normal }
-    let start = environment.now()
+    let start = environment.now(), told = endings
     var late = false
     lastKey = start
     if environment.pasteboard.changeCount != offer?.changeCount { captureNow?() }
@@ -266,7 +273,11 @@ final class PasteQueueMode {
     }
     // After the last clip ⌘V is normal again. Stopped for any other reason, this press was meant
     // for a clip that is gone, so it must not paste what was on the clipboard before.
-    guard isOn else { return closing == nil ? .take : .normal }
+    guard isOn else {
+      guard closing == nil else { return .normal }
+      if endings == told { notPasted("The queue stopped while ⌘V was waiting.") }
+      return .take
+    }
     notPasted(late ? Self.busy : waitingFor)
     return .take
   }
