@@ -154,6 +154,7 @@ actor CodexAdapter: AgentNewsAdapter {
   /// Nobody listens to a wake now, so that check tells what became of the cards.
   func rest() {
     for i in homes.indices { hangUp(i, retry: .distantPast) }
+    list()
   }
 
   func close() async { // async, or a direct call would take the protocol's empty one
@@ -184,8 +185,8 @@ actor CodexAdapter: AgentNewsAdapter {
   private func list() {
     var now: [String: [CodexClients.Listed]] = [:]
     for home in homes {
-      let rows = home.threads.sorted { $0.key < $1.key }.map(\.value).filter { $0.parent == nil && !$0.isPassing }
-      if let path = home.path, !rows.isEmpty { now[path] = rows.map { .init(key: $0.key, folder: $0.folder) } }
+      let rows = home.threads.sorted { $0.key < $1.key }.map(\.value).filter { $0.parent == nil && !$0.isPassing }, isHere = home.facts?.isReady == true
+      if let path = home.path, !rows.isEmpty { now[path] = rows.map { .init(key: $0.key, folder: $0.folder, rests: isHere && $0.status == .idle) } }
     }
     guard now != listed else { return }
     listed = now
