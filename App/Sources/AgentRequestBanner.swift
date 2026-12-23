@@ -14,12 +14,14 @@ final class AgentRequestBanner {
   /// Shows the whole request on the Agents page.
   var view: ((NotchGeometry) -> Void)?
   var open: ((UUID) -> Void)?
+  /// Shows how to connect that agent.
+  var connect: ((String, NotchGeometry) -> Void)?
 
   init(hub: OrbitWorkspace) { self.hub = hub }
 
   /// True while a banner is up, so nothing else shows beside the notch.
   func update(_ targets: [NotchGeometry], animated: Bool) -> Bool {
-    let next = targets.isEmpty ? nil : hub.desk.item(hub.live, privacy: hub.agentPrivacy)
+    let next = targets.isEmpty ? nil : hub.desk.item(hub, fresh: true)
     guard next != item || targets.map(\.notchRect) != places.map(\.notchRect) else { return item != nil }
     let grows = item == nil
     item = next
@@ -30,11 +32,12 @@ final class AgentRequestBanner {
       places = targets
       for g in targets { grow(next, in: g, animated: animated) }
     } else {
-      for (face, g) in zip(faces, places) { face.show(next, hub: hub, view: { [weak self] in self?.view?(g) }, open: { [weak self] in self?.open?($0) }) }
+      for (face, g) in zip(faces, places) { face.show(next, hub: hub, view: { [weak self] in self?.view?(g) }, open: { [weak self] in self?.open?($0) },
+        connect: { [weak self] in self?.connect?($0, g) }) }
     }
     if next.phase == .asks, hub.desk.announces(next.request.id), let panel = panels.first {
       NSAccessibility.post(element: panel, notification: .announcementRequested, userInfo: [
-        .announcement: next.request.spoken(covered: next.covered), .priority: NSAccessibilityPriorityLevel.high.rawValue,
+        .announcement: next.hint.map(next.request.spoken) ?? next.request.spoken(covered: next.covered), .priority: NSAccessibilityPriorityLevel.high.rawValue,
       ])
     }
     return true
@@ -50,6 +53,10 @@ final class AgentRequestBanner {
     item = nil
   }
 
+  /// As the shape was asked to move, both ways: 61 % of the way after 0.12 s, 93 % after 0.23 s, and never past its size.
+  static let duration: CFTimeInterval = 0.38
+  static let timing = CAMediaTimingFunction(controlPoints: 0.30, 0.40, 0.25, 1)
+
   private func grow(_ item: AgentRequestDesk.Item, in g: NotchGeometry, animated: Bool) {
     let w = min(Self.width, g.screenFrame.width - 38), flare: CGFloat = 19
     let frame = NSRect(x: g.screenFrame.midX - w / 2 - flare, y: g.notchRect.minY - Self.drop,
@@ -64,9 +71,10 @@ final class AgentRequestBanner {
     shape.fillColor = NSColor.black.cgColor
     base.layer?.mask = shape
     let target = NotchOutline(body: NSRect(x: flare, y: 0, width: w, height: frame.height), corner: 33, flare: flare).path
-    if animated { NotchMotion.move(shape, to: target, from: Self.rest(frame, g.notchRect)) } else { shape.path = target }
+    if animated { NotchMotion.move(shape, to: target, from: Self.rest(frame, g.notchRect), timing: Self.timing, duration: Self.duration) } else { shape.path = target }
     let face = Face(frame: NSRect(x: flare, y: 0, width: w, height: Self.drop))
-    face.show(item, hub: hub, view: { [weak self] in self?.view?(g) }, open: { [weak self] in self?.open?($0) })
+    face.show(item, hub: hub, view: { [weak self] in self?.view?(g) }, open: { [weak self] in self?.open?($0) },
+              connect: { [weak self] in self?.connect?($0, g) })
     base.addSubview(face)
     face.layoutSubtreeIfNeeded()
     if animated { face.enterNotch() }
@@ -89,10 +97,10 @@ final class AgentRequestBanner {
       fade.toValue = 0
       fade.duration = NotchMotion.contentFadeOut
       base.subviews.forEach { $0.alphaValue = 0; $0.layer?.add(fade, forKey: "fade") }
-      NotchMotion.move(shape, to: Self.rest(panel.frame, g.notchRect), timing: NotchMotion.closeTiming)
+      NotchMotion.move(shape, to: Self.rest(panel.frame, g.notchRect), timing: Self.timing, duration: Self.duration)
     }
     leaving = going
-    DispatchQueue.main.asyncAfter(deadline: .now() + NotchMotion.duration) { [weak self] in
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.duration) { [weak self] in
       going.forEach { $0.orderOut(nil) }
       self?.leaving.removeAll { going.contains($0) }
     }
@@ -125,11 +133,12 @@ final class AgentRequestBanner {
 
     static let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
 
-    func show(_ item: AgentRequestDesk.Item, hub: OrbitWorkspace, view run: @escaping () -> Void, open: @escaping (UUID) -> Void) {
+    func show(_ item: AgentRequestDesk.Item, hub: OrbitWorkspace, view run: @escaping () -> Void, open: @escaping (UUID) -> Void,
+              connect: @escaping (String) -> Void = { _ in }) {
       self.item = item
       trailing.forEach { $0.0.removeFromSuperview() }
       let request = item.request, line = request.line
-      let made = AgentRequestButtons(item, hub: hub, open: open)
+      let made = AgentRequestButtons(item, hub: hub, open: open, connect: connect)
       buttons = made
       let look = StudyButton("View", look: .notchHot, palette: .night, run: run)
       look.fontSize = 12
@@ -144,17 +153,18 @@ final class AgentRequestBanner {
       let allows = !made.allow.isHidden
       made.allow.isHidden = !allows || !whole
       view = item.phase == .asks && allows && !whole ? look : nil
-      trailing = [(made.open, 64), (made.allow, 64), (look, 64), (made.deny, 62)].filter { $0.0 === look ? view != nil : !$0.0.isHidden }
+      trailing = item.hint != nil ? [(made.connect, 106), (made.open, 84)].filter { !$0.0.isHidden }
+        : [(made.open, 64), (made.allow, 64), (look, 64), (made.deny, 62)].filter { $0.0 === look ? view != nil : !$0.0.isHidden }
       trailing.forEach { addSubview($0.0) }
       let provider = request.provider
       let title = switch item.phase {
-      case .asks: provider + " needs permission"
+      case .asks: provider + " " + (item.hint?.asks ?? "needs permission")
       case .sent: "Sent"
       case .failed: "Not sent"
       }
-      let detail = item.covered ? "Requires approval" : line.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+      let detail = item.hint.map { $0.about == provider ? "" : $0.about } ?? (item.covered ? "Requires approval" : line.split(whereSeparator: \.isNewline).first.map(String.init) ?? "")
       let count = item.count > 1 ? "1 of \(item.count)" : ""
-      text.describe(title, [item.covered ? detail : line, count].filter { !$0.isEmpty }.joined(separator: ", "))
+      text.describe(title, [item.covered || item.hint != nil ? detail : line, count].filter { !$0.isEmpty }.joined(separator: ", "))
       text.setAccessibilityRole(.staticText)
       let words = trailing.reduce(21) { $0 + $1.1 + 7 }
       text.paint = { rect in
@@ -169,7 +179,7 @@ final class AgentRequestBanner {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
         (detail as NSString).draw(in: NSRect(x: 72.5, y: mid + 3, width: width, height: 15),
-          withAttributes: [.font: item.covered ? NSFont.study(11.5, 450) : Self.font, .foregroundColor: NSColor.study(0xADADB4), .paragraphStyle: style])
+          withAttributes: [.font: item.covered || item.hint != nil ? NSFont.study(11.5, 450) : Self.font, .foregroundColor: NSColor.study(0xADADB4), .paragraphStyle: style])
       }
       needsLayout = true
     }

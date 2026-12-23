@@ -228,6 +228,8 @@ final class AgentDashboardRest {
   private var nextTick: TimeInterval? {
     if showingSince != nil { return 0.05 }
     if pending != nil { return 1 }
+    // A hint goes back into the badge once. A request stays, without a clock.
+    if let item = banner.item, item.hint != nil { return hub.desk.hintLeft(item.request) + 0.05 }
     guard current?.timer != nil, !asleep(), let first = Chips.first(hub.data), first.percent == nil else { return nil }
     // From one hour the timer shows minutes, not seconds. Wake just after each one changes.
     let elapsed = first.elapsed(at: now())

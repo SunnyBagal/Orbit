@@ -25,8 +25,9 @@ final class AgentRequestCard: NSView {
   let command = Command()
   let text = NSTextView()
   let clock = Study.label("", 11, 500, .study(0xADADB4), tabular: true)
-  private let face = AgentUsageCanvas(), note = AgentUsageCanvas(), dial = NSImageView()
+  private let face = AgentUsageCanvas(), note = AgentUsageCanvas(), rule = AgentUsageCanvas(), dial = NSImageView()
   var open: ((UUID) -> Void)?
+  var connect: ((String) -> Void)?
   override var isFlipped: Bool { true }
 
   init(hub: OrbitWorkspace) {
@@ -58,7 +59,7 @@ final class AgentRequestCard: NSView {
     dial.image = NSImage(systemSymbolName: "clock", accessibilityDescription: nil)?
       .withSymbolConfiguration(.init(pointSize: 9.5, weight: .medium).applying(.init(paletteColors: [.study(0xADADB4)])))
     dial.setAccessibilityElement(false)
-    for view in [face, command, note, clock, dial] as [NSView] { addSubview(view) }
+    for view in [face, command, note, rule, clock, dial] as [NSView] { addSubview(view) }
   }
   required init?(coder: NSCoder) { nil }
 
@@ -72,7 +73,7 @@ final class AgentRequestCard: NSView {
     for b in all { b.removeFromSuperview() }
     buttons = nil
     guard let next else { text.string = ""; return }
-    let made = AgentRequestButtons(next, hub: hub) { [weak self] in self?.open?($0) }
+    let made = AgentRequestButtons(next, hub: hub, open: { [weak self] in self?.open?($0) }, connect: { [weak self] in self?.connect?($0) })
     buttons = made
     made.allow.onFill = NotchInk.mint
     made.allow.textColor = .study(0x0B2A1C)
@@ -83,7 +84,7 @@ final class AgentRequestCard: NSView {
     if entering, window != nil, !OrbitMotion.reduceMotion { enterNotch() }
   }
 
-  private var all: [StudyButton] { buttons.map { [$0.deny, $0.always, $0.allow, $0.show, $0.open] } ?? [] }
+  private var all: [StudyButton] { buttons.map { [$0.deny, $0.always, $0.allow, $0.show, $0.open, $0.connect] } ?? [] }
 
   private func tickClock(_ item: AgentRequestDesk.Item) {
     let seconds = hub.desk.now().timeIntervalSince(item.request.asked)
@@ -97,16 +98,24 @@ final class AgentRequestCard: NSView {
 
   private func draw(_ item: AgentRequestDesk.Item) {
     let request = item.request, covered = item.covered
-    let title = covered ? "Requires approval" : request.question
-    let place = [request.provider, covered ? nil : request.project].compactMap { $0 }.joined(separator: " · ")
-    face.describe(title, place)
-    face.paint = { rect in
+    let hint = item.hint
+    let title = hint.map { $0.asks.prefix(1).uppercased() + $0.asks.dropFirst() } ?? (covered ? "Requires approval" : request.question)
+    let place = [request.provider, hint.map { $0.about == request.provider ? nil : $0.about } ?? (covered ? nil : request.project)].compactMap { $0 }.joined(separator: " · ")
+    face.describe(title, [place, hint?.explanation].compactMap { $0 }.joined(separator: ". "))
+    face.paint = { [weak self] rect in
       UsageInk.box(NSRect(x: 14.5, y: 15.5, width: 30, height: 30), NotchInk.orange.withAlphaComponent(0.24), 15)
       NSImage.hand(14, NotchInk.orange)?.draw(in: NSRect(x: 22, y: 22.5, width: 15, height: 16), from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
       NotchInk.text(title, 13.75, 600, .white, x: 55, mid: 22.5, width: rect.width - 170)
       NotchInk.text(place, 11, 450, .study(0xADADB4), x: 55, mid: 39.5, width: rect.width - 170)
-      let box = NSRect(x: 15, y: 59, width: rect.width - 30, height: covered ? 161 : 139)
+      let box = NSRect(x: 15, y: 59, width: rect.width - 30, height: covered || hint != nil ? 161 : 139 - (self?.ruleHeight ?? 0))
       UsageInk.box(box, UsageInk.well, 12)
+      if let hint {
+        let words = NSAttributedString(string: hint.explanation, attributes: [
+          .font: NSFont.study(12.5, 500), .foregroundColor: NSColor.study(0xC9C9CF), .kern: -0.16,
+          .paragraphStyle: { let p = NSMutableParagraphStyle(); (p.alignment, p.lineSpacing) = (.center, 3); return p }()])
+        let room = NSRect(x: box.midX - 150, y: box.midY - 20, width: 300, height: 60)
+        words.draw(with: room, options: [.usesLineFragmentOrigin])
+      }
       if covered {
         NSImage(systemSymbolName: "eye.slash", accessibilityDescription: nil)?
           .withSymbolConfiguration(.init(pointSize: 15, weight: .medium).applying(.init(paletteColors: [.study(0xADADB4)])))?
@@ -114,7 +123,7 @@ final class AgentRequestCard: NSView {
         NotchInk.text("Privacy mode", 12, 500, .study(0xADADB4), x: box.minX, mid: box.minY + 77, width: box.width, align: .center)
       }
     }
-    command.isHidden = covered
+    command.isHidden = covered || hint != nil
     text.string = covered ? "" : request.body.visible
     text.setAccessibilityLabel(request.kind == .command ? "Command" : request.kind == .edit ? "File" : "Request")
     describeNote(item)
@@ -123,9 +132,11 @@ final class AgentRequestCard: NSView {
   private func describeNote(_ item: AgentRequestDesk.Item) {
     let request = item.request
     let words = switch item.phase {
+    case _ where item.hint != nil: ""
     case .sent: "Sent"
     case .failed: "Not sent. Answer in \(request.provider)."
-    case .asks where request.answers.isEmpty: "Answer this in \(request.provider)."
+    // The reason comes with it, when Orbit has one.
+    case .asks where request.answers.isEmpty: item.covered ? "Answer this in \(request.provider)." : request.note?.visible ?? "Answer this in \(request.provider)."
     case .asks: item.covered ? "" : request.note?.visible ?? ""
     }
     let more = !item.covered && command.overflows ? "Scroll to see all of it" : nil
@@ -141,6 +152,27 @@ final class AgentRequestCard: NSView {
     }
   }
 
+  /// What Always would allow and how far it reaches, whole and in the source's own words, before anybody can press it.
+  private var ruleHeight: CGFloat = 0
+  private static let ruleRoom: CGFloat = 76
+
+  private func placeRule() {
+    var text: NSAttributedString?
+    if let item, !item.covered, item.hint == nil, let b = buttons, !b.always.isHidden, let words = item.request.always?.visible {
+      let line = NSMutableAttributedString(string: "Always allows: ", attributes: [.font: NSFont.study(11, 600), .foregroundColor: NSColor.white])
+      line.append(NSAttributedString(string: words, attributes: [.font: NSFont.study(11, 450), .foregroundColor: NSColor.study(0xC8C8CE)]))
+      let height = ceil(line.boundingRect(with: NSSize(width: bounds.width - 32, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin]).height)
+      // A rule that can't be read whole can't be agreed to.
+      if height <= Self.ruleRoom { (text, ruleHeight) = (line, height + 3) } else { b.always.isHidden = true }
+    }
+    if text == nil { ruleHeight = 0 }
+    rule.isHidden = text == nil
+    rule.describe(text?.string ?? "", "")
+    rule.setAccessibilityRole(.staticText)
+    rule.paint = { rect in text?.draw(with: rect, options: [.usesLineFragmentOrigin]) }
+    face.needsDisplay = true
+  }
+
   /// Left of the time, which grows to the left.
   private func placeDial() {
     let width = Study.width(clock.stringValue, .study(11, 500, tabular: true))
@@ -153,18 +185,22 @@ final class AgentRequestCard: NSView {
     face.frame = bounds
     clock.frame = NSRect(x: w - 133, y: 23.5, width: 120, height: 16)
     placeDial()
-    command.frame = NSRect(x: 15, y: 59, width: w - 30, height: 139)
+    placeRule()
+    command.frame = NSRect(x: 15, y: 59, width: w - 30, height: 139 - ruleHeight)
     text.textContainer?.containerSize = NSSize(width: command.contentSize.width - 24, height: .greatestFiniteMagnitude)
     if let container = text.textContainer, let manager = text.layoutManager {
       manager.ensureLayout(for: container)
       text.frame = NSRect(x: 0, y: 0, width: command.contentSize.width,
                           height: max(command.contentSize.height, ceil(manager.usedRect(for: container).height) + 24))
     }
-    note.frame = NSRect(x: 16, y: 206, width: w - 32, height: 20)
+    note.frame = NSRect(x: 16, y: 206 - ruleHeight, width: w - 32, height: 20)
+    // Without a description the rule takes its place, clear of the buttons.
+    rule.frame = NSRect(x: 16, y: 225 - ruleHeight, width: w - 32, height: ruleHeight)
     if let item { describeNote(item) }
     guard let b = buttons else { return }
     b.show.frame = NSRect(x: (w - 121) / 2, y: 155, width: 121, height: 26)
-    b.open.frame = NSRect(x: w - 231, y: foot, width: 216, height: 31)
+    b.connect.frame = NSRect(x: w - 231, y: foot, width: 216, height: 31)
+    b.open.frame = b.connect.isHidden ? b.connect.frame : NSRect(x: 15, y: foot, width: 129, height: 31)
     // Each keeps its own place, so none moves under the pointer when another goes.
     b.deny.frame = NSRect(x: 15, y: foot, width: 129, height: 31)
     b.always.frame = NSRect(x: 153, y: foot, width: 129, height: 31)
