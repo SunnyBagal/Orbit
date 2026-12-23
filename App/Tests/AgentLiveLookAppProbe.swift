@@ -300,6 +300,19 @@ enum AgentLiveLookAppProbe {
     full.layoutSubtreeIfNeeded()
     check(card.command.overflows && card.command.acceptsFirstResponder && words(card).contains("Scroll to see all of it"), "a long command scrolls and says so")
     try save(card, "card-long")
+    // Why there is no Allow stands on the card whole, whatever comes before it.
+    let place = "Runs in ~/Projects/storefront/node_modules/.cache/build, outside the project."
+    for (i, note) in [AgentAsk.untried("Claude Code", "2.1.400"), place + " " + AgentAsk.untried("Claude Code", "2.1.400")].enumerated() {
+      var one = request(hub, (1...12).map { "echo line \($0)" }.joined(separator: "\n"), answers: [])
+      one.note = note
+      live.requests = [one]
+      full.tick()
+      full.layoutSubtreeIfNeeded()
+      check(card.noteFits && words(card).contains { $0.contains("yet, so you can only open this.") }, "why it can only be opened, whole: \(i)")
+      check(card.command.frame.height >= 52 && card.command.overflows && card.buttons?.allow.isHidden == true && card.buttons?.open.isHidden == false, "the command keeps its lines, and only Open: \(i)")
+      check(card.subviews.filter { !$0.isHidden && $0 is AgentUsageCanvas && $0.frame.height < 100 }.allSatisfy { $0.frame.minY >= card.command.frame.maxY - 1 && $0.frame.maxY <= card.bounds.height - 40 }, "between the command and the buttons: \(i)")
+      try save(card, "card-only-open-\(i)")
+    }
     let tricky = "echo a\u{202E}b\u{200B}c\u{7}"
     live.requests = [request(hub, tricky)]
     full.tick()
@@ -475,13 +488,13 @@ enum AgentLiveLookAppProbe {
     var far = Calendar(identifier: .gregorian)
     far.timeZone = TimeZone(secondsFromGMT: 9 * 3600)!
     check(AgentUsageChart([AgentUsageDay(day: far.startOfDay(for: now), provider: "Claude", tokens: 5)], now: now).first ?? 0 >= 28, "a day counted in another zone keeps its place")
-    // At noon and late in the evening, here and further east.
+    // At noon and late in the evening, from the first zone of the day to one of the last.
     for hour in [12, 23] {
       let then = today.addingTimeInterval(Double(hour) * 3600 + 1800)
-      for east in [0, 5, 9, 13] {
-        far.timeZone = TimeZone(secondsFromGMT: TimeZone.current.secondsFromGMT(for: then) + east * 3600)!
+      for zone in [-10, 0, 9, 14] {
+        far.timeZone = TimeZone(secondsFromGMT: zone * 3600)!
         let one = AgentUsageChart([AgentUsageDay(day: far.startOfDay(for: then), provider: "Claude", tokens: 5)], now: then)
-        check(one.total(last: 2) == 5, "at \(hour):30, counted \(east) hours further east, it is on the chart: \(String(describing: one.first))")
+        check(one.total(last: 2) == 5, "at \(hour):30, counted in GMT\(zone), perhaps further east, it is on the chart: \(String(describing: one.first))")
       }
     }
     for style in AgentChartStyle.allCases {
