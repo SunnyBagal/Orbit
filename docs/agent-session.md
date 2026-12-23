@@ -102,7 +102,7 @@ A request leaves Orbit when it's answered, when Claude Code stops waiting, on th
 
 ### Where it lands
 
-A link in a project can lead anywhere, and an agent asks about the name, not about the place. Orbit follows every link and compares the real place with the real project folder. If that's another place inside the project, the card names it. If it's outside, the card says so with the real place, and there is no Allow. The same goes when Orbit can't tell: `..` in a path, a circle of links, a folder without rights, a disk that isn't in this Mac. Orbit looks again when you press Allow and sends nothing if the place has changed. In the moment after that, the agent itself decides, as it does in the terminal. For a command Orbit knows only the folder it starts in, not what the command does from there.
+A link in a project can lead anywhere, and an agent asks about the name, not about the place. Orbit follows every link and compares the real place with the real project folder. If that's another place inside the project, the card names it. If it's outside, the card says so with the real place, and there is no Allow. A disk that is mounted inside the project counts as another place too: the card says so, and there is no Allow. The same goes when Orbit can't tell: `..` in a path, a circle of links, a folder without rights, a disk that isn't in this Mac. Orbit looks again when you press Allow and sends nothing if the place has changed, or if the project's own folder is another one than when the request came. In the moment after that, the agent itself decides, as it does in the terminal. For a command Orbit knows only the folder it starts in, not what the command does from there.
 
 ### What a card shows
 

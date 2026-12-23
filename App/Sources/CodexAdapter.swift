@@ -92,6 +92,7 @@ actor CodexAdapter: AgentNewsAdapter {
     let number: CodexMessage.ID
     let thread: String
     let message: CodexMessage
+    let project: AgentPlace.Folder?
     let asked: Date
     var isCrowded = false // another request of this session was open at the same time
     var told: AgentAsk? // what the person sees
@@ -503,10 +504,10 @@ actor CodexAdapter: AgentNewsAdapter {
   private func ask(_ i: Int, _ link: Link, _ number: CodexMessage.ID, _ message: CodexMessage) {
     // The second connection has them all. Without one, for an untested version, they can only be shown.
     guard link === homes[i].requests || homes[i].requests == nil, let method = message.method, Self.known.contains(method),
-          let thread = message.threadID, link.joined.contains(thread), homes[i].threads[thread] != nil,
+          let thread = message.threadID, link.joined.contains(thread), let row = homes[i].threads[thread],
           !asks.contains(where: { $0.link === link && $0.number == number }), asks.count < Self.requestLimit else { return }
     let now = clock(), said = message.started.map { Date(timeIntervalSince1970: Double($0) / 1000) }
-    var ask = Ask(home: i, link: link, number: number, thread: thread, message: message, asked: said.map { $0 < now && $0 > now - 7 * 86_400 ? $0 : now } ?? now)
+    var ask = Ask(home: i, link: link, number: number, thread: thread, message: message, project: AgentPlace.folder(row.folder), asked: said.map { $0 < now && $0 > now - 7 * 86_400 ? $0 : now } ?? now)
     let root = root(i, thread)
     for other in asks.indices where asks[other].home == i && self.root(i, asks[other].thread) == root { (asks[other].isCrowded, ask.isCrowded) = (true, true) }
     // The files were named on the other connection just before.
@@ -542,6 +543,7 @@ actor CodexAdapter: AgentNewsAdapter {
       whole = !changes.isEmpty && changes.allSatisfy { !$0.isCut && !$0.path.isEmpty && !$0.path.utf8.contains(0x0A) && $0.to?.utf8.contains(0x0A) != true && ["add", "delete", "update"].contains($0.kind) }
       if !changes.isEmpty { place = AgentPlace.look(changes.flatMap { [$0.path, $0.to].compactMap { $0 } }, runs: false, project: row.folder) }
     }
+    place = place.since(ask.project)
     let tool = method.contains("commandExecution") ? "commandExecution" : method.contains("fileChange") ? "fileChange" : method.split(separator: "/").dropFirst().joined(separator: "/")
     var card = AgentAsk(id: ask.id, key: top.key, provider: Self.name, project: showing ? top.project : nil, kind: kind, tool: tool,
                         body: body.isEmpty ? tool : ClaudeAdapter.visible(body),

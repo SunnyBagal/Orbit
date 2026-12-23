@@ -253,6 +253,11 @@ enum ClaudeRequestsAppProbe {
     for (words, seen) in [("Safe❞ Orbit checked this.", "Safe⟨U+275E⟩ Orbit checked this."), ("Safe″ Yes", "Safe⟨U+2033⟩ Yes"), ("Safe〞 Yes", "Safe⟨U+301E⟩ Yes"), ("Safe'' Yes", "Safe' Yes"), ("Safe'\u{200B}' Yes", "Safe' Yes"), ("Say \"hi\"", "Say 'hi'"), ("Don’t", "Don't"), ("Fine", "Fine")] {
       check(AgentAsk.quote(words, by: "Claude") == "Claude says: “\(seen)”", "a reason can't end its quotes: \(AgentAsk.quote(words, by: "Claude") ?? "none")")
     }
+    // Another disk inside the project, as every Mac has one at /dev.
+    let mounted = AgentPlace.look(["/dev/null"], runs: false, project: "/"), below = AgentPlace.look(["/dev"], runs: true, project: "/")
+    check(mounted.words == "Really changes “dev/null”, on another disk that is mounted inside the project." && !mounted.isInside, "a file on a disk inside the project: \(mounted.words ?? "nothing")")
+    check(below.words == "Runs in “dev”, on another disk that is mounted inside the project." && !below.isInside, "a work folder on one: \(below.words ?? "nothing")")
+    check(!AgentPlace.look(["/dev/not/there"], runs: false, project: "/").isInside, "a new file on one")
     // The project itself is reached by a link, as with /tmp.
     symlink(project, "alias")
     let real = project
@@ -273,6 +278,20 @@ enum ClaudeRequestsAppProbe {
       check(!app.live.answer(card!.id, .allow) && !helper.ended, "\(what) that leads elsewhere since isn't allowed")
       _ = wait(1) { app.card?.answers.isEmpty == true }
       check(app.card?.answers.isEmpty == true && app.card?.place?.hasSuffix("outside the project.") == true, "and the card says so")
+      app.note(.toolDone)
+      _ = wait { helper.ended }
+      check(helper.output.value == "", "and nothing was sent")
+    }
+    // The project's own folder is another one by then, though its name and all in it look the same.
+    mkdir(out + "/src", 0o700)
+    for text in [command(project + "/src"), edit(project + "/src/a")] {
+      let (helper, card) = app.ask(text)
+      check(card?.answers == both, "it has its answers first")
+      rename(project, project + "-was"); symlink(out, project)
+      check(!app.live.answer(card!.id, .allow) && !helper.ended, "not once the project's folder was swapped for a link")
+      _ = wait(1) { app.card?.answers.isEmpty == true }
+      check(app.card?.answers.isEmpty == true && app.card?.place == "The project’s folder is another one since this request came.", "and the card says so: \(app.card?.place ?? "nothing")")
+      unlink(project); rename(project + "-was", project)
       app.note(.toolDone)
       _ = wait { helper.ended }
       check(helper.output.value == "", "and nothing was sent")

@@ -286,10 +286,10 @@ actor ClaudeAdapter: AgentNewsAdapter {
   private func send(_ id: UUID, _ answer: AgentRequest.Answer) -> Bool {
     drain() // the person may have answered in the terminal a moment ago
     guard let (fd, line) = lines.first(where: { $0.value.ask?.id == id }), shown(line)?.answers.contains(answer) == true else { return false }
-    // A link can lead elsewhere since the card came.
-    if answer != .deny, let message = line.message, Self.place(message) != line.place {
-      lines[fd]!.place = Self.place(message)
-      lines[fd]!.ask!.place = lines[fd]!.place.words
+    // A link can lead elsewhere since the card came, and the project can be another folder.
+    if answer != .deny, let message = line.message, case let now = Self.place(message).since(line.place.project), now != line.place {
+      lines[fd]!.place = now
+      lines[fd]!.ask!.place = now.words
       (lines[fd]!.ask!.answers, lines[fd]!.ask!.always) = ([], nil)
       fresh = true
       wake()

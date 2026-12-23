@@ -786,6 +786,23 @@ enum CodexLiveAppProbe {
       check(work?.answers == [] && work?.place?.hasSuffix(", outside the project.") == true && work.map { !folders.adapter.answer($0.id, .allow) } == true && said(folders).isEmpty, "\(code) in a work folder behind a link: \(work?.place ?? "nothing")")
       edits.close(); folders.close()
     }
+    // Another disk inside the project, as every Mac has one at /dev.
+    let whole = waiting("yd") { server in server.threads.edit { $0["one"] = $0["one"]!.replacingOccurrences(of: #""cwd":"\#(folder)""#, with: #""cwd":"/""#) } }
+    let disk = asked(whole, "0", params("touch here", cwd: "/dev"))
+    check(disk?.place == "Runs in “dev”, on another disk that is mounted inside the project." && disk?.answers == [] && disk.map { !whole.adapter.answer($0.id, .allow) } == true && said(whole).isEmpty, "a disk inside the project: \(disk?.place ?? "nothing")")
+    whole.close()
+    // The project's own folder is another one by then, though its name and all in it look the same.
+    mkdir(out + "/src", 0o700)
+    for (i, cwd) in [project, project + "/src"].enumerated() {
+      let moved = desk("ym\(i)"), card = asked(moved, "0", params("touch here", cwd: cwd))
+      check(card?.answers.contains(.allow) == true, "it can be allowed at first")
+      rename(project, project + "-was"); symlink(out, project)
+      check(card.map { !moved.adapter.answer($0.id, .allow) } == true && said(moved).isEmpty, "not once the project's folder was swapped for a link")
+      moved.look()
+      check(moved.card?.answers.isEmpty == true && moved.card?.place == "The project’s folder is another one since this request came.", "and the card says so: \(moved.card?.place ?? "nothing")")
+      unlink(project); rename(project + "-was", project)
+      moved.close()
+    }
     let turning = desk("yt"), card = asked(turning, "0", params("touch here", cwd: project + "/turn"))
     check(card?.answers.contains(.allow) == true, "it can be allowed at first")
     unlink(project + "/turn"); symlink(out, project + "/turn")

@@ -9,24 +9,41 @@ enum AgentPlace {
   struct Finding: Equatable, Sendable {
     var words: String?
     var isInside = false
+    var project: Folder?
+
+    /// This one, unless the project's folder was another one when the request came. Then what stood on the card counted
+    /// for that one, and a yes may not go to this.
+    func since(_ old: Folder?) -> Finding {
+      isInside && project != old ? Finding(words: "The project’s folder is another one since this request came.", project: project) : self
+    }
   }
+
+  /// A folder itself, whatever its name leads to now.
+  struct Folder: Equatable, Sendable { let disk: dev_t, number: ino_t }
 
   /// `paths` are what an edit changes, or the one folder a command runs in.
   static func look(_ paths: [String], runs: Bool, project: String?) -> Finding {
     let unsure = Finding(words: runs ? "Orbit can’t tell where this really runs." : "Orbit can’t tell which file this really changes.")
-    guard let project, let root = real(project), !paths.isEmpty,
+    guard let project, let root = find(project), !paths.isEmpty,
           !paths.contains(where: { $0.contains(where: \.isNewline) }) else { return unsure } // a second line would look like a second file
-    var outside: [String] = [], linked: [String] = []
+    var outside: [String] = [], mounted: [String] = [], linked: [String] = []
     for path in paths.map({ $0.utf8.first == slash ? $0 : project + "/" + $0 }) {
-      guard let place = real(path) else { return unsure }
-      guard let part = below(place, root) else { outside.append(place); continue }
+      guard let place = find(path) else { return unsure }
+      guard let part = below(place.path, root.path) else { outside.append(place.path); continue }
+      if place.folder.disk != root.folder.disk { mounted.append(part); continue }
       // Named when the card's own path says something else.
-      if runs ? !part.isEmpty : part != below(path, project) && place != path { linked.append(part) }
+      let isSame = below(path, project).map { part.utf8.elementsEqual($0.utf8) } == true || place.path.utf8.elementsEqual(path.utf8)
+      if runs ? !part.isEmpty : !isSame { linked.append(part) }
     }
-    if !outside.isEmpty { return Finding(words: "\(runs ? "Runs in" : "Really changes") \(list(outside.map(short))), outside the project.") }
-    if linked.isEmpty { return Finding(isInside: true) }
-    return Finding(words: "\(runs ? "Runs in" : "Really changes") \(list(linked)).", isInside: linked.allSatisfy { $0.isEmpty || AgentText(name: $0).isPlain })
+    let verb = runs ? "Runs in" : "Really changes"
+    if !outside.isEmpty { return Finding(words: "\(verb) \(list(outside.map(short))), outside the project.", project: root.folder) }
+    if !mounted.isEmpty { return Finding(words: "\(verb) \(list(mounted)), on another disk that is mounted inside the project.", project: root.folder) }
+    if linked.isEmpty { return Finding(isInside: true, project: root.folder) }
+    return Finding(words: "\(verb) \(list(linked)).", isInside: linked.allSatisfy { $0.isEmpty || AgentText(name: $0).isPlain }, project: root.folder)
   }
+
+  /// The folder a project's name leads to now.
+  static func folder(_ project: String?) -> Folder? { project.flatMap(find)?.folder }
 
   private static let slash = UInt8(ascii: "/")
 
@@ -51,8 +68,8 @@ enum AgentPlace {
 
   /// The path without a single link in it, spelled as the disk has it. What doesn't exist yet stays as it is named.
   /// Nil when that can't be told: a folder without rights, a circle of links, `..` in the path, or a disk that could
-  /// keep Orbit waiting. It reads names only and opens nothing.
-  static func real(_ path: String) -> String? {
+  /// keep Orbit waiting. It reads names only and opens nothing. `folder` is the last part on the way that exists.
+  private static func find(_ path: String) -> (path: String, folder: Folder)? {
     guard path.utf8.first == slash, !path.utf8.contains(0) else { return nil }
     func parts(_ path: String) -> [String] { path.utf8.split(separator: slash).map { String(decoding: $0, as: UTF8.self) }.filter { $0 != "." }.reversed() }
     let far = farAway()
@@ -84,8 +101,10 @@ enum AgentPlace {
     }
     guard let whole = realpath(found.isEmpty ? "/" : found, nil) else { return nil }
     defer { free(whole) }
+    var info = stat()
+    guard lstat(whole, &info) == 0 else { return nil }
     let start = String(cString: whole)
-    return rest.isEmpty ? start : (start == "/" ? "" : start) + rest
+    return (rest.isEmpty ? start : (start == "/" ? "" : start) + rest, Folder(disk: info.st_dev, number: info.st_ino))
   }
 
   /// The disks that aren't in this Mac. One that has gone would hold whoever asks it for a name.
