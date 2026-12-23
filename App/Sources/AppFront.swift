@@ -54,6 +54,18 @@ struct AppFront {
   }
 }
 
+extension NSRunningApplication {
+  /// Its name and bundle ID. An app started through a link has neither of its own, only its bundle does.
+  var identity: (name: String, bundle: String)? { Self.identity(name: localizedName, id: bundleIdentifier, at: bundleURL) }
+
+  nonisolated static func identity(name: String?, id: String?, at url: URL?) -> (name: String, bundle: String)? {
+    if let id { return name.map { ($0, id) } }
+    guard let url, let bundle = Bundle(url: url), let id = bundle.bundleIdentifier else { return nil }
+    let own = ["CFBundleDisplayName", "CFBundleName"].lazy.compactMap { bundle.object(forInfoDictionaryKey: $0) as? String }.first { !$0.isEmpty }
+    return (own ?? url.deletingPathExtension().lastPathComponent, id)
+  }
+}
+
 extension PasteNotice {
   /// The app runs, and macOS didn't let it come forward.
   static func stayedBehind(_ app: String) -> PasteNotice {
