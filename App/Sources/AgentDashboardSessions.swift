@@ -59,6 +59,10 @@ final class AgentDashboardSessions: NSScrollView {
   private var planWatch: UUID?
   private(set) var composer: AgentDashboardComposer?
   var review: ((UUID) -> Void)?
+  /// Shows how to connect that agent.
+  var connect: ((String) -> Void)?
+  /// In the empty middle of an agent that isn't connected.
+  let offer = AgentConnectOffer()
 
   init(hub: OrbitWorkspace) {
     self.hub = hub
@@ -87,6 +91,7 @@ final class AgentDashboardSessions: NSScrollView {
     inspector.addSubview(toggle)
     inspector.addSubview(spinner)
     inspector.addSubview(ribbon)
+    inspector.addSubview(offer)
     toggle.fontSize = 11
     toggle.run = { [weak self] in
       guard let self else { return }
@@ -289,7 +294,7 @@ final class AgentDashboardSessions: NSScrollView {
     let steps = d?.plan ?? []
     let working = words?.moves ?? (status == "Working") || status == "Running" && d != nil
     let folder = hidden ? nil : d?.project ?? hub.detected[s.id]?.project?.value
-    let subtitle = [title == s.agent && !hidden ? nil : s.agent, folder == title ? nil : folder, d?.model, s.app].compactMap { $0 }.joined(separator: " · ")
+    let subtitle = [title == s.agent && !hidden ? nil : s.agent, folder == title ? nil : folder, d?.model, hub.agent(s.id).map { $0.app == nil } == true ? nil : s.app].compactMap { $0 }.joined(separator: " · ")
     let pill = status == "Working" ? "Working..." : status
     pillWidth = ceil(Study.width(pill, .study(11, 550))) + 18
     let pillWidth = self.pillWidth
@@ -360,6 +365,8 @@ final class AgentDashboardSessions: NSScrollView {
     // A running command stands where the activity line would say it again.
     commandTop = runs ? 91 : 118
     commandFoot = working ? 72 : 52
+    // One that asks has Turn on Allow at its foot instead.
+    offer.isHidden = !(AgentConnectSheet.suggests && s.agent == "Claude" && s.finished == nil && s.state != .attention && d == nil && plan.isHidden)
     let spokenTimes = times.map { $0.label + " " + $0.value }
     if d?.hasLiveNumbers != true {
       var facts: [(String, String)] = []
@@ -423,6 +430,7 @@ final class AgentDashboardSessions: NSScrollView {
     if composer == nil {
       let footer = AgentDashboardComposer(s, destination: .init(s, hub: hub), hub: hub)
       footer.review = { [weak self] in self?.review?($0) }
+      footer.connect = { [weak self] in self?.connect?($0) }
       inspector.addSubview(footer)
       composer = footer
     }
@@ -433,7 +441,8 @@ final class AgentDashboardSessions: NSScrollView {
     let w = max(560, contentSize.width), h = max(250, contentSize.height)
     canvas.setFrameSize(NSSize(width: w, height: h))
     let left = floor(w * 0.326), gap: CGFloat = 14
-    list.frame = NSRect(x: 0, y: 0, width: left, height: h)
+    // The scroller runs in the gap beside the rows, never over their times.
+    list.frame = NSRect(x: 0, y: 0, width: left + gap - 2, height: h)
     var y: CGFloat = 0
     func place(_ ids: [UUID]) {
       for id in ids {
@@ -452,12 +461,13 @@ final class AgentDashboardSessions: NSScrollView {
       y += 61
       if expanded { y += 5; place(finished) }
     }
-    column.setFrameSize(NSSize(width: left, height: max(h, y)))
+    column.setFrameSize(NSSize(width: left + gap - 2, height: max(h, y)))
     inspector.frame = NSRect(x: left + gap, y: 0, width: w - left - gap, height: h)
     let inner = inspector.frame.width - 32
     header.frame = NSRect(x: 16, y: 12, width: inner, height: 44)
     stats.frame = NSRect(x: 16, y: 58, width: inner, height: h - 130)
     commands.frame = NSRect(x: 16, y: stats.frame.minY + commandTop, width: inner, height: max(0, h - commandFoot - stats.frame.minY - commandTop))
+    offer.frame = NSRect(x: 16, y: h - 72 - 46, width: inner, height: 34)
     toggle.frame = NSRect(x: 16 + inner - 89, y: 38, width: 89, height: 21)
     plan.frame = NSRect(x: 16, y: 64, width: inner, height: h - 138)
     spinner.frame = NSRect(x: 16 + inner - pillWidth - 25, y: 17, width: 16, height: 16)
