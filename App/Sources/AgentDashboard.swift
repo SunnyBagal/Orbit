@@ -32,13 +32,6 @@ final class AgentDashboard: NSView, NotchPage {
   let sessions: AgentDashboardSessions
   override var isFlipped: Bool { true }
 
-  /// Few enough to read at a glance, with no report that needs the larger page.
-  static func compact(_ hub: OrbitWorkspace) -> Bool {
-    let watches = hub.data.sessions.filter { $0.agent != nil }
-    guard hub.live == nil, AgentConnectSheet.home.claude == nil else { return false }
-    return (1...4).contains(watches.count + hub.agentPresence.count) && watches.allSatisfy { hub.agents.details[$0.id] == nil }
-  }
-
   init(hub: OrbitWorkspace) {
     self.hub = hub
     sessions = AgentDashboardSessions(hub: hub)

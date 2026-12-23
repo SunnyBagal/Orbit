@@ -28,16 +28,15 @@ struct AgentDashboardHostAppProbe {
     page.frame = NSRect(x: 0, y: 0, width: 696, height: page.height(for: 696))
     page.refresh()
     page.layoutSubtreeIfNeeded()
-    precondition(!page.empty.isHidden && page.sessions.isHidden && !AgentDashboard.compact(hub))
+    precondition(!page.empty.isHidden && page.sessions.isHidden)
     precondition((page.empty.accessibilityValue() as? String)?.contains("in a terminal") == true)
     func press(_ button: NSButton) {
       precondition(!button.isHiddenOrHasHiddenAncestor && button.isEnabled)
       precondition(button.sendAction(button.action, to: button.target))
     }
     hub.update { $0.sessions = [watch] }
-    precondition(AgentDashboard.compact(hub))
     page.tick()
-    // One page opens on the list. Nothing offers or promises numbers.
+    // The page opens on the list. Nothing in it offers or promises numbers: those have tabs of their own.
     precondition(page.empty.isHidden && !page.sessions.isHidden && page.sessions.selected == watch.id)
     precondition(page.firstRow === page.sessions.rows[watch.id])
     func words(_ view: NSView) -> [String] {
@@ -45,9 +44,8 @@ struct AgentDashboardHostAppProbe {
        (view as? NSButton)?.title].compactMap { $0 } + view.subviews.flatMap(words)
     }
     let banned = ["Live details", "live details", "Usage", "Limits", "Overview", "tokens"]
-    precondition(!words(page).contains { text in banned.contains { text.contains($0) } })
+    precondition(!words(page.sessions).contains { text in banned.contains { text.contains($0) } })
     hub.agents.record(watch, AgentDetails(input: 100, output: 50), at: now)
-    precondition(!AgentDashboard.compact(hub))
     hub.agents.record(watch, AgentDetails(title: "Synthetic", input: 100, output: 50, remaining: 72,
       resets: Int(now.timeIntervalSince1970) + 60), at: now)
     let chips = AgentDashboardRest.Chips(hub, now: now)!

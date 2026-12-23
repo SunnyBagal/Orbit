@@ -211,10 +211,10 @@ enum AgentHerdrAppProbe {
   private static func rows(_ page: SessionsPage) -> [String] {
     descendants(page).compactMap { ($0 as? SessionRow)?.accessibilityLabel() }
   }
-  private static func compact(_ hub: OrbitWorkspace) -> NotchSessionsPage {
-    let page = NotchSessionsPage(agents: true)
+  private static func watch(_ hub: OrbitWorkspace) -> NotchSessionsPage {
+    let page = NotchSessionsPage()
     page.onDashboard = {}
-    page.frame = NSRect(x: 0, y: 0, width: 510, height: page.height(for: 510))
+    page.frame = NSRect(x: 0, y: 0, width: 450, height: page.height(for: 450))
     page.refresh()
     return page
   }
@@ -269,7 +269,7 @@ enum AgentHerdrAppProbe {
       let page = library()
       check("Library says \(expected)", rows(page).contains { $0.contains("alpha, \(name == "error" ? "Reports an error" : "Claude · Herdr"), \(expected)") })
       page.stop()
-      check("notch says \(expected)", descendants(compact(w.hub)).contains {
+      check("notch says \(expected)", descendants(watch(w.hub)).contains {
         ($0 as? NotchHit)?.accessibilityLabel()?.contains("alpha, Claude · Herdr, \(expected)") == true })
       check("full page says \(expected)", w.session(20).flatMap { full(w.hub).sessions.rows[$0.id]?.summary }?
         .contains("alpha, Claude · Herdr, \(expected)") == true)
@@ -420,7 +420,7 @@ enum AgentHerdrAppProbe {
     let page = library()
     check("Library offers it", titles(page).contains("Open pane"))
     page.stop()
-    check("the notch offers both", titles(compact(w.hub)).filter { $0.hasPrefix("Open ") }.sorted() == ["Open app", "Open pane"])
+    check("the notch offers both", titles(watch(w.hub)).filter { $0.hasPrefix("Open ") }.sorted() == ["Open app", "Open pane"])
     var said: [PasteNotice] = []
     w.hub.onOpenFailed = { said.append($0) }
     func wait(_ ok: () -> Bool) -> Bool {
@@ -625,7 +625,7 @@ enum AgentHerdrAppProbe {
       page.stop()
     }
     // The notch is always black.
-    try save(compact(w.hub), "notch-list", .darkAqua, on: .black)
+    try save(watch(w.hub), "notch-list", .darkAqua, on: .black)
     let page = full(w.hub)
     try save(page, "notch-full", .darkAqua, on: .black)
     if let id = w.session(20)?.id, let row = page.sessions.rows[id] {

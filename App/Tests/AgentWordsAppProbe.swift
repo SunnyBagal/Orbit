@@ -173,12 +173,12 @@ enum AgentWordsAppProbe {
     let library = SessionsPage(frame: NSRect(x: 0, y: 0, width: 860, height: 620))
     library.show(agents: true)
     library.layoutSubtreeIfNeeded()
-    let compact = NotchSessionsPage(agents: true)
-    compact.onDashboard = {}
-    compact.frame = NSRect(x: 0, y: 0, width: 510, height: compact.height(for: 510))
-    compact.refresh()
+    let watch = NotchSessionsPage()
+    watch.onDashboard = {}
+    watch.frame = NSRect(x: 0, y: 0, width: 450, height: watch.height(for: 450))
+    watch.refresh()
     let full = dashboard(hub)
-    let all = (spoken(library) + spoken(compact) + spoken(full)).joined(separator: "\n")
+    let all = (spoken(library) + spoken(watch) + spoken(full)).joined(separator: "\n")
     library.stop()
     return all
   }
