@@ -41,6 +41,8 @@ struct PasteQueueGateAppProbe {
   static var pasted: [String] = []
   static var change = 0, own = false
   static func pause(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
+  /// The bursts need a Mac with time to spare: on an overloaded one a press can be refused, with a note.
+  static var load: Int { var l = [0.0]; getloadavg(&l, 1); return Int(l[0]) }
   nonisolated static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
   static func ingest(_ entries: [(String, Provider)]) throws -> String {
@@ -159,7 +161,7 @@ struct PasteQueueGateAppProbe {
       await pause(delay + 100)
       let want = (0..<count).flatMap { ["\($0 + 1):\(words[$0])", "\($0 + 1):\(words[$0])+"] }
       check("\(count) presses \(gap) ms apart, app reads after \(delay) ms", seen.count == count && seen.allSatisfy { !$0.taken && $0.ms <= 600 } && pasted == want && hub.data.queue.isEmpty && !mode.isOn && notes == ["Queue pasted."],
-            "\(seen.filter(\.taken).count) refused, longest hold \(seen.map(\.ms).max() ?? 0) ms, all holds \(seen.map(\.ms).reduce(0, +)) ms")
+            "\(seen.filter(\.taken).count) refused, longest hold \(seen.map(\.ms).max() ?? 0) ms, all holds \(seen.map(\.ms).reduce(0, +)) ms, \(pasted.count) of \(want.count) reads\(pasted == want ? "" : ": \(pasted)"), \(hub.data.queue.count) left, load \(load)")
     } } }
     await pause(700)
     check("tap gone after the last burst", !mode.hasTap, "")
