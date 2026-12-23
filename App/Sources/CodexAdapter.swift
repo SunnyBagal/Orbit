@@ -418,7 +418,7 @@ actor CodexAdapter: AgentNewsAdapter {
     }
     if let changes = message.changes, let item = message.itemID { row.files[item] = changes }
     if let item = message.item {
-      if row.parent == nil { row.note(item, message, clock()) }
+      if row.parent == nil { row.note(item, message, clock(), asked: asks.contains { $0.home == i && $0.thread == id && $0.message.itemID == item.id }) }
       if let words = Self.words(item) {
         if message.method == "item/started" {
           if item.type == "fileChange" { row.files[item.id] = item.changes }
@@ -537,6 +537,9 @@ actor CodexAdapter: AgentNewsAdapter {
       guard homes[i].threads[thread] != nil else { return }
     }
     asks.append(ask)
+    if let c = homes[i].threads[thread]?.commands.firstIndex(where: { $0.id == message.itemID && $0.ended == nil }) {
+      (homes[i].threads[thread]!.commands[c].asked, homes[i].threads[thread]!.commands[c].answered) = (true, nil)
+    }
     (fresh, updated) = (true, now)
   }
 
@@ -613,9 +616,12 @@ actor CodexAdapter: AgentNewsAdapter {
     // Exactly what the person saw, still open, on the connection it came on.
     guard let ask = asks.first(where: { $0.id == id }), let card = card(ask), card == ask.told, card.answers.contains(answer),
           let decision = reply(ask, answer) else { return false }
-    let sent = ask.link.pipe.send(Array(#"{"id":\#(ask.number.json),"result":{"decision":\#(decision)}}"#.utf8))
+    let now = clock(), sent = ask.link.pipe.send(Array(#"{"id":\#(ask.number.json),"result":{"decision":\#(decision)}}"#.utf8))
     drop { $0.id == id }
     if sent { homes[i].threads[ask.thread]?.sent = true }
+    if sent, answer != .deny, let c = homes[i].threads[ask.thread]?.commands.firstIndex(where: { $0.id == ask.message.itemID && $0.ended == nil }) {
+      homes[i].threads[ask.thread]!.commands[c].answered = now
+    }
     if !ask.link.pipe.isOpen { fail(i) }
     return sent
   }
@@ -817,13 +823,13 @@ private extension CodexAdapter.Row {
   }
 
   /// The agent's own shell commands: the newest eight that run and the last three that ended. Not those a person typed into Codex.
-  mutating func note(_ item: CodexMessage.Item, _ message: CodexMessage, _ now: Date) {
+  mutating func note(_ item: CodexMessage.Item, _ message: CodexMessage, _ now: Date, asked: Bool) {
     guard item.type == "commandExecution", ["agent", "unifiedExecStartup", nil].contains(item.source) else { return }
     func date(_ time: Int?) -> Date { time.map { Date(timeIntervalSince1970: Double($0) / 1000) }.flatMap { $0 < now && $0 > now - 7 * 86_400 ? $0 : nil } ?? now }
     let i = commands.firstIndex { $0.id == item.id }
     if message.method == "item/started" {
       guard i == nil, let command = item.command, !command.value.isEmpty else { return }
-      commands.append(AgentCommand(id: item.id, text: ClaudeAdapter.visible(CodexAdapter.plain(command.value)), cut: command.cut, started: date(message.started)))
+      commands.append(AgentCommand(id: item.id, text: ClaudeAdapter.visible(CodexAdapter.plain(command.value)), cut: command.cut, started: date(message.started), asked: asked))
       let running = commands.indices.filter { commands[$0].ended == nil }
       if running.count > 8 { commands.remove(at: running[0]) } // the newest eight
     } else if let i {

@@ -56,9 +56,12 @@ actor ClaudeAdapter: AgentNewsAdapter {
     var tools: [(use: String, words: String)] = []
     var done: [String] = []
     var commands: [Command] = []
+    var asked: [Asked] = []
     var agents: Set<String> = [] // subagents whose prompt is open in Claude Code
     var changed = true
     struct Command { var value: AgentCommand; var isOver = false } // over: its batch is, and no end came yet
+    /// A prompt for a command. Without its text only that some command waits is known.
+    struct Asked { let text: String?, at: Date; var answered: Date?, isFound = false }
     var told: (facts: Facts, last: UInt64, at: Date)?
 
     /// What a report says, apart from its time.
@@ -300,7 +303,12 @@ actor ClaudeAdapter: AgentNewsAdapter {
     case .always: ClaudeAnswer.always.rawValue
     case .allow: ClaudeAnswer.allow.rawValue
     }
-    let sent = Darwin.send(fd, [byte], 1, 0) == 1
+    let now = clock(), sent = Darwin.send(fd, [byte], 1, 0) == 1
+    if sent, answer != .deny, let i = sessions[line.session]?.asked.firstIndex(where: { $0.at == Self.date(line.at) }) {
+      sessions[line.session]!.asked[i].answered = now
+      sessions[line.session]!.settle()
+      freshCommands = true
+    }
     if sent, sessions[line.session]?.state == .waiting, !lines.contains(where: { $0.key != fd && $0.value.session == line.session && $0.value.ask != nil }) {
       sessions[line.session]!.state = .working
       sessions[line.session]!.guess = true // sent, which doesn't prove that Claude Code took it
@@ -360,11 +368,17 @@ actor ClaudeAdapter: AgentNewsAdapter {
        message.at >= session.turn ?? 0 {
       session.tools = (session.tools + [(use, words)]).suffix(16)
       if let body = message.body { session.run(use, body, cut: message.cut, at: Self.date(message.at)) }
+      session.settle() // its prompt can be here before it
     }
     if [.toolDone, .toolFailed, .toolGone].contains(message.event), let use = message.use {
-      session.end(use, message.event, at: Self.date(message.at))
+      session.end(use, message.event, at: Self.date(message.at), took: message.took)
       session.tools.removeAll { $0.use == use }
       session.done = (session.done + [use]).suffix(16)
+    }
+    // A reminder of a prompt that is known says nothing new.
+    if message.event == .asks && message.tool == "Bash" || message.event == .waits && message.at > session.last && session.state != .waiting {
+      session.asked = (session.asked + [.init(text: message.body.map(Self.visible), at: Self.date(message.at))]).suffix(16)
+      session.settle()
     }
     if message.event == .batchDone { session.batchDone(Self.date(message.at)) }
     guard message.at > session.last else { sessions[id] = session; return id }
@@ -547,7 +561,7 @@ actor ClaudeAdapter: AgentNewsAdapter {
 private extension ClaudeAdapter.Session {
   /// Between turns nothing runs. A command whose end never came is neither ok nor failed, so it goes.
   mutating func rest() {
-    (turn, tools, agents, rate) = (nil, [], [], nil)
+    (turn, tools, agents, rate, asked) = (nil, [], [], nil, [])
     commands.removeAll { $0.value.ended == nil }
   }
 
@@ -561,11 +575,33 @@ private extension ClaudeAdapter.Session {
     if running.count > ClaudeAdapter.runningLimit { commands.removeAll { $0.value.id == running[0].value.id } }
   }
 
-  mutating func end(_ use: String, _ event: ClaudeEvent, at: Date) {
+  /// A command somebody was asked about counts from the answer. Claude Code doesn't say which call a prompt is for, so its
+  /// text has to. Two that read the same have no time, and nor has any that may be the one when the text says nothing.
+  mutating func settle() {
+    var found: [Int: [Date?]] = [:]
+    for a in asked.indices.filter({ asked[$0].text != nil }) + asked.indices.filter({ asked[$0].text == nil }) {
+      let ask = asked[a]
+      let open = commands.indices.filter { commands[$0].value.started <= ask.at && commands[$0].value.ended.map { $0 > ask.at } ?? true }
+      let same = open.filter { i in
+        ask.text.map { let c = commands[i].value; return c.cut ? $0.utf8.starts(with: c.text.utf8) : $0.utf8.elementsEqual(c.text.utf8) } ?? false
+      }
+      if !same.isEmpty { asked[a].isFound = true }
+      // One whose command was here and has gone is about no other.
+      if same.isEmpty, ask.isFound { continue }
+      for i in same.isEmpty ? open.filter({ found[$0] == nil }) : same { found[i, default: []].append(same.count == 1 ? ask.answered : nil) }
+    }
+    for (i, answers) in found {
+      commands[i].value.asked = true
+      commands[i].value.answered = answers.count == 1 ? answers[0] : nil
+    }
+  }
+
+  mutating func end(_ use: String, _ event: ClaudeEvent, at: Date, took: UInt64?) {
     guard let i = commands.firstIndex(where: { $0.value.id == use && $0.value.ended == nil }) else { return }
     if event == .toolGone { commands.remove(at: i); return }
     commands[i].isOver = false
     commands[i].value.ended = at
+    commands[i].value.took = took.map { Double($0) / 1000 }
     commands[i].value.failed = event == .toolFailed
     let ended = commands.filter { $0.value.ended != nil }.sorted { $0.value.ended! < $1.value.ended! }
     if ended.count > ClaudeAdapter.endedLimit { commands.removeAll { $0.value.id == ended[0].value.id } }
