@@ -50,7 +50,7 @@ class ScriptSafetyTests(unittest.TestCase):
         reviewed = """
             AccessibilityAudit AccessibilityHint AccessibilityWelcome AgentClosedNotch AgentDashboard AgentDashboardHost
             AgentDiscovery AgentHerdr AgentHerdrCost AgentHerdrTruth AgentLogin AgentLostLookup AgentNotch AgentSession AgentSources
-            AgentLiveLook AgentRestCost AgentWords
+            AgentLiveLook AgentPage AgentRestCost AgentWords
             AgentStatusFile AppPresence BrowserChats BugSweepRegression CalendarAccess ChatRegistration
             CalendarDay CalendarTimeZone CaptureSkipNotice CaptureWaitDestination CheckedMenuFeedback ClassicLibrary ClipActions ClipOriginRefresh
             ClipOriginLateRead CompactRowBuffer CompanyLogo CompanyLogoPages
