@@ -24,6 +24,15 @@ final class AgentRequestDesk {
       let project = request.project.flatMap { title.hasPrefix($0 + " · ") ? nil : $0 }
       return [title.quoted, project].compactMap { $0 }.joined(separator: " · ")
     }
+
+    /// The same but for the title of its row, which can change at any time. Then there is nothing new to agree to, and the
+    /// buttons stay: a press on them, their first moment and the keyboard's place go on.
+    func differsInTitleOnly(from other: Item) -> Bool {
+      var same = other
+      same.title = title
+      if let hint { same.hint?.about = hint.about }
+      return self == same && self != other
+    }
   }
 
   static let armDelay: TimeInterval = 0.5

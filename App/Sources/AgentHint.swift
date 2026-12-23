@@ -6,7 +6,7 @@ struct AgentHint: Equatable {
   /// "asks for permission", after the agent's name.
   let asks: String
   /// Which session, in the words of its row.
-  let about: String
+  var about: String
   /// What its host knows about it, in quotes when it is the agent's own question. Nil in Privacy mode.
   let said: String?
   /// The switch that would bring Allow and Deny here isn't on.
