@@ -156,6 +156,12 @@ final class OrbitWorkspace {
     update { $0.queue = queueEdit.before.filter { !left.contains($0) } + added }
   }
 
+  /// An app took this clip. It is used, so taking back a Clear made meanwhile leaves it out too.
+  func pasted(_ id: String) {
+    queueEdit?.before.removeAll { $0 == id }
+    update { $0.queue.removeAll { $0 == id } }
+  }
+
   /// In the queue or out of it, from any clip's queue button.
   func toggleQueued(_ id: String) {
     editQueue { queue in if queue.contains(id) { queue.removeAll { $0 == id } } else { queue.append(id) } }

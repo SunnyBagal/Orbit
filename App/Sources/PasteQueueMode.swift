@@ -367,7 +367,7 @@ final class PasteQueueMode {
       finish()
       if taken.notice == nil { tell?(PasteNotice(title: "Queue pasted.", detail: "⌘V is normal again.")) }
     }
-    drop(taken.id)
+    hub.pasted(taken.id)
   }
 }
 
