@@ -156,8 +156,7 @@ extension ClaudeConnect: AgentConnection {
   func proposal(_ folder: URL, connects: Bool) throws(AgentConnectTrouble) -> AgentConnectProposal {
     do throws(Trouble) {
       let change = try change(folder, connect: connects)
-      return AgentConnectProposal(folder: folder, connects: connects, text: change.text,
-        note: connects && !change.counts ? "This file already sends Claude Code’s telemetry somewhere else, so Orbit won’t show tokens for it." : nil) { () throws(AgentConnectTrouble) in
+      return AgentConnectProposal(folder: folder, connects: connects, text: change.text, note: change.note) { () throws(AgentConnectTrouble) in
         do throws(Trouble) { try self.apply(change) } catch { throw AgentConnectTrouble(words: error.words) }
       }
     } catch { throw AgentConnectTrouble(words: error.words) }

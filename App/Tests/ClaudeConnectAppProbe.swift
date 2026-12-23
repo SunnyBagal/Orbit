@@ -37,6 +37,7 @@ enum ClaudeConnectAppProbe {
     try refusals()
     try files()
     try state()
+    try theirs()
     print("CHECKS \(passed) passed, \(failures) missed")
     guard failures == 0 else { exit(1) }
     print("PASS connect and disconnect leave everything else as it was")
@@ -54,6 +55,9 @@ enum ClaudeConnectAppProbe {
     ("all of them on one line", #"{"hooks":{"PermissionRequest":[{"hooks":[\#(mine)]}],"SessionEnd":[{"hooks":[\#(mine)]}]}}"#),
     ("a status line", "{\n  \"statusLine\": {\n    \"type\": \"command\",\n    \"command\": \"~/.claude/line.sh\",\n    \"padding\": 0,\n    \"refreshInterval\": 5\n  }\n}\n"),
     ("a status line with quotes", #"{"statusLine":{"type":"command","command":"jq -r '\"[\\(.model.display_name)]\" + \"é $HOME\"' | sed 's/a/'\\''/'"},"x":1}"#),
+    ("a status line spelled its own way", #"{"statusLine":{"type":"command","command":"\u001b[1m ~\/line.sh \u0026 \u00e9"}}"#), ("a status line with nothing in it", #"{"statusLine":{"type":"command","command":""}}"#),
+    ("empty hooks", #"{ "hooks": { }, "env": {  } }"#), ("an event with an empty list", "{\n  \"hooks\": {\n    \"Stop\": [ ],\n    \"SessionEnd\": [\n    ]\n  }\n}"),
+    ("another app's helper", #"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"/Applications/Other.app/Contents/MacOS/agents-helper","args":["hook"]}]}]},"statusLine":{"type":"command","command":"'/Applications/Other.app/Contents/MacOS/agents-helper' status 'x'"}}"#),
     ("a wide file", "{\(( 0..<500).map { "\"k\($0)\": \($0)" }.joined(separator: ", "))}"),
   ]
 
@@ -80,7 +84,7 @@ enum ClaudeConnectAppProbe {
       check(twice.text.isEmpty, "\(what): connecting twice changes nothing")
       try connect.apply(connect.change(folder, connect: false))
       if text(folder) != before { print("INFO \(what) was \(before.prefix(200)) and is \(text(folder).prefix(200))") }
-      check(object(text(folder)) == old && (text(folder) == before || ["{\n}\n"].contains(before)), "\(what): disconnected, it's the same text")
+      check(object(text(folder)) == old && text(folder) == before, "\(what): disconnected, it's the same text")
       check(connect.state(folder) == .off && connect.folders.isEmpty, "\(what): and off")
     }
   }
@@ -117,9 +121,9 @@ enum ClaudeConnectAppProbe {
     let folder = folder(#"{"statusLine":{"type":"command","command":\#(ClaudeSettings.quoted(old)),"padding":2}}"#), connect = ClaudeConnect(defaults: suite(), helper: helper)
     try connect.apply(connect.change(folder, connect: true))
     let line = object(text(folder))?["statusLine"] as? [String: Any], command = line?["command"] as? String ?? ""
-    check(line?["padding"] as? Int == 2 && command.hasPrefix("'\(helper)' status "), "the status line keeps its other settings")
+    check(line?["padding"] as? Int == 2 && command.hasPrefix("'\(helper)' orbit-status "), "the status line keeps its other settings")
     check(ClaudeSettings.wrapped(command)?.then == old, "and holds the person's own command whole")
-    check(ClaudeSettings.wrapped(old) == nil && ClaudeSettings.wrapped("'\(helper)' status 'a' 'b'") == nil && ClaudeSettings.wrapped("'/x/agents-helper' status") == nil && ClaudeSettings.wrapped("") == nil, "only Orbit's own is taken for Orbit's")
+    check(ClaudeSettings.wrapped(old) == nil && ClaudeSettings.wrapped("'\(helper)' orbit-status 'a' 'b'") == nil && ClaudeSettings.wrapped("'\(helper)' status 'a'") == nil && ClaudeSettings.wrapped("'/x/agents-helper' orbit-status") == nil && ClaudeSettings.wrapped("") == nil, "only Orbit's own is taken for Orbit's")
     // The person changes the line while connected: Orbit's part is gone, and theirs stays.
     let own = text(folder).replacingOccurrences(of: ClaudeSettings.quoted(command), with: "\"mine.sh\"")
     try Data(own.utf8).write(to: file(folder))
@@ -201,6 +205,81 @@ enum ClaudeConnectAppProbe {
     check(names(none).isEmpty, "disconnecting where nothing is makes no file")
     try connect.apply(connect.change(none, connect: true))
     check(mode(file(none)) == 0o600 && object(text(none)) != nil && names(none) == ["settings.json"], "a new file is the person's only")
+  }
+
+  /// What is the person's own comes back byte for byte, and nothing of theirs is written over.
+  static func theirs() throws {
+    let manager = FileManager.default
+    func new() -> ClaudeConnect { ClaudeConnect(defaults: suite(), helper: helper) }
+    func contents(_ folder: URL, _ name: String) -> String? { try? String(contentsOf: folder.appendingPathComponent(name), encoding: .utf8) }
+    func round(_ before: String, _ edit: (String) -> String = { $0 }) throws -> String {
+      let folder = ClaudeConnectAppProbe.folder(before), connect = new()
+      try connect.apply(connect.change(folder, connect: true))
+      try Data(edit(text(folder)).utf8).write(to: file(folder))
+      try connect.apply(connect.change(folder, connect: false))
+      return text(folder)
+    }
+    for before in ["", " \n"] { check(try round(before) == before, "an empty file stays empty") }
+    // The person also changed something else since, so the copy from before can't just come back.
+    for (what, body) in [("a status line's spelling", #""statusLine":{"type":"command","command":"\u001b[1m ~\/line.sh \u0026 \u00e9"}"#), ("empty hooks", #""hooks": { }"#), ("an empty list", #""hooks": {"Stop":[ ], "Mine": [  ]}"#), ("empty variables", #""env": {  }"#), ("all three", #""env":{},"hooks":{"Stop":[]},"statusLine":{"type":"command","command":"a\/b"}"#)] {
+      let after = try round(#"{"model":"a",\#(body)}"#) { $0.replacingOccurrences(of: #""model":"a""#, with: #""model":"b""#) }
+      check(after == #"{"model":"b",\#(body)}"#, "\(what) comes back beside a later change: \(after)")
+    }
+
+    // Copies.
+    let folder = ClaudeConnectAppProbe.folder(#"{"a":1}"#), connect = new()
+    try Data("the person's own".utf8).write(to: folder.appendingPathComponent("settings.json.before-orbit"))
+    try connect.apply(connect.change(folder, connect: true))
+    check(contents(folder, "settings.json.before-orbit") == "the person's own" && contents(folder, "settings.json.before-orbit-2") == #"{"a":1}"#, "a file with the copy's name stays, and the copy gets another")
+    try connect.apply(connect.change(folder, connect: false))
+    check(text(folder) == #"{"a":1}"# && contents(folder, "settings.json.before-orbit-2") == #"{"a":1}"# && names(folder).count == 3, "Disconnect leaves the copy as it was, and makes no other")
+    try connect.apply(connect.change(folder, connect: true))
+    try connect.apply(connect.change(folder, connect: true))
+    check(names(folder).count == 3, "the same file again needs no new copy")
+    try connect.apply(connect.change(folder, connect: false))
+    try Data(#"{"a":2}"#.utf8).write(to: file(folder))
+    try connect.apply(connect.change(folder, connect: true))
+    check(contents(folder, "settings.json.before-orbit-2") == #"{"a":1}"# && contents(folder, "settings.json.before-orbit-3") == #"{"a":2}"#, "another one does, beside the old")
+    try Data("changed".utf8).write(to: folder.appendingPathComponent("settings.json.before-orbit-3"))
+    try connect.apply(connect.change(folder, connect: false))
+    check(text(folder) == #"{"a":2}"#, "a copy that someone has changed is never put back")
+    let trap = ClaudeConnectAppProbe.folder(#"{"a":1}"#), target = trap.appendingPathComponent("target")
+    try Data(#"{"a":1}"#.utf8).write(to: target)
+    symlink(target.path, trap.appendingPathComponent("settings.json.before-orbit").path)
+    let other = new()
+    try other.apply(other.change(trap, connect: true))
+    check(contents(trap, "target") == #"{"a":1}"# && contents(trap, "settings.json.before-orbit-2") == #"{"a":1}"#, "nor is a link with that name followed")
+
+    // Read-only.
+    let shut = ClaudeConnectAppProbe.folder(#"{"a":1}"#), third = new()
+    chmod(file(shut).path, 0o444)
+    let no = trouble { try third.apply(third.change(shut, connect: true)) }
+    check(no == .readOnly && no?.words.contains("read-only") == true && text(shut) == #"{"a":1}"# && names(shut) == ["settings.json"] && third.folders.isEmpty, "a read-only file is left alone, and Orbit says why")
+    chmod(file(shut).path, 0o644)
+    let wanted = try third.change(shut, connect: true)
+    chmod(file(shut).path, 0o444)
+    check(trouble { try third.apply(wanted) } == .readOnly && text(shut) == #"{"a":1}"#, "also one that became so since")
+    chmod(file(shut).path, 0o644)
+    try third.apply(wanted)
+    chmod(file(shut).path, 0o400)
+    let on = text(shut)
+    check(trouble { try third.apply(third.change(shut, connect: false)) } == .readOnly && text(shut) == on && third.folders.count == 1, "Disconnect too, and it stays listed")
+
+    // Two folders, one file.
+    let home = ClaudeConnectAppProbe.folder(#"{"a":1}"#), linked = ClaudeConnectAppProbe.folder(nil), apart = ClaudeConnectAppProbe.folder("{}"), both = new()
+    try manager.createSymbolicLink(at: file(linked), withDestinationURL: file(home))
+    for one in [home, linked, apart] { try both.apply(both.change(one, connect: true)) }
+    check(both.folders.count == 3, "three folders, two files")
+    let change = try both.change(linked, connect: false)
+    check(change.also.map(\.path) == [home.path] && change.note?.contains(home.lastPathComponent) == true, "the change says which other folder goes with it: \(change.note ?? "nothing")")
+    try both.apply(change)
+    check(both.folders.map(\.path) == [apart.path] && text(home) == #"{"a":1}"# && both.state(home) == .off, "and both are off, with the file as it was")
+    check(try both.change(apart, connect: false).note == nil, "a folder of its own goes alone")
+
+    // Only the lines that change are shown.
+    let windows = ClaudeConnectAppProbe.folder("{\r\n  \"key\": \"private\",\r\n  \"model\": \"opus\"\r\n}\r\n"), last = new()
+    check(try !last.change(windows, connect: true).text.contains("private"), "with Windows line ends too")
+    check(ClaudeConnect.explanation.contains { $0.contains("Disconnect before you delete Orbit") }, "the words say to disconnect before deleting Orbit")
   }
 
   static func state() throws {

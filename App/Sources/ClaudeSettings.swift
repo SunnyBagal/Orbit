@@ -26,11 +26,13 @@ struct ClaudeSettings {
   }
 
   private(set) var bytes: [UInt8]
+  private let raw: [UInt8] // as it was read
   private var root: Node
 
   /// An empty file counts as an empty object, as for Claude Code.
   init(_ data: Data) throws {
-    bytes = [UInt8](data)
+    raw = [UInt8](data)
+    bytes = raw
     if bytes.allSatisfy({ [0x20, 0x09, 0x0A, 0x0D].contains($0) }) { bytes = Array("{}\n".utf8) }
     root = try Self.parse(bytes)
     guard root.members != nil else { throw Unreadable() }
@@ -38,15 +40,18 @@ struct ClaudeSettings {
 
   // MARK: Orbit's own part
 
+  /// Another app can have a helper of the same name, so what Orbit tells its own says whose it is.
+  static let hook = "orbit-hook", status = "orbit-status"
+
   static func isOurs(_ handler: Node) -> Bool {
-    guard let command = handler["command"]?.text, handler["args"]?.items?.first?.text == "hook" else { return false }
+    guard let command = handler["command"]?.text, handler["args"]?.items?.map(\.text) == [hook] else { return false }
     return isHelper(command)
   }
   private static func isHelper(_ path: String) -> Bool { path.hasSuffix(".app/Contents/MacOS/agents-helper") }
 
   /// The status line that was there before, inside Orbit's own. Nil when it isn't Orbit's.
   static func wrapped(_ command: String) -> (helper: String, then: String?)? {
-    guard let words = split(command), (2...3).contains(words.count), isHelper(words[0]), words[1] == "status" else { return nil }
+    guard let words = split(command), (2...3).contains(words.count), isHelper(words[0]), words[1] == status else { return nil }
     return (words[0], words.count == 3 ? words[2] : nil)
   }
 
@@ -62,7 +67,7 @@ struct ClaudeSettings {
     if let hooks = root["hooks"], hooks.members == nil { throw Unreadable() }
     if let line = root["statusLine"], line.members == nil || line["type"]?.text != "command" || line["command"]?.text == nil { throw Unreadable() }
     for event in Self.events {
-      var handler = #"{ "type": "command", "command": \#(Self.quoted(helper)), "args": ["hook"]"#
+      var handler = #"{ "type": "command", "command": \#(Self.quoted(helper)), "args": ["\#(Self.hook)"]"#
       handler += event.wait.map { #", "timeout": \#($0) }"# } ?? #", "async": true, "timeout": 5 }"#
       let group = "{ " + (event.matcher.map { #""matcher": \#(Self.quoted($0)), "# } ?? "") + #""hooks": [\#(handler)] }"#
       if root["hooks"] == nil {
@@ -84,7 +89,7 @@ struct ClaudeSettings {
         try insert(Self.quoted(key) + ": " + Self.quoted(value), into: env)
       }
     }
-    let own = Self.shell(helper) + " status"
+    let own = Self.shell(helper) + " " + Self.status
     if let command = root["statusLine"]?["command"], let old = command.text {
       try replace(command.range, Self.quoted(own + " " + Self.shell(old)))
     } else {
@@ -92,20 +97,33 @@ struct ClaudeSettings {
     }
   }
 
-  /// Takes out Orbit's own lines and nothing else.
-  mutating func disconnect() throws {
-    while let (list, item) = ours() { try remove(item, from: list) }
+  /// Takes out Orbit's own lines and nothing else. `old` is the file as it was before Orbit: what was empty there stays,
+  /// and the status line gets its own spelling back.
+  mutating func disconnect(_ old: Self? = nil) throws {
+    while let (list, item) = ours(old) { try remove(item, from: list) }
     if let place = tokens {
       for (key, value) in place.settings.reversed() {
         guard let env = root["env"], let node = env[key], node.text == value else { continue }
         // Telemetry of the person's own, added since, still needs the first one.
         if key == place.settings[0].0, env.members!.contains(where: { $0.key != key && Self.isTelemetry($0.key) }) { continue }
-        if env.members!.count > 1 { try remove(node, from: env) } else { try remove(env, from: root) }
+        if env.members!.count > 1 || old?.root["env"] != nil { try remove(node, from: env) } else { try remove(env, from: root) }
       }
     }
-    if let line = root["statusLine"], let command = line["command"], let old = command.text.flatMap(Self.wrapped) {
-      if let then = old.then { try replace(command.range, Self.quoted(then)) } else { try remove(line, from: root) }
+    if let line = root["statusLine"], let command = line["command"], let ours = command.text.flatMap(Self.wrapped) {
+      if let then = ours.then {
+        let same = old?.root["statusLine"]?["command"].flatMap { $0.text == then ? $0 : nil }
+        try replace(command.range, same.map { String(decoding: old!.bytes[$0.range], as: UTF8.self) } ?? Self.quoted(then))
+      } else { try remove(line, from: root) }
     }
+    guard let old else { return }
+    // The spaces inside what is empty again.
+    func isEmpty(_ node: Node) -> Bool { node.members?.isEmpty ?? node.items?.isEmpty ?? false }
+    let places = [["env"], ["hooks"]] + Self.events.map { ["hooks", $0.name] }
+    for path in places {
+      guard let now = path.reduce(root as Node?, { $0?[$1] }), let was = path.reduce(old.root as Node?, { $0?[$1] }), isEmpty(now), isEmpty(was) else { continue }
+      try replace(now.range, String(decoding: old.bytes[was.range], as: UTF8.self))
+    }
+    if isEmpty(root), isEmpty(old.root) { bytes = old.raw }
   }
 
   private static func isTelemetry(_ key: String) -> Bool { key.hasPrefix("OTEL_") || key == "CLAUDE_CODE_ENABLE_TELEMETRY" }
@@ -119,14 +137,14 @@ struct ClaudeSettings {
   }
 
   /// The largest part that holds only Orbit's handler, and what it's in.
-  private func ours() -> (Node, Node)? {
+  private func ours(_ old: Self?) -> (Node, Node)? {
     guard let hooks = root["hooks"] else { return nil }
     for event in hooks.members ?? [] {
       for group in event.node.items ?? [] {
         guard let list = group["hooks"], let handler = list.items?.first(where: Self.isOurs) else { continue }
         if list.items!.count > 1 { return (list, handler) }
-        if event.node.items!.count > 1 { return (event.node, group) }
-        if hooks.members!.count > 1 { return (hooks, event.node) }
+        if event.node.items!.count > 1 || old?.root["hooks"]?[event.key] != nil { return (event.node, group) }
+        if hooks.members!.count > 1 || old?.root["hooks"] != nil { return (hooks, event.node) }
         return (root, hooks)
       }
     }

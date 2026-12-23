@@ -4,12 +4,12 @@ import Darwin
 /// goes. Only for a permission request does it stay, until the app answers or goes, or Claude Code goes.
 /// It saves and logs nothing, and unless the person answered in the app it writes nothing, so Claude Code asks as usual.
 enum ClaudeHelper {
-  /// `hook`, or `status` with the status line the person had before.
+  /// `orbit-hook`, or `orbit-status` with the status line the person had before.
   static func run(arguments: [String], folder: String?, input: Int32 = 0, output: Int32 = 1, started: () -> UInt64? = { birth(getpid()) },
                   isApp: (Int32) -> Bool = { ChatChannel.isOurs($0, ChatChannel.app) }) {
     let mode = arguments.dropFirst().first
-    if mode == "status" { return status(then: arguments.dropFirst(2).first, folder, input) }
-    guard mode == "hook" else { return }
+    if mode == "orbit-status" { return status(then: arguments.dropFirst(2).first, folder, input) }
+    guard mode == "orbit-hook" else { return }
     let folder = folder.flatMap { ChatChannel.isPrivateFolder($0) ? $0 : nil }
     var room = [UInt8](repeating: 0, count: 64 * 1024)
     func more() -> [UInt8] {

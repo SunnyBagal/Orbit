@@ -419,25 +419,25 @@ enum ClaudeFactsAppProbe {
       close(output[1])
       let said = FileHandle(fileDescriptor: output[0], closeOnDealloc: true).readDataToEndOfFile()
       var left = [UInt8](repeating: 0, count: 10)
-      check(read(input[0], &left, 10) <= 0 || arguments != ["hook"], "all of the input is read")
+      check(read(input[0], &left, 10) <= 0 || arguments != ["orbit-hook"], "all of the input is read")
       close(input[0])
       return String(decoding: said, as: UTF8.self)
     }
     var got: [UInt8] = []
     let raw = folder("helper-raw"), door = ClaudeDoor(raw, ClaudeChannel.notes(in: raw), SOCK_DGRAM, room: 1 << 16)!
-    check(run(["hook"], event("PreToolUse", #","tool_name":"Bash","tool_input":{"command":"ls"}"#), raw).isEmpty, "it says nothing to Claude Code")
+    check(run(["orbit-hook"], event("PreToolUse", #","tool_name":"Bash","tool_input":{"command":"ls"}"#), raw).isEmpty, "it says nothing to Claude Code")
     got = [UInt8](repeating: 0, count: 5000)
     let count = recv(door.fd, &got, got.count, MSG_DONTWAIT), message = count > 0 ? ClaudeMessage(Array(got.prefix(count))) : nil
     check(message?.event == .tool && message?.pid == getppid() && message?.birth == ClaudeHelper.birth(getppid()) && message!.at >= message!.birth, "it leaves one note, from its parent")
-    check(run(["status"], #"{"session_id":"one","session_name":"Name"}"#, raw).isEmpty && recv(door.fd, &got, got.count, MSG_DONTWAIT) > 0, "the status line leaves one too")
-    for (arguments, text, what) in [(["hook"], "{", "half a message"), (["hook"], event("Notification"), "nothing to say"), (["other"], event("Stop"), "an unknown order"), ([], event("Stop"), "no order")] {
+    check(run(["orbit-status"], #"{"session_id":"one","session_name":"Name"}"#, raw).isEmpty && recv(door.fd, &got, got.count, MSG_DONTWAIT) > 0, "the status line leaves one too")
+    for (arguments, text, what) in [(["orbit-hook"], "{", "half a message"), (["orbit-hook"], event("Notification"), "nothing to say"), (["other"], event("Stop"), "an unknown order"), ([], event("Stop"), "no order")] {
       check(run(arguments, text, raw).isEmpty && recv(door.fd, &got, got.count, MSG_DONTWAIT) < 0, "\(what) leaves none")
     }
     setenv("GROK_SESSION_ID", "x", 1)
-    check(run(["hook"], event("Stop"), raw).isEmpty && recv(door.fd, &got, got.count, MSG_DONTWAIT) < 0, "Grok running the same hooks leaves none")
+    check(run(["orbit-hook"], event("Stop"), raw).isEmpty && recv(door.fd, &got, got.count, MSG_DONTWAIT) < 0, "Grok running the same hooks leaves none")
     unsetenv("GROK_SESSION_ID")
     door.close()
-    check(run(["hook"], event("Stop"), raw).isEmpty && run(["hook"], event("Stop"), nil).isEmpty, "with Orbit away it just ends")
+    check(run(["orbit-hook"], event("Stop"), raw).isEmpty && run(["orbit-hook"], event("Stop"), nil).isEmpty, "with Orbit away it just ends")
   }
 
   // MARK: In the app
