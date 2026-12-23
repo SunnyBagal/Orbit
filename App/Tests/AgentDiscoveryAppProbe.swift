@@ -216,8 +216,11 @@ enum AgentDiscoveryAppProbe {
     precondition(!labels().contains { $0.contains("Fixture") })
     hub.applyDiscovery(AgentSnapshot(), at: now)
     page.refresh()
-    // How long ago it ended, which is known, and no longer how old its process was.
-    precondition(labels().count == 1 && labels()[0].hasPrefix("Claude, Editor, Ended, ended ") && labels()[0].hasSuffix(" ago"), labels().joined(separator: "; "))
+    // How long ago it ended, counted from the end above, and not the 15 seconds its process had run.
+    func since() -> String { "Claude, Editor, Ended, about \(Int(Date().timeIntervalSince(now)) / 86_400)d" }
+    let early = since(), said = labels(), late = since() // two, as midnight can come between them
+    precondition(said == [early] || said == [late], said.joined(separator: "; "))
+    precondition(!said[0].hasSuffix("about 15s") && !said[0].hasSuffix("00:00:15"), said[0])
     precondition(!buttons().contains("Open app"))
     hub.showsRunningAgents = false
     page.refresh()
