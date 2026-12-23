@@ -46,10 +46,11 @@ struct ClaudeMessage: Equatable, Sendable {
   var rule: ClaudeRule?
   var folder, root: String? // where the tool would work and the project, as whole paths
   var reach: ClaudeReach?
+  var took: UInt64? // milliseconds a tool ran, without the wait for an answer
 
   private enum Tag: UInt8 {
     case event = 1, session, at, pid, birth, agent, project, model, title, use, action, context, contextUsed
-    case fiveHours, sevenDays, tool, body, note, cut, partial, ruleTool, ruleContent, rulePlace, folder, root, reach
+    case fiveHours, sevenDays, tool, body, note, cut, partial, ruleTool, ruleContent, rulePlace, folder, root, reach, took
   }
 
   init(event: ClaudeEvent, session: String, at: UInt64, pid: Int32, birth: UInt64) {
@@ -97,6 +98,7 @@ struct ClaudeMessage: Equatable, Sendable {
     put(.folder, folder)
     put(.root, root)
     if let reach { put(.reach, [reach.rawValue]) }
+    put(.took, took)
     return out
   }
 
@@ -165,6 +167,7 @@ struct ClaudeMessage: Equatable, Sendable {
     folder = text(.folder, 4096)
     root = text(.root, 4096)
     reach = byte(.reach).flatMap(ClaudeReach.init)
+    took = number(.took)
     if let tool = text(.ruleTool, 256), let content = text(.ruleContent, 1024),
        let place = byte(.rulePlace).flatMap(ClaudeRule.Place.init) {
       rule = ClaudeRule(tool: tool, content: content, place: place)
