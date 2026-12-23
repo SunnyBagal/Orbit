@@ -206,7 +206,8 @@ enum AgentDiscoveryAppProbe {
     precondition(descendants(page).contains { ($0 as? NSTextField)?.stringValue == "1 session" })
     let worker = descendants(page).compactMap { $0 as? SessionRow }.first { $0.accessibilityLabel() == background.label }
     precondition(worker?.isEnabled == false && worker?.run == nil)
-    precondition(labels().contains { $0.contains("Fixture, Claude · Editor, Running, ") })
+    // Exactly this: nobody told since when it works, and its process's age says nothing about the work.
+    precondition(labels().contains("Fixture, Claude · Editor, Running"), labels().joined(separator: "; "))
     precondition(labels().contains("Codex running in Editor, Open app"))
     precondition(buttons().contains("Open app") && !buttons().contains("Pause") && !buttons().contains("Stop"))
     precondition(hub.data.sessions[0].method == "Automatic")
