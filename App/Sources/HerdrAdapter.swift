@@ -9,7 +9,7 @@ actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
   private let socket, window: String
   private let projects: @Sendable () -> Bool
   private let processes: HerdrProcesses
-  private let front: @MainActor @Sendable (pid_t) async -> Bool
+  private let front: @MainActor @Sendable (pid_t, Bool) async -> Bool
   private let clock: @Sendable () -> Date
 
   private var link: HerdrLink?
@@ -49,7 +49,7 @@ actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
        socket: String = NSHomeDirectory() + "/.local/state/herdr-core/default/default.sock",
        window: String = NSHomeDirectory() + "/.config/herdr-app/herdr-app.sock",
        processes: HerdrProcesses = .kernel,
-       front: @escaping @MainActor @Sendable (pid_t) async -> Bool = { await AppFront().bring($0) },
+       front: @escaping @MainActor @Sendable (_ window: pid_t, _ again: Bool) async -> Bool = { await ($1 ? AppFront.again : AppFront()).bring($0) },
        clock: @escaping @Sendable () -> Date = { Date() }) {
     self.projects = projects
     self.socket = socket
@@ -62,7 +62,7 @@ actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
   /// For probes that only count how often the window is raised.
   init(projects: @escaping @Sendable () -> Bool, socket: String, window: String, processes: HerdrProcesses = .kernel,
        raise: @escaping @MainActor @Sendable () -> Void, clock: @escaping @Sendable () -> Date = { Date() }) {
-    self.init(projects: projects, socket: socket, window: window, processes: processes, front: { _ in raise(); return true }, clock: clock)
+    self.init(projects: projects, socket: socket, window: window, processes: processes, front: { _, _ in raise(); return true }, clock: clock)
   }
 
   func snapshot() -> [AgentReport]? {
@@ -94,21 +94,26 @@ actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
 
   /// Shows the session's own pane. False when Herdr has no window open, no longer has that
   /// session, or didn't come to the front.
-  func open(_ session: AgentSession) async -> Bool {
-    guard !closed else { return false }
+  func open(_ session: AgentSession) async -> Bool { await show(session) == .front }
+
+  func show(_ session: AgentSession) async -> AgentShown {
+    guard !closed else { return .missing }
     refresh()
     guard ready, let process = session.process, processes.find(process.pid)?.id == process,
           let address = panes.first(where: { $0.value.agent?.process == process && $0.value.finished == nil })?.key
-    else { return false }
+    else { return .missing }
     let window = window
-    guard let pid = await Task.detached(operation: { HerdrLink.focus(address, at: window) }).value else { return false }
-    return await front(pid)
+    guard let pid = await Task.detached(operation: { HerdrLink.focus(address, at: window) }).value else { return .missing }
+    return await front(pid, false) ? .front : .behind
   }
 
-  func bringForward() async -> Bool {
+  func bringForward() async -> Bool { await raise(again: false) }
+  func nudge() async -> Bool { await raise(again: true) }
+
+  private func raise(again: Bool) async -> Bool {
     let window = window
     guard let pid = await Task.detached(operation: { HerdrLink.listener(window) }).value else { return false }
-    return await front(pid)
+    return await front(pid, again)
   }
 
   func hasWindow() async -> Bool {
