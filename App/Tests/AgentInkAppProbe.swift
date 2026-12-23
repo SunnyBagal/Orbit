@@ -64,6 +64,18 @@ enum AgentInkAppProbe {
         if let base = taken.first(where: { picture(String($0)) == picture(String($0) + String(scalar)) }) { unseen.append(scalar); print("INFO \(code(scalar)) on \(code(base)) changes nothing") }
       }
     }
+    // A mark on a letter of another script makes no letter that anybody writes. One letter for each half of the table.
+    let letters = "\u{915}\u{995}\u{A15}\u{A95}\u{B15}\u{B95}\u{C15}\u{C95}\u{D15}\u{D9A}\u{E01}\u{E81}\u{F40}\u{1000}\u{1780}".unicodeScalars
+    var strange: [Unicode.Scalar] = [], own = 0
+    for mark in (Array(UInt32(0x900)...0x109F) + Array(0x1780...0x17FF)).compactMap(Unicode.Scalar.init) where [.nonspacingMark, .spacingMark].contains(mark.properties.generalCategory) {
+      func block(_ scalar: Unicode.Scalar) -> UInt32 { (0xF00...0x109F).contains(scalar.value) ? scalar.value >> 8 : scalar.value >> 7 }
+      for letter in letters {
+        let isPlain = AgentText(String(letter) + String(mark)).isPlain
+        if block(letter) == block(mark) { own += isPlain ? 1 : 0 } else if isPlain { strange.append(mark) }
+      }
+    }
+    check(own > 100, "\(own) marks stay on a letter of their own script")
+    check(strange.isEmpty, "\(strange.count) stay on a letter of another script")
     func spans(_ all: [Unicode.Scalar]) -> String {
       var out: [String] = [], start = 0
       for i in all.indices where i + 1 == all.count || all[i + 1].value != all[i].value + 1 { out.append(start == i ? code(all[i]) : code(all[start]) + "-" + code(all[i])); start = i + 1 }
