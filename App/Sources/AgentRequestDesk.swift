@@ -30,13 +30,14 @@ final class AgentRequestDesk {
   /// The answer just sent, which stays for a moment even when its source has already let it go.
   private var sent: (request: AgentRequest, at: Date)?
 
-  /// The oldest request that still waits.
   /// The oldest request that still waits, else the newest agent that asks something Orbit can't answer.
   /// The closed notch wants only `fresh` ones of those.
   func item(_ hub: OrbitWorkspace, fresh: Bool = false) -> Item? {
     if let item = item(hub.live, privacy: hub.agentPrivacy) { return item }
     let hints = hints(hub).filter { !fresh || hintLeft($0.request) > 0 }
-    return hints.first.map { Item(request: $0.request, phase: .asks, count: hints.count, covered: false, hint: $0.hint) }
+    // The page offers first what a switch would bring here.
+    let first = fresh ? hints.first : hints.first { $0.hint.connects } ?? hints.first
+    return first.map { Item(request: $0.request, phase: .asks, count: hints.count, covered: false, hint: $0.hint) }
   }
 
   func hintID(_ row: UUID, since: Date?) -> UUID {

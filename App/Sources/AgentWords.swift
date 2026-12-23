@@ -66,10 +66,11 @@ struct AgentWords: Equatable {
       case .running, .ended: agent.word
       }
     }()
-    // The row says that it asks, and the state is beside it. Here is what it said itself, or what to do.
+    // The row says that it asks, and the state is beside it. Here is what its host knows, in quotes when it is the
+    // agent's own question, or what to do.
     let own = hidden ? nil : said?.words
     detail = switch state {
-    case .waiting: own.map { "“\($0)”" } ?? (said?.failed == true ? "Open its pane to see what went wrong." : "Open its pane to see what it asks.")
+    case .waiting: own.map { said?.ask == .question ? "“\($0)”" : $0 } ?? (said?.failed == true ? "Open its pane to see what went wrong." : "Open its pane to see what it asks.")
     case _ where conceals: "Hidden"
     case .working: news ?? (hidden ? line : "It works, and hasn’t said on what.")
     case .yourTurn: news ?? (hidden ? line : "It hasn’t said what it did.")
@@ -103,15 +104,15 @@ struct AgentWords: Equatable {
 
   // MARK: Title
 
-  /// The session's own title, else the name of its place, else its folder. Rows that share a bare folder add their place.
+  /// The session's own title, else the name of its place, else its folder. Rows that would read the same add their place.
   @MainActor private static func title(_ agent: AgentSession, _ told: AgentDetails?, hub: OrbitWorkspace) -> String {
     guard !hub.agentPrivacy else { return agent.provider }
-    if let own = own(agent, told) { return own }
-    let bare = agent.project?.value ?? agent.provider
+    func plain(_ agent: AgentSession, _ told: AgentDetails?) -> String { own(agent, told) ?? agent.project?.value ?? agent.provider }
+    let title = plain(agent, told)
     guard let place = agent.said?.place, hub.detected.values.contains(where: {
-      $0.id != agent.id && $0.ended == nil && ($0.project?.value ?? $0.provider) == bare && own($0, hub.agents.details[$0.id]) == nil
-    }) else { return bare }
-    return bare + " · " + place
+      $0.id != agent.id && $0.ended == nil && plain($0, hub.agents.details[$0.id]) == title
+    }) else { return title }
+    return title + " · " + place
   }
 
   private static func own(_ agent: AgentSession, _ told: AgentDetails?) -> String? {

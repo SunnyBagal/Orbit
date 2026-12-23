@@ -7,6 +7,8 @@ struct AgentHint: Equatable {
   let asks: String
   /// Which session, in the words of its row.
   let about: String
+  /// What its host knows about it, in quotes when it is the agent's own question. Nil in Privacy mode.
+  let said: String?
   /// The switch that would bring Allow and Deny here isn't on.
   let connects: Bool
   /// The button that shows it where it runs.
@@ -31,7 +33,7 @@ extension AgentRequestDesk {
       let connected = hub.agents.details[s.id] != nil, permission = said.ask == .permission || said.ask == nil
       // A connected agent's request arrives by itself, a moment before or after its host's word.
       if connected, permission { return nil }
-      let hint = AgentHint(asks: words.line.prefix(1).lowercased() + words.line.dropFirst(), about: words.title,
+      let hint = AgentHint(asks: words.line.prefix(1).lowercased() + words.line.dropFirst(), about: words.title, said: hub.agentPrivacy || said.words == nil ? nil : words.detail,
                            connects: permission && AgentConnectSheet.offers(agent.provider), open: hub.openTitle(s.id))
       guard hint.connects || hint.open != nil else { return nil }
       let id = hintID(s.id, since: said.since)
