@@ -155,6 +155,7 @@ extension AgentSnapshot {
         snapshot.sessions[i].project = folder(id)
       }
     }
+    CodexClients.shared.look(at: snapshot.sessions, folders: projects)
     return snapshot
   }
 
