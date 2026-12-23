@@ -157,7 +157,7 @@ enum AgentLiveLookAppProbe {
     check(said.contains { $0.hasSuffix("9:41") && $0.hasPrefix("Updated") }, "Updated 9:41")
     check(said.contains { $0.contains("1m 5") } && !said.contains { $0.contains("00:01:") && $0.contains("Turn") }, "a turn reads 1m 56s")
     check(said.contains("Reply to Claude..."), "Reply to Claude...")
-    check(list.composer?.open.title == "Open session" && list.composer?.open.isHidden == false, "Open session")
+    check(list.composer?.open.title == "Open pane" && list.composer?.open.isHidden == false, "Open pane, as on the card")
     check(AgentUsageChart.amount(152_000) == "152K" && AgentUsageChart.amount(17_300_000) == "17.3M", "K and M in every region")
     check(list.composer?.off.isHidden == false && list.composer?.off.toolTip?.isEmpty == false && list.composer?.send.isEnabled != true, "Reply is off, with its reason")
     check(list.folder.accessibilityLabel() == "Completed" && list.folder.accessibilityValue() as? String == "2, collapsed", "the Completed folder and its count")
