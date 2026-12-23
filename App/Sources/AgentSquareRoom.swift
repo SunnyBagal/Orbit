@@ -81,7 +81,7 @@ struct AgentSquareRoom: Equatable {
   /// What a finished command takes with its result, on one line.
   @MainActor private static func width(of command: AgentCommand) -> CGFloat {
     let line = command.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? command.text
-    let result = (command.failed ? "failed" : "ok") + "  " + WatchSession.span(command.ended!.timeIntervalSince(command.started))
+    let result = (command.failed ? "failed" : "ok") + (command.time(at: command.ended!).map { "  " + WatchSession.span($0) } ?? "")
     return ceil((line as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 10, weight: .regular)]).width)
       + Study.width(result, .study(10, 500, tabular: true)) + 12
   }
