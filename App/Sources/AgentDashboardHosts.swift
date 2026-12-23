@@ -77,15 +77,19 @@ struct AgentRowText {
   let title: String
   let source: String
   let state: String
+  /// What it does now, or nil when the state says it all.
+  let line: String?
+  let words: AgentWords
   /// What the button that shows it says. Nil when Orbit can't bring it forward.
   let open: String?
 
   @MainActor init?(_ s: WatchSession, hub: OrbitWorkspace) {
-    guard let found = hub.detected[s.id] else { return nil }
-    let project = hub.agentPrivacy ? nil : found.project?.value
-    title = project ?? found.provider
-    source = project == nil ? s.app : found.provider + " · " + s.app
-    state = found.word
+    guard let found = hub.detected[s.id], let words = AgentWords(s.id, hub: hub) else { return nil }
+    self.words = words
+    title = words.title
+    source = title == found.provider ? s.app : found.provider + " · " + s.app
+    state = words.state
+    line = words.line == words.state ? nil : words.line
     open = hub.openTitle(s.id)
   }
 }

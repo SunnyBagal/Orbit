@@ -46,6 +46,11 @@ extension WatchSession {
     guard discovered != nil else { return mark.title }
     return mark.state == .ended ? "Ended" : "Started"
   }
+  /// Its history. A detected agent's starts with the session only if the agent said when that was.
+  @MainActor var marks: [Mark] {
+    let start = discovered.map(\.began) ?? started
+    return (start.map { [Mark(state: nil, date: $0)] } ?? []) + (log ?? [])
+  }
   /// The time of an entry in its history, with "~" when nobody saw the end.
   @MainActor func eventTime(_ mark: Mark) -> String {
     (mark.state == .ended ? OrbitWorkspace.shared.about(self) : "") + mark.date.formatted(date: .omitted, time: .shortened)
@@ -229,7 +234,7 @@ final class SessionsPage: NSView {
       return
     }
     let all = sessions
-    for (row, session) in zip(rows, all) { row.setTime(hub.clock(session, at: now)) }
+    for (row, session) in zip(rows, all) { row.setTime(hub.time(session, at: now)) }
     if let current {
       detail.update(current)
       Study.set(paneNote, current.trouble ?? hub.sourceTrouble(current.id) ?? current.method, 12, 400, palette.muted)
@@ -272,14 +277,16 @@ final class SessionsPage: NSView {
     } else {
       let id = current?.id
       for session in all {
-        let project = session.folder
+        let words = session.discovered == nil ? nil : AgentWords(session.id, hub: hub)
+        let project = words.map { $0.title == session.agent ? nil : $0.title } ?? session.folder
         let provider = session.agent ?? "Agent"
+        let does = words.flatMap { $0.line == $0.state ? nil : $0.line }
         let row = agents
           ? SessionRow(agent: session.agent ?? "Agent", tint: session.isYourTurn ? palette.dim : session.state == .running ? palette.accent : session.state == .success ? palette.green : session.tint(light: palette.isLight),
-                       title: project ?? provider, note: project == nil ? session.app : provider + " · " + session.app,
+                       title: project ?? provider, note: does ?? (project == nil ? session.app : provider + " · " + session.app),
                        status: session.shown, palette: palette)
           : SessionRow(glyph: session.glyph, logo: session.logo, tint: session.tint(light: palette.isLight), title: session.app,
-                       note: project ?? session.agent ?? session.method, status: session.shown, palette: palette, style: .session)
+                       note: does ?? project ?? session.agent ?? session.method, status: session.shown, palette: palette, style: .session)
         if agents, let app = session.discovered?.app { row.showApp(app.bundle, icons: hosts) }
         row.isChosen = session.id == id
         row.run = { [weak self, id = session.id] in self?.selected = id; self?.rebuild() }
@@ -336,7 +343,7 @@ final class SessionsPage: NSView {
 
   /// Real state changes of the listed sessions, newest first.
   private func addRecent(_ all: [WatchSession]) {
-    let events = all.flatMap { s in (s.log ?? []).map { (s, $0) } + [(s, WatchSession.Mark(state: nil, date: s.started))] }
+    let events = all.flatMap { s in s.marks.map { (s, $0) } }
       .sorted { $0.1.date > $1.1.date }.prefix(6)
     guard !events.isEmpty else { return }
     let rule = StudyGhostBox(fill: palette.sep)
@@ -654,9 +661,11 @@ private final class SessionDetail: NSView {
   }
   func clear() { session = nil; subviews.forEach { $0.removeFromSuperview() }; needsDisplay = true }
   func update(_ session: WatchSession) { self.session = session; describe(); needsDisplay = true }
+  private var words: AgentWords? { session.flatMap { $0.discovered == nil ? nil : AgentWords($0.id, hub: .shared) } }
   private func describe() {
     guard let session else { return }
-    setAccessibilityLabel([session.agent ?? session.app, session.shown, OrbitWorkspace.shared.clock(session).spokenTime, session.percent.map { "\($0) percent" } ?? "", session.trouble ?? ""]
+    let words = self.words
+    setAccessibilityLabel([session.agent ?? session.app, session.shown, words?.spokenTime(at: Date()) ?? (session.discovered == nil ? OrbitWorkspace.shared.clock(session).spokenTime : ""), session.percent.map { "\($0) percent" } ?? "", session.trouble ?? ""]
       .filter { !$0.isEmpty }.joined(separator: ", "))
   }
 
@@ -673,11 +682,12 @@ private final class SessionDetail: NSView {
     guard let session else { return 0 }
     let meter: CGFloat = session.percent == nil ? 0 : 30
     if !agent { return 356 + meter + 34 }
-    return (session.state == .attention ? 290 : 250) + meter + CGFloat((session.log?.count ?? 0) + 1) * 39
+    return (session.state == .attention ? 290 : 250) + meter + CGFloat(session.marks.count) * 39
   }
 
   override func draw(_ dirtyRect: NSRect) {
     guard let s = session else { return }
+    let words = self.words
     let w = width, light = palette.isLight, tint = s.isYourTurn ? palette.dim : agent && s.state == .running ? palette.accent : agent && s.state == .success ? palette.green : s.tint(light: light), right = w - pad
     @discardableResult
     func text(_ value: String, _ font: NSFont, _ color: NSColor, x: CGFloat, mid: CGFloat, width: CGFloat? = nil, right: Bool = false, kern: CGFloat = -0.16) -> CGFloat {
@@ -707,7 +717,7 @@ private final class SessionDetail: NSView {
       text("Session details", .study(14, 600), palette.ink, x: pad, mid: 28)
       status(28)
       AgentMark.draw(s.agent ?? "", in: NSRect(x: pad, y: 59, width: 48, height: 48), light: palette.isLight)
-      text(s.folder ?? s.agent ?? "Agent", .study(19, 600), palette.ink, x: pad + 60, mid: 73, kern: -0.55)
+      text(words?.title ?? s.folder ?? s.agent ?? "Agent", .study(19, 600), palette.ink, x: pad + 60, mid: 73, kern: -0.55)
       let subtitle = s.folder == nil ? s.app : [s.agent, s.app].compactMap { $0 }.joined(separator: " · ")
       text(subtitle, .study(12), palette.muted, x: pad + 60, mid: 97)
       let card = NSBezierPath(roundedRect: NSRect(x: pad, y: 129, width: w - pad * 2, height: 76), xRadius: 12, yRadius: 12)
@@ -716,7 +726,8 @@ private final class SessionDetail: NSView {
       let asking = s.state == .attention
       text(s.discovered != nil ? s.shown : asking ? "Waiting for your decision" : s.finished != nil ? "Session ended" : s.usesStatusFile ? "Following a status file" : "Timing this session",
            .study(12), .study(0xBDCCE8), x: pad + 36, mid: 151, width: w - pad * 2 - 50)
-      let line = asking ? "Review in \(s.app)" : OrbitWorkspace.shared.clock(s) + (s.discovered == nil ? " active" : " elapsed")
+      let line = words.map { $0.line == $0.state ? $0.spokenTime(at: Date()) ?? "" : $0.line }
+        ?? (asking ? "Review in \(s.app)" : OrbitWorkspace.shared.clock(s) + " active")
       text(line, .monospacedSystemFont(ofSize: 13, weight: .semibold), .study(0xF8FAFE), x: pad + 15, mid: 181, width: w - pad * 2 - 30, kern: 0)
       var y: CGFloat = 205
       if asking {
@@ -724,9 +735,9 @@ private final class SessionDetail: NSView {
         y += 40
       }
       if s.percent != nil { meter(y + 18); y += 30 }
-      text("Session history", .study(14, 600), palette.ink, x: pad, mid: y + 27, kern: -0.36)
+      if !s.marks.isEmpty { text("Session history", .study(14, 600), palette.ink, x: pad, mid: y + 27, kern: -0.36) }
       y += 45
-      for mark in [WatchSession.Mark(state: nil, date: s.started)] + (s.log ?? []) {
+      for mark in s.marks {
         rule(y)
         (s.discovered != nil ? StudyIcon.terminal : mark.state == .attention ? .shield : mark.state == .paused ? .pause : mark.state == .failure ? .close : .check)
           .draw(in: CGRect(x: pad, y: y + 12.5, width: 14, height: 14), color: palette.dim)
@@ -741,16 +752,17 @@ private final class SessionDetail: NSView {
     text(s.agent ?? s.method, .study(13), palette.dim, x: pad, mid: 56)
     let dial = NSBezierPath(roundedRect: NSRect(x: pad, y: 84.5, width: w - pad * 2, height: 76), xRadius: 12, yRadius: 12)
     NSGradient(starting: tint.withAlphaComponent(0.06), ending: tint.withAlphaComponent(0.13))?.draw(in: dial, angle: 15)
-    text(OrbitWorkspace.shared.clock(s), .study(27, 615, tabular: true), palette.ink, x: pad + 16, mid: 113, kern: -0.8)
-    text(s.discovered != nil ? s.shown : s.state == .attention ? "Waiting for review" : "Actively monitored", .study(12), palette.muted, x: pad + 16, mid: 141)
+    text(words.map { $0.time(at: Date()) ?? $0.state } ?? OrbitWorkspace.shared.clock(s), .study(27, 615, tabular: true), palette.ink, x: pad + 16, mid: 113, kern: -0.8)
+    text(words?.line ?? (s.state == .attention ? "Waiting for review" : "Actively monitored"), .study(12), palette.muted, x: pad + 16, mid: 141)
     let badge = CGRect(x: right - 56, y: 104.5, width: 36, height: 36)
     if s.logo?.draw(in: badge, light: palette.isLight) != true { StudyIcon.pulse.draw(in: badge, color: tint) }
     let about = OrbitWorkspace.shared.about(s)
-    let facts = [("Started", s.started.formatted(date: .abbreviated, time: .standard)),
+    let began = words.map(\.began) ?? s.started
+    let facts = [("Started", began?.formatted(date: .abbreviated, time: .standard)),
                  ("Ended", s.finished.map { about + $0.formatted(date: .abbreviated, time: .standard) } ?? "Still open"),
-                 ("Elapsed", about + WatchSession.clock((s.finished ?? Date()).timeIntervalSince(s.started))),
-                 ("Paused", WatchSession.clock(s.paused)), ("Source", s.method),
-                 ("Watching for", s.discovered != nil ? "Agent exit" : s.usesStatusFile ? "Final status" : "\(s.app) to quit")]
+                 ("Elapsed", began.map { about + WatchSession.clock((s.finished ?? Date()).timeIntervalSince($0)) }),
+                 ("Paused", words == nil ? WatchSession.clock(s.paused) : nil), ("Source", s.method),
+                 ("Watching for", s.discovered != nil ? "Agent exit" : s.usesStatusFile ? "Final status" : "\(s.app) to quit")].compactMap { fact in fact.1.map { (fact.0, $0) } }
     for (i, fact) in facts.enumerated() {
       let y = 188 + CGFloat(i) * 28
       text(fact.0, .study(13), palette.dim, x: pad, mid: y)

@@ -187,7 +187,7 @@ enum AgentHerdrAppProbe {
       #"{"jsonrpc":"2.0","id":2,"result":{"channel":null,"seq":\#(seq),"terminals":[\#(terminals.joined(separator: ","))]}}"# + "\n"
   }
   private static func status(_ word: String?, _ app: String) -> String {
-    word.map { #"{"app":"\#(app)","state":"\#($0)","msg":"SECRET-MSG","title":"SECRET-TITLE"}"# } ?? "null"
+    word.map { #"{"app":"\#(app)","state":"\#($0)"}"# } ?? "null"
   }
   private static func terminal(_ address: String, root: pid_t, front: pid_t? = nil, _ word: String?, app: String = "claude-code",
                                at since: Double = 50, folder: String = "/work/alpha") -> String {
@@ -267,12 +267,12 @@ enum AgentHerdrAppProbe {
       check("\(name) is \(expected)", w.poll { w.word(20) == expected } && w.session(20)?.state == state)
       // The same word on every page.
       let page = library()
-      check("Library says \(expected)", rows(page).contains { $0.contains("alpha, Claude · Herdr, \(expected), ") })
+      check("Library says \(expected)", rows(page).contains { $0.contains("alpha, Claude · Herdr, \(expected)") })
       page.stop()
       check("notch says \(expected)", descendants(compact(w.hub)).contains {
-        ($0 as? NotchHit)?.accessibilityLabel()?.contains("alpha, Claude · Herdr, \(expected), ") == true })
+        ($0 as? NotchHit)?.accessibilityLabel()?.contains("alpha, Claude · Herdr, \(expected)") == true })
       check("full page says \(expected)", w.session(20).flatMap { full(w.hub).sessions.rows[$0.id]?.summary }?
-        .contains("alpha, Claude · Herdr, \(expected), ") == true)
+        .contains("alpha, Claude · Herdr, \(expected)") == true)
     }
     // Stopped with control-Z and back again, with no new word from the agent.
     let shell = world([process(40, "zsh", tty: 3), process(41, "claude", tty: 3)], [terminal("t4", root: 40, front: 41, "working")])
@@ -511,7 +511,7 @@ enum AgentHerdrAppProbe {
     check("a later save has no agent in it", !now.contains("alpha") && !now.contains("Claude") && !now.contains("Herdr"))
     var text = ""
     dump(hub, to: &text)
-    check("no title, message or argument is kept", text.contains("alpha") && !text.contains("SECRET"))
+    check("no argument or window title is kept", text.contains("alpha") && !text.contains("SECRET"))
     hub.showsAgentProjects = false
     w.scan([20], project: "alpha")
     w.settle()
@@ -529,7 +529,7 @@ enum AgentHerdrAppProbe {
     w.server.send(word(11, "t3", nil, at: 61))
     check("its end clears the request", w.poll { w.word(31) == "Ended" } && AgentDashboardRest.Chips.waiting(w.hub.data) == 0)
     let page = library()
-    check("an end nobody saw is about a time", rows(page).contains { $0.contains(", Ended, about 00:") })
+    check("an end nobody saw is about a time", rows(page).contains { $0.contains(", Ended, about ") })
     check("and can't be opened", !titles(page).contains("Open pane"))
     page.stop()
     let ended = w.hub.data.sessions.map(\.id)
@@ -553,7 +553,7 @@ enum AgentHerdrAppProbe {
     snapshot.ended = [process(20, "claude", tty: 1).id: time(70)]
     exact.hub.applyDiscovery(snapshot, at: Date())
     let done = library()
-    check("an end that was seen is exact", rows(done).contains { $0.hasSuffix(", Ended, 00:01:00") })
+    check("an end that was seen is exact", rows(done).contains { $0.hasSuffix(", Ended, 15m") })
     done.stop()
     exact.close()
   }
