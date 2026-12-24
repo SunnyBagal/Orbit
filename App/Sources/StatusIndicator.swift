@@ -82,7 +82,7 @@ final class StatusIndicator: NSObject {
     case nil:
       (symbol, label, tip) = (nil, "Orbit", "Orbit")
     }
-    image = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: label) }
+    image = symbol.flatMap { BrandIcons.menuBar(symbol: $0, accessibilityDescription: label) }
       ?? BrandIcons.menuBar(accessibilityDescription: label)
       ?? NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: label)
     toolTip = queueLeft == 0 ? tip : tip + " — ⌘V pastes the queue, \(queueLeft) left"
