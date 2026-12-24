@@ -50,20 +50,22 @@ enum HerdrAdapterAppProbe {
     }
   }
 
-  /// Answers each connection with `reply` once it has read `lines` lines.
+  /// Answers each connection with `reply`, or what `answers` makes of it, once it has read `lines` lines.
   private final class Server: @unchecked Sendable {
     let path: String
     private let lines: Int
     private let reply: Shared<String>
+    private let answers: (@Sendable (String) -> String)?
     private let peer = Shared<Int32>(-1)
     private let listener: Int32
     let connections = Shared(0)
     let heard = Shared("")
 
-    init(_ path: String, lines: Int = 2, reply: String) {
+    init(_ path: String, lines: Int = 2, reply: String = "", answers: (@Sendable (String) -> String)? = nil) {
       self.path = path
       self.lines = lines
       self.reply = Shared(reply)
+      self.answers = answers
       unlink(path)
       listener = socket(AF_UNIX, SOCK_STREAM, 0)
       var addr = sockaddr_un()
@@ -89,7 +91,7 @@ enum HerdrAdapterAppProbe {
         heard.value = String(decoding: text, as: UTF8.self)
         peer.value = fd
         connections.value += 1
-        send(reply.value)
+        send(answers?(heard.value) ?? reply.value)
       }
     }
 
@@ -105,6 +107,30 @@ enum HerdrAdapterAppProbe {
     }
     func hangUp() { shutdown(peer.value, SHUT_RDWR) }
     func quit() { unlink(path); hangUp() } // the listener stays open: its number must not be reused under accept
+  }
+
+  /// Herdr 0.1.21's window with made-up panes: t9 in front, t2 in the tab behind it. `ls` and `status` only tell. Every
+  /// other line is kept in `did`, and only an `agent.focus` it takes moves anything.
+  private final class HerdrWindow: @unchecked Sendable {
+    private let front = Shared("t9"), refusal = Shared<String?>(nil)
+    let did = Shared<[String]>([])
+    func refuse(_ error: String) { refusal.value = error }
+    func answer(_ line: String) -> String {
+      let shown = front.value
+      switch line {
+      case "": return "" // a look at who listens
+      case #"{"ls":true}"# + "\n":
+        let tabs = ["t9", "t2"].map { #"{"id":"tab-\#($0)","name":"1","active":\#($0 == shown),"settled":false,"terminals":[{"terminal":"\#($0)","pane":"pane-\#($0)","status":"working","app":"claude-code","name":null,"sub_agents":[]}]}"# }
+        return #"{"spaces":[{"id":"space-1","name":"Alpha","folder":"/tmp","machine":null,"active":true,"tabs":[\#(tabs.joined(separator: ","))]}],"recent":[]}"# + "\n"
+      case #"{"status":true}"# + "\n":
+        return #"{"zoom":1.0,"font_size":14.0,"ui_font_size":13.0,"space":"space-1","tab":"tab-\#(shown)","focused_pane":"pane-\#(shown)","layout":"main","agent":"\#(shown)","floats":{},"overlays":[],"errors":[]}"# + "\n"
+      default:
+        did.value.append(line)
+        if let error = refusal.value { return #"{"error":"\#(error)"}"# + "\n" }
+        for address in ["t2", "t9"] where line == #"{"do":"agent.focus","args":{"terminal":"\#(address)"}}"# + "\n" { front.value = address }
+        return #"{"ok":true}"# + "\n"
+      }
+    }
   }
 
   private static let base = 1_800_000_000.0
@@ -384,11 +410,11 @@ enum HerdrAdapterAppProbe {
       state: Fact(value: .working, source: .herdr, at: time(50)), started: Fact(value: time(10), source: .scan, at: time(50)))
     let closed = await w.adapter.open(session)
     check("no window: not opened", !closed && w.raised.value == 0)
-    let window = Server("window\(made).sock", lines: 1, reply: #"{"ok":true}"# + "\n")
+    let herdr = HerdrWindow(), window = Server("window\(made).sock", lines: 1, answers: herdr.answer)
     let opened = await w.adapter.open(session)
     check("opens the exact pane", opened && w.raised.value == 1
-      && window.heard.value == #"{"do":"agent.focus","args":{"terminal":"t2"}}"# + "\n")
-    window.answer(#"{"error":"no running terminal"}"# + "\n")
+      && herdr.did.value == [#"{"do":"agent.focus","args":{"terminal":"t2"}}"# + "\n"])
+    herdr.refuse("no running terminal")
     let refused = await w.adapter.open(session)
     check("a refusal is not opened", !refused && w.raised.value == 1)
     let asked = window.connections.value
