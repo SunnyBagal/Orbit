@@ -194,7 +194,6 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
       entries.merge(found) { _, new in new }
       isLoading = false
       arrange()
-      if let y = pausedScroll { pausedScroll = nil; scroll.contentView.scroll(to: NSPoint(x: 0, y: y)) }
     }
   }
 
@@ -278,6 +277,11 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
     guard bounds.size != lastSize, bounds.width > 0 else { return }
     lastSize = bounds.size
     place()
+    // Back in front with every row in place: only now does the page reach that far down again.
+    if !isHidden, !isLoading, let y = pausedScroll {
+      pausedScroll = nil
+      scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+    }
   }
 
   /// Folder scale by page width, as the study steps it down.
