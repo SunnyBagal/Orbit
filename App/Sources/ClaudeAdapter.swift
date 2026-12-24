@@ -7,7 +7,7 @@ import Security
 /// Everything is in memory: titles, commands and file names are never saved or logged.
 actor ClaudeAdapter: AgentNewsAdapter {
   /// The versions whose late answers were tried and never reached another request (T284's check).
-  static let tested: Set<String> = ["2.1.355", "2.1.356", "2.1.357"]
+  static let tested: Set<String> = ["2.1.355", "2.1.356", "2.1.357", "2.1.358"]
   /// The requests that ended since the last call.
   typealias Reader = (Date) -> [ClaudeTokens.Request]
   static let sessionLimit = 200, requestLimit = 32, runningLimit = 8, endedLimit = 3, commandLimit = 4000
