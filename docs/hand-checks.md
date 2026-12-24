@@ -34,7 +34,7 @@ Write down each old value first. Then change all ten in the test copy's Settings
 | 5 | Launch at login | General | on |
 | 6 | Unpinned items to keep, and Disk budget (MB) | History | 900 and 800 |
 | 7 | Exclude clipboard history from Time Machine | History | the other state |
-| 8 | Ignored apps | Filters | add `com.example.orbit-hand` |
+| 8 | Ignored Applications | Filters | add `com.example.orbit-hand` |
 | 9 | Ignored Pasteboard Types | Filters | add `com.example.orbit-type` |
 | 10 | Regex Rules | Filters | add `^orbit-skip` |
 
