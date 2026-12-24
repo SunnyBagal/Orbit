@@ -120,14 +120,15 @@ class Mac:
                     if watch:
                         watch()
         except BaseException:
-            # Twice: bash misses an interrupt that arrives between two of its commands.
-            for kind, patience in ((signal.SIGINT, 12), (signal.SIGINT, 20), (signal.SIGTERM, 10)):
-                if child.poll() is None:
-                    os.killpg(child.pid, kind)
-                    try:
-                        child.wait(timeout=patience)
-                    except subprocess.TimeoutExpired:
-                        pass
+            with undisturbed():
+                # Twice: bash misses an interrupt that arrives between two of its commands.
+                for kind, patience in ((signal.SIGINT, 12), (signal.SIGINT, 20), (signal.SIGTERM, 10)):
+                    if child.poll() is None:
+                        os.killpg(child.pid, kind)
+                        try:
+                            child.wait(timeout=patience)
+                        except subprocess.TimeoutExpired:
+                            pass
             raise
 
     def record(self, pid, trace):
@@ -550,16 +551,20 @@ def round_speed(rows):
 def record_trace(mac, pid, folder, text):
     trace, export = folder / "orbit.trace", folder / "orbit.xml"
     recorder = mac.record(pid, trace)
+    patience = 300
     try:
         mac.sleep(5)
         if recorder.poll() is not None:
             raise Stopped("the recording did not start")
         mac.ask(text + "\nPress Return here when you're done: ")
+    except BaseException:
+        patience = 20  # nobody reads this recording
+        raise
     finally:
         if recorder.poll() is None:
             recorder.send_signal(signal.SIGINT)  # xctrace then saves what it has
         try:
-            recorder.wait(timeout=300)
+            recorder.wait(timeout=patience)
         except subprocess.TimeoutExpired:
             recorder.kill()
     code, _ = mac.output("/usr/bin/xcrun", "xctrace", "export", "--input", trace, "--xpath",
@@ -707,33 +712,48 @@ def run_memory(mac, step, results, again):
     finally:
         # Also after a stop: what it installed and measured until then counts.
         awake.terminate()
-        if not ours:
-            build = record_build(mac, results, set(builds.glob("mem-gate-build.*")) - before, commit)
-        if build and installed_hash(mac) == build["code_hash"]:
-            meanwhile = mac.reasons("none")
-            for number in range(1, step.rounds - done + 1):
-                raw = ROOT / f"bench/results/raw/{short}{dirty}-full-run{number}.json"
-                if raw.is_file() and (ended := raw.stat().st_mtime) >= started:
-                    run = json.loads(raw.read_text(encoding="utf-8"))
-                    if run.get("code_hash", build["code_hash"]) != build["code_hash"]:
-                        continue  # patch 7 writes it down: a round of another build
-                    # A lock spoils only its own round. Locking the screen after the last one spoils nothing.
-                    spoiled = [reason for reason in meanwhile if reason != day_guard.LOCKED]
-                    if any(started <= moment <= ended for moment in mac.locked_at):
-                        spoiled.append("the screen was locked")
-                    if not any(started <= moment <= ended for moment in looks.values()):
-                        spoiled.append("Orbit was never seen with the made-up clips open")
-                    if spoiled:
-                        say(f"Round {number} doesn't count: {'; '.join(spoiled)}.")
-                    started = ended
-                    save(results, step.key, build["code_hash"], not spoiled and run["idle_footprint_mb"] is not None,
-                         {"idle_mib": run["idle_footprint_mb"], "after_mib": run["after_use_footprint_mb"],
-                          "peak_mib": run["peak_footprint_mb"], "still_cpu_percent": run["cpu_percent_pointer_still"]},
-                         mac.now())
+        with undisturbed():
+            if not ours:
+                build = record_build(mac, results, set(builds.glob("mem-gate-build.*")) - before, commit)
+            if build and installed_hash(mac) == build["code_hash"]:
+                meanwhile = mac.reasons("one" if still_closing(mac) else "none")
+                for number in range(1, step.rounds - done + 1):
+                    raw = ROOT / f"bench/results/raw/{short}{dirty}-full-run{number}.json"
+                    if raw.is_file() and (ended := raw.stat().st_mtime) >= started:
+                        run = json.loads(raw.read_text(encoding="utf-8"))
+                        if run.get("code_hash", build["code_hash"]) != build["code_hash"]:
+                            continue  # patch 7 writes it down: a round of another build
+                        # A lock spoils only its own round. Locking the screen after the last one spoils nothing.
+                        spoiled = [reason for reason in meanwhile if reason != day_guard.LOCKED]
+                        if any(started <= moment <= ended for moment in mac.locked_at):
+                            spoiled.append("the screen was locked")
+                        if not any(started <= moment <= ended for moment in looks.values()):
+                            spoiled.append("Orbit was never seen with the made-up clips open")
+                        if spoiled:
+                            say(f"Round {number} doesn't count: {'; '.join(spoiled)}.")
+                        started = ended
+                        save(results, step.key, build["code_hash"], not spoiled and run["idle_footprint_mb"] is not None,
+                             {"idle_mib": run["idle_footprint_mb"], "after_mib": run["after_use_footprint_mb"],
+                              "peak_mib": run["peak_footprint_mb"], "still_cpu_percent": run["cpu_percent_pointer_still"]},
+                             mac.now())
     if build is None:
         raise Stopped("the build could not be proven, so nothing was recorded. If there is an Orbit in Applications now, drag it out")
     if len(load(results, step.key, build)[0]) < step.rounds:
         raise Stopped("not all rounds were measured. Start the step again to go on")
+
+
+def still_closing(mac):
+    """After a stop mem-gate.sh may still be closing the Orbit it opened on made-up clips. That one spoils no round.
+    It gets a moment to go. True if it is the only one left even then."""
+    try:
+        for _ in range(75):
+            running = mac.orbits().values()
+            if not running or not all(" -OrbitBenchHooks YES " in command for command in running):
+                return False
+            mac.sleep(0.2)
+        return True
+    except Stopped:
+        return False
 
 
 def same_pins(mac):
@@ -922,9 +942,14 @@ def main(arguments=None, mac=None):
             f"Your hands: {step.hands}.\nWhen you're ready: scripts/test-day.sh step {args.number} --owner-run")
         return 2
 
+    kinds = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
     def stop(*_):
+        # The first press stops the step. From then on it only cleans up and saves, and no other press cuts that short.
+        for kind in kinds:
+            signal.signal(kind, signal.SIG_IGN)
         raise KeyboardInterrupt
-    for kind in (signal.SIGTERM, signal.SIGHUP):
+    for kind in kinds:
         signal.signal(kind, stop)
     mac = mac or Mac()
     try:
