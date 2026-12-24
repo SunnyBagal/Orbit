@@ -177,6 +177,14 @@ struct ClaudeInput {
       if bytes.count + more > limit { cut = true }
       return !cut
     }
+    // Most texts are whole in the room, plain and short enough: those are taken as they stand. It never asks for more here, which would lose the start.
+    let start = at, all = run()
+    if all.count <= limit, at < room.count, room[at] == UInt8(ascii: "\"") {
+      guard let value = String(validating: all, as: UTF8.self) else { throw Refused() }
+      at += 1
+      return Text(value: value, cut: false)
+    }
+    at = start
     while true {
       let plain = run(), left = cut ? 0 : limit - bytes.count
       if plain.count > left { cut = true }
