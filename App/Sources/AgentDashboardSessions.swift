@@ -4,7 +4,11 @@ import AppKit
 final class AgentDashboardSessions: NSScrollView {
   let hub: OrbitWorkspace
   private let canvas = AgentUsageCanvas(), column = AgentUsageCanvas()
-  private let list = NSScrollView()
+  /// The card that holds the list.
+  private let side = AgentUsageCanvas(), list = NSScrollView()
+  /// Over each group that has a session.
+  private var heads: [AgentWords.Rank: AgentUsageCanvas] = [:]
+  private var ranks: [UUID: AgentWords.Rank] = [:]
   private(set) var rows: [UUID: AgentProviderRow] = [:]
   private(set) var selected: UUID?
   /// The process of the chosen session while it runs.
@@ -82,12 +86,11 @@ final class AgentDashboardSessions: NSScrollView {
     hasHorizontalScroller = true
     documentView = canvas
     list.documentView = column
+    canvas.addSubview(side)
+    AgentSessionLook.card(side)
     canvas.addSubview(list)
     canvas.addSubview(inspector)
-    inspector.wantsLayer = true
-    inspector.layer?.backgroundColor = UsageInk.card.cgColor
-    inspector.layer?.cornerRadius = 18
-    inspector.layer?.cornerCurve = .continuous
+    AgentSessionLook.card(inspector)
     inspector.addSubview(header)
     inspector.addSubview(stats)
     inspector.addSubview(plan)
@@ -116,38 +119,29 @@ final class AgentDashboardSessions: NSScrollView {
       layoutSubtreeIfNeeded()
       folder.scrollToVisible(folder.bounds)
     }
-    folder.radius = 12
-    folder.paint = { [weak self] rect, hot in self?.drawFolder(rect, hot: hot) }
+    folder.radius = 9
+    folder.paint = { [weak self] rect, hot in
+      guard let self else { return }
+      AgentSessionLook.completed(finished.count, expanded: expanded, in: rect, hot: hot)
+    }
   }
   required init?(coder: NSCoder) { nil }
 
-  /// A folder with one sheet inside: a raised tab at the left, and a front that carries the name.
-  private func drawFolder(_ rect: NSRect, hot: Bool) {
-    let w = rect.width, back = NSBezierPath()
-    back.move(to: NSPoint(x: 0, y: 40))
-    back.line(to: NSPoint(x: 0, y: 6))
-    back.curve(to: NSPoint(x: 6, y: 0.5), controlPoint1: NSPoint(x: 0, y: 2.5), controlPoint2: NSPoint(x: 2.5, y: 0.5))
-    back.line(to: NSPoint(x: w * 0.33, y: 0.5))
-    back.curve(to: NSPoint(x: w * 0.386, y: 10), controlPoint1: NSPoint(x: w * 0.357, y: 0.5), controlPoint2: NSPoint(x: w * 0.362, y: 10))
-    back.line(to: NSPoint(x: w - 13, y: 10))
-    back.curve(to: NSPoint(x: w, y: 23), controlPoint1: NSPoint(x: w - 5, y: 10), controlPoint2: NSPoint(x: w, y: 15))
-    back.line(to: NSPoint(x: w, y: 40))
-    back.close()
-    NSColor.study(0x4C4C52).setFill()
-    back.fill()
-    NSColor.white.withAlphaComponent(0.14).setStroke()
-    back.stroke()
-    UsageInk.box(NSRect(x: w * 0.53, y: 14.5, width: w * 0.262, height: 24), .study(0x838389), 7)
-    let front = NSRect(x: 0, y: 24.5, width: w, height: rect.height - 24.5)
-    UsageInk.box(front, hot ? .study(0x74747A) : .study(0x67676D), 12)
-    NSColor.white.withAlphaComponent(0.2).setFill()
-    NSRect(x: 9, y: 24.5, width: w - 18, height: 1).fill()
-    let mid: CGFloat = 44
-    NotchInk.text("Completed", 13, 550, .white, x: 13.5, mid: mid, width: w - 75)
-    let count = "\(finished.count)", pill = max(22, Study.width(count, .study(12, 550)) + 12)
-    UsageInk.box(NSRect(x: w - 31 - pill, y: mid - 9.5, width: pill, height: 19), .white.withAlphaComponent(0.17), 9.5)
-    NotchInk.text(count, 12, 550, .white, x: w - 31 - pill, mid: mid, width: pill, align: .center)
-    (expanded ? StudyIcon.up : .down).draw(in: NSRect(x: w - 23, y: mid - 5, width: 10, height: 10), color: .study(0xE4E4E8))
+  private func showHeads() {
+    let counts = Dictionary(grouping: live) { ranks[$0] ?? .working }.mapValues(\.count)
+    for rank in heads.keys where counts[rank] == nil { heads.removeValue(forKey: rank)?.removeFromSuperview() }
+    for (rank, count) in counts {
+      let head = heads[rank] ?? AgentUsageCanvas()
+      if heads[rank] == nil {
+        heads[rank] = head
+        head.wantsLayer = true
+        column.addSubview(head)
+      }
+      let title = AgentSessionLook.name(rank)
+      head.describe(title, "\(count)")
+      head.setAccessibilityRole(.staticText)
+      head.paint = { AgentSessionLook.heading(title, count, asks: rank == .needsYou, in: $0) }
+    }
   }
 
   private func choose(_ id: UUID, focus: Bool) {
@@ -201,7 +195,9 @@ final class AgentDashboardSessions: NSScrollView {
       let (x, y) = (all[a.element] ?? .over, all[b.element] ?? .over)
       return x == y ? a.offset < b.offset : x < y
     }.map(\.element)
+    ranks = all
     finished = ended
+    showHeads()
     folder.isHidden = ended.isEmpty
     folder.setAccessibilityValue("\(ended.count), " + (expanded ? "expanded" : "collapsed"))
     folder.needsDisplay = true
@@ -214,20 +210,20 @@ final class AgentDashboardSessions: NSScrollView {
         line.setAccessibilityRole(.staticText)
         line.toolTip = item.label
         line.paint = { rect in
-          AgentMark.draw(item.agent, in: NSRect(x: 14, y: rect.midY - 9, width: 18, height: 18))
+          AgentMark.draw(item.agent, in: NSRect(x: 12, y: rect.midY - 9, width: 18, height: 18))
           // The column is narrow, so a longer line wraps instead of losing its end.
           let text = NSAttributedString(string: item.label, attributes: [
             .font: NSFont.study(11, 450), .foregroundColor: NotchInk.quiet, .kern: -0.16])
-          let room = NSSize(width: rect.width - 55, height: rect.height)
+          let room = NSSize(width: rect.width - 51, height: rect.height)
           let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
           let height = min(room.height, ceil(text.boundingRect(with: room, options: options).height))
-          text.draw(with: NSRect(x: 47, y: ((rect.height - height) / 2).rounded(), width: room.width, height: height), options: options)
+          text.draw(with: NSRect(x: 42, y: ((rect.height - height) / 2).rounded(), width: room.width, height: height), options: options)
         }
         column.addSubview(line)
         return line
       }
     }
-    let hidden = hub.agentPrivacy
+    let hidden = hub.agentPrivacy, most = sessions.compactMap { hub.agents.details[$0.id]?.tokens }.max() ?? 0
     for s in sessions {
       let id = s.id, told = hub.agents.details[id], d = hidden ? told?.hidden : told
       let name = s.agent ?? s.app
@@ -250,6 +246,7 @@ final class AgentDashboardSessions: NSScrollView {
       let words = found?.words
       let title = words?.title ?? d?.title ?? d?.project ?? name
       let word = hub.word(s), status = word ?? s.dashboardStatus(told)
+      let asks = words.map { $0.rank == .needsYou } ?? (s.state == .attention)
       let tint = words?.ink ?? (status == "Turn finished" || status == "Your turn" ? NotchInk.quiet : s.tint(light: false))
       let runs = status == "Running" || status == "Working"
       let action = words?.line ?? (runs ? d?.action ?? (hidden ? "Working..." : status) : status)
@@ -269,24 +266,10 @@ final class AgentDashboardSessions: NSScrollView {
       row.toolTip = summary
       // An agent says how long its turn or its state has lasted, a watch how long it has run.
       let corner = rate ?? words?.corner(at: now) ?? (d == nil || s.finished != nil ? hub.about(s) + WatchSession.span(s.elapsed(at: Date())) : "")
+      let used = d?.tokens ?? 0, heat = most > 0 ? pow(CGFloat(used) / CGFloat(most), 0.6) : 0
       row.paint = { [weak row] rect, hot in
-        let chosen = row?.chosen == true, w = rect.width - 8.5
-        UsageInk.box(rect, chosen ? UsageInk.lifted : hot ? .study(0x353539) : UsageInk.card, 14)
-        UsageInk.box(NSRect(x: 9, y: 11, width: 28, height: 28), .white.withAlphaComponent(0.1), 14)
-        // Small enough that the dot's rim never touches its corner.
-        AgentMark.draw(name, in: NSRect(x: 16, y: 18, width: 14, height: 14))
-        UsageInk.box(NSRect(x: 28.5, y: 8, width: 11, height: 11), .black, 5.5)
-        UsageInk.box(NSRect(x: 30.25, y: 9.75, width: 7.5, height: 7.5), tint, 3.75)
-        @MainActor func right(_ text: String, _ size: CGFloat, _ weight: CGFloat, _ color: NSColor, _ mid: CGFloat) -> CGFloat {
-          guard !text.isEmpty else { return 0 }
-          let width = Study.width(text, .study(size, weight, tabular: true))
-          NotchInk.text(text, size, weight, color, x: w - width - 1, mid: mid, width: width + 1, align: .right, tabular: true)
-          return width + 7
-        }
-        let top = right(tokens == "—" ? "" : tokens, 11.5, 550, .white, 17.5)
-        let below = right(corner, 11, 500, rate == nil ? NotchInk.quiet : tint, 33)
-        NotchInk.text(title, 12.5, 550, .white, x: 47, mid: 17.5, width: w - 47 - top)
-        NotchInk.text(action, 10.75, 500, tint, x: 47, mid: 33, width: w - 47 - below)
+        AgentSessionLook.draw(.init(agent: name, title: title, line: action, corner: corner, tokens: tokens == "—" ? "" : tokens, heat: heat,
+                                    tint: tint, asks: asks, chosen: row?.chosen == true), in: rect, hot: hot)
       }
     }
     inspector.isHidden = selected == nil
@@ -413,9 +396,9 @@ final class AgentDashboardSessions: NSScrollView {
         x += NotchInk.text("tokens", 11, 500, soft, x: x, mid: 30.5, width: 60) + 8
         if let speed { NotchInk.text(speed, 11, 550, tint, x: x, mid: 30.5, width: 80, tabular: true) }
         _ = clocks(rect, soft)
-        UsageInk.box(NSRect(x: 0, y: 51, width: w, height: 5.5), .white.withAlphaComponent(0.27), 2.75)
+        UsageInk.box(NSRect(x: 0, y: 51, width: w, height: 5.5), .white.withAlphaComponent(0.1), 2.75)
         if let used, let capacity, capacity > 0 {
-          UsageInk.box(NSRect(x: 0, y: 51, width: w * min(1, CGFloat(used) / CGFloat(capacity)), height: 5.5), .study(0xEDEDEF), 2.75)
+          AgentSessionLook.meter(NSRect(x: 0, y: 51, width: w, height: 5.5), min(1, CGFloat(used) / CGFloat(capacity)))
         }
         // In a narrow card the gaps give way first, then the little squares, so that no number runs into the next.
         let short = rows[1] - 10.5 - w, marked = short <= 13, tight = min(6.5, max(0, marked ? short : short - 31.5) / 2)
@@ -465,28 +448,35 @@ final class AgentDashboardSessions: NSScrollView {
     super.layout()
     let w = max(560, contentSize.width), h = max(250, contentSize.height)
     canvas.setFrameSize(NSSize(width: w, height: h))
-    let left = floor(w * 0.326), gap: CGFloat = 14
-    // The scroller runs in the gap beside the rows, never over their times.
-    list.frame = NSRect(x: 0, y: 0, width: left + gap - 2, height: h)
+    let left = floor(w * 0.35), gap: CGFloat = 12, inset = AgentSessionLook.inset, across = left - inset * 2
+    side.frame = NSRect(x: 0, y: 0, width: left, height: h)
+    // Inside the card's round corners. The scroller runs over its right edge, beside the rows.
+    list.frame = NSRect(x: 0, y: inset, width: left - 1, height: h - inset * 2)
     var y: CGFloat = 0
     func place(_ ids: [UUID]) {
       for id in ids {
-        if let row = rows[id] { Self.glide(row, to: NSRect(x: 0, y: y, width: left, height: 49)) }
-        y += 52
+        if let row = rows[id] { Self.glide(row, to: NSRect(x: inset, y: y, width: across, height: AgentSessionLook.row)) }
+        y += AgentSessionLook.step
       }
     }
-    place(live)
+    for rank in heads.keys.sorted() {
+      if y > 0 { y += 4 }
+      if let head = heads[rank] { Self.glide(head, to: NSRect(x: inset, y: y, width: across, height: AgentSessionLook.head)) }
+      y += AgentSessionLook.head
+      place(live.filter { (ranks[$0] ?? .working) == rank })
+    }
+    if !groups.isEmpty, y > 0 { y += 6 }
     for line in groups {
-      line.frame = NSRect(x: 0, y: y, width: left, height: 32)
-      y += 36
+      line.frame = NSRect(x: inset, y: y, width: across, height: 32)
+      y += 34
     }
     if !finished.isEmpty {
-      if y > 0 { y += 8 }
-      Self.glide(folder, to: NSRect(x: 0, y: y, width: left, height: 61))
-      y += 61
-      if expanded { y += 5; place(finished) }
+      if y > 0 { y += 4 }
+      Self.glide(folder, to: NSRect(x: inset, y: y, width: across, height: 28))
+      y += 30
+      if expanded { place(finished) }
     }
-    column.setFrameSize(NSSize(width: left + gap - 2, height: max(h, y)))
+    column.setFrameSize(NSSize(width: left - 1, height: max(list.frame.height, y)))
     inspector.frame = NSRect(x: left + gap, y: 0, width: w - left - gap, height: h)
     let inner = inspector.frame.width - 32
     header.frame = NSRect(x: 16, y: 12, width: inner, height: 44)
