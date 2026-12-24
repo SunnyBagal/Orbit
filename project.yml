@@ -79,6 +79,7 @@ targets:
       base:
         PRODUCT_NAME: chats-helper
         PRODUCT_BUNDLE_IDENTIFIER: com.sunnybagal.orbit.chats
+        ENABLE_HARDENED_RUNTIME: YES
         SWIFT_OPTIMIZATION_LEVEL: "-Osize"
         # The bundle ID inside the program becomes the name it is signed with, which the app checks.
         GENERATE_INFOPLIST_FILE: YES

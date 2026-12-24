@@ -48,11 +48,27 @@ def entitlement_problems(found, wanted, where):
             + [f"{where} has an entitlement nothing needs: {name}" for name in sorted(found.keys() - names)])
 
 
+def targets(project):
+    """{target: its lines} of project.yml."""
+    found, name = {}, None
+    for line in project.partition("\ntargets:\n")[2].splitlines():
+        if match := re.fullmatch(r"  (\w+):", line):
+            name = match[1]
+            found[name] = []
+        elif name:
+            found[name].append(line)
+    return {name: "\n".join(lines) for name, lines in found.items()}
+
+
 def check_project(root):
     wanted, project, path = needed(root), (root / "project.yml").read_text(), root / ENTITLEMENTS
     problems = usage_problems(plistlib.loads((root / "App/Info.plist").read_bytes()), wanted, "App/Info.plist")
-    if not re.search(r"^\s+ENABLE_HARDENED_RUNTIME: YES\s*$", project, re.M):
-        problems.append("project.yml doesn't turn on the hardened runtime")
+    found = targets(project)
+    if not found:
+        problems.append("project.yml has no targets")
+    for name, lines in found.items():
+        if not re.search(r"^\s+ENABLE_HARDENED_RUNTIME: YES\s*$", lines, re.M):
+            problems.append(f"project.yml doesn't turn on the hardened runtime for {name}")
     # For the whole project, so that no target can be forgotten.
     values = re.findall(rf"^( *){NO_DEBUG}: *(\S+)", project, re.M)
     release = re.search(rf"^settings:\n(?:  .*\n)*?  configs:\n    Release:\n(?:      .*\n)*?      {NO_DEBUG}: NO$", project, re.M)
@@ -75,6 +91,8 @@ def check_signature(details, entitlements, info, wanted):
 
 def check_helper(name, details, entitlements):
     problems = []
+    if not re.search(r"^CodeDirectory .*flags=0x[0-9a-f]+\([^)]*\bruntime\b", details, re.M):
+        problems.append(f"{name} isn't signed with the hardened runtime")
     if f"Identifier={HELPERS[name]}" not in details.splitlines():
         problems.append(f"{name} isn't signed as {HELPERS[name]}")
     return problems + entitlement_problems(entitlements, [], name)
