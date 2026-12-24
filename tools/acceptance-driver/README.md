@@ -47,10 +47,19 @@ All of this is in `Sources/DriverCore/Outbox.swift`, the only file that sends ke
 - **Keys** go straight to the copy's process. Two kinds go to whatever app takes keys now: the hotkey, which is the
   one the copy has saved (or Orbit's default), read before each press, and single letters a–z. Right before each press the
   driver looks at two things: a scratch window is the front window of the front app, and macOS names that app, or the copy
-  itself, as the one with the keyboard focus. The hotkey may also go out while the copy's own open panel has the focus.
+  itself, as the one with the keyboard focus. macOS gets 0.3 seconds for that answer, and then the driver looks at the front window
+  again. A late answer, or another window in front by then, counts as a no. The hotkey may also go out while the copy's own open panel has the focus.
   Otherwise nothing is sent. The hotkey must have ⌃ and ⌘ or ⌥ and can't be ⌘Q or its like, even if it was saved. No option chooses a key.
 - **A hotkey that opens nothing** within 1.5 seconds ends the whole run: another app may have got it. It isn't pressed again, and
   every check that would still have run fails with "the hotkey opened nothing, so another app may have got it; the run ended there".
+- **Once the run is over** (that, someone else's copy, or Ctrl-C) this file itself refuses the hotkey, letters, ⌃→, test clips, clicks and
+  every key to the copy but Esc and ⌘W. What may still go out is only what cleans up:
+  - Esc and ⌘W to the copy's process, which close its panels, menus, boxes and Settings window;
+  - presses, cancels and the focus on the copy's own elements, and its status menu: to close them, resume capture and quit the copy (A025);
+  - pointer moves, to put the pointer back;
+  - ⌃← after ⌃→, and the scratch window out of full screen (A021);
+  - the copy's saved settings while it is quit, and opening the copy again (A024, A025);
+  - the scripts that close the scratch windows, and emptying the clipboard if it still holds the run's clip.
 - **Clicks**: after the proof, right before the mouse goes down, the driver asks macOS which window under the point,
   of any app, would be hit. If it isn't the copy's, nothing is clicked and the check says so.
 - **The status menu** is opened through the item's Accessibility element, which names its process, never by a
@@ -62,6 +71,10 @@ All of this is in `Sources/DriverCore/Outbox.swift`, the only file that sends ke
 - **Another app's window** is touched in two ways only: full screen, for the TextEdit window that shows the scratch
   file (A021), and the fixed scripts in `ScratchScript.swift` that open, focus and close the scratch windows.
   Those scripts need no proof, so the windows can still be closed when the copy is gone.
+- **Your own TextEdit windows**: a new window counts as the driver's only if it shows the scratch file. If TextEdit opens another one at
+  the same moment, or the scratch document opens as a tab beside another (or that can't be read from Accessibility), the driver
+  types nothing and the check fails with the reason. The end closes the scratch document, or names each one that may still be open.
+  "Activate" goes to all of TextEdit, so your windows can still come forward behind the scratch one: close them before a run.
 
 What can't be ruled out: something that changes in the moment between the last look and the event. For a click
 the button goes down right after the look and comes up 0.04 to 0.08 seconds later. If the copy doesn't take the hotkey, the
@@ -75,7 +88,9 @@ only, not yet with a real Spotlight, so **keep overlays closed** during a run.
 
 What the unit tests cover, with a fake sender, a private pasteboard and made-up windows (nothing in them reaches an app):
 
-- `OutboxTests.swift` and `HotkeyFrontTests.swift`: what is sent, what is refused, and how a run ends.
+- `OutboxTests.swift`, `HotkeyFrontTests.swift` and `LateAnswerTests.swift`: what is sent and what is refused.
+- `RunEndTests.swift`: how a run ends, and what may still go out then.
+- `OpeningScratchTests.swift`: two new windows at once, tabs, and what the end closes or names.
 - `SystemCallTests.swift` reads the compiled files of both targets in `Package.swift`, subfolders included. Each C function,
   Objective-C class or method and Swift library function that any file but Outbox.swift uses must be on a list; those that
   write a file are allowed in named files only. A new one, or a new target, fails until someone has looked at it. It
@@ -83,7 +98,7 @@ What the unit tests cover, with a fake sender, a private pasteboard and made-up 
 - `ScratchWindowTests.swift` holds the text of every AppleScript, and `scripts/test_started_programs.py` the text of
   `run.sh`, word for word.
 
-Not covered by any test: that macOS's real answers (the window under a point, the focus, the status menu) are what the driver
+Not covered by any test: that macOS's real answers (the window under a point, the focus, the status menu, TextEdit's tabs) are what the driver
 expects. Only a supervised run shows that.
 
 The clipboard is shared by the whole Mac, so:
@@ -204,7 +219,7 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
 ## What it does to your Mac
 
 - Opens its own scratch windows (a TextEdit document and, in A021, a second one, a Safari page, a Terminal window that
-  counts bytes) and closes them by reference at the end, without saving. It never closes or
+  counts bytes) and closes them by reference at the end, without saving; one it can't close is named. It never closes or
   types into any other window: a guard blocks any ⌘V Orbit posts unless a scratch window is
   frontmost with its input focused. `PasteGuardTests.swift` hands that guard made-up events.
 - Copies only synthetic text (`orbit-acceptance <run tag>-<label> xxx…`) and small
