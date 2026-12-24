@@ -1064,9 +1064,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     hub.copyClips = { [weak self] in self?.copyClips($0) }
     hub.saveClips = { [weak self] in self?.saveClips($0) }
     workspaceNotch.navigate = { [weak self] in self?.route($0, from: $1) }
-    workspaceNotch.paste = { [weak self] id in
+    workspaceNotch.paste = { [weak self] in self?.workspaceNotch.deliver?($0, []) }
+    workspaceNotch.deliver = { [weak self] id, flags in
       guard let self else { return }
-      let mode = defaultPasteMode, destination = snapshotDestination(for: mode)
+      let mode = Paster.writeMode(flags: flags, plainTextByDefault: settings.values.plainTextDefault), destination = snapshotDestination(for: mode)
       dismissWorkspace()
       paste(id, mode: mode, activation: perfSignposts.beginPaste(), destination: destination)
     }
@@ -1315,8 +1316,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
   @objc private func pasteQueuedItem() { deliverNext(paste: true) }
 
-  /// The first hotkey in hover mode promotes the visible panels and keeps their selection.
+  /// The first hotkey in hover mode promotes the visible panels and keeps their selection. A shelf
+  /// gets the keyboard the same way; pressed again there, the hotkey opens the history.
   func hotkeyPressed() {
+    if workspaceNotch.takeKeyboard() { hover.stop(); return }
     if workspaceNotch.isShowingTool { dismissWorkspace() }
     if panelMode == .hover {
       enterKeyboardMode()
