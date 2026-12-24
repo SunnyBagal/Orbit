@@ -92,6 +92,15 @@ struct ShelfGridPlaceAppProbe {
     try await back()
     check("Back after the window was tall for a while", 90)
 
+    // The Open button of a floating shelf can open a second one while the grid is hidden.
+    try await open()
+    try await size(1400)
+    library.openShelf(hub.data.shelves[1].id)
+    try await wait("the second shelf") { model.items.count == 6 && model.items.contains { $0.id.rawValue == ids[6] } }
+    try await size(600)
+    try await back()
+    check("Back after a second shelf was opened from the first", 90)
+
     // On a busy Mac a shelf can be opened before the page is laid out for the rows it has: here it
     // is still as short as the search that was just cleared.
     page.query = "synthetic clip 3"

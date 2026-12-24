@@ -198,7 +198,8 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
   }
 
   /// Hidden behind a shelf: keeps the search, filter and scroll position for Back.
-  func pause() { pausedScroll = scroll.contentView.bounds.minY }
+  /// A second shelf opened from the first keeps the place: the hidden page may have moved since.
+  func pause() { if pausedScroll == nil { pausedScroll = scroll.contentView.bounds.minY } }
 
   /// Another section: frees the pictures and starts fresh next time.
   func stop() {
