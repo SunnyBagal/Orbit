@@ -145,7 +145,7 @@ final class Session {
   func showPanels() throws -> PanelFrames {
     guard panelFrames() == nil else { throw DriverError("panels were already open before the hotkey") }
     typed = ""
-    try act(.noClip) { try Input.chord(options.hotkey) }
+    try act(.noClip) { try Input.hotkey() }
     var frames: PanelFrames?
     guard wait(1.5, until: { frames = panelFrames(); return frames != nil }), let frames else {
       throw DriverError("hotkey did not open the panels")

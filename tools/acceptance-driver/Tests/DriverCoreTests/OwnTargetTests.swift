@@ -13,8 +13,8 @@ struct OwnTargetTests {
   @Test("A key or character for any other process is refused, though the test copy itself is proven")
   func otherProcess() throws {
     let bench = try Bench()
-    #expect(throws: HarnessError.self) { try bench.outbox.key(36, to: .process(Self.other)) }
-    #expect(throws: HarnessError.self) { try bench.outbox.character("a", virtualKey: 0, to: .process(Self.other)) }
+    #expect(throws: HarnessError.self) { try bench.outbox.key(36, to: Self.other) }
+    #expect(throws: HarnessError.self) { try bench.outbox.character("a", virtualKey: 0, to: Self.other) }
     #expect(bench.wire.sent.isEmpty)
   }
 
@@ -34,11 +34,6 @@ struct OwnTargetTests {
     try bench.blocked { why in if why != "another Orbit" { #expect(!bench.outbox.setFullScreen(textEdit, to: true), "\(why)") } }
     #expect(bench.wire.sent.isEmpty)
     #expect(bench.outbox.setFullScreen(textEdit, to: true) && bench.wire.sent == [.set("AXFullScreen", true)])
-  }
-
-  @Test("Where a key goes: the process it names, or the session when it names none")
-  func destination() {
-    #expect(Outbox.Destination.keys(to: 7) == .process(7) && Outbox.Destination.keys(to: nil) == .session)
   }
 
   @Test("The live wire: each destination has its own way into macOS, and the copy is opened in the background with its own home")

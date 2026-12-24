@@ -10,13 +10,13 @@ struct EventInventoryTests {
   /// Events on a clip, or that open the panels: sent only by the closure `act` runs.
   static let gated: [String: [String]] = [
     "Session.swift": [
-      "try act(.noClip) { try Input.chord(options.hotkey) }",
+      "try act(.noClip) { try Input.hotkey() }",
       "pressPinKey: { try Input.key(kVK_ANSI_P, flags: .maskCommand, to: pid) })",
       "try Input.key(try key.keyCode, flags: modifiers.cgFlags, to: orbit.processIdentifier)",
       "try Input.click(at: clickAim.point, movement: movement, flags: modifiers.cgFlags)",
     ],
     "Slice2Driver.swift": [
-      "func pressHotkey() throws { try act(.noClip) { try Input.chord(options.hotkey) } }",
+      "func pressHotkey() throws { try act(.noClip) { try Input.hotkey() } }",
       "let send = { try Input.key(key.keyCode, flags: modifiers.cgFlags.union(key.extraFlags), to: self.orbit.processIdentifier) }",
       "try act(.noClip) { try Input.typeQuery(piece, to: orbit.processIdentifier) }",
       "try act(.noClip) { try Input.typeThroughSession(text, while: { targets.isFront(window) }) }",
@@ -66,7 +66,7 @@ struct EventInventoryTests {
   ]
 
   private static let sends = [
-    "Input.key(", "Input.chord(", "Input.type(", "Input.typeQuery(", "Input.typeThroughSession(", "Input.click(",
+    "Input.key(", "Input.hotkey(", "Input.type(", "Input.typeQuery(", "Input.typeThroughSession(", "Input.click(",
     "Input.rightClick(", "Input.aim(", "Input.movePointer(", "Input.sweepPointer(", "OrbitMenus.press(", "OrbitMenus.cancel(",
     "OrbitMenus.close(", "OrbitMenus.selectTab(", "Input.systemShortcut(", "outbox?.set(", "outbox?.setFullScreen(", "outbox.write(", "outbox.reopen(",
   ]

@@ -64,7 +64,7 @@ extension Session: Slice2Harness {
     Input.sweepPointer(from: start, to: end, seconds: seconds)
   }
 
-  func pressHotkey() throws { try act(.noClip) { try Input.chord(options.hotkey) } }
+  func pressHotkey() throws { try act(.noClip) { try Input.hotkey() } }
 
   func sendKey(_ key: PanelKey, _ modifiers: KeyModifiers) throws {
     if PinKeyGuard.changesItems(key, modifiers) { try requireModelledRows() }

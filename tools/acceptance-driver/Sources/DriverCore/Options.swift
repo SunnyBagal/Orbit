@@ -1,4 +1,5 @@
 import AcceptanceChecks
+import CoreGraphics
 import Foundation
 
 /// A key chord such as Orbit's hotkey (default ⌃⌘V). Key codes are the US-ANSI virtual
@@ -11,6 +12,15 @@ public struct Chord: Equatable, Sendable {
     public static let option = Modifiers(rawValue: 2)
     public static let shift = Modifiers(rawValue: 4)
     public static let command = Modifiers(rawValue: 8)
+
+    public var cgFlags: CGEventFlags {
+      var flags: CGEventFlags = []
+      if contains(.control) { flags.insert(.maskControl) }
+      if contains(.option) { flags.insert(.maskAlternate) }
+      if contains(.shift) { flags.insert(.maskShift) }
+      if contains(.command) { flags.insert(.maskCommand) }
+      return flags
+    }
   }
 
   public let keyCode: Int
@@ -32,22 +42,28 @@ public struct Chord: Equatable, Sendable {
     "j": 0x26, "k": 0x28, "n": 0x2D, "m": 0x2E,
   ]
 
-  /// Parses `ctrl+cmd+v`. Orbit requires ⌘ or ⌃ in its hotkey, so the parser does too.
-  public static func parse(_ text: String) -> Chord? {
-    let parts = text.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
-    guard let key = parts.last, let code = ansiKeyCodes[key] else { return nil }
-    var modifiers: Modifiers = []
-    for part in parts.dropLast() {
-      switch part {
-      case "ctrl", "control", "⌃": modifiers.insert(.control)
-      case "cmd", "command", "⌘": modifiers.insert(.command)
-      case "opt", "option", "alt", "⌥": modifiers.insert(.option)
-      case "shift", "⇧": modifiers.insert(.shift)
-      default: return nil
-      }
+  /// The hotkey an app saved with KeyboardShortcuts (`{"carbonKeyCode":9,"carbonModifiers":4352}`), Orbit's default when
+  /// it saved none, or nil when it's turned off or can't be read. The bits are Carbon's `controlKey` and its like.
+  public static func hotkey(saved: Any?) -> Chord? {
+    guard let saved else { return .orbitDefault }
+    struct Stored: Decodable { let carbonKeyCode: Int, carbonModifiers: Int }
+    guard let text = saved as? String, let stored = try? JSONDecoder().decode(Stored.self, from: Data(text.utf8)) else { return nil }
+    var left = stored.carbonModifiers, modifiers: Modifiers = []
+    for (bit, modifier) in [(0x1000, .control), (0x800, .option), (0x200, .shift), (0x100, .command)] as [(Int, Modifiers)] where left & bit != 0 {
+      left -= bit
+      modifiers.insert(modifier)
     }
-    guard !modifiers.isDisjoint(with: [.control, .command]) else { return nil }
-    return Chord(keyCode: code, modifiers: modifiers)
+    return left == 0 ? Chord(keyCode: stored.carbonKeyCode, modifiers: modifiers) : nil
+  }
+
+  /// With ⌃ and ⌘ or ⌥, these still quit, lock, log out, close, hide, minimise, zoom, look up or invert the screen in some app or in macOS.
+  private static let systemKeys = Set(["q", "w", "h", "m", "f", "d", "8"].compactMap { ansiKeyCodes[$0] })
+
+  /// Whether the driver may press it. Should the copy not take the chord, the app in front gets it, so ⌘Q and its
+  /// like, whatever only ⌘ or only ⌃ would do in an app, and every key but letters and digits are out.
+  public var isSafeHotkey: Bool {
+    modifiers.contains(.control) && !modifiers.isDisjoint(with: [.command, .option])
+      && Chord.ansiKeyCodes.values.contains(keyCode) && !Chord.systemKeys.contains(keyCode)
   }
 }
 
@@ -57,7 +73,6 @@ public struct Options: Equatable, Sendable {
   public var trialsPerApp = Slice1.requiredPasteTrials
   public var clickTrials = Slice1.requiredClickTrials
   public var latencyTrials = 10
-  public var hotkey = Chord.orbitDefault
   /// The owner turned on Orbit's "paste as plain text by default" setting, which
   /// swaps what Return and ⇧Return write.
   public var plainTextDefault = false
@@ -80,7 +95,7 @@ public struct Options: Equatable, Sendable {
 
   public static let usage = """
     Usage: orbit-acceptance --owner-run --out <dir> [--only A001,A004] [--trials-per-app N] [--click-trials N]
-                            [--latency-trials N] [--hotkey ctrl+cmd+v] [--plain-text-default]
+                            [--latency-trials N] [--plain-text-default]
                             [--accessibility-denied] [--revision <git sha>]
     """
 
@@ -125,11 +140,6 @@ public struct Options: Equatable, Sendable {
       case "--trials-per-app": options.trialsPerApp = try count(flag)
       case "--click-trials": options.clickTrials = try count(flag)
       case "--latency-trials": options.latencyTrials = try count(flag)
-      case "--hotkey":
-        guard let chord = Chord.parse(try value(flag)) else {
-          throw ParseError.usage("--hotkey takes modifiers and a letter or digit, e.g. ctrl+cmd+v\n\(usage)")
-        }
-        options.hotkey = chord
       case "--plain-text-default": options.plainTextDefault = true
       case "--accessibility-denied": options.accessibilityDenied = true
       case "--revision": options.revision = try value(flag)

@@ -41,7 +41,7 @@ struct DriverWiringTests {
       ("a digit", { try Input.type("7", to: Self.copy) }, .process(Self.copy)),
       ("a query letter", { try Input.typeQuery("a", to: Self.copy) }, .process(Self.copy)),
       ("a query space", { try Input.typeQuery(" ", to: Self.copy) }, .process(Self.copy)),
-      ("the hotkey", { try Input.chord(Options.parse(["--out", "r"]).hotkey) }, .session),
+      ("the hotkey", { try Input.hotkey() }, .session),
       ("scratch typing", { try Input.typeThroughSession("a", while: { true }) }, .session),
       ("a system shortcut", { try Input.systemShortcut(kVK_RightArrow, flags: .maskControl) }, .hid),
     ]
@@ -102,8 +102,8 @@ struct DriverWiringTests {
     let other = try #require(NSWorkspace.shared.runningApplications.first { $0.processIdentifier > 0 && $0 != .current })
     run.orbit = other
     #expect(bench.outbox.target == other.processIdentifier)
-    #expect(throws: HarnessError.self) { try bench.outbox.key(kVK_Return, to: .process(Self.copy)) }
-    #expect(throws: HarnessError.self) { try bench.outbox.key(kVK_Return, to: .process(other.processIdentifier)) }
+    #expect(throws: HarnessError.self) { try bench.outbox.key(kVK_Return, to: Self.copy) }
+    #expect(throws: HarnessError.self) { try bench.outbox.key(kVK_Return, to: other.processIdentifier) }
     #expect(bench.wire.sent.isEmpty)
   }
 

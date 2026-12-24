@@ -34,15 +34,12 @@ extension NSPasteboard: Clipboard {}
 /// open anywhere else in the driver.
 @MainActor
 public final class Outbox {
-  public enum Destination: Equatable, Sendable {
+  enum Destination: Equatable, Sendable {
     /// One process, so a change of focus can never send the key into another app.
     case process(pid_t)
     case session
     /// Where the pointer and the system's own shortcuts come in.
     case hid
-
-    /// Where a key goes: straight to `pid`, or, for the hotkey only, to whatever takes keys now.
-    public static func keys(to pid: pid_t?) -> Destination { pid.map { .process($0) } ?? .session }
   }
 
   /// The process that must be the test copy. It changes when the copy is launched again.
@@ -118,12 +115,13 @@ public final class Outbox {
     case pause(Double)
   }
 
-  /// One proof, then the steps at once: a click's press and release belong together.
-  private func send(_ steps: [Step]) throws {
+  /// One proof, then `look`, which throws to send nothing, then the steps at once: a click's press and release belong together.
+  private func send(_ steps: [Step], after look: () throws -> Void = {}) throws {
     for case .post(_, .process(let pid)) in steps where pid != target {
       throw HarnessError("refused: a key was meant for another process than the test copy")
     }
     try prove()
+    try look()
     for step in steps {
       switch step {
       case .post(let event, let destination): wire.post(event, to: destination)
@@ -134,27 +132,54 @@ public final class Outbox {
 
   // MARK: Keys
 
-  public func key(_ code: Int, flags: CGEventFlags = [], to destination: Destination) throws {
-    try stroke(code, to: destination) { $0.flags = flags }
+  /// A key straight to the test copy's process. Only the two after it go to whatever takes keys now.
+  public func key(_ code: Int, flags: CGEventFlags = [], to pid: pid_t) throws {
+    try stroke(code, to: .process(pid)) { $0.flags = flags }
   }
 
   /// One character, whatever the keyboard layout.
-  public func character(_ scalar: Unicode.Scalar, virtualKey: Int, to destination: Destination) throws {
-    var units = Array(String(scalar).utf16)
-    try stroke(virtualKey, to: destination) { event in
+  public func character(_ scalar: Unicode.Scalar, virtualKey: Int, to pid: pid_t) throws {
+    try stroke(virtualKey, to: .process(pid), dressed(as: scalar))
+  }
+
+  /// Orbit's hotkey: the one the copy has saved, read now, or the default it starts with. No caller can name another.
+  public func pressHotkey() throws {
+    guard let chord = Chord.hotkey(saved: preferences(SavedSettings.hotkeyKey, OrbitPreferences.domain)) else {
+      throw HarnessError("refused: the test copy's saved hotkey is off or unreadable; prepare the copy again")
+    }
+    guard chord.isSafeHotkey else {
+      throw HarnessError("refused: the test copy's saved hotkey could be a shortcut of macOS or another app; prepare the copy again")
+    }
+    try stroke(chord.keyCode, to: .session) { $0.flags = chord.modifiers.cgFlags }
+  }
+
+  /// One letter a–z for the scratch window, without modifiers. `front` is asked last, and a no sends nothing.
+  public func typeLetter(_ letter: Unicode.Scalar, while front: () -> Bool) throws {
+    guard ("a"..."z").contains(letter) else { throw HarnessError("system typing takes a-z only") }
+    try stroke(kVK_ANSI_A, to: .session, after: {
+      guard front() else { throw HarnessError("the scratch window was not frontmost, so the driver stopped typing") }
+    }, dressed(as: letter))
+  }
+
+  /// One of the system's own shortcuts, such as the switch to another Space.
+  public func systemShortcut(_ code: Int, flags: CGEventFlags) throws { try stroke(code, to: .hid) { $0.flags = flags } }
+
+  private func dressed(as scalar: Unicode.Scalar) -> (CGEvent) -> Void {
+    { event in
+      var units = Array(String(scalar).utf16)
       event.flags = []
       event.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
     }
   }
 
-  private func stroke(_ code: Int, to destination: Destination, _ dress: (CGEvent) -> Void) throws {
+  private func stroke(_ code: Int, to destination: Destination, after look: () throws -> Void = {}, _ dress: (CGEvent) -> Void) throws {
     let source = CGEventSource(stateID: destination == .hid ? .hidSystemState : .combinedSessionState)
     guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: true),
           let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: false) else {
       throw HarnessError("could not build a keystroke")
     }
     for event in [down, up] { dress(event) }
-    try send([.post(down, destination), .post(up, destination)])
+    try send([.post(down, destination), .post(up, destination)], after: look)
   }
 
   // MARK: The pointer

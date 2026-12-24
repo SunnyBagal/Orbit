@@ -44,6 +44,8 @@ final class Bench {
   var copyRuns = true
   var files: [String]
   var settings: [String: Any]? = ["ignoreAllAppsExceptListed": true, "ignoredApps": [TestCopy.clipSource], "historyLimit": 5_000]
+  /// What the copy saved as its hotkey, as KeyboardShortcuts writes it; nil: nothing.
+  var hotkey: Any?
   /// Runs during every proof, for something that happens while the driver is looking.
   var duringProof: () -> Void = {}
   var proofs = 0
@@ -57,7 +59,9 @@ final class Bench {
     proofs = 0
     // Only the test copy's own settings are answered; any other key or app has none.
     outbox = Outbox(copy, preferences: { [unowned self] key, domain in
-      guard key == "OrbitSettings", domain == "com.sunnybagal.orbit.testcopy", let settings else { return nil }
+      guard domain == "com.sunnybagal.orbit.testcopy" else { return nil }
+      if key == "KeyboardShortcuts_OrbitOpenHistory" { return hotkey }
+      guard key == "OrbitSettings", let settings else { return nil }
       return try? PropertyListSerialization.data(fromPropertyList: settings, format: .binary, options: 0)
     }, board: board, system: system, wire: wire)
   }
@@ -115,11 +119,10 @@ struct OutboxTests {
 
   /// Every way out but the pasteboard, with exactly what it sends when it's allowed.
   static let ways: [(name: String, send: (Outbox) throws -> Void, sent: [Sent])] = [
-    ("key to a process", { try $0.key(36, to: .process(copy)) }, [.event(.keyDown, .process(copy)), .event(.keyUp, .process(copy))]),
-    ("key through the session", { try $0.key(9, flags: .maskCommand, to: .session) }, [.event(.keyDown, .session), .event(.keyUp, .session)]),
-    ("system shortcut", { try $0.key(124, to: .hid) }, [.event(.keyDown, .hid), .event(.keyUp, .hid)]),
-    ("character to a process", { try $0.character("a", virtualKey: 0, to: .process(copy)) }, [.event(.keyDown, .process(copy)), .event(.keyUp, .process(copy))]),
-    ("character through the session", { try $0.character("a", virtualKey: 0, to: .session) }, [.event(.keyDown, .session), .event(.keyUp, .session)]),
+    ("key to a process", { try $0.key(36, to: copy) }, [.event(.keyDown, .process(copy)), .event(.keyUp, .process(copy))]),
+    ("hotkey", { try $0.pressHotkey() }, [.event(.keyDown, .session), .event(.keyUp, .session)]),
+    ("character to a process", { try $0.character("a", virtualKey: 0, to: copy) }, [.event(.keyDown, .process(copy)), .event(.keyUp, .process(copy))]),
+    ("scratch letter", { try $0.typeLetter("a", while: { true }) }, [.event(.keyDown, .session), .event(.keyUp, .session)]),
     ("aim", { try $0.aim(at: point) }, [.event(.mouseMoved, .hid), .pause]),
     ("click", { try $0.click(at: point, movement: .zero, flags: []) }, [.event(.leftMouseDown, .hid), .pause, .event(.leftMouseUp, .hid)]),
     ("click that moves", { try $0.click(at: point, movement: CGVector(dx: 3, dy: 0), flags: []) },
@@ -156,7 +159,7 @@ struct OutboxTests {
   func refusalsAreReported() throws {
     let bench = try Bench()
     bench.blocked { why in
-      for way in Self.ways.prefix(9) { #expect(throws: HarnessError.self, "\(way.name), \(why)") { try way.send(bench.outbox) } }
+      for way in Self.ways.prefix(8) { #expect(throws: HarnessError.self, "\(way.name), \(why)") { try way.send(bench.outbox) } }
       #expect(!bench.outbox.press(Self.element) && !bench.outbox.set(kAXFocusedAttribute, of: Self.element, to: true), "\(why)")
     }
   }
@@ -199,7 +202,7 @@ struct OutboxTests {
   @Test("The keys and flags that are asked for are the ones sent")
   func contents() throws {
     let bench = try Bench()
-    try bench.outbox.key(35, flags: .maskCommand, to: .process(Self.copy))
+    try bench.outbox.key(35, flags: .maskCommand, to: Self.copy)
     try bench.outbox.click(at: Self.point, movement: CGVector(dx: 3, dy: 0), flags: .maskShift)
     let events = bench.wire.events
     #expect(events.prefix(2).allSatisfy { $0.getIntegerValueField(.keyboardEventKeycode) == 35 && $0.flags.contains(.maskCommand) })

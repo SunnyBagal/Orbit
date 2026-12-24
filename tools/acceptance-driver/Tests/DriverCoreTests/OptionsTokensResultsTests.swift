@@ -26,12 +26,11 @@ struct ResultTests {
 
 @Suite("Options")
 struct OptionsTests {
-  @Test("Defaults need 50 trials per app and 50 clicks, and the ⌃⌘V hotkey")
+  @Test("Defaults need 50 trials per app and 50 clicks")
   func defaults() throws {
     let options = try Options.parse(["--out", "/tmp/x"])
     #expect(options.output == "/tmp/x")
     #expect(options.trialsPerApp == 50 && options.clickTrials == 50 && options.latencyTrials == 10)
-    #expect(options.hotkey == Chord(keyCode: 0x09, modifiers: [.control, .command]))
     #expect(options.only == nil && !options.plainTextDefault)
     #expect(options.counts == TrialCounts(trialsPerApp: 50, clickTrials: 50, latencyTrials: 10))
   }
@@ -40,28 +39,23 @@ struct OptionsTests {
   func parsesFlags() throws {
     let options = try Options.parse([
       "--out", "r", "--only", "a001,A004", "--trials-per-app", "5", "--click-trials", "6",
-      "--latency-trials", "7", "--hotkey", "shift+cmd+c", "--plain-text-default", "--revision", "abc123",
+      "--latency-trials", "7", "--plain-text-default", "--revision", "abc123",
     ])
     #expect(options.only == ["A001", "A004"])
     #expect(options.trialsPerApp == 5 && options.clickTrials == 6 && options.latencyTrials == 7)
-    #expect(options.hotkey == Chord(keyCode: 0x08, modifiers: [.shift, .command]))
     #expect(options.plainTextDefault && options.revision == "abc123")
   }
 
   @Test("Rejects bad input", arguments: [
     [String](), ["--only", "A001"], ["--out"], ["--out", "r", "--only", "A099"], ["--out", "r", "--trials-per-app", "0"],
-    ["--out", "r", "--hotkey", "shift+v"], ["--out", "r", "--hotkey", "cmd+F5"], ["--out", "r", "--bogus"],
+    ["--out", "r", "--hotkey", "ctrl+cmd+v"], ["--out", "r", "--bogus"],
   ])
   func rejects(_ arguments: [String]) {
     #expect(throws: Options.ParseError.self) { try Options.parse(arguments) }
   }
 
-  @Test("Hotkey chords need ⌘ or ⌃, like Orbit's own setting")
-  func chords() {
-    #expect(Chord.parse("ctrl+cmd+v") == .orbitDefault)
-    #expect(Chord.parse("⌃⌥+x") == nil)
-    #expect(Chord.parse("control+option+x") == Chord(keyCode: 0x07, modifiers: [.control, .option]))
-    #expect(Chord.parse("v") == nil)
+  @Test("Every letter and digit has its own key code")
+  func keyCodes() {
     #expect(Set(Chord.ansiKeyCodes.values).count == Chord.ansiKeyCodes.count)
   }
 }
