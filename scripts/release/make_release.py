@@ -29,7 +29,7 @@ import check_entitlements as rules  # noqa: E402
 
 IDENTITY, PROFILE = "ORBIT_SIGN_IDENTITY", "ORBIT_NOTARY_PROFILE"
 # Everything in the app that runs, with the name it is signed with. The app itself comes last, over the others.
-PROGRAMS = {"agents-helper": "com.sunnybagal.orbit.agents", "chats-helper": "com.sunnybagal.orbit.chats", "Orbit": rules.BUNDLE_ID}
+PROGRAMS = {**rules.HELPERS, "Orbit": rules.BUNDLE_ID}
 PAPERS = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 MACH_O = {bytes.fromhex(m) for m in ("cffaedfe", "cefaedfe", "cafebabe", "cafebabf")}
 PLAN = """Nothing was done. With --go, for {version}, this would
