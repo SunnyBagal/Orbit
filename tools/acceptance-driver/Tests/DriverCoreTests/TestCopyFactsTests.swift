@@ -55,6 +55,11 @@ struct TestCopyFactsTests {
   func linkedStore() {
     #expect(refusal(Self.mac(links: 2)) == "refused: the test copy's store is linked to another file")
     #expect(refusal(Self.mac(links: 0)) != nil)
+    var mac = Self.mac()
+    for links in [[1, 2], [2, 1]] {
+      mac.openFiles = { _ in links.map { TestCopy.OpenFile(path: Self.place.store, links: $0) } }
+      #expect(refusal(mac) == "refused: the test copy's store is linked to another file", "opened twice: \(links)")
+    }
   }
 
   @Test("The live reading: this process is listed, and running apps are found by their ID")
