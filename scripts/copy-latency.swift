@@ -75,7 +75,7 @@ enum CopyLatencyHelper {
         }
         let token = syntheticText(runTag: runTag, trial: trial, byteLength: byteLen)
         let before = board.changeCount
-        board.clearContents()
+        noteOwnChange(board.clearContents())
         guard board.setString(token, forType: .string), board.changeCount != before else {
           throw HelperFailure("failed to write synthetic text to pasteboard")
         }
@@ -90,7 +90,7 @@ enum CopyLatencyHelper {
         }
         let png = try syntheticPNG(side: side, seed: trial &+ runTag.hashValue)
         let before = board.changeCount
-        board.clearContents()
+        noteOwnChange(board.clearContents())
         guard board.setData(png, forType: .png), board.changeCount != before else {
           throw HelperFailure("failed to write synthetic PNG to pasteboard")
         }
@@ -111,6 +111,12 @@ enum CopyLatencyHelper {
         throw HelperFailure("unknown helper command")
       }
     }
+  }
+
+  /// Lets the caller empty the clipboard afterwards, if this is still its last change (scripts/own_clip.py).
+  private static func noteOwnChange(_ count: Int) {
+    guard let path = ProcessInfo.processInfo.environment["ORBIT_OWN_CLIP"] else { return }
+    try? Data("\(count)\n".utf8).write(to: URL(fileURLWithPath: path))
   }
 
   private static func syntheticText(runTag: String, trial: Int, byteLength: Int) -> String {
