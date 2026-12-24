@@ -102,7 +102,7 @@ Some requests can only be opened, not answered:
 - a command that is very long or cut, has characters that [could mislead](#what-a-card-shows), or has a value Orbit doesn't know
 - a command that runs, or an edit that lands, [outside the project](#where-it-lands)
 - anything while the screen is locked
-- a version of Claude Code that Orbit's late answers weren't tested with. The card says so. The list ships with the app, today 2.1.355, 2.1.356 and 2.1.357. Orbit reads the version from the part of the running program that Anthropic signed, so another program can't pass for Claude Code. An install through npm runs in Node and has no such part.
+- a version of Claude Code that Orbit's late answers weren't tested with. The card says so. The list ships with the app, today 2.1.355, 2.1.356, 2.1.357 and 2.1.358. Orbit reads the version from the part of the running program that Anthropic signed, so another program can't pass for Claude Code. An install through npm runs in Node and has no such part.
 
 A request leaves Orbit when it's answered, when Claude Code stops waiting, on the session's next event and when Orbit quits.
 
