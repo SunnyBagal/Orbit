@@ -68,6 +68,42 @@ enum PictureLimitAppProbe {
     check(item.types.contains(.png) && item.types.contains(.tiff), "at the limit both kinds are offered")
     if case .image = PreviewPopover.load(store: store, id: below.0, pixels: NSSize(width: 800, height: 600)).contents { check(true, "") } else { check(false, "at the limit the preview shows it") }
 
+    // Everyday kinds go on as before.
+    func copy(_ entries: [(String, Provider)]) throws -> ItemID {
+      count += 1
+      guard case .stored(let id) = try store.ingest(RecordingSnapshot(changeCount: count, entries), context: CaptureContext()) else { throw CocoaError(.coderInvalidValue) }
+      return id
+    }
+    func offered(_ id: ItemID) throws -> NSPasteboardItem {
+      guard let item = try Paster.pasteboardItems(for: store.writePlan(for: id, mode: .normal)).first else { throw CocoaError(.coderInvalidValue) }
+      return item
+    }
+    for (name, type, data) in [("an animated GIF", PasteboardTypes.gif, Synthetic.image(width: 62, height: 38, format: .gif, seed: 7, frames: 3)),
+                               ("a HEIC", PasteboardTypes.heic, Synthetic.image(width: 62, height: 38, format: .heic, seed: 8))] {
+      let id = try copy([(type, .bytes(data))]), pasted = try offered(id), board = NSPasteboard.withUniqueName()
+      check(pasted.types.contains(.png) && pasted.types.contains(.tiff), "\(name) still offers PNG and TIFF")
+      board.clearContents()
+      check(board.writeObjects([pasted]) && board.data(forType: .init(type)) == data && board.data(forType: .png).flatMap(Synthetic.imageInfo)?.width == 62, "\(name) pastes whole, and as a PNG")
+      board.releaseGlobally()
+      if case .image(let shown) = PreviewPopover.load(store: store, id: id, pixels: NSSize(width: 800, height: 600)).contents { check(shown.width == 62, "\(name) shows") } else { check(false, "\(name) shows") }
+      try await store.drainBackgroundWork()
+      check(try store.thumbnailURL(id) != nil, "\(name) has its small picture")
+      try store.delete(id)
+    }
+    let page = NSMutableData()
+    var box = CGRect(x: 0, y: 0, width: 40, height: 30)
+    let pdf = CGContext(consumer: CGDataConsumer(data: page)!, mediaBox: &box, nil)!
+    pdf.beginPDFPage(nil); pdf.fill(box); pdf.endPDFPage(); pdf.closePDF()
+    let svg = Data(#"<svg xmlns="http://www.w3.org/2000/svg" width="4" height="3"/>"#.utf8)
+    for (name, type, data) in [("a PDF", "com.adobe.pdf", page as Data), ("an SVG", "public.svg-image", svg)] {
+      let id = try copy([(type, .bytes(data)), (PasteboardTypes.plainText, .text("made up, beside \(name)"))]), pasted = try offered(id), board = NSPasteboard.withUniqueName()
+      board.clearContents()
+      check(board.writeObjects([pasted]) && board.data(forType: .init(type)) == data, "\(name) pastes whole")
+      board.releaseGlobally()
+      if case .text(let shown) = PreviewPopover.load(store: store, id: id, pixels: NSSize(width: 800, height: 600)).contents { check(shown.contains(name), "\(name) shows the text it came with") } else { check(false, "\(name) shows the text it came with") }
+      try store.delete(id)
+    }
+
     let model = LibraryViewModel(store: store, settings: AppSettings(defaults: defaults), onCopy: { _, _, _ in }, onStoreMutated: {}, onOpenSettings: {})
     model.reloadAll()
     check(await wait { model.items.count == 3 }, "the Library lists all three")
