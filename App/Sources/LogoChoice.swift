@@ -32,22 +32,16 @@ extension LogoColour {
     }
   }
 
-  /// The icon in the Dock, the app switcher, About and alerts. It changes the running app only: writing
-  /// to the bundle would break its signature. Dusk is the bundle's own icon, so it needs no picture.
+  /// The icon in the Dock and the app switcher while Orbit runs. About gets its own from `AboutPanel`;
+  /// macOS draws alerts with the bundle's icon. That one stays Dusk: writing to the bundle would break
+  /// its signature. So Dusk needs no picture here.
   static func applyToApp() {
     NSApp.applicationIconImage = current == .dusk ? nil : current.appIcon()
   }
 
-  /// 128 pt at 2x is the largest the Dock shows; the two small ones have their own drawing.
-  func appIcon() -> NSImage {
-    let image = NSImage(size: NSSize(width: 128, height: 128))
-    for (points, scale) in [(16, 1), (32, 1), (128, 2)] {
-      guard let picture = OrbitLogo.icon(self, points: points, scale: scale) else { continue }
-      let rep = NSBitmapImageRep(cgImage: picture)
-      rep.size = NSSize(width: points, height: points)
-      image.addRepresentation(rep)
-    }
-    return image
+  /// 128 pt at 2x, the largest the Dock shows.
+  func appIcon() -> NSImage? {
+    OrbitLogo.icon(self, points: 128, scale: 2).map { NSImage(cgImage: $0, size: NSSize(width: 128, height: 128)) }
   }
 }
 

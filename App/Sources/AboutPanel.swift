@@ -7,11 +7,13 @@ enum AboutPanel {
 
   static func show() { NSApp.orderFrontStandardAboutPanel(options: options()) }
 
-  /// Empty when the app doesn't carry the file, so About still opens.
+  /// Without the file no notices, so About still opens. Without an icon macOS takes the bundle's, which is Dusk.
   static func options(notices: URL? = Bundle.main.url(forResource: "THIRD_PARTY_NOTICES", withExtension: "md"))
     -> [NSApplication.AboutPanelOptionKey: Any] {
-    guard let notices, let text = try? String(contentsOf: notices, encoding: .utf8) else { return [:] }
-    return [.credits: credits(text)]
+    var options: [NSApplication.AboutPanelOptionKey: Any] = [:]
+    if LogoColour.current != .dusk { options[.applicationIcon] = LogoColour.current.appIcon() }
+    if let notices, let text = try? String(contentsOf: notices, encoding: .utf8) { options[.credits] = credits(text) }
+    return options
   }
 
   /// The file's words, without the marks that only format it. Licences, between ``` lines, stay letter for letter.
