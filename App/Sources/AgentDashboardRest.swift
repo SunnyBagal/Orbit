@@ -320,15 +320,17 @@ final class AgentDashboardRest {
     current = chips
     for (panel, g) in zip(panels, targets) {
       let rect = Self.region(g.notchRect, chips: chips)
-      if panel.frame != rect { panel.setFrame(rect, display: false) }
+      let moved = panel.frame != rect
+      if moved { panel.setFrame(rect, display: false) }
       panel.contentView?.setAccessibilityLabel(chips.spoken)
-      panel.contentView?.needsDisplay = true
       if let icon = panel.contentView?.subviews.first as? AgentMotionView {
         let place = chips.icon(in: NSRect(origin: .zero, size: rect.size))
         if let place { icon.frame = place }
         if let kind = chips.thinking { icon.kind = .icon(kind) }
         icon.running = place != nil
       }
+      if !moved, panel.isVisible, chips.timer != nil, let drawing = panel.contentView as? NotchDrawing { drawing.redraw() }
+      else { panel.contentView?.needsDisplay = true }
       if !panel.isVisible {
         if animated {
           let fade = CABasicAnimation(keyPath: "opacity")

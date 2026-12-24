@@ -375,6 +375,19 @@ final class NotchDrawing: NSView {
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
   override func draw(_ dirtyRect: NSRect) { paint(bounds) }
+  /// Shows a new picture now, on the wake that asked. Going through the window's display cycle wakes
+  /// the Mac about twice more for each picture, and the layer's own display() leaves the old one up.
+  /// Only while no subview shows: the picture would hold it too.
+  func redraw() {
+    guard let layer, layer.contents != nil, !subviews.contains(where: { !$0.isHidden }),
+          let picture = bitmapImageRepForCachingDisplay(in: bounds) else { needsDisplay = true; return }
+    cacheDisplay(in: bounds, to: picture)
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer.contents = picture.cgImage
+    CATransaction.commit()
+    CATransaction.flush()
+  }
 }
 
 /// Three prints from the shelf, fanned a little; pointing at them fans them wide.
