@@ -60,6 +60,7 @@ actor CodexAdapter: AgentNewsAdapter {
     var threads: [String: Row] = [:]
     var unread: [String] = []
     var limits: [AgentLimit] = []
+    var limitsFrom: (bytes: [UInt8], message: CodexMessage)? // their last announcement, as it came and as it was read
     var version: String? // as it says itself
     var path: String? // the socket it is or was connected to
   }
@@ -339,7 +340,9 @@ actor CodexAdapter: AgentNewsAdapter {
   // MARK: What comes in
 
   private func take(_ i: Int, _ link: Link, _ bytes: [UInt8]) {
-    guard let message = CodexMessage(bytes) else { return }
+    // Every busy session announces the plan's limits after each step, mostly in the very same bytes: those aren't read again.
+    let known = homes[i].limitsFrom.flatMap { $0.bytes == bytes ? $0.message : nil }
+    guard let message = known ?? CodexMessage(bytes) else { return }
     if message.method == nil { return reply(i, link, message) }
     if let number = message.id { return ask(i, link, number, message, bytes) }
     if message.method == "serverRequest/resolved" {
@@ -348,6 +351,7 @@ actor CodexAdapter: AgentNewsAdapter {
     }
     guard link === homes[i].facts else { return }
     learn(i, message)
+    if known == nil, message.method == "account/rateLimits/updated", bytes.count <= 4096 { homes[i].limitsFrom = (bytes, message) }
   }
 
   private func reply(_ i: Int, _ link: Link, _ message: CodexMessage) {
