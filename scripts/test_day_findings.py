@@ -168,6 +168,21 @@ class PasteTests(day.SpeedTests):
         self.assertEqual(self.pasted(1), [])
         self.assertIn("Something may have been copied", self.err.getvalue())
 
+    def test_a_copy_of_yours_is_seen_by_when_it_was_made(self):
+        def ask(text):
+            self.mac.count, self.mac.by_orbit, made = 30, True, self.mac.clock
+            self.mac.copied_since = lambda store, moment: int(made >= moment)
+        self.mac.ask = ask
+        self.assertEqual(self.start("speed"), 0, self.err.getvalue())
+        self.assertEqual(self.mac.emptied, [])
+
+    def test_without_a_count_of_your_copies_nothing_is_emptied(self):
+        def unreadable(store, moment):
+            raise sqlite3.OperationalError
+        self.mac.copied_since = unreadable
+        self.assertEqual(self.pasted(0), [])
+        self.assertIn("Copy any word", self.err.getvalue())
+
     def test_what_was_there_before_stays(self):
         self.mac.count, self.mac.by_orbit = 30, True
         self.assertEqual(self.pasted(0), [])
@@ -291,6 +306,19 @@ class VerdictTests(FindingCase):
             self.assertEqual(self.row("B03")[3], verdict)
         self.assertIn("missed up to 9", self.row("B03")[4])
 
+    def test_only_what_came_in_during_the_pictures_is_counted_as_stored(self):
+        clips = []
+
+        def on_script(name, options):
+            if name == "bench-seed.sh":
+                clips[:] = [self.mac.clock] * 1000
+            else:
+                clips.extend([self.mac.clock] * 20)
+        self.mac.on_script = on_script
+        self.mac.copied_since = lambda store, moment: sum(made >= moment for made in clips)
+        self.assertEqual(self.start("burst"), 0)
+        self.assertEqual([r["stored"] for r in self.kept("burst")[0]], [20] * 5)
+
     def test_a_saving_pause_left_on_refuses_step_5(self):
         self.mac.paused = (0, "1\n")
         self.assertEqual(self.start("processor"), 2)
@@ -326,6 +354,23 @@ class LockTests(FindingCase):
 
 
 class RealMacTests(unittest.TestCase):
+    def test_a_screen_locked_for_a_minute_during_a_script_is_seen(self):
+        clock = [0]
+
+        class Script:
+            returncode = 0
+
+            def communicate(self, timeout):
+                clock[0] += timeout
+                if clock[0] < 600:
+                    raise subprocess.TimeoutExpired("x", timeout)
+                return "", None
+        mac = day_steps.Mac()
+        with patch.object(day_steps.subprocess, "Popen", return_value=Script()), \
+             patch.object(day_guard, "locked", lambda: 300 <= clock[0] < 360):
+            mac.call("x")
+        self.assertTrue(mac.locked_at)
+
     def test_the_display_is_kept_awake_too_and_only_as_long_as_the_step_runs(self):
         with patch.object(day_steps.subprocess, "Popen") as started:
             day_steps.Mac().keep_awake()
@@ -367,6 +412,25 @@ class FirstStepTests(day.MemoryTests):
             (self.root / day_steps.PINS).write_text(text)
             self.assertEqual(self.start("memory"), 2)
         self.assertNothingStarted()
+
+    def test_every_version_that_was_there_must_still_be_there(self):
+        def pins(shortcuts):
+            return json.dumps({"pins": [{"identity": "grdb.swift", "state": "1"}, {"identity": "keyboardshortcuts", "state": shortcuts}]})
+        with patch.object(day_steps, "git", lambda *_: pins("3")):
+            for now, same in (("3", True), ("4", False)):
+                (self.root / day_steps.PINS).write_text(pins(now))
+                self.assertEqual(day_steps.same_pins(self.mac), same)
+
+    def test_a_round_without_a_memory_number_does_not_count(self):
+        def without(name, options):
+            self.gate_runs(name, options)
+            path = self.root / f"bench/results/raw/{COMMIT[:7]}-full-run2.json"
+            made = path.stat().st_mtime
+            path.write_text(json.dumps({**json.loads(path.read_text()), "idle_footprint_mb": None}))
+            os.utime(path, (made, made))
+        self.mac.on_script = without
+        self.assertEqual(self.start("memory"), 1)
+        self.assertEqual([r["idle_mib"] for r in self.kept("memory")[0]], [21, 23, 24, 25])
 
     def test_it_does_not_go_on_from_another_commit(self):
         self.stop_and_go_on()
