@@ -332,6 +332,14 @@ struct ShelfKeysAppProbe {
       expect(copied == [[list[2]]], "After an accessibility focus ⌘C copied another clip")
       press(enter, [], "\r")
       expect(pasted.map(\.0) == [list[2]], "After an accessibility focus Return pasted clip \(pasted.first.flatMap { list.firstIndex(of: $0.0) } ?? -1)")
+      // The page drawn again before any key: the focus stays on the clip it was moved to.
+      await start()
+      cards()[2].setAccessibilityFocused(true)
+      let drawn = cards()[2]
+      hub.update { $0.queue = [list[7]] }
+      await pause(200)
+      try require(cards()[2] !== drawn, "Setup: the page wasn't drawn again")
+      expect(focus === cards()[2], "A redraw moved the keyboard from clip 2 to \(cards().firstIndex { $0 === focus } ?? -1)")
       await start()
       fullKeyboardAccess()
       notch.surface!.recalculateKeyViewLoop()
