@@ -59,6 +59,7 @@ final class StatusIndicator: NSObject {
     problemLine.isEnabled = false
     tryAgainItem.target = self
     queueItem.target = self
+    NotificationCenter.default.addObserver(self, selector: #selector(update), name: LogoColour.didChange, object: nil)
     update()
   }
 
@@ -67,7 +68,7 @@ final class StatusIndicator: NSObject {
     for (index, item) in [problemLine, tryAgainItem, separator, queueItem].enumerated() { menu.insertItem(item, at: index) }
   }
 
-  private func update() {
+  @objc private func update() {
     let symbol: String?
     let label: String
     let tip: String
