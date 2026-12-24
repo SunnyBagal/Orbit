@@ -25,7 +25,7 @@ func runDriver() -> Int32 {
     FileHandle.standardError.write(Data("\(error)\n".utf8))
     return 2
   }
-  for signalNumber in [SIGINT, SIGTERM, SIGHUP] { signal(signalNumber) { _ in stopRequested = true } }
+  stopOnSignals()
 
   let output = URL(fileURLWithPath: options.output, isDirectory: true)
   let screens = NSScreen.screens
@@ -74,26 +74,16 @@ func runDriver() -> Int32 {
     refusal = "the test copy is not running exactly once (scripts/prepare_test_copy.py)"
   }
 
-  let scratchTemplate = (NSTemporaryDirectory() as NSString).appendingPathComponent("orbit-acceptance.XXXXXXXX")
-  var template = Array(scratchTemplate.utf8CString)
-  let scratchPath = mkdtemp(&template).map { String(cString: $0) }
-  var setupFailure = refusal ?? (scratchPath == nil ? "could not create a scratch directory" : nil)
-
-  var session: Session?
-  if setupFailure == nil, let orbit, let confirmed, let scratchPath, let resolved = ScratchFile.canonical(scratchPath) {
+  let scratch = ScratchFolder()
+  let start: RunStart
+  if let refusal { start = .refused(refusal) }
+  else if let scratch, let orbit, let confirmed {
     var generator = SystemRandomNumberGenerator()
-    let tokens = TokenFactory(runTag: TokenFactory.randomTag(using: &generator))
     let made = Session(options: options, orbit: orbit, copy: confirmed.copy, store: confirmed.store,
-                       targets: Targets(scratch: URL(fileURLWithPath: resolved, isDirectory: true)), tokens: tokens)
-    do {
-      try made.start()
-      session = made
-    } catch {
-      setupFailure = (error as? DriverError)?.reason ?? "event guard failed"
-      made.outbox.clearOwnClip()
-      made.stop()
-    }
-  }
+                       targets: Targets(scratch: URL(fileURLWithPath: scratch.path, isDirectory: true)),
+                       tokens: TokenFactory(runTag: TokenFactory.randomTag(using: &generator)))
+    start = RunStart(made) { try made.start() }
+  } else { start = .refused("could not create a scratch directory") }
 
   // The checks come from AcceptanceTests (frozen); each slice registers its own. An ID no
   // check claims reports skipped; an ID two checks claim fails without running either.
@@ -111,13 +101,13 @@ func runDriver() -> Int32 {
       record(.skipped(id, reason))
     } else if let reason = TestCopy.notCovered[id] {
       record(.skipped(id, reason))
-    } else if let setupFailure {
-      record(CheckResult(id: id, status: .fail, reason: "setup: " + setupFailure))
+    } else if case .refused(let reason) = start {
+      record(CheckResult(id: id, status: .fail, reason: "setup: " + reason))
     } else if stopRequested {
       record(CheckResult(id: id, status: .fail, reason: "run interrupted before this check"))
-    } else if let session, session.outsideCopy {
+    } else if let session = start.session, session.outsideCopy {
       record(CheckResult(id: id, status: .fail, reason: ClipGuard.outsideCopy))
-    } else if let session, let check {
+    } else if let session = start.session, let check {
       session.pinKeyRefused = false
       session.overPinLimit = nil
       let result: CheckResult
@@ -136,7 +126,7 @@ func runDriver() -> Int32 {
   }
 
   var cleanedUp = true
-  if let session {
+  if let session = start.session {
     cleanedUp = session.targets.closeAll()
     let leftovers = session.leftoverPins()
     session.outbox.clearOwnClip()
@@ -146,7 +136,7 @@ func runDriver() -> Int32 {
     PinKeyGuard.leftoverLines(leftovers).forEach { print($0) }
     session.settingsReport.forEach { print($0) }
   }
-  if let scratchPath { try? FileManager.default.removeItem(atPath: scratchPath) }
+  scratch?.remove()
   if !cleanedUp { print("Warning: a scratch window could not be closed; close it without saving.") }
   print("Results: \(output.path)")
   return delivery.passed && cleanedUp ? 0 : 1

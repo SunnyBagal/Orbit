@@ -119,10 +119,9 @@ struct EventInventoryTests {
     let first = try #require(all.first { $0.name == "Slice1Driver.swift" }?.text)
     #expect(first.contains("var interrupted: Bool { stopRequested || outsideCopy }"))
     let main = try #require(all.first { $0.name == "main.swift" }?.text)
-    #expect(main.contains("} else if let session, session.outsideCopy {"))
+    #expect(main.contains("} else if let session = start.session, session.outsideCopy {"))
     #expect(main.contains("catch let error as DriverError { refusal = error.reason }"), "a refused start is reported for every check")
-    #expect(main.components(separatedBy: "setupFailure = ").count == 3 && main.contains("var setupFailure = refusal ?? (") && main.contains("let refusal: String?"),
-            "once refused it stays refused; the only other failure is the start's own")
+    #expect(main.contains("let refusal: String?") && main.contains("let start: RunStart"), "once refused it stays refused")
     let third = try #require(all.first { $0.name == "Slice3Driver.swift" }?.text)
     #expect(third.contains("    try outbox.prove()\n    runLoopPause(1.0)"), "a relaunched copy proves itself before the check goes on")
     #expect(main.contains("session.lookForOutsideCopy()\n      record(ClipGuard.apply(outsideCopy: session.outsideCopy, to: judged))"))

@@ -133,6 +133,11 @@ enum Input {
 
 nonisolated(unsafe) var stopRequested = false
 
+/// Ctrl-C, a closed terminal and `kill` end the run in order: nothing more is sent and the scratch windows are closed.
+func stopOnSignals() {
+  for signalNumber in [SIGINT, SIGTERM, SIGHUP] { signal(signalNumber) { _ in stopRequested = true } }
+}
+
 func runLoopPause(_ seconds: TimeInterval) {
   RunLoop.main.run(until: Date().addingTimeInterval(seconds))
 }
