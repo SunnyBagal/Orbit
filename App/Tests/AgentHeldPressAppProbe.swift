@@ -164,12 +164,12 @@ enum AgentHeldPressAppProbe {
   /// Presses that need no pointer. The notch never has the keyboard, and VoiceOver can still hold a button that is gone.
   static func withoutPointer(_ d: Desk) {
     for (name, answer, button) in spots(d) {
-      for back in [false, true] {
-        let a = d.ask(note: short), what = "\(name): back again \(back)"
+      for (back, note) in [(false, long), (true, long), (false, other), (true, other)] { // `other` keeps the notch's window
+        let a = d.ask(note: short), what = "\(name): note of \(note.count), back again \(back)"
         d.set([a]); d.later(0.55)
         let old = button(), page = old.window === d.window
         if page { check(d.window.makeFirstResponder(old), "\(what): takes the keyboard") }
-        d.set([with(a, note: long)])
+        d.set([with(a, note: note)])
         if back { d.set([a]) }
         d.later(0.55)
         if page {
