@@ -21,7 +21,11 @@ struct ClaudeInput {
   /// Steps over the plain bytes of a text: up to a quote, a backslash, a control character or the end of what has come.
   private mutating func run() -> ArraySlice<UInt8> {
     let start = at
-    while at < room.count, room[at] >= 0x20, room[at] != UInt8(ascii: "\""), room[at] != UInt8(ascii: "\\") { at += 1 }
+    at = room.withUnsafeBufferPointer { room in
+      var at = start
+      while at < room.count, room[at] >= 0x20, room[at] != UInt8(ascii: "\""), room[at] != UInt8(ascii: "\\") { at += 1 }
+      return at
+    }
     return room[start..<at]
   }
 
@@ -103,9 +107,23 @@ struct ClaudeInput {
         if try token() == UInt8(ascii: ",") { at += 1; continue }
         return try take("]")
       }
-    default: _ = try word()
+    default: if !skipWord() { _ = try word() }
     }
   }
+
+  /// Steps over the plainest words, which are nearly all: up to 18 digits, true, false or null, with a sign after them that ends a word.
+  /// False when it's anything else, and nothing was stepped over then: `word` decides.
+  private mutating func skipWord() -> Bool {
+    var end = at
+    while end < room.count, end - at < 19, (0x30...0x39).contains(room[end]) { end += 1 }
+    if end == at {
+      for word in Self.words where room[at...].starts(with: word) { end = at + word.count; break }
+    }
+    guard end > at, end < room.count, [UInt8(ascii: ","), UInt8(ascii: "}"), UInt8(ascii: "]")].contains(room[end]) else { return false }
+    at = end
+    return true
+  }
+  private static let words = ["null", "false", "true"].map { Array($0.utf8) }
 
   private mutating func skipString() throws {
     at += 1
