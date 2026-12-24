@@ -107,7 +107,7 @@ actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
     refresh()
     guard ready, let address = self.address(of: session) else { return .missing }
     let window = window, parents = parents(of: address)
-    guard let pid = await Task.detached(operation: { HerdrLink.show(address, under: parents, at: window) }).value else { return .missing }
+    guard let pid = await Task.detached(operation: { HerdrLink.show(address, under: parents, at: window) }).value, !Task.isCancelled else { return .missing }
     return await front(pid, false) ? .front : .behind
   }
 
@@ -123,7 +123,7 @@ actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
 
   private func raise(again: Bool) async -> Bool {
     let window = window
-    guard let pid = await Task.detached(operation: { HerdrLink.listener(window) }).value else { return false }
+    guard let pid = await Task.detached(operation: { HerdrLink.listener(window) }).value, !Task.isCancelled else { return false }
     return await front(pid, again)
   }
 
