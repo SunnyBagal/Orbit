@@ -191,6 +191,17 @@ struct WorkspaceRecord: Codable {
     for i in shelves.indices { shelves[i].ids.removeAll { ids.contains($0) } }
   }
 
+  /// Clips that became another clip leave their places to it. It keeps its own place where it has one.
+  mutating func join(_ clips: [String: String]) {
+    queue = Self.joined(queue, clips)
+    for i in shelves.indices { shelves[i].ids = Self.joined(shelves[i].ids, clips) }
+  }
+
+  static func joined(_ ids: [String], _ clips: [String: String]) -> [String] {
+    var seen = Set<String>()
+    return ids.filter { clips[$0].map { !ids.contains($0) } ?? true }.map { clips[$0] ?? $0 }.filter { seen.insert($0).inserted }
+  }
+
   mutating func advance(_ id: String, delivered: Bool) {
     if delivered && queue.first == id { queue.removeFirst() }
   }

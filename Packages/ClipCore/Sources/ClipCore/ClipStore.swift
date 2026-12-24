@@ -1337,9 +1337,11 @@ public final class ClipStore: @unchecked Sendable {
   /// in-memory token, so a write failure never leaves memory and disk inconsistent and a
   /// quit/kill right after Undo returns never re-deletes the restored rows on launch.
   /// Returns the item IDs that were still present and restored (empty if already committed).
+  /// A clip with the same content that was copied meanwhile joins the restored one: `onJoin` gets
+  /// each such clip with the one it became.
   @discardableResult
-  public func undoStagedDelete(token: Int) throws -> [ItemID] {
-    let restored: [ItemID] = try db.write { db in
+  public func undoStagedDelete(token: Int, onJoin: ([ItemID: ItemID]) -> Void = { _ in }) throws -> [ItemID] {
+    let (restored, joined, blobs): ([ItemID], [ItemID: ItemID], [String]) = try db.write { db in
       let (tokenIDs, stillStagedElsewhere): ([String], Set<String>) = lock.withLock {
         guard let ids = pendingDeleteTokens[token] else { return ([], []) }
         var other = Set<String>()
@@ -1348,7 +1350,7 @@ public final class ClipStore: @unchecked Sendable {
         }
         return (Array(ids), other)
       }
-      guard !tokenIDs.isEmpty else { return [] }
+      guard !tokenIDs.isEmpty else { return ([], [:], []) }
       let toClear = tokenIDs.filter { !stillStagedElsewhere.contains($0) }
       if !toClear.isEmpty, try Self.hasPendingDeleteBit(db) {
         let placeholders = Array(repeating: "?", count: toClear.count).joined(separator: ", ")
@@ -1356,20 +1358,57 @@ public final class ClipStore: @unchecked Sendable {
                        arguments: StatementArguments(toClear))
         try Self.cleanupPendingDeleteTableIfEmpty(db)
       }
-      guard !toClear.isEmpty else { return [] }
+      guard !toClear.isEmpty else { return ([], [:], []) }
       let placeholders = Array(repeating: "?", count: toClear.count).joined(separator: ", ")
       let present = try String.fetchAll(
         db, sql: "SELECT id FROM item WHERE id IN (\(placeholders))",
         arguments: StatementArguments(toClear)
       )
-      return present.map(ItemID.init)
+      var joined: [ItemID: ItemID] = [:], blobs: [String] = []
+      for id in present {
+        for twin in try Self.twins(db, of: id, excluding: stillStagedElsewhere) {
+          blobs += try Self.join(db, twin, into: id)
+          joined[ItemID(twin)] = ItemID(id)
+        }
+      }
+      return (present.map(ItemID.init), joined, blobs)
     }
     lock.withLock {
       if pendingDeleteTokens.removeValue(forKey: token) != nil {
         pendingDeleteVersion &+= 1
       }
+      // The clipboard can still hold Orbit's own write of a clip that joined.
+      if let last = lastWrittenItemID, let id = joined[last] { lastWrittenItemID = id }
+      if let last = lastOwnWrite, let id = joined[last.itemID] { lastOwnWrite = (id, last.changeCount) }
+    }
+    if !joined.isEmpty {
+      removeUnreferenced(blobs)
+      onJoin(joined)
     }
     return restored
+  }
+
+  private static func twins(_ db: GRDB.Database, of id: String, excluding staged: Set<String>) throws -> [String] {
+    try String.fetchAll(db, sql: """
+      SELECT id FROM item WHERE id <> ? AND contentHash = (SELECT contentHash FROM item WHERE id = ?)
+      """, arguments: [id, id]).filter { !staged.contains($0) }
+  }
+
+  /// `twin` was copied after `id` and has the same content. `id` stays, with its place in lists that
+  /// only know IDs; it takes the later time, the copies, and the pin if it has none itself.
+  /// Returns the blobs that `twin` may have been the last to need.
+  private static func join(_ db: GRDB.Database, _ twin: String, into id: String) throws -> [String] {
+    let blobs = try blobHashes(db, itemID: twin)
+    try db.execute(sql: """
+      UPDATE item SET
+        firstCopiedAt = MIN(item.firstCopiedAt, twin.firstCopiedAt),
+        lastCopiedAt = MAX(item.lastCopiedAt, twin.lastCopiedAt),
+        numberOfCopies = item.numberOfCopies + twin.numberOfCopies,
+        pinOrder = COALESCE(item.pinOrder, twin.pinOrder)
+      FROM item AS twin WHERE item.id = ? AND twin.id = ?
+      """, arguments: [id, twin])
+    try db.execute(sql: "DELETE FROM item WHERE id = ?", arguments: [twin])
+    return blobs
   }
 
   /// Commits a staged delete batch permanently (secure_delete, blob cleanup, FTS rebuild flag,

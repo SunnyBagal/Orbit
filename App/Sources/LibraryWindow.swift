@@ -1907,7 +1907,7 @@ final class LibraryViewModel {
 
     let restored: [ItemID]
     do {
-      restored = try store.undoStagedDelete(token: pending.storeToken)
+      restored = try store.undoStagedDelete(token: pending.storeToken) { OrbitWorkspace.shared.join($0) }
     } catch {
       let failure = StorageFailure(error)
       let deferred = pending.userDeleteToken.map { userDeletes?.end($0, failure: failure) ?? false } ?? false
