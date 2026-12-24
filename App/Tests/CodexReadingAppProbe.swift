@@ -315,14 +315,38 @@ enum CodexReadingAppProbe {
     same("a byte too few or too many", sum(short.flatMap { bytes in stride(from: 0, to: bytes.count, by: 3).flatMap { at in [Array(bytes[..<at] + bytes[(at + 1)...]), Array(bytes[...at] + bytes[at...])] } }))
     let words = ["0", "-0", "-", "007", "12", "1.5", "1e3", "1E3", "1e999", "-1e999", "1.", ".5", "+1", "1-2", "e", "nan", "inf", "0x10", "null", "nul", "nulls", "true", "truer", "false", "falsetrue", "null1", "True", "12a",
                  "123456789012345678", "1234567890123456789", "12345678901234567890", String(repeating: "9", count: 39), String(repeating: "9", count: 40), String(repeating: "9", count: 41), "", " 5 ", "5 5", "{}", "[]", "\"\"", "[1,]", "[,1]", "{\"a\"}", "{\"a\":1,}", "\"\\x\"", "\"\\uD800\"", "\"\\uD83D\\uDE00\"", "\"a\tb\""]
-    same("words where they're stepped over", sum(words.flatMap { word in [#"{"method":"a","x":\#(word)}"#, #"{"method":"a","x":[\#(word)]}"#, #"{"method":"a","x":\#(word)"#, #"{"method":"a","params":{"item":{"id":"i","new":\#(word),"type":"plan"}}}"#].map { Array($0.utf8) } }))
-    same("words where they're used", sum(words.flatMap { word in ["\"id\":\(word)", "\"method\":\(word)", #""method":"a","params":{"startedAtMs":\#(word),"threadId":"x"}"#, #""method":"a","params":{"threadId":\#(word)}"#, #""method":"a","params":{"availableDecisions":\#(word)}"#, #""method":"a","params":{"later":\#(word)}"#].map { Array("{\($0)}".utf8) } }))
+    var over: [[UInt8]] = [], taken: [[UInt8]] = []
+    for word in words {
+      let bodies: [String] = [#"{"method":"a","x":\#(word)}"#, #"{"method":"a","x":[\#(word)]}"#, #"{"method":"a","x":\#(word)"#, #"{"method":"a","params":{"item":{"id":"i","new":\#(word),"type":"plan"}}}"#]
+      for body in bodies { over.append(Array(body.utf8)) }
+    }
+    same("words where they're stepped over", sum(over))
+    for word in words {
+      let bodies: [String] = ["\"id\":\(word)", "\"method\":\(word)", #""method":"a","params":{"startedAtMs":\#(word),"threadId":"x"}"#, #""method":"a","params":{"threadId":\#(word)}"#,
+                              #""method":"a","params":{"availableDecisions":\#(word)}"#, #""method":"a","params":{"later":\#(word)}"#]
+      for body in bodies { taken.append(Array("{\(body)}".utf8)) }
+    }
+    same("words where they're used", sum(taken))
     let sizes = [("threadId", 128), ("itemId", 256), ("threadName", 400), ("reason", 500), ("kind", 64), ("cwd", 4096), ("command", 8192)]
-    same("texts at their limit", sum(sizes.flatMap { key, size in [size - 1, size, size + 1, size + 5].flatMap { size in ["x", "é", "\\n", "\\u00e9"].map { Array(#"{"method":"a","params":{"\#(key)":"y\#(String(repeating: $0, count: $0 == "é" ? size / 2 : size - 1))"}}"#.utf8) } } }))
+    var texts: [[UInt8]] = []
+    for (key, limit) in sizes {
+      for size in [limit - 1, limit, limit + 1, limit + 5] {
+        for part in ["x", "é", "\\n", "\\u00e9"] {
+          let text = String(repeating: part, count: part == "é" ? size / 2 : size - 1)
+          texts.append(Array(#"{"method":"a","params":{"\#(key)":"y\#(text)"}}"#.utf8))
+        }
+      }
+    }
+    same("texts at their limit", sum(texts))
     let long = String(repeating: "k", count: 255)
-    same("keys: twice, long, many", sum([#"{"method":"a","method":"b"}"#, #"{"method":"a","m\u0065thod":"b"}"#, #"{"method":"a","\#(long)":1,"\#(long)l":2}"#, #"{"method":"a","\#(long)ll":1,"\#(long)lll":2}"#, #"{"method":"a","params":{"\#(long)ll":1}}"#,
-      "{\"method\":\"a\"," + (0..<20).map { "\"k\($0)\":1" }.joined(separator: ",") + "}", "{\"method\":\"a\"," + (0..<20).map { "\"k\($0 % 19)\":1" }.joined(separator: ",") + "}", "[]", "5", "\"x\"", "{}", " {\"method\":\"a\"} ", "{\"method\":\"a\"} x", "{\"method\":\"a\"}{}",
-      "{\"method\":\"a\",\"x\":" + String(repeating: "[", count: 250) + String(repeating: "]", count: 250) + "}", "{\"method\":\"a\",\"x\":" + String(repeating: "[", count: 300) + String(repeating: "]", count: 300) + "}"].map { Array($0.utf8) }))
+    let twenty = (0..<20).map { "\"k\($0)\":1" }.joined(separator: ","), twice = (0..<20).map { "\"k\($0 % 19)\":1" }.joined(separator: ",")
+    func deep(_ count: Int) -> String { String(repeating: "[", count: count) + String(repeating: "]", count: count) }
+    let keys: [String] = [
+      #"{"method":"a","method":"b"}"#, #"{"method":"a","m\u0065thod":"b"}"#, #"{"method":"a","\#(long)":1,"\#(long)l":2}"#, #"{"method":"a","\#(long)ll":1,"\#(long)lll":2}"#, #"{"method":"a","params":{"\#(long)ll":1}}"#,
+      #"{"method":"a",\#(twenty)}"#, #"{"method":"a",\#(twice)}"#, "[]", "5", "\"x\"", "{}", " {\"method\":\"a\"} ", "{\"method\":\"a\"} x", "{\"method\":\"a\"}{}",
+      #"{"method":"a","x":\#(deep(250))}"#, #"{"method":"a","x":\#(deep(300))}"#,
+    ]
+    same("keys: twice, long, many", sum(keys.map { Array($0.utf8) }))
   }
 
   /// Claude Code's side reads with the same code, but in the pieces a pipe gives.
