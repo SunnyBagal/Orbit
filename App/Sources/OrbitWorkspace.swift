@@ -164,7 +164,7 @@ final class OrbitWorkspace {
     if skipped > 0 { pasteMode?.lostClips(skipped) }
   }
 
-  /// Undo in the Library made one clip of two.
+  /// Undo in the Library, or a copy that was read half written, made one clip of two.
   func join(_ clips: [ItemID: ItemID]) {
     let clips = Dictionary(uniqueKeysWithValues: clips.map { ($0.key.rawValue, $0.value.rawValue) })
     if let edit = queueEdit {
