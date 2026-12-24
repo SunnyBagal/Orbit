@@ -147,12 +147,15 @@ enum AccessibilityWelcomeAppProbe {
   }
 
   static func verifyQuietLaunches() async throws {
+    // A new user who gave the permission already is welcomed, once.
+    let granted = try User()
+    defer { granted.cleanUp() }
+    granted.trusted = true
+    granted.launch()
+    try require(granted.presented == 1 && granted.isMarked, "A granted first launch explained nothing")
+
     let user = try User()
     defer { user.cleanUp() }
-    user.trusted = true
-    user.launch()
-    try require(user.presented == 0 && !user.isMarked, "A granted launch explained or marked it done")
-
     (user.trusted, user.bench) = (false, true)
     user.launch()
     try require(user.presented == 0 && !user.isMarked, "A bench launch explained or marked it done")
