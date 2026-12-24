@@ -475,6 +475,8 @@ struct ClaudeInput {
 
   /// One line of at most 120 characters with nothing hidden in it.
   static func line(_ text: String) -> String {
+    // Short plain ASCII, as most of it is, stays as it is.
+    if text.utf8.count <= 120, text.utf8.allSatisfy({ (0x20...0x7E).contains($0) }) { return text }
     var shown = String.UnicodeScalarView()
     for scalar in text.unicodeScalars where !scalar.isHidden { shown.append(scalar == "\t" || scalar == "\n" ? " " : scalar) }
     let clean = String(shown)
