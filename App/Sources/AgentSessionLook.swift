@@ -29,49 +29,73 @@ enum AgentSessionGroup: Int, Comparable {
   }
 }
 
-/// The sessions list: one card, a heading for each group and one line for each agent. The heading says the state once,
-/// the right side says the rest. Only an agent that needs you has a second line, with what it wants.
+/// The sessions list. Above, one square for each agent, piled up by what it does; below, their names with the same squares.
+/// Orange is only for what needs you. The brighter a square, the more goes on.
 @MainActor
 enum AgentSessionLook {
-  static let inset: CGFloat = 6, head: CGFloat = 24
+  static let inset: CGFloat = 6, square: CGFloat = 8, step: CGFloat = 11, across = 4, most = 16
+  static let piles: [AgentSessionGroup] = [.needsYou, .working, .waiting, .yourTurn]
+  /// Where each pile begins, so that the words under them stand equally far apart. `edge` is room for the ring at its left.
+  static let begins: [CGFloat] = [0, 57, 105, 153], edge: CGFloat = 3
+  static let hot = NSColor.study(0x37373B)
   static func height(_ group: AgentSessionGroup) -> CGFloat { group == .needsYou ? 42 : 27 }
+  /// One that runs without a word on what it does stands with those that work.
+  static func pile(_ group: AgentSessionGroup) -> AgentSessionGroup { group == .running ? .working : group }
 
   static func ink(_ group: AgentSessionGroup) -> NSColor {
     switch group {
     case .needsYou: NotchInk.orange
-    case .working, .running: NotchInk.mint
-    case .waiting: NotchInk.mint.withAlphaComponent(0.5)
-    case .yourTurn, .over: .study(0x8E8E96)
+    case .working, .running: .study(0xF6F5F2)
+    case .waiting: .white.withAlphaComponent(0.5)
+    case .yourTurn, .over: .white.withAlphaComponent(0.24)
     }
   }
 
-  static func heading(_ group: AgentSessionGroup, _ count: Int, in rect: NSRect) {
-    let mid = rect.midY + 1.5
-    UsageInk.box(NSRect(x: 14.5, y: mid - 3, width: 6, height: 6), ink(group), 3)
-    let used = NotchInk.text(group.name, 11, 600, group == .needsYou ? NotchInk.orange : NotchInk.quiet, x: 31, mid: mid, width: rect.width - 66)
-    NotchInk.text("\(count)", 11, 500, .study(0x85858D), x: 31 + used + 5, mid: mid, width: 30, tabular: true)
+  static func label(_ text: String, _ size: CGFloat, _ color: NSColor, x: CGFloat, mid: CGFloat, right: Bool = false) {
+    let line = NSAttributedString(string: text, attributes: [.font: NSFont.monospacedSystemFont(ofSize: size, weight: .regular), .foregroundColor: color])
+    let size = line.size()
+    line.draw(at: NSPoint(x: right ? x - size.width : x, y: (mid - size.height / 2).rounded()))
   }
 
-  struct Row { var agent: String, title: String, line: String, time: String, group: AgentSessionGroup, chosen: Bool }
+  /// What the piles take, with the number over the highest and the words under all.
+  static func tall(_ highest: Int) -> CGFloat { 24 + CGFloat(max(1, (min(most, highest) + across - 1) / across)) * step + 16 }
+
+  /// One pile: its number stands on its squares, which grow from the ground. `chosen` is the agent on the right side.
+  static func pile(_ count: Int, _ group: AgentSessionGroup, _ name: String, chosen: Int?, in rect: NSRect, hot: Bool) {
+    let shown = min(most, count), rows = (shown + across - 1) / across, ground = rect.height - 16, asks = group == .needsYou && count > 0
+    for i in 0..<shown {
+      let cell = NSRect(x: edge + CGFloat(i % across) * step, y: ground - CGFloat(i / across + 1) * step + 1, width: square, height: square)
+      UsageInk.box(cell, ink(group), 1.5)
+      if i == chosen {
+        let ring = NSBezierPath(roundedRect: cell.insetBy(dx: -1.75, dy: -1.75), xRadius: 2.75, yRadius: 2.75)
+        ring.lineWidth = 1
+        (asks ? NotchInk.orange : .white).setStroke()
+        ring.stroke()
+      }
+    }
+    // Thin and large, as only a number that stands alone can be.
+    let number = NSAttributedString(string: "\(count)", attributes: [
+      .font: NSFont.systemFont(ofSize: 23, weight: .light), .foregroundColor: asks ? NotchInk.orange : count == 0 ? .study(0x77777F) : .white, .kern: -1])
+    number.draw(at: NSPoint(x: edge - 1, y: (ground - CGFloat(rows) * step - 11 - number.size().height / 2).rounded()))
+    label(name, 8.5, asks ? NotchInk.orange : hot ? .white : .study(0xA9A9B0), x: edge, mid: rect.height - 6)
+  }
+
+  struct Row { var title: String, line: String, time: String, group: AgentSessionGroup, chosen: Bool }
 
   static func draw(_ r: Row, in rect: NSRect, hot: Bool) {
-    let asks = r.group == .needsYou
-    if r.chosen || hot || asks {
-      UsageInk.box(rect, r.chosen ? UsageInk.lifted : asks ? NotchInk.orange.withAlphaComponent(hot ? 0.17 : 0.12) : .study(0x37373B), 11)
-    }
-    let w = rect.width - 10, x: CGFloat = 31, mid = asks ? rect.midY - 8 : rect.midY
-    AgentMark.draw(r.agent, in: NSRect(x: 10, y: mid - 7.5, width: 15, height: 15))
-    let time = r.time.isEmpty ? 0 : Study.width(r.time, .study(11, 500, tabular: true)) + 1
-    NotchInk.text(r.time, 11, 500, r.chosen ? .study(0xC8C8CE) : .study(0x96969E), x: w - time, mid: mid, width: time, align: .right, tabular: true)
-    // White while there is something to follow, softer once the agent rests.
-    NotchInk.text(r.title, 12.5, 550, !r.chosen && r.group >= .yourTurn ? .study(0xCFCFD5) : .white, x: x, mid: mid, width: w - x - (time > 0 ? time + 8 : 0))
-    if asks { NotchInk.text(r.line, 11, 500, NotchInk.orange, x: x, mid: rect.midY + 8.5, width: w - x) }
+    if r.chosen || hot { UsageInk.box(rect, r.chosen ? UsageInk.lifted : Self.hot, 9) }
+    let asks = r.group == .needsYou, w = rect.width - 9, x: CGFloat = 24, mid = asks ? rect.midY - 7.5 : rect.midY
+    UsageInk.box(NSRect(x: 8, y: mid - 3.5, width: 7, height: 7), ink(r.group), 1.5)
+    let time = r.time.isEmpty ? 0 : ceil((r.time as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: 10, weight: .regular)]).width)
+    label(r.time, 10, .study(r.chosen ? 0xD0D0D5 : 0x96969E), x: w, mid: mid, right: true)
+    NotchInk.text(r.title, 12.5, 500, r.group >= .yourTurn && !r.chosen ? .study(0xC4C4CB) : .white, x: x, mid: mid, width: w - x - (time > 0 ? time + 8 : 0))
+    if asks { NotchInk.text(r.line, 11, 450, NotchInk.orange, x: x, mid: rect.midY + 8.5, width: w - x) }
   }
 
   /// All that is over, behind one line.
   static func completed(_ count: Int, expanded: Bool, in rect: NSRect, hot: Bool) {
-    if hot { UsageInk.box(rect, .study(0x37373B), 9) }
-    heading(.over, count, in: rect)
-    (expanded ? StudyIcon.up : .down).draw(in: NSRect(x: rect.width - 19, y: rect.midY - 3, width: 9, height: 9), color: NotchInk.quiet)
+    if hot { UsageInk.box(rect, Self.hot, 9) }
+    label("COMPLETED \(count)", 8.5, .study(0xA9A9B0), x: 24, mid: rect.midY)
+    (expanded ? StudyIcon.up : .down).draw(in: NSRect(x: rect.width - 18, y: rect.midY - 4, width: 9, height: 9), color: NotchInk.quiet)
   }
 }

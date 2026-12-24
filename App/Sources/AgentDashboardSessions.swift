@@ -6,8 +6,7 @@ final class AgentDashboardSessions: NSScrollView {
   private let canvas = AgentUsageCanvas(), column = AgentUsageCanvas()
   /// The card that holds the list, and what lets its last line fade.
   private let side = AgentUsageCanvas(), list = NSScrollView(), veil = CAGradientLayer()
-  /// Over each group that has a session.
-  private var heads: [AgentSessionGroup: AgentUsageCanvas] = [:]
+  private var piles: [NotchHit] = [], highest = 0
   private var ranks: [UUID: AgentSessionGroup] = [:]
   private(set) var rows: [UUID: AgentProviderRow] = [:]
   private(set) var selected: UUID?
@@ -137,20 +136,38 @@ final class AgentDashboardSessions: NSScrollView {
   }
   required init?(coder: NSCoder) { nil }
 
-  private func showHeads() {
-    let counts = Dictionary(grouping: live) { ranks[$0] ?? .working }.mapValues(\.count)
-    for group in heads.keys where counts[group] == nil { heads.removeValue(forKey: group)?.removeFromSuperview() }
-    for (group, count) in counts {
-      let head = heads[group] ?? AgentUsageCanvas()
-      if heads[group] == nil {
-        heads[group] = head
-        head.wantsLayer = true
-        column.addSubview(head)
+  /// One pile of squares for each thing agents do. A press shows its first name below.
+  private func showPiles() {
+    let sorted = Dictionary(grouping: live) { AgentSessionLook.pile(ranks[$0] ?? .working) }
+    highest = sorted.values.map(\.count).max() ?? 0
+    if piles.isEmpty {
+      piles = AgentSessionLook.piles.map { group in
+        let pile = NotchHit(group.name, run: { [weak self] in
+          guard let self, let id = live.first(where: { AgentSessionLook.pile(self.ranks[$0] ?? .working) == group }), let row = rows[id] else { return }
+          list.contentView.scroll(to: NSPoint(x: 0, y: max(0, min(row.frame.minY, column.frame.height - list.contentView.bounds.height))))
+          list.reflectScrolledClipView(list.contentView)
+        })
+        side.addSubview(pile)
+        return pile
       }
-      head.describe(group.name, "\(count)")
-      head.setAccessibilityRole(.staticText)
-      head.paint = { AgentSessionLook.heading(group, count, in: $0) }
     }
+    for (group, pile) in zip(AgentSessionLook.piles, piles) {
+      let ids = sorted[group] ?? [], chosen = ids.firstIndex { $0 == selected }
+      let name = switch group {
+      case .needsYou: "NEEDS YOU"
+      case .waiting: "WAITING"
+      case .yourTurn: "YOUR TURN"
+      default: ids.contains { ranks[$0] == .running } ? "RUNNING" : "WORKING"
+      }
+      pile.setAccessibilityValue("\(ids.count)")
+      pile.toolTip = group == .waiting ? "Waiting for background jobs" : nil
+      pile.paint = { AgentSessionLook.pile(ids.count, group, name, chosen: chosen, in: $0, hot: $1) }
+    }
+    side.paint = { [weak self] rect in
+      guard let self, !live.isEmpty else { return }
+      UsageInk.box(NSRect(x: 14, y: list.frame.minY - 5, width: rect.width - 28, height: 1), .white.withAlphaComponent(0.13))
+    }
+    side.needsDisplay = true
   }
 
   private func choose(_ id: UUID, focus: Bool) {
@@ -206,7 +223,7 @@ final class AgentDashboardSessions: NSScrollView {
     }.map(\.element)
     ranks = all
     finished = ended
-    showHeads()
+    showPiles()
     folder.isHidden = ended.isEmpty
     folder.setAccessibilityValue("\(ended.count), " + (expanded ? "expanded" : "collapsed"))
     folder.needsDisplay = true
@@ -219,14 +236,14 @@ final class AgentDashboardSessions: NSScrollView {
         line.setAccessibilityRole(.staticText)
         line.toolTip = item.label
         line.paint = { rect in
-          AgentMark.draw(item.agent, in: NSRect(x: 10, y: rect.midY - 7.5, width: 15, height: 15))
+          AgentMark.draw(item.agent, in: NSRect(x: 5, y: rect.midY - 6.5, width: 13, height: 13))
           // The column is narrow, so a longer line wraps instead of losing its end.
           let text = NSAttributedString(string: item.label, attributes: [
             .font: NSFont.study(11, 450), .foregroundColor: NotchInk.quiet, .kern: -0.16])
-          let room = NSSize(width: rect.width - 41, height: rect.height)
+          let room = NSSize(width: rect.width - 34, height: rect.height)
           let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
           let height = min(room.height, ceil(text.boundingRect(with: room, options: options).height))
-          text.draw(with: NSRect(x: 31, y: ((rect.height - height) / 2).rounded(), width: room.width, height: height), options: options)
+          text.draw(with: NSRect(x: 24, y: ((rect.height - height) / 2).rounded(), width: room.width, height: height), options: options)
         }
         column.addSubview(line)
         return line
@@ -269,7 +286,7 @@ final class AgentDashboardSessions: NSScrollView {
       let group = s.finished != nil ? .over : ranks[id] ?? .working
       row.paint = { [weak row] rect, hot in
         guard let row else { return }
-        AgentSessionLook.draw(.init(agent: name, title: title, line: action, time: row.time, group: group, chosen: row.chosen), in: rect, hot: hot)
+        AgentSessionLook.draw(.init(title: title, line: action, time: row.time, group: group, chosen: row.chosen), in: rect, hot: hot)
       }
       guard row.summary != summary else { continue }
       // Only new words fade in. A time that goes on doesn't.
@@ -457,22 +474,22 @@ final class AgentDashboardSessions: NSScrollView {
     canvas.setFrameSize(NSSize(width: w, height: h))
     let left = floor(w * 0.326), gap: CGFloat = 14, inset = AgentSessionLook.inset, across = left - inset * 2
     side.frame = NSRect(x: 0, y: 0, width: left, height: h)
-    // Inside the card's round corners. The scroller runs over its right edge.
-    list.frame = NSRect(x: 0, y: 5, width: left - 1, height: h - 10)
+    let above = live.isEmpty ? 5 : 14 + AgentSessionLook.tall(highest) + 13, begins = AgentSessionLook.begins.map { 14 + $0 * (left - 28) / 200 } + [left - 11]
+    for (i, pile) in piles.enumerated() {
+      pile.isHidden = live.isEmpty
+      pile.frame = NSRect(x: begins[i] - AgentSessionLook.edge, y: 14, width: begins[i + 1] - begins[i], height: AgentSessionLook.tall(highest))
+    }
+    // Under the piles and inside the card's round corners. The scroller runs over its right edge.
+    list.frame = NSRect(x: 0, y: above, width: left - 1, height: h - 5 - above)
     var y: CGFloat = 0
-    func place(_ ids: [UUID], _ group: AgentSessionGroup) {
-      let tall = AgentSessionLook.height(group)
+    func place(_ ids: [UUID]) {
       for id in ids {
+        let tall = AgentSessionLook.height(finished.contains(id) ? .over : ranks[id] ?? .working)
         if let row = rows[id] { Self.glide(row, to: NSRect(x: inset, y: y, width: across, height: tall)) }
         y += tall + 1
       }
     }
-    for group in heads.keys.sorted() {
-      if y > 0 { y += 5 }
-      if let head = heads[group] { Self.glide(head, to: NSRect(x: inset, y: y, width: across, height: AgentSessionLook.head)) }
-      y += AgentSessionLook.head
-      place(live.filter { (ranks[$0] ?? .working) == group }, group)
-    }
+    place(live)
     if !groups.isEmpty, y > 0 { y += 6 }
     for line in groups {
       line.frame = NSRect(x: inset, y: y, width: across, height: 32)
@@ -482,7 +499,7 @@ final class AgentDashboardSessions: NSScrollView {
       if y > 0 { y += 5 }
       Self.glide(folder, to: NSRect(x: inset, y: y, width: across, height: 27))
       y += 28
-      if expanded { place(finished, .over) }
+      if expanded { place(finished) }
     }
     y += 3
     column.setFrameSize(NSSize(width: left - 1, height: max(list.frame.height, y)))
