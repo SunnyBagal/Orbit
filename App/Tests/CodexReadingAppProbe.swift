@@ -279,12 +279,13 @@ enum CodexReadingAppProbe {
 
   // MARK: Reading alone
 
+  static let module = String(reflecting: CodexMessage.self).replacingOccurrences(of: "CodexMessage", with: "")
   static func said(_ bytes: [UInt8]) -> String {
     guard var message = CodexMessage(bytes) else { return "nothing" }
     let others = message.others.sorted()
     message.others = []
     message.windows.sort { ($0.minutes ?? 0) < ($1.minutes ?? 0) } // they stand in the order of their keys
-    return "\(message) \(others)"
+    return "\(message) \(others)".replacingOccurrences(of: module, with: "") // the same in whatever this is built into
   }
   /// The number of messages, how many were taken, and one sum over all that was read in them. Times are fixed here, so the sum is.
   static func sum(_ all: [[UInt8]]) -> String {
@@ -433,13 +434,13 @@ enum CodexReadingAppProbe {
   // MARK: As it was
 
   static let before: [String: String] = [
-    "read as they come": "30 30 59bf7e54e3b1d98e",
+    "read as they come": "30 30 671ac82e6072359c",
     "every cut": "6261 0 57e820809fdce180",
-    "a wrong byte anywhere": "6261 2754 d09f31f323f6484a",
-    "a byte too few or too many": "4190 2865 5d294128857748e7",
-    "words where they're stepped over": "192 82 3594cd94059454e8",
-    "words where they're used": "288 114 149ff6bf704b2854",
-    "texts at their limit": "112 112 42290d66b93b937c",
+    "a wrong byte anywhere": "6261 2754 17f45aa181ece60b",
+    "a byte too few or too many": "4190 2865 61e709864fbe9064",
+    "words where they're stepped over": "192 82 5ca03aa22f5d389d",
+    "words where they're used": "288 114 ca8f45951cb08293",
+    "texts at their limit": "112 112 2731aa2e0e36cb77",
     "keys: twice, long, many": "16 5 b8a61c92a8275ddf",
     "a life": #"""
       1 woke false rows new:working gpt-6.1 turn - end -, one:working gpt-6.1 turn 60.0 end -, two:working gpt-6.1 turn 60.0 end -
