@@ -1,16 +1,16 @@
 # First run
 
-What a new user sees, in order, read from the code. Line numbers are those of `3c4dcce`; the welcome, the paste hint, Settings and About have changed since, as described here. Nobody has watched it yet on a clean Mac, and that has to happen before a release.
+What a new user sees, in order, read from the code. Line numbers are those of `1a058183`. Nobody has watched it yet on a clean Mac, and that has to happen before a release.
 
 ## What happens
 
 1. **macOS asks** whether to open an app from the internet. That's Gatekeeper, for a notarized download.
 2. **The icon appears in the menu bar.** Orbit has no Dock icon and opens no window (`App/Info.plist`, `LSUIElement`).
-3. **The history opens**, empty (`OrbitApp.swift:410`). If it can't, the menu says why and offers Try Again.
-4. **Orbit starts to look for coding agents** (`OrbitApp.swift:523`; the switch is on by default, `OrbitWorkspace.swift:285`). If Herdr runs, Orbit connects to it.
+3. **The history opens**, empty (`OrbitApp.swift:430`). If it can't, the menu says why and offers Try Again.
+4. **Orbit starts to look for coding agents** (`OrbitApp.swift:546`; the switch is on by default, `OrbitWorkspace.swift:299`). If Herdr runs, Orbit connects to it.
 5. **Hovering the notch works**, on a display that has one. On others it's off (`HoverInteraction.swift:7`). The first hover opens Workspace, not the clipboard (`OrbitWorkspace.swift:32`).
-6. **Capture starts** (`OrbitApp.swift:570`). What was on the clipboard before isn't saved (`PolledCapture.swift:43`). The next copy is.
-7. **The shortcut ⌃⌘V works** (`Hotkey.swift:5`, `OrbitApp.swift:593`).
+6. **Capture starts** (`OrbitApp.swift:598`). What was on the clipboard before isn't saved (`PolledCapture.swift:48`). The next copy is.
+7. **The shortcut ⌃⌘V works** (`Hotkey.swift:5`, `OrbitApp.swift:621`).
 8. **The welcome appears**, once (`AccessibilityWelcome.swift`). It says:
    - how to open Orbit: the shortcut that is really set, and the notch only if the screen it appears on has one and hover is on;
    - that copies are kept on this Mac, and that you can pause it;
