@@ -66,7 +66,7 @@ class ScriptSafetyTests(unittest.TestCase):
             QuitOrderedDeletion QuitRepairedClearNotice SaveFailure SealedPoll Search Settings
             SettingsSegmentedKeyboard SettingsToolbar StudyLibrary T3CodeAdapter T3CodeLook T3CodeOpen T3CodePort T3CodeSetup T3CodeSilence WatchAppQuit WatchChannelLabel WatchSignal Workspace WorkspaceNavigation
             WorkspaceRecord ZoomableImage ZoomableImageResolution
-            ClaudeConnect ClaudeCost ClaudeFacts ClaudeRequests CodexLive CodexReading HerdrReply
+            ClaudeConnect ClaudeCost ClaudeFacts ClaudeRequests CodexLive CodexReading HerdrReply AgentOpenOrder AgentUnlock AgentUnlockCost
         """.split()
         expected = sorted(name + "AppProbe" for name in reviewed)
         files = (HERE.parent / "App/Tests").glob("*AppProbe.swift")
