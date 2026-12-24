@@ -54,16 +54,23 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(info["LSEnvironment"], {"CFFIXED_USER_HOME": str(self.folder / "home")})
         self.assertEqual((info["CFBundleExecutable"], info["LSUIElement"]), ("Orbit", True))
         self.assertEqual((self.source / "Contents/Info.plist").read_bytes(), before, "the original is only read")
-        self.assertEqual(self.names(), ["codesign", "codesign", "defaults", "defaults", "ditto", "codesign", "codesign", "open"])
-        self.assertIn("Apple Development: Made Up", self.calls[5])
+        self.assertEqual(self.names(), ["codesign", "codesign", "defaults", "defaults", "defaults", "ditto", "codesign", "codesign", "open"])
+        self.assertIn("Apple Development: Made Up", self.calls[6])
         write = self.calls[2]
         self.assertEqual(write[1:5], ["write", copy.BUNDLE_ID, "OrbitSettings", "-data"])
         self.assertEqual(plistlib.loads(bytes.fromhex(write[5])), copy.settings())
-        self.assertEqual(self.calls[3][1:], ["write", copy.BUNDLE_ID, "OrbitShowRunningAgents", "-bool", "NO"],
+        self.assertEqual(self.calls[4][1:], ["write", copy.BUNDLE_ID, "OrbitShowRunningAgents", "-bool", "NO"],
                          "the copy doesn't look for your running agents or show their requests over the notch")
-        self.assertEqual(self.calls[7][1:], ["-g", str(app)])
+        self.assertEqual(self.calls[8][1:], ["-g", str(app)])
         for call in self.calls[2:]:
             self.assertNotIn(str(self.source), call[2:] if Path(call[0]).name == "ditto" else call)
+
+    def test_a_hotkey_saved_in_the_last_copy_is_replaced_by_the_default_each_time(self):
+        for stamp in ("1", "2"):
+            self.calls, self.running = [], [1, 1]
+            self.prepare(stamp=stamp)
+            self.assertEqual(self.calls[3][1:], ["write", copy.BUNDLE_ID, "KeyboardShortcuts_OrbitOpenHistory", "-string",
+                                                 '{"carbonKeyCode":9,"carbonModifiers":4352}'])
 
     def test_settings_let_in_only_the_drivers_clips_and_never_throw_history_away(self):
         values = copy.settings()
@@ -124,7 +131,7 @@ class PrepareTests(unittest.TestCase):
                 for app in self.folder.glob("*.app")]
 
     def test_stopped_at_any_step_nothing_that_can_be_opened_is_left(self):
-        steps = ["codesign", "codesign", "defaults", "defaults", "ditto", "codesign", "codesign", "open"]
+        steps = ["codesign", "codesign", "defaults", "defaults", "defaults", "ditto", "codesign", "codesign", "open"]
         for stop in range(1, len(steps)):
             with self.subTest(after=f"{stop} {steps[stop - 1]}"):
                 self.calls, self.running, self.stop_after = [], [1, 1], stop
@@ -139,7 +146,7 @@ class PrepareTests(unittest.TestCase):
         self.assertLess(self.names().index("defaults"), self.names().index("ditto"))
 
     def test_what_a_stopped_run_left_is_set_aside_and_the_next_run_starts_fresh(self):
-        self.stop_after = 5
+        self.stop_after = 6
         with self.assertRaises(KeyboardInterrupt):
             self.prepare()
         self.stop_after, self.running = None, [1, 1]

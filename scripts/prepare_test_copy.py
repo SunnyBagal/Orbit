@@ -22,6 +22,8 @@ APP_NAME = "Orbit Test Copy.app"
 UNFINISHED = "Orbit Test Copy unfinished"
 FOLDER = "Projects/orbit-work/test-copy"
 REAL_ID = "com.sunnybagal.orbit"
+# Orbit's default, ⌃⌘V, as it saves it (App/Sources/Hotkey.swift).
+HOTKEY = ("KeyboardShortcuts_OrbitOpenHistory", '{"carbonKeyCode":9,"carbonModifiers":4352}')
 
 
 class Refused(Exception):
@@ -89,6 +91,8 @@ def prepare(source, folder, run=subprocess.run, stamp=None):
 
     output(run, "/usr/bin/defaults", "write", BUNDLE_ID, "OrbitSettings", "-data",
            plistlib.dumps(settings(), fmt=plistlib.FMT_BINARY).hex())
+    # The settings outlive the copy, so a hotkey saved in the last one would come back. The driver presses what is saved.
+    output(run, "/usr/bin/defaults", "write", BUNDLE_ID, HOTKEY[0], "-string", HOTKEY[1])
     # Your running agents aren't its business, and their requests would lie over the notch the hover checks use.
     output(run, "/usr/bin/defaults", "write", BUNDLE_ID, "OrbitShowRunningAgents", "-bool", "NO")
     output(run, "/usr/bin/ditto", source, building)
