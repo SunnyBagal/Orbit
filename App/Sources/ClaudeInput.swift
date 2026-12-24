@@ -190,7 +190,9 @@ struct ClaudeInput {
     // Most texts are whole in the room, plain and short enough: those are taken as they stand. It never asks for more here, which would lose the start.
     let start = at, all = run()
     if all.count <= limit, at < room.count, room[at] == UInt8(ascii: "\"") {
-      guard let value = String(validating: all, as: UTF8.self) else { throw Refused() }
+      // ASCII is always valid. For the rest Swift looks up its own types at each call, which costs more than the text.
+      let ascii = all.withUnsafeBufferPointer { all in all.allSatisfy { $0 < 0x80 } ? String(decoding: all, as: UTF8.self) : nil }
+      guard let value = ascii ?? String(validating: all, as: UTF8.self) else { throw Refused() }
       at += 1
       return Text(value: value, cut: false)
     }
