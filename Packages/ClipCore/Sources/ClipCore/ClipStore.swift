@@ -2034,6 +2034,14 @@ public final class ClipStore: @unchecked Sendable {
   // MARK: Retention and storage
 
   public func evict(now: Date = Date()) throws -> EvictionReport {
+    let evicted = try enforceLimits(now: now)
+    return EvictionReport(evictedItems: evicted, usageAfter: try diskUsage())
+  }
+
+  /// The pass after every capture: `evict` without its usage report. The report looks each stored
+  /// file up in the database to count orphans, which costs more than everything else here and
+  /// decides nothing: the budget needs only the bytes.
+  func enforceLimits(now: Date) throws -> [ItemID] {
     let limits = settings
     let historyLimit = max(0, limits.historyLimit)
     let diskBudget = max(0, limits.diskBudgetBytes)
@@ -2045,7 +2053,11 @@ public final class ClipStore: @unchecked Sendable {
     let maximumBatch = 128
     while true {
       let batch = try evictOldestUnpinned { db in
-        let count = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM item WHERE pinOrder IS NULL") ?? 0
+        // All clips less the pins: counting the unpinned ones would read an index entry for each.
+        let count = try Int.fetchOne(db, sql: """
+          SELECT (SELECT IFNULL(SUM(itemCount), 0) FROM panel_stats)
+            - (SELECT COUNT(*) FROM item WHERE pinOrder IS NOT NULL)
+          """) ?? 0
         let excess = max(0, count - historyLimit)
         guard excess < maximumBatch, let ageCutoff else { return min(excess, maximumBatch) }
         let expired = try Int.fetchOne(db, sql: """
@@ -2062,26 +2074,24 @@ public final class ClipStore: @unchecked Sendable {
       _ = reclaimStorageAfterEviction()
     }
 
-    var usage = try diskUsage()
-    if usage.totalBytes > diskBudget {
+    var bytes = try libraryStorageBytes()
+    if bytes > diskBudget {
       // Free stale WAL frames and unused pages before spending any more history.
-      guard reclaimStorageAfterEviction() else {
-        return EvictionReport(evictedItems: evicted, usageAfter: try diskUsage())
-      }
-      usage = try diskUsage()
-      while usage.totalBytes > diskBudget {
+      guard reclaimStorageAfterEviction() else { return evicted }
+      bytes = try libraryStorageBytes()
+      while bytes > diskBudget {
         // A single large blob can meet the budget. Stop as soon as enough was freed.
         let batch = try evictOldestUnpinned { _ in 1 }
         guard !batch.ids.isEmpty else { break }
         evicted.append(contentsOf: batch.ids)
         removeUnreferenced(batch.hashes)
         let reclaimed = reclaimStorageAfterEviction()
-        usage = try diskUsage()
+        bytes = try libraryStorageBytes()
         // A blocked checkpoint still counts in usage; keep the remaining history.
         if !reclaimed { break }
       }
     }
-    return EvictionReport(evictedItems: evicted, usageAfter: usage)
+    return evicted
   }
 
   public func sweepOrphans() throws -> Int {

@@ -36,7 +36,7 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
   private let deliver: @Sendable (@escaping @Sendable () -> Void) -> Void
   private let now: @Sendable () -> Date
   private let ingestAction: @Sendable (any PasteboardSnapshot, PolledCapture) throws -> IngestOutcome?
-  private let evictAction: @Sendable (Date) throws -> EvictionReport
+  private let evictAction: @Sendable (Date) throws -> Int
 
   private let lock = NSLock()
   private var activeCaptures = 0
@@ -76,7 +76,9 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
     self.workQueue = workQueue
     self.deliver = deliver
     self.ingestAction = ingest ?? { snapshot, polled in try store.ingest(snapshot, polled: polled) }
-    self.evictAction = evict ?? { date in try store.evict(now: date) }
+    self.evictAction = { date in
+      try evict.map { try $0(date).evictedItems.count } ?? store.enforceLimits(now: date).count
+    }
   }
 
   /// Schedules background retention at live capture startup, even if the pasteboard never changes.
@@ -219,8 +221,7 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
 
     let offMain = !Thread.isMainThread
     do {
-      let report = try evictAction(runDate)
-      let count = report.evictedItems.count
+      let count = try evictAction(runDate)
       deliver { [weak self] in
         guard let self else { return }
         self.onRetentionCompleted?(EvictionOutcome(evictedCount: count, ranOffMainThread: offMain, failed: false))
