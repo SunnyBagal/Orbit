@@ -1119,6 +1119,13 @@ final class OrbitSettingsViewController: NSViewController {
       let pairsRow = makeTextRow("Paper always stays light. The others follow macOS: Graphite turns into Paper in light mode, and Slate, Harbor, Frosted and macOS use their own light and dark versions.", width: innerW)
       addCard(title: "Design", subtitle: "How the Library and Settings look. Switches right away.", rows: [tiles, matchRow, pairsRow])
 
+      addCard(title: "Orbit Icon", subtitle: "Changes the Dock, About and the Library. Finder always shows Dusk.", rows: [
+        LogoColourPicker(width: innerW),
+        makeToggleRow("Colour in the menu bar", isOn: LogoColour.showsInMenuBar, width: innerW) { on in
+          LogoColour.showsInMenuBar = on
+        },
+      ])
+
       let modes = HoverPreviewMode.allCases
       let picker = PillSegmentedControl(labels: modes.map(\.title), selected: modes.firstIndex(of: .current) ?? 1) { index in
         HoverPreviewMode.current = modes[index]
