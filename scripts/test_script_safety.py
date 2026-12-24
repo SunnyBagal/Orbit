@@ -61,7 +61,7 @@ class ScriptSafetyTests(unittest.TestCase):
             LibraryHoverIntent LibraryIconsSidebar LibraryKeyboard LibraryMotion LibraryPreviewPane
             LibraryScale LibrarySelection LibrarySettingsSections LibrarySidebarHover LibraryThemeContrast LibraryThemeLayout
             LibraryTimeColumn LibraryUndoDelete LibraryWindow MemoryRetention MissingFile NotchHandoff NotchHoverSelection
-            NotchShell PanelBackground PanelMotion PasteDestination PasteQueue PasteQueueGate PasteQueueNext PasteQueueNotch PasteQueueTurns Pins Preview PreviewPerf PreviewReuse PreviewSelection
+            NotchShell PanelBackground PanelMotion PasteDestination PasteQueue PasteQueueGate PasteQueueNext PasteQueueNotch PasteQueueRepeat PasteQueueTurns Pins Preview PreviewPerf PreviewReuse PreviewSelection
             QuitClearScope QuitConfirmedDeletion QuitDropShutdown QuitFailureNotice QuitLateUserDeletion
             QuitOrderedDeletion QuitRepairedClearNotice SaveFailure SealedPoll Search Settings
             SettingsSegmentedKeyboard SettingsToolbar StudyLibrary T3CodeAdapter T3CodeLook T3CodePort T3CodeSetup T3CodeSilence WatchAppQuit WatchChannelLabel WatchSignal Workspace WorkspaceNavigation
