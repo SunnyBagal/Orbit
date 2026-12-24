@@ -309,6 +309,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private var chosePanel = false
   /// Limit for a Return that waits on a capture (user story 28).
   private var returnWaitTimer: Timer?
+  /// ⌘1–9 pressed before the row of the last copy was there.
+  private var waitingSlot: (activation: PasteActivation, number: Int, mode: WriteMode,
+                            destination: Paster.Destination?)?
   private static let returnWaitLimit: TimeInterval = 2.0
 
   private var isOpen: Bool { !isClosing && rightPanel?.isVisible ?? false }
@@ -554,6 +557,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     capture.onWaitingReturnDropped = { [weak self] in
       self?.returnWaitTimer?.invalidate()
       self?.perfSignposts.failWaitingReturn()
+      self?.endWaitingSlot(.captureWaitFailed)
       NSSound.beep()
     }
     capture.onSaved = { [weak self] in self?.saveSucceeded() }
@@ -1397,6 +1401,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         self.pinsSnapshot = snapshot
         self.pinsCacheValid = true
         if self.isOpen { self.applyPins(snapshot) }
+        self.pasteWaitingSlot()
       }
     }
   }
@@ -1506,19 +1511,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private func handlePins(_ action: PinShortcuts.Action, item: ItemID? = nil) {
     guard let store else { return }
     if case .slot(let number) = action {
-      // An explicit numbered chord uses the same global slot as its badge.
-      let activation = pinsSnapshot?.slots.item(at: number) != nil ? perfSignposts.beginPaste() : nil
-      switch Self.resolveQuickSlot(number, snapshot: pinsSnapshot, store: store) {
-      case .paste(let id):
-        let mode = defaultPasteMode
-        let destination = snapshotDestination(for: mode)
-        paste(id, mode: mode, activation: activation ?? perfSignposts.beginPaste(), destination: destination)
-      case .beep:
-        activation?.end(with: .cancelled)
-        NSSound.beep()
-      case .ignore:
-        activation?.end(with: .cancelled)
+      let mode = defaultPasteMode, destination = snapshotDestination(for: mode)
+      guard pinsCacheValid, capture?.isSaving != true else {
+        return waitForSlot(number, mode: mode, destination: destination)
       }
+      cancelWaitingPaste()
+      let activation = pinsSnapshot?.slots.item(at: number) != nil ? perfSignposts.beginPaste() : nil
+      pasteSlot(number, mode: mode, destination: destination, activation: activation, store: store)
       return
     }
     guard let id = item ?? selectedItemID, search?.returnAction(selected: id) != .ignore else { return }
@@ -1545,6 +1544,59 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     } catch {
       NSSound.beep()
     }
+  }
+
+  /// An explicit numbered chord uses the same global slot as its badge.
+  private func pasteSlot(_ number: Int, mode: WriteMode, destination: Paster.Destination?,
+                         activation: PasteActivation?, store: ClipStore) {
+    switch Self.resolveQuickSlot(number, snapshot: pinsSnapshot, store: store) {
+    case .paste(let id):
+      paste(id, mode: mode, activation: activation ?? perfSignposts.beginPaste(), destination: destination)
+    case .beep:
+      activation?.end(with: .cancelled)
+      NSSound.beep()
+    case .ignore:
+      activation?.end(with: .cancelled)
+    }
+  }
+
+  /// A copy is on its way, or its row isn't shown yet, so the slots still stand for the clips before it.
+  /// Waits as Return does: the same gate and limit, and the later press counts.
+  private func waitForSlot(_ number: Int, mode: WriteMode, destination: Paster.Destination?) {
+    cancelWaitingPaste()
+    let activation = perfSignposts.beginPaste()
+    activation.markWaitedForCapture()
+    waitingSlot = (activation, number, mode, destination)
+    startWaitTimer()
+    pasteWaitingSlot()
+  }
+
+  /// Runs when a capture has finished and when new rows are shown. Both must have happened.
+  private func pasteWaitingSlot() {
+    guard let slot = waitingSlot, let store else { return }
+    if let gate = capture?.gate, gate.capturesInFlight > 0 {
+      gate.returnPressed(userHasMoved: false) { [weak self] in self?.pasteWaitingSlot() }
+      return
+    }
+    guard pinsCacheValid else { return }
+    waitingSlot = nil
+    returnWaitTimer?.invalidate()
+    pasteSlot(slot.number, mode: slot.mode, destination: slot.destination, activation: slot.activation, store: store)
+  }
+
+  @discardableResult
+  private func endWaitingSlot(_ outcome: PerformanceSignposts.PasteActivationOutcome) -> Bool {
+    guard let slot = waitingSlot else { return false }
+    waitingSlot = nil
+    slot.activation.end(with: outcome)
+    return true
+  }
+
+  /// Drops a Return or ⌘1–9 that still waits, so it never pastes later.
+  private func cancelWaitingPaste() {
+    returnWaitTimer?.invalidate()
+    perfSignposts.cancelWaitingReturn(gate: capture?.gate)
+    endWaitingSlot(.captureWaitCancelled)
   }
 
   /// A delete runs on the history writers' queue at user-initiated priority, never on the main
@@ -1633,8 +1685,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private func editSearch(_ query: String) {
     guard let search, query != search.query, isOpen else { return }
     perfSignposts.beginSearch()
-    returnWaitTimer?.invalidate()
-    perfSignposts.cancelWaitingReturn(gate: capture?.gate)
+    cancelWaitingPaste()
     previewDwell?.cancel()
     preview?.close()
     searchSelectionAfterPinAction = nil
@@ -1725,8 +1776,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     handoff = nil
     historyApplied = false
     stopHoverTracking()
-    returnWaitTimer?.invalidate()
-    perfSignposts.cancelWaitingReturn(gate: capture?.gate)  // Esc or closing never pastes later
+    cancelWaitingPaste()  // Esc or closing never pastes later
     hoveredPanel = nil
     previewDwell?.cancel()
     preview?.close()
@@ -1801,6 +1851,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     guard let list = textList else { return }
     let gate = capture?.gate ?? PasteGate()
     returnWaitTimer?.invalidate()
+    endWaitingSlot(.captureWaitCancelled)
     let decision = perfSignposts.returnPressed(
       gate: gate,
       userHasMoved: chosePanel || list.userHasMoved
@@ -1817,10 +1868,15 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       }
       activate(id, flags: flags, activation: activation, destination: destination)
     }
-    guard decision == .waiting else { return }
+    if decision == .waiting { startWaitTimer() }
+  }
+
+  private func startWaitTimer() {
     let timer = Timer(timeInterval: Self.returnWaitLimit, repeats: false) { [weak self] _ in
       MainActor.assumeIsolated {
-        if self?.perfSignposts.timeoutWaitingReturn(gate: self?.capture?.gate) == true { NSSound.beep() }
+        guard let self else { return }
+        let slot = self.endWaitingSlot(.captureWaitTimedOut)
+        if self.perfSignposts.timeoutWaitingReturn(gate: self.capture?.gate) || slot { NSSound.beep() }
       }
     }
     RunLoop.main.add(timer, forMode: .common)
@@ -2034,9 +2090,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     perfSignposts.endSearch(.cancelled)
     previewDwell?.cancel()
     preview?.close()
-    returnWaitTimer?.invalidate()
-    returnWaitTimer = nil
-    perfSignposts.cancelWaitingReturn(gate: capture?.gate)
+    cancelWaitingPaste()
     searchSelectionAfterPinAction = nil
     pinsTask?.cancel()
     pinsTask = nil
