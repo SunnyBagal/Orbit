@@ -7,7 +7,7 @@ import Foundation
 /// reconnecting included, happens inside `changes()`, on a wake Orbit already has. It asks T3 for the
 /// thread list only, never for a thread's messages, and can't approve anything.
 /// Whoever makes one must call `close()`, which ends both streams for good.
-actor T3CodeAdapter: AgentAdapter {
+actor T3CodeAdapter: AgentAdapter, AgentJumping, AgentWindowed {
   enum Status: Equatable, Sendable {
     case notRunning, unreachable, connected
     case remote // T3 listens on an address other than this Mac's own
@@ -24,6 +24,7 @@ actor T3CodeAdapter: AgentAdapter {
     var door: @Sendable () -> any T3CodeDoor = { T3CodeLoopback() }
     var now: @Sendable () -> Date = { Date() }
     var patience = Duration.seconds(300) // for Sunny to finish in the browser
+    var desktop = T3CodeDesktop()
   }
 
   private struct Row {
@@ -116,6 +117,28 @@ actor T3CodeAdapter: AgentAdapter {
     guard let place = environment.addingPercentEncoding(withAllowedCharacters: plain),
           let thread = row.thread.addingPercentEncoding(withAllowedCharacters: plain) else { return nil }
     return URL(string: "t3code://threads/\(place)/\(thread)")
+  }
+
+  /// Shows the thread in T3 Code's app. False when it couldn't, or when the app didn't come to the front.
+  func open(_ session: AgentSession) async -> Bool { await show(session) == .front }
+
+  /// Asks T3's server nothing. `front` says that the app has the link: T3 itself doesn't tell whether it still had the thread.
+  func show(_ session: AgentSession) async -> AgentShown {
+    guard !closed, let key = session.key, let environment = lastEnvironment,
+          let row = rows.values.first(where: { $0.key == key && $0.ended == nil && !$0.away }),
+          T3CodeDesktop.knows(environment: environment, thread: row.thread), let link = link(for: key) else { return .missing }
+    let desktop = parts.desktop
+    guard let app = await desktop.app(), await desktop.give(link, app) else { return .missing }
+    return await desktop.front(app.pid, false) ? .front : .behind
+  }
+
+  func bringForward() async -> Bool { await raise(again: false) }
+  func nudge() async -> Bool { await raise(again: true) }
+  func hasWindow() async -> Bool { await parts.desktop.app() != nil }
+
+  private func raise(again: Bool) async -> Bool {
+    guard let app = await parts.desktop.app() else { return false }
+    return await parts.desktop.front(app.pid, again)
   }
 
   /// Ends both streams. Nothing is asked or reported after it.
