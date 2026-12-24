@@ -11,6 +11,10 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     MACOSX_DEPLOYMENT_TARGET: "15.0"
+  configs:
+    Release:
+      # A Release build has the rights in App/Orbit.entitlements and no others. Xcode would add get-task-allow.
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
 packages:
   ClipCore:
     path: Packages/ClipCore
