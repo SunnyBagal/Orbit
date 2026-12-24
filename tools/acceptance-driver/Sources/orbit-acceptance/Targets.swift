@@ -7,24 +7,12 @@ import ApplicationServices
 /// by its own reference, never "the front window". Only sizes are read from it.
 typealias Target = TargetApp
 
-extension TargetApp {
-  var bundleID: String { "com.apple." + rawValue }
-}
-
 struct ScratchWindow {
   let target: Target
   let pid: pid_t
   let id: Int
   let quartzID: CGWindowID
   let identity: String
-}
-
-func quotedForShell(_ value: String) -> String {
-  "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
-}
-
-func quotedForAppleScript(_ value: String) -> String {
-  "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
 }
 
 func axAttribute<T>(_ element: AXUIElement, _ attribute: String) -> T? {
@@ -79,32 +67,34 @@ func receiveTerminalInput(in scratch: URL, ticket: UUID) throws {
   }
 }
 
+/// What `Targets` and the paste guard read of the other apps, and the scripts for the scratch windows. A test makes one up.
+@MainActor
+struct Desktop {
+  var frontApp: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+  /// The app's windows on screen, front to back.
+  var windows: (pid_t) -> [(number: CGWindowID, layer: Int, bounds: CGRect)] = { onScreenWindows($0) }
+  var bundle: (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+  /// The element of `app` that has the keyboard focus.
+  var focused: (_ app: AXUIElement) -> AXUIElement? = { axAttribute($0, kAXFocusedUIElementAttribute) }
+  var run: (ScratchScript, Target) throws -> NSAppleEventDescriptor = { try Outbox.run($0, in: $1) }
+}
+
 @MainActor
 final class Targets {
   let scratch: URL
+  let desktop: Desktop
   private var terminalTicket: UUID?
   let pageTag = "Orbit acceptance " + UUID().uuidString + " "
-  private(set) var windows: [Target: ScratchWindow] = [:]
+  private(set) var windows: [Target: ScratchWindow]
 
-  init(scratch: URL) { self.scratch = scratch }
-
-  func apple(_ target: Target, _ commands: String) throws -> NSAppleEventDescriptor {
-    let script = """
-      with timeout of 5 seconds
-        tell application id "\(target.bundleID)"
-          \(commands)
-        end tell
-      end timeout
-      """
-    var detail: NSDictionary?
-    guard let result = NSAppleScript(source: script)?.executeAndReturnError(&detail), detail == nil else {
-      throw DriverError("\(target.rawValue) Automation failed (grant Automation when macOS asks)")
-    }
-    return result
+  init(scratch: URL, desktop: Desktop = Desktop(), windows: [Target: ScratchWindow] = [:]) {
+    self.scratch = scratch
+    self.desktop = desktop
+    self.windows = windows
   }
 
   private func windowIDs(_ target: Target) throws -> Set<Int32> {
-    let ids = try apple(target, "get id of every window")
+    let ids = try desktop.run(.windowIDs, target)
     return Set((0..<ids.numberOfItems).compactMap { ids.atIndex($0 + 1)?.int32Value })
   }
 
@@ -119,13 +109,13 @@ final class Targets {
   /// The scratch window for `target`, created on first use and brought to the front.
   func window(_ target: Target) throws -> ScratchWindow {
     if let existing = windows[target] {
-      _ = try apple(target, "activate")
+      _ = try desktop.run(.activate, target)
       runLoopPause(0.4)
       guard try owns(existing) else { throw DriverError("\(target.rawValue) scratch window changed") }
       return existing
     }
     if NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleID).isEmpty {
-      _ = try apple(target, "launch")
+      _ = try desktop.run(.launch, target)
       runLoopPause(1.0)
     }
     let existing = try windowIDs(target)
@@ -141,7 +131,7 @@ final class Targets {
       let file = scratch.appendingPathComponent("TextEdit scratch.rtf")
       try "{\\rtf1\\ansi }".write(to: file, atomically: true, encoding: .utf8)
       identity = file.path
-      _ = try apple(target, "open (POSIX file \(quotedForAppleScript(identity)))")
+      _ = try desktop.run(.open(file: identity), target)
       id = try newWindowID(target, excluding: existing)
     case .safari:
       let file = scratch.appendingPathComponent("safari.html")
@@ -155,22 +145,14 @@ final class Targets {
         """
       try page.write(to: file, atomically: true, encoding: .utf8)
       identity = file.absoluteString
-      _ = try apple(target, "make new document with properties {URL:\(quotedForAppleScript(identity))}")
+      _ = try desktop.run(.newPage(address: identity), target)
       id = try newWindowID(target, excluding: existing)
     case .terminal:
       guard let binary = Bundle.main.executablePath else { throw DriverError("driver path unknown") }
       try? FileManager.default.removeItem(at: scratch.appendingPathComponent("stop"))
       let ticket = try TerminalCounter.issue(in: scratch)
       terminalTicket = ticket
-      let command = ["exec", quotedForShell(binary), "--owner-run", "--terminal-receiver", quotedForShell(scratch.path), ticket.uuidString]
-        .joined(separator: " ")
-      let reference = try apple(target, """
-        set scratchTab to do script \(quotedForAppleScript(command))
-        set scratchTTY to tty of scratchTab
-        repeat with candidate in windows
-          if tty of selected tab of candidate is scratchTTY then return {id of candidate, scratchTTY}
-        end repeat
-        """)
+      let reference = try desktop.run(.countBytes(driver: binary, folder: scratch.path, ticket: ticket), target)
       id = Int(reference.atIndex(1)?.int32Value ?? 0)
       identity = reference.atIndex(2)?.stringValue ?? ""
     }
@@ -179,7 +161,7 @@ final class Targets {
     }
     // Hold the reference before further checks, so cleanup can still close it.
     windows[target] = ScratchWindow(target: target, pid: pid, id: id, quartzID: 0, identity: identity)
-    _ = try apple(target, "activate")
+    _ = try desktop.run(.activate, target)
     runLoopPause(0.8)
     guard try owns(windows[target]!) else {
       throw DriverError("\(target.rawValue) did not open the expected scratch document")
@@ -194,21 +176,8 @@ final class Targets {
   }
 
   func owns(_ window: ScratchWindow) throws -> Bool {
-    guard NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier == window.target.bundleID else {
-      return false
-    }
-    let ref = "window id \(window.id)"
-    let singleTab = "if (count of tabs of \(ref)) is not 1 then return missing value"
-    let query: String
-    switch window.target {
-    case .textEdit: query = "return path of document of \(ref)"
-    case .safari: query = "\(singleTab)\nreturn URL of current tab of \(ref)"
-    case .terminal: query = "\(singleTab)\nreturn tty of selected tab of \(ref)"
-    }
-    let reported = try apple(window.target, """
-      if not (exists \(ref)) then return missing value
-      \(query)
-      """)
+    guard desktop.bundle(window.pid) == window.target.bundleID else { return false }
+    let reported = try desktop.run(.shown(window: window.id), window.target)
     guard let actual = reported.stringValue else { return false }
     switch window.target {
     case .textEdit: return ScratchFile.samePath(actual, window.identity)
@@ -221,8 +190,8 @@ final class Targets {
 
   /// The target app is frontmost and the scratch window is its front window.
   func isFront(_ window: ScratchWindow) -> Bool {
-    NSWorkspace.shared.frontmostApplication?.processIdentifier == window.pid
-      && onScreenWindows(window.pid).first(where: { $0.layer == 0 })?.number == window.quartzID
+    desktop.frontApp() == window.pid
+      && desktop.windows(window.pid).first(where: { $0.layer == 0 })?.number == window.quartzID
   }
 
   /// Characters (TextEdit, Safari) or bytes (Terminal) in the scratch input. A size, never text.
@@ -234,7 +203,7 @@ final class Targets {
       let field: AXUIElement? = axAttribute(app, kAXFocusedUIElementAttribute)
       value = field.flatMap { axAttribute($0, kAXNumberOfCharactersAttribute) }
     case .safari:
-      let title = try apple(.safari, "get name of current tab of window id \(window.id)").stringValue ?? ""
+      let title = try desktop.run(.pageTitle(window: window.id), .safari).stringValue ?? ""
       value = title.hasPrefix(pageTag) ? Int(title.dropFirst(pageTag.count)) : nil
     case .terminal:
       guard let terminalTicket else { throw DriverError("Terminal counter missing") }
@@ -251,14 +220,12 @@ final class Targets {
       try Data().write(to: scratch.appendingPathComponent("stop"))
       runLoopPause(0.3)
     }
-    let ref = "window id \(window.id)"
-    guard NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier == target.bundleID,
-          try apple(target, "return exists \(ref)").booleanValue else {
+    guard desktop.bundle(window.pid) == target.bundleID, try desktop.run(.exists(window: window.id), target).booleanValue else {
       windows[target] = nil
       return
     }
     guard try owns(window) else { throw DriverError("scratch window identity changed during cleanup") }
-    _ = try apple(target, target == .textEdit ? "close document of \(ref) saving no" : "close \(ref)")
+    _ = try desktop.run(.close(window: window.id), target)
     windows[target] = nil
   }
 

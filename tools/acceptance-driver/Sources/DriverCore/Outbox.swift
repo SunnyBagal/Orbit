@@ -29,9 +29,9 @@ extension NSPasteboard: Clipboard {}
 /// Where every key, click, pointer move, menu press, clipboard write and launch of the driver goes out.
 /// Each first proves that the target is the test copy and that neither another Orbit nor Maccy runs,
 /// or throws having sent nothing. A key for one process, and an element, must be that target's own.
-/// One thing goes past it: `Targets.apple` opens, focuses and closes the driver's own scratch windows in TextEdit,
-/// Safari and Terminal by AppleScript. `TestCopyTests` looks for the known calls that send, write or
-/// open anywhere else in the driver.
+/// One thing needs no proof: the fixed scripts of `ScratchScript` for the driver's own scratch windows (`run`), so those can
+/// still be closed when the copy is gone. `SystemCallTests` lists every system call that any other file of the driver
+/// may make; this is the only file that may send, write or open.
 @MainActor
 public final class Outbox {
   enum Destination: Equatable, Sendable {
@@ -322,6 +322,18 @@ public final class Outbox {
   public func clearOwnClip() {
     guard ledger.holdsOwnClip(created: created, change: { board.changeCount }, marker: markerID) else { return }
     ledger.ownChange = board.clearContents()
+  }
+
+  // MARK: Scratch windows
+
+  /// Sends one of the fixed scripts to the app with the scratch window.
+  public static func run(_ script: ScratchScript, in app: TargetApp) throws -> NSAppleEventDescriptor {
+    guard let source = script.source(for: app) else { throw HarnessError("\(app.rawValue) has no such script") }
+    var detail: NSDictionary?
+    guard let result = NSAppleScript(source: source)?.executeAndReturnError(&detail), detail == nil else {
+      throw HarnessError("\(app.rawValue) Automation failed (grant Automation when macOS asks)")
+    }
+    return result
   }
 
   // MARK: Launching the copy again
