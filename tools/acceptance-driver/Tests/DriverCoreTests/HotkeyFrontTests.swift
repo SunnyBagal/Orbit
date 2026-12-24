@@ -46,6 +46,7 @@ final class MadeUpRun {
       return (self.windows[pid] ?? []).map { ($0, 0, CGRect(x: 0, y: 0, width: 400, height: 300)) }
     }
     desktop.focused = { $0 }
+    desktop.pause = { _ in }
     desktop.run = { [unowned self] script, app in
       scripts.append((script, app))
       if let answer = answer(script, app) { return answer }
@@ -231,6 +232,20 @@ struct HotkeyFrontTests {
       try run.session.typeThroughSystem("a", expecting: .textEdit)
       #expect(run.bench.wire.sent.count == 2, "Orbit's own panel over the scratch window is meant to get them")
     }
+  }
+
+  @Test("The live desktop asks the whole Mac who takes the keys, not one app")
+  func liveDesktop() throws {
+    // Asking would read the owner's Mac, so this reads the source.
+    let source = try #require(try PrivacyTests.sources("orbit-acceptance").first { $0.name == "Targets.swift" }?.text)
+    #expect(source.contains("""
+        var keyTaker: () -> pid_t? = {
+          guard let focused: AXUIElement = axAttribute(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute) else { return nil }
+          var pid: pid_t = 0
+          return AXUIElementGetPid(focused, &pid) == .success ? pid : nil
+        }
+      """))
+    #expect(source.contains("  var frontApp: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }\n"))
   }
 
   // MARK: The second Space (A021)

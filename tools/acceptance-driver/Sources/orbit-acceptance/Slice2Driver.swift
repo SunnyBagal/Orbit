@@ -239,7 +239,7 @@ extension Session: Slice2Harness {
     func go(forward: Bool) throws -> Bool {
       try outbox.switchSpace(forward: forward, inFront: { targets.takesKeys(window, or: orbit.processIdentifier) }, onScreen: shown)
       let changed = wait(2.5, until: { shown() != forward })
-      runLoopPause(0.8)  // the Space transition
+      targets.desktop.pause(0.8)  // the Space transition
       return changed
     }
     guard try go(forward: forward) else { return false }

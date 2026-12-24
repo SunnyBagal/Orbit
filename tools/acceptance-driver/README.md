@@ -42,26 +42,49 @@ another Orbit or Maccy runs. Otherwise nothing is sent. `com.sunnybagal.orbit` a
 under `/Applications` are always refused; no option changes that, `--owner-run` included. Before the
 driver opens the copy again (A024, A025) it checks the bundle ID of the app on disk.
 
-All of this is in `Sources/DriverCore/Outbox.swift`, the only file that sends, writes or opens anything:
+All of this is in `Sources/DriverCore/Outbox.swift`, the only file that sends keys and clicks, writes to the clipboard or opens an app:
 
 - **Keys** go straight to the copy's process. Two kinds go to whatever app takes keys now: the hotkey, which is the
-  one the copy has saved (or Orbit's default), read before each press, and single letters a–z while the scratch window
-  is in front. The hotkey must have ⌃ and ⌘ or ⌥ and can't be ⌘Q or its like, even if it was saved. No option chooses a key.
+  one the copy has saved (or Orbit's default), read before each press, and single letters a–z. Right before each press the
+  driver looks at two things: a scratch window is the front window of the front app, and macOS names that app, or the copy
+  itself, as the one with the keyboard focus. The hotkey may also go out while the copy's own open panel has the focus.
+  Otherwise nothing is sent. The hotkey must have ⌃ and ⌘ or ⌥ and can't be ⌘Q or its like, even if it was saved. No option chooses a key.
+- **A hotkey that opens nothing** within 1.5 seconds ends the whole run: another app may have got it. It isn't pressed again, and
+  every check that would still have run fails with "the hotkey opened nothing, so another app may have got it; the run ended there".
 - **Clicks**: after the proof, right before the mouse goes down, the driver asks macOS which window under the point,
   of any app, would be hit. If it isn't the copy's, nothing is clicked and the check says so.
 - **The status menu** is opened through the item's Accessibility element, which names its process, never by a
   click: macOS shows status items in windows of its own, so nothing under the pointer could prove whose item it is.
-- **⌃→ and ⌃←** (A021) are sent only from the scratch window, and back only after the way there worked.
+- **⌃→ and ⌃←** (A021) are sent only from the scratch window, and back only after the way there worked. On the second
+  Space the driver opens another TextEdit scratch window for the hotkey there. If it doesn't come to the front, no hotkey is
+  sent, the driver goes back and A021 fails with the reason.
+- **The copy's settings** (A025) are read and written in `CopyPreferences.swift` only, which knows one app ID, the copy's.
 - **Another app's window** is touched in two ways only: full screen, for the TextEdit window that shows the scratch
   file (A021), and the fixed scripts in `ScratchScript.swift` that open, focus and close the scratch windows.
   Those scripts need no proof, so the windows can still be closed when the copy is gone.
 
 What can't be ruled out: something that changes in the moment between the last look and the event. For a click
-the button goes down right after the look and comes up 0.04 to 0.08 seconds later. A hotkey the copy didn't take, for example because another app has the same one, reaches the app in front.
+the button goes down right after the look and comes up 0.04 to 0.08 seconds later. If the copy doesn't take the hotkey, the
+scratch window should get it. If another app has the same hotkey, that app acts on every press, also when the copy's panels
+open; the driver can't see that.
 
-`Tests/DriverCoreTests/OutboxTests.swift` runs all this with a fake sender and a private pasteboard.
-`SystemCallTests.swift` reads the compiled files: each system function, class and method that any other file of the
-driver uses must be on a list of those that only read. A new one fails until someone has looked at it.
+An overlay such as Spotlight takes the keys while TextEdit still counts as the front app. The driver notices it by the element
+with the keyboard focus (`AXUIElementCreateSystemWide`, documented for "finding the focused accessibility object regardless of
+which application is currently active"). If macOS names none, nothing is sent. This has been tested with made-up answers
+only, not yet with a real Spotlight, so **keep overlays closed** during a run.
+
+What the unit tests cover, with a fake sender, a private pasteboard and made-up windows (nothing in them reaches an app):
+
+- `OutboxTests.swift` and `HotkeyFrontTests.swift`: what is sent, what is refused, and how a run ends.
+- `SystemCallTests.swift` reads the compiled files of both targets in `Package.swift`, subfolders included. Each C function,
+  Objective-C class or method and Swift library function that any file but Outbox.swift uses must be on a list; those that
+  write a file are allowed in named files only. A new one, or a new target, fails until someone has looked at it. It
+  doesn't read the package `AcceptanceTests/`, and it can't tell what a listed function is used for.
+- `ScratchWindowTests.swift` holds the text of every AppleScript, and `scripts/test_started_programs.py` the text of
+  `run.sh`, word for word.
+
+Not covered by any test: that macOS's real answers (the window under a point, the focus, the status menu) are what the driver
+expects. Only a supervised run shows that.
 
 The clipboard is shared by the whole Mac, so:
 
@@ -151,6 +174,7 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
 - The test copy open, with **Accessibility** granted to Orbit Test Copy (it posts ⌘V), and no other
   Orbit running. Below, "Orbit" means the test copy.
 - **No other clipboard manager running** (First run, step 1). The driver refuses while Maccy runs.
+- **No overlay open**: Spotlight, a launcher, an emoji picker. No other app may have Orbit's hotkey (⌃⌘V).
 - The terminal app you run the command from has **Accessibility** and **Input Monitoring**
   (System Settings → Privacy & Security). The driver posts input and watches Orbit's ⌘V.
 - **TextEdit, Safari and Terminal** present. On the first run macOS asks to let your
@@ -179,7 +203,7 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
 
 ## What it does to your Mac
 
-- Opens its own scratch windows (a TextEdit document, a Safari page, a Terminal window that
+- Opens its own scratch windows (a TextEdit document and, in A021, a second one, a Safari page, a Terminal window that
   counts bytes) and closes them by reference at the end, without saving. It never closes or
   types into any other window: a guard blocks any ⌘V Orbit posts unless a scratch window is
   frontmost with its input focused. `PasteGuardTests.swift` hands that guard made-up events.
@@ -323,10 +347,10 @@ never counts as passing.
 | A018 | Right-click a row and a tile: Paste · Paste as Plain Text · Pin · Preview · Delete. Preview, Pin and Delete from the menu act on the driver's items. |
 | A019 | 2× ⌘P pins and unpins a new item; ⌥⌘↑ then ⌥⌘↓ swap the driver's two pins and back; 2× ⌘⌫ deletes a new item and nothing else. |
 | A020 | Separate run (above): 3× Return copies only, shows the hint and the explanation, posts no ⌘V; after you re-grant, Return pastes and Orbit wasn't relaunched. |
-| A021 | Full-screen TextEdit: 3 hotkey → Return pastes, 2 hover opens. Second desktop Space: 2 hotkey opens, 1 hover open. |
+| A021 | Full-screen TextEdit: 3 hotkey → Return pastes, 2 hover opens. Second desktop Space: 2 hotkey opens over a scratch window of its own, 1 hover open. |
 | A022 | 3× pointer on the screen without a notch, hotkey: both panels on it, flush under the menu bar, centred (2 pt). |
 | A023 | Concealed, transient and auto-generated copies, one with a default ignored type and one whose source is a default ignored app (4.6 KB each, so a stored copy would leave a blob): each must leave no item row, search-index entry or blob file. A normal copy after each must be stored once. |
-| A024 | The status menu offers Settings, Pause (until resumed / 15 min / 1 h), Ignore Next Copy, Clear History, Clear All and Quit. Each pause shows the paused mark (clear of open panels), skips a copy, and Resume restores capture. Ignore Next Copy is checked and skips exactly one copy. Both Clears ask for confirmation; Esc cancels and nothing is removed. Settings opens its window. Quit exits Orbit, and a pause survives the relaunch. |
+| A024 | Opens a TextEdit scratch window if none is in front. The status menu offers Settings, Pause (until resumed / 15 min / 1 h), Ignore Next Copy, Clear History, Clear All and Quit. Each pause shows the paused mark (clear of open panels), skips a copy, and Resume restores capture. Ignore Next Copy is checked and skips exactly one copy. Both Clears ask for confirmation; Esc cancels and nothing is removed. Settings opens its window. Quit exits Orbit, and a pause survives the relaunch. |
 | A025 | Changes the six harmless settings through the Settings window, checks they're saved, relaunches Orbit, checks each held (saved, shown in the window, and the synthetic type and rule still skip copies) and that no other setting moved, then puts everything back. Reports `skipped` for the settings it won't change. |
 | A026 | 3× open the panels with two synthetic rows on top: the second row's text (the light end of its title for light text on a dark panel, the dark end otherwise) against the closest part of each panel's background must reach 4.5:1. Needs Screen Recording. |
 | A027 | 3× a no-match query empties both lists and shows an empty-state label in each; Esc brings the rows back. 3× a new large image's tile shows the placeholder, then its thumbnail, which stays. If every thumbnail was ready at the first look, that part reports `skipped`. |
