@@ -36,9 +36,10 @@ enum PauseEndsClosedAppProbe {
 
   @MainActor final class Rig {
     static let keys = [CapturePauseController.pausedDefaultsKey, CapturePauseController.pauseUntilDefaultsKey,
-                       CaptureService.lastHandledChangeCountKey, CaptureService.unsavedCopySourceKey]
+                       CaptureService.lastHandledChangeCountKey, CaptureService.unsavedCopySourceKey, ignoreKey]
     let defaults = UserDefaults.standard, board = NSPasteboard.withUniqueName(), fault = Fault(), folder: URL
     let settings: AppSettings
+    private(set) var drops: DropToNotchController!
     private var app: OrbitApp!, store: ClipStore!, capture: CaptureService!
     private var held: [(CaptureService, DispatchSemaphore)] = []
 
@@ -65,7 +66,7 @@ enum PauseEndsClosedAppProbe {
         self.capture = made; return made
       }
       e.startCapture = { $0.start() }
-      e.makeDrops = { store in DropToNotchController(store: store, dragChangeCount: { 0 }, dragAdvertisedTypes: { [] }, screenForPoint: { _ in nil }, isMouseButtonDown: { false }, frontmostAppBundleID: { nil }) }
+      e.makeDrops = { store in let made = DropToNotchController(store: store, dragChangeCount: { 0 }, dragAdvertisedTypes: { [] }, screenForPoint: { _ in nil }, isMouseButtonDown: { false }, frontmostAppBundleID: { nil }); self.drops = made; return made }
       e.startDrops = { _ in }; e.registerHotkey = { _ in }; e.requestAccessibility = {}; e.dismissAccessibilityWelcome = {}
       e.runClearAlert = { _ in .alertSecondButtonReturn }
       e.explainUnavailable = { _ in false }
@@ -100,6 +101,8 @@ enum PauseEndsClosedAppProbe {
       guard defaults.object(forKey: CapturePauseController.pauseUntilDefaultsKey) != nil else { throw Failure(what: "no end") }
       defaults.set(Date().timeIntervalSince1970 + seconds, forKey: CapturePauseController.pauseUntilDefaultsKey)
     }
+    /// A drop on the notch that Ignore Next Copy covers.
+    func dropIgnored() throws { try store.update { $0.ignoreNextCopy = false }; drops.onPrivacyFiltered?() }
     var isPaused: Bool { store.settings.paused }
     var titles: [String] { ((try? store.page(.text, limit: 50).items) ?? []).map { String($0.title.dropFirst(10)) }.sorted() }
     func end() async {
@@ -181,6 +184,8 @@ enum PauseEndsClosedAppProbe {
     await rig.end()
   }
 
+  static let ignoreKey = "OrbitIgnoreNextCopy"
+
   static func ignoreNext() async throws {
     var rig = try await Rig()
     try rig.press("Ignore Next Copy"); rig.close(); rig.copy("password"); try await rig.open()
@@ -190,7 +195,10 @@ enum PauseEndsClosedAppProbe {
     await rig.end()
 
     rig = try await Rig()
-    try rig.press("Ignore Next Copy"); rig.copy("password"); await rig.look()
+    try rig.press("Ignore Next Copy")
+    check(rig.defaults.object(forKey: ignoreKey) as? Bool == true, "the preferences say that it is on, and no more")
+    rig.copy("password"); await rig.look()
+    check(rig.defaults.object(forKey: ignoreKey) == nil, "…and nothing once it is used")
     rig.close(); rig.copy("new"); try await rig.open()
     check(rig.titles == ["new", "older"], "Ignore Next Copy used before Orbit closed: a copy made while closed is saved", "\(rig.titles)")
     await rig.end()
@@ -198,6 +206,30 @@ enum PauseEndsClosedAppProbe {
     rig = try await Rig()
     try rig.press("Ignore Next Copy"); try rig.press("Ignore Next Copy"); rig.close(); rig.copy("new"); try await rig.open()
     check(rig.titles == ["new", "older"], "…and switched off before Orbit closed: saved", "\(rig.titles)")
+    await rig.end()
+
+    rig = try await Rig()
+    try rig.press("Ignore Next Copy"); try rig.dropIgnored(); rig.close(); rig.copy("new"); try await rig.open()
+    check(rig.titles == ["new", "older"], "…and used up by a drop: saved", "\(rig.titles)")
+    await rig.end()
+
+    rig = try await Rig()
+    try rig.press("Ignore Next Copy"); rig.close(); try await rig.open()
+    rig.close(); rig.copy("new"); try await rig.open()
+    check(rig.titles == ["new", "older"], "left on with nothing copied, then two starts: a later copy is saved", "\(rig.titles)")
+    await rig.end()
+
+    rig = try await Rig()
+    rig.fault.set(true); rig.copy("wanted"); await rig.look(); try rig.press("Ignore Next Copy"); rig.close()
+    rig.fault.set(false); try await rig.open()
+    check(rig.titles == ["older", "wanted"], "seen before Ignore Next Copy, and the disk was full: saved at the start", "\(rig.titles)")
+    await rig.end()
+
+    rig = try await Rig()
+    let old = rig.hold()
+    rig.copy("wanted"); old.captureNow(); try rig.press("Ignore Next Copy")
+    rig.copy("password"); old.captureNow(); old.stop(); try await rig.open()
+    check(!rig.titles.contains("password"), "a copy waits, then Ignore Next Copy, a second copy and a crash: the second isn’t saved", "\(rig.titles)")
     await rig.end()
   }
 
