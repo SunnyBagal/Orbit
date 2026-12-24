@@ -6,6 +6,7 @@ final class AgentDashboardSessions: NSScrollView {
   private let canvas = AgentUsageCanvas(), column = AgentUsageCanvas()
   /// The card that holds the list.
   private let side = AgentUsageCanvas(), list = NSScrollView()
+  private let glow = AgentSessionLook.glow(), veil = CAGradientLayer()
   /// Over each group that has a session.
   private var heads: [AgentWords.Rank: AgentUsageCanvas] = [:]
   private var ranks: [UUID: AgentWords.Rank] = [:]
@@ -91,6 +92,10 @@ final class AgentDashboardSessions: NSScrollView {
     canvas.addSubview(list)
     canvas.addSubview(inspector)
     AgentSessionLook.card(inspector)
+    inspector.layer?.masksToBounds = true
+    inspector.layer?.insertSublayer(glow, at: 0)
+    list.wantsLayer = true
+    veil.colors = [NSColor.black, .black, .clear].map(\.cgColor)
     inspector.addSubview(header)
     inspector.addSubview(stats)
     inspector.addSubview(plan)
@@ -140,7 +145,7 @@ final class AgentDashboardSessions: NSScrollView {
       let title = AgentSessionLook.name(rank)
       head.describe(title, "\(count)")
       head.setAccessibilityRole(.staticText)
-      head.paint = { AgentSessionLook.heading(title, count, asks: rank == .needsYou, in: $0) }
+      head.paint = { AgentSessionLook.heading(rank, count, in: $0) }
     }
   }
 
@@ -223,7 +228,7 @@ final class AgentDashboardSessions: NSScrollView {
         return line
       }
     }
-    let hidden = hub.agentPrivacy, most = sessions.compactMap { hub.agents.details[$0.id]?.tokens }.max() ?? 0
+    let hidden = hub.agentPrivacy
     for s in sessions {
       let id = s.id, told = hub.agents.details[id], d = hidden ? told?.hidden : told
       let name = s.agent ?? s.app
@@ -257,6 +262,13 @@ final class AgentDashboardSessions: NSScrollView {
       let summary = [title, app, status, action == status ? nil : action, d?.tokens.map { "\($0) tokens" }, rate ?? time]
         .compactMap { $0 }.joined(separator: ", ")
       if row.chosen { inspect(s, d, status: status, acts: told?.action != nil || told?.summary != nil, title: title, rate: rate, words: words) }
+      // An agent says how long its turn or its state has lasted, a watch how long it has run.
+      let corner = words?.corner(at: now) ?? (d == nil || s.finished != nil ? hub.about(s) + WatchSession.span(s.elapsed(at: Date())) : "")
+      row.time = corner
+      row.paint = { [weak row] rect, hot in
+        guard let row else { return }
+        AgentSessionLook.draw(.init(agent: name, title: title, line: action, time: row.time, asks: asks, chosen: row.chosen), in: rect, hot: hot)
+      }
       guard row.summary != summary else { continue }
       // Only new words fade in. A time that goes on doesn't.
       let spoken = [title, status, action].joined(separator: "\n")
@@ -264,13 +276,6 @@ final class AgentDashboardSessions: NSScrollView {
       shown[id] = spoken
       row.summary = summary
       row.toolTip = summary
-      // An agent says how long its turn or its state has lasted, a watch how long it has run.
-      let corner = rate ?? words?.corner(at: now) ?? (d == nil || s.finished != nil ? hub.about(s) + WatchSession.span(s.elapsed(at: Date())) : "")
-      let used = d?.tokens ?? 0, heat = most > 0 ? pow(CGFloat(used) / CGFloat(most), 0.6) : 0
-      row.paint = { [weak row] rect, hot in
-        AgentSessionLook.draw(.init(agent: name, title: title, line: action, corner: corner, tokens: tokens == "—" ? "" : tokens, heat: heat,
-                                    tint: tint, asks: asks, chosen: row?.chosen == true), in: rect, hot: hot)
-      }
     }
     inspector.isHidden = selected == nil
     needsLayout = true
@@ -396,9 +401,8 @@ final class AgentDashboardSessions: NSScrollView {
         x += NotchInk.text("tokens", 11, 500, soft, x: x, mid: 30.5, width: 60) + 8
         if let speed { NotchInk.text(speed, 11, 550, tint, x: x, mid: 30.5, width: 80, tabular: true) }
         _ = clocks(rect, soft)
-        UsageInk.box(NSRect(x: 0, y: 51, width: w, height: 5.5), .white.withAlphaComponent(0.1), 2.75)
         if let used, let capacity, capacity > 0 {
-          AgentSessionLook.meter(NSRect(x: 0, y: 51, width: w, height: 5.5), min(1, CGFloat(used) / CGFloat(capacity)))
+          AgentSessionLook.cells(NSRect(x: 0, y: 48.5, width: w, height: 9), min(1, CGFloat(used) / CGFloat(capacity)))
         }
         // In a narrow card the gaps give way first, then the little squares, so that no number runs into the next.
         let short = rows[1] - 10.5 - w, marked = short <= 13, tight = min(6.5, max(0, marked ? short : short - 31.5) / 2)
@@ -416,7 +420,7 @@ final class AgentDashboardSessions: NSScrollView {
             NotchInk.text(metric.0, 11.25, 500, soft, x: w - width - label - 5, mid: 74, width: label + 1)
             NotchInk.text(value, 11.25, 600, .white, x: w - width - 1, mid: 74, width: width + 1)
           } else {
-            if marked { UsageInk.box(NSRect(x: x, y: 71.5, width: 5, height: 5), .white.withAlphaComponent([0.95, 0.7, 0.45][i]), 1.2) } else { x -= 10.5 }
+            if marked { UsageInk.box(NSRect(x: x, y: 71.5, width: 5, height: 5), .study([0xA888FA, 0xF57FC6, 0xFDA88C][i]), 1.6) } else { x -= 10.5 }
             x += NotchInk.text(metric.0, 11.25, 500, soft, x: x + 10.5, mid: 74, width: 60) + 16.5
             x += NotchInk.text(value, 11.25, 600, .white, x: x, mid: 74, width: 60) + 15.5 - tight
           }
@@ -451,7 +455,7 @@ final class AgentDashboardSessions: NSScrollView {
     let left = floor(w * 0.35), gap: CGFloat = 12, inset = AgentSessionLook.inset, across = left - inset * 2
     side.frame = NSRect(x: 0, y: 0, width: left, height: h)
     // Inside the card's round corners. The scroller runs over its right edge, beside the rows.
-    list.frame = NSRect(x: 0, y: inset, width: left - 1, height: h - inset * 2)
+    list.frame = NSRect(x: 0, y: 5, width: left - 1, height: h - 10)
     var y: CGFloat = 0
     func place(_ ids: [UUID]) {
       for id in ids {
@@ -476,7 +480,17 @@ final class AgentDashboardSessions: NSScrollView {
       y += 30
       if expanded { place(finished) }
     }
+    y += 3
     column.setFrameSize(NSSize(width: left - 1, height: max(list.frame.height, y)))
+    // More below: the last row fades out instead of being cut.
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    veil.frame = NSRect(origin: .zero, size: list.frame.size)
+    (veil.startPoint, veil.endPoint) = list.layer?.isGeometryFlipped == true || list.isFlipped ? (CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 1)) : (CGPoint(x: 0, y: 1), CGPoint(x: 0, y: 0))
+    veil.locations = [0, NSNumber(value: Double(1 - 22 / max(44, list.frame.height))), 1]
+    list.layer?.mask = y > list.frame.height + 1 ? veil : nil
+    glow.frame = NSRect(x: w - left - gap - 260, y: -150, width: 380, height: 300)
+    CATransaction.commit()
     inspector.frame = NSRect(x: left + gap, y: 0, width: w - left - gap, height: h)
     let inner = inspector.frame.width - 32
     header.frame = NSRect(x: 16, y: 12, width: inner, height: 44)

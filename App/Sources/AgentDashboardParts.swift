@@ -34,6 +34,8 @@ final class AgentProviderRow: NSButton {
   var summary = "" { didSet { needsDisplay = true } }
   override func accessibilityValue() -> Any? { summary }
   var chosen = false
+  /// The time in its corner, which goes on while the words stay.
+  var time = "" { didSet { if time != oldValue { needsDisplay = true } } }
   private var hot = false
 
   init(_ name: String) {
