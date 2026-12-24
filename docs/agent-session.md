@@ -147,7 +147,7 @@ scripts/try_agent_version.py
 
 It says which installed versions Orbit doesn't know and tries each. When Orbit knows them all, it says nothing. `--check` only says which they are. `--again claude` or `--again codex` tries the installed ones once more.
 
-A trial starts the real program in a throwaway folder, with a home and a configuration of its own and a pretend model on this Mac. So it needs no sign-in, reads nothing of yours and downloads nothing. The model asks for one harmless command. Orbit's own adapter, store and helper answer it: right, for no request, for another session, twice, and after Yes or No in the terminal, also so soon after Yes that Orbit may still pass it on. The build has a list with the tried version alone, so an Allow also proves that Orbit reads that version from the program.
+A trial starts the real program in a throwaway folder, with a home and a configuration of its own and a pretend model on this Mac. So it needs no sign-in, reads nothing of yours, and the agents' own downloads and app registrations are switched off. The model asks for one harmless command. Orbit's own adapter, store and helper answer it: right, for no request, for another session, twice, and after Yes or No in the terminal, also so soon after Yes that Orbit may still pass it on. The build has a list with the tried version alone, so an Allow also proves that Orbit reads that version from the program.
 
 The script writes a short record without paths or names to `~/Projects/orbit-work/agent-versions` and prints the line for the list. It never changes the list. One case that went wrong or didn't finish is enough for no line.
 

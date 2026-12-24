@@ -320,7 +320,7 @@ class ClaudeSession(Session):
         (home / ".claude.json").write_text(json.dumps({"hasCompletedOnboarding": True, "theme": "dark", "projects": {
             str(self.project): {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True}}}))
         settings = home / "settings.json"
-        settings.write_text("{}")
+        settings.write_text('{"disableDeepLinkRegistration": "disable"}') # else each home puts an app for claude-cli:// links on the Mac's list
         subprocess.run([str(trial.host), "connect", str(settings), str(trial.host)], check=True, capture_output=True)
         env = private_env(trial.program, home, ANTHROPIC_BASE_URL=f"http://127.0.0.1:{trial.model.server_port}/claude",
                           ANTHROPIC_AUTH_TOKEN="pretend", ORBIT_TRY_FOLDER=str(trial.folder))
@@ -495,6 +495,11 @@ class Trial:
         with ThreadPoolExecutor(16) as pool:
             list(pool.map(stop, self.started))
         self.model.shutdown()
+
+
+def left_behind(work):
+    """Apps the agent put into a throwaway home, which it also registers with macOS."""
+    return len(list(work.glob("h*/Applications/*.app")))
 
 
 # MARK: The cases
@@ -712,6 +717,8 @@ def run_trial(agent, program, host, work):
             return list(zip([name for name, _ in chosen], pool.map(lambda c: run_case(trial, c[1]), chosen)))
     finally:
         trial.close()
+        if left := left_behind(work):
+            print(f"{NAMES[agent]} registered {left} apps of the trial with macOS. This version ignores the setting against it.", file=sys.stderr)
 
 
 # MARK: Orbit's end
