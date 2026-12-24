@@ -1038,7 +1038,7 @@ final class OrbitSettingsViewController: NSViewController {
       addCard(title: "Keyboard", subtitle: "Global shortcut and default paste formatting", rows: kbRows)
 
       addCard(title: "Direct Paste", subtitle: "Optional. Orbit can press ⌘V for you.", rows: [
-        makeTextRow("With the Accessibility permission, Orbit sends ⌘V to the app you are using. That is all it uses the permission for. Capture, history and search work without it.", width: innerW),
+        makeTextRow("Orbit uses the Accessibility permission to press ⌘V for you, to check your keys for ⌘V while Paste with ⌘V is on, to zoom an open preview with the trackpad, and to bring an agent’s app to the front. That is all it uses the permission for. Capture, history and search work without it.", width: innerW),
         makeTextRow("Without it, press Return or click a clip to copy it, then press ⌘V yourself.", width: innerW),
         makeDirectPasteStatusRow(width: innerW),
       ])
