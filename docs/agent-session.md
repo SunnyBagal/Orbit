@@ -49,13 +49,19 @@ First Orbit asks Herdr about that one terminal. It sends nothing unless the same
 
 ## Threads in T3 Code
 
-Turn on **Show T3 Code threads** in **Settings → General → Agents** to see T3 Code’s threads as rows too. It’s off until you do. Orbit then asks T3 Code for **Read only** access, which you approve in your browser. A row names T3 Code as its app and shows Working, Needs you or Your turn. A thread that failed or was stopped shows as Your turn. The rows have no Open button yet.
+Turn on **Show T3 Code threads** in **Settings → General → Agents** to see T3 Code’s threads as rows too. It’s off until you do. Orbit then asks T3 Code for **Read only** access, which you approve in your browser. A row names T3 Code as its app and shows Working, Needs you or Your turn. A thread that failed or was stopped shows as Your turn.
+
+**Open thread** brings T3 Code’s app forward on that thread. The app must be open already: Orbit never starts it. If it isn’t open, or macOS doesn’t pass the link on, Orbit says so. Orbit can’t see what T3 Code does with the link. In T3 Code 0.1.17 a thread that is gone leads to its start page, and a thread from an environment the app isn’t connected to shows “Thread unavailable”.
 
 ### What Orbit reads from T3 Code
 
 Read only access could read all your T3 Code conversations. Orbit asks only for the list of threads and for a signal when one needs an answer or got it. From these it uses each thread’s ID, its state, whether it waits for you, when it was created, and its agent and model. The list also carries titles, which Orbit drops without showing or keeping them. The rows stay in memory and are never saved.
 
 The key is in this Mac’s keychain, and turning the switch off removes it. Orbit talks only to T3 Code on this Mac, and sends nothing unless T3 Code’s own process holds the address. Orbit isn’t made by T3.
+
+### What Orbit sends to T3 Code
+
+**Open thread** sends T3 Code’s server nothing. Orbit gives the link `t3code://threads/<environment>/<thread>` to the running app with the bundle ID `com.t3tools.t3code`, never to another app that claims such links. Only IDs in a form that T3 Code itself makes go into it. For any other, Orbit brings T3 Code forward as it is and says that it couldn’t open the thread. Orbit can’t allow, deny or answer anything in T3 Code.
 
 ## Claude Code, connected
 
