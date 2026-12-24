@@ -59,8 +59,9 @@ struct EventInventoryTests {
     ],
   ]
 
-  /// The four clips the driver copies (text, image, marked copy, large image) and the one launch.
+  /// The four clips the driver copies (text, image, marked copy, large image) and the one launch, and A025's settings.
   static let writes: [String: [String]] = [
+    "Slice3Settings.swift": ["try outbox.putBack(SavedSettingsState.restoredKeys.map { key in"],
     "Session.swift": ["return try outbox.write(item)", "let started = try outbox.write(item)"],
     "Slice3Driver.swift": ["try outbox.write(item)", "let started = try outbox.write(item)", "guard wait(5.0, until: { do { try outbox.reopen(); return true } catch { refusal = error; return false } }) else {"],
   ]
@@ -68,7 +69,7 @@ struct EventInventoryTests {
   private static let sends = [
     "Input.key(", "Input.hotkey(", "Input.type(", "Input.typeQuery(", "Input.typeThroughSession(", "Input.click(",
     "Input.rightClick(", "Input.aim(", "Input.movePointer(", "Input.sweepPointer(", "OrbitMenus.press(", "OrbitMenus.cancel(",
-    "OrbitMenus.close(", "OrbitMenus.selectTab(", "outbox.switchSpace(", "outbox?.set(", "outbox.setFullScreen(", "outbox.write(", "outbox.reopen(", "outbox.openMenu(",
+    "OrbitMenus.close(", "OrbitMenus.selectTab(", "outbox.switchSpace(", "outbox?.set(", "outbox.setFullScreen(", "outbox.write(", "outbox.reopen(", "outbox.openMenu(", "outbox.putBack(",
   ]
 
   private static func lines(_ text: String) -> [String] {

@@ -55,17 +55,16 @@ public final class Outbox {
   public private(set) var historyLimit = 0
   /// ⌃→ was sent and ⌃← not yet.
   private var sentToNextSpace = false
-  private let preferences: (_ key: String, _ domain: String) -> Any?
+  private let preferences: CopyPreferences
   private let board: any Clipboard
   private let system: TestCopy.System
   private let wire: any Wire
 
   public convenience init(_ copy: TestCopy.Confirmed) {
-    self.init(copy, preferences: Outbox.savedPreference, board: NSPasteboard.general, system: .live, wire: LiveWire())
+    self.init(copy, preferences: CopyPreferences(), board: NSPasteboard.general, system: .live, wire: LiveWire())
   }
 
-  init(_ copy: TestCopy.Confirmed, preferences: @escaping (_ key: String, _ domain: String) -> Any?,
-       board: any Clipboard, system: TestCopy.System, wire: any Wire) {
+  init(_ copy: TestCopy.Confirmed, preferences: CopyPreferences, board: any Clipboard, system: TestCopy.System, wire: any Wire) {
     target = copy.pid
     place = copy.place
     self.preferences = preferences
@@ -76,15 +75,12 @@ public final class Outbox {
 
   // MARK: What the proof reads
 
-  /// A value an app saved, read fresh.
-  public static func savedPreference(_ key: String, in domain: String) -> Any? {
-    CFPreferencesAppSynchronize(domain as CFString)
-    return CFPreferencesCopyAppValue(key as CFString, domain as CFString)
-  }
+  /// A value the copy saved, read fresh.
+  public func savedPreference(_ key: String) -> CFPropertyList? { preferences.value(key) }
 
   /// The copy's saved settings: empty when it never saved any, nil when they can't be read.
   public func savedSettings() -> [String: Any]? {
-    let saved = preferences(OrbitPreferences.settingsKey, OrbitPreferences.domain)
+    let saved = preferences.value(OrbitPreferences.settingsKey)
     guard saved == nil || saved is Data else { return nil }
     return SavedSettings.decode(saved as? Data)
   }
@@ -150,7 +146,7 @@ public final class Outbox {
 
   /// Orbit's hotkey: the one the copy has saved, read now, or the default it starts with. No caller can name another.
   public func pressHotkey() throws {
-    guard let chord = Chord.hotkey(saved: preferences(SavedSettings.hotkeyKey, OrbitPreferences.domain)) else {
+    guard let chord = Chord.hotkey(saved: preferences.value(SavedSettings.hotkeyKey)) else {
       throw HarnessError("refused: the test copy's saved hotkey is off or unreadable; prepare the copy again")
     }
     guard chord.isSafeHotkey else {
@@ -338,6 +334,14 @@ public final class Outbox {
       throw HarnessError("\(app.rawValue) Automation failed (grant Automation when macOS asks)")
     }
     return result
+  }
+
+  // MARK: The copy's settings
+
+  /// Puts the copy's own settings back (A025). Only while it's quit: a running copy would write over them.
+  public func putBack(_ values: [(key: String, value: CFPropertyList?)]) throws {
+    guard !system.runs(TestCopy.bundleID) else { throw HarnessError("refused: the test copy still runs, so its settings were not put back") }
+    preferences.save(values)
   }
 
   // MARK: Launching the copy again

@@ -48,6 +48,8 @@ final class Bench {
   var settings: [String: Any]? = ["ignoreAllAppsExceptListed": true, "ignoredApps": [TestCopy.clipSource], "historyLimit": 5_000]
   /// What the copy saved as its hotkey, as KeyboardShortcuts writes it; nil: nothing.
   var hotkey: Any?
+  /// Settings that were written: app, key, value.
+  private(set) var putBack: [[String]] = []
   /// Whose window is under each point.
   var windowOwner: (CGPoint) -> pid_t? = { _ in TestCopyFactsTests.copy }
   /// The file each other app's window shows, by process.
@@ -64,12 +66,13 @@ final class Bench {
     let copy = try TestCopy.confirm(TestCopyFactsTests.copy, place: place, in: system)
     proofs = 0
     // Only the test copy's own settings are answered; any other key or app has none.
-    outbox = Outbox(copy, preferences: { [unowned self] key, domain in
-      guard domain == "com.sunnybagal.orbit.testcopy" else { return nil }
-      if key == "KeyboardShortcuts_OrbitOpenHistory" { return hotkey }
-      guard key == "OrbitSettings", let settings else { return nil }
-      return try? PropertyListSerialization.data(fromPropertyList: settings, format: .binary, options: 0)
-    }, board: board, system: system, wire: wire)
+    let saved = CopyPreferences(copy: { [unowned self] key, app in
+      guard app as String == "com.sunnybagal.orbit.testcopy" else { return nil }
+      if key as String == "KeyboardShortcuts_OrbitOpenHistory" { return hotkey as CFPropertyList? }
+      guard key as String == "OrbitSettings", let settings else { return nil }
+      return (try? PropertyListSerialization.data(fromPropertyList: settings, format: .binary, options: 0)) as CFData?
+    }, set: { [unowned self] in putBack.append([$2 as String, $0 as String, $1.map { "\($0)" } ?? "removed"]) }, synchronize: { _ in true })
+    outbox = Outbox(copy, preferences: saved, board: board, system: system, wire: wire)
   }
 
   private var system: TestCopy.System {

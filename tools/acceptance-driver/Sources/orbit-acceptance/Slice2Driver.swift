@@ -37,20 +37,13 @@ extension Session: Slice2Harness {
     return screens().firstIndex { $0.frame.contains(bounds.center) }
   }
 
-  private func orbitPreference(_ key: String) -> CFPropertyList? {
-    let domain = OrbitPreferences.domain as CFString
-    CFPreferencesAppSynchronize(domain)
-    return CFPreferencesCopyAppValue(key as CFString, domain)
-  }
-
   func savedOpenOnHover(notchScreens: Bool) -> Bool? {
-    orbitPreference(OrbitPreferences.openOnHoverKey(notchScreens: notchScreens)) as? Bool
+    outbox.savedPreference(OrbitPreferences.openOnHoverKey(notchScreens: notchScreens)) as? Bool
   }
 
   func savedHoverDwellMs() -> Int? {
-    guard let data = orbitPreference(OrbitPreferences.settingsKey) as? Data else { return nil }
-    let settings = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-    return OrbitPreferences.dwellMs(fromSettings: settings)
+    guard outbox.savedPreference(OrbitPreferences.settingsKey) != nil else { return nil }
+    return OrbitPreferences.dwellMs(fromSettings: outbox.savedSettings())
   }
 
   // MARK: Input
@@ -143,7 +136,7 @@ extension Session: Slice2Harness {
 
   var orbitProcessUnchanged: Bool {
     orbit.processIdentifier == initialOrbitPID && !orbit.isTerminated
-      && NSRunningApplication.runningApplications(withBundleIdentifier: OrbitPreferences.domain)
+      && NSRunningApplication.runningApplications(withBundleIdentifier: TestCopy.bundleID)
       .contains { $0.processIdentifier == orbit.processIdentifier }
   }
 
