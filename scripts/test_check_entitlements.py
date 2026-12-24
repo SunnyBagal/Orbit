@@ -99,10 +99,12 @@ class EntitlementTests(unittest.TestCase):
             details = (DETAILS % "Apple Development: Someone").replace(check.BUNDLE_ID, identifier)
             self.assertEqual(check.check_helper(name, details, {}), [])
             self.assertIn(check.DEBUG, check.check_helper(name, details, {check.DEBUG: True})[0])
+            self.assertIn("runtime", check.check_helper(name, details.replace("0x10000(runtime)", "0x0(none)"), {})[0])
             self.assertIn(identifier, check.check_helper(name, DETAILS % "x", {})[0])
 
-    def test_the_project_keeps_the_debug_right_out_of_release_builds(self):
+    def test_the_project_settings_hold_for_each_target(self):
         project = (check.ROOT / "project.yml").read_text()
+        self.assertEqual(list(check.targets(project)), ["Orbit", "ChatHelper", "ClaudeHelper"])
         temporary = tempfile.TemporaryDirectory(dir=orbit_work.builds())
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -115,6 +117,12 @@ class EntitlementTests(unittest.TestCase):
             (root / "project.yml").write_text(text)
             return check.check_project(root)
 
+        line = "        ENABLE_HARDENED_RUNTIME: YES\n"
+        parts = project.split(line)
+        self.assertEqual(len(parts), 4)
+        for i, target in enumerate(check.targets(project)):
+            without = line.join(parts[:i + 1]) + line.join(parts[i + 1:])
+            self.assertEqual(problems(without), [f"project.yml doesn't turn on the hardened runtime for {target}"])
         setting = f"      {check.NO_DEBUG}: NO\n"
         for text in (project.replace(setting, ""), project.replace(setting, setting.replace("NO\n", "YES\n")),
                      project.replace("    Release:\n", "    Debug:\n"), project + f"        {check.NO_DEBUG}: YES\n"):
