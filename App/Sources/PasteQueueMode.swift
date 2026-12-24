@@ -24,6 +24,8 @@ final class PasteQueueMode {
     var sleep: @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(for: .seconds($0)) }
     /// How long macOS waits before a held key repeats.
     var repeatDelay: @MainActor () -> TimeInterval = { NSEvent.keyRepeatDelay }
+    /// And then between one repeat and the next.
+    var repeatInterval: @MainActor () -> TimeInterval = { NSEvent.keyRepeatInterval }
     /// A probe has no real tap, so it says here whether one would have started.
     var startTap: @MainActor (PasteQueueTap) -> Bool = { $0.start() }
   }
@@ -198,9 +200,11 @@ final class PasteQueueMode {
     }
   }
 
-  /// How long a key that is still held can take to repeat.
+  /// How long a key that is still held can take to repeat, for the first time or again. Never more than 2 s, which also
+  /// stands for a value that can't be true.
   private var repeatsFor: TimeInterval {
-    min(environment.repeatDelay(), 2) + 0.15 - (environment.now() - max(lastKey, tap?.lastDrop ?? 0))
+    let pauses = [environment.repeatDelay(), environment.repeatInterval()].map { $0 > 0 ? min($0, 2) : 2 }
+    return max(pauses[0], pauses[1]) + 0.15 - (environment.now() - max(lastKey, tap?.lastDrop ?? 0))
   }
 
   // MARK: The queue
