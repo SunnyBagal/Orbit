@@ -132,7 +132,7 @@ enum AgentWeekChartsAppProbe {
     }
   }
 
-  static func pages(_ hub: OrbitWorkspace, _ live: Live) throws {
+  private static func pages(_ hub: OrbitWorkspace, _ live: Live) throws {
     AgentMotionView.reduceMotion = { false }
     AgentMotionView.isSeen = { _ in false }
     let full = AgentDashboard(hub: hub)
