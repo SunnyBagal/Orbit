@@ -209,4 +209,7 @@ final class AgentRequestButtons {
     }
     for (b, name) in [(deny, "Deny"), (always, "Always allow"), (allow, "Allow"), (show, "Show the request")] { b.setAccessibilityLabel(name) }
   }
+
+  /// They were taken away. One that is still held, or that VoiceOver still knows, answers nothing more.
+  func end() { for b in [deny, always, allow] { b.run = nil } }
 }
