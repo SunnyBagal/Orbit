@@ -13,9 +13,10 @@ from pathlib import Path
 
 ORBIT = "/Applications/Orbit.app/Contents/MacOS/Orbit"
 MIN_FREE_GB = 10
+LOCKED = "the screen is locked, or that can't be seen. Orbit rests then, and the numbers would look better than they are"
 # By app name. Every one of them can store the test clips and push real ones out. The second line catches
 # names like Clipy, CopyClip, Paste and Pastebot. It can't know a manager whose name says nothing.
-MANAGERS = re.compile(r"^(Maccy|Flycut|Jumpcut|Raycast|Alfred( \d+)?|LaunchBar|Unclutter|Yippy|Copied|Copy '?Em.*)$"
+MANAGERS = re.compile(r"^(Maccy|Flycut|Jumpcut|Raycast|Alfred( \d+)?|LaunchBar|Unclutter|Yippy|Keyboard Maestro( Engine)?|BetterTouchTool|Copied|Copy '?Em.*)$"
                       r"|(?<!e)clip|paste", re.IGNORECASE)
 
 
@@ -48,6 +49,15 @@ def on_mains(run=subprocess.run):
     return power.returncode == 0 and "'AC Power'" in (power.stdout.splitlines() or [""])[0]
 
 
+def locked(run=subprocess.run):
+    """Orbit stops looking at the clipboard while the screen is locked. An unreadable answer counts as locked."""
+    try:
+        root = run(["/usr/sbin/ioreg", "-n", "Root", "-d1"], capture_output=True, text=True)
+    except OSError:
+        return True
+    return root.returncode != 0 or '"IOConsoleLocked" = No' not in root.stdout
+
+
 def free_gb(folder=None):
     return shutil.disk_usage(folder or Path.home()).free / 1000**3
 
@@ -67,6 +77,8 @@ def reasons(orbit, battery_ok=False, run=subprocess.run, free=free_gb):
             found.append("exactly one Orbit has to run, the one in Applications, and no test copy")
     if not battery_ok and not on_mains(run):
         found.append("the Mac is not on mains power. Plug it in")
+    if locked(run):
+        found.append(LOCKED)
     if free() < MIN_FREE_GB:
         found.append(f"less than {MIN_FREE_GB} GB are free on the disk")
     return found
