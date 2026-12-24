@@ -159,8 +159,10 @@ final class ClaudeConnect {
       let new = file.deletingLastPathComponent().appendingPathComponent(".settings.json.orbit-\(UUID().uuidString)")
       do {
         let mode = try change.before == nil ? 0o600 : manager.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int ?? 0o600
-        let copy = change.connects && change.before != nil ? try Self.keep(change.clean, beside: Self.file(change.folder), mode) : nil
-        guard manager.createFile(atPath: new.path, contents: change.after, attributes: [.posixPermissions: mode]) else { throw Trouble.failed }
+        let copy = change.connects && change.before != nil ? try Self.keep(change.clean, beside: Self.file(change.folder)) : nil
+        // With the telemetry secret in it, the file is for the person's own account only. Else it stays as open as it was.
+        let rights = change.connects && change.counts ? mode & 0o700 : mode
+        guard manager.createFile(atPath: new.path, contents: change.after, attributes: [.posixPermissions: rights]) else { throw Trouble.failed }
         guard try Self.read(change.folder) == change.before else { throw Trouble.changed }
         guard rename(new.path, file.path) == 0 else { throw Trouble.failed }
         if let real = Self.real(change.folder) {
@@ -179,8 +181,8 @@ final class ClaudeConnect {
     if was.isEmpty != folders.isEmpty || place != old { onChange?() }
   }
 
-  /// A copy with a name of its own. A file that is already there stays as it is, whoever made it.
-  private static func keep(_ data: Data, beside file: URL, _ mode: Int) throws -> String {
+  /// A copy with a name of its own, which only the person's account can open: it can hold keys. A file that is already there stays as it is, whoever made it.
+  private static func keep(_ data: Data, beside file: URL) throws -> String {
     for i in 1..<100 {
       let path = file.path + ".before-orbit" + (i == 1 ? "" : "-\(i)")
       let new = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
@@ -192,7 +194,6 @@ final class ClaudeConnect {
       }
       let handle = FileHandle(fileDescriptor: new, closeOnDealloc: true)
       try handle.write(contentsOf: data)
-      fchmod(new, mode_t(mode))
       return path
     }
     throw Trouble.failed

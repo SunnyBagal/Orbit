@@ -202,7 +202,7 @@ enum ClaudeConnectAppProbe {
     try connect.apply(connect.change(folder, connect: true))
     let backup = folder.appendingPathComponent("settings.json.before-orbit")
     check(names(folder) == ["settings.json", "settings.json.before-orbit"] && (try? String(contentsOf: backup, encoding: .utf8)) == #"{"a":1}"#, "the file as it was is kept beside it, and nothing else")
-    check(mode(file(folder)) == 0o640 && mode(backup) == 0o640, "both keep who may read them")
+    check(mode(file(folder)) == 0o600 && mode(backup) == 0o600, "both are the person's only")
 
     let home = ClaudeConnectAppProbe.folder(#"{"a":1}"#), linked = ClaudeConnectAppProbe.folder(nil)
     try manager.createSymbolicLink(at: file(linked), withDestinationURL: file(home))
