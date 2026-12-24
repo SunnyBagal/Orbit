@@ -51,7 +51,8 @@ actor CodexAdapter: AgentNewsAdapter {
     var isWaiting: Bool { calls.values.contains { if case .limits = $0.call { false } else { true } } }
   }
 
-  private struct Home {
+  /// A class like its rows: each message looks at it several times.
+  private final class Home {
     let folder: String
     var facts, requests: Link?
     var status = Status.notRunning
@@ -63,6 +64,7 @@ actor CodexAdapter: AgentNewsAdapter {
     var limitsFrom: (bytes: [UInt8], message: CodexMessage)? // their last announcement, as it came and as it was read
     var version: String? // as it says itself
     var path: String? // the socket it is or was connected to
+    init(_ folder: String) { self.folder = folder }
   }
 
   /// Its own steps are at the end of this file. A class, because a check looks at every row, and each look at a struct this size copies it.
@@ -107,7 +109,7 @@ actor CodexAdapter: AgentNewsAdapter {
   /// `projects` is the switch for folder names. `wake` is called for a request that came, went or reads differently, and for nothing else.
   init(_ folders: [String], projects: @escaping @Sendable () -> Bool, wake: @escaping @Sendable () -> Void,
        clock: @escaping @Sendable () -> Date = { Date() }) {
-    homes = folders.map { Home(folder: $0) }
+    homes = folders.map { Home($0) }
     (self.projects, self.wake, self.clock) = (projects, wake, clock)
   }
 
@@ -341,7 +343,7 @@ actor CodexAdapter: AgentNewsAdapter {
 
   private func take(_ i: Int, _ link: Link, _ bytes: [UInt8]) {
     // Every busy session announces the plan's limits after each step, mostly in the very same bytes: those aren't read again.
-    let known = homes[i].limitsFrom.flatMap { $0.bytes == bytes ? $0.message : nil }
+    let known = homes[i].limitsFrom?.bytes == bytes ? homes[i].limitsFrom?.message : nil
     guard let message = known ?? CodexMessage(bytes) else { return }
     if message.method == nil { return reply(i, link, message) }
     if let number = message.id { return ask(i, link, number, message, bytes) }
