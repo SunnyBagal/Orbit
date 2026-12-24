@@ -405,3 +405,7 @@ exit 0
         self.assertIn("scratchName.hasPrefix(scratchPrefix)", paste)
         self.assertIn(f"scratchName.count == scratchPrefix.count + {length}", paste)
         self.assertIn('folder.deletingLastPathComponent().lastPathComponent == "tmp"', paste)
+
+
+if __name__ == "__main__":
+    unittest.main()
