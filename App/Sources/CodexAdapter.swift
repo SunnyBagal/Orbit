@@ -846,8 +846,8 @@ private extension CodexAdapter.Row {
       guard item.status == "completed" || item.status == "failed" else { commands.remove(at: i); return }
       commands[i].ended = max(date(message.completed), commands[i].started)
       commands[i].failed = item.status == "failed"
-      let old = commands.filter { $0.ended != nil }.sorted { $0.ended! < $1.ended! }.dropLast(3).map(\.id)
-      commands.removeAll { old.contains($0.id) }
+      let done = commands.indices.filter { commands[$0].ended != nil }
+      if done.count > 3 { for i in done.sorted(by: { commands[$0].ended! < commands[$1].ended! }).dropLast(3).sorted(by: >) { commands.remove(at: i) } }
     }
   }
 
