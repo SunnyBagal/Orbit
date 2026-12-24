@@ -92,6 +92,8 @@ final class AgentLiveStore: AgentLiveSource {
   var locked: () -> Bool = { false }
   /// The row that stands for a session.
   var row: (NativeKey) -> UUID? = { _ in nil }
+  /// Sources whose requests don't show now.
+  var isHeld: (AgentSource) -> Bool = { _ in false }
   var onRequests: (() -> Void)?
 
   init(_ file: URL?) { self.file = file }
@@ -118,17 +120,21 @@ final class AgentLiveStore: AgentLiveSource {
     arrange()
   }
 
-  /// Also when rows changed: a request shows only while it has one.
-  func arrange() {
-    let now: [AgentRequest] = news.values.flatMap(\.asks).sorted { ($0.asked, $0.id.uuidString) < ($1.asked, $1.id.uuidString) }.compactMap { ask in
+  func asks(_ source: AgentSource) -> Bool { news[source]?.asks.isEmpty == false }
+
+  /// Also when rows changed: a request shows only while it has one. False when the requests are the same as before.
+  @discardableResult
+  func arrange() -> Bool {
+    let now: [AgentRequest] = news.filter { !isHeld($0.key) }.values.flatMap(\.asks).sorted { ($0.asked, $0.id.uuidString) < ($1.asked, $1.id.uuidString) }.compactMap { ask in
       guard let row = row(ask.key) else { return nil }
       return AgentRequest(id: ask.id, session: row, provider: ask.provider, project: ask.project, kind: ask.kind, tool: ask.tool,
                           body: ask.body, place: ask.place,
                           note: ask.place == nil && ask.note == nil ? nil : [ask.place, ask.note].compactMap { $0 }.joined(separator: " "), asked: ask.asked, answers: ask.answers, always: ask.always)
     }
-    guard now != requests else { return }
+    guard now != requests else { return false }
     requests = now
     onRequests?()
+    return true
   }
 
   func answer(_ id: UUID, _ answer: AgentRequest.Answer) -> Bool {

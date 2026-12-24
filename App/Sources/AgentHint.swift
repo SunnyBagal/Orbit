@@ -30,6 +30,11 @@ extension AgentRequestDesk {
     let all = hub.data.sessions.compactMap { s -> (request: AgentRequest, hint: AgentHint)? in
       guard let agent = hub.detected[s.id], agent.ended == nil, agent.state.value == .waiting, !asked.contains(s.id),
             let said = agent.said, !said.failed, let words = AgentWords(s.id, hub: hub) else { return nil }
+      // Its source hasn't answered since the screen came back. If it still asks then, it's the same hint.
+      if hub.isUnheard(agent.state.source) {
+        live.insert(s.id)
+        return nil
+      }
       let connected = hub.agents.details[s.id] != nil, permission = said.ask == .permission || said.ask == nil
       // A connected agent's request arrives by itself, a moment before or after its host's word.
       if connected, permission { return nil }
