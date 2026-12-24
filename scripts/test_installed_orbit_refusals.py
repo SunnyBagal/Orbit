@@ -50,9 +50,11 @@ set_status() {{ echo "STATUS $1 $2"; }}
             self.assertIn(f"STATUS {name} DRY_RUN", run.stdout)
             self.assertNotIn("ASKED", run.stdout)
 
-    def test_the_paste_runner_refuses_first_whoever_starts_it(self):
-        # Built from the real source. Outside the folder paste-trials.sh makes, and without its
-        # arguments, it would stop at the next check even with the refusal gone.
+    def test_the_paste_runner_refuses_first_with_and_without_the_arguments_its_script_passes(self):
+        # Built from the real source, in a folder that paste-trials.sh doesn't make: with the refusal gone it
+        # would stop at the next check, without a word. So nothing starts here either way.
+        started = re.search(r'^"\$SCRATCH/runner" (.+)$', (HERE / "paste-trials.sh").read_text(), re.M).group(1)
+        self.assertEqual(started, """--owner-run "${1:-17}" "$SCRATCH" "$LOG" "$(git -C "$HERE" rev-parse --short HEAD 2>/dev/null || printf '?')\"""")
         with tempfile.TemporaryDirectory(prefix="orbit-paste-refusal-") as folder:
             runner = Path(folder) / "runner"
             sources = [HERE / "paste-trials.swift", HERE / "paste-trial-types.swift", HERE / "paste-key-code.swift",
@@ -60,10 +62,16 @@ set_status() {{ echo "STATUS $1 $2"; }}
             build = subprocess.run(["xcrun", "swiftc", "-swift-version", "6", "-module-cache-path", Path(folder) / "modules",
                                     *sources, "-o", runner], capture_output=True, text=True)
             self.assertEqual(build.returncode, 0, build.stderr)
-            run = subprocess.run([runner, "--owner-run"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
-        self.assertEqual((run.returncode, run.stdout), (2, ""))
-        self.assertEqual(len(re.findall(r"\S.*\n", run.stderr)), 1, run.stderr)
-        self.assertIn(WHY, run.stderr)
+            for arguments in ([], ["--owner-run"], ["--owner-run", "17", folder, f"{folder}/log.md", "abc1234"]):
+                with self.subTest(arguments=len(arguments)):
+                    run = subprocess.run([runner, *arguments], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+                    self.assertEqual((run.returncode, run.stdout), (2, ""))
+                    self.assertEqual(len(re.findall(r"\S.*\n", run.stderr)), 1, run.stderr)
+                    self.assertIn(WHY, run.stderr)
+
+    def test_nothing_but_an_edit_turns_the_paste_runner_on(self):
+        source = (HERE / "paste-trials.swift").read_text()
+        self.assertEqual(re.findall(r"^.*usesTestCopy.*$", source, re.M), ["let usesTestCopy = false", "  guard usesTestCopy else {"])
 
 
 if __name__ == "__main__":
