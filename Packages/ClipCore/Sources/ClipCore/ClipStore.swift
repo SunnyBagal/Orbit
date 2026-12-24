@@ -222,10 +222,11 @@ public final class ClipStore: @unchecked Sendable {
     try ingest(snapshot, context: context, skipExistingHash: true)
   }
 
-  private func ingest(
+  func ingest(
     _ snapshot: any PasteboardSnapshot,
     context: CaptureContext,
-    skipExistingHash: Bool
+    skipExistingHash: Bool,
+    completing: ItemID? = nil
   ) throws -> IngestOutcome? {
     let types = snapshot.allTypes
     lock.withLock { _lastDropped = [] }
@@ -401,9 +402,13 @@ public final class ClipStore: @unchecked Sendable {
           lookupArgs += excl.arguments
         }
         lookupSQL += " LIMIT 1"
-        if hash != nil, let existing = try String.fetchOne(
-          db, sql: lookupSQL, arguments: lookupArgs
-        ) {
+        if let completing {
+          let isThere = try Bool.fetchOne(
+            db, sql: "SELECT EXISTS(SELECT 1 FROM item WHERE id = ?)", arguments: [completing.rawValue]) ?? false
+          guard isThere, !writePending.contains(completing.rawValue) else { return (nil, [], false) }
+        }
+        let equal = hash == nil ? nil : try String.fetchOne(db, sql: lookupSQL, arguments: lookupArgs)
+        if let existing = equal ?? completing?.rawValue {
           if skipExistingHash {
             return (nil, [], false)
           }
@@ -411,9 +416,10 @@ public final class ClipStore: @unchecked Sendable {
           let old = try Self.blobHashes(db, itemID: existing)
           let discarded = try Self.discardsUnhashedRepresentation(db, itemID: existing, replacingWith: prepared)
           try db.execute(sql: """
-            UPDATE item SET panel = ?, title = ?, lastCopiedAt = ?, numberOfCopies = numberOfCopies + 1, sourceApp = ?
+            UPDATE item SET panel = ?, title = ?, lastCopiedAt = ?, numberOfCopies = numberOfCopies + ?, sourceApp = ?,
+              contentHash = ?
             WHERE id = ?
-            """, arguments: [panel.rawValue, title, now, sourceApp, existing])
+            """, arguments: [panel.rawValue, title, now, existing == completing?.rawValue ? 0 : 1, sourceApp, hash, existing])
           try db.execute(sql: "DELETE FROM representation WHERE itemId = ?", arguments: [existing])
           try insertRepresentations(db, itemID: existing, prepared)
           try SearchIndex.write(db, itemID: existing, text: searchText)

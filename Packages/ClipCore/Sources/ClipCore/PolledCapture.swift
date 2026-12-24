@@ -26,9 +26,14 @@ public struct PolledCapture: Sendable, Equatable {
 extension ClipStore {
   /// Ingests `snapshot` with `poll`'s context, but only if it is still the pasteboard
   /// that poll saw. Returns nil, with nothing read or stored, when it isn't.
-  public func ingest(_ snapshot: any PasteboardSnapshot, polled poll: PolledCapture) throws -> IngestOutcome? {
+  /// `completing`: the clip that this same copy became when it was read half written. It gets what
+  /// was missing. Nothing is stored if that clip is gone.
+  public func ingest(
+    _ snapshot: any PasteboardSnapshot, polled poll: PolledCapture, completing clip: ItemID? = nil
+  ) throws -> IngestOutcome? {
     guard poll.matches(snapshot) else { return nil }
-    return try ingest(snapshot, context: poll.context)
+    guard let clip else { return try ingest(snapshot, context: poll.context) }
+    return try ingest(snapshot, context: poll.context, skipExistingHash: false, completing: clip)
   }
 }
 
