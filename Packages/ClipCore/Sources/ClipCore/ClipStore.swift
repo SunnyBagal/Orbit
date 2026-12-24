@@ -31,6 +31,8 @@ public final class ClipStore: @unchecked Sendable {
   private var _settings: Settings
   private let regexFilter: RegexFilter
   private var lastOwnWrite: (itemID: ItemID, changeCount: Int)?
+  /// The last copy that merged into an older clip, and what it changed there: see `takeBack`.
+  private var lastMerge: (clip: String, at: Double, previousTime: Double, previousApp: String?)?
   private var _lastDropped: [DroppedRepresentation] = []
   private var erasureCheckpointPending = false
   private var rebuildStepsSinceMaintenance = 0
@@ -396,31 +398,45 @@ public final class ClipStore: @unchecked Sendable {
     do {
       (outcome, replaced, discardedRepresentation) = try db.write { db in
         let writePending = pendingDeleteSnapshot().ids
-        var lookupSQL = "SELECT id FROM item WHERE contentHash = ?"
+        var lookupSQL = "SELECT id, lastCopiedAt, sourceApp FROM item WHERE contentHash = ?"
         var lookupArgs: StatementArguments = hash.map { [$0] } ?? []
         if let excl = Self.pendingExclusionClause(pending: writePending) {
           lookupSQL += " AND \(excl.sql)"
           lookupArgs += excl.arguments
         }
         lookupSQL += " LIMIT 1"
-        if let completing {
-          let isThere = try Bool.fetchOne(
-            db, sql: "SELECT EXISTS(SELECT 1 FROM item WHERE id = ?)", arguments: [completing.rawValue]) ?? false
-          guard isThere, !writePending.contains(completing.rawValue) else { return (nil, [], false) }
+        let equal = hash == nil ? nil : try Row.fetchOne(db, sql: lookupSQL, arguments: lookupArgs)
+        var target: String? = equal?["id"], newCopies = 1, joined: [String] = []
+        if let half = completing?.rawValue {
+          let copies = try Int.fetchOne(db, sql: "SELECT numberOfCopies FROM item WHERE id = ?", arguments: [half])
+          guard let copies, !writePending.contains(half) else { return (nil, [], false) }
+          if half == target {
+            newCopies = 0
+          } else if copies > 1 {
+            // The half equals an older clip, which isn't this copy.
+            try takeBack(db, half, at: now)
+          } else {
+            // A clip with one copy is the half itself, and that copy is this one.
+            newCopies = 0
+            if let target { joined = try Self.join(db, half, into: target) } else { target = half }
+          }
         }
-        let equal = hash == nil ? nil : try String.fetchOne(db, sql: lookupSQL, arguments: lookupArgs)
-        if let existing = equal ?? completing?.rawValue {
+        if let existing = target {
           if skipExistingHash {
             return (nil, [], false)
           }
+          if newCopies == 1, let equal {
+            let merge = (clip: existing, at: now, previousTime: equal["lastCopiedAt"] as Double, previousApp: equal["sourceApp"] as String?)
+            lock.withLock { lastMerge = merge }
+          }
           // The newest set replaces the stored one, keeping firstCopiedAt and the pin.
-          let old = try Self.blobHashes(db, itemID: existing)
+          let old = try Self.blobHashes(db, itemID: existing) + joined
           let discarded = try Self.discardsUnhashedRepresentation(db, itemID: existing, replacingWith: prepared)
           try db.execute(sql: """
             UPDATE item SET panel = ?, title = ?, lastCopiedAt = ?, numberOfCopies = numberOfCopies + ?, sourceApp = ?,
               contentHash = ?
             WHERE id = ?
-            """, arguments: [panel.rawValue, title, now, existing == completing?.rawValue ? 0 : 1, sourceApp, hash, existing])
+            """, arguments: [panel.rawValue, title, now, newCopies, sourceApp, hash, existing])
           try db.execute(sql: "DELETE FROM representation WHERE itemId = ?", arguments: [existing])
           try insertRepresentations(db, itemID: existing, prepared)
           try SearchIndex.write(db, itemID: existing, text: searchText)
@@ -447,6 +463,15 @@ public final class ClipStore: @unchecked Sendable {
     }
     checkpointAfterRemoval(required: discardedRepresentation)
     return outcome
+  }
+
+  /// `clip` got a copy that turned out to be the first half of another one. It gives that copy back,
+  /// and its time and app too, unless it was copied again since.
+  private func takeBack(_ db: GRDB.Database, _ clip: String, at time: Double) throws {
+    try db.execute(sql: "UPDATE item SET numberOfCopies = numberOfCopies - 1 WHERE id = ?", arguments: [clip])
+    guard let merge = lock.withLock({ lastMerge }), merge.clip == clip, merge.at == time else { return }
+    try db.execute(sql: "UPDATE item SET lastCopiedAt = ?, sourceApp = ? WHERE id = ? AND lastCopiedAt = ?",
+                   arguments: [merge.previousTime, merge.previousApp, clip, time])
   }
 
   private struct PreparedRepresentation {
@@ -1395,8 +1420,8 @@ public final class ClipStore: @unchecked Sendable {
       """, arguments: [id, id]).filter { !staged.contains($0) }
   }
 
-  /// `twin` was copied after `id` and has the same content. `id` stays, with its place in lists that
-  /// only know IDs; it takes the later time, the copies, and the pin if it has none itself.
+  /// `twin` was copied after `id` and has the same content, or the first half of it. `id` stays, with its
+  /// place in lists that only know IDs; it takes the later time, the copies, and the pin if it has none itself.
   /// Returns the blobs that `twin` may have been the last to need.
   private static func join(_ db: GRDB.Database, _ twin: String, into id: String) throws -> [String] {
     let blobs = try blobHashes(db, itemID: twin)

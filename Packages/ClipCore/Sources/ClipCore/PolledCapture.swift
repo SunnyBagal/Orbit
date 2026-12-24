@@ -27,7 +27,9 @@ extension ClipStore {
   /// Ingests `snapshot` with `poll`'s context, but only if it is still the pasteboard
   /// that poll saw. Returns nil, with nothing read or stored, when it isn't.
   /// `completing`: the clip that this same copy became when it was read half written. It gets what
-  /// was missing. Nothing is stored if that clip is gone.
+  /// was missing. If the whole copy equals an older clip, the half joins that one: `.merged` then names
+  /// the older clip. An older clip that only equals the half stays as it was, and the whole copy gets a
+  /// clip of its own. Nothing is stored if the clip is gone.
   public func ingest(
     _ snapshot: any PasteboardSnapshot, polled poll: PolledCapture, completing clip: ItemID? = nil
   ) throws -> IngestOutcome? {
