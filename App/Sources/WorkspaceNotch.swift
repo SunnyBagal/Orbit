@@ -29,6 +29,7 @@ final class WorkspaceNotch {
   var close: (() -> Void)?
   var settings: (() -> Void)?
   var paste: ((ItemID) -> Void)?
+  var deliver: ((ItemID, NSEvent.ModifierFlags) -> Void)?
   var railFrame: NSRect? { railTarget }
 
   enum Destination: Equatable {
@@ -285,6 +286,7 @@ final class WorkspaceNotch {
     case .tool(.shelves), .tool(.queue):
       let page = NotchShelfPage(store: store, queue: destination == .tool(.queue))
       page.paste = { [weak self] in self?.paste?($0) }
+      page.deliver = { [weak self] in self?.deliver?($0, $1) }
       page.drops = drops
       page.leave = { [weak self] in self?.close?() }
       page.releaseKeyboard = { [weak self] in self?.releaseKeyboard() }
@@ -324,6 +326,10 @@ final class WorkspaceNotch {
 
   func showDestination(_ page: Destination, in source: NotchGeometry, store: ClipStore) -> NotchGeometry {
     editing = false
+    // A click on a shelf or clip took the keyboard for that page only.
+    let shelf = Destination.tool(.shelves)
+    endKeyboardMode()
+    if destination == shelf || page == shelf { releaseKeyboard() }
     destination = page
     if case .tool(let tool) = page { active = tool } else { active = nil }
     self.store = store
@@ -345,12 +351,13 @@ final class WorkspaceNotch {
     shell.open(in: g, hasNotch: notch, animated: animated)
     surface.reveal(in: g, hasNotch: notch, animated: animated, from: before)
     let dashboard = next as? AgentDashboard
-    // In the queue only a click on a clip takes the keyboard, so ⌘V still reaches the app after its buttons.
+    // In the queue and on a shelf only a click on a clip or shelf takes the keyboard, so ⌘V still reaches the app after its buttons.
     surface.becomesKeyOnlyIfNeeded = dashboard == nil
-    if dashboard != nil || page == .tool(.queue) {
+    if dashboard != nil || page == .tool(.queue) || page == shelf {
       surface.acceptsKeyboard = true
       surface.initialFirstResponder = dashboard?.firstRow
       surface.keyInterceptor = { [weak self] event in
+        if let self, destination == shelf { return (self.page as? NotchShelfPage)?.handleShelfKey(event) ?? false }
         guard event.keyCode == 53, event.modifierFlags.isDisjoint(with: [.command, .option, .control]) else { return false }
         self?.close?()
         return true
@@ -387,6 +394,25 @@ final class WorkspaceNotch {
     resized?(g)
   }
 
+  /// The shortcut was pressed with a shelf open. False when that page has the keyboard this way
+  /// already, or another page is open. The page then stays until Escape, a paste or a click elsewhere.
+  func takeKeyboard() -> Bool {
+    guard !hasKeyboardMode, destination == .tool(.shelves), let surface, let page = page as? NotchShelfPage else { return false }
+    hasKeyboardMode = true
+    surface.makeKeyAndOrderFront(nil)
+    page.takeKeyboard()
+    surface.onResignKey = { [weak self] in
+      // The collection's menu is open: not a click elsewhere.
+      if RunLoop.current.currentMode != .eventTracking { self?.close?() }
+    }
+    return true
+  }
+  private(set) var hasKeyboardMode = false
+  private func endKeyboardMode() {
+    hasKeyboardMode = false
+    surface?.onResignKey = nil
+  }
+
   /// Gives the keyboard back to the app in front. The page stays open.
   private func releaseKeyboard() {
     guard let surface, surface.isKeyWindow else { return }
@@ -411,6 +437,7 @@ final class WorkspaceNotch {
   /// `keepingRail`: another destination is about to take over, so the shape stays up to become it.
   func hide(keepingRail: Bool = false) {
     editing = false
+    endKeyboardMode()
     destination = .clipboard
     clock.stop()
     page?.removeFromSuperview()
