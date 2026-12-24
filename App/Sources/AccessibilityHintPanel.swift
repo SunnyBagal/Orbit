@@ -11,18 +11,34 @@ import ClipCore
 @MainActor
 final class AccessibilityHintController {
   private var panel: NonActivatingHintPanel?
-  private var hideTimer: Timer?
+  private(set) var hideTimer: Timer?
   private var generation: UInt64 = 0
+  private let defaults: UserDefaults
   private let openSettings: (URL) -> Void
 
-  init(openSettings: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
+  /// How often the paste hint was shown, up to `longHints`.
+  static let countKey = "OrbitPasteHintsShown"
+  /// The first few times the paste hint is news, with a button to press.
+  static let longHints = 3
+  static let longDuration: TimeInterval = 5
+
+  init(defaults: UserDefaults = .standard, openSettings: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
+    self.defaults = defaults
     self.openSettings = openSettings
   }
 
   func show(message: String = AccessibilityPasteHint.message, in geometry: NotchGeometry) {
-    let spoken = message == AccessibilityPasteHint.message ? AccessibilityPasteHint.messageAccessibilityLabel : message
-    present(title: message, accessibilityLabel: spoken,
-            footer: settingsFooter(), duration: AccessibilityPasteHint.displayDuration, in: geometry)
+    let isPasteHint = message == AccessibilityPasteHint.message
+    let spoken = isPasteHint ? AccessibilityPasteHint.messageAccessibilityLabel : message
+    present(title: message, accessibilityLabel: spoken, footer: settingsFooter(),
+            duration: isPasteHint ? pasteHintDuration() : AccessibilityPasteHint.displayDuration, in: geometry)
+  }
+
+  private func pasteHintDuration() -> TimeInterval {
+    let shown = defaults.integer(forKey: Self.countKey)
+    guard shown < Self.longHints else { return AccessibilityPasteHint.displayDuration }
+    defaults.set(shown + 1, forKey: Self.countKey)
+    return Self.longDuration
   }
 
   /// A message with its explanation under it, and nothing to click.
