@@ -169,7 +169,8 @@ final class Session {
   /// Whether the hotkey may go out: a scratch window in front, or the copy's own open panel, would take it if Orbit didn't.
   func hotkeyMayGo() -> Bool {
     let copy = orbit.processIdentifier
-    return targets.all.contains { targets.takesKeys($0, or: copy) } || (panelFrames() != nil && targets.desktop.keyTaker() == copy)
+    return targets.all.contains { targets.takesKeys($0, or: copy) }
+      || (panelFrames() != nil && targets.keyTaker() == copy && panelFrames() != nil)
   }
 
   /// The only press of the hotkey. The first one that should open the panels and doesn't ends the whole run.

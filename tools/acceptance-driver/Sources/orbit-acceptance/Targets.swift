@@ -82,12 +82,19 @@ struct Desktop {
   var focused: (_ app: AXUIElement) -> AXUIElement? = { axAttribute($0, kAXFocusedUIElementAttribute) }
   /// The process that has the keyboard focus, whichever app counts as active: a panel over the front app, such as Spotlight,
   /// takes the keys without being it. "Useful for finding the focused accessibility object regardless of which application
-  /// is currently active" (AXUIElement.h, `AXUIElementCreateSystemWide`). nil when macOS doesn't say.
+  /// is currently active" (AXUIElement.h, `AXUIElementCreateSystemWide`). nil when macOS doesn't say within `keyTakerLimit`.
+  /// A limit set on the system-wide object holds for every question of this process, so it is taken back (0: the default) at once.
   var keyTaker: () -> pid_t? = {
-    guard let focused: AXUIElement = axAttribute(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute) else { return nil }
+    let mac = AXUIElementCreateSystemWide()
+    AXUIElementSetMessagingTimeout(mac, Float(keyTakerLimit))
+    defer { AXUIElementSetMessagingTimeout(mac, 0) }
+    guard let focused: AXUIElement = axAttribute(mac, kAXFocusedUIElementAttribute) else { return nil }
     var pid: pid_t = 0
     return AXUIElementGetPid(focused, &pid) == .success ? pid : nil
   }
+  /// How long that question may take, in seconds. An app that is slower can't be told from one that changed meanwhile.
+  static let keyTakerLimit = 0.3
+  var clock: () -> Double = { ProcessInfo.processInfo.systemUptime }
   /// Gives the other apps time.
   var pause: (TimeInterval) -> Void = { runLoopPause($0) }
   var run: (ScratchScript, Target) throws -> NSAppleEventDescriptor = { try Outbox.run($0, in: $1) }
@@ -239,11 +246,19 @@ final class Targets {
       && desktop.windows(window.pid).first(where: { $0.layer == 0 })?.number == window.quartzID
   }
 
+  /// The process that takes the keys, or nil when macOS names none in time. An answer that comes late counts as none.
+  func keyTaker() -> pid_t? {
+    let asked = desktop.clock()
+    let taker = desktop.keyTaker()
+    return desktop.clock() - asked <= Desktop.keyTakerLimit ? taker : nil
+  }
+
   /// The scratch window is in front, and a key sent through the system would reach it, or the panel of Orbit (`copy`) over it.
-  /// Any other app that takes the keys, or none that macOS can name, is a no.
+  /// Any other app that takes the keys, or none that macOS names in time, is a no. The front window is asked again after that
+  /// answer, because another app can come forward while macOS is still answering.
   func takesKeys(_ window: ScratchWindow, or copy: pid_t) -> Bool {
-    guard isFront(window), let taker = desktop.keyTaker() else { return false }
-    return taker == window.pid || taker == copy
+    guard isFront(window), let taker = keyTaker(), taker == window.pid || taker == copy else { return false }
+    return isFront(window)
   }
 
   /// Characters (TextEdit, Safari) or bytes (Terminal) in the scratch input. A size, never text.
