@@ -312,10 +312,12 @@ final class CaptureService {
   /// A copy that is to be saved isn't yet.
   var isSaving: Bool { gate.capturesInFlight > 0 && !unsaved.isEmpty }
 
-  /// Takes a copy that the poll hasn't seen. The change count, or `nil` while a copy is being saved.
+  /// Takes a copy that the poll hasn't seen, and what was added since to one that it has: a mark as
+  /// secret can come late, and after a write by Orbit nobody could see it any more.
+  /// The change count, or `nil` while a copy is being saved.
   func look() -> Int? {
     let count = pasteboard.changeCount
-    if count != lastChangeCount, count != ownChangeCount { captureNow() }
+    if count == lastChangeCount { lookAgain() } else if count != ownChangeCount { captureNow() }
     return isSaving ? nil : count
   }
 
@@ -563,7 +565,7 @@ final class CaptureService {
   /// Reads the newest copy once more if its app has added to it since. Costs one look at the list of
   /// types per copy, at a poll that runs anyway.
   private func lookAgain() {
-    guard let copy = read.newest, copy.polled.changeCount == lastChangeCount else { return }
+    guard scheduler.isStarted, let copy = read.newest, copy.polled.changeCount == lastChangeCount else { return }
     let isLast = ContinuousClock.now - copy.read > .milliseconds(100)
     let types = LivePasteboardSnapshot(pasteboard).allTypes, settings = store.settings
     // Without a clip its types may have been there and their data not.
