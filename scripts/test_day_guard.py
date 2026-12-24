@@ -16,12 +16,14 @@ QUIET = ["/sbin/launchd", "/System/Library/CoreServices/Finder.app/Contents/MacO
          "/System/Applications/Clips.app/Contents/MacOS/Clips", "/Applications/Eclipse.app/Contents/MacOS/eclipse"]
 
 
-def mac(paths, power="Now drawing from 'AC Power'", status=0):
+def mac(paths, power="Now drawing from 'AC Power'", status=0, lock='"IOConsoleLocked" = No'):
     def run(command, **_options):
         if command[0] == "/bin/ps":
             return subprocess.CompletedProcess(command, status, "\n".join(paths) + "\n", "")
         if command == ["/usr/bin/pmset", "-g", "batt"]:
             return subprocess.CompletedProcess(command, 0, power + "\n", "")
+        if command[0] == "/usr/sbin/ioreg":
+            return subprocess.CompletedProcess(command, 0, lock + "\n", "")
         raise AssertionError(command)
     return run
 
