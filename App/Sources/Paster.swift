@@ -199,6 +199,8 @@ enum Paster {
                 case .data(let original) = entries[fromType] else {
             throw PlanError.invalidRepresentation
           }
+          // A picture too large to convert goes out only as it came.
+          guard PictureLimit.allows(original) else { continue }
           deferred[type] = (original, true)
         }
       }

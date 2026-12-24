@@ -94,6 +94,7 @@ final class QuickLookOverlay: NSView {
           autoreleasepool {
             guard let data = try? store.exportableImage(for: id)?.data,
                   let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+                  PictureLimit.allows(source),
                   let picture = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                     kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
                     kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: 1_600
