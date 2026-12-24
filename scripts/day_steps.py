@@ -268,6 +268,32 @@ def count_aside(results, step, build):
 # --- opening and closing Orbit
 
 @contextmanager
+def undisturbed():
+    """A second Control-C doesn't cut the cleanup short. It takes at most half a minute."""
+    kinds = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    before = [signal.signal(kind, signal.SIG_IGN) for kind in kinds]
+    try:
+        yield
+    finally:
+        for kind, handler in zip(kinds, before):
+            signal.signal(kind, handler)
+
+
+def refuse_real_history(command, store):
+    """The last look before Orbit opens. Without exactly these words it would open your real history."""
+    words = [str(word) for word in command]
+    if store and (words.count("-OrbitBenchHooks") != 1 or words[words.index("-OrbitBenchHooks") + 1] != "YES"
+                  or words[-2:] != ["-OrbitStoreDirectory", str(store)]):
+        raise Refused("this would have opened your real history, not the made-up one")
+
+
+def find_ours(running, store):
+    # Ours is the one on the store made a moment ago. An ordinary launch has no such mark, so then it must be alone.
+    matching = [item for item in running.items() if (item[1].endswith(f" {store}") if store else " -Orbit" not in item[1])]
+    return matching[0] if len(matching) == 1 and (store or len(running) == 1) else None
+
+
+@contextmanager
 def opened(mac, store=None, offscreen=False):
     """Open the installed Orbit, on `store` or the ordinary way, and close exactly that one at the end."""
     if mac.orbits():
@@ -276,18 +302,18 @@ def opened(mac, store=None, offscreen=False):
     if store:
         command += ["--args", "-OrbitBenchHooks", "YES", *(["-OrbitBenchOffscreen", "YES"] if offscreen else []),
                     "-OrbitStoreDirectory", store]
-    code, _ = mac.output(*command)
-    if code:
-        raise Stopped("Orbit could not be opened")
-    ours = None
+    refuse_real_history(command, store)
+    ours, may_come = None, True
     try:
+        code, _ = mac.output(*command)
+        if code:
+            may_come = False
+            raise Stopped("Orbit could not be opened")
         for _ in range(50):
             running = mac.orbits()
-            # Ours is the one on the store made a moment ago. An ordinary launch has no such mark, so then it must be alone.
-            matching = [item for item in running.items() if (item[1].endswith(f" {store}") if store else " -Orbit" not in item[1])]
-            if len(matching) == 1 and (store or len(running) == 1):
-                ours = matching[0]
+            ours = find_ours(running, store)
             if len(running) > bool(ours):
+                may_come = False
                 raise Stopped("another Orbit was opened meanwhile; quit it yourself")
             if ours:
                 break
@@ -298,8 +324,15 @@ def opened(mac, store=None, offscreen=False):
         if mac.orbits() != dict([ours]):
             raise Stopped("Orbit quit by itself, or a second one was opened, during the measurement")
     finally:
-        if ours:
-            close(mac, *ours)
+        with undisturbed():
+            # Stopped in the first moments: ours may still be coming up.
+            for _ in range(50):
+                ours = ours or find_ours(mac.orbits(), store)
+                if ours or not may_come:
+                    break
+                mac.sleep(0.2)
+            if ours:
+                close(mac, *ours)
 
 
 def close(mac, pid, identity):
