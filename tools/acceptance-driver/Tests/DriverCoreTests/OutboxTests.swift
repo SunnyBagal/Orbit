@@ -46,6 +46,8 @@ final class Bench {
   var settings: [String: Any]? = ["ignoreAllAppsExceptListed": true, "ignoredApps": [TestCopy.clipSource], "historyLimit": 5_000]
   /// What the copy saved as its hotkey, as KeyboardShortcuts writes it; nil: nothing.
   var hotkey: Any?
+  /// Whose window is under each point.
+  var windowOwner: (CGPoint) -> pid_t? = { _ in TestCopyFactsTests.copy }
   /// Runs during every proof, for something that happens while the driver is looking.
   var duringProof: () -> Void = {}
   var proofs = 0
@@ -71,7 +73,8 @@ final class Bench {
     return TestCopy.System(bundle: { [unowned self] in proofs += 1; duringProof(); return $0 == pid ? (TestCopy.bundleID, place.app) : (bundles[$0], nil) },
                            executable: { [unowned self] in $0 == pid ? place.executable : others[$0] },
                            openFiles: { [unowned self] in $0 == pid ? files.map { TestCopy.OpenFile(path: $0, links: 1) } : nil },
-                           runs: { [unowned self] in running.contains($0) }, processes: { [unowned self] in (copyRuns ? [pid] : []) + others.keys })
+                           runs: { [unowned self] in running.contains($0) }, processes: { [unowned self] in (copyRuns ? [pid] : []) + others.keys },
+                           windowOwner: { [unowned self] in windowOwner($0) })
   }
 
   /// What must stop everything: each makes the target unproven, and is undone again.
