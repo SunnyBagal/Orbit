@@ -1134,7 +1134,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
   func awaitQueueTarget(_ target: NSRunningApplication, first: String, mode: WriteMode, store: ClipStore,
                         frontmost: () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }) async {
-    if await returned(to: target, frontmost: frontmost, while: { OrbitWorkspace.shared.data.queue.first == first }) {
+    if await returned(to: target, frontmost: frontmost, while: { OrbitWorkspace.shared.data.queue.first == store.current(ItemID(first)).rawValue }) {
       deliver(first, mode: mode, store: store, destination: Paster.Destination(pid: target.processIdentifier))
     } else {
       queueReturnFailed()
@@ -1176,7 +1176,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       self.delivering = false
       if outcome.result == .pasted { hub.pasteMode?.otherPaste() }
       if paste ? outcome.result == .pasted : outcome.didWrite {
-        hub.update { $0.advance(first, delivered: true) }
+        hub.update { $0.advance(store.current(ItemID(first)).rawValue, delivered: true) }
         if let notice = outcome.notice, let geometry = self.screenUnderPointer.map({ NotchGeometry(screen: $0) }) {
           self.accessibilityHint.show(notice, in: geometry) // some of its files were missing
         }
