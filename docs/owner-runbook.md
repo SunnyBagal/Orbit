@@ -53,10 +53,13 @@ scripts/test-day.sh step 4 --owner-run    # one step; without --owner-run nothin
 scripts/test-day.sh table                 # the results so far against bench/budgets.json
 ```
 
-- **It refuses** while a clipboard manager or any Orbit runs, on battery, with less than 10 GB free, and when the installed Orbit isn't the one step 1 installed. It finds clipboard managers by their app's name, so it can miss one with an unusual name. The scripts of Steps 3C and 3E to 3H refuse for the same reasons, but expect the Orbit they measure to be open (3G: none).
-- **Control-C** stops a step. It closes the Orbit it opened; if that fails, it says so. Finished rounds stay, and the same command goes on with the next one.
+- **The order.** Step 1 first: it builds and installs the Orbit that everything else measures. Then the test copy for the acceptance driver (Step 1 below), made from that installed app, so nothing is moved in between. Then steps 2 to 9. The table's second line says whether the test copy is the same build as step 1; if not, its results, `B08`'s pastes included, don't count for this build.
+- **It refuses** while a clipboard manager or any Orbit runs, on battery, while the screen is locked, with less than 10 GB free, and when the installed Orbit isn't the one step 1 installed. It finds clipboard managers by their app's name, so it can miss one with an unusual name. The scripts of Steps 3C and 3E to 3H refuse for the same reasons, but expect the Orbit they measure to be open (3G: none).
+- **The clipboard.** Each step empties it of its own last made-up clip, also after Control-C. Something copied since stays. It compares macOS's count of clipboard changes and never reads what was copied.
+- **What spoils a round:** a screen locked meanwhile, a clipboard manager that came up, another Orbit in `/Applications`, or an Orbit that didn't have its made-up store open.
+- **Control-C** stops a step. It closes the Orbit it opened, also one that was still starting; if that fails, it says so. Finished rounds stay, and the same command goes on with the next one.
 - **It keeps numbers only**, in `~/Projects/orbit-work/builds/test-day-results/`. `--again` measures a finished step once more; the old rounds are set aside and the table says how many.
-- **Step 5** opens your own Orbit with your history five times, because this check measures it as you use it. It only measures, and ends it without the ordinary quit, so "Clear all history when quitting" doesn't run.
+- **Step 5** opens your own Orbit with your history five times, because this check measures it as you use it. An ordinary launch saves what is on the clipboard, so this step refuses while a test clip may be there. It also refuses while saving copies is paused. It ends Orbit without the ordinary quit, so "Clear all history when quitting" doesn't run.
 - `can't judge` in the table always comes with the reason. A pass there is not yet a tick in `features.json`.
 
 The four checks by hand are in [`hand-checks.md`](hand-checks.md). The single scripts below still work on their own.
@@ -249,7 +252,7 @@ Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, `scripts/day_steps.py`.
 - **Don't start it by hand yet.** As it is on `main`, it quits a running Orbit and deletes the one in `/Applications` without asking. The owner has the change that makes it ask and refuse instead (decision 1). `scripts/test-day.sh step 1 --owner-run` refuses until that change is in the file.
 - **It never says "pass".** Full mode doesn't compare its numbers with `bench/budgets.json` and always exits `1`. `scripts/test-day.sh table` does the comparison: `B01` passes when the median of five launches is at most 28 MiB and none is over 30.8.
 - **It goes first.** It installs its own build. Step 1 checks by code hash that this very build is the installed one and records its commit; all other steps then measure that app and refuse any other. So there is one build, and your own Orbit is moved out of `/Applications` once.
-- Use a fresh checkout of the final commit, with `Config/Signing.local.xcconfig` in place. With other changes in the source folder the build can't be named, and step 1 refuses.
+- Use a fresh checkout of the final commit, with `Config/Signing.local.xcconfig` in place. With other changes in the source folder the build can't be named, and step 1 refuses. The one exception is `Packages/ClipCore/Package.resolved`, which every build rewrites: it may differ as long as every package version in it stays.
 
 ### 3C. Panel churn and leaks (B02 and B12)
 
