@@ -1,5 +1,18 @@
 import Foundation
 
+/// The run's own folder for temporary files, new and with a random name. Only it is ever deleted.
+public struct ScratchFolder: Sendable {
+  public let path: String
+
+  public init?(in parent: String = NSTemporaryDirectory()) {
+    var template = Array((parent as NSString).appendingPathComponent("orbit-acceptance.XXXXXXXX").utf8CString)
+    guard let made = mkdtemp(&template).map({ String(cString: $0) }), let path = ScratchFile.canonical(made) else { return nil }
+    self.path = path
+  }
+
+  public func remove() { try? FileManager.default.removeItem(atPath: path) }
+}
+
 /// Tells the driver's own scratch file from any other, by its real path on disk.
 public enum ScratchFile {
   /// The file behind a window's address (`file:///…`); nil for anything not on this Mac.
