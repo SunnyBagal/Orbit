@@ -128,6 +128,13 @@ class LeftOverTests(unittest.TestCase):
             self.assertEqual((code, "It is empty now" in said), (130 if stopped else 0, True))
             self.assertGreater(self.look(), self.held)
 
+    def test_a_clipboard_that_never_answers_is_said(self):
+        def never():
+            raise subprocess.TimeoutExpired("osascript", 20)
+        with patch.object(own_clip, "look", never), contextlib.redirect_stderr(io.StringIO()) as err:
+            hand_check.empty_own_clip(self.note)
+        self.assertIn("Copy any word", err.getvalue())
+
     def test_something_copied_since_stays(self):
         def private(write):
             write("made up")

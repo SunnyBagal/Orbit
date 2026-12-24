@@ -27,8 +27,12 @@ function run(a) {
 }"""
 
 
+PATIENCE = 20  # seconds. If macOS ever shows a question first, a step says so instead of hanging
+
+
 def ask(*arguments, run=subprocess.run):
-    done = run(["/usr/bin/osascript", "-l", "JavaScript", "-e", CLIPBOARD, *arguments], capture_output=True, text=True)
+    done = run(["/usr/bin/osascript", "-l", "JavaScript", "-e", CLIPBOARD, *arguments], capture_output=True, text=True,
+               timeout=PATIENCE)
     if done.returncode:
         raise ValueError("the clipboard can't be looked at")
     return done.stdout.strip()

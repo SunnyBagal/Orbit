@@ -90,7 +90,7 @@ def empty_own_clip(note):
         held = own_clip.look()["count"]
         if held == own_clip.noted(note) and own_clip.empty(held):
             print("The clipboard held the last made-up text. It is empty now.")
-    except (OSError, ValueError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         print("The clipboard could not be checked. Copy any word before you open your own Orbit.", file=sys.stderr)
 
 
@@ -134,7 +134,7 @@ def main(arguments=None):
     except KeyboardInterrupt:
         print("Stopped by you. There is no result.", file=sys.stderr)
         return 130
-    except (Refused, OSError, ValueError, sqlite3.Error) as problem:
+    except (Refused, OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as problem:
         reason = problem if isinstance(problem, Refused) else "the test copy's store could not be counted"
         print(f"Refused: {reason}.", file=sys.stderr)
         return 2
