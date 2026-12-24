@@ -4,6 +4,7 @@ It never reads what was copied. macOS counts every change of the clipboard, and 
 of its own last change. The clipboard is emptied only while that number stands: any copy made since raises it."""
 
 import json
+import os
 import re
 import subprocess
 
@@ -49,8 +50,10 @@ def empty(count, board="", run=subprocess.run):
 
 
 def note(run=subprocess.run):
-    """The file for the number. It carries the clipboard server's start, because a new login counts from 0 again."""
-    listed = run(["/usr/bin/env", "LC_ALL=C", "/bin/ps", "-axww", "-o", "pid=,lstart=,comm="], capture_output=True, text=True)
+    """The file for the number. It carries the clipboard server's start, because a new login counts from 0 again.
+    Only this user's server, in UTC: neither a second user nor another time zone may change the name."""
+    listed = run(["/usr/bin/env", "LC_ALL=C", "TZ=UTC", "/bin/ps", "-xww", "-U", str(os.getuid()), "-o", "pid=,lstart=,comm="],
+                 capture_output=True, text=True)
     servers = [line.split() for line in listed.stdout.splitlines() if line.endswith(" /usr/libexec/pboard")]
     if listed.returncode or not servers:
         raise ValueError("the clipboard server can't be found")
