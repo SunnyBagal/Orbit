@@ -24,7 +24,7 @@ PATCHED_GATE = "case x in\n --owner-run) ;;\n"
 B11 = {"cpu_percent": 0.1, "wakeups_per_sec": 0.4, "idlew_delta": 240, "hid_valid": True, "full_duration": True}
 REPORTS = {
     "churn-leaks.sh": {"B02": {"after_use_footprint_mib": 25.0}, "B12": {"leak_count": 0, "total_leaked_bytes": 0}},
-    "burst-footprint.sh": {"sampling_valid": True, "peak_mib": 90.0, "baseline_mib": 21.0},
+    "burst-footprint.sh": {"sampling_valid": True, "peak_mib": 90.0, "baseline_mib": 21.0, "workload": {"copies": 20}},
     "copy-latency.sh": {"B09": {"status": "within", "planned_trials": 20, "all": {"misses": 0, "max_ms": 640.0}},
                         "trials": ["never kept"]},
     "cpu-wakeups.sh": {"B11": {"pointer_moving": B11, "pointer_still": B11}},
@@ -62,9 +62,12 @@ class FakeMac:
         self.found, self.installed, self.hash, self.built = [], True, HASH, HASH
         self.reports, self.codes = json.loads(json.dumps(REPORTS)), {}
         self.agents, self.changes, self.head = (1, ""), "", COMMIT
-        self.on_script = lambda name, options: None
+        self.on_script, self.watch = lambda name, options: None, None
         self.stubborn = self.dead_recorder = False
         self.terminal, self.store_rows, self.awake = True, LARGE, []
+        self.locked_at, self.paused, self.stored = [], (1, ""), 20
+        self.count, self.by_orbit, self.test_clip, self.emptied = 7, False, False, []
+        self.uuids, self.has_copy, self.blind = ["AAAA", "AAAA"], False, False
 
     def reasons(self, orbit):
         self.did.append(f"look {orbit}")
@@ -86,15 +89,44 @@ class FakeMac:
                 return 1, ""
             return 0, f"Identifier=x\nAuthority=SECRET NAME\nCDHash={app_hash}\n"
         if tool == "defaults":
-            return self.agents
+            return self.paused if command[-1] == "OrbitCapturePaused" else self.agents
+        if tool == "git" and "show" in command:
+            return 0, json.dumps({"pins": [{"identity": "grdb.swift", "state": "1"}]})
         if tool == "git":
             return 0, self.changes if "status" in command else self.head[:7] if "--short" in command else self.head
+        if "dwarfdump" in command:
+            name = self.uuids["Test Copy" in command[-1]]
+            return 0, f"UUID: {name * 9} (arm64) x\n" if name else ""
         if tool == "xcrun":
             return 0, ""
         raise AssertionError(command)
 
-    def call(self, *command):
+    def glance(self):
+        pass
+
+    def history_open(self, pid, store=None):
+        words = self.running[pid]
+        return not self.blind and " -OrbitBenchHooks YES " in words and words.endswith(f" {store}" if store else "")
+
+    def copied_since(self, store, moment):
+        return self.stored
+
+    def clip_note(self):
+        return Path.home() / "Projects/orbit-work/builds/own-clip-1"
+
+    def clip(self):
+        return {"count": self.count, "by_orbit": self.by_orbit, "test_clip": self.test_clip}
+
+    def empty_clip(self, count):
+        if count != self.count:
+            return False
+        self.emptied.append(count)
+        self.count, self.by_orbit, self.test_clip = count + 1, False, False
+        return True
+
+    def call(self, *command, watch=None):
         name, options = Path(command[0]).name, [str(part) for part in command[1:]]
+        self.watch = watch
         self.did.append(name)
         self.last_options = options
         self.on_script(name, options)
@@ -118,7 +150,7 @@ class FakeMac:
         return self.store_rows
 
     def exists(self, path):
-        return self.installed
+        return self.has_copy if "Test Copy" in str(path) else self.installed
 
     def keep_awake(self):
         self.awake.append(Recorder())
@@ -464,6 +496,9 @@ class MemoryTests(DayCase):
         (self.root / "bench/results/raw").mkdir(parents=True)
         for name in ("bench/budgets.json", "features.json"):
             (self.root / name).write_text((HERE.parent / name).read_text())
+        (self.root / "Packages/ClipCore").mkdir(parents=True)
+        (self.root / day_steps.PINS).write_text(json.dumps({"pins": [{"identity": "grdb.swift", "state": "1"},
+                                                                    {"identity": "keyboardshortcuts", "state": "3"}]}))
         self.gate = self.root / "mem-gate.sh"
         self.gate.write_text(PATCHED_GATE)
         self.enterContext(patch.object(day_steps, "ROOT", self.root))
@@ -478,9 +513,16 @@ class MemoryTests(DayCase):
                 (self.builds / f"mem-gate-build.{number}{len(self.mac.did)}").mkdir()
             self.mac.installed = True
         for number in range(1, min(self.runs, int(options[4])) + 1):
-            path = self.root / f"bench/results/raw/{COMMIT[:7]}-full-run{number}.json"
+            self.mac.running = {"60": f"Thu {number} {day_guard.ORBIT} -OrbitBenchHooks YES -OrbitStoreDirectory /s/{number}"}
+            if self.mac.watch:
+                self.mac.watch()
+            self.mac.running = {}
+            self.mac.clock += 900
+            dirty = "-dirty" if self.mac.changes.strip() and not self.mac.changes.startswith("??") else ""
+            path = self.root / f"bench/results/raw/{COMMIT[:7]}{dirty}-full-run{number}.json"
             path.write_text(json.dumps({"idle_footprint_mb": 20.0 + number, "after_use_footprint_mb": 24.0,
                                         "peak_footprint_mb": 30.0, "cpu_percent_pointer_still": 0.1}))
+            os.utime(path, (self.mac.clock, self.mac.clock))
 
     def test_it_records_the_build_mem_gate_installed_and_its_five_launches(self):
         self.assertEqual(self.start("memory"), 0, self.err.getvalue())
