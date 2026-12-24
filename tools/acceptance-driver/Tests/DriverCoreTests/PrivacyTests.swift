@@ -11,11 +11,20 @@ struct PrivacyTests {
     .deletingLastPathComponent()  // Tests
     .deletingLastPathComponent()  // acceptance-driver
 
+  /// Every source file of a target, those in subfolders too (`More/File.swift`). A file that isn't Swift is an error:
+  /// no test here could read it.
   static func sources(_ target: String) throws -> [(name: String, text: String)] {
+    struct NotSwift: Error { let name: String }
     let directory = package.appendingPathComponent("Sources/\(target)")
-    return try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-      .filter { $0.pathExtension == "swift" }
-      .map { ($0.lastPathComponent, try String(contentsOf: $0, encoding: .utf8)) }
+    var found: [(name: String, text: String)] = []
+    for name in try FileManager.default.subpathsOfDirectory(atPath: directory.path).sorted() {
+      let file = directory.appendingPathComponent(name)
+      let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+      if attributes[.type] as? FileAttributeType == .typeDirectory || file.lastPathComponent == ".DS_Store" { continue }
+      guard name.hasSuffix(".swift"), attributes[.type] as? FileAttributeType == .typeRegular else { throw NotSwift(name: name) }
+      found.append((name, try String(contentsOf: file, encoding: .utf8)))
+    }
+    return found
   }
 
   @Test("Store queries select IDs, times, counts, pins and sizes, never titles or bytes")
