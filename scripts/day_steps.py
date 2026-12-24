@@ -563,11 +563,13 @@ def judge_trace(export, store_rows, rows):
             continue
         durations = samples.get((name, outcome), signpost_report.Samples()).durations_ns
         slow, _ = signpost_report.other_endings(samples, name, outcome, limit * signpost_report.NS_PER_MS)
-        p95 = None
+        p50 = p95 = None
         if durations:
             ranked = sorted(durations) + [math.inf] * sum(slow.values())
+            p50 = statistics.median_low(ranked) / signpost_report.NS_PER_MS
             p95 = signpost_report.nearest_rank_p95(ranked) / signpost_report.NS_PER_MS
         numbers |= {f"{label}_count": len(durations), f"{label}_slow_endings": sum(slow.values()),
+                    f"{label}_p50_ms": None if p50 is None or math.isinf(p50) else round(p50, 3),
                     f"{label}_p95_ms": None if p95 is None or math.isinf(p95) else round(p95, 3)}
         if len(durations) < minimums[label]:
             short.append(f"{label} has {len(durations)} of {minimums[label]}")
@@ -770,6 +772,9 @@ def table(results, build):
         launches(check, step, key, allowed, "MiB")
         if base is None and rows[-1][3] == "pass":
             rows[-1][3:] = ["can't judge", f"also at most {over:g} above B01, which has no 5 launches yet"]
+        fewest = min((r.get("stored", 0) - r.get("pictures", 0) for r in rounds["burst"]), default=0) if step == "burst" else 0
+        if fewest < 0 and rows[-1][3] == "pass":
+            rows[-1][3:] = ["can't judge", f"Orbit missed up to {-fewest} of the pictures, so it had less work than meant"]
 
     speed = rounds["speed"][-1] if rounds["speed"] else None
     names = {"B04": "shortcut to panels", "B05": "hover to panels", "B06": "pictures shown", "B07": "letter to results",
@@ -785,6 +790,8 @@ def table(results, build):
         if label == "B08" and verdict == "pass":
             verdict, note = "can't judge", "the time is within; the correct pastes come from A004 and A005"
         shown = "too many unfinished" if p95 is None else f"95 of 100 within {p95:g} ms"
+        if speed.get(f"{label}_p50_ms") is not None:
+            shown = f"half within {speed[f'{label}_p50_ms']:g}, {shown}"
         rows.append([check, f"{shown} ({speed[f'{label}_count']})", f"{limit_ms:g} ms", verdict, note])
 
     copy, limit_ms = rounds["copy"], limit["B9_copy_to_visible_s"]["max"] * 1000
