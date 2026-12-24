@@ -596,21 +596,53 @@ final class OrbitWorkspace {
     round?.adapters.first { $0.source == session.reporter } as? any AgentJumping
   }
 
+  /// Opens that are at work, by press. `until` is how long a later one waits for it, set once there is a later one.
+  private var opening: [Int: (task: Task<Void, Never>, source: AgentSource?, until: ContinuousClock.Instant?)] = [:]
+  private var presses = 0
+
+  /// The last press wins: every earlier Open stops at its next step and says nothing.
+  private func stopOpening() {
+    for (press, open) in opening where open.until == nil {
+      open.task.cancel()
+      opening[press]!.until = .now + .seconds(3)
+    }
+  }
+
+  private func startOpening(_ source: AgentSource?, _ run: @escaping @MainActor () async -> Void) {
+    stopOpening()
+    presses += 1
+    let press = presses
+    let task = Task { [weak self] in
+      // A step under way can't be taken back: Herdr still moves to that pane, and T3 Code comes to the front with its link.
+      // So this one comes after it, but doesn't wait for an app that hangs.
+      while self?.opening.contains(where: { earlier, open in
+        earlier < press && (open.source == source || open.source == .t3code) && open.until.map { $0 > .now } == true
+      }) == true, (try? await Task.sleep(for: .milliseconds(20))) != nil {}
+      if !Task.isCancelled { await run() }
+      self?.opening[press] = nil
+    }
+    opening[press] = (task, source, nil)
+  }
+
   private func jump(to session: AgentSession, by adapter: any AgentJumping) {
     let app = session.app?.name ?? session.provider
-    Task { [weak self] in
+    startOpening(session.reporter) { [weak self] in
       let windowed = adapter as? any AgentWindowed
       if let windowed {
-        switch await windowed.show(session) {
+        let shown = await windowed.show(session)
+        guard !Task.isCancelled else { return }
+        switch shown {
         case .front: return
         case .behind:
-          if !(await windowed.nudge()) { self?.onOpenFailed?(.stayedBehind(app)) }
+          if !(await windowed.nudge()), !Task.isCancelled { self?.onOpenFailed?(.stayedBehind(app)) }
           return
         case .missing: break
         }
       } else if await adapter.open(session) { return }
-      let front = await adapter.bringForward()
-      if !front, await windowed?.hasWindow() == true {
+      guard !Task.isCancelled else { return }
+      let front = await adapter.bringForward(), stayed = !front ? await windowed?.hasWindow() == true : false
+      guard !Task.isCancelled else { return }
+      if stayed {
         self?.onOpenFailed?(.stayedBehind(app))
         return
       }
@@ -633,8 +665,8 @@ final class OrbitWorkspace {
   var front = AppFront()
 
   private func bring(_ pid: pid_t, _ name: String) {
-    Task { [weak self, front] in
-      guard !(await front.bring(pid)) else { return }
+    startOpening(nil) { [weak self, front] in
+      guard !(await front.bring(pid)), !Task.isCancelled else { return }
       self?.onOpenFailed?(front.runs(pid) ? .stayedBehind(name) : .quit(name))
     }
   }
@@ -774,7 +806,10 @@ final class OrbitWorkspace {
     if let host = detected[id]?.host { openHost(host); return }
     guard quit.contains(id) else { if let app = sources[id] { bring(app.processIdentifier, app.localizedName ?? app.identity?.name ?? "The app") }; return }
     // Opening an app the person has opened again since only brings it forward.
-    if let session = data.sessions.first(where: { $0.id == id }), let url = findApp(session.bundle) { openApp(url) }
+    if let session = data.sessions.first(where: { $0.id == id }), let url = findApp(session.bundle) {
+      stopOpening()
+      openApp(url)
+    }
   }
 
   /// Why `returnToSource` can't work: the app has quit and macOS can't find it to open it again.

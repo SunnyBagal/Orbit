@@ -128,7 +128,7 @@ actor T3CodeAdapter: AgentAdapter, AgentJumping, AgentWindowed {
           let row = rows.values.first(where: { $0.key == key && $0.ended == nil && !$0.away }),
           T3CodeDesktop.knows(environment: environment, thread: row.thread), let link = link(for: key) else { return .missing }
     let desktop = parts.desktop
-    guard let app = await desktop.app(), await desktop.give(link, app) else { return .missing }
+    guard let app = await desktop.app(), !Task.isCancelled, await desktop.give(link, app), !Task.isCancelled else { return .missing }
     return await desktop.front(app.pid, false) ? .front : .behind
   }
 
@@ -137,7 +137,7 @@ actor T3CodeAdapter: AgentAdapter, AgentJumping, AgentWindowed {
   func hasWindow() async -> Bool { await parts.desktop.app() != nil }
 
   private func raise(again: Bool) async -> Bool {
-    guard let app = await parts.desktop.app() else { return false }
+    guard let app = await parts.desktop.app(), !Task.isCancelled else { return false }
     return await parts.desktop.front(app.pid, again)
   }
 

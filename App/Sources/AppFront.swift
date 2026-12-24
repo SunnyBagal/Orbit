@@ -22,6 +22,7 @@ struct AppFront {
   func bring(_ pid: pid_t) async -> Bool {
     guard ask(pid) else { return false }
     if await arrives(pid) { return true }
+    guard !Task.isCancelled else { return false } // the person opened something else since
     await insist(pid)
     return await arrives(pid)
   }
