@@ -48,6 +48,12 @@ final class CaptureService {
   private var workspaceObservers: [NSObjectProtocol] = []
   private var distributedObservers: [NSObjectProtocol] = []
   private var lastChangeCount: Int
+  /// Orbit's own last write. Nothing on the clipboard is lost by writing over it.
+  private var ownChangeCount: Int?
+  /// Copies taken since nothing was in flight, without those that aren't to be saved.
+  private var unsaved: Set<Int> = []
+  /// How many copies couldn't be saved.
+  private(set) var failures = 0
   /// Called on the main thread at each timed poll, so other light work can share its wake.
   /// True while the poll runs at its idle rate.
   var onTick: ((_ idle: Bool) -> Void)?
@@ -128,6 +134,7 @@ final class CaptureService {
   func start() {
     guard !scheduler.isStarted else { return }
     installObservers()
+    ClipboardDoor.watch(pasteboard, with: self)
     apply(scheduler.start())
     coordinator.scheduleLaunchRetention()
     if captureCurrentOnStart {
@@ -143,12 +150,25 @@ final class CaptureService {
 
   /// Persists the `changeCount` produced by an own write without advancing `lastChangeCount`,
   /// so the running poll still touches the item while a quick quit/relaunch won't re-ingest it.
-  func recordHandledChangeCount(_ changeCount: Int) {
+  /// Only `ClipboardDoor` calls this, which knows which write was Orbit's.
+  func wrote(_ changeCount: Int) {
+    ownChangeCount = changeCount
     guard captureCurrentOnStart else { return }
     persistHandledChangeCount(changeCount)
   }
 
+  /// A copy that is to be saved isn't yet.
+  var isSaving: Bool { gate.capturesInFlight > 0 && !unsaved.isEmpty }
+
+  /// Takes a copy that the poll hasn't seen. The change count, or `nil` while a copy is being saved.
+  func look() -> Int? {
+    let count = pasteboard.changeCount
+    if count != lastChangeCount, count != ownChangeCount { captureNow() }
+    return isSaving ? nil : count
+  }
+
   func stop() {
+    ClipboardDoor.unwatch(pasteboard, self)
     removeObservers()
     apply(scheduler.stop())
   }
@@ -299,6 +319,7 @@ final class CaptureService {
       MainActor.assumeIsolated {
         let failure = StorageFailure(error)
         self?.log.error("ingest failed: \(failure.rawValue, privacy: .public)")
+        self?.failures += 1
         self?.onSaveFailed?(failure)
       }
     }
@@ -319,11 +340,19 @@ final class CaptureService {
   /// copy. Not the main thread: a source that renders its data lazily would stall the UI.
   func submit(_ polled: PolledCapture) {
     let sealed = SealedSnapshotFuture()
-    let board = pasteboard, store = store, budget = sealBudget
-    sealQueue.async {
+    let board = pasteboard, store = store, budget = sealBudget, count = polled.changeCount
+    // Ignore Next Copy covers one copy, so with others in line it isn't known yet which.
+    let isFirst = gate.capturesInFlight == 0
+    if isFirst { unsaved = [] }
+    if count != ownChangeCount { unsaved.insert(count) }
+    sealQueue.async { [weak self] in
+      let settings = store.settings
       sealed.set(SealedPasteboardSnapshot.take(
-        board, polledChangeCount: polled.changeCount, settings: store.settings,
-        frontmostApp: polled.context.frontmostAppBundleID, budget: budget))
+        board, polledChangeCount: count, settings: settings,
+        frontmostApp: polled.context.frontmostAppBundleID, budget: budget, onSkip: {
+          guard isFirst || !settings.ignoreNextCopy else { return }
+          DispatchQueue.main.async { MainActor.assumeIsolated { _ = self?.unsaved.remove(count) } }
+        }))
     }
     coordinator.submitCapture(polled: polled) { sealed.value }
   }

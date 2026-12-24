@@ -80,6 +80,7 @@ final class PasteQueueMode {
   var isCapturing: (() -> Bool)?
   /// Paste next, or another paste of Orbit's, is on its way.
   var isDelivering: (() -> Bool)?
+  /// For probes: the change count of each write.
   var wrote: ((Int) -> Void)?
   var defaultMode: () -> WriteMode = { .normal }
 
@@ -315,8 +316,14 @@ final class PasteQueueMode {
         guard isOn, self.ready?.id == ready.id, hub.data.queue.first == ready.id else { continue }
         // The person may have gone to one of Orbit's windows during the wait. The clip isn't for it.
         guard !environment.ownsKeyboard() else { notPasted("An Orbit window came to the front."); return .take }
+        // Something copied during the wait is saved first, too.
+        guard let pass = ClipboardDoor.pass(environment.pasteboard) else {
+          guard now - start < Timing.hold else { break }
+          await environment.sleep(0.004)
+          continue
+        }
         guard claim() else { late = true; break }
-        return write(ready) ? .paste : .take
+        return write(ready, pass) ? .paste : .take
       }
       guard now - start < Timing.hold else { break }
       await environment.sleep(0.004)
@@ -381,8 +388,7 @@ final class PasteQueueMode {
     return false
   }
 
-  private func write(_ ready: Ready) -> Bool {
-    let board = environment.pasteboard
+  private func write(_ ready: Ready, _ pass: ClipboardDoor.Pass) -> Bool {
     offers += 1
     let number = offers
     let read: @Sendable () -> Void = { [weak self] in
@@ -395,14 +401,13 @@ final class PasteQueueMode {
     }
     // Clipboard managers that follow nspasteboard.org leave these alone, so a read is the app's.
     first.setString("", forType: NSPasteboard.PasteboardType(PasteboardTypes.transient))
-    board.clearContents()
-    guard board.writeObjects(items) else {
+    guard let own = ClipboardDoor.write(pass, { $0.writeObjects(items) }) else {
       turnOff(PasteNotice(title: "Couldn’t paste the next clip.", detail: "⌘V is normal again. Queue unchanged."))
       return false
     }
-    try? store.recordOwnWrite(itemID: ItemID(ready.id), changeCount: board.changeCount)
-    offer = Offer(number: number, id: ready.id, changeCount: board.changeCount, at: environment.now(), notice: ready.notice, types: Paster.plainTypes(ready.plan))
-    wrote?(board.changeCount)
+    try? store.recordOwnWrite(itemID: ItemID(ready.id), changeCount: own)
+    offer = Offer(number: number, id: ready.id, changeCount: own, at: environment.now(), notice: ready.notice, types: Paster.plainTypes(ready.plan))
+    wrote?(own)
     return true
   }
 
