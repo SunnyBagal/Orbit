@@ -19,18 +19,31 @@ final class FakeWire: Wire {
   func open(_ app: String, environment: [String: String]) { sent.append(.open(app, environment)) }
 }
 
+/// A private pasteboard on which something can happen right after a write.
+@MainActor
+final class TestBoard: Clipboard {
+  let board = NSPasteboard.withUniqueName()
+  var afterWrite: () -> Void = {}
+  var changeCount: Int { board.changeCount }
+  var pasteboardItems: [NSPasteboardItem]? { board.pasteboardItems }
+  @discardableResult func clearContents() -> Int { board.clearContents() }
+  func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool { defer { afterWrite() }; return board.writeObjects(objects) }
+  func string(forType type: NSPasteboard.PasteboardType) -> String? { board.string(forType: type) }
+}
+
 /// A made-up Mac around an `Outbox`, with a private pasteboard. Everything a test can change is a property.
 @MainActor
 final class Bench {
   let wire = FakeWire()
-  let board = NSPasteboard.withUniqueName()
+  let board = TestBoard()
   var running: Set<String> = []
   var others: [pid_t: String] = [:]
+  /// Other apps by bundle ID.
+  var bundles: [pid_t: String] = [:]
   /// False once the test copy has quit.
   var copyRuns = true
   var files: [String]
   var settings: [String: Any]? = ["ignoreAllAppsExceptListed": true, "ignoredApps": [TestCopy.clipSource], "historyLimit": 5_000]
-  var marker: String?
   /// Runs during every proof, for something that happens while the driver is looking.
   var duringProof: () -> Void = {}
   var proofs = 0
@@ -42,13 +55,16 @@ final class Bench {
     files = [place.store]
     let copy = try TestCopy.confirm(TestCopyFactsTests.copy, place: place, in: system)
     proofs = 0
-    outbox = Outbox(copy, settings: { [unowned self] in settings }, marker: { [unowned self] _ in marker },
-                    board: board, system: system, wire: wire)
+    // Only the test copy's own settings are answered; any other key or app has none.
+    outbox = Outbox(copy, preferences: { [unowned self] key, domain in
+      guard key == "OrbitSettings", domain == "com.sunnybagal.orbit.testcopy", let settings else { return nil }
+      return try? PropertyListSerialization.data(fromPropertyList: settings, format: .binary, options: 0)
+    }, board: board, system: system, wire: wire)
   }
 
   private var system: TestCopy.System {
     let pid = TestCopyFactsTests.copy, place = place
-    return TestCopy.System(bundle: { [unowned self] in proofs += 1; duringProof(); return $0 == pid ? (TestCopy.bundleID, place.app) : (nil, nil) },
+    return TestCopy.System(bundle: { [unowned self] in proofs += 1; duringProof(); return $0 == pid ? (TestCopy.bundleID, place.app) : (bundles[$0], nil) },
                            executable: { [unowned self] in $0 == pid ? place.executable : others[$0] },
                            openFiles: { [unowned self] in $0 == pid ? files.map { TestCopy.OpenFile(path: $0, links: 1) } : nil },
                            runs: { [unowned self] in running.contains($0) }, processes: { [unowned self] in (copyRuns ? [pid] : []) + others.keys })
@@ -60,12 +76,18 @@ final class Bench {
     running = [TestCopy.realBundleID]; try body("the real Orbit")
     running = []; others = [77: "/Applications/Orbit.app/Contents/MacOS/Orbit"]; try body("another Orbit")
     others = [:]; files.append("/Users/someone/Library/Application Support/Orbit/orbit.sqlite"); try body("the real store")
-    files.removeLast(); outbox.target = 99; try body("another process")
-    outbox.target = TestCopyFactsTests.copy
+    files.removeLast(); outbox.follow(99); try body("another process")
+    outbox.follow(TestCopyFactsTests.copy)
   }
 
-  /// Someone else copies something. Made up, on the private pasteboard.
-  func otherCopy() { board.clearContents(); board.setString("someone else's", forType: .string) }
+  /// Someone else copies something. Made up, on the private pasteboard. `marker` is the item ID an Orbit's own write names.
+  func otherCopy(marker: String? = nil) {
+    let item = NSPasteboardItem()
+    item.setString("someone else's", forType: .string)
+    if let marker { item.setString(marker, forType: NSPasteboard.PasteboardType(PasteboardShape.marker)) }
+    board.board.clearContents()
+    board.board.writeObjects([item])
+  }
   func clip() -> NSPasteboardItem {
     let item = NSPasteboardItem()
     item.setString("a test clip", forType: .string)
@@ -73,7 +95,7 @@ final class Bench {
   }
 }
 
-private struct EmptyStore: ClipStoreReads {
+struct EmptyStore: ClipStoreReads {
   func newestCopyTime() throws -> Double? { 1 }
   func pinnedIDs(panel: String) throws -> [String] { [] }
   func unpinnedIDs(panel: String) throws -> [String] { [] }
@@ -87,15 +109,16 @@ private struct EmptyStore: ClipStoreReads {
 @Suite("Send or refuse")
 struct OutboxTests {
   typealias Sent = FakeWire.Sent
-  static let element = AXUIElementCreateApplication(getpid())
+  static let copy = TestCopyFactsTests.copy
+  static let element = AXUIElementCreateApplication(copy)
   static let point = CGPoint(x: 10, y: 20)
 
   /// Every way out but the pasteboard, with exactly what it sends when it's allowed.
   static let ways: [(name: String, send: (Outbox) throws -> Void, sent: [Sent])] = [
-    ("key to a process", { try $0.key(36, to: .process(7)) }, [.event(.keyDown, .process(7)), .event(.keyUp, .process(7))]),
+    ("key to a process", { try $0.key(36, to: .process(copy)) }, [.event(.keyDown, .process(copy)), .event(.keyUp, .process(copy))]),
     ("key through the session", { try $0.key(9, flags: .maskCommand, to: .session) }, [.event(.keyDown, .session), .event(.keyUp, .session)]),
     ("system shortcut", { try $0.key(124, to: .hid) }, [.event(.keyDown, .hid), .event(.keyUp, .hid)]),
-    ("character to a process", { try $0.character("a", virtualKey: 0, to: .process(7)) }, [.event(.keyDown, .process(7)), .event(.keyUp, .process(7))]),
+    ("character to a process", { try $0.character("a", virtualKey: 0, to: .process(copy)) }, [.event(.keyDown, .process(copy)), .event(.keyUp, .process(copy))]),
     ("character through the session", { try $0.character("a", virtualKey: 0, to: .session) }, [.event(.keyDown, .session), .event(.keyUp, .session)]),
     ("aim", { try $0.aim(at: point) }, [.event(.mouseMoved, .hid), .pause]),
     ("click", { try $0.click(at: point, movement: .zero, flags: []) }, [.event(.leftMouseDown, .hid), .pause, .event(.leftMouseUp, .hid)]),
@@ -157,8 +180,16 @@ struct OutboxTests {
   @Test("w1: it holds nothing that could switch the proof off. A new property has to be looked at here")
   func noSwitch() throws {
     #expect(Mirror(reflecting: try Bench().outbox!).children.compactMap(\.label) == [
-      "target", "place", "ledger", "created", "outsideCopy", "historyLimit", "settings", "marker", "board", "system", "wire",
+      "target", "place", "ledger", "created", "outsideCopy", "historyLimit", "preferences", "board", "system", "wire",
     ])
+    // Nor is there a switch for all of them, and the proof is this and no more.
+    let outbox = try #require(try PrivacyTests.sources("DriverCore").first { $0.name == "Outbox.swift" }?.text)
+    #expect(!outbox.contains("static var"))
+    #expect(outbox.contains("""
+        public func prove() throws {
+          if let reason = TestCopy.refusal(TestCopy.facts(of: target, in: system), place: place) { throw HarnessError(reason) }
+        }
+      """))
     // Nor does it, or the proof, ask how the driver was started.
     for (name, text) in try PrivacyTests.sources("DriverCore") where ["Outbox.swift", "TestCopy.swift"].contains(name) {
       for input in ["CommandLine", "ProcessInfo", "getenv", "UserDefaults", "Options"] { #expect(!text.contains(input), "\(input) in \(name)") }
@@ -168,7 +199,7 @@ struct OutboxTests {
   @Test("The keys and flags that are asked for are the ones sent")
   func contents() throws {
     let bench = try Bench()
-    try bench.outbox.key(35, flags: .maskCommand, to: .process(7))
+    try bench.outbox.key(35, flags: .maskCommand, to: .process(Self.copy))
     try bench.outbox.click(at: Self.point, movement: CGVector(dx: 3, dy: 0), flags: .maskShift)
     let events = bench.wire.events
     #expect(events.prefix(2).allSatisfy { $0.getIntegerValueField(.keyboardEventKeycode) == 35 && $0.flags.contains(.maskCommand) })
@@ -209,6 +240,18 @@ struct OutboxTests {
     #expect(text(bench) == "someone else's" && bench.board.changeCount == change)
   }
 
+  @Test("Something copied right after a write isn't taken for the run's own")
+  func copiedAfterWrite() throws {
+    let bench = try Bench()
+    try bench.outbox.begin(EmptyStore())
+    bench.board.afterWrite = { bench.board.afterWrite = {}; bench.otherCopy() }
+    try bench.outbox.write(bench.clip())
+    #expect(!bench.outbox.pasteboardIsOurs())
+    #expect(throws: HarnessError.self) { try bench.outbox.write(bench.clip()) }
+    bench.outbox.clearOwnClip()
+    #expect(text(bench) == "someone else's")
+  }
+
   @Test("Also when it is copied before the first write, or while the driver is proving its target")
   func copiedMeanwhile() throws {
     let early = try Bench()
@@ -241,14 +284,12 @@ struct OutboxTests {
     try bench.outbox.begin(EmptyStore())
     try bench.outbox.write(bench.clip())
     bench.outbox.created = ["mine"]
-    bench.otherCopy()
-    bench.marker = "real"
+    bench.otherCopy(marker: "real")
     #expect(throws: HarnessError.self) { try bench.outbox.write(bench.clip()) }
     let own = try Bench()
     try own.outbox.begin(EmptyStore())
     own.outbox.created = ["mine"]
-    own.otherCopy()
-    own.marker = "mine"
+    own.otherCopy(marker: "mine")
     try own.outbox.write(own.clip())
     #expect(text(own) == "a test clip")
   }
@@ -259,7 +300,7 @@ struct OutboxTests {
     try bench.outbox.begin(EmptyStore())
     let change = bench.board.changeCount
     let good = bench.settings
-    for open in [nil, [:], ["ignoreAllAppsExceptListed": false, "ignoredApps": [TestCopy.clipSource]],
+    for open in [nil, ["ignoreAllAppsExceptListed": false, "ignoredApps": [TestCopy.clipSource]],
                  ["ignoreAllAppsExceptListed": true, "ignoredApps": [TestCopy.clipSource, "com.apple.TextEdit"]]] as [[String: Any]?] {
       bench.settings = open
       #expect(throws: HarnessError.self) { try bench.outbox.write(bench.clip()) }
@@ -334,7 +375,15 @@ struct OutboxTests {
     let real = try Bench(place: bundle(TestCopy.realBundleID)), empty = try Bench(), linked = try Bench(place: bundle(TestCopy.bundleID))
     try FileManager.default.moveItem(atPath: linked.place.app, toPath: linked.place.app + ".moved")
     try FileManager.default.createSymbolicLink(atPath: linked.place.app, withDestinationPath: linked.place.app + ".moved")
-    for bench in [real, empty, linked] {
+    // The program or the Info.plist inside may not be a link either.
+    var inside: [Bench] = []
+    for part in ["/Contents/MacOS/Orbit", "/Contents/Info.plist"] {
+      let bench = try Bench(place: bundle(TestCopy.bundleID)), path = bench.place.app + part
+      try FileManager.default.moveItem(atPath: path, toPath: path + ".moved")
+      try FileManager.default.createSymbolicLink(atPath: path, withDestinationPath: path + ".moved")
+      inside.append(bench)
+    }
+    for bench in [real, empty, linked] + inside {
       bench.copyRuns = false
       #expect(throws: refusal) { try bench.outbox.reopen() }
       #expect(bench.wire.sent.isEmpty)

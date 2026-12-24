@@ -136,7 +136,7 @@ struct RunLedgerTests {
     #expect(gate.contains("func storeView() throws -> ClipGuard.StoreView { try outbox.ledger.storeView(store, historyLimit: outbox.historyLimit) }"))
     #expect(gate.contains("func pasteboardIsOurs() -> Bool { outbox.pasteboardIsOurs() }"))
     #expect(gate.contains("if ClipGuard.sawOutsideCopy(on: self) { outbox.noteOutsideCopy() }"))
-    #expect(gate.contains("guard let captured = try outbox.ledger.ownCaptures(store, images: createdImages,"))
+    #expect(gate.contains("try outbox.adoptOwnCaptures(store, images: createdImages,"))
     #expect(gate.contains("tiles: tiles.map { .count($0.count) } ?? .unread)"))
     #expect(session.contains("try outbox.begin(store)"))
   }

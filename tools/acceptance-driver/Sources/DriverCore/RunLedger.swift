@@ -16,7 +16,7 @@ public struct RunLedger {
   /// Orbit's newest copy when the run began. Anything newer must be the run's own.
   public private(set) var startedAfter = 0.0
   /// The pasteboard's change count after the last write known to be the run's.
-  public var ownChange = 0
+  public internal(set) var ownChange = 0
 
   private var changeAtStart = 0
 

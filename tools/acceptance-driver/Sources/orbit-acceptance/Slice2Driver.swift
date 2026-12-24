@@ -95,7 +95,7 @@ extension Session: Slice2Harness {
     guard let window = targets.windows[target], targets.isFront(window) else {
       throw DriverError("the scratch window was not frontmost, so the driver did not type")
     }
-    try act(.noClip) { try Input.typeThroughSession(text) }
+    try act(.noClip) { try Input.typeThroughSession(text, while: { targets.isFront(window) }) }
   }
 
   func searchQuery(for item: SyntheticItem) -> String {
@@ -239,7 +239,7 @@ extension Session: Slice2Harness {
     if (axAttribute(element, "AXFullScreen") as Bool?) == on { return true }
     var settable = DarwinBoolean(false)
     guard AXUIElementIsAttributeSettable(element, attribute, &settable) == .success, settable.boolValue,
-          Input.outbox?.set("AXFullScreen", of: element, to: on) == true else { return false }
+          Input.outbox?.setFullScreen(element, to: on) == true else { return false }
     let reached = wait(4.0, until: { (axAttribute(element, "AXFullScreen") as Bool?) == on })
     runLoopPause(1.2)  // the Space transition
     return reached

@@ -10,7 +10,7 @@ import Carbon.HIToolbox
 final class Session {
   let options: Options
   /// The running Orbit. Slice 3 quits it and launches it again (A024, A025).
-  var orbit: NSRunningApplication { didSet { outbox.target = orbit.processIdentifier } }
+  var orbit: NSRunningApplication { didSet { outbox.follow(orbit.processIdentifier) } }
   /// Everything the driver sends, writes or opens goes through here, proven first.
   let outbox: Outbox
   /// The process the run started with (`orbitProcessUnchanged`).
@@ -33,12 +33,11 @@ final class Session {
   private(set) var totalOrbitPasteKeyDowns = 0
   private var imageCount = 0
   /// Synthetic items stored by this run (left in history; pins are removed).
-  var created: Set<String> { get { outbox.created } set { outbox.created = newValue } }
+  var created: Set<String> { outbox.created }
   /// Each synthetic item's safe label (synthetic), for its search key and the leftover-pin summary.
   private(set) var labels: [String: String] = [:]
   /// The images among `created`.
   var createdImages: Set<String> = []
-  var ownChange: Int { get { outbox.ledger.ownChange } set { outbox.ledger.ownChange = newValue } }
   /// Someone else's copy was seen: no check goes on, and the run must be repeated.
   var outsideCopy: Bool { outbox.outsideCopy }
   let place: TestCopy.Place
@@ -53,10 +52,11 @@ final class Session {
   /// A025: one line per changed setting, restored or not, for the run summary.
   var settingsReport: [String] = []
 
-  init(options: Options, orbit: NSRunningApplication, copy: TestCopy.Confirmed, store: StoreProbe, targets: Targets, tokens: TokenFactory) {
+  init(options: Options, orbit: NSRunningApplication, copy: TestCopy.Confirmed, store: StoreProbe, targets: Targets, tokens: TokenFactory,
+       outbox: Outbox? = nil) {
     self.options = options
     place = copy.place
-    outbox = Outbox(copy, settings: { Session.readOrbitSettings() }, marker: { Session.markerID(on: $0) })
+    self.outbox = outbox ?? Outbox(copy)  // only a unit test can make another one
     self.orbit = orbit
     initialOrbitPID = orbit.processIdentifier
     self.store = store
@@ -340,10 +340,7 @@ final class Session {
   private static let marker = NSPasteboard.PasteboardType(PasteboardShape.marker)
 
   /// The item ID in the marker on the pasteboard's first item (Orbit's random ID, not content).
-  func currentMarkerID() -> String? { Session.markerID(on: board) }
-  static func markerID(on board: NSPasteboard) -> String? {
-    board.pasteboardItems?.first?.data(forType: marker).flatMap { String(data: $0, encoding: .utf8) }
-  }
+  func currentMarkerID() -> String? { outbox.markerID() }
 
   func markedItemCount() -> Int { (board.pasteboardItems ?? []).filter { $0.types.contains(Session.marker) }.count }
 

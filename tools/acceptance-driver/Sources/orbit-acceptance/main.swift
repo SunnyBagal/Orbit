@@ -59,24 +59,25 @@ func runDriver() -> Int32 {
   }
 
   // Preflight: anything missing fails every selected built check with the reason.
-  var setupFailure: String?
+  let refusal: String?
   var confirmed: (copy: TestCopy.Confirmed, store: StoreProbe)?
   if !AXIsProcessTrusted() || !CGPreflightPostEventAccess() || !CGPreflightListenEventAccess() {
-    setupFailure = "the terminal running the driver needs Accessibility and Input Monitoring"
+    refusal = "the terminal running the driver needs Accessibility and Input Monitoring"
   } else if let orbit {
     do {
       let copy = try TestCopy.confirm(orbit.processIdentifier, place: .current)
       confirmed = (copy, try StoreProbe(copy))
-    } catch let refusal as DriverError { setupFailure = refusal.reason }
-    catch { setupFailure = (error as? StoreProbe.Failure)?.reason ?? "Orbit's store could not be opened" }
+      refusal = nil
+    } catch let error as DriverError { refusal = error.reason }
+    catch { refusal = (error as? StoreProbe.Failure)?.reason ?? "Orbit's store could not be opened" }
   } else {
-    setupFailure = "the test copy is not running exactly once (scripts/prepare_test_copy.py)"
+    refusal = "the test copy is not running exactly once (scripts/prepare_test_copy.py)"
   }
 
   let scratchTemplate = (NSTemporaryDirectory() as NSString).appendingPathComponent("orbit-acceptance.XXXXXXXX")
   var template = Array(scratchTemplate.utf8CString)
   let scratchPath = mkdtemp(&template).map { String(cString: $0) }
-  if setupFailure == nil && scratchPath == nil { setupFailure = "could not create a scratch directory" }
+  var setupFailure = refusal ?? (scratchPath == nil ? "could not create a scratch directory" : nil)
 
   var session: Session?
   if setupFailure == nil, let orbit, let confirmed, let scratchPath, let resolved = canonicalPath(scratchPath) {
