@@ -5,7 +5,7 @@ the existing scripts, closes the Orbit it opened and saves numbers only. A stopp
 It never quits, replaces or deletes an Orbit, a store or a file that it didn't open or make itself."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 import json
 import math
@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import sqlite3
 import statistics
 import subprocess
 import sys
@@ -21,6 +22,8 @@ import time
 
 import day_guard
 import orbit_work
+import own_clip
+import prepare_test_copy
 import signpost_report
 
 
@@ -32,6 +35,8 @@ IDLE_SECONDS = 120
 LAUNCHES = 5  # bench/budgets.json, _pass_rule
 SINGLE_RUN_OVER = 1.10
 LARGE, SMALL = 100_000, 1_000
+GLANCE_SECONDS = 10
+PINS = "Packages/ClipCore/Package.resolved"  # every build rewrites this tracked file
 
 
 class Refused(Exception):
@@ -79,6 +84,13 @@ STEPS = [
 class Mac:
     """Everything outside this program. The tests use a made-up one."""
 
+    def __init__(self):
+        self.locked_at = []  # when the screen was seen locked: Orbit rests then
+
+    def glance(self):
+        if day_guard.locked():
+            self.locked_at.append(self.now())
+
     def output(self, *command):
         """(exit code, what it printed) of a short command that only reads, or makes a trace export."""
         try:
@@ -90,14 +102,23 @@ class Mac:
     def reasons(self, orbit):
         return day_guard.reasons(orbit)
 
-    def call(self, *command):
+    def call(self, *command, watch=None):
         """Run one of our scripts to its end: (exit code, its standard output). Its messages go to the terminal.
-        If we're stopped, it and everything it started are asked to stop too, and get time to clean up."""
+        If we're stopped, it and everything it started are asked to stop too, and get time to clean up.
+        Every few seconds it looks whether the screen is locked, and calls `watch`."""
+        # mem-gate.sh takes shorter waits from these names, for smoke tests. Never here.
+        environment = {name: value for name, value in os.environ.items() if not name.startswith("ORBIT_GATE_")}
         child = subprocess.Popen([str(part) for part in command], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 text=True, start_new_session=True)
+                                 text=True, start_new_session=True, env=environment)
         try:
-            printed, _ = child.communicate()
-            return child.returncode, printed
+            while True:
+                try:
+                    printed, _ = child.communicate(timeout=GLANCE_SECONDS)
+                    return child.returncode, printed
+                except subprocess.TimeoutExpired:
+                    self.glance()
+                    if watch:
+                        watch()
         except BaseException:
             # Twice: bash misses an interrupt that arrives between two of its commands.
             for kind, patience in ((signal.SIGINT, 12), (signal.SIGINT, 20), (signal.SIGTERM, 10)):
@@ -127,6 +148,23 @@ class Mac:
 
     def rows(self, pid):
         return signpost_report.running_store_rows(pid)
+
+    def history_open(self, pid, store=None):
+        """Whether this Orbit really has its made-up store open. If it can't open it, it runs on without a history."""
+        try:
+            orbit_work.require_open_history(pid, store)
+            return True
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False
+
+    def copied_since(self, store, moment):
+        """How many clips came into the made-up store after its making. Opened read-only, and only counted."""
+        with closing(sqlite3.connect((Path(store) / "orbit.sqlite").as_uri() + "?mode=ro", uri=True, timeout=5)) as connection:
+            return connection.execute("SELECT COUNT(*) FROM item WHERE firstCopiedAt >= ?", (moment,)).fetchone()[0]
+
+    clip_note = staticmethod(own_clip.note)
+    clip = staticmethod(own_clip.look)
+    empty_clip = staticmethod(own_clip.empty)
 
     def exists(self, path):
         return os.path.lexists(path)
