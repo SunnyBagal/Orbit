@@ -50,7 +50,8 @@ private final class HandledCopies: @unchecked Sendable {
     lock.withLock {
       guard isKept, changeCount > newest else { return }
       waiting = changeCount
-      guard let app, let session = Self.session else {
+      // Pressed Pause and still waiting for the copies before it: this one isn't to be saved.
+      guard let app, let session = Self.session, !CapturePauseController.isHoldingBack(defaults) else {
         return defaults.removeObject(forKey: CaptureService.unsavedCopySourceKey)
       }
       defaults.set(["count": changeCount, "app": app, "session": session], forKey: CaptureService.unsavedCopySourceKey)
@@ -135,6 +136,9 @@ final class CaptureService {
   private let coordinator: CaptureRetentionCoordinator
   private let captureCurrentOnStart: Bool
   private let handled: HandledCopies
+  /// The look at launch passes over a copy that no earlier launch saw: a pause ran, or Ignore Next Copy
+  /// was on, when Orbit stopped.
+  var skipsUnseenAtStart = false
   private let read = ReadCopy()
   private let pasteboard: NSPasteboard
   private let store: ClipStore
@@ -507,11 +511,13 @@ final class CaptureService {
 
   /// The app in front now isn't where the copy was made, so it says nothing about it.
   private func captureInitialClipboard(changeCount count: Int) {
+    let source = handled.source(of: count)
+    if skipsUnseenAtStart, source == nil { return handled.add(count) }
     initialTracker.arm(changeCount: count)
     let polled = PolledCapture(
       changeCount: count,
       context: CaptureContext(
-        frontmostAppBundleID: handled.source(of: count) ?? Self.unknownApp(in: store.settings), now: Date()))
+        frontmostAppBundleID: source ?? Self.unknownApp(in: store.settings), now: Date()))
     submit(polled)
   }
 
