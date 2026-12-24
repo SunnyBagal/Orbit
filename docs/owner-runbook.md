@@ -56,6 +56,7 @@ scripts/test-day.sh table                 # the results so far against bench/bud
 - **The order.** Step 1 first: it builds and installs the Orbit that everything else measures. Then the test copy for the acceptance driver (Step 1 below), made from that installed app, so nothing is moved in between. Then steps 2 to 9. The table's second line says whether the test copy is the same build as step 1; if not, its results, `B08`'s pastes included, don't count for this build.
 - **It refuses** while a clipboard manager or any Orbit runs, on battery, while the screen is locked, with less than 10 GB free, and when the installed Orbit isn't the one step 1 installed. It finds clipboard managers by their app's name, so it can miss one with an unusual name. The scripts of Steps 3C and 3E to 3H refuse for the same reasons, but expect the Orbit they measure to be open (3G: none).
 - **The clipboard.** Each step empties it of its own last made-up clip, also after Control-C. Something copied since stays. It compares macOS's count of clipboard changes and never reads what was copied.
+- **Step 7:** hands off, the pointer moves by itself. Its table row says `can't judge` instead of `pass` if Orbit stored fewer than the 20 pictures.
 - **What spoils a round:** a screen locked meanwhile, a clipboard manager that came up, another Orbit in `/Applications`, or an Orbit that didn't have its made-up store open.
 - **Control-C** stops a step. It closes the Orbit it opened, also one that was still starting; if that fails, it says so. Finished rounds stay, and the same command goes on with the next one.
 - **It keeps numbers only**, in `~/Projects/orbit-work/builds/test-day-results/`. `--again` measures a finished step once more; the old rounds are set aside and the table says how many.
@@ -335,7 +336,7 @@ Compares Orbit's idle `phys_footprint` at 1,000 rows vs 100,000 rows against `B1
 Measures peak `phys_footprint` during the frozen `bench/workload/burst-5k-v1.json` 20 × 5K PNG capture burst (1 s apart) against `B3_burst_peak_footprint_mb` (≤ B1 + 120 MiB, absolute ≤ 148 MiB):
 
 1. Quit Orbit, seed a fresh disposable synthetic store (`fixture_store` from Step 3C), launch `/Applications/Orbit.app` with `-OrbitBenchHooks YES -OrbitStoreDirectory "$fixture_store"`, and let Orbit idle for 120 seconds on AC power with both panels closed.
-2. Run from the repository root and leave the keyboard, pointer, and clipboard alone (this replaces the general pasteboard with synthetic PNGs and leaves the last one there):
+2. Run from the repository root, hands off: the pointer moves by itself, a little before each picture, so that Orbit looks as often as while somebody takes screenshots. The terminal needs Accessibility for that. Leave the keyboard and clipboard alone too (this replaces the general pasteboard with synthetic PNGs and leaves the last one there):
    ```sh
    scripts/burst-footprint.sh --owner-run --b1-median-mib "$B1_MEDIAN_MIB" > "$results/orbit-b03.json"
    ```
