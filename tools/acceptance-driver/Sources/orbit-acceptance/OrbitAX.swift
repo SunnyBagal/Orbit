@@ -174,9 +174,8 @@ enum OrbitAX {
 
   /// An Orbit dialog (an alert) is open.
   static func dialogShown(_ pid: pid_t) -> Bool {
-    windows(pid).contains { window in
-      let subrole: String? = axAttribute(window, kAXSubroleAttribute)
-      return subrole == kAXDialogSubrole as String || subrole == kAXSystemDialogSubrole as String
+    windows(pid).contains {
+      OrbitMarks.isQuestion(subrole: axAttribute($0, kAXSubroleAttribute), modal: axAttribute($0, kAXModalAttribute))
     }
   }
 

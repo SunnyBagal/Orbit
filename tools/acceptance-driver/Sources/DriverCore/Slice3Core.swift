@@ -215,6 +215,12 @@ public enum OrbitMarks {
     windows.filter { $0.layer == statusLayer && abs($0.bounds.width - 68) <= 2 && abs($0.bounds.height - 18) <= 2 }
       .map(\.bounds)
   }
+
+  /// Whether a window is a question Orbit asks (an alert): Accessibility calls it a dialog, or modal. Not a "system
+  /// dialog": every panel that doesn't activate Orbit is one, the hover window over the notch included, and that one never closes.
+  public static func isQuestion(subrole: String?, modal: Bool?) -> Bool {
+    subrole == "AXDialog" || modal == true
+  }
 }
 
 /// Relative luminance from rendered sRGB pixels (WCAG 2.x), and where A026 samples.
