@@ -28,6 +28,8 @@ final class MadeUpRun {
   /// Runs while macOS is still answering who takes the keys.
   var whileAnswering: () -> Void = {}
   var clock = 0.0
+  /// Whether TextEdit's scratch document has others beside it as tabs.
+  var tab: Bool? = false
   var windows: [pid_t: [CGWindowID]] = [textEdit: [5], safari: [8]]
   var panelsOpen = false
   /// Orbit takes the hotkey.
@@ -51,6 +53,7 @@ final class MadeUpRun {
     }
     desktop.focused = { $0 }
     desktop.pause = { _ in }
+    desktop.isTab = { [unowned self] _, _ in tab }
     desktop.run = { [unowned self] script, app in
       scripts.append((script, app))
       if let answer = answer(script, app) { return answer }
@@ -312,6 +315,53 @@ struct HotkeyFrontTests {
         #expect(run.presses == 0 && run.windows[MadeUpRun.textEdit]?.contains(5) == true, "\(windows)")
         #expect(run.session.targets.onNextSpace == nil && run.scripts.last?.0 == .close(window: 40), "\(windows)")
         #expect(run.scripts.allSatisfy { $0.0 != .activate }, "\(windows)")
+      }
+    }
+  }
+
+  @Test("p2: a window that opened there but doesn't come to the front: no hotkey, back, and closed")
+  func staysBehind() throws {
+    try run { run in
+      spaces(run) { $0.windows[MadeUpRun.textEdit] = [9] }
+      let usual = run.answer
+      run.answer = { script, app in
+        let answer = usual(script, app)
+        if script == .activate { (run.front, run.taker) = (MadeUpRun.other, MadeUpRun.other) }
+        return answer
+      }
+      #expect(throws: HarnessError("the scratch window on the second Space did not come to the front")) { try run.session.switchDesktopSpace(forward: true) }
+      #expect(run.presses == 0 && run.session.targets.onNextSpace == nil && run.scripts.last?.0 == .close(window: 40))
+    }
+  }
+
+  @Test("p10, tabs: two new windows there, or a tab: nothing is brought forward or typed, and the scratch document is closed")
+  func severalOrTab() throws {
+    for (windows, tab, why) in [([9, 10], false, Targets.several), ([10, 9], false, Targets.several), ([9], true, Targets.tabbed), ([9], nil, Targets.tabbed)]
+      as [([CGWindowID], Bool?, String)] {
+      try run { run in
+        spaces(run) { $0.windows[MadeUpRun.textEdit] = windows }
+        run.tab = tab
+        #expect(throws: HarnessError(why), "\(windows)") { try run.session.switchDesktopSpace(forward: true) }
+        #expect(run.presses == 0 && run.scripts.allSatisfy { $0.0 != .activate }, "\(windows)")
+        #expect(run.scripts.filter { $0.0 == .close(window: 40) }.count == 1 && run.session.targets.onNextSpace == nil, "\(windows)")
+        #expect(run.session.targets.closeAll() && run.session.targets.stillOpen.isEmpty)
+      }
+    }
+  }
+
+  @Test("p1, p3: at the end the second window is closed too, unless it shows something else by then; then it stays and is named")
+  func secondAtTheEnd() throws {
+    let letter = FileManager.default.temporaryDirectory.appendingPathComponent("t372-\(UUID().uuidString).rtf")
+    try Data().write(to: letter)
+    for changed in [false, true] {
+      try run { run in
+        spaces(run) { $0.windows[MadeUpRun.textEdit] = [9] }
+        let there = try run.session.switchDesktopSpace(forward: true)
+        #expect(there)
+        if changed { run.shown[40] = letter.path }
+        #expect(run.session.targets.closeAll() == !changed)
+        #expect(run.scripts.contains { $0.0 == .close(window: 40) } == !changed && run.scripts.contains { $0.0 == .close(window: 31) })
+        #expect(run.session.targets.stillOpen == (changed ? ["TextEdit, \"TextEdit scratch 2.rtf\""] : []))
       }
     }
   }
