@@ -29,6 +29,8 @@ GUARDED = {
 }
 # Xcode adds this to development builds itself, unless the project says not to. No Release build may have it.
 DEBUG = "com.apple.security.get-task-allow"
+# Xcode signs a command-line program with its own name too. It gives no right.
+OWN_NAME = "com.apple.application-identifier"
 NO_DEBUG = "CODE_SIGN_INJECT_BASE_ENTITLEMENTS"
 
 
@@ -95,7 +97,9 @@ def check_helper(name, details, entitlements):
         problems.append(f"{name} isn't signed with the hardened runtime")
     if f"Identifier={HELPERS[name]}" not in details.splitlines():
         problems.append(f"{name} isn't signed as {HELPERS[name]}")
-    return problems + entitlement_problems(entitlements, [], name)
+    own = re.fullmatch(rf"(\w{{10}}\.)?{re.escape(HELPERS[name])}", str(entitlements.get(OWN_NAME)))
+    found = {key: value for key, value in entitlements.items() if not (own and key == OWN_NAME)}
+    return problems + entitlement_problems(found, [], name)
 
 
 def codesign(*args):
