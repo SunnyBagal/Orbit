@@ -98,6 +98,10 @@ class EntitlementTests(unittest.TestCase):
         for name, identifier in check.HELPERS.items():
             details = (DETAILS % "Apple Development: Someone").replace(check.BUNDLE_ID, identifier)
             self.assertEqual(check.check_helper(name, details, {}), [])
+            for own in (identifier, "ABCDE12345." + identifier):
+                self.assertEqual(check.check_helper(name, details, {check.OWN_NAME: own}), [])
+            for other in (check.BUNDLE_ID, identifier + ".x", "x" + identifier, "ABCDE12345.*", True):
+                self.assertIn(check.OWN_NAME, check.check_helper(name, details, {check.OWN_NAME: other})[0])
             self.assertIn(check.DEBUG, check.check_helper(name, details, {check.DEBUG: True})[0])
             self.assertIn("runtime", check.check_helper(name, details.replace("0x10000(runtime)", "0x0(none)"), {})[0])
             self.assertIn(identifier, check.check_helper(name, DETAILS % "x", {})[0])
