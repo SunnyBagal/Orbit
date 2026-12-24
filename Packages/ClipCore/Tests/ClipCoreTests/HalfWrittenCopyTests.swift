@@ -106,6 +106,16 @@ struct HalfWrittenCopyTests {
     #expect(now.lastCopiedAt == Date(timeIntervalSince1970: 1_800_000_003))
   }
 
+  @Test("Orbit wrote the older clip between the looks: it keeps that later time")
+  func writtenBetween() throws {
+    let old = try copy(1), half = try copy(2)
+    try store.recordOwnWrite(itemID: old, changeCount: 3)
+    #expect(try copy(3) == old)
+    _ = try copy(2, [Self.rtf], completing: half)
+    let now = try store.summary(old)
+    #expect(now.numberOfCopies == 1 && now.lastCopiedAt == Date(timeIntervalSince1970: 1_800_000_003))
+  }
+
   @Test("The older clip was deleted between the looks: nothing comes back")
   func deletedBetween() throws {
     let old = try copy(1)
