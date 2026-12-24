@@ -43,6 +43,26 @@ scripts/owner-session.sh --skip-build --build-sha SHA
 
 ---
 
+## The day of the checks (`scripts/test-day.sh`)
+
+`B01` to `B13`, one command per step. Without arguments it lists the nine steps: what each does on the screen, how long it takes, and whose hands it needs.
+
+```sh
+scripts/test-day.sh                       # the list, and what is done
+scripts/test-day.sh step 4 --owner-run    # one step; without --owner-run nothing starts
+scripts/test-day.sh table                 # the results so far against bench/budgets.json
+```
+
+- **It refuses** while a clipboard manager or any Orbit runs, on battery, with less than 10 GB free, and when the installed Orbit isn't the one step 1 installed. It finds clipboard managers by their app's name, so it can miss one with an unusual name. The scripts of Steps 3C and 3E to 3H refuse for the same reasons, but expect the Orbit they measure to be open (3G: none).
+- **Control-C** stops a step. It closes the Orbit it opened; if that fails, it says so. Finished rounds stay, and the same command goes on with the next one.
+- **It keeps numbers only**, in `~/Projects/orbit-work/builds/test-day-results/`. `--again` measures a finished step once more; the old rounds are set aside and the table says how many.
+- **Step 5** opens your own Orbit with your history five times, because this check measures it as you use it. It only measures, and ends it without the ordinary quit, so "Clear all history when quitting" doesn't run.
+- `can't judge` in the table always comes with the reason. A pass there is not yet a tick in `features.json`.
+
+The four checks by hand are in [`hand-checks.md`](hand-checks.md). The single scripts below still work on their own.
+
+---
+
 ## Step 0 — Prepare the signed Release build (~3 min)
 
 Sources: `CLAUDE.md`, `Config/Signing.local.xcconfig.example`, `scripts/mem-gate.sh`.
@@ -222,19 +242,14 @@ Sources: `scripts/paste-trials.sh`, issue 30.
    *(Default: `17` normal trials per app across TextEdit, Safari, and Terminal, plus `⇧Return` and `⌘Return` in TextEdit = 53 trials. For a different count, put a number from 1 to 9999 after the flag, as in `scripts/paste-trials.sh --owner-run 5`.)*
 3. **What to paste back (on issue 30):** the Markdown log whose path is printed at exit (`~/Projects/orbit-work/builds/paste-trials-<unique>/paste-trials.md`), the final result line (or abort line if it aborted), and the installed build SHA. It records counts, types, and trial numbers only.
 
-### 3B. Memory/CPU gate (`scripts/mem-gate.sh --mode full`, issue 124)
-Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, issue 124, PR 130.
+### 3B. Memory/CPU gate (`scripts/mem-gate.sh --mode full`)
+Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, `scripts/day_steps.py`.
 
-- **Current blocker (issue 124):** `scripts/mem-gate.sh` is a frozen path that agents cannot edit. On `main`, `scripts/mem-gate.sh --mode full` currently exits `1` at line 128 (`full mode: fixture seeding not implemented yet`).
-- **Owner edit first:** apply the snippet in **PR 130 → "Gate integration for issue 124"** to `scripts/mem-gate.sh` (seeds a fresh temporary store with `scripts/bench-seed.sh --db "$fixture_store"`, launches with `-OrbitBenchHooks YES -OrbitStoreDirectory "$fixture_store"`, removes the early exit, and cleans up `$fixture_root` after `kill`). Use the Step 3 setup and the fresh directory in 3C when adapting the snippet. The seeder requires an absolute, unused store path under `~/Projects/orbit-work/builds/` with an existing parent and no symbolic links.
-- **Commands once edited (on AC power):**
-  ```sh
-  scripts/mem-gate.sh --mode full
-  ```
-  Supported flags in `scripts/mem-gate.sh`: `--mode shell|full`, `--runs N` (default `5`), `--cpu-seconds S` (default `600`), `--allow-battery` (recorded; not comparable to AC runs).
-  - For the **100,000-row** `B07`/`B10` comparison (issue 94 / issue 124), add `--scale 100000` to the `scripts/bench-seed.sh` line in your full-mode edit.
-  - Note: `scripts/mem-gate.sh --mode shell` already works without editing for empty-shell baseline re-checks.
-- **What to paste back (on issue 124):** the committed summary JSON written to `bench/results/<sha>-full.json`, the installed build SHA, and power source. *(Do not paste or commit `bench/results/raw/`.)*
+- **What it does:** builds Orbit, installs it, and five times seeds a fresh made-up store, opens Orbit on it, waits 120 s (`B01`), measures the processor for 10 minutes, opens and closes the panels 50 times, waits 90 s and measures again. About 75 minutes plus the build, hands off. PR 352 added the seeding.
+- **Don't start it by hand yet.** As it is on `main`, it quits a running Orbit and deletes the one in `/Applications` without asking. The owner has the change that makes it ask and refuse instead (decision 1). `scripts/test-day.sh step 1 --owner-run` refuses until that change is in the file.
+- **It never says "pass".** Full mode doesn't compare its numbers with `bench/budgets.json` and always exits `1`. `scripts/test-day.sh table` does the comparison: `B01` passes when the median of five launches is at most 28 MiB and none is over 30.8.
+- **It goes first.** It installs its own build. Step 1 checks by code hash that this very build is the installed one and records its commit; all other steps then measure that app and refuse any other. So there is one build, and your own Orbit is moved out of `/Applications` once.
+- Use a fresh checkout of the final commit, with `Config/Signing.local.xcconfig` in place. With other changes in the source folder the build can't be named, and step 1 refuses.
 
 ### 3C. Panel churn and leaks (B02 and B12)
 
