@@ -10,7 +10,7 @@ struct FolderPrint: Sendable {
   var isImage: Bool { category == .images }
 }
 
-/// The study's folder: a tabbed back, up to three prints, and a translucent front with Saturn on
+/// The study's folder: a tabbed back, up to three prints, and a translucent front with the logo on
 /// it. Every part is a layer in a 184 × 116 space, so hover moves layers and redraws nothing.
 final class FolderArt: NSView {
   static let size = CGSize(width: 184, height: 116)
