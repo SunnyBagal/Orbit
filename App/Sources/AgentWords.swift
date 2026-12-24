@@ -70,7 +70,7 @@ struct AgentWords: Equatable {
     // agent's own question, or what to do.
     let own = hidden ? nil : said?.words
     detail = switch state {
-    case .waiting: own.map { said?.ask == .question ? "“\($0)”" : $0 } ?? (said?.failed == true ? "Open its pane to see what went wrong." : "Open its pane to see what it asks.")
+    case .waiting: own.map { said?.ask == .question ? "“\($0)”" : $0 } ?? (said?.failed == true ? "Open its \(agent.place) to see what went wrong." : "Open its \(agent.place) to see what it asks.")
     case _ where conceals: "Hidden"
     case .working: news ?? (hidden ? line : "It works, and hasn’t said on what.")
     case .yourTurn: news ?? (hidden ? line : "It hasn’t said what it did.")
