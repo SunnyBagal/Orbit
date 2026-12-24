@@ -655,19 +655,31 @@ def run_memory(mac, step, results, again):
         options = ["--installed", build["code_hash"]]
     elif mac.exists(APP):
         raise Refused("there is an Orbit in Applications. Drag it out first, don't delete it; nothing was replaced")
-    changed = [line for line in git(mac, "status", "--porcelain", "--untracked-files=all").splitlines()
-               if "bench/results/" not in line]
-    if changed:
+    status = git(mac, "status", "--porcelain", "--untracked-files=all").splitlines()
+    changed = [line for line in status if "bench/results/" not in line and line.strip() != f"M {PINS}"]
+    if changed or not same_pins(mac):
         raise Refused("the source folder has changes, so the build could not be named. Use a fresh checkout")
     commit, short = git(mac, "rev-parse", "HEAD"), git(mac, "rev-parse", "--short", "HEAD")
     if ours and commit != build["commit"]:
         raise Refused("the source folder is at another commit than the installed build")
 
+    # mem-gate.sh names its files after the commit, and adds this once a tracked file has changed.
+    dirty = "-dirty" if any(not line.startswith("??") for line in status) else ""
+    looks = {}  # each Orbit it opened, and when that one was first seen with the made-up clips open
+
+    def watch():
+        try:
+            for opened_one in mac.orbits().items():
+                if opened_one not in looks and mac.history_open(opened_one[0]):
+                    looks[opened_one] = mac.now()
+        except Stopped:
+            pass  # not seen, so not counted
+
     builds = orbit_work.builds()
     before, started = set(builds.glob("mem-gate-build.*")), mac.now()
     awake = mac.keep_awake()
     try:
-        mac.call(MEM_GATE, "--owner-run", "--mode", "full", "--runs", step.rounds - done, *options)
+        mac.call(MEM_GATE, "--owner-run", "--mode", "full", "--runs", step.rounds - done, *options, watch=watch)
     finally:
         # Also after a stop: what it installed and measured until then counts.
         awake.terminate()
@@ -676,10 +688,21 @@ def run_memory(mac, step, results, again):
         if build and installed_hash(mac) == build["code_hash"]:
             meanwhile = mac.reasons("none")
             for number in range(1, step.rounds - done + 1):
-                raw = ROOT / f"bench/results/raw/{short}-full-run{number}.json"
-                if raw.is_file() and raw.stat().st_mtime >= started:
+                raw = ROOT / f"bench/results/raw/{short}{dirty}-full-run{number}.json"
+                if raw.is_file() and (ended := raw.stat().st_mtime) >= started:
                     run = json.loads(raw.read_text(encoding="utf-8"))
-                    save(results, step.key, build["code_hash"], not meanwhile and run["idle_footprint_mb"] is not None,
+                    if run.get("code_hash", build["code_hash"]) != build["code_hash"]:
+                        continue  # patch 7 writes it down: a round of another build
+                    # A lock spoils only its own round. Locking the screen after the last one spoils nothing.
+                    spoiled = [reason for reason in meanwhile if reason != day_guard.LOCKED]
+                    if any(started <= moment <= ended for moment in mac.locked_at):
+                        spoiled.append("the screen was locked")
+                    if not any(started <= moment <= ended for moment in looks.values()):
+                        spoiled.append("Orbit was never seen with the made-up clips open")
+                    if spoiled:
+                        say(f"Round {number} doesn't count: {'; '.join(spoiled)}.")
+                    started = ended
+                    save(results, step.key, build["code_hash"], not spoiled and run["idle_footprint_mb"] is not None,
                          {"idle_mib": run["idle_footprint_mb"], "after_mib": run["after_use_footprint_mb"],
                           "peak_mib": run["peak_footprint_mb"], "still_cpu_percent": run["cpu_percent_pointer_still"]},
                          mac.now())
@@ -687,6 +710,16 @@ def run_memory(mac, step, results, again):
         raise Stopped("the build could not be proven, so nothing was recorded. If there is an Orbit in Applications now, drag it out")
     if len(load(results, step.key, build)[0]) < step.rounds:
         raise Stopped("not all rounds were measured. Start the step again to go on")
+
+
+def same_pins(mac):
+    """A build adds the app's own package to this file. The versions that were in it must still be there."""
+    try:
+        now, before = (json.loads(text)["pins"] for text in ((ROOT / PINS).read_text(encoding="utf-8"),
+                                                             git(mac, "show", f"HEAD:{PINS}")))
+    except (OSError, ValueError, KeyError):
+        return False
+    return all(pin in now for pin in before)
 
 
 def record_build(mac, results, made, commit):
