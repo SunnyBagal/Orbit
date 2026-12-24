@@ -18,13 +18,20 @@ final class Session {
   let store: StoreProbe
   let targets: Targets
   var tokens: TokenFactory
-  let board = NSPasteboard.general
   /// The shape behind the panels, hints and the paused mark. The panels are one level above it.
   let statusLayer = Int(CGWindowLevelForKey(.statusWindow))
 
   private var eventTap: CFMachPort?
   private var activationObserver: NSObjectProtocol?
-  private var armed: (window: ScratchWindow, changeCount: Int, app: AXUIElement, field: AXUIElement, item: String)?
+  /// The one paste a trial waits for: into this field of this window, of this item, at this change count.
+  struct Armed {
+    let window: ScratchWindow
+    let changeCount: Int
+    let app: AXUIElement
+    let field: AXUIElement
+    let item: String
+  }
+  var armed: Armed?
   private var orbitPasteKeyDowns = 0
   private var vetoed = false
   private var activations = 0
@@ -69,24 +76,10 @@ final class Session {
   /// Counts every ⌘V Orbit posts and blocks it unless a trial is armed for the scratch
   /// window, which is frontmost with its input focused, and the pasteboard holds exactly
   /// Orbit's write of the item under test. A paste can never land anywhere but a scratch window.
-  func start() throws {
+  func start(tap makeTap: TapMaker = CGEvent.tapCreate) throws {
+    try installGuard(makeTap)
     try outbox.begin(store)
     Input.outbox = outbox
-    let mask = CGEventMask(1 << CGEventType.keyDown.rawValue | 1 << CGEventType.keyUp.rawValue)
-    let tap = CGEvent.tapCreate(tap: .cgAnnotatedSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
-                                eventsOfInterest: mask, callback: { _, type, event, data in
-      guard let data else { return nil }
-      nonisolated(unsafe) let event = event
-      let allowed = MainActor.assumeIsolated {
-        Unmanaged<Session>.fromOpaque(data).takeUnretainedValue().allows(type, event: event)
-      }
-      return allowed ? .passUnretained(event) : nil
-    }, userInfo: Unmanaged.passUnretained(self).toOpaque())
-    guard let tap, let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
-      throw DriverError("could not install the event guard (Accessibility for the terminal)")
-    }
-    CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
-    eventTap = tap
     activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
     ) { [weak self] _ in
@@ -97,6 +90,27 @@ final class Session {
     }
     // `ClipGuard` takes a grid without tiles for one it couldn't read, so there is always one.
     _ = try copyImage()
+  }
+
+  /// `CGEvent.tapCreate`, or a test's stand-in.
+  typealias TapMaker = (CGEventTapLocation, CGEventTapPlacement, CGEventTapOptions, CGEventMask, CGEventTapCallBack, UnsafeMutableRawPointer?) -> CFMachPort?
+
+  /// A tap that can stop a key (`.defaultTap`) and sees which process it is for (the annotated session).
+  private func installGuard(_ makeTap: TapMaker) throws {
+    let mask = CGEventMask(1 << CGEventType.keyDown.rawValue | 1 << CGEventType.keyUp.rawValue)
+    let tap = makeTap(.cgAnnotatedSessionEventTap, .headInsertEventTap, .defaultTap, mask, { _, type, event, data in
+      guard let data else { return nil }
+      nonisolated(unsafe) let event = event
+      let allowed = MainActor.assumeIsolated {
+        Unmanaged<Session>.fromOpaque(data).takeUnretainedValue().allows(type, event: event)
+      }
+      return allowed ? .passUnretained(event) : nil
+    }, Unmanaged.passUnretained(self).toOpaque())
+    guard let tap, let source = CFMachPortCreateRunLoopSource(nil, tap, 0) else {
+      throw DriverError("could not install the event guard (Accessibility for the terminal)")
+    }
+    CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+    eventTap = tap
   }
 
   func stop() {
@@ -119,10 +133,10 @@ final class Session {
   private func mayPaste(_ event: CGEvent) -> Bool {
     guard !stopRequested, let armed, event.getIntegerValueField(.eventTargetUnixProcessID) == Int64(armed.window.pid),
           targets.isFront(armed.window),
-          let focused: AXUIElement = axAttribute(armed.app, kAXFocusedUIElementAttribute),
+          let focused = targets.desktop.focused(armed.app),
           CFEqual(focused, armed.field) else { return false }
     return ClipGuard.allowsPaste(of: armed.item, expectedChange: armed.changeCount,
-                                 change: { board.changeCount }, marker: currentMarkerID)
+                                 change: { outbox.changeCount }, marker: currentMarkerID)
   }
 
   // MARK: - Panels
@@ -337,12 +351,10 @@ final class Session {
 
   // MARK: - The item-id marker
 
-  private static let marker = NSPasteboard.PasteboardType(PasteboardShape.marker)
-
   /// The item ID in the marker on the pasteboard's first item (Orbit's random ID, not content).
   func currentMarkerID() -> String? { outbox.markerID() }
 
-  func markedItemCount() -> Int { (board.pasteboardItems ?? []).filter { $0.types.contains(Session.marker) }.count }
+  func markedItemCount() -> Int { outbox.itemTypes.filter { $0.contains(PasteboardShape.marker) }.count }
 
   // MARK: - One write
 
@@ -370,11 +382,11 @@ final class Session {
     let action = try trigger()
     var clickAim: Aim?
     if case .click(let spot, _, _) = action { clickAim = try point(for: spot, in: frames) }
-    let changeBefore = board.changeCount
+    let changeBefore = outbox.changeCount
     orbitPasteKeyDowns = 0
     vetoed = false
     activations = 0
-    armed = path.pastes ? (window, changeBefore + 1, app, field, item.id) : nil
+    armed = path.pastes ? Armed(window: window, changeCount: changeBefore + 1, app: app, field: field, item: item.id) : nil
     guard eventTap.map({ CGEvent.tapIsEnabled(tap: $0) }) == true else { throw DriverError("event guard stopped") }
     let pointer = Input.pointer
     defer { if clickAim != nil { Input.movePointer(to: pointer) } }
@@ -400,7 +412,7 @@ final class Session {
     var front = true
     _ = wait(2.0) {
       front = front && targets.isFront(window)
-      guard board.changeCount != changeBefore else { return false }
+      guard outbox.changeCount != changeBefore else { return false }
       return (try? targets.inputSize(window)) == sizeBefore + expectedDelta
     }
     // Settle: a second ⌘V or a late focus change would show up here.
@@ -412,8 +424,7 @@ final class Session {
     front = front && targets.isFront(window)
     if case .click = action { Input.movePointer(to: pointer) }
 
-    let items = board.pasteboardItems ?? []
-    let types = items.flatMap { $0.types.map(\.rawValue) }
+    let types = outbox.itemTypes.flatMap { $0 }
     let markedItems = markedItemCount()
     let markerID = currentMarkerID()
     let shape = PasteboardShape.expected(for: path, plainTextDefault: options.plainTextDefault, image: item.isImage)

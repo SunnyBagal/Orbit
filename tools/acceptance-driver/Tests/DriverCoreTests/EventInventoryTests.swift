@@ -128,7 +128,7 @@ struct EventInventoryTests {
     #expect(main.contains("session.lookForOutsideCopy()\n      record(ClipGuard.apply(outsideCopy: session.outsideCopy, to: judged))"))
     let session = try #require(all.first { $0.name == "Session.swift" }?.text)
     #expect(session.contains("ClipGuard.allowsPaste(of: armed.item, expectedChange: armed.changeCount,"))
-    #expect(session.contains("(window, changeBefore + 1, app, field, item.id)"))
+    #expect(session.contains("Armed(window: window, changeCount: changeBefore + 1, app: app, field: field, item: item.id)"))
   }
 
   @Test("Only verified copies become the run's own")
