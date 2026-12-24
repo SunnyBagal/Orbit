@@ -708,12 +708,12 @@ extension ClipStore {
     let softScanLimit = 1_000
 
     return try db.read { db in
-      let onlyThese = category == .files ? try Self.fewFileClips(db) : nil
-      if onlyThese?.isEmpty == true { return LibraryPage(items: [], next: nil) }
+      // Read only where it is used: the search index finds its clips without it.
+      func onlyThese() throws -> [String]? { category == .files ? try Self.fewFileClips(db) : nil }
       let sqlSpec: (sql: String, arguments: StatementArguments)?
       switch filter {
       case .all, .preview:
-        sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: false, onlyThese: onlyThese, pendingClause: pendingClause, after: cursor)
+        sqlSpec = try Self.categoryScanSQL(category: category, filter: filter, useFTS: false, onlyThese: onlyThese(), pendingClause: pendingClause, after: cursor)
       case .fts(let phrase, _):
         let plan = try Self.chooseLibraryFTSPlan(db, panels: [.text], sourceApp: nil, phrase: phrase)
         switch plan {
@@ -722,7 +722,7 @@ extension ClipStore {
         case .fts:
           sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: true, pendingClause: pendingClause, after: cursor)
         case .itemPage:
-          sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: false, onlyThese: onlyThese, pendingClause: pendingClause, after: cursor)
+          sqlSpec = try Self.categoryScanSQL(category: category, filter: filter, useFTS: false, onlyThese: onlyThese(), pendingClause: pendingClause, after: cursor)
         }
       }
 

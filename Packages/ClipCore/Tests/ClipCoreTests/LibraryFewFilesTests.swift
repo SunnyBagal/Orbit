@@ -61,6 +61,21 @@ struct LibraryFewFilesTests {
     #expect(first < count * 20, "\(first) steps for the first count over \(count) clips")
   }
 
+  /// Above 2,000 clips a rare word is looked up in the search index, which needs no list of files.
+  @Test("A rare word searched under Files doesn't read every clip's stored types")
+  func search() throws {
+    let store = try freshStore()
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let count = 2_100
+    let ids = try add(store, Clock(), files: [3], of: count)
+    var listed: [ItemID] = []
+    let search = try steps(store) {
+      listed = try store.libraryPage(filter: LibraryFilter(scope: .category(.files), query: "few-3")).items.map(\.id)
+    }
+    #expect(listed == [ids[3]])
+    #expect(search < count, "\(search) steps for a search over \(count) clips")
+  }
+
   /// 620 is more than the store calls few, so those pages take the other way.
   @Test("Few files or many, the Files pages list the same clips in the same order", arguments: [0, 1, 7, 40, 620])
   func sameClips(files: Int) throws {
