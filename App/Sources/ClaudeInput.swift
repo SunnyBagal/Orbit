@@ -170,6 +170,16 @@ struct ClaudeInput {
     }
   }
 
+  /// A whole number of up to 15 digits with nothing else to it. Nil when it's anything else, and nothing was read then.
+  mutating func digits() throws -> Int? {
+    _ = try token()
+    var end = at, value = 0
+    while end < room.count, end - at < 15, (0x30...0x39).contains(room[end]) { value = value * 10 + Int(room[end] - 0x30); end += 1 }
+    guard end > at, end < room.count, room[end] == UInt8(ascii: ",") || room[end] == UInt8(ascii: "}") else { return nil }
+    at = end
+    return value
+  }
+
   private mutating func string(_ limit: Int) throws -> Text {
     at += 1
     var bytes: [UInt8] = [], cut = false
