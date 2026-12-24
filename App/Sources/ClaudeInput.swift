@@ -59,6 +59,7 @@ struct ClaudeInput {
     at += 1
     if try token() == UInt8(ascii: "}") { at += 1; return true }
     var seen: [String] = [], more: Set<String> = [] // most have a few keys, and a set costs more than it saves there
+    seen.reserveCapacity(12)
     while true {
       guard try token() == UInt8(ascii: "\"") else { throw Refused() }
       let key = try string(256)
