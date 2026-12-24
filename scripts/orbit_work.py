@@ -63,6 +63,14 @@ def require_fixture(pid, expected=None):
         raise ValueError("benchmark seed is incomplete")
     subprocess.run(["/usr/sbin/lsof", "-a", "-p", str(pid), "--", str(lock)],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return store
+
+
+def require_open_history(pid, expected=None):
+    """An Orbit that couldn't open its store keeps the lock and runs on without a history. So look at the database too."""
+    store = require_fixture(pid, expected)
+    subprocess.run(["/usr/sbin/lsof", "-a", "-p", str(pid), "--", str(store / "orbit.sqlite")],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 if __name__ == "__main__":

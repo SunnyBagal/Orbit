@@ -141,6 +141,7 @@ def measure_launch_footprint_bytes(executable, store_dir, idle_seconds):
             time.sleep(min(2.0, remaining))
         if proc.poll() is not None:
             raise ScaleCheckError(f"Orbit exited before footprint sample (status {proc.returncode})")
+        orbit_work.require_open_history(proc.pid, Path(store_dir))
         fp = subprocess.run(
             ["/usr/bin/footprint", "-p", str(proc.pid), "--format", "bytes", "--noCategories"],
             check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
