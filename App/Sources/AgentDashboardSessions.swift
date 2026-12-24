@@ -4,12 +4,11 @@ import AppKit
 final class AgentDashboardSessions: NSScrollView {
   let hub: OrbitWorkspace
   private let canvas = AgentUsageCanvas(), column = AgentUsageCanvas()
-  /// The card that holds the list.
-  private let side = AgentUsageCanvas(), list = NSScrollView()
-  private let glow = AgentSessionLook.glow(), veil = CAGradientLayer()
+  /// The card that holds the list, and what lets its last line fade.
+  private let side = AgentUsageCanvas(), list = NSScrollView(), veil = CAGradientLayer()
   /// Over each group that has a session.
-  private var heads: [AgentWords.Rank: AgentUsageCanvas] = [:]
-  private var ranks: [UUID: AgentWords.Rank] = [:]
+  private var heads: [AgentSessionGroup: AgentUsageCanvas] = [:]
+  private var ranks: [UUID: AgentSessionGroup] = [:]
   private(set) var rows: [UUID: AgentProviderRow] = [:]
   private(set) var selected: UUID?
   /// The process of the chosen session while it runs.
@@ -54,7 +53,7 @@ final class AgentDashboardSessions: NSScrollView {
   private static func glide(_ view: NSView, to frame: NSRect) {
     let old = view.frame
     view.frame = frame
-    guard old.minY != frame.minY, old.height == frame.height, view.window != nil, !view.isHiddenOrHasHiddenAncestor,
+    guard old.minY != frame.minY, old.height > 0, view.window != nil, !view.isHiddenOrHasHiddenAncestor,
           !AgentMotionView.reduceMotion(), let layer = view.layer else { return }
     let move = CABasicAnimation(keyPath: "position.y")
     let now = layer.animation(forKey: "place") == nil ? 0 : (layer.presentation()?.position.y ?? layer.position.y) - layer.position.y
@@ -88,14 +87,20 @@ final class AgentDashboardSessions: NSScrollView {
     documentView = canvas
     list.documentView = column
     canvas.addSubview(side)
-    AgentSessionLook.card(side)
+    side.wantsLayer = true
+    side.layer?.backgroundColor = UsageInk.card.cgColor
+    side.layer?.cornerRadius = 18
+    side.layer?.cornerCurve = .continuous
     canvas.addSubview(list)
-    canvas.addSubview(inspector)
-    AgentSessionLook.card(inspector)
-    inspector.layer?.masksToBounds = true
-    inspector.layer?.insertSublayer(glow, at: 0)
     list.wantsLayer = true
     veil.colors = [NSColor.black, .black, .clear].map(\.cgColor)
+    // A scroll view counts from the top, and so does its layer.
+    (veil.startPoint, veil.endPoint) = (CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 1))
+    canvas.addSubview(inspector)
+    inspector.wantsLayer = true
+    inspector.layer?.backgroundColor = UsageInk.card.cgColor
+    inspector.layer?.cornerRadius = 18
+    inspector.layer?.cornerCurve = .continuous
     inspector.addSubview(header)
     inspector.addSubview(stats)
     inspector.addSubview(plan)
@@ -134,18 +139,17 @@ final class AgentDashboardSessions: NSScrollView {
 
   private func showHeads() {
     let counts = Dictionary(grouping: live) { ranks[$0] ?? .working }.mapValues(\.count)
-    for rank in heads.keys where counts[rank] == nil { heads.removeValue(forKey: rank)?.removeFromSuperview() }
-    for (rank, count) in counts {
-      let head = heads[rank] ?? AgentUsageCanvas()
-      if heads[rank] == nil {
-        heads[rank] = head
+    for group in heads.keys where counts[group] == nil { heads.removeValue(forKey: group)?.removeFromSuperview() }
+    for (group, count) in counts {
+      let head = heads[group] ?? AgentUsageCanvas()
+      if heads[group] == nil {
+        heads[group] = head
         head.wantsLayer = true
         column.addSubview(head)
       }
-      let title = AgentSessionLook.name(rank)
-      head.describe(title, "\(count)")
+      head.describe(group.name, "\(count)")
       head.setAccessibilityRole(.staticText)
-      head.paint = { AgentSessionLook.heading(rank, count, in: $0) }
+      head.paint = { AgentSessionLook.heading(group, count, in: $0) }
     }
   }
 
@@ -193,7 +197,7 @@ final class AgentDashboardSessions: NSScrollView {
     let before = Set(live), ongoing = Set(running)
     live = live.filter { ongoing.contains($0) } + running.filter { !before.contains($0) }
     let all = Dictionary(uniqueKeysWithValues: sessions.filter { $0.finished == nil }.map { s in
-      (s.id, hub.detected[s.id].flatMap { _ in AgentWords(s.id, hub: hub)?.rank } ?? (s.state == .attention ? .needsYou : .working))
+      (s.id, AgentSessionGroup(hub.detected[s.id].flatMap { _ in AgentWords(s.id, hub: hub) }, asks: s.state == .attention))
     })
     // Stable: a row moves only when its own group changes.
     live = live.enumerated().sorted { a, b in
@@ -215,14 +219,14 @@ final class AgentDashboardSessions: NSScrollView {
         line.setAccessibilityRole(.staticText)
         line.toolTip = item.label
         line.paint = { rect in
-          AgentMark.draw(item.agent, in: NSRect(x: 12, y: rect.midY - 9, width: 18, height: 18))
+          AgentMark.draw(item.agent, in: NSRect(x: 10, y: rect.midY - 7.5, width: 15, height: 15))
           // The column is narrow, so a longer line wraps instead of losing its end.
           let text = NSAttributedString(string: item.label, attributes: [
             .font: NSFont.study(11, 450), .foregroundColor: NotchInk.quiet, .kern: -0.16])
-          let room = NSSize(width: rect.width - 51, height: rect.height)
+          let room = NSSize(width: rect.width - 41, height: rect.height)
           let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
           let height = min(room.height, ceil(text.boundingRect(with: room, options: options).height))
-          text.draw(with: NSRect(x: 42, y: ((rect.height - height) / 2).rounded(), width: room.width, height: height), options: options)
+          text.draw(with: NSRect(x: 31, y: ((rect.height - height) / 2).rounded(), width: room.width, height: height), options: options)
         }
         column.addSubview(line)
         return line
@@ -251,7 +255,6 @@ final class AgentDashboardSessions: NSScrollView {
       let words = found?.words
       let title = words?.title ?? d?.title ?? d?.project ?? name
       let word = hub.word(s), status = word ?? s.dashboardStatus(told)
-      let asks = words.map { $0.rank == .needsYou } ?? (s.state == .attention)
       let tint = words?.ink ?? (status == "Turn finished" || status == "Your turn" ? NotchInk.quiet : s.tint(light: false))
       let runs = status == "Running" || status == "Working"
       let action = words?.line ?? (runs ? d?.action ?? (hidden ? "Working..." : status) : status)
@@ -262,12 +265,11 @@ final class AgentDashboardSessions: NSScrollView {
       let summary = [title, app, status, action == status ? nil : action, d?.tokens.map { "\($0) tokens" }, rate ?? time]
         .compactMap { $0 }.joined(separator: ", ")
       if row.chosen { inspect(s, d, status: status, acts: told?.action != nil || told?.summary != nil, title: title, rate: rate, words: words) }
-      // An agent says how long its turn or its state has lasted, a watch how long it has run.
-      let corner = words?.corner(at: now) ?? (d == nil || s.finished != nil ? hub.about(s) + WatchSession.span(s.elapsed(at: Date())) : "")
-      row.time = corner
+      row.time = words?.brief(at: now) ?? (d == nil || s.finished != nil ? hub.about(s) + WatchSession.span(s.elapsed(at: now)) : "")
+      let group = s.finished != nil ? .over : ranks[id] ?? .working
       row.paint = { [weak row] rect, hot in
         guard let row else { return }
-        AgentSessionLook.draw(.init(agent: name, title: title, line: action, time: row.time, asks: asks, chosen: row.chosen), in: rect, hot: hot)
+        AgentSessionLook.draw(.init(agent: name, title: title, line: action, time: row.time, group: group, chosen: row.chosen), in: rect, hot: hot)
       }
       guard row.summary != summary else { continue }
       // Only new words fade in. A time that goes on doesn't.
@@ -401,8 +403,9 @@ final class AgentDashboardSessions: NSScrollView {
         x += NotchInk.text("tokens", 11, 500, soft, x: x, mid: 30.5, width: 60) + 8
         if let speed { NotchInk.text(speed, 11, 550, tint, x: x, mid: 30.5, width: 80, tabular: true) }
         _ = clocks(rect, soft)
+        UsageInk.box(NSRect(x: 0, y: 51, width: w, height: 5.5), .white.withAlphaComponent(0.27), 2.75)
         if let used, let capacity, capacity > 0 {
-          AgentSessionLook.cells(NSRect(x: 0, y: 48.5, width: w, height: 9), min(1, CGFloat(used) / CGFloat(capacity)))
+          UsageInk.box(NSRect(x: 0, y: 51, width: w * min(1, CGFloat(used) / CGFloat(capacity)), height: 5.5), .study(0xEDEDEF), 2.75)
         }
         // In a narrow card the gaps give way first, then the little squares, so that no number runs into the next.
         let short = rows[1] - 10.5 - w, marked = short <= 13, tight = min(6.5, max(0, marked ? short : short - 31.5) / 2)
@@ -420,7 +423,7 @@ final class AgentDashboardSessions: NSScrollView {
             NotchInk.text(metric.0, 11.25, 500, soft, x: w - width - label - 5, mid: 74, width: label + 1)
             NotchInk.text(value, 11.25, 600, .white, x: w - width - 1, mid: 74, width: width + 1)
           } else {
-            if marked { UsageInk.box(NSRect(x: x, y: 71.5, width: 5, height: 5), .study([0xA888FA, 0xF57FC6, 0xFDA88C][i]), 1.6) } else { x -= 10.5 }
+            if marked { UsageInk.box(NSRect(x: x, y: 71.5, width: 5, height: 5), .white.withAlphaComponent([0.95, 0.7, 0.45][i]), 1.2) } else { x -= 10.5 }
             x += NotchInk.text(metric.0, 11.25, 500, soft, x: x + 10.5, mid: 74, width: 60) + 16.5
             x += NotchInk.text(value, 11.25, 600, .white, x: x, mid: 74, width: 60) + 15.5 - tight
           }
@@ -452,22 +455,23 @@ final class AgentDashboardSessions: NSScrollView {
     super.layout()
     let w = max(560, contentSize.width), h = max(250, contentSize.height)
     canvas.setFrameSize(NSSize(width: w, height: h))
-    let left = floor(w * 0.35), gap: CGFloat = 12, inset = AgentSessionLook.inset, across = left - inset * 2
+    let left = floor(w * 0.326), gap: CGFloat = 14, inset = AgentSessionLook.inset, across = left - inset * 2
     side.frame = NSRect(x: 0, y: 0, width: left, height: h)
-    // Inside the card's round corners. The scroller runs over its right edge, beside the rows.
+    // Inside the card's round corners. The scroller runs over its right edge.
     list.frame = NSRect(x: 0, y: 5, width: left - 1, height: h - 10)
     var y: CGFloat = 0
-    func place(_ ids: [UUID]) {
+    func place(_ ids: [UUID], _ group: AgentSessionGroup) {
+      let tall = AgentSessionLook.height(group)
       for id in ids {
-        if let row = rows[id] { Self.glide(row, to: NSRect(x: inset, y: y, width: across, height: AgentSessionLook.row)) }
-        y += AgentSessionLook.step
+        if let row = rows[id] { Self.glide(row, to: NSRect(x: inset, y: y, width: across, height: tall)) }
+        y += tall + 1
       }
     }
-    for rank in heads.keys.sorted() {
-      if y > 0 { y += 4 }
-      if let head = heads[rank] { Self.glide(head, to: NSRect(x: inset, y: y, width: across, height: AgentSessionLook.head)) }
+    for group in heads.keys.sorted() {
+      if y > 0 { y += 5 }
+      if let head = heads[group] { Self.glide(head, to: NSRect(x: inset, y: y, width: across, height: AgentSessionLook.head)) }
       y += AgentSessionLook.head
-      place(live.filter { (ranks[$0] ?? .working) == rank })
+      place(live.filter { (ranks[$0] ?? .working) == group }, group)
     }
     if !groups.isEmpty, y > 0 { y += 6 }
     for line in groups {
@@ -475,21 +479,19 @@ final class AgentDashboardSessions: NSScrollView {
       y += 34
     }
     if !finished.isEmpty {
-      if y > 0 { y += 4 }
-      Self.glide(folder, to: NSRect(x: inset, y: y, width: across, height: 28))
-      y += 30
-      if expanded { place(finished) }
+      if y > 0 { y += 5 }
+      Self.glide(folder, to: NSRect(x: inset, y: y, width: across, height: 27))
+      y += 28
+      if expanded { place(finished, .over) }
     }
     y += 3
     column.setFrameSize(NSSize(width: left - 1, height: max(list.frame.height, y)))
-    // More below: the last row fades out instead of being cut.
+    // More below: the last line fades out instead of being cut.
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     veil.frame = NSRect(origin: .zero, size: list.frame.size)
-    (veil.startPoint, veil.endPoint) = list.layer?.isGeometryFlipped == true || list.isFlipped ? (CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 1)) : (CGPoint(x: 0, y: 1), CGPoint(x: 0, y: 0))
-    veil.locations = [0, NSNumber(value: Double(1 - 22 / max(44, list.frame.height))), 1]
+    veil.locations = [0, NSNumber(value: Double(1 - 20 / max(40, list.frame.height))), 1]
     list.layer?.mask = y > list.frame.height + 1 ? veil : nil
-    glow.frame = NSRect(x: w - left - gap - 260, y: -150, width: 380, height: 300)
     CATransaction.commit()
     inspector.frame = NSRect(x: left + gap, y: 0, width: w - left - gap, height: h)
     let inner = inspector.frame.width - 32

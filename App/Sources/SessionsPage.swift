@@ -228,8 +228,8 @@ final class SessionsPage: NSView {
     return all.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
   }
   /// The group of an agent, the same as in the notch.
-  private func group(_ s: WatchSession) -> AgentWords.Rank {
-    s.finished != nil ? .over : (s.discovered == nil ? nil : AgentWords(s.id, hub: hub)?.rank) ?? (s.state == .attention ? .needsYou : .working)
+  private func group(_ s: WatchSession) -> AgentSessionGroup {
+    s.finished != nil ? .over : .init(s.discovered == nil ? nil : AgentWords(s.id, hub: hub), asks: s.state == .attention)
   }
   /// The headings of the groups, each with the row it stands over.
   private var heads: [(label: NSTextField, row: Int)] = []
@@ -343,7 +343,7 @@ final class SessionsPage: NSView {
       let id = current?.id, groups = agents ? all.map(group) : []
       for (i, session) in all.enumerated() {
         if agents, i == 0 || groups[i] != groups[i - 1] {
-          let label = Study.label(AgentSessionLook.name(groups[i]) + "  \(groups.count { $0 == groups[i] })", 12, 600, groups[i] == .needsYou ? session.tint(light: palette.isLight) : palette.muted)
+          let label = Study.label(groups[i].name + "  \(groups.count { $0 == groups[i] })", 12, 600, groups[i] == .needsYou ? session.tint(light: palette.isLight) : palette.muted)
           list.addSubview(label)
           heads.append((label, i))
         }
