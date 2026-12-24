@@ -719,8 +719,8 @@ def run_memory(mac, step, results, again):
         mac.call(MEM_GATE, "--owner-run", "--mode", "full", "--runs", step.rounds - done, *options, watch=watch)
     finally:
         # Also after a stop: what it installed and measured until then counts.
-        awake.terminate()
         with undisturbed():
+            awake.terminate()
             if not ours:
                 build = record_build(mac, results, set(builds.glob("mem-gate-build.*")) - before, commit)
             if build and installed_hash(mac) == build["code_hash"]:
