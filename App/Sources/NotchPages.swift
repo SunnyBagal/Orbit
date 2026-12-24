@@ -910,7 +910,7 @@ final class NotchShelfPage: NSView, NotchPage {
     }
     footer(y: trayY + 162)
     if rtl { mirrorSubviews() }
-    if !queue { focusPlace() } else if hadKeyboard, let focused { focus(focused) }
+    if !queue { focusPlace(scrolls: false) } else if hadKeyboard, let focused { focus(focused) }
   }
 
   /// How far a row is scrolled from the side it starts on.
@@ -945,16 +945,17 @@ final class NotchShelfPage: NSView, NotchPage {
     else if tabHits.contains(where: { $0.value === view }) { place = .shelf }
   }
 
-  private func focusPlace() {
+  /// `scrolls`: a key or a click moved the focus. A page that is only drawn again stays where it was.
+  private func focusPlace(scrolls: Bool = true) {
     switch place {
     case .shelf:
       guard let tab = hub.data.current.flatMap({ tabHits[$0.id] }) else { return }
       window?.makeFirstResponder(tab)
-      tab.scrollToVisible(tab.bounds.insetBy(dx: -16, dy: 0))
+      if scrolls { tab.scrollToVisible(tab.bounds.insetBy(dx: -16, dy: 0)) }
     case .clip:
-      guard let wanted = focused ?? shown.first else { place = .shelf; focusPlace(); return }
-      if cards[wanted] != nil { focus(wanted) }
-      else if let id = shown.first(where: { cards[$0] != nil }) { focus(id) }
+      guard let wanted = focused ?? shown.first else { place = .shelf; focusPlace(scrolls: scrolls); return }
+      if cards[wanted] != nil { focus(wanted, scrolls: scrolls) }
+      else if let id = shown.first(where: { cards[$0] != nil }) { focus(id, scrolls: scrolls) }
     case nil: break
     }
   }
@@ -1047,11 +1048,11 @@ final class NotchShelfPage: NSView, NotchPage {
     card.hit.drag = { [weak self, weak card] event in if let card { self?.drag(card, id, from: event) } }
   }
 
-  private func focus(_ id: String) {
+  private func focus(_ id: String, scrolls: Bool = true) {
     focused = id
     guard let card = cards[id] else { return }
     window?.makeFirstResponder(card.hit)
-    card.scrollToVisible(card.bounds.insetBy(dx: -16, dy: 0))
+    if scrolls { card.scrollToVisible(card.bounds.insetBy(dx: -16, dy: 0)) }
   }
 
   private func move(_ id: String, by step: Int) {
