@@ -64,7 +64,8 @@ actor CodexAdapter: AgentNewsAdapter {
     var path: String? // the socket it is or was connected to
   }
 
-  fileprivate struct Row { // its own steps are at the end of this file
+  /// Its own steps are at the end of this file. A class, because a check looks at every row, and each look at a struct this size copies it.
+  fileprivate final class Row {
     let key: NativeKey
     var started: Fact<Date>
     var parent, title, project, folder, model: String?
@@ -85,6 +86,7 @@ actor CodexAdapter: AgentNewsAdapter {
     var from, to, done: Int? // when this request to the model began, last gave something, and its tools ended
     var changed = true
     var isActive: Bool { if case .active = status { true } else { false } }
+    init(key: NativeKey, started: Fact<Date>, at: Date) { (self.key, self.started, self.at) = (key, started, at) }
   }
 
   private struct Ask {
@@ -403,8 +405,7 @@ actor CodexAdapter: AgentNewsAdapter {
     updated = clock()
     fresh = true
     if message.method == "thread/closed" || message.method == "thread/deleted" || message.status == .unloaded { return end(i, id) }
-    var row = homes[i].threads[id]!
-    defer { homes[i].threads[id] = row }
+    let row = homes[i].threads[id]!
     if let status = message.status { row.set(status, clock()) }
     switch message.method {
     case "thread/name/updated": row.title = Self.text(message.name)
@@ -433,11 +434,11 @@ actor CodexAdapter: AgentNewsAdapter {
         row.to = [row.to, message.completed].compactMap { $0 }.max()
       }
     }
-    if let total = message.total, let last = message.last { count(total, last, message.room, &row) }
+    if let total = message.total, let last = message.last { count(total, last, message.room, row) }
   }
 
   /// One request to the model has ended. Codex gives the thread's whole and this request's part.
-  private func count(_ total: CodexMessage.Count, _ last: CodexMessage.Count, _ room: Int?, _ row: inout Row) {
+  private func count(_ total: CodexMessage.Count, _ last: CodexMessage.Count, _ room: Int?, _ row: Row) {
     let isFirst = !row.isCounted
     row.isCounted = true
     if let old = row.counted {
@@ -469,7 +470,7 @@ actor CodexAdapter: AgentNewsAdapter {
         ?? Fact(value: created ?? now, source: source, at: now, estimated: created == nil)
       homes[i].threads[thread.id] = Row(key: key, started: started, at: now)
     }
-    var row = homes[i].threads[thread.id]!
+    let row = homes[i].threads[thread.id]!
     row.parent = thread.parent
     row.isPassing = thread.isPassing
     row.title = Self.text(thread.name)
@@ -478,7 +479,6 @@ actor CodexAdapter: AgentNewsAdapter {
     row.model = Self.text(thread.model) ?? row.model
     if let status = thread.status { row.set(status, now) }
     row.changed = true
-    homes[i].threads[thread.id] = row
   }
 
   private func learn(_ i: Int, limits message: CodexMessage) {
@@ -817,13 +817,13 @@ actor CodexAdapter: AgentNewsAdapter {
 
 private extension CodexAdapter.Row {
   /// The turn is over, or what happens in it isn't known any more.
-  mutating func rest() {
+  func rest() {
     (turn, turnStart, tools, files, rate, isCounted, from, to, done) = (nil, nil, [], [:], nil, false, nil, nil, nil)
     commands.removeAll { $0.ended == nil } // Codex gives an interrupted command no end
   }
 
   /// The agent's own shell commands: the newest eight that run and the last three that ended. Not those a person typed into Codex.
-  mutating func note(_ item: CodexMessage.Item, _ message: CodexMessage, _ now: Date, asked: Bool) {
+  func note(_ item: CodexMessage.Item, _ message: CodexMessage, _ now: Date, asked: Bool) {
     guard item.type == "commandExecution", ["agent", "unifiedExecStartup", nil].contains(item.source) else { return }
     func date(_ time: Int?) -> Date { time.map { Date(timeIntervalSince1970: Double($0) / 1000) }.flatMap { $0 < now && $0 > now - 7 * 86_400 ? $0 : nil } ?? now }
     let i = commands.firstIndex { $0.id == item.id }
@@ -842,7 +842,7 @@ private extension CodexAdapter.Row {
     }
   }
 
-  mutating func set(_ new: CodexMessage.Status, _ now: Date) {
+  func set(_ new: CodexMessage.Status, _ now: Date) {
     guard new != status else { return }
     status = new
     sent = false
