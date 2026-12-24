@@ -560,7 +560,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     capture.onSaveFailed = { [weak self] failure in self?.indicator.problem = .notSaved(.copy, failure) }
     capture.onTick = { OrbitWorkspace.shared.pollDiscovery(idle: $0) }
     capture.onResume = { [weak self] in
-      OrbitWorkspace.shared.pollDiscovery(idle: false)
+      OrbitWorkspace.shared.resumeDiscovery()
       self?.recheckBadges() // A timer's clock stopped with the screen.
     }
     capture.onRegexTimeout = { [weak settings] in settings?.refreshRuleStatuses() }

@@ -335,6 +335,9 @@ final class OrbitWorkspace {
     ask()
   }
 
+  /// The screen is back after a lock or sleep.
+  func resumeDiscovery() { pollDiscovery(idle: false) }
+
   /// Asks every adapter, or only the one that has just said it has news.
   func ask(only source: AgentSource? = nil) {
     guard let round, !discoveryPaused() else { return }
