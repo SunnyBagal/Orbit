@@ -56,6 +56,8 @@ If capture was paused or *Ignore Next Copy* was on when Orbit stopped, the last 
 
 A copy that is marked as secret stays out in every case, and your rules for types and text apply as always.
 
+Some apps add the mark, or the text that a rule of yours matches, a moment after the rest of the copy. Orbit looks at each copy once more a moment later, and takes such a clip out of the history again. It shows no notice for that; only the paste queue says that it skipped a clip. With the mark it does so even if you have already pinned the clip, put it on a shelf or queued it. If only a rule for text matches, such a clip stays as it was before the text came.
+
 A password you copy from a web page or a note is ordinary text to Orbit. Use *Ignore Next Copy* before you copy it, or delete the clip after.
 
 ## What leaves this Mac
