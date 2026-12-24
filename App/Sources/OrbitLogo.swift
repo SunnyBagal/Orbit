@@ -77,7 +77,7 @@ struct OrbitLogo: @unchecked Sendable { // CGPath is immutable
     """)
 
   /// Fits the logo to `width` with `point` of the drawing at `at`. For contexts whose y grows downward.
-  /// `gap` takes that much more off the planet beside the ring.
+  /// `gap` keeps the planet at least that far from the ring; without it the drawing's own gap stays.
   func draw(_ inks: LogoColour.Inks, width: CGFloat, point: CGPoint, at: CGPoint, gap: CGFloat = 0, in context: CGContext) {
     let zoom = width / bounds.width
     context.saveGState()
