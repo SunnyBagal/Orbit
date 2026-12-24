@@ -23,6 +23,7 @@ import time
 import day_guard
 import orbit_work
 import own_clip
+import pointer
 import prepare_test_copy
 import signpost_report
 
@@ -36,6 +37,7 @@ LAUNCHES = 5  # bench/budgets.json, _pass_rule
 SINGLE_RUN_OVER = 1.10
 LARGE, SMALL = 100_000, 1_000
 GLANCE_SECONDS = 10
+MOVE_THE_POINTER = ("copy", "processor", "after-use", "burst")
 PINS = "Packages/ClipCore/Package.resolved"  # every build rewrites this tracked file
 
 
@@ -166,6 +168,8 @@ class Mac:
     clip_note = staticmethod(own_clip.note)
     clip = staticmethod(own_clip.look)
     empty_clip = staticmethod(own_clip.empty)
+    move_pointer = staticmethod(pointer.move)
+    pointer = staticmethod(pointer.where)  # last: from here on the name means this
 
     def exists(self, path):
         return os.path.lexists(path)
@@ -626,6 +630,7 @@ def run_step(mac, step, results, again):
     done = len(load(results, step.key, build)[0])
     if done >= step.rounds:
         raise Refused("this step is done. To measure it once more, add --again: the old numbers are set aside, not deleted")
+    pointer_was = mac.pointer() if step.key in MOVE_THE_POINTER else None
     awake = mac.keep_awake()
     try:
         work = orbit_work.begin("test-day", "Hands and clipboard: as said above. Control-C stops it; the finished rounds stay.")
@@ -648,7 +653,10 @@ def run_step(mac, step, results, again):
                 raise Stopped("this round doesn't count: " + ("; ".join(meanwhile) or
                               "it was disturbed or cut short") + ". Start the step again to repeat it")
     finally:
-        awake.terminate()
+        with undisturbed():
+            awake.terminate()
+            if pointer_was and mac.pointer() != pointer_was:
+                mac.move_pointer(pointer_was)
 
 
 def refuse_if(reasons):
