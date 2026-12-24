@@ -42,8 +42,8 @@ The history folder is open to your account only. Spotlight doesn't index it, and
 
 - Copies that an app marks as secret, temporary or made by a program. Many password managers mark theirs. **One that doesn't is saved like any other text**, so add it to the ignored apps.
 - Copies made in Apple's Passwords app or Keychain Access.
-- Copies from apps you ignore, of types you ignore, or that match a rule of yours.
-- Anything while capture is paused.
+- Copies from apps you ignore, of types you ignore, or that match a rule of yours. If you change apps right after a copy and one of the two is ignored, Orbit may leave the copy out to be safe.
+- Anything you copy while capture is paused. What you copied just before you paused is still saved.
 - Whatever was on the clipboard before Orbit started for the first time.
 
 **When Orbit starts again, it looks at the clipboard once.** If the last copy there is one it hasn't dealt with, it saves it, also when you made it while Orbit wasn't running. Orbit then can't always tell which app it came from, so a copy from an app you ignore can get in. A copy that is marked as secret still stays out.
