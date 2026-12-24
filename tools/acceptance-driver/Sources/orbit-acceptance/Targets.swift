@@ -265,11 +265,6 @@ final class Targets {
     return value
   }
 
-  /// Replaces the TextEdit scratch document's text with driver-generated `text` (A001).
-  func setTextEditText(_ text: String, in window: ScratchWindow) throws {
-    _ = try apple(.textEdit, "set text of document of window id \(window.id) to \(quotedForAppleScript(text))")
-  }
-
   func close(_ target: Target) throws {
     guard let window = windows[target] else { return }
     if target == .terminal {

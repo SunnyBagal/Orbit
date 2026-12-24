@@ -10,21 +10,10 @@ import DriverCore
 extension Session: Slice3Harness {
   // MARK: Orbit's saved preferences (read only here)
 
-  func orbitSavedPreference(_ key: String) -> CFPropertyList? { Session.orbitSavedPreference(key) }
-  static func orbitSavedPreference(_ key: String) -> CFPropertyList? {
-    let domain = OrbitPreferences.domain as CFString
-    CFPreferencesAppSynchronize(domain)
-    return CFPreferencesCopyAppValue(key as CFString, domain)
-  }
+  func orbitSavedPreference(_ key: String) -> CFPropertyList? { Outbox.savedPreference(key, in: OrbitPreferences.domain) as CFPropertyList? }
 
   /// `OrbitSettings` decoded: empty when never saved, nil when unreadable.
-  func decodedOrbitSettings() -> [String: Any]? { Session.readOrbitSettings() }
-  static func readOrbitSettings() -> [String: Any]? {
-    let raw = orbitSavedPreference(OrbitPreferences.settingsKey)
-    guard let raw else { return [:] }
-    guard let data = raw as? Data else { return nil }
-    return SavedSettings.decode(data)
-  }
+  func decodedOrbitSettings() -> [String: Any]? { outbox.savedSettings() }
 
   // MARK: Copies Orbit must skip
 
@@ -196,7 +185,11 @@ extension Session: Slice3Harness {
   /// Launches the test copy without activating it, then waits for its status item and until it proves
   /// to be the copy again. Its own `Info.plist` sends it to its data folder; so does the environment here.
   func relaunchOrbit() throws {
-    try outbox.reopen()
+    // A copy that quits slowly can still be listed for a moment.
+    var refusal: (any Error)?
+    guard wait(5.0, until: { do { try outbox.reopen(); return true } catch { refusal = error; return false } }) else {
+      throw refusal ?? DriverError("Orbit was not launched again")
+    }
     func running() -> NSRunningApplication? {
       NSRunningApplication.runningApplications(withBundleIdentifier: OrbitPreferences.domain)
         .first { $0.bundleURL.map { TestCopy.realPath($0.path) } == place.app && !$0.isTerminated }

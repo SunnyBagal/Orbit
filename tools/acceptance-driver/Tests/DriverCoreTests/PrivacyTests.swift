@@ -66,9 +66,11 @@ struct PrivacyTests {
         #expect(!text.contains(banned), "\(banned) in \(name)")
       }
     }
-    let session = try #require(try Self.sources("orbit-acceptance").first { $0.name == "Session.swift" }?.text)
-    #expect(session.components(separatedBy: "data(forType:").count == 2, "one data read: the marker")
-    #expect(session.contains("data(forType: marker)"))
+    for (name, text) in try Self.sources("orbit-acceptance") + Self.sources("DriverCore") {
+      #expect(text.components(separatedBy: "data(forType:").count == (name == "Outbox.swift" ? 2 : 1), "one data read, the marker: \(name)")
+    }
+    let outbox = try #require(try Self.sources("DriverCore").first { $0.name == "Outbox.swift" }?.text)
+    #expect(outbox.contains("data(forType: NSPasteboard.PasteboardType(PasteboardShape.marker))"))
   }
 
   @Test("Accessibility reads frames, roles, selection and sizes; text only for gated badges and menu labels")
@@ -147,7 +149,7 @@ struct PrivacyTests {
     let all = try Self.sources("orbit-acceptance")
     let driver = try #require(all.first { $0.name == "Slice2Driver.swift" }?.text)
     let guardIndex = try #require(driver.range(of: "guard let window = targets.windows[target], targets.isFront(window) else {"))
-    let typeIndex = try #require(driver.range(of: "try Input.typeThroughSession(text)"))
+    let typeIndex = try #require(driver.range(of: "try Input.typeThroughSession(text, while: { targets.isFront(window) })"))
     #expect(guardIndex.lowerBound < typeIndex.lowerBound)
     for (name, text) in all {
       #expect(!text.contains("defaults write"), "settings written in \(name)")

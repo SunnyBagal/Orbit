@@ -87,33 +87,14 @@ extension Session: Slice1Harness {
   /// One synthetic copy, timed from the pasteboard change to the item being in Orbit's store.
   /// The store is the clock: opening the panels would itself force a capture.
   func timeCapture(_ label: String, from source: CopySource) throws -> Double? {
+    // TextEdit's own copy can't name the driver as its source, so the test copy ignores it, and ⌘A and ⌘C would go to another app.
+    guard source == .pasteboard else { throw DriverError(TestCopy.notCovered["A001"] ?? "not covered") }
     let token = tokens.make(label)
-    let copiedAt: Double
-    var copied = 0
-    switch source {
-    case .pasteboard:
-      copiedAt = try writeToken(token)
-      copied = ownChange
-    case .textEdit:
-      try outbox.proveClosed()
-      let window = try targets.windows[.textEdit] ?? targets.window(.textEdit)
-      try targets.setTextEditText(token, in: window)
-      runLoopPause(0.3)
-      let before = board.changeCount
-      // ⌘A and ⌘C take whatever window TextEdit has in front, so it must be the scratch one.
-      try act(.noClip) {
-        guard targets.isFront(window) else { throw DriverError("the scratch window was not frontmost, so nothing was copied") }
-        try Input.key(kVK_ANSI_A, flags: .maskCommand, to: window.pid)
-        try Input.key(kVK_ANSI_C, flags: .maskCommand, to: window.pid)
-      }
-      guard wait(1.5, every: 0.002, until: { copied = board.changeCount; return copied != before }) else { return nil }
-      copiedAt = Date().timeIntervalSince1970
-    }
+    let copiedAt = try writeToken(token)
     // Orbit may have polled within the last ms before the driver saw the change.
     guard let (_, seenAt) = try? waitForCapture(size: token.utf8.count, after: copiedAt - 0.05) else {
       return nil
     }
-    ownChange = copied  // TextEdit made this copy; the store has just shown it is the run's. A later one is not.
     return (seenAt - copiedAt) * 1000
   }
 }

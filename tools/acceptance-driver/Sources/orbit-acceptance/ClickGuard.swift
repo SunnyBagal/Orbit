@@ -49,10 +49,7 @@ extension Session: ClipDesk {
   func storeView() throws -> ClipGuard.StoreView { try outbox.ledger.storeView(store, historyLimit: outbox.historyLimit) }
 
   func adoptOwnCaptures() throws -> Bool {
-    guard let captured = try outbox.ledger.ownCaptures(store, images: createdImages, marker: "\(TokenFactory.prefix) \(tokens.runTag)-")
-    else { return false }
-    created.formUnion(captured)
-    return true
+    try outbox.adoptOwnCaptures(store, images: createdImages, marker: "\(TokenFactory.prefix) \(tokens.runTag)-")
   }
 
   func pasteboardIsOurs() -> Bool { outbox.pasteboardIsOurs() }

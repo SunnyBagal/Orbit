@@ -15,15 +15,11 @@ struct EventInventoryTests {
       "try Input.key(try key.keyCode, flags: modifiers.cgFlags, to: orbit.processIdentifier)",
       "try Input.click(at: clickAim.point, movement: movement, flags: modifiers.cgFlags)",
     ],
-    "Slice1Driver.swift": [
-      "try Input.key(kVK_ANSI_A, flags: .maskCommand, to: window.pid)",
-      "try Input.key(kVK_ANSI_C, flags: .maskCommand, to: window.pid)",
-    ],
     "Slice2Driver.swift": [
       "func pressHotkey() throws { try act(.noClip) { try Input.chord(options.hotkey) } }",
       "let send = { try Input.key(key.keyCode, flags: modifiers.cgFlags.union(key.extraFlags), to: self.orbit.processIdentifier) }",
       "try act(.noClip) { try Input.typeQuery(piece, to: orbit.processIdentifier) }",
-      "try act(.noClip) { try Input.typeThroughSession(text) }",
+      "try act(.noClip) { try Input.typeThroughSession(text, while: { targets.isFront(window) }) }",
       "try act(.returnKey(nil)) { try Input.key(kVK_Return, flags: .maskCommand, to: orbit.processIdentifier) }",
       "try act(.click(target.place)) { try Input.rightClick(at: target.point) }",
       "try act(.menuEntry(target.place), looks: 1) { pressed = OrbitMenus.press(item.element) }",
@@ -44,7 +40,7 @@ struct EventInventoryTests {
     "Slice2Driver.swift": [
       "Input.movePointer(to: point)", "Input.sweepPointer(from: start, to: end, seconds: seconds)",
       "defer { Input.movePointer(to: pointer) }", "OrbitMenus.cancel(menu)", "OrbitMenus.cancel(menu)",
-      "Input.outbox?.set(\"AXFullScreen\", of: element, to: on) == true else { return false }",
+      "Input.outbox?.setFullScreen(element, to: on) == true else { return false }",
       "try Input.systemShortcut(forward ? kVK_RightArrow : kVK_LeftArrow, flags: [.maskControl, .maskSecondaryFn, .maskNumericPad])",
     ],
     "Slice3Driver.swift": [
@@ -66,13 +62,13 @@ struct EventInventoryTests {
   /// The four clips the driver copies (text, image, marked copy, large image) and the one launch.
   static let writes: [String: [String]] = [
     "Session.swift": ["return try outbox.write(item)", "let started = try outbox.write(item)"],
-    "Slice3Driver.swift": ["try outbox.write(item)", "let started = try outbox.write(item)", "try outbox.reopen()"],
+    "Slice3Driver.swift": ["try outbox.write(item)", "let started = try outbox.write(item)", "guard wait(5.0, until: { do { try outbox.reopen(); return true } catch { refusal = error; return false } }) else {"],
   ]
 
   private static let sends = [
     "Input.key(", "Input.chord(", "Input.type(", "Input.typeQuery(", "Input.typeThroughSession(", "Input.click(",
     "Input.rightClick(", "Input.aim(", "Input.movePointer(", "Input.sweepPointer(", "OrbitMenus.press(", "OrbitMenus.cancel(",
-    "OrbitMenus.close(", "OrbitMenus.selectTab(", "Input.systemShortcut(", "outbox?.set(", "outbox.write(", "outbox.reopen(",
+    "OrbitMenus.close(", "OrbitMenus.selectTab(", "Input.systemShortcut(", "outbox?.set(", "outbox?.setFullScreen(", "outbox.write(", "outbox.reopen(",
   ]
 
   private static func lines(_ text: String) -> [String] {
@@ -91,7 +87,7 @@ struct EventInventoryTests {
   func gatedEvents() throws {
     let all = try PrivacyTests.sources("orbit-acceptance")
     func text(_ name: String) throws -> String { try #require(all.first { $0.name == name }?.text) }
-    let session = Self.lines(try text("Session.swift")), first = Self.lines(try text("Slice1Driver.swift"))
+    let session = Self.lines(try text("Session.swift"))
     func before(_ line: String, in lines: [String]) throws -> [String] {
       let index = try #require(lines.firstIndex(of: line), "\(line)")
       return Array(lines[..<index].suffix(2))
@@ -103,9 +99,6 @@ struct EventInventoryTests {
     #expect(session.contains("case .returnKey: .returnKey(item.id)") && session.contains("case .digit(let digit): .quickSlot(digit, item.id)"))
     #expect(try before("pressPinKey: { try Input.key(kVK_ANSI_P, flags: .maskCommand, to: pid) })", in: session).last
               == "guarded: { send in try act(.selected(item.id), send: send) },")
-    #expect(try before("try Input.key(kVK_ANSI_A, flags: .maskCommand, to: window.pid)", in: first).first == "try act(.noClip) {")
-    #expect(try before("try Input.key(kVK_ANSI_A, flags: .maskCommand, to: window.pid)", in: first).last?
-              .hasPrefix("guard targets.isFront(window) else") == true)
     let second = Self.lines(try text("Slice2Driver.swift"))
     let key = try #require(second.firstIndex { $0.hasPrefix("let send = {") })
     #expect(Array(second[(key + 1)...(key + 6)]) == [
@@ -127,7 +120,11 @@ struct EventInventoryTests {
     #expect(first.contains("var interrupted: Bool { stopRequested || outsideCopy }"))
     let main = try #require(all.first { $0.name == "main.swift" }?.text)
     #expect(main.contains("} else if let session, session.outsideCopy {"))
-    #expect(main.contains("catch let refusal as DriverError { setupFailure = refusal.reason }"), "a refused start is reported for every check")
+    #expect(main.contains("catch let error as DriverError { refusal = error.reason }"), "a refused start is reported for every check")
+    #expect(main.components(separatedBy: "setupFailure = ").count == 3 && main.contains("var setupFailure = refusal ?? (") && main.contains("let refusal: String?"),
+            "once refused it stays refused; the only other failure is the start's own")
+    let third = try #require(all.first { $0.name == "Slice3Driver.swift" }?.text)
+    #expect(third.contains("    try outbox.prove()\n    runLoopPause(1.0)"), "a relaunched copy proves itself before the check goes on")
     #expect(main.contains("session.lookForOutsideCopy()\n      record(ClipGuard.apply(outsideCopy: session.outsideCopy, to: judged))"))
     let session = try #require(all.first { $0.name == "Session.swift" }?.text)
     #expect(session.contains("ClipGuard.allowsPaste(of: armed.item, expectedChange: armed.changeCount,"))
@@ -138,7 +135,7 @@ struct EventInventoryTests {
   func createdItems() throws {
     for (name, text) in try PrivacyTests.sources("orbit-acceptance") {
       #expect(!text.contains("created.insert("), "\(name) must go through adoptOwnCaptures")
-      #expect(text.components(separatedBy: "created.formUnion(").count - 1 == (name == "ClickGuard.swift" ? 1 : 0), "\(name)")
+      #expect(text.components(separatedBy: "created.formUnion(").count == 1, "\(name)")
     }
   }
 

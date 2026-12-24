@@ -24,7 +24,7 @@ let package = Package(
       "DriverCore", .product(name: "AcceptanceChecks", package: "AcceptanceTests"),
     ]),
     .testTarget(name: "DriverCoreTests", dependencies: [
-      "DriverCore", .product(name: "AcceptanceChecks", package: "AcceptanceTests"),
+      "DriverCore", "orbit-acceptance", .product(name: "AcceptanceChecks", package: "AcceptanceTests"),
     ]),
   ]
 )

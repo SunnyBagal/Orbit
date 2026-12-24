@@ -80,10 +80,8 @@ enum Input {
     return outbox
   }
 
-  private static func destination(_ pid: pid_t?) -> Outbox.Destination { pid.map { .process($0) } ?? .session }
-
   static func key(_ keyCode: Int, flags: CGEventFlags = [], to pid: pid_t? = nil) throws {
-    try out().key(keyCode, flags: flags, to: destination(pid))
+    try out().key(keyCode, flags: flags, to: .keys(to: pid))
   }
 
   static func chord(_ chord: Chord) throws { try key(chord.keyCode, flags: chord.modifiers.cgFlags) }
@@ -110,10 +108,11 @@ enum Input {
   }
 
   /// Types driver-generated lowercase letters through the session: the window server sends
-  /// them to the key window. Callers check that a scratch window is frontmost first.
-  static func typeThroughSession(_ text: String) throws {
+  /// them to the key window. `front` is asked before each letter, and a no ends the typing.
+  static func typeThroughSession(_ text: String, while front: () -> Bool) throws {
     for scalar in text.unicodeScalars {
       guard scalar.isASCII, scalar.properties.isLowercase else { throw DriverError("system typing takes a-z only") }
+      guard front() else { throw DriverError("the scratch window was not frontmost, so the driver stopped typing") }
       try out().character(scalar, virtualKey: kVK_ANSI_A, to: .session)
       runLoopPause(0.03)
     }

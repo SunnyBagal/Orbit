@@ -15,9 +15,23 @@ protocol Wire {
   func open(_ app: String, environment: [String: String])
 }
 
-/// The driver's one way out: every key, click, pointer move, menu press, clipboard write and launch.
+/// The pasteboard as `Outbox` uses it. A test wraps a private one, to copy something at a chosen moment.
+@MainActor
+protocol Clipboard {
+  var changeCount: Int { get }
+  func clearContents() -> Int
+  func writeObjects(_ objects: [any NSPasteboardWriting]) -> Bool
+  var pasteboardItems: [NSPasteboardItem]? { get }
+}
+
+extension NSPasteboard: Clipboard {}
+
+/// Where every key, click, pointer move, menu press, clipboard write and launch of the driver goes out.
 /// Each first proves that the target is the test copy and that neither another Orbit nor Maccy runs,
-/// or throws having sent nothing. There is no way past it: the driver itself has no other call that sends.
+/// or throws having sent nothing. A key for one process, and an element, must be that target's own.
+/// One thing goes past it: `Targets.apple` opens, focuses and closes the driver's own scratch windows in TextEdit,
+/// Safari and Terminal by AppleScript. `TestCopyTests` looks for the known calls that send, write or
+/// open anywhere else in the driver.
 @MainActor
 public final class Outbox {
   public enum Destination: Equatable, Sendable {
@@ -26,42 +40,65 @@ public final class Outbox {
     case session
     /// Where the pointer and the system's own shortcuts come in.
     case hid
+
+    /// Where a key goes: straight to `pid`, or, for the hotkey only, to whatever takes keys now.
+    public static func keys(to pid: pid_t?) -> Destination { pid.map { .process($0) } ?? .session }
   }
 
   /// The process that must be the test copy. It changes when the copy is launched again.
-  public var target: pid_t
+  public private(set) var target: pid_t
   let place: TestCopy.Place
   /// Which pasteboard and which captures are the run's.
-  public var ledger = RunLedger()
+  public private(set) var ledger = RunLedger()
   /// Store IDs of the items this run made.
-  public var created: Set<String> = []
+  public internal(set) var created: Set<String> = []
   /// Someone else's copy was seen. Nothing is written any more, and the run must be repeated.
   public private(set) var outsideCopy = false
   /// The copy's saved history limit, read with its settings.
   public private(set) var historyLimit = 0
-  private let settings: () -> [String: Any]?
-  private let marker: (NSPasteboard) -> String?
-  private let board: NSPasteboard
+  private let preferences: (_ key: String, _ domain: String) -> Any?
+  private let board: any Clipboard
   private let system: TestCopy.System
   private let wire: any Wire
 
-  /// `settings` reads the copy's saved settings, `marker` the item ID Orbit puts on what it writes.
-  public convenience init(_ copy: TestCopy.Confirmed, settings: @escaping () -> [String: Any]?, marker: @escaping (NSPasteboard) -> String?) {
-    self.init(copy, settings: settings, marker: marker, board: .general, system: .live, wire: LiveWire())
+  public convenience init(_ copy: TestCopy.Confirmed) {
+    self.init(copy, preferences: Outbox.savedPreference, board: NSPasteboard.general, system: .live, wire: LiveWire())
   }
 
-  init(_ copy: TestCopy.Confirmed, settings: @escaping () -> [String: Any]?, marker: @escaping (NSPasteboard) -> String?,
-       board: NSPasteboard, system: TestCopy.System, wire: any Wire) {
+  init(_ copy: TestCopy.Confirmed, preferences: @escaping (_ key: String, _ domain: String) -> Any?,
+       board: any Clipboard, system: TestCopy.System, wire: any Wire) {
     target = copy.pid
     place = copy.place
-    self.settings = settings
-    self.marker = marker
+    self.preferences = preferences
     self.board = board
     self.system = system
     self.wire = wire
   }
 
+  // MARK: What the proof reads
+
+  /// A value an app saved, read fresh.
+  public static func savedPreference(_ key: String, in domain: String) -> Any? {
+    CFPreferencesAppSynchronize(domain as CFString)
+    return CFPreferencesCopyAppValue(key as CFString, domain as CFString)
+  }
+
+  /// The copy's saved settings: empty when it never saved any, nil when they can't be read.
+  public func savedSettings() -> [String: Any]? {
+    let saved = preferences(OrbitPreferences.settingsKey, OrbitPreferences.domain)
+    guard saved == nil || saved is Data else { return nil }
+    return SavedSettings.decode(saved as? Data)
+  }
+
+  /// The item ID that Orbit puts on what it writes (its own random ID, not content).
+  public func markerID() -> String? {
+    board.pasteboardItems?.first?.data(forType: NSPasteboard.PasteboardType(PasteboardShape.marker)).flatMap { String(data: $0, encoding: .utf8) }
+  }
+
   // MARK: The proof
+
+  /// The copy was launched again as `pid`, which has to prove itself like the first.
+  public func follow(_ pid: pid_t) { target = pid }
 
   /// Throws unless the target is the test copy right now, alone.
   public func prove() throws {
@@ -71,7 +108,7 @@ public final class Outbox {
   /// The proof before anything is copied: the copy also stores the driver's clips only.
   public func proveClosed() throws {
     try prove()
-    let saved = settings()
+    let saved = savedSettings()
     if let reason = TestCopy.settingsRefusal(saved) { throw HarnessError(reason) }
     historyLimit = saved?["historyLimit"] as? Int ?? 1_000
   }
@@ -83,6 +120,9 @@ public final class Outbox {
 
   /// One proof, then the steps at once: a click's press and release belong together.
   private func send(_ steps: [Step]) throws {
+    for case .post(_, .process(let pid)) in steps where pid != target {
+      throw HarnessError("refused: a key was meant for another process than the test copy")
+    }
     try prove()
     for step in steps {
       switch step {
@@ -157,13 +197,24 @@ public final class Outbox {
   public func cancel(_ menu: AXUIElement) { _ = perform(kAXCancelAction, on: menu) }
 
   private func perform(_ action: String, on element: AXUIElement) -> Bool {
-    guard (try? prove()) != nil else { return false }
+    guard owner(of: element) == target, (try? prove()) != nil else { return false }
     return wire.perform(action, on: element)
   }
 
   public func set(_ attribute: String, of element: AXUIElement, to on: Bool) -> Bool {
-    guard (try? prove()) != nil else { return false }
+    guard owner(of: element) == target, (try? prove()) != nil else { return false }
     return wire.set(attribute, of: element, to: on)
+  }
+
+  /// The one element of another app that is touched: a TextEdit window, in and out of full screen (A021).
+  public func setFullScreen(_ window: AXUIElement, to on: Bool) -> Bool {
+    guard let pid = owner(of: window), system.bundle(pid).id == "com.apple.TextEdit", (try? prove()) != nil else { return false }
+    return wire.set("AXFullScreen", of: window, to: on)
+  }
+
+  private func owner(of element: AXUIElement) -> pid_t? {
+    var pid: pid_t = 0
+    return AXUIElementGetPid(element, &pid) == .success ? pid : nil
   }
 
   // MARK: The pasteboard
@@ -175,7 +226,14 @@ public final class Outbox {
   }
 
   public func pasteboardIsOurs() -> Bool {
-    ledger.pasteboardIsOurs(created: created, change: { board.changeCount }, marker: { marker(board) })
+    ledger.pasteboardIsOurs(created: created, change: { board.changeCount }, marker: markerID)
+  }
+
+  /// Everything the store captured since the run began becomes the run's; false, with nothing taken, when any of it isn't.
+  public func adoptOwnCaptures(_ store: some ClipStoreReads, images: Set<String>, marker: String) throws -> Bool {
+    guard let captured = try ledger.ownCaptures(store, images: images, marker: marker) else { return false }
+    created.formUnion(captured)
+    return true
   }
 
   public func noteOutsideCopy() { outsideCopy = true }
@@ -203,7 +261,7 @@ public final class Outbox {
 
   /// Empties the pasteboard if it still holds the run's clip, so the real Orbit finds nothing to save when it's opened again.
   public func clearOwnClip() {
-    guard ledger.holdsOwnClip(created: created, change: { board.changeCount }, marker: { marker(board) }) else { return }
+    guard ledger.holdsOwnClip(created: created, change: { board.changeCount }, marker: markerID) else { return }
     ledger.ownChange = board.clearContents()
   }
 
@@ -217,13 +275,17 @@ public final class Outbox {
   }
 }
 
-/// The real thing. Nothing but `Outbox` makes one.
-private struct LiveWire: Wire {
+/// The real thing. Only `Outbox` makes one; a test makes one whose three calls to macOS are replaced.
+struct LiveWire: Wire {
+  var postToProcess: (CGEvent, pid_t) -> Void = { $0.postToPid($1) }
+  var postToTap: (CGEvent, CGEventTapLocation) -> Void = { $0.post(tap: $1) }
+  var launch: (URL, NSWorkspace.OpenConfiguration) -> Void = { NSWorkspace.shared.openApplication(at: $0, configuration: $1) { _, _ in } }
+
   func post(_ event: CGEvent, to destination: Outbox.Destination) {
     switch destination {
-    case .process(let pid): event.postToPid(pid)
-    case .session: event.post(tap: .cgSessionEventTap)
-    case .hid: event.post(tap: .cghidEventTap)
+    case .process(let pid): postToProcess(event, pid)
+    case .session: postToTap(event, .cgSessionEventTap)
+    case .hid: postToTap(event, .cghidEventTap)
     }
   }
 
@@ -241,6 +303,6 @@ private struct LiveWire: Wire {
     let configuration = NSWorkspace.OpenConfiguration()
     configuration.activates = false
     configuration.environment = environment
-    NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: app), configuration: configuration) { _, _ in }
+    launch(URL(fileURLWithPath: app), configuration)
   }
 }
