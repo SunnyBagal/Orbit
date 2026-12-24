@@ -575,6 +575,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
     capture.onRegexTimeout = { [weak settings] in settings?.refreshRuleStatuses() }
     capture.onIgnoreNextSkipped = { [weak settings] in settings?.notifyCaptureStatus() }
+    capture.onLateChange = { [weak settings] in settings?.notifyCaptureStatus() }
     // A bench screenshot run (`-OrbitBenchNoCapture YES`) must never pick up a live copy.
     if !(benchStore != nil && UserDefaults.standard.bool(forKey: "OrbitBenchNoCapture")) {
       environment.startCapture(capture)

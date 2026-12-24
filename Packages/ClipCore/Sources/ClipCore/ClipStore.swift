@@ -42,6 +42,7 @@ public final class ClipStore: @unchecked Sendable {
   private var inFlightThumbnail: String?
   private var failedThumbnails: Set<String> = []
   private var singleDeleteHandler: (@Sendable () -> Void)?
+  private var captureChangeOrder: ((@escaping @Sendable () -> Void) -> Void)?
   private var thumbnailWaiters: [String: [ThumbnailWaiter]] = [:]
   private var cachedLibraryAggregates: LibraryAggregatesCache?
 
@@ -187,6 +188,19 @@ public final class ClipStore: @unchecked Sendable {
       }
       _settings = updated
     }
+  }
+
+  /// Runs a change of what may be saved behind the copies made before it. Set by the running capture.
+  public func setCaptureChangeOrder(_ order: @escaping (@escaping @Sendable () -> Void) -> Void) {
+    lock.withLock { captureChangeOrder = order }
+  }
+
+  /// For pause and Ignore Next Copy: a copy made before the change is judged by the old setting.
+  /// Applies at once unless such a copy still waits to be saved. Call it where capture polls.
+  func changeCapture(_ edit: @escaping @Sendable (inout Settings) -> Void) {
+    let order = lock.withLock { captureChangeOrder }
+    guard let order else { try? update(settings: edit); return }
+    order { [weak self] in try? self?.update(settings: edit) }
   }
 
   // MARK: Capture
