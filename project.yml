@@ -24,6 +24,8 @@ targets:
     sources:
       - App/Sources
       - App/Resources
+      - path: THIRD_PARTY_NOTICES.md
+        buildPhase: resources
     dependencies:
       - package: ClipCore
         product: ClipCore
