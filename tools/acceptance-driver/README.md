@@ -131,9 +131,11 @@ This costs two checks: **A001** (half of it is TextEdit's own ⌘C, which can't 
    clips and could push your real ones out. Open them again after step 6.
 2. From the repository root: `python3 -B scripts/prepare_test_copy.py --owner-run`. If macOS asks to
    use your signing key, click **Allow**. A second Orbit icon appears in the menu bar.
-3. The copy asks for Accessibility. In System Settings → Privacy & Security → **Accessibility**, turn on
-   **Orbit Test Copy** and your terminal app. Under **Input Monitoring** and **Screen & System Audio
-   Recording**, turn on the terminal app; macOS may ask to reopen the terminal.
+3. The first copy ever made shows a welcome, "Orbit keeps what you copy". Click **Accessibility Settings…**
+   in it. Under System Settings → Privacy & Security → **Accessibility**, turn on **Orbit Test Copy** and your
+   terminal app. Not in the list? Click **+** and choose it; the copy is
+   `~/Projects/orbit-work/test-copy/Orbit Test Copy.app`. Under **Input Monitoring** and **Screen & System
+   Audio Recording**, turn on the terminal app; macOS may ask to reopen the terminal.
 4. Try one check first: `tools/acceptance-driver/run.sh --owner-run --only A008`. macOS asks whether the
    terminal may control **TextEdit**; click **Allow**. A line that starts "setup: refused" means the
    target wasn't proven and nothing was sent.
