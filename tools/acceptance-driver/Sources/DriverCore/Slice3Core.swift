@@ -57,7 +57,13 @@ public enum SettingsLabels {
     setting.isList ? .filters : .general
   }
 
-  /// A toggle (checkbox) stands for these; the rest are text fields.
+  /// Orbit's toggles are `NSSwitch`es: to Accessibility a button with the subrole AXSwitch, or a checkbox.
+  public static func hasRole(of setting: PersistedSetting, role: String, subrole: String?) -> Bool {
+    guard isToggle(setting) else { return role == "AXTextField" }
+    return role == "AXCheckBox" || role == "AXButton" && subrole == "AXSwitch"
+  }
+
+  /// A toggle stands for these; the rest are text fields.
   public static func isToggle(_ setting: PersistedSetting) -> Bool {
     [.plainTextDefault, .openOnHoverNotched, .openOnHoverUnnotched].contains(setting)
   }

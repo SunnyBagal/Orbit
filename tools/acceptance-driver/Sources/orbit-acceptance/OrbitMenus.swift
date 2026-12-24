@@ -126,10 +126,10 @@ enum OrbitMenus {
 
   /// The toggle or text field for `setting`, found by its fixed label.
   static func control(_ setting: PersistedSetting, in window: AXUIElement) -> AXUIElement? {
-    let wantedRole = SettingsLabels.isToggle(setting) ? kAXCheckBoxRole as String : kAXTextFieldRole as String
     var found: AXUIElement?
     walk(window) { element, role in
-      guard role == wantedRole, SettingsLabels.control(label(element)) == setting else { return true }
+      guard SettingsLabels.hasRole(of: setting, role: role, subrole: axAttribute(element, kAXSubroleAttribute)),
+            SettingsLabels.control(label(element)) == setting else { return true }
       found = element
       return false
     }
