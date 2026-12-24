@@ -118,7 +118,7 @@ All tests use made-up answers. No test talks to GitHub.
 - **Files:** new `GitHubPoller.swift`, `GitHubChanges.swift`; one line at `OrbitApp.swift:561`.
 - **Done when:** the times above hold on a made-up clock; never two requests at once; no alert on first load; one alert for each PR, commit and state; the closed budget holds.
 - **Tests:** wake, lock, offline, tab opened at 29 and 31 s; `retry-after`, reset, doubling; failing, passing, failing again on the same and on a new commit; the cost probe.
-- **Risks:** idle CPU has no spare room today; the first use of `URLSession` adds memory.
+- **Risks:** idle CPU has little room, so measure again on `main` when the work starts; the first use of `URLSession` adds memory.
 
 ### 3. Tab and its states
 - **Files:** new `GitHubPage.swift`; `WorkspaceRecord.swift`, `WorkspaceNotch.swift`, `OrbitApp.swift`, `LibraryWindow.swift` for the case; the switch in `SettingsWindow.swift`.
