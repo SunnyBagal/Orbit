@@ -158,13 +158,15 @@ final class SealedPasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapsho
 
   /// Reads what capture would keep now, or returns the plain live snapshot when capture would
   /// skip this copy anyway, the queue is over its budget, or nothing needs sealing.
+  /// `onSkip` runs in the first case only.
   static func take(
     _ pasteboard: NSPasteboard, polledChangeCount: Int, settings: Settings, frontmostApp: String?,
-    budget: SealedSnapshotBudget
+    budget: SealedSnapshotBudget, onSkip: () -> Void = {}
   ) -> any PasteboardSnapshot {
     let live = LivePasteboardSnapshot(pasteboard)
     let types = live.allTypes
-    guard SealedCapture.mayRead(types: types, settings: settings), budget.reserve() else { return live }
+    guard SealedCapture.mayRead(types: types, settings: settings) else { onSkip(); return live }
+    guard budget.reserve() else { return live }
 
     // The source marker names the app; a denied source or frontmost app means nothing is read.
     var sealedByItem: [[String: Data]] = Array(repeating: [:], count: live.items.count)
@@ -175,10 +177,10 @@ final class SealedPasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapsho
       sealedByItem[index][PasteboardTypes.source] = data
       total += data.count
       guard let app = String(data: data, encoding: .utf8), !app.isEmpty else { continue }
-      guard settings.permitsCapture(from: app) else { budget.release(bytes: 0); return live }
+      guard settings.permitsCapture(from: app) else { budget.release(bytes: 0); onSkip(); return live }
       if sourceApp == nil { sourceApp = app }
     }
-    if sourceApp == nil, !settings.permitsCapture(from: frontmostApp) { budget.release(bytes: 0); return live }
+    if sourceApp == nil, !settings.permitsCapture(from: frontmostApp) { budget.release(bytes: 0); onSkip(); return live }
 
     for (index, item) in live.items.enumerated() {
       var seen: Set<String> = []
