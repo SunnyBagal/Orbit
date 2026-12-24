@@ -83,6 +83,7 @@ class PrepareTests(unittest.TestCase):
         with self.assertRaises(copy.Refused):
             self.prepare()
         self.assertNotIn("open", self.names())
+        self.assertEqual(self.bundle_ids(), [], "the copy has no name that macOS could open yet")
 
     def test_a_failed_step_keeps_the_copy_closed(self):
         for name in ("codesign", "ditto", "defaults"):
@@ -161,6 +162,17 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertFalse(self.folder.exists())
         self.assertEqual((real / "Info.plist").read_bytes(), before)
+
+    def test_a_folder_that_cannot_be_read_is_refused_since_a_link_could_hide_in_it(self):
+        locked = self.source / "Contents/Locked"
+        locked.mkdir()
+        (locked / "link").symlink_to("/nowhere")
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o700)
+        with self.assertRaises(PermissionError):
+            self.prepare()
+        self.assertEqual(self.calls, [])
+        self.assertFalse(self.folder.exists())
 
     def test_without_the_owner_flag_nothing_starts(self):
         error = io.StringIO()
