@@ -5,8 +5,8 @@ import SQLite3
 import Testing
 @testable import ClipCore
 
-/// A long history with few files or none: the Files page may not ask every clip for its
-/// stored types. Work is counted in SQLite steps, not in time.
+/// A long history with few files or none: neither the Files page nor the first count of the
+/// sidebar may ask every clip for its stored types. Work is counted in SQLite steps, not in time.
 @Suite("Library with few files")
 struct LibraryFewFilesTests {
   private final class Steps { var hundreds = 0 }
@@ -46,16 +46,19 @@ struct LibraryFewFilesTests {
     return found
   }
 
-  @Test("The Files page takes a few steps per clip")
+  @Test("The Files page and the first count take a few steps per clip")
   func work() throws {
     let store = try freshStore()
     defer { try? FileManager.default.removeItem(at: store.directory) }
     let count = 1_500
     let ids = try add(store, Clock(), files: [3], of: count)
-    var listed: [ItemID] = []
+    var listed: [ItemID] = [], counts: [LibraryCategory: Int] = [:]
     let page = try steps(store) { listed = try store.libraryPage(filter: LibraryFilter(scope: .category(.files))).items.map(\.id) }
     #expect(listed == [ids[3]])
     #expect(page < count * 8, "\(page) steps for the Files page over \(count) clips")
+    let first = try steps(store) { counts = try store.libraryCategoryCounts() }
+    #expect(counts == [.files: 1, .snippets: count - 1])
+    #expect(first < count * 20, "\(first) steps for the first count over \(count) clips")
   }
 
   /// 620 is more than the store calls few, so those pages take the other way.
