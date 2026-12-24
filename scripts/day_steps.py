@@ -352,8 +352,57 @@ def wait(mac, seconds):
     end = mac.now() + seconds
     while (left := end - mac.now()) > 0:
         mac.sleep(min(5, left))
+        mac.glance()
         if len(mac.orbits()) != 1:
             raise Stopped("Orbit quit by itself, or a second one was opened, while waiting")
+
+
+def settle(mac, pid, store, seconds):
+    """Wait, then make sure that Orbit works on the made-up clips and not on nothing."""
+    wait(mac, seconds)
+    if not mac.history_open(pid, store):
+        raise Stopped("Orbit runs without the made-up clips")
+
+
+# --- the clipboard
+
+def empty_own_clip(mac, pasted_after=None):
+    """Only the step's own made-up clip goes. Whatever was copied since stays, and nothing is read.
+    `pasted_after`: the clipboard's number before an Orbit pasted from the made-up store."""
+    with undisturbed():
+        try:
+            held = mac.clip()
+            pasted = pasted_after is not None and held["by_orbit"] and held["count"] != pasted_after
+            if (pasted or held["count"] == own_clip.noted(mac.clip_note())) and mac.empty_clip(held["count"]):
+                say("The clipboard held the last made-up clip. It is empty now.")
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            say("The clipboard could not be checked. Copy any word before you open your own Orbit.")
+
+
+@contextmanager
+def pastes_emptied(mac, store):
+    """The same for what you paste from the made-up store: Orbit writes it, so there is no number of ours."""
+    before, since = mac.clip()["count"], mac.now()
+    try:
+        yield
+    finally:
+        with undisturbed():
+            try:
+                yours = mac.copied_since(store, since)
+            except (OSError, sqlite3.Error):
+                yours = None
+            if yours == 0:
+                empty_own_clip(mac, before)
+            else:
+                say("Something may have been copied during the step, so the clipboard was left as it is. "
+                    "Copy any word before you open your own Orbit.")
+
+
+def refuse_test_clip(mac):
+    """An ordinary launch stores what is on the clipboard, in your real history."""
+    held = mac.clip()
+    if held["by_orbit"] or held["test_clip"] or held["count"] == own_clip.noted(mac.clip_note()):
+        raise Refused("the clipboard may still hold a test clip, and your own Orbit would store it. Copy any word first")
 
 
 @contextmanager
@@ -391,23 +440,29 @@ def b1_median(results, build):
 
 
 def round_after_use(mac, work, results, build):
-    with fresh_store(mac, work) as store, opened(mac, store):
-        wait(mac, IDLE_SECONDS)
+    with fresh_store(mac, work) as store, opened(mac, store) as pid:
+        settle(mac, pid, store, IDLE_SECONDS)
         report = report_of(mac, "churn-leaks.sh", *b1_option(results, build))
     return True, {"after_use_mib": report["B02"]["after_use_footprint_mib"], "leaks": report["B12"]["leak_count"],
                   "leaked_bytes": report["B12"]["total_leaked_bytes"]}
 
 
 def round_burst(mac, work, results, build):
-    with fresh_store(mac, work) as store, opened(mac, store):
-        wait(mac, IDLE_SECONDS)
+    with fresh_store(mac, work) as store, opened(mac, store) as pid:
+        settle(mac, pid, store, IDLE_SECONDS)
+        since = mac.now()
         report = report_of(mac, "burst-footprint.sh", *b1_option(results, build))
-    return report["sampling_valid"], {"peak_mib": report["peak_mib"], "before_mib": report["baseline_mib"]}
+        stored = mac.copied_since(store, since)
+    if not stored:
+        say("Orbit stored none of the pictures.")
+    return report["sampling_valid"] and stored > 0, {
+        "peak_mib": report["peak_mib"], "before_mib": report["baseline_mib"],
+        "pictures": report["workload"]["copies"], "stored": stored}
 
 
 def round_copy(mac, work, results, build):
-    with fresh_store(mac, work) as store, opened(mac, store, offscreen=True):
-        wait(mac, 10)
+    with fresh_store(mac, work) as store, opened(mac, store, offscreen=True) as pid:
+        settle(mac, pid, store, 10)
         report = report_of(mac, "copy-latency.sh", "--store-dir", store)["B09"]
     return report["status"] in ("within", "over", "missed"), {
         "copies": report["planned_trials"], "missed": report["all"]["misses"], "slowest_ms": report["all"]["max_ms"]}
@@ -417,6 +472,10 @@ def round_processor(mac, work, results, build):
     code, setting = mac.output("/usr/bin/defaults", "read", "com.sunnybagal.orbit", "OrbitShowRunningAgents")
     if code == 0 and setting.strip() != "1":
         raise Refused("running agents are off in Orbit's Settings. Switch them on first: this check measures Orbit as you use it")
+    code, paused = mac.output("/usr/bin/defaults", "read", "com.sunnybagal.orbit", "OrbitCapturePaused")
+    if code == 0 and paused.strip() == "1":
+        raise Refused("saving copies is paused in Orbit's menu, so it would do less work than usual. Resume it there first")
+    refuse_test_clip(mac)
     with opened(mac):
         wait(mac, IDLE_SECONDS)
         report = report_of(mac, "cpu-wakeups.sh")["B11"]
@@ -456,8 +515,8 @@ HOVER_AND_PASTE = ["rest the pointer on the notch until the panels show and the 
 
 def round_speed(rows):
     def measure(mac, work, results, build):
-        with fresh_store(mac, work, rows) as store, opened(mac, store) as pid:
-            wait(mac, 10)
+        with fresh_store(mac, work, rows) as store, pastes_emptied(mac, store), opened(mac, store) as pid:
+            settle(mac, pid, store, 10)
             tasks = OPEN_AND_SEARCH + (HOVER_AND_PASTE if rows == LARGE else [])
             # The raw recording is deleted with this folder: it can name other programs.
             with tempfile.TemporaryDirectory(prefix="trace-", dir=work) as folder:
@@ -526,6 +585,8 @@ ROUNDS = {"after-use": round_after_use, "burst": round_burst, "copy": round_copy
 def run_step(mac, step, results, again):
     say(f"Step {STEPS.index(step) + 1}: {step.title}.\nOn the screen: {step.screen}. Time: {step.time}. Your hands: {step.hands}.")
     refuse_if(mac.reasons("none"))
+    os.environ["ORBIT_OWN_CLIP"] = str(mac.clip_note())  # the copying scripts note their last change there
+    empty_own_clip(mac)  # what a forced stop left
     if step.key == "memory":
         return run_memory(mac, step, results, again)
     if step.key in ("speed", "speed-small") and not mac.at_terminal():
@@ -542,11 +603,17 @@ def run_step(mac, step, results, again):
         for number in range(done + 1, step.rounds + 1):
             refuse_if(mac.reasons("none"))
             say(f"Round {number} of {step.rounds}.")
-            valid, numbers = ROUNDS[step.key](mac, work / "tmp", results, build)
+            mac.locked_at.clear()
+            try:
+                valid, numbers = ROUNDS[step.key](mac, work / "tmp", results, build)
+            finally:
+                empty_own_clip(mac)
             # What came up meanwhile spoils the round as much as it would have stopped it.
             meanwhile = mac.reasons("none")
             if installed_hash(mac) != build["code_hash"]:
                 meanwhile.append("the installed Orbit was replaced")
+            if mac.locked_at and day_guard.LOCKED not in meanwhile:
+                meanwhile.append("the screen was locked during the round")
             save(results, step.key, build["code_hash"], valid and not meanwhile, numbers, mac.now())
             if meanwhile or not valid:
                 raise Stopped("this round doesn't count: " + ("; ".join(meanwhile) or
