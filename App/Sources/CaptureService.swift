@@ -1,6 +1,7 @@
 import AppKit
 import ClipCore
 import CoreGraphics
+import Security
 import os
 
 private final class InitialCaptureTracker: @unchecked Sendable {
@@ -27,6 +28,8 @@ private final class HandledCopies: @unchecked Sendable {
   private let defaults: UserDefaults
   private let isKept: Bool
   private var newest = Int.min
+  /// The copy whose app is in the preferences now.
+  private var waiting = Int.min
 
   init(_ defaults: UserDefaults, isKept: Bool) { self.defaults = defaults; self.isKept = isKept }
 
@@ -38,8 +41,40 @@ private final class HandledCopies: @unchecked Sendable {
       guard isKept, changeCount > newest else { return }
       newest = changeCount
       defaults.set(changeCount, forKey: CaptureService.lastHandledChangeCountKey)
+      if waiting <= changeCount { defaults.removeObject(forKey: CaptureService.unsavedCopySourceKey) }
     }
   }
+
+  /// A copy that is to be saved isn't yet. Its app is kept until it is, for the next launch.
+  func willSave(_ changeCount: Int, from app: String?) {
+    lock.withLock {
+      guard isKept, changeCount > newest else { return }
+      waiting = changeCount
+      guard let app, let session = Self.session else {
+        return defaults.removeObject(forKey: CaptureService.unsavedCopySourceKey)
+      }
+      defaults.set(["count": changeCount, "app": app, "session": session], forKey: CaptureService.unsavedCopySourceKey)
+    }
+  }
+
+  /// The app of a copy that an earlier launch saw and didn't get to save.
+  func source(of changeCount: Int) -> String? {
+    guard let note = defaults.dictionary(forKey: CaptureService.unsavedCopySourceKey),
+          note["count"] as? Int == changeCount, let session = Self.session,
+          note["session"] as? String == session else { return nil }
+    return note["app"] as? String
+  }
+
+  /// This start of the Mac and this login. In another one the change count starts again, so the same
+  /// number can be another copy.
+  private static let session: String? = {
+    var login = SecuritySessionId(), attributes = SessionAttributeBits(), size = 0
+    guard SessionGetInfo(callerSecuritySession, &login, &attributes) == errSecSuccess,
+          sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0 else { return nil }
+    var boot = [UInt8](repeating: 0, count: size)
+    guard sysctlbyname("kern.bootsessionuuid", &boot, &size, nil, 0) == 0 else { return nil }
+    return String(decoding: boot.prefix { $0 != 0 }, as: UTF8.self) + "/\(login)"
+  }()
 }
 
 /// The newest copy as it was read. An app can still be writing it then: the change count goes up when
@@ -91,6 +126,7 @@ private final class ReadCopy: @unchecked Sendable {
 @MainActor
 final class CaptureService {
   nonisolated static let lastHandledChangeCountKey = "OrbitLastHandledPasteboardChangeCount"
+  nonisolated static let unsavedCopySourceKey = "OrbitUnsavedCopySource"
 
   /// This app instance's one serial queue for history writes. Captures and their retention run
   /// here; `HistoryWriters` puts drops and confirmed clears on it too.
@@ -503,7 +539,11 @@ final class CaptureService {
     front = now
     let app = apps.first { !settings.permitsCapture(from: $0) } ?? apps[0]
     // Not to be saved: the next launch couldn't tell, so it is settled now.
-    if settings.paused || settings.ignoreNextCopy || !settings.permitsCapture(from: app) { handled.add(count) }
+    if settings.paused || settings.ignoreNextCopy || !settings.permitsCapture(from: app) {
+      handled.add(count)
+    } else {
+      handled.willSave(count, from: app)
+    }
     // The app is only true for this changeCount. Text is read at the poll (on `sealQueue`);
     // an image, or a copy too large to hold, is read later on the queue. If the pasteboard changed
     // by then, ClipStore drops it and the next poll captures the newer copy with its own frontmost app.
