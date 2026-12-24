@@ -46,7 +46,7 @@ extension LogoColour {
 }
 
 /// The logo on its icon, in the user's colour. Decorative: the name stands beside it.
-final class LogoBadge: NSView {
+class LogoBadge: NSView {
   override var isFlipped: Bool { true }
   override init(frame: NSRect) {
     super.init(frame: frame)
