@@ -87,7 +87,9 @@ private final class ReadCopy: @unchecked Sendable {
     /// The clip it became, or nil when there was nothing to save yet.
     let clip: ItemID?
     let isNewClip: Bool
-    let read = ContinuousClock.now
+    var read = ContinuousClock.now
+    /// The look at it that is under way is the last one.
+    var isLast = false
     /// The user has already put the clip on a shelf or in the queue.
     var isPlaced = false
   }
@@ -98,20 +100,22 @@ private final class ReadCopy: @unchecked Sendable {
   private var joined: [ItemID: ItemID] = [:]
 
   var newest: Copy? { lock.withLock { copy } }
-  /// Copies that weren't to be saved are left alone.
-  func set(_ polled: PolledCapture, _ types: Set<String>, _ outcome: IngestOutcome?) {
-    let copy: Copy? = switch outcome {
+  /// Copies that weren't to be saved are left alone. `first`: the look before this one.
+  func set(_ polled: PolledCapture, _ types: Set<String>, _ outcome: IngestOutcome?, after first: Copy? = nil) {
+    var copy: Copy? = switch outcome {
     case .stored(let id)?: Copy(polled: polled, types: types, clip: id, isNewClip: true)
-    case .merged(let id)?: Copy(polled: polled, types: types, clip: id, isNewClip: false)
+    case .merged(let id)?: Copy(polled: polled, types: types, clip: id, isNewClip: first?.clip == id && first?.isNewClip == true)
     case .skipped(.noUsableRepresentation)?: Copy(polled: polled, types: types, clip: nil, isNewClip: false)
     default: nil
     }
+    if let first { copy?.read = first.read }
     lock.withLock { self.copy = copy }
   }
-  /// It is read only once more. `again`: it is about to be.
-  func finish(again: Bool, isPlaced: Bool) {
+  /// `again`: it is about to be read once more.
+  func finish(again: Bool, isLast: Bool, isPlaced: Bool) {
     lock.withLock {
       second = again ? copy : nil
+      second?.isLast = isLast
       second?.isPlaced = isPlaced
       copy = nil
     }
@@ -235,6 +239,7 @@ final class CaptureService {
               read.removed()
             }
           }
+          if !first.isLast { read.set(polled, snapshot.allTypes, outcome, after: first) }
         } else {
           outcome = try store.ingest(snapshot, polled: polled)
           read.set(polled, snapshot.allTypes, outcome)
@@ -563,7 +568,7 @@ final class CaptureService {
   }
 
   /// Reads the newest copy once more if its app has added to it since. Costs one look at the list of
-  /// types per copy, at a poll that runs anyway.
+  /// types per copy, at a poll that runs anyway. A look in the first 100 ms isn't the last one.
   private func lookAgain() {
     guard scheduler.isStarted, let copy = read.newest, copy.polled.changeCount == lastChangeCount else { return }
     let isLast = ContinuousClock.now - copy.read > .milliseconds(100)
@@ -572,7 +577,7 @@ final class CaptureService {
     let isMore = types != copy.types || (copy.clip == nil && isLast && !types.isEmpty)
     guard isMore || isLast else { return }
     let again = isMore && !settings.paused && !settings.ignoreNextCopy
-    read.finish(again: again, isPlaced: again && Self.isPlaced(copy.clip))
+    read.finish(again: again, isLast: isLast, isPlaced: again && Self.isPlaced(copy.clip))
     if again { submit(copy.polled) }
   }
 
