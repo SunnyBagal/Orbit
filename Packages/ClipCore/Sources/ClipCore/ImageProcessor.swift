@@ -1,6 +1,32 @@
 import Foundation
 import ImageIO
 
+/// The largest picture Orbit decodes or converts, in width times height. A larger one is kept and pasted as it came,
+/// and shows as a plain tile. Every decode of a clip asks here first. It reads the picture's header only.
+public enum PictureLimit {
+  /// Room for a phone's 200-megapixel photo. ImageIO took 0.8 to 1.5 GB to convert one that large, and about twice that
+  /// for 400 megapixels.
+  public static let pixels = 200_000_000
+
+  public static func allows(_ source: CGImageSource) -> Bool {
+    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, uncached) as? [CFString: Any],
+          let width = properties[kCGImagePropertyPixelWidth] as? Int,
+          let height = properties[kCGImagePropertyPixelHeight] as? Int else { return false }
+    return allows(width: width, height: height)
+  }
+
+  public static func allows(_ data: Data) -> Bool {
+    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+    return CGImageSourceCreateWithData(data as CFData, uncached).map(allows) == true
+  }
+
+  static func allows(width: Int, height: Int) -> Bool {
+    let (area, isTooMuch) = width.multipliedReportingOverflow(by: height)
+    return width > 0 && height > 0 && !isTooMuch && area <= pixels
+  }
+}
+
 enum ImageProcessor {
   struct Image {
     let type: String
@@ -20,7 +46,7 @@ enum ImageProcessor {
           let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
           let width = properties[kCGImagePropertyPixelWidth] as? Int,
           let height = properties[kCGImagePropertyPixelHeight] as? Int else { return nil }
-    if type != PasteboardTypes.tiff {
+    if type != PasteboardTypes.tiff || !PictureLimit.allows(width: width, height: height) {
       return Image(type: type, data: data, width: width, height: height)
     }
 
@@ -37,7 +63,7 @@ enum ImageProcessor {
 
   static func thumbnail(from url: URL) -> Data? {
     let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-    guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else { return nil }
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions), PictureLimit.allows(source) else { return nil }
     let options = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true,
