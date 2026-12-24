@@ -23,10 +23,7 @@ final class LibraryTally: TransactionObserver, @unchecked Sendable {
   /// More changed rows than this and counting everything again is the better deal.
   private static let maximumChanges = 5_000
   private static let categories = LibraryCategory.allCases
-  private static let columns = """
-    rowid, panel, title, sourceApp, numberOfCopies,
-    panel = 'text' AND EXISTS(SELECT 1 FROM representation r WHERE r.itemId = item.id AND r.type = ?)
-    """
+  private static let columns = "rowid, panel, title, sourceApp, numberOfCopies"
 
   /// By row ID: the category's position plus one (0: no such row), the app's position, the copies.
   private var categoryOf: [UInt8] = []
@@ -51,10 +48,15 @@ final class LibraryTally: TransactionObserver, @unchecked Sendable {
       return nil
     }
     if !changed.isEmpty {
-      let find = try db.cachedStatement(sql: "SELECT \(Self.columns) FROM item WHERE rowid = ?")
+      let find = try db.cachedStatement(sql: """
+        SELECT \(Self.columns), EXISTS(SELECT 1 FROM representation r WHERE r.itemId = item.id AND r.type = ?)
+        FROM item WHERE rowid = ?
+        """)
       for row in changed {
         remove(row)
-        if let found = try Row.fetchOne(find, arguments: [PasteboardTypes.fileURL, row]) { add(row, Self.clip(found)) }
+        if let found = try Row.fetchOne(find, arguments: [PasteboardTypes.fileURL, row]) {
+          add(row, Self.clip(found, isFile: found[5]))
+        }
       }
       changed.removeAll()
     }
@@ -66,8 +68,16 @@ final class LibraryTally: TransactionObserver, @unchecked Sendable {
     if let known = try current(db, excluding: ids) { return known }
     reset()
     do {
-      let rows = try Row.fetchCursor(db, sql: "SELECT \(Self.columns) FROM item", arguments: [PasteboardTypes.fileURL])
-      while let row = try rows.next() { add(row[0], Self.clip(row)) }
+      // One pass over the stored types finds the files. Asking for each clip's own types would
+      // read that whole table in random order, which is most of the time on a long history.
+      let files = try Set(Int64.fetchCursor(db, sql: """
+        SELECT item.rowid FROM representation r CROSS JOIN item ON item.id = r.itemId WHERE r.type = ?
+        """, arguments: [PasteboardTypes.fileURL]))
+      let rows = try Row.fetchCursor(db, sql: "SELECT \(Self.columns) FROM item")
+      while let row = try rows.next() {
+        let id: Int64 = row[0]
+        add(id, Self.clip(row, isFile: files.contains(id)))
+      }
       dataVersion = try Self.dataVersion(db)
     } catch {
       reset()
@@ -95,8 +105,8 @@ final class LibraryTally: TransactionObserver, @unchecked Sendable {
     return result
   }
 
-  private static func clip(_ row: Row) -> Clip {
-    let panel: String = row[1], isFile: Bool = row[5]
+  private static func clip(_ row: Row, isFile: Bool) -> Clip {
+    let panel: String = row[1]
     let category: LibraryCategory = panel == Panel.images.rawValue ? .images
       : isFile ? .files : LibraryCategory.classifyTextTitle(row[2])
     return Clip(category: category, app: row[3] ?? "", copies: row[4])
