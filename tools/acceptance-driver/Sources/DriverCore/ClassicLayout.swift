@@ -150,10 +150,10 @@ extension OrbitWindows {
   }
 
   /// A Workspace section in place of the history panels (`WorkspaceNotch.surface`): one window on
-  /// the panels' level, as wide as both of them. The rail is 41 pt high, the preview narrower.
+  /// the panels' level, 450 pt wide (Watch) or more. One history panel is 440 pt, the preview at most 388, the rail 41 high.
   public static func sectionOpen(in windows: [WindowInfo], statusLayer: Int) -> Bool {
     windows.contains {
-      $0.layer == ClassicPanel.layer(statusLayer: statusLayer) && $0.bounds.width >= 470 && $0.bounds.height >= 76
+      $0.layer == ClassicPanel.layer(statusLayer: statusLayer) && $0.bounds.width >= 445 && $0.bounds.height >= 76
     }
   }
 
