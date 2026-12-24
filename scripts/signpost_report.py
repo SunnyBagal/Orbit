@@ -286,6 +286,8 @@ def running_store_rows(pid):
     command = subprocess.run(["/bin/ps", "-ww", "-p", str(pid), "-o", "command="],
                              text=True, capture_output=True, check=True).stdout.strip()
     flag = " -OrbitStoreDirectory "
+    if "/Orbit Test Copy.app/" in command:
+        raise ValueError("that PID is the test copy, whose own store isn't counted; give the PID of the Orbit you measured")
     if " -OrbitBenchHooks" in command or flag in command:
         orbit_work.require_fixture(pid)
         store = orbit_work.checked_store(command.split(flag)[1].split(" -", 1)[0])

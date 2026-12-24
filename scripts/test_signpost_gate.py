@@ -233,6 +233,12 @@ class SignpostGateTests(unittest.TestCase):
                     [], 0, f"{app} -OrbitBenchHooks YES -OrbitStoreDirectory {seeded}\n")
                 self.assertEqual(signpost_report.running_store_rows("42"), 7)
                 fixture.assert_called_once_with("42")
+                opened = connect.call_count
+                run.return_value = subprocess.CompletedProcess(
+                    [], 0, f"{home}/Projects/orbit-work/test-copy/Orbit Test Copy.app/Contents/MacOS/Orbit\n")
+                with self.assertRaisesRegex(ValueError, "test copy"):
+                    signpost_report.running_store_rows("42")
+                self.assertEqual(connect.call_count, opened, "the ordinary store is not opened for it")
             for call in connect.call_args_list:
                 self.assertTrue(call.args[0].endswith("/orbit.sqlite?mode=ro"))
         self.assertEqual(signpost_report.ITEM_COUNT, "SELECT COUNT(*) FROM item")
