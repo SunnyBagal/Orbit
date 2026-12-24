@@ -89,9 +89,11 @@ class BurstTests(HelperCase):
 
     def test_without_the_permission_nothing_moves_and_nothing_is_copied(self):
         before = self.count()
-        done = self.burst(trusted="no")
-        self.assertEqual((done.returncode, self.did, self.count(), self.note.exists()), (1, [], before, False))
-        self.assertIn("accessibilityNeeded", done.stderr)
+        for missing in ("access", "posting"):
+            with self.subTest(missing):
+                done = self.burst(**{missing: "no"})
+                self.assertEqual((done.returncode, self.did, self.count(), self.note.exists()), (1, [], before, False))
+                self.assertIn("accessibilityNeeded", done.stderr)
 
 
 class CopyTests(HelperCase):
@@ -112,8 +114,10 @@ class CopyTests(HelperCase):
 
     def test_without_the_permission_it_does_not_begin(self):
         before = self.count()
-        done = self.run_helper("--owner-run", "42", "nudge", said="NUDGE\nCOPY_TEXT 64 1\nQUIT\n", trusted="no")
-        self.assertEqual((done.returncode, done.stdout, self.did, self.count()), (1, "", [], before))
+        for missing in ("access", "posting"):
+            with self.subTest(missing):
+                done = self.run_helper("--owner-run", "42", "nudge", said="NUDGE\nCOPY_TEXT 64 1\nQUIT\n", **{missing: "no"})
+                self.assertEqual((done.returncode, done.stdout, self.did, self.count()), (1, "", [], before))
 
 
 del HelperCase  # only a base, not a test

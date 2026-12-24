@@ -43,8 +43,11 @@ class StepTests(findings.FindingCase):
     def test_it_is_left_alone_while_you_work_and_when_nothing_moves_it(self):
         for key in ("speed", "speed-small", "scale", "disk"):
             self.mac.store_rows = day_steps.SMALL if key == "speed-small" else day_steps.LARGE
+            self.mac.pointer_at = (100.0, 200.0)
+            self.mac.ask = lambda text: setattr(self.mac, "pointer_at", (300.0, 400.0))  # you move it yourself
             self.start(key)
             self.assertEqual(self.mac.put_back, [], key)
+            self.assertEqual(self.mac.pointer_at, (300, 400) if key.startswith("speed") else (100, 200), key)
 
     def test_a_pointer_that_cannot_be_found_stops_nothing(self):
         self.mac.pointer_at = None

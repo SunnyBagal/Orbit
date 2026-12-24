@@ -33,8 +33,8 @@ enum CGEventSource {
   }
 }
 
-func AXIsProcessTrusted() -> Bool { settings["STAND_IN_TRUSTED"] != "no" }
-func CGPreflightPostEventAccess() -> Bool { settings["STAND_IN_TRUSTED"] != "no" }
+func AXIsProcessTrusted() -> Bool { settings["STAND_IN_ACCESS"] != "no" }
+func CGPreflightPostEventAccess() -> Bool { settings["STAND_IN_POSTING"] != "no" }
 
 enum Thread {
   static func sleep(forTimeInterval seconds: TimeInterval) { log("sleep \(seconds)") }
