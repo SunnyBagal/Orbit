@@ -273,7 +273,7 @@ struct AgentDust {
     grains.withUnsafeBufferPointer { all in
       for g in all where time < g.gone {
         let p = (place(g, time, middle) + origin) * scale, home = time >= g.due
-        let x = Int32(p.x), y = Int32(p.y), side = home ? (time > g.gone - 0.16 ? full + 1 : full) : small // the gaps close just before the chart takes over
+        let x = Int32(p.x), y = Int32(p.y), side = home ? (time > g.gone - 0.04 - 0.3 * (g.seed * 13).truncatingRemainder(dividingBy: 1) ? full + 1 : full) : small // the gaps close, here and there, before the chart takes over
         guard x >= 0, y >= 0, Int(x + side) < w, Int(y + side) < h else { continue }
         var color = g.color
         if !home {
