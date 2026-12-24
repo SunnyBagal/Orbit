@@ -215,31 +215,22 @@ extension Session: Slice2Harness {
 
   // MARK: Full screen and Spaces
 
-  /// The scratch window's Accessibility element, matched by its on-screen frame.
-  private func axWindow(_ window: ScratchWindow) -> AXUIElement? {
-    guard let bounds = bounds(of: window) else { return nil }
-    let app = AXUIElementCreateApplication(window.pid)
-    AXUIElementSetMessagingTimeout(app, 0.5)
-    let windows: [AXUIElement] = axAttribute(app, kAXWindowsAttribute) ?? []
-    return windows.first { element in
-      guard let position: AXValue = axAttribute(element, kAXPositionAttribute),
-            let size: AXValue = axAttribute(element, kAXSizeAttribute) else { return false }
-      var origin = CGPoint.zero
-      var extent = CGSize.zero
-      guard AXValueGetValue(position, .cgPoint, &origin), AXValueGetValue(size, .cgSize, &extent) else { return false }
-      return abs(origin.x - bounds.minX) <= 2 && abs(origin.y - bounds.minY) <= 2
-        && abs(extent.width - bounds.width) <= 2 && abs(extent.height - bounds.height) <= 2
-    }
+  /// Among the app's windows the one that shows the scratch file, never just the first or one in the same place.
+  static func scratchElement(_ windows: [AXUIElement], showing file: String, in outbox: Outbox) -> AXUIElement? {
+    windows.first { outbox.shows($0, file) }
   }
 
   func setFullScreen(_ on: Bool, _ target: TargetApp) throws -> Bool {
     guard let window = targets.windows[target] else { throw DriverError("\(target.rawValue) was not prepared") }
-    guard let element = axWindow(window) else { return false }
+    let app = AXUIElementCreateApplication(window.pid)
+    AXUIElementSetMessagingTimeout(app, 0.5)
+    guard target == .textEdit,
+          let element = Self.scratchElement(axAttribute(app, kAXWindowsAttribute) ?? [], showing: window.identity, in: outbox) else { return false }
     let attribute = "AXFullScreen" as CFString
     if (axAttribute(element, "AXFullScreen") as Bool?) == on { return true }
     var settable = DarwinBoolean(false)
     guard AXUIElementIsAttributeSettable(element, attribute, &settable) == .success, settable.boolValue,
-          Input.outbox?.setFullScreen(element, to: on) == true else { return false }
+          outbox.setFullScreen(element, showing: window.identity, to: on) else { return false }
     let reached = wait(4.0, until: { (axAttribute(element, "AXFullScreen") as Bool?) == on })
     runLoopPause(1.2)  // the Space transition
     return reached
@@ -253,7 +244,7 @@ extension Session: Slice2Harness {
     guard shown() == forward else {
       throw DriverError(forward ? "the scratch window was not on screen" : "the scratch window was already on screen")
     }
-    try Input.systemShortcut(forward ? kVK_RightArrow : kVK_LeftArrow, flags: [.maskControl, .maskSecondaryFn, .maskNumericPad])
+    try outbox.switchSpace(forward: forward, inFront: { targets.isFront(window) }, onScreen: shown)
     let changed = wait(2.5, until: { shown() != forward })
     runLoopPause(0.8)  // the Space transition
     return changed

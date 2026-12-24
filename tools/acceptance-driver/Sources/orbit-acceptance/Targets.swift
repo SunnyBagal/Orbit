@@ -27,24 +27,6 @@ func quotedForAppleScript(_ value: String) -> String {
   "\"" + value.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
 }
 
-func canonicalPath(_ path: String) -> String? {
-  guard let resolved = path.withCString({ realpath($0, nil) }) else { return nil }
-  defer { free(resolved) }
-  return String(cString: resolved)
-}
-
-func sameLocalFile(_ actual: String, _ expected: String) -> Bool {
-  guard let path = canonicalPath(actual) else { return false }
-  return path == canonicalPath(expected)
-}
-
-func localPath(for address: String) -> String? {
-  guard let url = URL(string: address), url.isFileURL else { return nil }
-  let host = url.host(percentEncoded: false) ?? ""
-  guard host.isEmpty || host == "localhost" else { return nil }
-  return url.path(percentEncoded: false)
-}
-
 func axAttribute<T>(_ element: AXUIElement, _ attribute: String) -> T? {
   var result: CFTypeRef?
   guard AXUIElementCopyAttributeValue(element, attribute as CFString, &result) == .success else { return nil }
@@ -229,12 +211,10 @@ final class Targets {
       """)
     guard let actual = reported.stringValue else { return false }
     switch window.target {
-    case .textEdit: return sameLocalFile(actual, window.identity)
+    case .textEdit: return ScratchFile.samePath(actual, window.identity)
     case .safari:
-      guard let actualPath = localPath(for: actual), let scratchPath = localPath(for: window.identity) else {
-        return false
-      }
-      return sameLocalFile(actualPath, scratchPath)
+      guard let scratchPath = ScratchFile.path(for: window.identity) else { return false }
+      return ScratchFile.same(actual, scratchPath)
     case .terminal: return actual == window.identity
     }
   }

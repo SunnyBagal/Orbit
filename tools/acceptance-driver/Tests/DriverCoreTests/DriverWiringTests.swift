@@ -43,7 +43,6 @@ struct DriverWiringTests {
       ("a query space", { try Input.typeQuery(" ", to: Self.copy) }, .process(Self.copy)),
       ("the hotkey", { try Input.hotkey() }, .session),
       ("scratch typing", { try Input.typeThroughSession("a", while: { true }) }, .session),
-      ("a system shortcut", { try Input.systemShortcut(kVK_RightArrow, flags: .maskControl) }, .hid),
     ]
     for way in ways {
       try input { bench in

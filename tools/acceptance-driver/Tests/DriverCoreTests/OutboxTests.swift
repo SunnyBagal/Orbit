@@ -50,6 +50,8 @@ final class Bench {
   var hotkey: Any?
   /// Whose window is under each point.
   var windowOwner: (CGPoint) -> pid_t? = { _ in TestCopyFactsTests.copy }
+  /// The file each other app's window shows, by process.
+  var documents: [pid_t: String] = [:]
   /// Runs during every proof, for something that happens while the driver is looking.
   var duringProof: () -> Void = {}
   var proofs = 0
@@ -76,7 +78,13 @@ final class Bench {
                            executable: { [unowned self] in $0 == pid ? place.executable : others[$0] },
                            openFiles: { [unowned self] in $0 == pid ? files.map { TestCopy.OpenFile(path: $0, links: 1) } : nil },
                            runs: { [unowned self] in running.contains($0) }, processes: { [unowned self] in (copyRuns ? [pid] : []) + others.keys },
-                           windowOwner: { [unowned self] in windowOwner($0) })
+                           windowOwner: { [unowned self] in windowOwner($0) },
+                           document: { [unowned self] in documents[Bench.owner(of: $0)] })
+  }
+
+  static func owner(of element: AXUIElement) -> pid_t {
+    var pid: pid_t = 0
+    return AXUIElementGetPid(element, &pid) == .success ? pid : 0
   }
 
   /// What must stop everything: each makes the target unproven, and is undone again.
@@ -189,7 +197,7 @@ struct OutboxTests {
   @Test("w1: it holds nothing that could switch the proof off. A new property has to be looked at here")
   func noSwitch() throws {
     #expect(Mirror(reflecting: try Bench().outbox!).children.compactMap(\.label) == [
-      "target", "place", "ledger", "created", "outsideCopy", "historyLimit", "preferences", "board", "system", "wire",
+      "target", "place", "ledger", "created", "outsideCopy", "historyLimit", "sentToNextSpace", "preferences", "board", "system", "wire",
     ])
     // Nor is there a switch for all of them, and the proof is this and no more.
     let outbox = try #require(try PrivacyTests.sources("DriverCore").first { $0.name == "Outbox.swift" }?.text)
