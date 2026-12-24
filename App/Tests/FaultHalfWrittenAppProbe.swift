@@ -37,8 +37,8 @@ enum FaultHalfWrittenAppProbe {
       capture.captureNow(); await capture.drain()
       try? await Task.sleep(for: .milliseconds(20)); await capture.drain()
     }
-    /// Lets the ordinary polls run: 0.5 s apart, or 2 s when nobody is at the Mac.
-    func polls() async { try? await Task.sleep(for: .seconds(5)); await capture.drain() }
+    /// Lets the ordinary polls run: 0.5 s apart, or 2 s (and a fifth) when nobody is at the Mac.
+    func polls() async { try? await Task.sleep(for: .seconds(3)); await capture.drain() }
     func screens(_ name: Notification.Name) { NSWorkspace.shared.notificationCenter.post(name: name, object: NSWorkspace.shared) }
     func clips(_ panel: Panel = .text) -> [ItemSummary] { (try? store.page(panel, limit: 50).items) ?? [] }
     var shape: String {
@@ -205,6 +205,36 @@ enum FaultHalfWrittenAppProbe {
             "a half that was pinned and placed, and nothing equal: completed in its places", rig.shape)
     }
     clear(); rig.end()
+
+    // Orbit's own look before a paste makes the half join the older clip. The paste still asks for the half.
+    for queued in [false, true] {
+      rig = try Rig()
+      rig.start("text"); rig.addRich(); await rig.look(); await rig.polls()
+      let whole = rig.clips()[0].id
+      rig.start("text"); await rig.look()
+      guard let half = rig.clips().first?.id, half != whole else { throw Failure(what: "no half") }
+      rig.addRich()
+      let board = rig.board, store = rig.store
+      var outcome: Paster.Outcome?, app: OrbitApp?
+      if queued {
+        hub.update { $0.queue = [half.rawValue, "next"] }
+        app = OrbitApp(performPaste: { id, mode, store, done in
+          Paster.paste(id, mode: mode, store: store, destination: Paster.Destination(pid: 1), decision: PasteDecision { true },
+                       pasteboard: board, frontmostApp: { 1 }, postCommandV: {}) { outcome = $0; done($0) }
+        })
+        await app?.awaitQueueTarget(.current, first: half.rawValue, mode: .normal, store: store, frontmost: { .current })
+      } else {
+        Paster.copy(half, plainText: false, store: store, pasteboard: board) { outcome = $0 }
+      }
+      for _ in 0..<100 where outcome == nil { try await Task.sleep(for: .milliseconds(20)) }
+      withExtendedLifetime(app) {} // the paste ends after `awaitQueueTarget`
+      check(outcome?.didWrite == true && board.data(forType: .rtf) != nil && rig.clips().map(\.id) == [whole],
+            "the look before a \(queued ? "paste from the queue" : "copy in Orbit") makes the half join an older clip: that one is written", rig.shape)
+      if queued { check(hub.data.queue == ["next"], "…and it leaves the queue, once", "\(hub.data.queue.count) left") }
+      await rig.polls()
+      check(rig.clips().count == 1 && rig.clips()[0].numberOfCopies == 2, "…and Orbit's write isn't taken for a new copy", rig.shape)
+      clear(); rig.end()
+    }
 
     for how in ["pinned", "on a shelf", "queued"] {
       rig = try Rig()
