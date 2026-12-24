@@ -757,7 +757,7 @@ def record(agent, version, results, day, source):
 
 def try_version(agent, version, program, root=ROOT):
     """True when it can go on the list."""
-    work = orbit_work.begin("try", f"Trying {NAMES[agent]} {version}: about two minutes, no window, no sound.")
+    work = orbit_work.begin("try", f"Trying {NAMES[agent]} {version}: about a minute, no window, no sound.")
     host = build(agent, version, work, root)
     results = run_trial(agent, program, host, work)
     text = record(agent, version, results, datetime.date.today().isoformat(), commit(root))
