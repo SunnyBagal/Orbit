@@ -738,7 +738,11 @@ final class NotchShelfPage: NSView, NotchPage {
     guard !dragging else { return } // the drop looks again
     let wanted = ids
     let shelf = queue ? nil : hub.data.current?.id
-    if shelf != shownShelf { shownShelf = shelf; picked = []; focused = nil; confirming = false }
+    if shelf != shownShelf {
+      shownShelf = shelf; picked = []; focused = nil; confirming = false
+      // The clip that had the keyboard is on the shelf before.
+      if place != nil { place = .shelf; window?.makeFirstResponder(nil) }
+    }
     if shown != wanted { picked.removeAll { !wanted.contains($0) }; confirming = false }
     rebuild()
     // A shelf can hold thousands: read in blocks, and only what is missing.
@@ -754,6 +758,7 @@ final class NotchShelfPage: NSView, NotchPage {
   }
 
   private func rebuild() {
+    if !queue { followFocus() }
     let was = focused.flatMap(shown.firstIndex(of:))
     shown = ids
     // The clip the keyboard was on is gone: the one that took its place has it.
@@ -932,6 +937,14 @@ final class NotchShelfPage: NSView, NotchPage {
     focusPlace()
   }
 
+  /// Tab and VoiceOver move the focus without the page's arrows, also to a card's own buttons.
+  private func followFocus() {
+    // Without the keyboard the window can have a first control of its own choosing.
+    guard let window, window.isKeyWindow, let view = window.firstResponder as? NSView else { return }
+    if let id = cards.first(where: { view.isDescendant(of: $0.value) })?.key { place = .clip; focused = id }
+    else if tabHits.contains(where: { $0.value === view }) { place = .shelf }
+  }
+
   private func focusPlace() {
     switch place {
     case .shelf:
@@ -939,9 +952,9 @@ final class NotchShelfPage: NSView, NotchPage {
       window?.makeFirstResponder(tab)
       tab.scrollToVisible(tab.bounds.insetBy(dx: -16, dy: 0))
     case .clip:
-      if shown.isEmpty { place = .shelf; focusPlace(); return }
-      // Clips still being read get the keyboard when their cards are there.
-      if let id = focused.flatMap({ cards[$0] == nil ? nil : $0 }) ?? shown.first(where: { cards[$0] != nil }) { focus(id) }
+      guard let wanted = focused ?? shown.first else { place = .shelf; focusPlace(); return }
+      if cards[wanted] != nil { focus(wanted) }
+      else if let id = shown.first(where: { cards[$0] != nil }) { focus(id) }
     case nil: break
     }
   }
@@ -949,12 +962,18 @@ final class NotchShelfPage: NSView, NotchPage {
   /// The panels' and the Library's keys on a shelf. False for a key that isn't one of them.
   func handleShelfKey(_ event: NSEvent) -> Bool {
     let flags = event.modifierFlags.intersection([.command, .option, .control, .shift]), code = event.keyCode
+    followFocus()
     if code == 53, flags.isDisjoint(with: [.command, .option, .control]) {
       if place == .clip { place = .shelf; focusPlace() } else { leave?() }
       return true
     }
-    // Another control has the keyboard, with keyboard navigation on in System Settings.
-    if let view = window?.firstResponder as? NSView, view !== self, !view.isDescendant(of: row), !view.isDescendant(of: tabRow) { return false }
+    // Any other button that has the focus, a clip's Remove too, keeps its own keys.
+    let view = window?.firstResponder as? NSView, tab = tabHits.first { $0.value === view }?.key
+    if let view, view !== self, tab == nil, !cards.contains(where: { $0.value.hit === view }) {
+      guard code == 49, flags.isEmpty, let button = view as? StudyButton else { return false }
+      if !event.isARepeat { button.performClick(nil) }
+      return true
+    }
     guard let place else { return false }
     if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
       let ids = !picked.isEmpty ? picked : place == .clip ? focused.map { [$0] } ?? [] : []
@@ -968,10 +987,13 @@ final class NotchShelfPage: NSView, NotchPage {
     switch (place, code) {
     case (.shelf, 123) where flags.isEmpty, (.shelf, 124) where flags.isEmpty:
       let data = hub.data, all = data.groups.flatMap { group in data.shelves.filter { $0.group == group } }
-      if let i = all.firstIndex(where: { $0.id == data.current?.id }), all.indices.contains(i + step) { choose(all[i + step].id) }
+      if let i = all.firstIndex(where: { $0.id == tab ?? data.current?.id }), all.indices.contains(i + step) { choose(all[i + step].id) }
     case (.shelf, 125) where flags.isEmpty, (.shelf, 36) where flags.isEmpty, (.shelf, 76) where flags.isEmpty:
+      if let tab, tab != hub.data.current?.id { choose(tab) }
       self.place = .clip
       focusPlace()
+    case (.shelf, 49) where flags.isEmpty:
+      if let tab, tab != hub.data.current?.id { choose(tab) }
     case (.clip, 123) where flags.isEmpty, (.clip, 124) where flags.isEmpty:
       let row = shown.filter { cards[$0] != nil }
       if let i = focused.flatMap(row.firstIndex(of:)), row.indices.contains(i + step) { focus(row[i + step]) }
