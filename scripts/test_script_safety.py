@@ -60,7 +60,7 @@ class ScriptSafetyTests(unittest.TestCase):
             Hover IdleMemoryPurge Image LibraryActionPaths LibraryBackdrops LibraryDisplayOptions LibraryFocusRing
             LibraryHoverIntent LibraryIconsSidebar LibraryKeyboard LibraryLeftover LibraryMotion LibraryPreviewPane
             LibraryScale LibrarySelection LibrarySettingsSections LibrarySidebarHover LibraryThemeContrast LibraryThemeLayout
-            LibraryTimeColumn LibraryUndoDelete LibraryWindow MemoryRetention MissingFile NotchHandoff NotchHoverSelection
+            LibraryTimeColumn LibraryUndoDelete LibraryWindow LogoColours MemoryRetention MissingFile NotchHandoff NotchHoverSelection
             NotchShell PanelBackground PanelMotion PasteDestination PasteQueue PasteQueueGate PasteQueueNext PasteQueueNotch PasteQueueRepeat PasteQueueTurns Pins Preview PreviewPerf PreviewReuse PreviewSelection
             QuitClearScope QuitConfirmedDeletion QuitDropShutdown QuitFailureNotice QuitLateUserDeletion
             QuitOrderedDeletion QuitRepairedClearNotice SaveFailure SealedPoll Search Settings
