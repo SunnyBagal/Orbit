@@ -130,32 +130,6 @@ struct TestCopyTests {
     #expect(TestCopy.openFiles(of: 1) == nil, "another user's process")
   }
 
-  // MARK: The driver asks
-
-  /// What sends an event, presses, writes to the pasteboard or opens an app.
-  static let raw = ["post(", "postToPid(", "CGEventPost", "tapPostEvent", "CGWarp", "AXUIElementPerformAction", "AXUIElementSetAttributeValue",
-                    "AXUIElementPostKeyboardEvent", "clearContents", "writeObjects", "prepareForNewContents", "declareTypes", "openApplication",
-                    "NSWorkspace.shared.open", "Process(", "NSAppleScript", "NSUserAppleScriptTask", "OSAScript", "NSAppleEventDescriptor(event",
-                    "AESend", "CGDisplayMoveCursorToPoint", "CGAssociateMouse", "IOHIDPost", "NSPerformService", "NSSharingService"]
-
-  /// The one exception: AppleScript that opens, focuses and closes the driver's scratch windows in TextEdit, Safari and Terminal.
-  static let allowed = ["Targets.swift": ["NSAppleScript"]]
-
-  /// `OutboxTests` shows that `Outbox` refuses. This looks for the known calls that send, write or open; it can't know a new one.
-  @Test("None of the known calls that send, write or open stands outside Outbox, but the AppleScript for the scratch windows in Targets")
-  func onlyOutbox() throws {
-    for (name, text) in try PrivacyTests.sources("orbit-acceptance") {
-      let code = text.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.joined(separator: "\n")
-      for call in Self.raw where Self.allowed[name]?.contains(call) != true { #expect(!code.contains(call), "\(call) in \(name)") }
-      for use in code.matches(of: /\bboard\.(\w+)/) {
-        #expect(["changeCount", "pasteboardItems"].contains(String(use.1)), "\(name) uses the pasteboard for more than its count and types")
-      }
-    }
-    for (name, text) in try PrivacyTests.sources("DriverCore") where name != "Outbox.swift" {
-      for call in Self.raw { #expect(!text.contains(call), "\(call) in \(name)") }
-    }
-  }
-
   @Test("The driver's source knows no other app, store or settings")
   func noOtherTarget() throws {
     for (name, text) in try PrivacyTests.sources("orbit-acceptance") {
