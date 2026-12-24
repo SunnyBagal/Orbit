@@ -132,7 +132,7 @@ struct PrivacyTests {
 
     let settings = try #require(all.first { $0.name == "Slice3Settings.swift" }?.text)
     let terminated = try #require(settings.range(of: "guard try quitThroughMenu(), orbit.isTerminated,"))
-    let write = try #require(settings.range(of: "CFPreferencesSetAppValue("))
+    let write = try #require(settings.range(of: "try outbox.putBack("))
     #expect(terminated.lowerBound < write.lowerBound, "settings are written only after Orbit quit")
     #expect(settings.contains("guard PersistedSetting.changed.contains(setting) else {"))
     // Typing into Settings only once the field has focus.
@@ -153,8 +153,8 @@ struct PrivacyTests {
     #expect(guardIndex.lowerBound < typeIndex.lowerBound)
     for (name, text) in all {
       #expect(!text.contains("defaults write"), "settings written in \(name)")
-      let writes = text.components(separatedBy: "CFPreferencesSetAppValue").count - 1
-      #expect(writes == (name == "Slice3Settings.swift" ? 1 : 0), "settings written in \(name)")
+      let writes = text.components(separatedBy: "putBack(").count - 1
+      #expect(writes == (name == "Slice3Settings.swift" ? 1 : 0) && !text.contains("CFPreferences"), "settings written in \(name)")
       #expect(text.components(separatedBy: "typeThroughSession(").count - 1 == (name == "Slice2Driver.swift" ? 1 : name == "Events.swift" ? 1 : 0),
               "system typing in \(name)")
     }

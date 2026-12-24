@@ -125,6 +125,6 @@ struct DriverWiringTests {
     #expect(parts["wire"] is LiveWire && (parts["board"] as? NSPasteboard) === NSPasteboard.general)
     #expect(run.outbox.target == Self.copy)
     let source = try #require(try PrivacyTests.sources("DriverCore").first { $0.name == "Outbox.swift" }?.text)
-    #expect(source.contains("self.init(copy, preferences: Outbox.savedPreference, board: NSPasteboard.general, system: .live, wire: LiveWire())"))
+    #expect(source.contains("self.init(copy, preferences: CopyPreferences(), board: NSPasteboard.general, system: .live, wire: LiveWire())"))
   }
 }

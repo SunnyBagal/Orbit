@@ -47,7 +47,7 @@ struct TestCopyTests {
 
   @Test("The copy's place, ID and settings domain are never the real ones")
   func constants() {
-    #expect(TestCopy.bundleID != TestCopy.realBundleID && OrbitPreferences.domain == TestCopy.bundleID)
+    #expect(TestCopy.bundleID == "com.sunnybagal.orbit.testcopy" && TestCopy.realBundleID == "com.sunnybagal.orbit")
     #expect(TestCopy.Place.current.home.hasSuffix("/Projects/orbit-work/test-copy/home"))
     #expect(!TestCopy.Place.current.store.hasSuffix("/Library/Application Support/Orbit/orbit.sqlite")
             || TestCopy.Place.current.store.contains("/test-copy/home/"))

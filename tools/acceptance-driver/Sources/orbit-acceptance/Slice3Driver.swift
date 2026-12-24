@@ -10,8 +10,6 @@ import DriverCore
 extension Session: Slice3Harness {
   // MARK: Orbit's saved preferences (read only here)
 
-  func orbitSavedPreference(_ key: String) -> CFPropertyList? { Outbox.savedPreference(key, in: OrbitPreferences.domain) as CFPropertyList? }
-
   /// `OrbitSettings` decoded: empty when never saved, nil when unreadable.
   func decodedOrbitSettings() -> [String: Any]? { outbox.savedSettings() }
 
@@ -188,7 +186,7 @@ extension Session: Slice3Harness {
       throw refusal ?? DriverError("Orbit was not launched again")
     }
     func running() -> NSRunningApplication? {
-      NSRunningApplication.runningApplications(withBundleIdentifier: OrbitPreferences.domain)
+      NSRunningApplication.runningApplications(withBundleIdentifier: TestCopy.bundleID)
         .first { $0.bundleURL.map { TestCopy.realPath($0.path) } == place.app && !$0.isTerminated }
     }
     var launched: NSRunningApplication?

@@ -29,11 +29,11 @@ struct SavedSettingsState {
 /// writes the saved values while Orbit is quit, then launches it again.
 extension Session {
   private func currentSettingsState() -> SavedSettingsState? {
-    let raw = orbitSavedPreference(OrbitPreferences.settingsKey)
+    let raw = outbox.savedPreference(OrbitPreferences.settingsKey)
     if raw != nil && !(raw is Data) { return nil }
     var separate: [String: AnyObject] = [:]
     for key in SavedSettingsState.separateKeys {
-      if let value = orbitSavedPreference(key) { separate[key] = value }
+      if let value = outbox.savedPreference(key) { separate[key] = value }
     }
     return SavedSettingsState(settings: raw as? Data, separate: separate)
   }
@@ -73,7 +73,7 @@ extension Session {
 
   func savedSetting(_ setting: PersistedSetting, entry: String?) -> SettingValue? {
     guard let settings = decodedOrbitSettings() else { return nil }
-    let separate = SavedSettings.separateKey(for: setting).flatMap { orbitSavedPreference($0) }
+    let separate = SavedSettings.separateKey(for: setting).flatMap { outbox.savedPreference($0) }
     return SavedSettings.value(setting, settings: settings, separate: separate, entry: entry)
   }
 
@@ -144,16 +144,13 @@ extension Session {
     }
     if settingsWindowOpen() { try? closeSettingsWindow() }
     guard try quitThroughMenu(), orbit.isTerminated,
-          NSRunningApplication.runningApplications(withBundleIdentifier: OrbitPreferences.domain).isEmpty else {
+          NSRunningApplication.runningApplications(withBundleIdentifier: TestCopy.bundleID).isEmpty else {
       settingsReport = restoreLines(changed, restored: [:], saved: savedSettings, separate: saved.separate)
       throw DriverError("Orbit did not quit, so its settings were not put back")
     }
-    let domain = OrbitPreferences.domain as CFString
-    for key in SavedSettingsState.restoredKeys {
-      let value: CFPropertyList? = key == OrbitPreferences.settingsKey ? saved.settings as CFData? : saved.separate[key]
-      CFPreferencesSetAppValue(key as CFString, value, domain)
-    }
-    CFPreferencesAppSynchronize(domain)
+    try outbox.putBack(SavedSettingsState.restoredKeys.map { key in
+      (key, key == OrbitPreferences.settingsKey ? saved.settings as CFData? : saved.separate[key])
+    })
     try relaunchOrbit()
 
     var report: [PersistedSetting: Bool] = [:]

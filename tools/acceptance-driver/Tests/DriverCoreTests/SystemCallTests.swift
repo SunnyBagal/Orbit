@@ -10,8 +10,7 @@ struct SystemCallTests {
   static let functions = words("""
     arc4random_buf AXIsProcessTrusted AXUIElementCopyAttributeValue AXUIElementCopyAttributeValues AXUIElementCopyElementAtPosition
     AXUIElementCreateApplication AXUIElementGetAttributeValueCount AXUIElementIsAttributeSettable AXUIElementSetMessagingTimeout
-    AXValueGetValue CFEqual CFMachPortCreateRunLoopSource CFMachPortInvalidate cfmakeraw CFPreferencesAppSynchronize
-    CFPreferencesCopyAppValue CFRunLoopAddSource CFRunLoopGetMain CGBitmapContextCreate CGColorSpaceCreateWithName CGEventCreate
+    AXValueGetValue CFEqual CFMachPortCreateRunLoopSource CFMachPortInvalidate cfmakeraw CFRunLoopAddSource CFRunLoopGetMain CGBitmapContextCreate CGColorSpaceCreateWithName CGEventCreate
     CGEventGetFlags CGEventGetIntegerValueField CGEventGetLocation CGEventSourceSecondsSinceLastEventType CGEventTapEnable
     CGEventTapIsEnabled CGImageGetHeight CGImageGetWidth CGPreflightListenEventAccess CGPreflightPostEventAccess
     CGPreflightScreenCaptureAccess CGRectContainsPoint CGRectEqualToRect CGRectGetHeight CGRectGetMaxX CGRectGetMaxY CGRectGetMidX
@@ -46,7 +45,9 @@ struct SystemCallTests {
 
   /// These change something, each in the one or two files that need it.
   static let inOneFile: [String: Set<String>] = [
-    "_CFPreferencesSetAppValue": ["Slice3Settings.swift"],  // A025 puts the copy's own settings back while it's quit
+    "_CFPreferencesAppSynchronize": ["CopyPreferences.swift"],  // the one place that knows whose settings are read and written
+    "_CFPreferencesCopyAppValue": ["CopyPreferences.swift"],
+    "_CFPreferencesSetAppValue": ["CopyPreferences.swift"],
     "_CGEventTapCreate": ["Session.swift"],  // the paste guard
     "_OBJC_CLASS_$_SCScreenshotManager": ["OrbitPixels.swift"],
     "_objc_msgSend$captureImageWithFilter:configuration:completionHandler:": ["OrbitPixels.swift"],
