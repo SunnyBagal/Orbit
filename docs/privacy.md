@@ -8,9 +8,11 @@ This page describes the app as it is in this repository. If the app changes, the
 
 **Your copies.** Text, images and links to files. A file clip holds the file's address, not the file. With each clip Orbit keeps when you copied it, how often, and which app it came from.
 
-**What comes with a copy.** Apps often put extra formats beside the text, and Orbit keeps those too, up to 1 MB each. Browsers based on Chromium add the address of the page you copied from, so Orbit can hold web addresses you never copied yourself.
+**What comes with a copy.** Apps often put extra formats beside the text, and Orbit keeps those too: formatted text like the text itself, up to 50 MB, and anything else up to 1 MB each. Browsers based on Chromium add the address of the page you copied from, so Orbit can hold web addresses you never copied yourself.
 
-**Your setup.** Settings, shelf names, the paste queue and the timers you start, with the name of the app you timed.
+A normal paste gives the app everything that came with the copy, such as that address, and tells it which app the copy came from. *Paste as plain text* leaves the extra formats out, but not the name of the app.
+
+**Your setup.** Settings, with the apps, types and text rules you ignore. Shelf names, the paste queue and the timers you start, with the name of the app you timed. For a connected coding agent, the path of its folder, and the port and the secret word for its token counts.
 
 **Token counts.** If you connect a coding agent, the number of tokens for each day and agent, for 30 days.
 
@@ -21,11 +23,11 @@ This page describes the app as it is in this repository. If the app changes, the
 | History | `~/Library/Application Support/Orbit` |
 | Settings, shelves, queue, timers | Orbit's preferences, `com.sunnybagal.orbit` |
 | Token counts | `~/Library/Application Support/com.sunnybagal.orbit.agents/usage.json` |
-| Texts you save | `~/Documents/Orbit Secure Texts`, or a place you choose |
+| Texts, files and ZIP archives you save | `~/Documents/Orbit Secure Texts`, or a place you choose |
 | Images you save | Your screenshot folder, else the Desktop, or a folder you choose |
 | The key for T3 Code, if you sign in | This Mac's login keychain, never synced |
 
-The history folder is open to your account only. Spotlight doesn't index it, and Time Machine skips it unless you change that in Settings.
+The history folder is open to your account only. Orbit puts a file there that asks Spotlight to leave it out; we haven't checked that macOS always does. Time Machine skips it unless you change that in Settings.
 
 **Orbit doesn't encrypt the history.** Any program that runs as you can read it, and so can someone with your unlocked Mac. Turn on FileVault to protect it when the Mac is off.
 
@@ -35,7 +37,8 @@ The history folder is open to your account only. Spotlight doesn't index it, and
 - There is no time limit unless you set one. Until a limit is reached, a clip stays.
 - **Pinned clips stay until you delete them.**
 - *Delete Last Hour* and *Clear History* keep pinned clips. *Clear All* deletes them too. Orbit can also clear everything each time you quit.
-- Deleted clips of up to 4 KB are overwritten in the database file. Larger ones are files of their own, and those are deleted the ordinary way. Either way a disk can still hold old traces for a while.
+- When you delete a clip of up to 4 KB, it is overwritten in the database file. Larger ones are files of their own, and those are deleted the ordinary way. Either way a disk can still hold old traces for a while.
+- When Orbit removes old clips by itself, because of a limit, pieces of their text can stay in its search index until the index is rewritten. Deleting clips yourself starts that rewrite.
 - Files you saved from Orbit stay until you delete them.
 
 ## What Orbit doesn't save
@@ -95,7 +98,7 @@ Orbit shows which coding agents run on this Mac. **This is on from the start.** 
 - Everything Claude Code tells its hooks passes through the helper, your prompts and file contents included. The helper skips those without reading them.
 - Orbit uses the session's name, folder, model, limits and current tool, and the whole text of shell commands. It skips what a command printed.
 - To count tokens, Orbit turns on Claude Code's telemetry and has it sent to Orbit on this Mac. It also holds your account's email and IDs, which Orbit skips. **While Orbit isn't running, another program on this Mac could take its place and receive that telemetry.**
-- Orbit leaves a copy of your old `settings.json` beside the new one. It stays after you disconnect.
+- Orbit leaves a copy of your old `settings.json` beside the new one. It stays after you disconnect. If your settings hold keys, so does the copy. Only your account can open it.
 
 **Codex** only after you connect it. Orbit listens to the server that Codex runs on this Mac and changes nothing in Codex's settings. It uses the same facts as for Claude Code. Codex also sends its replies and the output of commands. Orbit refuses what it can and skips the rest. When Orbit asks Codex for your plan's limits, Codex may ask its own maker over the internet.
 
