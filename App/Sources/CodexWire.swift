@@ -281,7 +281,8 @@ struct CodexMessage {
   }
 
   private static func whole(_ input: inout ClaudeInput) throws -> Int? {
-    try input.plain(40).flatMap(Double.init).flatMap { Int(exactly: $0) }.flatMap { (0...4_000_000_000_000_000).contains($0) ? $0 : nil }
+    if let value = try input.digits() { return value }
+    return try input.plain(40).flatMap(Double.init).flatMap { Int(exactly: $0) }.flatMap { (0...4_000_000_000_000_000).contains($0) ? $0 : nil }
   }
 
   /// A number stays one and a text stays one: the server would not know the other.
