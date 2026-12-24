@@ -178,11 +178,12 @@ actor ClaudeAdapter: AgentNewsAdapter {
     door.listen(on: queue) { [weak self] in self?.assumeIsolated { $0.accept() } }
   }
 
-  /// Reads the notes that wait. No note has ever woken Orbit.
+  /// Reads the notes that wait, at most as much as fits there at once. What comes meanwhile is for the next check.
+  /// No note has ever woken Orbit.
   private func drain() {
     guard let notes else { return }
     var room = [UInt8](repeating: 0, count: ClaudeMessage.noteLimit + 1), waiting: [ClaudeMessage] = [], total = 0
-    while true {
+    while total < Self.room {
       let count = recv(notes.fd, &room, room.count, MSG_DONTWAIT)
       if count < 0, errno == EINTR { continue }
       guard count >= 0 else { break }
