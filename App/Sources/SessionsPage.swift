@@ -112,6 +112,12 @@ final class SessionsPage: NSView {
   private let heading = NSTextField(labelWithString: "")
   private let summary = NSTextField(labelWithString: "")
   private lazy var segments = StudySegments(["All", "Active", "History", "By app"], palette: palette, padding: 13)
+  /// The same pages as in the notch. Sessions is the list and the pane of this page.
+  private(set) lazy var tabs = StudySegments(["Overview", "Sessions", "Usage", "Limits"], palette: palette, padding: 13)
+  private(set) lazy var board = AgentPages(hub: hub)
+  /// Black in every appearance, like the notch: the charts are made of light.
+  private let stage = StudyBox()
+  private var showsBoard: Bool { agents && hub.live != nil && tabs.selected != 1 }
   private let scroll = NSScrollView.study(nil)
   private let list = StudyBox()
   private let footer = StudyBox()
@@ -139,7 +145,18 @@ final class SessionsPage: NSView {
     configureIcons()
     scroll.documentView = list
     paneScroll.documentView = detail
-    for v in [heading, summary, segments, scroll, empty, emptyHint, footer, pane] as [NSView] { addSubview(v) }
+    for v in [heading, summary, segments, scroll, empty, emptyHint, footer, pane, tabs, stage] as [NSView] { addSubview(v) }
+    tabs.selected = 1
+    tabs.setAccessibilityLabel("Agents pages")
+    tabs.onPick = { [weak self] i in
+      guard let self else { return }
+      tabs.selected = i
+      rebuild()
+    }
+    stage.fill = .black
+    stage.radius = 14
+    stage.clips = true
+    stage.isHidden = true
     for v in [footerLine, footNote, liveButton, clearButton] as [NSView] { footer.addSubview(v) }
     for v in [paneEdge, paneScroll, paneLine, paneNote] as [NSView] { pane.addSubview(v) }
     liveButton.glyphSide = 16
@@ -189,6 +206,7 @@ final class SessionsPage: NSView {
     keepPlace()
     clock.stop()
     isHidden = true
+    if stage.subviews.contains(board) { board.isHidden = true }
     rows = []
     backgroundRows = []
     list.subviews.forEach { $0.removeFromSuperview() }
@@ -244,6 +262,7 @@ final class SessionsPage: NSView {
   }
 
   private func tick() {
+    if showsBoard { board.show(tabs.selected); return }
     let now = Date()
     if showsApps {
       for (row, app) in zip(rows, apps) { row.setTime(WatchSession.clock(app.sessions.reduce(0) { $0 + $1.elapsed(at: now) })) }
@@ -279,8 +298,16 @@ final class SessionsPage: NSView {
     backgroundRows = []
     segments.palette = palette
     segments.isHidden = agents
-    footer.isHidden = showsApps
-    pane.isHidden = showsApps
+    tabs.palette = palette
+    tabs.isHidden = !agents || hub.live == nil
+    stage.isHidden = !showsBoard
+    if showsBoard, board.superview == nil {
+      stage.addSubview(board)
+    }
+    if stage.subviews.contains(board) { board.isHidden = !showsBoard }
+    scroll.isHidden = showsBoard
+    footer.isHidden = showsApps || showsBoard
+    pane.isHidden = showsApps || showsBoard
     list.subviews.forEach { $0.removeFromSuperview() }
     let all = sessions
     LibraryFrame.heading(heading, agents ? "Agents" : "Live Activity", palette.ink)
@@ -342,7 +369,7 @@ final class SessionsPage: NSView {
       : "Choose Start a timer to time an app or follow a build’s status file."
     Study.set(emptyHint, query.isEmpty && filter == 0 ? hint : "", 12, 400, palette.muted)
     emptyHint.alignment = .center
-    empty.isHidden = n > 0 || !backgroundRows.isEmpty
+    empty.isHidden = n > 0 || !backgroundRows.isEmpty || showsBoard
     emptyHint.isHidden = empty.isHidden
     footerLine.fill = palette.sep
     liveButton.palette = palette
@@ -425,10 +452,22 @@ final class SessionsPage: NSView {
   private func place() {
     let w = bounds.width, h = bounds.height, wide = w > 780
     guard w > 0 else { return }
-    let footH = LibraryFrame.footer(in: h), left = LibraryFrame.columnX(in: w), side = w - left, headW = (showsApps ? w : left) - 38
+    let footH = LibraryFrame.footer(in: h), left = LibraryFrame.columnX(in: w), side = w - left, headW = (showsApps || showsBoard ? w : left) - 38
     Study.place(heading, x: LibraryFrame.headingX, midY: LibraryFrame.headingY, width: headW)
     Study.place(summary, x: LibraryFrame.headingX, midY: LibraryFrame.noteY, width: headW)
     segments.place(at: NSPoint(x: w <= 870 ? 11 : 19, y: LibraryFrame.filterY), padding: wide ? 13 : 8)
+    tabs.place(at: NSPoint(x: w <= 870 ? 11 : 19, y: LibraryFrame.filterY), padding: wide ? 13 : 8)
+    if showsBoard {
+      stage.frame = NSRect(x: LibraryFrame.margin, y: LibraryFrame.listTop, width: w - LibraryFrame.margin * 2,
+                           height: max(0, h - LibraryFrame.listTop - LibraryFrame.margin))
+      // As high as the charts look best; the silk has the rest.
+      let edge: CGFloat = wide ? 26 : 14, tall = min(max(0, stage.frame.height - edge * 2), 460)
+      let top = max(edge, ((stage.frame.height - tall) * 0.42).rounded())
+      board.frame = NSRect(x: edge, y: top, width: max(0, stage.frame.width - edge * 2), height: tall)
+      board.bleed = NSEdgeInsets(top: top, left: edge, bottom: stage.frame.height - top - tall, right: edge)
+      board.show(tabs.selected)
+      return
+    }
     if showsApps {
       let pad = LibraryFrame.margin, top = LibraryFrame.listTop
       scroll.frame = NSRect(x: pad, y: top, width: w - pad * 2, height: max(0, h - top))
@@ -437,7 +476,7 @@ final class SessionsPage: NSView {
       Study.place(empty, x: pad, midY: 220, width: w - pad * 2)
       return
     }
-    let top = agents ? LibraryFrame.filterY : LibraryFrame.listTop, pad: CGFloat = wide ? 14 : 8
+    let top = agents && hub.live == nil ? LibraryFrame.filterY : LibraryFrame.listTop, pad: CGFloat = wide ? 14 : 8
     scroll.frame = NSRect(x: 0, y: top, width: left, height: max(0, h - footH - top))
     var y: CGFloat = 3
     for row in rows + backgroundRows {
