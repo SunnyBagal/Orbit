@@ -7,6 +7,13 @@ import Carbon.HIToolbox
 import SQLite3
 import Testing
 
+/// Stands in for Orbit, with this process's number. `NSRunningApplication.current` won't do: in a plain test program it says -1 until
+/// something asks for the screens, so the first tests of a run saw no panels ("the hotkey opened nothing").
+final class OwnProcess: NSRunningApplication, @unchecked Sendable {
+  override var processIdentifier: pid_t { getpid() }
+  override var isTerminated: Bool { false }
+}
+
 /// The driver program itself, run on a made-up Mac: what `Input` and `Session` really hand to `Outbox`.
 @MainActor
 @Suite("The driver's own wiring")
@@ -35,7 +42,7 @@ struct DriverWiringTests {
     mac.bundle = { $0 == Self.copy ? (TestCopy.bundleID, place.app) : (nil, nil) }
     mac.executable = { $0 == Self.copy ? place.executable : nil }
     let copy = try TestCopy.confirm(Self.copy, place: place, in: mac)
-    return Session(options: try Options.parse(["--out", home.path] + options), orbit: .current, copy: copy, store: try StoreProbe(copy),
+    return Session(options: try Options.parse(["--out", home.path] + options), orbit: OwnProcess(), copy: copy, store: try StoreProbe(copy),
                    targets: Targets(scratch: home, desktop: desktop), tokens: TokenFactory(runTag: "unit"), outbox: bench?.outbox)
   }
 
