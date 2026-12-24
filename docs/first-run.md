@@ -5,7 +5,7 @@ What a new user sees, in order, read from the code. Line numbers are those of `1
 ## What happens
 
 1. **macOS asks** whether to open an app from the internet. That's Gatekeeper, for a notarized download.
-2. **The icon appears in the menu bar**: a planet with a ring, in the menu bar's own colour (`StatusIndicator.swift`). Orbit opens no window, and has a Dock icon only while the Library is open (`App/Info.plist`, `LSUIElement`; `AppPresence.swift`). The app's icon is the planet in Dusk. Settings, Appearance offers ten colours, and a switch to show the colour in the menu bar too (`LogoChoice.swift`).
+2. **The icon appears in the menu bar**: a planet with a ring, in the menu bar's own colour (`StatusIndicator.swift`). Orbit opens no main window, and has a Dock icon only while the Library is open (`App/Info.plist`, `LSUIElement`; `AppPresence.swift`). The app's icon is the planet in Dusk. Settings, Appearance offers ten colours, and a switch to show the colour in the menu bar too (`LogoChoice.swift`).
 3. **The history opens**, empty (`OrbitApp.swift:430`). If it can't, the menu says why and offers Try Again.
 4. **Orbit starts to look for coding agents** (`OrbitApp.swift:546`; the switch is on by default, `OrbitWorkspace.swift:299`). If Herdr runs, Orbit connects to it.
 5. **Hovering the notch works**, on a display that has one. On others it's off (`HoverInteraction.swift:7`). The first hover opens Workspace, not the clipboard (`OrbitWorkspace.swift:32`).
