@@ -15,12 +15,12 @@ enum BrandIcons {
       guard let context = NSGraphicsContext.current?.cgContext else { return false }
       let isDark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
       let logo = OrbitLogo.small, box = logo.bounds
-      // On a screen without Retina the gap would be less than a pixel, and grey.
+      // On a screen without Retina the drawing's own gap, about 1 pt, falls between pixels and turns grey.
       let transform = context.userSpaceToDeviceSpaceTransform, isCoarse = hypot(transform.c, transform.d) < 1.5
       // 16 x 12 pt, the size of Wi-Fi and Control Centre beside it.
       logo.draw(colour.map { isDark ? $0.onDark : $0.onLight } ?? .init(top: 0, bottom: 0, ring: 0),
                 width: 16, point: CGPoint(x: box.midX, y: box.midY), at: CGPoint(x: rect.midX, y: rect.midY),
-                gap: isCoarse ? 0.5 : 0, in: context)
+                gap: isCoarse ? 1.5 : 0, in: context)
       return true
     }
     image.isTemplate = colour == nil
