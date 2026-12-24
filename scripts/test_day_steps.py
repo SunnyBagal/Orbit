@@ -403,6 +403,15 @@ class OwnOrbitTests(DayCase):
             self.assertIn("7", self.mac.running)
         self.assertNotIn("quit 7", self.mac.did)
 
+    def test_an_orbit_that_comes_up_instead_of_ours_is_not_taken_for_ours(self):
+        def output(*command):
+            self.mac.running["7"] = "Thu 1 " + day_guard.ORBIT
+            return 0, ""
+        self.mac.output = output
+        with self.assertRaisesRegex(Stopped, "another Orbit"), day_steps.opened(self.mac, "/s/store"):
+            self.fail("must not measure")
+        self.assertEqual((list(self.mac.running), self.mac.did), (["7"], []))
+
     def test_nothing_is_opened_beside_a_running_orbit(self):
         self.mac.running = {"7": "Thu 1 " + day_guard.ORBIT}
         with self.assertRaises(Refused), day_steps.opened(self.mac, "/s/store"):
@@ -434,7 +443,7 @@ class OwnOrbitTests(DayCase):
     def test_a_stop_reaches_the_script_and_what_it_started_and_waits_for_its_cleanup(self):
         folder = self.home
         script = folder / "child.sh"
-        script.write_text(f'#!/bin/bash\ntrap \'echo cleaned > "{folder}/cleaned"\' EXIT\ntouch "{folder}/up"\nsleep 30\n')
+        script.write_text(f'#!/bin/bash\ntrap \'echo cleaned > "{folder}/cleaned"\' EXIT\ntouch "{folder}/up"\nsleep 60\n')
         script.chmod(0o700)
         mac = day_steps.Mac()
 
@@ -608,6 +617,13 @@ class SpeedTests(DayCase):
         self.xml = trace(ALL, {"HotkeyPanelsVisible": 6})
         self.assertEqual(self.start("speed"), 0)
         self.assertRegex(self.out.getvalue(), r"B04 shortcut.*400 ms.*FAIL")
+
+    def test_pastes_that_failed_count_as_slow_beside_a_hundred_good_ones(self):
+        self.xml = trace({**ALL, "PastePosted": 106})
+        for _ in range(6):
+            self.xml = self.xml.replace("outcome=posted", "outcome=failed", 1)
+        self.assertEqual(self.start("speed"), 0)
+        self.assertRegex(self.out.getvalue(), r"B08 .*too many unfinished \(100\).*FAIL")
 
     def test_the_small_store_needs_only_opening_and_searching(self):
         self.mac.store_rows = SMALL
