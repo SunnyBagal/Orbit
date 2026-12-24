@@ -700,6 +700,8 @@ final class NotchShelfPage: NSView, NotchPage {
   /// On a shelf page: which row the keyboard is on. Nil until a click or the shortcut asks for it.
   private enum Place { case shelf, clip }
   private var place: Place?
+  /// Clips of this page are still being read, so a card can be missing for a moment.
+  private var isReading = false
   private var tabHits: [UUID: NotchHit] = [:]
   private var mirrored: Bool { !queue && userInterfaceLayoutDirection == .rightToLeft }
   private var dragging = false
@@ -744,15 +746,17 @@ final class NotchShelfPage: NSView, NotchPage {
       if place != nil { place = .shelf; window?.makeFirstResponder(nil) }
     }
     if shown != wanted { picked.removeAll { !wanted.contains($0) }; confirming = false }
-    rebuild()
     // A shelf can hold thousands: read in blocks, and only what is missing.
     let missing = Array(wanted.filter { items[$0] == nil }.prefix(400)), store = self.store
+    isReading = !missing.isEmpty
+    rebuild()
     guard !missing.isEmpty else { return }
     job?.cancel()
     job = Task { [weak self] in
       let found = await Task.detached(priority: .userInitiated) { missing.compactMap { try? store.summary(ItemID($0)) } }.value
       guard !Task.isCancelled, let self else { return }
       for item in found { items[item.id.rawValue] = item }
+      isReading = false
       rebuild()
     }
   }
@@ -954,8 +958,9 @@ final class NotchShelfPage: NSView, NotchPage {
       if scrolls { tab.scrollToVisible(tab.bounds.insetBy(dx: -16, dy: 0)) }
     case .clip:
       guard let wanted = focused ?? shown.first else { place = .shelf; focusPlace(scrolls: scrolls); return }
+      // A clip still being read gets the keyboard when its card is there, not the one beside it.
       if cards[wanted] != nil { focus(wanted, scrolls: scrolls) }
-      else if let id = shown.first(where: { cards[$0] != nil }) { focus(id, scrolls: scrolls) }
+      else if !isReading, let id = shown.first(where: { cards[$0] != nil }) { focus(id, scrolls: scrolls) }
     case nil: break
     }
   }
