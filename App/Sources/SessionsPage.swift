@@ -208,6 +208,7 @@ final class SessionsPage: NSView {
     isHidden = true
     if stage.subviews.contains(board) { board.isHidden = true }
     rows = []
+    heads = []
     backgroundRows = []
     list.subviews.forEach { $0.removeFromSuperview() }
     detail.clear()
@@ -223,9 +224,15 @@ final class SessionsPage: NSView {
         && (q.isEmpty || [session.app, session.agent ?? "", session.shown, session.method, session.folder ?? ""].contains { $0.localizedCaseInsensitiveContains(q) })
     }
     // Requests first, then what is running, then the newest.
-    func rank(_ s: WatchSession) -> Int { s.state == .attention ? 0 : s.finished == nil ? 1 : 2 }
+    func rank(_ s: WatchSession) -> Int { agents ? group(s).rawValue : s.state == .attention ? 0 : s.finished == nil ? 1 : 2 }
     return all.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
   }
+  /// The group of an agent, the same as in the notch.
+  private func group(_ s: WatchSession) -> AgentWords.Rank {
+    s.finished != nil ? .over : (s.discovered == nil ? nil : AgentWords(s.id, hub: hub)?.rank) ?? (s.state == .attention ? .needsYou : .working)
+  }
+  /// The headings of the groups, each with the row it stands over.
+  private var heads: [(label: NSTextField, row: Int)] = []
   private var current: WatchSession? {
     let list = sessions
     return list.first { $0.id == selected } ?? list.first
@@ -295,6 +302,7 @@ final class SessionsPage: NSView {
     shape = fingerprint()
     rows.forEach { $0.removeFromSuperview() }
     rows = []
+    heads = []
     backgroundRows = []
     segments.palette = palette
     segments.isHidden = agents
@@ -332,8 +340,13 @@ final class SessionsPage: NSView {
         rows.append(row)
       }
     } else {
-      let id = current?.id
-      for session in all {
+      let id = current?.id, groups = agents ? all.map(group) : []
+      for (i, session) in all.enumerated() {
+        if agents, i == 0 || groups[i] != groups[i - 1] {
+          let label = Study.label(AgentSessionLook.name(groups[i]) + "  \(groups.count { $0 == groups[i] })", 12, 600, groups[i] == .needsYou ? session.tint(light: palette.isLight) : palette.muted)
+          list.addSubview(label)
+          heads.append((label, i))
+        }
         let words = says(session)
         let row = agents
           ? SessionRow(agent: session.agent ?? "Agent", tint: session.isYourTurn ? palette.dim : session.state == .running ? palette.accent : session.state == .success ? palette.green : session.tint(light: palette.isLight),
@@ -479,10 +492,15 @@ final class SessionsPage: NSView {
     let top = agents && hub.live == nil ? LibraryFrame.filterY : LibraryFrame.listTop, pad: CGFloat = wide ? 14 : 8
     scroll.frame = NSRect(x: 0, y: top, width: left, height: max(0, h - footH - top))
     var y: CGFloat = 3
-    for row in rows + backgroundRows {
-      let rowH: CGFloat = agents ? 66 : 64
+    for (i, row) in (rows + backgroundRows).enumerated() {
+      if let head = heads.first(where: { $0.row == i }) {
+        if i > 0 { y += 10 }
+        Study.place(head.label, x: pad + 9, midY: y + 12, width: left - pad * 2 - 18)
+        y += 28
+      } else if i == rows.count, i > 0, agents { y += 10 }
+      let rowH: CGFloat = agents ? 56 : 64
       row.frame = NSRect(x: pad, y: y, width: left - pad * 2, height: rowH)
-      y += rowH + (agents ? 3 : 0)
+      y += rowH + (agents ? 2 : 0)
     }
     if let rule = list.subviews.first(where: { $0.identifier?.rawValue == "rule" }) {
       y += 19
@@ -646,7 +664,7 @@ final class SessionRow: NSButton {
       return ceil(s.width)
     }
     var x: CGFloat = 12
-    if let agent { AgentMark.draw(agent, in: NSRect(x: 12, y: mid - 19.5, width: 39, height: 39), light: palette.isLight); x = 61 }
+    if let agent { AgentMark.draw(agent, in: NSRect(x: 11, y: mid - 15, width: 30, height: 30), light: palette.isLight); x = 53 }
     else if logo?.draw(in: NSRect(x: 13.5, y: mid - 19.5, width: 39, height: 39), light: palette.isLight) == true { x = 64 }
     else if let glyph {
       tint.withAlphaComponent(0.11).setFill()

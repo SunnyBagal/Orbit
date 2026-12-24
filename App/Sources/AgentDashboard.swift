@@ -24,6 +24,8 @@ final class AgentDashboard: NSView, NotchPage {
   private let content = StudyBox()
   let empty = AgentUsageCanvas()
   let pages: AgentPages
+  /// The silk of the other pages, lying still behind the sessions.
+  let backdrop = AgentSilkView()
   let card: AgentRequestCard
   let sheet = AgentConnectSheet()
   var offer: AgentConnectOffer { sessions.offer }
@@ -40,6 +42,8 @@ final class AgentDashboard: NSView, NotchPage {
     super.init(frame: .zero)
     wantsLayer = true
     sessions.review = { [weak self] in self?.review?($0) }
+    backdrop.isHidden = true
+    addSubview(backdrop)
     addSubview(heading)
     tabs.selected = 1
     tabs.picked = { [weak self] in self?.show($0) }
@@ -155,6 +159,7 @@ final class AgentDashboard: NSView, NotchPage {
     showCard()
     pages.isHidden = tabs.selected == 1
     pages.show(tabs.selected)
+    backdrop.isHidden = live == nil || !pages.isHidden
     guard pages.isHidden else {
       sessions.isHidden = true
       empty.isHidden = true
@@ -181,6 +186,7 @@ final class AgentDashboard: NSView, NotchPage {
 
   override func layout() {
     super.layout()
+    backdrop.frame = bounds
     let pad: CGFloat = bounds.width < 500 ? 12 : bounds.width < 740 ? 26 : 30, mid: CGFloat = 42.5
     let width = max(0, bounds.width - 2 * pad), side: CGFloat = 26, step = side + 9
     let right = pad + width - CGFloat(tools.count) * step + 9

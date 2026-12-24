@@ -52,6 +52,8 @@ final class AgentConnectSheet: NSView {
     super.init(frame: .zero)
     wantsLayer = true
     layer?.backgroundColor = UsageInk.card.cgColor
+    layer?.borderColor = AgentHeat.rim.cgColor
+    layer?.borderWidth = 0.75
     layer?.cornerRadius = 18
     layer?.cornerCurve = .continuous
     isHidden = true
