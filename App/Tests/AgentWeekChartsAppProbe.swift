@@ -118,11 +118,13 @@ enum AgentWeekChartsAppProbe {
     for (shape, name) in [(AgentWeekShape.grid, "grid"), (.ridge, "ridge"), (.wheel, "wheel")] {
       let card = AgentWeekCard(week, shape, title: "", spoken: "")
       card.frame = NSRect(x: 0, y: 0, width: 700, height: 278)
-      let began = Date(), dust = card.dust(from: [], room: NSRect(x: -30, y: -68, width: 760, height: 373)), took = Date().timeIntervalSince(began)
-      let homes = dust.places(0, home: true), end = dust.places(AgentDust.settled + 0.1)
+      let began = Date(), dust = card.dust(floor: 305), took = Date().timeIntervalSince(began)
+      let homes = dust.grains.map(\.home), end = dust.places(AgentDust.settled + 0.1)
       check(dust.grains.count > 3000 && dust.grains.count < 60000, "\(name): a cloud, not a flood", dust.grains.count)
       check(zip(homes, end).allSatisfy { abs($0.x - $1.x) < 0.01 && abs($0.y - $1.y) < 0.01 }, "\(name): every grain comes home")
-      check(dust.grains.allSatisfy { Double($0.gone) <= AgentDust.settled + 0.05 && $0.gone >= $0.due }, "\(name): none leaves before the chart is there, none stays")
+      check(dust.grains.allSatisfy { Double($0.due + AgentDust.over) <= AgentDust.settled + Double(AgentDust.spread) + 0.01 }, "\(name): none stays")
+      check((0...20).allSatisfy { AgentDust.solid(CGFloat($0) / 20, AgentDust.settled) == 1 && AgentDust.solid(CGFloat($0) / 20, 0.5) == 0 }, "\(name): the chart is whole when the dust ends")
+      check(dust.loosened(2.2).grains.count > 0 && card.dust(floor: 305, leaves: true).grains.count == dust.grains.count, "\(name): it can be blown away")
       print("INFO \(name) grains \(dust.grains.count), made in \(Int(took * 1000)) ms in this unoptimised build")
       for d in 0..<7 { for h in 0..<24 where card.slot(at: card.center(.init(day: d, hour: h))) != .init(day: d, hour: h) {
         check(false, "\(name): the pointer finds each hour", (d, h))
@@ -181,7 +183,7 @@ enum AgentWeekChartsAppProbe {
       full.tabs.picked?(tab)
       full.layoutSubtreeIfNeeded()
       full.pages.freeze()
-      let times = film ? stride(from: 0, to: AgentDust.end, by: 1.0 / 30).map { $0 } : [0.4, 1.0, 1.7, 2.4, 3.0, 3.6]
+      let times = film ? stride(from: 0, to: AgentDust.end, by: 1.0 / 60).map { $0 } : [0.5, 1.2, 1.8, 2.6, 3.4, 4.3]
       for (i, time) in times.enumerated() {
         full.pages.pose(time)
         try save(full, "dust-\(name)-\(String(format: "%03d", i))")

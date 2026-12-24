@@ -181,8 +181,9 @@ final class AgentWeekCard: NSView {
     for day in 0..<7 { for hour in 0..<24 { paint(.init(day: day, hour: hour), c) } }
   }
 
-  func dust(from source: [SIMD2<Float>], room: NSRect) -> AgentDust {
-    AgentDust(size: bounds.size, order: order, source: source, room: room) { paint($0) }
+  /// `floor` is where the page ends, in the card's points.
+  func dust(floor: CGFloat, leaves: Bool = false) -> AgentDust {
+    AgentDust(size: bounds.size, plot: plot, hub: shape == .wheel ? hub : nil, floor: floor + 14, leaves: leaves, order: order) { paint($0) }
   }
 
   private func image() -> CGImage? {
@@ -215,28 +216,30 @@ final class AgentWeekCard: NSView {
     return ceil(box.width)
   }
 
-  /// What the reading says at this moment: the busiest hour the sweep has passed, and how long it has said so.
-  private var reading: (slot: AgentWeek.Slot, age: Double)? {
-    let front = AgentDust.front(time)
-    if front >= 1 {
-      let hour = order(hour: week.best.hour)
-      return (week.best, time - Double(AgentDust.start + AgentDust.spread) - Double(hour) * Double(AgentDust.sweep))
-    }
+  /// What the reading says at this moment, what it said before, and since when: the busiest hour the finished chart shows so far.
+  private var reading: (now: AgentWeek.Slot?, before: AgentWeek.Slot?, age: Double) {
+    var now: AgentWeek.Slot?, before: AgentWeek.Slot?, since = 0.0
     // Only a clear step up is news, or the reading would never stand still.
-    var top: AgentWeek.Slot?
-    for hour in 0..<24 where order(hour: hour) <= front {
+    for hour in 0..<24 {
+      let comes = Double(AgentDust.start + 0.8) + Double(order(hour: hour)) * Double(AgentDust.sweep)
+      guard comes <= time else { break }
       guard let day = (0..<7).max(by: { (week.values[$0][hour] ?? 0) < (week.values[$1][hour] ?? 0) }), let value = week.values[day][hour], value > 0 else { continue }
-      if top.flatMap({ week[$0] }).map({ value > $0 * 1.6 }) ?? true { top = .init(day: day, hour: hour) }
+      let slot = AgentWeek.Slot(day: day, hour: hour)
+      if slot == week.best || (now.flatMap { week[$0] }.map { value > $0 * 1.6 && comes - since > 0.3 } ?? true) { (before, now, since) = (now, slot, comes) }
     }
-    return top.map { ($0, time - Double(AgentDust.start + AgentDust.spread) - Double(order(hour: $0.hour)) * Double(AgentDust.sweep)) }
+    return (now, before, time - since)
   }
-  /// The characters come in one after another.
-  private static func roll(_ text: String, _ age: Double) -> String {
-    guard age < 0.35 else { return text }
-    return String(text.enumerated().map { i, c in
-      guard c.isNumber || c.isLetter, age < 0.1 + Double(i) * 0.02 else { return c }
-      return c.isNumber ? Character(String(Int(AgentNoise.hash(Int32(i), Int32(age * 24)) * 9.9))) : " "
-    })
+  /// Characters that change fade in one after another and rise into their place. The others stay as they are.
+  private func rolling(_ new: String, _ old: String, _ age: Double, _ size: CGFloat, _ weight: NSFont.Weight, _ color: NSColor, from left: CGFloat, mid: CGFloat) {
+    let new = Array(new), old = Array(old), font = NSFont.monospacedSystemFont(ofSize: size, weight: weight), step = ("0" as NSString).size(withAttributes: [.font: font])
+    for (i, c) in new.enumerated() {
+      let same = old.count == new.count && old[i] == c
+      let t = same ? 1 : min(1, max(0, (age - Double(i) * 0.035) / 0.22)), ease = CGFloat(1 - pow(1 - t, 3))
+      (String(c) as NSString).draw(at: NSPoint(x: left + CGFloat(i) * step.width, y: mid - step.height / 2 + 4 * (1 - ease)), withAttributes: [.font: font, .foregroundColor: color.withAlphaComponent(color.alphaComponent * ease)])
+    }
+  }
+  private func wide(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight) -> CGFloat {
+    (text as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: size, weight: weight)]).width
   }
 
   override func draw(_ dirtyRect: NSRect) {
@@ -249,9 +252,10 @@ final class AgentWeekCard: NSView {
     NotchInk.text("Tokens by hour, " + since, 11, 450, quiet, x: 16, mid: 39, width: bounds.width - 170)
 
     // The reading: top right, or in the middle of the wheel.
-    let name = read.map { Self.roll(week.short($0.slot.day), $0.age) } ?? "---", clock = read.map { Self.roll(AgentWeek.clock($0.slot.hour), $0.age) } ?? "--:--"
-    let value = read.map { Self.roll(AgentWeek.amount(week[$0.slot] ?? 0), $0.age) } ?? "--"
-    let ink = read.map { AgentHeat.ink(week.heat(week[$0.slot] ?? 0)) } ?? faint, plain = read == nil ? faint : NSColor.white
+    func name(_ s: AgentWeek.Slot?) -> String { s.map { week.short($0.day) } ?? "---" }
+    func clock(_ s: AgentWeek.Slot?) -> String { s.map { AgentWeek.clock($0.hour) } ?? "--:--" }
+    func value(_ s: AgentWeek.Slot?) -> String { s.map { AgentWeek.amount(week[$0] ?? 0) } ?? "--" }
+    let ink = read.now.map { AgentHeat.ink(week.heat(week[$0] ?? 0)) } ?? faint, plain = read.now == nil ? faint : NSColor.white
     if shape == .wheel {
       let r = inner - 5
       c.setFillColor(AgentHeat.color(0.05))
@@ -265,31 +269,46 @@ final class AgentWeekCard: NSView {
         c.strokePath()
       }
       let k = min(1, plot.width / 190)
-      mono(name, 8.5 * k, .regular, quiet, x: hub.x, mid: hub.y - 12 * k, align: .center)
-      mono(clock, 11.5 * k, .semibold, plain, x: hub.x, mid: hub.y, align: .center)
-      mono(value, 9.5 * k, .medium, ink, x: hub.x, mid: hub.y + 12.5 * k, align: .center)
+      for (text, size, weight, color, y) in [(name, 8.5 * k, NSFont.Weight.regular, quiet, -12 * k), (clock, 11.5 * k, .semibold, plain, 0), (value, 9.5 * k, .medium, ink, 12.5 * k)] {
+        rolling(text(read.now), text(read.before), read.age, size, weight, color, from: hub.x - wide(text(read.now), size, weight) / 2, mid: hub.y + y)
+      }
     } else {
       NotchInk.text("Busiest hour", 10.5, 450, quiet, x: bounds.width - 136, mid: 22, width: 120, align: .right)
-      let w = mono(value, 12, .medium, ink, x: bounds.width - 16, mid: 39, align: .right)
-      mono(name + " " + clock, 12, .medium, plain, x: bounds.width - 16 - w - 7, mid: 39, align: .right)
+      let amount = bounds.width - 16 - wide(value(read.now), 12, .medium), when = name(read.now) + " " + clock(read.now)
+      rolling(value(read.now), value(read.before), read.age - 0.2, 12, .medium, ink, from: amount, mid: 39)
+      rolling(when, name(read.before) + " " + clock(read.before), read.age, 12, .medium, plain, from: amount - 7 - wide(when, 12, .medium), mid: 39)
     }
 
-    // The part of the chart that is down.
+    // The part of the chart that has come through, in thin slices along its soft edge.
     let front = AgentDust.front(time)
-    if front > 0 {
-      c.saveGState()
-      if front < 1 {
+    if time >= AgentDust.settled {
+      put(image, c, alpha: 1 - 0.68 * dim)
+    } else {
+      func slice(_ a: CGFloat, _ b: CGFloat, _ alpha: CGFloat) {
+        c.saveGState()
         if shape == .wheel {
           c.move(to: hub)
-          c.addArc(center: hub, radius: plot.width, startAngle: Self.angle(0) - .pi / 2, endAngle: Self.angle(24 * front) - .pi / 2, clockwise: false)
+          c.addArc(center: hub, radius: plot.width, startAngle: Self.angle(24 * a) - .pi / 2, endAngle: Self.angle(24 * b) - .pi / 2, clockwise: false)
           c.closePath()
           c.clip()
         } else {
-          c.clip(to: CGRect(x: 0, y: 0, width: plot.minX + plot.width * front, height: bounds.height))
+          c.clip(to: CGRect(x: a == 0 ? 0 : (plot.minX + plot.width * a).rounded(), y: 0, width: (plot.width * b).rounded() - (plot.width * a).rounded() + (a == 0 ? plot.minX : b == 1 ? 16 : 0), height: bounds.height))
         }
+        put(image, c, alpha: alpha * (1 - 0.68 * dim))
+        c.restoreGState()
       }
-      put(image, c, alpha: 1 - 0.68 * dim)
-      c.restoreGState()
+      var a: CGFloat = 0, n: CGFloat = shape == .wheel ? 48 : 96
+      while a < 1, AgentDust.solid(a, time) >= 1 { a += 1 / n }
+      a = min(1, a)
+      if a > 0 { slice(0, a, 1) }
+      while a < 1 {
+        let alpha = AgentDust.solid(a + 0.5 / n, time)
+        guard alpha > 0 else { break }
+        slice(a, min(1, a + 1 / n), alpha)
+        a += 1 / n
+      }
+      n = min(1, max(0, CGFloat((Float(time) - AgentDust.start) / AgentDust.sweep)))
+      shine(n, c, min(1, CGFloat(time)) * min(1, CGFloat((AgentDust.settled - time) / 0.8)))
     }
     if known, time < AgentDust.settled + 0.5 || dim < 1 { glow(best, c, (1 - dim * 0.6) * CGFloat(min(1, (time - AgentDust.settled) / 0.4))) }
     if let focus { spotlight(focus, c) }
@@ -298,7 +317,7 @@ final class AgentWeekCard: NSView {
     // The sentence and the scale.
     let foot = shape == .wheel ? NSRect(x: plot.maxX + 40, y: 0, width: bounds.width - plot.maxX - 56, height: bounds.height) : bounds.insetBy(dx: 16, dy: 0)
     if shape == .wheel {
-      aside?(NSRect(x: foot.minX, y: 48, width: foot.width, height: bounds.height - 48 - 74), max(0, time - Double(AgentDust.start + AgentDust.sweep)))
+      aside?(NSRect(x: foot.minX, y: 48, width: foot.width, height: bounds.height - 48 - 74), max(0, time - Double(AgentDust.start + AgentDust.sweep) + 0.5))
       UsageInk.box(NSRect(x: foot.minX, y: bounds.height - 72, width: foot.width, height: 1), .white.withAlphaComponent(0.07))
       note(in: NSRect(x: foot.minX, y: bounds.height - 65, width: foot.width, height: 32))
     } else if tall { note(in: NSRect(x: foot.minX, y: bounds.height - 40.5, width: foot.width, height: 17)) }
@@ -356,6 +375,18 @@ final class AgentWeekCard: NSView {
         mono(name, 9.5, .regular, ink(on), x: hub.x + sin(a) * r, mid: hub.y - cos(a) * r, align: .center)
       }
     }
+  }
+
+  /// Light from the stream, where it comes down.
+  private func shine(_ place: CGFloat, _ c: CGContext, _ strength: CGFloat) {
+    let a = Self.angle(24 * place), r = inner + 3.5 * ring
+    let p = shape == .wheel ? CGPoint(x: hub.x + sin(a) * r, y: hub.y - cos(a) * r) : CGPoint(x: plot.minX + plot.width * place, y: plot.midY)
+    guard strength > 0, let light = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [AgentHeat.color(0.55, alpha: 0.2 * strength), AgentHeat.color(0.55, alpha: 0)] as CFArray, locations: nil) else { return }
+    c.saveGState()
+    c.addPath(CGPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), cornerWidth: 17, cornerHeight: 17, transform: nil))
+    c.clip()
+    c.drawRadialGradient(light, startCenter: p, startRadius: 0, endCenter: p, endRadius: plot.height * 0.85, options: [])
+    c.restoreGState()
   }
 
   /// The busiest hour glows once everything is down.
