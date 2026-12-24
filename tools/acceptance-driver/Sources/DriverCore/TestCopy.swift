@@ -138,6 +138,8 @@ public enum TestCopy {
     var runs: (String) -> Bool
     /// Every process; nil when they can't be listed.
     var processes: () -> [pid_t]?
+    /// Whose window a click at a global point would hit now, whatever app it is; nil when nobody can say.
+    var windowOwner: @MainActor (CGPoint) -> pid_t? = { _ in nil }
 
     static var live: System {
       System(bundle: { pid in
@@ -145,7 +147,7 @@ public enum TestCopy {
         return (app?.bundleIdentifier, app?.bundleURL.map { realPath($0.path) })
       }, executable: TestCopy.executable, openFiles: TestCopy.openFiles, runs: { id in
         NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated }
-      }, processes: TestCopy.processes)
+      }, processes: TestCopy.processes, windowOwner: TestCopy.windowOwner)
     }
   }
 
@@ -208,6 +210,20 @@ public enum TestCopy {
     guard let pids = system.processes() else { return true }  // unreadable: assume the worst
     return pids.contains { $0 != pid && $0 > 0 && system.executable($0)?.hasSuffix("/Contents/MacOS/Orbit") == true }
   }
+
+  /// AppKit answers for every app's windows by the rules of a real mouse-down: windows that ignore the mouse and
+  /// clear parts of a window are passed over (`NSWindow.windowNumber(at:belowWindowWithWindowNumber:)`).
+  @MainActor
+  static func windowOwner(at point: CGPoint) -> pid_t? {
+    guard let primary = NSScreen.screens.first else { return nil }
+    let number = NSWindow.windowNumber(at: flipped(point, primaryHeight: primary.frame.height), belowWindowWithWindowNumber: 0)
+    guard number > 0, let id = CGWindowID(exactly: number),
+          let found = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]], found.count == 1 else { return nil }
+    return found[0][kCGWindowOwnerPID as String] as? pid_t
+  }
+
+  /// Events count from the top left of the first screen, AppKit from its bottom left.
+  static func flipped(_ point: CGPoint, primaryHeight: CGFloat) -> CGPoint { CGPoint(x: point.x, y: primaryHeight - point.y) }
 
   static func processes() -> [pid_t]? {
     var pids = [pid_t](repeating: 0, count: 16_384)

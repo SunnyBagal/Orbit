@@ -198,18 +198,26 @@ public final class Outbox {
     try send([mouse(.mouseMoved, point, flags: flags, clicks: false), .pause(0.08)])
   }
 
+  /// The last look before a click: its window must be the copy's. A banner or another app's window on top is not.
+  /// The mouse-down is posted right after; a window that opens in between, well under a millisecond, can't be seen.
+  private func look(at point: CGPoint) throws {
+    guard system.windowOwner(point) == target else {
+      throw HarnessError("refused: what is under the pointer is not the test copy's window, so nothing was clicked")
+    }
+  }
+
   /// One click at `point`, where `aim` put the pointer. Mouse-down comes at once; the pointer then
   /// moves by `movement` before mouse-up.
   public func click(at point: CGPoint, movement: CGVector, flags: CGEventFlags) throws {
     let end = CGPoint(x: point.x + movement.dx, y: point.y + movement.dy)
     var steps = [try mouse(.leftMouseDown, point, flags: flags), .pause(0.04)]
     if movement.dx != 0 || movement.dy != 0 { steps += [try mouse(.leftMouseDragged, end, flags: flags), .pause(0.04)] }
-    try send(steps + [mouse(.leftMouseUp, end, flags: flags)])
+    try send(steps + [mouse(.leftMouseUp, end, flags: flags)], after: { try look(at: point) })
   }
 
   /// One right-click at `point`, where `aim` put the pointer (opens a context menu). Mouse-down comes first, at once.
   public func rightClick(at point: CGPoint) throws {
-    try send([mouse(.rightMouseDown, point, .right), .pause(0.04), mouse(.rightMouseUp, point, .right)])
+    try send([mouse(.rightMouseDown, point, .right), .pause(0.04), mouse(.rightMouseUp, point, .right)], after: { try look(at: point) })
   }
 
   /// Resting on the notch opens the panels, so a move needs the proof too; without it the pointer stays.
