@@ -21,7 +21,7 @@ This page describes the app as it is in this repository. If the app changes, the
 | History | `~/Library/Application Support/Orbit` |
 | Settings, shelves, queue, timers | Orbit's preferences, `com.sunnybagal.orbit` |
 | Token counts | `~/Library/Application Support/com.sunnybagal.orbit.agents/usage.json` |
-| Texts you save | `~/Documents/Orbit Secure Texts`, or a folder you choose |
+| Texts you save | `~/Documents/Orbit Secure Texts`, or a place you choose |
 | Images you save | Your screenshot folder, else the Desktop, or a folder you choose |
 | The key for T3 Code, if you sign in | This Mac's login keychain, never synced |
 
@@ -85,7 +85,7 @@ Orbit shows which coding agents run on this Mac. **This is on from the start.** 
 - To count tokens, Orbit turns on Claude Code's telemetry and has it sent to Orbit on this Mac. It also holds your account's email and IDs, which Orbit skips. **While Orbit isn't running, another program on this Mac could take its place and receive that telemetry.**
 - Orbit leaves a copy of your old `settings.json` beside the new one. It stays after you disconnect.
 
-**Codex** only after you connect it. Orbit listens to the server that Codex runs on this Mac and changes nothing in Codex's settings. It uses the same facts as for Claude Code. Codex also sends its replies and the output of commands. Orbit refuses what it can and skips the rest.
+**Codex** only after you connect it. Orbit listens to the server that Codex runs on this Mac and changes nothing in Codex's settings. It uses the same facts as for Claude Code. Codex also sends its replies and the output of commands. Orbit refuses what it can and skips the rest. When Orbit asks Codex for your plan's limits, Codex may ask its own maker over the internet.
 
 **T3 Code** only after you turn it on and sign in. The access is called Read only, and **it could read all your T3 Code conversations**. Orbit asks only for the list of threads and for a signal when one waits for you. The list carries titles, which Orbit drops.
 
