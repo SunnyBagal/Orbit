@@ -81,6 +81,7 @@ private final class RunLoopPauseTimerToken: PauseTimerToken {
 public final class CapturePauseController {
   public static let pausedDefaultsKey = "OrbitCapturePaused"
   public static let pauseUntilDefaultsKey = "OrbitCapturePauseUntil"
+  public static let ignoreNextDefaultsKey = "OrbitIgnoreNextCopy"
 
   public typealias TimerScheduler = (_ delay: TimeInterval, _ fire: @escaping () -> Void) -> any PauseTimerToken
 
@@ -92,6 +93,10 @@ public final class CapturePauseController {
   private var timerGeneration: UInt64 = 0
 
   public private(set) var state: PauseState = .active
+
+  /// A pause ran or Ignore Next Copy was on when Orbit last stopped. A pause can have ended since, and
+  /// nobody can know whether a copy made meanwhile is older than its end.
+  public let wasHoldingBack: Bool
 
   /// Invoked whenever `state` changes (pause started, duration updated, or resumed).
   public var onStateChange: ((PauseState) -> Void)?
@@ -118,6 +123,8 @@ public final class CapturePauseController {
     self.defaults = defaults
     self.now = now
     self.scheduleTimer = scheduleTimer ?? { delay, fire in RunLoopPauseTimerToken(delay: delay, fire: fire) }
+    wasHoldingBack = Self.isHoldingBack(defaults)
+    defaults.removeObject(forKey: Self.ignoreNextDefaultsKey)
     restorePersistedPause()
   }
 
@@ -126,6 +133,11 @@ public final class CapturePauseController {
   }
 
   public var isPaused: Bool { state.isPaused }
+
+  /// Pause or Ignore Next Copy was pressed. The store can follow later, behind a copy being saved.
+  public static func isHoldingBack(_ defaults: UserDefaults) -> Bool {
+    defaults.bool(forKey: pausedDefaultsKey) || defaults.bool(forKey: ignoreNextDefaultsKey)
+  }
 
   /// Seconds remaining in a timed pause, or `nil` when active or paused indefinitely.
   public var timeRemaining: TimeInterval? {
@@ -147,13 +159,13 @@ public final class CapturePauseController {
     switch duration.interval {
     case nil:
       state = .pausedIndefinitely
+      applyPausedToStore(true) // First: it looks for a copy made before the pause.
       persist(paused: true, endDate: nil)
-      applyPausedToStore(true)
     case let interval?:
       let endDate = now().addingTimeInterval(interval)
       state = .pausedUntil(endDate)
-      persist(paused: true, endDate: endDate)
       applyPausedToStore(true)
+      persist(paused: true, endDate: endDate)
       armTimer(until: endDate)
     }
     onStateChange?(state)
@@ -182,6 +194,15 @@ public final class CapturePauseController {
   /// Sets whether the next copy should be ignored atomically via `ClipStore.update(settings:)`.
   public func setIgnoreNextCopy(_ enabled: Bool) {
     store.changeCapture { $0.ignoreNextCopy = enabled }
+    persistIgnoreNext(enabled)
+  }
+
+  /// A copy or a drop may have used up Ignore Next Copy.
+  public func ignoreNextMayBeUsed() { persistIgnoreNext(isIgnoringNextCopy) }
+
+  private func persistIgnoreNext(_ enabled: Bool) {
+    if enabled { defaults.set(true, forKey: Self.ignoreNextDefaultsKey) }
+    else { defaults.removeObject(forKey: Self.ignoreNextDefaultsKey) }
   }
 
   /// Toggles Ignore Next Copy and returns the new armed state.
