@@ -499,12 +499,13 @@ actor ClaudeAdapter: AgentNewsAdapter {
 
   private func ask(_ message: ClaudeMessage, _ session: Session, _ place: AgentPlace.Finding) -> AgentAsk {
     let tool = message.tool ?? "", body = message.body ?? "", kind = Self.kind(message)
+    let words = [place.words, message.background ? "Runs in the background." : nil].compactMap { $0 }
     var ask = AgentAsk(id: UUID(), key: session.key, provider: Self.name, project: session.project, kind: kind,
                        tool: ClaudeInput.line(tool), body: body.isEmpty ? ClaudeInput.line(tool) : Self.visible(body),
-                       place: place.words, note: AgentAsk.quote(message.note, by: Self.name), asked: Self.date(message.at), answers: [])
+                       place: words.isEmpty ? nil : words.joined(separator: " "), note: AgentAsk.quote(message.note, by: Self.name), asked: Self.date(message.at), answers: [])
     guard kind != .other else { return ask }
     let version = version(message.pid), isTested = version.map(Self.tested.contains) == true
-    if !isTested { ask.place = [place.words, AgentAsk.untried("Claude Code", version)].compactMap { $0 }.joined(separator: " ") }
+    if !isTested { ask.place = (words + [AgentAsk.untried("Claude Code", version)]).joined(separator: " ") }
     guard isTested, place.isInside, message.whole, !message.cut, Self.isPlain(body),
           alive(AgentProcess.ID(pid: message.pid, birth: message.birth)) else { return ask }
     ask.answers = [.deny, .allow]

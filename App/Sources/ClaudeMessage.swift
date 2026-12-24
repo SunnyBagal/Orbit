@@ -42,6 +42,7 @@ struct ClaudeMessage: Equatable, Sendable {
   // Only a request has these.
   var tool, body, note: String?
   var cut = false
+  var background = false // the command goes on by itself
   var whole = true // nothing in the request but what the card can show
   var rule: ClaudeRule?
   var folder, root: String? // where the tool would work and the project, as whole paths
@@ -50,7 +51,7 @@ struct ClaudeMessage: Equatable, Sendable {
 
   private enum Tag: UInt8 {
     case event = 1, session, at, pid, birth, agent, project, model, title, use, action, context, contextUsed
-    case fiveHours, sevenDays, tool, body, note, cut, partial, ruleTool, ruleContent, rulePlace, folder, root, reach, took
+    case fiveHours, sevenDays, tool, body, note, cut, partial, ruleTool, ruleContent, rulePlace, folder, root, reach, took, background
   }
 
   init(event: ClaudeEvent, session: String, at: UInt64, pid: Int32, birth: UInt64) {
@@ -89,6 +90,7 @@ struct ClaudeMessage: Equatable, Sendable {
     put(.body, body)
     put(.note, note)
     if cut { put(.cut, [1]) }
+    if background { put(.background, [1]) }
     if !whole { put(.partial, [1]) }
     if let rule {
       put(.ruleTool, rule.tool)
@@ -163,6 +165,7 @@ struct ClaudeMessage: Equatable, Sendable {
     body = text(.body, Self.bodyLimit)
     note = text(.note, 1024)
     cut = byte(.cut) != nil
+    background = byte(.background) != nil
     whole = byte(.partial) == nil
     folder = text(.folder, 4096)
     root = text(.root, 4096)

@@ -331,6 +331,7 @@ struct ClaudeInput {
       message.body = body?.value
       message.cut = body?.cut ?? false
       message.note = wanted.note?.value
+      message.background = tool == "Bash" && wanted.background
       message.whole = body != nil && wanted.others.isSubset(of: Self.harmless[tool] ?? [])
       message.rule = rule
       message.folder = cwd?.cut == true ? nil : cwd?.value
@@ -399,6 +400,7 @@ struct ClaudeInput {
   /// The parts of a tool's input that Orbit can show, and the names of the others.
   private struct Wanted {
     var command, file, note: Text?
+    var background = false
     var others: Set<String> = []
 
     /// Short words for what the tool does now.
@@ -420,7 +422,7 @@ struct ClaudeInput {
 
   /// Values of a tool that change nothing about what the card says it does.
   private static let harmless: [String: Set<String>] = [
-    "Bash": ["timeout", "run_in_background"], "Write": ["content"],
+    "Bash": ["timeout"], "Write": ["content"],
     "Edit": ["old_string", "new_string", "replace_all"], "NotebookEdit": ["new_source", "cell_id", "cell_type", "edit_mode"],
   ]
 
@@ -435,6 +437,15 @@ struct ClaudeInput {
         if try input.token() == UInt8(ascii: "f"), try input.word() == "false" { return }
         found.others.insert(key)
         if input.peek() != UInt8(ascii: ","), input.peek() != UInt8(ascii: "}") { try input.skip() }
+      case "run_in_background":
+        // The card says so. Anything but true or false is a value Orbit doesn't know.
+        let first = try input.token()
+        if first == UInt8(ascii: "t") || first == UInt8(ascii: "f") {
+          if try input.word() == "true" { found.background = true }
+          return
+        }
+        found.others.insert(key)
+        try input.skip()
       default:
         found.others.insert(key)
         try input.skip()
