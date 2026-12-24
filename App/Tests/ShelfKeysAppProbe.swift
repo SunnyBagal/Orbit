@@ -30,6 +30,12 @@ struct ShelfKeysAppProbe {
     checks += 1
     if !ok { throw Failure(description: message) }
   }
+  /// Noted and reported together at the end, so one run shows every fault of its kind.
+  static var faults: [String] = []
+  static func expect(_ ok: Bool, _ message: String) {
+    checks += 1
+    if !ok { faults.append(message) }
+  }
   static func pause(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
   static func all(_ v: NSView) -> [NSView] { v.isHidden ? [] : [v] + v.subviews.flatMap(all) }
 
@@ -49,7 +55,11 @@ struct ShelfKeysAppProbe {
     let (front, showFront) = original("makeKeyAndOrderFront:"), (out, takeOut) = original("orderOut:")
     let makeKey: @convention(block) (NSWindow, AnyObject?) -> Void = { window, sender in
       showFront(window, front, sender)
-      MainActor.assumeIsolated { if window.canBecomeKey { keyed = window } }
+      MainActor.assumeIsolated { 
+        guard window.canBecomeKey, keyed !== window else { return }
+        keyed = window
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+      }
     }
     standIn("makeKeyAndOrderFront:", makeKey)
     let orderOut: @convention(block) (NSWindow, AnyObject?) -> Void = { window, sender in
@@ -57,6 +67,11 @@ struct ShelfKeysAppProbe {
       MainActor.assumeIsolated { if window === keyed { keyed = nil; window.resignKey() } }
     }
     standIn("orderOut:", orderOut)
+  }
+
+  static func fullKeyboardAccess() {
+    let yes: @convention(block) (AnyObject) -> Bool = { _ in true }
+    method_setImplementation(class_getInstanceMethod(NSApplication.self, NSSelectorFromString("isFullKeyboardAccessEnabled"))!, imp_implementationWithBlock(yes))
   }
 
   static let pictures = FileManager.default.temporaryDirectory.appendingPathComponent("T385-pictures")
@@ -136,7 +151,8 @@ struct ShelfKeysAppProbe {
       let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
                                    context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
       if flags.contains(.command), window.performKeyEquivalent(with: event) { return true }
-      window.sendEvent(event)
+      // AppKit's own delivery drops keys here, because the guard keeps the window from really being key.
+      if (window as? OrbitPanel)?.keyInterceptor?(event) != true { window.firstResponder?.keyDown(with: event) }
       return true
     }
     func open(_ page: WorkspaceTool = .shelves) async {
@@ -286,6 +302,105 @@ struct ShelfKeysAppProbe {
     notch.close?()
     await pause(300)
 
+    /// The keyboard moved by something other than the page's own arrows.
+    func focusElsewhere(_ store: ClipStore, _ hub: OrbitWorkspace) async throws {
+      let list = Array(ids[0..<8])
+      func start() async {
+        notch.close?()
+        await pause(200)
+        pasted = []; copied = []
+        hub.update { record in
+          let i = record.shelves.firstIndex { $0.id == inbox.id }!
+          record.shelves[i].ids = list
+          record.selected = inbox.id
+          record.queue = []
+        }
+        await open()
+        app.hotkeyPressed()
+        press(down)
+      }
+      func button(_ name: String, on card: Int) -> NSButton {
+        all(cards()[card].superview!).compactMap { $0 as? NSButton }.first { $0.accessibilityLabel()?.hasPrefix(name) == true }!
+      }
+      func shelf() -> [String] { hub.data.shelves.first { $0.id == inbox.id }!.ids }
+
+      // As VoiceOver does it, then as Tab does with keyboard navigation on.
+      await start()
+      cards()[2].setAccessibilityFocused(true)
+      try require(focus === cards()[2], "Setup: accessibility didn't move the focus")
+      press(8, .command, "c")
+      expect(copied == [[list[2]]], "After an accessibility focus ⌘C copied another clip")
+      press(enter, [], "\r")
+      expect(pasted.map(\.0) == [list[2]], "After an accessibility focus Return pasted clip \(pasted.first.flatMap { list.firstIndex(of: $0.0) } ?? -1)")
+      await start()
+      fullKeyboardAccess()
+      notch.surface!.recalculateKeyViewLoop()
+      let from = focus
+      for _ in 0..<12 where focus === from || !cards().contains(where: { $0 === focus }) { notch.surface!.selectNextKeyView(nil) }
+      let tabbed = cards().firstIndex { $0 === focus } ?? -1
+      try require(tabbed > 0, "Setup: Tab didn't reach another clip, but \(focus.map { String(describing: type(of: $0)) } ?? "nothing")")
+      press(enter, [], "\r")
+      expect(pasted.map(\.0) == [list[tabbed]], "After Tab to clip \(tabbed) Return pasted clip \(pasted.first.flatMap { list.firstIndex(of: $0.0) } ?? -1)")
+      await start()
+      cards()[2].setAccessibilityFocused(true)
+      press(right)
+      expect(focus === cards()[3], "→ didn't go on from the clip that has the focus")
+      tabs()[1].setAccessibilityFocused(true)
+      press(enter, [], "\r")
+      await pause(200)
+      expect(pasted.isEmpty && hub.data.current?.id == second.id && focus === cards().first, "Return on another shelf's tab didn't open that shelf")
+
+      await start()
+      tabs()[1].setAccessibilityFocused(true)
+      press(49, [], " ")
+      expect(hub.data.current?.id == second.id && focus === tabs()[1], "Space on another shelf's tab didn't choose it")
+
+      // A card's own buttons keep their keys.
+      await start()
+      button("Remove", on: 2).setAccessibilityFocused(true)
+      press(enter, [], "\r")
+      expect(pasted.isEmpty, "Return on Remove pasted a clip")
+      if notch.surface == nil { await start(); button("Remove", on: 2).setAccessibilityFocused(true) }
+      press(49, [], " ")
+      expect(shelf() == list.filter { $0 != list[2] }, "Space on Remove left \(shelf().count) of \(list.count) clips")
+      expect(focus === cards()[2], "After Remove the keyboard isn't on the clip in its place")
+      await start()
+      button("Add to queue", on: 1).setAccessibilityFocused(true)
+      press(49, [], " ")
+      expect(hub.data.queue == [list[1]] && focus === cards()[1], "Space on a clip's queue button didn't queue it, or lost the place")
+
+      // The row stays where it was scrolled when something else on the page changes.
+      await start()
+      let row = cards()[0].enclosingScrollView!
+      let end = NSPoint(x: row.documentView!.frame.width - row.contentView.bounds.width, y: 0)
+      row.contentView.scroll(to: end)
+      try require(end.x > 200, "Setup: the row doesn't scroll")
+      let last = button("Add to queue", on: 7)
+      _ = last.sendAction(last.action, to: last.target)
+      expect(hub.data.queue == [list[7]] && abs(row.contentView.bounds.minX - end.x) < 1, "The row jumped from \(end.x) to \(row.contentView.bounds.minX)")
+
+      // The clip with the keyboard becomes another, whose card has to be read first.
+      await start()
+      press(right); press(right)
+      guard case .stored(let whole) = try store.ingest(RecordingSnapshot(changeCount: 40, [(PasteboardTypes.plainText, .text("Synthetic whole"))]),
+        context: CaptureContext(frontmostAppBundleID: "com.example.synthetic", now: Date())) else { throw Failure(description: "Setup: no clip") }
+      hub.join([ItemID(list[2]): whole])
+      press(enter, [], "\r")
+      expect(pasted.isEmpty, "Return pasted another clip while the wanted one was being read")
+      await pause(300)
+      expect(focus === (cards().count > 2 ? cards()[2] : nil), "The keyboard went to clip \(cards().firstIndex { $0 === focus } ?? -1) while the wanted one was being read")
+      if notch.surface != nil { pasted = []; press(enter, [], "\r") }
+      expect(pasted.map(\.0) == [whole.rawValue], "Return didn't paste the clip that took its place")
+      // One that can't be read at all doesn't hold the keyboard.
+      await start()
+      press(right); press(right)
+      hub.join([ItemID(list[2]): ItemID("00000000-0000-0000-0000-000000000000")])
+      await pause(300)
+      expect(focus === cards().first || focus === cards()[1], "A clip that can't be read keeps the keyboard")
+      notch.close?()
+      await pause(200)
+    }
+
     // Right to left: the page and its arrows are mirrored.
     hub.update { $0.selected = inbox.id }
     await open()
@@ -308,6 +423,8 @@ struct ShelfKeysAppProbe {
     for dark in [true, false] { try picture("rtl-\(dark ? "dark" : "light")", notch.surface, dark: dark) }
     press(escape); press(escape)
     try require(notch.surface == nil, "Escape doesn't close from right to left")
+    try await focusElsewhere(store, hub)
+    try require(faults.isEmpty, faults.joined(separator: " / "))
     print("Pictures: \(pictures.lastPathComponent)")
   }
 }
