@@ -695,6 +695,7 @@ final class NotchShelfPage: NSView, NotchPage {
   /// The queue's cards, and the one the keyboard is on.
   private var cards: [String: ShelfItemCard] = [:]
   private var focused: String?
+  private var mirrored: Bool { !queue && userInterfaceLayoutDirection == .rightToLeft }
   private var dragging = false
   /// The switch was used, so ⌘V should reach the app again.
   var releaseKeyboard: (() -> Void)?
@@ -748,7 +749,7 @@ final class NotchShelfPage: NSView, NotchPage {
 
   private func rebuild() {
     shown = ids
-    let scrolled = strip.contentView.bounds.minX
+    let scrolled = lead(strip), tabsScrolled = lead(tabs), rtl = mirrored
     let hadKeyboard = focused != nil && (window?.firstResponder as? NSView)?.isDescendant(of: row) == true
     cards = [:]
     subviews.forEach { $0.removeFromSuperview() }
@@ -798,10 +799,11 @@ final class NotchShelfPage: NSView, NotchPage {
             (on ? tint.mixed(0.83, with: .study(0x080809)) : NSColor.white.withAlphaComponent(0.09)).setFill()
             NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).fill()
           }
+          func x(_ x: CGFloat, _ width: CGFloat) -> CGFloat { rtl ? rect.width - x - width : x }
           tint.setFill()
-          NSBezierPath(ovalIn: NSRect(x: 13, y: rect.midY - 4.5, width: 9, height: 9)).fill()
-          NotchInk.text(shelf.name, 13, 500, on ? tint : .study(0xC3C3CA), x: 29, mid: rect.midY, width: nameW + 2)
-          NotchInk.text(count, 12, 400, NotchInk.quiet, x: 36 + nameW, mid: rect.midY, width: countW + 3)
+          NSBezierPath(ovalIn: NSRect(x: x(13, 9), y: rect.midY - 4.5, width: 9, height: 9)).fill()
+          NotchInk.text(shelf.name, 13, 500, on ? tint : .study(0xC3C3CA), x: x(29, nameW + 2), mid: rect.midY, width: nameW + 2)
+          NotchInk.text(count, 12, 400, NotchInk.quiet, x: x(36 + nameW, countW + 3), mid: rect.midY, width: countW + 3)
         }) { hub.update { $0.selected = shelf.id } }
         tab.radius = 16
         tab.setAccessibilityValue(on ? "Selected" : "")
@@ -811,6 +813,8 @@ final class NotchShelfPage: NSView, NotchPage {
       }
       tabs.frame = NSRect(x: x0, y: 58, width: w, height: 40)
       tabRow.frame = NSRect(x: 0, y: 0, width: max(w, x), height: 40)
+      if rtl { tabRow.mirrorSubviews() }
+      setLead(tabs, tabsScrolled)
       addSubview(tabs)
       trayY = 102
     } else { queueHeader(right: x0 + w) }
@@ -846,6 +850,7 @@ final class NotchShelfPage: NSView, NotchPage {
       for (i, id) in shown.prefix(400).enumerated() {
         guard let item = items[id] else { continue }
         let card = ShelfItemCard(item, tint: tint, thumbs: thumbs)
+        card.mirrored = rtl
         card.isPicked = picked.contains(id)
         card.run = { [weak self] twice in self?.press(id, twice: twice) }
         let queue = self.queue
@@ -866,10 +871,22 @@ final class NotchShelfPage: NSView, NotchPage {
       strip.layer?.cornerRadius = 18
       strip.layer?.masksToBounds = true
       addSubview(strip)
-      strip.contentView.scroll(to: NSPoint(x: min(scrolled, max(0, row.frame.width - w)), y: 0))
+      if rtl { row.mirrorSubviews() }
+      setLead(strip, scrolled)
     }
     footer(y: trayY + 162)
+    if rtl { mirrorSubviews() }
     if hadKeyboard, let focused { focus(focused) }
+  }
+
+  /// How far a row is scrolled from the side it starts on.
+  private func lead(_ scroll: NSScrollView) -> CGFloat {
+    let seen = scroll.contentView.bounds
+    return mirrored ? max(0, (scroll.documentView?.frame.width ?? 0) - seen.maxX) : seen.minX
+  }
+  private func setLead(_ scroll: NSScrollView, _ lead: CGFloat) {
+    let room = max(0, (scroll.documentView?.frame.width ?? 0) - scroll.frame.width), at = min(lead, room)
+    scroll.contentView.scroll(to: NSPoint(x: mirrored ? room - at : at, y: 0))
   }
 
   // MARK: The queue's order
@@ -1044,6 +1061,7 @@ final class NotchShelfPage: NSView, NotchPage {
 private final class ShelfItemCard: NSView {
   var run: ((Bool) -> Void)?
   var remove: (() -> Void)?
+  var mirrored = false
   var isPicked = false { didSet { ring.isHidden = !isPicked; hit.setAccessibilitySelected(isPicked) } }
   private let picture = StudyBox(radius: 10), ring = StudyGhostBox(radius: 12), name = NSTextField(labelWithString: "")
   let hit: NotchHit
@@ -1113,5 +1131,21 @@ private final class ShelfItemCard: NSView {
     Study.place(name, x: 0, midY: 108, width: 110)
     close.frame = NSRect(x: 95, y: 1, width: 20, height: 20)
     queued?.frame = NSRect(x: 84, y: 67, width: 20, height: 20)
+    if mirrored { mirrorSubviews() }
+  }
+}
+
+private extension NSView {
+  /// Right to left: what was placed from the left edge sits as far from the right one.
+  func mirrorSubviews() {
+    for view in subviews {
+      view.setFrameOrigin(NSPoint(x: bounds.width - view.frame.maxX, y: view.frame.minY))
+      guard let label = view as? NSTextField, label.alignment != .center else { continue }
+      let style = NSMutableParagraphStyle(), text = NSMutableAttributedString(attributedString: label.attributedStringValue)
+      style.alignment = .right
+      style.lineBreakMode = label.lineBreakMode
+      text.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: text.length))
+      label.attributedStringValue = text
+    }
   }
 }
