@@ -426,6 +426,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       // A bad benchmark destination must never fall back to the ordinary store. A lease that
       // opened is kept: taking it again would find it in use.
       if benchStore == nil { benchStore = try environment.openBenchStore() }
+      if benchStore == nil, !environment.isBenchLaunch() {
+        settings.noteIfNew(hasHistory: ClipStore.exists(in: environment.ordinaryStore))
+      }
       let opened = try environment.openStore(benchStore?.directory ?? environment.ordinaryStore,
                                              benchStore?.settings ?? settings.initialStoreSettings)
       if let pause = try CapturePauseController.forLaunch(store: opened, benchmark: benchStore != nil) {

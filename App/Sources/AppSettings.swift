@@ -196,6 +196,16 @@ final class AppSettings {
 
   var initialStoreSettings: Settings { stored.storeSettings }
 
+  /// Set until a new user has seen the welcome, so a first launch that fails still counts.
+  static let newUserKey = "OrbitNewUser"
+
+  /// Call before the history opens: opening makes its file, and capture leaves its mark in the settings.
+  func noteIfNew(hasHistory: Bool) {
+    let marks = [Self.valuesKey, CaptureService.lastHandledChangeCountKey, AccessibilityWelcome.shownKey]
+    guard !hasHistory, marks.allSatisfy({ defaults.object(forKey: $0) == nil }) else { return }
+    defaults.set(true, forKey: Self.newUserKey)
+  }
+
   init(
     defaults: UserDefaults = .standard,
     shortcutName: KeyboardShortcuts.Name = Hotkey.name,

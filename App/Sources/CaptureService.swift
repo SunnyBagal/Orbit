@@ -28,7 +28,7 @@ private final class InitialCaptureTracker: @unchecked Sendable {
 /// display/system is asleep, and performs one immediate poll when resuming on unlock or wake.
 @MainActor
 final class CaptureService {
-  private static let lastHandledChangeCountKey = "OrbitLastHandledPasteboardChangeCount"
+  static let lastHandledChangeCountKey = "OrbitLastHandledPasteboardChangeCount"
 
   /// This app instance's one serial queue for history writes. Captures and their retention run
   /// here; `HistoryWriters` puts drops and confirmed clears on it too.
