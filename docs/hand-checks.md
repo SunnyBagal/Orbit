@@ -4,7 +4,7 @@ About 25 minutes (a guess). The automatic run can't finish these four, so you do
 Write down **pass** or **fail** and the numbers, nothing else. If a step can't be done, write "not checked", never "pass".
 
 ## Before
-1. Do this after the automatic run, on **Orbit Test Copy**. Your own Orbit, Maccy and every other clipboard manager are quit.
+1. Do this after the automatic run, on **Orbit Test Copy**, made from the Orbit that `scripts/test-day.sh step 1` installed. Your own Orbit, Maccy and every other clipboard manager are quit.
 2. In the test copy: **Settings → Filters**, switch **Ignore all apps except those listed** off. Until you switch it on again, the test copy keeps whatever you copy: copy only the made-up words below.
 3. Open TextEdit with an empty document, and Terminal in Orbit's source folder.
 
@@ -17,7 +17,7 @@ Write down **pass** or **fail** and the numbers, nothing else. If a step can't b
 **Passed:** 10 of 10 there within the second. One missing or late: fail. (B09 measures the exact time; this only shows that other apps' copies arrive.)
 
 ## A023: private copies leave nothing
-1. In Terminal: `scripts/hand-check.sh private --owner-run`. Hands off for a minute. It writes five marked made-up texts, each followed by a normal one, and counts the clips and files of the test copy.
+1. In Terminal: `scripts/hand-check.sh private --owner-run`. Hands off for a minute. It writes five marked made-up texts, each followed by a normal one, and counts the clips and files of the test copy. The fifth is marked as coming from the one app on the test copy's list, so leave that list as it is until A025. At the end it empties the clipboard, unless you copied something meanwhile.
 2. In the Library search for the six digits it prints.
 
 **Passed:** the command says **pass** five times, and the search finds exactly five clips, all with the word "normal". "No result" is not a pass: look at step 2 of "Before" and run it again.
