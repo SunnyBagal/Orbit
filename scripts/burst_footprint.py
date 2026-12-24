@@ -17,6 +17,7 @@ MIB = 1 << 20
 SAMPLE_HZ = 8
 MIN_SAMPLE_HZ = 4
 SAMPLE_MARGIN_SECONDS = 10
+IDLE_SECONDS = 60  # from here on Orbit looks at the clipboard only every 2 seconds
 FOOTPRINT = re.compile(r"phys_footprint:\s*(\d+)\s*B")
 
 
@@ -140,7 +141,7 @@ def main():
 
     try:
         orbit_work.begin("burst-footprint",
-                         "B03 replaces the live clipboard with synthetic PNGs and leaves the last one. Orbit must already run on a seeded store.")
+                         "B03 moves the pointer a little, replaces the live clipboard with synthetic PNGs and leaves the last one. Orbit must already run on a seeded store.")
         budgets = json.loads((ROOT / "bench/budgets.json").read_text(encoding="utf-8"))["budgets"]
         limits = budgets["B3_burst_peak_footprint_mb"]
         workload = ROOT / limits["workload"]
@@ -156,12 +157,15 @@ def main():
             pid = installed_orbit_pid()
             orbit_work.require_fixture(pid)
             samples, window = collect(pid, helper, images)
+        if not window.get("longestIdle", math.inf) < IDLE_SECONDS:
+            raise ValueError("the pointer didn't move during the pictures, so Orbit looked too seldom")
 
         report = summarize(samples, window["firstCopy"], window["lastCopy"], limits, args.b1_median_mib)
         report["workload"] = {
             "copies": window["copies"], "seed": generation["seed"], "format": batch["format"],
             "width": batch["w"], "height": batch["h"], "target_seconds_between_copies": 1,
             "first_to_last_copy_seconds": window["lastCopy"] - window["firstCopy"],
+            "longest_idle_seconds": window["longestIdle"],
         }
         print(json.dumps(report, indent=2, sort_keys=True))
         return 0 if report["sampling_valid"] else 1

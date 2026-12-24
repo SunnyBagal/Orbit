@@ -73,7 +73,7 @@ STEPS = [
     Step("after-use", "Memory after heavy use, and leaks",
          "The panels open 50 times and scroll. Five rounds", "35 min, guess", "off", LAUNCHES),
     Step("burst", "Memory during 20 huge made-up screenshots",
-         "Little. The clipboard gets 20 big pictures. Five rounds", "20 min, guess", "off", LAUNCHES),
+         "The pointer twitches by itself, the clipboard gets 20 big pictures. Five rounds", "20 min, guess", "off", LAUNCHES),
     Step("scale", "Memory with 100,000 clips against 1,000",
          "Orbit opens and quits 10 times, the panels stay closed", "about 25 min", "off", 1),
     Step("disk", "Disk space after the cleanup",
