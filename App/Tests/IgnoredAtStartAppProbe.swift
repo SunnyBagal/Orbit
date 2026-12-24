@@ -32,9 +32,16 @@ enum IgnoredAtStartAppProbe {
   }
   final class Fault: @unchecked Sendable {
     private let lock = NSLock()
-    private var on = false
-    func set(_ value: Bool) { lock.withLock { on = value } }
-    func check() throws { if lock.withLock({ on }) { throw POSIXError(.ENOSPC) } }
+    private var on = false, room = 0
+    /// `room`: how many copies still fit.
+    func set(_ value: Bool, room: Int = 0) { lock.withLock { on = value; self.room = room } }
+    func check() throws {
+      try lock.withLock {
+        guard on else { return }
+        if room == 0 { throw POSIXError(.ENOSPC) }
+        room -= 1
+      }
+    }
   }
 
   @MainActor final class Rig {
@@ -166,6 +173,20 @@ enum IgnoredAtStartAppProbe {
     check(rig.has("seen", from: browser), "…with room again: saved from the app it was made in", rig.seen)
     await rig.end()
 
+    // Two copies wait. The older one is saved, and the newer one is still the one to remember.
+    rig = try await Rig()
+    let hold = DispatchSemaphore(value: 0)
+    rig.capture.workQueue.async { hold.wait() }
+    rig.copy("first", in: editor); rig.capture.captureNow()
+    try? await Task.sleep(for: .milliseconds(100)) // it is read
+    rig.fault.set(true, room: 1)
+    rig.copy("second", in: browser); rig.capture.captureNow()
+    hold.signal(); await rig.look()
+    check(rig.clips.count == 2 && !rig.has("second", from: browser), "control: the first of two copies fits on the disk", rig.seen)
+    rig.fault.set(false); rig.close(); try await rig.open()
+    check(rig.has("second", from: browser), "…and the second is saved at the next start, from its app", rig.seen)
+    await rig.end()
+
     rig = try await Rig { _ in }
     rig.copy("password", in: secret); rig.crash(); try await rig.open(ignoring)
     check(rig.isOnlyOlder, "seen before a crash, and its app ignored since: not saved", rig.seen)
@@ -267,6 +288,8 @@ enum IgnoredAtStartAppProbe {
     check(!"\(rig.preferences)".contains("private words"), "…and not its text")
     try await rig.open()
     check(rig.preferences[key] == nil, "…and nothing once it is saved")
+    rig.copy("own", in: browser); rig.capture.wrote(rig.board.changeCount); await rig.look()
+    check(rig.preferences[key] == nil, "…nor after a write of Orbit’s own")
     rig.copy("password", in: secret); rig.crash()
     check(!"\(rig.preferences)".contains(secret), "a copy in an ignored app leaves no trace of the app")
     await rig.end()
