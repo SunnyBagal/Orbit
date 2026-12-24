@@ -43,14 +43,15 @@ enum AgentOpenAppProbe {
     }
   }
 
-  /// Answers each connection with `reply` once it has read `lines` lines.
+  /// Answers each connection with `reply`, or what `answers` makes of it, once it has read `lines` lines.
   private final class Server: @unchecked Sendable {
     private let path: String, lines: Int, listener: Int32
+    private let answers: (@Sendable (String) -> String)?
     private let reply: Shared<String>, open = Shared<[Int32]>([])
     let heard = Shared<[String]>([])
 
-    init(_ path: String, lines: Int, reply: String) {
-      (self.path, self.lines, self.reply) = (path, lines, Shared(reply))
+    init(_ path: String, lines: Int, reply: String = "", answers: (@Sendable (String) -> String)? = nil) {
+      (self.path, self.lines, self.reply, self.answers) = (path, lines, Shared(reply), answers)
       unlink(path)
       listener = socket(AF_UNIX, SOCK_STREAM, 0)
       var addr = sockaddr_un()
@@ -68,13 +69,36 @@ enum AgentOpenAppProbe {
           while text.filter({ $0 == 10 }).count < lines, Darwin.read(fd, &byte, 1) == 1 { text.append(byte) }
           if !text.isEmpty { heard.value.append(String(decoding: text, as: UTF8.self)) }
           open.value.append(fd)
-          let bytes = Array(self.reply.value.utf8)
+          let bytes = Array((self.answers?(String(decoding: text, as: UTF8.self)) ?? self.reply.value).utf8)
           _ = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
         }
       }
     }
-    func answer(_ text: String) { reply.value = text }
     func quit() { unlink(path); open.value.forEach { shutdown($0, SHUT_RDWR) } }
+  }
+
+  /// Herdr 0.1.21's window with made-up panes: t9 in front, t2 in the tab behind it. `ls` and `status` only tell. Every
+  /// other line is kept in `did`, and only an `agent.focus` it takes moves anything.
+  private final class HerdrWindow: @unchecked Sendable {
+    private let front = Shared("t9"), refusal = Shared<String?>(nil)
+    let did = Shared<[String]>([])
+    func refuse(_ error: String) { refusal.value = error }
+    func answer(_ line: String) -> String {
+      let shown = front.value
+      switch line {
+      case "": return "" // a look at who listens
+      case #"{"ls":true}"# + "\n":
+        let tabs = ["t9", "t2"].map { #"{"id":"tab-\#($0)","name":"1","active":\#($0 == shown),"settled":false,"terminals":[{"terminal":"\#($0)","pane":"pane-\#($0)","status":"working","app":"claude-code","name":null,"sub_agents":[]}]}"# }
+        return #"{"spaces":[{"id":"space-1","name":"Alpha","folder":"/tmp","machine":null,"active":true,"tabs":[\#(tabs.joined(separator: ","))]}],"recent":[]}"# + "\n"
+      case #"{"status":true}"# + "\n":
+        return #"{"zoom":1.0,"font_size":14.0,"ui_font_size":13.0,"space":"space-1","tab":"tab-\#(shown)","focused_pane":"pane-\#(shown)","layout":"main","agent":"\#(shown)","floats":{},"overlays":[],"errors":[]}"# + "\n"
+      default:
+        did.value.append(line)
+        if let error = refusal.value { return #"{"error":"\#(error)"}"# + "\n" }
+        for address in ["t2", "t9"] where line == #"{"do":"agent.focus","args":{"terminal":"\#(address)"}}"# + "\n" { front.value = address }
+        return #"{"ok":true}"# + "\n"
+      }
+    }
   }
 
   private static func wait(_ hub: OrbitWorkspace? = nil, _ done: () -> Bool) async -> Bool {
@@ -140,10 +164,10 @@ enum AgentOpenAppProbe {
     hub.returnToSource(id)
     check("no window: a notice", await wait { said.count == 1 } && said.last?.title == "Herdr has no window." && raised.value.isEmpty, said)
 
-    let window = Server("window.sock", lines: 1, reply: #"{"ok":true}"# + "\n")
+    let herdr = HerdrWindow(), window = Server("window.sock", lines: 1, answers: herdr.answer)
     hub.returnToSource(id)
     check("its window comes to the front, found by the process that listens", await wait { raised.value == [getpid()] }, raised.value)
-    check("on that pane", window.heard.value == [#"{"do":"agent.focus","args":{"terminal":"t2"}}"# + "\n"], window.heard.value)
+    check("on that pane", herdr.did.value == [#"{"do":"agent.focus","args":{"terminal":"t2"}}"# + "\n"], herdr.did.value)
     try? await Task.sleep(for: .milliseconds(200))
     check("and nothing is said", said.count == 1, said)
 
@@ -159,7 +183,7 @@ enum AgentOpenAppProbe {
     check("it stays behind: a notice says so, never silence", await wait { said.count == 2 } && said.last == .stayedBehind("Herdr"), said)
 
     comes.value = [true]
-    window.answer(#"{"error":"no running terminal"}"# + "\n")
+    herdr.refuse("no running terminal")
     hub.returnToSource(id)
     check("no such pane: Herdr comes forward, and a notice", await wait { said.count == 3 } && said.last?.title == "Couldn’t open that pane.", said)
     window.quit()
