@@ -126,7 +126,7 @@ final class AgentDashboardSessions: NSScrollView {
       if !expanded, let id = live.first, let selected, finished.contains(selected) { self.selected = id }
       update()
       layoutSubtreeIfNeeded()
-      folder.scrollToVisible(folder.bounds)
+      reveal(folder)
     }
     folder.radius = 9
     folder.paint = { [weak self] rect, hot in
@@ -175,8 +175,10 @@ final class AgentDashboardSessions: NSScrollView {
     selected = id
     update()
     if focus { window?.makeFirstResponder(row) }
-    row.scrollToVisible(row.bounds)
+    reveal(row)
   }
+  /// Into sight, and clear of the fade at the foot of the list.
+  private func reveal(_ line: NSView) { line.scrollToVisible(line.bounds.insetBy(dx: 0, dy: -20)) }
 
   private static func number(_ value: Int?) -> String {
     value.map(AgentUsageChart.amount) ?? "—"
