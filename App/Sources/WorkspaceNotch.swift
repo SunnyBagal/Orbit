@@ -12,7 +12,10 @@ final class WorkspaceNotch {
   private(set) var surface: OrbitPanel?
   private(set) var rail: OrbitPanel?
   private(set) var page: (any NotchPage)?
-  private var tick: Task<Void, Never>?
+  private lazy var clock = PageClock { [weak self] in
+    guard let page = self?.page else { return }
+    if page is AgentDashboard || OrbitWorkspace.shared.data.sessions.contains(where: { $0.resumed != nil }) { page.tick() }
+  }
   let rest = AgentDashboardRest(hub: .shared)
   private var store: ClipStore?
   private(set) var active: WorkspaceTool?
@@ -110,17 +113,6 @@ final class WorkspaceNotch {
     rest.configure(rail == nil && surface == nil ? screens.map { NotchGeometry(screen: $0) } : [])
   }
 
-  private func runClock() {
-    tick?.cancel()
-    tick = Task { [weak self] in
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(1))
-        guard let self, !Task.isCancelled, let page else { return }
-        if page is AgentDashboard || OrbitWorkspace.shared.data.sessions.contains(where: { $0.resumed != nil }) { page.tick() }
-      }
-    }
-  }
-
   // MARK: Rail
 
   private func panel(_ rect: NSRect) -> OrbitPanel {
@@ -154,7 +146,7 @@ final class WorkspaceNotch {
 
   func showRail(_ geometry: NotchGeometry) {
     rest.configure([])
-    if surface == nil { tick?.cancel() }
+    if surface == nil { clock.stop() }
     var controls: [StudyButton] = []
     var x: CGFloat = 5
     // The queue's button shares the width the others had without it.
@@ -371,7 +363,7 @@ final class WorkspaceNotch {
     }
     surface.orderFrontRegardless()
     showRail(g)
-    runClock()
+    clock.start(in: surface)
     return g
   }
 
@@ -420,7 +412,7 @@ final class WorkspaceNotch {
   func hide(keepingRail: Bool = false) {
     editing = false
     destination = .clipboard
-    tick?.cancel()
+    clock.stop()
     page?.removeFromSuperview()
     page = nil
     surface?.orderOut(nil)
