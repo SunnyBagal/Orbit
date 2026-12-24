@@ -2,60 +2,76 @@
 
 # Orbit
 
-Orbit remembers what you copy. Rest the pointer on your Mac's notch, or press ⌃⌘V, and your last texts, images and files are there. Click one to paste it.
+Orbit is a clipboard history for the Mac. Press ⌃⌘V, and the texts, images and files you copied are there, at the top of the screen. Click one to paste it.
 
-It's free, open source, and keeps everything on your Mac.
+It's free, open source, and keeps your history on your Mac.
 
 [Picture 1]
 
 ## What it does
 
-- **Finds what you copied.** Search as you type, or look through by kind or by app.
+- **Finds what you copied.** Search as you type. In the Library, Orbit's big window, you can also look through by kind or by app.
 - **Pastes with one click.** Or press Return. Hold ⇧ for plain text, or ⌘ to copy only.
-- **Keeps the good ones.** Pin a clip, or collect clips on shelves.
-- **Pastes several in a row.** Queue clips, and each ⌘V pastes the next one.
-- **Takes what you drop.** Drag a file, an image or text onto the notch.
-- **Shows your coding agents.** See when Claude Code or Codex needs you, and answer from the notch once you connect them.
+- **Keeps the good ones.** Pin a clip, or collect clips on shelves. A shelf can float on the screen, and you can drop things on it.
+- **Pastes several in a row.** Queue clips and turn on *Paste with ⌘V*. Then each ⌘V pastes the next one, until the queue is empty.
+- **Takes what you drop.** Drag text, an image, a link or a file onto the notch.
+- **Shows your coding agents.** See which ones run on this Mac. Connect Claude Code or Codex, and you can answer permission requests from the notch.
+- **Comes in ten colours.** Choose one for the icon in Settings, Appearance.
 
 ## Install
 
-You need macOS 15 or later and [a Mac with Apple silicon].
+You need macOS 15 or later and a Mac with Apple silicon.
 
 1. Download [Orbit-VERSION.dmg] from [Releases].
 2. Open it and drag Orbit to Applications.
-3. Open Orbit from Applications. Its icon appears in the menu bar. There is no window and no Dock icon.
+3. Open Orbit from Applications. A planet appears in the menu bar, and a short welcome says how to open Orbit. There is a Dock icon only while the Library is open.
 4. Copy something, then press ⌃⌘V.
 
-Orbit starts to keep copies as soon as it runs. Pause it from the menu-bar menu.
+Orbit starts to keep copies as soon as it runs. To stop for a while, choose Pause Capture in the menu-bar menu.
+
+It doesn't start with your Mac until you turn on *Launch at login* in Settings.
 
 To check the download, compare the output of `shasum -a 256` with the `.sha256` file beside it.
 
+## Open it from the notch
+
+Rest the pointer on the notch, and Orbit opens the page you used last. The first time that's Workspace, an overview with your clipboard, shelf, agents and calendar.
+
+On a display with no notch this is off until you turn on *Open on Hover* in the menu-bar menu. The shortcut works on every display.
+
 ## Permissions
 
-Orbit works without any.
+You can use the history without giving any.
 
-- **Accessibility** lets Orbit press ⌘V for you. Without it, choosing a clip copies it and you press ⌘V. macOS gives this permission as a whole, so read [what Orbit does with it](../privacy.md#permissions) first.
-- **Calendar** is only for the Calendar page.
+- **Accessibility** lets Orbit press ⌘V for you. Without it, choosing a clip copies it and you press ⌘V. *Paste with ⌘V* needs it too. macOS gives this permission as a whole, so read [what Orbit does with it](../privacy.md#permissions) first.
+- **Calendar** is only for showing your events in Orbit. It asks when you press Connect Calendar.
 
 ## Your data
 
-Copies stay on your Mac, in a folder only your account can open. There is no account, no tracking and no server. Orbit doesn't encrypt the history, so turn on FileVault.
+Your history stays on your Mac, in a folder only your account can open. There is no account, no tracking and no server of ours. Orbit doesn't encrypt the history, so turn on FileVault.
 
-Copies that password managers mark as secret aren't kept. A password that you copy from an ordinary page is. [The privacy page](../privacy.md) has all of it.
+- **Secrets.** Copies that an app marks as secret aren't kept, and many password managers mark theirs. A password that you copy from an ordinary page is kept like any other text. Choose *Ignore Next Copy* in the menu first, or delete the clip after.
+- **Apps you don't want in it.** Add them to the ignored apps in Settings.
+- **When Orbit starts,** it can save the last thing you copied while it was closed. It can't know which app that came from. So if you added an app to the ignored ones, it leaves such a copy out, unless the copy itself names an app you allow.
+- **If it was paused when it closed,** it also leaves out a copy it hadn't seen before, even if the pause has ended since.
+- **Coding agents.** Orbit looks for running agents from the start. You can turn that off in Settings, General, Agents.
+
+[The privacy page](../privacy.md) has all of it.
 
 ## What to know before you start
 
 - **This is an early version.** Expect rough edges.
-- **No sync.** Your iPhone and other Macs don't share the history.
+- **No sync.** Orbit doesn't share its history with your iPhone or other Macs.
 - **No import.** You start empty, also when you come from Maccy or another app.
-- **No automatic updates.** New versions are on the Releases page.
-- **Up to 1,000 clips** or about 1 GB, and you can change both. Pinned clips always stay.
-- **Best with a notch.** On other displays hovering is off until you turn it on, and the shortcut works everywhere.
-- **Agents:** you can answer requests for a few tested versions of Claude Code and Codex. For others Orbit shows the request, and you answer in the terminal.
+- **No automatic updates.** Orbit doesn't look for new versions. They are on the Releases page.
+- **It has limits.** Orbit keeps 1,000 clips and about 1 GB until you change that, and the oldest go first. Pinned clips stay until you delete them.
+- **A file clip is a link.** Orbit keeps where the file is, not the file. If you delete the file, the clip can't bring it back.
+- **In English only.**
+- **Agents have limits too.** You can answer only for the versions of Claude Code and Codex that Orbit was tried with. For others, and for some requests, Orbit shows the request and you answer in the agent itself. Other agents can only be seen, not allowed or denied.
 
 ## Remove it
 
-[Uninstall](../uninstall.md) lists every trace and how to delete it. If you connected Claude Code, disconnect it first.
+[Uninstall](../uninstall.md) lists what Orbit leaves behind and how to delete it. If you connected Claude Code, disconnect it before you delete the app.
 
 ## Build it yourself
 
@@ -63,23 +79,25 @@ Copies that password managers mark as secret aren't kept. A password that you co
 
 ## Licence
 
-MIT. Orbit uses [GRDB](https://github.com/groue/GRDB.swift) and [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts); their notices are in [THIRD_PARTY_NOTICES](../../THIRD_PARTY_NOTICES.md). Product logos belong to their owners, who don't endorse Orbit.
+MIT. Orbit uses [GRDB](https://github.com/groue/GRDB.swift) and [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts); their notices are in [THIRD_PARTY_NOTICES](../../THIRD_PARTY_NOTICES.md). Product logos belong to their owners. Showing them doesn't mean that the owners endorse Orbit.
 
 ---
 
 ## Not part of the README: pictures wanted
 
-Use made-up clips only, never a real history. No names, mail, or real project folders.
+None are made yet. Use made-up clips only, never a real history. No names, mail, or real project folders.
 
-1. **The open notch**, wide, with the image and the text panel. It goes at the top.
+1. **The open history**, wide, with images on one side of the notch and texts on the other. It goes at the top.
 2. **Search**, with a word typed and a few results.
 3. **The Library**, light and dark side by side.
-4. **The queue**, with the count beside the closed notch.
-5. **An agent's request** with Deny and Allow, on a sample session.
-6. **A short clip, 5 to 8 seconds:** copy, hover, click, pasted. No sound.
+4. **Shelves**, a few folders in the Library and one floating.
+5. **The queue**, with *Paste with ⌘V* on and the count beside the closed notch.
+6. **An agent's request** with Deny and Allow, on a sample session.
+7. **The ten icon colours**, in one row.
+8. **A short clip:** copy, press ⌃⌘V, click, pasted. No sound.
 
 ## Not part of the README: before it goes live
 
 - Fill in the brackets, and change the links: they are written for this folder.
-- Apple silicon only, or Intel too? Nobody has tried Intel.
+- The release script builds for Apple silicon only. If Intel Macs are to be included, change that and the Install section, and try it on one.
 - Claims about speed and memory are left out on purpose. Add them when the checks on the installed app have passed.
