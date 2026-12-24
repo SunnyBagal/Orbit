@@ -4319,7 +4319,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let sidebarDivider = FlippedLayerView(fill: LibraryPalette.border)
 
   // Sidebar
-  private let brandMark = StudySaturn(frame: .zero)
+  private let brandMark = LogoBadge(frame: .zero)
   private let brandTitle = NSTextField(labelWithString: "Orbit")
   private let sidebarScroll = NSScrollView()
   private let sidebarDoc = FlippedLayerView()
@@ -6514,7 +6514,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     sidebarView.frame = NSRect(x: 0, y: 0, width: sidebarW, height: bounds.height)
     sidebarDivider.frame = NSRect(x: sidebarW - 1, y: 0, width: 1, height: bounds.height)
 
-    // Sidebar: the Saturn badge and name sit under the window's own traffic lights.
+    // Sidebar: the logo and name sit under the window's own traffic lights.
     let inset: CGFloat = sidebarW >= 222 ? 13 : 9
     brandMark.frame = NSRect(x: inset + 10, y: 58, width: 35, height: 35)
     Study.place(brandTitle, x: inset + 54, midY: 76, width: max(60, sidebarW - inset - 60))
