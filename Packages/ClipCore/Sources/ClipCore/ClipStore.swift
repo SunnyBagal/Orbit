@@ -121,6 +121,13 @@ public final class ClipStore: @unchecked Sendable {
     return ("\(column) NOT IN (\(placeholders))", StatementArguments(pending))
   }
 
+  private static func databaseURL(in directory: URL) -> URL { directory.appendingPathComponent("orbit.sqlite") }
+
+  /// Whether a store was ever made in `directory`. Doesn't open or create anything.
+  public static func exists(in directory: URL) -> Bool {
+    FileManager.default.fileExists(atPath: databaseURL(in: directory).path)
+  }
+
   /// Opens (or creates) the store in `directory`.
   public convenience init(directory: URL, settings: Settings = Settings()) throws {
     try self.init(directory: directory, settings: settings, thumbnailGenerator: ImageProcessor.thumbnail(from:))
@@ -137,7 +144,7 @@ public final class ClipStore: @unchecked Sendable {
     self.regexFilter = RegexFilter(rules: settings.regexRules)
     try Self.prepareDataFolder(directory, excludeFromBackup: settings.excludeFromBackup)
     blobs = try BlobStore(directory: directory)
-    let dbURL = directory.appendingPathComponent("orbit.sqlite")
+    let dbURL = Self.databaseURL(in: directory)
     db = try Schema.makeQueue(at: dbURL, blobs: blobs)
     try recoverStagedDeletesOnLaunch()
     _ = try sweepOrphans()
