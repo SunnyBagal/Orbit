@@ -25,6 +25,9 @@ final class MadeUpRun {
   var front: pid_t? = textEdit
   /// The process that takes the keys.
   var taker: pid_t? = textEdit
+  /// Runs while macOS is still answering who takes the keys.
+  var whileAnswering: () -> Void = {}
+  var clock = 0.0
   var windows: [pid_t: [CGWindowID]] = [textEdit: [5], safari: [8]]
   var panelsOpen = false
   /// Orbit takes the hotkey.
@@ -39,7 +42,8 @@ final class MadeUpRun {
     bench = try Bench()
     var desktop = Desktop()
     desktop.frontApp = { [unowned self] in front }
-    desktop.keyTaker = { [unowned self] in taker }
+    desktop.keyTaker = { [unowned self] in let named = taker; whileAnswering(); return named }
+    desktop.clock = { [unowned self] in clock }
     desktop.bundle = { $0 == Self.textEdit ? TargetApp.textEdit.bundleID : $0 == Self.safari ? TargetApp.safari.bundleID : nil }
     desktop.windows = { [unowned self] pid in
       if pid == getpid() { return panelsOpen ? Self.panels : [] }
@@ -240,7 +244,10 @@ struct HotkeyFrontTests {
     let source = try #require(try PrivacyTests.sources("orbit-acceptance").first { $0.name == "Targets.swift" }?.text)
     #expect(source.contains("""
         var keyTaker: () -> pid_t? = {
-          guard let focused: AXUIElement = axAttribute(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute) else { return nil }
+          let mac = AXUIElementCreateSystemWide()
+          AXUIElementSetMessagingTimeout(mac, Float(keyTakerLimit))
+          defer { AXUIElementSetMessagingTimeout(mac, 0) }
+          guard let focused: AXUIElement = axAttribute(mac, kAXFocusedUIElementAttribute) else { return nil }
           var pid: pid_t = 0
           return AXUIElementGetPid(focused, &pid) == .success ? pid : nil
         }
