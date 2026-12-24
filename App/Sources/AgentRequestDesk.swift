@@ -95,7 +95,8 @@ final class AgentRequestDesk {
   func waits(_ live: AgentLiveSource?) -> Bool { live?.requests.contains { phases[$0.id] != .sent } == true }
 
   func answer(_ request: AgentRequest, _ answer: AgentRequest.Answer, _ live: AgentLiveSource?) {
-    guard let live, phases[request.id] == nil, request.answers.contains(answer) else { return }
+    // Only for what the person read: the same request can say something else by now, wherever the button still is.
+    guard let live, live.requests.contains(request), phases[request.id] == nil, request.answers.contains(answer) else { return }
     // Before the call: the source may drop the request, and look here again, inside it.
     phases[request.id] = .sent
     sent = (request, now())
