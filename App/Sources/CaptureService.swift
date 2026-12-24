@@ -505,12 +505,23 @@ final class CaptureService {
     coordinator.submitCapture(polled: polled) { sealed.value }
   }
 
+  /// The app in front now isn't where the copy was made, so it says nothing about it.
   private func captureInitialClipboard(changeCount count: Int) {
     initialTracker.arm(changeCount: count)
     let polled = PolledCapture(
       changeCount: count,
-      context: CaptureContext(frontmostAppBundleID: Self.frontmostApp, now: Date()))
+      context: CaptureContext(
+        frontmostAppBundleID: handled.source(of: count) ?? Self.unknownApp(in: store.settings), now: Date()))
     submit(polled)
+  }
+
+  /// What a copy counts as when nobody knows its app: made in an app that the user chose to ignore, so
+  /// it stays out unless it names its app itself. Nil if they chose none; it is then saved without an
+  /// app. An allowlist keeps nil out by itself.
+  private static func unknownApp(in settings: Settings) -> String? {
+    guard !settings.ignoreAllAppsExceptListed else { return nil }
+    let ownEntries = Settings().ignoredApps
+    return settings.ignoredApps.first { !ownEntries.contains($0) }
   }
 
   /// Reads the newest copy once more if its app has added to it since. Costs one look at the list of
