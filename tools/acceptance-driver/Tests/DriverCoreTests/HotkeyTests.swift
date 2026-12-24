@@ -17,7 +17,7 @@ struct HotkeyTests {
     bench.hotkey = saved
     Input.outbox = bench.outbox
     defer { Input.outbox = nil }
-    do { try Input.hotkey() } catch {
+    do { try Input.hotkey(while: { true }) } catch {
       #expect(bench.wire.sent.isEmpty)
       return nil
     }
@@ -37,9 +37,9 @@ struct HotkeyTests {
   @Test("It is read again for every press")
   func readEachTime() throws {
     let bench = try Bench()
-    try bench.outbox.pressHotkey()
+    try bench.outbox.pressHotkey(while: { true })
     bench.hotkey = Self.saved(kVK_ANSI_Q, cmdKey)
-    #expect(throws: HarnessError.self) { try bench.outbox.pressHotkey() }
+    #expect(throws: HarnessError.self) { try bench.outbox.pressHotkey(while: { true }) }
     #expect(bench.wire.sent.count == 2)
   }
 

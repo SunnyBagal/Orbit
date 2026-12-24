@@ -18,5 +18,13 @@ enum RunStart {
     }
   }
 
+  /// Why the next check doesn't run, or nil.
+  var refusal: String? {
+    switch self {
+    case .refused(let reason): "setup: " + reason
+    case .ready(let session): stopRequested ? "run interrupted before this check" : session.over
+    }
+  }
+
   var session: Session? { if case .ready(let session) = self { session } else { nil } }
 }

@@ -149,7 +149,7 @@ struct PrivacyTests {
     let all = try Self.sources("orbit-acceptance")
     let driver = try #require(all.first { $0.name == "Slice2Driver.swift" }?.text)
     let guardIndex = try #require(driver.range(of: "guard let window = targets.windows[target], targets.isFront(window) else {"))
-    let typeIndex = try #require(driver.range(of: "try Input.typeThroughSession(text, while: { targets.isFront(window) })"))
+    let typeIndex = try #require(driver.range(of: "try Input.typeThroughSession(text, while: { targets.takesKeys(window, or: orbit.processIdentifier) })"))
     #expect(guardIndex.lowerBound < typeIndex.lowerBound)
     for (name, text) in all {
       #expect(!text.contains("defaults write"), "settings written in \(name)")

@@ -48,6 +48,8 @@ final class Session {
   var createdImages: Set<String> = []
   /// Someone else's copy was seen: no check goes on, and the run must be repeated.
   var outsideCopy: Bool { outbox.outsideCopy }
+  /// Why no check goes on, or nil: someone else's copy, or a hotkey that opened nothing.
+  var over: String? { outsideCopy ? ClipGuard.outsideCopy : outbox.ended }
   let place: TestCopy.Place
   /// What the driver typed into Orbit's query since the panels opened or Esc.
   var typed = ""
@@ -161,15 +163,31 @@ final class Session {
     try closePanels()
   }
 
+  /// How long the panels may take to open after the hotkey.
+  var hotkeyWait = 1.5
+
+  /// Whether the hotkey may go out: a scratch window in front, or the copy's own open panel, would take it if Orbit didn't.
+  func hotkeyMayGo() -> Bool {
+    let copy = orbit.processIdentifier
+    return targets.all.contains { targets.takesKeys($0, or: copy) } || (panelFrames() != nil && targets.desktop.keyTaker() == copy)
+  }
+
+  /// The only press of the hotkey. The first one that should open the panels and doesn't ends the whole run.
+  func pressHotkey() throws {
+    let wereOpen = panelFrames() != nil
+    try act(.noClip) { try Input.hotkey(while: hotkeyMayGo) }
+    guard !wereOpen, !wait(hotkeyWait, until: { panelFrames() != nil }) else { return }
+    if stopRequested { throw refused(.interrupted) }
+    outbox.noteDeafHotkey()
+    throw DriverError(Outbox.deafHotkey)
+  }
+
   /// Presses the hotkey and waits for both panels (keyboard mode).
   func showPanels() throws -> PanelFrames {
     guard panelFrames() == nil else { throw DriverError("panels were already open before the hotkey") }
     typed = ""
-    try act(.noClip) { try Input.hotkey() }
-    var frames: PanelFrames?
-    guard wait(1.5, until: { frames = panelFrames(); return frames != nil }), let frames else {
-      throw DriverError("hotkey did not open the panels")
-    }
+    try pressHotkey()
+    guard let frames = panelFrames() else { throw DriverError("the panels closed again right after the hotkey") }
     runLoopPause(0.45)  // history and pins load asynchronously after the panels appear
     return frames
   }

@@ -14,7 +14,9 @@ final class FakeWire: Wire {
   /// What an action reports.
   var answers = true
   var events: [CGEvent] = []
-  func post(_ event: CGEvent, to destination: Outbox.Destination) { sent.append(.event(event.type, destination)); events.append(event) }
+  /// What the Mac does when an event arrives.
+  var arrived: (CGEvent, Outbox.Destination) -> Void = { _, _ in }
+  func post(_ event: CGEvent, to destination: Outbox.Destination) { sent.append(.event(event.type, destination)); events.append(event); arrived(event, destination) }
   func pause(_ seconds: Double) { sent.append(.pause) }
   func perform(_ action: String, on element: AXUIElement) -> Bool { sent.append(.action(action)); return answers }
   func set(_ attribute: String, of element: AXUIElement, to on: Bool) -> Bool { sent.append(.set(attribute, on)); return true }
@@ -136,7 +138,7 @@ struct OutboxTests {
   /// Every way out but the pasteboard, with exactly what it sends when it's allowed.
   static let ways: [(name: String, send: (Outbox) throws -> Void, sent: [Sent])] = [
     ("key to a process", { try $0.key(36, to: copy) }, [.event(.keyDown, .process(copy)), .event(.keyUp, .process(copy))]),
-    ("hotkey", { try $0.pressHotkey() }, [.event(.keyDown, .session), .event(.keyUp, .session)]),
+    ("hotkey", { try $0.pressHotkey(while: { true }) }, [.event(.keyDown, .session), .event(.keyUp, .session)]),
     ("character to a process", { try $0.character("a", virtualKey: 0, to: copy) }, [.event(.keyDown, .process(copy)), .event(.keyUp, .process(copy))]),
     ("scratch letter", { try $0.typeLetter("a", while: { true }) }, [.event(.keyDown, .session), .event(.keyUp, .session)]),
     ("aim", { try $0.aim(at: point) }, [.event(.mouseMoved, .hid), .pause]),
@@ -200,7 +202,7 @@ struct OutboxTests {
   @Test("w1: it holds nothing that could switch the proof off. A new property has to be looked at here")
   func noSwitch() throws {
     #expect(Mirror(reflecting: try Bench().outbox!).children.compactMap(\.label) == [
-      "target", "place", "ledger", "created", "outsideCopy", "historyLimit", "sentToNextSpace", "preferences", "board", "system", "wire",
+      "target", "place", "ledger", "created", "outsideCopy", "ended", "historyLimit", "sentToNextSpace", "preferences", "board", "system", "wire",
     ])
     // Nor is there a switch for all of them, and the proof is this and no more.
     let outbox = try #require(try PrivacyTests.sources("DriverCore").first { $0.name == "Outbox.swift" }?.text)

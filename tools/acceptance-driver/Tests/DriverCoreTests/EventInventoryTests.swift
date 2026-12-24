@@ -10,16 +10,15 @@ struct EventInventoryTests {
   /// Events on a clip, or that open the panels: sent only by the closure `act` runs.
   static let gated: [String: [String]] = [
     "Session.swift": [
-      "try act(.noClip) { try Input.hotkey() }",
+      "try act(.noClip) { try Input.hotkey(while: hotkeyMayGo) }",
       "pressPinKey: { try Input.key(kVK_ANSI_P, flags: .maskCommand, to: pid) })",
       "try Input.key(try key.keyCode, flags: modifiers.cgFlags, to: orbit.processIdentifier)",
       "try Input.click(at: clickAim.point, movement: movement, flags: modifiers.cgFlags)",
     ],
     "Slice2Driver.swift": [
-      "func pressHotkey() throws { try act(.noClip) { try Input.hotkey() } }",
       "let send = { try Input.key(key.keyCode, flags: modifiers.cgFlags.union(key.extraFlags), to: self.orbit.processIdentifier) }",
       "try act(.noClip) { try Input.typeQuery(piece, to: orbit.processIdentifier) }",
-      "try act(.noClip) { try Input.typeThroughSession(text, while: { targets.isFront(window) }) }",
+      "try act(.noClip) { try Input.typeThroughSession(text, while: { targets.takesKeys(window, or: orbit.processIdentifier) }) }",
       "try act(.returnKey(nil)) { try Input.key(kVK_Return, flags: .maskCommand, to: orbit.processIdentifier) }",
       "try act(.click(target.place)) { try Input.rightClick(at: target.point) }",
       "try act(.menuEntry(target.place), looks: 1) { pressed = OrbitMenus.press(item.element) }",
@@ -41,7 +40,7 @@ struct EventInventoryTests {
       "Input.movePointer(to: point)", "Input.sweepPointer(from: start, to: end, seconds: seconds)",
       "defer { Input.movePointer(to: pointer) }", "OrbitMenus.cancel(menu)", "OrbitMenus.cancel(menu)",
       "outbox.setFullScreen(element, showing: window.identity, to: on) else { return false }",
-      "try outbox.switchSpace(forward: forward, inFront: { targets.isFront(window) }, onScreen: shown)",
+      "try outbox.switchSpace(forward: forward, inFront: { targets.takesKeys(window, or: orbit.processIdentifier) }, onScreen: shown)",
     ],
     "Slice3Driver.swift": [
       "try outbox.openMenu(of: item)",
@@ -118,14 +117,14 @@ struct EventInventoryTests {
     #expect(gate.components(separatedBy: "return ClickTarget.refusal(at: aim.point, index: aim.place.index, slot: aim.place.slot,").count == 2)
     #expect(gate.contains("try ClickTarget.confirm(settle: settle) { refusal(aim) }"))
     let first = try #require(all.first { $0.name == "Slice1Driver.swift" }?.text)
-    #expect(first.contains("var interrupted: Bool { stopRequested || outsideCopy }"))
+    #expect(first.contains("var interrupted: Bool { stopRequested || over != nil }"))
     let main = try #require(all.first { $0.name == "main.swift" }?.text)
-    #expect(main.contains("} else if let session = start.session, session.outsideCopy {"))
+    #expect(main.contains("} else if let reason = start.refusal {\n      record(CheckResult(id: id, status: .fail, reason: reason))"))
     #expect(main.contains("catch let error as DriverError { refusal = error.reason }"), "a refused start is reported for every check")
     #expect(main.contains("let refusal: String?") && main.contains("let start: RunStart"), "once refused it stays refused")
     let third = try #require(all.first { $0.name == "Slice3Driver.swift" }?.text)
     #expect(third.contains("    try outbox.prove()\n    runLoopPause(1.0)"), "a relaunched copy proves itself before the check goes on")
-    #expect(main.contains("session.lookForOutsideCopy()\n      record(ClipGuard.apply(outsideCopy: session.outsideCopy, to: judged))"))
+    #expect(main.contains("session.lookForOutsideCopy()\n      record(ClipGuard.apply(ended: session.over, to: judged))"))
     let session = try #require(all.first { $0.name == "Session.swift" }?.text)
     #expect(session.contains("ClipGuard.allowsPaste(of: armed.item, expectedChange: armed.changeCount,"))
     #expect(session.contains("Armed(window: window, changeCount: changeBefore + 1, app: app, field: field, item: item.id)"))

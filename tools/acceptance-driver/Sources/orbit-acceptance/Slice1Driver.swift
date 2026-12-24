@@ -6,7 +6,7 @@ import DriverCore
 /// The driver as slice 1's harness (A001, A003–A008), against the test copy.
 extension Session: Slice1Harness {
   var counts: TrialCounts { options.counts }
-  var interrupted: Bool { stopRequested || outsideCopy }
+  var interrupted: Bool { stopRequested || over != nil }
   func pause(_ seconds: Double) { runLoopPause(seconds) }
 
   func prepare(_ target: TargetApp) throws {
@@ -19,7 +19,11 @@ extension Session: Slice1Harness {
   func pinCount(_ panel: Panel) throws -> Int { try store.pinCount(panel: panel.rawValue) }
   func quickSlotIDs() throws -> [String] { try store.quickSlotIDs() }
 
-  func openPanels() throws { _ = try showPanels() }
+  /// A check that prepared no window of its own (A024) gets the TextEdit scratch window in front, so the hotkey may go out.
+  func openPanels() throws {
+    if over == nil, targets.onNextSpace == nil, !hotkeyMayGo() { _ = try targets.window(.textEdit) }
+    _ = try showPanels()
+  }
   func selectedTextRows() -> Int? {
     panelFrames().flatMap { OrbitAX.selectedTextRows(orbit.processIdentifier, panel: $0.text) }
   }

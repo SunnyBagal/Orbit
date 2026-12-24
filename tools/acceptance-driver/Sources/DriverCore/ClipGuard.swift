@@ -284,9 +284,14 @@ public enum ClipGuard {
 
   /// A check during which another copy happened can't pass, whatever it saw.
   public static func apply(outsideCopy happened: Bool, to result: CheckResult) -> CheckResult {
-    guard happened, result.status != .skipped else { return result }
-    let reason = result.status == .fail && !result.reason.isEmpty && !result.reason.contains(outsideCopy)
-      ? result.reason + "; " + outsideCopy : result.status == .fail && !result.reason.isEmpty ? result.reason : outsideCopy
+    apply(ended: happened ? outsideCopy : nil, to: result)
+  }
+
+  /// Nor can a check during which the run ended for `why`.
+  public static func apply(ended why: String?, to result: CheckResult) -> CheckResult {
+    guard let why, result.status != .skipped else { return result }
+    let reason = result.status == .fail && !result.reason.isEmpty && !result.reason.contains(why)
+      ? result.reason + "; " + why : result.status == .fail && !result.reason.isEmpty ? result.reason : why
     return CheckResult(id: result.id, status: .fail, reason: reason, details: result.details, durationMs: result.durationMs)
   }
 }
