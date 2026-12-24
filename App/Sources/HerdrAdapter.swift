@@ -39,6 +39,7 @@ actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
   }
   private struct Pane {
     var root, front: pid_t?
+    var parent: String? // the terminal whose agent started this one
     var project: String?
     var name: String?
     var status: HerdrStatus?
@@ -97,17 +98,24 @@ actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
     out = []
   }
 
-  /// Shows the session's own pane. False when Herdr has no window open, no longer has that
-  /// session, or didn't come to the front.
+  /// Shows the session's own terminal. False when Herdr has no window open, no longer has that
+  /// session, doesn't show it, or didn't come to the front.
   func open(_ session: AgentSession) async -> Bool { await show(session) == .front }
 
   func show(_ session: AgentSession) async -> AgentShown {
     guard !closed else { return .missing }
     refresh()
     guard ready, let address = self.address(of: session) else { return .missing }
-    let window = window
-    guard let pid = await Task.detached(operation: { HerdrLink.focus(address, at: window) }).value else { return .missing }
+    let window = window, parents = parents(of: address)
+    guard let pid = await Task.detached(operation: { HerdrLink.show(address, under: parents, at: window) }).value else { return .missing }
     return await front(pid, false) ? .front : .behind
+  }
+
+  /// The terminals above this one, its own parent first.
+  private func parents(of address: String) -> [String] {
+    var above: [String] = []
+    while above.count < 32, let next = panes[above.last ?? address]?.parent, HerdrTerminal.local(next), !above.contains(next) { above.append(next) }
+    return above
   }
 
   func bringForward() async -> Bool { await raise(again: false) }
@@ -199,7 +207,7 @@ actor HerdrAdapter: AgentAdapter, AgentJumping, AgentWindowed {
     guard HerdrTerminal.local(address), panes[address] != nil || (terminal.live && panes.count < 1000) else { return false }
     if panes[address] == nil { panes[address] = Pane() }
     change(address) {
-      $0.root = terminal.pid
+      ($0.root, $0.parent) = (terminal.pid, terminal.parent)
       ($0.name, $0.status, $0.since) = (terminal.name, terminal.status, terminal.since)
       Self.take(terminal.records, on: &$0)
       set(terminal.front, on: &$0)
@@ -392,18 +400,20 @@ struct HerdrTerminal: Decodable {
   let live: Bool
   let pid: pid_t?
   let front: HerdrFront?
+  let parent: String?
   let name: String?
   let status: HerdrStatus?
   let records: [String: HerdrStatus]
   let since, finished: Date?
 
-  private enum Key: String, CodingKey { case address, state, pid, foreground, name, status, records, status_ms, finished_ms }
+  private enum Key: String, CodingKey { case address, state, pid, foreground, parent, name, status, records, status_ms, finished_ms }
   init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: Key.self)
     address = try c.decode(String.self, forKey: .address)
     live = try c.decode(String.self, forKey: .state) == "live"
     pid = try c.decodeIfPresent(pid_t.self, forKey: .pid)
     front = try c.decodeIfPresent(HerdrFront.self, forKey: .foreground)
+    parent = try? c.decodeIfPresent(String.self, forKey: .parent)
     name = AgentSaid.clean(try? c.decodeIfPresent(String.self, forKey: .name))
     status = try c.decodeIfPresent(HerdrStatus.self, forKey: .status)
     records = (try? c.decodeIfPresent(HerdrStatus.Records.self, forKey: .records))?.all ?? [:]
@@ -612,7 +622,7 @@ struct HerdrAnswer: Decodable {
 
 // MARK: Socket
 
-/// One connection. Nothing here waits, except `wait` and `focus` with their own limits.
+/// One connection. Nothing here waits, except `wait` and `ask` with their own limits.
 final class HerdrLink {
   static let subscribe = 2
   static let limit = 4 << 20 // one message; 50 terminals took 73 KB
@@ -714,24 +724,89 @@ final class HerdrLink {
     return getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &size) == 0 && pid > 0 ? pid : nil
   }
 
-  /// `herdr-app do agent.focus --terminal <address>`, without starting a program.
-  /// The window's process once the pane shows, else nil.
-  static func focus(_ address: String, at path: String) -> pid_t? {
-    guard HerdrTerminal.local(address), let fd = connect(path) else { return nil }
-    let link = HerdrLink(fd)
-    guard let pid = listener(fd), write(fd, #"{"do":"agent.focus","args":{"terminal":"\#(address)"}}"# + "\n") else { return nil }
-    let deadline = DispatchTime.now().uptimeNanoseconds + 2_000_000_000
-    var shown: Bool?
-    while shown == nil {
-      let left = Int64(deadline) - Int64(DispatchTime.now().uptimeNanoseconds)
-      guard left > 0, link.wait(Int32(left / 1_000_000) + 1) else { return nil }
-      let open = link.read { line in
-        let reply = try? JSONSerialization.jsonObject(with: line) as? [String: Any]
-        shown = reply.map { $0["error"] == nil } ?? false
-        return true
+  /// Shows one terminal in Herdr's window. The window's process once the window itself says it shows, else nil.
+  ///
+  /// An agent that another one started has no pane, unless someone gave it one. For it `agent.focus` answers ok and shows
+  /// nothing (Herdr 0.1.21), so it is peeked at, over the tab of the nearest of its `parents` that has a pane.
+  static func show(_ address: String, under parents: [String], at path: String) -> pid_t? {
+    let end = DispatchTime.now().uptimeNanoseconds + 2_000_000_000
+    func run(_ command: String, _ key: String, _ value: String) -> Bool {
+      ask(#"{"do":"\#(command)","args":{"\#(key)":"\#(value)"}}"#, HerdrDone.self, at: path, until: end) != nil
+    }
+    func look() -> HerdrWindow? { ask(#"{"status":true}"#, HerdrWindow.self, at: path, until: end)?.reply }
+
+    guard HerdrTerminal.local(address), let (world, pid) = ask(#"{"ls":true}"#, HerdrWorld.self, at: path, until: end) else { return nil }
+    if let place = world.place(of: address) {
+      guard run("agent.focus", "terminal", address), var now = look() else { return nil }
+      if now.hasLayout { // a peek left open would cover the pane
+        guard run("overlay.close", "id", "terminal-peek"), let clear = look() else { return nil }
+        now = clear
       }
+      return now.shows(place) ? pid : nil
+    }
+    // A parent with a pane lists its helpers. One it no longer lists has ended, so nothing moves.
+    if let parent = parents.first, let helpers = world.helpers(of: parent), !helpers.contains(address) { return nil }
+    let above = parents.first { world.place(of: $0) != nil }
+    if let above, !run("agent.focus", "terminal", above) { return nil }
+    guard run("terminal.peek", "terminal", address), let now = look(), now.hasLayout,
+          above.flatMap(world.place).map(now.shows) ?? true else { return nil }
+    return pid
+  }
+
+  /// One line to Herdr's window, which takes one per connection, and its answer with the process that gave it.
+  /// Nil for an error, silence or an answer that makes no sense.
+  private static func ask<Reply: Decodable>(_ line: String, _: Reply.Type, at path: String, until end: UInt64) -> (reply: Reply, pid: pid_t)? {
+    guard let fd = connect(path) else { return nil }
+    let link = HerdrLink(fd)
+    guard let pid = listener(fd), write(fd, line + "\n") else { return nil }
+    var answer: Data?
+    while answer == nil {
+      let left = Int64(end) - Int64(DispatchTime.now().uptimeNanoseconds)
+      guard left > 0, link.wait(Int32(left / 1_000_000) + 1) else { return nil }
+      let open = link.read { answer = answer ?? $0; return true }
       if open != true { break }
     }
-    return shown == true ? pid : nil
+    return answer.flatMap { try? JSONDecoder().decode(Reply.self, from: $0) }.map { ($0, pid) }
   }
+}
+
+// MARK: The window
+
+/// What a command answers when it didn't fail.
+private struct HerdrDone: Decodable {
+  private enum Key: CodingKey { case error }
+  init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: Key.self)
+    if c.contains(.error) { throw DecodingError.dataCorruptedError(forKey: .error, in: c, debugDescription: "refused") }
+  }
+}
+
+/// `herdr-app ls`: where each terminal with a pane is. No names or folders.
+private struct HerdrWorld: Decodable {
+  struct Place { let space, tab, pane: String }
+  private struct Space: Decodable { let id: String; let tabs: [Tab] }
+  private struct Tab: Decodable { let id: String; let terminals: [Terminal] }
+  private struct Terminal: Decodable { let terminal, pane: String; let sub_agents: [String] }
+  private let spaces: [Space]
+
+  func place(of address: String) -> Place? {
+    for space in spaces {
+      for tab in space.tabs {
+        if let found = tab.terminals.first(where: { $0.terminal == address }) { return Place(space: space.id, tab: tab.id, pane: found.pane) }
+      }
+    }
+    return nil
+  }
+  func helpers(of address: String) -> [String]? {
+    spaces.lazy.flatMap(\.tabs).flatMap(\.terminals).first { $0.terminal == address }?.sub_agents
+  }
+}
+
+/// `herdr-app status`: what is on screen. Its `agent` is left out: Herdr sets that for one it doesn't show, too.
+private struct HerdrWindow: Decodable {
+  private let space, tab, focused_pane: String?
+  private let overlays: [String?]
+  /// A peek, which has no other name here. A window that a mod made of a layout looks the same.
+  var hasLayout: Bool { overlays.contains("layout") }
+  func shows(_ place: HerdrWorld.Place) -> Bool { space == place.space && tab == place.tab && focused_pane == place.pane }
 }
