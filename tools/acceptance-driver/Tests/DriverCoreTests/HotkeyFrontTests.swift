@@ -68,7 +68,7 @@ final class MadeUpRun {
       scratch[target] = ScratchWindow(target: target, pid: target == .textEdit ? Self.textEdit : Self.safari, id: id,
                                       quartzID: target == .textEdit ? 5 : 8, identity: shown[id]!)
     }
-    session = Session(options: made.options, orbit: .current, copy: try TestCopy.confirm(TestCopyFactsTests.copy, place: TestCopyFactsTests.place, in: TestCopyFactsTests.mac()),
+    session = Session(options: made.options, orbit: OwnProcess(), copy: try TestCopy.confirm(TestCopyFactsTests.copy, place: TestCopyFactsTests.place, in: TestCopyFactsTests.mac()),
                       store: made.store, targets: Targets(scratch: folder, desktop: desktop, windows: scratch), tokens: TokenFactory(runTag: "unit"), outbox: bench.outbox)
     try bench.outbox.begin(EmptyStore())
     bench.outbox.created = ["mine", "myimage"]
