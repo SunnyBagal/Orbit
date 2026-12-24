@@ -139,6 +139,20 @@ Orbit's answers to a new Claude Code version stay off until these were tried wit
 3. A rule for the project reaches the folders that the card names.
 4. The running program has the signature and the version Orbit expects.
 
+One command tries all of this, and the same for Codex as far as it applies:
+
+```
+scripts/try_agent_version.py
+```
+
+It says which installed versions Orbit doesn't know and tries each. When Orbit knows them all, it says nothing. `--check` only says which they are. `--again claude` or `--again codex` tries the installed ones once more.
+
+A trial starts the real program in a throwaway folder, with a home and a configuration of its own and a pretend model on this Mac. So it needs no sign-in, reads nothing of yours and downloads nothing. The model asks for one harmless command. Orbit's own adapter, store and helper answer it: right, for no request, for another session, twice, and after Yes or No in the terminal, also so soon after Yes that Orbit may still pass it on. The build has a list with the tried version alone, so an Allow also proves that Orbit reads that version from the program.
+
+The script writes a short record without paths or names to `~/Projects/orbit-work/agent-versions` and prints the line for the list. It never changes the list. One case that went wrong or didn't finish is enough for no line.
+
+It doesn't try edits, subagents, how the terminal looks, or the check of Orbit's signature between the app and its helper. In a trial of Codex, a second client of its server gives the terminal's answers.
+
 ### What stays private
 
 The helper gets all that Claude Code gives a hook. It steps over your prompts, Claude's replies and the contents of files without decoding them, and passes on only the facts above. The telemetry also holds your account's email and IDs, which Orbit skips. Of a shell command it passes on the text and whether it worked, never what it printed. Commands go when the session ends or is cleared, and when Orbit disconnects. Titles, commands and file names stay in memory: never in Orbit's saved record, a log, a file or a notification. Orbit saves only the number of tokens for each day and agent, for 30 days, in `~/Library/Application Support/com.sunnybagal.orbit.agents/usage.json`. Its settings also hold the paths of the folders you connected, where the copy of each `settings.json` is, a checksum of both files, and the port and the secret word that telemetry comes with.
