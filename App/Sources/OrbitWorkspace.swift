@@ -335,14 +335,19 @@ final class OrbitWorkspace {
     ask()
   }
 
-  /// The screen is back after a lock or sleep.
-  func resumeDiscovery() { pollDiscovery(idle: false) }
+  /// The screen is back after a lock or sleep. Calls that came meanwhile were dropped, so every adapter is asked for its
+  /// news now, each by itself.
+  func resumeDiscovery() {
+    newsAt = [:]
+    discovery.poll(idle: false)
+    ask(again: true)
+  }
 
-  /// Asks every adapter, or only the one that has just said it has news.
-  func ask(only source: AgentSource? = nil) {
+  /// Asks every adapter, or only the one that has just said it has news. `again`: one that's still at work is asked once more after it.
+  func ask(only source: AgentSource? = nil, again: Bool = false) {
     guard let round, !discoveryPaused() else { return }
     let now = Date(), isOpen = pageOpen?() ?? false
-    for adapter in round.adapters where (source == nil || adapter.source == source) && round.begin(adapter.source, called: source != nil) {
+    for adapter in round.adapters where (source == nil || adapter.source == source) && round.begin(adapter.source, called: source != nil || again) {
       // Titles, actions and numbers matter only on a page. Without one they come with a request, or once a minute.
       let last = newsAt[adapter.source] ?? .distantPast, wantsNews = isOpen || source != nil || now >= last + 60 || now < last
       if wantsNews { newsAt[adapter.source] = now }
