@@ -52,6 +52,8 @@ The history folder is open to your account only. Spotlight doesn't index it, and
 - If you don't, it is saved with no app shown. Passwords and Keychain Access, which Orbit ignores from the start, can't be recognised here either.
 - If Orbit saw the copy before it stopped, it knows the app and goes by your rules. For that it keeps the app's identifier in its preferences until the copy is dealt with, never what you copied.
 
+If capture was paused or *Ignore Next Copy* was on when Orbit stopped, the last copy stays out unless Orbit saw it before that. This holds even if the pause has ended since: Orbit can't know which of the two came first.
+
 A copy that is marked as secret stays out in every case, and your rules for types and text apply as always.
 
 A password you copy from a web page or a note is ordinary text to Orbit. Use *Ignore Next Copy* before you copy it, or delete the clip after.
