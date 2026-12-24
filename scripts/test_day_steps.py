@@ -68,6 +68,7 @@ class FakeMac:
         self.locked_at, self.paused, self.stored = [], (1, ""), 20
         self.count, self.by_orbit, self.test_clip, self.emptied = 7, False, False, []
         self.uuids, self.has_copy, self.blind = ["AAAA", "AAAA"], False, False
+        self.pointer_at, self.put_back = (100.0, 200.0), []
 
     def reasons(self, orbit):
         self.did.append(f"look {orbit}")
@@ -110,6 +111,14 @@ class FakeMac:
 
     def copied_since(self, store, moment):
         return self.stored
+
+    def pointer(self):
+        return self.pointer_at
+
+    def move_pointer(self, spot):
+        self.did.append("pointer back")
+        self.put_back.append(spot)
+        self.pointer_at = spot
 
     def clip_note(self):
         return Path.home() / "Projects/orbit-work/builds/own-clip-1"
