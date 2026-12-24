@@ -56,17 +56,6 @@ extension Trigger.Key {
   }
 }
 
-extension Chord.Modifiers {
-  var cgFlags: CGEventFlags {
-    var flags: CGEventFlags = []
-    if contains(.control) { flags.insert(.maskControl) }
-    if contains(.option) { flags.insert(.maskAlternate) }
-    if contains(.shift) { flags.insert(.maskShift) }
-    if contains(.command) { flags.insert(.maskCommand) }
-    return flags
-  }
-}
-
 /// Synthetic input. Keys for Orbit's panels go straight to Orbit's process, so a focus
 /// change can never send them into another app; the hotkey goes through the session.
 /// Nothing is sent from here: `Outbox` proves the target first, then sends.
@@ -80,17 +69,17 @@ enum Input {
     return outbox
   }
 
-  static func key(_ keyCode: Int, flags: CGEventFlags = [], to pid: pid_t? = nil) throws {
-    try out().key(keyCode, flags: flags, to: .keys(to: pid))
+  static func key(_ keyCode: Int, flags: CGEventFlags = [], to pid: pid_t) throws {
+    try out().key(keyCode, flags: flags, to: pid)
   }
 
-  static func chord(_ chord: Chord) throws { try key(chord.keyCode, flags: chord.modifiers.cgFlags) }
+  static func hotkey() throws { try out().pressHotkey() }
 
   /// Types driver-generated ASCII (a search query) into `pid`, one character per event.
   static func type(_ text: String, to pid: pid_t) throws {
     for scalar in text.unicodeScalars {
       guard scalar.isASCII, scalar != " " else { throw DriverError("query text must be ASCII without spaces") }
-      try out().character(scalar, virtualKey: kVK_ANSI_A, to: .process(pid))
+      try out().character(scalar, virtualKey: kVK_ANSI_A, to: pid)
       runLoopPause(0.02)
     }
   }
@@ -102,7 +91,7 @@ enum Input {
               || scalar == "-" || scalar == " " else {
         throw DriverError("query text must be ASCII letters, digits, - or spaces")
       }
-      try out().character(scalar, virtualKey: scalar == " " ? kVK_Space : kVK_ANSI_A, to: .process(pid))
+      try out().character(scalar, virtualKey: scalar == " " ? kVK_Space : kVK_ANSI_A, to: pid)
       runLoopPause(0.02)
     }
   }
@@ -112,14 +101,13 @@ enum Input {
   static func typeThroughSession(_ text: String, while front: () -> Bool) throws {
     for scalar in text.unicodeScalars {
       guard scalar.isASCII, scalar.properties.isLowercase else { throw DriverError("system typing takes a-z only") }
-      guard front() else { throw DriverError("the scratch window was not frontmost, so the driver stopped typing") }
-      try out().character(scalar, virtualKey: kVK_ANSI_A, to: .session)
+      try out().typeLetter(scalar, while: front)
       runLoopPause(0.03)
     }
   }
 
   /// One of the system's own shortcuts, such as the switch to another Space.
-  static func systemShortcut(_ keyCode: Int, flags: CGEventFlags) throws { try out().key(keyCode, flags: flags, to: .hid) }
+  static func systemShortcut(_ keyCode: Int, flags: CGEventFlags) throws { try out().systemShortcut(keyCode, flags: flags) }
 
   static func aim(at point: CGPoint, flags: CGEventFlags = []) throws { try out().aim(at: point, flags: flags) }
   static func rightClick(at point: CGPoint) throws { try out().rightClick(at: point) }

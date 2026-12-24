@@ -60,7 +60,7 @@ struct TestCopyTests {
     let source = try String(contentsOf: PrivacyTests.package.appendingPathComponent("Sources/DriverCore/Options.swift"), encoding: .utf8)
     let options = source.components(separatedBy: "\n").filter { $0.contains("case \"--") }
       .flatMap { $0.components(separatedBy: "\"").filter { $0.hasPrefix("--") } }
-    #expect(options == ["--out", "--only", "--trials-per-app", "--click-trials", "--latency-trials", "--hotkey",
+    #expect(options == ["--out", "--only", "--trials-per-app", "--click-trials", "--latency-trials",
                         "--plain-text-default", "--accessibility-denied", "--revision"])
   }
 
@@ -171,7 +171,7 @@ struct TestCopyTests {
     let script = PrivacyTests.package.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("scripts/prepare_test_copy.py")
     let text = try String(contentsOf: script, encoding: .utf8)
     for line in ["BUNDLE_ID = \"\(TestCopy.bundleID)\"", "CLIP_SOURCE = \"\(TestCopy.clipSource)\"", "APP_NAME = \"Orbit Test Copy.app\"",
-                 "FOLDER = \"Projects/orbit-work/test-copy\""] {
+                 "FOLDER = \"Projects/orbit-work/test-copy\"", "HOTKEY = (\"\(SavedSettings.hotkeyKey)\", '{\"carbonKeyCode\":9,\"carbonModifiers\":4352}')"] {
       #expect(text.contains(line), "\(line)")
     }
   }
