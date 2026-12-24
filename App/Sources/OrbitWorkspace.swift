@@ -164,6 +164,15 @@ final class OrbitWorkspace {
     if skipped > 0 { pasteMode?.lostClips(skipped) }
   }
 
+  /// Undo in the Library made one clip of two.
+  func join(_ clips: [ItemID: ItemID]) {
+    let clips = Dictionary(uniqueKeysWithValues: clips.map { ($0.key.rawValue, $0.value.rawValue) })
+    if let edit = queueEdit {
+      queueEdit = (WorkspaceRecord.joined(edit.before, clips), WorkspaceRecord.joined(edit.after, clips))
+    }
+    update { $0.join(clips) }
+  }
+
   /// Every queue edit made by hand can be taken back once.
   func editQueue(_ edit: (inout [String]) -> Void) {
     let before = data.queue
