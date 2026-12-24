@@ -105,7 +105,7 @@ final class SessionsPage: NSView {
   private(set) var agents = false
   private(set) var filter = 0
   private(set) var selected: UUID?
-  private var timer: Task<Void, Never>?
+  private lazy var clock = PageClock { [weak self] in self?.tick() }
   private var shape: [String] = []
   var showsApps: Bool { !agents && filter == 3 }
 
@@ -170,8 +170,7 @@ final class SessionsPage: NSView {
   }
   func stop() {
     guard !isHidden else { return }
-    timer?.cancel()
-    timer = nil
+    clock.stop()
     isHidden = true
     rows = []
     backgroundRows = []
@@ -328,17 +327,12 @@ final class SessionsPage: NSView {
     buildPane()
     place()
     tick()
-    timer?.cancel()
-    timer = nil
-    guard all.contains(where: { $0.resumed != nil }) else { return }
-    timer = Task { [weak self] in
-      while !Task.isCancelled {
-        try? await Task.sleep(for: .seconds(1))
-        guard let self, !Task.isCancelled else { return }
-        tick()
-      }
-    }
+    startClock()
   }
+  private func startClock() {
+    if !isHidden, sessions.contains(where: { $0.resumed != nil }) { clock.start(in: window) } else { clock.stop() }
+  }
+  override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); startClock() }
   var onSearch: ((String) -> Void)?
 
   /// Real state changes of the listed sessions, newest first.
