@@ -168,6 +168,8 @@ final class AgentDashboardRest {
   var holdsCard: () -> Bool = { false }
   /// The screen is locked or asleep, so no clock shows.
   var asleep: () -> Bool = { false }
+  /// The clipboard check runs and calls `poll`, so a timer needs no clock of its own.
+  var polled: () -> Bool = { false }
   private let now: () -> Date
   private let sleep: @MainActor (TimeInterval) async throws -> Void
 
@@ -250,13 +252,19 @@ final class AgentDashboardRest {
     }
   }
 
-  /// Seconds until the closed notch changes by itself. Nil when only an event can change it.
+  /// Moves a started timer on the clipboard check's own wake. The finished card has its own clock.
+  func poll() {
+    guard current?.timer != nil, pending == nil, showingSince == nil else { return }
+    update(now: now())
+  }
+
+  /// Seconds until the closed notch changes by itself. Nil when only an event or `poll` can change it.
   private var nextTick: TimeInterval? {
     if showingSince != nil { return 0.05 }
     if pending != nil { return 1 }
     // A hint goes back into the badge once. A request stays, without a clock.
     if let item = banner.item, item.hint != nil { return hub.desk.hintLeft(item.request) + 0.05 }
-    guard current?.timer != nil, !asleep(), let first = Chips.first(hub.data), first.percent == nil else { return nil }
+    guard current?.timer != nil, !asleep(), !polled(), let first = Chips.first(hub.data), first.percent == nil else { return nil }
     // From one hour the timer shows minutes, not seconds. Wake just after each one changes.
     let elapsed = first.elapsed(at: now())
     return elapsed < 3600 ? 1 : 60.5 - elapsed.truncatingRemainder(dividingBy: 60)

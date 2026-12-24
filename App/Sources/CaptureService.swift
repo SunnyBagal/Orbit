@@ -54,6 +54,8 @@ final class CaptureService {
   private var unsaved: Set<Int> = []
   /// How many copies couldn't be saved.
   private(set) var failures = 0
+  /// The timed poll runs, so `onTick` is being called.
+  var isPolling: Bool { timer != nil }
   /// Called on the main thread at each timed poll, so other light work can share its wake.
   /// True while the poll runs at its idle rate.
   var onTick: ((_ idle: Bool) -> Void)?
