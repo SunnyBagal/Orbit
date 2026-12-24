@@ -315,6 +315,11 @@ class TryAgentVersionTests(unittest.TestCase):
 
     # Programs
 
+    def test_an_app_left_in_a_throwaway_home_is_noticed(self):
+        self.assertEqual(trying.left_behind(self.home), 0)
+        (self.home / "h1/Applications/Links.app").mkdir(parents=True)
+        self.assertEqual(trying.left_behind(self.home), 1)
+
     def test_stopping_takes_the_children_too(self):
         process = trying.subprocess.Popen(["/bin/sh", "-c", "sleep 60 & echo $!; wait"], stdout=trying.subprocess.PIPE, text=True, start_new_session=True)
         child = int(process.stdout.readline())
