@@ -84,6 +84,47 @@ final class NotchHit: NSButton {
   /// A click here gives its panel the keyboard.
   var takesKeyboard = false
   override var needsPanelToBecomeKey: Bool { takesKeyboard }
+
+  /// A white ring in place of the system's, whose accent colour can be too dim on the notch's black.
+  var hasClearRing = false { didSet { focusRingType = hasClearRing ? .none : .default } }
+  var ringGap: CGFloat = 2.5
+  private var ring: CALayer?
+  private var isFocused = false { didSet { showRing() } }
+  override func becomeFirstResponder() -> Bool { isFocused = super.becomeFirstResponder(); return isFocused }
+  override func resignFirstResponder() -> Bool {
+    guard super.resignFirstResponder() else { return false }
+    isFocused = false
+    return true
+  }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    let center = NotificationCenter.default
+    for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+      center.removeObserver(self, name: name, object: nil)
+      if hasClearRing, let window { center.addObserver(self, selector: #selector(showRing), name: name, object: window) }
+    }
+  }
+  @objc private func showRing() {
+    guard hasClearRing, isFocused, window?.isKeyWindow == true else { ring?.removeFromSuperlayer(); ring = nil; return }
+    guard ring == nil else { return }
+    let ring = CALayer()
+    ring.cornerRadius = radius + ringGap
+    ring.borderWidth = 2.5
+    ring.borderColor = .white
+    layer?.addSublayer(ring)
+    self.ring = ring
+    placeRing()
+  }
+  private func placeRing() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    ring?.frame = bounds.insetBy(dx: -ringGap, dy: -ringGap)
+    CATransaction.commit()
+  }
+  override func layout() { super.layout(); placeRing() }
+  /// The keyboard is visibly here (probes).
+  var showsRing: Bool { ring != nil }
+
   override func mouseDown(with event: NSEvent) {
     clicks = event.clickCount
     defer { clicks = 1 }
