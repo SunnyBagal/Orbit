@@ -49,7 +49,7 @@ final class Session {
   /// Someone else's copy was seen: no check goes on, and the run must be repeated.
   var outsideCopy: Bool { outbox.outsideCopy }
   /// Why no check goes on, or nil: someone else's copy, or a hotkey that opened nothing.
-  var over: String? { outsideCopy ? ClipGuard.outsideCopy : outbox.ended }
+  var over: String? { outbox.over }
   let place: TestCopy.Place
   /// What the driver typed into Orbit's query since the panels opened or Esc.
   var typed = ""
@@ -66,7 +66,7 @@ final class Session {
        outbox: Outbox? = nil) {
     self.options = options
     place = copy.place
-    self.outbox = outbox ?? Outbox(copy)  // only a unit test can make another one
+    self.outbox = outbox ?? Outbox(copy, interrupted: { orbit_acceptance.stopRequested })  // only a unit test can make another one
     self.orbit = orbit
     initialOrbitPID = orbit.processIdentifier
     self.store = store
