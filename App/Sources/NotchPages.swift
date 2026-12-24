@@ -685,6 +685,8 @@ final class NotchShelfPage: NSView, NotchPage {
   private let store: ClipStore, queue: Bool
   private let thumbs = ClipThumbs()
   var paste: ((ItemID) -> Void)?
+  /// Return on a shelf's clip, with the modifiers that choose how it is pasted or copied.
+  var deliver: ((ItemID, NSEvent.ModifierFlags) -> Void)?
   var leave: (() -> Void)?
   private var items: [String: ItemSummary] = [:]
   private var picked: [String] = []
@@ -692,9 +694,13 @@ final class NotchShelfPage: NSView, NotchPage {
   private var shownShelf: UUID?
   private var confirming = false
   private var job: Task<Void, Never>?
-  /// The queue's cards, and the one the keyboard is on.
+  /// The cards, and the one the keyboard is on.
   private var cards: [String: ShelfItemCard] = [:]
   private var focused: String?
+  /// On a shelf page: which row the keyboard is on. Nil until a click or the shortcut asks for it.
+  private enum Place { case shelf, clip }
+  private var place: Place?
+  private var tabHits: [UUID: NotchHit] = [:]
   private var mirrored: Bool { !queue && userInterfaceLayoutDirection == .rightToLeft }
   private var dragging = false
   /// The switch was used, so ⌘V should reach the app again.
@@ -732,7 +738,7 @@ final class NotchShelfPage: NSView, NotchPage {
     guard !dragging else { return } // the drop looks again
     let wanted = ids
     let shelf = queue ? nil : hub.data.current?.id
-    if shelf != shownShelf { shownShelf = shelf; picked = []; confirming = false }
+    if shelf != shownShelf { shownShelf = shelf; picked = []; focused = nil; confirming = false }
     if shown != wanted { picked.removeAll { !wanted.contains($0) }; confirming = false }
     rebuild()
     // A shelf can hold thousands: read in blocks, and only what is missing.
@@ -748,10 +754,14 @@ final class NotchShelfPage: NSView, NotchPage {
   }
 
   private func rebuild() {
+    let was = focused.flatMap(shown.firstIndex(of:))
     shown = ids
+    // The clip the keyboard was on is gone: the one that took its place has it.
+    if !queue, let was, let focused, !shown.contains(focused) { self.focused = shown.isEmpty ? nil : shown[min(was, shown.count - 1)] }
     let scrolled = lead(strip), tabsScrolled = lead(tabs), rtl = mirrored
     let hadKeyboard = focused != nil && (window?.firstResponder as? NSView)?.isDescendant(of: row) == true
     cards = [:]
+    tabHits = [:]
     subviews.forEach { $0.removeFromSuperview() }
     guard bounds.width > 0 else { return }
     let w = bounds.width - 50, x0: CGFloat = 25, hub = self.hub, data = hub.data, current = data.current
@@ -804,7 +814,11 @@ final class NotchShelfPage: NSView, NotchPage {
           NSBezierPath(ovalIn: NSRect(x: x(13, 9), y: rect.midY - 4.5, width: 9, height: 9)).fill()
           NotchInk.text(shelf.name, 13, 500, on ? tint : .study(0xC3C3CA), x: x(29, nameW + 2), mid: rect.midY, width: nameW + 2)
           NotchInk.text(count, 12, 400, NotchInk.quiet, x: x(36 + nameW, countW + 3), mid: rect.midY, width: countW + 3)
-        }) { hub.update { $0.selected = shelf.id } }
+        }) { [weak self] in self?.choose(shelf.id) }
+        tab.takesKeyboard = true
+        tab.hasClearRing = true
+        tab.setAccessibilityHelp("In \(shelf.group)")
+        tabHits[shelf.id] = tab
         tab.radius = 16
         tab.setAccessibilityValue(on ? "Selected" : "")
         tab.frame = NSRect(x: x, y: 3, width: nameW + countW + 50, height: 32)
@@ -813,6 +827,9 @@ final class NotchShelfPage: NSView, NotchPage {
       }
       tabs.frame = NSRect(x: x0, y: 58, width: w, height: 40)
       tabRow.frame = NSRect(x: 0, y: 0, width: max(w, x), height: 40)
+      tabRow.setAccessibilityElement(true)
+      tabRow.setAccessibilityRole(.group)
+      tabRow.setAccessibilityLabel("Shelves")
       if rtl { tabRow.mirrorSubviews() }
       setLead(tabs, tabsScrolled)
       addSubview(tabs)
@@ -863,7 +880,14 @@ final class NotchShelfPage: NSView, NotchPage {
         card.frame = NSRect(x: Self.slot(i), y: 14, width: 118, height: 120)
         row.addSubview(card)
         if queue { arrange(card, id, i) }
-        else { card.showQueued(data.queue.contains(id)) { hub.toggleQueued(id) } }
+        else {
+          cards[id] = card
+          card.hit.takesKeyboard = true
+          card.hit.hasClearRing = true
+          card.hit.ringGap = 5.5 // clear of the ring around a selected clip
+          card.hit.setAccessibilityHelp("Return pastes, Command-C copies")
+          card.showQueued(data.queue.contains(id)) { hub.toggleQueued(id) }
+        }
       }
       strip.frame = tray.frame
       row.frame = NSRect(x: 0, y: 0, width: max(w, 16 + CGFloat(min(400, shown.count)) * 123 + 8), height: 148)
@@ -871,12 +895,17 @@ final class NotchShelfPage: NSView, NotchPage {
       strip.layer?.cornerRadius = 18
       strip.layer?.masksToBounds = true
       addSubview(strip)
+      if !queue {
+        row.setAccessibilityElement(true)
+        row.setAccessibilityRole(.group)
+        row.setAccessibilityLabel("Clips on " + (current?.name ?? "this shelf"))
+      }
       if rtl { row.mirrorSubviews() }
       setLead(strip, scrolled)
     }
     footer(y: trayY + 162)
     if rtl { mirrorSubviews() }
-    if hadKeyboard, let focused { focus(focused) }
+    if !queue { focusPlace() } else if hadKeyboard, let focused { focus(focused) }
   }
 
   /// How far a row is scrolled from the side it starts on.
@@ -887,6 +916,81 @@ final class NotchShelfPage: NSView, NotchPage {
   private func setLead(_ scroll: NSScrollView, _ lead: CGFloat) {
     let room = max(0, (scroll.documentView?.frame.width ?? 0) - scroll.frame.width), at = min(lead, room)
     scroll.contentView.scroll(to: NSPoint(x: mirrored ? room - at : at, y: 0))
+  }
+
+  // MARK: A shelf by keyboard
+
+  /// The shortcut asked for the keyboard: it starts on the shelf that is open.
+  func takeKeyboard() {
+    if place == nil { place = .shelf }
+    focusPlace()
+  }
+
+  private func choose(_ shelf: UUID) {
+    place = .shelf
+    hub.update { $0.selected = shelf }
+    focusPlace()
+  }
+
+  private func focusPlace() {
+    switch place {
+    case .shelf:
+      guard let tab = hub.data.current.flatMap({ tabHits[$0.id] }) else { return }
+      window?.makeFirstResponder(tab)
+      tab.scrollToVisible(tab.bounds.insetBy(dx: -16, dy: 0))
+    case .clip:
+      if shown.isEmpty { place = .shelf; focusPlace(); return }
+      // Clips still being read get the keyboard when their cards are there.
+      if let id = focused.flatMap({ cards[$0] == nil ? nil : $0 }) ?? shown.first(where: { cards[$0] != nil }) { focus(id) }
+    case nil: break
+    }
+  }
+
+  /// The panels' and the Library's keys on a shelf. False for a key that isn't one of them.
+  func handleShelfKey(_ event: NSEvent) -> Bool {
+    let flags = event.modifierFlags.intersection([.command, .option, .control, .shift]), code = event.keyCode
+    if code == 53, flags.isDisjoint(with: [.command, .option, .control]) {
+      if place == .clip { place = .shelf; focusPlace() } else { leave?() }
+      return true
+    }
+    // Another control has the keyboard, with keyboard navigation on in System Settings.
+    if let view = window?.firstResponder as? NSView, view !== self, !view.isDescendant(of: row), !view.isDescendant(of: tabRow) { return false }
+    guard let place else { return false }
+    if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
+      let ids = !picked.isEmpty ? picked : place == .clip ? focused.map { [$0] } ?? [] : []
+      guard !ids.isEmpty else { return false }
+      guard !event.isARepeat else { return true }
+      let known = ids.compactMap { items[$0] }
+      if known.count == ids.count, ClipSaveKind.canCopy(known.map(ClipForm.init)) { hub.copyClips?(known.map(\.id)) } else { NSSound.beep() }
+      return true
+    }
+    let step = (code == 123) == mirrored ? 1 : -1
+    switch (place, code) {
+    case (.shelf, 123) where flags.isEmpty, (.shelf, 124) where flags.isEmpty:
+      let data = hub.data, all = data.groups.flatMap { group in data.shelves.filter { $0.group == group } }
+      if let i = all.firstIndex(where: { $0.id == data.current?.id }), all.indices.contains(i + step) { choose(all[i + step].id) }
+    case (.shelf, 125) where flags.isEmpty, (.shelf, 36) where flags.isEmpty, (.shelf, 76) where flags.isEmpty:
+      self.place = .clip
+      focusPlace()
+    case (.clip, 123) where flags.isEmpty, (.clip, 124) where flags.isEmpty:
+      let row = shown.filter { cards[$0] != nil }
+      if let i = focused.flatMap(row.firstIndex(of:)), row.indices.contains(i + step) { focus(row[i + step]) }
+    case (.clip, 126) where flags.isEmpty:
+      self.place = .shelf
+      focusPlace()
+    case (.clip, 36), (.clip, 76):
+      if !event.isARepeat, let focused, cards[focused] != nil { deliver?(ItemID(focused), flags) }
+    case (.clip, 49) where flags.isSubset(of: .shift):
+      if !event.isARepeat, let focused, cards[focused] != nil { press(focused, twice: false) }
+    default: return false
+    }
+    return true
+  }
+
+  /// ⌘ keys come here before the menu bar's, which has a Copy of its own.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if !queue, event.modifierFlags.contains(.command), handleShelfKey(event) { return true }
+    return super.performKeyEquivalent(with: event)
   }
 
   // MARK: The queue's order
@@ -996,7 +1100,8 @@ final class NotchShelfPage: NSView, NotchPage {
   /// One press picks, two paste, as a click on a clip does elsewhere in the notch.
   private func press(_ id: String, twice: Bool) {
     if twice { paste?(ItemID(id)); return }
-    if queue { focus(id) }
+    if !queue { place = .clip }
+    focus(id)
     if let i = picked.firstIndex(of: id) { picked.remove(at: i) } else { picked.append(id) }
     confirming = false
     rebuild()
@@ -1049,8 +1154,8 @@ final class NotchShelfPage: NSView, NotchPage {
     let hint = NSTextField(labelWithString: "")
     let text = NSMutableAttributedString(string: "Click", attributes: [.font: NSFont.study(12, 600), .foregroundColor: NSColor.study(0xDFDFE3), .kern: -0.16])
     text.append(NSAttributedString(string: " to select, ", attributes: [.font: NSFont.study(12), .foregroundColor: NSColor.study(0xABAAB3), .kern: -0.16]))
-    text.append(NSAttributedString(string: "double-click", attributes: [.font: NSFont.study(12, 600), .foregroundColor: NSColor.study(0xDFDFE3), .kern: -0.16]))
-    text.append(NSAttributedString(string: " to paste. Clips stay in your history.", attributes: [.font: NSFont.study(12), .foregroundColor: NSColor.study(0xABAAB3), .kern: -0.16]))
+    text.append(NSAttributedString(string: "double-click or Return", attributes: [.font: NSFont.study(12, 600), .foregroundColor: NSColor.study(0xDFDFE3), .kern: -0.16]))
+    text.append(NSAttributedString(string: " to paste, ⌘C to copy. Clips stay in your history.", attributes: [.font: NSFont.study(12), .foregroundColor: NSColor.study(0xABAAB3), .kern: -0.16]))
     hint.attributedStringValue = text
     hint.frame = NSRect(x: 23, y: y + 44, width: bounds.width - 50, height: 17)
     addSubview(hint)
