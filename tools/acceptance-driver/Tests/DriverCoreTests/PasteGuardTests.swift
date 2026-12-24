@@ -20,22 +20,25 @@ struct PasteGuardTests {
     var windows: [CGWindowID] = [5, 6]
     var focused: AXUIElement? = AXUIElementCreateApplication(app)
     var tap: (at: CGEventTapLocation, place: CGEventTapPlacement, options: CGEventTapOptions, mask: CGEventMask)?
+    /// The tap works. macOS can switch it off.
+    var isOn = true
     private var callback: CGEventTapCallBack?
     private var data: UnsafeMutableRawPointer?
 
-    init(options: [String] = []) throws {
+    /// `port` stands for the tap macOS gives, or nil when it gives none. Either way the start fails right after the guard is in.
+    init(options: [String] = [], port: CFMachPort? = nil) throws {
       bench = try Bench()
       var desktop = Desktop()
       desktop.frontApp = { [unowned self] in front }
       desktop.windows = { [unowned self] in $0 == Self.app ? windows.map { ($0, 0, .zero) } : [] }
       desktop.focused = { [unowned self] in Bench.owner(of: $0) == Self.app ? focused : nil }
       session = try DriverWiringTests.session(bench, desktop: desktop, options: options)
-      // Without a tap a run doesn't start, and nothing after it happened.
-      #expect(throws: HarnessError.self) {
-        try session.start(tap: { [unowned self] at, place, options, mask, callback, data in
+      // Without a tap a run doesn't start; with one it stops at the made-up store, which has no tables.
+      #expect(throws: (any Error).self) {
+        try session.start(tap: Session.TapCalls(create: { [unowned self] at, place, options, mask, callback, data in
           (tap, self.callback, self.data) = ((at, place, options, mask), callback, data)
-          return nil
-        })
+          return port
+        }, isOn: { [unowned self] in $0 === port && isOn }, turnOn: { [unowned self] in if $0 === port { isOn = true } }))
       }
       #expect(Input.outbox == nil && bench.board.board.pasteboardItems?.isEmpty != false)
     }
@@ -46,6 +49,12 @@ struct PasteGuardTests {
       session.armed = Session.Armed(window: ScratchWindow(target: .textEdit, pid: Self.app, id: 31, quartzID: 5, identity: "x"),
                                     changeCount: bench.board.changeCount, app: AXUIElementCreateApplication(Self.app),
                                     field: AXUIElementCreateApplication(Self.app), item: "mine")
+    }
+
+    /// macOS tells the guard about itself. Whether that would go on as an event.
+    func hears(_ type: CGEventType) throws -> Bool {
+      let callback = try #require(callback), event = try #require(CGEvent(source: nil))
+      return callback(try #require(OpaquePointer(bitPattern: 1)), type, event, data) != nil
     }
 
     /// Whether the guard lets a key go on. By default Orbit's own ⌘V for the scratch window's app.
@@ -64,6 +73,18 @@ struct PasteGuardTests {
     let tap = try #require(try Run().tap)
     #expect(tap.options == .defaultTap && tap.place == .headInsertEventTap && tap.at == .cgAnnotatedSessionEventTap)
     for type in [CGEventType.keyDown, .keyUp] { #expect(tap.mask & CGEventMask(1 << type.rawValue) != 0) }
+  }
+
+  @Test("m8: a guard that macOS switched off is switched on again at once, whatever the reason")
+  func switchedOnAgain() throws {
+    let port = try #require(CFMachPortCreate(nil, nil, nil, nil))
+    let run = try Run(port: port)
+    defer { run.session.stop() }
+    for type in [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput] {
+      run.isOn = false
+      #expect(try !run.hears(type))
+      #expect(run.isOn, "\(type)")
+    }
   }
 
   @Test("b3: while no trial waits, every paste of Orbit is stopped, press and release")

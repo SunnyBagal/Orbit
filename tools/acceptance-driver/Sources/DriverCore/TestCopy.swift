@@ -150,7 +150,7 @@ public enum TestCopy {
         return (app?.bundleIdentifier, app?.bundleURL.map { realPath($0.path) })
       }, executable: TestCopy.executable, openFiles: TestCopy.openFiles, runs: { id in
         NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated }
-      }, processes: TestCopy.processes, windowOwner: TestCopy.windowOwner, document: TestCopy.document)
+      }, processes: TestCopy.processes, windowOwner: { TestCopy.windowOwner(at: $0) }, document: TestCopy.document)
     }
   }
 
@@ -217,12 +217,20 @@ public enum TestCopy {
   /// AppKit answers for every app's windows by the rules of a real mouse-down: windows that ignore the mouse and
   /// clear parts of a window are passed over (`NSWindow.windowNumber(at:belowWindowWithWindowNumber:)`).
   @MainActor
-  static func windowOwner(at point: CGPoint) -> pid_t? {
-    guard let primary = NSScreen.screens.first else { return nil }
-    let number = NSWindow.windowNumber(at: flipped(point, primaryHeight: primary.frame.height), belowWindowWithWindowNumber: 0)
-    guard number > 0, let id = CGWindowID(exactly: number),
-          let found = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]], found.count == 1 else { return nil }
+  static func windowOwner(at point: CGPoint, by look: ScreenLook = ScreenLook()) -> pid_t? {
+    guard let height = look.primaryHeight() else { return nil }
+    let number = look.frontWindow(flipped(point, primaryHeight: height))
+    guard number > 0, let id = CGWindowID(exactly: number), let found = look.info(id), found.count == 1 else { return nil }
     return found[0][kCGWindowOwnerPID as String] as? pid_t
+  }
+
+  /// What the look asks of macOS. A test puts its own in their place.
+  @MainActor
+  struct ScreenLook {
+    /// The whole first screen, menu bar and Dock included: points count from its corners.
+    var primaryHeight: () -> CGFloat? = { NSScreen.screens.first?.frame.height }
+    var frontWindow: (CGPoint) -> Int = { NSWindow.windowNumber(at: $0, belowWindowWithWindowNumber: 0) }
+    var info: (CGWindowID) -> [[String: Any]]? = { CGWindowListCopyWindowInfo(.optionIncludingWindow, $0) as? [[String: Any]] }
   }
 
   @MainActor

@@ -22,6 +22,7 @@ final class Session {
   let statusLayer = Int(CGWindowLevelForKey(.statusWindow))
 
   private var eventTap: CFMachPort?
+  private var tapCalls = TapCalls()
   private var activationObserver: NSObjectProtocol?
   /// The one paste a trial waits for: into this field of this window, of this item, at this change count.
   struct Armed {
@@ -76,8 +77,9 @@ final class Session {
   /// Counts every ⌘V Orbit posts and blocks it unless a trial is armed for the scratch
   /// window, which is frontmost with its input focused, and the pasteboard holds exactly
   /// Orbit's write of the item under test. A paste can never land anywhere but a scratch window.
-  func start(tap makeTap: TapMaker = CGEvent.tapCreate) throws {
-    try installGuard(makeTap)
+  func start(tap: TapCalls = TapCalls()) throws {
+    tapCalls = tap
+    try installGuard()
     try outbox.begin(store)
     Input.outbox = outbox
     activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -92,13 +94,17 @@ final class Session {
     _ = try copyImage()
   }
 
-  /// `CGEvent.tapCreate`, or a test's stand-in.
-  typealias TapMaker = (CGEventTapLocation, CGEventTapPlacement, CGEventTapOptions, CGEventMask, CGEventTapCallBack, UnsafeMutableRawPointer?) -> CFMachPort?
+  /// What the guard asks of macOS. A test puts its own in their place.
+  struct TapCalls {
+    var create: (CGEventTapLocation, CGEventTapPlacement, CGEventTapOptions, CGEventMask, CGEventTapCallBack, UnsafeMutableRawPointer?) -> CFMachPort? = CGEvent.tapCreate
+    var isOn: (CFMachPort) -> Bool = { CGEvent.tapIsEnabled(tap: $0) }
+    var turnOn: (CFMachPort) -> Void = { CGEvent.tapEnable(tap: $0, enable: true) }
+  }
 
   /// A tap that can stop a key (`.defaultTap`) and sees which process it is for (the annotated session).
-  private func installGuard(_ makeTap: TapMaker) throws {
+  private func installGuard() throws {
     let mask = CGEventMask(1 << CGEventType.keyDown.rawValue | 1 << CGEventType.keyUp.rawValue)
-    let tap = makeTap(.cgAnnotatedSessionEventTap, .headInsertEventTap, .defaultTap, mask, { _, type, event, data in
+    let tap = tapCalls.create(.cgAnnotatedSessionEventTap, .headInsertEventTap, .defaultTap, mask, { _, type, event, data in
       guard let data else { return nil }
       nonisolated(unsafe) let event = event
       let allowed = MainActor.assumeIsolated {
@@ -122,7 +128,7 @@ final class Session {
   }
 
   private func allows(_ type: CGEventType, event: CGEvent) -> Bool {
-    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput, let eventTap { CGEvent.tapEnable(tap: eventTap, enable: true) }
+    if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput, let eventTap { tapCalls.turnOn(eventTap) }
     return PasteTap.allows(type, event, orbit: orbit.processIdentifier, pasteKey: kVK_ANSI_V, pasted: { type in
       if type == .keyDown { orbitPasteKeyDowns += 1 }
       if type == .keyDown { totalOrbitPasteKeyDowns += 1 }
@@ -142,7 +148,7 @@ final class Session {
   // MARK: - Panels
 
   func panelFrames() -> PanelFrames? {
-    let windows = onScreenWindows(orbit.processIdentifier)
+    let windows = targets.desktop.windows(orbit.processIdentifier)
       .map { WindowInfo(number: Int($0.number), layer: $0.layer, bounds: $0.bounds) }
     return PanelFrames.find(in: windows, statusLayer: ClassicPanel.layer(statusLayer: statusLayer))
   }
@@ -371,7 +377,7 @@ final class Session {
     guard targets.isFront(window) else { throw DriverError("target was not frontmost before the trial") }
     let app = AXUIElementCreateApplication(window.pid)
     AXUIElementSetMessagingTimeout(app, 0.3)
-    guard let field: AXUIElement = axAttribute(app, kAXFocusedUIElementAttribute) else {
+    guard let field = targets.desktop.focused(app) else {
       throw DriverError("target input focus unknown")
     }
     let sizeBefore = try targets.inputSize(window)
@@ -387,7 +393,7 @@ final class Session {
     vetoed = false
     activations = 0
     armed = path.pastes ? Armed(window: window, changeCount: changeBefore + 1, app: app, field: field, item: item.id) : nil
-    guard eventTap.map({ CGEvent.tapIsEnabled(tap: $0) }) == true else { throw DriverError("event guard stopped") }
+    guard eventTap.map(tapCalls.isOn) == true else { throw DriverError("event guard stopped") }
     let pointer = Input.pointer
     defer { if clickAim != nil { Input.movePointer(to: pointer) } }
 

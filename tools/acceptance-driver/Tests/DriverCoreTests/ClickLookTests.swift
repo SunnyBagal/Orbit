@@ -75,4 +75,22 @@ struct ClickLookTests {
     #expect(TestCopyFactsTests.mac().windowOwner(Self.point) == nil)
     #expect(TestCopy.flipped(CGPoint(x: 5, y: 90), primaryHeight: 900) == CGPoint(x: 5, y: 810))
   }
+
+  @Test("m12: the live look asks about the very point, measured from the whole first screen")
+  func livePoint() {
+    var asked: [CGPoint] = [], named: [CGWindowID] = []
+    var look = TestCopy.ScreenLook()
+    // Core Graphics says how high the screen is too, without AppKit. A Mac without a screen has no height in either.
+    let height = CGDisplayBounds(CGMainDisplayID()).height
+    #expect(look.primaryHeight() ?? 0 == height)
+    look.primaryHeight = { 900 }
+    look.frontWindow = { asked.append($0); return 31 }
+    look.info = { named.append($0); return [[kCGWindowOwnerPID as String: pid_t(77)]] }
+    #expect(TestCopy.windowOwner(at: Self.point, by: look) == 77)
+    #expect(asked == [CGPoint(x: 700, y: 810)] && named == [31])
+    look.info = { _ in [[:], [:]] }
+    #expect(TestCopy.windowOwner(at: Self.point, by: look) == nil)
+    look.primaryHeight = { nil }
+    #expect(TestCopy.windowOwner(at: Self.point, by: look) == nil && asked.count == 2)
+  }
 }

@@ -24,8 +24,12 @@ func axAttribute<T>(_ element: AXUIElement, _ attribute: String) -> T? {
 /// On-screen windows of `pid` (all layers), as the window server lists them.
 func onScreenWindows(_ pid: pid_t) -> [(number: CGWindowID, layer: Int, bounds: CGRect)] {
   let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
-  let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
-  return windows.compactMap { info in
+  return windows(of: pid, in: CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? [])
+}
+
+/// The windows of `pid` in the window server's list of everyone's, in its order. One that can't be read is left out.
+func windows(of pid: pid_t, in list: [[String: Any]]) -> [(number: CGWindowID, layer: Int, bounds: CGRect)] {
+  list.compactMap { info in
     guard info[kCGWindowOwnerPID as String] as? pid_t == pid,
           let number = info[kCGWindowNumber as String] as? CGWindowID,
           let layer = info[kCGWindowLayer as String] as? Int,
