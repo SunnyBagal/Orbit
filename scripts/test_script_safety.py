@@ -57,7 +57,7 @@ class ScriptSafetyTests(unittest.TestCase):
             ClipboardDoor CopyHalfWritten CopyJoin CopyNeverWritten CopyPause CopyQuit CopyRelaunch CopySwitch ContrastAudit DeleteLastHourMenu UnsavedCopy UnsavedSlot
             DeletePaths DeletedRow DirectPasteSettings DocumentIcon DropHoverIcon DropToNotch EarlyReturn EmptyStatesAndLeaks
             FeedRowActionLabels FirstMinutes FrostedSettingsHeaderPlate FrostedTheme HerdrAdapter HerdrClose HistoryOrdering HistoryUnavailable
-            Hover IdleMemoryPurge IgnoredAtStart Image LibraryActionPaths LibraryBackdrops LibraryDisplayOptions LibraryFocusRing
+            Hover IdleMemoryPurge IgnoredAtStart Image LibraryActionPaths LibraryBackdrops LibraryDisplayOptions LibraryFailedDelete LibraryFocusRing
             LibraryHoverIntent LibraryIconsSidebar LibraryKeyboard LibraryLeftover LibraryMotion LibraryPreviewPane
             LibraryScale LibrarySelection LibrarySettingsSections LibrarySidebarHover LibraryThemeContrast LibraryThemeLayout
             LibraryTimeColumn LibraryUndoDelete LibraryWindow LogoColours MemoryRetention MissingFile NotchHandoff NotchHoverSelection
