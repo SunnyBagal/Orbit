@@ -30,7 +30,7 @@ enum ClipboardDoor {
   }
 
   /// Looks at the clipboard now. `nil` while a copy on it is being saved.
-  /// With nothing new there, this is one `changeCount` check.
+  /// With nothing new there, this is one `changeCount` check, and once per copy a look at its types.
   static func pass(_ board: NSPasteboard) -> Pass? {
     guard let capture = watches[board.name]?.capture else { return Pass(board, board.changeCount) }
     return capture.look().map { Pass(board, $0) }
