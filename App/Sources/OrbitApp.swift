@@ -2147,7 +2147,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   }
 
   @objc private func showAbout() {
-    NSApp.orderFrontStandardAboutPanel(nil)
+    AboutPanel.show()
     NSApp.activate(ignoringOtherApps: true)
   }
 
