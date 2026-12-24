@@ -64,7 +64,7 @@ class ScriptSafetyTests(unittest.TestCase):
             NotchShell PanelBackground PanelMotion PasteDestination PasteQueue PasteQueueGate PasteQueueNext PasteQueueNotch PasteQueueRepeat PasteQueueTurns PauseEndsClosed Pins Preview PreviewPerf PreviewReuse PreviewSelection
             QuitClearScope QuitConfirmedDeletion QuitDropShutdown QuitFailureNotice QuitLateUserDeletion
             QuitOrderedDeletion QuitRepairedClearNotice SaveFailure SealedPoll Search Settings
-            SettingsSegmentedKeyboard SettingsToolbar ShelfKeys StudyLibrary T3CodeAdapter T3CodeLook T3CodeOpen T3CodePort T3CodeSetup T3CodeSilence WatchAppQuit WatchChannelLabel WatchSignal Workspace WorkspaceNavigation
+            SettingsSegmentedKeyboard SettingsToolbar ShelfGridPlace ShelfKeys StudyLibrary T3CodeAdapter T3CodeLook T3CodeOpen T3CodePort T3CodeSetup T3CodeSilence WatchAppQuit WatchChannelLabel WatchSignal Workspace WorkspaceNavigation
             TimerClock TimerClockLaunch
             WorkspaceRecord ZoomableImage ZoomableImageResolution
             ClaudeConnect ClaudeCost ClaudeFacts ClaudeRequests ClaudeVersions CodexLive CodexReading HerdrReply AgentOpenOrder AgentUnlock AgentUnlockCost
