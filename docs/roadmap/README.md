@@ -12,7 +12,7 @@
 
 After the first version: the 41 checks on the real app and the switch from Maccy come first.
 
-Recommendation: take no part of this earlier. Every part adds either background work or a page, and both would change what those checks measure. Idle CPU has little room: with 14 busy agents, two 600 s runs of a change that isn't merged yet measured 0.261 % and 0.227 % against a limit of 0.3 % (0.437 % before that change, in the same setting). PR 2 depends on that room, so measure again on `main` when the work starts.
+Recommendation: take no part of this earlier. Every part adds either background work or a page, and both would change what those checks measure. Idle CPU has little room: with 14 busy agents, two 600 s runs of a change that isn't merged yet measured 0.261 % and 0.227 % against a limit of 0.3 % (0.437 % and 0.344 % without it, in the same setting). PR 2 depends on that room, so measure again on `main` when the work starts.
 
 ## How this was written
 
