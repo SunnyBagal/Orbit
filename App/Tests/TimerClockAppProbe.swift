@@ -174,7 +174,12 @@ enum TimerClockAppProbe {
     let wide = Int(drawing.bounds.width) * 2, half = wide / 2
     let left = { (bytes: [UInt8]) in bytes.enumerated().filter { ($0.offset / 4) % wide < half }.map(\.element) }
     check(difference(left(before), left(moved)) <= 8, "the badges stay as they were when the clock moves")
-    check(left(moved).contains { $0 > 100 }, "the badges are painted")
+    /// Colour, not the opaque ground, between two places across the notch.
+    func inked(_ from: CGFloat, _ to: CGFloat) -> Bool {
+      moved.enumerated().contains { $0.offset % 4 < 3 && $0.element > 100 && (Int(from * 2)..<Int(to * 2)).contains(($0.offset / 4) % wide) }
+    }
+    check(inked(4, 36), "the request is painted beside the clock")
+    check(inked(45, 61), "the agent's logo is painted beside the clock")
   }
 
   /// A subview that shows must not end up in the picture below it.
