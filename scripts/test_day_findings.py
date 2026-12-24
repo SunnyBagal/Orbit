@@ -228,6 +228,11 @@ class VerdictTests(FindingCase):
             self.assertEqual(self.start("copy", "--again"), 0)
             self.assertEqual(self.row("B09")[3], verdict)
 
+    def test_the_last_of_several_rounds_is_the_one_that_is_judged(self):
+        for slowest in (640.0, 3000.0):
+            self.put("copy", {"missed": 0, "slowest_ms": slowest, "copies": 20})
+        self.assertEqual(self.row("B09")[3], "FAIL")
+
     def test_too_much_memory_with_many_clips_fails_b10_and_too_much_disk_fails_b13(self):
         for key, script, name in (("scale", "scale-footprint.sh", "B10 memory"), ("disk", "retention-check.sh", "B13")):
             report = self.mac.reports[script]
@@ -320,6 +325,19 @@ class LockTests(FindingCase):
         self.assertEqual(len(self.mac.locked_at), 4)
 
 
+class RealMacTests(unittest.TestCase):
+    def test_the_display_is_kept_awake_too_and_only_as_long_as_the_step_runs(self):
+        with patch.object(day_steps.subprocess, "Popen") as started:
+            day_steps.Mac().keep_awake()
+        self.assertEqual(started.call_args.args[0], ["/usr/bin/caffeinate", "-di", "-w", str(os.getpid())])
+
+    def test_an_app_whose_signature_is_not_valid_has_no_hash(self):
+        mac = day_steps.Mac()
+        for valid in (True, False):
+            with patch.object(mac, "output", lambda *command: (int("--verify" in command and not valid), f"CDHash={HASH}\n")):
+                self.assertEqual(day_steps.installed_hash(mac), HASH if valid else None)
+
+
 class FirstStepTests(day.MemoryTests):
     REWRITTEN = f" M {day_steps.PINS}"
 
@@ -391,6 +409,14 @@ class FirstStepTests(day.MemoryTests):
         self.mac.on_script = named
         self.assertEqual(self.start("memory"), 1)
         self.assertEqual([r["idle_mib"] for r in self.kept("memory")[0]], [21, 23, 24, 25])
+
+    def test_files_of_an_earlier_run_leave_no_trace_at_all(self):
+        self.gate_runs("mem-gate.sh", ["--owner-run", "--mode", "full", "--runs", "5"])
+        for path in (self.root / "bench/results/raw").iterdir():
+            os.utime(path, (1, 1))
+        self.mac.installed, self.runs = False, 2
+        self.assertEqual(self.start("memory"), 1)
+        self.assertEqual([len(part) for part in self.kept("memory")], [2, 0])
 
     def test_shorter_waits_from_the_shell_never_reach_the_gate(self):
         script = self.home / "gate.sh"
