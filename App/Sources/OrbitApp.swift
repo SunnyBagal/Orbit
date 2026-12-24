@@ -562,7 +562,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
     capture.onSaved = { [weak self] in self?.saveSucceeded() }
     capture.onSaveFailed = { [weak self] failure in self?.indicator.problem = .notSaved(.copy, failure) }
-    capture.onTick = { OrbitWorkspace.shared.pollDiscovery(idle: $0) }
+    capture.onTick = { [weak self] in
+      OrbitWorkspace.shared.pollDiscovery(idle: $0)
+      self?.workspaceNotch.rest.poll()
+    }
     capture.onResume = { [weak self] in
       OrbitWorkspace.shared.resumeDiscovery()
       self?.recheckBadges() // A timer's clock stopped with the screen.
@@ -948,6 +951,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
     workspaceNotch.rest.regionChanged = { [weak self] in self?.fitActivityTriggers() }
     workspaceNotch.rest.asleep = { [weak self] in self?.capture?.isPaused == true }
+    workspaceNotch.rest.polled = { [weak self] in self?.capture?.isPolling == true }
     shell.onClosed = { [weak self] in self?.recheckBadges() }
     // Something that covers the notch or holds back the finished card opened, closed or was covered.
     for name in [NSWindow.willCloseNotification, NSWindow.didChangeOcclusionStateNotification] {
