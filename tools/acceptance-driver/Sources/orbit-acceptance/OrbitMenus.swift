@@ -61,7 +61,9 @@ enum OrbitMenus {
     let app = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(app, 0.5)
     guard let extras: AXUIElement = axAttribute(app, "AXExtrasMenuBar") else { return nil }
-    return children(extras).first { role($0) == kAXMenuBarItemRole as String }
+    let item = children(extras).first { role($0) == kAXMenuBarItemRole as String }
+    if let item { AXUIElementSetMessagingTimeout(item, 0.5) }  // a press is answered only when the menu closes
+    return item
   }
 
   /// The status item's open menu, if any.

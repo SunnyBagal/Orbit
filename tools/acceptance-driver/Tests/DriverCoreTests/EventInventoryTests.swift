@@ -44,7 +44,7 @@ struct EventInventoryTests {
       "try Input.systemShortcut(forward ? kVK_RightArrow : kVK_LeftArrow, flags: [.maskControl, .maskSecondaryFn, .maskNumericPad])",
     ],
     "Slice3Driver.swift": [
-      "try Input.aim(at: frame.center)", "try Input.click(at: frame.center, movement: .zero, flags: [])",
+      "try outbox.openMenu(of: item)",
       "OrbitMenus.cancel(menu)", "try? Input.key(kVK_Escape, to: orbit.processIdentifier)", "Input.movePointer(to: frame.center)",
       "defer { Input.movePointer(to: pointer) }", "defer { Input.movePointer(to: pointer) }",
       "defer { Input.movePointer(to: pointer) }", "let pressed = OrbitMenus.press(target.element)",
@@ -68,7 +68,7 @@ struct EventInventoryTests {
   private static let sends = [
     "Input.key(", "Input.hotkey(", "Input.type(", "Input.typeQuery(", "Input.typeThroughSession(", "Input.click(",
     "Input.rightClick(", "Input.aim(", "Input.movePointer(", "Input.sweepPointer(", "OrbitMenus.press(", "OrbitMenus.cancel(",
-    "OrbitMenus.close(", "OrbitMenus.selectTab(", "Input.systemShortcut(", "outbox?.set(", "outbox?.setFullScreen(", "outbox.write(", "outbox.reopen(",
+    "OrbitMenus.close(", "OrbitMenus.selectTab(", "Input.systemShortcut(", "outbox?.set(", "outbox?.setFullScreen(", "outbox.write(", "outbox.reopen(", "outbox.openMenu(",
   ]
 
   private static func lines(_ text: String) -> [String] {

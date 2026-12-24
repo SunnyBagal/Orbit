@@ -26,6 +26,17 @@ struct OwnTargetTests {
     #expect(bench.wire.sent.isEmpty)
   }
 
+  @Test("The status menu opens by a press on the copy's own item, never by a click, and also when the app doesn't answer in time")
+  func statusMenu() throws {
+    let bench = try Bench()
+    #expect(throws: HarnessError.self) { try bench.outbox.openMenu(of: AXUIElementCreateApplication(Self.other)) }
+    bench.blocked { why in #expect(throws: HarnessError.self, "\(why)") { try bench.outbox.openMenu(of: OutboxTests.element) } }
+    #expect(bench.wire.sent.isEmpty)
+    bench.wire.answers = false
+    try bench.outbox.openMenu(of: OutboxTests.element)
+    #expect(bench.wire.sent == [.action(kAXPressAction)])
+  }
+
   @Test("Full screen is for TextEdit's window only, and also needs the proof")
   func fullScreen() throws {
     let bench = try Bench(), textEdit = AXUIElementCreateApplication(77), other = AXUIElementCreateApplication(Self.other)
