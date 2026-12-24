@@ -48,6 +48,8 @@ final class CaptureService {
   private var workspaceObservers: [NSObjectProtocol] = []
   private var distributedObservers: [NSObjectProtocol] = []
   private var lastChangeCount: Int
+  /// The app in front since the last look or change of apps.
+  private var front: String?
   /// Orbit's own last write. Nothing on the clipboard is lost by writing over it.
   private var ownChangeCount: Int?
   /// Copies taken since nothing was in flight, without those that aren't to be saved.
@@ -137,6 +139,7 @@ final class CaptureService {
     guard !scheduler.isStarted else { return }
     installObservers()
     ClipboardDoor.watch(pasteboard, with: self)
+    front = Self.frontmostApp
     apply(scheduler.start())
     coordinator.scheduleLaunchRetention()
     if captureCurrentOnStart {
@@ -219,6 +222,13 @@ final class CaptureService {
       }
     }
 
+    workspaceObservers.append(workspace.addObserver(
+      forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+    ) { [weak self] note in
+      let app = (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.bundleIdentifier
+      MainActor.assumeIsolated { self?.appChanged(to: app) }
+    })
+
     let distributed = DistributedNotificationCenter.default()
     let lockEvents: [(Notification.Name, Bool)] = [
       (Notification.Name("com.apple.screenIsLocked"), true),
@@ -237,6 +247,16 @@ final class CaptureService {
       }
     }
   }
+
+  /// What is new on the clipboard now was copied in the app before this one. If Orbit was too busy to
+  /// look for longer than a poll takes, it can be from either.
+  private func appChanged(to app: String?) {
+    let wasBusy = timer.map { $0.fireDate.timeIntervalSinceNow < -$0.tolerance } ?? false
+    poll(copiedIn: wasBusy ? [front, app] : [front])
+    front = app
+  }
+
+  private static var frontmostApp: String? { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
 
   private func clearPauseReasons(_ reasons: [PollScheduler.PauseReasons]) {
     var pollNow = false
@@ -363,11 +383,13 @@ final class CaptureService {
     initialTracker.arm(changeCount: count)
     let polled = PolledCapture(
       changeCount: count,
-      context: CaptureContext(frontmostAppBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, now: Date()))
+      context: CaptureContext(frontmostAppBundleID: Self.frontmostApp, now: Date()))
     submit(polled)
   }
 
-  private func poll() {
+  /// `apps`: where a new copy can have been made. Without it, the app in front, and the one before it
+  /// if its notification isn't here yet.
+  private func poll(copiedIn apps: [String?]? = nil) {
     guard scheduler.isStarted else { return }
     let count = pasteboard.changeCount
     guard count != lastChangeCount else { return }
@@ -375,12 +397,16 @@ final class CaptureService {
     if captureCurrentOnStart {
       persistHandledChangeCount(count)
     }
-    // The frontmost app is only true for this changeCount. Text is read at the poll (on `sealQueue`);
+    // One ignored app among them is enough to skip the copy.
+    let settings = store.settings, now = Self.frontmostApp, apps = apps ?? [now, front]
+    front = now
+    let app = apps.first { !settings.permitsCapture(from: $0) } ?? apps[0]
+    // The app is only true for this changeCount. Text is read at the poll (on `sealQueue`);
     // an image, or a copy too large to hold, is read later on the queue. If the pasteboard changed
     // by then, ClipStore drops it and the next poll captures the newer copy with its own frontmost app.
     let polled = PolledCapture(
       changeCount: count,
-      context: CaptureContext(frontmostAppBundleID: NSWorkspace.shared.frontmostApplication?.bundleIdentifier, now: Date()))
+      context: CaptureContext(frontmostAppBundleID: app, now: Date()))
     submit(polled)
   }
 }
