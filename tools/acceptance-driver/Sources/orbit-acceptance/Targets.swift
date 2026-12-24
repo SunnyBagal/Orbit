@@ -88,6 +88,8 @@ struct Desktop {
     var pid: pid_t = 0
     return AXUIElementGetPid(focused, &pid) == .success ? pid : nil
   }
+  /// Gives the other apps time.
+  var pause: (TimeInterval) -> Void = { runLoopPause($0) }
   var run: (ScratchScript, Target) throws -> NSAppleEventDescriptor = { try Outbox.run($0, in: $1) }
 }
 
@@ -125,13 +127,13 @@ final class Targets {
   func window(_ target: Target) throws -> ScratchWindow {
     if let existing = windows[target] {
       _ = try desktop.run(.activate, target)
-      runLoopPause(0.4)
+      desktop.pause(0.4)
       guard try owns(existing) else { throw DriverError("\(target.rawValue) scratch window changed") }
       return existing
     }
     if NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleID).isEmpty {
       _ = try desktop.run(.launch, target)
-      runLoopPause(1.0)
+      desktop.pause(1.0)
     }
     let existing = try windowIDs(target)
     guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleID).first else {
@@ -177,7 +179,7 @@ final class Targets {
     // Hold the reference before further checks, so cleanup can still close it.
     windows[target] = ScratchWindow(target: target, pid: pid, id: id, quartzID: 0, identity: identity)
     _ = try desktop.run(.activate, target)
-    runLoopPause(0.8)
+    desktop.pause(0.8)
     guard try owns(windows[target]!) else {
       throw DriverError("\(target.rawValue) did not open the expected scratch document")
     }
@@ -198,7 +200,7 @@ final class Targets {
     let file = scratch.appendingPathComponent("TextEdit scratch 2.rtf")
     try "{\\rtf1\\ansi }".write(to: file, atomically: true, encoding: .utf8)
     _ = try desktop.run(.open(file: file.path), .textEdit)
-    runLoopPause(0.8)
+    desktop.pause(0.8)
     let id = try newWindowID(.textEdit, excluding: listed)
     // Held before it is checked, so cleanup can close it.
     onNextSpace = ScratchWindow(target: .textEdit, pid: first.pid, id: id, quartzID: 0, identity: file.path)
@@ -207,7 +209,7 @@ final class Targets {
     let window = ScratchWindow(target: .textEdit, pid: first.pid, id: id, quartzID: new[0].number, identity: file.path)
     onNextSpace = window
     _ = try desktop.run(.activate, .textEdit)
-    runLoopPause(0.4)
+    desktop.pause(0.4)
     guard try owns(window), isFront(window), !desktop.windows(first.pid).contains(where: { $0.number == first.quartzID }) else {
       throw DriverError("the scratch window on the second Space did not come to the front")
     }
@@ -268,7 +270,7 @@ final class Targets {
     guard let window = windows[target] else { return }
     if target == .terminal {
       try Data().write(to: scratch.appendingPathComponent("stop"))
-      runLoopPause(0.3)
+      desktop.pause(0.3)
     }
     try shut(window)
     windows[target] = nil
