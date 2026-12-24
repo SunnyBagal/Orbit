@@ -257,16 +257,16 @@ enum IgnoredAtStartAppProbe {
       e.makeDrops = { store in DropToNotchController(store: store, dragChangeCount: { 0 }, dragAdvertisedTypes: { [] }, screenForPoint: { _ in nil }, isMouseButtonDown: { false }, frontmostAppBundleID: { nil }) }
       e.startDrops = { _ in }; e.registerHotkey = { _ in }; e.requestAccessibility = {}; e.dismissAccessibilityWelcome = {}
       e.runClearAlert = { _ in .alertSecondButtonReturn }
-      e.explainUnavailable = { _ in
-        guard tries == 1 else { return false }
-        Front.bundle = secret
-        board.clearContents(); board.setString("synthetic password", forType: .string)
-        Front.bundle = editor
-        return true
-      }
+      e.explainUnavailable = { _ in false }
       let app = OrbitApp(environment: e, performPaste: { _, _, _, _ in })
       app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
-      guard let store, let capture else { throw Failure(what: "launch") }
+      let item = app.statusMenu.indexOfItem(withTitle: "Try Again")
+      guard store == nil, item >= 0 else { throw Failure(what: "history off") }
+      Front.bundle = secret
+      board.clearContents(); board.setString("synthetic password", forType: .string)
+      Front.bundle = editor
+      app.statusMenu.performActionForItem(at: item)
+      guard let store, let capture else { throw Failure(what: "history back on") }
       await capture.drain()
       let clips = try store.page(.text, limit: 9).items
       if ignores {
