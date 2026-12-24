@@ -129,6 +129,8 @@ struct BlobStore: Sendable {
   /// Fast POSIX total byte count of published payload and thumbnail files without allocating
   /// Foundation `URL` or attribute dictionaries per file. Matches `usage(...).bytes`.
   func totalBytes() -> Int { total.value(scan: scanTotalBytes) }
+  /// Makes the next `totalBytes` list the folders again.
+  func forgetTotalBytes() { total.forget() }
 
   private func scanTotalBytes() -> Int {
     var total = 0

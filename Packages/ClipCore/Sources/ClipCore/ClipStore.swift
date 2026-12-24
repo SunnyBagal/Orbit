@@ -2078,6 +2078,8 @@ public final class ClipStore: @unchecked Sendable {
     if bytes > diskBudget {
       // Free stale WAL frames and unused pages before spending any more history.
       guard reclaimStorageAfterEviction() else { return evicted }
+      // Something else may have removed files. History is only spent on what is really there.
+      blobs.forgetTotalBytes()
       bytes = try libraryStorageBytes()
       while bytes > diskBudget {
         // A single large blob can meet the budget. Stop as soon as enough was freed.
