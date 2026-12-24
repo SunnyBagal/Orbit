@@ -24,6 +24,7 @@ public final class ClipStore: @unchecked Sendable {
   public let directory: URL
   internal let db: DatabaseQueue
   internal let blobs: BlobStore
+  internal let tally = LibraryTally()
   private let thumbnailQueue = DispatchQueue(label: "com.sunnybagal.orbit.thumbnails", qos: .utility)
   private let thumbnailGenerator: @Sendable (URL) -> Data?
   private let lock = NSLock()
@@ -146,6 +147,7 @@ public final class ClipStore: @unchecked Sendable {
     blobs = try BlobStore(directory: directory)
     let dbURL = Self.databaseURL(in: directory)
     db = try Schema.makeQueue(at: dbURL, blobs: blobs)
+    db.add(transactionObserver: tally, extent: .databaseLifetime)
     try recoverStagedDeletesOnLaunch()
     _ = try sweepOrphans()
   }

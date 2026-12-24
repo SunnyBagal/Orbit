@@ -1,0 +1,160 @@
+import Foundation
+import GRDB
+
+/// What the Library sidebar counts: clips per category, clips per app and total copies.
+///
+/// Counting reads and classifies every title, so it is done once. After that only the clips that
+/// changed are read again: SQLite names their rows, and nine bytes per clip remember what each one
+/// was counted as. No titles are kept. Use it only inside `db.read` or `db.write`: the store's one
+/// connection runs those one at a time, and SQLite reports changes on the same queue.
+final class LibraryTally: TransactionObserver, @unchecked Sendable {
+  struct Counts {
+    var categories: [LibraryCategory: Int] = [:]
+    var apps: [String: Int] = [:]
+    var copies = 0
+  }
+
+  private struct Clip {
+    let category: LibraryCategory
+    let app: String
+    let copies: Int
+  }
+
+  /// More changed rows than this and counting everything again is the better deal.
+  private static let maximumChanges = 5_000
+  private static let categories = LibraryCategory.allCases
+  private static let columns = """
+    rowid, panel, title, sourceApp, numberOfCopies,
+    panel = 'text' AND EXISTS(SELECT 1 FROM representation r WHERE r.itemId = item.id AND r.type = ?)
+    """
+
+  /// By row ID: the category's position plus one (0: no such row), the app's position, the copies.
+  private var categoryOf: [UInt8] = []
+  private var appOf: [UInt32] = []
+  private var copiesOf: [Int32] = []
+  private var appNames: [String] = []
+  private var appPosition: [String: UInt32] = [:]
+  private var categoryCounts = [Int](repeating: 0, count: LibraryTally.categories.count)
+  private var appCounts: [Int] = []
+  private var copies = 0
+  private var changed: Set<Int64> = []
+  /// SQLite's `data_version` at the last count: it moves when another connection writes.
+  private var dataVersion: Int?
+
+  // MARK: Counting
+
+  /// The counts if a full count was made before and still holds, with the changes since read in.
+  func current(_ db: Database, excluding ids: [String]) throws -> Counts? {
+    guard let dataVersion else { return nil }
+    guard changed.count <= Self.maximumChanges, try Self.dataVersion(db) == dataVersion else {
+      reset()
+      return nil
+    }
+    if !changed.isEmpty {
+      let find = try db.cachedStatement(sql: "SELECT \(Self.columns) FROM item WHERE rowid = ?")
+      for row in changed {
+        remove(row)
+        if let found = try Row.fetchOne(find, arguments: [PasteboardTypes.fileURL, row]) { add(row, Self.clip(found)) }
+      }
+      changed.removeAll()
+    }
+    return try counts(db, excluding: ids)
+  }
+
+  /// `current`, or a full count when there is none.
+  func count(_ db: Database, excluding ids: [String]) throws -> Counts {
+    if let known = try current(db, excluding: ids) { return known }
+    reset()
+    do {
+      let rows = try Row.fetchCursor(db, sql: "SELECT \(Self.columns) FROM item", arguments: [PasteboardTypes.fileURL])
+      while let row = try rows.next() { add(row[0], Self.clip(row)) }
+      dataVersion = try Self.dataVersion(db)
+    } catch {
+      reset()
+      throw error
+    }
+    return try counts(db, excluding: ids)
+  }
+
+  private func counts(_ db: Database, excluding ids: [String]) throws -> Counts {
+    var result = Counts(copies: copies)
+    for (category, count) in zip(Self.categories, categoryCounts) where count > 0 { result.categories[category] = count }
+    for (name, count) in zip(appNames, appCounts) where count > 0 && !name.isEmpty { result.apps[name] = count }
+    guard !ids.isEmpty else { return result }
+    func less<Key>(_ counts: inout [Key: Int], _ key: Key) {
+      guard let count = counts[key] else { return }
+      counts[key] = count > 1 ? count - 1 : nil
+    }
+    let find = try db.cachedStatement(sql: "SELECT rowid FROM item WHERE id = ?")
+    for id in Set(ids) {
+      guard let row = try Int.fetchOne(find, arguments: [id]), categoryOf.indices.contains(row), categoryOf[row] > 0 else { continue }
+      less(&result.categories, Self.categories[Int(categoryOf[row]) - 1])
+      less(&result.apps, appNames[Int(appOf[row])])
+      result.copies -= Int(copiesOf[row])
+    }
+    return result
+  }
+
+  private static func clip(_ row: Row) -> Clip {
+    let panel: String = row[1], isFile: Bool = row[5]
+    let category: LibraryCategory = panel == Panel.images.rawValue ? .images
+      : isFile ? .files : LibraryCategory.classifyTextTitle(row[2])
+    return Clip(category: category, app: row[3] ?? "", copies: row[4])
+  }
+
+  private static func dataVersion(_ db: Database) throws -> Int {
+    try Int.fetchOne(db, sql: "PRAGMA data_version") ?? 0
+  }
+
+  private func add(_ rowID: Int64, _ clip: Clip) {
+    let row = Int(rowID)
+    if row >= categoryOf.count {
+      let more = row + 1 - categoryOf.count
+      categoryOf.append(contentsOf: repeatElement(0, count: more))
+      appOf.append(contentsOf: repeatElement(0, count: more))
+      copiesOf.append(contentsOf: repeatElement(0, count: more))
+    }
+    let app = appPosition[clip.app] ?? {
+      let next = UInt32(appNames.count)
+      appPosition[clip.app] = next
+      appNames.append(clip.app)
+      appCounts.append(0)
+      return next
+    }()
+    let category = Self.categories.firstIndex(of: clip.category)!
+    categoryOf[row] = UInt8(category + 1)
+    appOf[row] = app
+    copiesOf[row] = Int32(clamping: clip.copies)
+    categoryCounts[category] += 1
+    appCounts[Int(app)] += 1
+    copies += Int(copiesOf[row])
+  }
+
+  private func remove(_ rowID: Int64) {
+    let row = Int(rowID)
+    guard categoryOf.indices.contains(row), categoryOf[row] > 0 else { return }
+    categoryCounts[Int(categoryOf[row]) - 1] -= 1
+    appCounts[Int(appOf[row])] -= 1
+    copies -= Int(copiesOf[row])
+    categoryOf[row] = 0
+  }
+
+  private func reset() {
+    categoryOf = []; appOf = []; copiesOf = []
+    appNames = []; appPosition = [:]; appCounts = []
+    categoryCounts = [Int](repeating: 0, count: Self.categories.count)
+    copies = 0
+    changed = []
+    dataVersion = nil
+  }
+
+  // MARK: Changes
+
+  func observes(eventsOfKind kind: DatabaseEventKind) -> Bool { kind.tableName == "item" }
+  /// A change that is rolled back is only read again for nothing.
+  func databaseDidChange(with event: DatabaseEvent) {
+    if dataVersion != nil, changed.count <= Self.maximumChanges { changed.insert(event.rowID) }
+  }
+  func databaseDidCommit(_ db: Database) {}
+  func databaseDidRollback(_ db: Database) {}
+}
