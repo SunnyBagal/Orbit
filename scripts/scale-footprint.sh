@@ -10,4 +10,5 @@
 
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+python3 -IB "$HERE/day_guard.py" none "$@"
 exec python3 -B "$HERE/scale_footprint.py" "$@"

@@ -11,4 +11,5 @@
 
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+python3 -IB "$HERE/day_guard.py" one "$@"
 exec python3 -B "$HERE/cpu_wakeups.py" "$@"
