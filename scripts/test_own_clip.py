@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -65,6 +66,36 @@ class OwnClipTests(unittest.TestCase):
             self.assertIsNone(own_clip.noted(first))
             with self.assertRaises(ValueError):
                 own_clip.note(lambda *_, **__: subprocess.CompletedProcess([], 0, "1 a /sbin/launchd\n", ""))
+
+    def test_a_clipboard_that_never_answers_is_an_error_after_a_moment(self):
+        with patch.object(own_clip, "CLIPBOARD", "function run() { delay(30); }"), patch.object(own_clip, "PATIENCE", 0.5):
+            for ask in (own_clip.look, lambda: own_clip.empty(7)):
+                started = time.monotonic()
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    ask()
+                self.assertLess(time.monotonic() - started, 10)
+        self.assertLessEqual(own_clip.PATIENCE, 20)
+
+    def test_a_program_list_that_could_not_be_read_whole_names_no_note(self):
+        text = "  626 Wed Dec 23 23:17:02 2026 /usr/libexec/pboard\n"
+        with self.assertRaises(ValueError):
+            own_clip.note(lambda *_, **__: subprocess.CompletedProcess([], 1, text, ""))
+
+    def test_the_note_keeps_its_name_in_another_time_zone(self):
+        names = set()
+        for zone in ("Asia/Kolkata", "America/New_York", "Europe/Berlin"):
+            with patch.dict(os.environ, TZ=zone):
+                names.add(own_clip.note().name)
+        self.assertEqual(len(names), 1)
+
+    def test_a_second_user_who_logs_in_changes_nothing(self):
+        def one_more(command, **options):
+            """The real list, and the clipboard server of somebody else, unless only one user's programs were asked for."""
+            listed = subprocess.run(command, **options)
+            if str(os.getuid()) not in command:
+                listed.stdout += " 9001 Thu Dec 24 12:00:00 2026 /usr/libexec/pboard\n"
+            return listed
+        self.assertEqual(own_clip.note(one_more), own_clip.note())
 
     def test_both_copying_programs_note_every_change_before_they_write(self):
         for name, changes in (("copy-latency", 2), ("burst-footprint", 1)):
