@@ -175,11 +175,17 @@ struct HistoryWriters {
        onRefresh: @escaping @Sendable (ClearCommand) -> Void,
        onError: @escaping @Sendable (ClearCommand, String) -> Void,
        onFailureCategory: @escaping @Sendable (StorageFailure) -> Void = { _ in }) {
-    capture = environment.makeCapture(store, !isBench)
+    let capture = environment.makeCapture(store, !isBench)
+    self.capture = capture
     drops = isBench ? nil : environment.makeDrops(store)
     drops?.workQueue = capture.workQueue
     clears = ClearHistoryDispatcher(
-      store: store, workQueue: capture.workQueue, confirm: confirm, onRefresh: onRefresh, onError: onError,
+      store: store, workQueue: capture.workQueue, confirm: confirm,
+      onRefresh: { command in
+        MainActor.assumeIsolated { capture.passOver() }
+        onRefresh(command)
+      },
+      onError: onError,
       onFailureCategory: onFailureCategory,
       now: environment.now)
   }
@@ -833,6 +839,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       drain: {
         await drops?.drainForQuit()
         await capture?.drain()
+        capture?.passOver()
       },
       clear: { try store?.clearAllForQuit() },
       onClearFailure: { [weak self] error in
@@ -863,6 +870,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     perfSignposts.endSearch(.cancelled)
     guard normalQuit.needsFallbackClear(
       isBench: benchStore != nil, clearOnQuit: settings.values.clearOnQuit) else { return }
+    capture?.passOver()
     do {
       try store?.clearAll()
     } catch {
