@@ -343,7 +343,7 @@ final class PreviewPopover {
       kCGImageSourceShouldCacheImmediately: true,
       kCGImageSourceThumbnailMaxPixelSize: max(1, Int(maxSize)),
     ] as CFDictionary
-    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+    guard PictureLimit.allows(source), let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
     return (image: image, original: original)
   }
 }

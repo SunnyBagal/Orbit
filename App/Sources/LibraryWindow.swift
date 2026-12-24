@@ -2262,7 +2262,7 @@ final class LibraryViewModel {
         autoreleasepool {
           guard let input = try? store.exportableImage(for: item.id),
                 let source = CGImageSourceCreateWithData(input.data as CFData, nil),
-                CGImageSourceGetCount(source) == 1 else { return false }
+                CGImageSourceGetCount(source) == 1, PictureLimit.allows(source) else { return false }
           let bytes = NSMutableData()
           guard let writer = CGImageDestinationCreateWithData(bytes, type.identifier as CFString, 1, nil) else { return false }
           CGImageDestinationAddImageFromSource(writer, source, 0, nil)
@@ -2544,7 +2544,8 @@ final class LibraryViewModel {
   }
 
   private nonisolated static func downsampleImage(_ source: CGImageSource, maxPixelSize: Int) -> CGImage? {
-    autoreleasepool {
+    guard PictureLimit.allows(source) else { return nil }
+    return autoreleasepool {
       let options = [
         kCGImageSourceCreateThumbnailFromImageAlways: true,
         kCGImageSourceCreateThumbnailWithTransform: true,
