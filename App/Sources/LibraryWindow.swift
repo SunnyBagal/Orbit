@@ -2923,86 +2923,24 @@ private final class CGImageLayerView: NSView {
   }
 }
 
-/// Pure vector Saturn-rings brand mark (`MenuBarIcon` template asset when bundled, or `CAShapeLayer` fallback).
+/// The logo without colour, for empty pages.
 private final class OrbitBrandMarkView: NSView {
   private let imageView = NSImageView()
-  private let backRing = CAShapeLayer()
-  private let cutout = CAShapeLayer()
-  private let planet = CAShapeLayer()
-  private let frontRing = CAShapeLayer()
-  private let moon = CAShapeLayer()
-  private let useBundledAsset: Bool
 
   override init(frame frameRect: NSRect) {
-    let bundled = NSImage(named: NSImage.Name("MenuBarIcon"))
-    self.useBundledAsset = bundled != nil
     super.init(frame: frameRect)
     setAccessibilityElement(false)
-    wantsLayer = true
-    layerContentsRedrawPolicy = .never
-
-    if let bundled {
-      bundled.isTemplate = true
-      imageView.image = bundled
-      imageView.contentTintColor = LibraryPalette.primaryText
-      imageView.imageScaling = .scaleProportionallyDown
-      imageView.setAccessibilityElement(false)
-      addSubview(imageView)
-    } else {
-      for sub in [backRing, cutout, planet, frontRing, moon] {
-        layer?.addSublayer(sub)
-      }
-    }
+    imageView.contentTintColor = LibraryPalette.primaryText
+    imageView.setAccessibilityElement(false)
+    addSubview(imageView)
   }
 
   required init?(coder: NSCoder) { nil }
 
   override func layout() {
     super.layout()
-    if useBundledAsset {
-      imageView.frame = bounds
-      return
-    }
-    let w = bounds.width
-    let h = bounds.height
-    guard w > 0, h > 0 else { return }
-    let cx = w * 0.5
-    let cy = h * 0.5
-    let s = min(w / 1.55, h)
-
-    var tilt = CGAffineTransform(translationX: cx, y: cy)
-      .rotated(by: -22 * .pi / 180)
-      .translatedBy(x: -cx, y: -cy)
-
-    let ringRect = CGRect(x: cx - s * 0.74, y: cy - s * 0.25, width: s * 1.48, height: s * 0.50)
-    let fullRing = CGPath(ellipseIn: ringRect, transform: &tilt)
-
-    backRing.path = fullRing
-    backRing.fillColor = nil
-    backRing.strokeColor = LibraryPalette.accent.withAlphaComponent(0.75).cgColor
-    backRing.lineWidth = max(1.3, s * 0.085)
-
-    let cutR = s * 0.36
-    cutout.path = CGPath(ellipseIn: CGRect(x: cx - cutR, y: cy - cutR, width: cutR * 2, height: cutR * 2), transform: nil)
-    cutout.fillColor = LibraryPalette.sidebar.cgColor
-
-    let planetR = s * 0.28
-    planet.path = CGPath(ellipseIn: CGRect(x: cx - planetR, y: cy - planetR, width: planetR * 2, height: planetR * 2), transform: nil)
-    planet.fillColor = NSColor.white.withAlphaComponent(0.95).cgColor
-
-    frontRing.path = fullRing
-    frontRing.strokeStart = 0.04
-    frontRing.strokeEnd = 0.48
-    frontRing.fillColor = nil
-    frontRing.strokeColor = LibraryPalette.accent.cgColor
-    frontRing.lineWidth = max(1.5, s * 0.10)
-    frontRing.lineCap = .round
-
-    let moonR = max(1.5, s * 0.085)
-    let mx = cx + s * 0.54
-    let my = cy + s * 0.26
-    moon.path = CGPath(ellipseIn: CGRect(x: mx - moonR, y: my - moonR, width: moonR * 2, height: moonR * 2), transform: nil)
-    moon.fillColor = LibraryPalette.primaryText.cgColor
+    imageView.frame = bounds
+    if imageView.image?.size != bounds.size, !bounds.isEmpty { imageView.image = BrandIcons.mark(bounds.size) }
   }
 }
 
