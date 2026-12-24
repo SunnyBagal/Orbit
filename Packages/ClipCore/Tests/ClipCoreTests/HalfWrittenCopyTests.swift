@@ -66,6 +66,27 @@ struct HalfWrittenCopyTests {
     #expect(now[0].lastCopiedAt == Date(timeIntervalSince1970: 1_800_000_002))
   }
 
+  @Test("A paste of the half goes to the clip it joined")
+  func pasteOfHalf() throws {
+    let old = try copy(1, [Self.rtf]), half = try copy(2)
+    #expect(store.current(half) == half)
+    try #expect(copy(2, [Self.rtf], completing: half) == old)
+    #expect(store.current(half) == old && store.current(old) == old)
+    #expect(try store.writePlan(for: half, mode: .normal).itemID == old)
+    try store.delete(old)
+    #expect(throws: ClipCoreError.self) { try store.writePlan(for: half, mode: .normal) }
+  }
+
+  @Test("Known limit: a first half takes an older clip's formats that are private to an app")
+  func privateFormats() throws {
+    let old = try copy(1, [Self.unknown]), before = try store.summary(old), half = try copy(2)
+    #expect(half == old)
+    _ = try copy(2, [Self.rtf], completing: half)
+    let now = try store.summary(old)
+    #expect(now.numberOfCopies == before.numberOfCopies && now.lastCopiedAt == before.lastCopiedAt)
+    withKnownIssue("They would have to be kept in memory until the last look") { #expect(now == before) }
+  }
+
   @Test("Three looks at one copy change the older clips no more than two")
   func threeLooks() throws {
     let plain = try copy(1), rich = try copy(2, [Self.rtf]), before = try [store.summary(plain), store.summary(rich)]

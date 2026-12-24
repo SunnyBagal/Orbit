@@ -33,6 +33,8 @@ public final class ClipStore: @unchecked Sendable {
   private var lastOwnWrite: (itemID: ItemID, changeCount: Int)?
   /// The last copy that merged into an older clip, and what it changed there: see `takeBack`.
   private var lastMerge: (clip: String, at: Double, previousTime: Double, previousApp: String?)?
+  /// The last half of a copy that joined an older clip, and that clip: see `current`.
+  private var lastJoin: (half: ItemID, clip: ItemID)?
   private var _lastDropped: [DroppedRepresentation] = []
   private var erasureCheckpointPending = false
   private var rebuildStepsSinceMaintenance = 0
@@ -457,6 +459,7 @@ public final class ClipStore: @unchecked Sendable {
       throw error
     }
     guard let outcome else { return nil }
+    if let completing, case .merged(let clip) = outcome, clip != completing { lock.withLock { lastJoin = (completing, clip) } }
     removeUnreferenced(replaced)
     if let image, let hash = prepared.first(where: { $0.type == image.type })?.blob?.hash {
       enqueueThumbnail(hash)
@@ -465,8 +468,15 @@ public final class ClipStore: @unchecked Sendable {
     return outcome
   }
 
+  /// The clip that `id` is now. A half that has just joined an older clip can still be on show, or on its
+  /// way to an app, under its own ID.
+  public func current(_ id: ItemID) -> ItemID {
+    lock.withLock { lastJoin?.half == id ? lastJoin?.clip : nil } ?? id
+  }
+
   /// `clip` got a copy that turned out to be the first half of another one. It gives that copy back,
-  /// and its time and app too, unless it was copied again since.
+  /// and its time and app too, unless it was copied again since. Not what the merge replaced: formats
+  /// private to an app (up to 4 MB) are lost to it, as when a clip is copied again without them.
   private func takeBack(_ db: GRDB.Database, _ clip: String, at time: Double) throws {
     try db.execute(sql: "UPDATE item SET numberOfCopies = numberOfCopies - 1 WHERE id = ?", arguments: [clip])
     guard let merge = lock.withLock({ lastMerge }), merge.clip == clip, merge.at == time else { return }
@@ -2274,6 +2284,7 @@ public final class ClipStore: @unchecked Sendable {
   /// `remember: false` reads a plan ahead of time: the pasteboard still holds an earlier item, so
   /// capture must not take the marker there for this one. `recordOwnWrite` names it once written.
   public func writePlan(for id: ItemID, mode: WriteMode, remember: Bool = true) throws -> WritePlan {
+    let id = current(id)
     if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
     let (sourceApp, reps): (String?, [StoredRepresentation]) = try db.read { db in
       guard let row = try Row.fetchOne(db, sql: "SELECT sourceApp FROM item WHERE id = ?", arguments: [id.rawValue])
