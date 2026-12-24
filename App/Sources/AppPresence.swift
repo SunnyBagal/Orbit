@@ -307,7 +307,7 @@ final class OrbitMainMenu: NSObject, NSMenuItemValidation {
   }
 
   @objc func about(_ sender: Any?) {
-    NSApp.orderFrontStandardAboutPanel(nil)
+    AboutPanel.show()
   }
 
   @objc func settings(_ sender: Any?) { openSettings() }
