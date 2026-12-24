@@ -77,16 +77,32 @@ struct OrbitLogo: @unchecked Sendable { // CGPath is immutable
     """)
 
   /// Fits the logo to `width` with `point` of the drawing at `at`. For contexts whose y grows downward.
-  func draw(_ inks: LogoColour.Inks, width: CGFloat, point: CGPoint, at: CGPoint, in context: CGContext) {
+  /// `gap` takes that much more off the planet beside the ring.
+  func draw(_ inks: LogoColour.Inks, width: CGFloat, point: CGPoint, at: CGPoint, gap: CGFloat = 0, in context: CGContext) {
     let zoom = width / bounds.width
     context.saveGState()
     defer { context.restoreGState() }
     context.translateBy(x: at.x, y: at.y)
     context.scaleBy(x: zoom, y: zoom)
     context.translateBy(x: -point.x, y: -point.y)
+    if gap > 0 { context.beginTransparencyLayer(auxiliaryInfo: nil) }
+    defer { if gap > 0 { context.endTransparencyLayer() } }
+    fillPlanet(inks, in: context)
+    if gap > 0 {
+      context.setBlendMode(.clear)
+      context.setLineWidth(2 * gap / zoom)
+      context.addPath(ring)
+      context.strokePath()
+      context.setBlendMode(.normal)
+    }
     context.addPath(ring)
     context.setFillColor(inks.ring.cgColor)
     context.fillPath(using: .evenOdd)
+  }
+
+  private func fillPlanet(_ inks: LogoColour.Inks, in context: CGContext) {
+    context.saveGState()
+    defer { context.restoreGState() }
     context.addPath(planet)
     context.clip(using: .evenOdd)
     let box = planet.boundingBoxOfPath
