@@ -77,7 +77,7 @@ class AcceptanceStartTests(unittest.TestCase):
 
     def test_run_keeps_private_results_passes_options_on_and_removes_the_build(self):
         self.fake("swift", SWIFT)
-        options = ["--only", "A020", "--accessibility-denied", "--hotkey", "ctrl+cmd+v"]
+        options = ["--only", "A020", "--accessibility-denied", "--trials-per-app", "2"]
         run = self.start("--owner-run", *options)
         self.assertEqual(run.returncode, 0, run.stderr)
         [work] = self.root.iterdir()
