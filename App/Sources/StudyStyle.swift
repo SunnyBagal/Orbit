@@ -798,33 +798,6 @@ final class StudyTile: NSView {
   }
 }
 
-/// The study's Saturn badge: the Orbit mark on its blue-violet tile.
-final class StudySaturn: NSView {
-  override var isFlipped: Bool { true }
-  override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true; setAccessibilityElement(false) }
-  required init?(coder: NSCoder) { nil }
-  override func draw(_ dirtyRect: NSRect) {
-    guard let context = NSGraphicsContext.current?.cgContext else { return }
-    let shape = NSBezierPath(roundedRect: bounds, xRadius: bounds.width * 10 / 35, yRadius: bounds.width * 10 / 35)
-    context.saveGState()
-    shape.addClip()
-    NSGradient(starting: .study(0x3C7BF5), ending: .study(0x252891))?.draw(in: bounds, angle: 55)
-    func glow(_ color: NSColor, at: CGPoint, reach: CGFloat) {
-      NSGradient(starting: color, ending: color.withAlphaComponent(0))?.draw(
-        fromCenter: at, radius: 0, toCenter: at, radius: reach, options: [])
-    }
-    glow(.study(0x83D4FF), at: CGPoint(x: bounds.width * 0.9, y: 0), reach: bounds.width * 0.9)
-    glow(.study(0xC392FF), at: CGPoint(x: bounds.width * 0.09, y: bounds.height * 1.08), reach: bounds.width * 0.78)
-    NSColor.white.withAlphaComponent(0.47).setFill()
-    NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
-    context.translateBy(x: bounds.midX, y: bounds.midY)
-    context.rotate(by: -14 * .pi / 180)
-    let side = bounds.width * 27 / 35
-    StudyIcon.home.draw(in: CGRect(x: -side / 2, y: -side / 2, width: side, height: side), color: .white)
-    context.restoreGState()
-  }
-}
-
 extension NSScrollView {
   /// Thin overlay scroller, no chrome.
   static func study(_ document: NSView?) -> NSScrollView {
