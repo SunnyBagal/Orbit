@@ -9,6 +9,8 @@ enum Schema {
     var config = Configuration()
     // GRDB enables WAL and sets synchronous=NORMAL for this connection.
     config.journalMode = .wal
+    // The last Orbit may still be finishing with the file. `stopWaiting` ends this once it is open.
+    config.busyMode = .timeout(2)
     config.prepareDatabase { db in
       // No-op once tables exist; set before the first migration creates any (SPEC: F028).
       try db.execute(sql: "PRAGMA auto_vacuum = INCREMENTAL")
@@ -19,6 +21,11 @@ enum Schema {
     try migrator(blobs: blobs).migrate(queue)
     try SearchIndex.ensureSecureDelete(queue)
     return queue
+  }
+
+  /// From here on a lock is an error at once: writes and checkpoints also run where nothing may wait.
+  static func stopWaiting(_ queue: DatabaseQueue) throws {
+    try queue.writeWithoutTransaction { try $0.execute(sql: "PRAGMA busy_timeout = 0") }
   }
 
   private static func prepareDatabaseFile(at url: URL) throws {

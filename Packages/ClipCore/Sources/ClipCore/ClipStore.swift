@@ -151,6 +151,7 @@ public final class ClipStore: @unchecked Sendable {
     db.add(transactionObserver: tally, extent: .databaseLifetime)
     try recoverStagedDeletesOnLaunch()
     _ = try sweepOrphans()
+    try Schema.stopWaiting(db)
   }
 
   /// At-rest privacy for the data folder (SPEC: F027): owner-only, never indexed by
