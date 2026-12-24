@@ -191,5 +191,6 @@ final class AgentDashboard: NSView, NotchPage {
     Study.place(updated, x: tabs.frame.maxX + 8, midY: mid, width: right - 8 - tabs.frame.maxX - 8)
     content.frame = NSRect(x: pad, y: 68, width: width, height: max(0, bounds.height - 95))
     for view in [empty, pages, card, sheet, sessions] as [NSView] { view.frame = content.bounds }
+    pages.bleed = NSEdgeInsets(top: content.frame.minY, left: pad, bottom: bounds.height - content.frame.maxY, right: pad)
   }
 }
