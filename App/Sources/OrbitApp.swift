@@ -591,7 +591,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       self?.recheckBadges() // A timer's clock stopped with the screen.
     }
     capture.onRegexTimeout = { [weak settings] in settings?.refreshRuleStatuses() }
-    capture.onIgnoreNextSkipped = { [weak settings] in settings?.notifyCaptureStatus() }
+    capture.onIgnoreNextSkipped = { [weak settings] in
+      settings?.capturePause?.ignoreNextMayBeUsed()
+      settings?.notifyCaptureStatus()
+    }
+    capture.skipsUnseenAtStart = settings.capturePause?.wasHoldingBack == true
     capture.onLateChange = { [weak settings] in settings?.notifyCaptureStatus() }
     // A bench screenshot run (`-OrbitBenchNoCapture YES`) must never pick up a live copy.
     if !(benchStore != nil && UserDefaults.standard.bool(forKey: "OrbitBenchNoCapture")) {
@@ -601,7 +605,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     if let drop = writers.drops {
       configureShelfDrops(drop)
       drop.onSaveFailed = { [weak self] failure in self?.indicator.problem = .notSaved(.drop, failure) }
-      drop.onPrivacyFiltered = { [weak settings] in settings?.notifyCaptureStatus() }
+      drop.onPrivacyFiltered = { [weak settings] in
+        settings?.capturePause?.ignoreNextMayBeUsed()
+        settings?.notifyCaptureStatus()
+      }
       drop.onSaved = { [weak self] _, _ in
         guard let self else { return }
         saveSucceeded()
