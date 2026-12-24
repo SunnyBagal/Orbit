@@ -127,7 +127,9 @@ actor CodexAdapter: AgentNewsAdapter {
     }
     look()
     for i in homes.indices {
-      for id in homes[i].threads.keys.sorted() where homes[i].threads[id]!.changed || state(i, id) != homes[i].threads[id]!.told {
+      // Only what goes out is put in order. That's mostly nothing, or a few of many.
+      let new = homes[i].threads.compactMap { id, row in row.changed || state(i, id) != row.told ? id : nil }
+      for id in new.sorted() {
         if let report = report(i, id) { out.append(report) }
       }
     }
@@ -636,7 +638,8 @@ actor CodexAdapter: AgentNewsAdapter {
 
   /// One of its helpers asks for something.
   private func helperWaits(_ i: Int, _ id: String) -> Bool {
-    homes[i].threads.contains { $0.key != id && $0.value.parent != nil && $0.value.status == .active(waits: true) && !$0.value.sent && root(i, $0.key) == id }
+    // Few are helpers, so that's asked first: this runs for every row at every check.
+    homes[i].threads.contains { $0.value.parent != nil && !$0.value.sent && $0.value.status == .active(waits: true) && $0.key != id && root(i, $0.key) == id }
   }
 
   private func state(_ i: Int, _ id: String) -> AgentSession.State? {
