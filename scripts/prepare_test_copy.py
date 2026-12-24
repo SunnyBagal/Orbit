@@ -89,6 +89,8 @@ def prepare(source, folder, run=subprocess.run, stamp=None):
 
     output(run, "/usr/bin/defaults", "write", BUNDLE_ID, "OrbitSettings", "-data",
            plistlib.dumps(settings(), fmt=plistlib.FMT_BINARY).hex())
+    # Your running agents aren't its business, and their requests would lie over the notch the hover checks use.
+    output(run, "/usr/bin/defaults", "write", BUNDLE_ID, "OrbitShowRunningAgents", "-bool", "NO")
     output(run, "/usr/bin/ditto", source, building)
     # LaunchServices gives the app this environment on every launch, a double click included.
     info.update(CFBundleIdentifier=BUNDLE_ID, CFBundleName="Orbit Test Copy", CFBundleDisplayName="Orbit Test Copy",
