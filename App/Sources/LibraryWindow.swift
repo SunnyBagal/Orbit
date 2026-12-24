@@ -1963,9 +1963,12 @@ final class LibraryViewModel {
       let ok = failure == nil
       let deferred = userDeleteToken.map { deletes?.end($0, failure: failure) ?? false } ?? false
       if !ok && !deferred {
-        _ = await Task.detached(priority: .userInitiated) {
-          try? store.undoStagedDelete(token: storeToken)
+        let joined = await Task.detached(priority: .userInitiated) {
+          var joined: [ItemID: ItemID] = [:]
+          _ = try? store.undoStagedDelete(token: storeToken) { joined = $0 }
+          return joined
         }.value
+        if !joined.isEmpty { OrbitWorkspace.shared.join(joined) }
       }
       onStoreMutated()
       guard let self else { return }
