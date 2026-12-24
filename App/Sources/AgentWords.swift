@@ -143,6 +143,11 @@ struct AgentWords: Equatable {
     return rank == .yourTurn ? Self.rough(seconds) : WatchSession.span(seconds)
   }
 
+  /// For the list: one unit, so that its times rest. The right side has the exact one.
+  func brief(at now: Date) -> String {
+    ended != nil ? corner(at: now) : since.map { Self.rough(now.timeIntervalSince($0)) } ?? ""
+  }
+
   /// As VoiceOver says it.
   func spokenTime(at now: Date) -> String? {
     let time = corner(at: now)
