@@ -520,7 +520,7 @@ final class OrbitWorkspace {
   /// The button that shows a session where it runs, or nil when Orbit can't.
   func openTitle(_ id: UUID) -> String? {
     guard let found = detected[id] ?? linked[id], found.ended == nil else { return nil }
-    return jumper(for: found) != nil ? "Open pane" : found.host != nil ? "Open app" : nil
+    return jumper(for: found) != nil ? "Open " + found.place : found.host != nil ? "Open app" : nil
   }
 
   /// The live agent behind a row and the adapter that can show it.
@@ -578,7 +578,7 @@ final class OrbitWorkspace {
         return
       }
       self?.onOpenFailed?(front
-        ? PasteNotice(title: "Couldn’t open that pane.", detail: "\(app) is in front instead.")
+        ? PasteNotice(title: "Couldn’t open that \(session.place).", detail: "\(app) is in front instead.")
         : PasteNotice(title: "\(app) has no window.", detail: "Open \(app), then try again."))
     }
   }

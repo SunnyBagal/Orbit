@@ -187,6 +187,9 @@ extension AgentSession {
     }
   }
 
+  /// What its app shows it in, in the words of a button and a notice.
+  var place: String { reporter == .t3code ? "thread" : "pane" }
+
   /// Its state in the words of every page. Running says only that nobody reports more.
   var word: String {
     let word = switch state.value {
