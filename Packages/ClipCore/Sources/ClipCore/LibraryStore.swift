@@ -708,12 +708,12 @@ extension ClipStore {
     let softScanLimit = 1_000
 
     return try db.read { db in
+      let onlyThese = category == .files ? try Self.fewFileClips(db) : nil
+      if onlyThese?.isEmpty == true { return LibraryPage(items: [], next: nil) }
       let sqlSpec: (sql: String, arguments: StatementArguments)?
       switch filter {
-      case .all:
-        sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: false, pendingClause: pendingClause, after: cursor)
-      case .preview:
-        sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: false, pendingClause: pendingClause, after: cursor)
+      case .all, .preview:
+        sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: false, onlyThese: onlyThese, pendingClause: pendingClause, after: cursor)
       case .fts(let phrase, _):
         let plan = try Self.chooseLibraryFTSPlan(db, panels: [.text], sourceApp: nil, phrase: phrase)
         switch plan {
@@ -722,7 +722,7 @@ extension ClipStore {
         case .fts:
           sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: true, pendingClause: pendingClause, after: cursor)
         case .itemPage:
-          sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: false, pendingClause: pendingClause, after: cursor)
+          sqlSpec = Self.categoryScanSQL(category: category, filter: filter, useFTS: false, onlyThese: onlyThese, pendingClause: pendingClause, after: cursor)
         }
       }
 
@@ -795,12 +795,22 @@ extension ClipStore {
     }
   }
 
+  /// The clips that hold a file, when there are few; nil when there are many. One pass over the
+  /// stored types is far cheaper than asking every clip of a long history for its own.
+  private static func fewFileClips(_ db: GRDB.Database, atMost most: Int = 500) throws -> [String]? {
+    let ids = try String.fetchAll(
+      db, sql: "SELECT DISTINCT itemId FROM representation WHERE type = ? LIMIT ?",
+      arguments: [PasteboardTypes.fileURL, most + 1])
+    return ids.count > most ? nil : ids
+  }
+
   /// Builds the streaming SQL query for text-heuristic categories (`.links`, `.code`, `.notes`, `.snippets`).
   /// Prefilters for `.links` and `.notes` are sound supersets of `LibraryCategory.classifyTextTitle`.
   private static func categoryScanSQL(
     category: LibraryCategory,
     filter: SearchIndex.Filter,
     useFTS: Bool,
+    onlyThese: [String]? = nil,
     pendingClause: (sql: String, arguments: StatementArguments)?,
     after cursor: PageCursor?
   ) -> (sql: String, arguments: StatementArguments) {
@@ -815,14 +825,20 @@ extension ClipStore {
       conditions.append("item.panel = ?")
       arguments += [Panel.text.rawValue]
     } else {
+      // A few known clips are looked up by ID and sorted; `+` keeps SQLite off the panel's index.
+      let item = onlyThese == nil ? "item INDEXED BY item_page" : "item"
       switch filter {
       case .all:
-        from = "item INDEXED BY item_page"
+        from = item
       case .preview, .fts:
-        from = "item INDEXED BY item_page CROSS JOIN item_search s ON s.itemId = item.id"
+        from = "\(item) CROSS JOIN item_search s ON s.itemId = item.id"
       }
-      conditions.append("item.panel = ?")
+      conditions.append(onlyThese == nil ? "item.panel = ?" : "+item.panel = ?")
       arguments += [Panel.text.rawValue]
+      if let onlyThese {
+        conditions.append("item.id IN (\(onlyThese.map { _ in "?" }.joined(separator: ", ")))")
+        arguments += StatementArguments(onlyThese)
+      }
     }
 
     if let pendingClause {
