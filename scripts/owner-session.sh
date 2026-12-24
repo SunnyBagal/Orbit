@@ -844,7 +844,9 @@ Remaining owner checks outside this short session (see docs/owner-runbook.md):
   - tools/acceptance-driver/run.sh --owner-run                            -> A001-A028
     (on a test copy, with your Orbit quit: scripts/prepare_test_copy.py;
      A020 on its own: add --only A020 --accessibility-denied)
-  - scripts/mem-gate.sh --mode full (after owner issue 124 edit)          -> B01
+  - scripts/mem-gate.sh --mode full                                       -> B01
+    (read the runbook's 3B first; it always ends with exit 1, because it
+     doesn't check the budgets: compare its summary with bench/budgets.json)
   - scripts/churn-leaks.sh --owner-run                                    -> B02, B12
   - scripts/burst-footprint.sh --owner-run                                -> B03
   - scripts/scale-footprint.sh --owner-run, and B04/B07 at both sizes     -> B10
