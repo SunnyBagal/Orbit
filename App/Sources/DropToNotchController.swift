@@ -50,6 +50,8 @@ final class DropToNotchController {
   private var shake = ShelfShake()
   private var shelf: Shelf?
   private var lastDragChangeCount: Int
+  /// The app in front when the newest drag began. At the drop another one can be.
+  private var dragOrigin: (changeCount: Int, app: String?)?
   private var stateMachine = DropStateMachine()
   private var activeScreen: ScreenTarget?
   private var dragConfirmedByChangeCount = false
@@ -182,10 +184,12 @@ final class DropToNotchController {
 
   /// Processes a drag pointer sample in screen coordinates (called by the global drag monitor or probes).
   func handleDragMoved(at point: NSPoint) {
+    let currentCount = dragChangeCount()
+    // A drag can begin while the card of the last one still shows.
+    if currentCount != dragOrigin?.changeCount ?? lastDragChangeCount { dragOrigin = (currentCount, frontmostAppBundleID()) }
     guard acceptingDrops, !isIngestingDrop, !isTerminalState else { return }
     guard let screen = screenForPoint(point) else { return }
 
-    let currentCount = dragChangeCount()
     let hasPasteboardDrag = currentCount != lastDragChangeCount
 
     if !isDragActive {
@@ -285,7 +289,8 @@ final class DropToNotchController {
 
     let targetGeneration = generation
     let targetQuitGeneration = quitGeneration
-    let context = CaptureContext(frontmostAppBundleID: frontmostAppBundleID(), now: now())
+    let origin = dragOrigin?.changeCount == dragChangeCount() ? dragOrigin : nil
+    let context = CaptureContext(frontmostAppBundleID: origin.map(\.app) ?? frontmostAppBundleID(), now: now())
     let ingestor = DropIngestor(store: store)
     let box = SendableSnapshotBox(snapshot: snapshot)
 
