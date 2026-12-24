@@ -9,7 +9,8 @@ struct SystemCallTests {
   /// They read, compare, measure, wait, or make a value that goes nowhere by itself.
   static let functions = words("""
     arc4random_buf AXIsProcessTrusted AXUIElementCopyAttributeValue AXUIElementCopyAttributeValues AXUIElementCopyElementAtPosition
-    AXUIElementCreateApplication AXUIElementGetAttributeValueCount AXUIElementIsAttributeSettable AXUIElementSetMessagingTimeout
+    AXUIElementCreateApplication AXUIElementCreateSystemWide AXUIElementGetAttributeValueCount AXUIElementGetPid
+    AXUIElementIsAttributeSettable AXUIElementSetMessagingTimeout
     AXValueGetValue CFEqual CFMachPortCreateRunLoopSource CFMachPortInvalidate cfmakeraw CFRunLoopAddSource CFRunLoopGetMain CGBitmapContextCreate CGColorSpaceCreateWithName CGEventCreate
     CGEventGetFlags CGEventGetIntegerValueField CGEventGetLocation CGEventSourceSecondsSinceLastEventType CGEventTapEnable
     CGEventTapIsEnabled CGImageGetHeight CGImageGetWidth CGPreflightListenEventAccess CGPreflightPostEventAccess

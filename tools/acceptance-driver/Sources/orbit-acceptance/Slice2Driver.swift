@@ -57,8 +57,6 @@ extension Session: Slice2Harness {
     Input.sweepPointer(from: start, to: end, seconds: seconds)
   }
 
-  func pressHotkey() throws { try act(.noClip) { try Input.hotkey() } }
-
   func sendKey(_ key: PanelKey, _ modifiers: KeyModifiers) throws {
     if PinKeyGuard.changesItems(key, modifiers) { try requireModelledRows() }
     let send = { try Input.key(key.keyCode, flags: modifiers.cgFlags.union(key.extraFlags), to: self.orbit.processIdentifier) }
@@ -88,7 +86,7 @@ extension Session: Slice2Harness {
     guard let window = targets.windows[target], targets.isFront(window) else {
       throw DriverError("the scratch window was not frontmost, so the driver did not type")
     }
-    try act(.noClip) { try Input.typeThroughSession(text, while: { targets.isFront(window) }) }
+    try act(.noClip) { try Input.typeThroughSession(text, while: { targets.takesKeys(window, or: orbit.processIdentifier) }) }
   }
 
   func searchQuery(for item: SyntheticItem) -> String {
@@ -230,17 +228,31 @@ extension Session: Slice2Harness {
   }
 
   /// ⌃→ / ⌃← (Mission Control's "Move to a Space" shortcuts). The Space changed when the
-  /// TextEdit scratch window left the screen (forward) or came back (back).
+  /// TextEdit scratch window left the screen (forward) or came back (back). The next Space gets a scratch window
+  /// of its own; without one the driver goes back and the check fails with the reason.
   func switchDesktopSpace(forward: Bool) throws -> Bool {
     guard let window = targets.windows[.textEdit] else { throw DriverError("TextEdit was not prepared") }
-    let shown = { onScreenWindows(window.pid).contains { $0.number == window.quartzID } }
+    func shown() -> Bool { targets.desktop.windows(window.pid).contains { $0.number == window.quartzID } }
     guard shown() == forward else {
       throw DriverError(forward ? "the scratch window was not on screen" : "the scratch window was already on screen")
     }
-    try outbox.switchSpace(forward: forward, inFront: { targets.isFront(window) }, onScreen: shown)
-    let changed = wait(2.5, until: { shown() != forward })
-    runLoopPause(0.8)  // the Space transition
-    return changed
+    func go(forward: Bool) throws -> Bool {
+      try outbox.switchSpace(forward: forward, inFront: { targets.takesKeys(window, or: orbit.processIdentifier) }, onScreen: shown)
+      let changed = wait(2.5, until: { shown() != forward })
+      runLoopPause(0.8)  // the Space transition
+      return changed
+    }
+    guard try go(forward: forward) else { return false }
+    if forward {
+      do { try targets.openOnNextSpace() } catch {
+        _ = try? go(forward: false)
+        try? targets.closeOnNextSpace()
+        throw error
+      }
+    } else {
+      try? targets.closeOnNextSpace()  // if it stays, the end of the run tries again and says so
+    }
+    return true
   }
 
   // MARK: Accessibility denied (A020)

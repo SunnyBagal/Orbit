@@ -73,7 +73,8 @@ enum Input {
     try out().key(keyCode, flags: flags, to: pid)
   }
 
-  static func hotkey() throws { try out().pressHotkey() }
+  /// `front` is asked right before the press, and a no sends nothing.
+  static func hotkey(while front: () -> Bool) throws { try out().pressHotkey(while: front) }
 
   /// Types driver-generated ASCII (a search query) into `pid`, one character per event.
   static func type(_ text: String, to pid: pid_t) throws {

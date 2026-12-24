@@ -4,6 +4,7 @@ import ApplicationServices
 import Carbon.HIToolbox
 @testable import DriverCore
 @testable import orbit_acceptance
+import SQLite3
 import Testing
 
 /// The driver program itself, run on a made-up Mac: what `Input` and `Session` really hand to `Outbox`.
@@ -20,11 +21,16 @@ struct DriverWiringTests {
     try body(bench)
   }
 
-  static func session(_ bench: Bench?, desktop: Desktop = Desktop(), options: [String] = []) throws -> Session {
+  static func session(_ bench: Bench?, desktop: Desktop = Desktop(), options: [String] = [], store: String? = nil) throws -> Session {
     let home = FileManager.default.temporaryDirectory.appendingPathComponent("t352-\(UUID().uuidString)")
     let place = TestCopy.Place(userHome: home.path)
     try FileManager.default.createDirectory(atPath: place.storeFolder, withIntermediateDirectories: true)
     try Data().write(to: URL(fileURLWithPath: place.store))
+    if let store {
+      var db: OpaquePointer?
+      #expect(sqlite3_open(place.store, &db) == SQLITE_OK && sqlite3_exec(db, store, nil, nil, nil) == SQLITE_OK)
+      sqlite3_close(db)
+    }
     var mac = TestCopyFactsTests.mac(files: [place.store])
     mac.bundle = { $0 == Self.copy ? (TestCopy.bundleID, place.app) : (nil, nil) }
     mac.executable = { $0 == Self.copy ? place.executable : nil }
@@ -41,7 +47,7 @@ struct DriverWiringTests {
       ("a digit", { try Input.type("7", to: Self.copy) }, .process(Self.copy)),
       ("a query letter", { try Input.typeQuery("a", to: Self.copy) }, .process(Self.copy)),
       ("a query space", { try Input.typeQuery(" ", to: Self.copy) }, .process(Self.copy)),
-      ("the hotkey", { try Input.hotkey() }, .session),
+      ("the hotkey", { try Input.hotkey(while: { true }) }, .session),
       ("scratch typing", { try Input.typeThroughSession("a", while: { true }) }, .session),
     ]
     for way in ways {

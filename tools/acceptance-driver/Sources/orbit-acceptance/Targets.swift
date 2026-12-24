@@ -80,6 +80,14 @@ struct Desktop {
   var bundle: (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
   /// The element of `app` that has the keyboard focus.
   var focused: (_ app: AXUIElement) -> AXUIElement? = { axAttribute($0, kAXFocusedUIElementAttribute) }
+  /// The process that has the keyboard focus, whichever app counts as active: a panel over the front app, such as Spotlight,
+  /// takes the keys without being it. "Useful for finding the focused accessibility object regardless of which application
+  /// is currently active" (AXUIElement.h, `AXUIElementCreateSystemWide`). nil when macOS doesn't say.
+  var keyTaker: () -> pid_t? = {
+    guard let focused: AXUIElement = axAttribute(AXUIElementCreateSystemWide(), kAXFocusedUIElementAttribute) else { return nil }
+    var pid: pid_t = 0
+    return AXUIElementGetPid(focused, &pid) == .success ? pid : nil
+  }
   var run: (ScratchScript, Target) throws -> NSAppleEventDescriptor = { try Outbox.run($0, in: $1) }
 }
 
@@ -90,6 +98,9 @@ final class Targets {
   private var terminalTicket: UUID?
   let pageTag = "Orbit acceptance " + UUID().uuidString + " "
   private(set) var windows: [Target: ScratchWindow]
+  /// A021's second TextEdit window, on the next desktop Space.
+  private(set) var onNextSpace: ScratchWindow?
+  var all: [ScratchWindow] { windows.values + [onNextSpace].compactMap { $0 } }
 
   init(scratch: URL, desktop: Desktop = Desktop(), windows: [Target: ScratchWindow] = [:]) {
     self.scratch = scratch
@@ -179,6 +190,34 @@ final class Targets {
     return window
   }
 
+  /// One more TextEdit scratch window, on the Space that shows now, so the hotkey has one in front there too (A021).
+  /// TextEdit comes to the front only once that window is seen here: with none here, it would take the Mac back to its other Space.
+  func openOnNextSpace() throws {
+    guard let first = windows[.textEdit], onNextSpace == nil else { throw DriverError("TextEdit was not prepared") }
+    let listed = try windowIDs(.textEdit), before = Set(desktop.windows(first.pid).map(\.number))
+    let file = scratch.appendingPathComponent("TextEdit scratch 2.rtf")
+    try "{\\rtf1\\ansi }".write(to: file, atomically: true, encoding: .utf8)
+    _ = try desktop.run(.open(file: file.path), .textEdit)
+    runLoopPause(0.8)
+    let id = try newWindowID(.textEdit, excluding: listed)
+    // Held before it is checked, so cleanup can close it.
+    onNextSpace = ScratchWindow(target: .textEdit, pid: first.pid, id: id, quartzID: 0, identity: file.path)
+    let new = desktop.windows(first.pid).filter { $0.layer == 0 && !before.contains($0.number) }
+    guard new.count == 1, new[0].number != first.quartzID else { throw DriverError("no scratch window opened on the second Space") }
+    let window = ScratchWindow(target: .textEdit, pid: first.pid, id: id, quartzID: new[0].number, identity: file.path)
+    onNextSpace = window
+    _ = try desktop.run(.activate, .textEdit)
+    runLoopPause(0.4)
+    guard try owns(window), isFront(window), !desktop.windows(first.pid).contains(where: { $0.number == first.quartzID }) else {
+      throw DriverError("the scratch window on the second Space did not come to the front")
+    }
+  }
+
+  func closeOnNextSpace() throws {
+    if let window = onNextSpace { try shut(window) }
+    onNextSpace = nil
+  }
+
   func owns(_ window: ScratchWindow) throws -> Bool {
     guard desktop.bundle(window.pid) == window.target.bundleID else { return false }
     let reported = try desktop.run(.shown(window: window.id), window.target)
@@ -196,6 +235,13 @@ final class Targets {
   func isFront(_ window: ScratchWindow) -> Bool {
     desktop.frontApp() == window.pid
       && desktop.windows(window.pid).first(where: { $0.layer == 0 })?.number == window.quartzID
+  }
+
+  /// The scratch window is in front, and a key sent through the system would reach it, or the panel of Orbit (`copy`) over it.
+  /// Any other app that takes the keys, or none that macOS can name, is a no.
+  func takesKeys(_ window: ScratchWindow, or copy: pid_t) -> Bool {
+    guard isFront(window), let taker = desktop.keyTaker() else { return false }
+    return taker == window.pid || taker == copy
   }
 
   /// Characters (TextEdit, Safari) or bytes (Terminal) in the scratch input. A size, never text.
@@ -224,17 +270,20 @@ final class Targets {
       try Data().write(to: scratch.appendingPathComponent("stop"))
       runLoopPause(0.3)
     }
-    guard desktop.bundle(window.pid) == target.bundleID, try desktop.run(.exists(window: window.id), target).booleanValue else {
-      windows[target] = nil
-      return
-    }
-    guard try owns(window) else { throw DriverError("scratch window identity changed during cleanup") }
-    _ = try desktop.run(.close(window: window.id), target)
+    try shut(window)
     windows[target] = nil
   }
 
+  /// Closes the window, unless it is gone or shows anything but the scratch document.
+  private func shut(_ window: ScratchWindow) throws {
+    guard desktop.bundle(window.pid) == window.target.bundleID,
+          try desktop.run(.exists(window: window.id), window.target).booleanValue else { return }
+    guard try owns(window) else { throw DriverError("scratch window identity changed during cleanup") }
+    _ = try desktop.run(.close(window: window.id), window.target)
+  }
+
   func closeAll() -> Bool {
-    var ok = true
+    var ok = (try? closeOnNextSpace()) != nil
     for target in Target.allCases where windows[target] != nil {
       do { try close(target) } catch { ok = false }
     }

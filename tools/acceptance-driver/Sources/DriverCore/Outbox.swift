@@ -51,6 +51,8 @@ public final class Outbox {
   public internal(set) var created: Set<String> = []
   /// Someone else's copy was seen. Nothing is written any more, and the run must be repeated.
   public private(set) var outsideCopy = false
+  /// Why the run is over though nobody copied anything: the hotkey opened nothing. It isn't pressed again.
+  public private(set) var ended: String?
   /// The copy's saved history limit, read with its settings.
   public private(set) var historyLimit = 0
   /// ⌃→ was sent and ⌃← not yet.
@@ -145,14 +147,20 @@ public final class Outbox {
   }
 
   /// Orbit's hotkey: the one the copy has saved, read now, or the default it starts with. No caller can name another.
-  public func pressHotkey() throws {
+  /// If the copy doesn't take it, it reaches whatever takes keys. So `front` is asked last, and a no sends nothing.
+  public func pressHotkey(while front: () -> Bool) throws {
+    if let ended { throw HarnessError(ended) }
     guard let chord = Chord.hotkey(saved: preferences.value(SavedSettings.hotkeyKey)) else {
       throw HarnessError("refused: the test copy's saved hotkey is off or unreadable; prepare the copy again")
     }
     guard chord.isSafeHotkey else {
       throw HarnessError("refused: the test copy's saved hotkey could be a shortcut of macOS or another app; prepare the copy again")
     }
-    try stroke(chord.keyCode, to: .session) { $0.flags = chord.modifiers.cgFlags }
+    try stroke(chord.keyCode, to: .session, after: {
+      guard front() else {
+        throw HarnessError("refused: neither the scratch window nor the test copy's panel would take the keys, so the hotkey was not pressed")
+      }
+    }) { $0.flags = chord.modifiers.cgFlags }
   }
 
   /// One letter a–z for the scratch window, without modifiers. `front` is asked last, and a no sends nothing.
@@ -296,6 +304,10 @@ public final class Outbox {
   }
 
   public func noteOutsideCopy() { outsideCopy = true }
+
+  /// The hotkey was pressed and nothing opened: another app may have got it, so the run is over.
+  public func noteDeafHotkey() { ended = Self.deafHotkey }
+  public static let deafHotkey = "the hotkey opened nothing, so another app may have got it; the run ended there"
 
   /// The only write to the pasteboard. It replaces a clip of the run (or, the first time, what was there
   /// at the start), never something copied since: that ends the run and stays where it is. The clip names
