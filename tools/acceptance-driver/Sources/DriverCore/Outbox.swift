@@ -53,6 +53,8 @@ public final class Outbox {
   public private(set) var outsideCopy = false
   /// The copy's saved history limit, read with its settings.
   public private(set) var historyLimit = 0
+  /// ⌃→ was sent and ⌃← not yet.
+  private var sentToNextSpace = false
   private let preferences: (_ key: String, _ domain: String) -> Any?
   private let board: any Clipboard
   private let system: TestCopy.System
@@ -161,8 +163,18 @@ public final class Outbox {
     }, dressed(as: letter))
   }
 
-  /// One of the system's own shortcuts, such as the switch to another Space.
-  public func systemShortcut(_ code: Int, flags: CGEventFlags) throws { try stroke(code, to: .hid) { $0.flags = flags } }
+  /// ⌃→ to the next desktop Space, ⌃← back. If those shortcuts are off, the app in front gets the key instead. So the way
+  /// there needs the scratch window in front, and the way back needs that the way there took it off the screen:
+  /// then macOS takes the keys.
+  public func switchSpace(forward: Bool, inFront: () -> Bool, onScreen: () -> Bool) throws {
+    guard forward || sentToNextSpace else { throw HarnessError("refused: the driver did not leave this Space") }
+    try stroke(forward ? kVK_RightArrow : kVK_LeftArrow, to: .hid, after: {
+      guard forward ? inFront() : !onScreen() else {
+        throw HarnessError(forward ? "the scratch window was not frontmost" : "the scratch window was already on screen")
+      }
+    }) { $0.flags = [.maskControl, .maskSecondaryFn, .maskNumericPad] }
+    sentToNextSpace = forward
+  }
 
   private func dressed(as scalar: Unicode.Scalar) -> (CGEvent) -> Void {
     { event in
@@ -248,10 +260,15 @@ public final class Outbox {
     return wire.set(attribute, of: element, to: on)
   }
 
-  /// The one element of another app that is touched: a TextEdit window, in and out of full screen (A021).
-  public func setFullScreen(_ window: AXUIElement, to on: Bool) -> Bool {
-    guard let pid = owner(of: window), system.bundle(pid).id == "com.apple.TextEdit", (try? prove()) != nil else { return false }
+  /// The one element of another app that is touched: TextEdit's window with the scratch file, in and out of full screen (A021).
+  public func setFullScreen(_ window: AXUIElement, showing file: String, to on: Bool) -> Bool {
+    guard let pid = owner(of: window), system.bundle(pid).id == "com.apple.TextEdit", shows(window, file), (try? prove()) != nil else { return false }
     return wire.set("AXFullScreen", of: window, to: on)
+  }
+
+  /// Whether `window` shows this very file. No name or place on screen can stand in for it.
+  public func shows(_ window: AXUIElement, _ file: String) -> Bool {
+    system.document(window).map { ScratchFile.same($0, file) } ?? false
   }
 
   private func owner(of element: AXUIElement) -> pid_t? {

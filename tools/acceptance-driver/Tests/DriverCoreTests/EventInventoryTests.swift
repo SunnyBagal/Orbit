@@ -40,8 +40,8 @@ struct EventInventoryTests {
     "Slice2Driver.swift": [
       "Input.movePointer(to: point)", "Input.sweepPointer(from: start, to: end, seconds: seconds)",
       "defer { Input.movePointer(to: pointer) }", "OrbitMenus.cancel(menu)", "OrbitMenus.cancel(menu)",
-      "Input.outbox?.setFullScreen(element, to: on) == true else { return false }",
-      "try Input.systemShortcut(forward ? kVK_RightArrow : kVK_LeftArrow, flags: [.maskControl, .maskSecondaryFn, .maskNumericPad])",
+      "outbox.setFullScreen(element, showing: window.identity, to: on) else { return false }",
+      "try outbox.switchSpace(forward: forward, inFront: { targets.isFront(window) }, onScreen: shown)",
     ],
     "Slice3Driver.swift": [
       "try outbox.openMenu(of: item)",
@@ -68,7 +68,7 @@ struct EventInventoryTests {
   private static let sends = [
     "Input.key(", "Input.hotkey(", "Input.type(", "Input.typeQuery(", "Input.typeThroughSession(", "Input.click(",
     "Input.rightClick(", "Input.aim(", "Input.movePointer(", "Input.sweepPointer(", "OrbitMenus.press(", "OrbitMenus.cancel(",
-    "OrbitMenus.close(", "OrbitMenus.selectTab(", "Input.systemShortcut(", "outbox?.set(", "outbox?.setFullScreen(", "outbox.write(", "outbox.reopen(", "outbox.openMenu(",
+    "OrbitMenus.close(", "OrbitMenus.selectTab(", "outbox.switchSpace(", "outbox?.set(", "outbox.setFullScreen(", "outbox.write(", "outbox.reopen(", "outbox.openMenu(",
   ]
 
   private static func lines(_ text: String) -> [String] {

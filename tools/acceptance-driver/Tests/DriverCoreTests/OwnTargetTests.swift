@@ -2,6 +2,7 @@ import AcceptanceChecks
 import AppKit
 import ApplicationServices
 @testable import DriverCore
+@testable import orbit_acceptance
 import Testing
 
 /// A key names a process and an element belongs to one. Only the proven target's are sent.
@@ -37,14 +38,49 @@ struct OwnTargetTests {
     #expect(bench.wire.sent == [.action(kAXPressAction)])
   }
 
-  @Test("Full screen is for TextEdit's window only, and also needs the proof")
+  @Test("b10, F3: only the TextEdit window that shows the scratch file goes full screen, and only with the proof")
   func fullScreen() throws {
-    let bench = try Bench(), textEdit = AXUIElementCreateApplication(77), other = AXUIElementCreateApplication(Self.other)
-    bench.bundles = [77: "com.apple.TextEdit", Self.other: "com.apple.Safari"]
-    #expect(!bench.outbox.setFullScreen(other, to: true) && !bench.outbox.setFullScreen(OutboxTests.element, to: true))
-    try bench.blocked { why in if why != "another Orbit" { #expect(!bench.outbox.setFullScreen(textEdit, to: true), "\(why)") } }
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("t364-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let scratch = folder.appendingPathComponent("TextEdit scratch.rtf"), letter = folder.appendingPathComponent("letter.rtf")
+    for file in [scratch, letter] { try Data().write(to: file) }
+    let bench = try Bench(), window = { (pid: pid_t) in AXUIElementCreateApplication(pid) }
+    bench.bundles = [70: "com.apple.TextEdit", 71: "com.apple.TextEdit", 72: "com.apple.TextEdit", 77: "com.apple.TextEdit", Self.other: "com.apple.Safari"]
+    bench.documents = [70: letter.absoluteString, 72: "file://elsewhere" + scratch.path, 77: scratch.absoluteString,
+                       Self.other: scratch.absoluteString, OutboxTests.copy: scratch.absoluteString]
+    for wrong in [70, 71, 72, Self.other, OutboxTests.copy] { #expect(!bench.outbox.setFullScreen(window(wrong), showing: scratch.path, to: true), "\(wrong)") }
+    try bench.blocked { why in if why != "another Orbit" { #expect(!bench.outbox.setFullScreen(window(77), showing: scratch.path, to: true), "\(why)") } }
     #expect(bench.wire.sent.isEmpty)
-    #expect(bench.outbox.setFullScreen(textEdit, to: true) && bench.wire.sent == [.set("AXFullScreen", true)])
+    #expect(bench.outbox.setFullScreen(window(77), showing: scratch.path, to: true) && bench.wire.sent == [.set("AXFullScreen", true)])
+    // The driver picks it out of all of TextEdit's windows the same way.
+    let found = Session.scratchElement([70, 71, 72, 77].map(window), showing: scratch.path, in: bench.outbox)
+    #expect(found.map(Bench.owner) == 77)
+    #expect(Session.scratchElement([70, 71].map(window), showing: scratch.path, in: bench.outbox) == nil)
+  }
+
+  @Test("Control-arrow: there only from the scratch window, back only after the driver went there and the window is gone")
+  func spaces() throws {
+    let bench = try Bench()
+    var front = false, shown = true
+    func go(_ forward: Bool) throws { try bench.outbox.switchSpace(forward: forward, inFront: { front }, onScreen: { shown }) }
+    #expect(throws: HarnessError.self, "another app is in front") { try go(true) }
+    #expect(throws: HarnessError.self, "it never left") { shown = false; try go(false) }
+    #expect(bench.wire.sent.isEmpty)
+    (front, shown) = (true, true)
+    bench.duringProof = { front = false }
+    #expect(throws: HarnessError.self, "another app came to the front during the proof") { try go(true) }
+    #expect(throws: HarnessError.self, "a refused way there is none") { shown = false; try go(false) }
+    (front, shown, bench.duringProof) = (true, true, {})
+    bench.blocked { why in #expect(throws: HarnessError.self, "\(why)") { try go(true) } }
+    #expect(bench.wire.sent.isEmpty)
+    try go(true)
+    #expect(bench.wire.sent == [.event(.keyDown, .hid), .event(.keyUp, .hid)])
+    #expect(throws: HarnessError.self, "nothing moved, so the shortcut is off") { try go(false) }
+    (front, shown) = (false, false)
+    try go(false)
+    #expect(throws: HarnessError.self, "only once") { try go(false) }
+    let keys = bench.wire.events.map { $0.getIntegerValueField(.keyboardEventKeycode) }
+    #expect(keys == [124, 124, 123, 123] && bench.wire.events.allSatisfy { $0.flags.contains(.maskControl) && !$0.flags.contains(.maskCommand) })
   }
 
   @Test("The live wire: each destination has its own way into macOS, and the copy is opened in the background with its own home")

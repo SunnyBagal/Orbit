@@ -106,9 +106,6 @@ enum Input {
     }
   }
 
-  /// One of the system's own shortcuts, such as the switch to another Space.
-  static func systemShortcut(_ keyCode: Int, flags: CGEventFlags) throws { try out().systemShortcut(keyCode, flags: flags) }
-
   static func aim(at point: CGPoint, flags: CGEventFlags = []) throws { try out().aim(at: point, flags: flags) }
   static func rightClick(at point: CGPoint) throws { try out().rightClick(at: point) }
   static func click(at point: CGPoint, movement: CGVector, flags: CGEventFlags) throws {

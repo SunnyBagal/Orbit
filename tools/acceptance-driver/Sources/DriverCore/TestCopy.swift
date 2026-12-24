@@ -1,5 +1,6 @@
 import AcceptanceChecks
 import AppKit
+import ApplicationServices
 import Darwin
 
 /// The only Orbit the driver may touch: a copy with its own bundle ID, data folder and settings,
@@ -140,6 +141,8 @@ public enum TestCopy {
     var processes: () -> [pid_t]?
     /// Whose window a click at a global point would hit now, whatever app it is; nil when nobody can say.
     var windowOwner: @MainActor (CGPoint) -> pid_t? = { _ in nil }
+    /// The address of the file a window shows (`AXDocument`); nil when it shows none.
+    var document: @MainActor (AXUIElement) -> String? = { _ in nil }
 
     static var live: System {
       System(bundle: { pid in
@@ -147,7 +150,7 @@ public enum TestCopy {
         return (app?.bundleIdentifier, app?.bundleURL.map { realPath($0.path) })
       }, executable: TestCopy.executable, openFiles: TestCopy.openFiles, runs: { id in
         NSRunningApplication.runningApplications(withBundleIdentifier: id).contains { !$0.isTerminated }
-      }, processes: TestCopy.processes, windowOwner: TestCopy.windowOwner)
+      }, processes: TestCopy.processes, windowOwner: TestCopy.windowOwner, document: TestCopy.document)
     }
   }
 
@@ -220,6 +223,13 @@ public enum TestCopy {
     guard number > 0, let id = CGWindowID(exactly: number),
           let found = CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]], found.count == 1 else { return nil }
     return found[0][kCGWindowOwnerPID as String] as? pid_t
+  }
+
+  @MainActor
+  static func document(of window: AXUIElement) -> String? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(window, kAXDocumentAttribute as CFString, &value) == .success else { return nil }
+    return value as? String
   }
 
   /// Events count from the top left of the first screen, AppKit from its bottom left.

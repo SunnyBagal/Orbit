@@ -80,7 +80,7 @@ func runDriver() -> Int32 {
   var setupFailure = refusal ?? (scratchPath == nil ? "could not create a scratch directory" : nil)
 
   var session: Session?
-  if setupFailure == nil, let orbit, let confirmed, let scratchPath, let resolved = canonicalPath(scratchPath) {
+  if setupFailure == nil, let orbit, let confirmed, let scratchPath, let resolved = ScratchFile.canonical(scratchPath) {
     var generator = SystemRandomNumberGenerator()
     let tokens = TokenFactory(runTag: TokenFactory.randomTag(using: &generator))
     let made = Session(options: options, orbit: orbit, copy: confirmed.copy, store: confirmed.store,
