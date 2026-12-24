@@ -1,0 +1,102 @@
+# Privacy
+
+Orbit keeps what you copy, on this Mac. It has no account, no ads, no analytics and no server of its own. It sends nothing over the internet.
+
+This page describes the app as it is in this repository. If the app changes, the page has to change with it.
+
+## What Orbit keeps
+
+**Your copies.** Text, images and links to files. A file clip holds the file's address, not the file. With each clip Orbit keeps when you copied it, how often, and which app it came from.
+
+**What comes with a copy.** Apps often put extra formats beside the text, and Orbit keeps those too, up to 1 MB each. Browsers based on Chromium add the address of the page you copied from, so Orbit can hold web addresses you never copied yourself.
+
+**Your setup.** Settings, shelf names, the paste queue and the timers you start, with the name of the app you timed.
+
+**Token counts.** If you connect a coding agent, the number of tokens for each day and agent, for 30 days.
+
+## Where
+
+| What | Place |
+| --- | --- |
+| History | `~/Library/Application Support/Orbit` |
+| Settings, shelves, queue, timers | Orbit's preferences, `com.sunnybagal.orbit` |
+| Token counts | `~/Library/Application Support/com.sunnybagal.orbit.agents/usage.json` |
+| Texts you save | `~/Documents/Orbit Secure Texts`, or a folder you choose |
+| Images you save | Your screenshot folder, else the Desktop, or a folder you choose |
+| The key for T3 Code, if you sign in | This Mac's login keychain, never synced |
+
+The history folder is open to your account only. Spotlight doesn't index it, and Time Machine skips it unless you change that in Settings.
+
+**Orbit doesn't encrypt the history.** Any program that runs as you can read it, and so can someone with your unlocked Mac. Turn on FileVault to protect it when the Mac is off.
+
+## How long
+
+- Orbit keeps the newest 1,000 clips and at most about 1 GB. Older ones go first. You can change both numbers.
+- There is no time limit unless you set one. Until a limit is reached, a clip stays.
+- **Pinned clips stay until you delete them.**
+- *Delete Last Hour* and *Clear History* keep pinned clips. *Clear All* deletes them too. Orbit can also clear everything each time you quit.
+- Deleted clips of up to 4 KB are overwritten in the database file. Larger ones are files of their own, and those are deleted the ordinary way. Either way a disk can still hold old traces for a while.
+- Files you saved from Orbit stay until you delete them.
+
+## What Orbit doesn't save
+
+- Copies that an app marks as secret, temporary or made by a program. Many password managers mark theirs. **One that doesn't is saved like any other text**, so add it to the ignored apps.
+- Copies made in Apple's Passwords app or Keychain Access.
+- Copies from apps you ignore, of types you ignore, or that match a rule of yours.
+- Anything while capture is paused.
+- Whatever was on the clipboard before Orbit started for the first time.
+
+A password you copy from a web page or a note is ordinary text to Orbit. Use *Ignore Next Copy* before you copy it, or delete the clip after.
+
+## What leaves this Mac
+
+Orbit itself sends nothing. Two things that macOS does can carry a clip further:
+
+- If you use Apple's Universal Clipboard, a clip you paste from Orbit is on the clipboard like any other copy, so your other devices may get it. What you copy on them can reach Orbit's history too.
+- If iCloud syncs your Documents or Desktop folder, what you save there goes to iCloud.
+
+## Permissions
+
+| Permission | What for | Without it |
+| --- | --- | --- |
+| **Accessibility** (optional) | See below | A clip is copied, and you press ⌘V yourself |
+| **Calendar** (optional) | To show your events on the Calendar page. Orbit asks when you press Connect Calendar. It doesn't change or save them | The page shows dates only |
+| **Login item** (off) | To start when you sign in | You start Orbit yourself |
+
+Accessibility is a strong permission, so here is all that Orbit does with it:
+
+1. It presses ⌘V for you when you choose a clip.
+2. While **Paste with ⌘V** is on, it looks at each key you press to see whether it is ⌘V. It keeps, counts and logs no other key. The mode is off until you turn it on, and off again after a restart.
+3. While a preview is open, it notices trackpad pinches and two-finger double taps, to zoom the preview. It sees no keys or clicks for this.
+4. It brings the app of a coding agent to the front when you ask for that and macOS ignored the first try.
+
+## Coding agents
+
+Orbit shows which coding agents run on this Mac. **This is on from the start.** To turn it off, open Settings, General, Agents and switch off *Show running agents automatically*.
+
+**Without connecting anything**, Orbit goes through the names of your running programs and looks for a fixed list, such as `claude`, `codex` and `gemini`. For those it uses the start time, the app they run in and the last part of their folder. It doesn't read their arguments or their files.
+
+**Herdr**, if it runs, is read from the start too, over its own connection on this Mac. Orbit takes each terminal's agent, state and folder name, and the short texts the agent shows: its title, its newest line about what it does, and the titles of its background jobs.
+
+**Claude Code** only after you connect a folder. Orbit then adds its helper to that folder's `settings.json`, after it showed you the exact change.
+
+- Everything Claude Code tells its hooks passes through the helper, your prompts and file contents included. The helper skips those without reading them.
+- Orbit uses the session's name, folder, model, limits and current tool, and the whole text of shell commands. It skips what a command printed.
+- To count tokens, Orbit turns on Claude Code's telemetry and has it sent to Orbit on this Mac. It also holds your account's email and IDs, which Orbit skips. **While Orbit isn't running, another program on this Mac could take its place and receive that telemetry.**
+- Orbit leaves a copy of your old `settings.json` beside the new one. It stays after you disconnect.
+
+**Codex** only after you connect it. Orbit listens to the server that Codex runs on this Mac and changes nothing in Codex's settings. It uses the same facts as for Claude Code. Codex also sends its replies and the output of commands. Orbit refuses what it can and skips the rest.
+
+**T3 Code** only after you turn it on and sign in. The access is called Read only, and **it could read all your T3 Code conversations**. Orbit asks only for the list of threads and for a signal when one waits for you. The list carries titles, which Orbit drops.
+
+Titles, commands and file names from agents stay in memory. Orbit doesn't save or log them. *Privacy mode* hides them on screen.
+
+**What Orbit sends to agents.** Only what you press: Allow, Always or Deny for a request, a reply you typed, or the wish to see a pane or thread. *Always* makes the agent save a rule in its own settings, and the card says how far it reaches.
+
+## Browser extension
+
+This repository holds a small extension for Ardia and Brave. **The app doesn't use it yet, and nothing installs it for you.** It can see on which open tabs five AI chat sites are, not their address, title or content. The browser's own warning is wider than that: it says the extension can read and change data on those sites.
+
+## Logs
+
+Orbit writes short notes to the macOS log: that a copy was skipped and why, the types of a copy and how long reading took, and errors. Never what you copied, and not which app you used.
