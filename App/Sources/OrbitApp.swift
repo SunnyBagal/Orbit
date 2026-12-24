@@ -262,6 +262,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     apply: { [weak self] policy in
       guard let self, !LibraryWindow.benchOffscreen else { return }
       let accepted = AppPresence.applyToApp(policy, menu: mainMenu.menu)
+      // The Dock makes its icon when Orbit becomes a regular app.
+      if policy == .regular, LogoColour.current != .dusk { LogoColour.applyToApp() }
       log.notice("""
         activation policy \(policy.rawValue, privacy: .public): accepted \(accepted, privacy: .public), \
         now \(NSRunningApplication.current.activationPolicy.rawValue, privacy: .public)
@@ -364,6 +366,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     // anything on the owner's screen. They create no status item at all: hiding one persisted the
     // hidden state into the defaults the owner's Orbit shares.
     if OrbitStatusItem.isBenchOffscreen(.standard) { LibraryWindow.benchOffscreen = true }
+    if !LibraryWindow.benchOffscreen, LogoColour.current != .dusk { LogoColour.applyToApp() }
     let item = environment.makeStatusItem()
     statusItem = item
     if let item {
