@@ -46,6 +46,8 @@ The history folder is open to your account only. Spotlight doesn't index it, and
 - Anything while capture is paused.
 - Whatever was on the clipboard before Orbit started for the first time.
 
+**When Orbit starts again, it looks at the clipboard once.** If the last copy there is one it hasn't dealt with, it saves it, also when you made it while Orbit wasn't running. Orbit then can't always tell which app it came from, so a copy from an app you ignore can get in. A copy that is marked as secret still stays out.
+
 A password you copy from a web page or a note is ordinary text to Orbit. Use *Ignore Next Copy* before you copy it, or delete the clip after.
 
 ## What leaves this Mac
