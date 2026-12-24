@@ -76,6 +76,9 @@ class RefusalTests(unittest.TestCase):
         body = functions("refuse_installed")
         asked = set(re.findall(r"\$\{?([A-Za-z_]\w*)", body))
         self.assertEqual(asked, {"DRY_RUN"})
+        lines = [line.strip() for line in body.splitlines()[1:-1]]
+        self.assertEqual(lines[0], '[[ "$DRY_RUN" -eq 1 ]] && return 1', "its only condition")
+        self.assertEqual([line.split()[0] for line in lines[1:]], ["echo", "set_status"])
         environment = dict(os.environ, **{name: "1" for name in asked - {"DRY_RUN"}}, ORBIT_ALLOW="1", FORCE="1", CI="1", OWNER_RUN="1")
         self.assertEqual(self.refuse(0, stdin=subprocess.DEVNULL, env=environment), ["STATUS paste REFUSED", "STOPPED"])
 
