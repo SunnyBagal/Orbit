@@ -76,6 +76,7 @@ final class AgentRequestCard: NSView {
     }
     item = next
     for b in all { b.removeFromSuperview() }
+    buttons?.end()
     buttons = nil
     guard let next else { text.string = ""; return }
     let made = AgentRequestButtons(next, hub: hub, open: { [weak self] in self?.open?($0) }, connect: { [weak self] in self?.connect?($0) })

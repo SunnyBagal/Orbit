@@ -63,6 +63,7 @@ final class AgentRequestBanner {
 
   /// At once, because something covers the notch.
   func hide() {
+    faces.forEach { $0.buttons?.end() }
     (panels + leaving).forEach { $0.orderOut(nil) }
     panels = []
     leaving = []
@@ -103,6 +104,7 @@ final class AgentRequestBanner {
 
   private func retract(animated: Bool) {
     let going = panels, from = places
+    faces.forEach { $0.buttons?.end() }
     panels = []
     faces = []
     places = []
@@ -157,6 +159,7 @@ final class AgentRequestBanner {
     func show(_ item: AgentRequestDesk.Item, hub: OrbitWorkspace, view run: @escaping () -> Void, open: @escaping (UUID) -> Void,
               connect: @escaping (String) -> Void = { _ in }) {
       trailing.forEach { $0.0.removeFromSuperview() }
+      buttons?.end()
       let request = item.request, line = request.line
       let made = AgentRequestButtons(item, hub: hub, open: open, connect: connect)
       buttons = made
