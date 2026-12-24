@@ -79,6 +79,8 @@ final class CaptureService {
   /// Called on the main thread when a failed capture dropped a waiting Return.
   var onWaitingReturnDropped: (() -> Void)?
   var onRegexTimeout: (() -> Void)?
+  /// Called on the main thread when pause or Ignore Next Copy changed late, behind a copy being saved.
+  var onLateChange: (() -> Void)?
   /// Called on the main thread after Ignore Next Copy skipped a copy.
   var onIgnoreNextSkipped: (() -> Void)?
 
@@ -140,6 +142,9 @@ final class CaptureService {
     installObservers()
     ClipboardDoor.watch(pasteboard, with: self)
     front = Self.frontmostApp
+    store.setCaptureChangeOrder { [weak self] change in
+      MainActor.assumeIsolated { if let self { self.afterCopies(change) } else { change() } }
+    }
     apply(scheduler.start())
     coordinator.scheduleLaunchRetention()
     if captureCurrentOnStart {
@@ -170,6 +175,17 @@ final class CaptureService {
     let count = pasteboard.changeCount
     if count != lastChangeCount, count != ownChangeCount { captureNow() }
     return isSaving ? nil : count
+  }
+
+  /// Takes a copy that the poll hasn't seen, and runs `change` once every copy so far has been judged.
+  /// The queue keeps the order, so a copy made after `change` was asked for is judged by the new setting.
+  private func afterCopies(_ change: @escaping @Sendable () -> Void) {
+    poll()
+    guard gate.capturesInFlight > 0 else { return change() }
+    workQueue.async { [weak self] in
+      change()
+      DispatchQueue.main.async { MainActor.assumeIsolated { self?.onLateChange?() } }
+    }
   }
 
   func stop() {

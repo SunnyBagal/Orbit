@@ -181,19 +181,14 @@ public final class CapturePauseController {
 
   /// Sets whether the next copy should be ignored atomically via `ClipStore.update(settings:)`.
   public func setIgnoreNextCopy(_ enabled: Bool) {
-    try? store.update(settings: { settings in
-      settings.ignoreNextCopy = enabled
-    })
+    store.changeCapture { $0.ignoreNextCopy = enabled }
   }
 
-  /// Atomically toggles Ignore Next Copy and returns the new armed state.
+  /// Toggles Ignore Next Copy and returns the new armed state.
   @discardableResult
   public func toggleIgnoreNextCopy() -> Bool {
-    var next = false
-    try? store.update(settings: { settings in
-      settings.ignoreNextCopy.toggle()
-      next = settings.ignoreNextCopy
-    })
+    let next = !isIgnoringNextCopy
+    setIgnoreNextCopy(next)
     return next
   }
 
@@ -259,9 +254,7 @@ public final class CapturePauseController {
   }
 
   private func applyPausedToStore(_ paused: Bool) {
-    try? store.update(settings: { settings in
-      settings.paused = paused
-    })
+    store.changeCapture { $0.paused = paused }
   }
 
   private func persist(paused: Bool, endDate: Date?) {
