@@ -128,14 +128,17 @@ struct LibraryTallyTests {
   }
 
   @Test("A write by another connection makes the next count a full one")
-  func otherConnection() throws {
+  func otherConnection() async throws {
     let store = try freshStore()
     defer { try? FileManager.default.removeItem(at: store.directory) }
     let clock = Clock()
     let ids = try fill(store, clock)
     #expect(try store.libraryCategoryCounts()[.links] == 1)
-    let other = try DatabaseQueue(path: store.directory.appendingPathComponent("orbit.sqlite").path)
-    try other.write { try $0.execute(sql: "UPDATE item SET title = 'plain words' WHERE id = ?", arguments: [ids[0].rawValue]) }
+    try await store.drainBackgroundWork()
+    var patient = Configuration()
+    patient.busyMode = .timeout(5)
+    let other = try DatabaseQueue(path: store.directory.appendingPathComponent("orbit.sqlite").path, configuration: patient)
+    try await other.write { try $0.execute(sql: "UPDATE item SET title = 'plain words' WHERE id = ?", arguments: [ids[0].rawValue]) }
     #expect(try store.libraryCategoryCounts()[.links] == nil)
     #expect(try store.libraryCategoryCounts()[.snippets] == 2)
   }
