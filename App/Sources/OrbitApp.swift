@@ -96,6 +96,8 @@ final class PendingUserDeletes {
 /// The normal quit boundary for opted-in clearing or an already confirmed deletion.
 @MainActor
 final class NormalQuitCoordinator {
+  /// How long a quit or a log-out waits for copies and drops that are being saved.
+  static let saveLimit: TimeInterval = 2.0
   private var requested = false
   private var completed = false
   private(set) var didAttemptClear = false
@@ -108,6 +110,7 @@ final class NormalQuitCoordinator {
     confirmedDeletion: ClearHistoryDispatcher? = nil,
     searchRebuild: SearchIndexRebuilder? = nil,
     userDeletes: PendingUserDeletes? = nil,
+    isSaving: @escaping @MainActor () -> Bool = { false },
     stop: () -> Void,
     drain: @escaping @MainActor () async -> Void,
     clear: @escaping @Sendable () throws -> Void,
@@ -121,13 +124,18 @@ final class NormalQuitCoordinator {
     // A batched index rewrite still pending from single deletes runs in the drain too, and so
     // does one that a single delete requested but not yet committed will leave pending.
     let hasDeletes = userDeletes?.isEmpty == false
-    guard shouldClear || confirmedDeletion?.isClearing == true || searchRebuild?.isPending == true || hasDeletes else { return false }
+    guard shouldClear || confirmedDeletion?.isClearing == true || searchRebuild?.isPending == true || hasDeletes
+      || isSaving() else { return false }
     requested = true
     if shouldClear { stop() }
     userDeletes?.flushStaged()
     Task {
-      // Await the queue and its delivery callbacks without occupying either queue.
-      await confirmedDeletion?.drain()
+      // Clearing drains them anyway. A copy that isn't saved in time is left to the next launch.
+      let end = ContinuousClock.now + .seconds(Self.saveLimit)
+      while !shouldClear, isSaving(), ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(4)) }
+      // Await the queue and its delivery callbacks without occupying either queue. Only for a clear:
+      // behind a copy that is stuck, the queue may never get there.
+      if confirmedDeletion?.isClearing == true { await confirmedDeletion?.drain() }
       await userDeletes?.drain()
       if shouldClear {
         await drain()
@@ -826,11 +834,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     let capture = self.capture
     let drops = dropToNotch
     let store = self.store
+    if benchStore == nil { _ = capture?.look() }
     let pending = normalQuit.request(
       isBench: benchStore != nil, clearOnQuit: settings.values.clearOnQuit,
       confirmedDeletion: clearDispatcher,
       searchRebuild: searchRebuild,
       userDeletes: userDeletes,
+      isSaving: { capture?.isSaving == true || drops?.isSaving == true },
       stop: { [self] in
         close()
         capture?.stop()

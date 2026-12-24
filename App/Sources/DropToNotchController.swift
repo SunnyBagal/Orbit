@@ -58,6 +58,9 @@ final class DropToNotchController {
   private var acceptingDrops = true
   private var quitGeneration: UInt64 = 0
   private let pendingWrites = DispatchGroup()
+  private var writesInFlight = 0
+  /// An accepted drop isn't saved yet.
+  var isSaving: Bool { writesInFlight > 0 }
 
   private(set) var highlightPanel: NotchHighlightPanel?
   private(set) var cardPanel: DropCardPanel?
@@ -287,6 +290,7 @@ final class DropToNotchController {
     let box = SendableSnapshotBox(snapshot: snapshot)
 
     pendingWrites.enter()
+    writesInFlight += 1
     // The shared queue is `.utility`; the card is waiting, so keep the drop's own priority.
     workQueue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self, ingest, log, pendingWrites] in
       defer { pendingWrites.leave() }
@@ -299,6 +303,7 @@ final class DropToNotchController {
         outcome = .rejected(.saveFailed(failure))
       }
       DispatchQueue.main.async { [weak self] in
+        self?.writesInFlight -= 1
         self?.finishDrop(outcome, generation: targetGeneration, quitGeneration: targetQuitGeneration)
       }
     }
