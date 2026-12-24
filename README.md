@@ -47,7 +47,11 @@ Install the signed Release `Orbit.app` into `/Applications/Orbit.app` and grant 
 - `STATE.md` — current build status and open verification items
 - `docs/owner-runbook.md` — installed-app verification runbook (acceptance suite and budgets)
 - `docs/cutover.md` — three-phase Maccy → Orbit cutover guide
+- `docs/privacy.md` — what Orbit keeps, reads and sends
+- `docs/first-run.md` — what a new user sees, in order
+- `docs/uninstall.md` — how to remove Orbit and every trace of it
 - `docs/adr/` — architecture decision records (`0001-stack.md`, `0002-open-source-distribution.md`)
 - [`docs/roadmap/`](docs/roadmap/README.md) — planned, not started: GitHub + CI, Services and System tabs
 - `LICENSE` — MIT
+- `THIRD_PARTY_NOTICES.md` — licences of the packages and logos in the app
 - `App/Resources/Assets.xcassets/CompanyLogos/README.md` — the product logos: trademarks of their owners, not covered by the MIT licence, no endorsement
