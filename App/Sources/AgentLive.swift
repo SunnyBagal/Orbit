@@ -39,8 +39,14 @@ struct AgentLimit: Equatable, Sendable {
 protocol AgentLiveSource: AnyObject {
   var requests: [AgentRequest] { get } // oldest first
   var usage: [AgentUsageDay] { get } // the last 30 days
+  var hours: [AgentUsageHour] { get } // the last 30 days, all agents together
   var limits: [AgentLimit] { get }
   var updated: Date? { get }
   /// True when it was sent. Never means the agent accepted it.
   func answer(_ id: UUID, _ answer: AgentRequest.Answer) -> Bool
+}
+
+extension AgentLiveSource {
+  /// A source that counts only days.
+  var hours: [AgentUsageHour] { [] }
 }

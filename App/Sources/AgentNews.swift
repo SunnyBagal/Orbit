@@ -86,6 +86,7 @@ final class AgentLiveStore: AgentLiveSource {
   private var news: [AgentSource: AgentNews] = [:]
   private var adapters: [AgentSource: any AgentNewsAdapter] = [:]
   private lazy var log = AgentUsageLog(file)
+  private lazy var hourLog = AgentHourLog(beside: file)
   private let file: URL?
   private(set) var requests: [AgentRequest] = []
   /// Nothing is answered behind a locked or sleeping screen.
@@ -99,6 +100,7 @@ final class AgentLiveStore: AgentLiveSource {
   init(_ file: URL?) { self.file = file }
 
   var usage: [AgentUsageDay] { log.usage(at: Date()) }
+  var hours: [AgentUsageHour] { hourLog.usage(at: Date()) }
   var updated: Date? { news.values.compactMap(\.updated).max() }
   var limits: [AgentLimit] {
     let now = Date()
@@ -108,14 +110,18 @@ final class AgentLiveStore: AgentLiveSource {
   func take(_ new: AgentNews, from adapter: any AgentNewsAdapter) {
     news[adapter.source] = new
     adapters[adapter.source] = adapter
-    if new.spent > 0 { log.add(new.spent, adapter.provider, at: Date()) }
+    if new.spent > 0 {
+      let now = Date()
+      log.add(new.spent, adapter.provider, at: now)
+      hourLog.add(new.spent, at: now)
+    }
     arrange()
   }
 
   /// The sources were closed: nothing of theirs stays, except the days already counted.
   func clear() {
     news = [:]
-    if !adapters.isEmpty { log.save(at: Date()) }
+    if !adapters.isEmpty { log.save(at: Date()); hourLog.save(at: Date()) }
     adapters = [:]
     arrange()
   }
