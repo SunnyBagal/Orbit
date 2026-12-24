@@ -109,7 +109,6 @@ Supported options (from `tools/acceptance-driver/Sources/DriverCore/Options.swif
 | `--trials-per-app N` | `50` | `A004` Return pastes per app (TextEdit, Safari, Terminal). `< 50` reports `skipped`, never `pass`. |
 | `--click-trials N` | `50` | `A005` clicks on rows, and again on tiles. `< 50` reports `skipped`. |
 | `--latency-trials N` | `10` | `A001` copies timed. |
-| `--hotkey ctrl+cmd+v` | `⌃⌘V` | Orbit's hotkey, if changed in Settings. |
 | `--plain-text-default` | off | Pass if Orbit's "paste as plain text by default" is enabled. |
 | `--accessibility-denied` | off | Separate `A020` run; see below. |
 

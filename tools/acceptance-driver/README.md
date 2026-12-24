@@ -42,12 +42,26 @@ another Orbit or Maccy runs. Otherwise nothing is sent. `com.sunnybagal.orbit` a
 under `/Applications` are always refused; no option changes that, `--owner-run` included. Before the
 driver opens the copy again (A024, A025) it checks the bundle ID of the app on disk.
 
-All of this is in `Sources/DriverCore/Outbox.swift`. The driver sends, writes and opens through it, with one
-exception: `Targets.swift` opens, focuses and closes the driver's own scratch windows in TextEdit, Safari and
-Terminal by AppleScript, without that proof. A key for one process, and an element that is pressed, must also belong
-to the proven copy; only the TextEdit scratch window's full screen (A021) is another app's.
-`Tests/DriverCoreTests/OutboxTests.swift` runs it with a fake sender and a private pasteboard;
-`TestCopyTests.swift` searches the rest of the driver for the known calls that send, write or open.
+All of this is in `Sources/DriverCore/Outbox.swift`, the only file that sends, writes or opens anything:
+
+- **Keys** go straight to the copy's process. Two kinds go to whatever app takes keys now: the hotkey, which is the
+  one the copy has saved (or Orbit's default), read before each press, and single letters a–z while the scratch window
+  is in front. The hotkey must have ⌃ and ⌘ or ⌥ and can't be ⌘Q or its like, even if it was saved. No option chooses a key.
+- **Clicks**: after the proof, right before the mouse goes down, the driver asks macOS which window under the point,
+  of any app, would be hit. If it isn't the copy's, nothing is clicked and the check says so.
+- **The status menu** is opened through the item's Accessibility element, which names its process, never by a
+  click: macOS shows status items in windows of its own, so nothing under the pointer could prove whose item it is.
+- **⌃→ and ⌃←** (A021) are sent only from the scratch window, and back only after the way there worked.
+- **Another app's window** is touched in two ways only: full screen, for the TextEdit window that shows the scratch
+  file (A021), and the fixed scripts in `ScratchScript.swift` that open, focus and close the scratch windows.
+  Those scripts need no proof, so the windows can still be closed when the copy is gone.
+
+What can't be ruled out: something that changes in the moment between the last look and the event. For a click
+the button goes down right after the look and comes up 0.04 to 0.08 seconds later. A hotkey the copy didn't take, for example because another app has the same one, reaches the app in front.
+
+`Tests/DriverCoreTests/OutboxTests.swift` runs all this with a fake sender and a private pasteboard.
+`SystemCallTests.swift` reads the compiled files: each system function, class and method that any other file of the
+driver uses must be on a list of those that only read. A new one fails until someone has looked at it.
 
 The clipboard is shared by the whole Mac, so:
 
@@ -115,7 +129,6 @@ Use each option once. Driver options go after `--owner-run`, for example
 | `--trials-per-app N` | 50 | A004 Return pastes per app. Fewer than 50 reports `skipped`, never `pass`. |
 | `--click-trials N` | 50 | A005 clicks on rows, and again on tiles. Fewer than 50 reports `skipped`. |
 | `--latency-trials N` | 10 | A001 copies timed. |
-| `--hotkey ctrl+cmd+v` | ⌃⌘V | Orbit's hotkey, if you changed it in Settings. |
 | `--plain-text-default` | off | Say this if Orbit's "paste as plain text by default" is on. |
 | `--accessibility-denied` | off | A020's separate run: see below. |
 
@@ -169,7 +182,7 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
 - Opens its own scratch windows (a TextEdit document, a Safari page, a Terminal window that
   counts bytes) and closes them by reference at the end, without saving. It never closes or
   types into any other window: a guard blocks any ⌘V Orbit posts unless a scratch window is
-  frontmost with its input focused.
+  frontmost with its input focused. `PasteGuardTests.swift` hands that guard made-up events.
 - Copies only synthetic text (`orbit-acceptance <run tag>-<label> xxx…`) and small
   single-colour PNGs it makes itself. These stay in Orbit's history (the run prints how many,
   about 90); delete them or let retention evict them. Pins the checks make (A003, A018,

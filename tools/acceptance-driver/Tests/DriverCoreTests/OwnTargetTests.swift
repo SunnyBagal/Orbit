@@ -42,18 +42,21 @@ struct OwnTargetTests {
   func fullScreen() throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("t364-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let elsewhere = folder.appendingPathComponent("elsewhere")
+    try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+    let namesake = elsewhere.appendingPathComponent("TextEdit scratch.rtf")
     let scratch = folder.appendingPathComponent("TextEdit scratch.rtf"), letter = folder.appendingPathComponent("letter.rtf")
-    for file in [scratch, letter] { try Data().write(to: file) }
+    for file in [scratch, letter, namesake] { try Data().write(to: file) }
     let bench = try Bench(), window = { (pid: pid_t) in AXUIElementCreateApplication(pid) }
-    bench.bundles = [70: "com.apple.TextEdit", 71: "com.apple.TextEdit", 72: "com.apple.TextEdit", 77: "com.apple.TextEdit", Self.other: "com.apple.Safari"]
-    bench.documents = [70: letter.absoluteString, 72: "file://elsewhere" + scratch.path, 77: scratch.absoluteString,
+    bench.bundles = [69: "com.apple.TextEdit", 70: "com.apple.TextEdit", 71: "com.apple.TextEdit", 72: "com.apple.TextEdit", 77: "com.apple.TextEdit", Self.other: "com.apple.Safari"]
+    bench.documents = [69: namesake.absoluteString, 70: letter.absoluteString, 72: "file://elsewhere" + scratch.path, 77: scratch.absoluteString,
                        Self.other: scratch.absoluteString, OutboxTests.copy: scratch.absoluteString]
-    for wrong in [70, 71, 72, Self.other, OutboxTests.copy] { #expect(!bench.outbox.setFullScreen(window(wrong), showing: scratch.path, to: true), "\(wrong)") }
+    for wrong in [69, 70, 71, 72, Self.other, OutboxTests.copy] { #expect(!bench.outbox.setFullScreen(window(wrong), showing: scratch.path, to: true), "\(wrong)") }
     try bench.blocked { why in if why != "another Orbit" { #expect(!bench.outbox.setFullScreen(window(77), showing: scratch.path, to: true), "\(why)") } }
     #expect(bench.wire.sent.isEmpty)
     #expect(bench.outbox.setFullScreen(window(77), showing: scratch.path, to: true) && bench.wire.sent == [.set("AXFullScreen", true)])
     // The driver picks it out of all of TextEdit's windows the same way.
-    let found = Session.scratchElement([70, 71, 72, 77].map(window), showing: scratch.path, in: bench.outbox)
+    let found = Session.scratchElement([69, 70, 71, 72, 77].map(window), showing: scratch.path, in: bench.outbox)
     #expect(found.map(Bench.owner) == 77)
     #expect(Session.scratchElement([70, 71].map(window), showing: scratch.path, in: bench.outbox) == nil)
   }

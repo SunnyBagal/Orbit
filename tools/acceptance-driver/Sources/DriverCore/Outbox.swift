@@ -215,7 +215,7 @@ public final class Outbox {
   }
 
   /// The last look before a click: its window must be the copy's. A banner or another app's window on top is not.
-  /// The mouse-down is posted right after; a window that opens in between, well under a millisecond, can't be seen.
+  /// The mouse-down is posted right after; a window that opens in between can't be seen.
   private func look(at point: CGPoint) throws {
     guard system.windowOwner(point) == target else {
       throw HarnessError("refused: what is under the pointer is not the test copy's window, so nothing was clicked")
