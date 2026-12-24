@@ -141,7 +141,7 @@ public final class PerformanceSignpostCoordinator<Sink: PerformanceSignpostSink>
       }
     }
 
-    fileprivate func markWaitedForCapture() {
+    public func markWaitedForCapture() {
       waitedForCapture = true
     }
 
