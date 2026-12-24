@@ -42,14 +42,16 @@ enum AgentNoise {
 
 // MARK: - Silk
 
-/// The woven light behind the cards. The render server plays a few small pictures, so Orbit draws nothing while it moves.
+/// The woven light behind the cards. It flows as long as the page is looked at: a small picture, one pixel for each cell of the weave,
+/// painted anew thirty times a second. Unseen or at rest it is a still picture and nothing runs.
 final class AgentSilkView: NSView {
   private let cloth = CALayer(), weave = CALayer()
-  private var preparing: Task<Void, Never>?, round = 0
-  private var built: (size: NSSize, shape: AgentWeekShape)?
+  private var canvas: CGContext?
   private(set) var isMoving = false
-  var shape = AgentWeekShape.grid { didSet { if shape != oldValue { rebuild() } } }
-  nonisolated static let cell: CGFloat = 3, loop = 12.0, count = 36
+  /// Where in its flow the silk is, in seconds.
+  private var time: Double = 0
+  var shape = AgentWeekShape.grid { didSet { if shape != oldValue { paint() } } }
+  nonisolated static let cell: CGFloat = 3
 
   override init(frame: NSRect) {
     super.init(frame: frame)
@@ -64,7 +66,15 @@ final class AgentSilkView: NSView {
   required init?(coder: NSCoder) { nil }
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
-  override func layout() { super.layout(); if built?.size != bounds.size { rebuild() } }
+  override func layout() {
+    super.layout()
+    guard weave.frame != bounds else { return }
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    weave.frame = bounds
+    CATransaction.commit()
+    paint()
+  }
 
   /// Dark threads between the cells.
   private static let threads: CGColor = NSColor(patternImage: NSImage(size: NSSize(width: cell, height: cell), flipped: true) { _ in
@@ -74,218 +84,326 @@ final class AgentSilkView: NSView {
     return true
   }).cgColor
 
-  /// While the page can be seen and may move.
-  func run(_ moves: Bool) {
-    guard moves != isMoving else { return }
-    isMoving = moves
-    if moves { play() } else { stop() }
-  }
-  private func stop() {
-    round += 1
-    preparing?.cancel()
-    preparing = nil
-    cloth.removeAnimation(forKey: "silk")
-  }
-  private var cells: (w: Int, h: Int) { (Int(ceil(bounds.width / Self.cell)), Int(ceil(bounds.height / Self.cell))) }
+  func run(_ moves: Bool) { isMoving = moves }
+  /// Lets it flow on by so many seconds.
+  func flow(_ seconds: Double) { time += seconds; paint() }
 
-  private func rebuild() {
-    guard bounds.width > 0, bounds.height > 0 else { return }
-    stop()
-    built = (bounds.size, shape)
-    let (w, h) = cells
+  private func paint() {
+    let w = Int(ceil(bounds.width / Self.cell)), h = Int(ceil(bounds.height / Self.cell))
+    guard w > 0, h > 0 else { return }
+    if canvas?.width != w || canvas?.height != h { canvas = Self.canvas(w, h) }
+    guard let canvas else { return }
+    Self.paint(shape, canvas, time: Float(time))
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     cloth.frame = CGRect(x: 0, y: 0, width: CGFloat(w) * Self.cell, height: CGFloat(h) * Self.cell)
-    weave.frame = bounds
-    cloth.contents = Self.picture(shape, w, h, phase: 0)
+    cloth.contents = canvas.makeImage()
     CATransaction.commit()
-    if isMoving { play() }
   }
 
-  private func play() {
-    let (w, h) = cells, shape = shape
-    guard w > 0, h > 0 else { return }
-    round += 1
-    preparing = Task.detached(priority: .utility) { [weak self, round] in
-      var pictures: [CGImage] = []
-      for i in 0..<Self.count {
-        guard !Task.isCancelled, let one = Self.picture(shape, w, h, phase: Float(i) / Float(Self.count)) else { return }
-        pictures.append(one)
-      }
-      let made = Pictures(all: pictures)
-      await self?.show(made, round)
-    }
+  nonisolated static func canvas(_ w: Int, _ h: Int) -> CGContext? {
+    CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+              bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
   }
-  private struct Pictures: @unchecked Sendable { let all: [CGImage] }
-  private func show(_ made: Pictures, _ which: Int) {
-    guard which == round, isMoving else { return }
-    preparing = nil
-    let play = CAKeyframeAnimation(keyPath: "contents")
-    play.values = made.all + made.all.prefix(1)
-    play.duration = Self.loop
-    play.repeatCount = .infinity
-    play.preferredFrameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 24)
-    cloth.add(play, forKey: "silk")
-  }
-
   private nonisolated static let bayer: [Float] = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map { ($0 + 0.5) / 16 }
+  /// The scale of the charts, a little muted, so that the cards stay in front.
+  private nonisolated static let scale: [UInt32] = (0..<256).map { i in
+    let c = AgentHeat.rgb(0.05 + 0.93 * CGFloat(i) / 255), soft: CGFloat = 0.86
+    return 0xFF00_0000 | UInt32(c.r * soft) << 16 | UInt32(c.g * soft) << 8 | UInt32(c.b * soft)
+  }
 
-  /// One picture, a pixel for each cell. `phase` goes round once in a loop, so the last picture meets the first.
-  nonisolated static func picture(_ shape: AgentWeekShape, _ w: Int, _ h: Int, phase: Float) -> CGImage? {
-    guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
-          let pixels = context.data?.bindMemory(to: UInt32.self, capacity: w * h) else { return nil }
-    let scale = [UInt32](unsafeUninitializedCapacity: 256) { table, n in
-      for i in 0..<256 {
-        let c = AgentHeat.rgb(0.1 + 0.9 * CGFloat(i) / 255)
-        table[i] = 0xFF00_0000 | UInt32(c.r * 0.92) << 16 | UInt32(c.g * 0.88) << 8 | UInt32(c.b * 0.92)
-      }
-      n = 256
-    }
-    let turn = phase * 2 * .pi, go = (x: cos(turn) * 0.45, y: sin(turn) * 0.45)
-    let width = Float(w) * Float(cell), height = Float(h) * Float(cell)
-    for j in 0..<h {
-      let y = Float(j) * Float(cell), low = y / height
-      for i in 0..<w {
-        let x = Float(i) * Float(cell)
-        var u: Float, v: Float
-        switch shape {
-        case .ridge: // long waves
-          u = x / 210
-          v = (y + 20 * sin(x / 92 + go.x * 1.6) + 9 * sin(x / 41 - go.y * 2 + 1)) / 17
-        case .grid: // blades leaning to the right
-          let bend = y + 10 * sin(x / 130 + go.y)
-          u = (x * 0.62 - bend * 0.78) / 150
-          v = (x * 0.78 + bend * 0.62) / 15
-        case .wheel: // rings about a point above the middle
-          let dx = x - width * 0.46, dy = (y + height * 0.12) * 1.5, r = (dx * dx + dy * dy).squareRoot()
-          u = atan2(dy, dx) * 2.1
-          v = r / 21 + 0.8 * sin(u * 1.7 + go.x)
+  nonisolated static func paint(_ shape: AgentWeekShape, _ canvas: CGContext, time: Float) {
+    let w = canvas.width, h = canvas.height
+    guard let pixels = canvas.data?.bindMemory(to: UInt32.self, capacity: w * h) else { return }
+    let width = Float(w) * Float(cell), height = Float(h) * Float(cell), go = time * 0.075, sway = sin(time * 0.32), swell = cos(time * 0.23)
+    bayer.withUnsafeBufferPointer { bayer in scale.withUnsafeBufferPointer { scale in
+      for j in 0..<h {
+        let y = Float(j) * Float(cell), low = y / height
+        for i in 0..<w {
+          let x = Float(i) * Float(cell)
+          var u: Float, v: Float
+          switch shape {
+          case .ridge: // long waves
+            u = x / 190
+            v = (y + (19 + 4 * swell) * sin(x / 88 + sway * 0.7 + time * 0.11) + 8 * sin(x / 37 - time * 0.17 + 1)) / 21
+          case .grid: // blades leaning to the right
+            let bend = y + 9 * sin(x / 120 + sway * 0.8)
+            u = (x * 0.6 - bend * 0.8) / 150
+            v = (x * 0.8 + bend * 0.6) / 19
+          case .wheel: // rings about a point above the middle
+            let dx = x - width * 0.46, dy = (y + height * 0.12) * 1.5, r = (dx * dx + dy * dy).squareRoot()
+            u = atan2(dy, dx) * 2.3
+            v = r / 25 + 0.7 * sin(u * 1.6 + sway * 0.7)
+          }
+          // Folds, strands and single fibres, each drifting along the cloth at its own pace.
+          let fold = AgentNoise.value(u * 0.8 + go + 40, v * 0.36 + go * 0.4 + 9), strand = AgentNoise.value(u * 1.4 + go * 1.5 + 7, v + 31)
+          let fibre = AgentNoise.value(u * 3.1 + go * 2.2 + 11, v * 2.9 + 57)
+          let silk = fold * 0.5 + strand * 0.32 + fibre * 0.18 - 0.5
+          let rise = low * 1.5 - 0.45 + silk * 1.35
+          let cover = min(1, max(0, rise * 3))
+          guard cover > bayer[(j & 3) * 4 + (i & 3)] else { pixels[j * w + i] = 0; continue }
+          let grain = (AgentNoise.hash(Int32(i), Int32(j)) - 0.5) * 0.07
+          let heat = 0.12 + low * low * 0.42 + silk * 1.25 + grain
+          pixels[j * w + i] = scale[Int(min(1, max(0, heat)) * 255)]
         }
-        let long = AgentNoise.value(u + go.x + 40, v * 0.42 + go.y + 9), fine = AgentNoise.value(u * 1.9 - go.y + 7, v + go.x * 0.6 + 31)
-        let broad = AgentNoise.value(x / 170 + go.y + 3, y / 90 + go.x + 5)
-        let fold = long * 0.62 + fine * 0.38
-        let grain = AgentNoise.hash(Int32(i), Int32(j)) * 0.07
-        // Rises out of the dark, hottest at the bottom.
-        let rise = low * 1.5 - 0.42 + (broad - 0.5) * 0.55 + (fold - 0.5) * 0.9
-        let cover = min(1, max(0, rise * 3.2))
-        guard cover > bayer[(j & 3) * 4 + (i & 3)] else { pixels[j * w + i] = 0; continue }
-        let heat = 0.04 + low * low * 0.5 + (fold - 0.5) * 1.05 + (broad - 0.45) * 0.35 + grain
-        pixels[j * w + i] = scale[Int(min(1, max(0, heat)) * 255)]
       }
+    } }
+  }
+}
+
+/// Specks and soft lights that hang in the air. The render server moves them, so they cost Orbit nothing.
+final class AgentMotesView: NSView {
+  private let air = CAEmitterLayer()
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    layer?.masksToBounds = true
+    setAccessibilityElement(false)
+    func cell(_ side: CGFloat, soft: Bool, _ rate: Float, _ alpha: CGFloat) -> CAEmitterCell {
+      let c = CAEmitterCell()
+      c.contents = Self.speck(side, soft: soft)
+      c.contentsScale = 2
+      c.birthRate = rate
+      c.lifetime = 7
+      c.lifetimeRange = 3
+      c.velocity = soft ? 3 : 7
+      c.velocityRange = 6
+      c.emissionRange = 2 * .pi
+      c.yAcceleration = -0.8
+      c.scaleRange = 0.45
+      c.color = CGColor(srgbRed: 0.93, green: 0.72, blue: 0.86, alpha: 0)
+      c.alphaSpeed = 0.12 * Float(alpha)
+      c.alphaRange = Float(alpha) * 0.5
+      return c
     }
-    return context.makeImage()
+    air.emitterCells = [cell(1.5, soft: false, 14, 0.9), cell(20, soft: true, 0.7, 0.14)]
+    air.emitterShape = .rectangle
+    air.emitterMode = .surface
+  }
+  required init?(coder: NSCoder) { nil }
+  private static func speck(_ side: CGFloat, soft: Bool) -> CGImage? {
+    let n = Int(side * 2), c = CGContext(data: nil, width: n, height: n, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    let r = CGFloat(n) / 2, white = CGColor(gray: 1, alpha: 1)
+    if soft, let light = CGGradient(colorsSpace: nil, colors: [white, CGColor(gray: 1, alpha: 0)] as CFArray, locations: [0.3, 1]) {
+      c?.drawRadialGradient(light, startCenter: CGPoint(x: r, y: r), startRadius: 0, endCenter: CGPoint(x: r, y: r), endRadius: r, options: [])
+    } else { c?.setFillColor(white); c?.fillEllipse(in: CGRect(x: 0, y: 0, width: n, height: n)) }
+    return c?.makeImage()
+  }
+  override func layout() {
+    super.layout()
+    air.frame = bounds
+    air.emitterPosition = CGPoint(x: bounds.midX, y: bounds.midY)
+    air.emitterSize = bounds.size
+  }
+  func run(_ moves: Bool) {
+    if moves, air.superlayer == nil { layer?.addSublayer(air) } else if !moves { air.removeFromSuperlayer() }
   }
 }
 
 // MARK: - Dust
 
-/// The dust a chart is made of. Each grain knows where it belongs. A cloud goes ahead of the chart's edge,
-/// and grains leave it to settle one after another. Everything follows from the time, so any moment can be drawn.
+/// The dust a chart is made of. Grains rise out of the silk as one stream that runs ahead of the chart's edge, bends over it and settles:
+/// first as a pale weave, which then takes its colours and closes. When the page goes, the chart loosens and is carried off.
+/// Where a grain is follows from the time alone, so any moment can be drawn.
 struct AgentDust {
   struct Grain {
-    var home: SIMD2<Float>, from: SIMD2<Float>, off: SIMD2<Float>
-    var due: Float // when it has settled
-    var gone: Float // when the chart itself is drawn there
+    var home: SIMD2<Float>, scatter: SIMD2<Float>
+    var due: Float // when it settles, or lets go
     var seed: Float
-    var color: UInt32
+    var color: SIMD3<Float>
+    var last: SIMD2<Float> // where it was drawn before, for the streak
   }
-  static let start: Float = 0.45, sweep: Float = 2.1, spread: Float = 0.5, flight: Float = 0.75
-  /// All of them have settled, and all of the card has said what it says.
-  static let settled = Double(start + sweep + spread), end = settled + 1.3
+  static let start: Float = 0.9, sweep: Float = 3, spread: Float = 0.35
+  /// After the edge has passed a place: when the chart itself comes through there, and when no grain is left.
+  static let through: Float = 0.55, over: Float = 1.15
+  static let settled = Double(start + sweep + over), end = settled + 1.3
+  /// How long the dust of the chart before can be seen.
+  static let gone = 2.6
   /// Points between two grains.
   static let step: CGFloat = 1.5
 
+  let leaves: Bool
   private(set) var grains: [Grain] = []
-  private(set) var path: [SIMD2<Float>] = [] // where the cloud goes: the middle of the grains that settle next
+  private let plot: NSRect, hub: SIMD2<Float>?, floor: Float
+  private var drawn: Float = -1
 
-  /// `picture` draws the chart in points. `order` is how far along the sweep a point lies, 0 to 1.
-  /// The dust comes from `source`, places in the same points, or else up out of the silk.
-  init(size: NSSize, order: (CGPoint) -> CGFloat, source: [SIMD2<Float>], room: NSRect, picture: (CGContext) -> Void) {
+  /// `picture` draws the chart in points. `order` is how far along the sweep a point lies, 0 to 1. Round a `hub` the stream turns.
+  /// `floor` is how low the stream begins.
+  init(size: NSSize, plot: NSRect, hub: CGPoint?, floor: CGFloat, leaves: Bool = false, order: (CGPoint) -> CGFloat, picture: (CGContext) -> Void) {
+    (self.leaves, self.plot, self.floor) = (leaves, plot, Float(floor))
+    self.hub = hub.map { SIMD2(Float($0.x), Float($0.y)) }
     let w = Int(size.width / Self.step), h = Int(size.height / Self.step)
-    guard w > 0, h > 0, let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
-      let pixels = context.data?.bindMemory(to: UInt32.self, capacity: w * h) else { return }
+    guard w > 0, h > 0, let context = AgentSilkView.canvas(w, h), let pixels = context.data?.bindMemory(to: UInt32.self, capacity: w * h) else { return }
     context.translateBy(x: 0, y: CGFloat(h))
     context.scaleBy(x: 1 / Self.step, y: -1 / Self.step)
     picture(context)
-    grains.reserveCapacity(w * h)
-    let buckets = 24
-    var sums = Array(repeating: SIMD3<Float>(0, 0, 0), count: buckets)
     for j in 0..<h { for i in 0..<w {
-      let color = pixels[j * w + i]
-      guard color >> 24 > 90 else { continue }
+      let color = pixels[j * w + i], cover = color >> 24
+      guard cover > 90 else { continue }
       let n = Int32(j * w + i), a = AgentNoise.hash(n, 1), b = AgentNoise.hash(n, 2), c = AgentNoise.hash(n, 3), d = AgentNoise.hash(n, 4)
       let home = SIMD2(Float(i), Float(j)) * Float(Self.step), place = min(1, max(0, Float(order(CGPoint(x: CGFloat(home.x), y: CGFloat(home.y))))))
-      let from: SIMD2<Float>
-      if source.isEmpty {
-        // Two streams: one near the left, one from the right edge.
-        let right = a > 0.62
-        from = SIMD2(Float(room.minX) + Float(room.width) * (right ? 0.86 + 0.16 * b : 0.02 + 0.16 * b * b), Float(room.maxY) + 14 - (right ? 190 : 130) * c * c)
-      } else {
-        from = source[Int(a * Float(source.count - 1))]
-      }
-      // A round cloud, dense in the middle.
-      let angle = b * 2 * .pi, far = (c * c * 0.8 + c * 0.2) * (d > 0.9 ? 2.1 : 1)
-      grains.append(Grain(home: home, from: from, off: SIMD2(cos(angle) * 88, sin(angle) * 62) * far,
-                          due: Self.start + place * Self.sweep + d * Self.spread * 0.65,
-                          gone: Self.start + place * Self.sweep + Self.spread + 0.03, seed: a, color: color | 0xFF00_0000))
-      let k = min(buckets - 1, Int(place * Float(buckets)))
-      sums[k] += SIMD3(home.x, home.y, 1)
+      // Most stay near the middle of the stream, a few stray far.
+      let angle = b * 2 * .pi, far = (c + a) * 0.5 * c * (d > 0.93 ? 3.4 : 1.25)
+      let low = Float((CGFloat(home.y) - plot.minY) / max(1, plot.height))
+      let due = leaves ? 0.05 + place * 0.75 + (1 - low) * 0.3 + d * 0.4 : Self.start + place * Self.sweep + d * Self.spread
+      let k = 255 / Float(cover)
+      grains.append(Grain(home: home, scatter: SIMD2(cos(angle), sin(angle)) * far, due: due, seed: a,
+                          color: SIMD3(Float(color >> 16 & 255), Float(color >> 8 & 255), Float(color & 255)) * k, last: home))
     } }
-    var last = SIMD2(Float(size.width / 2), Float(size.height / 2))
-    if let first = sums.first(where: { $0.z > 0 }) { last = SIMD2(first.x, first.y) / first.z }
-    path = sums.map { if $0.z > 0 { last = SIMD2($0.x, $0.y) / $0.z }; return last }
   }
 
-  /// How much of the sweep has fully settled at `time`.
-  static func front(_ time: Double) -> CGFloat { min(1, max(0, CGFloat((Float(time) - start - spread) / sweep))) }
-
-  private func cloud(_ time: Float) -> SIMD2<Float> {
-    guard !path.isEmpty else { return .zero }
-    let at = min(1, max(0, (time - Self.start + 0.45) / Self.sweep)) * Float(path.count - 1), i = Int(at), k = at - Float(i)
-    return path[i] + (path[min(path.count - 1, i + 1)] - path[i]) * k
+  /// How much of the sweep stands as the finished chart at `time`.
+  static func front(_ time: Double) -> CGFloat { min(1, max(0, CGFloat((Float(time) - start - 0.8) / sweep))) }
+  /// How solid the chart is at a place of the sweep.
+  static func solid(_ place: CGFloat, _ time: Double) -> CGFloat {
+    CGFloat(smooth((Float(time) - start - Float(place) * sweep - through) / (over - through - 0.12)))
   }
 
   @inline(__always) private static func smooth(_ x: Float) -> Float { let t = min(1, max(0, x)); return t * t * (3 - 2 * t) }
-
-  private func place(_ g: Grain, _ time: Float, _ middle: SIMD2<Float>) -> SIMD2<Float> {
-    let wind = SIMD2(sin(g.off.y * 0.045 + time * 2.1 + g.seed), cos(g.off.x * 0.038 - time * 1.7 + g.seed * 2))
-    let shrink = 1 - 0.35 * Self.smooth((time - Self.start) / Self.sweep)
-    let floating = middle + g.off * shrink + wind * 19
-    let gather = Self.smooth((time - g.seed * 0.35) / 0.95)
-    let arc = SIMD2(0, -46 * sin(gather * .pi) * (0.4 + g.seed))
-    let there = g.from + (floating - g.from) * gather + arc + wind * 16 * (1 - gather)
-    let leave = min(1, max(0, (time - g.due + Self.flight) / Self.flight)), ease = 1 - (1 - leave) * (1 - leave) * (1 - leave)
-    return there + (g.home - there) * ease
+  /// The air: neighbours are carried the same way.
+  @inline(__always) private static func wind(_ p: SIMD2<Float>, _ time: Float) -> SIMD2<Float> {
+    let a = p.y * 0.024 + time * 0.9 + 1.4 * sin(p.x * 0.011 - time * 0.5), b = p.x * 0.019 - time * 0.7 + 1.2 * sin(p.y * 0.017 + time * 0.6)
+    return SIMD2(sin(a) + 0.45 * sin(p.y * 0.061 - time * 1.3), sin(b) + 0.45 * sin(p.x * 0.053 + time * 1.1))
   }
 
-  /// Where the grains are, for the chart that comes next.
-  func places(_ time: Double, home: Bool = false, moved by: CGPoint = .zero) -> [SIMD2<Float>] {
-    let time = Float(time), middle = cloud(time), by = SIMD2(Float(by.x), Float(by.y))
-    return stride(from: 0, to: grains.count, by: 3).map { (home ? grains[$0].home : place(grains[$0], time, middle)) + by }
+  private func place(_ g: Grain, _ time: Float) -> SIMD2<Float> {
+    let size = SIMD2(Float(plot.width), Float(plot.height)), middle = Float(plot.midY)
+    if leaves {
+      let age = time - g.due
+      guard age > 0 else { return g.home }
+      let loose = Self.smooth(age / 0.5), away = Self.smooth(age / 1.5)
+      var p = g.home + g.scatter * (5 * loose + 34 * away)
+      p.y += (middle - p.y) * 0.45 * away
+      p += SIMD2(46 * age * age, -74 * age * age) * (0.8 + 0.3 * g.seed)
+      return p + Self.wind(p, time) * (3 * loose + 24 * away)
+    }
+    let ahead = g.due - time
+    guard ahead > 0 else { return g.home }
+    // Slow at the end: a grain glides into its place.
+    let near = ahead * ahead / (ahead + 0.55), stream = Self.smooth(ahead / 1.05), below = Self.smooth((ahead - 0.75) / 1.15)
+    var p = g.home
+    if let hub {
+      let from = g.home - hub, r = (from.x * from.x + from.y * from.y).squareRoot(), out = r + (size.x * 0.36 - r) * 0.7 * stream
+      let turn = atan2(from.y, from.x) + near * 1.15 // on round the clock
+      p = hub + SIMD2(cos(turn), sin(turn)) * out
+      p.x += 60 * below
+    } else {
+      p.x += near * size.x * 0.25
+      p.y += (middle - p.y) * 0.5 * stream
+      p.x += sin(ahead * 2.7) * 26 * stream
+    }
+    p.y += (floor - p.y) * below
+    p += Self.wind(p, time) * (5 * min(1, near * 4) + 25 * stream)
+    return p + g.scatter * (9 * min(1, near * 3) + 40 * stream)
   }
 
-  /// Into a cleared picture. `origin` is where the chart begins, in points from its top left. A grain behind the settled edge is the chart's own.
-  func draw(_ time: Double, into pixels: UnsafeMutablePointer<UInt32>, _ w: Int, _ h: Int, scale: CGFloat, origin: CGPoint) {
-    let time = Float(time), middle = cloud(time), scale = Float(scale), origin = SIMD2(Float(origin.x), Float(origin.y))
-    let appear = min(1, max(0, time / 0.3)), full = Int32((Float(Self.step) * scale - 1).rounded()), small = max(1, Int32(scale.rounded()))
-    grains.withUnsafeBufferPointer { all in
-      for g in all where time < g.gone {
-        let p = (place(g, time, middle) + origin) * scale, home = time >= g.due
-        let x = Int32(p.x), y = Int32(p.y), side = home ? (time > g.gone - 0.04 - 0.3 * (g.seed * 13).truncatingRemainder(dividingBy: 1) ? full + 1 : full) : small // the gaps close, here and there, before the chart takes over
-        guard x >= 0, y >= 0, Int(x + side) < w, Int(y + side) < h else { continue }
-        var color = g.color
-        if !home {
-          // In the air they are paler and pinker, and some are fainter than others.
-          let settle = min(1, max(0, (time - g.due + Self.flight) / Self.flight)), a = appear * (0.62 + 0.38 * (g.seed * 7).truncatingRemainder(dividingBy: 1)) * (0.75 + 0.25 * settle), k = 0.55 * (1 - settle)
-          let r = Float(color >> 16 & 255), gr = Float(color >> 8 & 255), b = Float(color & 255), warm = g.seed > 0.55
-          color = UInt32(a * 255) << 24 | UInt32((r + ((warm ? 240 : 150) - r) * k) * a) << 16 | UInt32((gr + ((warm ? 150 : 112) - gr) * k) * a) << 8
-            | UInt32((b + ((warm ? 190 : 240) - b) * k) * a)
+  /// The same dust, let go in the middle of its flight.
+  func loosened(_ time: Double) -> AgentDust {
+    var out = AgentDust(like: self, leaves: true)
+    out.grains = grains.compactMap { g in
+      let since = Float(time) - g.due
+      guard since > -1.9 else { return nil }
+      var g = g
+      if since < 0 { g.color = Self.pale }
+      (g.home, g.due) = (place(g, Float(time)), since < 0 ? 0 : 0.05 + g.seed * 0.5)
+      g.last = g.home
+      return g
+    }
+    return out
+  }
+
+  /// Where the grains are.
+  func places(_ time: Double) -> [SIMD2<Float>] { grains.map { place($0, Float(time)) } }
+
+  private static let violet = SIMD3<Float>(132, 116, 226), pink = SIMD3<Float>(214, 142, 204), peach = SIMD3<Float>(232, 170, 158), pale = SIMD3<Float>(164, 148, 234)
+
+  /// What one grain leaves on a picture: a cell of the weave, or a streak.
+  private struct Mark { var at = SIMD2<Float>(), way = SIMD2<Float>(), color = SIMD3<Float>(), alpha: Float = 0, gap: Float = -1 }
+
+  /// Over what the picture holds. `origin` is where the chart begins, in points from the picture's top left.
+  /// The work is shared among the cores, so that a frame is ready long before it is due.
+  mutating func draw(_ time: Double, into pixels: UnsafeMutablePointer<UInt32>, _ w: Int, _ h: Int, scale: CGFloat, origin: CGPoint) {
+    let time = Float(time), scale = Float(scale), origin = SIMD2(Float(origin.x), Float(origin.y)), passed = time - drawn, count = grains.count
+    guard count > 0 else { return }
+    // A streak is as long as the way of a hundredth of a second.
+    let blur: Float = drawn >= 0 && passed > 0.001 && passed < 0.1 ? 0.013 / passed : 0
+    drawn = time
+    let side = Int((Float(Self.step) * scale).rounded()), mover = AgentDust(like: self), part = 1024, bands = 12
+    let marks = UnsafeMutablePointer<Mark>.allocate(capacity: count)
+    marks.initialize(repeating: Mark(), count: count)
+    defer { marks.deallocate() }
+    grains.withUnsafeMutableBufferPointer { all in
+      nonisolated(unsafe) let grains = all.baseAddress!, marks = marks, pixels = pixels
+      DispatchQueue.concurrentPerform(iterations: (count + part - 1) / part) { k in
+        for i in (k * part)..<min(count, (k + 1) * part) { marks[i] = mover.mark(&grains[i], time, origin, scale, blur) }
+      }
+      DispatchQueue.concurrentPerform(iterations: bands) { k in
+        let top = h * k / bands, bottom = h * (k + 1) / bands
+        for i in 0..<count where marks[i].alpha > 0.01 {
+          let m = marks[i]
+          if m.gap >= 0 { Self.cell(m, side, pixels, w, top, bottom) } else { Self.streak(m, 0.47 * scale, pixels, w, top, bottom) }
         }
-        for v in y..<(y + side) { for u in x..<(x + side) { pixels[Int(v) * w + Int(u)] = color } }
       }
     }
+  }
+
+  private func mark(_ g: inout Grain, _ time: Float, _ origin: SIMD2<Float>, _ scale: Float, _ blur: Float) -> Mark {
+    let since = time - g.due
+    if leaves ? since > 1.65 : since < -2.35 || since > Self.over { return Mark() }
+    if leaves ? since <= 0 : since >= 0 {
+      g.last = g.home
+      var mark = Mark(at: (g.home + origin) * scale, color: g.color, alpha: 1, gap: 1 - 0.7 * Self.smooth(time / 0.35))
+      if !leaves {
+        let pale = Self.pale * (0.82 + 0.26 * g.seed)
+        mark.color = pale + (g.color - pale) * Self.smooth((since - 0.12 - 0.2 * g.seed) / 0.5)
+        mark.gap = 0.3 + 0.7 * Self.smooth((since - 0.5) / 0.4)
+        mark.alpha = 1 - Self.smooth((since - Self.over + 0.32) / 0.3)
+      }
+      return mark
+    }
+    let p = place(g, time)
+    var way = (p - g.last) * scale * blur
+    g.last = p
+    let long = (way.x * way.x + way.y * way.y).squareRoot()
+    if long > 4.5 { way *= 4.5 / long }
+    // The colour of the stream changes along it. Near its place a grain grows pale; one that lets go keeps its own a while.
+    let along = sin((leaves ? since * 2.2 : -since * 2.5) + g.home.y * 0.03 + g.scatter.x * 0.8), far = min(1, abs(since) / 0.55)
+    let tone = along > 0 ? Self.pink + (Self.peach - Self.pink) * along : Self.pink + (Self.violet - Self.pink) * -along
+    let near = leaves ? g.color : Self.pale + (g.color - Self.pale) * 0.35
+    let seen = leaves ? 1 - Self.smooth((since - 0.75 - 0.35 * g.seed) / 0.55) : Self.smooth((since + 2.3 - 0.35 * g.seed) / 0.5)
+    return Mark(at: (p + origin) * scale, way: way, color: near + (tone - near) * far, alpha: seen * (0.6 + 0.4 * (g.seed * 7).truncatingRemainder(dividingBy: 1)))
+  }
+  private init(like other: AgentDust, leaves: Bool? = nil) { (self.leaves, plot, hub, floor) = (leaves ?? other.leaves, other.plot, other.hub, other.floor) }
+
+  @inline(__always) private static func blend(_ c: SIMD3<Float>, _ a: Float, _ pixel: inout UInt32) {
+    let old = pixel, rest = 1 - a
+    if old == 0 {
+      pixel = UInt32(255 * a) << 24 | UInt32(c.x * a) << 16 | UInt32(c.y * a) << 8 | UInt32(c.z * a)
+    } else {
+      let r = c.x * a + Float(old >> 16 & 255) * rest, g = c.y * a + Float(old >> 8 & 255) * rest, b = c.z * a + Float(old & 255) * rest
+      pixel = UInt32(255 * a + Float(old >> 24) * rest) << 24 | UInt32(r) << 16 | UInt32(g) << 8 | UInt32(b)
+    }
+  }
+  @inline(__always) private static func cell(_ m: Mark, _ side: Int, _ pixels: UnsafeMutablePointer<UInt32>, _ w: Int, _ top: Int, _ bottom: Int) {
+    let x = Int(m.at.x.rounded()), y = Int(m.at.y.rounded())
+    guard x >= 0, x + side <= w, y < bottom, y + side > top else { return }
+    for v in max(y, top)..<min(y + side, bottom) { for u in 0..<side {
+      blend(m.color, m.alpha * (u == side - 1 || v == y + side - 1 ? m.gap : 1), &pixels[v * w + x + u])
+    } }
+  }
+  /// A short line with soft edges, ending where the grain is. It lies between the pixels as well as on them, so a slow grain glides.
+  @inline(__always) private static func streak(_ m: Mark, _ radius: Float, _ pixels: UnsafeMutablePointer<UInt32>, _ w: Int, _ top: Int, _ bottom: Int) {
+    let from = m.at - m.way, long = max(0.0001, m.way.x * m.way.x + m.way.y * m.way.y)
+    let high = max(top, Int(min(from.y, m.at.y) - radius)), low = min(bottom - 1, Int(max(from.y, m.at.y) + radius) + 1)
+    let left = max(0, Int(min(from.x, m.at.x) - radius)), right = min(w - 1, Int(max(from.x, m.at.x) + radius) + 1)
+    guard high <= low, left <= right else { return }
+    for y in high...low { for x in left...right {
+      let d = SIMD2(Float(x) + 0.5, Float(y) + 0.5) - from, t = min(1, max(0, (d.x * m.way.x + d.y * m.way.y) / long)), e = d - m.way * t
+      let cover = min(1, radius + 0.5 - (e.x * e.x + e.y * e.y).squareRoot())
+      if cover > 0 { blend(m.color, m.alpha * cover, &pixels[y * w + x]) }
+    } }
   }
 }
 
@@ -297,18 +415,15 @@ final class AgentDustView: NSView {
   override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true; setAccessibilityElement(false) }
   required init?(coder: NSCoder) { nil }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
-  var isEmpty: Bool { canvas == nil }
 
-  func show(_ dust: AgentDust, _ time: Double, origin: CGPoint) {
+  /// `draw` gets the cleared picture, its size and its scale.
+  func show(_ draw: (UnsafeMutablePointer<UInt32>, Int, Int, CGFloat) -> Void) {
     let scale = window?.backingScaleFactor ?? 2, w = Int(bounds.width * scale), h = Int(bounds.height * scale)
     guard w > 0, h > 0 else { return }
-    if canvas?.width != w || canvas?.height != h {
-      canvas = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                         bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-    }
+    if canvas?.width != w || canvas?.height != h { canvas = AgentSilkView.canvas(w, h) }
     guard let canvas, let pixels = canvas.data?.bindMemory(to: UInt32.self, capacity: w * h) else { return }
     memset(pixels, 0, w * h * 4)
-    dust.draw(time, into: pixels, w, h, scale: scale, origin: origin)
+    draw(pixels, w, h, scale)
     put(canvas.makeImage())
   }
   func clear() {

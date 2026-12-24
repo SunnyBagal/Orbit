@@ -9,7 +9,7 @@ final class AgentPages: NSView {
   /// The usual week, once an hour was counted.
   private(set) var week: AgentWeekCard?
   let silk = AgentSilkView()
-  private let scroll = NSScrollView(), column = AgentUsageCanvas(), cloud = AgentDustView(), tip = AgentHourTip()
+  private let scroll = NSScrollView(), column = AgentUsageCanvas(), cloud = AgentDustView(), motes = AgentMotesView(), tip = AgentHourTip()
   private var shown: (tab: Int, print: String) = (1, "")
   /// How far the silk and the dust reach past the cards, to the edges of what holds the page.
   var bleed = NSEdgeInsets() { didSet { needsLayout = true } }
@@ -17,6 +17,11 @@ final class AgentPages: NSView {
   private var arrives = true
   override var isHidden: Bool { didSet { if isHidden != oldValue { arrives = true; refresh() } } }
   private var dust: AgentDust?
+  /// What the chart before leaves behind, and where that chart was.
+  private var blown: (dust: AgentDust, origin: NSPoint)?
+  /// Seconds since the pointer moved here or the page changed. The silk comes to rest when nobody seems to look.
+  private var quiet = 0.0, woven = 0.0
+  private static let patience = 30.0
   private var link: CADisplayLink?, last: CFTimeInterval = 0
   private var asleep = false
   override var isFlipped: Bool { true }
@@ -32,7 +37,9 @@ final class AgentPages: NSView {
     scroll.scrollerStyle = .overlay
     scroll.documentView = column
     addSubview(scroll)
+    addSubview(motes)
     addSubview(cloud)
+    addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited], owner: self, userInfo: nil))
     addSubview(tip)
     let center = NSWorkspace.shared.notificationCenter
     center.addObserver(self, selector: #selector(slept), name: NSWorkspace.screensDidSleepNotification, object: nil)
@@ -51,10 +58,12 @@ final class AgentPages: NSView {
     let w = bounds.width, h = bounds.height
     guard w > 0 else { return }
     let before = week, enters = arrives || shown.tab != tab, known = AgentWeek(hours, now: now)
-    // The dust of the chart that goes makes the one that comes.
-    let left = enters && !arrives ? before.map { old in
-      dust?.places(old.time, moved: old.convert(NSPoint.zero, to: self)) ?? old.dust(from: [], room: .zero).places(0, home: true, moved: old.convert(NSPoint.zero, to: self))
-    } : nil
+    // The chart that goes is carried off while the next one comes.
+    blown = nil
+    if enters, !arrives, mayMove, let before {
+      blown = (dust?.loosened(before.time) ?? before.dust(floor: 0, leaves: true), before.convert(NSPoint.zero, to: cloud))
+    }
+    if enters { quiet = 0 }
     shown = (tab, print)
     arrives = false
     cards.forEach { $0.removeFromSuperview() }
@@ -96,7 +105,7 @@ final class AgentPages: NSView {
     needsLayout = true
     layoutSubtreeIfNeeded()
     silk.shape = week?.shape ?? (tab == 0 ? .grid : tab == 2 ? .ridge : .wheel)
-    arrange(before, left, enters: enters)
+    arrange(before, enters: enters)
   }
 
   /// The newest word on each limit.
@@ -215,33 +224,40 @@ final class AgentPages: NSView {
 
   /// How the page stands at one moment. Only probes call it with a time of their own.
   func pose(_ time: Double) {
-    guard let week else { cloud.clear(); return }
-    week.time = min(time, AgentDust.end)
-    if let dust, time < AgentDust.settled + 0.1 { cloud.show(dust, time, origin: week.convert(NSPoint.zero, to: cloud)) } else { dust = nil; cloud.clear() }
+    week?.time = min(time, AgentDust.end)
+    if time > AgentDust.gone { blown = nil }
+    if week == nil || time > AgentDust.settled { dust = nil }
+    guard dust != nil || blown != nil else { cloud.clear(); return }
+    let origin = week?.convert(NSPoint.zero, to: cloud) ?? .zero
+    cloud.show { pixels, w, h, scale in
+      blown?.dust.draw(time, into: pixels, w, h, scale: scale, origin: blown?.origin ?? .zero)
+      dust?.draw(time, into: pixels, w, h, scale: scale, origin: origin)
+    }
   }
 
   /// Only for probes: whether anything moves by itself, and a stop that keeps the dust for `pose`.
   var moves: Bool { link != nil }
   func freeze() { link?.invalidate(); link = nil }
 
-  /// The new card takes over from the one before: its dust, or its place in time and the hour under the pointer.
-  private func arrange(_ before: AgentWeekCard?, _ left: [SIMD2<Float>]?, enters: Bool) {
-    guard let week else { dust = nil; cloud.clear(); point(nil); return }
-    if enters {
-      point(nil)
-      guard mayMove else { dust = nil; pose(AgentDust.end); return }
-      let at = week.convert(NSPoint.zero, to: self), by = SIMD2(Float(at.x), Float(at.y))
-      dust = week.dust(from: left?.map { $0 - by } ?? [], room: week.convert(cloud.frame, from: self))
-      pose(0)
-    } else if let before {
-      if dust != nil { dust = week.dust(from: [], room: week.convert(cloud.frame, from: self)) }
+  /// The new card comes in with its dust, or takes over from the one before: its place in time and the hour under the pointer.
+  private func arrange(_ before: AgentWeekCard?, enters: Bool) {
+    guard let week else { (dust, blown) = (nil, nil); cloud.clear(); return }
+    if !enters, let before {
+      if dust != nil { dust = newDust(week) }
       pose(before.time)
       week.dim = before.dim
       week.hover(before.hovered)
+    } else {
+      dust = mayMove ? newDust(week) : nil
+      pose(mayMove ? 0 : AgentDust.end)
     }
   }
+  private func newDust(_ week: AgentWeekCard) -> AgentDust { week.dust(floor: week.convert(NSPoint(x: 0, y: cloud.bounds.height), from: cloud).y) }
 
   private var mayMove: Bool { window.map(AgentMotionView.isSeen) == true && !isHiddenOrHasHiddenAncestor && !AgentMotionView.reduceMotion() && !asleep }
+  override func mouseMoved(with event: NSEvent) { wake() }
+  override func mouseEntered(with event: NSEvent) { wake() }
+  private func wake() { quiet = 0; refresh() }
   @objc private func slept() { asleep = true; refresh() }
   @objc private func woke() { asleep = false; refresh() }
   override func viewWillMove(toWindow next: NSWindow?) {
@@ -258,14 +274,16 @@ final class AgentPages: NSView {
   /// Unseen, nothing moves and nothing wakes Orbit: the page is a still picture of its end.
   @objc private func refresh() {
     let moves = mayMove && shown.tab != 1
-    silk.run(moves)
+    silk.run(moves && quiet < Self.patience)
+    motes.run(silk.isMoving)
     if moves { run() } else { rest() }
   }
   private func rest() {
     link?.invalidate()
     link = nil
     silk.run(false)
-    if dust != nil || (week?.time ?? AgentDust.end) < AgentDust.end { dust = nil; pose(AgentDust.end) }
+    motes.run(false)
+    if dust != nil || blown != nil || (week?.time ?? AgentDust.end) < AgentDust.end { (dust, blown) = (nil, nil); pose(AgentDust.end) }
     settle(1)
   }
 
@@ -275,20 +293,36 @@ final class AgentPages: NSView {
     return week.time < AgentDust.end || week.dim != to || tip.alphaValue != to || (to == 1 && tip.frame.origin != goal)
   }
   private func run() {
-    guard link == nil, unsettled else { return }
-    let link = displayLink(target: self, selector: #selector(step))
-    link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
-    last = 0
-    link.add(to: .main, forMode: .common)
-    self.link = link
+    guard unsettled || silk.isMoving else { return }
+    if link == nil {
+      let new = displayLink(target: self, selector: #selector(step))
+      last = 0
+      new.add(to: .main, forMode: .common)
+      link = new
+    }
+    pace()
+  }
+  /// The dust and the tip get every frame; the silk alone is slow enough for thirty.
+  private func pace() {
+    let rate: Float = unsettled ? 60 : 30
+    if link?.preferredFrameRateRange.preferred != rate { link?.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: rate, preferred: rate) }
   }
   @objc private func step(_ link: CADisplayLink) {
-    // A slow frame holds the dust up instead of making it jump.
-    let dt = last == 0 ? 1.0 / 60 : min(0.04, link.timestamp - last)
-    last = link.timestamp
-    if let week, week.time < AgentDust.end { pose(week.time + dt) }
-    settle(1 - exp(-dt * 17))
-    if !unsettled { link.invalidate(); self.link = nil }
+    // A slow frame holds everything up instead of making it jump.
+    let dt = last == 0 ? 1.0 / 60 : min(0.04, link.targetTimestamp - last)
+    last = link.targetTimestamp
+    if unsettled {
+      if let week, week.time < AgentDust.end { pose(week.time + dt) }
+      settle(1 - exp(-dt * 15))
+    }
+    quiet += dt
+    woven += dt
+    if silk.isMoving, woven > 0.03 {
+      silk.flow(woven * min(1, max(0, (Self.patience - quiet) / 3)))
+      woven = 0
+    }
+    if silk.isMoving, quiet >= Self.patience { silk.run(false); motes.run(false) }
+    if unsettled || silk.isMoving { pace() } else { link.invalidate(); self.link = nil }
   }
 
   // MARK: The hour under the pointer
@@ -301,6 +335,7 @@ final class AgentPages: NSView {
   }
   private func point(_ slot: AgentWeek.Slot?) {
     guard let week, let slot else { return }
+    quiet = 0
     let p = week.convert(week.center(slot), to: self), size = AgentHourTip.size, room = cloud.frame.insetBy(dx: 6, dy: 6)
     var x = p.x + 15
     if x + size.width > room.maxX { x = p.x - 15 - size.width }
@@ -339,6 +374,7 @@ final class AgentPages: NSView {
     scroll.frame = bounds
     let all = NSRect(x: -bleed.left, y: -bleed.top, width: bounds.width + bleed.left + bleed.right, height: bounds.height + bleed.top + bleed.bottom)
     cloud.frame = all
+    motes.frame = all
     silk.frame = NSRect(x: all.minX, y: all.minY + all.height * 0.2, width: all.width, height: all.height * 0.8)
     column.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, (cards.map(\.frame.maxY) + [week?.frame.maxY ?? 0]).max() ?? 0))
     if shown.tab != 1 { show(shown.tab) }
