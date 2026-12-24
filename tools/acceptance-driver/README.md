@@ -42,8 +42,12 @@ another Orbit or Maccy runs. Otherwise nothing is sent. `com.sunnybagal.orbit` a
 under `/Applications` are always refused; no option changes that, `--owner-run` included. Before the
 driver opens the copy again (A024, A025) it checks the bundle ID of the app on disk.
 
-All of this is in `Sources/DriverCore/Outbox.swift`, the driver's only way to send, write or open
-anything. `Tests/DriverCoreTests/OutboxTests.swift` runs it with a fake sender and a private pasteboard.
+All of this is in `Sources/DriverCore/Outbox.swift`. The driver sends, writes and opens through it, with one
+exception: `Targets.swift` opens, focuses and closes the driver's own scratch windows in TextEdit, Safari and
+Terminal by AppleScript, without that proof. A key for one process, and an element that is pressed, must also belong
+to the proven copy; only the TextEdit scratch window's full screen (A021) is another app's.
+`Tests/DriverCoreTests/OutboxTests.swift` runs it with a fake sender and a private pasteboard;
+`TestCopyTests.swift` searches the rest of the driver for the known calls that send, write or open.
 
 The clipboard is shared by the whole Mac, so:
 
@@ -55,7 +59,10 @@ The clipboard is shared by the whole Mac, so:
   nothing to save when you open it.
 - **Test clips stay out of other clipboard managers**, but only if you quit them first. A manager records
   every test clip (about 90), and a full history drops a real clip for each. The driver finds Maccy by
-  its bundle ID and refuses while it runs; it can't know every other manager.
+  its bundle ID and refuses while it runs; it can't know every other manager. macOS's own clipboard features
+  can't be quit like an app and may take the test clips too: Universal Clipboard (your other Apple devices) and
+  the clipboard history in Spotlight. Turn them off for the run if you don't want that.
+- **The copy leaves your agents alone.** Its "running agents" setting starts off, so it doesn't look for them.
 - **A copy you make during the run is not overwritten.** Before each write the driver checks that the
   clipboard still holds its own last clip. If not, the run ends and your copy stays. A copy made in the
   moment between that check and the write can still be lost.
@@ -121,7 +128,7 @@ A020 reports `skipped` in a normal run. To run it:
 
 1. Turn Orbit Test Copy off in System Settings → Privacy & Security → Accessibility.
 2. Run `tools/acceptance-driver/run.sh --owner-run --only A020 --accessibility-denied`.
-3. When the driver asks, turn Orbit back on and press Return in the terminal (within
+3. When the driver asks, turn Orbit Test Copy back on and press Return in the terminal (within
    3 minutes). It then checks that Return pastes without relaunching Orbit.
 
 If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
