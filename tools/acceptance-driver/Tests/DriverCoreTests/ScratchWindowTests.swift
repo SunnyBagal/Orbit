@@ -81,6 +81,57 @@ struct ScratchWindowTests {
     #expect(orbit_acceptance.windows(of: 78, in: list).isEmpty)
   }
 
+  /// Every script there is, word for word, with 4 for the window and made-up names. nil: that app has none.
+  static let ticket = UUID(uuidString: "00000000-0000-0000-0000-000000000368")!
+  static let texts: [(script: ScratchScript, textEdit: String?, safari: String?, terminal: String?)] = [
+    (.launch, "launch", "launch", "launch"),
+    (.activate, "activate", "activate", "activate"),
+    (.windowIDs, "get id of every window", "get id of every window", "get id of every window"),
+    (.open(file: "/f"), "open (POSIX file \"/f\")", nil, nil),
+    (.newPage(address: "file:///p"), nil, "make new document with properties {URL:\"file:///p\"}", nil),
+    (.countBytes(driver: "/d", folder: "/f", ticket: ticket), nil, nil, """
+      set scratchTab to do script "exec '/d' --owner-run --terminal-receiver '/f' 00000000-0000-0000-0000-000000000368"
+      set scratchTTY to tty of scratchTab
+      repeat with candidate in windows
+        if tty of selected tab of candidate is scratchTTY then return {id of candidate, scratchTTY}
+      end repeat
+      """),
+    (.exists(window: 4), "return exists window id 4", "return exists window id 4", "return exists window id 4"),
+    (.shown(window: 4), """
+      if not (exists window id 4) then return missing value
+      return path of document of window id 4
+      """, """
+      if not (exists window id 4) then return missing value
+      if (count of tabs of window id 4) is not 1 then return missing value
+      return URL of current tab of window id 4
+      """, """
+      if not (exists window id 4) then return missing value
+      if (count of tabs of window id 4) is not 1 then return missing value
+      return tty of selected tab of window id 4
+      """),
+    (.pageTitle(window: 4), nil, "get name of current tab of window id 4", nil),
+    (.close(window: 4), "close document of window id 4 saving no", "close window id 4", "close window id 4"),
+  ]
+
+  @Test("m14, m15: every AppleScript, word for word. A new or changed one has to be looked at here")
+  func everyScript() throws {
+    for (script, textEdit, safari, terminal) in Self.texts {
+      for (app, name, commands) in [(TargetApp.textEdit, "TextEdit", textEdit), (.safari, "Safari", safari), (.terminal, "Terminal", terminal)] {
+        let whole = commands.map { "with timeout of 5 seconds\n  tell application id \"com.apple.\(name)\"\n    \($0)\n  end tell\nend timeout" }
+        #expect(script.source(for: app) == whole, "\(script), \(name)")
+      }
+    }
+    // No script that isn't in the table: its first words are the cases of `ScratchScript`, in order.
+    let source = try #require(try PrivacyTests.sources("DriverCore").first { $0.name == "ScratchScript.swift" }?.text)
+    let cases = source.components(separatedBy: "\n").filter { $0.hasPrefix("  case ") }
+      .flatMap { line in line.contains("(") ? [String(line.dropFirst(7).prefix { $0 != "(" })] : line.dropFirst(7).components(separatedBy: ", ") }
+    #expect(cases == Self.texts.map { String("\($0.script)".prefix { $0 != "(" }) })
+    // And no other place makes one.
+    for (name, text) in try PrivacyTests.sources("DriverCore") + PrivacyTests.sources("orbit-acceptance") where name != "ScratchScript.swift" {
+      #expect(text.components(separatedBy: "NSAppleScript(").count == (name == "Outbox.swift" ? 2 : 1) && !text.contains("tell application"), "\(name)")
+    }
+  }
+
   @Test("The scripts: each app gets only its own, and a name can't break out of its quotes")
   func scripts() throws {
     let ticket = UUID()
