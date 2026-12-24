@@ -86,7 +86,7 @@ struct SystemCallTests {
     func date(_ file: URL) -> Date? { try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date }
     return try PrivacyTests.sources(target).map { name, _ in
       let found = arch.map { $0.appendingPathComponent((name as NSString).deletingPathExtension + ".o") }
-        + [products.appendingPathComponent("\(target).build/\(name).o")]
+        + [products.appendingPathComponent("\(target.replacingOccurrences(of: "-", with: "_")).build/\(name).o")]
       let newest = found.compactMap { file in date(file).map { (file, $0) } }.max { $0.1 < $1.1 }
       return (name, try #require(newest?.0, "no compiled \(name) found"))
     }
