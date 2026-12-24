@@ -66,6 +66,12 @@ enum BurstFootprintHelper {
     }
   }
 
+  /// Lets the caller empty the clipboard afterwards, if this is still its last change (scripts/own_clip.py).
+  private static func noteOwnChange(_ count: Int) {
+    guard let path = ProcessInfo.processInfo.environment["ORBIT_OWN_CLIP"] else { return }
+    try? Data("\(count)\n".utf8).write(to: URL(fileURLWithPath: path))
+  }
+
   private static func copyImages(_ files: ArraySlice<String>) throws -> CopyWindow {
     let pasteboard = NSPasteboard.general
     var nextCopy: UInt64 = 0
@@ -83,7 +89,7 @@ enum BurstFootprintHelper {
         }
         nextCopy = DispatchTime.now().uptimeNanoseconds + 1_000_000_000
         if firstCopy == nil { firstCopy = Date().timeIntervalSince1970 }
-        pasteboard.clearContents()
+        noteOwnChange(pasteboard.clearContents())
         guard pasteboard.writeObjects([item]) else { throw Failure.pasteboardWrite }
         lastCopy = Date().timeIntervalSince1970
       }
