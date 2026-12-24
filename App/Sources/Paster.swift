@@ -49,9 +49,9 @@ enum Paster {
     files: FileLinkChecker = FileLinkChecker(),
     completion: @escaping @MainActor (Outcome) -> Void
   ) {
-    prepare(id, mode: plainText ? .plainText : .copyOnly, pastes: false, store: store, pasteboard: pasteboard, files: files) { plan, notice in
-      guard let plan else { return completion(Outcome(result: notice == nil ? .failed : .filesMissing, notice: notice)) }
-      let wrote = write(plan, store: store, pasteboard: pasteboard)
+    prepare(id, mode: plainText ? .plainText : .copyOnly, pastes: false, store: store, pasteboard: pasteboard, files: files) {
+      guard case .ready(let plan, let pass, let notice) = $0 else { return completion($0.refusal) }
+      let wrote = write(plan, store: store, pass: pass)
       completion(Outcome(result: wrote ? .copiedOnly : .failed, notice: wrote ? notice : nil))
     }
   }
@@ -62,14 +62,16 @@ enum Paster {
   /// Call it when the person asks, and the returned writer once the texts have been read. Something
   /// copied in between, here or in another app, is newer and wins: nothing is written.
   /// Given no text the writer writes nothing and answers `.superseded` only if something newer came first.
+  /// A copy that isn't saved yet is taken at the press. Wait for `ClipboardDoor.settle()` before the
+  /// writer: it writes nothing while that copy is still being saved.
   static func textCopy(to pasteboard: NSPasteboard = .general) -> TextWriter {
     latestRequest += 1
     let request = latestRequest, changeCount = pasteboard.changeCount
+    _ = ClipboardDoor.pass(pasteboard)
     return { text in
       guard request == latestRequest, pasteboard.changeCount == changeCount else { return .superseded }
-      guard let text else { return .failed }
-      pasteboard.clearContents()
-      return pasteboard.setString(text, forType: .string) ? .copied : .failed
+      guard let text, let pass = ClipboardDoor.pass(pasteboard) else { return .failed }
+      return ClipboardDoor.write(pass, isNew: true) { $0.setString(text, forType: .string) } != nil ? .copied : .failed
     }
   }
   enum TextResult { case copied, superseded, failed }
@@ -78,8 +80,9 @@ enum Paster {
   /// Writes `id` to the pasteboard and resolves whether to post ⌘V through `PasteDecision`
   /// (SPEC: F044). The panels never activate Orbit, so there's no focus-return delay.
   ///
-  /// `completion` runs before this returns, unless the clip links to files: those are checked off
-  /// the main thread first, and a link to a file that isn't there is never written.
+  /// `completion` runs before this returns, unless a copy on the clipboard is still being saved or the
+  /// clip links to files: those are checked off the main thread first, and a link to a file that isn't
+  /// there is never written.
   static func paste(
     _ id: ItemID,
     mode: WriteMode,
@@ -94,9 +97,9 @@ enum Paster {
   ) {
     let resolved = decision.resolve(mode: mode)
     let target = resolved == .postCommandV ? (destination ?? Destination(pid: frontmostApp())).pid : nil
-    prepare(id, mode: mode, pastes: resolved == .postCommandV, store: store, pasteboard: pasteboard, files: files) { plan, notice in
-      guard let plan else { return completion(Outcome(result: notice == nil ? .failed : .filesMissing, notice: notice)) }
-      guard write(plan, store: store, pasteboard: pasteboard) else { return completion(Outcome(result: .failed)) }
+    prepare(id, mode: mode, pastes: resolved == .postCommandV, store: store, pasteboard: pasteboard, files: files) {
+      guard case .ready(let plan, let pass, let notice) = $0 else { return completion($0.refusal) }
+      guard write(plan, store: store, pass: pass) else { return completion(Outcome(result: .failed)) }
       switch resolved {
       case .postCommandV:
         // Preparation and writing can outlast the intended paste destination.
@@ -115,7 +118,15 @@ enum Paster {
     }
   }
 
-  /// Hands over what to write. No plan and no notice: it failed, or no longer applies.
+  private enum Prepared {
+    case ready(WritePlan, ClipboardDoor.Pass, PasteNotice?)
+    /// Without a notice it failed, or no longer applies.
+    case refused(Outcome)
+
+    var refusal: Outcome { if case .refused(let outcome) = self { outcome } else { Outcome(result: .failed) } }
+  }
+
+  /// Looks at the clipboard first, and hands over what to write.
   private static func prepare(
     _ id: ItemID,
     mode: WriteMode,
@@ -123,29 +134,37 @@ enum Paster {
     store: ClipStore,
     pasteboard: NSPasteboard,
     files: FileLinkChecker,
-    then: @escaping @MainActor (WritePlan?, PasteNotice?) -> Void
+    then: @escaping @MainActor (Prepared) -> Void
   ) {
     latestRequest += 1
     let request = latestRequest
-    let plan: WritePlan
-    do {
-      plan = try store.writePlan(for: id, mode: mode)
-    } catch {
-      log.error("write plan failed: \(String(describing: type(of: error)), privacy: .public)")
-      return then(nil, nil)
-    }
-    let links = FileLinkFilter.links(in: plan)
-    guard !links.isEmpty else { return then(plan, nil) }
-    let changeCount = pasteboard.changeCount
-    files.check(links) { statuses in
-      // A newer paste, or something copied meanwhile, wins over this one.
-      guard request == latestRequest, pasteboard.changeCount == changeCount else { return then(nil, nil) }
-      let filtered = FileLinkFilter(plan, statuses: statuses, mode: mode, pastes: pastes)
-      then(filtered.plan, filtered.notice)
+    ClipboardDoor.look(pasteboard) { pass in
+      guard request == latestRequest else { return then(.refused(Outcome(result: .failed))) }
+      guard let pass else { return then(.refused(Outcome(result: .failed, notice: .notSavedYet))) }
+      let plan: WritePlan
+      do {
+        plan = try store.writePlan(for: id, mode: mode)
+      } catch {
+        log.error("write plan failed: \(String(describing: type(of: error)), privacy: .public)")
+        return then(.refused(Outcome(result: .failed)))
+      }
+      let links = FileLinkFilter.links(in: plan)
+      guard !links.isEmpty else { return then(.ready(plan, pass, nil)) }
+      files.check(links) { statuses in
+        // A newer paste, or something copied meanwhile, wins over this one.
+        guard request == latestRequest, pasteboard.changeCount == pass.changeCount else {
+          return then(.refused(Outcome(result: .failed)))
+        }
+        let filtered = FileLinkFilter(plan, statuses: statuses, mode: mode, pastes: pastes)
+        guard let plan = filtered.plan else {
+          return then(.refused(Outcome(result: filtered.notice == nil ? .failed : .filesMissing, notice: filtered.notice)))
+        }
+        then(.ready(plan, pass, filtered.notice))
+      }
     }
   }
 
-  private static func write(_ plan: WritePlan, store: ClipStore, pasteboard: NSPasteboard) -> Bool {
+  private static func write(_ plan: WritePlan, store: ClipStore, pass: ClipboardDoor.Pass) -> Bool {
     let items: [NSPasteboardItem]
     do {
       items = try pasteboardItems(for: plan)
@@ -153,10 +172,9 @@ enum Paster {
       log.error("write plan failed: \(String(describing: type(of: error)), privacy: .public)")
       return false
     }
-    pasteboard.clearContents()
-    guard pasteboard.writeObjects(items) else { return false }
+    guard let own = ClipboardDoor.write(pass, { $0.writeObjects(items) }) else { return false }
     // Backup own-write guard for apps that strip private types (Q5).
-    try? store.recordOwnWrite(itemID: plan.itemID, changeCount: pasteboard.changeCount)
+    try? store.recordOwnWrite(itemID: plan.itemID, changeCount: own)
     return true
   }
 

@@ -472,6 +472,7 @@ extension LibraryViewModel {
       }
       let store = clips
       let text = await Task.detached(priority: .userInitiated) { try? ClipBundle.joinedText(found, from: store) }.value
+      await ClipboardDoor.settle()
       switch write(text) {
       case .superseded: return // something newer was copied meanwhile: it stays, and nothing is claimed
       case .failed: return showBanner("Couldn’t copy this selection.", revealURL: nil, isError: true)

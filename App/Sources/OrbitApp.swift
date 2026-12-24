@@ -771,11 +771,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       settings: settings,
       section: section,
       onCopy: { [weak self] id, plainText, completion in
-        guard let self, let store = self.store else { return }
-        Paster.copy(id, plainText: plainText, store: store) { [weak self] outcome in
-          if outcome.didWrite { self?.capture?.recordHandledChangeCount(NSPasteboard.general.changeCount) }
-          completion(outcome)
-        }
+        guard let store = self?.store else { return }
+        Paster.copy(id, plainText: plainText, store: store, completion: completion)
       },
       onStoreMutated: { [weak self] in
         guard let self else { return }
@@ -942,8 +939,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     floatingShelf.copy = { [weak self] id in
       guard let self, let store else { return }
       Paster.copy(id, plainText: false, store: store) { [weak self] outcome in
-        if let notice = outcome.notice { self?.finishCopy(outcome, notice); return }
-        if outcome.didWrite { self?.capture?.recordHandledChangeCount(NSPasteboard.general.changeCount) }
+        if let notice = outcome.notice { self?.finishCopy(notice) }
       }
     }
     workspaceNotch.rest.regionChanged = { [weak self] in self?.fitActivityTriggers() }
@@ -1048,9 +1044,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     mode.tell = { notice in show { $0.show(notice, in: $1) } }
     mode.explainAccess = { show { $0.show(message: "Orbit needs Accessibility access for this", in: $1) } }
     mode.captureNow = { [weak self] in self?.capture?.captureNow() }
-    mode.isCapturing = { [weak self] in (self?.capture?.gate.capturesInFlight ?? 0) > 0 }
+    mode.isCapturing = { [weak self] in self?.capture?.isSaving == true }
     mode.isDelivering = { [weak self] in self?.delivering == true }
-    mode.wrote = { [weak self] in self?.capture?.recordHandledChangeCount($0) }
     mode.defaultMode = { [weak self] in self?.defaultPasteMode ?? .normal }
     indicator.stopQueue = { [weak mode] in mode?.turnOff() }
   }
@@ -1138,9 +1133,6 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     let completion: @MainActor (Paster.Outcome) -> Void = { [weak self] outcome in
       guard let self else { return }
       self.delivering = false
-      if outcome.didWrite, self.performPaste == nil {
-        self.capture?.recordHandledChangeCount(NSPasteboard.general.changeCount)
-      }
       if outcome.result == .pasted { hub.pasteMode?.otherPaste() }
       if paste ? outcome.result == .pasted : outcome.didWrite {
         hub.update { $0.advance(first, delivered: true) }
@@ -1168,8 +1160,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     accessibilityHint.show(message: message, in: geometry)
   }
 
-  private func finishCopy(_ outcome: Paster.Outcome, _ notice: PasteNotice) {
-    if outcome.didWrite { capture?.recordHandledChangeCount(NSPasteboard.general.changeCount) }
+  private func finishCopy(_ notice: PasteNotice) {
     guard let geometry = screenUnderPointer.map({ NotchGeometry(screen: $0) }) else { return }
     accessibilityHint.show(notice, in: geometry)
   }
@@ -1177,13 +1168,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private func copyClips(_ ids: [ItemID]) {
     guard let store else { return }
     let done: @MainActor (Bool) -> Void = { [weak self] ok in
-      if ok { self?.capture?.recordHandledChangeCount(NSPasteboard.general.changeCount) }
       self?.tell(ok ? (ids.count == 1 ? "Copied" : "Copied \(ids.count) clips") : "Couldn’t copy. Some clips may be gone.")
     }
     if ids.count == 1 {
       Paster.copy(ids[0], plainText: false, store: store) { [weak self] outcome in
         // Some or all of its files are missing: say that, not "Copied".
-        if let notice = outcome.notice { self?.finishCopy(outcome, notice) } else { done(outcome.didWrite) }
+        if let notice = outcome.notice { self?.finishCopy(notice) } else { done(outcome.didWrite) }
       }
       return
     }
@@ -1193,6 +1183,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         let found = ClipBundle.present(ids, in: store)
         return found.count == ids.count ? try? ClipBundle.joinedText(found, from: store) : nil
       }.value
+      await ClipboardDoor.settle()
       // A joined copy belongs to no stored clip, so capture may keep it like any other copy.
       switch write(text) {
       case .copied: tell("Copied \(ids.count) clips")
@@ -1900,9 +1891,6 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   }
 
   private func finishPaste(_ outcome: Paster.Outcome, activation: PasteActivation) {
-    if outcome.didWrite {
-      capture?.recordHandledChangeCount(NSPasteboard.general.changeCount)
-    }
     if outcome.result == .pasted { OrbitWorkspace.shared.pasteMode?.otherPaste() }
     let signpost: PerformanceSignposts.PasteOutcome = switch outcome.result {
     case .pasted: .posted
