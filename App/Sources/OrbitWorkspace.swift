@@ -55,6 +55,10 @@ final class OrbitWorkspace {
   private var discoveryPaused: () -> Bool = { false }
   private let liveStore: AgentLiveStore
   private var newsAt: [AgentSource: Date] = [:]
+  /// Sources that haven't answered since the screen came back. What they asked before may be over, so none of it shows.
+  private var unheard: Set<AgentSource> = []
+  /// How often it came back. An answer to a call from before the last time doesn't count as one.
+  private var returns = 0
   private var connections: [UUID: AgentChannel] = [:]
   private var consumed: [UUID: UUID] = [:]
   var agentCompleted: ((WatchSession) -> Void)?
@@ -105,6 +109,7 @@ final class OrbitWorkspace {
     live = liveStore
     liveStore.locked = { [weak self] in self?.discoveryPaused() ?? true }
     liveStore.row = { [weak self] in self?.row(of: $0) }
+    liveStore.isHeld = { [weak self] in self?.unheard.contains($0) == true }
     liveStore.onRequests = { [weak self] in self?.onLive?() }
   }
 
@@ -338,9 +343,24 @@ final class OrbitWorkspace {
   /// The screen is back after a lock or sleep. Calls that came meanwhile were dropped, so every adapter is asked for its
   /// news now, each by itself.
   func resumeDiscovery() {
+    returns += 1
     newsAt = [:]
+    unheard = Set(round?.adapters.map(\.source) ?? [])
+    if unheard.contains(where: asks) { redrawRequests() }
     discovery.poll(idle: false)
     ask(again: true)
+  }
+
+  /// Whether what that source said last would show as a card or a hint.
+  private func asks(_ source: AgentSource) -> Bool {
+    liveStore.asks(source) || detected.values.contains { $0.state.value == .waiting && $0.state.source == source }
+  }
+
+  func isUnheard(_ source: AgentSource) -> Bool { unheard.contains(source) }
+
+  private func redrawRequests() {
+    // The store tells of its own changes. A hint isn't one of them.
+    if !liveStore.arrange() { onLive?() }
   }
 
   /// Asks every adapter, or only the one that has just said it has news. `again`: one that's still at work is asked once more after it.
@@ -351,11 +371,13 @@ final class OrbitWorkspace {
       // Titles, actions and numbers matter only on a page. Without one they come with a request, or once a minute.
       let last = newsAt[adapter.source] ?? .distantPast, wantsNews = isOpen || source != nil || now >= last + 60 || now < last
       if wantsNews { newsAt[adapter.source] = now }
+      let isUnheard = unheard.contains(adapter.source), returns = returns
       Task.detached(priority: .utility) { [weak self] in
         let reports = await adapter.changes()
         // Most answers are empty, and those never wake the main thread.
         let teller = wantsNews ? adapter as? any AgentNewsAdapter : nil, news = await teller?.news(commands: isOpen)
         if !reports.isEmpty || news != nil { await self?.take(reports, news, from: teller, in: round) }
+        if isUnheard { await self?.heard(adapter.source, returns, in: round) }
         if round.end(adapter.source) { await self?.ask(only: adapter.source) }
       }
     }
@@ -365,6 +387,12 @@ final class OrbitWorkspace {
   private func take(_ reports: [AgentReport], _ news: AgentNews?, from adapter: (any AgentNewsAdapter)?, in round: AgentRound) {
     if !reports.isEmpty { received(reports, in: round) }
     if let news, let adapter { learned(news, from: adapter, in: round) }
+  }
+
+  /// It answered since the screen came back, and what it said is in.
+  private func heard(_ source: AgentSource, _ returns: Int, in asked: AgentRound) {
+    guard asked === round, returns == self.returns, unheard.remove(source) != nil, asks(source) else { return }
+    redrawRequests()
   }
 
   private func received(_ reports: [AgentReport], in asked: AgentRound) {
@@ -420,6 +448,7 @@ final class OrbitWorkspace {
   private func close(_ round: AgentRound) {
     liveStore.clear()
     newsAt = [:]
+    unheard = []
     Task.detached { for adapter in round.adapters { await adapter.close() } }
   }
 
