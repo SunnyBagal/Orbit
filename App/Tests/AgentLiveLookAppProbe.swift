@@ -282,12 +282,14 @@ enum AgentLiveLookAppProbe {
     check(card.buttons?.always.isHidden == true, "no Always without a rule")
     let before = live.answered.count
     press2(old?.allow)
-    check(live.answered.count == before + 1 && live.answered.last?.id == one.id, "a press that began on the old card answers the old request only")
+    check(live.answered.count == before, "a press that began on the old card answers nothing: its request has left")
+    press(card.buttons?.deny)
+    check(live.answered.count == before, "a changed card waits half a second again")
     clock = clock.addingTimeInterval(2)
     full.tick()
-    check(card.text.string == two.body, "after Sent, the next is back")
+    check(card.text.string == two.body && !words(card).contains("Sent"), "the next is still there, and nothing was sent")
     press(card.buttons?.deny)
-    check(live.answered.count == before + 1, "a changed card waits half a second again")
+    check(live.answered.count == before + 1 && live.answered.last?.id == two.id && live.answered.last?.answer == .deny, "after the wait it is answered, once")
     clock = clock.addingTimeInterval(1)
     live.requests = []
     clock = clock.addingTimeInterval(3)
