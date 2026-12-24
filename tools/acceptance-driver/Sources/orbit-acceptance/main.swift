@@ -133,7 +133,7 @@ func runDriver() -> Int32 {
     session.settingsReport.forEach { print($0) }
   }
   scratch?.remove()
-  if !cleanedUp { print("Warning: a scratch window could not be closed; close it without saving.") }
+  start.session?.targets.stillOpen.forEach { print("Warning: this test window may still be open: \($0). Close it without saving.") }
   print("Results: \(output.path)")
   return delivery.passed && cleanedUp ? 0 : 1
 }

@@ -78,6 +78,19 @@ struct Desktop {
   /// The app's windows on screen, front to back.
   var windows: (pid_t) -> [(number: CGWindowID, layer: Int, bounds: CGRect)] = { onScreenWindows($0) }
   var bundle: (pid_t) -> String? = { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }
+  /// The running app with this bundle ID.
+  var running: (String) -> pid_t? = { NSRunningApplication.runningApplications(withBundleIdentifier: $0).first?.processIdentifier }
+  /// Whether the window of `app` that shows `file` has other documents beside it as tabs; nil when that can't be read.
+  var isTab: (_ app: pid_t, _ file: String) -> Bool? = { pid, file in
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.5)
+    let windows: [AXUIElement] = axAttribute(app, kAXWindowsAttribute) ?? []
+    let own = windows.first { (axAttribute($0, kAXDocumentAttribute) as String?).map { ScratchFile.same($0, file) } ?? false }
+    guard let own, let parts: [AXUIElement] = axAttribute(own, kAXChildrenAttribute) else { return nil }
+    return parts.contains {
+      (axAttribute($0, kAXRoleAttribute) as String?) == kAXTabGroupRole && (axAttribute($0, kAXTabsAttribute) as [AXUIElement]?)?.count != 1
+    }
+  }
   /// The element of `app` that has the keyboard focus.
   var focused: (_ app: AXUIElement) -> AXUIElement? = { axAttribute($0, kAXFocusedUIElementAttribute) }
   /// The process that has the keyboard focus, whichever app counts as active: a panel over the front app, such as Spotlight,
@@ -109,6 +122,10 @@ final class Targets {
   private(set) var windows: [Target: ScratchWindow]
   /// A021's second TextEdit window, on the next desktop Space.
   private(set) var onNextSpace: ScratchWindow?
+  /// Scratch documents an app was asked to open while no window of theirs is held. The end looks for them once more.
+  private var lost: [ScratchWindow] = []
+  /// What `closeAll` could not close, by the driver's own names for it.
+  private(set) var stillOpen: [String] = []
   var all: [ScratchWindow] { windows.values + [onNextSpace].compactMap { $0 } }
 
   init(scratch: URL, desktop: Desktop = Desktop(), windows: [Target: ScratchWindow] = [:]) {
@@ -130,33 +147,59 @@ final class Targets {
     return Int(id)
   }
 
+  private func expect(_ target: Target, _ pid: pid_t, showing identity: String) {
+    lost.append(ScratchWindow(target: target, pid: pid, id: 0, quartzID: 0, identity: identity))
+  }
+  private func found(_ identity: String) { lost.removeAll { $0.identity == identity } }
+
+  /// Opens a new scratch document in TextEdit and returns its window, still without its number on screen. TextEdit can open
+  /// another window in the same moment, such as one it restores, so the window is known by the file it shows.
+  private func openDocument(_ name: String, _ pid: pid_t, excluding existing: Set<Int32>, settle: TimeInterval = 0) throws -> ScratchWindow {
+    let file = scratch.appendingPathComponent(name)
+    try "{\\rtf1\\ansi }".write(to: file, atomically: true, encoding: .utf8)
+    expect(.textEdit, pid, showing: file.path)
+    _ = try desktop.run(.open(file: file.path), .textEdit)
+    if settle > 0 { desktop.pause(settle) }
+    let new = try windowIDs(.textEdit).subtracting(existing).sorted()
+      .map { ScratchWindow(target: .textEdit, pid: pid, id: Int($0), quartzID: 0, identity: file.path) }
+    let own = new.filter { (try? owns($0)) == true }
+    guard own.count == 1 else {
+      throw DriverError(new.count > 1 ? Self.several : "TextEdit did not create an independent scratch window")
+    }
+    found(file.path)
+    return own[0]
+  }
+
+  static let several = "TextEdit opened more than one window at once, so the scratch window could not be told apart"
+  static let tabbed = "the scratch document opened as a tab beside another document, or that could not be ruled out"
+
+  /// Nothing is typed into a window that also holds someone's own document.
+  private func requireOwnFrame(_ window: ScratchWindow) throws {
+    guard desktop.isTab(window.pid, window.identity) == false else { throw DriverError(Self.tabbed) }
+  }
+
   /// The scratch window for `target`, created on first use and brought to the front.
   func window(_ target: Target) throws -> ScratchWindow {
     if let existing = windows[target] {
       _ = try desktop.run(.activate, target)
       desktop.pause(0.4)
       guard try owns(existing) else { throw DriverError("\(target.rawValue) scratch window changed") }
+      guard existing.quartzID != 0 else { throw DriverError("\(target.rawValue) scratch window could not be used from the start") }
       return existing
     }
-    if NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleID).isEmpty {
+    if desktop.running(target.bundleID) == nil {
       _ = try desktop.run(.launch, target)
       desktop.pause(1.0)
     }
     let existing = try windowIDs(target)
-    guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleID).first else {
-      throw DriverError("\(target.rawValue) did not start")
-    }
-    let pid = app.processIdentifier
-    let oldQuartzIDs = Set(onScreenWindows(pid).filter { $0.layer == 0 }.map(\.number))
+    guard let pid = desktop.running(target.bundleID) else { throw DriverError("\(target.rawValue) did not start") }
+    let oldQuartzIDs = Set(desktop.windows(pid).filter { $0.layer == 0 }.map(\.number))
     let identity: String
     let id: Int
     switch target {
     case .textEdit:
-      let file = scratch.appendingPathComponent("TextEdit scratch.rtf")
-      try "{\\rtf1\\ansi }".write(to: file, atomically: true, encoding: .utf8)
-      identity = file.path
-      _ = try desktop.run(.open(file: identity), target)
-      id = try newWindowID(target, excluding: existing)
+      let opened = try openDocument("TextEdit scratch.rtf", pid, excluding: existing)
+      (identity, id) = (opened.identity, opened.id)
     case .safari:
       let file = scratch.appendingPathComponent("safari.html")
       let page = """
@@ -169,8 +212,10 @@ final class Targets {
         """
       try page.write(to: file, atomically: true, encoding: .utf8)
       identity = file.absoluteString
+      expect(target, pid, showing: identity)
       _ = try desktop.run(.newPage(address: identity), target)
       id = try newWindowID(target, excluding: existing)
+      found(identity)
     case .terminal:
       guard let binary = Bundle.main.executablePath else { throw DriverError("driver path unknown") }
       try? FileManager.default.removeItem(at: scratch.appendingPathComponent("stop"))
@@ -190,9 +235,10 @@ final class Targets {
     guard try owns(windows[target]!) else {
       throw DriverError("\(target.rawValue) did not open the expected scratch document")
     }
-    let created = onScreenWindows(pid).filter { $0.layer == 0 && !oldQuartzIDs.contains($0.number) }
+    if target == .textEdit { try requireOwnFrame(windows[target]!) }
+    let created = desktop.windows(pid).filter { $0.layer == 0 && !oldQuartzIDs.contains($0.number) }
     guard created.count == 1, let quartzID = created.first?.number else {
-      throw DriverError("\(target.rawValue) scratch window could not be identified on screen")
+      throw DriverError(target == .textEdit && created.count > 1 ? Self.several : "\(target.rawValue) scratch window could not be identified on screen")
     }
     let window = ScratchWindow(target: target, pid: pid, id: id, quartzID: quartzID, identity: identity)
     windows[target] = window
@@ -204,16 +250,14 @@ final class Targets {
   func openOnNextSpace() throws {
     guard let first = windows[.textEdit], onNextSpace == nil else { throw DriverError("TextEdit was not prepared") }
     let listed = try windowIDs(.textEdit), before = Set(desktop.windows(first.pid).map(\.number))
-    let file = scratch.appendingPathComponent("TextEdit scratch 2.rtf")
-    try "{\\rtf1\\ansi }".write(to: file, atomically: true, encoding: .utf8)
-    _ = try desktop.run(.open(file: file.path), .textEdit)
-    desktop.pause(0.8)
-    let id = try newWindowID(.textEdit, excluding: listed)
     // Held before it is checked, so cleanup can close it.
-    onNextSpace = ScratchWindow(target: .textEdit, pid: first.pid, id: id, quartzID: 0, identity: file.path)
+    let opened = try openDocument("TextEdit scratch 2.rtf", first.pid, excluding: listed, settle: 0.8)
+    onNextSpace = opened
     let new = desktop.windows(first.pid).filter { $0.layer == 0 && !before.contains($0.number) }
-    guard new.count == 1, new[0].number != first.quartzID else { throw DriverError("no scratch window opened on the second Space") }
-    let window = ScratchWindow(target: .textEdit, pid: first.pid, id: id, quartzID: new[0].number, identity: file.path)
+    guard !new.isEmpty, !new.contains(where: { $0.number == first.quartzID }) else { throw DriverError("no scratch window opened on the second Space") }
+    guard new.count == 1 else { throw DriverError(Self.several) }
+    try requireOwnFrame(opened)
+    let window = ScratchWindow(target: .textEdit, pid: first.pid, id: opened.id, quartzID: new[0].number, identity: opened.identity)
     onNextSpace = window
     _ = try desktop.run(.activate, .textEdit)
     desktop.pause(0.4)
@@ -299,11 +343,31 @@ final class Targets {
     _ = try desktop.run(.close(window: window.id), window.target)
   }
 
+  /// Closes a scratch document whose window was never held, if one window shows it now. False when none can be found.
+  private func closeLost(_ document: ScratchWindow) -> Bool {
+    guard desktop.bundle(document.pid) == document.target.bundleID else { return true }  // the app has quit, and its windows with it
+    let showing = ((try? windowIDs(document.target)) ?? []).sorted()
+      .map { ScratchWindow(target: document.target, pid: document.pid, id: Int($0), quartzID: 0, identity: document.identity) }
+      .filter { (try? owns($0)) == true }
+    return showing.count == 1 && (try? shut(showing[0])) != nil
+  }
+
+  /// Closes every scratch window. False when one may have stayed open; `stillOpen` then names it.
   func closeAll() -> Bool {
-    var ok = (try? closeOnNextSpace()) != nil
-    for target in Target.allCases where windows[target] != nil {
-      do { try close(target) } catch { ok = false }
+    lost.removeAll(where: closeLost)
+    if (try? closeOnNextSpace()) == nil, let window = onNextSpace { lost.append(window) }
+    for target in Target.allCases {
+      if (try? close(target)) == nil, let window = windows[target] { lost.append(window) }
     }
-    return ok
+    stillOpen = lost.map(Self.name)
+    return stillOpen.isEmpty
+  }
+
+  private static func name(_ window: ScratchWindow) -> String {
+    switch window.target {
+    case .textEdit: "TextEdit, \"\((window.identity as NSString).lastPathComponent)\""
+    case .safari: "Safari, a page whose title starts with \"Orbit acceptance\""
+    case .terminal: "Terminal, the window that ran orbit-acceptance"
+    }
   }
 }
