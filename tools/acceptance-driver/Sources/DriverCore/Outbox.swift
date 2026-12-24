@@ -229,6 +229,15 @@ public final class Outbox {
   public func press(_ element: AXUIElement) -> Bool { perform(kAXPressAction, on: element) }
   public func cancel(_ menu: AXUIElement) { _ = perform(kAXCancelAction, on: menu) }
 
+  /// Opens the menu of the copy's status item by pressing the element itself. No click: macOS shows other apps' status
+  /// items in windows of its own, so nothing under the pointer could prove whose item it is, but the element names its
+  /// process. The answer isn't used: an app that is busy showing the menu often doesn't give one in time.
+  public func openMenu(of item: AXUIElement) throws {
+    guard owner(of: item) == target else { throw HarnessError("refused: the status item is not the test copy's") }
+    try prove()
+    _ = wire.perform(kAXPressAction, on: item)
+  }
+
   private func perform(_ action: String, on element: AXUIElement) -> Bool {
     guard owner(of: element) == target, (try? prove()) != nil else { return false }
     return wire.perform(action, on: element)

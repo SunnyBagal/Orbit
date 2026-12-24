@@ -11,10 +11,12 @@ final class FakeWire: Wire {
     case event(CGEventType, Outbox.Destination), pause, action(String), set(String, Bool), open(String, [String: String])
   }
   var sent: [Sent] = []
+  /// What an action reports.
+  var answers = true
   var events: [CGEvent] = []
   func post(_ event: CGEvent, to destination: Outbox.Destination) { sent.append(.event(event.type, destination)); events.append(event) }
   func pause(_ seconds: Double) { sent.append(.pause) }
-  func perform(_ action: String, on element: AXUIElement) -> Bool { sent.append(.action(action)); return true }
+  func perform(_ action: String, on element: AXUIElement) -> Bool { sent.append(.action(action)); return answers }
   func set(_ attribute: String, of element: AXUIElement, to on: Bool) -> Bool { sent.append(.set(attribute, on)); return true }
   func open(_ app: String, environment: [String: String]) { sent.append(.open(app, environment)) }
 }
@@ -133,6 +135,7 @@ struct OutboxTests {
     ("right-click", { try $0.rightClick(at: point) }, [.event(.rightMouseDown, .hid), .pause, .event(.rightMouseUp, .hid)]),
     ("pointer move", { $0.movePointer(to: point) }, [.event(.mouseMoved, .hid)]),
     ("menu press", { _ = $0.press(element) }, [.action(kAXPressAction)]),
+    ("status menu", { try $0.openMenu(of: element) }, [.action(kAXPressAction)]),
     ("menu cancel", { $0.cancel(element) }, [.action(kAXCancelAction)]),
     ("focus", { _ = $0.set(kAXFocusedAttribute, of: element, to: true) }, [.set(kAXFocusedAttribute, true)]),
   ]

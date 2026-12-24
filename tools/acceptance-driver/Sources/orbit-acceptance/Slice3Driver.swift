@@ -57,15 +57,12 @@ extension Session: Slice3Harness {
 
   // MARK: Status menu
 
-  /// Clicks Orbit's status item and returns its open menu.
+  /// Opens the menu of Orbit's status item, without the pointer, and returns it.
   private func openStatusMenu() throws -> AXUIElement {
     let pid = orbit.processIdentifier
     guard OrbitMenus.openMenu(pid) == nil else { throw DriverError("an Orbit menu was already open") }
-    guard let item = OrbitMenus.statusItem(pid), let frame = OrbitMenus.frame(item) else {
-      throw DriverError("Orbit's status item was not found")
-    }
-    try Input.aim(at: frame.center)
-    try Input.click(at: frame.center, movement: .zero, flags: [])
+    guard let item = OrbitMenus.statusItem(pid) else { throw DriverError("Orbit's status item was not found") }
+    try outbox.openMenu(of: item)
     var menu: AXUIElement?
     guard wait(1.5, until: { menu = OrbitMenus.statusMenu(pid, item: item); return menu != nil }), let menu else {
       throw DriverError("Orbit's status menu did not open")
