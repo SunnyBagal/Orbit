@@ -501,7 +501,8 @@ final class AgentDashboardSessions: NSScrollView {
       y += 28
       if expanded { place(finished) }
     }
-    y += 3
+    // Scrolled to its end, the last line stands clear of the fade.
+    y += y + 3 > list.frame.height ? 18 : 3
     column.setFrameSize(NSSize(width: left - 1, height: max(list.frame.height, y)))
     // More below: the last line fades out instead of being cut.
     CATransaction.begin()
