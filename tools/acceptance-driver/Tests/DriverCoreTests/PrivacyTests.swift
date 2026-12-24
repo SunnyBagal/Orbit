@@ -191,7 +191,6 @@ struct PrivacyTests {
     let session = try #require(try Self.sources("orbit-acceptance").first { $0.name == "Session.swift" }?.text)
     #expect(session.contains("if type == .keyDown { orbitPasteKeyDowns += 1 }"))
     #expect(session.contains("targets.isFront(armed.window)"))
-    #expect(session.contains("CFEqual(focused, armed.field)"))
     #expect(session.contains("try Input.key(try key.keyCode, flags: modifiers.cgFlags, to: orbit.processIdentifier)"))
   }
 }

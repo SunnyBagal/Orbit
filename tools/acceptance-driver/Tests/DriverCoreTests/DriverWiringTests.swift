@@ -20,7 +20,7 @@ struct DriverWiringTests {
     try body(bench)
   }
 
-  private func session(_ bench: Bench?) throws -> Session {
+  static func session(_ bench: Bench?, desktop: Desktop = Desktop(), options: [String] = []) throws -> Session {
     let home = FileManager.default.temporaryDirectory.appendingPathComponent("t352-\(UUID().uuidString)")
     let place = TestCopy.Place(userHome: home.path)
     try FileManager.default.createDirectory(atPath: place.storeFolder, withIntermediateDirectories: true)
@@ -29,8 +29,8 @@ struct DriverWiringTests {
     mac.bundle = { $0 == Self.copy ? (TestCopy.bundleID, place.app) : (nil, nil) }
     mac.executable = { $0 == Self.copy ? place.executable : nil }
     let copy = try TestCopy.confirm(Self.copy, place: place, in: mac)
-    return Session(options: try Options.parse(["--out", home.path]), orbit: .current, copy: copy, store: try StoreProbe(copy),
-                   targets: Targets(scratch: home), tokens: TokenFactory(runTag: "unit"), outbox: bench?.outbox)
+    return Session(options: try Options.parse(["--out", home.path] + options), orbit: .current, copy: copy, store: try StoreProbe(copy),
+                   targets: Targets(scratch: home, desktop: desktop), tokens: TokenFactory(runTag: "unit"), outbox: bench?.outbox)
   }
 
   @Test("Keys for the panels go to the process they name; only the hotkey and scratch typing go to the session")
@@ -74,7 +74,7 @@ struct DriverWiringTests {
 
   @Test("A run's clip goes out through its Outbox: after someone else's copy it is refused and the copy stays")
   func clips() throws {
-    let bench = try Bench(), run = try session(bench)
+    let bench = try Bench(), run = try Self.session(bench)
     try bench.outbox.begin(EmptyStore())
     try run.writeToken("made up")
     #expect(bench.board.string(forType: .string) == "made up")
@@ -86,7 +86,7 @@ struct DriverWiringTests {
 
   @Test("A run asks the test copy's saved settings before each clip")
   func settings() throws {
-    let bench = try Bench(), run = try session(bench)
+    let bench = try Bench(), run = try Self.session(bench)
     try bench.outbox.begin(EmptyStore())
     bench.settings?["ignoreAllAppsExceptListed"] = false
     let change = bench.board.changeCount
@@ -97,7 +97,7 @@ struct DriverWiringTests {
 
   @Test("After a relaunch the keys follow the new process, which has to prove itself")
   func relaunch() throws {
-    let bench = try Bench(), run = try session(bench)
+    let bench = try Bench(), run = try Self.session(bench)
     let other = try #require(NSWorkspace.shared.runningApplications.first { $0.processIdentifier > 0 && $0 != .current })
     run.orbit = other
     #expect(bench.outbox.target == other.processIdentifier)
@@ -120,7 +120,7 @@ struct DriverWiringTests {
   /// Looks at what a run is made of. Nothing in it is asked for anything.
   @Test("A real run uses the general pasteboard, the live wire and the copy's saved preferences")
   func live() throws {
-    let run = try session(nil)
+    let run = try Self.session(nil)
     let parts = Dictionary(uniqueKeysWithValues: Mirror(reflecting: run.outbox).children.compactMap { child in child.label.map { ($0, child.value) } })
     #expect(parts["wire"] is LiveWire && (parts["board"] as? NSPasteboard) === NSPasteboard.general)
     #expect(run.outbox.target == Self.copy)

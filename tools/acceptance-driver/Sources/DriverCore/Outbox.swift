@@ -94,6 +94,10 @@ public final class Outbox {
     board.pasteboardItems?.first?.data(forType: NSPasteboard.PasteboardType(PasteboardShape.marker)).flatMap { String(data: $0, encoding: .utf8) }
   }
 
+  public var changeCount: Int { board.changeCount }
+  /// Each item's types, never what they hold.
+  public var itemTypes: [[String]] { (board.pasteboardItems ?? []).map { $0.types.map(\.rawValue) } }
+
   // MARK: The proof
 
   /// The copy was launched again as `pid`, which has to prove itself like the first.

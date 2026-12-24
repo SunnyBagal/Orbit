@@ -139,7 +139,7 @@ extension Session: Slice2Harness {
   func isFrontmost(_ target: TargetApp) -> Bool { targets.windows[target].map(targets.isFront) ?? false }
   var activationCount: Int { totalActivations }
   var orbitPasteCount: Int { totalOrbitPasteKeyDowns }
-  var pasteboardChangeCount: Int { board.changeCount }
+  var pasteboardChangeCount: Int { outbox.changeCount }
 
   var orbitProcessUnchanged: Bool {
     orbit.processIdentifier == initialOrbitPID && !orbit.isTerminated
@@ -158,9 +158,9 @@ extension Session: Slice2Harness {
   func copySelectedItem() throws -> String? {
     guard panelFrames() != nil else { throw DriverError("panels were not open") }
     try requireModelledRows()
-    let before = board.changeCount
+    let before = outbox.changeCount
     try act(.returnKey(nil)) { try Input.key(kVK_Return, flags: .maskCommand, to: orbit.processIdentifier) }
-    guard wait(1.5, until: { board.changeCount != before }) else {
+    guard wait(1.5, until: { outbox.changeCount != before }) else {
       try? closePanels()
       return nil
     }
@@ -270,7 +270,7 @@ extension Session: Slice2Harness {
     _ = try showPanels()
     defer { try? closePanels() }
     let before = Set(orbitWindows().map(\.number))
-    let changeBefore = board.changeCount
+    let changeBefore = outbox.changeCount
     var front = true
     var hint = false
     var explanation = accessibilityPromptShown()
@@ -284,7 +284,7 @@ extension Session: Slice2Harness {
         hint = true
         explanation = explanation || OrbitAX.hasButton(orbit.processIdentifier, inWindowAt: window.bounds)
       }
-      return hint && explanation && board.changeCount != changeBefore
+      return hint && explanation && outbox.changeCount != changeBefore
     }
     explanation = explanation || accessibilityPromptShown()
     _ = wait(0.35) {
@@ -293,7 +293,7 @@ extension Session: Slice2Harness {
     }
     let sizeAfter = try? targets.inputSize(window)
     return DeniedObservation(
-      markerMatches: board.changeCount != changeBefore && currentMarkerID() == item.id,
+      markerMatches: outbox.changeCount != changeBefore && currentMarkerID() == item.id,
       targetDelta: sizeAfter.map { $0 - sizeBefore }, orbitPasteKeyDowns: totalOrbitPasteKeyDowns - pastesBefore,
       hintShown: hint, explanationShown: explanation, targetStayedFrontmost: front)
   }
