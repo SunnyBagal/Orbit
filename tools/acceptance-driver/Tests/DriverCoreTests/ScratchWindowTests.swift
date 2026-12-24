@@ -66,6 +66,21 @@ struct ScratchWindowTests {
     #expect(!front(Self.pid, [other, own]) && !front(Self.pid, [other]) && !front(Self.pid, []) && !front(99, [own]) && !front(nil, [own]))
   }
 
+  @Test("m17: of everyone's windows only the asked app's are taken, front to back; one that can't be read is left out")
+  func ownWindows() {
+    func listed(_ pid: NSObject?, _ number: Int, layer: Int = 0) -> [String: Any] {
+      var info: [String: Any] = [kCGWindowNumber as String: number as NSNumber, kCGWindowLayer as String: layer as NSNumber,
+                                 kCGWindowBounds as String: CGRect(x: number, y: 0, width: 10, height: 10).dictionaryRepresentation]
+      info[kCGWindowOwnerPID as String] = pid
+      return info
+    }
+    let list = [listed(NSNumber(99), 1), listed(NSNumber(77), 2, layer: 26), listed(nil, 3), listed("77" as NSString, 4), listed(NSNumber(1), 5),
+                listed(NSNumber(77), 6), [kCGWindowOwnerPID as String: NSNumber(77)]]
+    let found = orbit_acceptance.windows(of: 77, in: list)
+    #expect(found.map(\.number) == [2, 6] && found.map(\.layer) == [26, 0] && found.map(\.bounds.minX) == [2, 6])
+    #expect(orbit_acceptance.windows(of: 78, in: list).isEmpty)
+  }
+
   @Test("The scripts: each app gets only its own, and a name can't break out of its quotes")
   func scripts() throws {
     let ticket = UUID()
