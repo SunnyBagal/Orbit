@@ -222,6 +222,28 @@ def proven_build(mac, results):
     return build
 
 
+def linked_as(mac, app):
+    """The number the linker gave the program. Signing it again, as for the test copy, leaves it as it was."""
+    code, printed = mac.output("/usr/bin/xcrun", "dwarfdump", "--uuid", app / "Contents/MacOS/Orbit")
+    return sorted(re.findall(r"^UUID: ([0-9A-F-]{36}) ", printed, re.MULTILINE)) if code == 0 else []
+
+
+def copy_line(mac, build):
+    """Sitting 1 checks the test copy. It counts for the build of step 1 only if the copy was made from that one."""
+    copy = Path.home() / prepare_test_copy.FOLDER / prepare_test_copy.APP_NAME
+    if not mac.exists(copy):
+        return "Test copy: there is none. Make it after step 1, from the Orbit that step 1 installed."
+    if not build or installed_hash(mac) != build["code_hash"]:
+        return "Test copy: can't be compared, because the Orbit in Applications isn't the one step 1 installed."
+    ours, theirs = linked_as(mac, APP), linked_as(mac, copy)
+    if not ours or not theirs:
+        return "Test copy: can't be compared, its build can't be read."
+    if ours == theirs:
+        return "Test copy: the same build as step 1."
+    return ("Test copy: ANOTHER BUILD than step 1. What it showed in sitting 1, B08's pastes included, doesn't count "
+            "for this build. Make a new test copy and repeat sitting 1.")
+
+
 # --- results: numbers only
 
 def save(results, step, build_hash, valid, numbers, at):
@@ -854,9 +876,10 @@ def allowed_noise():
     return float(match[1]) if match else None
 
 
-def show_table(results):
+def show_table(results, mac):
     build = read_build(results)
     print(f"Build: {build['commit'][:7]}, code {build['code_hash'][:12]}" if build else "No build yet: step 1 comes first.")
+    print(copy_line(mac, build))
     rows = [["Check", "Measured", "Limit", "Verdict", ""], *table(results, build)]
     widths = [max(len(row[column]) for row in rows) for column in range(4)]
     for row in rows:
@@ -891,7 +914,7 @@ def main(arguments=None, mac=None):
         parser.error("say which step, for example: step 4")
     results = Path.home() / "Projects/orbit-work/builds" / RESULTS
     if args.what != "step":
-        (show_table if args.what else show_steps)(results)
+        show_table(results, mac or Mac()) if args.what else show_steps(results)
         return 0
     step = STEPS[args.number - 1]
     if not args.owner_run:
@@ -903,9 +926,10 @@ def main(arguments=None, mac=None):
         raise KeyboardInterrupt
     for kind in (signal.SIGTERM, signal.SIGHUP):
         signal.signal(kind, stop)
+    mac = mac or Mac()
     try:
         orbit_work.builds()
-        run_step(mac or Mac(), step, results, args.again)
+        run_step(mac, step, results, args.again)
     except Refused as reason:
         say(f"Refused: {reason}.")
         return 2
@@ -915,10 +939,10 @@ def main(arguments=None, mac=None):
     except KeyboardInterrupt:
         say("Stopped by you. The finished rounds are kept; the same command goes on.")
         return 130
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error, subprocess.SubprocessError) as error:
         say(f"Stopped: {type(error).__name__}. The finished rounds are kept.")
         return 1
-    show_table(results)
+    show_table(results, mac)
     return 0
 
 
