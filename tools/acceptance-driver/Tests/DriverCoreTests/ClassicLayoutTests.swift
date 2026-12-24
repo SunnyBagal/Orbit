@@ -131,7 +131,10 @@ struct ClassicLayoutTests {
     let others = [window(2, Self.images), window(3, Self.text), window(1, Self.images.union(Self.text), layer: 25),
                   window(4, CGRect(x: 506, y: 0, width: 500, height: 41)), window(5, CGRect(x: 1196, y: 37, width: 388, height: 473))]
     #expect(!OrbitWindows.sectionOpen(in: others, statusLayer: Self.status))
-    #expect(OrbitWindows.sectionOpen(in: [window(6, CGRect(x: 316, y: 37, width: 880, height: 80))], statusLayer: Self.status))
+    // Every page of today's notch (`WorkspaceNotch.Destination.width`), at its lowest height; home is 606 pt on a narrow screen.
+    for width in [1080, 606, 880, 668, 696, 760, 450] {
+      #expect(OrbitWindows.sectionOpen(in: [window(6, CGRect(x: 316, y: 37, width: width, height: 80))], statusLayer: Self.status), "\(width)")
+    }
     #expect(OrbitWindows.sectionOpen(in: [window(6, CGRect(x: 516, y: 37, width: 480, height: 390))], statusLayer: Self.status))
   }
 
