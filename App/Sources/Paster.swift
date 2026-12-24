@@ -143,7 +143,7 @@ enum Paster {
       guard let pass else { return then(.refused(Outcome(result: .failed, notice: .notSavedYet))) }
       let plan: WritePlan
       do {
-        plan = try store.writePlan(for: id, mode: mode)
+        plan = try store.writePlan(for: id, mode: mode, remember: false)
       } catch {
         log.error("write plan failed: \(String(describing: type(of: error)), privacy: .public)")
         return then(.refused(Outcome(result: .failed)))

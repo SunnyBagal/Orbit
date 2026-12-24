@@ -54,7 +54,7 @@ class ScriptSafetyTests(unittest.TestCase):
             AgentStatusFile AppPresence BrowserChats BugSweepRegression CalendarAccess ChatRegistration
             CalendarDay CalendarTimeZone CaptureSkipNotice CaptureWaitDestination CheckedMenuFeedback ClassicLibrary ClipActions ClipOriginRefresh
             ClipOriginLateRead CompactRowBuffer CompanyLogo CompanyLogoPages
-            ClipboardDoor CopyHalfWritten CopyJoin CopyPause CopyQuit CopyRelaunch CopySwitch ContrastAudit DeleteLastHourMenu UnsavedCopy UnsavedSlot
+            ClipboardDoor CopyHalfWritten CopyJoin CopyNeverWritten CopyPause CopyQuit CopyRelaunch CopySwitch ContrastAudit DeleteLastHourMenu UnsavedCopy UnsavedSlot
             DeletePaths DeletedRow DirectPasteSettings DocumentIcon DropHoverIcon DropToNotch EarlyReturn EmptyStatesAndLeaks
             FeedRowActionLabels FirstMinutes FrostedSettingsHeaderPlate FrostedTheme HerdrAdapter HerdrClose HistoryOrdering HistoryUnavailable
             Hover IdleMemoryPurge Image LibraryActionPaths LibraryBackdrops LibraryDisplayOptions LibraryFocusRing
