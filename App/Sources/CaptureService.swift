@@ -20,6 +20,28 @@ private final class InitialCaptureTracker: @unchecked Sendable {
   }
 }
 
+/// The newest copy that the next launch leaves alone, because it was saved or isn't to be. A copy that
+/// is lost to a crash or a failed save isn't one, so that launch takes it if it is still there.
+private final class HandledCopies: @unchecked Sendable {
+  private let lock = NSLock()
+  private let defaults: UserDefaults
+  private let isKept: Bool
+  private var newest = Int.min
+
+  init(_ defaults: UserDefaults, isKept: Bool) { self.defaults = defaults; self.isKept = isKept }
+
+  var saved: Int? { defaults.object(forKey: CaptureService.lastHandledChangeCountKey) as? Int }
+
+  /// An older copy can finish after a newer one that had nothing to save.
+  func add(_ changeCount: Int) {
+    lock.withLock {
+      guard isKept, changeCount > newest else { return }
+      newest = changeCount
+      defaults.set(changeCount, forKey: CaptureService.lastHandledChangeCountKey)
+    }
+  }
+}
+
 /// Polls `changeCount` adaptively (SPEC capture pipeline 1, DD-26, F043) and hands changes
 /// to ClipCore off the main thread.
 ///
@@ -28,7 +50,7 @@ private final class InitialCaptureTracker: @unchecked Sendable {
 /// display/system is asleep, and performs one immediate poll when resuming on unlock or wake.
 @MainActor
 final class CaptureService {
-  static let lastHandledChangeCountKey = "OrbitLastHandledPasteboardChangeCount"
+  nonisolated static let lastHandledChangeCountKey = "OrbitLastHandledPasteboardChangeCount"
 
   /// This app instance's one serial queue for history writes. Captures and their retention run
   /// here; `HistoryWriters` puts drops and confirmed clears on it too.
@@ -36,7 +58,7 @@ final class CaptureService {
   private let scheduler: PollScheduler
   private let coordinator: CaptureRetentionCoordinator
   private let captureCurrentOnStart: Bool
-  private let defaults: UserDefaults
+  private let handled: HandledCopies
   private let pasteboard: NSPasteboard
   private let store: ClipStore
   let sealBudget = SealedSnapshotBudget()
@@ -94,7 +116,8 @@ final class CaptureService {
     let captureLog = Logger(subsystem: "com.sunnybagal.orbit", category: "capture")
     self.log = captureLog
     self.captureCurrentOnStart = captureCurrentOnStart
-    self.defaults = defaults
+    let handled = HandledCopies(defaults, isKept: captureCurrentOnStart)
+    self.handled = handled
     self.pasteboard = pasteboard
     self.store = store
     self.scheduler = PollScheduler(idleSeconds: Self.hidIdleSeconds)
@@ -111,6 +134,8 @@ final class CaptureService {
         } else {
           outcome = try store.ingest(snapshot, polled: polled)
         }
+        // Without an outcome the poll was late, unless this was the look at launch: it is stored already.
+        if polled.matches(snapshot), outcome != .skipped(.changedDuringCapture) { handled.add(polled.changeCount) }
         // Persisted at notice level so a silent capture stop can be diagnosed later.
         if let notice = CaptureService.skipNotice(for: outcome) {
           captureLog.notice("\(notice, privacy: .public)")
@@ -149,11 +174,11 @@ final class CaptureService {
     coordinator.scheduleLaunchRetention()
     if captureCurrentOnStart {
       let current = pasteboard.changeCount
-      let saved = defaults.object(forKey: Self.lastHandledChangeCountKey) as? Int
       lastChangeCount = current
-      persistHandledChangeCount(current)
-      if StartupCaptureDecision.shouldCapture(savedChangeCount: saved, currentChangeCount: current) {
+      if StartupCaptureDecision.shouldCapture(savedChangeCount: handled.saved, currentChangeCount: current) {
         captureInitialClipboard(changeCount: current)
+      } else {
+        handled.add(current)
       }
     }
   }
@@ -163,9 +188,11 @@ final class CaptureService {
   /// Only `ClipboardDoor` calls this, which knows which write was Orbit's.
   func wrote(_ changeCount: Int) {
     ownChangeCount = changeCount
-    guard captureCurrentOnStart else { return }
-    persistHandledChangeCount(changeCount)
+    handled.add(changeCount)
   }
+
+  /// The history was cleared: a copy from before that isn't taken at the next launch, saved or not.
+  func passOver() { handled.add(lastChangeCount) }
 
   /// A copy that is to be saved isn't yet.
   var isSaving: Bool { gate.capturesInFlight > 0 && !unsaved.isEmpty }
@@ -368,10 +395,6 @@ final class CaptureService {
     }
   }
 
-  private func persistHandledChangeCount(_ changeCount: Int) {
-    defaults.set(changeCount, forKey: Self.lastHandledChangeCountKey)
-  }
-
   /// Every clipboard capture enters here. Not private so a probe can submit one without polling.
   /// The pasteboard is read at the poll, on `sealQueue`, not later on `workQueue`: a held capture
   /// queue (a long index rewrite) would otherwise read it seconds later and keep only the newest
@@ -410,13 +433,12 @@ final class CaptureService {
     let count = pasteboard.changeCount
     guard count != lastChangeCount else { return }
     lastChangeCount = count
-    if captureCurrentOnStart {
-      persistHandledChangeCount(count)
-    }
     // One ignored app among them is enough to skip the copy.
     let settings = store.settings, now = Self.frontmostApp, apps = apps ?? [now, front]
     front = now
     let app = apps.first { !settings.permitsCapture(from: $0) } ?? apps[0]
+    // Not to be saved: the next launch couldn't tell, so it is settled now.
+    if settings.paused || settings.ignoreNextCopy || !settings.permitsCapture(from: app) { handled.add(count) }
     // The app is only true for this changeCount. Text is read at the poll (on `sealQueue`);
     // an image, or a copy too large to hold, is read later on the queue. If the pasteboard changed
     // by then, ClipStore drops it and the next poll captures the newer copy with its own frontmost app.
