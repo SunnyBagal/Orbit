@@ -138,6 +138,10 @@ struct DriverWiringTests {
     #expect(parts["wire"] is LiveWire && (parts["board"] as? NSPasteboard) === NSPasteboard.general)
     #expect(run.outbox.target == Self.copy)
     let source = try #require(try PrivacyTests.sources("DriverCore").first { $0.name == "Outbox.swift" }?.text)
-    #expect(source.contains("self.init(copy, preferences: CopyPreferences(), board: NSPasteboard.general, system: .live, wire: LiveWire())"))
+    #expect(source.contains("self.init(copy, preferences: CopyPreferences(), board: NSPasteboard.general, system: .live, wire: LiveWire(), interrupted: interrupted)"))
+    // Ctrl-C is asked before anything else. Were it not, this pointer move would fail the proof: no copy runs from this test's folder.
+    orbit_acceptance.stopRequested = true
+    defer { orbit_acceptance.stopRequested = false }
+    #expect(throws: HarnessError(ClipGuard.Refusal.interrupted.reason)) { try run.outbox.aim(at: .zero) }
   }
 }

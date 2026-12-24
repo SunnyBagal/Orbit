@@ -30,7 +30,7 @@ extension NSPasteboard: Clipboard {}
 /// Each first proves that the target is the test copy and that neither another Orbit nor Maccy runs,
 /// or throws having sent nothing. A key for one process, and an element, must be that target's own.
 /// One thing needs no proof: the fixed scripts of `ScratchScript` for the driver's own scratch windows (`run`), so those can
-/// still be closed when the copy is gone. `SystemCallTests` lists every system call that any other file of the driver
+/// still be closed when the copy is gone. Once the run is over (`requireRunning`) only what cleans up goes out. `SystemCallTests` lists every system call that any other file of the driver
 /// may make; this is the only file that may send, write or open.
 @MainActor
 public final class Outbox {
@@ -61,18 +61,39 @@ public final class Outbox {
   private let board: any Clipboard
   private let system: TestCopy.System
   private let wire: any Wire
+  /// Ctrl-C was pressed.
+  private let interrupted: () -> Bool
 
-  public convenience init(_ copy: TestCopy.Confirmed) {
-    self.init(copy, preferences: CopyPreferences(), board: NSPasteboard.general, system: .live, wire: LiveWire())
+  public convenience init(_ copy: TestCopy.Confirmed, interrupted: @escaping () -> Bool) {
+    self.init(copy, preferences: CopyPreferences(), board: NSPasteboard.general, system: .live, wire: LiveWire(), interrupted: interrupted)
   }
 
-  init(_ copy: TestCopy.Confirmed, preferences: CopyPreferences, board: any Clipboard, system: TestCopy.System, wire: any Wire) {
+  init(_ copy: TestCopy.Confirmed, preferences: CopyPreferences, board: any Clipboard, system: TestCopy.System, wire: any Wire,
+       interrupted: @escaping () -> Bool) {
     target = copy.pid
     place = copy.place
     self.preferences = preferences
     self.board = board
     self.system = system
     self.wire = wire
+    self.interrupted = interrupted
+  }
+
+  // MARK: The end of the run
+
+  /// Why no check goes on, or nil: someone else's copy, or a hotkey that opened nothing.
+  public var over: String? { outsideCopy ? ClipGuard.outsideCopy : ended }
+
+  /// Throws once the run is over or Ctrl-C was pressed. Everything asks this but what cleaning up needs:
+  /// - Esc and ⌘W to the copy's own process: they close its panels, menus, boxes and Settings window;
+  /// - presses, cancels and the focus on the copy's own elements, and its status menu: closing them, resuming capture, and Quit (A025);
+  /// - pointer moves: the pointer goes back to where it was;
+  /// - ⌃← after ⌃→, and the scratch window out of full screen: back to where the run began (A021);
+  /// - the copy's own settings while it is quit, and opening it again (A025, A024);
+  /// - the scripts that close the scratch windows, and emptying the pasteboard if it still holds the run's clip.
+  private func requireRunning() throws {
+    if interrupted() { throw HarnessError(ClipGuard.Refusal.interrupted.reason) }
+    if let over { throw HarnessError(over) }
   }
 
   // MARK: What the proof reads
@@ -120,12 +141,15 @@ public final class Outbox {
   }
 
   /// One proof, then `look`, which throws to send nothing, then the steps at once: a click's press and release belong together.
-  private func send(_ steps: [Step], after look: () throws -> Void = {}) throws {
+  /// What isn't `cleaning` up needs a run that goes on, before the proof and after the look: Ctrl-C can come in between.
+  private func send(_ steps: [Step], cleaning: Bool = false, after look: () throws -> Void = {}) throws {
+    if !cleaning { try requireRunning() }
     for case .post(_, .process(let pid)) in steps where pid != target {
       throw HarnessError("refused: a key was meant for another process than the test copy")
     }
     try prove()
     try look()
+    if !cleaning { try requireRunning() }
     for step in steps {
       switch step {
       case .post(let event, let destination): wire.post(event, to: destination)
@@ -138,7 +162,8 @@ public final class Outbox {
 
   /// A key straight to the test copy's process. Only the two after it go to whatever takes keys now.
   public func key(_ code: Int, flags: CGEventFlags = [], to pid: pid_t) throws {
-    try stroke(code, to: .process(pid)) { $0.flags = flags }
+    let closes = code == kVK_Escape || (code == kVK_ANSI_W && flags == .maskCommand)
+    try stroke(code, to: .process(pid), cleaning: closes) { $0.flags = flags }
   }
 
   /// One character, whatever the keyboard layout.
@@ -149,7 +174,7 @@ public final class Outbox {
   /// Orbit's hotkey: the one the copy has saved, read now, or the default it starts with. No caller can name another.
   /// If the copy doesn't take it, it reaches whatever takes keys. So `front` is asked last, and a no sends nothing.
   public func pressHotkey(while front: () -> Bool) throws {
-    if let ended { throw HarnessError(ended) }
+    try requireRunning()
     guard let chord = Chord.hotkey(saved: preferences.value(SavedSettings.hotkeyKey)) else {
       throw HarnessError("refused: the test copy's saved hotkey is off or unreadable; prepare the copy again")
     }
@@ -176,7 +201,7 @@ public final class Outbox {
   /// then macOS takes the keys.
   public func switchSpace(forward: Bool, inFront: () -> Bool, onScreen: () -> Bool) throws {
     guard forward || sentToNextSpace else { throw HarnessError("refused: the driver did not leave this Space") }
-    try stroke(forward ? kVK_RightArrow : kVK_LeftArrow, to: .hid, after: {
+    try stroke(forward ? kVK_RightArrow : kVK_LeftArrow, to: .hid, cleaning: !forward, after: {
       guard forward ? inFront() : !onScreen() else {
         throw HarnessError(forward ? "the scratch window was not frontmost" : "the scratch window was already on screen")
       }
@@ -192,14 +217,15 @@ public final class Outbox {
     }
   }
 
-  private func stroke(_ code: Int, to destination: Destination, after look: () throws -> Void = {}, _ dress: (CGEvent) -> Void) throws {
+  private func stroke(_ code: Int, to destination: Destination, cleaning: Bool = false, after look: () throws -> Void = {},
+                      _ dress: (CGEvent) -> Void) throws {
     let source = CGEventSource(stateID: destination == .hid ? .hidSystemState : .combinedSessionState)
     guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: true),
           let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: false) else {
       throw HarnessError("could not build a keystroke")
     }
     for event in [down, up] { dress(event) }
-    try send([.post(down, destination), .post(up, destination)], after: look)
+    try send([.post(down, destination), .post(up, destination)], cleaning: cleaning, after: look)
   }
 
   // MARK: The pointer
@@ -241,7 +267,7 @@ public final class Outbox {
   }
 
   /// Resting on the notch opens the panels, so a move needs the proof too; without it the pointer stays.
-  public func movePointer(to point: CGPoint) { try? send([mouse(.mouseMoved, point, clicks: false)]) }
+  public func movePointer(to point: CGPoint) { try? send([mouse(.mouseMoved, point, clicks: false)], cleaning: true) }
 
   // MARK: Accessibility
 
@@ -270,7 +296,8 @@ public final class Outbox {
 
   /// The one element of another app that is touched: TextEdit's window with the scratch file, in and out of full screen (A021).
   public func setFullScreen(_ window: AXUIElement, showing file: String, to on: Bool) -> Bool {
-    guard let pid = owner(of: window), system.bundle(pid).id == "com.apple.TextEdit", shows(window, file), (try? prove()) != nil else { return false }
+    guard let pid = owner(of: window), system.bundle(pid).id == "com.apple.TextEdit", shows(window, file), (try? prove()) != nil,
+          !on || (try? requireRunning()) != nil else { return false }
     return wire.set("AXFullScreen", of: window, to: on)
   }
 
@@ -315,6 +342,7 @@ public final class Outbox {
   /// Returns when it was written.
   @discardableResult
   public func write(_ item: NSPasteboardItem) throws -> Double {
+    try requireRunning()
     let source = NSPasteboard.PasteboardType(CopyMarking.sourceType)
     guard item.types.contains(source) || item.setData(Data(TestCopy.clipSource.utf8), forType: source) else {
       throw HarnessError("could not mark the synthetic copy")
@@ -324,6 +352,7 @@ public final class Outbox {
       noteOutsideCopy()
       throw HarnessError(ClipGuard.outsideCopy)
     }
+    try requireRunning()
     let written = Date().timeIntervalSince1970
     ledger.ownChange = board.clearContents()
     guard board.writeObjects([item]) else { throw HarnessError("could not write the synthetic copy") }

@@ -46,6 +46,8 @@ final class Bench {
   var bundles: [pid_t: String] = [:]
   /// False once the test copy has quit.
   var copyRuns = true
+  /// Ctrl-C.
+  var interrupted = false
   var files: [String]
   var settings: [String: Any]? = ["ignoreAllAppsExceptListed": true, "ignoredApps": [TestCopy.clipSource], "historyLimit": 5_000]
   /// What the copy saved as its hotkey, as KeyboardShortcuts writes it; nil: nothing.
@@ -74,7 +76,7 @@ final class Bench {
       guard key as String == "OrbitSettings", let settings else { return nil }
       return (try? PropertyListSerialization.data(fromPropertyList: settings, format: .binary, options: 0)) as CFData?
     }, set: { [unowned self] in putBack.append([$2 as String, $0 as String, $1.map { "\($0)" } ?? "removed"]) }, synchronize: { _ in true })
-    outbox = Outbox(copy, preferences: saved, board: board, system: system, wire: wire)
+    outbox = Outbox(copy, preferences: saved, board: board, system: system, wire: wire, interrupted: { [unowned self] in interrupted })
   }
 
   private var system: TestCopy.System {
@@ -202,7 +204,7 @@ struct OutboxTests {
   @Test("w1: it holds nothing that could switch the proof off. A new property has to be looked at here")
   func noSwitch() throws {
     #expect(Mirror(reflecting: try Bench().outbox!).children.compactMap(\.label) == [
-      "target", "place", "ledger", "created", "outsideCopy", "ended", "historyLimit", "sentToNextSpace", "preferences", "board", "system", "wire",
+      "target", "place", "ledger", "created", "outsideCopy", "ended", "historyLimit", "sentToNextSpace", "preferences", "board", "system", "wire", "interrupted",
     ])
     // Nor is there a switch for all of them, and the proof is this and no more.
     let outbox = try #require(try PrivacyTests.sources("DriverCore").first { $0.name == "Outbox.swift" }?.text)
