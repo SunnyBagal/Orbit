@@ -184,13 +184,15 @@ public final class ClipStore: @unchecked Sendable {
     leftovers.async { [blobs] in try? blobs.removeLeftovers() }
     defer { leftovers.sync {} }
     let dbURL = Self.databaseURL(in: directory)
-    // A normal end leaves no log. One that is still here can hold clips that were being removed.
+    // A log can hold clips that were being removed. Marked at nearly every start: a normal end leaves an empty one.
     erasureCheckpointPending = blobs.exists(directory.appendingPathComponent("orbit.sqlite-wal"))
     do { db = try Schema.makeQueue(at: dbURL, blobs: blobs) } catch { throw reserve.cause(of: error) }
     db.add(transactionObserver: tally, extent: .databaseLifetime)
     try recoverStagedDeletesOnLaunch()
     resumeRemovals()
     _ = try sweepOrphans()
+    // With room, the first pass over the limits empties the log. On a full disk only the loan makes that possible.
+    if loan != nil { checkpointAfterRemoval(required: false) }
     try Schema.stopWaiting(db)
   }
 
@@ -2098,7 +2100,14 @@ public final class ClipStore: @unchecked Sendable {
     return db.writeWithoutTransaction { db in
       // Another writer may have already checkpointed while this call was queued.
       guard lock.withLock({ erasureCheckpointPending }) else { return true }
-      guard (try? db.checkpoint(.truncate)) != nil else { return false }
+      do { try db.checkpoint(.truncate) } catch {
+        // A log can't even be made shorter on a full disk, and it still holds what was removed.
+        // Room doesn't help while another connection reads.
+        guard (error as? DatabaseError)?.resultCode.primaryResultCode != .SQLITE_BUSY, reserve.isDiskFull else { return false }
+        let loan = reserve.borrow()
+        defer { loan.end() }
+        guard (try? db.checkpoint(.truncate)) != nil else { return false }
+      }
       lock.withLock { erasureCheckpointPending = false }
       return true
     }

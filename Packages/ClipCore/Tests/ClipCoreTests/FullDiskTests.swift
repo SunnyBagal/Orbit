@@ -177,6 +177,108 @@ struct FullDiskTests {
     }
   }
 
+  /// A log with room in it, so that a delete works at its first try. The last clip's text is at its end.
+  private func storeWithLog(_ directory: URL, _ marker: String) throws -> (ClipStore, ItemID, Clock) {
+    let store = try ClipStore(directory: directory), clock = Clock()
+    for n in 0..<50 { _ = try store.copyText("clip \(n) " + madeUp(2_000, seed: n), clock: clock) }
+    let id = try #require(try store.copyText(marker, clock: clock).itemID)
+    try store.db.writeWithoutTransaction { _ = try $0.checkpoint(.passive) }
+    return (store, id, clock)
+  }
+  private func logHolds(_ marker: String, _ directory: URL) -> Bool {
+    (try? Data(contentsOf: directory.appendingPathComponent("orbit.sqlite-wal")))?.range(of: Data(marker.utf8)) != nil
+  }
+
+  @Test("Privacy: no text of a clip deleted on a full disk stays in the log", arguments: ["delete", "many", "undo ran out", "secret", "clear"])
+  func logIsEmptied(_ way: String) throws {
+    try withSmallDisk { disk in
+      let directory = disk.appendingPathComponent("Orbit", isDirectory: true), marker = "synthetic marker \(UUID())"
+      let (store, id, _) = try storeWithLog(directory, marker)
+      try fill(disk)
+      #expect(logHolds(marker, directory), "control")
+      switch way {
+      case "delete": try store.delete(id)
+      case "many": try store.delete([id])
+      case "undo ran out": try store.commitStagedDelete(token: store.stageDelete([id], asked: true))
+      case "secret": store.removeSecret(id)
+      default: try store.clearAll()
+      }
+      #expect(try count(store) == (way == "clear" ? 0 : 50))
+      #expect(!anyFile(under: directory, contains: Data(marker.utf8)))
+    }
+  }
+
+  @Test("Privacy: a log that couldn't be emptied is emptied later", arguments: ["next copy", "next start"])
+  func logIsEmptiedLater(_ way: String) throws {
+    try withSmallDisk { disk in
+      let directory = disk.appendingPathComponent("Orbit", isDirectory: true), marker = "synthetic marker \(UUID())"
+      var (store, id, clock): (ClipStore?, ItemID, Clock) = try storeWithLog(directory, marker)
+      let reserve = directory.appendingPathComponent("orbit.sqlite-reserve"), aside = disk.appendingPathComponent("aside")
+      try FileManager.default.moveItem(at: reserve, to: aside)
+      try fill(disk)
+      try store!.delete(id)
+      #expect(logHolds(marker, directory), "control: no room at all to empty it")
+      if way == "next copy" {
+        try FileManager.default.removeItem(at: aside)
+        _ = try store!.copyText("synthetic next", clock: clock)
+      } else {
+        // A copy of the folder as a killed Orbit leaves it: closing the store would remove the log.
+        let left = try Data(contentsOf: directory.appendingPathComponent("orbit.sqlite-wal"))
+        store = nil
+        try FileManager.default.removeItem(at: disk.appendingPathComponent("filler"))
+        try FileManager.default.moveItem(at: aside, to: reserve)
+        try left.write(to: directory.appendingPathComponent("orbit.sqlite-wal"))
+        try fill(disk)
+        #expect(logHolds(marker, directory), "control: the next start finds it")
+        store = try ClipStore(directory: directory)
+      }
+      #expect(!anyFile(under: directory, contains: Data(marker.utf8)))
+      withExtendedLifetime(store) {}
+    }
+  }
+
+  @Test("Privacy: a start that finishes a delete leaves no text, also if the log was empty", arguments: ["Undo", "secret"])
+  func startLeavesNoText(_ way: String) throws {
+    let directory = try makeTemporaryStoreDirectory(), marker = "synthetic marker \(UUID())"
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var store: ClipStore? = try ClipStore(directory: directory)
+    let id = try #require(try store!.copyText(marker, clock: Clock()).itemID)
+    if way == "Undo" { _ = try store!.stageDelete([id]) }
+    store = nil
+    let note = directory.appendingPathComponent(ClipStore.removalNote + id.rawValue)
+    if way == "secret" { FileManager.default.createFile(atPath: note.path, contents: nil) }
+    let log = try? Data(contentsOf: directory.appendingPathComponent("orbit.sqlite-wal"))
+    #expect(log?.isEmpty != false, "control")
+    #expect(anyFile(under: directory, contains: Data(marker.utf8)), "control")
+    store = try ClipStore(directory: directory)
+    #expect(try count(store!) == 0)
+    #expect(!anyFile(under: directory, contains: Data(marker.utf8)))
+    withExtendedLifetime(store) {}
+  }
+
+  @Test("a log that another connection reads stays marked, and the reserve is left alone")
+  func readerKeepsTheLog() throws {
+    try withSmallDisk { disk in
+      let directory = disk.appendingPathComponent("Orbit", isDirectory: true), marker = "synthetic marker \(UUID())"
+      let (store, id, _) = try storeWithLog(directory, marker)
+      let other = try DatabaseQueue(path: directory.appendingPathComponent("orbit.sqlite").path)
+      func reserveFile() throws -> Int? {
+        try FileManager.default.attributesOfItem(atPath: directory.path + "/orbit.sqlite-reserve")[.systemFileNumber] as? Int
+      }
+      try fill(disk)
+      let before = try reserveFile()
+      try other.inDatabase { reader in
+        try reader.execute(sql: "BEGIN; SELECT COUNT(*) FROM item")
+        try store.delete(id)
+        #expect(logHolds(marker, directory), "control: the reader is in the way")
+        #expect(try reserveFile() == before, "the same file, so nobody borrowed it")
+        try reader.execute(sql: "COMMIT")
+      }
+      #expect(store.checkpointAfterRemoval(required: false))
+      #expect(!anyFile(under: directory, contains: Data(marker.utf8)), "it was still marked")
+    }
+  }
+
   @Test("a delete works whose first try takes the last room itself")
   func firstTryFillsTheDisk() throws {
     let disk = try SmallDisk(), clock = Clock()
