@@ -344,7 +344,7 @@ enum DeleteLastHourMenuAppProbe {
     guard let document = descendants(NSScrollView.self, of: view).first?.documentView else { throw Failure(stage: "no-history-tab") }
     let labels = descendants(NSTextField.self, of: document), text = labels.map(\.stringValue).joined(separator: "\n")
     let expected = [
-      "Unpinned items to keep", "Disk budget (MB)", "Expire older unpinned items", "Clear all history when quitting",
+      "Clips to keep, without pinned (100 to 100,000)", "Space on disk in MB (100 or more)", "Expire older unpinned items", "Clear all history when quitting",
       "Exclude clipboard history from Time Machine",  // Labels that must not change.
       "in the hour before you confirm", "copied again in that hour is deleted entirely", "Pinned clips stay",
       "Clear History deletes every unpinned clip", "Clear All also deletes pinned clips",
@@ -364,7 +364,7 @@ enum DeleteLastHourMenuAppProbe {
       try require((toggle.state == .on) == value, "default-changed")
       try require(!toggle.refusesFirstResponder && window.makeFirstResponder(toggle), "switch-focus")
     }
-    for name in ["Unpinned items to keep", "Disk budget (MB)"] {
+    for name in ["Clips to keep, without pinned (100 to 100,000)", "Space on disk in MB (100 or more)"] {
       try require(labels.contains { $0.isEditable && $0.accessibilityLabel() == name }, "field-name")
     }
     let before = settings.values

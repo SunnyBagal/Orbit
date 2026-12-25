@@ -2849,7 +2849,7 @@ enum AccessibilityAuditAppProbe {
       case .history:
         // Test focus preservation across rebuildTabContent() when committing a NumericField edit.
         if let liveRoot = window.contentView,
-           let field = allViews(liveRoot).compactMap({ $0 as? NSTextField }).first(where: { $0.isEditable && $0.accessibilityLabel() == "Unpinned items to keep" }) {
+           let field = allViews(liveRoot).compactMap({ $0 as? NSTextField }).first(where: { $0.isEditable && $0.accessibilityLabel() == "Clips to keep, without pinned (100 to 100,000)" }) {
           let focused = window.makeFirstResponder(field)
           if focused {
             let oldVal = field.stringValue
@@ -2860,7 +2860,7 @@ enum AccessibilityAuditAppProbe {
             await settle(window, passes: 3)
             let afterView = window.firstResponder as? NSView
             let afterField = (afterView as? NSTextView)?.delegate as? NSTextField ?? afterView
-            focusPreservedOnRebuild = afterField?.accessibilityLabel() == "Unpinned items to keep"
+            focusPreservedOnRebuild = afterField?.accessibilityLabel() == "Clips to keep, without pinned (100 to 100,000)"
           }
         }
       case .exports:
@@ -3310,7 +3310,7 @@ enum AccessibilityAuditAppProbe {
           $0.accessibilityLabel() == label && $0.acceptsFirstResponder && !$0.isHiddenOrHasHiddenAncestor
         }
       }
-      let expiry = "Expire older unpinned items", add = "Add ignore regex rule", number = "Unpinned items to keep"
+      let expiry = "Expire older unpinned items", add = "Add ignore regex rule", number = "Clips to keep, without pinned (100 to 100,000)"
 
       settings.values.expireAfterDays = nil
       var switchOK = false, switchDetail = "setup: no switch to focus"
@@ -3463,7 +3463,7 @@ enum AccessibilityAuditAppProbe {
 
     let typed: [(OrbitSettingsViewController.Tab, [String])] = [
       (.general, ["Hover dwell (ms)"]),
-      (.history, ["Unpinned items to keep", "Disk budget (MB)", "Keep items for (days)"]),
+      (.history, ["Clips to keep, without pinned (100 to 100,000)", "Space on disk in MB (100 or more)", "Keep items for (days)"]),
       (.filters, [settings.values.ignoreAllAppsExceptListed ? "Allowed app bundle identifier" : "Ignored app bundle identifier",
                   "Ignored pasteboard type", "Ignore regex rule"]),
     ]
@@ -3547,7 +3547,7 @@ enum AccessibilityAuditAppProbe {
       settingsPage(window)?.select(.history)
       await settle(window, passes: 2)
       var savedOnce = false
-      if let number = field(window, "Disk budget (MB)"), window.makeFirstResponder(number) {
+      if let number = field(window, "Space on disk in MB (100 or more)"), window.makeFirstResponder(number) {
         insert(window, "3")
         change()
         await settle(window, passes: 3)
