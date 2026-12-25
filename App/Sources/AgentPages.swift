@@ -17,6 +17,10 @@ final class AgentPages: NSView {
   private var arrives = true
   override var isHidden: Bool { didSet { if isHidden != oldValue { arrives = true; refresh() } } }
   private var dust: AgentDust?
+  /// The day each chart last came with its dust, in the notch or in the Library. It does so once a day, and is simply there after that.
+  private static var flown: [Int: Date] = [:]
+  /// Only for probes: every chart is new again.
+  static func forgetFlown() { flown = [:] }
   /// What the chart before leaves behind, and where that chart was.
   private var blown: (dust: AgentDust, origin: NSPoint)?
   /// Seconds since the pointer moved here or the page changed. The silk comes to rest when nobody seems to look.
@@ -74,7 +78,9 @@ final class AgentPages: NSView {
     let before = week, enters = arrives || shown.tab != tab, known = AgentWeek(hours, now: now)
     // The chart that goes is carried off while the next one comes.
     blown = nil
-    if enters, !arrives, mayMove, let before {
+    let flies = enters && mayMove && known != nil && Self.flown[tab].map { Calendar.current.isDate($0, inSameDayAs: now) } != true
+    if flies { Self.flown[tab] = now }
+    if flies, !arrives, let before {
       blown = (dust?.loosened(before.time) ?? before.dust(floor: 0, leaves: true), before.convert(NSPoint.zero, to: cloud))
     }
     if enters { quiet = 0 }
@@ -128,7 +134,7 @@ final class AgentPages: NSView {
     needsLayout = true
     layoutSubtreeIfNeeded()
     silk.shape = week?.shape ?? (tab == 0 ? .grid : tab == 2 ? .ridge : .wheel)
-    arrange(before, enters: enters)
+    arrange(before, enters: enters, flies: flies)
     if held, let week { window?.makeFirstResponder(week) }
   }
 
@@ -270,8 +276,8 @@ final class AgentPages: NSView {
   var moves: Bool { link != nil }
   func freeze() { link?.invalidate(); link = nil }
 
-  /// The new card comes in with its dust, or takes over from the one before: its place in time and the hour under the pointer.
-  private func arrange(_ before: AgentWeekCard?, enters: Bool) {
+  /// The new card comes in with its dust, is there at once, or takes over from the one before: its place in time and the hour under the pointer.
+  private func arrange(_ before: AgentWeekCard?, enters: Bool, flies: Bool) {
     guard let week else { (dust, blown) = (nil, nil); cloud.clear(); return }
     if !enters, let before {
       if dust != nil { dust = newDust(week) }
@@ -279,8 +285,8 @@ final class AgentPages: NSView {
       week.dim = before.dim
       week.hover(before.hovered)
     } else {
-      dust = mayMove ? newDust(week) : nil
-      pose(mayMove ? 0 : AgentDust.end)
+      dust = flies ? newDust(week) : nil
+      pose(flies ? 0 : AgentDust.end)
     }
   }
   private func newDust(_ week: AgentWeekCard) -> AgentDust { week.dust(floor: week.convert(NSPoint(x: 0, y: cloud.bounds.height), from: cloud).y) }
