@@ -149,7 +149,10 @@ enum HoldAndExpireAppProbe {
         field.currentEditor()?.selectAll(nil)
         (field.currentEditor() as? NSTextView)?.insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0))
         guard let use = rig.use, field.currentEditor()?.string == typed else { check(false, "\(way): the number is typed"); continue }
-        if way == "mouse" { click(use, in: window) } else { _ = use.accessibilityPerformPress() }
+        if way == "mouse" {
+          let landed = click(use, in: window)
+          check(landed.isEmpty, "control: the click lands on the button", landed)
+        } else { _ = use.accessibilityPerformPress() }
         try? await Task.sleep(for: .milliseconds(800))
         window.layoutIfNeeded()
         let left = try rig.left(), keeps = rig.settings.values.historyLimit
@@ -163,16 +166,28 @@ enum HoldAndExpireAppProbe {
     }
   }
 
-  /// Takes both events from the app's own queue, as AppKit does, so that `currentEvent` is right.
-  static func click(_ button: NSView, in window: NSWindow) {
-    let place = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+  /// A window that was never shown drops mouse events, so this does what a shown one does: it finds the view at the
+  /// place, gives it the focus if it takes it, and sends it both events. A button that is gone by then gets no second one.
+  /// The events come from the app's own queue, so that `currentEvent` is right. Returns why the click missed, or nothing.
+  static func click(_ button: NSView, in window: NSWindow) -> String {
+    button.scrollToVisible(button.bounds)
+    let place = button.convert(NSPoint(x: 3, y: button.bounds.midY), to: nil) // beside the label, which never takes the focus
+    guard let content = window.contentView, let frame = content.superview,
+          let hit = content.hitTest(frame.convert(place, from: nil)), hit === button else { return "another view is at \(place)" }
     for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
       guard let event = NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+                                           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { return "no event" }
       NSApp.postEvent(event, atStart: true)
-      let taken = NSApp.nextEvent(matching: type == .leftMouseDown ? .leftMouseDown : .leftMouseUp, until: Date(), inMode: .default, dequeue: true)
-      window.sendEvent(taken ?? event)
+      guard let taken = NSApp.nextEvent(matching: type == .leftMouseDown ? .leftMouseDown : .leftMouseUp, until: Date(), inMode: .default, dequeue: true),
+            NSApp.currentEvent?.type == type else { return "the event didn't come back" }
+      if type == .leftMouseDown {
+        if hit.acceptsFirstResponder { window.makeFirstResponder(hit) }
+        hit.mouseDown(with: taken)
+      } else if hit.window === window {
+        hit.mouseUp(with: taken)
+      }
     }
+    return ""
   }
 
   /// Turning Expire on while on hold deletes nothing yet, so its sheet promises nothing for now.
