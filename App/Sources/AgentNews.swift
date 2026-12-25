@@ -85,9 +85,7 @@ extension AgentNewsAdapter {
 final class AgentLiveStore: AgentLiveSource {
   private var news: [AgentSource: AgentNews] = [:]
   private var adapters: [AgentSource: any AgentNewsAdapter] = [:]
-  private lazy var log = AgentUsageLog(file)
-  private lazy var hourLog = AgentHourLog(beside: file)
-  private let file: URL?
+  private var log: AgentUsageLog, hourLog: AgentHourLog
   private(set) var requests: [AgentRequest] = []
   /// Nothing is answered behind a locked or sleeping screen.
   var locked: () -> Bool = { false }
@@ -98,11 +96,10 @@ final class AgentLiveStore: AgentLiveSource {
   var onRequests: (() -> Void)?
 
   init(_ file: URL?) {
-    self.file = file
+    (log, hourLog) = (AgentUsageLog(file), AgentHourLog(beside: file))
     // Old counts go at every start, even if no agent is ever connected again and nobody opens the page.
-    var days = AgentUsageLog(file), hours = AgentHourLog(beside: file)
-    days.trim(at: Date())
-    hours.trim(at: Date())
+    log.trim(at: Date())
+    hourLog.trim(at: Date())
   }
 
   var usage: [AgentUsageDay] { let now = Date(); log.trim(at: now); return log.usage(at: now) }
