@@ -2374,6 +2374,33 @@ public final class ClipStore: @unchecked Sendable {
     }
   }
 
+  /// What limits that aren't used yet would remove now.
+  public struct LimitsEffect: Sendable, Equatable {
+    /// Unpinned clips over the number to keep, or too old.
+    public var clips = 0
+    /// Clips that are too old, but stay until the Mac's clock can be trusted.
+    public var waiting = 0
+    /// The history also takes up more than the disk budget, so more of the oldest may go.
+    public var isOverBudget = false
+    public init(clips: Int = 0, waiting: Int = 0, isOverBudget: Bool = false) {
+      (self.clips, self.waiting, self.isOverBudget) = (clips, waiting, isOverBudget)
+    }
+  }
+
+  /// Only counts, and removes nothing. The number and the age take the same oldest clips first, so the larger one holds.
+  public func effect(of limits: Settings, now: Date = Date()) throws -> LimitsEffect {
+    let all = try countUnpinned(olderThan: 0, now: .distantFuture)
+    let tooMany = max(0, all - max(0, limits.historyLimit))
+    let tooOld = try limits.ageLimit.map { try countUnpinned(olderThan: $0, now: now) } ?? 0
+    let isSteady = steadyClock.isSteady(at: now), budget = max(0, limits.diskBudgetBytes)
+    let used = try libraryStorageBytes()
+    return LimitsEffect(
+      clips: isSteady ? max(tooMany, tooOld) : tooMany,
+      waiting: isSteady ? 0 : max(0, tooOld - tooMany),
+      isOverBudget: try all > 0 && used > budget && used > pinnedBytes() + Self.unpinnedShare(of: budget)
+    )
+  }
+
   /// The pass after every capture: `evict` without its usage report. The report looks each stored
   /// file up in the database to count orphans, which costs more than everything else here and
   /// decides nothing: the budget needs only the bytes.
