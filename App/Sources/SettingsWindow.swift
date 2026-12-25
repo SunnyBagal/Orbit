@@ -1183,7 +1183,7 @@ final class OrbitSettingsViewController: NSViewController {
       }
       askWhetherPinsFillBudget()
       if settings.values.limitsOnHold {
-        limitRows.insert(makeWarningRow("Orbit couldn’t read its saved settings. No limit deletes clips until you check the limits below and choose Use These Limits.", width: innerW), at: 0)
+        limitRows.insert(makeWarningRow("Orbit couldn’t read its saved settings. No limit deletes clips until you check the limits below and choose Use These Limits. Check the app list in Filters too.", width: innerW), at: 0)
         let use = OrbitPillButton(title: "Use These Limits", fontSize: 12, weight: .medium, cornerRadius: LibraryTokens.radii.control)
         use.frame.size = NSSize(width: 130, height: 26)
         use.onPress = { [weak self] in
