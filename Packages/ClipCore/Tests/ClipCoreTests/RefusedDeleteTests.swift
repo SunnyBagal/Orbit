@@ -103,6 +103,23 @@ struct RefusedDeleteTests {
     #expect(try !isStored(id, in: next) && shown(next) == [kept])
   }
 
+  @Test("Many of them on a locked store hold nothing up: each is refused at once")
+  func locked() throws {
+    let tokens = try (1...30).map { try store.stageDelete([try add("own \($0)")], asked: true) }
+    let other = try DatabaseQueue(path: store.directory.appendingPathComponent("orbit.sqlite").path)
+    try other.writeWithoutTransaction { db in
+      try db.execute(sql: "BEGIN IMMEDIATE")
+      defer { try? db.execute(sql: "ROLLBACK") }
+      tokens.forEach { end($0) }
+      let took = ContinuousClock().measure { store.finishRemovals() }
+      #expect(store.hasUnfinishedRemovals, "control: all are refused")
+      // Waiting 2 s for each, as while the store opens, would take a minute.
+      #expect(took < .seconds(2), "\(took)")
+    }
+    store.finishRemovals()
+    #expect(try shown(store).isEmpty && !store.hasUnfinishedRemovals && !store.hasPendingDeletes)
+  }
+
   @Test("Another delete that takes it along ends it too, and it is still told")
   func takenAlong() throws {
     let id = try add("gone"), other = try add("other"), told = Told()
