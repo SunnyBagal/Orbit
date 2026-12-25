@@ -2243,6 +2243,8 @@ public final class ClipStore: @unchecked Sendable {
     var evicted: [ItemID] = []
     fileprivate var stage = Stage.rows
     fileprivate var reclaimed = false
+    /// Counted once: a pin made meanwhile counts in the next pass.
+    fileprivate var pinnedBytes: Int?
 
     /// Checks every limit again, for a copy that came in meanwhile. What was removed still counts.
     mutating func startAgain() {
@@ -2314,7 +2316,9 @@ public final class ClipStore: @unchecked Sendable {
       guard used > diskBudget else { return false }
       // Pins never go, so beside many of them the other clips keep a share of their own. Without it
       // every new copy would be removed right after it was saved.
-      let excess = try used - max(diskBudget, pinnedBytes() + Self.unpinnedShare(of: diskBudget))
+      let pinned = try pass.pinnedBytes ?? pinnedBytes()
+      pass.pinnedBytes = pinned
+      let excess = used - max(diskBudget, pinned + Self.unpinnedShare(of: diskBudget))
       guard excess > 0 else { return false }
       if !pass.reclaimed {
         pass.reclaimed = true
