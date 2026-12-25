@@ -1,0 +1,319 @@
+import AppKit
+import ClipCore
+import ClipCoreTestSupport
+import SQLite3
+
+/// A row of the Library dragged into another app: what it offers, and what it must not do.
+/// No drag is ever started. The table's own delegate functions run, with a private drag pasteboard.
+/// Synthetic clips, own stores and defaults.
+@main @MainActor
+enum DragOutAppProbe {
+  struct Failure: Error { let what: String }
+  static var good = 0, bad = 0
+  static func check(_ ok: Bool, _ name: String, _ seen: String = "") {
+    if ok { good += 1 } else { bad += 1 }
+    print("\(ok ? "ok  " : "BAD ") \(name)\(seen.isEmpty ? "" : " | " + seen)")
+  }
+  static func pause(_ ms: Int) async { try? await Task.sleep(for: .milliseconds(ms)) }
+
+  /// One Library window on its own store, and one drag at a time.
+  @MainActor final class Rig {
+    let suite = "orbit-drag-out-" + UUID().uuidString, defaults: UserDefaults
+    let folder: URL, store: ClipStore, library = LibraryWindow(), drag = NSPasteboard.withUniqueName()
+    private var change = 0
+
+    init() throws {
+      defaults = UserDefaults(suiteName: suite)!
+      folder = try makeTemporaryStoreDirectory("drag-out")
+      store = try ClipStore(directory: folder)
+    }
+    func add(_ items: [(String, Provider)]...) throws -> ItemID {
+      change += 1
+      let snapshot = RecordingSnapshot(changeCount: change, items: items.map(RecordingItem.init))
+      let context = CaptureContext(frontmostAppBundleID: "com.apple.Notes", now: Date(timeIntervalSinceNow: Double(change) - 900))
+      guard case .stored(let id) = try store.ingest(snapshot, context: context) else { throw Failure(what: "seed") }
+      return id
+    }
+    func text(_ words: String) throws -> ItemID { try add([(PasteboardTypes.plainText, .text(words))]) }
+    func picture(_ seed: UInt64) throws -> (id: ItemID, png: Data) {
+      let png = Synthetic.image(width: 40, height: 30, format: .png, seed: seed)
+      return (try add([(PasteboardTypes.png, .bytes(png))]), png)
+    }
+    var model: LibraryViewModel { library.activeModel! }
+    var page: OrbitLibraryViewController { library.probeController! }
+    var table: NSTableView { page.probeFeedTable! }
+    var toast: String { model.statusBanner?.message ?? "" }
+
+    func open(_ rows: Int) async throws {
+      library.show(store: store, settings: AppSettings(defaults: defaults), section: .library, onCopy: { _, _, _ in },
+                   onStoreMutated: {}, onCopyText: { { _ in .copied } })
+      for _ in 0..<250 where model.items.count != rows { await pause(20) }
+      guard model.items.count == rows else { throw Failure(what: "rows") }
+    }
+    /// What the table does when a drag begins. False: the row can't be dragged.
+    @discardableResult func begin(_ id: ItemID) throws -> Bool {
+      guard let row = page.probeRow(of: id) else { throw Failure(what: "row") }
+      drag.clearContents()
+      guard let writer = page.tableView(table, pasteboardWriterForRow: row) else { return false }
+      return drag.writeObjects([writer])
+    }
+    func end(_ operation: NSDragOperation) {
+      page.tableView(table, draggingSession: NSDraggingSession(), endedAt: .zero, operation: operation)
+    }
+    func data(_ type: String) -> Data? { drag.pasteboardItems?.first?.data(forType: .init(type)) }
+    var types: Set<String> { Set(drag.pasteboardItems?.first?.types.map(\.rawValue) ?? []) }
+    /// `id` gets what `other` holds, without Orbit knowing: whoever read it before still has the old bytes.
+    func swap(_ id: ItemID, with other: ItemID) throws {
+      var db: OpaquePointer?
+      defer { sqlite3_close(db) }
+      let sql = "UPDATE representation SET (data, blobHash) = (SELECT data, blobHash FROM representation WHERE itemId = '\(other.rawValue)') WHERE itemId = '\(id.rawValue)'"
+      guard sqlite3_open(folder.appendingPathComponent("orbit.sqlite").path, &db) == SQLITE_OK,
+            sqlite3_busy_timeout(db, 2000) == SQLITE_OK, sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw Failure(what: "swap") }
+    }
+    func finish() {
+      ClipDrag.end([])
+      library.close()
+      drag.releaseGlobally()
+      defaults.removePersistentDomain(forName: suite)
+    }
+  }
+  static func with(_ body: (Rig) async throws -> Void) async throws {
+    let rig = try Rig()
+    defer { rig.finish() }
+    try await body(rig)
+  }
+
+  // MARK: What an app gets
+
+  static func text() async throws {
+    try await with { rig in
+      let html = Synthetic.html("synthetic one")
+      let id = try rig.add([(PasteboardTypes.plainText, .text("synthetic one")), (PasteboardTypes.html, .bytes(html))])
+      let later = try rig.text("synthetic later")
+      let plain = try rig.text("synthetic plain")
+      try await rig.open(3)
+      let before = NSPasteboard.general.changeCount
+      try check(rig.begin(id), "a text can be dragged")
+      check(rig.types.isSuperset(of: [PasteboardTypes.plainText, PasteboardTypes.html, ClipDrag.type.rawValue]), "…with its types")
+      check(!rig.types.contains { $0.contains("promise") || $0 == PasteboardTypes.fileURL || $0 == PasteboardTypes.orbitItemID }, "…and no file")
+      check(rig.data(PasteboardTypes.plainText) == Data("synthetic one".utf8) && rig.data(PasteboardTypes.html) == html, "an app gets the text")
+      rig.end(.copy)
+      try rig.begin(plain)
+      try rig.swap(plain, with: later)
+      check(rig.data(PasteboardTypes.plainText) == Data("synthetic later".utf8), "nothing of a text is read before an app asks")
+      rig.end(.copy)
+      check(NSPasteboard.general.changeCount == before, "the clipboard isn't touched")
+    }
+  }
+
+  static func picture() async throws {
+    try await with { rig in
+      let (id, png) = try rig.picture(1), (other, otherPNG) = try rig.picture(2)
+      try await rig.store.drainBackgroundWork()
+      try await rig.open(2)
+      try check(rig.begin(id), "a picture can be dragged")
+      check(rig.types.isSuperset(of: [PasteboardTypes.png, PasteboardTypes.tiff, ClipDrag.type.rawValue]), "…as a picture")
+      check(rig.drag.canReadObject(forClasses: [NSFilePromiseReceiver.self]), "…and as a file for whoever wants one")
+      check(ClipDrag.clips(in: rig.drag) == [id.rawValue], "…and Orbit knows its clip")
+      check(rig.data(PasteboardTypes.png) == png, "an app gets the picture as it was copied")
+      check(rig.data(PasteboardTypes.tiff).flatMap(NSBitmapImageRep.init(data:))?.pixelsWide == 40, "…or converted")
+      rig.end(.copy)
+      try rig.begin(id)
+      try rig.swap(id, with: other)
+      check(rig.data(PasteboardTypes.png) == otherPNG, "nothing of a picture is read before an app asks")
+      rig.end(.copy)
+    }
+  }
+
+  static func file() async throws {
+    try await with { rig in
+      let there = rig.folder.appendingPathComponent("made-up.txt"), gone = rig.folder.appendingPathComponent("gone.txt")
+      try Data("x".utf8).write(to: there)
+      let id = try rig.add([(PasteboardTypes.fileURL, .bytes(there.dataRepresentation)), (PasteboardTypes.plainText, .text("made-up.txt"))])
+      let missing = try rig.add([(PasteboardTypes.fileURL, .bytes(gone.dataRepresentation)), (PasteboardTypes.plainText, .text("gone.txt"))])
+      let several = try rig.add([(PasteboardTypes.fileURL, .bytes(there.dataRepresentation))], [(PasteboardTypes.fileURL, .bytes(gone.dataRepresentation))])
+      try await rig.open(3)
+      try check(rig.begin(id) && rig.data(PasteboardTypes.fileURL) == there.dataRepresentation, "a file is dragged as that file")
+      check(!rig.types.contains(PasteboardTypes.plainText), "…and not as its name")
+      rig.end(.copy)
+      await pause(50)
+      check(rig.toast.isEmpty, "control: no note")
+      try rig.begin(missing)
+      check(rig.data(PasteboardTypes.fileURL) == nil, "a missing file isn't handed over")
+      rig.end([])
+      await pause(100)
+      check(rig.toast == "File not found. It was moved or deleted.", "…and the usual note says so")
+      try check(rig.begin(several) && rig.types == [ClipDrag.type.rawValue], "several files offer nothing outside")
+      check(ClipDrag.clips(in: rig.drag) == [several.rawValue], "…and still go to a shelf")
+      rig.end([])
+      check(rig.toast == "This clip has several parts. Copy it and paste instead.", "…and a note says why")
+      let mask = { (table: NSTableView, place: NSDraggingContext) in (table as NSDraggingSource).draggingSession(NSDraggingSession(), sourceOperationMaskFor: place) }
+      check(mask(rig.table, .outsideApplication) == .copy && mask(rig.table, .withinApplication) == .copy, "rows may leave Orbit, as a copy")
+      check(mask(rig.page.probeCollections.table, .outsideApplication) == .copy, "…from Collections too")
+    }
+  }
+
+  // MARK: What nobody gets
+
+  static func hidden() async throws {
+    try await with { rig in
+      let ids = try (0..<7).map { try rig.text("synthetic \($0)") }, picture = try rig.picture(3).id
+      try await rig.open(8)
+      let asked = PasteboardTypes.plainText
+      @MainActor func gone(_ what: String, _ id: ItemID, _ hide: () throws -> Void) throws {
+        try hide()
+        try check(!rig.begin(id), "a clip that is \(what) can't be dragged")
+      }
+      @MainActor func during(_ what: String, _ id: ItemID, _ hide: () throws -> Void) throws {
+        try check(rig.begin(id), "control: a clip is dragged")
+        try hide()
+        check(rig.data(asked) == nil, "\(what) during the drag, an app gets nothing")
+        check(ClipDrag.clips(in: rig.drag).isEmpty, "…and no shelf either")
+        rig.end([])
+      }
+      try gone("waiting for its delete", ids[0]) { _ = rig.store.beginStagingDelete([ids[0]]) }
+      try gone("known as secret", ids[1]) { rig.store.removeSecret(ids[1]) }
+      try gone("deleted", ids[2]) { try rig.store.delete(ids[2]) }
+      try during("staged for a delete", ids[3]) { _ = rig.store.beginStagingDelete([ids[3]]) }
+      try during("known as secret", ids[4]) { rig.store.removeSecret(ids[4]) }
+      try during("deleted", ids[5]) { try rig.store.delete(ids[5]); OrbitWorkspace.shared.forget([ids[5].rawValue]) }
+
+      try rig.begin(ids[6])
+      rig.end([])
+      check(rig.data(asked) == nil, "after a cancelled drag nobody gets the clip")
+      try rig.begin(ids[6])
+      rig.end(.copy)
+      check(rig.data(asked) != nil, "after a drop an app may read a little later")
+
+      try rig.begin(picture)
+      let out = ClipDrag.out!, target = try makeTemporaryStoreDirectory("drag-hidden").appendingPathComponent("x.png")
+      _ = rig.store.beginStagingDelete([picture])
+      check(await write(out, to: target) != nil && !FileManager.default.fileExists(atPath: target.path), "a picture deleted during the drag leaves no file")
+      rig.end([])
+    }
+  }
+
+  /// The delegate function that the receiving app's wish ends in.
+  static func write(_ out: DragOut, to url: URL) async -> Error? {
+    let provider = NSFilePromiseProvider(fileType: PasteboardTypes.png, delegate: out)
+    return await withCheckedContinuation { done in
+      out.operationQueue(for: provider).addOperation {
+        out.filePromiseProvider(NSFilePromiseProvider(), writePromiseTo: url) { done.resume(returning: $0) }
+      }
+    }
+  }
+
+  // MARK: Files
+
+  /// Every name a folder showed while it was watched: what a kill at that moment would leave behind.
+  final class Watch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var names: Set<String> = [], isDone = false
+    private let ended = DispatchSemaphore(value: 0)
+    private(set) var looks = 0
+    init(_ folder: URL) {
+      Thread.detachNewThread { [self] in
+        while !lock.withLock({ isDone }) {
+          let found = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+          lock.withLock { names.formUnion(found); looks += 1 }
+        }
+        ended.signal()
+      }
+    }
+    func stop() -> Set<String> { lock.withLock { isDone = true }; ended.wait(); return names }
+  }
+  static func everyFile(_ folder: URL) -> Set<String> {
+    Set(FileManager.default.enumerator(atPath: folder.path)?.compactMap { $0 as? String } ?? [])
+  }
+
+  static func files() async throws {
+    try await with { rig in
+      let words = "synthetic-words-in-a-title"
+      // Made of noise, so it is large enough to be seen while it is written.
+      let png = Synthetic.image(width: 1600, height: 1200, format: .png, seed: 4)
+      let id = try rig.add([(PasteboardTypes.png, .bytes(png)), (PasteboardTypes.html, .text("<p>\(words)</p>"))])
+      try await rig.store.drainBackgroundWork()
+      try await rig.open(1)
+      let temporary = FileManager.default.temporaryDirectory
+      let kept = everyFile(temporary)
+      try rig.begin(id)
+      _ = rig.types
+      rig.end([])
+      check(everyFile(temporary) == kept, "a cancelled drag leaves no file")
+      try rig.begin(id)
+      check(everyFile(temporary) == kept, "…and one that is under way has none")
+      let out = ClipDrag.out!
+      let name = out.filePromiseProvider(NSFilePromiseProvider(), fileNameForType: PasteboardTypes.png)
+      check(name.range(of: #"^Orbit \d{4}-\d{2}-\d{2}-\d{6}\.png$"#, options: .regularExpression) != nil, "the file is named Orbit, date and time")
+      let desk = rig.folder.appendingPathComponent("desk")
+      try FileManager.default.createDirectory(at: desk, withIntermediateDirectories: true)
+      let before = everyFile(temporary), watch = Watch(desk)
+      rig.end(.copy)
+      let failure = await write(out, to: desk.appendingPathComponent(name)), seen = watch.stop()
+      check(failure == nil && (try? Data(contentsOf: desk.appendingPathComponent(name))) == png, "a drop writes the picture where it was dropped")
+      check(seen == [name], "…and nothing beside it at any moment", "\(seen.count) names in \(watch.looks) looks")
+      check(everyFile(temporary).subtracting(before).allSatisfy { $0.hasSuffix("desk/" + name) }, "…nor anywhere else")
+      check(await write(out, to: desk.appendingPathComponent(name)) != nil, "a file that is there already stays")
+    }
+  }
+
+  // MARK: Back on Orbit
+
+  static func home() async throws {
+    try await with { rig in
+      let ids = try (0..<3).map { try rig.text("synthetic \($0)") }
+      try await rig.open(3)
+      var saved = 0
+      let screen = DropToNotchController.ScreenTarget(
+        geometry: NotchGeometry(screenFrame: NSRect(x: 0, y: 0, width: 1512, height: 982), menuBarHeight: 32, notchWidth: 192),
+        hasPhysicalNotch: true)
+      let drag = rig.drag, first = drag.changeCount
+      let drops = DropToNotchController(
+        store: rig.store, dragChangeCount: { drag.changeCount }, dragAdvertisedTypes: { DropCardView.advertisedTypes(from: drag) },
+        screenForPoint: { _ in screen }, isMouseButtonDown: { true }, frontmostAppBundleID: { nil })
+      drops.onSaved = { _, _ in saved += 1 }
+      defer { drops.stop() }
+      try rig.begin(ids[0])
+      check(drag.changeCount != first, "control: a new drag")
+      drops.handleDragMoved(at: NSPoint(x: 756, y: 940))
+      check(!drops.isDragActive && drops.cardPanel == nil, "Orbit's own drag opens no card at the notch")
+      check(!drops.handleDrop(snapshot: LivePasteboardSnapshot(drag)), "a clip dropped back isn't taken in again")
+      let shelf = OrbitWorkspace.shared.data.shelves[0]
+      check(!drops.handleShelfDrop(snapshot: LivePasteboardSnapshot(drag), target: shelf), "…on a shelf neither")
+      rig.end([])
+      drag.clearContents()
+      drag.setString("synthetic from another app", forType: .string)
+      drops.handleDragMoved(at: NSPoint(x: 756, y: 940))
+      check(drops.isDragActive, "control: the next drag of another app is noticed")
+      check(drops.handleDrop(snapshot: LivePasteboardSnapshot(drag)), "…and taken in")
+      for _ in 0..<100 where saved == 0 { await pause(20) }
+      let count = try rig.store.page(.text, limit: 20).items.count
+      check(saved == 1 && count == 4, "…once", "\(count) clips")
+
+      let picked = try [ids[0], ids[2]].map { id in try rig.model.items.first { $0.id == id } ?? { throw Failure(what: "item") }() }
+      picked.forEach(rig.model.toggleMark)
+      try check(rig.begin(ids[0]) && Set(ClipDrag.clips(in: drag)) == Set(picked.map(\.id.rawValue)), "several ticked clips go to a shelf together")
+      check(rig.types == [ClipDrag.type.rawValue], "…and offer nothing outside")
+      rig.end([])
+      rig.model.resetMarks()
+      rig.model.toggleMark(picked[0])
+      try check(rig.begin(ids[0]) && rig.data(PasteboardTypes.plainText) != nil, "one ticked clip leaves Orbit like any other")
+      rig.end([])
+    }
+  }
+
+  static func main() async {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.prohibited)
+    LibraryWindow.benchOffscreen = true
+    let cases: [(String, () async throws -> Void)] = [
+      ("text", text), ("picture", picture), ("file", file), ("hidden", hidden), ("files", files), ("home", home),
+    ]
+    for (name, run) in cases {
+      do { try requireOrbitGuard(); try await run() } catch { check(false, name, "stopped: \((error as? Failure)?.what ?? "\(type(of: error))")") }
+    }
+    print("\(good) of \(good + bad) ok")
+    if bad > 0 { exit(1) }
+  }
+}
