@@ -354,7 +354,7 @@ final class AppSettings {
         break
       }
       refreshLoginPreference()
-      if enabled, loginStatus() == .notFound { loginNotice = "macOS couldn’t find Orbit’s login item." }
+      if enabled, loginStatus() == .notFound { loginNotice = "macOS couldn’t find Soltro’s login item." }
     } catch {
       loginNotice = enabled ? "Soltro couldn’t enable launching at login." : "Soltro couldn’t turn off launching at login."
     }

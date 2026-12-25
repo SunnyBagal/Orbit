@@ -118,7 +118,7 @@ enum UnreadableSettingsAppProbe {
       guard let window = owner.window, let content = window.contentView else { throw Failure(what: "no Settings window") }
       defer { window.close() }
       window.layoutIfNeeded()
-      @MainActor func says() -> Bool { views(content).contains { ($0 as? NSTextField)?.stringValue.hasPrefix("Orbit couldn’t read its saved settings.") == true } }
+      @MainActor func says() -> Bool { views(content).contains { ($0 as? NSTextField)?.stringValue.hasPrefix("Soltro couldn’t read its saved settings.") == true } }
       @MainActor func use() -> OrbitPillButton? { views(content).compactMap { $0 as? OrbitPillButton }.first { $0.accessibilityLabel() == button } }
       check(says() && use() != nil, "Settings says so, beside the limits")
       second.values.historyLimit = 250

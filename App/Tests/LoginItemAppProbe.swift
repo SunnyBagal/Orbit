@@ -33,7 +33,7 @@ enum LoginItemAppProbe {
   }
 
   static func run() {
-    let approve = "Allow Orbit in System Settings under General → Login Items."
+    let approve = "Allow Soltro in System Settings under General → Login Items."
     var seen = turn(true, from: .notRegistered, after: .enabled)
     check(seen == ([true], true, nil), "control: not registered, switched on", "\(seen)")
     seen = turn(true, from: .notFound, after: .enabled)
@@ -41,9 +41,9 @@ enum LoginItemAppProbe {
     seen = turn(true, from: .notFound, after: .requiresApproval)
     check(seen == ([true], true, approve), "not found, and macOS wants approval: the switch is on and says so", "\(seen)")
     seen = turn(true, from: .notFound, after: .notFound)
-    check(seen == ([true], false, "macOS couldn’t find Orbit’s login item."), "still not found after registering: off, with a notice", "\(seen)")
+    check(seen == ([true], false, "macOS couldn’t find Soltro’s login item."), "still not found after registering: off, with a notice", "\(seen)")
     seen = turn(true, from: .notFound, after: nil)
-    check(seen == ([true], false, "Orbit couldn’t enable launching at login."), "not found, and registering fails: off, with a notice", "\(seen)")
+    check(seen == ([true], false, "Soltro couldn’t enable launching at login."), "not found, and registering fails: off, with a notice", "\(seen)")
     seen = turn(false, from: .notFound, after: .notRegistered)
     check(seen == ([], false, nil), "not found, switched off: nothing to do and nothing to say", "\(seen)")
     seen = turn(false, from: .enabled, after: .notRegistered)

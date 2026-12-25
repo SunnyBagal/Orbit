@@ -116,7 +116,7 @@ enum KeysAndVoiceAppProbe {
 
   static func panels(_ app: OrbitApp) async throws {
     app.hotkeyPressed()
-    guard let panel = NSApp.windows.first(where: { $0.accessibilityLabel() == "Orbit Text History" }) else { throw Failure(what: "no text panel") }
+    guard let panel = NSApp.windows.first(where: { $0.accessibilityLabel() == "Soltro Text History" }) else { throw Failure(what: "no text panel") }
     try await until("rows") { all(panel.contentView).compactMap { $0 as? NSTableView }.first?.numberOfRows == 9 }
     await pause(300)
     said = []
@@ -191,7 +191,7 @@ enum KeysAndVoiceAppProbe {
   /// A chosen row says the title it shows, and no title once its clip turned out to be secret.
   static func rowWords(_ app: OrbitApp, _ store: ClipStore, _ ids: [ItemID]) async throws {
     app.hotkeyPressed()
-    guard let panel = NSApp.windows.first(where: { $0.accessibilityLabel() == "Orbit Text History" }) else { throw Failure(what: "no text panel") }
+    guard let panel = NSApp.windows.first(where: { $0.accessibilityLabel() == "Soltro Text History" }) else { throw Failure(what: "no text panel") }
     func table() -> NSTableView? { all(panel.contentView).compactMap { $0 as? NSTableView }.first }
     try await until("rows") { (table()?.numberOfRows ?? 0) >= 9 }
     await pause(300)

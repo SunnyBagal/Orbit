@@ -2269,7 +2269,7 @@ final class LibraryViewModel {
       if !ok && !deferred {
         if !isLeft, let prev = previousSelectedID { self.selectedID = prev }
         self.reloadAll()
-        self.showBanner(isLeft ? "Couldn't delete it yet. Orbit keeps trying." : Self.deleteFailed(ids.count),
+        self.showBanner(isLeft ? "Couldn't delete it yet. Soltro keeps trying." : Self.deleteFailed(ids.count),
                         revealURL: nil, isError: true)
       } else if ok {
         self.reloadAll()
@@ -5537,7 +5537,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     appearanceButton.toolTip = !appearanceButton.isEnabled ? "Paper is always light" : p.isLight ? "Dark appearance" : "Light appearance"
     appearanceButton.setAccessibilityLabel(appearanceButton.toolTip)
     mediaStage.palette = p
-    Study.set(brandTitle, "Orbit", 22, 670, p.ink, kern: -0.9)
+    Study.set(brandTitle, "Soltro", 22, 670, p.ink, kern: -0.9)
     previewTextView.insertionPointColor = p.accent
     updateSearchChrome()
   }

@@ -57,7 +57,7 @@ final class ExpirySheet: NSObject, NSTextFieldDelegate {
   static func ask(on window: NSWindow, onHold: Bool = false, count: @escaping (Int) async -> Int?, done: @escaping (Int?) -> Void) {
     guard window.attachedSheet == nil else { return done(nil) }
     let sheet = ExpirySheet(width: min(340, window.contentLayoutRect.width - 24), count: onHold ? { _ in 0 } : count)
-    if onHold { sheet.nothingGoes = "Nothing is deleted until you choose Use These Limits. Orbit then says how many clips go." }
+    if onHold { sheet.nothingGoes = "Nothing is deleted until you choose Use These Limits. Soltro then says how many clips go." }
     sheet.show(on: window, done)
   }
 
@@ -181,7 +181,7 @@ final class ExpirySheet: NSObject, NSTextFieldDelegate {
 
   static func words(for goes: Int?) -> String {
     switch goes {
-    case nil: "Orbit couldn’t count the older clips. They are deleted when you turn this on. Pinned clips stay."
+    case nil: "Soltro couldn’t count the older clips. They are deleted when you turn this on. Pinned clips stay."
     case 0: "No unpinned clips are older than that, so nothing is deleted now."
     case 1: "1 clip is older than that and is deleted when you turn this on. Pinned clips stay."
     case let many?: "\(many.formatted()) clips are older than that and are deleted when you turn this on. Pinned clips stay."

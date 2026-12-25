@@ -1144,7 +1144,7 @@ final class OrbitSettingsViewController: NSViewController {
       startupRows.append(makeToggleRow("Keep in Dock", isOn: settings.values.keepInDock, width: innerW) { [weak self] on in
         self?.settings.values.keepInDock = on
       })
-      addCard(title: "Startup", subtitle: "Open Orbit when you sign in, and keep its icon in the Dock when the Library is closed", rows: startupRows)
+      addCard(title: "Startup", subtitle: "Open Soltro when you sign in, and keep its icon in the Dock when the Library is closed", rows: startupRows)
 
     case .appearance:
       let tileGap: CGFloat = 12
@@ -1224,7 +1224,7 @@ final class OrbitSettingsViewController: NSViewController {
       }
       askWhetherPinsFillBudget()
       if settings.values.limitsOnHold {
-        limitRows.insert(makeWarningRow("Orbit couldn’t read its saved settings. No limit deletes clips until you check the limits below and choose Use These Limits. Check the app list in Filters too.", width: innerW), at: 0)
+        limitRows.insert(makeWarningRow("Soltro couldn’t read its saved settings. No limit deletes clips until you check the limits below and choose Use These Limits. Check the app list in Filters too.", width: innerW), at: 0)
         let use = OrbitPillButton(title: "Use These Limits", fontSize: 12, weight: .medium, cornerRadius: LibraryTokens.radii.control)
         use.frame.size = NSSize(width: 130, height: 26)
         use.clickKeepsFocus = true
@@ -1257,7 +1257,7 @@ final class OrbitSettingsViewController: NSViewController {
     case .exports:
       addCard(
         title: "Quick Save Destinations",
-        subtitle: "Texts go to an Orbit folder that Spotlight and Time Machine skip. Images go straight to the folder you choose.",
+        subtitle: "Texts go to a Soltro folder that Spotlight and Time Machine skip. Images go straight to the folder you choose.",
         rows: [
           makeExportRow(
             title: "Secure text (.txt) folder",
@@ -1367,7 +1367,7 @@ final class OrbitSettingsViewController: NSViewController {
       appRows.append(chooseAppRow)
       addCard(title: settings.values.ignoreAllAppsExceptListed ? "Allowed Applications" : "Ignored Applications", subtitle: "Skip sensitive apps or capture only from an allowlist", rows: appRows)
 
-      addCard(title: "Ignored Pasteboard Types", subtitle: "Kinds of clipboard data that Orbit skips", rows: [
+      addCard(title: "Ignored Pasteboard Types", subtitle: "Kinds of clipboard data that Soltro skips", rows: [
         makeFilterBlock(
           placeholder: "Pasteboard type",
           fieldLabel: "Ignored pasteboard type",
@@ -1617,9 +1617,9 @@ final class OrbitSettingsViewController: NSViewController {
           : "\(effect.clips.formatted()) clips are over these limits and are deleted now.")
       }
       if effect.isOverBudget { lines.append("\(effect.clips > 0 ? "More of the" : "The") oldest clips may go too, until the history fits its space on disk.") }
-      if effect.waiting > 0 { lines.append("Clips that are too old go later, once Orbit can trust the Mac’s clock.") }
+      if effect.waiting > 0 { lines.append("Clips that are too old go later, once Soltro can trust the Mac’s clock.") }
     } else {
-      lines.append("Orbit couldn’t count the clips over these limits. Older clips may be deleted.")
+      lines.append("Soltro couldn’t count the clips over these limits. Older clips may be deleted.")
     }
     lines.append("Pinned clips stay.")
     let alert = NSAlert()
@@ -1666,7 +1666,7 @@ final class OrbitSettingsViewController: NSViewController {
     guard !next.ignoredApps.isEmpty else { return }
     let alert = NSAlert()
     alert.messageText = "Capture only from the listed apps?"
-    alert.informativeText = "Orbit will skip every copy except those made in:\n\n"
+    alert.informativeText = "Soltro will skip every copy except those made in:\n\n"
       + next.ignoredApps.joined(separator: "\n")
       + "\n\nYour list of ignored apps is kept for when you turn this off."
     alert.alertStyle = .warning
@@ -1680,7 +1680,7 @@ final class OrbitSettingsViewController: NSViewController {
   private func refuseToRemoveLastApp() {
     let alert = NSAlert()
     alert.messageText = "Add another app first"
-    alert.informativeText = "With no apps listed, Orbit would capture nothing. You can also turn off “Ignore all apps except those listed”."
+    alert.informativeText = "With no apps listed, Soltro would capture nothing. You can also turn off “Ignore all apps except those listed”."
     alert.addButton(withTitle: "OK")
     showRefusal(alert)
   }

@@ -94,9 +94,9 @@ enum AppTextsAppProbe {
     (.history, ["Pinned clips always stay. Clips on shelves go with the limits unless pinned.",
                 "Clips to keep, without pinned (100 to 100,000)", "Space on disk in MB (100 or more)",
                 "Shelves and the queue lose these clips too. The current clipboard, original files and exports stay."]),
-    (.exports, ["Texts go to an Orbit folder that Spotlight and Time Machine skip. Images go straight to the folder you choose.",
+    (.exports, ["Texts go to a Soltro folder that Spotlight and Time Machine skip. Images go straight to the folder you choose.",
                 "Only your account can open them"]),
-    (.filters, ["Skips a copy if a rule matches in the first 64 KB of its text.", "Kinds of clipboard data that Orbit skips"]),
+    (.filters, ["Skips a copy if a rule matches in the first 64 KB of its text.", "Kinds of clipboard data that Soltro skips"]),
   ]
 
   /// Settings' own window at its smallest and the page inside the smallest Library, and a wide one.

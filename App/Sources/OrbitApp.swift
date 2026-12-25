@@ -404,7 +404,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       self?.showSettings()
     }
     indicator.showAllowedApps = { [weak self] in self?.openSettings(at: .filters) }
-    let libraryItem = menu.addItem(withTitle: "Open Orbit Library…", action: #selector(showLibrary), keyEquivalent: "o")
+    let libraryItem = menu.addItem(withTitle: "Open Soltro Library…", action: #selector(showLibrary), keyEquivalent: "o")
     libraryItem.target = self
     var workspaceItems = WorkspaceTool.allCases.map { menu.addItem(withTitle: $0.rawValue, action: #selector(openTool(_:)), keyEquivalent: "") }
     workspaceItems.append(menu.addItem(withTitle: "Paste Next in Queue", action: #selector(pasteQueuedItem), keyEquivalent: ""))
@@ -2299,7 +2299,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       let alert = NSAlert()
       alert.alertStyle = .warning
       alert.messageText = "Undo Did Not Work"
-      alert.informativeText = "Orbit could not undo a delete before it quit: \(failure.reason). "
+      alert.informativeText = "Soltro could not undo a delete before it quit: \(failure.reason). "
         + (count == 1 ? "The clip is deleted for good." : "The \(count) clips are deleted for good.")
       alert.addButton(withTitle: "OK")
       _ = environment.runClearAlert(alert)
