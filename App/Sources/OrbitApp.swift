@@ -399,6 +399,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       OrbitSettingsViewController.lastSelectedTab = .history // where a page made now starts
       self?.showSettings()
     }
+    indicator.showAllowedApps = { [weak self] in self?.openSettings(at: .filters) }
     let libraryItem = menu.addItem(withTitle: "Open Orbit Library…", action: #selector(showLibrary), keyEquivalent: "o")
     libraryItem.target = self
     var workspaceItems = WorkspaceTool.allCases.map { menu.addItem(withTitle: $0.rawValue, action: #selector(openTool(_:)), keyEquivalent: "") }
@@ -2165,6 +2166,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     panelBackgrounds.refresh()
     captureControls?.updateMenu()
     indicator.limitsOnHold = settings.values.limitsOnHold
+    indicator.savesNothing = settings.values.savesNothing
     guard let screen = screenUnderPointer else { return }
     hoverMenuItem?.state = settings.hoverEnabled(hasNotch: screen.safeAreaInsets.top > 0) ? .on : .off
   }

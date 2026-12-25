@@ -111,6 +111,9 @@ final class AppSettings {
       return settings
     }
 
+    /// "Only these apps" is on and names none.
+    var savesNothing: Bool { ignoreAllAppsExceptListed && ignoredApps.isEmpty }
+
     var dwell: TimeInterval { Double(hoverDwellMilliseconds) / 1_000 }
   }
 
