@@ -940,6 +940,8 @@ final class LibraryViewModel {
     let cursor: PageCursor?, offset: Int?, key: ViewKey?, chosen: ItemID?
   }
   private var kept: KeptList?
+  private var goneTask: Task<Void, Never>?
+  private var mayHoldGone = false
   /// Clips can be checked only while the rows on screen are the ones the view asks for. Otherwise a
   /// check could land on a clip the search is about to hide, and Delete would still reach it.
   var showsCurrentView: Bool { loadedKey == viewKey }
@@ -1245,12 +1247,38 @@ final class LibraryViewModel {
     onChange?(.feed)
   }
 
+  /// Clipboard's rows, on screen or kept, that the store no longer has.
+  private nonisolated static func gone(_ rows: Set<String>, from store: ClipStore) -> [ItemID] {
+    ((try? store.missingClips(rows)) ?? []).map { ItemID($0) }
+  }
+  private var clipboardRows: Set<String> { Set((kept?.items ?? items).map(\.id.rawValue)) }
+
+  /// The history limit can drop a clip while another section is open. Its row goes now, so it isn't
+  /// there for a frame on the way back.
+  private func dropGoneRows() {
+    mayHoldGone = true
+    goneTask?.cancel()
+    let rows = clipboardRows, store = self.store
+    goneTask = Task { [weak self] in
+      let gone = await Task.detached(priority: .userInitiated) { Self.gone(rows, from: store) }.value
+      guard !Task.isCancelled, let self else { return }
+      mayHoldGone = false
+      removeDeletedItems(gone)
+    }
+  }
+
   func selectSection(_ section: LibrarySection) { open(section) }
 
   /// Every change of section. What the new one shows of the list is there before it is drawn; the
   /// store is read after that.
   private func open(_ section: LibrarySection, loading: Bool = true) {
     guard section != activeSection else { return }
+    if section == .library, mayHoldGone {
+      // Back before that check ended, a few milliseconds after a copy: look here.
+      goneTask?.cancel()
+      mayHoldGone = false
+      removeDeletedItems(Self.gone(clipboardRows, from: store))
+    }
     let old = tool
     let next: WorkspaceTool? = if case .tool(let page) = section { page } else { nil }
     let from = Self.bringsClips(old), to = Self.bringsClips(next)
@@ -1334,6 +1362,7 @@ final class LibraryViewModel {
   /// reloads once instead of re-running the stats scan and the page query per copy, and the
   /// reload keeps as many rows as were loaded, so the list doesn't snap back to the first page.
   func scheduleRefresh() {
+    if activeSection != .library { dropGoneRows() }
     refreshTask?.cancel()
     refreshTask = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(300))
@@ -1373,6 +1402,8 @@ final class LibraryViewModel {
     let hadMarks = !marks.isEmpty
     resetMarks()
     categoryCounts = [:]
+    goneTask?.cancel()
+    mayHoldGone = false
     kept = nil
     items.removeAll()
     nextCursor = nil
@@ -2540,6 +2571,7 @@ final class LibraryViewModel {
       commitPendingDeleteNow(pending)
     }
     loadedKey = nil
+    goneTask?.cancel()
     kept = nil
     onChange = nil
     onUndoAnnouncement = nil
