@@ -12,7 +12,7 @@ Every clip has a checkbox. Check several and Copy, Save, Add to shelf and the qu
 - **Save** writes one picture, one text file, a copy of one file, or a ZIP for a mixture. Pictures go to your images folder. Anything that includes text or a file goes to the private folder, readable only by you.
 - **Add to queue** puts the checked clips at the end of the paste queue in the order you checked them. Clips that are already queued keep their place. Undo in Pins & queue takes them all back. The button needs the clip on show to be one of the checked ones; right-clicking a checked clip always works.
 - **Select all** includes clips that have not been loaded yet. Copy, Save, Delete and Add to queue take up to 5,000 clips at a time; past that they are unavailable and the count says so. Searching, filtering or changing section clears the checks. Clicking a row clears them and shows that clip.
-- If a checked clip has been removed from history, Orbit unchecks it, says so, and does nothing else until you try again.
+- If a checked clip has been removed from history, Soltro unchecks it, says so, and does nothing else until you try again.
 - When something new is copied, the list keeps the clip you are on and your place in it. **Show in Clipboard** looks through the 5,000 newest clips, and says so when a clip is further back.
 
 Space opens Quick Look. Shift-Space checks the clip you are on, the arrow keys keep your checks, and Command-A checks everything in the view. Control-Return opens the same menu as a right-click, with Copy as Plain Text, Save As and Pin.
@@ -22,9 +22,9 @@ Space opens Quick Look. Shift-Space checks the clip you are on, the arrow keys k
 ## Limits
 
 - **How many.** 1,000 clips, not counting pinned ones, and about 1 GB with them. Change it in Settings, History: from 100 to 100,000 clips, and 100 MB or more. You can also let clips go after a number of days. The oldest go first. A lower limit works a moment after you set it.
-- **How large.** A text or picture of up to 50 MB. A larger one isn't kept. Orbit says so when you drop it, not when you copy it.
-- **Very large pictures.** Above 200 million pixels (width times height) Orbit keeps the picture and pastes it as it came, but shows a plain tile instead and doesn't convert it.
-- **Which apps.** To save only from some apps, open Settings, Filters, and turn on Ignore all apps except those listed. Orbit asks for the apps if you haven't chosen any. The ignored apps have a list of their own, which counts while that is off.
+- **How large.** A text or picture of up to 50 MB. A larger one isn't kept. Soltro says so when you drop it, not when you copy it.
+- **Very large pictures.** Above 200 million pixels (width times height) Soltro keeps the picture and pastes it as it came, but shows a plain tile instead and doesn't convert it.
+- **Which apps.** To save only from some apps, open Settings, Filters, and turn on Ignore all apps except those listed. Soltro asks for the apps if you haven't chosen any. The ignored apps have a list of their own, which counts while that is off.
 
 ## Notch
 
@@ -40,7 +40,7 @@ The badges and the timer hide only while something covers the notch, which is an
 - Collections shows each shelf as a folder, or as a row in list view, above every item on those shelves. Select an item to open its shelf on that clip. Back returns you to the same place.
 - New shelf asks for a name, collection, colour and how the shelf looks when it floats. The plus beside Collections in the sidebar starts a new collection.
 - The arrow on a folder floats a small copy of the shelf nearby. Several can float at once. Drop clips or files on one to add them.
-- Drag a clip from a row of the Library or from a floating shelf into another app. A text arrives as text, a file as that file, and a picture as a picture, or as a file named “Orbit” with date and time where the app wants one. The clip stays in Orbit and your clipboard doesn’t change. A clip with several files or parts, and several selected clips, can only be dragged to a shelf.
+- Drag a clip from a row of the Library or from a floating shelf into another app. A text arrives as text, a file as that file, and a picture as a picture, or as a file named “Soltro” with date and time where the app wants one. The clip stays in Soltro and your clipboard doesn’t change. A clip with several files or parts, and several selected clips, can only be dragged to a shelf.
 - Shake something back and forth while you drag it and a card appears. Drop on it to start a new shelf, which then floats where you are. If the item cannot be saved, no shelf is created. Set the sensitivity when you customize a shelf. Off disables the gesture.
 - In the notch, click a shelf's clip to select it and double-click to paste it.
 - With a shelf open in the notch, press Soltro's shortcut to use it from the keyboard; a click on a shelf or clip does the same. Left and Right choose a shelf, Down or Return goes to its clips and Up goes back. On a clip, Return pastes, Shift-Return pastes plain text, Command-Return copies and closes, Command-C copies the selected clips, or this one, and Space selects. Escape goes back to the shelf, then closes. Until you ask for it, what you type stays in your app. Press the shortcut again for the clipboard history.
@@ -58,7 +58,7 @@ Turn on **Collect** on the notch's Queue page, in Pins & queue or in the menu-ba
 - The closed notch and the menu-bar icon show that Collect is on and how many clips the queue holds. It is off after a restart.
 - The same thing copied twice stands in the queue once, at its first place.
 - Only what your history takes is collected. A copy marked as secret, one from an ignored app or of an ignored type, one that a text rule skips, one made during a pause and the one that Ignore Next Copy skips all stay out. If a copy is marked as secret a moment later, it leaves the queue again.
-- What Orbit itself puts on the clipboard isn't collected, even when it is new to your history: several texts copied as one, Copy Changed and Copy Text from Picture.
+- What Soltro itself puts on the clipboard isn't collected, even when it is new to your history: several texts copied as one, Copy Changed and Copy Text from Picture.
 - A copy made just before you turn Collect on stays out. One made just before you turn it off still gets in.
 - You can give Collect a shortcut of its own in Settings under Keyboard. It has none until you do.
 
