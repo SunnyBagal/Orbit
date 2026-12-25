@@ -191,17 +191,16 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
       }
       let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
       guard !Task.isCancelled, let self else { return }
-      let before = pins
       pins = found
-      let held = tiles.first { $0.value.heldPart != nil }.map { (at: $0.key, part: $0.value.heldPart!) }
+      let held = tiles.first { $0.value.heldPart != nil }, heldPart = held?.value.heldPart
       tiles.values.forEach { $0.removeFromSuperview() }
       tiles = [:]
       needsLayout = true
       layoutSubtreeIfNeeded()
       // The keyboard stays on its pin, or on the one that took the place of a pin that is gone.
-      if let held {
-        let at = pins.firstIndex { before.indices.contains(held.at) && $0.id == before[held.at].id } ?? min(held.at, pins.count - 1)
-        window?.makeFirstResponder(tiles[at]?.parts[held.part] ?? browse)
+      if let held, let part = heldPart {
+        let at = pins.firstIndex { $0.id == held.value.item.id } ?? min(held.key, pins.count - 1)
+        window?.makeFirstResponder(tiles[at]?.parts[part] ?? browse)
       }
     }
     syncQueue()
@@ -455,7 +454,7 @@ final class PinTile: StudyBox, NSDraggingSource {
   /// What can have the keyboard on a tile, and which of it does.
   var parts: [NSView] { [face, pin, queue] }
   var heldPart: Int? { parts.firstIndex { $0 === window?.firstResponder } }
-  private let item: ItemSummary
+  let item: ItemSummary
   private let titleLabel = NSTextField(labelWithString: "")
   private let kindLabel = NSTextField(labelWithString: "")
   private let name: String
