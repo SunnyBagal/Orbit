@@ -10,7 +10,7 @@ This page describes the app as it is in this repository. If the app changes, the
 
 **What comes with a copy.** Apps often put extra formats beside the text, and Orbit keeps those too: formatted text like the text itself, up to 50 MB, and anything else up to 1 MB each. Browsers based on Chromium add the address of the page you copied from, so Orbit can hold web addresses you never copied yourself.
 
-A normal paste gives the app everything that came with the copy, such as that address, and tells it which app the copy came from. *Paste as plain text* leaves the extra formats out, but not the name of the app.
+A normal paste gives the app everything that came with the copy, such as that address, and tells it which app the copy came from. *Paste as plain text* leaves the extra formats out if the clip has text, but not the name of the app. A picture without text goes out with everything that came with it.
 
 **Your setup.** Settings, with the apps, types and text rules you ignore. Shelf names, the paste queue and the timers you start, with the name of the app you timed. For a connected coding agent, the path of its folder, and the port and the secret word for its token counts.
 
