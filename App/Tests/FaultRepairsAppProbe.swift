@@ -347,6 +347,62 @@ enum FaultRepairsAppProbe {
     await pause(200)
   }
 
+  /// The same on the Library's Collections page and on Pins and Queue.
+  static func completedInPages() async throws {
+    let suite = "orbit-repairs-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+    let board = NSPasteboard.withUniqueName(), store = try ClipStore(directory: makeTemporaryStoreDirectory("repairs-pages"))
+    let capture = CaptureService(store: store, captureCurrentOnStart: true, defaults: defaults, pasteboard: board)
+    capture.start()
+    defer { capture.stop(); board.releaseGlobally(); defaults.removePersistentDomain(forName: suite); clean() }
+    func look() async { capture.captureNow(); await capture.drain(); await pause(20); await capture.drain() }
+    board.clearContents()
+    board.setData(Data("<b>synthetic first</b>".utf8), forType: .html)
+    await look()
+    guard let half = try store.page(.text, limit: 5).items.first else { throw Failure(what: "no half") }
+    try store.pin(half.id)
+    hub.update { $0.queue = [half.id.rawValue]; $0.shelves[0].ids = [half.id.rawValue] }
+    let model = LibraryViewModel(store: store, settings: AppSettings(defaults: defaults), initialSection: .tool(.queue), onCopy: { _, _, _ in }, onStoreMutated: {}, onOpenSettings: {})
+    let shelves = CollectionsPage(), queue = PinsQueuePage()
+    defer { shelves.stop(); queue.stop(); model.teardown() }
+    model.onChange = { _ in queue.syncQueue() } // as the Library does
+    model.reloadAll()
+    shelves.store = store
+    queue.model = model
+    let windows = [panel(shelves, NSSize(width: 900, height: 600)), panel(queue, NSSize(width: 900, height: 600))]
+    shelves.reload(group: nil)
+    queue.reload()
+    func next() -> String? { all(queue).first { $0.accessibilityLabel()?.hasPrefix("Up next") == true }?.accessibilityValue() as? String }
+    func seen() -> [String?] { [shelves.rows.first?.entry.print.title, queue.pins.first?.title, next()] }
+    for _ in 0..<30 where seen().contains(nil) || seen().contains("") { await pause(10) }
+    let before = seen()
+    check(before == [half.title, half.title, half.title], "control: Collections, the pins and Up next show the half")
+    board.setString("synthetic whole", forType: .string)
+    await look()
+    model.scheduleRefresh() // as the app does after every copy
+    check(try store.summary(half.id).title == "synthetic whole", "control: the same clip now has another title")
+    await pause(800)
+    for (i, name) in ["Collections shows", "the pins show", "Up next shows"].enumerated() {
+      check(seen()[i] == "synthetic whole", "\(name) the whole copy, without being opened again", seen()[i] == before[i] ? "still the half" : "something else")
+    }
+    withExtendedLifetime(windows) {}
+  }
+
+  /// A page asks for a clip's picture right after the save, before the store has made the small one.
+  static func pictureRightAfterSave() async throws {
+    let store = try ClipStore(directory: makeTemporaryStoreDirectory("repairs-picture"))
+    let png = Synthetic.image(width: 5_000, height: 4_000, format: .png, seed: 11)
+    let id = try add(store, RecordingSnapshot(changeCount: 1, [(PasteboardTypes.png, .bytes(png))]), 1)
+    let thumbs = ClipThumbs()
+    thumbs.store = store
+    var got = false
+    check(try store.thumbnailURL(id) == nil, "control: right after the save there is no small picture yet")
+    _ = thumbs.picture(id) { _ in got = true }
+    for _ in 0..<250 where try store.thumbnailURL(id) == nil { await pause(20) }
+    check(try store.thumbnailURL(id) != nil, "control: the store makes it soon after")
+    await pause(300)
+    check(got, "a page that asked too early gets the picture once it is made")
+  }
+
   // MARK: The place of a floating grid
 
   static func floatingGrid() async throws {
@@ -568,6 +624,7 @@ enum FaultRepairsAppProbe {
       ("Join", { try await placeOfAHalf(joins: false); try await placeOfAHalf(joins: true) }),
       ("Whole", { for page in Page.allCases { try await completed(page) } }),
       ("Library", { try await completedInLibrary() }),
+      ("Pages", { try await completedInPages(); try await pictureRightAfterSave() }),
       ("Grid", { try await floatingGrid() }),
       ("New shelf", { try await newShelfDrop(); try await twoDrops() }),
     ]

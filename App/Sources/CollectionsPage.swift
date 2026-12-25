@@ -22,7 +22,8 @@ final class ClipThumbs {
     guard jobs[key] == nil else { return nil }
     jobs[key] = Task { [weak self] in
       let image = await Task.detached(priority: .utility) { () -> CGImage? in
-        guard let url = try? store.thumbnailURL(id) else { return nil }
+        // A clip saved a moment ago may not have its small picture yet, and nobody asks again.
+        guard let url = try? await store.waitForThumbnail(id) else { return nil }
         return LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: pixels)
       }.value
       guard !Task.isCancelled, let self else { return }
@@ -144,9 +145,18 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
     table.onOpen = { [weak self] in self?.open(row: self?.table.selectedRow ?? -1) }
     scroll.contentView.postsBoundsChangedNotifications = true
     NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: scroll.contentView)
+    NotificationCenter.default.addObserver(self, selector: #selector(clipsCompleted), name: OrbitWorkspace.clipsCompleted, object: nil)
     recolor()
   }
   required init?(coder: NSCoder) { nil }
+
+  /// These clips got the rest of their copy: read them again, and what is being read too.
+  @objc private func clipsCompleted(_ note: Notification) {
+    guard let clips = note.userInfo?["clips"] as? Set<String>, isLoading || clips.contains(where: { entries[$0] != nil }) else { return }
+    clips.forEach { entries[$0] = nil }
+    thumbs.clear()
+    reload(group: group)
+  }
 
   private func recolor() {
     rule.fill = palette.sep
