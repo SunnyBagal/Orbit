@@ -662,13 +662,13 @@ enum AgentLiveLookAppProbe {
     for (width, name) in [(728.0, "B1"), (480, "look-narrow")] {
       let card = AgentLookSettings(hub: hub, width: width)
       card.layoutSubtreeIfNeeded()
-      check(card.groups.map(\.tiles.count) == [3, 9, 3] && card.groups.allSatisfy { $0.tiles.filter(\.chosen).count == 1 }, "\(name): three choices of three, nine and three")
+      check(card.groups.map(\.tiles.count) == [3, 11, 3] && card.groups.allSatisfy { $0.tiles.filter(\.chosen).count == 1 }, "\(name): three choices of three, eleven and three")
       check(card.groups.flatMap(\.tiles).allSatisfy { $0.accessibilityRole() == .radioButton && $0.accessibilityLabel()?.isEmpty == false }, "\(name): each a radio button")
       try saveSettings(card, name)
     }
     let card = AgentLookSettings(hub: hub, width: 728)
     let said = words(card)
-    for text in ["The same thirty days, drawn the way you read them best.", "A square that moves beside the task while the agent works.",
+    for text in ["The same thirty days, drawn the way you read them best.", "Moves while an agent works, in your background’s colours.",
                  "Beside the status and in the wing of the closed notch."] { check(said.contains(text), text) }
     press(card.groups[0].tiles[2])
     press(card.groups[1].tiles[1])

@@ -22,8 +22,8 @@ final class AgentLookSettings: NSView {
 
   init(hub: OrbitWorkspace, width: CGFloat) {
     self.hub = hub
-    square = AgentMotionView(.square(hub.agentEffect))
-    icon = AgentMotionView(.icon(hub.agentThinking))
+    square = AgentMotionView(.square(hub.agentEffect), inks: hub.agentSquareInks)
+    icon = AgentMotionView(.icon(hub.agentThinking), inks: [AgentSessionLook.violet])
     super.init(frame: NSRect(x: 0, y: 0, width: width, height: 0))
     for card in [usage, session] {
       card.wantsLayer = true
@@ -46,9 +46,9 @@ final class AgentLookSettings: NSView {
         picture.paint = { chart.draw(AgentChartStyle.allCases[i], in: $0.insetBy(dx: $0.width * 0.2, dy: $0.height * 0.24), small: true) }
         return picture
       }) { [weak self] in hub.agentChart = AgentChartStyle.allCases[$0]; self?.changed(dimming: self?.session) },
-      AgentLookGroup("Loading square", "A square that moves beside the task while the agent works.", AgentEffect.allCases.map(\.rawValue),
+      AgentLookGroup("Loading square", "Moves while an agent works, in your background’s colours.", AgentEffect.allCases.map(\.rawValue),
                      chosen: AgentEffect.allCases.firstIndex(of: hub.agentEffect) ?? 0, tile: 90, picture: { i in
-        AgentPictureFrame(AgentMotionView(.square(AgentEffect.allCases[i])), NSSize(width: 48, height: 48))
+        AgentPictureFrame(AgentMotionView(.square(AgentEffect.allCases[i]), inks: hub.agentSquareInks), NSSize(width: 48, height: 48))
       }) { [weak self] in hub.agentEffect = AgentEffect.allCases[$0]; self?.changed(dimming: self?.usage) },
       AgentLookGroup("Working icon", "Beside the status and in the wing of the closed notch.", AgentThinking.allCases.map(\.rawValue),
                      chosen: AgentThinking.allCases.firstIndex(of: hub.agentThinking) ?? 0, picture: { i in
@@ -56,10 +56,19 @@ final class AgentLookSettings: NSView {
       }) { [weak self] in hub.agentThinking = AgentThinking.allCases[$0]; self?.changed(dimming: self?.usage) },
     ]
     groups.forEach(addSubview)
+    NotificationCenter.default.addObserver(self, selector: #selector(chosen), name: UserDefaults.didChangeNotification, object: nil)
     update()
     arrange()
   }
   required init?(coder: NSCoder) { nil }
+
+  /// The Panel Background can change while this page is open.
+  @objc nonisolated private func chosen() { Task { @MainActor [weak self] in self?.colour() } }
+  private func colour() {
+    let inks = hub.agentSquareInks
+    square.inks = inks
+    for tile in groups[1].tiles { (tile.picture as? AgentPictureFrame)?.part.inks = inks }
+  }
 
   private func changed(dimming other: NSView?) {
     update()
@@ -74,6 +83,7 @@ final class AgentLookSettings: NSView {
 
   private func update() {
     square.kind = .square(hub.agentEffect)
+    colour()
     icon.kind = .icon(hub.agentThinking)
     let chart = Self.sample, style = hub.agentChart
     usage.describe("Preview of the usage chart, sample numbers", style.rawValue)
@@ -90,8 +100,8 @@ final class AgentLookSettings: NSView {
       NotchInk.text("tokens", 10.5, 500, .study(0xADADB4), x: rect.width - 72, mid: 22, width: 60, align: .right)
       NotchInk.text("152K", 17.5, 700, .white, x: rect.width - 130, mid: 20, width: 80, align: .right)
       NotchInk.text("Edit SettingsPage.swift", 12.5, 600, .white, x: 90, mid: 62, width: rect.width - 102)
-      NotchInk.text("Working...", 11, 550, NotchInk.mint, x: 111, mid: 82.5, width: 100)
-      NotchInk.text("16 tok/s", 10.5, 550, NotchInk.mint, x: rect.width - 92, mid: 82.5, width: 80, align: .right)
+      NotchInk.text("Working...", 11, 550, AgentSessionLook.violet, x: 111, mid: 82.5, width: 100)
+      NotchInk.text("16 tok/s", 10.5, 550, AgentSessionLook.violet, x: rect.width - 92, mid: 82.5, width: 80, align: .right)
     }
   }
 
@@ -115,7 +125,8 @@ final class AgentLookSettings: NSView {
 
 /// Holds a moving part in the middle of a tile's picture.
 final class AgentPictureFrame: NSView {
-  private let part: AgentMotionView, size: NSSize
+  let part: AgentMotionView
+  private let size: NSSize
   init(_ part: AgentMotionView, _ size: NSSize) {
     (self.part, self.size) = (part, size)
     super.init(frame: .zero)
@@ -196,7 +207,8 @@ final class AgentLookGroup: NSView {
 
 @MainActor
 final class AgentLookTile: NSButton {
-  private let picture: NSView, ground = NSView(), badge = AgentUsageCanvas()
+  let picture: NSView
+  private let ground = NSView(), badge = AgentUsageCanvas()
   var run: (() -> Void)?
   var step: ((Int, _ rows: Bool) -> Void)?
   var chosen = false { didSet { badge.isHidden = !chosen; needsDisplay = true } }

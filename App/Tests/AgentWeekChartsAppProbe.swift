@@ -86,6 +86,7 @@ enum AgentWeekChartsAppProbe {
     var india = Calendar(identifier: .gregorian)
     india.timeZone = TimeZone(identifier: "Asia/Kolkata")!
     india.firstWeekday = 2
+    india.locale = Locale(identifier: "en_US")
     let folder = URL(fileURLWithPath: FileManager.default.currentDirectoryPath + "/usage-" + UUID().uuidString), days = folder.appendingPathComponent("usage.json")
     let file = folder.appendingPathComponent("usage-hours.json")
     func at(_ day: Int, _ hour: Int, _ minute: Int) -> Date { india.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour, minute: minute))! }
@@ -111,7 +112,10 @@ enum AgentWeekChartsAppProbe {
     check(week.average == 127.0 / 3 && week.mean(day: 3)?.rank == 1 && week.mean(day: 3)?.of == 1, "the average is of the known hours")
     check(AgentWeek([], now: Date()) == nil, "nothing counted, no week")
     let twice = [AgentUsageHour(hour: at(17, 19, 0), tokens: 100), AgentUsageHour(hour: at(24, 19, 0), tokens: 50)]
-    check(AgentWeek(twice, now: at(24, 19, 30), calendar: india)?.values[3][19] == 75, "two Thursdays are averaged")
+    check(AgentWeek(twice, now: at(24, 19, 30), calendar: india)?.values[3][19] == 100, "an hour still running doesn't pull the average down")
+    check(AgentWeek(twice, now: at(24, 20, 0), calendar: india)?.values[3][19] == 75, "two Thursdays are averaged")
+    check(week.spoken.contains("Thursday most at 19:00, 120.") && week.spoken.contains("no count as 0"), "VoiceOver hears each day and what the average means", week.spoken)
+    check(week.spoken(.init(day: 3, hour: 19)) == "Thursday 19:00, 120 tokens" && week.spoken(.init(day: 0, hour: 1)) == "Monday 01:00, not counted yet", "and a single hour")
   }
 
   /// Old counts leave the files without a new one: at a start, and when the page reads them.
@@ -136,6 +140,35 @@ enum AgentWeekChartsAppProbe {
     try write()
     check(store.usage.map(\.tokens) == [22] && store.hours.map(\.tokens) == [22], "the page reads the new ones")
     check(counts(days) == [22] && counts(hours) == [22], "and reading takes the old ones out too", (counts(days), counts(hours)))
+  }
+
+  /// Arrow keys, Increase Contrast, and hours nobody counted.
+  static func reach(_ week: AgentWeek) throws {
+    for (shape, name) in [(AgentWeekShape.grid, "grid"), (.ridge, "ridge"), (.wheel, "wheel")] {
+      let card = AgentWeekCard(week, shape, title: "", spoken: ""), few = AgentWeekCard(AgentWeek(Array(sample(Date()).prefix(6)), now: Date())!, shape, title: "", spoken: "")
+      card.frame = NSRect(x: 0, y: 0, width: 700, height: 278)
+      few.frame = card.frame
+      let window = host(card)
+      card.onHover = { _ in }
+      check(window.makeFirstResponder(card), "\(name): the keyboard reaches it")
+      func press(_ code: UInt16) {
+        if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) { card.keyDown(with: event) }
+      }
+      press(124)
+      check(card.hovered == week.best, "\(name): the first key goes to the busiest hour")
+      press(123)
+      check(card.hovered == .init(day: week.best.day, hour: week.best.hour - 1), "\(name): left is an hour earlier")
+      press(shape == .wheel ? 125 : 126)
+      check(card.hovered == .init(day: max(0, week.best.day - 1), hour: week.best.hour - 1), "\(name): and a day earlier")
+      press(53)
+      check(card.hovered == nil, "\(name): Escape lets go")
+      try save(few, "\(name)-few-hours")
+      AgentHeat.strong = { true }
+      try save(card, "\(name)-contrast")
+      try save(few, "\(name)-few-hours-contrast")
+      AgentHeat.strong = { false }
+      window.contentView = nil
+    }
   }
 
   static func dust(_ week: AgentWeek) {
@@ -239,6 +272,9 @@ enum AgentWeekChartsAppProbe {
       for (width, height) in [(900.0, 620.0), (690, 500)] {
         let page = SessionsPage(frame: NSRect(x: 0, y: 0, width: width, height: height)), window = host(page)
         page.palette = palette
+        page.show(agents: false)
+        page.stop()
+        check(!page.hasBoard, "Live Activity alone never builds the charts")
         page.show(agents: true)
         page.layoutSubtreeIfNeeded()
         check(page.tabs.selected == 1 && !page.tabs.isHidden, "the Library opens on Sessions")
@@ -261,6 +297,7 @@ enum AgentWeekChartsAppProbe {
     _ = NSApplication.shared
     counts()
     try old()
+    try reach(AgentWeek(sample(Date()), now: Date())!)
     let (hub, live) = world()
     dust(AgentWeek(sample(Date()), now: Date())!)
     try pages(hub, live as! Live)

@@ -45,7 +45,7 @@ final class AgentDashboardPlan: NSScrollView {
       row.paint = { rect in
         let mark = NSRect(x: 0, y: 6, width: 12, height: 12)
         if done || current {
-          UsageInk.box(mark, NotchInk.mint, 6)
+          UsageInk.box(mark, AgentSessionLook.violet, 6)
           (done ? StudyIcon.check : .right).draw(in: mark.insetBy(dx: 1.5, dy: 1.5), color: .black)
         } else {
           NotchInk.quiet.setStroke()

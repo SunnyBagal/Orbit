@@ -61,7 +61,7 @@ enum AgentLoadingAppProbe {
       for scale in [1.0, 2.0] as [CGFloat] {
         for side in (icons.contains(kind) ? [15, 16, 18, 21] : [44, 48, 64, 104]) as [CGFloat] {
           let what = "\(name(kind)) \(Int(side)) pt \(Int(scale))x"
-          guard let loop = AgentMotionPictures(kind, side: side, scale: scale, tint: NotchInk.mint.cgColor) else { check(false, what); continue }
+          guard let loop = AgentMotionPictures(kind, side: side, scale: scale) else { check(false, what); continue }
           let all = loop.drawings.map(bytes), w = Int(side * scale)
           check(all.count == AgentMotionPictures.count(kind) && loop.drawings.allSatisfy { $0.width == w && $0.height == w && $0.bitsPerPixel == 8 }, "\(what): pictures of one byte a pixel")
           if icons.contains(kind) { check(all.allSatisfy { edge($0, w) == 0 }, "\(what): nothing on the outermost pixels", all.map { edge($0, w) }.max() ?? 0) }
@@ -70,7 +70,7 @@ enum AgentLoadingAppProbe {
           check((ink.min() ?? 0) > (icons.contains(kind) ? 6 : 1), "\(what): no picture is empty", ink.min() ?? 0)
           let steps = (0..<all.count).map { apart(all[$0], all[($0 + 1) % all.count]) }
           let still = steps.count { $0 < 0.01 }
-          // Around the new moon hardly anything of Dither changes.
+          // At the smallest sizes one of Dither's few dots can wait a moment.
           check(still <= (kind == .square(.dither) ? 4 : 0), "\(what): each picture differs from the next", still)
           // The step from the last picture to the first is one like the others.
           let rest = steps.dropLast()
@@ -78,7 +78,7 @@ enum AgentLoadingAppProbe {
         }
       }
       func at(_ p: CGFloat) -> [UInt8] {
-        AgentMotionPictures.draw(kind, side: 104, scale: 2, tint: NotchInk.mint.cgColor, phase: p).drawing.map(bytes) ?? []
+        AgentMotionPictures.draw(kind, side: 104, scale: 2, phase: p).map(bytes) ?? []
       }
       let (start, end) = (at(0), at(0.999999))
       // Signs change in steps, so the last step may lie between them, but it is no bigger than the others.
@@ -436,7 +436,7 @@ enum AgentLoadingAppProbe {
       let card = AgentLookSettings(hub: hub, width: width), group = card.groups[1], what = "settings \(Int(width)) pt"
       panel.contentView?.addSubview(card)
       card.layoutSubtreeIfNeeded()
-      check(group.tiles.map(\.title) == ["Halftone", "ASCII", "Blocks", "Dither", "Letters", "Rain", "Build", "Ripple", "Orbits"], "\(what): nine by name", group.tiles.map(\.title))
+      check(group.tiles.map(\.title) == ["Halftone", "ASCII", "Blocks", "Dither", "Letters", "Rain", "Build", "Ripple", "Orbits", "Moon", "Drape"], "\(what): eleven by name", group.tiles.map(\.title))
       check(card.groups[2].tiles.map(\.title) == ["Orbit", "Two moons", "System"], "\(what): three icons by name")
       for group in card.groups {
         for (i, tile) in group.tiles.enumerated() {

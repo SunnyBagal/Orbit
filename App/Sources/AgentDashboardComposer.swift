@@ -133,7 +133,7 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     note.stringValue = s.finished != nil && !destination.detected ? s.shown : off.isHidden && box.isHidden ? destination.trouble ?? "" : ""
   }
 
-  private static let fill = NSColor.study(0x3A3A3E), rim = NSColor.white.withAlphaComponent(0.13)
+  private static let fill = NSColor.study(0x1F1B2C), rim = NSColor.white.withAlphaComponent(0.13)
   private static func arrow(in rect: NSRect, _ color: NSColor) {
     let path = NSBezierPath()
     path.move(to: NSPoint(x: rect.midX, y: rect.midY + 4))

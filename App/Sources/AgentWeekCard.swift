@@ -14,7 +14,7 @@ final class AgentWeekCard: NSView {
   private(set) var hovered: AgentWeek.Slot?
   var dim: CGFloat = 0 { didSet { if dim != oldValue { needsDisplay = true } } }
   var onHover: ((AgentWeek.Slot?) -> Void)?
-  private var picture: (image: CGImage, size: NSSize)?
+  private var picture: (image: CGImage, size: NSSize, strong: Bool)?
   override var isFlipped: Bool { true }
 
   init(_ week: AgentWeek, _ shape: AgentWeekShape, title: String, spoken: String) {
@@ -27,6 +27,7 @@ final class AgentWeekCard: NSView {
     setAccessibilityRole(.image)
     setAccessibilityLabel(title)
     setAccessibilityValue(spoken)
+    setAccessibilityHelp("The arrow keys read single hours.")
   }
   required init?(coder: NSCoder) { nil }
   override func setFrameSize(_ size: NSSize) { super.setFrameSize(size); picture = nil }
@@ -57,7 +58,7 @@ final class AgentWeekCard: NSView {
   func center(_ s: AgentWeek.Slot) -> CGPoint {
     switch shape {
     case .grid: return CGPoint(x: plot.minX + (CGFloat(s.hour) + 0.5) * cell.width, y: plot.minY + (CGFloat(s.day) + 0.5) * cell.height)
-    case .ridge: return CGPoint(x: hourX(CGFloat(s.hour)), y: ground(s.day) - lift(s.day, CGFloat(s.hour)))
+    case .ridge: return CGPoint(x: hourX(CGFloat(s.hour)), y: ground(s.day) - (week[s] == nil ? 0 : lift(s.day, CGFloat(s.hour))))
     case .wheel:
       let a = Self.angle(CGFloat(s.hour) + 0.5), r = inner + (CGFloat(s.day) + 0.5) * ring
       return CGPoint(x: hub.x + sin(a) * r, y: hub.y - cos(a) * r)
@@ -103,6 +104,25 @@ final class AgentWeekCard: NSView {
     needsDisplay = true
     onHover?(slot)
   }
+  /// The arrow keys go from hour to hour, starting at the busiest.
+  override var acceptsFirstResponder: Bool { !isBeingClicked }
+  override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 18, yRadius: 18).fill() }
+  override var focusRingMaskBounds: NSRect { bounds }
+  /// A page that only brings new numbers takes `onHover` away first, and the hour stays.
+  override func resignFirstResponder() -> Bool {
+    if onHover != nil { hover(nil) }
+    return super.resignFirstResponder()
+  }
+  override func keyDown(with event: NSEvent) {
+    let up = shape == .wheel ? 1 : -1 // the later days lie further out
+    let steps: [UInt16: (Int, Int)] = [123: (0, -1), 124: (0, 1), 126: (up, 0), 125: (-up, 0)]
+    if event.keyCode == 53, hovered != nil { hover(nil); return }
+    guard event.modifierFlags.isDisjoint(with: [.command, .option, .control]), let (days, hours) = steps[event.keyCode] else { super.keyDown(with: event); return }
+    let next = hovered.map { AgentWeek.Slot(day: min(6, max(0, $0.day + days)), hour: min(23, max(0, $0.hour + hours))) } ?? week.best
+    hover(next)
+    guard hovered == next else { return }
+    NSAccessibility.post(element: window ?? self, notification: .announcementRequested, userInfo: [.announcement: week.spoken(next), .priority: NSAccessibilityPriorityLevel.high.rawValue])
+  }
   /// The last hour under the pointer, while the others come back.
   private var lit: AgentWeek.Slot?
 
@@ -112,9 +132,10 @@ final class AgentWeekCard: NSView {
   private func smooth(_ day: Int, _ hour: CGFloat) -> CGFloat {
     // Level at every peak and dip, so the line never passes above or below what was counted.
     let i = min(22, max(0, Int(hour))), t = hour - CGFloat(i)
-    func at(_ h: Int) -> CGFloat { heat(day, min(23, max(0, h))) ?? 0 }
+    // Beside an hour nobody counted it stays level; the ridge ends there.
+    func at(_ h: Int) -> CGFloat { heat(day, h) ?? heat(day, h == i ? i + 1 : i) ?? 0 }
     func lean(_ h: Int) -> CGFloat {
-      guard h > 0, h < 23 else { return 0 }
+      guard h > 0, h < 23, heat(day, h - 1) != nil, heat(day, h) != nil, heat(day, h + 1) != nil else { return 0 }
       let a = at(h) - at(h - 1), b = at(h + 1) - at(h)
       return a * b > 0 ? 2 * a * b / (a + b) : 0
     }
@@ -141,14 +162,40 @@ final class AgentWeekCard: NSView {
     if let heat = heat(s.day, s.hour) {
       c.setFillColor(AgentHeat.color(heat))
     } else {
-      c.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.035)) // not counted yet
+      c.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: AgentHeat.strong() ? 0.14 : 0.035)) // not counted yet
     }
     c.fillPath()
+    if AgentHeat.strong(), week[s] != nil {
+      c.addPath(outline(s))
+      c.setStrokeColor(CGColor(gray: 1, alpha: 0.4))
+      c.setLineWidth(0.75)
+      c.strokePath()
+    }
   }
   private func paintRidge(_ day: Int, _ c: CGContext, line: CGFloat = 0.62) {
     let base = ground(day), step: CGFloat = 1.5, n = Int(plot.width / step)
     var points: [CGPoint] = []
     for i in 0...n { let x = plot.minX + CGFloat(i) * step; points.append(CGPoint(x: x, y: base - lift(day, (x - plot.minX) / plot.width * 23))) }
+    // Hours nobody counted have a dotted ground instead of a ridge at zero.
+    func span(_ hour: Int) -> CGRect {
+      let a = hour == 0 ? plot.minX - 3 : hourX(CGFloat(hour) - 0.5), b = hour == 23 ? plot.maxX + 3 : hourX(CGFloat(hour) + 0.5)
+      return CGRect(x: a, y: plot.minY - 8, width: b - a, height: plot.height + 16)
+    }
+    let unknown = (0..<24).filter { week.values[day][$0] == nil }
+    c.saveGState()
+    defer { c.restoreGState() }
+    if !unknown.isEmpty {
+      c.saveGState()
+      c.clip(to: unknown.map(span))
+      c.setLineDash(phase: 0, lengths: [1.5, 4])
+      c.addLines(between: [CGPoint(x: plot.minX, y: base), CGPoint(x: plot.maxX, y: base)])
+      c.setLineWidth(1)
+      c.setStrokeColor(CGColor(gray: 1, alpha: AgentHeat.strong() ? 0.6 : 0.22))
+      c.strokePath()
+      c.restoreGState()
+      guard unknown.count < 24 else { return }
+      c.clip(to: (0..<24).filter { !unknown.contains($0) }.map(span))
+    }
     let body = CGMutablePath()
     body.move(to: CGPoint(x: plot.minX, y: base))
     points.forEach { body.addLine(to: $0) }
@@ -168,7 +215,7 @@ final class AgentWeekCard: NSView {
     }
     c.restoreGState()
     c.setLineJoin(.round)
-    for (width, color) in [(3.0, AgentHeat.ground.withAlphaComponent(0.8).cgColor), (1.1, CGColor(srgbRed: 0.87, green: 0.84, blue: 0.95, alpha: line))] {
+    for (width, color) in [(3.0, AgentHeat.ground.withAlphaComponent(0.8).cgColor), (1.1, CGColor(srgbRed: 0.87, green: 0.84, blue: 0.95, alpha: AgentHeat.strong() ? 1 : line))] {
       c.addLines(between: points)
       c.setLineWidth(width)
       c.setStrokeColor(color)
@@ -187,7 +234,7 @@ final class AgentWeekCard: NSView {
   }
 
   private func image() -> CGImage? {
-    if let picture, picture.size == bounds.size { return picture.image }
+    if let picture, picture.size == bounds.size, picture.strong == AgentHeat.strong() { return picture.image }
     let scale = window?.backingScaleFactor ?? 2
     guard let c = CGContext(data: nil, width: Int(bounds.width * scale), height: Int(bounds.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
@@ -195,7 +242,7 @@ final class AgentWeekCard: NSView {
     c.scaleBy(x: scale, y: -scale)
     paint(c)
     guard let image = c.makeImage() else { return nil }
-    picture = (image, bounds.size)
+    picture = (image, bounds.size, AgentHeat.strong())
     return image
   }
   private func put(_ image: CGImage, _ c: CGContext, alpha: CGFloat) {
@@ -211,7 +258,7 @@ final class AgentWeekCard: NSView {
 
   @discardableResult
   private func mono(_ value: String, _ size: CGFloat, _ weight: NSFont.Weight, _ color: NSColor, x: CGFloat, mid: CGFloat, align: NSTextAlignment = .left) -> CGFloat {
-    let s = NSAttributedString(string: value, attributes: [.font: NSFont.monospacedSystemFont(ofSize: size, weight: weight), .foregroundColor: color]), box = s.size()
+    let s = NSAttributedString(string: value, attributes: [.font: NSFont.code(size, weight), .foregroundColor: color]), box = s.size()
     s.draw(at: NSPoint(x: align == .right ? x - box.width : align == .center ? x - box.width / 2 : x, y: mid - box.height / 2))
     return ceil(box.width)
   }
@@ -231,7 +278,7 @@ final class AgentWeekCard: NSView {
   }
   /// Characters that change fade in one after another and rise into their place. The others stay as they are.
   private func rolling(_ new: String, _ old: String, _ age: Double, _ size: CGFloat, _ weight: NSFont.Weight, _ color: NSColor, from left: CGFloat, mid: CGFloat) {
-    let new = Array(new), old = Array(old), font = NSFont.monospacedSystemFont(ofSize: size, weight: weight), step = ("0" as NSString).size(withAttributes: [.font: font])
+    let new = Array(new), old = Array(old), font = NSFont.code(size, weight), step = ("0" as NSString).size(withAttributes: [.font: font])
     for (i, c) in new.enumerated() {
       let same = old.count == new.count && old[i] == c
       let t = same ? 1 : min(1, max(0, (age - Double(i) * 0.035) / 0.22)), ease = CGFloat(1 - pow(1 - t, 3))
@@ -239,12 +286,12 @@ final class AgentWeekCard: NSView {
     }
   }
   private func wide(_ text: String, _ size: CGFloat, _ weight: NSFont.Weight) -> CGFloat {
-    (text as NSString).size(withAttributes: [.font: NSFont.monospacedSystemFont(ofSize: size, weight: weight)]).width
+    (text as NSString).size(withAttributes: [.font: NSFont.code(size, weight)]).width
   }
 
   override func draw(_ dirtyRect: NSRect) {
     guard let c = NSGraphicsContext.current?.cgContext, let image = image() else { return }
-    let quiet = NSColor.study(0x8F8B9C), faint = NSColor.study(0x7D798B)
+    let strong = AgentHeat.strong(), quiet = NSColor.study(strong ? 0xDAD7E4 : 0x8F8B9C), faint = NSColor.study(strong ? 0xC8C4D4 : 0x7D798B)
     AgentPages.ground(bounds)
     let read = reading, focus = dim > 0 ? (hovered ?? lit) : nil, best = week.best, known = time >= AgentDust.settled
     let since = Date().timeIntervalSince(week.since) < 28 * 86_400 ? "since " + week.since.formatted(.dateTime.day().month(.wide)) : "last 30 days"
@@ -268,7 +315,7 @@ final class AgentWeekCard: NSView {
         c.setStrokeColor(CGColor(gray: 1, alpha: 0.85))
         c.strokePath()
       }
-      let k = min(1, plot.width / 190)
+      let k = min(1, (plot.width / 190 * 20).rounded() / 20) // few sizes, because each font is kept
       for (text, size, weight, color, y) in [(name, 8.5 * k, NSFont.Weight.regular, quiet, -12 * k), (clock, 11.5 * k, .semibold, plain, 0), (value, 9.5 * k, .medium, ink, 12.5 * k)] {
         rolling(text(read.now), text(read.before), read.age, size, weight, color, from: hub.x - wide(text(read.now), size, weight) / 2, mid: hub.y + y)
       }
@@ -333,7 +380,7 @@ final class AgentWeekCard: NSView {
     }
     c.restoreGState()
     mono(AgentWeek.amount(week.peak), 9.5, .regular, quiet, x: bar.maxX + 6, mid: y)
-    if shape != .wheel { NotchInk.text("Average tokens an hour", 10.5, 450, quiet, x: bounds.width - 186, mid: y, width: 170, align: .right) }
+    if foot.width > 350 { NotchInk.text("Average per hour, no count is 0", 10.5, 450, quiet, x: foot.maxX - 180, mid: y, width: 180, align: .right) }
   }
 
   private func note(in box: NSRect) {
@@ -465,7 +512,7 @@ final class AgentHourTip: NSView {
       .withSymbolConfiguration(.init(pointSize: 9.5, weight: .semibold).applying(.init(paletteColors: [day ? .study(0xFFD9A0) : .study(0xB79CFB)])))?
       .drawCentered(at: NSPoint(x: 17, y: 14.5))
     NotchInk.text(week.long(slot.day), 11, 550, .white, x: 28, mid: 14.5, width: 100)
-    let clock = NSAttributedString(string: AgentWeek.clock(slot.hour), attributes: [.font: NSFont.monospacedSystemFont(ofSize: 10, weight: .regular), .foregroundColor: quiet])
+    let clock = NSAttributedString(string: AgentWeek.clock(slot.hour), attributes: [.font: NSFont.code(10, .regular), .foregroundColor: quiet])
     clock.draw(at: NSPoint(x: w - 13 - clock.size().width, y: 14.5 - clock.size().height / 2))
     guard let value else {
       NotchInk.text("Not counted yet", 12, 550, .white, x: 15, mid: 46, width: w - 30)

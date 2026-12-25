@@ -115,6 +115,8 @@ final class SessionsPage: NSView {
   /// The same pages as in the notch. Sessions is the list and the pane of this page.
   private(set) lazy var tabs = StudySegments(["Overview", "Sessions", "Usage", "Limits"], palette: palette, padding: 13)
   private(set) lazy var board = AgentPages(hub: hub)
+  /// Asking the board itself would build it.
+  private(set) var hasBoard = false
   /// Black in every appearance, like the notch: the charts are made of light.
   private let stage = StudyBox()
   private var showsBoard: Bool { agents && hub.live != nil && tabs.selected != 1 }
@@ -206,7 +208,7 @@ final class SessionsPage: NSView {
     keepPlace()
     clock.stop()
     isHidden = true
-    if stage.subviews.contains(board) { board.isHidden = true }
+    if hasBoard { board.isHidden = true }
     rows = []
     heads = []
     backgroundRows = []
@@ -309,10 +311,11 @@ final class SessionsPage: NSView {
     tabs.palette = palette
     tabs.isHidden = !agents || hub.live == nil
     stage.isHidden = !showsBoard
-    if showsBoard, board.superview == nil {
+    if showsBoard, !hasBoard {
       stage.addSubview(board)
+      hasBoard = true
     }
-    if stage.subviews.contains(board) { board.isHidden = !showsBoard }
+    if hasBoard { board.isHidden = !showsBoard }
     scroll.isHidden = showsBoard
     footer.isHidden = showsApps || showsBoard
     pane.isHidden = showsApps || showsBoard

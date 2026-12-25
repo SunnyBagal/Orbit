@@ -321,7 +321,7 @@ final class AgentDashboardRest {
         panel.contentView = NotchDrawing { [weak self] in self?.current?.draw($0) }
         panel.contentView?.setAccessibilityElement(true)
         panel.contentView?.setAccessibilityRole(.staticText)
-        panel.contentView?.addSubview(AgentMotionView(.icon(hub.agentThinking), tint: NotchInk.mint))
+        panel.contentView?.addSubview(AgentMotionView(.icon(hub.agentThinking), inks: [NotchInk.mint]))
         return panel
       }
     }

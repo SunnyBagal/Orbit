@@ -2,6 +2,7 @@ import AppKit
 
 /// The usual week: how many tokens the agents use in each hour of each weekday, on average over the last thirty days.
 /// An hour of the week that hasn't come by since Orbit began to count is unknown, not zero.
+/// An hour that came by without a count is 0 in the average, and the page says so.
 struct AgentWeek: Equatable {
   struct Slot: Hashable { let day: Int, hour: Int } // rows from the top, 0 to 6, and hours 0 to 23
   private(set) var values: [[Double?]] = Array(repeating: Array(repeating: nil, count: 24), count: 7)
@@ -23,12 +24,15 @@ struct AgentWeek: Equatable {
       return Slot(day: ((part.weekday ?? 1) - calendar.firstWeekday + 7) % 7, hour: part.hour ?? 0)
     }
     var hour = first
-    while hour <= now { // at most 720 steps
+    while hour + 3600 <= now { // at most 720 steps
       let s = slot(hour)
       times[s.day][s.hour] += 1
       hour += 3600
     }
-    for one in known { let s = slot(one.hour); sums[s.day][s.hour] += Double(one.tokens) }
+    // The hour still running isn't a whole one: it shows only where no finished one is known.
+    let running = slot(hour), alone = times[running.day][running.hour] == 0
+    if alone { times[running.day][running.hour] = 1 }
+    for one in known where alone || one.hour < hour { let s = slot(one.hour); sums[s.day][s.hour] += Double(one.tokens) }
     for d in 0..<7 { for h in 0..<24 where times[d][h] > 0 {
       values[d][h] = sums[d][h] / times[d][h]
       ranked.append(Slot(day: d, hour: h))
@@ -78,8 +82,15 @@ struct AgentWeek: Equatable {
     let end = top.from + 3 == 24 ? "midnight" : "*\(Self.clock(top.from + 3))*"
     return "Busiest on \(long(top.day)) from *\(Self.clock(top.from))* to \(end): *\(Self.amount(top.value))* tokens an hour, *\(Self.times(top.value / average))* the average."
   }
+  func spoken(_ s: Slot) -> String {
+    "\(long(s.day)) \(Self.clock(s.hour)), " + (self[s].map { "\(Self.amount($0)) tokens" } ?? "not counted yet")
+  }
   var spoken: String {
-    "Tokens by weekday and hour. Busiest hour \(long(best.day)) \(Self.clock(best.hour)), \(Self.amount(peak)) tokens. Average hour \(Self.amount(average)). "
+    "Tokens by weekday and hour. Busiest hour \(long(best.day)) \(Self.clock(best.hour)), \(Self.amount(peak)) tokens. Average hour \(Self.amount(average)), with hours that have no count as 0. "
+      + (0..<7).compactMap { day in
+        (0..<24).filter { (values[day][$0] ?? 0) > 0 }.max { (values[day][$0] ?? 0) < (values[day][$1] ?? 0) }
+          .map { "\(long(day)) most at \(Self.clock($0)), \(Self.amount(values[day][$0] ?? 0)). " }
+      }.joined()
       + (note?.replacingOccurrences(of: "*", with: "") ?? "")
   }
 }

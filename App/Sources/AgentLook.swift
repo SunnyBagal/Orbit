@@ -1,4 +1,5 @@
 import AppKit
+import ClipCore
 
 /// How the Agents pages draw thirty days of tokens.
 enum AgentChartStyle: String, CaseIterable { case bars = "Bars", area = "Area", line = "Line" }
@@ -6,6 +7,7 @@ enum AgentChartStyle: String, CaseIterable { case bars = "Bars", area = "Area", 
 enum AgentEffect: String, CaseIterable {
   case halftone = "Halftone", ascii = "ASCII", blocks = "Blocks", dither = "Dither", letters = "Letters"
   case rain = "Rain", build = "Build", ripple = "Ripple", orbits = "Orbits"
+  case moon = "Moon", drape = "Drape"
 }
 /// The mark beside a working status, and in the wing of the closed notch.
 enum AgentThinking: String, CaseIterable { case orbit = "Orbit", twoMoons = "Two moons", system = "System" }
@@ -20,6 +22,8 @@ extension OrbitWorkspace {
     get { choice("OrbitAgentEffect") ?? .halftone }
     set { choose(newValue.rawValue, "OrbitAgentEffect") }
   }
+  /// The square takes the colours of the Panel Background.
+  var agentSquareInks: [NSColor] { AgentSquareInk.colours(defaults?.string(forKey: PanelBackgroundStyle.defaultsKey)) }
   var agentThinking: AgentThinking {
     get { choice("OrbitAgentThinking") ?? .orbit }
     set { choose(newValue.rawValue, "OrbitAgentThinking") }
