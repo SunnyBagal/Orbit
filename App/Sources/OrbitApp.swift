@@ -1655,12 +1655,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   /// unless a quit is under way: then the failure becomes the next launch's notice.
   private func delete(_ id: ItemID, from store: ClipStore) {
     userDeletes.flushStaged()
-    let token = userDeletes.begin()
+    let token = userDeletes.begin(), asked = store.stagedSoFar
     let queue = capture?.workQueue ?? DispatchQueue.global(qos: .userInitiated)
     queue.async(qos: .userInitiated, flags: .enforceQoS) { [weak self] in
       var failure: StorageFailure?
       do {
-        try store.delete(id, onCommit: { [weak self] in
+        try store.delete(id, asked: asked, onCommit: { [weak self] in
           DispatchQueue.main.async { [weak self] in self?.didDeleteItem(id) }
         })
       } catch { failure = StorageFailure(error) }
