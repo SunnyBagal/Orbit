@@ -16,6 +16,13 @@ Every clip has a checkbox. Check several and Copy, Save and Add to shelf act on 
 
 Space opens Quick Look. Shift-Space checks the clip you are on, the arrow keys keep your checks, and Command-A checks everything in the view. Control-Return opens the same menu as a right-click, with Copy as Plain Text, Save As and Pin.
 
+## Limits
+
+- **How many.** 1,000 clips, not counting pinned ones, and about 1 GB with them. Change it in Settings, History: from 100 to 100,000 clips, and 100 MB or more. You can also let clips go after a number of days. The oldest go first. A lower limit works from the next copy or the next start.
+- **How large.** A text or picture of up to 50 MB. A larger one isn't kept. Orbit says so when you drop it, not when you copy it.
+- **Very large pictures.** Above 200 million pixels (width times height) Orbit keeps the picture and pastes it as it came, but shows a plain tile instead and doesn't convert it.
+- **Which apps.** To save only from some apps, open Settings, Filters, list them, then turn on Ignore all apps except those listed. The same list holds the ignored apps while that is off.
+
 ## Notch
 
 With Open on Hover enabled, hover over the notch to open the section you opened last, also after a restart. Until you have opened one, it opens Workspace. A section counts when you open it from the pill, from another page or with the shortcut, which is Clipboard. Hovering, dragging and anything Orbit does by itself never change it. The Library doesn’t count, except its Open in notch button, which opens Clipboard. Choose the Saturn icon in the pill for Workspace. Right-click any icon in the pill to open that section in the Library. Edit workspace lets you move the four widgets. The new order is saved locally. Press Control–Command–V to open Clipboard directly, whatever you opened last.
