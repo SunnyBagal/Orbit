@@ -636,7 +636,13 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Plain-text prefix for the row. Content: shown in the UI, never logged.
   static func title(plain: String?, hasRich: Bool) -> String {
-    if let plain, !plain.isEmpty { return String(plain.prefix(1_000)) }
+    if let plain, !plain.isEmpty {
+      let start = plain.prefix(1_000)
+      guard start.allSatisfy(\.isWhitespace) else { return String(start) }
+      // Only blanks so far: the row starts at the first letter, if there is one.
+      let words = plain.drop(while: \.isWhitespace).prefix(1_000)
+      return String(words.isEmpty ? start : words)
+    }
     return hasRich ? "Rich text" : "Clipboard item"
   }
 
