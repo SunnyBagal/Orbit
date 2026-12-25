@@ -1,6 +1,7 @@
 import CryptoKit
 import Darwin
 import Foundation
+import os
 
 /// Private, content-addressed representations and their derived previews.
 struct BlobStore: Sendable {
@@ -31,11 +32,14 @@ struct BlobStore: Sendable {
     func forget() { lock.withLock { changes += 1; bytes = nil } }
   }
 
+  private static let log = Logger(subsystem: "com.sunnybagal.orbit", category: "store")
+  private let database: URL
   private let payloads: URL
   private let thumbnails: URL
   private let total = Total()
 
   init(directory: URL) throws {
+    database = directory.appendingPathComponent("orbit.sqlite")
     payloads = directory.appendingPathComponent("blobs", isDirectory: true)
     thumbnails = directory.appendingPathComponent("thumbnails", isDirectory: true)
     for folder in [payloads, thumbnails] {
@@ -165,7 +169,7 @@ struct BlobStore: Sendable {
   }
 
   /// Remove published payloads and previews whose hash has no database reference.
-  /// Pending files are staged outside the writer lock and belong to their ingest.
+  /// Pending files are staged outside the writer lock and belong to their ingest: see `removeLeftovers`.
   func sweepOrphans(isReferenced: (String) throws -> Bool) throws -> Int {
     var removed = 0
     defer { if removed > 0 { total.forget() } }
@@ -175,6 +179,95 @@ struct BlobStore: Sendable {
       removed += 1
     }
     return removed
+  }
+
+  // MARK: Files of a save that was killed
+
+  /// Removes pending files whose process has ended. One of a running process, this one included, can
+  /// still be needed and stays. Reads only the folders' names. A file that can't be removed is logged,
+  /// is tried again at the next start, and makes this throw once the others are gone.
+  func removeLeftovers(isOpenElsewhere: (URL) -> Bool = BlobStore.isOpenElsewhere) throws {
+    var failure: Int32?, failed = 0
+    // Every name is read before anything is judged: a process that starts later has no file in here.
+    var pending: [URL] = []
+    for folder in [payloads, thumbnails] {
+      guard let dir = opendir(folder.path) else {
+        if errno != ENOENT { failure = errno; failed += 1 }
+        continue
+      }
+      defer { closedir(dir) }
+      while let entry = readdir(dir) {
+        // ".p" first, so that a hundred thousand published names cost no String each.
+        guard entry.pointee.d_name.0 == 46, entry.pointee.d_name.1 == 112,
+              entry.pointee.d_type == DT_REG || entry.pointee.d_type == DT_UNKNOWN else { continue }
+        let name = withUnsafePointer(to: &entry.pointee.d_name) {
+          $0.withMemoryRebound(to: CChar.self, capacity: Int(entry.pointee.d_namlen) + 1) { String(cString: $0) }
+        }
+        if name.hasPrefix(Self.pendingPrefix) { pending.append(folder.appendingPathComponent(name)) }
+      }
+    }
+    var openElsewhere: Bool?
+    for file in pending {
+      let isNeeded: Bool
+      if let owner = Self.owner(ofPending: file.lastPathComponent) {
+        isNeeded = Self.isRunning(owner.pid, since: owner.start)
+      } else {
+        // Named by an earlier version, which can only be saving if it has the database open.
+        // Asking that takes a tenth of a second or more, so only for such a file, and once.
+        isNeeded = openElsewhere ?? isOpenElsewhere(database)
+        openElsewhere = isNeeded
+      }
+      guard !isNeeded, unlink(file.path) != 0, errno != ENOENT else { continue }
+      failure = errno
+      failed += 1
+    }
+    guard let failure else { return }
+    Self.log.error("\(failed) unfinished files not removed, error \(failure)")
+    throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO)
+  }
+
+  private static let pendingPrefix = ".pending-"
+
+  /// `.pending-<process>-<its start>-`. A process number is used again, but not with the same start.
+  private static let ownPendingPrefix: String = {
+    let start = processStart(getpid()).flatMap { $0 } ?? 0
+    return "\(pendingPrefix)\(getpid())-\(start)-"
+  }()
+
+  private static func owner(ofPending name: String) -> (pid: pid_t, start: Int)? {
+    let parts = name.split(separator: "-", omittingEmptySubsequences: false)
+    guard parts.count == 4, let pid = pid_t(parts[1]), pid > 0, let start = Int(parts[2]) else { return nil }
+    return (pid, start)
+  }
+
+  /// Unknown counts as running: a file that stays until the next start does less harm than a lost copy.
+  /// A start of 0 means that the process couldn't tell its own.
+  private static func isRunning(_ pid: pid_t, since start: Int) -> Bool {
+    if pid == getpid() { return "\(pendingPrefix)\(pid)-\(start)-" == ownPendingPrefix }
+    guard let now = processStart(pid) else { return true }
+    return now == start || (now != nil && start == 0)
+  }
+
+  /// When a process began, in microseconds. `.some(nil)`: it has ended. `nil`: the system didn't say.
+  /// The system notes it once, so a changed clock doesn't change it.
+  private static func processStart(_ pid: pid_t) -> Int?? {
+    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.stride
+    guard sysctl(&mib, 4, &info, &size, nil, 0) == 0 else { return nil }
+    guard size > 0, info.kp_proc.p_pid == pid, Int32(info.kp_proc.p_stat) != SZOMB else { return .some(nil) }
+    let start = info.kp_proc.p_starttime
+    return .some(Int(start.tv_sec) * 1_000_000 + Int(start.tv_usec))
+  }
+
+  /// Whether another process has this file open. Unknown counts as yes.
+  static func isOpenElsewhere(_ file: URL) -> Bool {
+    guard FileManager.default.fileExists(atPath: file.path) else { return false }
+    var pids = [pid_t](repeating: 0, count: 64)
+    let size = Int32(pids.count * MemoryLayout<pid_t>.stride)
+    let bytes = proc_listpidspath(UInt32(PROC_ALL_PIDS), 0, file.path, 0, &pids, size)
+    guard bytes >= 0 else { return true }
+    return pids.prefix(Int(bytes) / MemoryLayout<pid_t>.stride).contains { $0 > 0 && $0 != getpid() }
   }
 
   /// `skippingRemoved`: for scans outside the writer lock, where a concurrent delete can
@@ -201,7 +294,7 @@ struct BlobStore: Sendable {
 
   /// mkstemp opens the destination with mode 0600 before the first byte is written.
   private func writeTemporary(_ data: Data, in directory: URL) throws -> URL {
-    var template = Array(directory.appendingPathComponent(".pending-XXXXXX").path.utf8CString)
+    var template = Array(directory.appendingPathComponent(Self.ownPendingPrefix + "XXXXXX").path.utf8CString)
     let descriptor = mkstemp(&template)
     guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     let temporary = template.withUnsafeBufferPointer {
