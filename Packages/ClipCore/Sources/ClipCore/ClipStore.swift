@@ -98,8 +98,8 @@ public final class ClipStore: @unchecked Sendable {
   private var nextPendingDeleteToken = 0
   private var pendingDeleteVersion = 0
   /// Staged deletes whose Undo failed, and whom to tell once their clips are back: see `keepStaged`.
-  private var wantedTokens: [Int: @Sendable ([ItemID: ItemID]) -> Void] = [:]
-  /// Clips that joined a wanted one in a committed delete that hasn't told anyone yet.
+  private var wantedTokens: [Int: (triesOnCopy: Bool, onBack: @Sendable ([ItemID: ItemID]) -> Void)] = [:]
+  /// Clips that joined a wanted one in a committed write that hasn't told anyone yet.
   private var wantedJoins: [ItemID: ItemID] = [:]
 
   public var settings: Settings { lock.withLock { _settings } }
@@ -433,10 +433,13 @@ public final class ClipStore: @unchecked Sendable {
     let outcome: IngestOutcome?
     let replaced: [String]
     let discardedRepresentation: Bool
+    var back = Back()
     do {
       (outcome, replaced, discardedRepresentation) = try db.write { db in
+        // Not between two halves of a copy: the first one could join a clip that comes back.
+        if completing == nil { back = bringBackWanted(db) }
         let newest = try Self.newestDate(db)
-        let writePending = pendingDeleteSnapshot().ids
+        let writePending = pendingDeleteSnapshot().ids.filter { !back.clips.contains($0) }
         var lookupSQL = "SELECT id, lastCopiedAt, sourceApp FROM item WHERE contentHash = ?"
         var lookupArgs: StatementArguments = hash.map { [$0] } ?? []
         if let excl = Self.pendingExclusionClause(pending: writePending) {
@@ -502,6 +505,8 @@ public final class ClipStore: @unchecked Sendable {
       removeUnreferenced(prepared.compactMap { $0.blob?.hash })
       throw error
     }
+    endStaged(back.tokens)
+    removeUnreferenced(back.blobs)
     guard let outcome else { return nil }
     if let completing, case .merged(let clip) = outcome, clip != completing { lock.withLock { lastJoin = (completing, clip) } }
     removeUnreferenced(replaced)
@@ -1433,20 +1438,8 @@ public final class ClipStore: @unchecked Sendable {
       }
       guard !tokenIDs.isEmpty else { return ([], [:], []) }
       let toClear = tokenIDs.filter { !stillStagedElsewhere.contains($0) }
-      if !toClear.isEmpty, try Self.hasPendingDeleteBit(db) {
-        let placeholders = Array(repeating: "?", count: toClear.count).joined(separator: ", ")
-        try db.execute(sql: "DELETE FROM pending_delete WHERE itemID IN (\(placeholders))",
-                       arguments: StatementArguments(toClear))
-        try Self.cleanupPendingDeleteTableIfEmpty(db)
-      }
       guard !toClear.isEmpty else { return ([], [:], []) }
-      let placeholders = Array(repeating: "?", count: toClear.count).joined(separator: ", ")
-      let present = try String.fetchAll(
-        db, sql: "SELECT id FROM item WHERE id IN (\(placeholders))",
-        arguments: StatementArguments(toClear)
-      )
-      let (joined, blobs) = try Self.joinTwins(db, of: present, excluding: stillStagedElsewhere)
-      return (present.map(ItemID.init), joined, blobs)
+      return try Self.unstage(db, toClear, excluding: stillStagedElsewhere)
     }
     lock.withLock {
       if pendingDeleteTokens.removeValue(forKey: token) != nil {
@@ -1466,11 +1459,61 @@ public final class ClipStore: @unchecked Sendable {
     return restored
   }
 
+  /// Takes clips off the list of staged ones. Returns those that are still stored, the clips that joined
+  /// them, and the blobs that those may have been the last to need.
+  private static func unstage(
+    _ db: GRDB.Database, _ ids: [String], excluding staged: Set<String>
+  ) throws -> (back: [ItemID], joined: [ItemID: ItemID], blobs: [String]) {
+    let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ", ")
+    if try hasPendingDeleteBit(db) {
+      try db.execute(sql: "DELETE FROM pending_delete WHERE itemID IN (\(placeholders))", arguments: StatementArguments(ids))
+      try cleanupPendingDeleteTableIfEmpty(db)
+    }
+    let present = try String.fetchAll(
+      db, sql: "SELECT id FROM item WHERE id IN (\(placeholders))", arguments: StatementArguments(ids))
+    let (joined, blobs) = try joinTwins(db, of: present, excluding: staged)
+    return (present.map(ItemID.init), joined, blobs)
+  }
+
   /// Undo of this staged delete failed, but the person wants the clips. Only noted in memory, so it can't
   /// fail. The next delete that works brings them back instead of committing them, unless it covers them
   /// itself, and then calls `onBack` on its own thread, with the clips that joined them meanwhile.
-  public func keepStaged(token: Int, onBack: @escaping @Sendable ([ItemID: ItemID]) -> Void) {
-    lock.withLock { if pendingDeleteTokens[token] != nil { wantedTokens[token] = onBack } }
+  /// `triesOnCopy`: so does the next new copy that is saved, so that a crash later doesn't lose them.
+  public func keepStaged(token: Int, triesOnCopy: Bool = false, onBack: @escaping @Sendable ([ItemID: ItemID]) -> Void) {
+    lock.withLock { if pendingDeleteTokens[token] != nil { wantedTokens[token] = (triesOnCopy, onBack) } }
+  }
+
+  /// What a write brought back. `tokens` go to `endStaged` once it is committed.
+  private struct Back { var tokens: Set<Int> = [], clips: Set<String> = [], blobs: [String] = [] }
+
+  /// Tries the failed Undos again inside the write that saves a copy. If that is refused, the copy is still saved.
+  private func bringBackWanted(_ db: GRDB.Database) -> Back {
+    var back = Back(), others = Set<String>()
+    lock.withLock {
+      for (token, ids) in pendingDeleteTokens {
+        if wantedTokens[token]?.triesOnCopy == true {
+          back.tokens.insert(token)
+          back.clips.formUnion(ids)
+        } else { others.formUnion(ids) }
+      }
+    }
+    back.clips.subtract(others)
+    guard !back.clips.isEmpty else { return Back() }
+    do {
+      try db.inSavepoint {
+        let (_, joined, blobs) = try Self.unstage(db, Array(back.clips), excluding: others)
+        noteWantedJoins(db, joined)
+        back.blobs = blobs
+        return .commit
+      }
+      return back
+    } catch { return Back() }
+  }
+
+  /// Only once it is committed. Another write can follow before this one has told whoever wants them.
+  private func noteWantedJoins(_ db: GRDB.Database, _ joined: [ItemID: ItemID]) {
+    guard !joined.isEmpty else { return }
+    db.afterNextTransaction { _ in self.lock.withLock { self.wantedJoins.merge(joined) { _, new in new } } }
   }
 
   /// The clipboard can still hold Orbit's own write of a clip that joined. Call with `lock` held.
@@ -1667,10 +1710,7 @@ public final class ClipStore: @unchecked Sendable {
     }
     let (joined, blobs) = try Self.joinTwins(db, of: Array(wanted), excluding: later)
     hashes += blobs
-    if !joined.isEmpty {
-      // Only once it is committed. Another delete can follow before this one has told whoever wants them.
-      db.afterNextTransaction { _ in self.lock.withLock { self.wantedJoins.merge(joined) { _, new in new } } }
-    }
+    noteWantedJoins(db, joined)
     return (hashes, deletedAny, tokens)
   }
 
@@ -2179,8 +2219,8 @@ public final class ClipStore: @unchecked Sendable {
     guard !tokens.isEmpty else { return }
     let back: [(tell: @Sendable ([ItemID: ItemID]) -> Void, joined: [ItemID: ItemID])] = lock.withLock {
       let back = tokens.compactMap { token in
-        wantedTokens.removeValue(forKey: token).map { tell in
-          (tell: tell, joined: wantedJoins.filter { pendingDeleteTokens[token]?.contains($0.value.rawValue) == true })
+        wantedTokens.removeValue(forKey: token).map { wanted in
+          (tell: wanted.onBack, joined: wantedJoins.filter { pendingDeleteTokens[token]?.contains($0.value.rawValue) == true })
         }
       }
       for (_, joined) in back {
