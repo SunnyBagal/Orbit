@@ -66,7 +66,7 @@ class ScriptSafetyTests(unittest.TestCase):
             WorkspaceRecord ZoomableImage ZoomableImageResolution
             AgentBannerRest AgentDustMemory AgentOpenOrder AgentPageRest AgentSilkRest AgentUnlock AgentUnlockCost ClaudeCare ClaudeConnect ClaudeCost ClaudeFacts ClaudeRequests ClaudeVersions CodexHalf CodexLive CodexReading HerdrReply AgentWeekCharts AgentLogos LibraryAgentsReturn
             CopyChanged
-            Collect QueueTicked
+            Collect CollectKeepsKeyboard QueueTicked
             DragOut DragOutShelf
             LibraryChartsRest
         """.split()
