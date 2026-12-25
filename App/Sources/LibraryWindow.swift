@@ -760,6 +760,8 @@ final class LibraryViewModel {
     let previousSelectedID: ItemID?
     var timerTask: Task<Void, Never>?
     var finalized = false
+    /// The person asked for these clips back and the store refused.
+    var undoFailed = false
 
     init(ids: [ItemID], storeToken: Int, userDeleteToken: Int?, previousSelectedID: ItemID?) {
       self.ids = ids
@@ -800,7 +802,11 @@ final class LibraryViewModel {
   /// Undo hold before a Library delete commits (`0` for direct component callers without a window).
   private let deleteUndoWindow: TimeInterval
   private var pendingDelete: PendingLibraryDelete?
-  var canUndoDelete: Bool { pendingDelete.map { !$0.finalized } ?? false }
+  /// Deletes whose Undo failed, which a later delete or the closing window left behind. They wait here for
+  /// another try, also from a Library opened later.
+  private static var failedUndos: [(store: ClipStore, pending: PendingLibraryDelete)] = []
+  private var failedUndo: PendingLibraryDelete? { Self.failedUndos.last { $0.store === store }?.pending }
+  var canUndoDelete: Bool { pendingDelete.map { !$0.finalized } ?? (failedUndo != nil) }
   var onUndoAnnouncement: ((String) -> Void)?
 
   var onChange: ((ChangeKind) -> Void)?
@@ -999,6 +1005,7 @@ final class LibraryViewModel {
     self.userDeletes = userDeletes
     self.onDeleted = onDeleted
     self.deleteUndoWindow = deleteUndoWindow
+    if failedUndo != nil { statusBanner = Self.undoFailedBanner }
   }
 
   var selectedItem: ItemSummary? {
@@ -1896,32 +1903,44 @@ final class LibraryViewModel {
   /// kill immediately after Undo returns never re-deletes the restored item on launch.
   @discardableResult
   func undoPendingDelete() -> Bool {
-    guard let pending = pendingDelete, !pending.finalized else { return false }
+    guard let pending = pendingDelete ?? failedUndo, !pending.finalized else { return false }
+    return undo(pending, selects: true)
+  }
+
+  private static let undoFailedBanner = StatusBanner(message: "Couldn't undo the delete. Try again.", action: .undoDelete, isError: true)
+
+  /// Forgets the delete only once the store has undone it.
+  private static func putBack(_ pending: PendingLibraryDelete, in store: ClipStore, _ deletes: PendingUserDeletes?) throws -> [ItemID] {
+    let restored = try store.undoStagedDelete(token: pending.storeToken) { OrbitWorkspace.shared.join($0) }
     pending.finalized = true
+    failedUndos.removeAll { $0.pending === pending }
+    if let token = pending.userDeleteToken { _ = deletes?.end(token, failure: nil) }
+    return restored
+  }
+
+  private func undo(_ pending: PendingLibraryDelete, selects: Bool) -> Bool {
     pending.timerTask?.cancel()
     pending.timerTask = nil
-    pendingDelete = nil
-    if let token = pending.userDeleteToken {
-      userDeletes?.clearFlusher(token)
-    }
-    if statusBanner?.isUndoDelete == true { clearBanner() }
-
     let restored: [ItemID]
     do {
-      restored = try store.undoStagedDelete(token: pending.storeToken) { OrbitWorkspace.shared.join($0) }
+      restored = try Self.putBack(pending, in: store, userDeletes)
     } catch {
-      let failure = StorageFailure(error)
-      let deferred = pending.userDeleteToken.map { userDeletes?.end($0, failure: failure) ?? false } ?? false
-      if !deferred {
-        showBanner("Couldn't undo the delete. Try again.", revealURL: nil, isError: true)
+      // Time no longer deletes it, and a quit tries once more. If the store still refuses then, the next
+      // launch finds the clip staged and deletes it.
+      pending.undoFailed = true
+      if let token = pending.userDeleteToken {
+        let failure = StorageFailure(error)
+        userDeletes?.registerFlusher(token) { [store, userDeletes] in
+          if (try? Self.putBack(pending, in: store, userDeletes)) == nil { _ = userDeletes?.end(token, failure: failure) }
+        }
       }
+      showUndoFailed()
       return false
     }
-    if let token = pending.userDeleteToken {
-      _ = userDeletes?.end(token, failure: nil)
-    }
+    if pendingDelete === pending { pendingDelete = nil }
+    endUndoBanner()
     guard !restored.isEmpty else { return false }
-    selectedID = pending.previousSelectedID ?? pending.ids.first
+    if selects { selectedID = pending.previousSelectedID ?? pending.ids.first }
     onStoreMutated()
     reloadAll()
     let notice = restored.count == 1 ? "Restored clip" : "Restored \(restored.count) clips"
@@ -1929,8 +1948,25 @@ final class LibraryViewModel {
     return true
   }
 
+  private func showUndoFailed() {
+    let note = Self.undoFailedBanner
+    showBanner(note.message, action: note.action, isError: true, hold: nil, announcement: nil)
+  }
+
+  /// The note of a delete that is undone or committed goes. An older one that couldn't be undone gets its own back.
+  private func endUndoBanner() {
+    guard statusBanner?.isUndoDelete == true else { return }
+    if failedUndo == nil { clearBanner() } else { showUndoFailed() }
+  }
+
   private func commitPendingDeleteNow(_ pending: PendingLibraryDelete) {
     guard !pending.finalized else { return }
+    // The person wants these clips back, so another delete or closing the window doesn't delete them.
+    if pending.undoFailed {
+      if !undo(pending, selects: false) { Self.failedUndos.append((store, pending)) }
+      if pendingDelete === pending { pendingDelete = nil }
+      return
+    }
     pending.finalized = true
     pending.timerTask?.cancel()
     pending.timerTask = nil
@@ -1938,7 +1974,7 @@ final class LibraryViewModel {
     if let token = pending.userDeleteToken {
       userDeletes?.clearFlusher(token)
     }
-    if statusBanner?.isUndoDelete == true { clearBanner() }
+    endUndoBanner()
 
     let store = self.store
     let deletes = self.userDeletes
