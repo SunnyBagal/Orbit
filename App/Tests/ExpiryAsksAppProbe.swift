@@ -103,8 +103,9 @@ enum ExpiryAsksAppProbe {
     guard rig.sheet != nil else { check(false, "the switch asks for the days"); rig.end(); return }
     check(rig.field?.stringValue == "30" && rig.words.hasPrefix("89 clips"), "it asks, with 30 filled in and the clips that would go", rig.words)
     check(rig.toggle?.state == .off, "the switch shows off meanwhile")
-    let line = rig.parts.first { ($0 as? NSTextField)?.stringValue == rig.words }
-    check(line?.accessibilityRole() == .staticText && rig.field?.accessibilityHelp() == rig.words, "VoiceOver reads the line, also from the field")
+    let line = rig.parts.compactMap { $0 as? NSTextField }.first { $0.stringValue == rig.words }
+    // VoiceOver meets a text field as its cell.
+    check(line?.cell?.accessibilityRole() == .staticText && line?.cell?.accessibilityValue() as? String == rig.words && rig.field?.accessibilityHelp() == rig.words, "VoiceOver reads the line, also from the field")
 
     rig.key(36, "\r"); await pause(0.2)
     check(rig.sheet != nil && rig.settings.values.expireAfterDays == nil, "Return doesn’t turn it on while clips would go")
