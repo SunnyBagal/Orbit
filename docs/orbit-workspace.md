@@ -16,6 +16,8 @@ Every clip has a checkbox. Check several and Copy, Save and Add to shelf act on 
 
 Space opens Quick Look. Shift-Space checks the clip you are on, the arrow keys keep your checks, and Command-A checks everything in the view. Control-Return opens the same menu as a right-click, with Copy as Plain Text, Save As and Pin.
 
+**Copy Changed**, in the menu of one text, copies it in capitals, small letters or title letters, without extra spaces and empty lines, or as a clean link. The changed text is plain, and joins your history as a new clip. The one you started from stays as it is. **Clean Link** takes a short fixed list of tracking names, such as those that start with utm_, out of a web link. It opens nothing, and is grey when the text isn’t one web link.
+
 ## Limits
 
 - **How many.** 1,000 clips, not counting pinned ones, and about 1 GB with them. Change it in Settings, History: from 100 to 100,000 clips, and 100 MB or more. You can also let clips go after a number of days. The oldest go first. A lower limit works a moment after you set it.
