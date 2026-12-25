@@ -1047,15 +1047,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     hub.pasteNext = { [weak self] in self?.deliverNext(paste: true) }
     workspaceNotch.onBoundary = { [weak self] in self?.hover.pointerCrossedBoundary(at: $0) }
     workspaceNotch.close = { [weak self] in self?.dismissWorkspace() }
-    workspaceNotch.railChanged = { [weak self] in
-      self?.hover.railRegion = $0
-      self?.hover.waitForPointerMovement()
+    workspaceNotch.railChanged = { [weak self] rail in
+      guard let self, let geometry = workspaceNotch.geometry else { return }
+      hover.resize(to: geometry, rail: rail)
     }
     workspaceNotch.resized = { [weak self] geometry in
       guard let self else { return }
-      hover.beginHover(in: geometry)
-      hover.railRegion = workspaceNotch.railTarget
-      hover.waitForPointerMovement()
+      hover.resize(to: geometry, rail: workspaceNotch.railTarget)
     }
     hub.openLibrary = { [weak self] in self?.openLibrary(section: .library) }
     hub.openCalendar = { [weak self] day in
