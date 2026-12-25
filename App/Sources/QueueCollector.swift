@@ -17,8 +17,9 @@ final class QueueCollector {
   var tell: ((PasteNotice) -> Void)?
 
   private unowned let hub: OrbitWorkspace
-  /// Copies after the first of these and up to the second are collected.
-  private var after = Int.max, upTo = Int.min
+  /// Each time it was on: copies after the first of these and up to the second are collected. An earlier time
+  /// stays until a later copy is saved.
+  private var times: [(after: Int, upTo: Int)] = []
   /// The last copy that was collected. `isAdded`: Collect put its clip in the queue, where it wasn't before.
   private var newest: (copy: Int, clip: String, isAdded: Bool)?
 
@@ -29,15 +30,17 @@ final class QueueCollector {
   func turnOn() {
     guard !isOn, let now = clipboard?() else { return }
     hub.pasteMode?.turnOff() // one fills the queue, the other empties it
-    (after, upTo, isOn) = (now, .max, true)
+    isOn = true
+    times.append((now, .max))
     hub.openedSection(.tool(.queue)) // hovering the notch shows the queue, with its switch
     tell?(PasteNotice(title: "Collect is on.", detail: "What you copy joins the paste queue."))
     hub.pasteModeChanged()
   }
 
   func turnOff() {
-    guard isOn else { return }
-    (upTo, isOn) = (clipboard?() ?? upTo, false)
+    guard isOn, let time = times.popLast() else { return }
+    isOn = false
+    if let now = clipboard?(), now > time.after { times.append((time.after, now)) }
     tell?(PasteNotice(title: "Collect is off.", detail: "\(Self.clips(hub.data.queue.count)) in the queue."))
     hub.pasteModeChanged()
   }
@@ -54,7 +57,8 @@ final class QueueCollector {
       }
       return became(clip.rawValue, newest)
     }
-    guard let clip, copy > after, copy <= upTo else { return }
+    times.removeAll { $0.upTo < copy } // copies come in their order
+    guard let clip, times.contains(where: { $0.after < copy }) else { return }
     let isAdded = !hub.data.queue.contains(clip.rawValue)
     newest = (copy, clip.rawValue, isAdded)
     // Not an edit by hand, so Undo stays with the last one.
