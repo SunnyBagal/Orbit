@@ -717,14 +717,14 @@ final class CaptureService {
   /// types per copy, at a poll that runs anyway. A look in the first 100 ms isn't the last one.
   private func lookAgain(mayEnd: Bool = true) {
     guard scheduler.isStarted, let copy = read.newest, copy.polled.changeCount == lastChangeCount else { return }
-    let isLast = ContinuousClock.now - copy.read > .milliseconds(100)
+    let isLast = mayEnd && ContinuousClock.now - copy.read > .milliseconds(100)
     let types = LivePasteboardSnapshot(pasteboard).allTypes, settings = copy.polled.applying(store.settings)
     // Without a clip its types may have been there and their data not.
     let isMore = types != copy.types || (copy.clip == nil && isLast && !types.isEmpty)
     // While Orbit saves nothing, only what can take the saved clip back is worth a look.
     let isOff = settings.paused || settings.ignoreNextCopy
     let again = isMore && (!isOff || copy.isNewClip && Self.canTakeBack(types, settings))
-    guard again || (isLast && mayEnd) else { return }
+    guard again || isLast else { return }
     read.finish(again: again, isLast: isLast, isPlaced: again && Self.isPlaced(copy.clip))
     if again { submit(copy.polled) }
   }
