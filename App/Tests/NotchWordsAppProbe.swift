@@ -17,7 +17,7 @@ enum NotchWordsAppProbe {
   static func main() async {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
-    // Inside the app's own event loop: without it Core Animation sometimes leaves an ended animation on its layer.
+    // Inside the app's own event loop, so that what stays or leaves here does so in the app.
     // From a run loop block, so main-queue work still runs in there.
     CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
       MainActor.assumeIsolated { NSApp.run() }
@@ -25,6 +25,7 @@ enum NotchWordsAppProbe {
     do {
       while !NSApp.isRunning { try await Task.sleep(for: .milliseconds(10)) }
       try entrance()
+      for _ in 0..<3 { try await entranceLeaves() }
       try await pageChange()
       for _ in 0..<3 {
         for words in [false, true] { try await shapeLeaves(words: words) }
@@ -77,6 +78,29 @@ enum NotchWordsAppProbe {
     try require(readable <= 0.065, "The words are 80 % visible only after \(Int(readable * 1000)) ms")
     try require(last <= 0.105, "The words still move after \(Int(last * 1000)) ms")
     try requireSharp(view)
+  }
+
+  /// A page that comes in while the shape is still: its ended entrance leaves by itself, with nothing else changing.
+  static func entranceLeaves() async throws {
+    let panel = OrbitPanel.make(frame: geometry.leftPanelRect, background: .slate, edge: .left)
+    guard let content = panel.contentView else { throw Failure(description: "No content") }
+    panel.orderFrontRegardless()
+    defer { panel.orderOut(nil) }
+    panel.reveal(in: geometry, hasNotch: true, animated: false)
+    try await Task.sleep(for: .milliseconds(100))
+    let view = page()
+    content.addSubview(view)
+    view.enterNotch(reduceMotion: false)
+    let started = CACurrentMediaTime()
+    try require(!animations(view).isEmpty, "The words do not fade in")
+    var gone = 0.0
+    while !animations(view).isEmpty {
+      try require(CACurrentMediaTime() - started < 1, "The words' ended entrance stays: \(animations(view).keys.sorted())")
+      try await Task.sleep(for: .milliseconds(10))
+      gone = CACurrentMediaTime() - started
+    }
+    print(String(format: "The words' entrance was gone after %.0f ms, shape still", gone * 1000))
+    try require(gone >= NotchMotion.contentFadeIn - 0.02, "The words' entrance was cut short")
   }
 
   /// Another page 60 ms after the first, with the shape still on its way.
