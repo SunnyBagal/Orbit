@@ -387,6 +387,27 @@ enum FaultRepairsAppProbe {
     check(drops.shelfDestination?()?.0.id != draft.id, "control: the next shake starts another shelf")
   }
 
+  /// While a drop on one shelf is saved, another drag starts a new shelf.
+  static func twoDrops() async throws {
+    let store = try ClipStore(directory: makeTemporaryStoreDirectory("repairs-two-drops"))
+    let app = OrbitApp(environment: LaunchEnvironment()) { _, _, _, _ in }
+    app.configureHistoryPanels(store: store, geometry: NotchGeometry(screenFrame: NSRect(x: -5000, y: 0, width: 1440, height: 900), menuBarHeight: 32, notchWidth: 200))
+    let drops = DropToNotchController(
+      store: store, dragChangeCount: { 0 }, dragAdvertisedTypes: { [] }, screenForPoint: { _ in nil }, isMouseButtonDown: { false },
+      frontmostAppBundleID: { nil })
+    app.configureShelfDrops(drops)
+    hub.floatShelf = nil
+    let before = hub.data.shelves.count, old = hub.data.shelves[0]
+    defer { drops.stop(); hub.update { $0.shelves.removeLast($0.shelves.count - before) }; clean() }
+    guard let draft = drops.shelfDestination?()?.0 else { throw Failure(what: "no new shelf") }
+    let first = try add(store, text("old shelf", 1), 1), second = try add(store, text("new shelf", 2), 2)
+    drops.onShelfDrop?(first, old.id) // the earlier drop is saved now
+    check(hub.data.shelves[0].ids == [first.rawValue], "control: the earlier drop is on its shelf")
+    drops.onShelfDrop?(second, draft.id)
+    check(hub.data.shelves.count == before + 1 && hub.data.shelves.last?.id == draft.id && hub.data.shelves.last?.ids == [second.rawValue],
+          "a drop on a new shelf is on it, also when an earlier drop was saved meanwhile", "\(hub.data.shelves.count - before) new")
+  }
+
   // MARK: Saving a clip of several files
 
   enum Meanwhile: String, CaseIterable { case nothing = "nothing", edited = "is edited", replaced = "is replaced by another file" }
@@ -506,7 +527,7 @@ enum FaultRepairsAppProbe {
       ("Join", { try await placeOfAHalf(joins: false); try await placeOfAHalf(joins: true) }),
       ("Whole", { for page in Page.allCases { try await completed(page) } }),
       ("Grid", { try await floatingGrid() }),
-      ("New shelf", { try await newShelfDrop() }),
+      ("New shelf", { try await newShelfDrop(); try await twoDrops() }),
     ]
     var finished = false
     Task { @MainActor in
