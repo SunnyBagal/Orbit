@@ -114,6 +114,27 @@ enum LibraryTokens {
 
 /// Non-blocking handoff for a background first-page fetch launched at the start of `LibraryWindow.show`
 /// so warm SQLite reads (~0.5 ms) overlap with `NSWindow` and view-controller construction.
+/// Where the parts of a page stand, the same in every section: the toolbar, the heading and the line
+/// under it, the filters, the right column and the footer.
+enum LibraryFrame {
+  static let toolbar: CGFloat = 64
+  /// The page's heading (22 pt) and the line under it, measured to the middle of their text.
+  static let headingX: CGFloat = 18, headingY: CGFloat = 30, noteY: CGFloat = 55, headingSize: CGFloat = 22
+  static let filterY: CGFloat = 74, listTop: CGFloat = 117
+  /// The side margin of a page without a right column. Its text lines up with the heading.
+  static let margin: CGFloat = 20
+
+  /// The left edge of the right column in a page this wide.
+  static func columnX(in width: CGFloat) -> CGFloat {
+    floor(width - (width > 755 ? min(max(width * 0.49, 362), 526) : 343))
+  }
+  static func footer(in height: CGFloat) -> CGFloat { height < 520 ? 44 : 56 }
+
+  static func heading(_ field: NSTextField, _ text: String, _ ink: NSColor) {
+    Study.set(field, text, headingSize, 660, ink, kern: -0.75)
+  }
+}
+
 final class InitialPagePrefetch: @unchecked Sendable {
   static let queue = DispatchQueue(label: "com.sunnybagal.orbit.library-prefetch", qos: .userInteractive)
   private let holder = ResultBox()
@@ -4478,7 +4499,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     madeCollections?.frame = pageFrame
     madeSessions?.frame = pageFrame
     madePinsQueue?.frame = pageFrame
-    madeCalendar?.frame = pageFrame.insetBy(dx: pagePadding, dy: 0)
+    madeCalendar?.frame = pageFrame.insetBy(dx: LibraryFrame.margin, dy: 0)
   }
   func openDay(_ day: Date) { calendarPage.selectedDate = day }
   private var browsingShelves = false
@@ -5792,7 +5813,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func syncHeaderStats() {
     let shelf = OrbitWorkspace.shared.data.current, detail = model.tool == .shelves
     let title = detail ? shelf?.name ?? "Shelf" : model.scopeHeading
-    Study.set(headingLabel, title, detail ? 24 : 22, 660, study.ink, kern: detail ? -0.85 : -0.75)
+    LibraryFrame.heading(headingLabel, title, study.ink)
     historyFilter.selected = historyScopes.firstIndex(of: model.scope) ?? (Self.isFacet(model.scope) ? -1 : 0)
     shelfFilter.selected = shelfForms.firstIndex { $0 == model.shelfForm } ?? 0
     shelfFilter.isHidden = !detail
@@ -6554,18 +6575,14 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     settingsVC?.view.frame = NSRect(x: deskW < 800 ? 16 : 24, y: 24, width: max(0, deskW - (deskW < 800 ? 32 : 48)),
                                     height: max(0, bounds.height - (deskW < 800 ? 40 : 44)))
     layoutToolbar(width: deskW)
-    let page = NSRect(x: 0, y: toolbar.frame.height, width: deskW, height: max(0, bounds.height - toolbar.frame.height))
+    let page = NSRect(x: 0, y: LibraryFrame.toolbar, width: deskW, height: max(0, bounds.height - LibraryFrame.toolbar))
     libraryContainer.frame = page
     pageFrame = page
     shelfTier = sidebarW >= 222 ? 2 : sidebarW >= 188 ? 1 : 0
     placePages()
 
-    // The inspector's width follows the study's clamps; the list takes the rest.
-    let detail = model.tool == .shelves
-    let inspectorW: CGFloat = detail ? (deskW > 780 ? min(max(deskW * 0.46, 370), 430) : max(deskW * 0.47, 326))
-      : deskW > 755 ? min(max(deskW * 0.49, 362), 526) : 343
-    let leftW = floor(deskW - inspectorW)
-    let style = FeedRowStyle.make(pane: leftW, desk: deskW, inShelf: detail)
+    let leftW = LibraryFrame.columnX(in: deskW)
+    let style = FeedRowStyle.make(pane: leftW, desk: deskW, inShelf: model.tool == .shelves)
     let restyled = style != rowStyle
     rowStyle = style
     previewCard.frame = NSRect(x: leftW, y: 0, width: deskW - leftW, height: page.height)
@@ -6576,15 +6593,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     layoutToastOverlay()
   }
 
-  /// Split pages keep a ruled 64 pt toolbar; Collections and Calendar run on under theirs.
-  private var isPaired: Bool { !(browsingShelves || model.tool == .calendar || (model.tool == .activity && sessions.showsApps)) }
-  private var pagePadding: CGFloat { lastSidebarWidth >= 222 ? 32 : lastSidebarWidth >= 188 ? 21 : 15 }
-
   private func layoutToolbar(width: CGFloat) {
-    let paired = isPaired, h: CGFloat = toolbar.isHidden ? 0 : paired ? 64 : 62
-    let pad = paired ? 21 : pagePadding, mid: CGFloat = paired ? 32 : 34.5
+    let h = LibraryFrame.toolbar, pad: CGFloat = 21, mid = h / 2
     toolbar.frame = NSRect(x: 0, y: 0, width: width, height: h)
-    toolbarLine.isHidden = !paired
     toolbarLine.frame = NSRect(x: 0, y: h - 1, width: width, height: 1)
     var x = pad
     if !backButton.isHidden {
@@ -6619,32 +6630,23 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let w = previewCard.frame.minX, h = libraryContainer.bounds.height
     guard w > 0, h > 0 else { return }
     let detail = model.tool == .shelves, deskW = libraryContainer.bounds.width
-    var top: CGFloat
+    let top = LibraryFrame.listTop, tight = deskW <= 755, pad: CGFloat = deskW <= 870 ? 11 : 19
+    exportViewBtn.frame = NSRect(x: w - 20 - 24, y: 17, width: 27, height: 27)
+    clearFiltersButton.frame = NSRect(x: exportViewBtn.frame.minX - 6 - clearFiltersButton.naturalWidth, y: 17,
+                                      width: clearFiltersButton.naturalWidth, height: 27)
+    let edge = clearFiltersButton.isHidden ? exportViewBtn.frame.minX : clearFiltersButton.frame.minX
+    Study.place(headingLabel, x: LibraryFrame.headingX, midY: LibraryFrame.headingY, width: edge - 26)
+    Study.place(statsLabel, x: LibraryFrame.headingX, midY: LibraryFrame.noteY, width: w - 38)
     if detail {
-      let pad: CGFloat = deskW > 780 ? 23 : 14
-      let statsW = min(ceil(statsLabel.attributedStringValue.size().width) + 5, w * 0.45)
-      let exportX = w - pad - 24
-      exportViewBtn.frame = NSRect(x: exportX, y: 22, width: 27, height: 27)
-      Study.place(statsLabel, x: exportX - 6 - statsW, midY: 36, width: statsW)
-      Study.place(headingLabel, x: pad - 2, midY: 36, width: exportX - 14 - statsW - pad)
-      shelfFilter.place(at: NSPoint(x: deskW > 780 ? 22 : 12, y: 63), padding: deskW > 780 ? 13 : 8)
-      top = 106
+      shelfFilter.place(at: NSPoint(x: pad, y: LibraryFrame.filterY), padding: deskW > 780 ? 13 : 8)
     } else {
-      exportViewBtn.frame = NSRect(x: w - 20 - 24, y: 17, width: 27, height: 27)
-      clearFiltersButton.frame = NSRect(x: exportViewBtn.frame.minX - 6 - clearFiltersButton.naturalWidth, y: 17,
-                                        width: clearFiltersButton.naturalWidth, height: 27)
-      let edge = clearFiltersButton.isHidden ? exportViewBtn.frame.minX : clearFiltersButton.frame.minX
-      Study.place(headingLabel, x: 18, midY: 30, width: edge - 26)
-      Study.place(statsLabel, x: 18, midY: 55, width: w - 38)
-      let tight = deskW <= 755, pad: CGFloat = deskW <= 870 ? 11 : 19
-      historyFilter.place(at: NSPoint(x: pad, y: 74), padding: tight ? 5 : deskW <= 870 ? 6 : 10, fontSize: tight ? 11 : 12)
+      historyFilter.place(at: NSPoint(x: pad, y: LibraryFrame.filterY), padding: tight ? 5 : deskW <= 870 ? 6 : 10, fontSize: tight ? 11 : 12)
       let sortW = min(sortMenu.fittingTitleWidth + 34, tight ? 78 : 130)
       sortMenu.frame = NSRect(x: w - pad - sortW, y: 79, width: sortW, height: 21)
       sortIcon.isHidden = tight || sortMenu.isHidden
       sortIcon.frame = NSRect(x: sortMenu.frame.minX - 20, y: 82, width: 15, height: 15)
-      top = 117
     }
-    let footH: CGFloat = h < 520 ? 44 : 56
+    let footH = LibraryFrame.footer(in: h)
     footer.frame = NSRect(x: 0, y: h - footH, width: w, height: footH)
     layoutFooter()
     let feed = NSRect(x: 0, y: top, width: w, height: max(60, h - footH - top))

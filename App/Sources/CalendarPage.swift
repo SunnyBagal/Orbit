@@ -142,7 +142,7 @@ final class CalendarPage: NSView {
       return b
     }
     if !inNotch {
-      add("Calendar", 28, 670, palette.ink, x: 0, mid: 38, width: w, kern: -1)
+      add("Calendar", LibraryFrame.headingSize, 660, palette.ink, x: 0, mid: LibraryFrame.headingY, width: w, kern: -0.75)
       top = 78
     }
     let gap: CGFloat = narrow ? 18 : 32, left = ((w - gap) * 0.92 / 1.92).rounded(), gridX = left + gap, gridW = w - gridX

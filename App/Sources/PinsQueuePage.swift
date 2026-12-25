@@ -148,7 +148,7 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     emptyIcon.contentTintColor = palette.dim
     for b in [browse, reverse, undo, clear, pasteMode, copyNext, pasteNext] { b.palette = palette }
     tiles.values.forEach { $0.palette = palette }
-    Study.set(heading, "Pins & queue", 24, 650, palette.ink, kern: -0.85)
+    LibraryFrame.heading(heading, "Pins & queue", palette.ink)
     Study.set(pinNote, "Pin a clip from Clipboard to keep it here.", 13, 400, palette.dim)
     Study.set(queueTitle, "Paste queue", 14, 600, palette.ink, kern: -0.3)
     Study.set(emptyTitle, "Queue is empty", 14, 600, palette.dim)
@@ -216,18 +216,17 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     super.layout()
     let w = bounds.width, h = bounds.height
     guard w > 0, h > 0 else { return }
-    let wide = w > 780, side = (wide ? min(max(w * 0.46, 370), 430) : max(w * 0.47, 326)).rounded(), left = w - side
-    let pad: CGFloat = wide ? 21 : 10, footH: CGFloat = h < 520 ? 44 : 56
+    let wide = w > 780, left = LibraryFrame.columnX(in: w), side = w - left
+    let pad: CGFloat = wide ? 21 : 10, footH = LibraryFrame.footer(in: h), top = LibraryFrame.filterY
     Study.set(pinCount, "\(pins.count.formatted(.number)) pinned", 12, 400, palette.muted)
-    let countW = ceil(pinCount.attributedStringValue.size().width) + 5
-    Study.place(heading, x: (wide ? 23 : 14) - 2, midY: 36, width: left - countW - 50)
-    Study.place(pinCount, x: left - (wide ? 23 : 14) - countW + 2, midY: 36, width: countW)
-    pinScroll.frame = NSRect(x: 0, y: 64, width: left, height: max(0, h - 64 - footH))
+    Study.place(heading, x: LibraryFrame.headingX, midY: LibraryFrame.headingY, width: left - 38)
+    Study.place(pinCount, x: LibraryFrame.headingX, midY: LibraryFrame.noteY, width: left - 38)
+    pinScroll.frame = NSRect(x: 0, y: top, width: left, height: max(0, h - top - footH))
     footer.frame = NSRect(x: 0, y: h - footH, width: left, height: footH)
     footerLine.frame = NSRect(x: 0, y: 0, width: left, height: 1)
     browse.frame = NSRect(x: wide ? 19 : 13, y: ((footH - 28) / 2).rounded(), width: browse.naturalWidth, height: 28)
     pinNote.isHidden = !pins.isEmpty
-    pinNote.frame = NSRect(x: pad, y: 110, width: left - pad * 2, height: 20)
+    pinNote.frame = NSRect(x: pad, y: top + 46, width: left - pad * 2, height: 20)
     let lines = (pins.count + columns - 1) / columns
     pinDoc.frame = NSRect(x: 0, y: 0, width: left, height: max(pinScroll.frame.height, 4 + CGFloat(lines) * (PinTile.height + gap) - gap + 16))
     for (i, tile) in tiles { tile.frame = tileFrame(i) }
@@ -245,8 +244,8 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     reverse.frame = NSRect(x: x - 27, y: 14.5, width: 27, height: 27)
     pasteMode.frame = NSRect(x: 19, y: 52, width: pasteMode.naturalWidth, height: 28)
     Study.place(pasteModeNote, x: pasteMode.frame.maxX + 8, midY: 66, width: right - pasteMode.frame.maxX - 8)
-    let top: CGFloat = 92
-    queueScroll.frame = NSRect(x: 0, y: top, width: side, height: max(0, h - top - footH))
+    let listTop: CGFloat = 92
+    queueScroll.frame = NSRect(x: 0, y: listTop, width: side, height: max(0, h - listTop - footH))
     let rows = CGFloat(table.numberOfRows) * 51
     next.frame = NSRect(x: inner, y: 1, width: side - inner * 2, height: 146)
     table.pageWidth = side - inner * 2
