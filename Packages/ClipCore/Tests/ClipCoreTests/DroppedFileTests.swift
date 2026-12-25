@@ -12,7 +12,7 @@ struct DroppedFileTests {
     let folder = try makeTemporaryStoreDirectory()
     let image = ExportableImage(type: T.png, fileExtension: "png", data: png)
     let name = ClipboardExporter.dragFileName(for: T.jpeg, copied: Date(timeIntervalSince1970: 1_700_000_000))
-    #expect(name.range(of: #"^Orbit \d{4}-\d{2}-\d{2}-\d{6}\.jpg$"#, options: .regularExpression) != nil)
+    #expect(name.range(of: #"^Soltro \d{4}-\d{2}-\d{2}-\d{6}\.jpg$"#, options: .regularExpression) != nil)
     let url = folder.appendingPathComponent(name)
     try ClipboardExporter.writeDropped(image, to: url)
     #expect(try Data(contentsOf: url) == png)

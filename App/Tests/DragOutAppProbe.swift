@@ -353,7 +353,7 @@ enum DragOutAppProbe {
       check(everyFile(temporary) == kept, "…and one that is under way has none")
       let out = ClipDrag.out!
       let name = out.filePromiseProvider(NSFilePromiseProvider(), fileNameForType: PasteboardTypes.png)
-      check(name.range(of: #"^Orbit \d{4}-\d{2}-\d{2}-\d{6}\.png$"#, options: .regularExpression) != nil, "the file is named Orbit, date and time")
+      check(name.range(of: #"^Soltro \d{4}-\d{2}-\d{2}-\d{6}\.png$"#, options: .regularExpression) != nil, "the file is named Soltro, date and time")
       let desk = rig.folder.appendingPathComponent("desk")
       try FileManager.default.createDirectory(at: desk, withIntermediateDirectories: true)
       let before = everyFile(temporary), watch = Watch(desk)
@@ -386,7 +386,7 @@ enum DragOutAppProbe {
       let start = ContinuousClock.now, begun = try rig.begin(id), waited = ContinuousClock.now - start
       check(!isDone.withLock { $0 }, "control: the delete is still running")
       check(!begun && waited < .milliseconds(600), "a drag begun during a long delete doesn't hold the pointer", "\(waited)")
-      check(rig.toast == "Not yet. Try again. Orbit is busy with your history.", "…and a note says why there is none")
+      check(rig.toast == "Not yet. Try again. Soltro is busy with your history.", "…and a note says why there is none")
       check(await job.value, "control: the delete goes through")
       try check(rig.begin(id), "afterwards the clip can be dragged")
       rig.end([])

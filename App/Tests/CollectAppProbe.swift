@@ -334,7 +334,7 @@ enum CollectAppProbe {
     indicator.collected = 2
     check(indicator.toolTip.hasSuffix("Collect is on, 2 clips in the queue"), "the menu-bar icon says it", indicator.toolTip)
     indicator.collected = nil
-    check(indicator.toolTip == "Orbit", "…and stops saying it", indicator.toolTip)
+    check(indicator.toolTip == "Soltro", "…and stops saying it", indicator.toolTip)
 
     // The notch's queue page.
     let notch = WorkspaceNotch(), wired = hub.onChange
