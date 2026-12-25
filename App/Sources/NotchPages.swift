@@ -1086,12 +1086,23 @@ final class NotchShelfPage: NSView, NotchPage {
     if mode?.isOn == true { paste.onFill = NotchInk.mint.mixed(0.83, with: .study(0x080809)) }
     paste.frame = NSRect(x: right - paste.naturalWidth, y: 14, width: paste.naturalWidth, height: 32)
     addSubview(paste)
+    let collect = StudyButton("", look: .notch, palette: .night) { [weak self] in
+      hub.collector.toggle()
+      if hub.collector.isOn { self?.releaseKeyboard?() }
+    }
+    collect.fontSize = 13
+    collect.padding = 14
+    collect.glyphSide = 13
+    collect.showCollect(hub.collector, queued: shown.count, ink: NotchInk.mint)
+    if hub.collector.isOn { collect.onFill = NotchInk.mint.mixed(0.83, with: .study(0x080809)) }
+    collect.frame = NSRect(x: paste.frame.minX - 8 - collect.naturalWidth, y: 14, width: collect.naturalWidth, height: 32)
+    addSubview(collect)
     guard hub.canUndoQueue else { return }
     let undo = StudyButton("Undo", look: .notch, palette: .night) { hub.undoQueueEdit() }
     undo.fontSize = 13
     undo.padding = 14
     undo.toolTip = "Undo the last change to the queue"
-    undo.frame = NSRect(x: paste.frame.minX - 8 - undo.naturalWidth, y: 14, width: undo.naturalWidth, height: 32)
+    undo.frame = NSRect(x: collect.frame.minX - 8 - undo.naturalWidth, y: 14, width: undo.naturalWidth, height: 32)
     addSubview(undo)
   }
 

@@ -1,3 +1,4 @@
+import AppKit
 import ClipCore
 
 /// "Collect": while it is on, each copy that is saved to the history also joins the end of the paste queue.
@@ -68,4 +69,19 @@ final class QueueCollector {
 
   /// The clip stands in the queue only because Collect put it there.
   func hasAdded(_ clip: String) -> Bool { newest?.clip == clip && newest?.isAdded == true }
+}
+
+extension StudyButton {
+  /// The switch itself, worded the same in the notch and the Library.
+  func showCollect(_ collector: QueueCollector, queued: Int, ink: NSColor) {
+    let on = collector.isOn
+    title = on ? "Stop collecting" : "Collect"
+    glyph = on ? .close : .plus
+    textColor = on ? ink : nil
+    isEnabled = on || collector.clipboard != nil
+    isOn = on
+    toolTip = on ? "What you copy joins the queue. Click to stop." : "Copy several things and each joins the queue by itself"
+    setAccessibilityLabel(on ? "Collect, on, \(QueueCollector.clips(queued))" : "Collect")
+    setAccessibilityHelp(toolTip)
+  }
 }
