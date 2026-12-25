@@ -172,6 +172,7 @@ final class OrbitWorkspace {
     if let edit = queueEdit {
       queueEdit = (WorkspaceRecord.joined(edit.before, clips), WorkspaceRecord.joined(edit.after, clips))
     }
+    ClipDrag.join(clips)
     update { $0.join(clips) }
   }
 

@@ -22,6 +22,10 @@ enum ClipDrag {
     return current.ids
   }
   static func end() { current = nil }
+  /// Clips that became another one during the drag are dropped as that one.
+  static func join(_ clips: [String: String]) {
+    current.map { current = ($0.token, WorkspaceRecord.joined($0.ids, clips)) }
+  }
 }
 
 extension OrbitWorkspace {
