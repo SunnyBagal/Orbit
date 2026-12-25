@@ -9,6 +9,9 @@ import AppKit
 /// policy while Orbit is frontmost made it vanish from ⌘-Tab mid-switch, and the next open then
 /// had to re-add it, at the end of the switcher's order until it was activated (round 7).
 ///
+/// With Keep in Dock on (Settings, General) all of that ends in `.regular` instead: the icon stays,
+/// as it does for any other app, and closing the last window only hands focus back.
+///
 /// The notch panels never come through here: they are non-activating and never change the policy.
 @MainActor
 final class AppPresence: NSObject {
@@ -29,13 +32,17 @@ final class AppPresence: NSObject {
                              name: NSWorkspace.didActivateApplicationNotification, object: nil)
   }
 
+  @objc private func appActivated(_ note: Notification) {
+    guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+          Self.isOrdinary(app) else { return }
+    latestApp = app
+    if !closeObservers.isEmpty { previousApp = app }
+  }
+
   /// Only an ordinary app counts: a launcher or menu-bar helper that reopened Orbit is not where
   /// Paste Next should go back to.
-  @objc private func appActivated(_ note: Notification) {
-    guard !closeObservers.isEmpty,
-          let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-          app != .current, app.activationPolicy == .regular else { return }
-    previousApp = app
+  private static func isOrdinary(_ app: NSRunningApplication) -> Bool {
+    app != .current && app.activationPolicy == .regular
   }
 
   private let apply: (NSApplication.ActivationPolicy) -> Void
@@ -47,6 +54,14 @@ final class AppPresence: NSObject {
   /// The app focus was last handed back to. Reopening right after ⌘W can find Orbit still
   /// frontmost (the hand-back is asynchronous); the next close then returns there again.
   private var lastReturnedTo: NSRunningApplication?
+  /// The last ordinary app in front. A click on the Dock icon makes Orbit active before it is asked
+  /// to open the Library, so by then the app in front is Orbit itself.
+  private var latestApp: NSRunningApplication?
+  private(set) var keepsInDock = false
+  /// What Orbit is with no window open.
+  private var restingPolicy: NSApplication.ActivationPolicy { keepsInDock ? .regular : .accessory }
+  /// From before a window opens until the last one has closed.
+  private var isInUse = false
   /// The last window has closed while Orbit was active: still regular, until it resigns active.
   private(set) var awaitingResign = false
 
@@ -55,13 +70,29 @@ final class AppPresence: NSObject {
   /// A window the user still has: on screen, or minimized to the Dock (which `isVisible` says isn't).
   static func exists(_ window: NSWindow) -> Bool { window.isVisible || window.isMiniaturized }
 
+  /// Call at launch and when the setting changes. It never activates Orbit. Turned off, the icon goes
+  /// as it does after the last close: at once, or when Orbit is no longer the active app.
+  func setKeepsInDock(_ keeps: Bool, frontmost: NSRunningApplication?) {
+    guard keeps != keepsInDock else { return }
+    keepsInDock = keeps
+    if let frontmost, Self.isOrdinary(frontmost) { latestApp = frontmost }
+    if keeps {
+      set(.regular)
+    } else if !isInUse, isActive() {
+      awaitingResign = true
+    } else if !isInUse {
+      set(.accessory)
+    }
+  }
+
   /// Call before showing an app window, so it opens frontmost with Orbit's menu bar.
   /// `frontmost` is the app the user is in now; focus goes back to it when Orbit is done.
   func willOpenWindow(frontmost: NSRunningApplication?) {
-    if closeObservers.isEmpty, policy != .regular || awaitingResign {
+    if closeObservers.isEmpty, !isInUse {
       let isOrbit = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier
-      previousApp = isOrbit || frontmost == nil ? lastReturnedTo : frontmost
+      previousApp = isOrbit || frontmost == nil ? latestApp ?? lastReturnedTo : frontmost
     }
+    isInUse = true
     // Reopened before Orbit resigned active: it never left ⌘-Tab, so there is nothing to undo.
     awaitingResign = false
     set(.regular)
@@ -96,11 +127,12 @@ final class AppPresence: NSObject {
   }
 
   /// Call on `applicationDidResignActive`: the user is in another app now. If the last window has
-  /// closed, Orbit goes back to menu-bar only; this can't take focus from anyone.
+  /// closed, Orbit goes back to menu-bar only, unless it stays in the Dock; this can't take focus
+  /// from anyone.
   func appDidResignActive() {
     guard awaitingResign, closeObservers.isEmpty else { return }
     awaitingResign = false
-    set(.accessory)
+    set(restingPolicy)
   }
 
   private func windowWillClose(_ key: ObjectIdentifier) {
@@ -114,13 +146,14 @@ final class AppPresence: NSObject {
   }
 
   private func lastWindowClosed() {
-    guard closeObservers.isEmpty, policy != .accessory, !awaitingResign else { return }
+    guard closeObservers.isEmpty, isInUse else { return }
+    isInUse = false
     let previous = previousApp
     previousApp = nil
     lastReturnedTo = previous
     guard isActive() else {
       // Not frontmost (closed from behind another app): leaving ⌘-Tab now takes nothing away.
-      set(.accessory)
+      set(restingPolicy)
       return
     }
     // Frontmost: hand focus back and stay regular until Orbit has resigned active.
