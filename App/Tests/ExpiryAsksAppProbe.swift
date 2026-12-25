@@ -38,10 +38,25 @@ enum ExpiryAsksAppProbe {
       window.setFrameOrigin(NSPoint(x: -5_000, y: -5_000))
       window.setContentSize(NSSize(width: width, height: 560))
       window.layoutIfNeeded()
+      holdSheets()
     }
     var left: Int { (try? store.page(.text, limit: 200).items.count) ?? -1 }
     var toggle: NSSwitch? { all(window.contentView!).compactMap { $0 as? NSSwitch }.first { $0.accessibilityLabel() == "Expire older unpinned items" } }
-    var sheet: NSWindow? { window.attachedSheet }
+    /// The panel that the page handed over, until the page ends it.
+    private(set) var sheet: NSPanel?
+    private var ended: (() -> Void)?
+    /// How often a sheet was opened, and ended by the page itself.
+    private(set) var opened = 0, finished = 0
+    private func holdSheets() {
+      ExpirySheet.begin = { [unowned self] _, panel, done in sheet = panel; ended = done; opened += 1 }
+      ExpirySheet.finish = { [unowned self] _, panel in
+        guard panel === sheet else { return }
+        let done = ended
+        (sheet, ended) = (nil, nil)
+        finished += 1
+        done?()
+      }
+    }
     var parts: [NSView] { sheet?.contentView.map(all) ?? [] }
     var field: NSTextField? { parts.compactMap { $0 as? NSTextField }.first { $0.isEditable } }
     func button(_ name: String) -> OrbitPillButton? { parts.compactMap { $0 as? OrbitPillButton }.first { $0.accessibilityLabel() == name } }
@@ -129,6 +144,7 @@ enum ExpiryAsksAppProbe {
     check(rig.store.settings.ageLimit == 30 * 86_400, "the store has the limit")
     let again = AppSettings(defaults: rig.defaults)
     check(again.values.expireAfterDays == 30, "a restart keeps the number")
+    check(rig.opened == 4 && rig.finished == 4, "Escape, Cancel, Return and Turn On each ended their sheet", "\(rig.opened) opened, \(rig.finished) ended")
     rig.end()
 
     rig = try Rig(clips: 40)
@@ -136,7 +152,7 @@ enum ExpiryAsksAppProbe {
     let asked = rig.sheet
     check(asked?.preventsApplicationTerminationWhenModal == false, "the sheet doesn’t hold up Quit")
     rig.window.close(); await pause(0.6)
-    check(rig.settings.values.expireAfterDays == nil && asked?.isVisible == false, "closing Settings leaves it off")
+    check(rig.settings.values.expireAfterDays == nil && rig.sheet == nil && rig.finished == 1, "closing Settings ends the sheet and leaves it off")
     check(AppSettings(defaults: rig.defaults).values.expireAfterDays == nil && rig.store.settings.ageLimit == nil, "…also after a restart")
 
     // The store changes while the sheet is open: 9 clips would go, and then one of them is pinned.
