@@ -2378,7 +2378,7 @@ final class LibraryViewModel {
         } else if order != .recent {
           // The list's own order, so the same first 5,000 qualify and the file reads as the list does.
           let entries = try ClipOrder.index(filter, in: store)
-          total = entries.count { $0.form != .image }
+          total = entries.filter { $0.form != .image }.count
           for entry in entries.ordered(by: order, names: names) {
             if textItems.count == 5_000 { break }
             guard let item = try? store.summary(entry.id), item.panel == .text else { continue }
