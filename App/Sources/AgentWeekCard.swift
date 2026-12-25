@@ -525,7 +525,7 @@ final class AgentHourTip: NSView {
     guard let value else {
       NotchInk.text("Not counted yet", 12, 550, .white, x: 15, mid: 46, width: w - 30)
       NotchInk.text("This hour hasn’t come by", 10.5, 450, quiet, x: 15, mid: 65, width: w - 30)
-      NotchInk.text("since Orbit began to count.", 10.5, 450, quiet, x: 15, mid: 79, width: w - 30)
+      NotchInk.text("since Soltro began to count.", 10.5, 450, quiet, x: 15, mid: 79, width: w - 30)
       return
     }
     let ink = AgentHeat.ink(week.heat(value)), wide = NotchInk.text(AgentWeek.amount(value), 18, 600, .white, x: 15, mid: 45, width: 90, tabular: true)
