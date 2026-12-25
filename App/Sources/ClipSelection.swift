@@ -193,8 +193,9 @@ enum ClipBundle {
 
   /// Copies beside the destination first and replaces it only once the copy is whole, so a failure
   /// leaves the file that was there. Never replaces the source with itself.
-  static func copyFile(_ source: URL, to destination: URL) throws {
-    let files = FileManager.default, exists = files.fileExists(atPath: destination.path)
+  /// `replaces` false: a file that is there by then makes it fail.
+  static func copyFile(_ source: URL, to destination: URL, replaces: Bool = true) throws {
+    let files = FileManager.default, exists = replaces && files.fileExists(atPath: destination.path)
     if exists, isSameFile(source, destination) { throw Failure.sameFile }
     let partial = destination.deletingLastPathComponent().appendingPathComponent("." + UUID().uuidString + ".orbit-partial")
     do {
@@ -205,6 +206,23 @@ enum ClipBundle {
       try? files.removeItem(at: partial)
       throw error
     }
+  }
+
+  /// Copies files under names of their own. If one can't be copied, the copies made before it go again:
+  /// the person is told that nothing was saved. Answers the last copy.
+  static func copyFiles(_ sources: [URL], into folder: URL) throws -> URL {
+    var made: [URL] = []
+    do {
+      for file in sources {
+        let url = freshURL(in: folder, stem: file.deletingPathExtension().lastPathComponent, ext: file.pathExtension)
+        try copyFile(file, to: url, replaces: false)
+        made.append(url)
+      }
+    } catch {
+      made.forEach { try? FileManager.default.removeItem(at: $0) }
+      throw error
+    }
+    return made.last ?? folder
   }
 
   /// A private file next to nothing else, then moved into place, so a failed export leaves no
@@ -263,13 +281,7 @@ enum ClipBundle {
       guard let image = try store.exportableImage(for: first.id) else { throw Failure.noImage }
       return try ClipboardExporter.exportImage(image, into: folder, itemDate: first.lastCopiedAt)
     case .text: return try ClipboardExporter.exportSecureText(joinedText(items, from: store), into: texts, prefix: items.count == 1 ? "Orbit-Clip" : "Orbit-Selection")
-    case .file:
-      var last = folder
-      for file in try files(of: first.id, in: store) {
-        last = freshURL(in: folder, stem: file.deletingPathExtension().lastPathComponent, ext: file.pathExtension)
-        try copyFile(file, to: last)
-      }
-      return last
+    case .file: return try copyFiles(files(of: first.id, in: store), into: folder)
     case .archive:
       let url = freshURL(in: folder, stem: "Orbit-Selection", ext: "zip")
       try writeArchive(items, from: store, to: url, replacing: false)
@@ -556,14 +568,12 @@ extension LibraryViewModel {
     let chosen = target
     let saved = await Task.detached(priority: .userInitiated) { () -> URL? in
       do {
-        if chosen == nil { try ClipboardExporter.prepareSecureTextDirectory(folder) }
-        var last: URL?
-        for file in files {
-          let url = chosen ?? ClipBundle.freshURL(in: folder, stem: file.deletingPathExtension().lastPathComponent, ext: file.pathExtension)
-          try ClipBundle.copyFile(file, to: url) // the save panel already asked about replacing
-          last = url
+        guard let chosen else {
+          try ClipboardExporter.prepareSecureTextDirectory(folder)
+          return try ClipBundle.copyFiles(files, into: folder)
         }
-        return last
+        try ClipBundle.copyFile(files[0], to: chosen) // the save panel already asked about replacing
+        return chosen
       } catch { return nil }
     }.value
     showBanner(saved == nil ? "Couldn’t copy the file. Try another folder." : "Saved a copy", revealURL: saved, isError: saved == nil)
