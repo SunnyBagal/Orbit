@@ -43,6 +43,8 @@ enum FocusStaysAppProbe {
     }
     await part("Settings without a history") { try await settingsAlone() }
     await part("the Library and Settings") { try await twoWindows() }
+    LibraryWindow.benchOffscreen = true
+    await part("Quick Look") { try await quickLook() }
   }
 
   // MARK: Stand-ins
@@ -160,5 +162,65 @@ enum FocusStaysAppProbe {
       await pause(100)
       check(person.policies == [.regular, .accessory], "2 and the icon goes with the last window", "\(person.policies.map(\.rawValue))")
     }
+  }
+
+  // MARK: Quick Look
+
+  static func store(_ name: String, _ clips: [(String, Provider)]) throws -> (ClipStore, [ItemID]) {
+    let store = try ClipStore(directory: makeTemporaryStoreDirectory("focus-stays-" + name))
+    let ids = try clips.enumerated().map { n, clip in
+      guard case .stored(let id) = try store.ingest(RecordingSnapshot(changeCount: n + 1, [clip]),
+        context: CaptureContext(frontmostAppBundleID: "com.example.synthetic", now: Date(timeIntervalSince1970: 1_800_000_000 + Double(n)))) else { throw Failure(what: "seed") }
+      return id
+    }
+    return (store, ids)
+  }
+  static func key(_ code: UInt16, _ flags: NSEvent.ModifierFlags = [], _ text: String = "", in window: NSWindow) -> NSEvent {
+    NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                     context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!
+  }
+  static func name(_ r: NSResponder?) -> String { (r as? NSView)?.accessibilityLabel() ?? r.map { "\(type(of: $0))" } ?? "nothing" }
+
+  static func quickLook() async throws {
+    let suite = "focus-stays-look-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let (store, _) = try store("look", (1...4).map { (PasteboardTypes.plainText, .text("synthetic note \($0)")) }
+      + [(PasteboardTypes.png, .bytes(Synthetic.image(width: 900, height: 600, format: .png, seed: 1)))])
+    let library = LibraryWindow()
+    library.show(store: store, settings: AppSettings(defaults: defaults), section: .library, onCopy: { _, _, done in done(.init(result: .copiedOnly)) }, onStoreMutated: {})
+    defer { library.close() }
+    guard let window = library.activeWindow, let model = library.activeModel, let page = library.probeController else { throw Failure(what: "no Library") }
+    try await until("the list") { model.items.count == 5 }
+    guard let picture = model.items.first(where: { $0.panel == .images }), let note = model.items.first(where: { $0.panel != .images }) else { throw Failure(what: "no clips") }
+    model.delete(note)
+    try await until("the delete") { model.items.count == 4 }
+    check(model.canUndoDelete, "control: the delete can be undone")
+    page.showQuickLook(picture)
+    guard page.probeQuickLookOpen, let look = window.firstResponder as? QuickLookOverlay,
+          let zoom = all(look).first(where: { $0 is ZoomableImageView }), let inner = all(zoom).first(where: { $0 is NSScrollView }) as? NSScrollView else { throw Failure(what: "no Quick Look") }
+    try await until("the picture") { zoom.acceptsFirstResponder }
+    await pause(100)
+
+    for (code, letter) in [(UInt16(3), "f"), (43, ","), (6, "z")] {
+      let used = window.performKeyEquivalent(with: key(code, .command, letter, in: window))
+      check(used && window.firstResponder === look && model.activeSection == .library && model.canUndoDelete && page.probeQuickLookOpen,
+            "3 ⌘\(letter) does nothing while Quick Look is open", "\(used) \(name(window.firstResponder)) \(model.activeSection) \(model.canUndoDelete)")
+      model.selectSection(.library)
+      window.makeFirstResponder(look)
+    }
+    let fit = inner.magnification
+    _ = window.performKeyEquivalent(with: key(24, .command, "=", in: window))
+    check(inner.magnification > fit * 1.1, "3 ⌘+ still zooms", "\(fit) \(inner.magnification)")
+    check(!window.performKeyEquivalent(with: key(13, .command, "w", in: window)) && !window.performKeyEquivalent(with: key(12, .command, "q", in: window)),
+          "3 ⌘W and ⌘Q still reach the menu")
+
+    window.firstResponder?.keyDown(with: key(53, [], "\u{1b}", in: window))
+    guard !page.probeQuickLookOpen else { throw Failure(what: "Escape didn't close Quick Look") }
+    if model.canUndoDelete { _ = window.performKeyEquivalent(with: key(6, .command, "z", in: window)) }
+    try await until("the undo") { model.items.count == 5 }
+    _ = window.performKeyEquivalent(with: key(3, .command, "f", in: window))
+    check(window.firstResponder is NSTextView, "control: closed, ⌘Z has undone the delete and ⌘F is in the search again", name(window.firstResponder))
+    _ = window.performKeyEquivalent(with: key(43, .command, ",", in: window))
+    check(model.activeSection == .settings, "control: and ⌘, opens Settings", "\(model.activeSection)")
   }
 }
