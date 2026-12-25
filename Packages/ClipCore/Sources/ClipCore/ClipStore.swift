@@ -2,10 +2,11 @@ import Foundation
 import GRDB
 
 extension Settings {
-  /// The app rule for one source; nil means the app is unknown.
+  /// The app rule for one source; nil means the app is unknown. An identifier means the same app
+  /// whatever its case, and the list can be typed by hand.
   public func permitsCapture(from app: String?) -> Bool {
     guard let app else { return !ignoreAllAppsExceptListed }
-    let listed = ignoredApps.contains(app)
+    let listed = ignoredApps.contains { $0.caseInsensitiveCompare(app) == .orderedSame }
     return ignoreAllAppsExceptListed ? listed : !listed
   }
 }
