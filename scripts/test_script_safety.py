@@ -65,6 +65,7 @@ class ScriptSafetyTests(unittest.TestCase):
             FocusStays SecondReader SmallFaults StayInDock
             WorkspaceRecord ZoomableImage ZoomableImageResolution
             AgentBannerRest AgentDustMemory AgentOpenOrder AgentPageRest AgentSilkRest AgentUnlock AgentUnlockCost ClaudeCare ClaudeConnect ClaudeCost ClaudeFacts ClaudeRequests ClaudeVersions CodexHalf CodexLive CodexReading HerdrReply AgentWeekCharts AgentLogos LibraryAgentsReturn
+            CopyChanged
         """.split()
         expected = sorted(name + "AppProbe" for name in reviewed)
         files = (HERE.parent / "App/Tests").glob("*AppProbe.swift")
