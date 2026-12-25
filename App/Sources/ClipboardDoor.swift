@@ -62,13 +62,15 @@ enum ClipboardDoor {
 
   /// Empties the clipboard and lets `fill` write. Answers the change count of that write, or `nil` if it
   /// failed or something else was copied after the look or during the write: that stays, and isn't
-  /// marked as Orbit's. `isNew`: the clip isn't in the history, so capture takes it like any other copy.
+  /// marked as Orbit's. `isNew`: the clip isn't in the history, so capture takes it like any other copy,
+  /// but it doesn't use up Ignore Next Copy.
   static func write(_ pass: Pass, isNew: Bool = false, _ fill: (NSPasteboard) -> Bool) -> Int? {
     let board = pass.board
     guard board.changeCount == pass.changeCount else { return nil }
     let own = board.clearContents()
     guard fill(board), board.changeCount == own else { return nil }
-    if !isNew { watches[board.name]?.capture?.wrote(own) }
+    let capture = watches[board.name]?.capture
+    if isNew { capture?.wroteNew(own) } else { capture?.wrote(own) }
     return own
   }
 }

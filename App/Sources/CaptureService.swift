@@ -239,6 +239,8 @@ final class CaptureService {
   private var newestApps: [String?] = []
   /// Orbit's own last write. Nothing on the clipboard is lost by writing over it.
   private var ownChangeCount: Int?
+  /// The last text Orbit wrote that was new to the history.
+  private var newTextCount: Int?
   /// Copies taken since nothing was in flight, without those that aren't to be saved.
   private var unsaved: Set<Int> = []
   /// How many copies couldn't be saved.
@@ -389,6 +391,9 @@ final class CaptureService {
     handled.add(changeCount)
   }
 
+  /// Orbit wrote a text that isn't in the history yet: the poll takes it, whatever Ignore Next Copy says.
+  func wroteNew(_ changeCount: Int) { newTextCount = changeCount }
+
   /// The history was cleared: a copy from before that isn't taken at the next launch, saved or not.
   func passOver() { handled.add(lastChangeCount) }
 
@@ -420,7 +425,7 @@ final class CaptureService {
     let count = lastChangeCount
     let change: @Sendable () -> Void = { [store, refused, handled] in
       edit()
-      let settings = store.settings
+      let settings = refused.newest?.polled.applying(store.settings) ?? store.settings
       // Nothing is saved from here on, so a copy that the store still refuses stays out for good.
       if settings.paused || settings.ignoreNextCopy, refused.settle(count) { handled.add(count) }
     }
@@ -634,7 +639,7 @@ final class CaptureService {
     if isFirst { unsaved = [] }
     if count != ownChangeCount { unsaved.insert(count) }
     sealQueue.async { [weak self] in
-      let settings = store.settings
+      let settings = polled.applying(store.settings)
       sealed.set(SealedPasteboardSnapshot.take(
         board, polledChangeCount: count, settings: settings,
         frontmostApp: polled.context.frontmostAppBundleID, budget: budget, onSkip: {
@@ -671,7 +676,7 @@ final class CaptureService {
   private func lookAgain() {
     guard scheduler.isStarted, let copy = read.newest, copy.polled.changeCount == lastChangeCount else { return }
     let isLast = ContinuousClock.now - copy.read > .milliseconds(100)
-    let types = LivePasteboardSnapshot(pasteboard).allTypes, settings = store.settings
+    let types = LivePasteboardSnapshot(pasteboard).allTypes, settings = copy.polled.applying(store.settings)
     // Without a clip its types may have been there and their data not.
     let isMore = types != copy.types || (copy.clip == nil && isLast && !types.isEmpty)
     guard isMore || isLast else { return }
@@ -703,7 +708,7 @@ final class CaptureService {
   /// that can keep a copy out is asked again. Answers whether it is being tried.
   private func tryAgain(atOnce: Bool = false) -> Bool {
     guard scheduler.isStarted, gate.capturesInFlight == 0, let copy = refused.newest else { return false }
-    let count = copy.polled.changeCount, settings = store.settings
+    let count = copy.polled.changeCount, settings = copy.polled.applying(store.settings)
     guard count == lastChangeCount else { refused.end(); return false }
     guard !settings.paused, !settings.ignoreNextCopy else {
       if refused.settle(count) { handled.add(count) }
@@ -743,18 +748,18 @@ final class CaptureService {
     front = now
     newestApps = apps
     let app = apps.first { !settings.permitsCapture(from: $0) } ?? apps[0]
-    // Not to be saved: the next launch couldn't tell, so it is settled now.
-    if settings.paused || settings.ignoreNextCopy || !settings.permitsCapture(from: app) {
-      handled.add(count)
-    } else {
-      handled.willSave(count, from: app)
-    }
     // The app is only true for this changeCount. Text is read at the poll (on `sealQueue`);
     // an image, or a copy too large to hold, is read later on the queue. If the pasteboard changed
     // by then, ClipStore drops it and the next poll captures the newer copy with its own frontmost app.
     let polled = PolledCapture(
       changeCount: count,
-      context: CaptureContext(frontmostAppBundleID: app, now: Date()))
+      context: CaptureContext(frontmostAppBundleID: app, now: Date()), isOrbitText: count == newTextCount)
+    // Not to be saved: the next launch couldn't tell, so it is settled now.
+    if settings.paused || polled.applying(settings).ignoreNextCopy || !settings.permitsCapture(from: app) {
+      handled.add(count)
+    } else {
+      handled.willSave(count, from: app)
+    }
     submit(polled)
   }
 }
