@@ -41,6 +41,8 @@ final class StatusIndicator: NSObject {
 
   /// How many clips ⌘V still pastes from the queue: a number beside the icon, and a line that stops it.
   var queueLeft = 0 { didSet { if queueLeft != oldValue { update() } } }
+  /// How many clips the queue holds while Collect fills it, nil while that is off. Never beside `queueLeft`.
+  var collected: Int? { didSet { if collected != oldValue { update() } } }
   var stopQueue: (() -> Void)?
   private let queueItem = NSMenuItem(title: "", action: #selector(stopPasting), keyEquivalent: "")
 
@@ -99,10 +101,12 @@ final class StatusIndicator: NSObject {
     image = symbol.flatMap { BrandIcons.menuBar(symbol: $0, accessibilityDescription: label) }
       ?? BrandIcons.menuBar(accessibilityDescription: label)
       ?? NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: label)
-    toolTip = queueLeft == 0 ? tip : tip + " — ⌘V pastes the queue, \(queueLeft) left"
+    toolTip = collected.map { tip + " — Collect is on, \(QueueCollector.clips($0)) in the queue" }
+      ?? (queueLeft == 0 ? tip : tip + " — ⌘V pastes the queue, \(queueLeft) left")
+    let count = collected.map { " +\($0)" } ?? (queueLeft == 0 ? "" : " \(queueLeft)")
     statusItem?.button?.image = image
-    statusItem?.button?.imagePosition = queueLeft == 0 ? .imageOnly : .imageLeading
-    statusItem?.button?.title = queueLeft == 0 ? "" : " \(queueLeft)"
+    statusItem?.button?.imagePosition = count.isEmpty ? .imageOnly : .imageLeading
+    statusItem?.button?.title = count
     queueItem.title = "Stop Pasting Queue with ⌘V (\(queueLeft) Left)"
     queueItem.isHidden = queueLeft == 0
     statusItem?.button?.toolTip = toolTip
