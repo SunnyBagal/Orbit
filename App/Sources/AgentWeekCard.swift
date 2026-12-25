@@ -409,12 +409,13 @@ final class AgentWeekCard: NSView {
 
   private func axes(_ focus: AgentWeek.Slot?, known: Bool, faint: NSColor) {
     let mark = focus ?? (known ? week.best : nil)
+    let letters = min(8.5, (ring * 0.72 * 2).rounded() / 2) // half points, because each font is kept
     func ink(_ on: Bool) -> NSColor { on ? .white : faint }
     for day in 0..<7 {
       switch shape {
       case .grid: mono(week.short(day), 9.5, .regular, ink(mark?.day == day), x: 16, mid: plot.minY + (CGFloat(day) + 0.5) * cell.height)
       case .ridge: mono(week.short(day), 9.5, .regular, ink(mark?.day == day), x: 16, mid: ground(day) - 4)
-      case .wheel: mono(week.letter(day), min(8.5, ring * 0.72), .regular, ink(mark?.day == day), x: hub.x, mid: hub.y - inner - (CGFloat(day) + 0.5) * ring, align: .center)
+      case .wheel: mono(week.letter(day), letters, .regular, ink(mark?.day == day), x: hub.x, mid: hub.y - inner - (CGFloat(day) + 0.5) * ring, align: .center)
       }
     }
     let every = shape == .wheel ? 6 : 3
