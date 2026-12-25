@@ -23,6 +23,8 @@ final class SearchBar: NSView, NSTextFieldDelegate {
   private(set) var keyboard = false
   private var hasPages = false
   var onAction: ((Action) -> Void)?
+  /// Asked first: a key that moves the open preview goes no further.
+  var onPreviewKey: ((NSEvent) -> Bool)?
   var onQuery: ((String) -> Void)?
   /// A click on the bar while the panels are in hover mode.
   var onPromote: (() -> Void)?
@@ -149,6 +151,7 @@ final class SearchBar: NSView, NSTextFieldDelegate {
   func handleKeyDown(_ event: NSEvent) -> Bool {
     guard keyboard else { return false }
     let composing = (field.currentEditor() as? NSTextView)?.hasMarkedText() == true
+    if !composing, onPreviewKey?(event) == true { return true }
     guard let action = Self.action(for: event, query: query, composing: composing) else {
       // Typing while something else in the panel holds focus still goes to search.
       if let window, field.currentEditor() == nil, window.firstResponder !== self {
