@@ -287,6 +287,18 @@ final class AppSettings {
     }.value
   }
 
+  /// What the limits would remove once they are used. Nil if that can't be counted within half a second.
+  func effectOfLimits() async -> ClipStore.LimitsEffect? {
+    guard let store else { return nil }
+    var used = stored
+    used.limitsOnHold = false
+    let limits = used.storeSettings, (answers, answer) = AsyncStream.makeStream(of: ClipStore.LimitsEffect?.self)
+    Task.detached(priority: .userInitiated) { answer.yield(try? store.effect(of: limits)) }
+    Task.detached { try? await Task.sleep(for: .milliseconds(500)); answer.yield(nil) }
+    for await first in answers { return first }
+    return nil
+  }
+
   func hoverEnabled(hasNotch: Bool) -> Bool {
     hasNotch ? hoverOnNotchedDisplay : hoverOnUnnotchedDisplay
   }
