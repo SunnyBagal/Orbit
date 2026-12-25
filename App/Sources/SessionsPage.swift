@@ -354,7 +354,7 @@ final class SessionsPage: NSView {
         list.addSubview(row)
         rows.append(row)
       }
-    } else {
+    } else if !showsBoard { // under the charts no list stands, so none can keep words that are hidden or gone by now
       let id = current?.id, groups = agents ? all.map(hub.group) : []
       for (i, session) in all.enumerated() {
         if agents, i == 0 || groups[i] != groups[i - 1] {
@@ -468,7 +468,7 @@ final class SessionsPage: NSView {
   private func buildPane() {
     paneButtons.forEach { $0.removeFromSuperview() }
     paneButtons = []
-    guard let session = current else { detail.clear(); return }
+    guard !showsBoard, let session = current else { detail.clear(); return }
     detail.show(session, agent: agents, palette: palette)
     let id = session.id, hub = self.hub
     func add(_ title: String, _ look: StudyButton.Look = .pill, _ run: @escaping () -> Void) {
