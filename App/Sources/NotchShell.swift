@@ -89,7 +89,7 @@ enum NotchMotion {
     CATransaction.setDisableActions(true)
     layer.setValue(path, forKey: key)
     CATransaction.commit()
-    layer.add(move, forKey: "notch-path")
+    layer.addLeaving(move, forKey: "notch-path")
   }
 }
 
