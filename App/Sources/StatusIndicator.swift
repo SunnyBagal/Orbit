@@ -49,6 +49,11 @@ final class StatusIndicator: NSObject {
   var showLimits: (() -> Void)?
   private let limitsItem = NSMenuItem(title: "Saved settings couldn’t be read. Check your limits and app list.", action: #selector(openLimits), keyEquivalent: "")
 
+  /// "Only these apps" is on without an app. The menu says so, and the line opens where to change it.
+  var savesNothing = false { didSet { nothingSavedItem.isHidden = !savesNothing } }
+  var showAllowedApps: (() -> Void)?
+  private let nothingSavedItem = NSMenuItem(title: "Saving nothing: no app is allowed", action: #selector(openAllowedApps), keyEquivalent: "")
+
   private(set) var image: NSImage?
   private(set) var toolTip = "Orbit"
   private weak var statusItem: NSStatusItem?
@@ -66,13 +71,15 @@ final class StatusIndicator: NSObject {
     queueItem.target = self
     limitsItem.target = self
     limitsItem.isHidden = true
+    nothingSavedItem.target = self
+    nothingSavedItem.isHidden = true
     NotificationCenter.default.addObserver(self, selector: #selector(update), name: LogoColour.didChange, object: nil)
     update()
   }
 
   /// Puts the problem lines first in `menu`. They stay hidden until there is a problem.
   func insertMenuItems(into menu: NSMenu) {
-    for (index, item) in [problemLine, tryAgainItem, separator, limitsItem, queueItem].enumerated() { menu.insertItem(item, at: index) }
+    for (index, item) in [problemLine, tryAgainItem, separator, limitsItem, nothingSavedItem, queueItem].enumerated() { menu.insertItem(item, at: index) }
   }
 
   @objc private func update() {
@@ -109,6 +116,7 @@ final class StatusIndicator: NSObject {
   @objc private func tryAgain() { onTryAgain() }
   @objc private func stopPasting() { stopQueue?() }
   @objc private func openLimits() { showLimits?() }
+  @objc private func openAllowedApps() { showAllowedApps?() }
 }
 
 /// Explains why history isn't open, when the user asks for it.
