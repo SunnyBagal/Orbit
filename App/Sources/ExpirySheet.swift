@@ -85,6 +85,7 @@ final class ExpirySheet: NSObject, NSTextFieldDelegate {
     field.alignment = .right
     field.delegate = self
     field.setAccessibilityLabel(Self.fieldLabel)
+    field.cell?.setAccessibilityLabel(Self.fieldLabel) // the cell is what VoiceOver meets
     box.addSubview(field)
     cancel.onPress = { [weak self] in self?.end(nil) }
     turnOn.onPress = { [weak self] in self?.confirm() }
