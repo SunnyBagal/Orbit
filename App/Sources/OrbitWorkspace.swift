@@ -95,6 +95,7 @@ final class OrbitWorkspace {
   var openCalendar: ((Date) -> Void)?
   /// "Paste with ⌘V". Set by the app; nil until history is open.
   var pasteMode: PasteQueueMode?
+  private(set) lazy var collector = QueueCollector(self)
   var copyNext: (() -> Void)?
   var pasteNext: (() -> Void)?
   /// Pastes this clip of the queue, whatever its place.
@@ -181,6 +182,7 @@ final class OrbitWorkspace {
       queueEdit = (WorkspaceRecord.joined(edit.before, clips), WorkspaceRecord.joined(edit.after, clips))
     }
     ClipDrag.join(clips)
+    collector.join(clips)
     update { $0.join(clips) }
   }
 
@@ -222,7 +224,8 @@ final class OrbitWorkspace {
     update { $0.queue = queueEdit.before.filter { !left.contains($0) } + added }
   }
 
-  /// An app took this clip. It is used, so taking back a Clear made meanwhile leaves it out too.
+  /// An app took this clip, or the copy that Collect queued is secret. Taking back a Clear made meanwhile
+  /// leaves it out too.
   func pasted(_ id: String) {
     queueEdit?.before.removeAll { $0 == id }
     update { $0.queue.removeAll { $0 == id } }

@@ -140,6 +140,7 @@ final class PasteQueueMode {
     isPasted = false
     lastKey = 0
     prepare()
+    hub.collector.turnOff()
     hub.openedSection(.tool(.queue)) // hovering the notch shows the queue, with its switch
     hub.pasteModeChanged()
   }
