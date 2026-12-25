@@ -218,7 +218,7 @@ final class CaptureService {
   var skipsUnseenAtStart = false
   private let read = ReadCopy()
   private let refused = RefusedCopy()
-  /// The tries to delete a secret clip that the store refused to delete.
+  /// The tries to delete the clips that the store refused to delete.
   private var removal = (isRunning: false, tries: 0, next: ContinuousClock.now)
   /// The copy whose refusal has already held up a write by Orbit.
   private var heldUp: Int?
@@ -680,7 +680,7 @@ final class CaptureService {
     if again { submit(copy.polled) }
   }
 
-  /// Tries again to delete the secret clips that the store refused to delete. One try at a time, so that
+  /// Tries again to delete the clips that the store refused to delete. One try at a time, so that
   /// no copy waits behind many. `atOnce`: a write has just worked, or a clip is new among them.
   private func finishRemovals(atOnce: Bool = false) {
     guard store.hasUnfinishedRemovals else { return }
