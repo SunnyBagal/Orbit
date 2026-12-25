@@ -103,9 +103,12 @@ final class HoverInteraction {
       } else if let railRegion, origin.y < railRegion.minY,
                 point.y >= origin.y - 10, point.y < railRegion.minY,
                 point.x >= min(origin.x, railRegion.minX) - 10, point.x <= max(origin.x, railRegion.maxX) + 10 {
+        // Time to reach the rail, not to rest on the way.
         cancelTimer()
+        scheduleLeave(after: leaveDelay * 5)
         return
       } else {
+        cancelTimer()
         endTransition()
       }
     }
