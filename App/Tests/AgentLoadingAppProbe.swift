@@ -522,6 +522,19 @@ enum AgentLoadingAppProbe {
       try save(ground, "settings-\(Int(width))")
       card.removeFromSuperview()
     }
+    // In the Settings window the card lies in a scroll view: only the samples in view move, and others when they come.
+    let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 480, height: 200)), long = AgentLookSettings(hub: hub, width: 480)
+    scroll.documentView = long
+    panel.contentView?.addSubview(scroll)
+    panel.contentView?.layoutSubtreeIfNeeded()
+    let samples = descendants(long).compactMap { $0 as? AgentMotionView }
+    func right() -> Bool { samples.allSatisfy { $0.isMoving == !$0.visibleRect.isEmpty } }
+    check(samples.count == 16 && wait(right) && samples.contains(where: \.isMoving) && samples.contains { !$0.isMoving }, "settings: only the samples in view move", samples.count(where: \.isMoving))
+    let first = Set(samples.filter(\.isMoving).map(ObjectIdentifier.init))
+    long.scroll(NSPoint(x: 0, y: long.bounds.maxY - 200))
+    scroll.reflectScrolledClipView(scroll.contentView)
+    check(wait(right) && samples.contains(where: \.isMoving) && first != Set(samples.filter(\.isMoving).map(ObjectIdentifier.init)), "settings: after scrolling, the others do", samples.count(where: \.isMoving))
+    scroll.removeFromSuperview()
     // An older Orbit left its name behind.
     for old in ["Dots", "Wave", "Lanes"] {
       hub.defaults?.set(old, forKey: "OrbitAgentEffect")
