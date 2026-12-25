@@ -5880,15 +5880,15 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     settingsVC.restore(entry, in: window)
   }
 
-  private var pagesBuiltAt = 0
+  private var collectionsAt = 0, pinsAt = 0, shownPage: WorkspaceTool?
 
   private func syncSectionVisibility() {
     let page = model.tool, history = model.activeSection == .library
-    if pagesBuiltAt != model.removals {
-      pagesBuiltAt = model.removals
-      madeCollections?.forget()
-      madePinsQueue?.forget()
-    }
+    // Only a page that was left: the one on screen, or behind an open shelf, keeps its folders, search
+    // and place, and hears of a removed clip by itself.
+    if shownPage != .shelves, collectionsAt != model.removals { collectionsAt = model.removals; madeCollections?.forget() }
+    if shownPage != .queue, pinsAt != model.removals { pinsAt = model.removals; madePinsQueue?.forget() }
+    shownPage = page
     browsingShelves = page == .shelves
     if page == .calendar { calendarPage.isHidden = false } else { madeCalendar?.isHidden = true }
     if page == .activity || page == .agents { sessions.show(agents: page == .agents) } else { madeSessions?.stop() }
