@@ -258,6 +258,7 @@ enum LibrarySectionsAppProbe {
     }
 
     try await keptPages(model)
+    try await goneInShelf(model)
     try await appearance(defaults)
     try await frosted(defaults)
     try await cleared(model)
@@ -530,6 +531,75 @@ enum LibrarySectionsAppProbe {
     page.reload(group: page.group)
     try await wait("the clip back on its shelf") { !page.isLoading }
     check("choice", page.rows.contains { $0.entry.print.id == undone }, "a clip whose delete was undone stays away from its shelf")
+  }
+
+  /// A clip that goes while its shelf is open is off its folder and out of Items in the first frame
+  /// after Back, and Undo puts it back at its place.
+  static func goneInShelf(_ model: LibraryViewModel) async throws {
+    let hub = OrbitWorkspace.shared, page = library.probeController!.probeCollections
+    func order() -> [String] { page.rows.map(\.entry.print.id.rawValue) }
+    try press("Collections")
+    try await wait("every shelf") { !page.isLoading && !page.rows.isEmpty }
+    try await rest(200)
+    let all = order()
+    guard let shelf = hub.data.shelves.first(where: { $0.ids.count == 3 && $0.ids.allSatisfy(all.contains) }) else {
+      return check("choice", false, "no whole shelf to delete from")
+    }
+    let clip = shelf.ids[1], next = shelf.ids[2]
+    func folder(_ clips: String) -> Bool { page.cards.contains { $0.accessibilityLabel() == "Open \(shelf.name), \(shelf.group), \(clips)" } }
+    func open() async throws {
+      page.onOpen?(shelf.id, nil)
+      try await wait("the open shelf") { page.isHidden && !model.isLoadingPage && model.items.contains { $0.id.rawValue == next } }
+    }
+    func back() throws {
+      guard let button = views(content).first(where: { !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel() == "Back to shelves" }) else {
+        throw Failure(description: "No Back button")
+      }
+      _ = button.accessibilityPerformPress()
+      draw()
+    }
+    func delete() throws {
+      guard let item = model.items.first(where: { $0.id.rawValue == clip }) else { throw Failure(description: "The clip is not in its shelf") }
+      model.delete(item)
+    }
+    func away(_ when: String) async throws {
+      check("choice", !order().contains(clip) && folder("2 text clips"), "\(when): the deleted clip shows again in the first frame")
+      try await rest(300)
+      check("choice", order() == all.filter { $0 != clip } && folder("2 text clips"), "\(when): not exactly the other clips a moment later")
+    }
+    func returned(_ when: String) async throws {
+      for _ in 0..<50 where order() != all { try await rest(20) }
+      check("choice", order() == all && folder("3 text clips"), "\(when): the clip is not back at its place")
+    }
+    check("choice", folder("3 text clips"), "control: the folder doesn't say 3 text clips")
+
+    try await open()
+    try delete()
+    try back()
+    try await away("Deleted in its shelf, Back")
+    check("choice", model.undoPendingDelete(), "control: nothing to undo on the folders")
+    try await returned("Undo on the folders")
+
+    try await open()
+    try delete()
+    try press("Clipboard")
+    draw()
+    try press("Collections")
+    draw()
+    check("choice", !order().contains(clip), "Deleted in its shelf, by way of Clipboard: the clip shows again")
+    try await wait("the shelves by way of Clipboard") { !page.isLoading }
+    try await away("Deleted in its shelf, by way of Clipboard")
+    try press("Clipboard")
+    check("choice", model.undoPendingDelete(), "control: nothing to undo in Clipboard")
+    try press("Collections")
+    try await returned("Undo in Clipboard")
+
+    // A limit takes the clip, and the app only asks for a refresh.
+    try await open()
+    try store(model).delete(ItemID(clip))
+    library.refreshIfOpen()
+    try back()
+    try await away("Lost to the limit while its shelf was open, Back")
   }
 
   /// The other glass design has the same heading place, Settings' plate included.
