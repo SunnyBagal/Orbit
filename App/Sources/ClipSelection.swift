@@ -125,10 +125,9 @@ struct ZipWriter {
   mutating func add(_ name: String, _ data: Data) throws {
     guard data.count < 0xFFFF_FFFF, offset + data.count < 0xFFFF_0000, count < 0xFFFE else { throw Failure.tooLarge }
     let safe = name.split(whereSeparator: { "/\\:".contains($0) || $0.isNewline }).last.map(String.init) ?? "Clip"
-    let stem = (safe as NSString).deletingPathExtension, ext = (safe as NSString).pathExtension
     var unique = safe, n = 2
     while !names.insert(unique.lowercased()).inserted {
-      unique = stem + " \(n)" + (ext.isEmpty ? "" : "." + ext)
+      unique = ClipBundle.numbered(safe, n)
       n += 1
     }
     let path = Data(unique.utf8)
@@ -216,7 +215,7 @@ enum ClipBundle {
     var made: [(url: URL, was: [Int]?)] = []
     do {
       for file in sources {
-        let url = freshURL(in: folder, stem: file.deletingPathExtension().lastPathComponent, ext: file.pathExtension)
+        let url = freshURL(in: folder, name: file.lastPathComponent)
         try copyFile(file, to: url, replaces: false)
         made.append((url, version(url)))
       }
@@ -293,20 +292,29 @@ enum ClipBundle {
     case .text: return try ClipboardExporter.exportSecureText(joinedText(items, from: store), into: texts, prefix: items.count == 1 ? "Orbit-Clip" : "Orbit-Selection")
     case .file: return try copyFiles(files(of: first.id, in: store), into: folder)
     case .archive:
-      let url = freshURL(in: folder, stem: "Orbit-Selection", ext: "zip")
+      let url = freshURL(in: folder, name: "Orbit-Selection.zip")
       try writeArchive(items, from: store, to: url, replacing: false)
       return url
     }
   }
 
   /// `Orbit-Selection.zip`, then `Orbit-Selection 2.zip`…
-  static func freshURL(in folder: URL, stem: String, ext: String) -> URL {
-    var url = folder.appendingPathComponent(stem).appendingPathExtension(ext), n = 2
+  static func freshURL(in folder: URL, name: String) -> URL {
+    var url = folder.appendingPathComponent(name), n = 2
     while FileManager.default.fileExists(atPath: url.path) {
-      url = folder.appendingPathComponent("\(stem) \(n)").appendingPathExtension(ext)
+      url = folder.appendingPathComponent(numbered(name, n))
       n += 1
     }
     return url
+  }
+
+  /// `note 2.txt` for `note.txt`. "Dr. Smith letter" has no ending, so the number goes after all of it.
+  /// A disk takes 255 UTF-16 units, so a long name gives up its last letters for the number.
+  static func numbered(_ name: String, _ n: Int) -> String {
+    let ext = (name as NSString).pathExtension, ending = " \(n)" + (ext.isEmpty ? "" : "." + ext)
+    var stem = ext.isEmpty ? name : (name as NSString).deletingPathExtension
+    while !stem.isEmpty, stem.utf16.count + ending.utf16.count > 255 { stem.removeLast() }
+    return stem + ending
   }
 }
 
@@ -545,7 +553,7 @@ extension LibraryViewModel {
         if kind == .text, target == nil {
           return try ClipboardExporter.exportSecureText(ClipBundle.joinedText(found, from: store), into: privateRoot, prefix: "Orbit-Selection")
         }
-        let url = target ?? ClipBundle.freshURL(in: folder, stem: "Orbit-Selection", ext: kind.fileExtension)
+        let url = target ?? ClipBundle.freshURL(in: folder, name: "Orbit-Selection." + kind.fileExtension)
         if kind == .text { try ClipboardExporter.exportSecureText(ClipBundle.joinedText(found, from: store), to: url) }
         else { try ClipBundle.writeArchive(found, from: store, to: url, replacing: target != nil) }
         return url
