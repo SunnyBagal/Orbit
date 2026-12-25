@@ -23,6 +23,24 @@ final class UnfinishedRemovals: @unchecked Sendable {
   var isEmpty: Bool { lock.withLock { removals.isEmpty && refused.isEmpty } }
 }
 
+/// Names the clips of one delete once they are really gone, each only once: on a full disk they go in parts.
+public final class GoneClips: @unchecked Sendable {
+  private let lock = NSLock()
+  private var left: [ItemID]
+
+  public init(of ids: [ItemID]) { left = ids }
+
+  /// The clips that went since the last call. One that had joined another clip goes as that clip.
+  public func next(in store: ClipStore) -> [ItemID] {
+    lock.withLock {
+      guard let gone = try? store.missingClips(Set(left.map { store.current($0).rawValue })) else { return [] }
+      let new = left.filter { gone.contains(store.current($0).rawValue) }
+      left.removeAll(where: Set(new).contains)
+      return new
+    }
+  }
+}
+
 extension ClipStore {
   /// The start of a note's name; the clip's ID is the rest, and the file is empty. Making one needs the
   /// folder only, so it works while the database is locked.
@@ -39,7 +57,8 @@ extension ClipStore {
   }
 
   /// The store refused this staged delete, and its time for Undo is over. Its clips stay hidden, and
-  /// `finishRemovals`, or the next launch, deletes them. `onDone` is called on the deleting thread.
+  /// `finishRemovals`, or the next launch, deletes them. `onDone` is called on the deleting thread, also
+  /// when a try is cut short after some of them went: see `GoneClips`.
   public func finishLater(token: Int, onDone: @escaping @Sendable () -> Void) { removals.setRefused(token, onDone) }
 
   /// Tries again to delete what `removeSecret` couldn't, and then what `finishLater` left. Never on the main thread.
@@ -60,9 +79,9 @@ extension ClipStore {
     }
     for (token, onDone) in removals.allRefused {
       // It works, and does nothing, if another delete took the clips along meanwhile.
-      guard (try? commitStagedDelete(token: token)) != nil else { continue }
+      guard let isTold = try? commitStagedDelete(token: token, onCommit: onDone) else { continue }
       removals.setRefused(token, nil)
-      onDone()
+      if !isTold { onDone() }
     }
   }
 
