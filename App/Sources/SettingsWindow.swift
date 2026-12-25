@@ -210,6 +210,7 @@ final class OrbitSettingsViewController: NSViewController {
   /// The last answer to `askWhetherPinsFillBudget`.
   private var pinsFillBudget = false
   private var pinsTask: Task<Void, Never>?
+  private var limitsTask: Task<Void, Never>?
 
   func select(_ tab: Tab) { selectTab(tab) }
 
@@ -1191,10 +1192,7 @@ final class OrbitSettingsViewController: NSViewController {
         limitRows.insert(makeWarningRow("Orbit couldn’t read its saved settings. No limit deletes clips until you check the limits below and choose Use These Limits. Check the app list in Filters too.", width: innerW), at: 0)
         let use = OrbitPillButton(title: "Use These Limits", fontSize: 12, weight: .medium, cornerRadius: LibraryTokens.radii.control)
         use.frame.size = NSSize(width: 130, height: 26)
-        use.onPress = { [weak self] in
-          self?.settings.values.limitsOnHold = false
-          self?.rebuildTabContent()
-        }
+        use.onPress = { [weak self] in self?.useLimits() }
         limitRows.append(makeControlRow(title: "", control: use, width: innerW))
       }
       addCard(title: "Retention Limits", subtitle: "Pinned clips are always kept regardless of limits", rows: limitRows)
@@ -1526,6 +1524,51 @@ final class OrbitSettingsViewController: NSViewController {
       settings.values.expireAfterDays = days
       self?.rebuildTabContent()
     }
+  }
+
+  /// Ends the hold on the limits. If clips go then, the person sees how many, and can still say no.
+  private func useLimits() {
+    limitsTask?.cancel()
+    limitsTask = Task { [weak self, settings] in
+      let counted = settings.values, effect = await settings.effectOfLimits()
+      guard !Task.isCancelled, let self, settings.values.limitsOnHold else { return }
+      guard settings.values == counted else { return useLimits() } // a limit changed meanwhile
+      if effect != ClipStore.LimitsEffect() {
+        guard let window = view.window, window.attachedSheet == nil,
+              await askOnSheet(limitsQuestion(effect), window) == .alertSecondButtonReturn else { return }
+      }
+      settings.values.limitsOnHold = false
+      rebuildTabContent()
+    }
+  }
+
+  private func limitsQuestion(_ effect: ClipStore.LimitsEffect?) -> NSAlert {
+    var lines: [String] = []
+    if let effect {
+      if effect.clips > 0 {
+        lines.append(effect.clips == 1 ? "1 clip is over these limits and is deleted now."
+          : "\(effect.clips.formatted()) clips are over these limits and are deleted now.")
+      }
+      if effect.isOverBudget { lines.append("\(effect.clips > 0 ? "More of the" : "The") oldest clips may go too, until the history fits its space on disk.") }
+      if effect.waiting > 0 { lines.append("Clips that are too old go later, once Orbit can trust the Mac’s clock.") }
+    } else {
+      lines.append("Orbit couldn’t count the clips over these limits. Older clips may be deleted.")
+    }
+    lines.append("Pinned clips stay.")
+    let alert = NSAlert()
+    alert.messageText = "Use these limits?"
+    alert.informativeText = lines.joined(separator: " ")
+    alert.alertStyle = .warning
+    let cancel = alert.addButton(withTitle: "Cancel")
+    alert.addButton(withTitle: "Use These Limits")
+    // A button has one key. Return is Cancel's, so an unseen button presses Cancel on Escape.
+    cancel.keyEquivalent = "\r"
+    let escape = NSButton(title: "", target: cancel, action: #selector(NSButton.performClick(_:)))
+    (escape.keyEquivalent, escape.isBordered, escape.refusesFirstResponder, escape.frame) = ("\u{1b}", false, true, .zero)
+    escape.setAccessibilityElement(false)
+    alert.accessoryView = escape
+    alert.window.preventsApplicationTerminationWhenModal = false // or Quit would wait for an answer
+    return alert
   }
 
   /// Shows or takes away the line about the pins when the answer is there. While a number is being typed
