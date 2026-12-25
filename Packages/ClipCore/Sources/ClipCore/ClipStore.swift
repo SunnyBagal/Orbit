@@ -512,6 +512,10 @@ public final class ClipStore: @unchecked Sendable {
           try SearchIndex.write(db, itemID: existing, text: searchText)
           // Inside the write, so that no pass over the limits comes between.
           noteArrival(ItemID(existing), at: now, after: newest)
+          if let completing, completing.rawValue != existing {
+            // With the commit, so that a delete that waits for this write knows it.
+            db.afterNextTransaction { _ in self.lock.withLock { self.lastJoin = (completing, ItemID(existing)) } }
+          }
           return (.merged(ItemID(existing)), old, discarded)
         }
         let id = ItemID(UUID().uuidString)
@@ -532,7 +536,6 @@ public final class ClipStore: @unchecked Sendable {
     endStaged(back.tokens)
     removeUnreferenced(back.blobs)
     guard let outcome else { return nil }
-    if let completing, case .merged(let clip) = outcome, clip != completing { lock.withLock { lastJoin = (completing, clip) } }
     removeUnreferenced(replaced)
     if let image, let blob = prepared.first(where: { $0.type == image.type })?.blob {
       // A new file: the thumbnail may have failed on a damaged one.
@@ -1451,6 +1454,11 @@ public final class ClipStore: @unchecked Sendable {
   /// What the person means with a delete of `ids`: the newest wish counts. A clip that has joined another one
   /// stands for that one, and a clip with the same content whose Undo failed goes along.
   private func asForPerson(_ db: GRDB.Database, _ ids: [String]) throws -> [String] {
+    var ids = ids
+    // A half that is still stored was an older clip, which only equalled the first half of a copy.
+    if let join = lock.withLock({ lastJoin }), let place = ids.firstIndex(of: join.half.rawValue), try !Self.itemExists(db, join.half) {
+      ids[place] = join.clip.rawValue
+    }
     let (now, wanted): (Set<String>, Set<String>) = lock.withLock {
       (Set(ids.map { joinedLocked(ItemID($0)).rawValue }),
        wantedTokens.keys.reduce(into: []) { $0.formUnion(pendingDeleteTokens[$1] ?? []) })
