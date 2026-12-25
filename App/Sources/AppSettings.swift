@@ -23,6 +23,7 @@ final class AppSettings {
     var clearOnQuit = false
     var excludeFromBackup = true
     var launchAtLogin = false
+    var keepInDock = true
     var hoverDwellMilliseconds = 200
     var secureTextExportDirectory: String?
     var imageExportDirectory: String?
@@ -37,7 +38,7 @@ final class AppSettings {
     private enum CodingKeys: String, CodingKey {
       case plainTextDefault, historyLimit, diskBudgetMB, expireAfterDays
       case ignoredApps, ignoreAllAppsExceptListed, ignoredTypes, regexRules
-      case clearOnQuit, excludeFromBackup, launchAtLogin, hoverDwellMilliseconds
+      case clearOnQuit, excludeFromBackup, launchAtLogin, keepInDock, hoverDwellMilliseconds
       case secureTextExportDirectory, imageExportDirectory, limitsOnHold, otherModeApps
     }
 
@@ -63,6 +64,7 @@ final class AppSettings {
       clearOnQuit = read(.clearOnQuit) ?? clearOnQuit
       excludeFromBackup = read(.excludeFromBackup) ?? excludeFromBackup
       launchAtLogin = read(.launchAtLogin) ?? launchAtLogin
+      keepInDock = read(.keepInDock) ?? keepInDock
       hoverDwellMilliseconds = read(.hoverDwellMilliseconds) ?? hoverDwellMilliseconds
       secureTextExportDirectory = read(.secureTextExportDirectory)
       imageExportDirectory = read(.imageExportDirectory)
@@ -134,6 +136,7 @@ final class AppSettings {
     didSet { notifyCaptureStatus() }
   }
   @ObservationIgnored var onHoverPreferenceChange: (() -> Void)?
+  @ObservationIgnored var onKeepInDockChange: (() -> Void)?
   @ObservationIgnored private var lastValidShortcut: KeyboardShortcuts.Shortcut?
   private(set) var regexStatuses: [String: RegexRuleStatus] = [:]
   private(set) var shortcutNotice: String?
@@ -151,6 +154,7 @@ final class AppSettings {
       guard stored != previous else { return }
       if stored.storeSettings != previous.storeSettings { updateStore() }
       if stored.dwell != previous.dwell { hover?.updateDwell(stored.dwell) }
+      if stored.keepInDock != previous.keepInDock { onKeepInDockChange?() }
       persist()
     }
   }
