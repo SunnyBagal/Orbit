@@ -155,6 +155,11 @@ public final class ClipStore: @unchecked Sendable {
     self.regexFilter = RegexFilter(rules: settings.regexRules)
     try Self.prepareDataFolder(directory, excludeFromBackup: settings.excludeFromBackup)
     blobs = try BlobStore(directory: directory)
+    // Beside the opening and the sweep below, and done before the first copy can be saved.
+    // What can't be removed is logged there and must not keep the history shut.
+    let leftovers = DispatchQueue(label: "com.sunnybagal.orbit.leftovers", qos: .userInitiated)
+    leftovers.async { [blobs] in try? blobs.removeLeftovers() }
+    defer { leftovers.sync {} }
     let dbURL = Self.databaseURL(in: directory)
     // A normal end leaves no log. One that is still here can hold clips that were being removed.
     erasureCheckpointPending = blobs.exists(directory.appendingPathComponent("orbit.sqlite-wal"))
