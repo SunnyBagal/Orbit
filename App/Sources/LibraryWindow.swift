@@ -5813,6 +5813,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         layoutFooter()
       }
       if model.tool == .queue { pinsQueue.syncQueue() }
+      if browsingShelves { madeCollections?.readReturned() }
       followFocus()
     case .feedAppMetadata:
       guard !skipsList else { return }
