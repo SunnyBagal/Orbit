@@ -257,7 +257,9 @@ enum LibrarySectionsAppProbe {
       }
     }
 
+    try await keptPages(model)
     try await appearance(defaults)
+    try await frosted(defaults)
     try await cleared(model)
   }
 
@@ -424,6 +426,56 @@ enum LibrarySectionsAppProbe {
     check("choice", abs(grid.scroll.contentView.bounds.minY - 160) < 1, "Collections is at \(grid.scroll.contentView.bounds.minY), was at 160")
   }
   static func store(_ model: LibraryViewModel) -> ClipStore { model.storeForIdleRelease }
+
+  /// Pages stay built between visits. What changed meanwhile is right the moment they are back.
+  static func keptPages(_ model: LibraryViewModel) async throws {
+    func says(_ text: String) -> Bool {
+      views(content).contains { !$0.isHiddenOrHasHiddenAncestor && ((($0 as? NSTextField)?.stringValue.contains(text) ?? false) || ($0.accessibilityLabel()?.contains(text) ?? false)) }
+    }
+    try press("Live Activity")
+    try await rest(200)
+    try press("Agents")
+    try await rest(200)
+    try press("Pins & queue")
+    try await wait("the pins") { says("Made-up clip number 1") }
+    try press("Clipboard")
+    try await rest(200)
+    OrbitWorkspace.shared.update(activity: true) {
+      $0.sessions[1] = WatchSession(app: "Renamed editor", bundle: "com.example.editor1", agent: nil, started: Date(), resumed: Date())
+    }
+    guard let pin = try store(model).libraryPage(filter: LibraryFilter(scope: .pinned), after: nil, limit: 10).items.first(where: { $0.title == "Made-up clip number 1" }) else {
+      throw Failure(description: "No pin")
+    }
+    try store(model).delete(pin.id)
+    library.removeDeletedItemIfOpen(pin.id)
+    try press("Live Activity")
+    draw()
+    check("choice", says("Renamed editor") && !says("Editor 1,"), "Live Activity shows a session as it was at the last visit")
+    try press("Pins & queue")
+    draw()
+    // "number 1" also begins 10 to 19, which are not pinned.
+    check("choice", !says("Made-up clip number 1"), "a deleted pin shows again")
+    try await rest(400)
+    check("choice", says("Made-up clip number 2") && !says("Made-up clip number 1"), "the pins after a delete are not the other two")
+  }
+
+  /// The other glass design has the same heading place, Settings' plate included.
+  static func frosted(_ defaults: UserDefaults) async throws {
+    LibraryTheme.select(.frosted, defaults: defaults)
+    try await rest(700)
+    try press("Clipboard")
+    try await rest(200)
+    let head = heading()
+    for name in sections.dropFirst() {
+      try press(name)
+      try await rest(150)
+      let h = heading()
+      check("edges", h?.left == head?.left && abs((h?.middle ?? 0) - (head?.middle ?? 0)) < 1 && h?.size == head?.size,
+            "Frosted \(name): heading \(h.map { "\($0)" } ?? "none"), in Clipboard \(head.map { "\($0)" } ?? "none")")
+    }
+    LibraryTheme.select(.classic, defaults: defaults)
+    try await rest(700)
+  }
 
   /// Clipboard's rows held while another section fills the list.
   static func keptRows(_ model: LibraryViewModel) -> Int {
