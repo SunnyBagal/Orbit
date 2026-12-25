@@ -920,12 +920,17 @@ final class OrbitSettingsViewController: NSViewController {
     }
     let tabBarY = LibraryFrame.filterY - top
     let tabBarH: CGFloat = 36
+    // In a narrow page every button gives up the same part of its side margins, so none touch.
+    let widths = Tab.allCases.compactMap { tabButtons[$0] }.map { max(88, ceil($0.fittingWidth)) }
+    let openW = showsOpenInWindow ? ceil(openInWindowButton.fittingWidth) + 12 : 0
+    let missing = widths.reduce(4) { $0 + $1 + 4 } + openW - w
+    let squeeze = min(16, max(0, ceil(missing / CGFloat(widths.count + (showsOpenInWindow ? 1 : 0)))))
     var tx: CGFloat = 4
     var activeFrame: NSRect = .zero
     var tabFrames: [(OrbitPillButton, NSRect)] = []
     for tab in Tab.allCases {
       guard let btn = tabButtons[tab] else { continue }
-      let bw = max(88, ceil(btn.fittingWidth))
+      let bw = max(88, ceil(btn.fittingWidth)) - squeeze
       let frame = NSRect(x: tx, y: 4, width: bw, height: 28)
       tabFrames.append((btn, frame))
       if tab == selectedTab { activeFrame = frame }
@@ -934,7 +939,7 @@ final class OrbitSettingsViewController: NSViewController {
     // The bar spans the cards' width; "Open in Window" sits at its trailing edge.
     var barW = min(w, tx)
     if showsOpenInWindow {
-      let bw = ceil(openInWindowButton.fittingWidth)
+      let bw = ceil(openInWindowButton.fittingWidth) - squeeze
       barW = min(w, max(min(max(320, w - 14), 760), tx + bw + 4))
       openInWindowButton.frame = NSRect(x: barW - bw - 4, y: 4, width: bw, height: 28)
     }
