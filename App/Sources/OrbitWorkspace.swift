@@ -204,6 +204,14 @@ final class OrbitWorkspace {
     update { $0.queue = after }
   }
 
+  /// Puts clips at the end in this order, as one edit. One already queued keeps its place. Answers how many are new.
+  func addToQueue(_ ids: [String]) -> Int {
+    var known = Set(data.queue)
+    let new = ids.filter { known.insert($0).inserted }
+    editQueue { $0 += new }
+    return new.count
+  }
+
   /// Takes back the edit, not everything since: clips pasted meanwhile stay out, and clips queued
   /// meanwhile stay in, at the end.
   func undoQueueEdit() {
