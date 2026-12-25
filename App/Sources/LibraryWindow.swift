@@ -4555,6 +4555,8 @@ private final class LibraryRootKeyView: NSView {
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    // Quick Look covers the page: no key goes to anything behind it.
+    if let look = subviews.last(where: { $0 is QuickLookOverlay }) { return look.performKeyEquivalent(with: event) }
     if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
       let key = event.charactersIgnoringModifiers?.lowercased()
       if key == "f" {
