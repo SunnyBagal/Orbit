@@ -117,7 +117,8 @@ extension ClipStore {
     _ clips: (GRDB.Database) throws -> [String] = { _ in [] }, onCutShort: () -> Void = {},
     _ write: (GRDB.Database) throws -> T
   ) throws -> T {
-    do { return try db.write(write) } catch where StorageFailure(error) == .diskFull {}
+    // The log of the refused try stays as large as it got, so a disk that it filled still counts as full.
+    do { return try db.write(write) } catch where StorageFailure(error) == .diskFull && reserve.isDiskFull {}
     let loan = reserve.borrow()
     var inParts = false, isDone = false
     defer {
