@@ -273,6 +273,24 @@ final class ZoomableImageView: NSView {
     return true
   }
 
+  /// The same moves for a view that keeps the keyboard itself.
+  func move(_ key: PreviewKey) {
+    let page = bounds.height * 0.8, far: CGFloat = 1_000_000 // held at the picture's edge
+    switch key {
+    case .up: pan(x: 0, y: 40)
+    case .down: pan(x: 0, y: -40)
+    case .left: pan(x: -40, y: 0)
+    case .right: pan(x: 40, y: 0)
+    case .pageUp: pan(x: 0, y: page)
+    case .pageDown: pan(x: 0, y: -page)
+    case .top: pan(x: 0, y: far)
+    case .bottom: pan(x: 0, y: -far)
+    case .zoomIn: zoom(by: 1.25)
+    case .zoomOut: zoom(by: 0.8)
+    case .fit: resetToFit()
+    }
+  }
+
   override var acceptsFirstResponder: Bool { hasImage }
   override var focusRingMaskBounds: NSRect { KeyboardFocusCue.ringBounds(for: self) }
   override func drawFocusRingMask() {
