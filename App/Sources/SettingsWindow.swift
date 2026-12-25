@@ -1161,8 +1161,12 @@ final class OrbitSettingsViewController: NSViewController {
           self?.rebuildTabContent()
         },
         makeToggleRow("Expire older unpinned items", isOn: settings.values.expireAfterDays != nil, width: innerW) { [weak self] on in
-          self?.settings.values.expireAfterDays = on ? 30 : nil
-          self?.rebuildTabContent()
+          guard on else {
+            self?.settings.values.expireAfterDays = nil
+            self?.rebuildTabContent()
+            return
+          }
+          self?.askForExpiry()
         },
       ]
       if let days = settings.values.expireAfterDays {
@@ -1488,6 +1492,18 @@ final class OrbitSettingsViewController: NSViewController {
     field.frame = NSRect(x: 8, y: 4, width: 76, height: 18)
     box.addSubview(field)
     return makeControlRow(title: title, control: box, width: width)
+  }
+
+  /// Turning Expire on can delete clips, so the person sees the number of days, and of clips, first.
+  private func askForExpiry() {
+    let window = view.window, settings = settings
+    rebuildTabContent() // off until the answer
+    guard let window else { return }
+    ExpirySheet.ask(on: window, count: { await settings.countExpired(after: $0) }) { [weak self] days in
+      guard let days else { return }
+      settings.values.expireAfterDays = days
+      self?.rebuildTabContent()
+    }
   }
 
   /// Allowlist mode turns the ignore list inside out: the listed apps become the only ones
