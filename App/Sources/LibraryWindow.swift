@@ -2225,20 +2225,29 @@ final class LibraryViewModel {
       }.value
       let ok = failure == nil
       let deferred = userDeleteToken.map { deletes?.end($0, failure: failure) ?? false } ?? false
+      var isLeft = false
       if !ok && !deferred {
-        let joined = await Task.detached(priority: .userInitiated) {
+        let joined: [ItemID: ItemID]
+        (joined, isLeft) = await Task.detached(priority: .userInitiated) {
           var joined: [ItemID: ItemID] = [:]
-          _ = try? store.undoStagedDelete(token: storeToken) { joined = $0 }
-          return joined
+          do {
+            _ = try store.undoStagedDelete(token: storeToken) { joined = $0 }
+            return (joined, false)
+          } catch {
+            // The clips can't be shown again either, so Orbit goes on trying to delete them.
+            store.finishLater(token: storeToken) { DispatchQueue.main.async { committed() } }
+            return (joined, true)
+          }
         }.value
         if !joined.isEmpty { OrbitWorkspace.shared.join(joined) }
       }
       onStoreMutated()
       guard let self else { return }
       if !ok && !deferred {
-        if let prev = previousSelectedID { self.selectedID = prev }
+        if !isLeft, let prev = previousSelectedID { self.selectedID = prev }
         self.reloadAll()
-        self.showBanner(Self.deleteFailed(ids.count), revealURL: nil, isError: true)
+        self.showBanner(isLeft ? "Couldn't delete it yet. Orbit keeps trying." : Self.deleteFailed(ids.count),
+                        revealURL: nil, isError: true)
       } else if ok {
         self.reloadAll()
       }
