@@ -124,6 +124,44 @@ enum DragOutShelfAppProbe {
     check(opened == 0, "a drag doesn't open the shelf")
     hit.performClick(nil)
     check(opened == 1, "a click still does")
+    try await inside(card(other), store, picture, drag)
+  }
+
+  /// Dropped on any place in Orbit, a clip hasn't left it: nobody can ask for it afterwards.
+  static func inside(_ floating: NSView, _ store: ClipStore, _ clip: ItemID, _ drag: NSPasteboard) async throws {
+    let hub = OrbitWorkspace.shared, suite = "orbit-drag-inside-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+    let library = LibraryWindow(), notch = WorkspaceNotch(), info = ShelfDragStandIn(drag)
+    defer { library.close(); notch.hide(); defaults.removePersistentDomain(forName: suite) }
+    func check(_ place: String, _ drop: () -> Bool) {
+      drag.clearContents()
+      guard let writer = ClipDrag.item(for: clip, in: store, tell: { _ in }) else { return self.check(false, "\(place): no drag") }
+      drag.writeObjects([writer])
+      let isTaken = drop()
+      ClipDrag.end(.copy)
+      let left = drag.pasteboardItems?.first?.data(forType: .png) ?? Data()
+      self.check(isTaken && left.isEmpty == (place != "an app"), "dropped on \(place), a clip can\(place == "an app" ? "" : "’t") be asked for later")
+    }
+    func open(_ tool: WorkspaceTool) async throws -> [NSView] {
+      library.show(store: store, settings: AppSettings(defaults: defaults), section: .tool(tool), onCopy: { _, _, _ in }, onStoreMutated: {})
+      await pause(600)
+      return library.activeWindow?.contentView.map(all) ?? []
+    }
+    func takes(_ view: NSView) -> Bool { view.registeredDraggedTypes.contains(ClipDrag.type) }
+
+    check("an app") { true }
+    check("a floating shelf") { floating.performDragOperation(info) }
+    guard let folder = try await open(.shelves).first(where: { $0 is ShelfCard }) else { throw Failure(what: "no shelf in the Library") }
+    check("a shelf in the Library") { folder.performDragOperation(info) }
+    let queue = try await open(.queue)
+    guard let page = queue.compactMap({ $0 as? PinsQueuePage }).first, let table = queue.compactMap({ $0 as? NSTableView }).first(where: takes),
+          let pane = queue.first(where: { takes($0) && !($0 is NSTableView) }) else { throw Failure(what: "no queue in the Library") }
+    check("the queue's rows") { page.tableView(table, acceptDrop: info, row: 0, dropOperation: .above) }
+    check("the queue's pane") { pane.performDragOperation(info) }
+    let empty = Shelf(id: UUID(), group: "Test", name: "Empty")
+    hub.update { $0.shelves.append(empty); $0.selected = empty.id }
+    _ = notch.show(.shelves, in: NotchGeometry(screenFrame: NSRect(x: -5000, y: 0, width: 1440, height: 900), menuBarHeight: 32, notchWidth: 200), store: store)
+    guard let tray = notch.surface?.contentView.map(all)?.first(where: takes) else { throw Failure(what: "no empty shelf in the notch") }
+    check("an empty shelf in the notch") { tray.performDragOperation(info) }
   }
 
   static func main() async {
