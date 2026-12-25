@@ -151,6 +151,9 @@ struct DirectPasteAccess {
 /// so opening Settings never loads SwiftUI or AttributeGraph into Orbit's memory footprint.
 @MainActor
 final class OrbitSettingsViewController: NSViewController {
+  /// Says why a change to the allowlist isn't made. Probes replace it.
+  var showRefusal: (NSAlert) -> Void = { $0.runModal() }
+
   enum Tab: Int, CaseIterable {
     case general
     case appearance
@@ -1279,6 +1282,9 @@ final class OrbitSettingsViewController: NSViewController {
           },
           onRemove: { [weak self] idx in
             guard let self, self.settings.values.ignoredApps.indices.contains(idx) else { return }
+            guard !self.settings.values.ignoreAllAppsExceptListed || self.settings.values.ignoredApps.count > 1 else {
+              return self.refuseToRemoveLastApp()
+            }
             self.settings.values.ignoredApps.remove(at: idx)
             self.rebuildTabContent()
           }
@@ -1492,7 +1498,7 @@ final class OrbitSettingsViewController: NSViewController {
       alert.messageText = "Add apps to the list first"
       alert.informativeText = "With no apps listed, Orbit would capture nothing."
       alert.addButton(withTitle: "OK")
-      alert.runModal()
+      showRefusal(alert)
       rebuildTabContent()
       return
     }
@@ -1507,6 +1513,16 @@ final class OrbitSettingsViewController: NSViewController {
       settings.values.ignoreAllAppsExceptListed = true
     }
     rebuildTabContent()
+  }
+
+  /// Orbit would save nothing any more. It doesn't turn the switch off by itself either: that would save
+  /// copies from the apps that were kept out.
+  private func refuseToRemoveLastApp() {
+    let alert = NSAlert()
+    alert.messageText = "Add another app first"
+    alert.informativeText = "With no apps listed, Orbit would capture nothing. You can also turn off “Ignore all apps except those listed”."
+    alert.addButton(withTitle: "OK")
+    showRefusal(alert)
   }
 
   private func makeWarningRow(_ text: String, width: CGFloat) -> NSView {
