@@ -36,6 +36,8 @@ final class ClipThumbs {
     return nil
   }
 
+  var isIdle: Bool { jobs.isEmpty }
+
   func clear() {
     jobs.values.forEach { $0.cancel() }
     jobs = [:]
@@ -213,8 +215,18 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
   /// A second shelf opened from the first keeps the place: the hidden page may have moved since.
   func pause() { if pausedScroll == nil { pausedScroll = scroll.contentView.bounds.minY } }
 
-  /// Another section: frees the pictures. The place is kept for the next visit.
+  /// Another section. The folders stay built, with their own pictures and place, for the next visit;
+  /// if one still waits for a picture, all are built again then.
   func stop() {
+    guard thumbs.isIdle, !isLoading else { return forget() }
+    pause()
+    thumbs.clear()
+    if form != nil { form = nil; filter.selected = 0; arrange() }
+    query = ""
+  }
+
+  /// Clips were deleted, or the Library closes.
+  func forget() {
     pause()
     job?.cancel()
     job = nil
@@ -485,6 +497,7 @@ final class ShelfCard: NSButton {
 
   override func mouseEntered(with event: NSEvent) { setHovered(true) }
   override func mouseExited(with event: NSEvent) { setHovered(false) }
+  override func viewDidHide() { super.viewDidHide(); setHovered(false) }
   override func becomeFirstResponder() -> Bool { setHovered(true); return super.becomeFirstResponder() }
   override func resignFirstResponder() -> Bool { setHovered(false); return super.resignFirstResponder() }
 
@@ -628,6 +641,7 @@ final class CatalogRowView: NSTableRowView {
   required init?(coder: NSCoder) { nil }
   override func mouseEntered(with event: NSEvent) { hovering = true }
   override func mouseExited(with event: NSEvent) { hovering = false }
+  override func viewDidHide() { super.viewDidHide(); hovering = false }
   override func prepareForReuse() { super.prepareForReuse(); hovering = false }
   override var isSelected: Bool { didSet { needsDisplay = true } }
   override func drawBackground(in dirtyRect: NSRect) {

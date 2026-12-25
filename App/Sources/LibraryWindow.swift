@@ -945,6 +945,8 @@ final class LibraryViewModel {
   }
   private var kept: KeptList?
   fileprivate var keepsClipboard: Bool { kept != nil }
+  /// Counts deletes and clears, so a page that was built before one doesn't show a deleted clip.
+  private(set) var removals = 0
   private var goneTask: Task<Void, Never>?
   private var mayHoldGone = false
   /// Clips can be checked only while the rows on screen are the ones the view asks for. Otherwise a
@@ -1234,6 +1236,7 @@ final class LibraryViewModel {
     guard !ids.isEmpty else { return }
     let removedSet = Set(ids)
     destructiveGeneration &+= 1
+    removals &+= 1
     pageTask?.cancel()
     hoverDebounceTask?.cancel()
     let selectedRemoved = selectedID.map { removedSet.contains($0) } ?? false
@@ -1459,6 +1462,7 @@ final class LibraryViewModel {
     categoryCounts = [:]
     goneTask?.cancel()
     mayHoldGone = false
+    removals &+= 1
     kept = nil
     items.removeAll()
     nextCursor = nil
@@ -5863,8 +5867,15 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     settingsVC.restore(entry, in: window)
   }
 
+  private var pagesBuiltAt = 0
+
   private func syncSectionVisibility() {
     let page = model.tool, history = model.activeSection == .library
+    if pagesBuiltAt != model.removals {
+      pagesBuiltAt = model.removals
+      madeCollections?.forget()
+      madePinsQueue?.forget()
+    }
     browsingShelves = page == .shelves
     if page == .calendar { calendarPage.isHidden = false } else { madeCalendar?.isHidden = true }
     if page == .activity || page == .agents { sessions.show(agents: page == .agents) } else { madeSessions?.stop() }
@@ -7633,8 +7644,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     feedTable.onMarkAll = nil
     quickLook?.removeFromSuperview()
     quickLook = nil
-    madeCollections?.stop()
-    madePinsQueue?.stop()
+    madeCollections?.forget()
+    madePinsQueue?.forget()
     madeSessions?.close()
     OrbitWorkspace.shared.onLibraryChange = nil
     feedRows.removeAll()
