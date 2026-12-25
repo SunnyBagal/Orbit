@@ -245,7 +245,7 @@ enum FaultSearchThreeAppProbe {
     let settings = AppSettings(defaults: defaults)
     for (text, wanted) in [("4000", 4_000), ("5,000", 5_000), ("٦٠٠٠", 6_000)] {
       let (owner, window) = try historyPage(settings)
-      try typed(text, in: "Unpinned items to keep", of: window)
+      try typed(text, in: "Clips to keep, without pinned (100 to 100,000)", of: window)
       window.makeFirstResponder(nil)
       check(settings.values.historyLimit == wanted, "\(wanted == 4_000 ? "control: " : "")typed as \(text): taken", "\(settings.values.historyLimit)")
       window.close()
@@ -281,16 +281,16 @@ enum FaultSearchThreeAppProbe {
     await pause(300)
     let (owner, window) = try historyPage(settings)
     let budget = settings.values.diskBudgetMB
-    try typed("777", in: "Disk budget (MB)", of: window)
+    try typed("777", in: "Space on disk in MB (100 or more)", of: window)
     window.makeFirstResponder(nil)
     await pause(100)
     guard let again = owner.window else { throw Failure(what: "window") }
     let left = AppSettings(defaults: defaults).values.diskBudgetMB
     check(budget != 777 && left == 777, "control: a number typed and the field left: kept", "\(left)")
-    try typed("2500", in: "Disk budget (MB)", of: again)
+    try typed("2500", in: "Space on disk in MB (100 or more)", of: again)
     // A lower limit is dropped at Quit on purpose: it may be half typed, and the next start would delete by it.
     let (second, other) = try historyPage(settings)
-    try typed("250", in: "Unpinned items to keep", of: other)
+    try typed("250", in: "Clips to keep, without pinned (100 to 100,000)", of: other)
     // Registered after the delegate, so it runs after the delegate's own applicationWillTerminate.
     let last = AtQuit {
       let kept = AppSettings(defaults: defaults).values

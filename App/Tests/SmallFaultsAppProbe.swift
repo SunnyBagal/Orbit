@@ -153,7 +153,7 @@ enum SmallFaultsAppProbe {
 
   // MARK: D, Q. Numbers in Settings
 
-  static let label = "Unpinned items to keep"
+  static let label = "Clips to keep, without pinned (100 to 100,000)"
 
   static func field(_ label: String, of window: NSWindow) throws -> NSTextField {
     guard let field = window.contentView.map(views)?.compactMap({ $0 as? NSTextField }).first(where: { $0.accessibilityLabel() == label && $0.isEditable })
@@ -245,7 +245,7 @@ enum SmallFaultsAppProbe {
 
   /// What a half typed number does at Quit: a limit only goes up there, because the next start deletes by it.
   static func quitLimits() async throws {
-    let days = "Keep items for (days)", megabytes = "Disk budget (MB)", dwell = "Hover dwell (ms)"
+    let days = "Keep items for (days)", megabytes = "Space on disk in MB (100 or more)", dwell = "Hover dwell (ms)"
     func quit(_ text: String, in label: String, tab: OrbitSettingsViewController.Tab = .history,
               prepare: (AppSettings) -> Void = { _ in }, behind: (AppSettings, NSWindow) async throws -> Void = { _, _ in }) async throws -> AppSettings.Values {
       let suite = "orbit-small-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
@@ -319,7 +319,7 @@ enum SmallFaultsAppProbe {
     await pause(300)
     let (owner, window) = try historyPage(settings)
     let budget = settings.values.diskBudgetMB
-    try typed("777", in: "Disk budget (MB)", of: window)
+    try typed("777", in: "Space on disk in MB (100 or more)", of: window)
     window.makeFirstResponder(nil)
     await pause(100)
     guard let again = owner.window else { throw Failure(what: "window") }
