@@ -45,6 +45,47 @@ public enum LibraryCategory: String, CaseIterable, Codable, Sendable, Identifiab
 
   /// Classifies a non-image, non-file clip from its title alone.
   static func classifyTextTitle(_ title: String) -> LibraryCategory {
+    var title = title
+    return title.withUTF8(classifyPlainTitle) ?? classifyAnyTitle(title)
+  }
+
+  /// `classifyAnyTitle` for a title in plain ASCII, byte by byte: a first count reads every title.
+  /// Nil when the title has other characters, or a carriage return, which joins the line feed after it.
+  static func classifyPlainTitle(_ title: UnsafeBufferPointer<UInt8>) -> LibraryCategory? {
+    guard title.allSatisfy({ $0 < 0x80 && $0 != 0x0D }) else { return nil }
+    func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || (0x09...0x0D).contains(byte) }
+    func trimmed(_ bytes: Slice<UnsafeBufferPointer<UInt8>>) -> Slice<UnsafeBufferPointer<UInt8>> {
+      guard let first = bytes.firstIndex(where: { !isSpace($0) }), let last = bytes.lastIndex(where: { !isSpace($0) })
+      else { return bytes.prefix(0) }
+      return bytes[first...last]
+    }
+    let text = trimmed(title[...])
+    guard let first = text.first else { return .snippets }
+    if "hHmMwW".utf8.contains(first), !text.contains(where: isSpace),
+       isLink(String(decoding: text, as: UTF8.self)) { return .links }
+
+    let line = trimmed(text.prefix { !(0x0A...0x0C).contains($0) })
+    func lower(_ byte: UInt8) -> UInt8 { (0x41...0x5A).contains(byte) ? byte + 32 : byte }
+    func starts(_ prefix: [UInt8]) -> Bool {
+      line.count >= prefix.count && zip(line, prefix).allSatisfy { lower($0) == $1 }
+    }
+    if let command = plainCommandPrefixes[Int(lower(first))].first(where: { starts($0.bytes) }) {
+      guard command.prose else { return .code }
+      let second = line.drop { $0 != 0x20 }.drop { $0 == 0x20 }.prefix { $0 != 0x20 }
+      if !proseStopWords.contains(String(decoding: second, as: UTF8.self).lowercased()) { return .code }
+    }
+    if first == UInt8(ascii: "~") || first == UInt8(ascii: "/") || first == UInt8(ascii: "-"),
+       ["~/", "/Users/", "/usr/", "/var/", "--"].contains(where: { line.starts(with: $0.utf8) }) { return .code }
+    if hasCodeSyntaxMarker(UnsafeBufferPointer(rebasing: text)) { return .code }
+    return text.count >= 120 || text.contains(0x0A) ? .notes : .snippets
+  }
+
+  /// `commandPrefixes` as bytes, by first byte, in the same order.
+  private static let plainCommandPrefixes: [[(bytes: [UInt8], prose: Bool)]] = (0..<128).map { byte in
+    commandPrefixesByFirstByte[UInt8(byte), default: []].map { (Array($0.utf8), prosePrefixes.contains($0)) }
+  }
+
+  static func classifyAnyTitle(_ title: String) -> LibraryCategory {
     let trimmed: String
     if let first = title.first, let last = title.last, !first.isWhitespace, !last.isWhitespace {
       trimmed = title
@@ -112,7 +153,11 @@ public enum LibraryCategory: String, CaseIterable, Codable, Sendable, Identifiab
 
   /// Single-pass UTF-8 check for code syntax markers: "```", " -> ", " => ", "::", "();", or both "{" and "}".
   private static func containsCodeSyntaxMarker(_ text: String) -> Bool {
-    let utf8 = text.utf8
+    var text = text
+    return text.withUTF8(hasCodeSyntaxMarker)
+  }
+
+  private static func hasCodeSyntaxMarker(_ utf8: UnsafeBufferPointer<UInt8>) -> Bool {
     let count = utf8.count
     guard count >= 2 else { return false }
     var hasOpenBrace = false
