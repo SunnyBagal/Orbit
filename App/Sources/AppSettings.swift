@@ -268,10 +268,11 @@ final class AppSettings {
     regexStatuses = statuses
   }
 
-  /// Said beside the disk budget when pinned clips leave no more than a small share of it.
-  var pinnedNotice: String? {
-    guard let store, (try? store.pinsFillBudget()) == true else { return nil }
-    return "Pinned clips fill the disk budget. They always stay, and other clips get a tenth of the budget beside them. To keep more, raise the budget or unpin clips."
+  /// Whether pinned clips leave no more than a small share of the disk budget. Off the main thread: it
+  /// looks at every pin's files, and waits while the limits are applied.
+  func pinsFillBudget() async -> Bool {
+    guard let store else { return false }
+    return await Task.detached(priority: .userInitiated) { (try? store.pinsFillBudget()) == true }.value
   }
 
   func setLaunchAtLogin(_ enabled: Bool) {

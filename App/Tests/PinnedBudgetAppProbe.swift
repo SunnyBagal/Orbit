@@ -38,16 +38,24 @@ enum PinnedBudgetAppProbe {
     }
     window.setFrameOrigin(NSPoint(x: -5_000, y: -5_000))
     window.setContentSize(NSSize(width: 640, height: 560))
-    func notice() -> NSTextField? {
-      controller.refresh()
-      window.layoutIfNeeded()
-      return all(controller.view).compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Pinned clips fill the disk budget.") }
+    func line() -> NSTextField? {
+      all(controller.view).compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Pinned clips fill the disk budget.") }
     }
-    check(pins.count == 24 && notice() == nil, "control: far below the budget, Settings says nothing", "\(pins.count) pins")
+    /// The line, once Settings had time to ask.
+    func notice() async -> NSTextField? {
+      controller.refresh()
+      await pause(1)
+      window.layoutIfNeeded()
+      return line()
+    }
+    let quiet = await notice()
+    check(pins.count == 24 && quiet == nil, "control: far below the budget, Settings says nothing", "\(pins.count) pins")
 
     settings.values.diskBudgetMB = 100
     await pause(3); await capture.drain()
-    let row = notice()
+    controller.refresh()
+    check(line() == nil, "the page doesn't wait for the answer")
+    let row = await notice()
     check(row != nil, "pins fill the budget: Settings says so")
     if let row {
       let needs = row.sizeThatFits(NSSize(width: row.frame.width, height: .greatestFiniteMagnitude)).height
@@ -61,7 +69,8 @@ enum PinnedBudgetAppProbe {
     check(clips.filter { !$0.isPinned }.count == 3 && clips.filter(\.isPinned).count == 24, "three new copies stay, and so do the pins", "\(clips.count) clips")
 
     for id in pins.prefix(4) { try store.unpin(id) }
-    check(notice() == nil, "after unpinning some, Settings says nothing again")
+    let after = await notice()
+    check(after == nil, "after unpinning some, Settings says nothing again")
     window.close(); capture.stop(); board.releaseGlobally(); defaults.removePersistentDomain(forName: suite)
   }
 
