@@ -107,6 +107,7 @@ enum KeysAndVoiceAppProbe {
     await part("notch queue") { try await notch(store, ids, queue: true) }
     await part("notch shelf") { try await notch(store, ids, queue: false) }
     shelfSheet()
+    await part("what a row may say") { try await rowWords(app, store, ids) } // last: it takes a clip away
     withExtendedLifetime(app) {}
   }
 
@@ -184,6 +185,39 @@ enum KeysAndVoiceAppProbe {
     said = []
     await pause(350)
     check(said.isEmpty, "4 nothing is said once the panels are closed", "\(said)")
+  }
+
+  /// A chosen row says the title it shows, and no title once its clip turned out to be secret.
+  static func rowWords(_ app: OrbitApp, _ store: ClipStore, _ ids: [ItemID]) async throws {
+    app.hotkeyPressed()
+    guard let panel = NSApp.windows.first(where: { $0.accessibilityLabel() == "Orbit Text History" }) else { throw Failure(what: "no text panel") }
+    func table() -> NSTableView? { all(panel.contentView).compactMap { $0 as? NSTableView }.first }
+    try await until("rows") { (table()?.numberOfRows ?? 0) >= 9 }
+    await pause(300)
+    /// The title on the chosen row, as it is on screen.
+    func shown() -> String {
+      guard let table = table(), table.selectedRow >= 0 else { return "" }
+      return (table.view(atColumn: 0, row: table.selectedRow, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue ?? ""
+    }
+
+    // Privacy mode is about agents: the rows keep their titles, so what is said is on screen.
+    hub.agentPrivacy = true
+    defer { hub.agentPrivacy = false }
+    said = []
+    panel.sendEvent(key(125, in: panel))
+    await pause(400)
+    check(!shown().isEmpty && said.count == 1 && said[0].hasPrefix("Plain text, \(shown()), "), "4 in Privacy mode a row says only the title it shows", "\(said) \(shown())")
+
+    said = []
+    panel.sendEvent(key(125, in: panel))
+    let title = shown()
+    guard let number = Int(title.dropFirst("synthetic note ".count)), ids.indices.contains(number + 1) else { throw Failure(what: "no note chosen: \(title)") }
+    // The mark comes within the 200 ms, and the panel hasn't read its rows again.
+    store.removeSecret(ids[number + 1])
+    await pause(400)
+    check(shown() == title, "control: the panel still holds the row", shown())
+    check(said.count == 1 && said[0].hasPrefix("Plain text, ") && !said[0].contains("synthetic"), "4 a clip just marked secret says its kind and place only", "\(said)")
+    app.workspaceNotch.close?()
   }
 
   // MARK: The Library
