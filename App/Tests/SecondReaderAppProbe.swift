@@ -170,6 +170,37 @@ enum SecondReaderAppProbe {
     }
   }
 
+  // MARK: A secret that the store refuses to delete
+
+  /// The secret was on show in the Library, on a shelf and in the queue when it was marked.
+  static func refusedSecret() async throws {
+    for section in [LibrarySection.tool(.shelves), .settings] {
+      let rig = try Rig("secret"), name = section == .settings ? "Settings" : "Collections"
+      let kept = try await rig.copy("kept"), secret = try await rig.copy("secret"), model = try rig.library()
+      try await settle { model.items.count == 2 }
+      model.selectItem(model.items.first { $0.id == secret })
+      try await settle { model.selectedTextPreview != nil }
+      hub.update { $0.shelves[0].ids = [kept.rawValue, secret.rawValue]; $0.queue = [secret.rawValue, kept.rawValue] }
+      func previewed() -> Bool { (Mirror(reflecting: model).descendant("previewed") as? Set<String>)?.contains(secret.rawValue) != false }
+      check(previewed(), "control: \(name): the secret's text was read for the preview")
+      model.selectSection(section)
+      try sql(rig.folder, refuse("item"))
+      rig.store.removeSecret(secret)
+      rig.capture.onEviction?() // as after a look that finds the mark
+      try await settle { !hub.data.queue.contains(secret.rawValue) && !previewed() }
+      check(try rig.isStored(secret) && rig.store.hasUnfinishedRemovals, "control: \(name): the store refuses the delete")
+      check(hub.data.queue == [kept.rawValue] && hub.data.shelves[0].ids == [kept.rawValue], "\(name): the shelf and the queue forget the secret, and only that")
+      check(!previewed(), "\(name): its text leaves the preview's memory")
+      model.selectSection(.library)
+      check(!model.containsItem(secret) && model.selectedID != secret && model.selectedTextPreview?.contains("secret") != true,
+            "back from \(name): its row and preview aren't there at once")
+      try await settle { model.containsItem(kept) }
+      check(model.items.map(\.id) == [kept], "back from \(name): nor afterwards, and the other clip is", "\(model.items.count) rows")
+      try sql(rig.folder, accept)
+      try rig.end()
+    }
+  }
+
   static func main() {
     setvbuf(stdout, nil, _IOLBF, 0)
     _ = ReplyApplication.shared
@@ -177,6 +208,7 @@ enum SecondReaderAppProbe {
     LibraryWindow.benchOffscreen = true
     let cases: [(String, @MainActor () async throws -> Void)] = [
       ("Late marks", lateMarks),
+      ("Refused secret", refusedSecret),
     ]
     var finished = false
     Task { @MainActor in
