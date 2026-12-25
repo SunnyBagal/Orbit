@@ -549,26 +549,41 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
 
   /// Rebuilds the window's views for the current design around the same view model, so scope,
   /// search, selection and the open section survive a live switch from Settings, and so does text
-  /// being typed on the Settings page.
+  /// being typed on the Settings page. The new views are there at once: fading them in let the
+  /// desktop through the whole window.
   private func applyCurrentDesign() {
     guard let window, let model, let old = viewController else { return }
     let size = window.contentView?.bounds.size ?? window.contentLayoutRect.size
-    let entry = old.takeSettingsEntry()
+    let entry = old.takeSettingsEntry(), top = old.listTop
     old.teardown()
     let vc = OrbitLibraryViewController(model: model)
     vc.view.frame = NSRect(origin: .zero, size: size)
     LibraryTheme.current.style(window)
+    coverGlass(of: window)
     window.contentViewController = vc
     window.setContentSize(size)
     viewController = vc
+    vc.listTop = top
     if model.activeSection == .settings { model.openSettingsSection() }
-    model.reloadAll()
+    model.loadFirstPage(keepingLoadedCount: true, reloadStatsAfter: true)
     if let entry {
       window.layoutIfNeeded() // the first layout builds the fields again
       vc.restoreSettingsEntry(entry)
     }
-    if !OrbitMotion.reduceMotion {
-      OrbitMotion.animateEntrance(vc.view.layer, fromOpacity: 0.35, duration: 0.15, timing: OrbitMotion.easeOut)
+  }
+
+  private var coverTask: Task<Void, Never>?
+
+  /// A new blur has nothing to show until the window server has drawn it. The page's own colour
+  /// stands behind it for that moment, then the glass is clear again.
+  private func coverGlass(of window: NSWindow) {
+    coverTask?.cancel()
+    guard LibraryTheme.current.isGlass else { return }
+    window.backgroundColor = StudyPalette.current().page.withAlphaComponent(1)
+    coverTask = Task { [weak self, weak window] in
+      try? await Task.sleep(for: .milliseconds(200))
+      guard !Task.isCancelled, let self, let window, window === self.window else { return }
+      window.backgroundColor = LibraryTheme.current.windowFill
     }
   }
 
@@ -5559,6 +5574,22 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   /// Where Clipboard's list was when another section opened.
   private var clipboardTop: CGFloat = 0
 
+  /// The place of Clipboard's list.
+  var listTop: CGFloat {
+    get { model.activeSection == .library ? feedScroll.contentView.bounds.minY : clipboardTop }
+    set {
+      clipboardTop = newValue
+      guard model.activeSection == .library else { return }
+      view.layoutSubtreeIfNeeded()
+      scrollList(to: newValue)
+    }
+  }
+  private func scrollList(to top: CGFloat) {
+    let clip = feedScroll.contentView
+    clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: top), size: clip.bounds.size)).origin)
+    feedScroll.reflectScrolledClipView(clip)
+  }
+
   private func showWaitingList() {
     guard listWaits, !libraryContainer.isHidden else { return }
     listWaits = false
@@ -5567,10 +5598,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     syncInspectorTools()
     layoutFooter()
     syncPreviewPane()
-    guard model.activeSection == .library else { return }
-    feedScroll.contentView.scroll(to: feedScroll.contentView.constrainBoundsRect(
-      NSRect(origin: NSPoint(x: 0, y: clipboardTop), size: feedScroll.contentView.bounds.size)).origin)
-    feedScroll.reflectScrolledClipView(feedScroll.contentView)
+    if model.activeSection == .library { scrollList(to: clipboardTop) }
   }
 
   private func handleModelChange(_ kind: LibraryViewModel.ChangeKind) {
