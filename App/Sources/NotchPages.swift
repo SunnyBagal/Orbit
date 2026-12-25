@@ -164,6 +164,8 @@ final class NotchHomePage: NSView, NotchPage {
   private var job: Task<Void, Never>?
   private var ringView: NotchHit?
   private var agentLine: NotchHit?
+  /// A clip got the rest of its copy, so the same clips can look different.
+  private var isStale = false
   override var isFlipped: Bool { true }
 
   init(store: ClipStore) {
@@ -171,6 +173,11 @@ final class NotchHomePage: NSView, NotchPage {
     super.init(frame: .zero)
     wantsLayer = true
     thumbs.store = store
+    NotificationCenter.default.addObserver(self, selector: #selector(clipsCompleted), name: OrbitWorkspace.clipsCompleted, object: nil)
+  }
+  @objc private func clipsCompleted() {
+    isStale = true
+    if window != nil { refresh() }
   }
   required init?(coder: NSCoder) { nil }
   override func viewWillMove(toWindow newWindow: NSWindow?) { if newWindow == nil { job?.cancel(); thumbs.clear() } }
@@ -209,9 +216,11 @@ final class NotchHomePage: NSView, NotchPage {
         return (recent, shelf)
       }.value
       guard !Task.isCancelled, let self else { return }
-      guard recent.map(\.id) != self.recent.map(\.id) || shelf.map(\.id) != onShelf.map(\.id) else { return }
+      guard isStale || recent.map(\.id) != self.recent.map(\.id) || shelf.map(\.id) != onShelf.map(\.id) else { return }
       self.recent = recent
       onShelf = shelf
+      if isStale { thumbs.clear() }
+      isStale = false
       rebuild()
     }
   }
@@ -716,6 +725,7 @@ final class NotchShelfPage: NSView, NotchPage {
     super.init(frame: .zero)
     wantsLayer = true
     thumbs.store = store
+    NotificationCenter.default.addObserver(self, selector: #selector(clipsCompleted), name: OrbitWorkspace.clipsCompleted, object: nil)
     for (scroll, doc) in [(strip, row), (tabs, tabRow)] {
       scroll.drawsBackground = false
       scroll.hasHorizontalScroller = true
@@ -732,6 +742,16 @@ final class NotchShelfPage: NSView, NotchPage {
   func height(for width: CGFloat) -> CGFloat { queue ? 308 : 350 }
   func tick() {}
   override func layout() { super.layout(); if subviews.isEmpty { rebuild() } }
+
+  /// These clips got the rest of their copy: read them again, and one that is being read too.
+  @objc private func clipsCompleted(_ note: Notification) {
+    guard let clips = note.userInfo?["clips"] as? Set<String> else { return }
+    clips.forEach { items[$0] = nil }
+    guard !clips.isDisjoint(with: ids) else { return }
+    job?.cancel()
+    thumbs.clear()
+    if window != nil { refresh() }
+  }
 
   private var ids: [String] { queue ? hub.data.queue : hub.data.current?.ids ?? [] }
   private var tint: NSColor { queue ? .study(0x78BDFF) : (hub.data.current?.tint ?? .blue).dot }

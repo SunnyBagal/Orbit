@@ -15,6 +15,18 @@ final class FloatingShelf: NSObject {
   static let size = NSSize(width: 246, height: 215)
   var probeCards: [UUID: NSPanel] { cards }
 
+  override init() {
+    super.init()
+    NotificationCenter.default.addObserver(self, selector: #selector(clipsCompleted), name: OrbitWorkspace.clipsCompleted, object: nil)
+  }
+
+  /// A clip got the rest of its copy, so its picture can be another one.
+  @objc private func clipsCompleted() {
+    guard !cards.isEmpty else { return }
+    thumbs.clear()
+    refresh()
+  }
+
   func show(_ shelf: Shelf, store: ClipStore, near point: NSPoint) {
     self.store = store
     thumbs.store = store
