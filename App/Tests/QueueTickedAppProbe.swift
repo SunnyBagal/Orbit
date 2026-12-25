@@ -103,11 +103,23 @@ enum QueueTickedAppProbe {
     model.selectItem(clips[6])
     await settle()
     check(button("Add to queue")?.isEnabled != true && button("Add \(many.count.formatted(.number)) clips to queue")?.isEnabled == false, "the button is off for more than \(ClipBundle.limit)")
+    let head = controller.buildSelectionMenu().items.first
+    check(head?.isEnabled == false && head?.title.contains("Queue") == true, "the menu's first line names the queue's limit too", head?.title ?? "none")
     model.queuePicked()
     await settle()
     check(rows() == "" && toast.hasPrefix("Choose up to"), "and they are refused with a note", "\(rows()) \(toast)")
 
-    // 6. One of them was deleted behind the Library's back. Last, since the clip is gone after it.
+    // 6. Two are checked and one leaves the history by itself: the button waits for a second press.
+    tick([3, 5])
+    model.dropMarks([clips[3].id], from: "in history")
+    await settle()
+    button("Add to queue")?.performClick(nil)
+    check(rows() == "" && toast.contains("no longer in history"), "the selection shrank by itself: the button says so and adds nothing", "\(rows()) \(toast)")
+    button("Add to queue")?.performClick(nil)
+    check(rows() == "5", "…and works at the second press", rows())
+    hub.update { $0.queue = [] }
+
+    // 7. One of them was deleted behind the Library's back. Last, since the clip is gone after it.
     tick([4, 6, 1])
     try store.delete(clips[6].id)
     model.queuePicked()
