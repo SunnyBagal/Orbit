@@ -191,6 +191,17 @@ enum LibraryChartsRestAppProbe {
       }
     }
 
+    // The agents are disconnected under a chart: the list comes in its place, on the open page and after a return.
+    for isAway in [false, true] {
+      pick(0)
+      if isAway { page.stop() }
+      hub.live = nil
+      if isAway { page.show(agents: true) } else { page.refresh() }
+      check(page.board.isHiddenOrHasHiddenAncestor && rows(page).count == names.count, "disconnected, \(isAway ? "away" : "open"): the list is there and no chart", rows(page).count)
+      hub.live = live
+      page.refresh()
+    }
+
     // An entry is removed while the page is away, then all of them.
     for tab in [1, 0] {
       let gone = tab == 1 ? 0 : 1, when = tab == 1 ? "Sessions" : "Overview"
