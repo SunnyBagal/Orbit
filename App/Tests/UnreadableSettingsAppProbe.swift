@@ -173,6 +173,6 @@ enum UnreadableSettingsAppProbe {
       do { try run() } catch { check(false, "\(name) stopped", "\(error)") }
     }
     print(failed == 0 ? "Unreadable settings: every check passed." : "Unreadable settings: \(failed) checks failed.")
-    exit(failed == 0 ? 0 : 1)
+    if failed > 0 { exit(1) }
   }
 }
