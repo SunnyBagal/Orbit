@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import SQLite3
 
 /// What the Library sidebar counts: clips per category, clips per app and total copies.
 ///
@@ -22,6 +23,8 @@ final class LibraryTally: TransactionObserver, @unchecked Sendable {
 
   /// More changed rows than this and counting everything again is the better deal.
   private static let maximumChanges = 5_000
+  /// Rows a count reads before it lets others use the store's one connection: a few milliseconds.
+  private static let rowsAtATime = 4_000
   private static let categories = LibraryCategory.allCases
   private static let columns = "rowid, panel, title, sourceApp, numberOfCopies"
 
@@ -37,12 +40,14 @@ final class LibraryTally: TransactionObserver, @unchecked Sendable {
   private var changed: Set<Int64> = []
   /// SQLite's `data_version` at the last count: it moves when another connection writes.
   private var dataVersion: Int?
+  /// A full count under way: the last row it read, and the rows of the clips with a file.
+  private var reading: (after: Int64, files: Set<Int64>)?
 
   // MARK: Counting
 
   /// The counts if a full count was made before and still holds, with the changes since read in.
   func current(_ db: Database, excluding ids: [String]) throws -> Counts? {
-    guard let dataVersion else { return nil }
+    guard let dataVersion, reading == nil else { return nil }
     guard changed.count <= Self.maximumChanges, try Self.dataVersion(db) == dataVersion else {
       reset()
       return nil
@@ -65,25 +70,67 @@ final class LibraryTally: TransactionObserver, @unchecked Sendable {
 
   /// `current`, or a full count when there is none.
   func count(_ db: Database, excluding ids: [String]) throws -> Counts {
-    if let known = try current(db, excluding: ids) { return known }
-    reset()
+    while true {
+      if let known = try current(db, excluding: ids) { return known }
+      while try !advance(db) {}
+    }
+  }
+
+  /// Takes a full count one step further and returns true once there is one. Rows that change
+  /// between two steps are read again by `current`, like any change after the count.
+  func advance(_ db: Database) throws -> Bool {
+    if dataVersion != nil, reading == nil { return true }
     do {
-      // One pass over the stored types finds the files. Asking for each clip's own types would
-      // read that whole table in random order, which is most of the time on a long history.
-      let files = try Set(Int64.fetchCursor(db, sql: """
-        SELECT item.rowid FROM representation r CROSS JOIN item ON item.id = r.itemId WHERE r.type = ?
-        """, arguments: [PasteboardTypes.fileURL]))
-      let rows = try Row.fetchCursor(db, sql: "SELECT \(Self.columns) FROM item")
-      while let row = try rows.next() {
-        let id: Int64 = row[0]
-        add(id, Self.clip(row, isFile: files.contains(id)))
-      }
-      dataVersion = try Self.dataVersion(db)
+      if let dataVersion, try Self.dataVersion(db) == dataVersion {} else { try start(db) }
+      return try readRows(db)
     } catch {
       reset()
       throw error
     }
-    return try counts(db, excluding: ids)
+  }
+
+  private func start(_ db: Database) throws {
+    reset()
+    // One pass over the stored types finds the files. Asking for each clip's own types would
+    // read that whole table in random order, which is most of the time on a long history.
+    let files = try Set(Int64.fetchCursor(db, sql: """
+      SELECT item.rowid FROM representation r CROSS JOIN item ON item.id = r.itemId WHERE r.type = ?
+      """, arguments: [PasteboardTypes.fileURL]))
+    dataVersion = try Self.dataVersion(db)
+    reading = (.min, files)
+  }
+
+  /// Reads titles where SQLite has them, without a `String` for each. All of a text counts,
+  /// NULs too, as in GRDB's own: a changed clip read by `current` must get the same category.
+  private func readRows(_ db: Database) throws -> Bool {
+    guard let from = reading else { return true }
+    let statement = try db.cachedStatement(
+      sql: "SELECT \(Self.columns) FROM item WHERE item.rowid > ? ORDER BY item.rowid LIMIT ?")
+    try statement.setArguments([from.after, Self.rowsAtATime])
+    let row = statement.sqliteStatement
+    defer { sqlite3_reset(row) }
+    func text(_ column: Int32) -> UnsafeBufferPointer<UInt8> {
+      let bytes = sqlite3_column_text(row, column)
+      return UnsafeBufferPointer(start: bytes, count: bytes == nil ? 0 : Int(sqlite3_column_bytes(row, column)))
+    }
+    var read = 0, last = from.after
+    while true {
+      let code = sqlite3_step(row)
+      if code == SQLITE_DONE { break }
+      guard code == SQLITE_ROW else { throw DatabaseError(resultCode: ResultCode(rawValue: code), message: db.lastErrorMessage) }
+      read += 1
+      last = sqlite3_column_int64(row, 0)
+      let category: LibraryCategory
+      if text(1).elementsEqual(Panel.images.rawValue.utf8) { category = .images }
+      else if from.files.contains(last) { category = .files }
+      else {
+        let title = text(2)
+        category = LibraryCategory.classifyPlainTitle(title) ?? .classifyAnyTitle(String(decoding: title, as: UTF8.self))
+      }
+      add(last, Clip(category: category, app: String(decoding: text(3), as: UTF8.self), copies: Int(sqlite3_column_int64(row, 4))))
+    }
+    reading = read < Self.rowsAtATime ? nil : (last, from.files)
+    return reading == nil
   }
 
   private func counts(_ db: Database, excluding ids: [String]) throws -> Counts {
@@ -156,6 +203,7 @@ final class LibraryTally: TransactionObserver, @unchecked Sendable {
     copies = 0
     changed = []
     dataVersion = nil
+    reading = nil
   }
 
   // MARK: Changes
