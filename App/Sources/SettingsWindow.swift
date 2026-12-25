@@ -558,6 +558,8 @@ final class OrbitSettingsViewController: NSViewController {
   private final class NumericField: NSTextField, NSTextFieldDelegate {
     var onCommit: ((Int) -> Void)?
     var onFocusChange: ((Bool) -> Void)?
+    /// What was typed isn't a whole number, so the field shows this one again.
+    var onUnreadable: ((Int) -> Void)?
     private(set) var committed: Int
     override func becomeFirstResponder() -> Bool {
       let ok = super.becomeFirstResponder()
@@ -580,13 +582,21 @@ final class OrbitSettingsViewController: NSViewController {
     required init?(coder: NSCoder) { nil }
     func controlTextDidEndEditing(_ obj: Notification) {
       onFocusChange?(false)
-      let trimmed = stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-      guard let v = Int(trimmed), v != committed else {
+      let read = Self.whole(stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
+      guard let v = read, v != committed else {
         stringValue = "\(committed)"
+        if read == nil { onUnreadable?(committed) }
         return
       }
       committed = v
       onCommit?(v)
+    }
+    /// "5,000" or "5.000", as the Mac's region writes it, and the digits of any script.
+    private static func whole(_ text: String) -> Int? {
+      let reader = NumberFormatter()
+      reader.numberStyle = .decimal
+      reader.allowsFloats = false // or "5.000" is 5 where a dot starts the decimals
+      return Int(text) ?? reader.number(from: text).flatMap { Int(exactly: $0) }
     }
   }
 
@@ -1516,10 +1526,29 @@ final class OrbitSettingsViewController: NSViewController {
     box.frame = NSRect(x: 0, y: 0, width: 92, height: 26)
     let field = NumericField(value: value, onCommit: onCommit)
     field.setAccessibilityLabel(title)
-    field.onFocusChange = { [weak box] focused in box?.isFocused = focused }
     field.frame = NSRect(x: 8, y: 4, width: 76, height: 18)
     box.addSubview(field)
-    return makeControlRow(title: title, control: box, width: width)
+    let row = makeControlRow(title: title, control: box, width: width)
+    let name = row.subviews.first as? NSTextField, note = NSTextField(labelWithString: "")
+    note.font = .systemFont(ofSize: 11.5, weight: .medium)
+    note.textColor = LibraryPalette.warning
+    note.isHidden = true
+    row.addSubview(note)
+    field.onFocusChange = { [weak box] focused in
+      box?.isFocused = focused
+      if focused { note.isHidden = true; name?.isHidden = false }
+    }
+    field.onUnreadable = { [weak row] kept in
+      note.stringValue = "Can’t read that. Still \(kept)."
+      note.sizeToFit()
+      note.setFrameOrigin(NSPoint(x: width - 92 - 10 - note.frame.width, y: 6))
+      note.isHidden = false
+      name?.isHidden = (name?.intrinsicContentSize.width ?? 0) + 8 > note.frame.minX // a narrow window
+      NSAccessibility.post(element: row?.window ?? NSApp as Any, notification: .announcementRequested, userInfo: [
+        .announcement: note.stringValue, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
+      ])
+    }
+    return row
   }
 
   /// Turning Expire on can delete clips, so the person sees the number of days, and of clips, first.
