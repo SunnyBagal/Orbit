@@ -1249,7 +1249,7 @@ final class LibraryViewModel {
 
   /// Every change of section. What the new one shows of the list is there before it is drawn; the
   /// store is read after that.
-  private func open(_ section: LibrarySection) {
+  private func open(_ section: LibrarySection, loading: Bool = true) {
     guard section != activeSection else { return }
     let old = tool
     let next: WorkspaceTool? = if case .tool(let page) = section { page } else { nil }
@@ -1262,18 +1262,20 @@ final class LibraryViewModel {
       query = ""
       shelfForm = nil
     }
-    if to, !from {
+    // The list is exchanged before the section changes, so no page is drawn with another's rows.
+    if to {
       // Rows of a search that has just been cleared are not worth keeping.
-      kept = showsCurrentView ? KeptList(items: items, cursor: nextCursor, offset: workspaceOffset, key: loadedKey, chosen: selectedID) : nil
-    } else if from, !to {
+      if !from { kept = showsCurrentView ? KeptList(items: items, cursor: nextCursor, offset: workspaceOffset, key: loadedKey, chosen: selectedID) : nil }
+      swapList(to: nil)
+    } else if from {
       swapList(to: kept)
       kept = nil
     }
     activeSection = section
-    if to, next != old {
-      swapList(to: nil)
+    guard loading else { return }
+    if to {
       loadFirstPage()
-    } else if from, !to {
+    } else if from {
       // Back in Clipboard's list: read again what may have changed meanwhile.
       if let item = selectedItem, selectedTextPreview == nil, selectedImagePreview == nil { selectItem(item) }
       loadFirstPage(keepingLoadedCount: true)
@@ -1405,7 +1407,7 @@ final class LibraryViewModel {
       scope = newScope
       kept = nil // rows of another filter
     }
-    open(.library)
+    open(.library, loading: !changes)
     guard changes else { return }
     resetMarks()
     hoverDebounceTask?.cancel()
@@ -5581,7 +5583,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     get { model.activeSection == .library ? feedScroll.contentView.bounds.minY : clipboardTop }
     set {
       clipboardTop = newValue
-      guard model.activeSection == .library else { return }
+      guard model.activeSection == .library else { listWaits = true; return }
       view.layoutSubtreeIfNeeded()
       scrollList(to: newValue)
     }
@@ -5613,7 +5615,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       syncSidebarSelection()
       layoutAll()
       showWaitingList()
-    case .listSwapped: listWaits = true // a change of section comes with it, and draws the list
+    case .listSwapped: listWaits = true // the change of section that follows draws the list
     case .sidebar:
       syncSidebar()
       if !skipsList { syncHeaderStats() }
