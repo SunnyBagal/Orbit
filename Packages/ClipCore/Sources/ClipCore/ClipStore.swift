@@ -171,8 +171,11 @@ public final class ClipStore: @unchecked Sendable {
     let reserve = DiskReserve(directory: directory)
     self.reserve = reserve
     // On a full disk even SQLite's small files beside the history, and marks on its folder, find no room.
-    let given = reserve.isDiskFull ? reserve.giveUp() : 0
-    defer { if given > 0 { reserve.refill(given) } else { reserve.keep() } }
+    let loan = reserve.isDiskFull ? reserve.borrow() : nil
+    defer {
+      loan?.end()
+      reserve.keep()
+    }
     try Self.prepareDataFolder(directory, excludeFromBackup: settings.excludeFromBackup)
     blobs = try BlobStore(directory: directory)
     // Beside the opening and the sweep below, and done before the first copy can be saved.
@@ -2388,9 +2391,9 @@ public final class ClipStore: @unchecked Sendable {
     fileprivate var reclaimed = false
     /// Counted once: a pin made meanwhile counts in the next pass.
     fileprivate var pinnedBytes: Int?
-    /// The disk turned out to be full, and this much of the reserve was given up for the rest of the pass.
-    fileprivate var given: Int?
-    fileprivate var batchSize: Int { given == nil ? ClipStore.limitsBatchSize : ClipStore.fullDiskBatchSize }
+    /// The disk turned out to be full: the reserve's room, for the rest of the pass.
+    fileprivate var loan: DiskReserve.Loan?
+    fileprivate var batchSize: Int { loan == nil ? ClipStore.limitsBatchSize : ClipStore.fullDiskBatchSize }
 
     /// Checks every limit again, for a copy that came in meanwhile. What was removed still counts.
     mutating func startAgain() {
@@ -2413,17 +2416,17 @@ public final class ClipStore: @unchecked Sendable {
   func stepLimits(_ pass: inout LimitsPass, now: Date) throws -> Bool {
     var hasMore = false
     defer {
-      if !hasMore, let given = pass.given {
-        pass.given = nil
+      if !hasMore, let loan = pass.loan {
+        pass.loan = nil
         checkpointAfterRemoval()
-        reserve.refill(given)
+        loan.end()
       }
     }
     do {
       hasMore = try nextLimitsStep(&pass, now: now)
-    } catch where StorageFailure(error) == .diskFull && pass.given == nil {
+    } catch where StorageFailure(error) == .diskFull && pass.loan == nil {
       // The same step again, with the reserve's room and in small batches.
-      pass.given = reserve.giveUp()
+      pass.loan = reserve.borrow()
       checkpointAfterRemoval()
       hasMore = true
     }
@@ -2438,7 +2441,7 @@ public final class ClipStore: @unchecked Sendable {
     switch pass.stage {
     case .rows:
       // Here because this runs after every copy: the disk can fill up while Orbit runs.
-      if pass.given == nil { reserve.keep() }
+      reserve.keep()
       let historyLimit = max(0, limits.historyLimit)
       // Asked without an age limit too, so that the time is known when one is set.
       let isSteady = steadyClock.isSteady(at: now)
@@ -2464,7 +2467,7 @@ public final class ClipStore: @unchecked Sendable {
         lock.withLock { erasureCheckpointPending = true }
         pass.evicted.append(contentsOf: batch.ids)
         removeUnreferenced(batch.hashes)
-        if pass.given != nil { checkpointAfterRemoval() }
+        if pass.loan != nil { checkpointAfterRemoval() }
         // A smaller batch was the last one.
         if batch.ids.count == maximumBatch { return true }
       }
