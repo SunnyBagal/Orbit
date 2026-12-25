@@ -9,7 +9,7 @@ import Testing
 @Suite("Removals that run again on a full disk")
 struct RemovalInPartsTests {
   /// Refuses the commits it is asked to, and looks at the store at each one that it lets through.
-  private final class Disk: TransactionObserver, @unchecked Sendable {
+  final class Disk: TransactionObserver, @unchecked Sendable {
     private let lock = NSLock()
     private var number = 0, isFull: (Int) -> Bool = { _ in false }, onCommit: (Int, GRDB.Database) -> Void = { _, _ in }
     func fill(_ isFull: @escaping (Int) -> Bool, onCommit: @escaping (Int, GRDB.Database) -> Void = { _, _ in }) {

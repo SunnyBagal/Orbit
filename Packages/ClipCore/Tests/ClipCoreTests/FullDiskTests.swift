@@ -21,7 +21,7 @@ struct FullDiskTests {
     guard run.terminationStatus == 0 else { throw DiskFailure(status: run.terminationStatus) }
   }
 
-  private func withSmallDisk(_ body: (URL) throws -> Void) throws {
+  func withSmallDisk(_ body: (URL) throws -> Void) throws {
     let folder = try makeTemporaryStoreDirectory()
     defer { try? FileManager.default.removeItem(at: folder) }
     let image = folder.appendingPathComponent("disk.dmg"), disk = folder.appendingPathComponent("disk", isDirectory: true)
