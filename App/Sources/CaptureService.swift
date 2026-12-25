@@ -233,7 +233,7 @@ final class CaptureService {
           guard polled.matches(snapshot) else { return nil }
           outcome = try store.ingestInitial(snapshot, context: polled.context)
         } else if let first = read.takeSecond(of: polled) {
-          outcome = try store.ingest(snapshot, polled: polled, completing: first.clip)
+          outcome = try store.ingest(snapshot, polled: polled, completing: first.clip, halfWasOlder: !first.isNewClip)
           if first.isNewClip, let clip = first.clip {
             if case .merged(let whole)? = outcome, whole != clip { read.join(clip, into: whole) }
             // Only what came after it was read says that it isn't to be saved.

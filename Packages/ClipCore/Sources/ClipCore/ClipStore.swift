@@ -235,7 +235,8 @@ public final class ClipStore: @unchecked Sendable {
     _ snapshot: any PasteboardSnapshot,
     context: CaptureContext,
     skipExistingHash: Bool,
-    completing: ItemID? = nil
+    completing: ItemID? = nil,
+    halfWasOlder: Bool = false
   ) throws -> IngestOutcome? {
     let types = snapshot.allTypes
     lock.withLock { _lastDropped = [] }
@@ -415,10 +416,14 @@ public final class ClipStore: @unchecked Sendable {
         var target: String? = equal?["id"], newCopies = 1, joined: [String] = []
         if let half = completing?.rawValue {
           let copies = try Int.fetchOne(db, sql: "SELECT numberOfCopies FROM item WHERE id = ?", arguments: [half])
-          guard let copies, !writePending.contains(half) else { return (nil, [], false) }
-          if half == target {
+          let isGone = copies == nil || writePending.contains(half)
+          guard !isGone || halfWasOlder else { return (nil, [], false) }
+          if isGone {
+            // Deleted since, but it was there before this copy: Undo brings it back without the half.
+            if copies != nil { try takeBack(db, half, at: now) }
+          } else if half == target {
             newCopies = 0
-          } else if copies > 1 {
+          } else if let copies, copies > 1 {
             // The half equals an older clip, which isn't this copy.
             try takeBack(db, half, at: now)
           } else {
