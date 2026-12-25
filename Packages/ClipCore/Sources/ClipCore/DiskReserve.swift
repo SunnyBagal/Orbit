@@ -74,25 +74,36 @@ extension ClipStore {
   ///
   /// The log of one write can grow as large as the whole history. So `clips`, those it will remove, then
   /// go in small parts first, all but the last few: `write` removes the rest and does what belongs to it.
-  /// No other write comes between, but parts that are gone stay gone if a later one fails.
+  /// No other write comes between. Clips that turned out to be secret go before all others, also one
+  /// that is found while the parts go.
+  ///
+  /// `write` runs twice, so it may change nothing but the database and what it sets anew each time.
+  /// `onCutShort`: a later part or `write` failed, and the parts before it stay gone.
   func removing<T>(
-    _ clips: (GRDB.Database) throws -> [String] = { _ in [] }, _ write: (GRDB.Database) throws -> T
+    _ clips: (GRDB.Database) throws -> [String] = { _ in [] }, onCutShort: () -> Void = {},
+    _ write: (GRDB.Database) throws -> T
   ) throws -> T {
     do { return try db.write(write) } catch where StorageFailure(error) == .diskFull {}
     let given = reserve.giveUp()
-    var inParts = false
+    var inParts = false, isDone = false
     defer {
       // `write` never saw the files of clips that went before it.
       if inParts { _ = try? sweepOrphans() }
       // The log is emptied first: it can take as much room as the reserve.
       checkpointAfterRemoval()
       reserve.refill(given)
+      if inParts {
+        if !isDone { onCutShort() }
+        tellSingleDelete()
+      }
     }
     checkpointAfterRemoval()
     return try db.writeWithoutTransaction { db in
-      var left = try clips(db)
-      while left.count > Self.fullDiskBatchSize {
-        let part = Array(left.suffix(Self.fullDiskBatchSize))
+      var left = try clips(db), goneSecrets: Set<String> = []
+      while true {
+        let secrets = removals.ids.subtracting(goneSecrets).prefix(Self.fullDiskBatchSize)
+        guard !secrets.isEmpty || left.count > Self.fullDiskBatchSize else { break }
+        let part = secrets.isEmpty ? Array(left.suffix(Self.fullDiskBatchSize)) : Array(secrets)
         let marks = Array(repeating: "?", count: part.count).joined(separator: ", ")
         try db.inTransaction {
           try db.execute(sql: "DELETE FROM item WHERE id IN (\(marks))", arguments: StatementArguments(part))
@@ -100,7 +111,7 @@ extension ClipStore {
           return .commit
         }
         inParts = true
-        left.removeLast(part.count)
+        if secrets.isEmpty { left.removeLast(part.count) } else { goneSecrets.formUnion(secrets) }
         _ = try? db.checkpoint(.truncate)
       }
       var result: T?
@@ -108,6 +119,7 @@ extension ClipStore {
         result = try write(db)
         return .commit
       }
+      isDone = true
       return result!
     }
   }
