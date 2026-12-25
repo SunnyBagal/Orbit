@@ -688,12 +688,12 @@ final class OrbitSettingsViewController: NSViewController {
     root.layerContentsRedrawPolicy = .never
     view = root
 
-    if LibraryTheme.current.isGlass && !usesWindowToolbar { root.addSubview(headerPlate) }
-    titleLabel.attributedStringValue = OrbitMotion.headingAttributed("Settings", size: LibraryTokens.type.title, weight: .semibold)
+    if LibraryTheme.current.design == .frosted && !usesWindowToolbar { root.addSubview(headerPlate) }
+    let palette = StudyPalette.current()
+    LibraryFrame.heading(titleLabel, "Settings", palette.ink)
     root.addSubview(titleLabel)
 
-    subtitleLabel.font = .systemFont(ofSize: 12.5)
-    subtitleLabel.textColor = LibraryPalette.subtleText
+    Study.set(subtitleLabel, "Changes apply right away", 12, 400, palette.muted)
     root.addSubview(subtitleLabel)
 
     if LibraryTheme.current.isGlass {
@@ -905,8 +905,10 @@ final class OrbitSettingsViewController: NSViewController {
   private func layoutChrome(animatedPill: Bool) {
     let w = max(320, view.bounds.width)
     let h = max(240, view.bounds.height)
-    titleLabel.frame = NSRect(x: 0, y: 0, width: w, height: 30)
-    subtitleLabel.frame = NSRect(x: 0, y: 33, width: w, height: 18)
+    // At the same height as the other pages' heading, note and filters.
+    let left = LibraryFrame.headingX - LibraryFrame.margin, top = LibraryFrame.settingsTop
+    Study.place(titleLabel, x: left, midY: LibraryFrame.headingY - top, width: w)
+    Study.place(subtitleLabel, x: left, midY: LibraryFrame.noteY - top, width: w)
     if headerPlate.superview != nil {
       let textW = max(ceil(titleLabel.attributedStringValue.size().width), ceil(subtitleLabel.attributedStringValue.size().width))
       headerPlate.frame = NSRect(x: -12, y: -8, width: min(w + 12, textW + 36), height: 62)
@@ -916,7 +918,7 @@ final class OrbitSettingsViewController: NSViewController {
       scrollView.frame = NSRect(x: 0, y: 8, width: w, height: max(0, h - 8))
       return
     }
-    let tabBarY: CGFloat = 64
+    let tabBarY = LibraryFrame.filterY - top
     let tabBarH: CGFloat = 36
     var tx: CGFloat = 4
     var activeFrame: NSRect = .zero
