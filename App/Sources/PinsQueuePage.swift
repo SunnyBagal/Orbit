@@ -126,9 +126,19 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     table.setDraggingSourceOperationMask([.move, .copy], forLocal: true)
     table.draggingDestinationFeedbackStyle = .gap
     pane.onDrop = { [weak self] ids in self?.hub.placeInQueue(ids, before: nil, moving: ClipDrag.fromQueue) }
+    NotificationCenter.default.addObserver(self, selector: #selector(clipsCompleted), name: OrbitWorkspace.clipsCompleted, object: nil)
     recolor()
   }
   required init?(coder: NSCoder) { nil }
+
+  /// These clips got the rest of their copy: read them again. No pins can mean that they are still being read.
+  @objc private func clipsCompleted(_ note: Notification) {
+    guard let clips = note.userInfo?["clips"] as? Set<String>, model?.tool == .queue,
+          pins.isEmpty || pins.contains(where: { clips.contains($0.id.rawValue) }) || !clips.isDisjoint(with: hub.data.queue) else { return }
+    thumbs.clear()
+    next.clear()
+    reload()
+  }
 
   private func recolor() {
     pane.palette = palette
@@ -586,7 +596,7 @@ private final class NextPreview: NSView {
   required init?(coder: NSCoder) { nil }
 
   func show(_ item: ItemSummary?, thumbs: ClipThumbs) {
-    guard item?.id != clip?.item.id else { return }
+    guard item != clip?.item else { return }
     clip = item.map(ClipFace.init)
     picture = nil
     if let item, clip?.isImage == true {
