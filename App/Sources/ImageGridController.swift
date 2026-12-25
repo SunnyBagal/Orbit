@@ -740,6 +740,13 @@ final class ImageGridController: NSObject, NSCollectionViewDataSource, NSCollect
     collectionView.scrollToItems(at: [IndexPath(item: index, section: 0)], scrollPosition: .nearestVerticalEdge)
   }
 
+  /// The chosen tile in words. A tile shows no title, so none is said.
+  var spokenSelection: String? {
+    guard let selectedIndex, (0..<itemCount).contains(selectedIndex) else { return nil }
+    let place = selectedIndex + 1 - layout.headings.count { $0 < selectedIndex }
+    return "Image, \(place) of \(itemCount - layout.headings.count)"
+  }
+
   /// The queue changed: tiles already on screen follow.
   func showQueue() { collectionView.visibleItems().forEach { ($0 as? ImageGridItem)?.showQueue() } }
 

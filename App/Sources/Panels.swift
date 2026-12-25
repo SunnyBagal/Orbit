@@ -827,6 +827,18 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     return true
   }
 
+  /// The chosen row in words: the kind and title it shows, and its place in the list.
+  var spokenSelection: String? {
+    let row = table.selectedRow
+    guard (0..<rowCount).contains(row), !isHeading(row) else { return nil }
+    let shown = searchRows.map { $0[row].match.map { ($0.id, $0.title) } } ?? history.row(at: row).flatMap { found in found.id.map { ($0, found.title) } }
+    guard let (id, title) = shown else { return nil }
+    let kind = origins.origin(id)?.category ?? .suggested(byTitle: title)
+    let headings = searchRows.map { rows in rows.indices.filter { rows[$0].match == nil } } ?? history.headings
+    let place = row + 1 - headings.count { $0 < row }
+    return "\(kind.kindName), \(PanelPresentationHelpers.singleLineRowTitle(title).prefix(160)), \(place) of \(rowCount - headings.count)"
+  }
+
   /// The selected item now. A waiting Return reads it when it runs, not when it was pressed.
   var selectedItemID: ItemID? { selectedID }
 
