@@ -2361,23 +2361,25 @@ final class LibraryViewModel {
     let store = self.store
     enum ExportOutcome: Sendable {
       case empty
-      case exported(URL, Int)
+      case exported(URL, String)
       case failed
     }
     let outcome: ExportOutcome = await Task.detached(priority: .userInitiated) {
       do {
-        var textItems: [ItemSummary] = []
+        var textItems: [ItemSummary] = [], total = 0
         if let shelfIDs {
           let query = filter.query.trimmingCharacters(in: .whitespacesAndNewlines)
           for id in shelfIDs {
-            if textItems.count == 5_000 { break }
             guard let item = try? store.summary(ItemID(id)), item.panel == .text, form == nil || ClipForm(item) == form,
                   query.isEmpty || item.title.localizedCaseInsensitiveContains(query) else { continue }
-            textItems.append(item)
+            total += 1
+            if textItems.count < 5_000 { textItems.append(item) }
           }
         } else if order != .recent {
           // The list's own order, so the same first 5,000 qualify and the file reads as the list does.
-          for entry in try ClipOrder.index(filter, in: store).ordered(by: order, names: names) {
+          let entries = try ClipOrder.index(filter, in: store)
+          total = entries.count { $0.form != .image }
+          for entry in entries.ordered(by: order, names: names) {
             if textItems.count == 5_000 { break }
             guard let item = try? store.summary(entry.id), item.panel == .text else { continue }
             textItems.append(item)
@@ -2386,17 +2388,17 @@ final class LibraryViewModel {
         var cursor: PageCursor?
         repeat {
           let page = try store.libraryPage(filter: filter, after: cursor, limit: 200)
-          let remaining = 5_000 - textItems.count
-          if remaining > 0 {
-            textItems.append(contentsOf: page.items.lazy.filter { $0.panel == .text }.prefix(remaining))
-          }
+          let texts = page.items.filter { $0.panel == .text }
+          total += texts.count // goes on past the 5,000 only to count
+          textItems += texts.prefix(5_000 - textItems.count)
           cursor = page.next
-        } while cursor != nil && textItems.count < 5_000
+        } while cursor != nil
         }
+        let isPart = total > textItems.count && textItems.count == 5_000
         guard let written = try Self.writeSecureTextExport(of: textItems, from: store, into: directory, label: label) else {
           return .empty
         }
-        return .exported(written.url, written.count)
+        return .exported(written.url, isPart ? "the first \(written.count.formatted()) of \(total.formatted())" : "\(written.count)")
       } catch {
         return .failed
       }
