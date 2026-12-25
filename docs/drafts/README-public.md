@@ -64,7 +64,7 @@ Your history stays on your Mac, in a folder only your account can open. There is
 - **No sync.** Orbit doesn't share its history with your iPhone or other Macs.
 - **No import.** You start empty, also when you come from Maccy or another app.
 - **No automatic updates.** Orbit doesn't look for new versions. They are on the Releases page.
-- **It has limits.** Orbit keeps 1,000 clips and about 1 GB until you change that, and the oldest go first. Pinned clips stay until you delete them.
+- **It has limits.** Orbit keeps 1,000 clips and about 1 GB until you change that, and the oldest go first. Pinned clips stay until you delete them. A clip on a shelf goes like any other unless you pin it.
 - **A file clip is a link.** Orbit keeps where the file is, not the file. If you delete the file, the clip can't bring it back.
 - **In English only.**
 - **Agents have limits too.** You can answer only for the versions of Claude Code and Codex that Orbit was tried with. For others, and for some requests, Orbit shows the request and you answer in the agent itself. Other agents can only be seen, not allowed or denied.
