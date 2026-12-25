@@ -2261,7 +2261,8 @@ public final class ClipStore: @unchecked Sendable {
       // Left by a removal that Orbit didn't live to finish.
       checkpointAfterRemoval(required: false)
       let diskBudget = max(0, limits.diskBudgetBytes)
-      guard try libraryStorageBytes() > diskBudget else { return false }
+      let excess = try libraryStorageBytes() - diskBudget
+      guard excess > 0 else { return false }
       if !pass.reclaimed {
         pass.reclaimed = true
         // Free stale WAL frames and unused pages before spending any more history.
@@ -2271,13 +2272,31 @@ public final class ClipStore: @unchecked Sendable {
         return true
       }
       // A single large blob can meet the budget. Stop as soon as enough was freed.
-      let batch = try evictOldestUnpinned { _ in 1 }
+      let batch = try evictOldestUnpinned { try Self.clipsFarWithin($0, excess: excess) }
       guard !batch.ids.isEmpty else { return false }
       pass.evicted.append(contentsOf: batch.ids)
       removeUnreferenced(batch.hashes)
       // A blocked checkpoint still counts in usage; keep the remaining history.
       return reclaimStorageAfterEviction()
     }
+  }
+
+  /// How many of the oldest clips can go in one write without freeing more than `excess`, at least one.
+  /// A clip takes up a few times its text, with its title, preview and index: an eighth of the excess
+  /// leaves room for that. A clip with a file of its own can free a lot, so it goes alone.
+  private static func clipsFarWithin(_ db: GRDB.Database, excess: Int) throws -> Int {
+    let clips = try Row.fetchCursor(db, sql: """
+      SELECT (SELECT IFNULL(SUM(LENGTH(data)), 0) FROM representation WHERE itemId = item.id) AS bytes,
+        EXISTS (SELECT 1 FROM representation WHERE itemId = item.id AND blobHash IS NOT NULL) AS hasFile
+      FROM item WHERE pinOrder IS NULL ORDER BY lastCopiedAt, id LIMIT ?
+      """, arguments: [limitsBatchSize])
+    var count = 0, bytes = 0
+    while let clip = try clips.next(), !(clip["hasFile"] as Bool) {
+      bytes += (clip["bytes"] as Int) + 512
+      guard bytes <= excess / 8 else { break }
+      count += 1
+    }
+    return max(1, count)
   }
 
   /// Returns `true` while there are more free pages to return. A failure, or a database that can't
