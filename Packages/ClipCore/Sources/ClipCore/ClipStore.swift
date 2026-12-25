@@ -1617,7 +1617,7 @@ public final class ClipStore: @unchecked Sendable {
   public func commitStagedDelete(token: Int, onCommit: @Sendable () -> Void = {}) throws -> Bool {
     let chunkSize = 500
     let staged = { (_: GRDB.Database) in self.lock.withLock { Array(self.pendingDeleteTokens[token] ?? []) } }
-    let (removed, deleted): ([String], Bool) = try removing(staged) { db in
+    let (removed, deleted): ([String], Bool) = try removing(staged, onCutShort: onCommit) { db in
       let ids: [String]? = lock.withLock { pendingDeleteTokens[token].map { Array($0) } }
       guard let ids, !ids.isEmpty else { return ([], false) }
       var hashes: Set<String> = []
@@ -1808,8 +1808,16 @@ public final class ClipStore: @unchecked Sendable {
     guard !unique.isEmpty else { return }
 
     let chunkSize = 500
-    let (removed, deleted, ended) = try removing({ _ in unique }) { db -> ([String], Bool, Set<Int>) in
-      if asked != nil { unique = try asForPerson(db, unique) }
+    let asGiven = unique
+    let meant = { (db: GRDB.Database) in asked == nil ? asGiven : try self.asForPerson(db, asGiven) }
+    var inParts: [String]?
+    let (removed, deleted, ended) = try removing({ db in
+      let all = try meant(db)
+      inParts = all
+      return all
+    }, onCutShort: onCommit) { db -> ([String], Bool, Set<Int>) in
+      // Not asked again after the parts: the clips that tell which others are meant can be gone.
+      unique = try inParts ?? meant(db)
       var hashes: Set<String> = []
       var deletedCount = 0
       var offset = 0
@@ -1845,6 +1853,7 @@ public final class ClipStore: @unchecked Sendable {
   public func setSingleDeleteHandler(_ handler: (@Sendable () -> Void)?) {
     lock.withLock { singleDeleteHandler = handler }
   }
+  func tellSingleDelete() { lock.withLock { singleDeleteHandler }?() }
 
   /// Whether a single delete is still waiting for its index rewrite (persisted).
   public func isSearchRebuildPending() throws -> Bool {
