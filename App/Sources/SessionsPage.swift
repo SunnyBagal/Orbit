@@ -278,7 +278,7 @@ final class SessionsPage: NSView {
     }
     result.append(current?.id.uuidString ?? "")
     if agents {
-      result.append(String(hub.showsRunningAgents))
+      result.append("\(hub.showsRunningAgents)/\(showsBoard)")
       result += hub.agentPresence.map { "\(String(describing: $0.host?.id))/\($0.label)" }
     }
     return result
