@@ -45,6 +45,13 @@ enum AppListsAppProbe {
     owner.prepareWindow(settings: settings)
     guard let window = owner.window, let content = window.contentView else { throw Failure(what: "no Settings window") }
     defer { window.close() }
+    guard let settingsPage = window.contentViewController as? OrbitSettingsViewController else { throw Failure(what: "no Settings page") }
+    settingsPage.showRefusal = { _ in }
+    settingsPage.pickApps = { _ in picks }
+    settingsPage.askAllowlist = { _ in
+      asked += 1
+      return agrees ? .alertSecondButtonReturn : .alertFirstButtonReturn
+    }
     try body(defaults, settings) {
       window.layoutIfNeeded()
       guard let control = views(content).compactMap({ $0 as? NSSwitch }).first(where: { $0.accessibilityLabel() == title })
@@ -54,15 +61,22 @@ enum AppListsAppProbe {
     }
   }
 
-  /// Answers the question that turning the switch on asks: the second button, "Capture Only These Apps".
-  static func agreeing(_ body: () throws -> Void) rethrows {
-    let timer = Timer(timeInterval: 0.2, repeats: true) { _ in
-      MainActor.assumeIsolated { if NSApp.modalWindow != nil { NSApp.stopModal(withCode: .alertSecondButtonReturn) } }
+  /// Whether the person agrees to capture only from the listed apps, and which apps they pick.
+  static var agrees = true, picks: [String] = [], asked = 0
+
+  /// The first time, no app is allowed yet: the person picks them, and may still say no.
+  static func firstTime() throws {
+    defer { (agrees, picks) = (true, []) }
+    for (picked, agreed) in [([], true), ([allowed], false), ([allowed], true)] as [([String], Bool)] {
+      try page([passwords, ignored], only: false) { defaults, settings, flip in
+        (agrees, picks, asked) = (agreed, picked, 0)
+        try flip()
+        let on = agreed && !picked.isEmpty, name = picked.isEmpty ? "no app picked" : agreed ? "an app picked" : "an app picked, then Cancel"
+        check(settings.values.ignoreAllAppsExceptListed == on && settings.values.ignoredApps == (on ? [allowed] : [passwords, ignored]),
+              "\(name): " + (on ? "only that app is allowed" : "nothing changes"))
+        check(asked == (picked.isEmpty ? 0 : 1), "\(name): \(picked.isEmpty ? "no question" : "one question")", "\(asked)")
+      }
     }
-    RunLoop.main.add(timer, forMode: .common)
-    RunLoop.main.add(timer, forMode: .modalPanel)
-    defer { timer.invalidate() }
-    try body()
   }
 
   static func fromAllowed() throws {
@@ -77,8 +91,8 @@ enum AppListsAppProbe {
       check(!old.only && old.apps.contains(passwords) && !old.apps.contains(allowed), "…also for an earlier version")
       let again = AppSettings(defaults: defaults)
       check(saves(again, allowed) && !saves(again, passwords), "…and after a restart")
-      try agreeing { try flip() }
-      check(settings.values.ignoreAllAppsExceptListed && settings.values.ignoredApps == [allowed], "switched on again: the same apps are allowed",
+      try flip()
+      check(settings.values.ignoreAllAppsExceptListed &&settings.values.ignoredApps == [allowed], "switched on again: the same apps are allowed",
             "\(settings.values.ignoredApps.count) listed")
       let back = try saved(defaults)
       check(back.only && back.apps == [allowed], "…also for an earlier version")
@@ -88,7 +102,7 @@ enum AppListsAppProbe {
   static func fromIgnored() throws {
     try page([passwords, ignored], other: [allowed], only: false) { defaults, settings, flip in
       check(!saves(settings, ignored) && saves(settings, "org.example.other"), "control: a saved list of ignored apps stays one")
-      try agreeing { try flip() }
+      try flip()
       check(settings.values.ignoreAllAppsExceptListed, "control: the switch is on")
       check(!saves(settings, passwords) && !saves(settings, ignored), "switched on: an ignored app isn't allowed")
       check(saves(settings, allowed) && !saves(settings, "org.example.other"), "switched on: the allowed apps are")
@@ -103,10 +117,10 @@ enum AppListsAppProbe {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
-    for (name, run) in [("Allowed", fromAllowed), ("Ignored", fromIgnored)] {
+    for (name, run) in [("Allowed", fromAllowed), ("Ignored", fromIgnored), ("First time", firstTime)] {
       do { try run() } catch { check(false, "\(name) stopped", "\(error)") }
     }
     print(failed == 0 ? "App lists: every check passed." : "App lists: \(failed) checks failed.")
-    exit(failed == 0 ? 0 : 1)
+    if failed > 0 { exit(1) }
   }
 }
