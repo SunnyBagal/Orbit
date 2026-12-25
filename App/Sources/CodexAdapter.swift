@@ -312,6 +312,8 @@ actor CodexAdapter: AgentNewsAdapter {
         if link === homes[i].facts || link === homes[i].requests { fail(i) }
         return false
       }
+      // Half a message may be the word that a request is over.
+      if link.pipe.isPartway { isWhole = false }
     }
     return isWhole
   }
@@ -620,7 +622,8 @@ actor CodexAdapter: AgentNewsAdapter {
   private func send(_ id: UUID, _ answer: AgentRequest.Answer) -> Bool {
     guard let i = asks.first(where: { $0.id == id })?.home else { return false }
     defer { call() }
-    guard drain(i) else { return false } // it may have been answered in the terminal a moment ago
+    // It may have been answered in the terminal a moment ago. If Orbit can't tell, nothing goes out, and the page gets its card again.
+    guard drain(i) else { called = []; return false }
     // Exactly what the person saw, still open, on the connection it came on.
     guard let ask = asks.first(where: { $0.id == id }), let card = card(ask), card == ask.told, card.answers.contains(answer),
           let decision = reply(ask, answer) else { return false }
