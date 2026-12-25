@@ -289,6 +289,7 @@ final class DropToNotchController {
 
     let targetGeneration = generation
     let targetQuitGeneration = quitGeneration
+    let targetShelf = shelf?.id
     let origin = dragOrigin?.changeCount == dragChangeCount() ? dragOrigin : nil
     let context = CaptureContext(frontmostAppBundleID: origin.map(\.app) ?? frontmostAppBundleID(), now: now())
     let ingestor = DropIngestor(store: store)
@@ -309,7 +310,7 @@ final class DropToNotchController {
       }
       DispatchQueue.main.async { [weak self] in
         self?.writesInFlight -= 1
-        self?.finishDrop(outcome, generation: targetGeneration, quitGeneration: targetQuitGeneration)
+        self?.finishDrop(outcome, shelf: targetShelf, generation: targetGeneration, quitGeneration: targetQuitGeneration)
       }
     }
     return true
@@ -416,10 +417,12 @@ final class DropToNotchController {
   }
 
   private func finishDrop(
-    _ outcome: DropIngestOutcome, generation targetGeneration: UInt64, quitGeneration acceptedQuitGeneration: UInt64
+    _ outcome: DropIngestOutcome, shelf targetShelf: UUID?, generation targetGeneration: UInt64, quitGeneration acceptedQuitGeneration: UInt64
   ) {
     guard quitGeneration == acceptedQuitGeneration else { return }
-    // The card may be gone by now, but the failure still has to show.
+    // The card may be gone by now, as when the screens change, but the clip still goes on its shelf and
+    // the failure still has to show.
+    if case .saved(let id, _) = outcome, let targetShelf { onShelfDrop?(id, targetShelf) }
     if case .rejected(.saveFailed(let failure)) = outcome { onSaveFailed?(failure) }
     if case .rejected(.privacyFiltered) = outcome { onPrivacyFiltered?() }
     guard generation == targetGeneration else { return }
@@ -436,7 +439,6 @@ final class DropToNotchController {
 
     switch outcome {
     case .saved(let id, let kind):
-      if let shelf { onShelfDrop?(id, shelf.id) }
       onSaved?(id, kind)
       scheduleDismiss(after: savedDismissDuration, generation: targetGeneration)
     case .rejected:

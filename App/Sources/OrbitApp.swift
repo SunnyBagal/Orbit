@@ -913,8 +913,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
           hover.stop() // Keep the tray reachable even if a leave timer was pending.
         } else { dismissWorkspace() }
       } else {
-        // A draft belongs to one drag, including a drag cancelled before the shake.
-        draftShelf = nil
+        // A draft belongs to one drag, including a drag cancelled before the shake. One whose drop is
+        // still being saved, as when the screens change, waits for its clip.
+        if drop?.isSaving != true { draftShelf = nil }
         guard workspaceNotch.active == .shelves, let geometry = workspaceNotch.geometry else { return }
         hover.beginHover(in: geometry)
         hover.railRegion = workspaceNotch.railTarget
