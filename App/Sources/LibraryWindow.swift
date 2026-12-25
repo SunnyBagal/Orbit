@@ -808,6 +808,7 @@ final class LibraryViewModel {
   private static var failedUndos: [(store: ClipStore, pending: PendingLibraryDelete)] = []
   /// The Library that is open now, which may not be the one where Undo failed.
   private static weak var open: LibraryViewModel?
+  private var completedObserver: (any NSObjectProtocol)?
   private var failedUndo: PendingLibraryDelete? { Self.failedUndos.last { $0.store === store }?.pending }
   var canUndoDelete: Bool { pendingDelete.map { !$0.finalized } ?? (failedUndo != nil) }
   var onUndoAnnouncement: ((String) -> Void)?
@@ -1010,6 +1011,10 @@ final class LibraryViewModel {
     self.deleteUndoWindow = deleteUndoWindow
     if failedUndo != nil { statusBanner = Self.undoFailedBanner }
     Self.open = self
+    completedObserver = NotificationCenter.default.addObserver(forName: OrbitWorkspace.clipsCompleted, object: nil, queue: nil) { [weak self] note in
+      guard let clips = note.userInfo?["clips"] as? Set<String> else { return }
+      MainActor.assumeIsolated { self?.clipsCompleted(Set(clips.map { ItemID($0) })) }
+    }
   }
 
   var selectedItem: ItemSummary? {
@@ -1179,17 +1184,7 @@ final class LibraryViewModel {
     isLoadingMore = false
     // No page load may follow this one, so counts it still owed load now.
     if statsReloadOwed { loadStats() }
-    for id in removedSet {
-      thumbnailTasks.removeValue(forKey: id)?.cancel()
-      locationTasks.removeValue(forKey: id)?.cancel()
-      let key = id.rawValue as NSString
-      textPreviewCache.removeObject(forKey: key)
-      imagePreviewCache.removeObject(forKey: key)
-      thumbnailCache.removeObject(forKey: key)
-      imagePixelSizes.removeValue(forKey: id)
-      factsCache.removeValue(forKey: id)
-      locationCache.removeValue(forKey: id)
-    }
+    removedSet.forEach(forgetContent)
     items.removeAll { removedSet.contains($0.id) }
     marks.remove(removedSet)
     if selectedRemoved {
@@ -1225,6 +1220,34 @@ final class LibraryViewModel {
     onChange?(.preview)
     onChange?(.feed)
     loadFirstPage()
+  }
+
+  /// What was read of a clip: its preview, row picture and facts.
+  private func forgetContent(of id: ItemID) {
+    thumbnailTasks.removeValue(forKey: id)?.cancel()
+    locationTasks.removeValue(forKey: id)?.cancel()
+    let key = id.rawValue as NSString
+    textPreviewCache.removeObject(forKey: key)
+    imagePreviewCache.removeObject(forKey: key)
+    thumbnailCache.removeObject(forKey: key)
+    imagePixelSizes.removeValue(forKey: id)
+    factsCache.removeValue(forKey: id)
+    locationCache.removeValue(forKey: id)
+  }
+
+  /// These clips got the rest of their copy and kept their ID: read them again.
+  private func clipsCompleted(_ ids: Set<ItemID>) {
+    ids.forEach(forgetContent)
+    if selectedID.map(ids.contains) == true { detailTask?.cancel() } // it may be reading the half
+    let store = self.store, listed = ids.filter(containsItem), generation = destructiveGeneration
+    guard !listed.isEmpty else { return }
+    Task { [weak self] in
+      let fresh = await Task.detached(priority: .userInitiated) { listed.compactMap { try? store.summary($0) } }.value
+      guard let self, destructiveGeneration == generation else { return }
+      for item in fresh { if let index = itemIndexByID[item.id], index < items.count { items[index] = item } }
+      onChange?(.feed)
+      if let item = selectedItem, ids.contains(item.id) { selectItem(item) }
+    }
   }
 
   /// A capture, eviction or clear while the window is open. Coalesced, so a burst of copies
@@ -2428,6 +2451,7 @@ final class LibraryViewModel {
 
   func teardown() {
     if Self.open === self { Self.open = nil }
+    completedObserver.map(NotificationCenter.default.removeObserver)
     if let pending = pendingDelete, !pending.finalized {
       commitPendingDeleteNow(pending)
     }

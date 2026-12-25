@@ -306,6 +306,47 @@ enum FaultRepairsAppProbe {
     withExtendedLifetime(page) {}
   }
 
+  /// The same in the Library: the preview and the row picture of the selected clip.
+  static func completedInLibrary() async throws {
+    let suite = "orbit-repairs-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+    let board = NSPasteboard.withUniqueName(), store = try ClipStore(directory: makeTemporaryStoreDirectory("repairs-library"))
+    let capture = CaptureService(store: store, captureCurrentOnStart: true, defaults: defaults, pasteboard: board)
+    capture.start()
+    defer { capture.stop(); board.releaseGlobally(); defaults.removePersistentDomain(forName: suite) }
+    func look() async { capture.captureNow(); await capture.drain(); await pause(20); await capture.drain() }
+    let other = try add(store, text("another", 1), 1)
+    board.clearContents()
+    board.setData(Data("<b>synthetic first</b>".utf8), forType: .html)
+    await look()
+    guard let half = try store.page(.text, limit: 5).items.first(where: { $0.id != other }) else { throw Failure(what: "no half") }
+    let model = LibraryViewModel(store: store, settings: AppSettings(defaults: defaults), onCopy: { _, _, _ in }, onStoreMutated: {}, onOpenSettings: {})
+    defer { model.teardown() }
+    model.reloadAll()
+    for _ in 0..<30 where !model.containsItem(half.id) { await pause(10) }
+    model.selectItem(half)
+    for _ in 0..<30 where model.selectedTextPreview == nil { await pause(10) }
+    let before = model.selectedTextPreview
+    check(model.selectedItem?.title == half.title && before != nil, "control: the Library shows the half")
+    board.setString("synthetic whole", forType: .string)
+    await look()
+    await pause(300)
+    check(try store.summary(half.id).title == "synthetic whole", "control: the same clip now has another title")
+    check(model.selectedItem?.title == "synthetic whole", "the Library's row shows the whole copy")
+    check(model.selectedID == half.id && model.selectedTextPreview == "synthetic whole", "the Library's preview shows the whole copy", model.selectedTextPreview == before ? "still the half" : "another text")
+    // The row picture, which text rows have only in some themes, is kept by ID like the preview.
+    let png = Synthetic.image(width: 64, height: 48, format: .png, seed: 7)
+    let picture = try add(store, RecordingSnapshot(changeCount: 9, [(PasteboardTypes.png, .bytes(png))]), 9), item = try store.summary(picture)
+    model.reloadAll()
+    for _ in 0..<50 where !model.containsItem(picture) { await pause(10) }
+    for _ in 0..<50 where model.thumbnail(for: item) == nil { await pause(10) }
+    check(model.thumbnail(for: item) != nil, "control: a row picture is kept")
+    hub.completed([other])
+    check(model.thumbnail(for: item) != nil, "control: another clip's completion leaves it")
+    hub.completed([picture])
+    check(model.thumbnail(for: item) == nil, "a completed clip's row picture is read again")
+    await pause(200)
+  }
+
   // MARK: The place of a floating grid
 
   static func floatingGrid() async throws {
@@ -526,6 +567,7 @@ enum FaultRepairsAppProbe {
       ("Down", { try await downWhileReading(waits: true); try await downWhileReading(waits: false) }),
       ("Join", { try await placeOfAHalf(joins: false); try await placeOfAHalf(joins: true) }),
       ("Whole", { for page in Page.allCases { try await completed(page) } }),
+      ("Library", { try await completedInLibrary() }),
       ("Grid", { try await floatingGrid() }),
       ("New shelf", { try await newShelfDrop(); try await twoDrops() }),
     ]
