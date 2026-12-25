@@ -121,6 +121,8 @@ enum LibraryFrame {
   static let filterY: CGFloat = 74, listTop: CGFloat = 117
   /// The side margin of a page without a right column. Its text lines up with the heading.
   static let margin: CGFloat = 20
+  /// Settings is a view of its own, this far under the toolbar.
+  static let settingsTop: CGFloat = 16
 
   /// The left edge of the right column in a page this wide.
   static func columnX(in width: CGFloat) -> CGFloat {
@@ -4920,7 +4922,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let root = LibraryRootKeyView(frame: NSRect(origin: .zero, size: initialSize))
     root.onCommandFind = { [weak self] in
       guard let self else { return }
-      guard !self.searchBox.isHidden, !self.toolbar.isHidden else { return }
+      guard !self.searchBox.isHidden else { return }
       self.view.window?.makeFirstResponder(self.searchField)
     }
     root.onCommandSettings = { [weak self] in
@@ -5433,7 +5435,6 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func syncToolbar() {
     let history = model.activeSection == .library, detail = model.tool == .shelves && !browsingShelves
     let activity = model.tool == .activity, agents = model.tool == .agents
-    toolbar.isHidden = model.activeSection == .settings
     backButton.isHidden = !detail
     customizeButton.isHidden = !detail
     let searches = history || detail || browsingShelves || activity
@@ -6721,8 +6722,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     let deskW = max(0, bounds.width - sidebarW)
     workspace.frame = NSRect(x: sidebarW, y: 0, width: deskW, height: bounds.height)
-    settingsVC?.view.frame = NSRect(x: deskW < 800 ? 16 : 24, y: 24, width: max(0, deskW - (deskW < 800 ? 32 : 48)),
-                                    height: max(0, bounds.height - (deskW < 800 ? 40 : 44)))
+    settingsVC?.view.frame = NSRect(x: LibraryFrame.margin, y: LibraryFrame.toolbar + LibraryFrame.settingsTop, width: max(0, deskW - LibraryFrame.margin * 2),
+                                    height: max(0, bounds.height - LibraryFrame.toolbar - LibraryFrame.settingsTop - 20))
     layoutToolbar(width: deskW)
     let page = NSRect(x: 0, y: LibraryFrame.toolbar, width: deskW, height: max(0, bounds.height - LibraryFrame.toolbar))
     libraryContainer.frame = page
