@@ -62,6 +62,8 @@ enum RefusedWritesAppProbe {
     let board = NSPasteboard.withUniqueName(), fault = Fault(), other: Other
     private(set) var store: ClipStore, capture: CaptureService
     private(set) var failures = 0, saves = 0
+    /// What the history held when Orbit emptied the clipboard for its own write.
+    private(set) var titlesAtWrite: [String]?
     init() async throws {
       Front.bundle = "org.example.editor"
       defaults = UserDefaults(suiteName: suite)!
@@ -106,7 +108,14 @@ enum RefusedWritesAppProbe {
     func write() async -> Bool {
       await withCheckedContinuation { done in
         ClipboardDoor.look(board) { pass in
-          done.resume(returning: pass.flatMap { ClipboardDoor.write($0) { $0.setString("synthetic own", forType: .string) } } != nil)
+          done.resume(returning: pass.flatMap {
+            ClipboardDoor.write($0) {
+              self.titlesAtWrite = self.titles // the clipboard is empty now
+              // Every write of a clip carries this mark (Paster, PasteQueueMode).
+              return $0.setString("synthetic own", forType: .string)
+                && $0.setString("synthetic", forType: NSPasteboard.PasteboardType(PasteboardTypes.orbitItemID))
+            }
+          } != nil)
         }
       }
     }
@@ -331,7 +340,8 @@ enum RefusedWritesAppProbe {
     if !wrote { wrote = await rig.write() }
     await rig.look()
     check(wrote, "Orbit writes over a copy that was refused")
-    check(rig.titles == ["wanted"], "…and it was saved first", "\(rig.titles)")
+    check(rig.titlesAtWrite == ["wanted"], "…and it was saved first", "\(rig.titlesAtWrite ?? [])")
+    check(rig.titles == ["wanted"], "…and Orbit's own write is no clip of its own", "\(rig.titles)")
     rig.end()
 
     rig = try await Rig()
