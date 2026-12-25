@@ -371,13 +371,17 @@ struct PreviewPointerTravel {
   }
 }
 
-/// Opens the preview after the pointer rests on one row, then follows the pointer.
+/// Opens the preview after the pointer rests on one row, then follows the pointer. A pointer that
+/// only passes over the rows, however slowly, is not at rest.
 @MainActor
 final class PreviewHoverDwell {
   private let dwell: TimeInterval
   private let retargetDelay: TimeInterval
   private let isOpen: () -> Bool
   private let show: (ItemID) -> Void
+  /// At rest: no further than this in the last part of the wait.
+  private static let stillness: CGFloat = 3
+  private var settle: TimeInterval { min(0.1, dwell / 3) }
   private let wait: Wait
   private let pointer: () -> NSPoint
   private var stopWaiting: (() -> Void)?
@@ -396,7 +400,7 @@ final class PreviewHoverDwell {
   /// so a fast sweep over many rows loads only where it stops. `travelDelay` replaces it while
   /// the pointer heads for the open preview, so items crossed on the way don't replace it.
   /// Leaving the items keeps the preview: it closes with the panels.
-  init(dwell: TimeInterval = 0.6, retargetDelay: TimeInterval = 0.08, travelDelay: TimeInterval = 0.4,
+  init(dwell: TimeInterval = 0.3, retargetDelay: TimeInterval = 0.08, travelDelay: TimeInterval = 0.4,
        wait: @escaping Wait = PreviewHoverDwell.timer,
        pointer: @escaping () -> NSPoint = { NSEvent.mouseLocation },
        isOpen: @escaping () -> Bool, show: @escaping (ItemID) -> Void) {
@@ -416,11 +420,25 @@ final class PreviewHoverDwell {
     stopWaiting?()
     stopWaiting = nil
     guard let id else { return }
-    let delay = isOpen() ? (towardPreview ? travelDelay : retargetDelay) : dwell
+    if isOpen() {
+      after(towardPreview ? travelDelay : retargetDelay, on: id) { $0.show(id) }
+    } else {
+      after(dwell - settle, on: id) { $0.showOnceStill(id, since: $0.pointer()) }
+    }
+  }
+
+  private func showOnceStill(_ id: ItemID, since place: NSPoint) {
+    after(settle, on: id) {
+      let now = $0.pointer()
+      if hypot(now.x - place.x, now.y - place.y) <= Self.stillness { $0.show(id) } else { $0.showOnceStill(id, since: now) }
+    }
+  }
+
+  private func after(_ delay: TimeInterval, on id: ItemID, _ work: @escaping @MainActor (PreviewHoverDwell) -> Void) {
     stopWaiting = wait(delay) { [weak self] in
       guard let self, hovered == id else { return }
       stopWaiting = nil
-      show(id)
+      work(self)
     }
   }
 
