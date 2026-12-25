@@ -859,6 +859,8 @@ final class LibraryViewModel {
   var onChange: ((ChangeKind) -> Void)?
   /// These clips were deleted, or wait for Undo.
   var onRemoved: ((Set<ItemID>) -> Void)?
+  /// A limit or a clear may have removed any clip.
+  var onMayHaveLost: (() -> Void)?
 
   var activeSection: LibrarySection {
     didSet { if activeSection != oldValue { onChange?(.layout) } }
@@ -1429,6 +1431,7 @@ final class LibraryViewModel {
   func scheduleRefresh() {
     // A limit may have removed any clip, on a shelf or not, and the panel may have changed a pin.
     removals &+= 1
+    onMayHaveLost?()
     if activeSection != .library { dropGoneRows() }
     dropGonePreviews()
     refreshTask?.cancel()
@@ -1473,6 +1476,7 @@ final class LibraryViewModel {
     goneTask?.cancel()
     mayHoldGone = false
     removals &+= 1
+    onMayHaveLost?()
     kept = nil
     items.removeAll()
     nextCursor = nil
@@ -2700,6 +2704,7 @@ final class LibraryViewModel {
     kept = nil
     onChange = nil
     onRemoved = nil
+    onMayHaveLost = nil
     onUndoAnnouncement = nil
     markAllTask?.cancel()
     pageTask?.cancel()
@@ -5096,6 +5101,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       self?.handleModelChange(kind)
     }
     model.onRemoved = { [weak self] ids in self?.madeCollections?.drop(Set(ids.map(\.rawValue))) }
+    // Another section has its folders built again on the way back.
+    model.onMayHaveLost = { [weak self] in if self?.model.tool == .shelves { self?.madeCollections?.askLost() } }
     model.onUndoAnnouncement = { [weak self] notice in
       guard let self else { return }
       NSAccessibility.post(element: self.view, notification: .announcementRequested, userInfo: [
@@ -5855,9 +5862,11 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
 
   private func showShelfGrid(_ show: Bool) {
+    let isBack = show && !browsingShelves
     browsingShelves = show
     libraryContainer.isHidden = show
-    if show, collectionsAt != model.removals { collectionsAt = model.removals; madeCollections?.dropLost() }
+    if show { collectionsAt = model.removals }
+    if isBack { madeCollections?.dropUnsure() }
     if show { collections.isHidden = false; collections.reload(group: model.shelfGroup) }
     else { madeCollections?.isHidden = true; madeCollections?.pause() }
     syncToolbar()
