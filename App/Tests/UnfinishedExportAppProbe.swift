@@ -81,6 +81,6 @@ enum UnfinishedExportAppProbe {
     LibraryWindow.benchOffscreen = true
     do { try await run() } catch { check(false, "stopped", "\(error)") }
     print(failed == 0 ? "Unfinished exports: every check passed." : "Unfinished exports: \(failed) checks failed.")
-    exit(failed == 0 ? 0 : 1)
+    if failed > 0 { exit(1) }
   }
 }

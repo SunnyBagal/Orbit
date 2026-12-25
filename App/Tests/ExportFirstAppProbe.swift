@@ -63,6 +63,6 @@ enum ExportFirstAppProbe {
     LibraryWindow.benchOffscreen = true
     do { try await run() } catch { check(false, "stopped", "\(error)") }
     print(failed == 0 ? "Export of a part: every check passed." : "Export of a part: \(failed) checks failed.")
-    exit(failed == 0 ? 0 : 1)
+    if failed > 0 { exit(1) }
   }
 }
