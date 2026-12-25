@@ -53,11 +53,15 @@ final class ExpirySheet: NSObject, NSTextFieldDelegate {
   static var finish: (NSWindow, NSPanel) -> Void = { window, panel in window.endSheet(panel) }
 
   /// `count` says how many clips are older than that many days, or nil if it can't.
-  /// `done` gets the days, or nil if Expire stays off.
-  static func ask(on window: NSWindow, count: @escaping (Int) async -> Int?, done: @escaping (Int?) -> Void) {
+  /// `done` gets the days, or nil if Expire stays off. While the limits are on hold nothing goes yet.
+  static func ask(on window: NSWindow, onHold: Bool = false, count: @escaping (Int) async -> Int?, done: @escaping (Int?) -> Void) {
     guard window.attachedSheet == nil else { return done(nil) }
-    ExpirySheet(width: min(340, window.contentLayoutRect.width - 24), count: count).show(on: window, done)
+    let sheet = ExpirySheet(width: min(340, window.contentLayoutRect.width - 24), count: onHold ? { _ in 0 } : count)
+    if onHold { sheet.nothingGoes = "Nothing is deleted until you choose Use These Limits. Orbit then says how many clips go." }
+    sheet.show(on: window, done)
   }
+
+  private var nothingGoes = ExpirySheet.words(for: 0)
 
   private init(width: CGFloat, count: @escaping (Int) async -> Int?) {
     self.count = count
@@ -197,7 +201,7 @@ final class ExpirySheet: NSObject, NSTextFieldDelegate {
       guard !Task.isCancelled, let self else { return }
       told = days
       goes = found
-      say(Self.words(for: found), found == 0 ? LibraryPalette.subtleText : LibraryPalette.warning)
+      say(found == 0 ? nothingGoes : Self.words(for: found), found == 0 ? LibraryPalette.subtleText : LibraryPalette.warning)
     }
   }
 
