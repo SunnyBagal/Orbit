@@ -435,7 +435,7 @@ public final class ClipStore: @unchecked Sendable {
     let outcome: IngestOutcome?
     let replaced: [String]
     let discardedRepresentation: Bool
-    var back = Back()
+    var back = Back(), fillsStaged = false
     do {
       (outcome, replaced, discardedRepresentation) = try db.write { db in
         // Not between two halves of a copy: the first one could join a clip that comes back.
@@ -453,9 +453,14 @@ public final class ClipStore: @unchecked Sendable {
         var target: String? = equal?["id"], newCopies = 1, joined: [String] = []
         if let half = completing?.rawValue {
           let copies = try Int.fetchOne(db, sql: "SELECT numberOfCopies FROM item WHERE id = ?", arguments: [half])
-          let isGone = copies == nil || writePending.contains(half)
-          guard !isGone || halfWasOlder else { return (nil, [], false) }
-          if isGone {
+          let isStaged = writePending.contains(half), isGone = copies == nil || isStaged
+          fillsStaged = isStaged && !halfWasOlder && copies == 1
+          guard !isGone || halfWasOlder || fillsStaged else { return (nil, [], false) }
+          if fillsStaged {
+            // Only this copy, and Undo can still bring it back: it gets the rest and stays staged.
+            newCopies = 0
+            target = half
+          } else if isGone {
             // Deleted since, but it was there before this copy: Undo brings it back without the half.
             if copies != nil { try takeBack(db, half, at: now) }
           } else if half == target {
@@ -516,7 +521,8 @@ public final class ClipStore: @unchecked Sendable {
       enqueueThumbnail(hash)
     }
     checkpointAfterRemoval(required: discardedRepresentation)
-    return outcome
+    // The clip is hidden, so nothing was saved for the person to see.
+    return fillsStaged ? nil : outcome
   }
 
   /// The clip that `id` is now. A half that has just joined an older clip can still be on show, or on its
