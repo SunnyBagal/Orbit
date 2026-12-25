@@ -7,7 +7,7 @@ import Testing
 /// What a removal does that a full disk refused at first: it runs again, and many clips go in parts.
 /// Single commits are refused here as SQLite refuses them, on a small disk image with hardly any room
 /// left; `FullDiskTests` fills one completely.
-@Suite("Removals that run again on a full disk")
+@Suite("Removals that run again on a full disk", .serialized)
 struct RemovalInPartsTests {
   /// Refuses the commits it is asked to, and looks at the store at each one that it lets through.
   final class Disk: TransactionObserver, @unchecked Sendable {
