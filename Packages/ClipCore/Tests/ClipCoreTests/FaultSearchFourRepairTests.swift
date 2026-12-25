@@ -27,4 +27,108 @@ struct FaultSearchFourRepairTests {
     #expect((other == .skipped(.ignoredApp)) == onlyListed)
     #expect(store.settings.ignoredApps == ["com.example.secrets", "COM.Example.Upper"], "the list stays as it was typed")
   }
+
+  // MARK: Pins and the disk budget
+
+  private static let budget = 10_000_000, share = budget / 10
+
+  /// A clip with files of `kilobytes` in all.
+  private func big(_ store: ClipStore, _ clock: Clock, _ kilobytes: Int, seed: Int) throws -> ItemID {
+    var entries: [(String, Provider)] = [(T.plainText, .text("big \(seed)"))], left = kilobytes, part = 0
+    while left > 0 {
+      let size = min(left, 950)
+      entries.append(("com.example.big.\(part)", .bytes(Synthetic.bytes(count: size * 1_000, seed: UInt64(seed * 100 + part)))))
+      left -= size
+      part += 1
+    }
+    return try #require(try store.copy(entries, clock: clock).0.itemID)
+  }
+
+  /// A store with `pinned` kilobytes in pins, 3,800 at most in each.
+  private func storeWithPins(_ pinned: Int, _ clock: Clock, budget: Int = Self.budget) throws -> (ClipStore, Set<ItemID>) {
+    var settings = Settings(), pins: Set<ItemID> = [], left = pinned
+    settings.diskBudgetBytes = budget
+    let store = try freshStore(settings)
+    while left > 0 {
+      let id = try big(store, clock, min(left, 3_800), seed: 1_000 + pins.count)
+      try store.pin(id)
+      pins.insert(id)
+      left -= 3_800
+    }
+    return (store, pins)
+  }
+
+  private func left(_ store: ClipStore) throws -> Set<ItemID> { Set(try store.allItems(.text).map(\.id)) }
+
+  @Test("with pins at or over the disk budget, new copies stay", arguments: [9_500, 12_000])
+  func newCopiesBesidePins(pinned: Int) throws {
+    let clock = Clock(), (store, pins) = try storeWithPins(pinned, clock)
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    var copies: Set<ItemID> = []
+    for n in 0..<5 {
+      copies.insert(try #require(try store.copyText("new copy \(n)", clock: clock).itemID))
+      #expect(try store.enforceLimits(now: clock.now).isEmpty, "copy \(n)")
+    }
+    #expect(try left(store) == pins.union(copies))
+    #expect(try store.pinnedBytes() >= pinned * 1_000)
+  }
+
+  @Test("beside pins over the budget, the other clips keep to a tenth of it, oldest first")
+  func shareHolds() throws {
+    let clock = Clock(), (store, pins) = try storeWithPins(12_000, clock)
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    var copies: [ItemID] = []
+    for n in 0..<20 {
+      copies.append(try big(store, clock, 100, seed: n))
+      _ = try store.enforceLimits(now: clock.now)
+    }
+    let stay = try left(store).subtracting(pins)
+    #expect(try left(store).isSuperset(of: pins))
+    #expect(stay == Set(copies.suffix(stay.count)), "the oldest go first")
+    #expect((4...9).contains(stay.count), "\(stay.count) of 100 KB each in \(Self.share) bytes")
+    #expect(try store.libraryStorageBytes() <= store.pinnedBytes() + Self.share)
+    // One clip larger than the share still goes, and only it is too much.
+    let huge = try big(store, clock, 1_500, seed: 99)
+    #expect(try store.enforceLimits(now: clock.now).contains(huge))
+  }
+
+  @Test("with few pins the budget itself is the limit, as before")
+  func fewPins() throws {
+    let clock = Clock(), (store, pins) = try storeWithPins(1_000, clock)
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    var copies: [ItemID] = []
+    for n in 0..<30 { copies.append(try big(store, clock, 500, seed: n)) }
+    _ = try store.enforceLimits(now: clock.now)
+    let stay = try left(store).subtracting(pins), used = try store.libraryStorageBytes()
+    #expect(used <= Self.budget && used > Self.budget - 550_000, "\(used)")
+    #expect(stay == Set(copies.suffix(stay.count)))
+  }
+
+  @Test("a budget of 0 keeps only the pins")
+  func budgetOfNothing() throws {
+    let clock = Clock(), (store, pins) = try storeWithPins(1_000, clock, budget: 0)
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    _ = try store.copyText("goes", clock: clock)
+    _ = try store.enforceLimits(now: clock.now)
+    #expect(try left(store) == pins)
+  }
+
+  @Test("Pinned bytes are the files once each, their thumbnails and the short texts")
+  func pinnedBytes() throws {
+    let store = try freshStore(), clock = Clock()
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let shared = Synthetic.bytes(count: 50_000, seed: 7)
+    func copy(_ text: String) throws -> ItemID {
+      try #require(try store.copy([(T.plainText, .text(text)), ("com.example.shared", .bytes(shared))], clock: clock).0.itemID)
+    }
+    let first = try copy("12345"), second = try copy("1234567")
+    _ = try copy("not pinned")
+    #expect(try store.pinnedBytes() == 0)
+    try store.pin(first)
+    try store.pin(second)
+    #expect(try store.pinnedBytes() == 50_012)
+    #expect(try !store.pinsFillBudget())
+    try store.update { $0.diskBudgetBytes = 55_000 }
+    #expect(try store.pinsFillBudget())
+  }
 }
