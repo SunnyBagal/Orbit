@@ -52,6 +52,8 @@ final class DropToNotchController {
   private var lastDragChangeCount: Int
   /// The app in front when the newest drag began. At the drop another one can be.
   private var dragOrigin: (changeCount: Int, app: String?)?
+  /// The change count of the newest drag, when that was a clip from Orbit. It is stored already.
+  private var ownDrag: Int?
   private var stateMachine = DropStateMachine()
   private var activeScreen: ScreenTarget?
   private var dragConfirmedByChangeCount = false
@@ -186,8 +188,11 @@ final class DropToNotchController {
   func handleDragMoved(at point: NSPoint) {
     let currentCount = dragChangeCount()
     // A drag can begin while the card of the last one still shows.
-    if currentCount != dragOrigin?.changeCount ?? lastDragChangeCount { dragOrigin = (currentCount, frontmostAppBundleID()) }
-    guard acceptingDrops, !isIngestingDrop, !isTerminalState else { return }
+    if currentCount != dragOrigin?.changeCount ?? lastDragChangeCount {
+      dragOrigin = (currentCount, frontmostAppBundleID())
+      ownDrag = dragAdvertisedTypes().contains(ClipDrag.type.rawValue) ? currentCount : nil
+    }
+    guard ownDrag != currentCount, acceptingDrops, !isIngestingDrop, !isTerminalState else { return }
     guard let screen = screenForPoint(point) else { return }
 
     let hasPasteboardDrag = currentCount != lastDragChangeCount
@@ -265,8 +270,11 @@ final class DropToNotchController {
     }
   }
 
+  /// A clip dragged from Orbit is stored already and never comes in a second time.
+  private static func isOwn(_ snapshot: any PasteboardSnapshot) -> Bool { snapshot.allTypes.contains(ClipDrag.type.rawValue) }
+
   func handleShelfDrop(snapshot: any PasteboardSnapshot, target: Shelf) -> Bool {
-    guard acceptingDrops, !isIngestingDrop, !isTerminalState else { return false }
+    guard acceptingDrops, !isIngestingDrop, !isTerminalState, !Self.isOwn(snapshot) else { return false }
     shelf = target
     return handleDrop(snapshot: snapshot)
   }
@@ -274,7 +282,7 @@ final class DropToNotchController {
   /// Accepts a drop snapshot (only called after an actual drop) and ingests off the main thread.
   @discardableResult
   func handleDrop(snapshot: any PasteboardSnapshot) -> Bool {
-    guard acceptingDrops, !isIngestingDrop, !isTerminalState else { return false }
+    guard acceptingDrops, !isIngestingDrop, !isTerminalState, !Self.isOwn(snapshot) else { return false }
     cancelMouseUpGrace()
     stopWatchdog()
     isIngestingDrop = true
