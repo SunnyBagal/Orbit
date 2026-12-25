@@ -26,6 +26,7 @@ public final class ClipStore: @unchecked Sendable {
   internal let db: DatabaseQueue
   internal let blobs: BlobStore
   internal let tally = LibraryTally()
+  internal let steadyClock: SteadyClock
   private let thumbnailQueue = DispatchQueue(label: "com.sunnybagal.orbit.thumbnails", qos: .utility)
   private let thumbnailGenerator: @Sendable (URL) -> Data?
   private let lock = NSLock()
@@ -151,6 +152,7 @@ public final class ClipStore: @unchecked Sendable {
     thumbnailGenerator: @escaping @Sendable (URL) -> Data?
   ) throws {
     self.directory = directory
+    self.steadyClock = SteadyClock(directory: directory)
     self._settings = settings
     self.thumbnailGenerator = thumbnailGenerator
     self.regexFilter = RegexFilter(rules: settings.regexRules)
