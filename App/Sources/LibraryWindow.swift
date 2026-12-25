@@ -4829,11 +4829,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     self.model.togglePin(item)
   }
   private lazy var queueButton = square(.stack, "Add to queue") { [weak self] in
-    guard let id = self?.model.selectedItem?.id.rawValue else { return }
+    guard let self else { return }
+    if self.model.marks.count > 1 { return self.model.queuePicked() }
+    guard let id = self.model.selectedItem?.id.rawValue else { return }
     OrbitWorkspace.shared.editQueue { queue in
       if queue.contains(id) { queue.removeAll { $0 == id } } else { queue.append(id) }
     }
-    self?.syncInspectorTools()
+    self.syncInspectorTools()
   }
   private lazy var lookButton = square(.expand, "Quick Look (Space)") { [weak self] in self?.showQuickLook() }
   private let actionRule = StudyGhostBox()
@@ -5694,15 +5696,18 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     pinButton.onFill = .study(0xFFA914, 0x19)
     pinButton.toolTip = pinButton.isOn ? "Unpin" : "Pin"
     pinButton.setAccessibilityLabel(pinButton.toolTip)
-    queueButton.isOn = item.map { hub.data.queue.contains($0.id.rawValue) } ?? false
-    queueButton.toolTip = queueButton.isOn ? "Remove from queue" : "Add to queue"
-    queueButton.setAccessibilityLabel(queueButton.toolTip)
-    // Both act on the clip shown above. With other clips checked that is not what Copy and Save act on.
+    // Pin acts on the clip shown above, and the queue button too, or on all checked clips while that is one of
+    // them. With only other clips checked that is not what Copy and Save act on.
     let oneTarget = picked.isEmpty || picked.map(\.id) == [item?.id]
-    for b in [pinButton, queueButton] {
-      b.isEnabled = oneTarget
-      if !oneTarget { b.toolTip = "Pin and queue work on one clip. Clear the checks, or right-click a clip." }
-    }
+    let queuesAll = n > 1 && item.map { model.marks.contains($0.id) } == true
+    queueButton.isOn = !queuesAll && item.map { hub.data.queue.contains($0.id.rawValue) } ?? false
+    queueButton.toolTip = queuesAll ? "Add \(n.formatted(.number)) clips to queue" : queueButton.isOn ? "Remove from queue" : "Add to queue"
+    queueButton.setAccessibilityLabel(queueButton.toolTip)
+    pinButton.isEnabled = oneTarget
+    queueButton.isEnabled = oneTarget || queuesAll && !over
+    if !oneTarget { pinButton.toolTip = "Pin works on one clip. Clear the checks, or right-click a clip." }
+    if queuesAll, over { queueButton.toolTip = "The queue takes up to \(limit) clips at a time" }
+    else if !oneTarget, !queuesAll { queueButton.toolTip = "The clip shown isn’t checked. Right-click a checked clip to add them all." }
     let shelves = hub.data.shelves, target = resolvedTargetShelf
     if targetShelf != nil, targetShelf != target { targetShelf = nil } // its shelf was deleted
     shelfMenu.setChoices(shelves.map(\.label), selected: shelves.firstIndex { $0.id == target } ?? 0)
