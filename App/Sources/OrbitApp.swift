@@ -30,6 +30,10 @@ struct LaunchEnvironment {
   var now: @Sendable () -> Date = { Date() }
   var frontmostApp: @MainActor () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }
   var makePasteMode: (ClipStore) -> PasteQueueMode = { PasteQueueMode(hub: .shared, store: $0) }
+  /// Only `main` turns this on. Probes launch Orbit too, and may not put an icon in the Dock.
+  var mayStayInDock = false
+  /// Returns whether AppKit accepted the policy.
+  var applyPolicy: @MainActor (NSApplication.ActivationPolicy, NSMenu) -> Bool = { AppPresence.applyToApp($0, menu: $1) }
 }
 
 /// Single deletes the user asked for (panel Delete, the keyboard chord, the Library) that have
@@ -209,8 +213,9 @@ struct HistoryWriters {
 final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemValidation {
   static func main() {
     let app = NSApplication.shared
-    let delegate = OrbitApp()
+    let delegate = OrbitApp(environment: LaunchEnvironment(mayStayInDock: true))
     app.delegate = delegate
+    // Keep in Dock raises it once the settings are read (`updateDockPresence`).
     app.setActivationPolicy(.accessory)
     app.run()
   }
@@ -259,14 +264,15 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private lazy var settings = environment.makeSettings()
   private lazy var settingsWindow = SettingsWindow()
   private lazy var libraryWindow = LibraryWindow()
-  private lazy var mainMenu = OrbitMainMenu(openSettings: { [weak self] in self?.showSettings() })
-  /// Regular app (Dock icon, menu bar) while the Library is open, and after it closes until the
-  /// user is in another app; menu-bar only otherwise.
+  private lazy var mainMenu = OrbitMainMenu(openSettings: { [weak self] in self?.showSettings() },
+                                            openLibrary: { [weak self] in self?.bringLibraryForward() })
+  /// Regular app (Dock icon, menu bar) with Keep in Dock on. With it off: while the Library is open,
+  /// and after it closes until the user is in another app; menu-bar only otherwise.
   /// A bench off-screen run never changes the policy: a Dock icon would be on the owner's screen.
   private lazy var presence = AppPresence(
     apply: { [weak self] policy in
       guard let self, !LibraryWindow.benchOffscreen else { return }
-      let accepted = AppPresence.applyToApp(policy, menu: mainMenu.menu)
+      let accepted = environment.applyPolicy(policy, mainMenu.menu)
       // The Dock makes its icon when Orbit becomes a regular app.
       if policy == .regular, LogoColour.current != .dusk { LogoColour.applyToApp() }
       log.notice("""
@@ -436,8 +442,15 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     menu.addItem(withTitle: "Quit Orbit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     item?.menu = menu
 
+    settings.onKeepInDockChange = { [weak self] in self?.updateDockPresence() }
+    updateDockPresence()
     openHistory()
     if benchStore == nil, !environment.isBenchLaunch() { showQuitDeletionFailureIfNeeded() }
+  }
+
+  private func updateDockPresence() {
+    guard environment.mayStayInDock else { return }
+    presence.setKeepsInDock(settings.values.keepInDock, frontmost: environment.frontmostApp())
   }
 
   /// History is closed only because there was no screen, not because of the store.
@@ -793,6 +806,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     openLibrary(section: .library)
   }
 
+  /// The Dock icon and File, Open Library: a Library that is open keeps the page it is on.
+  private func bringLibraryForward() {
+    openLibrary(section: libraryWindow.activeModel?.activeSection ?? .library)
+  }
+
   @objc private func showSettings() {
     if store != nil {
       openLibrary(section: .settings)
@@ -849,12 +867,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     guard !environment.isBenchLaunch(), benchStore == nil else { return false }
-    openLibrary(section: .library)
+    bringLibraryForward()
     return true
   }
 
-  /// After the Library's last window has closed, this is when Orbit goes back to menu-bar only:
-  /// the user is in another app, so leaving ⌘-Tab and the Dock takes nothing from them.
+  /// After the Library's last window has closed, and with Keep in Dock off, this is when Orbit goes
+  /// back to menu-bar only: the user is in another app, so leaving ⌘-Tab and the Dock takes nothing from them.
   func applicationDidResignActive(_ notification: Notification) {
     presence.appDidResignActive()
   }
