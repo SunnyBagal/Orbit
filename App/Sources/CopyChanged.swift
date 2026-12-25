@@ -40,9 +40,11 @@ extension LibraryViewModel {
         return (text, change.apply(to: text))
       }.value
       let isJudged = await ClipboardDoor.judged()
+      // A clip that was deleted meanwhile, or turned out to be secret, must not come back as a new one. Off the
+      // main thread, since a long delete can hold the store for seconds; a delete begun since is in memory.
+      let isThere = await Task.detached(priority: .userInitiated) { (try? store.summary(id)) != nil }.value
       guard let self, write(nil) != .superseded else { return }
-      // Asked last: a clip that was deleted meanwhile, or turned out to be secret, must not come back as a new one.
-      guard (try? store.summary(id)) != nil else {
+      guard isThere, !store.isPendingDelete(id) else {
         return showBanner("This clip is no longer in history.", revealURL: nil, isError: true)
       }
       guard isJudged, let texts else { return showBanner("Couldn’t copy this clip", revealURL: nil, isError: true) }

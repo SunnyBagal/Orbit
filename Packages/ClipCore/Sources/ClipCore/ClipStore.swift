@@ -132,7 +132,8 @@ public final class ClipStore: @unchecked Sendable {
     }
   }
 
-  internal func isPendingDelete(_ id: ItemID) -> Bool {
+  /// Whether a delete of this clip waits or runs; its row may still be there. Asks memory, not the database.
+  public func isPendingDelete(_ id: ItemID) -> Bool {
     lock.withLock {
       if removals.all[id] != nil { return true }
       guard !pendingDeleteTokens.isEmpty else { return false }
