@@ -75,7 +75,8 @@ final class AgentSilkView: NSView {
     CATransaction.setDisableActions(true)
     weave.frame = bounds
     CATransaction.commit()
-    paint()
+    // Behind Sessions there is no picture, and nobody would see one. `comeBack` makes it when a chart page opens.
+    if canvas != nil { paint() }
   }
 
   /// Dark threads between the cells.
