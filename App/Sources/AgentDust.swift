@@ -52,7 +52,9 @@ final class AgentSilkView: NSView {
   private(set) var isMoving = false
   /// Where in its flow the silk is, in seconds.
   private var time: Double = 0
-  var shape = AgentWeekShape.grid { didSet { if shape != oldValue { paint() } } }
+  var shape = AgentWeekShape.grid { didSet { if shape != oldValue, isWanted { paint() } } }
+  /// A chart page shows. Behind Sessions there is no picture, and nobody would see one.
+  private var isWanted = false
   nonisolated static let cell: CGFloat = 3
 
   override init(frame: NSRect) {
@@ -75,8 +77,7 @@ final class AgentSilkView: NSView {
     CATransaction.setDisableActions(true)
     weave.frame = bounds
     CATransaction.commit()
-    // Behind Sessions there is no picture, and nobody would see one. `comeBack` makes it when a chart page opens.
-    if canvas != nil { paint() }
+    if isWanted { paint() }
   }
 
   /// Dark threads between the cells.
@@ -91,8 +92,9 @@ final class AgentSilkView: NSView {
   /// Lets it flow on by so many seconds.
   func flow(_ seconds: Double) { time += seconds; paint() }
   /// Its picture is made again when the page comes back.
-  func letGo() { canvas = nil; cloth.contents = nil }
-  func comeBack() { if canvas == nil { paint() } }
+  func letGo() { isWanted = false; canvas = nil; cloth.contents = nil }
+  /// Without a size yet, the next layout makes it.
+  func comeBack() { isWanted = true; if canvas == nil { paint() } }
 
   private func paint() {
     let w = Int(ceil(bounds.width / Self.cell)), h = Int(ceil(bounds.height / Self.cell))
