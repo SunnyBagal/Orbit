@@ -44,3 +44,27 @@ struct TextChangeLetterTests {
     #expect(change.apply(to: "", locale: english) == "")
   }
 }
+
+@Suite("Copy a text changed: extra spaces")
+struct TextChangeSpaceTests {
+  @Test("Runs of spaces and empty lines get shorter, single ones stay", arguments: [
+    ("one  two   three", "one two three"),
+    ("  indented line \nnext", "indented line\nnext"),
+    ("one\n\n\n\ntwo\n \t \nthree", "one\n\ntwo\n\nthree"),
+    ("\n\n  one\ntwo\n\n", "one\ntwo"),
+    ("one\r\n\r\n\r\ntwo  three\r\nfour", "one\r\n\r\ntwo three\r\nfour"),
+    ("10\u{A0}km  \u{A0}away", "10\u{A0}km away"),
+    ("name\tage\nAda  \t36", "name\tage\nAda\t36"),
+    ("👩‍👩‍👧  e\u{301}", "👩‍👩‍👧 e\u{301}"),
+    ("nothing to do", "nothing to do"),
+  ])
+  func spaces(_ text: String, _ wanted: String) {
+    // By bytes: Swift counts é and e + accent as equal.
+    #expect(Array(TextChange.spaces.apply(to: text).utf8) == Array(wanted.utf8))
+  }
+
+  @Test("A text of nothing but spaces and line ends becomes empty", arguments: ["", "  ", "\r\n \t\r\n", "\u{A0}\n"])
+  func empty(_ text: String) {
+    #expect(TextChange.spaces.apply(to: text).isEmpty)
+  }
+}
