@@ -489,34 +489,15 @@ extension ClipStore {
         return (total, textCount, imageCount, pinned, today, yesterday, signature, cached, cached.totalCopies, cached.topApps, cached.appCounts)
       }
 
-      var totalCopies = 0
-      var appCounts: [String: Int] = [:]
-      if let counts = try self.tally.current(db, excluding: pending) {
-        totalCopies = counts.copies
-        appCounts = counts.apps
-      } else {
-        // Single pass over `item` computes both `totalCopies` (including nil sourceApp) and `topApps`.
-        var appSQL = "SELECT sourceApp, COUNT(*) AS cnt, COALESCE(SUM(numberOfCopies), 0) AS copies FROM item"
-        var appArgs: StatementArguments = []
-        if let pendingClause {
-          appSQL += " WHERE \(pendingClause.sql)"
-          appArgs += pendingClause.arguments
-        }
-        appSQL += " GROUP BY sourceApp"
-        let appCursor = try Row.fetchCursor(db, sql: appSQL, arguments: appArgs)
-        while let row = try appCursor.next() {
-          let copies: Int = row["copies"]
-          totalCopies += copies
-          if let app: String = row["sourceApp"], !app.isEmpty { appCounts[app] = row["cnt"] }
-        }
-      }
-      var buckets = appCounts.map { LibraryAppBucket(bundleID: $0.key, count: $0.value) }
+      // The first time this reads the whole history, once for these totals and the categories after them.
+      let counts = try self.tally.count(db, excluding: pending)
+      var buckets = counts.apps.map { LibraryAppBucket(bundleID: $0.key, count: $0.value) }
       buckets.sort { lhs, rhs in
         if lhs.count != rhs.count { return lhs.count > rhs.count }
         return lhs.bundleID < rhs.bundleID
       }
       let topApps = Array(buckets.prefix(20))
-      return (total, textCount, imageCount, pinned, today, yesterday, signature, nil, totalCopies, topApps, appCounts)
+      return (total, textCount, imageCount, pinned, today, yesterday, signature, nil, counts.copies, topApps, counts.apps)
     }
 
     let blobBytes: Int
