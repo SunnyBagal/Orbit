@@ -403,6 +403,8 @@ final class CaptureService {
 
   /// A copy that is to be saved isn't yet.
   var isSaving: Bool { gate.capturesInFlight > 0 && !unsaved.isEmpty }
+  /// A copy is being read or saved, also one that isn't to be kept.
+  var isJudging: Bool { gate.capturesInFlight > 0 }
 
   /// Takes a copy that the poll hasn't seen, and what was added since to one that it has: a mark as
   /// secret can come late, and after a write by Orbit nobody could see it any more.
