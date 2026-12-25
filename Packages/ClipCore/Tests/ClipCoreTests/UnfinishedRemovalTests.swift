@@ -115,6 +115,24 @@ struct UnfinishedRemovalTests {
     #expect(try store.allItems(.text).map(\.id) == [kept])
   }
 
+  @Test("Hidden also while no staged delete covers it, and noted again for the next start")
+  func withoutStaging() throws {
+    let store = try freshStore(), id = try secret(store, Clock())
+    try store.db.write { try $0.execute(sql: "CREATE TRIGGER refuse BEFORE DELETE ON item BEGIN SELECT RAISE(ABORT, 'refused'); END") }
+    store.removeSecret(id)
+    // Another write that was under way when the mark came can end the staging, and take the note along.
+    let token = try #require(store.removals.all[id]?.token)
+    _ = try store.undoStagedDelete(token: token)
+    #expect(try store.allItems(.text).isEmpty && store.search("synthetic", in: .text).unpinned.items.isEmpty)
+    #expect(throws: ClipCoreError.self) { try store.writePlan(for: id, mode: .normal) }
+    store.finishRemovals()
+    #expect(try rows(store) == 1 && store.allItems(.text).isEmpty, "control: still refused")
+    #expect(try store.db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM pending_delete") } == 1)
+    try store.db.write { try $0.execute(sql: "DROP TRIGGER refuse") }
+    store.finishRemovals()
+    #expect(try rows(store) == 0 && !store.hasUnfinishedRemovals)
+  }
+
   @Test("A benchmark store with a note is still taken as one, and a new seed removes the note")
   func benchStore() throws {
     let root = try makeTemporaryStoreDirectory("removal-bench"), bench = root.appendingPathComponent("bench")

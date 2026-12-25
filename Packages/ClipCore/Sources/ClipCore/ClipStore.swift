@@ -116,8 +116,9 @@ public final class ClipStore: @unchecked Sendable {
 
   internal func pendingDeleteSnapshot() -> (ids: [String], version: Int) {
     lock.withLock {
-      guard !pendingDeleteTokens.isEmpty else { return ([], pendingDeleteVersion) }
-      var all = Set<String>()
+      // Secrets that are still to go are hidden whatever becomes of their staged delete.
+      var all = removals.ids
+      guard !pendingDeleteTokens.isEmpty || !all.isEmpty else { return ([], pendingDeleteVersion) }
       for ids in pendingDeleteTokens.values { all.formUnion(ids) }
       return (all.sorted(), pendingDeleteVersion)
     }
@@ -125,6 +126,7 @@ public final class ClipStore: @unchecked Sendable {
 
   internal func isPendingDelete(_ id: ItemID) -> Bool {
     lock.withLock {
+      if removals.all[id] != nil { return true }
       guard !pendingDeleteTokens.isEmpty else { return false }
       return pendingDeleteTokens.values.contains { $0.contains(id.rawValue) }
     }
