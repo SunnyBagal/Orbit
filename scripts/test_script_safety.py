@@ -62,7 +62,7 @@ class ScriptSafetyTests(unittest.TestCase):
             QuitClearScope QuitConfirmedDeletion QuitDropShutdown QuitFailureNotice QuitLateUserDeletion
             QuitOrderedDeletion QuitRepairedClearNotice SaveFailure SealedPoll Search SecondReading Settings SettingsSegmentedKeyboard SettingsToolbar ShelfGridPlace ShelfKeys StudyLibrary T3CodeAdapter T3CodeLook T3CodeOpen T3CodePort T3CodeSetup T3CodeSilence UndoLeftovers WatchAppQuit WatchChannelLabel WatchSignal Workspace WorkspaceNavigation
             ClearedAtQuit TimerClock TimerClockLaunch ToldOnce
-            SecondReader SmallFaults StayInDock
+            FocusStays SecondReader SmallFaults StayInDock
             WorkspaceRecord ZoomableImage ZoomableImageResolution
             AgentBannerRest AgentDustMemory AgentOpenOrder AgentSilkRest AgentUnlock AgentUnlockCost ClaudeCare ClaudeConnect ClaudeCost ClaudeFacts ClaudeRequests ClaudeVersions CodexHalf CodexLive CodexReading HerdrReply AgentWeekCharts AgentLogos LibraryAgentsReturn
         """.split()
