@@ -89,6 +89,9 @@ final class AgentSilkView: NSView {
   func run(_ moves: Bool) { isMoving = moves }
   /// Lets it flow on by so many seconds.
   func flow(_ seconds: Double) { time += seconds; paint() }
+  /// Its picture is made again when the page comes back.
+  func letGo() { canvas = nil; cloth.contents = nil }
+  func comeBack() { if canvas == nil { paint() } }
 
   private func paint() {
     let w = Int(ceil(bounds.width / Self.cell)), h = Int(ceil(bounds.height / Self.cell))
