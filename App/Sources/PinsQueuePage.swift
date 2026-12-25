@@ -78,6 +78,8 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
   private let queueDoc = StudyBox()
   private let next = NextPreview()
   let table = CatalogTable()
+  /// The clip on the chosen row. Rows move and go while the queue is used; Return is only ever for this one.
+  private var chosen: String?
   private let emptyIcon = NSImageView()
   private let emptyTitle = NSTextField(labelWithString: "")
   private let emptyNote = NSTextField(labelWithString: "")
@@ -124,6 +126,8 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     table.rowHeight = 51
     table.focusRingType = .none
     table.setAccessibilityLabel("Paste queue")
+    table.setAccessibilityHelp("Return pastes the chosen clip")
+    table.onOpen = { [weak self] in if let id = self?.chosen { self?.hub.pasteQueued?(id) } }
     table.dataSource = self
     table.delegate = self
     table.registerForDraggedTypes([ClipDrag.type])
@@ -211,7 +215,15 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     copyNext.isHidden = queue.isEmpty
     pasteNext.isHidden = queue.isEmpty
     if shown { next.show(model?.queueHead, thumbs: thumbs) }
+    let wanted = chosen
     table.reloadData()
+    if let row = model?.items.firstIndex(where: { $0.id.rawValue == wanted }), row < table.numberOfRows {
+      table.selectRowIndexes([row], byExtendingSelection: false)
+      chosen = wanted
+    } else {
+      table.deselectAll(nil)
+      chosen = nil
+    }
     for (i, tile) in tiles where pins.indices.contains(i) { tile.isQueued = queue.contains(pins[i].id.rawValue) }
     needsLayout = true
   }
@@ -336,6 +348,13 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     }
     cell.onRemove = { hub.editQueue { $0.removeAll { $0 == key } } }
     return cell
+  }
+
+  func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { CatalogRowView(palette: palette) }
+  func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { model?.items.indices.contains(row) == true }
+  func tableViewSelectionDidChange(_ notification: Notification) {
+    let row = table.selectedRow
+    chosen = model.flatMap { $0.items.indices.contains(row) ? $0.items[row].id.rawValue : nil }
   }
 
   func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {

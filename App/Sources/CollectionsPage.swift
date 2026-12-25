@@ -600,7 +600,7 @@ final class CatalogTable: NSTableView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func keyDown(with event: NSEvent) {
     switch event.keyCode {
-    case 36, 76: onOpen?()
+    case 36, 76: if !event.isARepeat { onOpen?() }
     default: super.keyDown(with: event)
     }
   }
