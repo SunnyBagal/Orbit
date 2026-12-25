@@ -1391,9 +1391,10 @@ final class LibraryViewModel {
   }
 
   func openSettingsSection() {
+    // Opening the page reads both; here they are only for a page that is already open.
+    guard activeSection == .settings else { return open(.settings) }
     settings.refreshRuleStatuses()
     settings.refreshLoginPreference()
-    open(.settings)
   }
 
   func selectScope(_ newScope: LibraryScope) {
