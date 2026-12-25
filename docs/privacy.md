@@ -115,4 +115,4 @@ This repository holds a small extension for Ardia and Brave. **The app doesn't u
 
 ## Logs
 
-Orbit writes short notes to the macOS log: that a copy was skipped and why, the types of a copy and how long reading took, and errors. Never what you copied, and not which app you used.
+Orbit writes short notes to the macOS log: that a copy was skipped and why, the types of a copy and how long reading took, and errors. Never what you copied, and not which app you used, though the name of a type can hint at it.
