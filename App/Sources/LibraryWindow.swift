@@ -4831,6 +4831,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private lazy var queueButton = square(.stack, "Add to queue") { [weak self] in
     guard let self else { return }
     if self.model.marks.count > 1 { return self.model.queuePicked() }
+    if self.model.refusesChangedSelection() { return }
     guard let id = self.model.selectedItem?.id.rawValue else { return }
     OrbitWorkspace.shared.editQueue { queue in
       if queue.contains(id) { queue.removeAll { $0 == id } } else { queue.append(id) }
