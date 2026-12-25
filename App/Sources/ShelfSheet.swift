@@ -223,7 +223,7 @@ final class ShelfSheet: NSObject, NSTextFieldDelegate {
 
   /// "New collection…" turns the menu into a field.
   private func askGroup() {
-    guard group.titleOfSelectedItem == Self.newGroupTitle else { return }
+    guard group.titleOfSelectedItem == Self.newGroupTitle else { draft.group = group.titleOfSelectedItem ?? draft.group; return }
     let alert = NSAlert()
     alert.messageText = "New collection"
     let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
@@ -233,7 +233,12 @@ final class ShelfSheet: NSObject, NSTextFieldDelegate {
     alert.addButton(withTitle: "Add")
     alert.addButton(withTitle: "Cancel")
     let picked = alert.runModal() == .alertFirstButtonReturn ? Self.clean(field.stringValue) : ""
-    guard !picked.isEmpty else { group.selectItem(at: 0); group.needsDisplay = true; return }
+    guard !picked.isEmpty else {
+      group.selectItem(at: max(0, group.indexOfItem(withTitle: draft.group)))
+      group.needsDisplay = true
+      return
+    }
+    draft.group = picked
     if group.itemTitles.contains(picked) == false { group.insertItem(withTitle: picked, at: group.numberOfItems - 1) }
     group.selectItem(withTitle: picked)
     group.needsDisplay = true
