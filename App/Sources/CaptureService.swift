@@ -144,6 +144,10 @@ private final class ReadCopy: @unchecked Sendable {
   }
 }
 
+/// How long to leave a store alone that refused a write. Each pause is twice as long as the one before,
+/// up to a minute.
+private func pauseAfter(tries: Int) -> Duration { .seconds(min(60, 1 << min(tries, 6))) }
+
 /// The newest copy while the store refuses it. It is still on the clipboard, so it can be tried again.
 private final class RefusedCopy: @unchecked Sendable {
   struct Copy {
@@ -171,12 +175,11 @@ private final class RefusedCopy: @unchecked Sendable {
   }
   /// Saved, or not to be.
   func end() { lock.withLock { copy = nil } }
-  /// How often it was refused by now, or nil if it isn't to be tried again. Each pause is twice as long
-  /// as the one before, up to a minute.
+  /// How often it was refused by now, or nil if it isn't to be tried again.
   func refused() -> Int? {
     lock.withLock {
       guard var refused = copy else { return nil }
-      refused.next = .now + .seconds(min(60, 1 << min(refused.tries, 6)))
+      refused.next = .now + pauseAfter(tries: refused.tries)
       refused.tries += 1
       copy = refused
       return refused.tries
@@ -215,6 +218,8 @@ final class CaptureService {
   var skipsUnseenAtStart = false
   private let read = ReadCopy()
   private let refused = RefusedCopy()
+  /// The tries to delete a secret clip that the store refused to delete.
+  private var removal = (isRunning: false, tries: 0, next: ContinuousClock.now)
   /// The copy whose refusal has already held up a write by Orbit.
   private var heldUp: Int?
   private let pasteboard: NSPasteboard
@@ -430,6 +435,7 @@ final class CaptureService {
 
   /// Enqueues an off-main retention pass after an out-of-band save such as drop-to-notch.
   func scheduleRetention(at date: Date = Date()) {
+    finishRemovals(atOnce: true)
     coordinator.scheduleRetention(at: date)
   }
 
@@ -568,6 +574,7 @@ final class CaptureService {
         let completed = self.read.takeCompleted()
         if !completed.isEmpty { OrbitWorkspace.shared.completed(completed) }
         self.onSaved?()
+        self.finishRemovals(atOnce: true)
       }
     }
     coordinator.onEviction = { [weak self] _ in
@@ -588,7 +595,7 @@ final class CaptureService {
     }
     // Privacy (SPEC required tests / issue 122): nothing about a skipped copy is logged.
     coordinator.onSkipped = { [weak self] reason in
-      MainActor.assumeIsolated { if let self, self.read.takeRemoved() { self.onEviction?() } }
+      MainActor.assumeIsolated { if let self, self.read.takeRemoved() { self.onEviction?(); self.finishRemovals(atOnce: true) } }
       if reason == .ignoreNext { MainActor.assumeIsolated { self?.onIgnoreNextSkipped?() } }
       guard reason == .regexTimeout else { return }
       MainActor.assumeIsolated { self?.onRegexTimeout?() }
@@ -667,6 +674,25 @@ final class CaptureService {
     if again { submit(copy.polled) }
   }
 
+  /// Tries again to delete the secret clips that the store refused to delete. One try at a time, so that
+  /// no copy waits behind many. `atOnce`: a write has just worked, or a clip is new among them.
+  private func finishRemovals(atOnce: Bool = false) {
+    guard store.hasUnfinishedRemovals else { return }
+    if atOnce { (removal.tries, removal.next) = (0, .now) }
+    guard !removal.isRunning, ContinuousClock.now >= removal.next else { return }
+    removal.isRunning = true
+    workQueue.async { [weak self, store] in
+      store.finishRemovals()
+      let isDone = !store.hasUnfinishedRemovals
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          self.removal = isDone ? (false, 0, .now) : (false, self.removal.tries + 1, .now + pauseAfter(tries: self.removal.tries))
+        }
+      }
+    }
+  }
+
   /// Tries to save the newest copy once more if the store refused it, at a poll that runs anyway. All
   /// that can keep a copy out is asked again. Answers whether it is being tried.
   private func tryAgain(atOnce: Bool = false) -> Bool {
@@ -699,7 +725,7 @@ final class CaptureService {
   /// if its notification isn't here yet.
   private func poll(copiedIn apps: [String?]? = nil) {
     guard scheduler.isStarted else { return }
-    if store.hasUnfinishedRemovals { workQueue.async { [store] in store.finishRemovals() } }
+    finishRemovals()
     let count = pasteboard.changeCount
     guard count != lastChangeCount else {
       if !tryAgain() { lookAgain() }
