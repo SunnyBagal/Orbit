@@ -69,6 +69,7 @@ final class AgentConnect {
     rebuild()
   }
 
+  var folders: [String] { source.connected.map(\.path) }
   static func name(_ folder: URL) -> String { (folder.path as NSString).abbreviatingWithTildeInPath }
 
   /// `line` makes a row with its control at the right, `text` a row of small words.

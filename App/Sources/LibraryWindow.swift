@@ -945,7 +945,7 @@ final class LibraryViewModel {
   }
   private var kept: KeptList?
   fileprivate var keepsClipboard: Bool { kept != nil }
-  /// Counts deletes and clears, so a page that was built before one doesn't show a deleted clip.
+  /// Counts deletes, clears and changed pins, so a page that was built before one doesn't show what is gone.
   private(set) var removals = 0
   private var goneTask: Task<Void, Never>?
   private var mayHoldGone = false
@@ -2038,6 +2038,7 @@ final class LibraryViewModel {
       }.value
       guard let self else { return }
       if ok {
+        removals &+= 1
         onStoreMutated()
         reloadAll()
         showBanner(currentlyPinned ? "Unpinned clip" : "Pinned clip", revealURL: nil, isError: false,
