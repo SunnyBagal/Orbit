@@ -27,14 +27,15 @@ A normal paste gives the app everything that came with the copy, such as that ad
 | Images you save | Your screenshot folder, else the Desktop, or a folder you choose |
 | The key for T3 Code, if you sign in | This Mac's login keychain, never synced |
 
-The history folder is open to your account only. Orbit puts a file there that asks Spotlight to leave it out; we haven't checked that macOS always does. Time Machine skips it unless you change that in Settings. The `Orbit Secure Texts` folder is set up the same way, but there you can't change it: **Time Machine doesn't back up what you save there.**
+The history folder is open to your account only. Besides the clips it holds a small file, `.last-time`, with the last time Orbit knew, about once an hour, and nothing else. Orbit uses it to notice a wrong clock, so that no clips expire because of one. It stays when you clear the history. Orbit puts a file there that asks Spotlight to leave it out; we haven't checked that macOS always does. Time Machine skips it unless you change that in Settings. The `Orbit Secure Texts` folder is set up the same way, but there you can't change it: **Time Machine doesn't back up what you save there.**
 
 **Orbit doesn't encrypt the history.** Any program that runs as you can read it, and so can someone with your unlocked Mac. Turn on FileVault to protect it when the Mac is off.
 
 ## How long
 
 - Orbit keeps the newest 1,000 clips, pinned ones not counted, and about 1 GB in all, pinned ones included. Older ones go first. You can change both numbers in Settings, History.
-- There is no time limit unless you set one. Until a limit is reached, a clip stays.
+- If pinned clips fill that space, the others still get a tenth of it on top.
+- There is no time limit unless you set one. Until a limit is reached, a clip stays. After your Mac was off for more than a day, or its clock was wrong, old clips go with the first copy after another hour.
 - **Pinned clips stay until you delete them.** A shelf or the paste queue doesn't keep a clip: it goes with the limits and with *Clear History* unless it's pinned.
 - *Delete Last Hour* and *Clear History* keep pinned clips. *Clear All* deletes them too. Orbit can also clear everything each time you quit.
 - When you delete a clip of up to 4 KB, it is overwritten in the database file. Larger ones and all pictures are files of their own, and those are deleted the ordinary way. Either way a disk can still hold old traces for a while.
