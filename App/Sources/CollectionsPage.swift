@@ -226,6 +226,12 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
     if reading || !isHidden { reload(group: group) }
   }
 
+  /// Undo may have brought a clip back to its shelf.
+  func readReturned() {
+    guard !isLoading, shelves.contains(where: { $0.ids.contains { entries[$0] == nil && !gone.contains($0) } }) else { return }
+    reload(group: group)
+  }
+
   /// Hidden behind a shelf: keeps the search, filter and scroll position for Back.
   /// A second shelf opened from the first keeps the place: the hidden page may have moved since.
   func pause() { if pausedScroll == nil { pausedScroll = scroll.contentView.bounds.minY } }
