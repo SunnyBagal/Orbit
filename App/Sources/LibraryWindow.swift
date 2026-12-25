@@ -7435,6 +7435,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       add.isEnabled = true
     }
     menu.addItem(add)
+    menu.addItem(command("Add \(n) Clips to Queue") { target()?.queuePicked() })
     if model.tool == .shelves {
       menu.addItem(command("Remove \(n) Clips from Shelf", limited: false) { target()?.removePickedFromShelf() })
     }
