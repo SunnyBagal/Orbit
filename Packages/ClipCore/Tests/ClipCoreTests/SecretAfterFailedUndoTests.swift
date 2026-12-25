@@ -46,11 +46,11 @@ struct SecretAfterFailedUndoTests {
   /// `clips` were deleted in the Library, Undo is refused, and `secret` turns out to be secret while the
   /// store still refuses. Afterwards the store works again.
   private func turnsSecret(_ secret: ItemID, among clips: [ItemID], _ seen: Seen, meanwhile: () throws -> Void = {}) throws {
-    let token = try store.stageDelete(clips)
+    let token = try store.stageDelete(clips, asked: true)
     // Undo and the delete of the secret both take the clip off this list.
     try store.db.write { try $0.execute(sql: "CREATE TRIGGER refuse BEFORE DELETE ON pending_delete BEGIN SELECT RAISE(ABORT, 'synthetic'); END") }
     #expect(throws: (any Error).self) { try store.undoStagedDelete(token: token) }
-    store.keepStaged(token: token) { [store] _ in seen.add((try? Self.places(of: secret, in: store)) ?? ["unreadable"]) }
+    store.keepStaged(token: token, triesOnCopy: true) { [store] _ in seen.add((try? Self.places(of: secret, in: store)) ?? ["unreadable"]) }
     store.removeSecret(secret)
     #expect(try store.hasUnfinishedRemovals && isStored(secret, in: store), "control: the delete was refused")
     #expect(try Self.places(of: secret, in: store) == [], "control: hidden while the store refuses")
@@ -58,12 +58,13 @@ struct SecretAfterFailedUndoTests {
     try store.db.write { try $0.execute(sql: "DROP TRIGGER refuse") }
   }
 
-  private enum Other: CaseIterable { case one, several, lastHour, unpinned, copy }
+  private enum Other: CaseIterable { case one, several, askedBefore, lastHour, unpinned, copy }
 
   private func run(_ other: Other, on recent: [ItemID]) throws {
     switch other {
     case .one: try store.delete(recent[0])
     case .several: try store.delete(recent)
+    case .askedBefore: try store.delete(recent, asked: store.stagedSoFar)
     case .lastHour: try store.deleteLastHour(endingAt: start.addingTimeInterval(7_260))
     case .unpinned: try store.clearHistory()
     case .copy: _ = try add("next", 20, at: 7_220)
