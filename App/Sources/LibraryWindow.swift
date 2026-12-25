@@ -2250,7 +2250,7 @@ final class LibraryViewModel {
     let isSingle = ids.count == 1
     // Registered now, before the delete starts, so a quit in the same instant waits for it.
     let deletes = userDeletes
-    let token = deletes?.begin()
+    let token = deletes?.begin(), asked = store.stagedSoFar
     var invalidated = false
     let committed: @MainActor @Sendable () -> Void = { [weak self] in
       guard let self, !invalidated else { return }
@@ -2262,9 +2262,9 @@ final class LibraryViewModel {
       let failure: StorageFailure? = await Task.detached(priority: .userInitiated) {
         do {
           if isSingle {
-            try store.delete(ids[0], onCommit: { DispatchQueue.main.async { committed() } })
+            try store.delete(ids[0], asked: asked, onCommit: { DispatchQueue.main.async { committed() } })
           } else {
-            try store.delete(ids, onCommit: { DispatchQueue.main.async { committed() } })
+            try store.delete(ids, asked: asked, onCommit: { DispatchQueue.main.async { committed() } })
           }
           return nil
         } catch { return StorageFailure(error) }

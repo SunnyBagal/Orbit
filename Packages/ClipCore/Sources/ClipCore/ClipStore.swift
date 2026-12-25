@@ -103,6 +103,9 @@ public final class ClipStore: @unchecked Sendable {
   private var wantedJoins: [ItemID: ItemID] = [:]
 
   public var settings: Settings { lock.withLock { _settings } }
+  /// How many deletes were staged so far. Read when the person asks for another delete, which can then wait
+  /// in a queue: those staged after it keep their Undo.
+  public var stagedSoFar: Int { lock.withLock { nextPendingDeleteToken } }
   public var hasPendingDeletes: Bool { lock.withLock { !pendingDeleteTokens.isEmpty } }
   public var pendingDeleteIDs: Set<ItemID> {
     lock.withLock {
@@ -1620,27 +1623,41 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Deletes any staged items inside an already-open `db.write` transaction (used by direct
   /// `delete(_:)` and clear/delete-last-hour commands so staged items are never resurrected).
-  /// Those that the person wants back (`keepStaged`) are only taken off the list.
-  private func deleteAllStagedLockedInWrite(_ db: GRDB.Database) throws -> (hashes: [String], deleted: Bool) {
-    let memoryIDs = pendingDeleteSnapshot().ids
-    var allIDs = Set(memoryIDs)
+  /// Those that the person wants back (`keepStaged`) are only taken off the list. Clips staged after
+  /// `last` stay staged. Hand `tokens` to `endStaged` after the write.
+  private func deleteAllStagedLockedInWrite(
+    _ db: GRDB.Database, upTo last: Int? = nil
+  ) throws -> (hashes: [String], deleted: Bool, tokens: Set<Int>) {
+    let (tokens, wanted, ended, later): (Set<Int>, Set<String>, Set<String>, Set<String>) = lock.withLock {
+      var tokens = Set<Int>(), wanted = Set<String>(), ended = Set<String>(), later = Set<String>()
+      for (token, ids) in pendingDeleteTokens {
+        let isWanted = wantedTokens[token] != nil
+        if isWanted { wanted.formUnion(ids) }
+        if isWanted || token <= last ?? token {
+          tokens.insert(token)
+          ended.formUnion(ids)
+        } else { later.formUnion(ids) }
+      }
+      // A clip that turned out to be secret is not wanted any more.
+      return (tokens, wanted.subtracting(removals.ids), ended, later.subtracting(ended))
+    }
+    var allIDs = ended
     if try Self.hasPendingDeleteBit(db) {
       let tableExists = try Bool.fetchOne(
         db, sql: "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pending_delete')"
       ) ?? false
       if tableExists {
-        let diskIDs = try String.fetchAll(db, sql: "SELECT itemID FROM pending_delete")
-        allIDs.formUnion(diskIDs)
-        try db.execute(sql: "DROP TABLE IF EXISTS pending_delete")
+        let diskIDs = Set(try String.fetchAll(db, sql: "SELECT itemID FROM pending_delete")), over = diskIDs.subtracting(later)
+        allIDs.formUnion(over)
+        if over == diskIDs {
+          try db.execute(sql: "DROP TABLE IF EXISTS pending_delete")
+        } else {
+          for raw in over { try db.execute(sql: "DELETE FROM pending_delete WHERE itemID = ?", arguments: [raw]) }
+        }
       }
-      try Self.setPendingDeleteBit(db, false)
+      try Self.cleanupPendingDeleteTableIfEmpty(db)
     }
-    guard !allIDs.isEmpty else { return ([], false) }
-    let staged: Set<String> = lock.withLock {
-      wantedTokens.keys.reduce(into: []) { $0.formUnion(pendingDeleteTokens[$1] ?? []) }
-    }
-    // A clip that turned out to be secret isn't wanted any more.
-    let wanted = staged.subtracting(removals.ids)
+    guard !allIDs.isEmpty else { return ([], false, tokens) }
     var hashes: [String] = []
     var deletedAny = false
     for raw in allIDs where !wanted.contains(raw) {
@@ -1648,31 +1665,32 @@ public final class ClipStore: @unchecked Sendable {
       try db.execute(sql: "DELETE FROM item WHERE id = ?", arguments: [raw])
       if db.changesCount > 0 { deletedAny = true }
     }
-    let (joined, blobs) = try Self.joinTwins(db, of: Array(wanted), excluding: [])
+    let (joined, blobs) = try Self.joinTwins(db, of: Array(wanted), excluding: later)
     hashes += blobs
     if !joined.isEmpty {
       // Only once it is committed. Another delete can follow before this one has told whoever wants them.
       db.afterNextTransaction { _ in self.lock.withLock { self.wantedJoins.merge(joined) { _, new in new } } }
     }
-    return (hashes, deletedAny)
+    return (hashes, deletedAny, tokens)
   }
 
   /// The search index keeps the item's terms until a batched rewrite (owner decision
   /// 2026-12-15): the delete persists a "rebuild pending" flag in its own transaction, then
   /// tells the handler set with `setSingleDeleteHandler`, which schedules the rewrite.
   /// `onCommit` runs on the deleting thread after the transaction, before blob cleanup.
-  public func delete(_ id: ItemID, onCommit: @Sendable () -> Void = {}) throws {
-    let (removed, deleted) = try db.write { db in
+  /// `asked`: `stagedSoFar` when the person asked for this delete. What was staged after that stays staged.
+  public func delete(_ id: ItemID, asked: Int? = nil, onCommit: @Sendable () -> Void = {}) throws {
+    let (removed, deleted, ended) = try db.write { db in
       var hashes = try Self.blobHashes(db, itemID: id.rawValue)
       try db.execute(sql: "DELETE FROM item WHERE id = ?", arguments: [id.rawValue])
       var deleted = db.changesCount > 0
-      let staged = try deleteAllStagedLockedInWrite(db)
+      let staged = try deleteAllStagedLockedInWrite(db, upTo: asked)
       hashes.append(contentsOf: staged.hashes)
       if staged.deleted { deleted = true }
       if deleted { try SearchIndex.setRebuildPending(db, true) }
-      return (hashes, deleted)
+      return (hashes, deleted, staged.tokens)
     }
-    clearInMemoryPendingDeletes()
+    endStaged(ended)
     if deleted { onCommit() }
     removeUnreferenced(removed)
     checkpointAfterRemoval()
@@ -1681,8 +1699,8 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Removes multiple items in one write transaction, followed by a single unreferenced-blob
   /// sweep, one WAL checkpoint, and one `singleDeleteHandler` notification for the batched FTS
-  /// rewrite. Empty or all-missing lists are no-ops.
-  public func delete(_ ids: [ItemID], onCommit: @Sendable () -> Void = {}) throws {
+  /// rewrite. Empty or all-missing lists are no-ops. `asked` is as for a single clip.
+  public func delete(_ ids: [ItemID], asked: Int? = nil, onCommit: @Sendable () -> Void = {}) throws {
     var unique: [String] = []
     var seen: Set<String> = []
     unique.reserveCapacity(ids.count)
@@ -1692,7 +1710,7 @@ public final class ClipStore: @unchecked Sendable {
     guard !unique.isEmpty else { return }
 
     let chunkSize = 500
-    let (removed, deleted) = try db.write { db -> ([String], Bool) in
+    let (removed, deleted, ended) = try db.write { db -> ([String], Bool, Set<Int>) in
       var hashes: Set<String> = []
       var deletedCount = 0
       var offset = 0
@@ -1711,13 +1729,13 @@ public final class ClipStore: @unchecked Sendable {
         try db.execute(sql: "DELETE FROM item WHERE id IN (\(placeholders))", arguments: args)
         deletedCount += db.changesCount
       }
-      let staged = try deleteAllStagedLockedInWrite(db)
+      let staged = try deleteAllStagedLockedInWrite(db, upTo: asked)
       hashes.formUnion(staged.hashes)
       if staged.deleted { deletedCount += 1 }
       if deletedCount > 0 { try SearchIndex.setRebuildPending(db, true) }
-      return (Array(hashes), deletedCount > 0)
+      return (Array(hashes), deletedCount > 0, staged.tokens)
     }
-    clearInMemoryPendingDeletes()
+    endStaged(ended)
     if deleted { onCommit() }
     removeUnreferenced(removed)
     checkpointAfterRemoval()
@@ -2002,16 +2020,19 @@ public final class ClipStore: @unchecked Sendable {
     fileprivate let preservingPins: Bool
     fileprivate let hourEnding: TimeInterval?
     fileprivate let reportRewriteFailure: Bool
+    /// `stagedSoFar` when this was made: a clip that the Library deletes later keeps its Undo, unless it is cleared too.
+    fileprivate let staged: Int
     fileprivate var anyDeleted = false
     fileprivate var rowsFinished = false
     fileprivate var pendingDeleteIds: [String]? = nil
     fileprivate var deleteBatchesSinceMaintenance = 0
     fileprivate var rewriteError: (any Error)?
 
-    fileprivate init(preservingPins: Bool, hourEnding: TimeInterval?, reportRewriteFailure: Bool) {
+    fileprivate init(preservingPins: Bool, hourEnding: TimeInterval?, reportRewriteFailure: Bool, staged: Int) {
       self.preservingPins = preservingPins
       self.hourEnding = hourEnding
       self.reportRewriteFailure = reportRewriteFailure
+      self.staged = staged
     }
   }
 
@@ -2020,7 +2041,8 @@ public final class ClipStore: @unchecked Sendable {
     ClearBatchState(
       preservingPins: preservingPins,
       hourEnding: hourEnding?.timeIntervalSince1970,
-      reportRewriteFailure: reportRewriteFailure
+      reportRewriteFailure: reportRewriteFailure,
+      staged: stagedSoFar
     )
   }
 
@@ -2050,7 +2072,7 @@ public final class ClipStore: @unchecked Sendable {
           let batch = Array(remaining[(remaining.count - take)...])
           remaining.removeLast(take)
           let finishing = remaining.isEmpty
-          deletedCount = try deleteItemBatch(ids: batch, hourEnding: end, commitStaged: finishing)
+          deletedCount = try deleteItemBatch(ids: batch, hourEnding: end, stagedUpTo: finishing ? state.staged : nil)
           state.pendingDeleteIds = remaining
           hasMoreRowBatches = !finishing
         } else {
@@ -2060,7 +2082,9 @@ public final class ClipStore: @unchecked Sendable {
           // (2) subsequent chunks use indexed primary-key lookups instead of re-scanning `item`, and
           // (3) any remaining IDs are persisted atomically with batch 1 so a crash mid-delete
           //     resumes cleanly on next launch or in the quit drain.
-          let (count, remaining): (Int, [String]) = try db.write { db in
+          let last = state.staged
+          let (count, remaining, ended): (Int, [String], Set<Int>) = try db.write { db in
+            var ended: Set<Int> = []
             var ids = try String.fetchAll(
               db,
               sql: "SELECT id FROM item WHERE pinOrder IS NULL AND lastCopiedAt BETWEEN ? AND ?",
@@ -2077,15 +2101,16 @@ public final class ClipStore: @unchecked Sendable {
               try Self.persistPendingDeleteIds(db, ids: ids, hourEnding: end)
             } else {
               // Finishing the hour in this write: commit any staged Library deletes too (even if out-of-hour or pinned).
-              let staged = try deleteAllStagedLockedInWrite(db)
+              let staged = try deleteAllStagedLockedInWrite(db, upTo: last)
+              ended = staged.tokens
               if staged.deleted {
                 deleted += 1
                 try SearchIndex.setRebuildPending(db, true)
               }
             }
-            return (deleted, ids)
+            return (deleted, ids, ended)
           }
-          if remaining.isEmpty { clearInMemoryPendingDeletes() }
+          endStaged(ended)
           deletedCount = count
           state.pendingDeleteIds = remaining
           hasMoreRowBatches = !remaining.isEmpty
@@ -2093,16 +2118,17 @@ public final class ClipStore: @unchecked Sendable {
       } else {
         // Full clears keep a single delete transaction: chunking 100k row deletes across
         // hundreds of commits triggers repeated FTS5 segment flushes (4x slower).
-        deletedCount = try db.write { db in
+        let last = state.staged, ended: Set<Int>
+        (deletedCount, ended) = try db.write { db in
           try db.execute(sql: preservingPins ? "DELETE FROM item WHERE pinOrder IS NULL" : "DELETE FROM item")
           var count = db.changesCount
-          let staged = try deleteAllStagedLockedInWrite(db)
+          let staged = try deleteAllStagedLockedInWrite(db, upTo: last)
           if staged.deleted { count += 1 }
           if count > 0 { try SearchIndex.setRebuildPending(db, true) }
           try Self.clearPendingDeleteHour(db)
-          return count
+          return (count, staged.tokens)
         }
-        clearInMemoryPendingDeletes()
+        endStaged(ended)
         hasMoreRowBatches = false
       }
       if deletedCount > 0 { state.anyDeleted = true }
@@ -2148,30 +2174,35 @@ public final class ClipStore: @unchecked Sendable {
     return false
   }
 
-  private func clearInMemoryPendingDeletes() {
+  /// These staged deletes are over: committed, or their clips are back. Tells whoever wanted them back.
+  private func endStaged(_ tokens: Set<Int>) {
+    guard !tokens.isEmpty else { return }
     let back: [(tell: @Sendable ([ItemID: ItemID]) -> Void, joined: [ItemID: ItemID])] = lock.withLock {
-      guard !pendingDeleteTokens.isEmpty else { return [] }
-      let joined = wantedJoins
-      let back = wantedTokens.map { token, tell in
-        (tell: tell, joined: joined.filter { pendingDeleteTokens[token]?.contains($0.value.rawValue) == true })
+      let back = tokens.compactMap { token in
+        wantedTokens.removeValue(forKey: token).map { tell in
+          (tell: tell, joined: wantedJoins.filter { pendingDeleteTokens[token]?.contains($0.value.rawValue) == true })
+        }
       }
-      noteJoinedLocked(joined)
-      wantedJoins = [:]
-      wantedTokens = [:]
-      pendingDeleteTokens.removeAll()
+      for (_, joined) in back {
+        noteJoinedLocked(joined)
+        joined.keys.forEach { wantedJoins[$0] = nil }
+      }
+      tokens.forEach { pendingDeleteTokens[$0] = nil }
       pendingDeleteVersion &+= 1
       return back
     }
     back.forEach { $0.tell($0.joined) }
   }
 
-  private func deleteItemBatch(ids: [String], hourEnding end: TimeInterval, commitStaged: Bool = false) throws -> Int {
-    guard !ids.isEmpty || commitStaged else { return 0 }
+  private func deleteItemBatch(ids: [String], hourEnding end: TimeInterval, stagedUpTo last: Int?) throws -> Int {
+    guard !ids.isEmpty || last != nil else { return 0 }
+    var ended: Set<Int> = []
     let count = try db.write { db in
       var total = try Self.deleteItemBatch(db: db, ids: ids, hourEnding: end)
       try Self.consumePendingDeleteIds(db, ids: ids)
-      if commitStaged {
-        let staged = try deleteAllStagedLockedInWrite(db)
+      if let last {
+        let staged = try deleteAllStagedLockedInWrite(db, upTo: last)
+        ended = staged.tokens
         if staged.deleted {
           total += 1
           try SearchIndex.setRebuildPending(db, true)
@@ -2179,7 +2210,7 @@ public final class ClipStore: @unchecked Sendable {
       }
       return total
     }
-    if commitStaged { clearInMemoryPendingDeletes() }
+    endStaged(ended)
     return count
   }
 
@@ -2204,7 +2235,8 @@ public final class ClipStore: @unchecked Sendable {
     var state = ClearBatchState(
       preservingPins: preservingPins,
       hourEnding: end,
-      reportRewriteFailure: reportRewriteFailure
+      reportRewriteFailure: reportRewriteFailure,
+      staged: stagedSoFar
     )
     while try stepClear(&state) {}
   }
