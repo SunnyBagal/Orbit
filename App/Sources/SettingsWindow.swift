@@ -905,6 +905,7 @@ final class OrbitSettingsViewController: NSViewController {
                             hub.showsAgentProjects, hub.agentPrivacy])
   }
   private var visit = 0
+  private var agentFolders: [String]?
 
   /// The section opens again. The page is still built, so it shows at once. macOS and the store are
   /// asked after the first frame, and the cards are built again only if something changed.
@@ -918,7 +919,7 @@ final class OrbitSettingsViewController: NSViewController {
       guard let self, visit == now, !view.isHidden else { return }
       settings.refreshRuleStatuses()
       settings.refreshLoginPreference()
-      if shown != current() { rebuildTabContent() }
+      if shown != current() || selectedTab == .general && agentFolders != agentConnect?.folders { rebuildTabContent() }
       refreshDirectPasteStatus()
       if selectedTab == .general { t3Code.refresh() }
     }
@@ -1045,7 +1046,10 @@ final class OrbitSettingsViewController: NSViewController {
     // lets go of focus. Giving focus to its replacement would start recording again.
     let focusedLabel = keepingFocus ? focusedControlLabel().flatMap { [Self.recorderLabel, Self.collectLabel].contains($0) ? nil : $0 } : nil
     documentView.subviews.forEach { $0.removeFromSuperview() }
-    defer { shown = current() }
+    defer {
+      shown = current()
+      if selectedTab == .general { agentFolders = agentConnect?.folders }
+    }
     let contentWidth = min(max(320, scrollView.bounds.width - 14), 760)
     lastRenderedContentWidth = contentWidth
     var y: CGFloat = 0
