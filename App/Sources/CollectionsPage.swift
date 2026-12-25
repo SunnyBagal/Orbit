@@ -71,6 +71,8 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
   var palette = StudyPalette.light { didSet { recolor() } }
   var onOpen: ((UUID, ItemID?) -> Void)?
   var onFloat: ((Shelf) -> Void)?
+  /// A dragged clip couldn't be handed over.
+  var onNotice: ((PasteNotice) -> Void)?
   var query = "" { didSet { if query != oldValue { arrange() } } }
   private(set) var group: String?
   private(set) var isLoading = false
@@ -137,7 +139,7 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
     table.rowHeight = 54
     table.focusRingType = .none
     table.setAccessibilityLabel("Items on shelves")
-    table.setDraggingSourceOperationMask(.copy, forLocal: true)
+    for isLocal in [true, false] { table.setDraggingSourceOperationMask(.copy, forLocal: isLocal) }
     table.dataSource = self
     table.delegate = self
     table.target = self
@@ -372,10 +374,11 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
   func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? { CatalogRowView(palette: palette) }
 
   func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
-    rows.indices.contains(row) ? ClipDrag.item(for: [rows[row].entry.id.rawValue]) : nil
+    guard rows.indices.contains(row), let store else { return nil }
+    return ClipDrag.item(for: rows[row].entry.id, in: store, tell: { [weak self] in self?.onNotice?($0) })
   }
   func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-    ClipDrag.end()
+    ClipDrag.end(operation)
   }
 
   @objc private func choose() { open(row: table.clickedRow) }
