@@ -124,6 +124,28 @@ struct LimitsAtOnceTests {
     #expect(try titles(store) == ["synthetic clip 3", "synthetic clip 4", "synthetic drop"])
   }
 
+  @Test("A pass that fails halfway still tells what it removed")
+  func failsHalfway() async throws {
+    let batch = ClipStore.limitsBatchSize
+    let store = try store(batch * 2, limit: 10)
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let queue = DispatchQueue(label: "test.limits"), seen = Seen()
+    let coordinator = CaptureRetentionCoordinator(store: store, now: { Self.now }, workQueue: queue, deliver: Self.deliver)
+    coordinator.onRetentionCompleted = { seen.add("done \($0.evictedCount), failed \($0.failed)") }
+    coordinator.onEviction = { seen.add("gone \($0)") }
+    coordinator.onRetentionError = { _ in seen.add("error") }
+    queue.suspend()
+    coordinator.scheduleRetention(at: Self.now)
+    // Behind the first step: from here on no clip can be removed.
+    queue.async {
+      try? store.db.write { try $0.execute(sql: "CREATE TRIGGER no_delete BEFORE DELETE ON item BEGIN SELECT RAISE(ABORT, 'test'); END") }
+    }
+    queue.resume()
+    await coordinator.drain()
+    #expect(seen.all == ["done \(batch), failed true", "gone \(batch)", "error"])
+    #expect(try titles(store).count == batch)
+  }
+
   @Test("A big cut returns the space once, and a limit that is raised meanwhile ends it")
   func stepsOfABigCut() throws {
     let batch = ClipStore.limitsBatchSize
