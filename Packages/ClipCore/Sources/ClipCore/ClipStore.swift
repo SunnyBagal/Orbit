@@ -2453,7 +2453,7 @@ public final class ClipStore: @unchecked Sendable {
     }
     do {
       hasMore = try nextLimitsStep(&pass, now: now)
-    } catch where StorageFailure(error) == .diskFull && pass.loan == nil {
+    } catch where StorageFailure(error) == .diskFull && pass.loan == nil && reserve.isDiskFull {
       // The same step again, with the reserve's room and in small batches.
       pass.loan = reserve.borrow()
       checkpointAfterRemoval()
