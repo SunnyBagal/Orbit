@@ -859,6 +859,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    OrbitSettingsViewController.takeTypedNumber()
     isTerminating = true
     let capture = self.capture
     let drops = dropToNotch
