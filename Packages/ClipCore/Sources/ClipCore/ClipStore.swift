@@ -155,6 +155,8 @@ public final class ClipStore: @unchecked Sendable {
     try Self.prepareDataFolder(directory, excludeFromBackup: settings.excludeFromBackup)
     blobs = try BlobStore(directory: directory)
     let dbURL = Self.databaseURL(in: directory)
+    // A normal end leaves no log. One that is still here can hold clips that were being removed.
+    erasureCheckpointPending = blobs.exists(directory.appendingPathComponent("orbit.sqlite-wal"))
     db = try Schema.makeQueue(at: dbURL, blobs: blobs)
     db.add(transactionObserver: tally, extent: .databaseLifetime)
     try recoverStagedDeletesOnLaunch()
@@ -2183,16 +2185,46 @@ public final class ClipStore: @unchecked Sendable {
   /// file up in the database to count orphans, which costs more than everything else here and
   /// decides nothing: the budget needs only the bytes.
   func enforceLimits(now: Date) throws -> [ItemID] {
+    var pass = LimitsPass()
+    while try stepLimits(&pass, now: now) {}
+    return pass.evicted
+  }
+
+  /// Where a pass over the limits stands between two steps.
+  struct LimitsPass {
+    fileprivate enum Stage { case rows, reclaim, budget }
+    var evicted: [ItemID] = []
+    fileprivate var stage = Stage.rows
+    fileprivate var reclaimed = false
+
+    /// Checks every limit again, for a copy that came in meanwhile. What was removed still counts.
+    mutating func startAgain() {
+      stage = .rows
+      reclaimed = false
+    }
+  }
+
+  /// Clips removed in one write. Every write rewrites the index pages it touches, and the clips are
+  /// spread over nearly all of them, so few large writes cost far less than many small ones.
+  /// Larger still would hold up reads and copies.
+  static let limitsBatchSize = 512
+  /// Pages returned to the disk in one write.
+  private static let vacuumPagesPerStep = 4_096
+
+  /// One short step of the limits, so that a copy or a read gets in between two of them.
+  /// Returns `true` when more remains. The space is returned and the log emptied once, after the
+  /// last clip went: until then removed clips are out of the database, but can still be in the log.
+  /// If Orbit ends before that, the next launch goes on and empties the log (`erasureCheckpointPending`).
+  func stepLimits(_ pass: inout LimitsPass, now: Date) throws -> Bool {
+    // Read again at each step: a limit that was raised meanwhile saves the clips still here.
     let limits = settings
-    let historyLimit = max(0, limits.historyLimit)
-    let diskBudget = max(0, limits.diskBudgetBytes)
-    let ageCutoff = limits.ageLimit.map { now.timeIntervalSince1970 - max(0, $0) }
     // No orphan sweep here: this runs after every capture, and a sweep holds the writer
     // for a scan of every file. Orphans are swept at launch and on Clear (SPEC pipeline 10).
-
-    var evicted: [ItemID] = []
-    let maximumBatch = 128
-    while true {
+    switch pass.stage {
+    case .rows:
+      let historyLimit = max(0, limits.historyLimit)
+      let ageCutoff = limits.ageLimit.map { now.timeIntervalSince1970 - max(0, $0) }
+      let maximumBatch = Self.limitsBatchSize
       let batch = try evictOldestUnpinned { db in
         // All clips less the pins: counting the unpinned ones would read an index entry for each.
         let count = try Int.fetchOne(db, sql: """
@@ -2209,32 +2241,55 @@ public final class ClipStore: @unchecked Sendable {
         // The count and age rules remove prefixes of the same oldest-first order.
         return max(excess, expired)
       }
-      guard !batch.ids.isEmpty else { break }
-      evicted.append(contentsOf: batch.ids)
-      removeUnreferenced(batch.hashes)
-      _ = reclaimStorageAfterEviction()
-    }
-
-    var bytes = try libraryStorageBytes()
-    if bytes > diskBudget {
-      // Free stale WAL frames and unused pages before spending any more history.
-      guard reclaimStorageAfterEviction() else { return evicted }
-      // Something else may have removed files. History is only spent on what is really there.
-      blobs.forgetTotalBytes()
-      bytes = try libraryStorageBytes()
-      while bytes > diskBudget {
-        // A single large blob can meet the budget. Stop as soon as enough was freed.
-        let batch = try evictOldestUnpinned { _ in 1 }
-        guard !batch.ids.isEmpty else { break }
-        evicted.append(contentsOf: batch.ids)
+      if !batch.ids.isEmpty {
+        lock.withLock { erasureCheckpointPending = true }
+        pass.evicted.append(contentsOf: batch.ids)
         removeUnreferenced(batch.hashes)
-        let reclaimed = reclaimStorageAfterEviction()
-        bytes = try libraryStorageBytes()
-        // A blocked checkpoint still counts in usage; keep the remaining history.
-        if !reclaimed { break }
+        // A smaller batch was the last one.
+        if batch.ids.count == maximumBatch { return true }
       }
+      pass.stage = pass.evicted.isEmpty ? .budget : .reclaim
+      return true
+
+    case .reclaim:
+      if try returnPagesToDisk() { return true }
+      checkpointAfterRemoval()
+      pass.stage = .budget
+      return true
+
+    case .budget:
+      // Left by a removal that Orbit didn't live to finish.
+      checkpointAfterRemoval(required: false)
+      let diskBudget = max(0, limits.diskBudgetBytes)
+      guard try libraryStorageBytes() > diskBudget else { return false }
+      if !pass.reclaimed {
+        pass.reclaimed = true
+        // Free stale WAL frames and unused pages before spending any more history.
+        guard reclaimStorageAfterEviction() else { return false }
+        // Something else may have removed files. History is only spent on what is really there.
+        blobs.forgetTotalBytes()
+        return true
+      }
+      // A single large blob can meet the budget. Stop as soon as enough was freed.
+      let batch = try evictOldestUnpinned { _ in 1 }
+      guard !batch.ids.isEmpty else { return false }
+      pass.evicted.append(contentsOf: batch.ids)
+      removeUnreferenced(batch.hashes)
+      // A blocked checkpoint still counts in usage; keep the remaining history.
+      return reclaimStorageAfterEviction()
     }
-    return evicted
+  }
+
+  /// Returns `true` while there are more free pages to return. A failure, or a database that can't
+  /// return any, leaves them for the next removal.
+  private func returnPagesToDisk() throws -> Bool {
+    func freePages(_ db: GRDB.Database) throws -> Int { try Int.fetchOne(db, sql: "PRAGMA freelist_count") ?? 0 }
+    return try db.writeWithoutTransaction { db in
+      let before = try freePages(db)
+      do { try db.execute(sql: "PRAGMA incremental_vacuum(\(Self.vacuumPagesPerStep))") } catch { return false }
+      let left = try freePages(db)
+      return left > 0 && left < before
+    }
   }
 
   public func sweepOrphans() throws -> Int {
