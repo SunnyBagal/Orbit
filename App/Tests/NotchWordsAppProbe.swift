@@ -35,6 +35,7 @@ enum NotchWordsAppProbe {
       for covered in [false, true] { try await hiddenOnTheWay(covered: covered) }
       try reduceMotion()
       try withoutMotion()
+      for ended in [false, true] { try await released(ended: ended) }
       print("Notch words: soon readable, sharp, whole at the end, also when the page changes on the way and with Reduce Motion.")
     } catch {
       print("Notch words probe failed: \(error)")
@@ -272,6 +273,37 @@ enum NotchWordsAppProbe {
       let open = NotchOutline.open(geometry).offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY).path
       try require(mask.path?.boundingBoxOfPath == open.boundingBoxOfPath && view.layer?.opacity == 1, "\(what): the next opening is not whole")
     }
+  }
+
+  /// A shape and a page let go on the way, or after their end, are freed: waiting for the end keeps neither alive.
+  static func released(ended: Bool) async throws {
+    let panel = OrbitPanel.make(frame: geometry.leftPanelRect, background: .slate, edge: .left)
+    guard let content = panel.contentView else { throw Failure(description: "No content") }
+    panel.orderFrontRegardless()
+    defer { panel.orderOut(nil) }
+    weak var mask: CALayer?
+    weak var view: NSView?
+    autoreleasepool {
+      let new = page()
+      content.addSubview(new)
+      panel.reveal(in: geometry, hasNotch: true, animated: true)
+      view = new
+      mask = content.layer?.mask
+    }
+    try require(view != nil && mask != nil, "Nothing to let go")
+    try await Task.sleep(for: .milliseconds(ended ? 600 : 50))
+    autoreleasepool {
+      view?.removeFromSuperview()
+      content.layer?.mask = nil
+    }
+    let started = CACurrentMediaTime()
+    while mask != nil || view != nil {
+      try require(CACurrentMediaTime() - started < 1, "Let go \(ended ? "after its end" : "on the way"), still alive: shape \(mask != nil), page \(view != nil)")
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    print(String(format: "Let go %@: freed after %.0f ms", ended ? "after its end" : "on the way", (CACurrentMediaTime() - started) * 1000))
+    // Past the time the move would have ended.
+    try await Task.sleep(for: .milliseconds(400))
   }
 
   /// No motion asked for, from closed and in the middle of an opening: open at once, with nothing left to wait for.
