@@ -55,12 +55,12 @@ class ScriptSafetyTests(unittest.TestCase):
             CalendarDay CalendarTimeZone CaptureSkipNotice CaptureWaitDestination CheckedMenuFeedback ClassicLibrary ClipActions ClipOriginRefresh
             ClipOriginLateRead CompactRowBuffer CompanyLogo CompanyLogoPages
             ClipboardDoor CodeFont ContrastAudit CopyHalfWritten CopyJoin CopyNeverWritten CopyPause CopyQuit CopyRelaunch CopySwitch DeleteLastHourMenu FaultHalfWritten FaultLogo FaultRepairs FaultSearchTwo UnsavedCopy UnsavedSlot
-            DeletePaths DeletedRow DirectPasteSettings DocumentIcon DropHoverIcon DropToNotch EarlyReturn EmptyStatesAndLeaks
+            DeletePaths DeletedRow DirectPasteSettings DocumentIcon DropHoverIcon DropToNotch EarlyReturn EmptyStatesAndLeaks ExpiryAsks
             FeedRowActionLabels FirstMinutes FrostedSettingsHeaderPlate FrostedTheme HerdrAdapter HerdrClose HistoryOrdering HistoryUnavailable
             Hover IdleMemoryPurge IgnoredAtStart Image LibraryActionPaths LibraryBackdrops LibraryDisplayOptions LibraryFailedDelete LibraryFocusRing LibraryHoverIntent LibraryIconsSidebar LibraryKeptRows LibraryKeyboard LibraryLeftover LibraryMotion LibraryPages LibraryPreviewPane LibraryScale LibrarySections LibrarySelection LibrarySettingsSections LibrarySidebarHover LibraryThemeContrast LibraryThemeLayout LibraryTimeColumn LibraryUndoDelete LibraryWindow LimitsAtOnce LogoColours MemoryRetention MissingFile NotchHandoff NotchHoverSelection
             NotchShell PanelBackground PanelMotion PanelTabOrder PasteDestination PasteQueue PasteQueueGate PasteQueueNext PasteQueueNotch PasteQueueRepeat PasteQueueTurns PauseEndsClosed PictureLimit Pins Preview PreviewPerf PreviewReuse PreviewSelection
             QuitClearScope QuitConfirmedDeletion QuitDropShutdown QuitFailureNotice QuitLateUserDeletion
-            QuitOrderedDeletion QuitRepairedClearNotice SaveFailure SealedPoll Search Settings
+            QuitOrderedDeletion QuitRepairedClearNotice SaveFailure SealedPoll Search SecondReading Settings
             SettingsSegmentedKeyboard SettingsToolbar ShelfGridPlace ShelfKeys StudyLibrary T3CodeAdapter T3CodeLook T3CodeOpen T3CodePort T3CodeSetup T3CodeSilence WatchAppQuit WatchChannelLabel WatchSignal Workspace WorkspaceNavigation
             TimerClock TimerClockLaunch
             WorkspaceRecord ZoomableImage ZoomableImageResolution
