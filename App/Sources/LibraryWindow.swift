@@ -5772,6 +5772,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   /// Brings the sidebar's rows up to date in place. Every row has the same place in every section:
   /// Clipboard's own filters come last and stay there, so nothing above them ever moves for them.
+  /// Where the sidebar's rows end, with the space under them.
+  private var sidebarRowsEnd: CGFloat = 0
+
   private func syncSidebar(animatedSections: Bool = false) {
     let animated = animatedSections && !OrbitMotion.reduceMotion
     let pal = study, hub = OrbitWorkspace.shared
@@ -5876,8 +5879,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       sidebarViews[item] = nil
       if focused { view.window?.makeFirstResponder(sidebarViews[.scope(.all)]) }
     }
-    let doc = NSRect(x: 0, y: 0, width: w, height: max(y + 12, sidebarScroll.bounds.height))
-    if sidebarDoc.frame != doc { sidebarDoc.frame = doc }
+    sidebarRowsEnd = y + 12
+    placeSidebarList()
 
     // Footer: Settings only. Export folders live in Settings → Exports and in the inspector.
     let settings = sidebarViews[.settings] ?? makeSidebarRow(.settings)
@@ -6713,12 +6716,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let footerH: CGFloat = 41
     sidebarFooter.frame = NSRect(x: 0, y: bounds.height - footerH, width: sidebarW, height: footerH)
     sidebarFooterDivider.frame = NSRect(x: inset, y: bounds.height - footerH - 1, width: sidebarW - inset * 2, height: 1)
-    let scrollTop: CGFloat = 105
-    let docW = max(140, sidebarW - 1 - inset * 2)
-    sidebarScroll.frame = NSRect(x: inset, y: scrollTop, width: docW, height: max(0, bounds.height - scrollTop - footerH - 1))
-    if sidebarDoc.frame.width != docW || sidebarDoc.frame.height < sidebarScroll.bounds.height {
-      sidebarDoc.frame = NSRect(x: 0, y: 0, width: docW, height: max(sidebarDoc.frame.height, sidebarScroll.bounds.height))
-    }
+    placeSidebarList()
     refreshSidebarHover()
 
     let deskW = max(0, bounds.width - sidebarW)
@@ -6734,6 +6732,18 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     if !libraryContainer.isHidden { layoutPanes(page) }
     layoutToastOverlay()
+  }
+
+  /// The sidebar's list ends under its last whole row, so none stands half behind Settings.
+  private func placeSidebarList() {
+    let top: CGFloat = 105, inset: CGFloat = lastSidebarWidth >= 222 ? 13 : 9, w = max(140, lastSidebarWidth - 1 - inset * 2)
+    let room = max(0, view.bounds.height - top - 42)
+    let rows = sidebarOrder.compactMap { sidebarViews[$0]?.frame.maxY }
+    let height = sidebarRowsEnd <= room ? room : rows.filter { $0 <= room }.max() ?? room
+    let frame = NSRect(x: inset, y: top, width: w, height: height)
+    if sidebarScroll.frame != frame { sidebarScroll.frame = frame }
+    let doc = NSRect(x: 0, y: 0, width: w, height: max(sidebarRowsEnd, height))
+    if sidebarDoc.frame != doc { sidebarDoc.frame = doc }
   }
 
   /// Clipboard's list and inspector, or an open shelf's.
