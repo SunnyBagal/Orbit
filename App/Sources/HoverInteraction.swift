@@ -154,6 +154,13 @@ final class HoverInteraction {
     }
   }
 
+  /// Sleep, a locked screen or another app in front can hide where the pointer went.
+  func recheck() {
+    guard activeGeometry != nil, timer == nil else { return }
+    endTransition()
+    pointerCrossedBoundary(at: pointerLocation())
+  }
+
   // Diagonals can start anywhere along the body's lower edge. Only bridge the short
   // vertical gap, and keep monitoring there because no window reports its exits.
   private func inRailGap(_ point: NSPoint, below geometry: NotchGeometry) -> Bool {
