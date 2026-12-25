@@ -112,19 +112,42 @@ final class HoverInteraction {
     if contains(point, in: geometry) {
       cancelTimer()
     } else if timer == nil {
-      schedule(after: leaveDelay) { interaction in
-        interaction.cancelTimer()
-        let point = interaction.pointerLocation()
-        guard !interaction.contains(point, in: geometry) else { return }
-        // No tracking view owns the air between windows. If the pointer
-        // pauses there, observe its next motion so a lateral exit still closes.
-        if interaction.inRailGap(point, below: geometry) {
-          interaction.waitForPointerMovement()
-          return
-        }
-        interaction.stop()
-        interaction.onLeave()
+      scheduleLeave(after: leaveDelay)
+    }
+  }
+
+  private func scheduleLeave(after delay: TimeInterval) {
+    schedule(after: delay) { interaction in
+      interaction.cancelTimer()
+      let point = interaction.pointerLocation()
+      // The panel may have changed size since the pointer left.
+      guard let geometry = interaction.activeGeometry, !interaction.contains(point, in: geometry) else { return }
+      // No tracking view owns the air between windows. If the pointer
+      // pauses there, observe its next motion so a lateral exit still closes.
+      if interaction.inRailGap(point, below: geometry) {
+        interaction.waitForPointerMovement()
+        return
       }
+      interaction.stop()
+      interaction.onLeave()
+    }
+  }
+
+  /// The open panel changed size. A pointer that was inside may rest outside the new shape until it
+  /// moves; one that had left is still leaving. Without a hover session nothing starts: the keyboard
+  /// or a drag has the panel.
+  func resize(to geometry: NotchGeometry, rail: NSRect?) {
+    guard let old = activeGeometry else { return }
+    let point = pointerLocation(), wasInside = contains(point, in: old)
+    activeGeometry = geometry
+    railRegion = rail
+    if contains(point, in: geometry) {
+      cancelTimer()
+      endTransition()
+    } else if wasInside {
+      waitForPointerMovement()
+    } else if switchOrigin == nil {
+      pointerCrossedBoundary(at: point)
     }
   }
 
