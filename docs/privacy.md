@@ -8,7 +8,7 @@ This page describes the app as it is in this repository. If the app changes, the
 
 **Your copies.** Text, images and links to files. A file clip holds the file's address, not the file. With each clip Orbit keeps when you copied it, how often, and which app it came from.
 
-**What comes with a copy.** Apps often put extra formats beside the text, and Orbit keeps those too: formatted text like the text itself, up to 50 MB, and anything else up to 1 MB each. Browsers based on Chromium add the address of the page you copied from, so Orbit can hold web addresses you never copied yourself.
+**What comes with a copy.** Apps often put extra formats beside the text, and Orbit keeps those too: formatted text like the text itself, up to 50 MB, and anything else up to 1 MB each and 4 MB for one copy. Browsers based on Chromium add the address of the page you copied from, so Orbit can hold web addresses you never copied yourself.
 
 A normal paste gives the app everything that came with the copy, such as that address, and tells it which app the copy came from. *Paste as plain text* leaves the extra formats out if the clip has text, but not the name of the app. A picture without text goes out with everything that came with it.
 
@@ -47,6 +47,7 @@ The history folder is open to your account only. Orbit puts a file there that as
 - Copies made in Apple's Passwords app or Keychain Access.
 - Copies from apps you ignore, of types you ignore, or whose plain text matches a rule of yours. Orbit checks the first 64 KB of a text; **a match further on isn't found.** If your rules take too long on a copy, it stays out. If you change apps right after a copy and one of the two is ignored, Orbit may leave the copy out to be safe.
 - Anything you copy while capture is paused. What you copied just before you paused is still saved.
+- A text or picture of more than 50 MB. Orbit doesn't tell you when it leaves one out of a copy.
 - Whatever was on the clipboard before Orbit started for the first time.
 
 **When Orbit starts again, it looks at the clipboard once.** If the last copy there is one it hasn't dealt with, it saves it, also when you made it while Orbit wasn't running. Orbit can't know which app you made such a copy in, so it doesn't guess:
