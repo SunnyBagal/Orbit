@@ -19,6 +19,9 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
   let tell: Tell
   private let store: ClipStore
   private let files: FileLinkChecker
+  /// What the disk says about a file, asked when the drag starts, so that a drop rarely waits for it.
+  /// Only here is something of a clip read before an app asks: the file's link, and it stays in Orbit.
+  private let early: Answer<(link: Data, status: FileLinkStatus)?>?
   private let isClosed = OSAllocatedUnfairLock(initialState: false)
 
   /// Nil for a clip that can't be dragged: it is deleted, waiting for its delete or known as secret.
@@ -30,7 +33,13 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
     case .failure(ClipCoreError.unknownItem): return nil
     case .failure, nil: tell(.storeBusy); return nil
     }
-    self.id = store.current(id)
+    let id = store.current(id)
+    self.id = id
+    early = kind != .file ? nil : Answer {
+      guard let plan = try? store.writePlan(for: id, mode: .normal, remember: false),
+            let link = Paster.data(for: PasteboardTypes.fileURL, in: plan) else { return nil }
+      return (link, files.status(link))
+    }
     self.store = store
     self.files = files
     self.tell = tell
@@ -38,14 +47,7 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
 
   /// The pointer waits for this answer, and a long delete or clean-up holds up every read. Nil: none in time.
   private static func kind(of id: ItemID, in store: ClipStore) -> Result<DragKind, any Error>? {
-    let answer = OSAllocatedUnfairLock<Result<DragKind, any Error>?>(initialState: nil), done = DispatchSemaphore(value: 0)
-    DispatchQueue.global(qos: .userInteractive).async {
-      let found = Result { try store.dragKind(of: id) }
-      answer.withLock { $0 = found }
-      done.signal()
-    }
-    _ = done.wait(timeout: .now() + patience)
-    return answer.withLock { $0 }
+    Answer { Result { try store.dragKind(of: id) } }.wait(patience)
   }
   private static let patience: TimeInterval = 0.2
 
@@ -91,7 +93,7 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
     guard mayLeave(), let plan = try? store.writePlan(for: id, mode: .normal, remember: false),
           let data = autoreleasepool(invoking: { Paster.data(for: type, in: plan) }) else { return nil }
     if type == PasteboardTypes.fileURL || type == "public.url", FileLinkChecker.isFileLink(data) {
-      let status = files.wait(for: data)
+      let status = status(of: data)
       guard status == .present else {
         DispatchQueue.main.async { [tell] in tell(.noFiles(1, unavailable: status == .unavailable)) }
         return nil
@@ -99,6 +101,15 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
     }
     // Reading can take a moment, and the clip can go in it.
     return mayLeave() ? data : nil
+  }
+
+  private func status(of link: Data) -> FileLinkStatus {
+    if let early {
+      guard let seen = early.wait(files.deadline) else { return .unavailable }
+      if let seen, seen.link == link, seen.status == .present { return .present }
+    }
+    // Asked again: its disk may have woken up during the drag.
+    return files.wait(for: link)
   }
 
   @MainActor func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
@@ -185,14 +196,25 @@ extension ClipDrag {
 extension FileLinkChecker {
   /// Waits for the disk, but no longer than the deadline.
   func wait(for link: Data) -> FileLinkStatus {
-    let answer = OSAllocatedUnfairLock(initialState: FileLinkStatus.unavailable), done = DispatchSemaphore(value: 0)
-    DispatchQueue.global(qos: .userInitiated).async { [status] in
-      let found = status(link)
-      answer.withLock { $0 = found }
-      done.signal()
+    Answer { [status] in status(link) }.wait(deadline) ?? .unavailable
+  }
+}
+
+/// Something that is found out on another thread, and waited for only so long.
+private final class Answer<Value: Sendable>: Sendable {
+  private let value = OSAllocatedUnfairLock<Value?>(initialState: nil)
+  private let isDone = DispatchGroup()
+
+  init(_ find: @escaping @Sendable () -> Value) {
+    DispatchQueue.global(qos: .userInteractive).async(group: isDone) { [value] in
+      let found = find()
+      value.withLock { $0 = found }
     }
-    _ = done.wait(timeout: .now() + deadline)
-    return answer.withLock { $0 }
+  }
+  /// Nil: no answer in time.
+  func wait(_ limit: TimeInterval) -> Value? {
+    _ = isDone.wait(timeout: .now() + limit)
+    return value.withLock { $0 }
   }
 }
 
