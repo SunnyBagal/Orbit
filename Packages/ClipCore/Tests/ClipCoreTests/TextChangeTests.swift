@@ -68,3 +68,44 @@ struct TextChangeSpaceTests {
     #expect(TextChange.spaces.apply(to: text).isEmpty)
   }
 }
+
+@Suite("Copy a text changed: tracking codes in a link")
+struct TextChangeLinkTests {
+  @Test("Known tracking names go, everything else stays as it was written", arguments: [
+    ("https://example.com/a?utm_source=mail&utm_medium=x", "https://example.com/a"),
+    ("https://example.com/a?id=7&utm_source=mail&page=2", "https://example.com/a?id=7&page=2"),
+    ("https://example.com/a?utm_source=a&tag=x&utm_source=b&tag=y", "https://example.com/a?tag=x&tag=y"),
+    ("https://example.com/a?fbclid=1#part", "https://example.com/a#part"),
+    ("https://example.com/a?UTM_Source=mail&gclid", "https://example.com/a"),
+    ("https://example.com/ü?q=a%20b+c&&x=&gclid=1", "https://example.com/ü?q=a%20b+c&&x="),
+    ("HTTP://Example.com?msclkid=1", "HTTP://Example.com"),
+    ("  https://example.com/?utm_id=1\n", "  https://example.com/\n"),
+  ])
+  func cleaned(_ link: String, _ wanted: String) {
+    #expect(TextChange.isWebLink(link))
+    #expect(TextChange.link.apply(to: link) == wanted)
+  }
+
+  @Test("Names that only look alike, and the part after #, are left alone", arguments: [
+    "https://example.com/watch?v=1&t=20s&ref=home&source=list",
+    "https://example.com/?my_utm_source=1&utm=2",
+    "https://example.com/?next=utm_source",
+    "https://example.com/#utm_source=1?gclid=2",
+    "https://example.com/utm_source=1",
+    "https://example.com/?",
+  ])
+  func untouched(_ link: String) {
+    #expect(TextChange.link.apply(to: link) == link)
+  }
+
+  @Test("A text that isn't one web link stays the same", arguments: [
+    "", " ", "plain words", "example.com/?utm_source=1", "https://", "https:///?utm_source=1", "https://?utm_source=1",
+    "see https://example.com/?utm_source=1", "https://example.com/?utm_source=1 now",
+    "https://example.com/?utm_source=1\nhttps://example.com/?gclid=2",
+    "mailto:a@example.com?utm_source=1", "ftp://example.com/?utm_source=1",
+  ])
+  func notALink(_ text: String) {
+    #expect(!TextChange.isWebLink(text))
+    #expect(TextChange.link.apply(to: text) == text)
+  }
+}

@@ -5,6 +5,8 @@ public enum TextChange: CaseIterable, Sendable {
   case capitals, small, title
   /// Runs of spaces and of empty lines become one; line breaks stay.
   case spaces
+  /// Known tracking names leave a web link. A text that isn't one web link stays as it is.
+  case link
 
   /// `locale` decides about letters only: Turkish has an i with and one without a dot.
   public func apply(to text: String, locale: Locale = .current) -> String {
@@ -13,7 +15,39 @@ public enum TextChange: CaseIterable, Sendable {
     case .small: text.lowercased(with: locale)
     case .title: Self.titled(text, locale: locale)
     case .spaces: Self.withoutExtraSpaces(text)
+    case .link: Self.isWebLink(text) ? Self.withoutTracking(text) : text
     }
+  }
+
+  /// One http or https address and nothing else but space around it.
+  public static func isWebLink(_ text: String) -> Bool {
+    let link = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let scheme = link.range(of: "^https?://", options: [.regularExpression, .caseInsensitive]) else { return false }
+    let rest = link[scheme.upperBound...]
+    guard let first = rest.first, !"/?#".contains(first) else { return false }
+    return !rest.contains { $0.isWhitespace }
+  }
+
+  /// Names that only say where a click came from. Short on purpose: names that some pages need, such as
+  /// ref, source or id, aren't here.
+  private static let trackingNames: Set<String> = [
+    "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "twclid", "ttclid", "yclid",
+    "igshid", "igsh", "mc_cid", "mc_eid", "_hsenc", "_hsmi", "mkt_tok",
+  ]
+
+  /// Works on the written link, not on a parsed one: what stays keeps its spelling.
+  private static func withoutTracking(_ link: String) -> String {
+    let fragment = link.firstIndex(of: "#") ?? link.endIndex
+    guard let mark = link[..<fragment].firstIndex(of: "?") else { return link }
+    // Space after the link belongs to the text, not to its last value.
+    let end = link[..<fragment].lastIndex { !$0.isWhitespace }.map(link.index(after:)) ?? fragment
+    let parts = link[link.index(after: mark)..<end].split(separator: "&", omittingEmptySubsequences: false)
+    let kept = parts.filter { part in
+      let name = part.prefix { $0 != "=" }.lowercased()
+      return !name.hasPrefix("utm_") && !trackingNames.contains(name)
+    }
+    guard kept.count < parts.count else { return link }
+    return link[..<mark] + (kept.isEmpty ? "" : "?" + kept.joined(separator: "&")) + link[end...]
   }
 
   /// A capital at the start of each word and small letters after it. Unlike `capitalized`, a number
