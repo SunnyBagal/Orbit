@@ -1257,9 +1257,9 @@ final class LibraryViewModel {
     onChange?(.feed)
   }
 
-  /// Clipboard's rows, on screen or kept, that the store no longer has.
+  /// Clipboard's rows, on screen or kept, that the store no longer has, or that are secret.
   private nonisolated static func gone(_ rows: Set<String>, from store: ClipStore) -> [ItemID] {
-    ((try? store.missingClips(rows)) ?? []).map { ItemID($0) }
+    ((try? store.clipsToForget(rows)) ?? []).map { ItemID($0) }
   }
   private var clipboardRows: Set<String> { Set((kept?.items ?? items).map(\.id.rawValue)) }
   /// The same, now: the main thread waits for it one frame at most. Nil if the store
@@ -1268,7 +1268,7 @@ final class LibraryViewModel {
     let rows = clipboardRows, store = self.store
     let found = OSAllocatedUnfairLock<Set<String>?>(initialState: nil), isDone = DispatchSemaphore(value: 0)
     DispatchQueue.global(qos: .userInteractive).async {
-      let gone = try? store.missingClips(rows)
+      let gone = try? store.clipsToForget(rows)
       found.withLock { $0 = gone }
       isDone.signal()
     }

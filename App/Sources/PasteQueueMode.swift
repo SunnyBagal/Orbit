@@ -276,7 +276,7 @@ final class PasteQueueMode {
           ?? .noFiles(filtered.notice ?? .noFiles(1, unavailable: false))
       case .failure(ClipCoreError.unknownItem):
         // Staged for deletion, it can still come back with Undo, so it keeps its place.
-        found = (try? store.missingClips([id]))?.isEmpty == true ? .staged : .gone
+        found = (try? store.clipsToForget([id]))?.isEmpty == true ? .staged : .gone
       case .failure: found = .failed
       }
       guard let self, !Task.isCancelled, isOn, preparingID == id else { return }
