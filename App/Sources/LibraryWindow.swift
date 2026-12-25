@@ -3460,10 +3460,6 @@ private final class SidebarNavButton: NSView {
   var onPress: (() -> Void)?
   /// Up/Down arrow while focused: move the selection by one row (selection follows focus).
   var onMove: ((Int) -> Void)?
-  /// The scope this row selects, so focus can return to it after the sidebar is rebuilt.
-  var groupTarget: String?
-  var toolTarget: WorkspaceTool?
-  var scopeTarget: LibraryScope?
   /// Roving Tab stop: the sidebar list is one Tab stop (its selected row), like a source list.
   var isListTabStop = false
   /// A standalone row (Settings) is a Tab stop under Full Keyboard Access, like a button.
@@ -3473,16 +3469,16 @@ private final class SidebarNavButton: NSView {
   private let dotView = StudyDot()
   private let titleField = NSTextField(labelWithString: "")
   private let countField = NSTextField(labelWithString: "")
-  let titleText: String
-  let look: Look
+  private(set) var titleText = ""
+  private(set) var look = Look()
   private let palette: StudyPalette
-  private let countValue: Int?
+  private var countValue: Int?
   private let hint: String?
   private var isSelected = false
   private var isHovered = false
 
   /// What leads the row, and whether it is a main section, a filter under one, or a collection.
-  struct Look {
+  struct Look: Equatable {
     var glyph: StudyIcon?
     var tint: NSColor?
     var appIcon: CGImage?
@@ -3491,39 +3487,53 @@ private final class SidebarNavButton: NSView {
     /// A green dot before the count: something is being watched now.
     var isLive = false
     var usesSharedPill = false
+
+    static func == (a: Look, b: Look) -> Bool {
+      a.glyph == b.glyph && a.tint == b.tint && a.appIcon === b.appIcon && a.dot == b.dot
+        && a.isFacet == b.isFacet && a.isLive == b.isLive && a.usesSharedPill == b.usesSharedPill
+    }
   }
 
   override var isFlipped: Bool { true }
   override var wantsUpdateLayer: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-  init(title: String, look: Look, count: Int? = nil, shortcutHint: String? = nil, selected: Bool, palette: StudyPalette) {
-    titleText = title
-    self.look = look
+  init(shortcutHint: String? = nil, palette: StudyPalette) {
     self.palette = palette
-    countValue = count
     hint = shortcutHint
-    isSelected = selected
     super.init(frame: .zero)
     wantsLayer = true
     layerContentsRedrawPolicy = .never
-    if let appIcon = look.appIcon {
-      appIconLayer.setImage(appIcon)
-      addSubview(appIconLayer)
-    } else if let glyph = look.glyph {
-      iconView.image = glyph.image(look.isFacet ? 16 : 18)
-      iconView.imageScaling = .scaleNone
-      addSubview(iconView)
-    }
-    if look.dot != nil || look.isLive { addSubview(dotView) }
+    iconView.imageScaling = .scaleNone
     titleField.lineBreakMode = .byTruncatingTail
     titleField.usesSingleLineMode = true
     addSubview(titleField)
     countField.alignment = .right
-    if let count, count > 0 { addSubview(countField); countField.stringValue = count.formatted(.number) }
-    toolTip = shortcutHint.map { title + " (" + $0 + ")" }
-    applyTextColors()
     applyStyle(animated: false)
+  }
+
+  /// Changes only what is different, so a row that stays the same costs nothing.
+  func show(_ title: String, look: Look, count: Int?) {
+    let looks = look != self.look || titleText.isEmpty
+    guard looks || title != titleText || count != countValue else { return }
+    if looks {
+      func keep(_ view: NSView, _ wanted: Bool) { if wanted { addSubview(view) } else { view.removeFromSuperview() } }
+      appIconLayer.setImage(look.appIcon)
+      if look.glyph != self.look.glyph || look.isFacet != self.look.isFacet { iconView.image = look.glyph?.image(look.isFacet ? 16 : 18) }
+      keep(appIconLayer, look.appIcon != nil)
+      keep(iconView, look.appIcon == nil && look.glyph != nil)
+      keep(dotView, look.dot != nil || look.isLive)
+    }
+    self.look = look
+    titleText = title
+    countValue = count
+    toolTip = hint.map { title + " (" + $0 + ")" }
+    if let count, count > 0 {
+      countField.stringValue = count.formatted(.number)
+      if countField.superview == nil { addSubview(countField) }
+    } else { countField.removeFromSuperview() }
+    applyTextColors()
+    needsLayout = true
   }
 
   required init?(coder: NSCoder) { nil }
@@ -3632,12 +3642,12 @@ private final class SidebarNavButton: NSView {
   }
 
   /// Set only by the sidebar, which owns the one hovered row. A row doesn't track the pointer itself:
-  /// it missed its exit when scrolling replaced its tracking area, and stayed lit.
+  /// it missed its exit when scrolling replaced its tracking area, and stayed lit. The row that is left
+  /// goes dark at once: while it faded, two rows were lit.
   func setHovered(_ hovered: Bool, animated: Bool) {
     guard hovered != isHovered else { return }
     isHovered = hovered
-    applyTextColors()
-    applyStyle(animated: animated)
+    applyStyle(animated: animated && hovered)
   }
 
   override func mouseDown(with event: NSEvent) {
@@ -4376,7 +4386,20 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let sidebarActivePill = SidebarActivePillView()
   private let categoryDisclosure = SidebarSectionButton(section: "Categories")
   private let appsDisclosure = SidebarSectionButton(section: "Apps")
-  private var lastSidebarPillFrame: NSRect?
+  /// What a sidebar row opens. Its view lives as long as the row is listed.
+  private enum SidebarItem: Hashable { case scope(LibraryScope), tool(WorkspaceTool), group(String), settings }
+  private var sidebarViews: [SidebarItem: SidebarNavButton] = [:]
+  /// The list's rows from top to bottom; Settings stands below it.
+  private var sidebarOrder: [SidebarItem] = []
+  private let workspaceHeading = NSTextField(labelWithString: ""), collectionsHeading = NSTextField(labelWithString: "")
+  private lazy var addCollectionButton: StudyButton = {
+    let add = StudyButton("", glyph: .plus, look: .plain, palette: study) { OrbitWorkspace.shared.editShelf(newCollection: true) }
+    add.glyphSide = 15
+    add.glyphColor = study.accent
+    add.toolTip = "New collection"
+    add.setAccessibilityLabel("New collection")
+    return add
+  }()
   private var lastSidebarWidth: CGFloat = 232
   private var lastLaidOutSize: NSSize = .zero
   private let sidebarFooterDivider = FlippedLayerView(fill: LibraryPalette.border)
@@ -4711,7 +4734,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   var probePreviewEdge: CGPoint { CGPoint(x: previewCardInWindow.minX, y: previewCardInWindow.midY) }
   var probeSidebarScroll: NSScrollView { sidebarScroll }
   var probeSidebarRows: [(title: String, frame: NSRect, hovered: Bool, selected: Bool)] {
-    (sidebarDoc.subviews + sidebarFooter.subviews).compactMap { $0 as? SidebarNavButton }.map {
+    (sidebarOrder + [.settings]).compactMap { sidebarViews[$0] }.map {
       ($0.titleText, $0.convert($0.visibleRect.intersection($0.bounds), to: nil), $0.showsHoverFill, $0.isAccessibilitySelected())
     }
   }
@@ -4921,6 +4944,23 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     sidebarView.addSubview(sidebarFooterDivider)
     sidebarView.addSubview(sidebarFooter)
+    sidebarActivePill.palette = study
+    sidebarDoc.addSubview(sidebarActivePill)
+    for (label, text) in [(workspaceHeading, "Workspace"), (collectionsHeading, "Collections")] {
+      Study.set(label, text, 12, 600, study.sideDim)
+      sidebarDoc.addSubview(label)
+    }
+    sidebarDoc.addSubview(addCollectionButton)
+    for header in [categoryDisclosure, appsDisclosure] {
+      header.palette = study
+      header.onSetExpanded = { [weak self, weak header] expanded in
+        guard let self, let header else { return }
+        self.model.settings.setLibrarySectionCollapsed(!expanded, section: header.section)
+        if !expanded { self.view.window?.makeFirstResponder(header) }
+        if expanded { self.model.loadStats() }
+        self.syncSidebar(animatedSections: true)
+      }
+    }
 
     // One tracking area for the whole sidebar, never replaced, so no row can miss its exit.
     sidebarPointer.onPointer = { [weak self] point in self?.updateSidebarHover(atWindowPoint: point) }
@@ -4937,7 +4977,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   /// Highlights the sidebar row at `point`, and only that one.
   private func updateSidebarHover(atWindowPoint point: NSPoint?, animated: Bool = true) {
     let row = point.flatMap { point in
-      (sidebarDoc.subviews + sidebarFooter.subviews).lazy.compactMap { $0 as? SidebarNavButton }.first {
+      sidebarViews.values.first {
         // `visibleRect` leaves out what is scrolled away, but reaches past the row's own bounds.
         $0.visibleRect.intersection($0.bounds).contains($0.convert(point, from: nil))
       }
@@ -5300,13 +5340,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     model.focusWanted = item
     model.openShelf(id)
     showShelfGrid(false)
-    rebuildSidebar(animatedPill: true)
+    syncSidebar()
   }
 
   /// Back returns to the grid as it was: same collection, search, filter and scroll position.
   private func leaveShelf() {
     showShelfGrid(true)
-    rebuildSidebar(animatedPill: true)
+    syncSidebar()
   }
 
   private func clearFilters() {
@@ -5326,7 +5366,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     // The details name the clip's shelves: an add or a removal changes them while the clip stays shown.
     if let item = model.selectedItem { syncDetails(item: item, category: LibraryCategory.classify(item), isImage: item.panel == .images) }
     refreshWorkspace()
-    if model.tool == nil || model.tool == .shelves || model.tool == .queue { rebuildSidebar(animatedPill: false) }
+    syncSidebar()
   }
 
   /// Session ticks change only the sidebar's counts; the rows themselves stay under the pointer.
@@ -5335,7 +5375,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let counts = [now.filter { $0.state == .running }.count, now.filter { $0.agent != nil && $0.state == .attention }.count]
     guard counts != liveCounts else { return }
     liveCounts = counts
-    rebuildSidebar(animatedPill: false)
+    syncSidebar()
   }
 
   /// Brings the clip another page asked for into view, loading further pages until it appears.
@@ -5438,13 +5478,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     case .marks: syncMarks()
     case .layout:
       syncSectionVisibility()
-      rebuildSidebar(animatedPill: true)
+      syncSidebarSelection()
       layoutAll()
     case .sidebar:
-      rebuildSidebar(animatedPill: true)
+      syncSidebar()
       syncHeaderStats()
     case .sidebarSelection:
-      updateSidebarSelection(animatedPill: true)
+      syncSidebarSelection()
       syncHeaderStats()
     case .feed:
       rebuildFeedRows()
@@ -5480,7 +5520,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func syncAll() {
     lastSidebarWidth = currentSidebarWidth(for: view.bounds.width)
     syncSectionVisibility()
-    rebuildSidebar(animatedPill: false)
+    syncSidebar()
     syncHeaderStats()
     syncBanner()
     rebuildFeedRows()
@@ -5561,103 +5601,59 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     totalWidth >= 980 ? 222 : totalWidth >= 874 ? 188 : 166
   }
 
-  private func rebuildSidebar(animatedPill: Bool, animatedSections: Bool = false) {
-    let previousFrames = Dictionary(sidebarRows.compactMap { row in
-      row.scopeTarget.map { ($0, row.frame) }
-    }, uniquingKeysWith: { first, _ in first })
-    let previousAppsFrame = appsDisclosure.frame
-    let focusedHeader = view.window?.firstResponder as? SidebarSectionButton
-    // Rows are rebuilt on every change; keyboard focus on a row moves to its replacement.
-    let focusedRow = view.window?.firstResponder as? SidebarNavButton
-    let refocusTarget = focusedRow?.scopeTarget
-    let refocusGroup = focusedRow?.groupTarget
-    let refocusTool = focusedRow?.toolTarget
-    let refocusSettings = focusedRow != nil && focusedRow?.scopeTarget == nil && refocusTool == nil && refocusGroup == nil
-    sidebarDoc.subviews.forEach { if $0 !== sidebarActivePill { $0.removeFromSuperview() } }
-    if sidebarActivePill.superview !== sidebarDoc {
-      sidebarDoc.addSubview(sidebarActivePill)
-    }
-    sidebarFooter.subviews.forEach { $0.removeFromSuperview() }
-
-    let history = model.activeSection == .library
-    let pal = study
+  /// Brings the sidebar's rows up to date in place. Every row has the same place in every section:
+  /// Clipboard's own filters come last and stay there, so nothing above them ever moves for them.
+  private func syncSidebar(animatedSections: Bool = false) {
+    let animated = animatedSections && !OrbitMotion.reduceMotion
+    let pal = study, hub = OrbitWorkspace.shared
     let sideInset: CGFloat = lastSidebarWidth >= 222 ? 13 : 9
     let w = max(140, lastSidebarWidth - 1 - sideInset * 2)
-    let rowH: CGFloat = history ? 33 : 37, facetH: CGFloat = 32
     var y: CGFloat = 0
-    var activeRect: NSRect?
+    var order: [SidebarItem] = []
 
-    func place(_ row: SidebarNavButton, _ height: CGFloat) {
-      row.frame = NSRect(x: 0, y: y, width: w, height: height)
-      row.onMove = { [weak self, weak row] step in
-        guard let self, let row else { return }
-        self.moveSidebarSelection(from: row, by: step)
+    func glide(_ view: NSView, to frame: NSRect, fadingIn: Bool = false) {
+      if fadingIn { view.alphaValue = 0 }
+      NSAnimationContext.runAnimationGroup { context in
+        context.duration = SidebarSectionButton.animationDuration
+        context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        view.animator().frame = frame
+        view.animator().alphaValue = 1
       }
-      sidebarDoc.addSubview(row)
-      y += height
     }
 
-    /// Categories and Apps: filters of Clipboard, each with its count.
-    func addFacet(_ title: String, _ look: SidebarNavButton.Look, count: Int?, target: LibraryScope) {
-      var look = look
-      look.isFacet = true
-      let on = model.scope == target
-      let row = SidebarNavButton(title: title, look: look, count: count, selected: on, palette: pal)
-      row.scopeTarget = target
-      row.isListTabStop = on
-      row.onPress = { [weak self] in
-        // A second press of the shown filter clears it.
-        self?.model.selectScope(self?.model.scope == target ? .all : target)
+    func add(_ item: SidebarItem, _ title: String, _ look: SidebarNavButton.Look, count: Int? = nil, height: CGFloat) {
+      order.append(item)
+      let frame = NSRect(x: 0, y: y, width: w, height: height)
+      y += height
+      if let row = sidebarViews[item] {
+        row.show(title, look: look, count: count)
+        if row.frame != frame { if animated { glide(row, to: frame) } else { row.frame = frame } }
+        return
       }
-      place(row, facetH)
-      if animatedSections && !OrbitMotion.reduceMotion {
-        let frame = row.frame
-        if let previous = previousFrames[target] { row.frame = previous } else { row.alphaValue = 0 }
-        NSAnimationContext.runAnimationGroup { context in
-          context.duration = SidebarSectionButton.animationDuration
-          context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-          row.animator().frame = frame
-          row.animator().alphaValue = 1
-        }
-      }
+      let row = makeSidebarRow(item)
+      row.show(title, look: look, count: count)
+      row.frame = frame
+      sidebarDoc.addSubview(row)
+      if animated { glide(row, to: frame, fadingIn: true) }
+    }
+
+    func addSubhead(_ label: NSTextField, height: CGFloat) {
+      y += 9
+      Study.place(label, x: 8, midY: y + height / 2, width: w - 40)
+      y += height + 8
     }
 
     func addSectionHeading(_ header: SidebarSectionButton) -> Bool {
       y += 6
       let expanded = !model.settings.librarySectionCollapsed(header.section)
-      header.palette = pal
       header.setExpanded(expanded, animated: animatedSections)
       let frame = NSRect(x: 0, y: y, width: w, height: 28)
-      header.frame = frame
-      sidebarDoc.addSubview(header)
-      if header === appsDisclosure && animatedSections && !OrbitMotion.reduceMotion {
-        header.frame = previousAppsFrame
-        NSAnimationContext.runAnimationGroup { context in
-          context.duration = SidebarSectionButton.animationDuration
-          context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-          header.animator().frame = frame
-        }
-      }
-      header.onSetExpanded = { [weak self, weak header] expanded in
-        guard let self, let header else { return }
-        self.model.settings.setLibrarySectionCollapsed(!expanded, section: header.section)
-        if !expanded { self.view.window?.makeFirstResponder(header) }
-        if expanded { self.model.loadStats() }
-        self.rebuildSidebar(animatedPill: false, animatedSections: true)
-      }
+      if header.superview == nil { header.frame = frame; sidebarDoc.addSubview(header) }
+      else if header.frame != frame { if animated { glide(header, to: frame) } else { header.frame = frame } }
       y += 28
       return expanded
     }
 
-    func addSubhead(_ title: String, height: CGFloat) {
-      y += history ? 9 : 20
-      let label = Study.label(title, 12, 600, pal.sideDim)
-      Study.place(label, x: 8, midY: y + height / 2, width: w - 40)
-      sidebarDoc.addSubview(label)
-      y += height + (history ? 4 : 3) + 4
-    }
-
-    let hub = OrbitWorkspace.shared
     func addTool(_ tool: WorkspaceTool) {
       var look = SidebarNavButton.Look(glyph: tool.glyph, tint: tool.tint(pal), usesSharedPill: true)
       var count: Int?
@@ -5667,167 +5663,113 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       } else if tool == .agents {
         count = hub.data.sessions.filter { $0.agent != nil && $0.state == .attention }.count
       }
-      let on = model.tool == tool && !(tool == .shelves && browsingShelves && model.shelfGroup != nil)
-      let row = SidebarNavButton(title: tool.title, look: look, count: count, selected: on, palette: pal)
-      row.toolTarget = tool
-      row.isListTabStop = on
-      row.onPress = { [weak self] in
-        guard let self else { return }
-        if tool == .shelves {
-          self.model.shelfGroup = nil
-          if self.model.tool == .shelves { self.showShelfGrid(true); self.rebuildSidebar(animatedPill: true) }
-          else { self.model.selectSection(.tool(.shelves)) }
-        } else { self.model.selectSection(.tool(tool)) }
-      }
-      place(row, rowH)
-      if on { activeRect = row.frame }
+      add(.tool(tool), tool.title, look, count: count, height: 33)
       y += 4
     }
 
-    let clipboard = SidebarNavButton(title: "Clipboard", look: .init(glyph: .clips, usesSharedPill: true), selected: history, palette: pal)
-    clipboard.scopeTarget = .all
-    clipboard.isListTabStop = history && !Self.isFacet(model.scope)
-    clipboard.onPress = { [weak self] in self?.model.selectScope(.all) }
-    place(clipboard, rowH)
-    if history { activeRect = clipboard.frame }
+    add(.scope(.all), "Clipboard", .init(glyph: .clips, usesSharedPill: true), height: 33)
     y += 4
     addTool(.shelves)
     addTool(.queue)
-    addSubhead("Workspace", height: 15)
+    addSubhead(workspaceHeading, height: 15)
     for tool in [WorkspaceTool.activity, .agents, .calendar] { addTool(tool) }
 
-    if history {
-      y += 4
-      if addSectionHeading(categoryDisclosure) {
-        for category in LibraryCategory.allCases where category != .images {
-          addFacet(category.displayName, .init(glyph: category.glyph, tint: pal.accent), count: model.categoryCounts[category],
-                   target: .category(category))
-        }
-      }
-      if let apps = model.stats?.topApps, !apps.isEmpty, addSectionHeading(appsDisclosure) {
-        for bucket in apps {
-          addFacet(model.appDisplayName(for: bucket.bundleID),
-                   .init(glyph: .tiles, tint: pal.muted, appIcon: model.appInfos[bucket.bundleID]?.icon),
-                   count: bucket.count, target: .app(bucket.bundleID))
-        }
-      }
-      y += 4
-    }
-
-    addSubhead("Collections", height: 22)
-    let add = StudyButton("", glyph: .plus, look: .plain, palette: pal) { hub.editShelf(newCollection: true) }
-    add.glyphSide = 15
-    add.glyphColor = pal.accent
-    add.toolTip = "New collection"
-    add.setAccessibilityLabel("New collection")
-    add.frame = NSRect(x: w - 30, y: y - 22 - (history ? 8 : 7), width: 24, height: 22)
-    sidebarDoc.addSubview(add)
+    addSubhead(collectionsHeading, height: 22)
+    let addFrame = NSRect(x: w - 30, y: y - 30, width: 24, height: 22)
+    if addCollectionButton.frame != addFrame { addCollectionButton.frame = addFrame }
     for (i, name) in hub.data.groups.enumerated() {
-      let on = browsingShelves && model.shelfGroup == name
-      let row = SidebarNavButton(title: name, look: .init(dot: ShelfTint.dot(i), usesSharedPill: true),
-                                 count: hub.data.shelves.filter { $0.group == name }.count, selected: on, palette: pal)
-      row.groupTarget = name
-      row.isListTabStop = on
-      row.onPress = { [weak self] in
-        guard let self else { return }
-        self.model.shelfGroup = name
-        if self.model.tool == .shelves { self.showShelfGrid(true); self.rebuildSidebar(animatedPill: true) }
-        else { self.model.selectSection(.tool(.shelves)) }
-      }
-      place(row, rowH)
-      if on { activeRect = row.frame }
+      add(.group(name), name, .init(dot: ShelfTint.dot(i), usesSharedPill: true), count: hub.data.shelves.filter { $0.group == name }.count, height: 33)
       y += 4
     }
-    sidebarActivePill.palette = pal
 
-    if let targetFrame = activeRect {
-      sidebarActivePill.isHidden = false
-      let shouldGlide = animatedPill && !OrbitMotion.reduceMotion && lastSidebarPillFrame != nil && lastSidebarPillFrame != targetFrame
-      if shouldGlide {
-        // No write to the previous target first: a glide already in flight carries on from where
-        // the pill is on screen instead of jumping back.
-        NSAnimationContext.runAnimationGroup { ctx in
-          ctx.duration = 0.22
-          ctx.timingFunction = OrbitMotion.easeSmoothOut
-          sidebarActivePill.animator().frame = targetFrame
-        }
-      } else {
-        sidebarActivePill.frame = targetFrame
+    // Filters of Clipboard, each with its count.
+    y += 4
+    if addSectionHeading(categoryDisclosure) {
+      for category in LibraryCategory.allCases where category != .images {
+        add(.scope(.category(category)), category.displayName, .init(glyph: category.glyph, tint: pal.accent, isFacet: true),
+            count: model.categoryCounts[category], height: 32)
       }
-      lastSidebarPillFrame = targetFrame
-    } else {
-      sidebarActivePill.isHidden = true
-      lastSidebarPillFrame = nil
     }
+    if let apps = model.stats?.topApps, !apps.isEmpty {
+      if addSectionHeading(appsDisclosure) {
+        for bucket in apps {
+          add(.scope(.app(bucket.bundleID)), model.appDisplayName(for: bucket.bundleID),
+              .init(glyph: .tiles, tint: pal.muted, appIcon: model.appInfos[bucket.bundleID]?.icon, isFacet: true), count: bucket.count, height: 32)
+        }
+      }
+    } else { appsDisclosure.removeFromSuperview() }
 
-    sidebarDoc.frame = NSRect(x: 0, y: 0, width: w, height: max(y + 12, sidebarScroll.bounds.height))
+    sidebarOrder = order
+    let listed = Set(order)
+    for (item, row) in sidebarViews where item != .settings && !listed.contains(item) {
+      let focused = view.window?.firstResponder === row
+      row.removeFromSuperview()
+      sidebarViews[item] = nil
+      if focused { view.window?.makeFirstResponder(sidebarViews[.scope(.all)]) }
+    }
+    let doc = NSRect(x: 0, y: 0, width: w, height: max(y + 12, sidebarScroll.bounds.height))
+    if sidebarDoc.frame != doc { sidebarDoc.frame = doc }
 
     // Footer: Settings only. Export folders live in Settings → Exports and in the inspector.
-    let settingsRow = SidebarNavButton(title: "Settings", look: .init(glyph: .edit, tint: pal.dim), shortcutHint: "⌘,",
-                                       selected: model.activeSection == .settings, palette: pal)
-    settingsRow.frame = NSRect(x: sideInset, y: history ? 4 : 0, width: w, height: rowH)
-    settingsRow.onPress = { [weak self] in self?.model.openSettingsSection() }
-    settingsRow.isButtonTabStop = true
-    sidebarFooter.addSubview(settingsRow)
-
-    let rows = sidebarRows
-    if !rows.contains(where: \.isListTabStop) { rows.first?.isListTabStop = true }
-    if let focusedHeader {
-      view.window?.makeFirstResponder(focusedHeader)
-    } else if let refocusTarget, let row = rows.first(where: { $0.scopeTarget == refocusTarget }) {
-      view.window?.makeFirstResponder(row)
-      row.scrollToVisible(row.bounds)
-    } else if let refocusGroup, let row = rows.first(where: { $0.groupTarget == refocusGroup }) {
-      view.window?.makeFirstResponder(row)
-      row.scrollToVisible(row.bounds)
-    } else if let refocusTool, let row = rows.first(where: { $0.toolTarget == refocusTool }) {
-      view.window?.makeFirstResponder(row)
-      row.scrollToVisible(row.bounds)
-    } else if refocusSettings {
-      view.window?.makeFirstResponder(settingsRow)
-    }
-    refreshSidebarHover()
+    let settings = sidebarViews[.settings] ?? makeSidebarRow(.settings)
+    settings.show("Settings", look: .init(glyph: .edit, tint: pal.dim), count: nil)
+    settings.isButtonTabStop = true
+    settings.frame = NSRect(x: sideInset, y: 4, width: w, height: 33)
+    if settings.superview == nil { sidebarFooter.addSubview(settings) }
+    syncSidebarSelection()
   }
 
-  private func updateSidebarSelection(animatedPill: Bool) {
-    let rows = sidebarRows
-    guard !rows.isEmpty else {
-      rebuildSidebar(animatedPill: animatedPill)
-      return
+  private func makeSidebarRow(_ item: SidebarItem) -> SidebarNavButton {
+    let row = SidebarNavButton(shortcutHint: item == .settings ? "⌘," : nil, palette: study)
+    row.onPress = { [weak self] in self?.openSidebarItem(item) }
+    if item != .settings { row.onMove = { [weak self] step in self?.moveSidebarSelection(from: item, by: step) } }
+    sidebarViews[item] = row
+    return row
+  }
+
+  private func openSidebarItem(_ item: SidebarItem) {
+    switch item {
+    case .settings: model.openSettingsSection()
+    case .scope(let scope):
+      // A second press of the shown filter clears it.
+      model.selectScope(isShown(item) && Self.isFacet(scope) ? .all : scope)
+    case .tool(.shelves): openShelfGrid(nil)
+    case .tool(let tool): model.selectSection(.tool(tool))
+    case .group(let name): openShelfGrid(name)
     }
-    var activeRect: NSRect?
-    for row in rows {
-      let history = model.activeSection == .library
-      let selected = row.look.isFacet ? history && row.scopeTarget == model.scope
-        : row.scopeTarget != nil ? history
-        : row.groupTarget != nil ? browsingShelves && row.groupTarget == model.shelfGroup
-        : model.tool != nil && row.toolTarget == model.tool && !(browsingShelves && model.shelfGroup != nil)
-      row.setSelected(selected)
-      row.isOuterSection = row.scopeTarget == .all && Self.isFacet(model.scope)
-      row.isListTabStop = selected && (row.scopeTarget != .all || !Self.isFacet(model.scope))
-      if selected, row.look.usesSharedPill { activeRect = row.frame }
+  }
+
+  private func openShelfGrid(_ group: String?) {
+    model.shelfGroup = group
+    if model.tool == .shelves { showShelfGrid(true); syncSidebarSelection() }
+    else { model.selectSection(.tool(.shelves)) }
+  }
+
+  /// Whether the row is drawn as the open one. Clipboard is, while one of its filters is chosen.
+  private func isShown(_ item: SidebarItem) -> Bool {
+    switch item {
+    case .settings: model.activeSection == .settings
+    case .scope(let scope): model.activeSection == .library && (scope == .all || scope == model.scope)
+    case .tool(let tool): model.tool == tool && !(tool == .shelves && browsingShelves && model.shelfGroup != nil)
+    case .group(let name): model.tool == .shelves && browsingShelves && model.shelfGroup == name
     }
-    if !rows.contains(where: \.isListTabStop) { rows.first?.isListTabStop = true }
-    if let settingsRow = sidebarFooter.subviews.first(where: { $0 is SidebarNavButton }) as? SidebarNavButton {
-      settingsRow.setSelected(model.activeSection == .settings)
+  }
+
+  /// Which row is chosen. The highlight is on it at once: gliding, it stood between two rows.
+  private func syncSidebarSelection() {
+    let outer = Self.isFacet(model.scope)
+    var lit: NSRect?, stop: SidebarNavButton?
+    for (item, row) in sidebarViews {
+      let on = isShown(item)
+      row.setSelected(on)
+      row.isOuterSection = item == .scope(.all) && outer
+      row.isListTabStop = on && item != .settings && !row.isOuterSection
+      if row.isListTabStop { stop = row }
+      if on, row.look.usesSharedPill { lit = row.frame }
     }
-    if let targetFrame = activeRect {
-      sidebarActivePill.isHidden = false
-      let shouldGlide = animatedPill && !OrbitMotion.reduceMotion && lastSidebarPillFrame != nil && lastSidebarPillFrame != targetFrame
-      if shouldGlide {
-        NSAnimationContext.runAnimationGroup { ctx in
-          ctx.duration = 0.22
-          ctx.timingFunction = OrbitMotion.easeSmoothOut
-          sidebarActivePill.animator().frame = targetFrame
-        }
-      } else {
-        sidebarActivePill.frame = targetFrame
-      }
-      lastSidebarPillFrame = targetFrame
-    } else {
-      sidebarActivePill.isHidden = true
-      lastSidebarPillFrame = nil
-    }
+    if stop == nil { sidebarViews[.scope(.all)]?.isListTabStop = true }
+    sidebarActivePill.isHidden = lit == nil
+    if let lit, sidebarActivePill.frame != lit { sidebarActivePill.frame = lit }
     refreshSidebarHover()
   }
 
@@ -5838,17 +5780,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
   }
 
-  private var sidebarRows: [SidebarNavButton] {
-    sidebarDoc.subviews.compactMap { $0 as? SidebarNavButton }.sorted { $0.frame.minY < $1.frame.minY }
-  }
-
-  private func moveSidebarSelection(from row: SidebarNavButton, by step: Int) {
-    let rows = sidebarRows
-    guard let index = rows.firstIndex(where: { $0 === row }) else { return }
-    let next = rows[min(max(index + step, 0), rows.count - 1)]
-    guard next !== row else { return }
-    view.window?.makeFirstResponder(next)
-    next.onPress?() // rebuilds the sidebar; focus follows to the new row for this scope
+  private func moveSidebarSelection(from item: SidebarItem, by step: Int) {
+    guard let index = sidebarOrder.firstIndex(of: item) else { return }
+    let next = sidebarOrder[min(max(index + step, 0), sidebarOrder.count - 1)]
+    guard next != item, let row = sidebarViews[next] else { return }
+    view.window?.makeFirstResponder(row)
+    row.scrollToVisible(row.bounds)
+    openSidebarItem(next)
   }
 
   private func syncHeaderStats() {
@@ -6590,9 +6528,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let sidebarW = currentSidebarWidth(for: bounds.width)
     if sidebarW != lastSidebarWidth {
       lastSidebarWidth = sidebarW
-      rebuildSidebar(animatedPill: false)
+      syncSidebar()
     }
-    let history = model.activeSection == .library
     backdrop.frame = bounds
     sidebarView.frame = NSRect(x: 0, y: 0, width: sidebarW, height: bounds.height)
     sidebarDivider.frame = NSRect(x: sidebarW - 1, y: 0, width: 1, height: bounds.height)
@@ -6601,11 +6538,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let inset: CGFloat = sidebarW >= 222 ? 13 : 9
     brandMark.frame = NSRect(x: inset + 10, y: 58, width: 35, height: 35)
     Study.place(brandTitle, x: inset + 54, midY: 76, width: max(60, sidebarW - inset - 60))
-    let footerH: CGFloat = history ? 41 : 50
+    let footerH: CGFloat = 41
     sidebarFooter.frame = NSRect(x: 0, y: bounds.height - footerH, width: sidebarW, height: footerH)
-    sidebarFooterDivider.isHidden = !history
     sidebarFooterDivider.frame = NSRect(x: inset, y: bounds.height - footerH - 1, width: sidebarW - inset * 2, height: 1)
-    let scrollTop: CGFloat = history ? 105 : 114
+    let scrollTop: CGFloat = 105
     let docW = max(140, sidebarW - 1 - inset * 2)
     sidebarScroll.frame = NSRect(x: inset, y: scrollTop, width: docW, height: max(0, bounds.height - scrollTop - footerH - 1))
     if sidebarDoc.frame.width != docW || sidebarDoc.frame.height < sidebarScroll.bounds.height {
