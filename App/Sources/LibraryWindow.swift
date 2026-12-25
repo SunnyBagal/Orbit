@@ -6443,7 +6443,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let query = model.query.trimmingCharacters(in: .whitespacesAndNewlines)
     if !query.isEmpty {
       feedEmptyTitle.stringValue = "No matches for “\(query)”"
-      feedEmptySubtitle.stringValue = "Try fewer words, or search every clip from All Clips."
+      feedEmptySubtitle.stringValue = "Try fewer words, or clear the search."
       feedEmptyClearBtn.isHidden = false
     } else {
       feedEmptyClearBtn.isHidden = true
