@@ -226,6 +226,30 @@ enum Paster {
     plan.items.map { Set($0.compactMap { if case .data = $1 { $0 } else { nil } }) }
   }
 
+  /// What an app gets for one type of a plan.
+  nonisolated static func data(for type: String, in plan: WritePlan) -> Data? {
+    for item in plan.items {
+      switch item[type] {
+      case .data(let data): return data
+      case .lazyImageConversion(let fromType):
+        // A picture too large to convert goes out only as it came.
+        guard case .data(let original) = item[fromType], PictureLimit.allows(original) else { return nil }
+        return converted(original, to: type)
+      case nil: continue
+      }
+    }
+    return nil
+  }
+
+  nonisolated static func converted(_ picture: Data, to type: String) -> Data? {
+    let options = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithData(picture as CFData, options) else { return nil }
+    let output = NSMutableData()
+    guard let destination = CGImageDestinationCreateWithData(output, type as CFString, 1, nil) else { return nil }
+    CGImageDestinationAddImageFromSource(destination, source, 0, nil)
+    return CGImageDestinationFinalize(destination) ? output as Data : nil
+  }
+
   private static func isMarker(_ type: String) -> Bool {
     type == PasteboardTypes.orbitItemID || type == PasteboardTypes.source
   }
@@ -328,14 +352,7 @@ private final class PlanProvider: NSObject, NSPasteboardItemDataProvider {
     defer { onRead?() }
     guard converts else { item.setData(original, forType: type); return }
     autoreleasepool {
-      let options = [kCGImageSourceShouldCache: false] as CFDictionary
-      guard let source = CGImageSourceCreateWithData(original as CFData, options) else { return }
-      let output = NSMutableData()
-      guard let destination = CGImageDestinationCreateWithData(output, type.rawValue as CFString, 1, nil)
-      else { return }
-      CGImageDestinationAddImageFromSource(destination, source, 0, nil)
-      guard CGImageDestinationFinalize(destination) else { return }
-      item.setData(output as Data, forType: type)
+      if let picture = Paster.converted(original, to: type.rawValue) { item.setData(picture, forType: type) }
     }
   }
 }
