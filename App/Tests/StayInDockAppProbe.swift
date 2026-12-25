@@ -257,7 +257,7 @@ enum StayInDockAppProbe {
       bench = false
     }
 
-    var library: NSWindow? { NSApp.windows.first { $0.title == "Orbit" && $0.isVisible } }
+    var library: NSWindow? { NSApp.windows.first { $0.title == "Soltro" && $0.isVisible } }
     var titled: [NSWindow] { NSApp.windows.filter { $0.isVisible && $0.styleMask.contains(.titled) } }
     @discardableResult func clickIcon() -> Bool { app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: library != nil) }
     func end() {
