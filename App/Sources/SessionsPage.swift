@@ -470,7 +470,9 @@ final class SessionsPage: NSView {
         b.frame = NSRect(x: right - b.naturalWidth, y: h - footH + ((footH - 28) / 2).rounded(), width: b.naturalWidth, height: 28)
         right = b.frame.minX - 8
       }
-      Study.place(paneNote, x: 19, midY: h - footH / 2, width: max(0, right - 24))
+      // The note goes when the buttons leave no room for all of it.
+      let room = right - 24
+      Study.place(paneNote, x: 19, midY: h - footH / 2, width: ceil(paneNote.attributedStringValue.size().width) + 4 <= room ? room : 0)
     } else {
       for b in paneButtons {
         b.frame = NSRect(x: x, y: bottom + 14, width: b.naturalWidth, height: 28)
