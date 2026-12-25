@@ -1534,6 +1534,15 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       else { textList?.moveSelection(by: offset) }
     default: break
     }
+    // The search field keeps the keyboard, so nothing else says which clip was chosen.
+    sayWhenSettled { [weak self] in
+      guard let self else { return nil }
+      return activePanel == .images ? imageGrid?.spokenSelection : textList?.spokenSelection
+    }
+  }
+
+  private func sayWhenSettled(_ text: @escaping @MainActor () -> String?) {
+    Spoken.settle(from: rightPanel) { [weak self] in self?.panelMode == .keyboard ? text() : nil }
   }
 
   private var selectedItemID: ItemID? {
@@ -1815,6 +1824,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       if !search.isLoading {
         searchSelectionAfterPinAction = nil
         finishSearch(failed ? .failed : .shown)
+        if !failed, Panel.allCases.allSatisfy({ search.page(in: $0).rows.isEmpty }) {
+          let query = search.query
+          sayWhenSettled { [weak search] in search?.query == query && search?.isLoading == false ? "No matches" : nil }
+        }
       }
     case .page(let panel) where !search.isLoading:
       if panel == .images { imageGrid?.showSearch(search.page(in: panel)) }
