@@ -209,20 +209,28 @@ enum ClipBundle {
   }
 
   /// Copies files under names of their own. If one can't be copied, the copies made before it go again:
-  /// the person is told that nothing was saved. Answers the last copy.
-  static func copyFiles(_ sources: [URL], into folder: URL) throws -> URL {
-    var made: [URL] = []
+  /// the person is told that nothing was saved. One that was changed or replaced meanwhile is no longer
+  /// only a copy, so it stays. Answers the last copy.
+  static func copyFiles(_ sources: some Sequence<URL>, into folder: URL) throws -> URL {
+    var made: [(url: URL, was: [Int]?)] = []
     do {
       for file in sources {
         let url = freshURL(in: folder, stem: file.deletingPathExtension().lastPathComponent, ext: file.pathExtension)
         try copyFile(file, to: url, replaces: false)
-        made.append(url)
+        made.append((url, version(url)))
       }
     } catch {
-      made.forEach { try? FileManager.default.removeItem(at: $0) }
+      for copy in made where copy.was != nil && copy.was == version(copy.url) { try? FileManager.default.removeItem(at: copy.url) }
       throw error
     }
-    return made.last ?? folder
+    return made.last?.url ?? folder
+  }
+
+  /// Which file is at a path, and as of when: another file or a change gives another answer.
+  private static func version(_ url: URL) -> [Int]? {
+    var info = stat()
+    guard lstat(url.path, &info) == 0 else { return nil }
+    return [Int(info.st_dev), Int(truncatingIfNeeded: info.st_ino), Int(info.st_size), info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec]
   }
 
   /// A private file next to nothing else, then moved into place, so a failed export leaves no
