@@ -474,10 +474,14 @@ enum LibrarySectionsAppProbe {
     if let two = try store(model).libraryPage(filter: LibraryFilter(scope: .pinned), after: nil, limit: 10).items.first(where: { $0.title == "Made-up clip number 2" }) {
       try store(model).unpin(two.id)
     }
+    OrbitWorkspace.shared.reconcile(try store(model)) // what the app does after a limit: the clip leaves its shelves a moment later
     library.refreshIfOpen()
     try press("Collections")
     draw()
     check("choice", !library.probeController!.probeCollections.rows.contains { $0.entry.print.id == shelved?.entry.print.id }, "a shelf clip removed by the limit shows again")
+    if let gone = shelved?.entry.print.id.rawValue {
+      try await wait("the clip to leave its shelf") { !OrbitWorkspace.shared.data.shelves.contains { $0.ids.contains(gone) } }
+    }
     try press("Pins & queue")
     draw()
     check("choice", tiles() < 2, "a clip unpinned in the panel is still a pin")
@@ -500,7 +504,8 @@ enum LibrarySectionsAppProbe {
     library.refreshIfOpen()
     model.onChange?(.layout)
     draw()
-    check("choice", page.cards.count == cards && page.rows.count == rows && !page.isLoading, "Collections goes empty when a copy arrives")
+    check("choice", page.cards.count == cards && page.rows.count == rows && !page.isLoading,
+          "Collections goes empty when a copy arrives: \(cards) folders then \(page.cards.count), \(rows) clips then \(page.rows.count), loading \(page.isLoading)")
     check("choice", top > 0 && clip.bounds.minY == top, "Collections loses its place when a copy arrives: \(top) then \(clip.bounds.minY)")
   }
 
