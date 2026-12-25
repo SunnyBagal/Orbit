@@ -6,13 +6,14 @@ import Testing
 
 /// Two threads can need the reserve's room at once: the limits keep it between their steps, and a delete
 /// in the Library comes in between. The file may only be made again when nobody needs the room.
-/// The disk images are small, so the reserve is there; single commits are refused as on a full disk.
+/// The disk images are small, so the reserve is there; single commits are refused with hardly any room left.
 @Suite("The reserve while several need it")
 struct ReserveLoanTests {
   private func withStore(_ body: (ClipStore, [ItemID], RemovalInPartsTests.Disk, _ hasFile: () -> Bool, Clock) throws -> Void) throws {
-    try FullDiskTests().withSmallDisk { image in
-      let directory = image.appendingPathComponent("Orbit", isDirectory: true), clock = Clock()
-      let store = try ClipStore(directory: directory), disk = RemovalInPartsTests.Disk()
+    let image = try FullDiskTests.SmallDisk()
+    try withExtendedLifetime(image) {
+      let directory = image.url.appendingPathComponent("Orbit", isDirectory: true), clock = Clock()
+      let store = try ClipStore(directory: directory), disk = RemovalInPartsTests.Disk(image)
       let ids = try (0..<200).map { try #require(try store.copyText("synthetic \($0)", clock: clock).itemID) }
       store.db.add(transactionObserver: disk, extent: .databaseLifetime)
       let hasFile = { FileManager.default.fileExists(atPath: directory.appendingPathComponent("orbit.sqlite-reserve").path) }

@@ -33,6 +33,18 @@ struct FullDiskTests {
       try hdiutil("create", "-size", "150m", "-fs", "APFS", "-volname", "ORBITFULL", image.path)
       try hdiutil("attach", "-nobrowse", "-noautoopen", "-mountpoint", url.path, image.path)
     }
+    /// Fills the disk, but for about `megabytes` that the system still reports as free.
+    func leave(_ megabytes: Int) throws {
+      let descriptor = open(url.appendingPathComponent("filler").path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+      guard descriptor >= 0 else { throw DiskFailure(status: errno) }
+      defer { _ = close(descriptor) }
+      let block = Data(repeating: 0x41, count: 1 << 20)
+      var disk = statfs()
+      while statfs(url.path, &disk) == 0, Int(disk.f_bavail) * Int(disk.f_bsize) > megabytes << 20 {
+        guard block.withUnsafeBytes({ write(descriptor, $0.baseAddress!, block.count) }) > 0 else { return }
+        _ = fsync(descriptor)
+      }
+    }
     deinit {
       try? hdiutil("detach", "-force", url.path)
       try? FileManager.default.removeItem(at: folder)
@@ -150,6 +162,34 @@ struct FullDiskTests {
       try fill(disk)
       #expect(throws: Never.self, "Delete Last Hour") { try store.deleteLastHour(endingAt: clock.now) }
       #expect(try count(store) == 0)
+    }
+  }
+
+  @Test("a delete works whose first try takes the last room itself")
+  func firstTryFillsTheDisk() throws {
+    let disk = try SmallDisk(), clock = Clock()
+    let (store, _) = try largeStore(disk.url.appendingPathComponent("Orbit", isDirectory: true), clock)
+    try disk.leave(24)
+    #expect(!store.reserve.isDiskFull, "control: there is room before it")
+    #expect(throws: Never.self) { try store.clearAll() }
+    #expect(try count(store) == 0)
+    withExtendedLifetime(disk) {}
+  }
+
+  @Test("a delete works whose first try takes the room that the limits had borrowed")
+  func firstTryTakesTheLoan() throws {
+    try withSmallDisk { disk in
+      let clock = Clock()
+      let (store, ids) = try largeStore(disk.appendingPathComponent("Orbit", isDirectory: true), clock)
+      try store.update(settings: { $0.historyLimit = 1_400 })
+      try fill(disk)
+      var pass = ClipStore.LimitsPass()
+      #expect(try store.stepLimits(&pass, now: clock.now))
+      #expect(!store.reserve.isDiskFull, "control: the limits have the room")
+      #expect(throws: Never.self) { try store.delete(Array(ids[200...])) }
+      #expect(try count(store) == 200)
+      #expect(throws: Never.self) { while try store.stepLimits(&pass, now: clock.now) {} }
+      #expect(try count(store) == 200, "now below the limit")
     }
   }
 
