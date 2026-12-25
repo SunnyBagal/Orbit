@@ -13,6 +13,7 @@ final class UnfinishedRemovals: @unchecked Sendable {
   private var removals: [ItemID: Removal] = [:]
 
   var all: [ItemID: Removal] { lock.withLock { removals } }
+  var ids: Set<String> { lock.withLock { Set(removals.keys.map(\.rawValue)) } }
   func set(_ id: ItemID, _ removal: Removal?) { lock.withLock { removals[id] = removal } }
 }
 
