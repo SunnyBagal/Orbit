@@ -2036,7 +2036,7 @@ final class LibraryViewModel {
     // or shows the toast, so a kill/crash immediately after delete returns always commits on launch.
     let storeToken: Int
     do {
-      storeToken = try store.stageDelete(ids)
+      storeToken = try store.stageDelete(ids, asked: true)
     } catch {
       // Never swallow a persist error: fall back to immediate delete (which either commits or surfaces the error).
       commitImmediateDelete(uniqueItems)
