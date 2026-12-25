@@ -24,6 +24,10 @@ public final class BenchStoreLease {
     "blobs", "thumbnails", ".metadata_never_index", SteadyClock.fileName,
   ]
   private static let allEntries = storeEntries.union([lockName, sealName])
+  private static func isStoreEntry(_ name: String) -> Bool {
+    storeEntries.contains(name) || name.hasPrefix(ClipStore.removalNote)
+  }
+  private static func isKnown(_ name: String) -> Bool { allEntries.contains(name) || isStoreEntry(name) }
 
   public static var ordinaryStore: URL {
     FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -60,7 +64,7 @@ public final class BenchStoreLease {
     let lease = try BenchStoreLease(directory: directory, writable: true)
     let entries = try files.contentsOfDirectory(atPath: directory.path)
     if entries.contains(sealName) {
-      guard lease.readSeal() != nil, Set(entries).isSubset(of: allEntries) else {
+      guard lease.readSeal() != nil, entries.allSatisfy(isKnown) else {
         throw Failure.unownedDirectory
       }
     } else {
@@ -70,7 +74,7 @@ public final class BenchStoreLease {
     // A process interrupted during seeding leaves an owned store that can be retried,
     // but the app can only open a store after the ready marker has been published.
     try lease.writeSeal(Seal(itemCount: nil))
-    for entry in entries where storeEntries.contains(entry) {
+    for entry in entries where isStoreEntry(entry) {
       try files.removeItem(at: directory.appendingPathComponent(entry))
     }
     return lease
@@ -85,7 +89,7 @@ public final class BenchStoreLease {
       at: directory, includingPropertiesForKeys: [.isSymbolicLinkKey]
     )
     for entry in entries {
-      guard allEntries.contains(entry.lastPathComponent),
+      guard isKnown(entry.lastPathComponent),
             try entry.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
         throw Failure.unownedDirectory
       }
