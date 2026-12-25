@@ -21,8 +21,10 @@ final class AgentDashboardRest {
     let who: String?
     /// The icon beside the count while an agent works, not merely runs.
     let thinking: AgentThinking?
-    /// Clips that ⌘V still pastes from the queue; 0 while that is off.
+    /// Clips that ⌘V still pastes from the queue, or all in it while Collect fills it; 0 while both are off.
     let queue: Int
+    let collects: Bool
+    var showsQueue: Bool { queue > 0 || collects }
     /// Nothing but the queue shows, so it has both wings to itself.
     let onlyQueue: Bool
 
@@ -35,9 +37,10 @@ final class AgentDashboardRest {
 
     /// Nil when nothing runs, and while a watch asks for a decision unless `waiting` counts it.
     @MainActor init?(_ hub: OrbitWorkspace, now: Date, waiting: Int = 0) {
-      queue = hub.pasteMode?.remaining ?? 0
+      collects = hub.collector.isOn
+      queue = collects ? hub.data.queue.count : hub.pasteMode?.remaining ?? 0
       guard let first = Self.first(hub.data), waiting > 0 || hub.data.featured?.state != .attention else {
-        guard queue > 0 else { return nil }
+        guard queue > 0 || collects else { return nil }
         (names, count, remaining, timer, reported, self.waiting, alone, who, thinking, onlyQueue) = ([], 0, nil, nil, false, 0, false, nil, nil, true)
         return
       }
@@ -66,11 +69,12 @@ final class AgentDashboardRest {
     var lead: CGFloat { waiting > 0 && !alone ? 32 : 0 }
 
     /// Room before everything else for the queue, when other badges fill the wings.
-    var queueRoom: CGFloat { queue > 0 && !onlyQueue ? 51 : 0 }
+    var queueRoom: CGFloat { showsQueue && !onlyQueue ? 51 : 0 }
     static let queueInk = NSColor.study(0x78BDFF)
+    private var queueIcon: StudyIcon { collects ? .plus : .stack }
 
     var spoken: String {
-      let pasting = queue == 0 ? nil : "⌘V pastes the queue, \(queue) left"
+      let pasting = !showsQueue ? nil : collects ? "Collect is on, \(QueueCollector.clips(queue)) in the queue" : "⌘V pastes the queue, \(queue) left"
       guard !onlyQueue else { return pasting ?? "" }
       let agents = count == 0 ? nil : "\(count) \(count == 1 ? "agent" : "agents") running, " + names.joined(separator: ", ")
       let asking = waiting == 0 ? nil : waiting == 1 ? "1 needs attention" + (who.map { ", " + $0 } ?? "") : "\(waiting) need attention"
@@ -99,13 +103,13 @@ final class AgentDashboardRest {
       if onlyQueue {
         NSColor.black.setFill()
         NSBezierPath(roundedRect: NSRect(x: 0, y: -12, width: rect.width, height: rect.height + 12), xRadius: 12, yRadius: 12).fill()
-        StudyIcon.stack.draw(in: NSRect(x: 14, y: mid - 7, width: 14, height: 14), color: Self.queueInk)
+        queueIcon.draw(in: NSRect(x: 14, y: mid - 7, width: 14, height: 14), color: Self.queueInk)
         NotchInk.text(left, 11, 600, Self.queueInk, x: rect.width - wing, mid: mid, width: wing, align: .center, tabular: true)
         return
       }
-      if queue > 0 {
+      if showsQueue {
         UsageInk.box(NSRect(x: 0, y: 1, width: 44, height: rect.height - 2), .black, 11)
-        StudyIcon.stack.draw(in: NSRect(x: 6, y: mid - 5.5, width: 11, height: 11), color: Self.queueInk)
+        queueIcon.draw(in: NSRect(x: 6, y: mid - 5.5, width: 11, height: 11), color: Self.queueInk)
         NotchInk.text(left, queue < 100 ? 11 : 8, 600, Self.queueInk, x: 18, mid: mid, width: 24, align: .center, tabular: true)
         let move = NSAffineTransform()
         move.translateX(by: queueRoom, yBy: 0)

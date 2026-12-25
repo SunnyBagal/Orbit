@@ -41,7 +41,7 @@ final class QueueCollector {
     hub.pasteModeChanged()
   }
 
-  static func clips(_ count: Int) -> String { "\(count.formatted(.number)) \(count == 1 ? "clip" : "clips")" }
+  nonisolated static func clips(_ count: Int) -> String { "\(count.formatted(.number)) \(count == 1 ? "clip" : "clips")" }
 
   /// `clip`: what the copy became, or nil when it isn't for the history. The same copy can come again.
   func copied(_ copy: Int, _ clip: ItemID?) {
