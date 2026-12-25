@@ -1571,12 +1571,15 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     // The search field keeps the keyboard, so nothing else says which clip was chosen.
     sayWhenSettled { [weak self] in
       guard let self else { return nil }
-      return activePanel == .images ? imageGrid?.spokenSelection : textList?.spokenSelection
+      return activePanel == .images ? imageGrid?.spokenSelection : await textList?.spokenSelection()
     }
   }
 
-  private func sayWhenSettled(_ text: @escaping @MainActor () -> String?) {
-    Spoken.settle(from: rightPanel) { [weak self] in self?.panelMode == .keyboard ? text() : nil }
+  private func sayWhenSettled(_ text: @escaping @MainActor () async -> String?) {
+    Spoken.settle(from: rightPanel) { [weak self] in
+      guard self?.panelMode == .keyboard, let text = await text() else { return nil }
+      return self?.panelMode == .keyboard ? text : nil // the panels can close meanwhile
+    }
   }
 
   private var selectedItemID: ItemID? {

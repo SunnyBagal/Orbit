@@ -16,11 +16,11 @@ enum Spoken {
   }
 
   /// For what a held key changes many times a second: says only where it came to rest. `text` is read then.
-  static func settle(from element: Any? = nil, _ text: @escaping @MainActor () -> String?) {
+  static func settle(from element: Any? = nil, _ text: @escaping @MainActor () async -> String?) {
     waiting?.cancel()
     waiting = Task {
       try? await Task.sleep(for: .milliseconds(200))
-      guard !Task.isCancelled, let text = text() else { return }
+      guard !Task.isCancelled, let text = await text(), !Task.isCancelled else { return }
       say(text, from: element)
     }
   }
