@@ -5,7 +5,7 @@ import ClipCore
 /// stands for stay in this process, so nothing about them is readable by another app.
 @MainActor
 enum ClipDrag {
-  static let type = NSPasteboard.PasteboardType("com.sunnybagal.orbit.clip-drag")
+  nonisolated static let type = NSPasteboard.PasteboardType("com.sunnybagal.orbit.clip-drag")
   private static var current: (token: String, ids: [String])?
   /// The clips come from the queue itself, so dropping them there only moves them.
   private(set) static var fromQueue = false
@@ -19,9 +19,13 @@ enum ClipDrag {
   }
   static func clips(in pasteboard: NSPasteboard) -> [String] {
     guard let current, pasteboard.string(forType: type) == current.token else { return [] }
-    return current.ids
+    return out?.isHidden == true ? [] : current.ids
   }
   static func end() { current = nil }
+  /// Clips that were deleted for good during the drag can't be dropped any more.
+  static func forget(_ clips: Set<String>) {
+    current?.ids.removeAll(where: clips.contains)
+  }
   /// Clips that became another one during the drag are dropped as that one.
   static func join(_ clips: [String: String]) {
     current.map { current = ($0.token, WorkspaceRecord.joined($0.ids, clips)) }
