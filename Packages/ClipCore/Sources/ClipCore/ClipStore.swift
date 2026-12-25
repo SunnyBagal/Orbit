@@ -47,6 +47,7 @@ public final class ClipStore: @unchecked Sendable {
   private var inFlightThumbnail: String?
   private var failedThumbnails: Set<String> = []
   private var singleDeleteHandler: (@Sendable () -> Void)?
+  private var limitsTightenedHandler: (@Sendable () -> Void)?
   private var captureChangeOrder: ((@escaping @Sendable () -> Void) -> Void)?
   private var thumbnailWaiters: [String: [ThumbnailWaiter]] = [:]
   private var cachedLibraryAggregates: LibraryAggregatesCache?
@@ -190,7 +191,7 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Apply a partial settings edit without replacing capture state changed by another caller.
   public func update(settings edit: (inout Settings) -> Void) throws {
-    try lock.withLock {
+    let tightened: (@Sendable () -> Void)? = try lock.withLock {
       var updated = _settings
       edit(&updated)
       if updated.excludeFromBackup != _settings.excludeFromBackup {
@@ -199,8 +200,18 @@ public final class ClipStore: @unchecked Sendable {
       if updated.regexRules != _settings.regexRules {
         regexFilter.update(rules: updated.regexRules)
       }
+      let isTighter = updated.historyLimit < _settings.historyLimit
+        || updated.diskBudgetBytes < _settings.diskBudgetBytes
+        || (updated.ageLimit ?? .infinity) < (_settings.ageLimit ?? .infinity)
       _settings = updated
+      return isTighter ? limitsTightenedHandler : nil
     }
+    tightened?()
+  }
+
+  /// Told when a setting lowers a limit. Set by the running capture, which applies the limits.
+  func setLimitsTightenedHandler(_ handler: @escaping @Sendable () -> Void) {
+    lock.withLock { limitsTightenedHandler = handler }
   }
 
   /// Runs a change of what may be saved behind the copies made before it. Set by the running capture.

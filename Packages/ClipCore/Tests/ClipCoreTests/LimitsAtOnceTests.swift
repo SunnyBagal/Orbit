@@ -4,8 +4,8 @@ import GRDB
 import Testing
 @testable import ClipCore
 
-/// The limits are applied in steps that let a copy through.
-@Suite("Limits applied in steps")
+/// A lowered limit is applied without waiting for the next copy, in steps that let a copy through.
+@Suite("Limits applied at once")
 struct LimitsAtOnceTests {
   private static let start = 1_800_000_000.0
   private static let now = Date(timeIntervalSince1970: start + 100_000)
@@ -31,6 +31,9 @@ struct LimitsAtOnceTests {
   private func titles(_ store: ClipStore) throws -> Set<String> {
     try store.db.read { try String.fetchSet($0, sql: "SELECT title FROM item") }
   }
+  private func waitUntil(_ condition: () throws -> Bool) async throws {
+    for _ in 0..<1_500 where try !condition() { try await Task.sleep(for: .milliseconds(20)) }
+  }
   private final class Seen: @unchecked Sendable {
     private let lock = NSLock()
     private var values: [String] = []
@@ -38,6 +41,41 @@ struct LimitsAtOnceTests {
     var all: [String] { lock.withLock { values } }
   }
   private static func deliver(_ work: @escaping @Sendable () -> Void) { DispatchQueue.global().async(execute: work) }
+
+  @Test("A lower limit, and a shorter Expire, remove the oldest unpinned clips without a copy")
+  func loweredLimitsApply() async throws {
+    let store = try store(10)
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let oldest = try #require(try store.allItems(.text).last)
+    try store.pin(oldest.id)
+    let coordinator = CaptureRetentionCoordinator(store: store, now: { Self.now }, settleDelay: 0.05, deliver: Self.deliver)
+    coordinator.scheduleLaunchRetention()
+    await coordinator.drain()
+    #expect(try titles(store).count == 10)
+
+    try store.update { $0.historyLimit = 6 }
+    try await waitUntil { try titles(store).count == 7 }
+    #expect(try titles(store) == Set([0, 4, 5, 6, 7, 8, 9].map { "synthetic clip \($0)" }))
+
+    try store.update { $0.ageLimit = 100_000 - 7.5 }
+    try await waitUntil { try titles(store).count == 3 }
+    #expect(try titles(store) == Set([0, 8, 9].map { "synthetic clip \($0)" }))
+  }
+
+  @Test("A number that is corrected at once costs no clips")
+  func correctedLimit() async throws {
+    let store = try store(10)
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let coordinator = CaptureRetentionCoordinator(store: store, now: { Self.now }, settleDelay: 1, deliver: Self.deliver)
+    coordinator.scheduleLaunchRetention()
+    await coordinator.drain()
+    try store.update { $0.historyLimit = 1 }
+    try await Task.sleep(for: .milliseconds(200))
+    try store.update { $0.historyLimit = 50 }
+    try await Task.sleep(for: .milliseconds(1_300))
+    await coordinator.drain()
+    #expect(try titles(store).count == 10)
+  }
 
   @Test("A copy made during a big cut is saved between two steps, and shown before it can go")
   func copyDuringCut() async throws {

@@ -16,7 +16,8 @@ import Foundation
 /// - coalesces rapid back-to-back retention triggers while always re-running if a new capture
 ///   lands during an in-flight eviction;
 /// - runs a pass in short steps with the queue free between them, so a copy never waits for a big
-///   cut. While a capture is in flight the pass stands still, and it checks every limit again after it.
+///   cut. While a capture is in flight the pass stands still, and it checks every limit again after it;
+/// - applies a limit that was lowered in Settings once it has stood for `settleDelay`.
 ///
 /// Privacy: never logs clipboard text, titles, or bytes — only counts and error types.
 public final class CaptureRetentionCoordinator: @unchecked Sendable {
@@ -40,11 +41,14 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
   private let ingestAction: @Sendable (any PasteboardSnapshot, PolledCapture) throws -> IngestOutcome?
   /// One step of a pass; `true` when more remains.
   private let evictStep: @Sendable (inout ClipStore.LimitsPass, Date) throws -> Bool
+  private let settleDelay: TimeInterval
+  private weak var store: ClipStore?
 
   private let lock = NSLock()
   private var activeCaptures = 0
   private var pendingRetentionDate: Date?
   private var retentionScheduled = false
+  private var limitChanges = 0
   /// Something was saved, or a limit changed, since the last step.
   private var newWork = false
   /// The pass that is under way. Only touched on `workQueue`.
@@ -73,6 +77,7 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
     store: ClipStore,
     gate: PasteGate = PasteGate(),
     now: @escaping @Sendable () -> Date = { Date() },
+    settleDelay: TimeInterval = 1.5,
     workQueue: DispatchQueue = DispatchQueue(label: "com.sunnybagal.orbit.capture", qos: .utility),
     deliver: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void = { DispatchQueue.main.async(execute: $0) },
     ingest: (@Sendable (any PasteboardSnapshot, PolledCapture) throws -> IngestOutcome?)? = nil,
@@ -80,6 +85,8 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
   ) {
     self.gate = gate
     self.now = now
+    self.settleDelay = settleDelay
+    self.store = store
     self.workQueue = workQueue
     self.deliver = deliver
     self.ingestAction = ingest ?? { snapshot, polled in try store.ingest(snapshot, polled: polled) }
@@ -91,8 +98,19 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
   }
 
   /// Schedules background retention at live capture startup, even if the pasteboard never changes.
+  /// From here on a limit lowered in Settings is applied too, without waiting for the next copy.
   public func scheduleLaunchRetention() {
+    store?.setLimitsTightenedHandler { [weak self] in self?.limitsTightened() }
     scheduleRetention(at: now())
+  }
+
+  /// Waits until the limits have stood for a moment: a number typed wrong can still be corrected.
+  private func limitsTightened() {
+    let change = lock.withLock { limitChanges += 1; return limitChanges }
+    workQueue.asyncAfter(deadline: .now() + settleDelay) { [weak self] in
+      guard let self, self.lock.withLock({ self.limitChanges == change }) else { return }
+      self.scheduleRetention(at: self.now())
+    }
   }
 
   /// Runs a polled capture off the main thread, publishes the capture and finishes `PasteGate`
