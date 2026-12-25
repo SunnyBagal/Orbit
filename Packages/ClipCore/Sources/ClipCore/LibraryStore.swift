@@ -716,7 +716,7 @@ extension ClipStore {
     return nil
   }
 
-  private static func fileExtension(forImageType type: String) -> String {
+  static func fileExtension(forImageType type: String) -> String {
     switch type {
     case PasteboardTypes.png: "png"
     case PasteboardTypes.jpeg: "jpg"

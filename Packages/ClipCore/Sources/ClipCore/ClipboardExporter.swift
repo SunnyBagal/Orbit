@@ -153,6 +153,17 @@ public enum ClipboardExporter {
     return destinationURL
   }
 
+  /// The name of a dragged picture's file: "Orbit", date and time, and nothing of the clip.
+  public static func dragFileName(for type: String, copied: Date) -> String {
+    "Orbit \(filenameTimestamp(for: copied)).\(ClipStore.fileExtension(forImageType: type))"
+  }
+
+  /// Writes a dragged picture where the app it was dropped on wants it, `0600`. There is no temporary file
+  /// beside it, which a kill would leave behind, and a file that is already there stays as it is.
+  public static func writeDropped(_ image: ExportableImage, to url: URL) throws {
+    try createFile(image.data, at: url, permissions: 0o600)
+  }
+
   /// Writes a `0600` owner-only image into `directory` with a collision-free timestamped filename.
   @discardableResult
   public static func exportImage(
