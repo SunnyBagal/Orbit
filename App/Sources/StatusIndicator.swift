@@ -44,6 +44,11 @@ final class StatusIndicator: NSObject {
   var stopQueue: (() -> Void)?
   private let queueItem = NSMenuItem(title: "", action: #selector(stopPasting), keyEquivalent: "")
 
+  /// Saved settings couldn't be read. The menu says so, and the line opens the limits.
+  var limitsOnHold = false { didSet { limitsItem.isHidden = !limitsOnHold } }
+  var showLimits: (() -> Void)?
+  private let limitsItem = NSMenuItem(title: "Saved settings couldn’t be read. No limit deletes clips.", action: #selector(openLimits), keyEquivalent: "")
+
   private(set) var image: NSImage?
   private(set) var toolTip = "Orbit"
   private weak var statusItem: NSStatusItem?
@@ -59,13 +64,15 @@ final class StatusIndicator: NSObject {
     problemLine.isEnabled = false
     tryAgainItem.target = self
     queueItem.target = self
+    limitsItem.target = self
+    limitsItem.isHidden = true
     NotificationCenter.default.addObserver(self, selector: #selector(update), name: LogoColour.didChange, object: nil)
     update()
   }
 
   /// Puts the problem lines first in `menu`. They stay hidden until there is a problem.
   func insertMenuItems(into menu: NSMenu) {
-    for (index, item) in [problemLine, tryAgainItem, separator, queueItem].enumerated() { menu.insertItem(item, at: index) }
+    for (index, item) in [problemLine, tryAgainItem, separator, limitsItem, queueItem].enumerated() { menu.insertItem(item, at: index) }
   }
 
   @objc private func update() {
@@ -101,6 +108,7 @@ final class StatusIndicator: NSObject {
 
   @objc private func tryAgain() { onTryAgain() }
   @objc private func stopPasting() { stopQueue?() }
+  @objc private func openLimits() { showLimits?() }
 }
 
 /// Explains why history isn't open, when the user asks for it.
