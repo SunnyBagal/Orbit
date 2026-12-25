@@ -65,3 +65,18 @@ final class DiskReserve: Sendable {
     return StorageFailure.diskFull
   }
 }
+
+extension ClipStore {
+  /// A write that removes clips. If the disk is full it is done again with the reserve's room.
+  func removing<T>(_ write: (GRDB.Database) throws -> T) throws -> T {
+    do { return try db.write(write) } catch where StorageFailure(error) == .diskFull {}
+    let given = reserve.giveUp()
+    defer {
+      // The log is emptied first: it can take as much room as the reserve.
+      checkpointAfterRemoval()
+      reserve.refill(given)
+    }
+    checkpointAfterRemoval()
+    return try db.write(write)
+  }
+}

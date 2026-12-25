@@ -1402,7 +1402,7 @@ public final class ClipStore: @unchecked Sendable {
       pendingDeleteTokens[token].map { Array($0) }
     }
     guard let ids, !ids.isEmpty else { return }
-    try db.write { db in
+    try removing { db in
       // Re-check inside serialized writer in case undo or commit raced before db.write acquired.
       guard var active = lock.withLock({ pendingDeleteTokens[token].map { Array($0) } }), !active.isEmpty else { return }
       if asked {
@@ -1774,7 +1774,7 @@ public final class ClipStore: @unchecked Sendable {
   /// and the clip is taken as `asForPerson` says.
   public func delete(_ id: ItemID, asked: Int? = nil, onCommit: @Sendable () -> Void = {}) throws {
     if asked != nil { return try delete([id], asked: asked, onCommit: onCommit) }
-    let (removed, deleted, ended) = try db.write { db in
+    let (removed, deleted, ended) = try removing { db in
       var hashes = try Self.blobHashes(db, itemID: id.rawValue)
       try db.execute(sql: "DELETE FROM item WHERE id = ?", arguments: [id.rawValue])
       var deleted = db.changesCount > 0
@@ -1947,7 +1947,7 @@ public final class ClipStore: @unchecked Sendable {
   public func stepPendingDeleteLastHour(batchSize: Int = ClipStore.defaultClearDeleteBatchSize) throws -> Bool {
     guard try hasPendingDeleteLastHour() else { return false }
     let batchLimit = min(max(1, batchSize), 500)
-    let (didWork, morePending): (Bool, Bool) = try db.write { db in
+    let (didWork, morePending): (Bool, Bool) = try removing { db in
       guard try Self.isDeleteLastHourPending(db) else { return (false, false) }
       let tableExists = try Int.fetchOne(
         db,
@@ -2014,7 +2014,7 @@ public final class ClipStore: @unchecked Sendable {
       lock.withLock { rebuildStartedAt = nil }
       return .idle
     }
-    let outcome: SearchRebuildStepResult = try db.write { db in
+    let outcome: SearchRebuildStepResult = try removing { db in
       guard try SearchIndex.isRebuildPending(db) else { return .idle }
       let moreWork = try SearchIndex.mergeStep(db, pages: pages)
       if moreWork { return .moreWork }
@@ -2071,7 +2071,7 @@ public final class ClipStore: @unchecked Sendable {
   /// The queue serializes one connection, so contention comes from a separate connection.
   /// Keep an unsuccessful checkpoint pending for the next write after the committed result.
   @discardableResult
-  private func checkpointAfterRemoval(required: Bool = true) -> Bool {
+  func checkpointAfterRemoval(required: Bool = true) -> Bool {
     let pending = lock.withLock {
       if required { erasureCheckpointPending = true }
       return erasureCheckpointPending
@@ -2178,7 +2178,7 @@ public final class ClipStore: @unchecked Sendable {
           // (3) any remaining IDs are persisted atomically with batch 1 so a crash mid-delete
           //     resumes cleanly on next launch or in the quit drain.
           let last = state.staged
-          let (count, remaining, ended): (Int, [String], Set<Int>) = try db.write { db in
+          let (count, remaining, ended): (Int, [String], Set<Int>) = try removing { db in
             var ended: Set<Int> = []
             var ids = try String.fetchAll(
               db,
@@ -2292,7 +2292,7 @@ public final class ClipStore: @unchecked Sendable {
   private func deleteItemBatch(ids: [String], hourEnding end: TimeInterval, stagedUpTo last: Int?) throws -> Int {
     guard !ids.isEmpty || last != nil else { return 0 }
     var ended: Set<Int> = []
-    let count = try db.write { db in
+    let count = try removing { db in
       var total = try Self.deleteItemBatch(db: db, ids: ids, hourEnding: end)
       try Self.consumePendingDeleteIds(db, ids: ids)
       if let last {
