@@ -105,6 +105,25 @@ struct LimitsAtOnceTests {
     #expect(seen.all == ["vacuum"])
   }
 
+  @Test("A lower disk budget removes no more than it must, in a few steps")
+  func lowerDiskBudget() throws {
+    let store = try store(3_000)
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    _ = try store.enforceLimits(now: Self.now)
+    let seen = Seen()
+    store.db.writeWithoutTransaction { db in
+      _ = try? db.checkpoint(.truncate)
+      db.trace { if case .statement(let s) = $0, s.sql.contains("incremental_vacuum") { seen.add("clean-up") } }
+    }
+    let budget = try store.libraryStorageBytes() * 2 / 3
+    try store.update { $0.diskBudgetBytes = budget }
+    let removed = try store.enforceLimits(now: Self.now).count
+    let left = try store.libraryStorageBytes()
+    #expect(left <= budget && left > budget * 9 / 10, "\(left) of \(budget)")
+    #expect(try titles(store) == Set((removed..<3_000).map { "synthetic clip \($0)" }))
+    #expect(removed > 500 && seen.all.count < removed / 10, "\(seen.all.count) clean-ups for \(removed) clips")
+  }
+
   @Test("A database that can't return pages doesn't keep a pass going")
   func noVacuum() throws {
     let store = try store(1_500, limit: 10)
