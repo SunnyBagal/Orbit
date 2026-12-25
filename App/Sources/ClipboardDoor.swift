@@ -85,6 +85,7 @@ enum ClipboardDoor {
     let own = board.clearContents()
     guard fill(board), board.changeCount == own else { return nil }
     let capture = watches[board.name]?.capture
+    capture?.noteWrite(own)
     if isNew { capture?.wroteNew(own) } else { capture?.wrote(own) }
     return own
   }
