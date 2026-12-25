@@ -1,21 +1,22 @@
 import ClipCore
 import ClipCoreTestSupport
-import CryptoKit
 import Darwin
 import Foundation
 import Testing
 
 /// A save writes to a hidden file first. If Orbit is killed in between, that file stays in the person's
-/// own folder. The next save into the same folder removes it, and nothing else. All content is made up.
-/// The names are written out here as they are on disk, so a change of them shows.
+/// own folder. Orbit notes where it is, and its next start removes that file and nothing else. All
+/// content is made up. Notes and names are written out here as they are on disk, so a change shows.
 @Suite("Files of an export that was killed", .serialized)
 struct UnfinishedExportTests {
-  /// This Mac, as the names carry it: a folder can be shared with another one, whose processes nobody here knows.
-  private static let mac: String = {
-    var id = [UInt8](repeating: 0, count: 16), wait = timespec(tv_sec: 5, tv_nsec: 0)
-    _ = gethostuuid(&id, &wait)
-    return SHA256.hash(data: Data(id)).prefix(4).map { String(format: "%02x", $0) }.joined()
+  /// One folder of notes for the whole suite. Other suites export at the same time and note there too,
+  /// so every check looks only at its own.
+  private static let notes: URL = {
+    let own = FileManager.default.temporaryDirectory.appendingPathComponent("orbit-notes-\(UUID().uuidString)", isDirectory: true)
+    UnfinishedExport.keepNotes(in: own)
+    return own.appendingPathComponent("unfinished-exports", isDirectory: true)
   }()
+  private let longAgo = 1_700_000_000_000_000
 
   private func start(of pid: pid_t) throws -> Int {
     var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid], info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride
@@ -37,17 +38,24 @@ struct UnfinishedExportTests {
     return run.processIdentifier
   }
 
-  private func names(_ pid: pid_t, _ start: Int, mac: String = Self.mac) -> [String] {
-    let owner = "\(mac)-\(pid)-\(start)-\(UUID().uuidString)"
-    return [".orbit-export-\(owner).tmp", ".\(owner).orbit-partial"]
+  private func exists(_ url: URL) -> Bool {
+    var info = stat()
+    return lstat(url.path, &info) == 0
   }
 
-  private func leave(_ names: [String], in folder: URL) throws {
-    for name in names { try Data("synthetic leftover".utf8).write(to: folder.appendingPathComponent(name)) }
-  }
-
-  private func left(in folder: URL) throws -> Set<String> {
-    Set(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { !$0.hasSuffix(".txt") && !$0.hasSuffix(".png") })
+  /// A note as a process leaves it when it is killed, and the file it names.
+  private func leave(
+    _ pid: pid_t, _ start: Int, in folder: URL, partial: Bool = false, name: String? = nil, volume: String? = nil, file: Bool = true
+  ) throws -> (file: URL, note: URL) {
+    let id = UUID().uuidString
+    let url = folder.appendingPathComponent(name ?? (partial ? ".\(id).orbit-partial" : ".orbit-export-\(id).tmp"))
+    let note = Self.notes.appendingPathComponent("\(pid)-\(start)-\(id)")
+    try FileManager.default.createDirectory(at: Self.notes, withIntermediateDirectories: true)
+    var saved = ["path": url.path]
+    saved["volume"] = volume
+    try JSONEncoder().encode(saved).write(to: note)
+    if file { try Data("synthetic leftover".utf8).write(to: url) }
+    return (url, note)
   }
 
   private func withFolder(_ body: (URL) throws -> Void) throws {
@@ -57,88 +65,91 @@ struct UnfinishedExportTests {
     try body(folder)
   }
 
-  @Test("both kinds of save remove what an ended process left in that folder")
+  @Test("the noted files of ended processes go, and so do their notes")
   func removesLeftovers() throws {
-    for picked in [true, false] {
-      try withFolder { folder in
-        try leave(names(try endedProcess(), 1_700_000_000_000_000), in: folder)
-        if picked {
-          try ClipboardExporter.exportSecureText("synthetic", to: folder.appendingPathComponent("Saved.txt"))
-        } else {
-          let image = ExportableImage(type: "public.png", fileExtension: "png", data: Data([1, 2, 3]))
-          try ClipboardExporter.exportImage(image, into: folder)
-        }
-        #expect(try left(in: folder).isEmpty)
-      }
-    }
-  }
-
-  @Test("a number that is used again doesn't keep the file of the process that had it before")
-  func reusedNumber() throws {
     try withFolder { folder in
-      let running = try process("/bin/sleep", ["60"])
+      let ended = try endedProcess(), running = try process("/bin/sleep", ["60"])
       defer { running.terminate() }
-      try leave(names(running.processIdentifier, 1_700_000_000_000_000) + names(getpid(), 1_700_000_000_000_000), in: folder)
-      try ClipboardExporter.exportSecureText("synthetic", to: folder.appendingPathComponent("Saved.txt"))
-      #expect(try left(in: folder).isEmpty)
+      let left = [
+        try leave(ended, longAgo, in: folder), try leave(ended, longAgo, in: folder, partial: true),
+        // A number that is used again, also by this process.
+        try leave(running.processIdentifier, longAgo, in: folder), try leave(getpid(), longAgo, in: folder),
+        // The file is gone already, or its folder is.
+        try leave(ended, longAgo, in: folder, file: false),
+        try leave(ended, longAgo, in: folder.appendingPathComponent("gone"), file: false),
+      ]
+      UnfinishedExport.removeLeftovers()
+      for one in left { #expect(!exists(one.file) && !exists(one.note)) }
     }
   }
 
-  @Test("files of running processes, of another Mac, with any other name, and other folders stay")
+  @Test("files of running processes, of a disk that isn't there, and all that Orbit didn't make stay")
   func keepsTheRest() throws {
     try withFolder { folder in
-      let running = try process("/bin/sleep", ["60"]), ended = try endedProcess()
+      let ended = try endedProcess(), running = try process("/bin/sleep", ["60"])
       defer { running.terminate() }
-      var kept = names(running.processIdentifier, try start(of: running.processIdentifier))
-      kept += names(getpid(), try start(of: getpid()))
-      kept += names(ended, 1_700_000_000_000_000, mac: "00000000")
-      kept += names(ended, 0)
-      // As earlier versions named them: whose they are can't be told.
-      kept += [".orbit-export-\(UUID().uuidString).tmp", ".\(UUID().uuidString).orbit-partial"]
-      for name in names(ended, 1_700_000_000_000_000) {
-        kept += [name + "x", "x" + name, String(name.dropFirst()), name.replacingOccurrences(of: "-\(ended)-", with: "-0\(ended)-"),
-                 name.replacingOccurrences(of: "-\(ended)-", with: "-\(ended)-1-")]
+      let waiting = [
+        try leave(running.processIdentifier, try start(of: running.processIdentifier), in: folder),
+        try leave(getpid(), try start(of: getpid()), in: folder),
+        try leave(ended, longAgo, in: folder, volume: "/Volumes/orbit-test-not-there"),
+      ]
+      // Another name than Orbit gives, or another save's: the note goes, the file stays.
+      let others = try ["Letter.txt", ".orbit-export-\(UUID().uuidString).tmp", ".orbit-export-.tmp"].map {
+        try leave(ended, longAgo, in: folder, name: $0)
       }
-      try leave(kept, in: folder)
+      // Never noted.
+      let unnoted = folder.appendingPathComponent(".orbit-export-\(UUID().uuidString).tmp")
+      try Data("synthetic".utf8).write(to: unnoted)
+      // The right name, but a folder or a link.
+      let directory = try leave(ended, longAgo, in: folder, file: false), link = try leave(ended, longAgo, in: folder, file: false)
+      try FileManager.default.createDirectory(at: directory.file, withIntermediateDirectories: false)
+      try FileManager.default.createSymbolicLink(at: link.file, withDestinationURL: unnoted)
 
-      // The exact name, but not a file that Orbit wrote.
-      let odd = names(ended, 1_700_000_000_000_000)
-      try FileManager.default.createDirectory(at: folder.appendingPathComponent(odd[0]), withIntermediateDirectories: false)
-      try FileManager.default.createSymbolicLink(at: folder.appendingPathComponent(odd[1]), withDestinationURL: folder)
-
-      // Below, and beside.
-      let below = folder.appendingPathComponent("below", isDirectory: true)
-      try FileManager.default.createDirectory(at: below, withIntermediateDirectories: false)
-      let elsewhere = names(ended, 1_700_000_000_000_000)
-      try leave(elsewhere, in: below)
-
-      try ClipboardExporter.exportSecureText("synthetic", to: folder.appendingPathComponent("Saved.txt"))
-      #expect(try left(in: folder) == Set(kept + odd + ["below"]))
-      #expect(try left(in: below) == Set(elsewhere))
+      UnfinishedExport.removeLeftovers()
+      for one in waiting { #expect(exists(one.file) && exists(one.note)) }
+      for one in others + [directory, link] { #expect(exists(one.file) && !exists(one.note)) }
+      #expect(exists(unnoted))
     }
   }
 
-  @Test("while a save runs, its file carries this process and its start")
-  func nameOfARunningSave() throws {
+  /// The notes that name a file in this folder.
+  private func paths(in folder: URL) -> [String] {
+    ((try? FileManager.default.contentsOfDirectory(at: Self.notes, includingPropertiesForKeys: nil)) ?? []).compactMap {
+      guard let data = try? Data(contentsOf: $0), let saved = try? JSONDecoder().decode([String: String].self, from: data) else { return nil }
+      return saved["path"].flatMap { $0.hasPrefix(folder.path + "/") ? $0 : nil }
+    }
+  }
+
+  @Test("the note is there before the file, two saves have one each, and both go at the end")
+  func notesWhileSaving() throws {
     try withFolder { folder in
-      let done = DispatchSemaphore(value: 0)
-      nonisolated(unsafe) var stopped = false
-      let lock = NSLock()
-      DispatchQueue.global().async {
-        while !lock.withLock({ stopped }) {
-          let image = ExportableImage(type: "public.png", fileExtension: "png", data: Data(count: 32_000_000))
-          _ = try? ClipboardExporter.exportImage(image, to: folder.appendingPathComponent("Saved.png"))
-        }
-        done.signal()
-      }
-      var seen: String?
-      let end = Date() + 20
-      while seen == nil, Date() < end { seen = try left(in: folder).first { $0.hasPrefix(".orbit-export-") } }
-      lock.withLock { stopped = true }
-      done.wait()
-      let name = try #require(seen)
-      #expect(name.hasPrefix(".orbit-export-\(Self.mac)-\(getpid())-\(try start(of: getpid()))-"))
-      #expect(try left(in: folder).isEmpty)
+      _ = Self.notes
+      let one = UnfinishedExport(.export, in: folder), two = UnfinishedExport(.partial, in: folder)
+      #expect(!exists(one.file) && !exists(two.file))
+      #expect(Set(paths(in: folder)) == [one.file.path, two.file.path])
+      try Data("synthetic".utf8).write(to: one.file)
+      one.end()
+      #expect(paths(in: folder).count == 2) // still there, so the next start has to know it
+      try FileManager.default.removeItem(at: one.file)
+      one.end()
+      #expect(paths(in: folder) == [two.file.path])
+      two.end()
+      #expect(paths(in: folder).isEmpty)
+    }
+  }
+
+  @Test("saves that work and saves that fail leave neither a note nor a hidden file")
+  func nothingLeftAfterSaves() throws {
+    try withFolder { folder in
+      _ = Self.notes
+      let image = ExportableImage(type: "public.png", fileExtension: "png", data: Data([1, 2, 3]))
+      try ClipboardExporter.exportSecureText("synthetic", to: folder.appendingPathComponent("Saved.txt"))
+      try ClipboardExporter.exportImage(image, into: folder)
+      let taken = folder.appendingPathComponent("taken", isDirectory: true)
+      try FileManager.default.createDirectory(at: taken.appendingPathComponent("full"), withIntermediateDirectories: true)
+      #expect(throws: (any Error).self) { try ClipboardExporter.exportImage(image, to: taken) }
+      #expect(paths(in: folder).isEmpty)
+      #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasPrefix(".") }.isEmpty)
     }
   }
 }
