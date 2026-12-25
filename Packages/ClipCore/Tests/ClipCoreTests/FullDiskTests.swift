@@ -10,7 +10,7 @@ import Testing
 struct FullDiskTests {
   private struct DiskFailure: Error { let status: Int32 }
 
-  private func hdiutil(_ arguments: String...) throws {
+  private static func hdiutil(_ arguments: String...) throws {
     let run = Process()
     run.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
     run.arguments = arguments
@@ -21,15 +21,39 @@ struct FullDiskTests {
     guard run.terminationStatus == 0 else { throw DiskFailure(status: run.terminationStatus) }
   }
 
+  /// A disk image of 150 MB, there for as long as this object is.
+  final class SmallDisk {
+    let url: URL
+    private let folder: URL
+    init() throws {
+      folder = try makeTemporaryStoreDirectory()
+      url = folder.appendingPathComponent("disk", isDirectory: true)
+      let image = folder.appendingPathComponent("disk.dmg")
+      try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+      try hdiutil("create", "-size", "150m", "-fs", "APFS", "-volname", "ORBITFULL", image.path)
+      try hdiutil("attach", "-nobrowse", "-noautoopen", "-mountpoint", url.path, image.path)
+    }
+    deinit {
+      try? hdiutil("detach", "-force", url.path)
+      try? FileManager.default.removeItem(at: folder)
+    }
+  }
+
   func withSmallDisk(_ body: (URL) throws -> Void) throws {
-    let folder = try makeTemporaryStoreDirectory()
-    defer { try? FileManager.default.removeItem(at: folder) }
-    let image = folder.appendingPathComponent("disk.dmg"), disk = folder.appendingPathComponent("disk", isDirectory: true)
-    try FileManager.default.createDirectory(at: disk, withIntermediateDirectories: true)
-    try hdiutil("create", "-size", "150m", "-fs", "APFS", "-volname", "ORBITFULL", image.path)
-    try hdiutil("attach", "-nobrowse", "-noautoopen", "-mountpoint", disk.path, image.path)
-    defer { try? hdiutil("detach", "-force", disk.path) }
-    try body(disk)
+    let disk = try SmallDisk()
+    try withExtendedLifetime(disk) { try body(disk.url) }
+  }
+
+  /// Letters without a pattern: words that repeat make a search index too small for these tests.
+  private func madeUp(_ length: Int, seed: Int) -> String {
+    let letters = Array("abcdefghijklmnopqrstuvwxyz234567".utf8)
+    var state = UInt64(seed), text: [UInt8] = []
+    text.reserveCapacity(length)
+    for _ in 0..<length {
+      state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+      text.append(letters[Int(state >> 59)])
+    }
+    return String(decoding: text, as: UTF8.self)
   }
 
   /// Writes a file until nothing more fits.
@@ -50,7 +74,7 @@ struct FullDiskTests {
     // In one write: saved copy by copy this takes minutes.
     try store.db.write { db in
       for (n, id) in ids.enumerated() {
-        let text = "clip \(n) " + Synthetic.text(length: 3_500, seed: UInt64(n)), at = clock.tick().1.timeIntervalSince1970
+        let text = "clip \(n) " + madeUp(5_000, seed: n), at = clock.tick().1.timeIntervalSince1970
         try db.execute(sql: """
           INSERT INTO item (id, panel, title, firstCopiedAt, lastCopiedAt, contentHash) VALUES (?, 'text', ?, ?, ?, ?)
           """, arguments: [id.rawValue, String(text.prefix(100)), at, at, "hash \(n)"])
@@ -74,12 +98,12 @@ struct FullDiskTests {
       let directory = disk.appendingPathComponent("Orbit", isDirectory: true), clock = Clock()
       let (store, ids) = try largeStore(directory, clock)
       let marker = "synthetic marker \(UUID())"
-      let large = try #require(try store.copyText(marker + Synthetic.text(length: 200_000, seed: 9), clock: clock).itemID)
+      let large = try #require(try store.copyText(marker + String(repeating: " large", count: 35_000), clock: clock).itemID)
       let inline = try #require(try store.copyText(marker + " small", clock: clock).itemID)
       try store.pin(ids[9])
 
       try fill(disk)
-      #expect(throws: (any Error).self) { try store.copyText(Synthetic.text(length: 4_000_000, seed: 77), clock: clock) }
+      #expect(throws: (any Error).self) { try store.copyText(String(repeating: "a", count: 4_000_000), clock: clock) }
       #expect(throws: Never.self, "a clip with a file") { try store.delete(large) }
       try fill(disk)
       #expect(throws: Never.self, "a small clip") { try store.delete(inline) }
@@ -135,7 +159,7 @@ struct FullDiskTests {
       let directory = disk.appendingPathComponent("Orbit", isDirectory: true), clock = Clock()
       let store = try ClipStore(directory: directory)
       let ids = try (0..<200).map { n in
-        try #require(try store.copyText("file \(n) " + Synthetic.text(length: 9_000, seed: UInt64(n)), clock: clock).itemID)
+        try #require(try store.copyText("file \(n) " + madeUp(9_000, seed: n), clock: clock).itemID)
       }
       try fill(disk)
       #expect(throws: Never.self) { try store.delete(Array(ids.dropLast())) }
