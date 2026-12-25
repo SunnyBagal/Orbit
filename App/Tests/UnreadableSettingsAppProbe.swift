@@ -15,7 +15,7 @@ enum UnreadableSettingsAppProbe {
   static var failed = 0
   static let key = "OrbitSettings", keptKey = "OrbitSettingsUnreadable"
   static let passwords = "com.apple.Passwords", button = "Use These Limits"
-  static let menuLine = "Saved settings couldn’t be read. No limit deletes clips."
+  static let menuLine = "Saved settings couldn’t be read. Check your limits and app list."
 
   static func check(_ ok: Bool, _ what: String, _ detail: String = "") {
     print((ok ? "ok    " : "FAULT ") + what + (detail.isEmpty ? "" : " (\(detail))"))
