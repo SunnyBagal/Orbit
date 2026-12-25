@@ -118,13 +118,186 @@ enum FaultSearchTwoAppProbe {
     check(try later.page(.text, limit: 10).items.contains { $0.id == clip }, "\(name): the clip is there after a restart")
   }
 
+  // MARK: C. A drop on a shelf while the screens change
+
+  static func shelfDrop(cancels: Bool) async throws {
+    let store = try ClipStore(directory: makeTemporaryStoreDirectory("fault2-drop")), shelf = hub.data.shelves[0]
+    let drops = DropToNotchController(
+      store: store, dragChangeCount: { 0 }, dragAdvertisedTypes: { [] }, screenForPoint: { _ in nil }, isMouseButtonDown: { false },
+      frontmostAppBundleID: { nil }, ingest: { ingestor, snapshot, context in
+        Thread.sleep(forTimeInterval: 0.3) // a large picture
+        return try ingestor.ingest(snapshot, context: context)
+      })
+    drops.onShelfDrop = { id, shelf in hub.update { $0.add(id.rawValue, to: shelf) } }
+    defer { drops.stop(); hub.update { $0.shelves[0].ids = [] } }
+    let taken = drops.handleShelfDrop(snapshot: RecordingSnapshot(changeCount: 1, [(PasteboardTypes.plainText, .text("synthetic drop"))]), target: shelf)
+    await pause(80)
+    if cancels { drops.cancel() } // as OrbitApp.applicationDidChangeScreenParameters does
+    await pause(700)
+    let saved = try store.page(.text, limit: 5).items.count, name = cancels ? "screens change while a drop on a shelf is saved" : "control: a drop on a shelf"
+    check(taken && saved == 1, "control: \(name): the drop is taken and the clip is in the history", "\(saved) clips")
+    check(hub.data.shelves[0].ids.count == 1, "\(name): the clip is on the shelf", "\(hub.data.shelves[0].ids.count) on the shelf")
+  }
+
+  // MARK: D. A lower history limit
+
+  static func lowerLimit() async throws {
+    let suite = "orbit-fault2-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+    let board = NSPasteboard.withUniqueName(), store = try ClipStore(directory: makeTemporaryStoreDirectory("fault2-limit"))
+    for n in 1...120 { _ = try add(store, "clip \(n)", n) }
+    let settings = AppSettings(defaults: defaults), hover = HoverInteraction(onLeave: {})
+    settings.connect(store: store, hover: hover)
+    let capture = CaptureService(store: store, captureCurrentOnStart: true, defaults: defaults, pasteboard: board)
+    capture.start()
+    defer { capture.stop(); board.releaseGlobally(); defaults.removePersistentDomain(forName: suite) }
+    func count() throws -> Int { try store.page(.text, limit: 200).items.count }
+    await capture.drain()
+    let before = try count()
+    settings.values.historyLimit = 100
+    await pause(3_000); await capture.drain()
+    let after = try count()
+    check(before == 120 && store.settings.historyLimit == 100, "control: 120 clips, and the store has the new limit of 100")
+    check(after == 100, "a lower history limit is applied without a new copy, 3 s later", "\(after) clips")
+    board.clearContents(); board.setString("synthetic next", forType: .string)
+    capture.captureNow(); await capture.drain(); await pause(50); await capture.drain()
+    check(try count() == 100, "control: the next copy applies it", "\(try count()) clips")
+  }
+
+  // MARK: E. Saving a clip of several files
+
+  static func saveFiles(refused: Bool) throws {
+    let root = try makeTemporaryStoreDirectory("fault2-files"), files = FileManager.default
+    let store = try ClipStore(directory: root.appendingPathComponent("store")), out = root.appendingPathComponent("out")
+    let urls = ["one.txt", "two.txt"].map { root.appendingPathComponent($0) }
+    for url in urls { try Data("synthetic".utf8).write(to: url) }
+    let items = urls.map { RecordingItem([(PasteboardTypes.fileURL, .bytes($0.dataRepresentation))]) }
+    guard case .stored(let id) = try store.ingest(RecordingSnapshot(changeCount: 1, items: items),
+      context: CaptureContext(frontmostAppBundleID: nil, now: Date())) else { throw Failure(what: "file clip") }
+    if refused { try files.setAttributes([.posixPermissions: 0], ofItemAtPath: urls[1].path) }
+    let saved = try? ClipBundle.save([id], from: store, images: out, texts: out)
+    let folder = ClipboardExporter.ownedSecureDirectory(for: out)
+    let left = ((try? files.contentsOfDirectory(atPath: folder.path)) ?? []).filter { !$0.hasPrefix(".") }.count
+    if refused {
+      check(saved == nil, "control: the second of two files can't be read: the save says it failed")
+      check(left == 0, "the second of two files can't be read: nothing half done stays behind", "\(left) of 2 files left")
+    } else { check(saved != nil && left == 2, "control: a clip of two files is saved as two files", "\(left) files") }
+  }
+
+  // MARK: F. A floating shelf shown as a grid
+
+  static func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+
+  static func floatingGrid() async throws {
+    let store = try ClipStore(directory: makeTemporaryStoreDirectory("fault2-float")), floating = FloatingShelf()
+    var ids: [String] = []
+    for n in 1...12 { ids.append(try add(store, "float \(n)", n).rawValue) }
+    hub.update { $0.shelves[0].ids = ids; $0.shelves[0].asGrid = true }
+    let shelf = hub.data.shelves[0]
+    floating.show(shelf, store: store, near: NSPoint(x: -5_000, y: -5_000))
+    defer { floating.close(shelf.id); hub.update { $0.shelves[0].ids = []; $0.shelves[0].asGrid = false; $0.queue = [] } }
+    func strip() -> NSScrollView? { floating.probeCards[shelf.id]?.contentView.map(views)?.compactMap { $0 as? NSScrollView }.first { $0.documentView != nil } }
+    await pause(500)
+    guard let first = strip() else { throw Failure(what: "no strip") }
+    first.contentView.scroll(to: NSPoint(x: 500, y: 0))
+    await pause(300)
+    check(strip()?.contentView.bounds.minX == 500, "control: a floating grid stays where it was scrolled to")
+    hub.update { $0.queue = [ids[0]] } // any change of a shelf, the queue or the ⌘V mode
+    floating.refresh() // as OrbitApp's hub.onChange does
+    await pause(500)
+    check(strip()?.contentView.bounds.minX == 500, "a floating grid stays there when the queue changes", "at \(strip()?.contentView.bounds.minX ?? -1)")
+  }
+
+  // MARK: G. ↓ on a shelf whose clips are still being read
+
+  final class KeyPanel: NSPanel {
+    override var isKeyWindow: Bool { true }
+    override var canBecomeKey: Bool { true }
+  }
+
+  static func downWhileReading(waits: Bool) async throws {
+    let store = try ClipStore(directory: makeTemporaryStoreDirectory("fault2-down"))
+    var ids: [String] = []
+    for n in 1...5 { ids.append(try add(store, "down \(n)", n).rawValue) }
+    hub.update { $0.shelves[0].ids = ids; $0.selected = $0.shelves[0].id }
+    defer { hub.update { $0.shelves[0].ids = [] } }
+    let window = KeyPanel(contentRect: NSRect(x: -6_000, y: 0, width: 696, height: 350), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    let page = NotchShelfPage(store: store, queue: false)
+    page.frame = NSRect(x: 0, y: 0, width: 696, height: 350)
+    window.contentView?.addSubview(page)
+    page.refresh()
+    if waits { await pause(500) }
+    page.takeKeyboard()
+    let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 125)!
+    let handled = page.handleShelfKey(down)
+    await pause(500)
+    let label = (window.firstResponder as? NSView)?.accessibilityLabel() ?? "none"
+    check(handled, "control: ↓ is taken as a key of the shelf")
+    check(label.hasPrefix("Select "), "\(waits ? "control: ↓ on a shelf that is there" : "↓ while the shelf's clips are still being read") goes to the first clip",
+          label.hasPrefix("Select ") ? "on a clip" : label.hasSuffix(" items") ? "still on the shelf" : "elsewhere")
+  }
+
+  // MARK: I, J. Settings
+
+  static func settingsPage(_ tab: OrbitSettingsViewController.Tab, _ settings: AppSettings) throws -> (SettingsWindow, NSWindow) {
+    OrbitSettingsViewController.lastSelectedTab = tab
+    let owner = SettingsWindow()
+    owner.prepareWindow(settings: settings)
+    guard let window = owner.window else { throw Failure(what: "no Settings window") }
+    window.layoutIfNeeded()
+    return (owner, window)
+  }
+
+  static func typedNumber(closes: Bool) async throws {
+    let suite = "orbit-fault2-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = AppSettings(defaults: defaults), (owner, window) = try settingsPage(.history, settings)
+    guard let field = window.contentView.map(views)?.compactMap({ $0 as? NSTextField }).first(where: { $0.accessibilityLabel() == "Unpinned items to keep" && $0.isEditable }),
+          window.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView else { throw Failure(what: "no number field") }
+    editor.selectAll(nil)
+    editor.insertText("250", replacementRange: editor.selectedRange())
+    if closes { window.close() } else { window.makeFirstResponder(nil) }
+    await pause(100)
+    check(settings.values.historyLimit == 250, "\(closes ? "a number typed, then the window closed" : "control: a number typed, then the field left"): the number is kept", "\(settings.values.historyLimit)")
+    withExtendedLifetime(owner) {}
+    if !closes { window.close() }
+  }
+
+  /// Orbit refuses to capture only from listed apps while none is listed: it would save nothing.
+  static func emptyAllowList() async throws {
+    let suite = "orbit-fault2-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = AppSettings(defaults: defaults)
+    settings.values.ignoredApps = ["org.example.only"]
+    settings.values.ignoreAllAppsExceptListed = true
+    let (owner, window) = try settingsPage(.filters, settings)
+    defer { window.close() }
+    check(settings.values.storeSettings.permitsCapture(from: "org.example.only"), "control: with one app listed, its copies are saved")
+    guard let remove = window.contentView.map(views)?.compactMap({ $0 as? OrbitPillButton }).first(where: { $0.accessibilityName == "Remove org.example.only" })
+    else { throw Failure(what: "no Remove") }
+    remove.onPress?()
+    await pause(100)
+    let now = settings.values
+    check(now.ignoredApps.isEmpty, "control: Remove takes the last app off the list")
+    check(!now.ignoreAllAppsExceptListed, "the last listed app is removed: Orbit doesn't go on saving nothing at all", "allowlist \(now.ignoreAllAppsExceptListed), listed \(now.ignoredApps.count)")
+    withExtendedLifetime(owner) {}
+  }
+
   static func main() {
     setvbuf(stdout, nil, _IOLBF, 0)
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
+    LibraryWindow.benchOffscreen = true
     let cases: [(String, @MainActor () async throws -> Void)] = [
       ("B", { for html in [false, true] { for order in [Order.before, .poll, .press] { try await staleQueue(order, htmlFirst: html) } } }),
       ("A", { try await failedUndo(fails: false); try await failedUndo(fails: true) }),
+      ("C", { try await shelfDrop(cancels: false); try await shelfDrop(cancels: true) }),
+      ("D", { try await lowerLimit() }),
+      ("E", { try saveFiles(refused: false); try saveFiles(refused: true) }),
+      ("F", { try await floatingGrid() }),
+      ("G", { try await downWhileReading(waits: true); try await downWhileReading(waits: false) }),
+      ("I", { try await typedNumber(closes: false); try await typedNumber(closes: true) }),
+      ("J", { try await emptyAllowList() }),
     ]
     var finished = false
     Task { @MainActor in
