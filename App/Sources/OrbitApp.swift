@@ -50,6 +50,8 @@ final class PendingUserDeletes {
   /// Set by the app: during a quit, records a failed delete's category for the next launch and
   /// returns true; otherwise returns false and the caller reports the failure as usual.
   var deferFailure: (StorageFailure) -> Bool = { _ in false }
+  /// The same for an Undo that failed again: the next launch deletes its clips. Without it, `deferFailure`.
+  var deferUndoFailure: ((StorageFailure) -> Bool)?
 
   var isEmpty: Bool { tokens.isEmpty }
 
@@ -495,6 +497,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       indicator.problem = .historyUnavailable(failure)
     }
     updateMenuAvailability()
+    if benchStore == nil, !environment.isBenchLaunch() { showQuitUndoFailureIfNeeded() }
     return store != nil
   }
 
@@ -551,6 +554,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     userDeletes.deferFailure = { [weak self] failure in
       guard let self, self.isTerminating else { return false }
       self.rememberQuitDeletionFailure(failure)
+      return true
+    }
+    userDeletes.deferUndoFailure = { [weak self] failure in
+      guard let self, self.isTerminating else { return false }
+      self.log.error("undo failed at quit: \(failure.rawValue, privacy: .public)")
+      self.settings.quitUndoFailure = failure
       return true
     }
     // Single deletes (panel and Library) batch their index rewrite on the writers' queue.
@@ -2260,6 +2269,23 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     alert.addButton(withTitle: "OK")
     _ = environment.runClearAlert(alert)
     settings.clearQuitDeletionFailure()
+  }
+
+  /// Waits for an open store: only that one knows whether the clips are gone. A clear, or a copy that was
+  /// still saved, can have settled it before Orbit quit.
+  private func showQuitUndoFailureIfNeeded() {
+    guard let store, let failure = settings.quitUndoFailure else { return }
+    let count = store.deletedAtLaunch
+    if count > 0 {
+      let alert = NSAlert()
+      alert.alertStyle = .warning
+      alert.messageText = "Undo Did Not Work"
+      alert.informativeText = "Orbit could not undo a delete before it quit: \(failure.reason). "
+        + (count == 1 ? "The clip is deleted for good." : "The \(count) clips are deleted for good.")
+      alert.addButton(withTitle: "OK")
+      _ = environment.runClearAlert(alert)
+    }
+    settings.quitUndoFailure = nil
   }
 
   @objc private func showAbout() {

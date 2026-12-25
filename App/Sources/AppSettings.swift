@@ -125,6 +125,7 @@ final class AppSettings {
   private static let unreadableKey = "OrbitSettingsUnreadable"
   @ObservationIgnored private var unreadable: Any?
   private static let quitDeletionFailureKey = "OrbitQuitDeletionFailure"
+  private static let quitUndoFailureKey = "OrbitQuitUndoFailure"
   private let defaults: UserDefaults
   private let hoverPreferences: HoverPreferences
   let shortcutName: KeyboardShortcuts.Name
@@ -403,5 +404,14 @@ final class AppSettings {
   func clearQuitDeletionFailure() {
     defaults.removeObject(forKey: Self.quitDeletionFailureKey)
     _ = defaults.synchronize()
+  }
+
+  /// Why an Undo that a quit tried for the last time didn't work.
+  var quitUndoFailure: StorageFailure? {
+    get { defaults.string(forKey: Self.quitUndoFailureKey).flatMap(StorageFailure.init(rawValue:)) }
+    set {
+      defaults.set(newValue?.rawValue, forKey: Self.quitUndoFailureKey)
+      _ = defaults.synchronize()
+    }
   }
 }
