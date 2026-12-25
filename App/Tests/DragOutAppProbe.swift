@@ -156,6 +156,39 @@ enum DragOutAppProbe {
     }
   }
 
+  /// A disk that takes 400 ms to say whether the file is there.
+  static func disk() async throws {
+    try await with { rig in
+      let there = rig.folder.appendingPathComponent("made-up.txt").dataRepresentation
+      let id = try rig.add([(PasteboardTypes.fileURL, .bytes(there)), (PasteboardTypes.plainText, .text("made-up.txt"))])
+      let onMain = OSAllocatedUnfairLock(initialState: false), answers = OSAllocatedUnfairLock(initialState: [FileLinkStatus]())
+      let files = FileLinkChecker(status: { _ in
+        if Thread.isMainThread { onMain.withLock { $0 = true } }
+        Thread.sleep(forTimeInterval: 0.4)
+        return answers.withLock { $0.isEmpty ? .missing : $0.removeFirst() }
+      })
+      @MainActor func time(_ body: () throws -> Void) rethrows -> Duration { let start = ContinuousClock.now; try body(); return .now - start }
+      @MainActor func begin() throws {
+        rig.drag.clearContents()
+        guard let writer = ClipDrag.item(for: id, in: rig.store, files: files, tell: { _ in }), rig.drag.writeObjects([writer]) else { throw Failure(what: "drag") }
+      }
+      answers.withLock { $0 = [.present] }
+      let start = try time(begin)
+      check(start < .milliseconds(300), "a slow disk doesn't hold up the start of a drag", "\(start)")
+      await pause(700)
+      var got: Data?
+      let drop = time { got = rig.data(PasteboardTypes.fileURL) }
+      check(got == there && drop < .milliseconds(300), "…nor the drop: it was asked when the drag started", "\(drop)")
+      ClipDrag.end([])
+      answers.withLock { $0 = [.unavailable, .present] }
+      try begin()
+      await pause(700)
+      check(rig.data(PasteboardTypes.fileURL) == there, "a disk that woke up during the drag is asked again")
+      ClipDrag.end([])
+      check(!onMain.withLock { $0 }, "no disk is asked on the main thread")
+    }
+  }
+
   // MARK: What nobody gets
 
   static func hidden() async throws {
@@ -411,7 +444,7 @@ enum DragOutAppProbe {
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
     let cases: [(String, () async throws -> Void)] = [
-      ("text", text), ("picture", picture), ("file", file), ("hidden", hidden), ("late", late), ("files", files), ("busy", busy), ("home", home),
+      ("text", text), ("picture", picture), ("file", file), ("disk", disk), ("hidden", hidden), ("late", late), ("files", files), ("busy", busy), ("home", home),
     ]
     for (name, run) in cases {
       do { try requireOrbitGuard(); try await run() } catch { check(false, name, "stopped: \((error as? Failure)?.what ?? "\(type(of: error))")") }
