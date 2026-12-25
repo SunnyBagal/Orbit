@@ -45,8 +45,22 @@ enum ExportFirstAppProbe {
       model.clipOrder = order
       let whole = try await export(order.rawValue)
       check(whole.rows == 5_000, "control: \(order.rawValue): 5,000 texts are in the file", "\(whole.rows)")
-      check(whole.says.contains(part), "\(order.rawValue): the line says that it is a part", whole.says.components(separatedBy: " to ")[0])
+      // Counting a large history takes a while, so the line doesn't wait for it: the total comes after.
+      if order == .recent {
+        check(whole.says.contains("the first \(5_000.formatted()) clips"), "Recent: the line is there before the rest is counted",
+              whole.says.components(separatedBy: " to ")[0])
+      }
+      let end = Date() + 4
+      while Date() < end, model.statusBanner?.message.contains(part) != true { try await Task.sleep(for: .milliseconds(20)) }
+      check(model.statusBanner?.message.contains(part) == true, "\(order.rawValue): the line says that it is a part, and of how many",
+            model.statusBanner?.message.components(separatedBy: " to ")[0] ?? "no line")
     }
+    // Another line that came meanwhile isn't replaced by the total.
+    model.clipOrder = .recent
+    _ = try await export("another line")
+    model.showBanner("synthetic line", revealURL: nil, isError: false)
+    try await Task.sleep(for: .seconds(1))
+    check(model.statusBanner?.message == "synthetic line", "a line that came meanwhile stays")
     model.clipOrder = .recent
     // Three fewer: everything fits.
     let page = try store.libraryPage(limit: 3)
