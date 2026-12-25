@@ -421,8 +421,11 @@ final class DropToNotchController {
   ) {
     guard quitGeneration == acceptedQuitGeneration else { return }
     // The card may be gone by now, as when the screens change, but the clip still goes on its shelf and
-    // the failure still has to show.
-    if case .saved(let id, _) = outcome, let targetShelf { onShelfDrop?(id, targetShelf) }
+    // into the open lists, and the failure still has to show.
+    if case .saved(let id, let kind) = outcome {
+      if let targetShelf { onShelfDrop?(id, targetShelf) }
+      onSaved?(id, kind)
+    }
     if case .rejected(.saveFailed(let failure)) = outcome { onSaveFailed?(failure) }
     if case .rejected(.privacyFiltered) = outcome { onPrivacyFiltered?() }
     guard generation == targetGeneration else { return }
@@ -438,8 +441,7 @@ final class DropToNotchController {
     }
 
     switch outcome {
-    case .saved(let id, let kind):
-      onSaved?(id, kind)
+    case .saved:
       scheduleDismiss(after: savedDismissDuration, generation: targetGeneration)
     case .rejected:
       scheduleDismiss(after: rejectedDismissDuration, generation: targetGeneration)
