@@ -36,7 +36,7 @@ enum FocusStaysAppProbe {
     try requireOrbitGuard()
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
-    standIns()
+    try standIns()
     /// One part that can't go on doesn't hide the others.
     func part(_ name: String, _ run: () async throws -> Void) async {
       do { try await run() } catch { check(false, "\(name) stopped", "\(error)") }
@@ -52,11 +52,25 @@ enum FocusStaysAppProbe {
 
   /// The guard lets no window become key and never brings Orbit to the front, so the probe says what is.
   static var keyed: NSWindow?, inFront = false
-  static func standIns() {
+  /// The app in front, and those Orbit handed the focus to. Nothing real is ever brought forward.
+  static var front: NSRunningApplication?, handedTo: [NSRunningApplication] = []
+  static func standIns() throws {
     let isKey: @convention(block) (AnyObject) -> Bool = { window in MainActor.assumeIsolated { window === keyed } }
     method_setImplementation(class_getInstanceMethod(NSWindow.self, NSSelectorFromString("isKeyWindow"))!, imp_implementationWithBlock(isKey))
     let isActive: @convention(block) (AnyObject) -> Bool = { _ in MainActor.assumeIsolated { inFront } }
     method_setImplementation(class_getInstanceMethod(NSApplication.self, NSSelectorFromString("isActive"))!, imp_implementationWithBlock(isActive))
+    guard let activate = class_getInstanceMethod(NSRunningApplication.self, NSSelectorFromString("activateFromApplication:options:")),
+          let yield = class_getInstanceMethod(NSApplication.self, NSSelectorFromString("yieldActivationToApplication:")),
+          let frontmost = class_getInstanceMethod(NSWorkspace.self, NSSelectorFromString("frontmostApplication")) else { throw Failure(what: "no stand-in for the focus") }
+    let handOver: @convention(block) (NSRunningApplication, NSRunningApplication, UInt) -> Bool = { app, _, _ in
+      MainActor.assumeIsolated { handedTo.append(app); front = app; inFront = false }
+      return true
+    }
+    method_setImplementation(activate, imp_implementationWithBlock(handOver))
+    let nothing: @convention(block) (AnyObject, AnyObject) -> Void = { _, _ in }
+    method_setImplementation(yield, imp_implementationWithBlock(nothing))
+    let inFrontNow: @convention(block) (AnyObject) -> NSRunningApplication? = { _ in MainActor.assumeIsolated { front } }
+    method_setImplementation(frontmost, imp_implementationWithBlock(inFrontNow))
   }
 
   /// Orbit as it launches, with Keep in Dock off, so the icon is there only for a window.
@@ -66,7 +80,7 @@ enum FocusStaysAppProbe {
     let app: OrbitApp
     private(set) var clip: ItemID?
 
-    init(_ defaults: UserDefaults, history: Bool, from front: NSRunningApplication?) throws {
+    init(_ defaults: UserDefaults, history: Bool) throws {
       let folder = try makeTemporaryStoreDirectory("focus-stays"), settings = AppSettings(defaults: defaults)
       settings.values.keepInDock = false
       let board = NSPasteboard(name: .init("org.example.orbit.test." + UUID().uuidString))
@@ -92,10 +106,10 @@ enum FocusStaysAppProbe {
       environment.requestAccessibility = {}
       environment.dismissAccessibilityWelcome = {}
       environment.explainUnavailable = { _ in false }
-      environment.frontmostApp = { front }
+      environment.frontmostApp = { FocusStaysAppProbe.front }
       environment.mayStayInDock = true
       environment.applyPolicy = { policy, _ in me?.policies.append(policy); return true }
-      app = OrbitApp(environment: environment, performPaste: { _, _, _, _ in me?.pasted += 1 })
+      app = OrbitApp(environment: environment, performPaste: { _, _, _, done in me?.pasted += 1; done(.init(result: .pasted)) })
       me = self
       app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
       bench = false
@@ -106,13 +120,14 @@ enum FocusStaysAppProbe {
     var settings: NSWindow? { NSApp.windows.first { $0.toolbar?.identifier == "OrbitSettingsToolbar" && $0.isVisible } }
     /// As Settings… in the menu does.
     func openSettings() { app.perform(NSSelectorFromString("showSettings")) }
+    func openLibrary() { app.perform(NSSelectorFromString("showLibrary")) }
   }
 
-  static func with(history: Bool, from front: NSRunningApplication? = nil, _ body: (Person) async throws -> Void) async throws {
+  static func with(history: Bool, _ body: (Person) async throws -> Void) async throws {
     let suite = "focus-stays-" + UUID().uuidString
     guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(what: "no defaults") }
     defer { defaults.removePersistentDomain(forName: suite) }
-    let person = try Person(defaults, history: history, from: front)
+    let person = try Person(defaults, history: history)
     defer { keyed = nil; person.settings?.close(); person.library?.close() }
     try await body(person)
   }
@@ -132,33 +147,50 @@ enum FocusStaysAppProbe {
   }
 
   static func twoWindows() async throws {
-    // Only its identity is used. It is never brought forward: Orbit counts as active only for the one call below.
     guard let other = NSWorkspace.shared.runningApplications.first(where: { $0 != .current && !$0.isTerminated && $0.activationPolicy == .regular }) else { throw Failure(what: "no other app") }
-    try await with(history: true, from: other) { person in
+    front = other
+    defer { front = nil; inFront = false }
+    try await with(history: true) { person in
       person.openSettings()
       await pause(200)
-      guard let library = person.library, let open = all(library.contentView).compactMap({ $0 as? OrbitPillButton }).first(where: { !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel() == "Open in Window" }) else { throw Failure(what: "no Open in Window") }
+      guard let first = person.library, let open = all(first.contentView).compactMap({ $0 as? OrbitPillButton }).first(where: { !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel() == "Open in Window" }) else { throw Failure(what: "no Open in Window") }
       open.onPress?()
       await pause(100)
       guard let settings = person.settings, let clip = person.clip else { throw Failure(what: "no second window") }
+      /// The person is in the Library now.
+      func inLibrary() throws -> NSWindow {
+        guard let library = person.library else { throw Failure(what: "no Library") }
+        (inFront, front, keyed) = (true, .current, library)
+        handedTo = []
+        return library
+      }
 
-      // Paste next goes back to the other app by closing the Library, which it can't while Settings is open too.
-      let hub = OrbitWorkspace.shared
-      hub.update { $0.queue = [clip.rawValue] }
-      keyed = library
-      inFront = true
-      hub.pasteNext?()
-      inFront = false
-      keyed = nil
-      await pause(100)
-      check(library.isVisible && settings.isVisible && person.pasted == 0 && hub.data.queue == [clip.rawValue],
-            "2 Paste next with Settings open too closes and pastes nothing, and the queue stays", "\(library.isVisible) \(settings.isVisible) \(person.pasted) \(hub.data.queue.count)")
-      check(NSApp.windows.contains { $0.isVisible && $0.accessibilityLabel()?.hasPrefix("Close Settings first.") == true }, "2 and says what to do")
-      hub.update { $0.queue = [] }
-
-      library.close()
+      try inLibrary().close()
       await pause(100)
       check(settings.isVisible && person.policies == [.regular], "2 closing the Library leaves Settings its icon", "\(person.policies.map(\.rawValue))")
+      check(handedTo.isEmpty && inFront, "2 and the focus", "\(handedTo.count)")
+
+      let hub = OrbitWorkspace.shared
+      person.openLibrary()
+      hub.update { $0.queue = [clip.rawValue] }
+      let library = try inLibrary()
+      hub.pasteNext?()
+      await pause(700)
+      check(handedTo == [other] && person.pasted == 1 && hub.data.queue.isEmpty, "2 Paste next goes back to the other app and pastes there, with Settings open too",
+            "\(handedTo.count) \(person.pasted) \(hub.data.queue.count)")
+      check(!library.isVisible && settings.isVisible && person.policies == [.regular], "2 and Settings stays open, with its icon", "\(library.isVisible) \(settings.isVisible) \(person.policies.map(\.rawValue))")
+      hub.update { $0.queue = [] }
+
+      person.openLibrary()
+      _ = try inLibrary()
+      hub.openClipboard?()
+      await pause(700)
+      check(NSApp.windows.contains { $0.isVisible && $0.accessibilityLabel() == "Orbit Text History" }, "control: Clipboard in the Library opens the panels")
+      check(handedTo == [other] && person.app.snapshotDestination(for: .normal)?.pid == other.processIdentifier, "2 a paste from them goes to the other app, never to Orbit",
+            "\(handedTo.count) \(person.app.snapshotDestination(for: .normal)?.pid == ProcessInfo.processInfo.processIdentifier ? "Orbit" : "not Orbit")")
+      check(settings.isVisible && person.policies == [.regular], "2 and Settings stays open then too", "\(person.policies.map(\.rawValue))")
+
+      keyed = nil
       settings.close()
       await pause(100)
       check(person.policies == [.regular, .accessory], "2 and the icon goes with the last window", "\(person.policies.map(\.rawValue))")
