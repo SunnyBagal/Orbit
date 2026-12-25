@@ -90,6 +90,10 @@ public final class ClipStore: @unchecked Sendable {
   private var pendingDeleteTokens: [Int: Set<String>] = [:]
   private var nextPendingDeleteToken = 0
   private var pendingDeleteVersion = 0
+  /// Staged deletes whose Undo failed, and whom to tell once their clips are back: see `keepStaged`.
+  private var wantedTokens: [Int: @Sendable ([ItemID: ItemID]) -> Void] = [:]
+  /// Clips that joined a wanted one in a write whose in-memory half hasn't run yet.
+  private var wantedJoins: [ItemID: ItemID] = [:]
 
   public var settings: Settings { lock.withLock { _settings } }
   public var hasPendingDeletes: Bool { lock.withLock { !pendingDeleteTokens.isEmpty } }
@@ -1400,28 +1404,46 @@ public final class ClipStore: @unchecked Sendable {
         db, sql: "SELECT id FROM item WHERE id IN (\(placeholders))",
         arguments: StatementArguments(toClear)
       )
-      var joined: [ItemID: ItemID] = [:], blobs: [String] = []
-      for id in present {
-        for twin in try Self.twins(db, of: id, excluding: stillStagedElsewhere) {
-          blobs += try Self.join(db, twin, into: id)
-          joined[ItemID(twin)] = ItemID(id)
-        }
-      }
+      let (joined, blobs) = try Self.joinTwins(db, of: present, excluding: stillStagedElsewhere)
       return (present.map(ItemID.init), joined, blobs)
     }
     lock.withLock {
       if pendingDeleteTokens.removeValue(forKey: token) != nil {
         pendingDeleteVersion &+= 1
       }
-      // The clipboard can still hold Orbit's own write of a clip that joined.
-      if let last = lastWrittenItemID, let id = joined[last] { lastWrittenItemID = id }
-      if let last = lastOwnWrite, let id = joined[last.itemID] { lastOwnWrite = (id, last.changeCount) }
+      wantedTokens[token] = nil
+      noteJoinedLocked(joined)
     }
     if !joined.isEmpty {
       removeUnreferenced(blobs)
       onJoin(joined)
     }
     return restored
+  }
+
+  /// Undo of this staged delete failed, but the person wants the clips. Only noted in memory, so it can't
+  /// fail. The next delete that works brings them back instead of committing them, unless it covers them
+  /// itself, and then calls `onBack` on its own thread, with the clips that joined them meanwhile.
+  public func keepStaged(token: Int, onBack: @escaping @Sendable ([ItemID: ItemID]) -> Void) {
+    lock.withLock { if pendingDeleteTokens[token] != nil { wantedTokens[token] = onBack } }
+  }
+
+  /// The clipboard can still hold Orbit's own write of a clip that joined. Call with `lock` held.
+  private func noteJoinedLocked(_ joined: [ItemID: ItemID]) {
+    if let last = lastWrittenItemID, let id = joined[last] { lastWrittenItemID = id }
+    if let last = lastOwnWrite, let id = joined[last.itemID] { lastOwnWrite = (id, last.changeCount) }
+  }
+
+  /// Clips that come back take in those with the same content that were copied meanwhile.
+  private static func joinTwins(_ db: GRDB.Database, of ids: [String], excluding staged: Set<String>) throws -> (joined: [ItemID: ItemID], blobs: [String]) {
+    var joined: [ItemID: ItemID] = [:], blobs: [String] = []
+    for id in ids {
+      for twin in try twins(db, of: id, excluding: staged) {
+        blobs += try join(db, twin, into: id)
+        joined[ItemID(twin)] = ItemID(id)
+      }
+    }
+    return (joined, blobs)
   }
 
   private static func twins(_ db: GRDB.Database, of id: String, excluding staged: Set<String>) throws -> [String] {
@@ -1556,6 +1578,7 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Deletes any staged items inside an already-open `db.write` transaction (used by direct
   /// `delete(_:)` and clear/delete-last-hour commands so staged items are never resurrected).
+  /// Those that the person wants back (`keepStaged`) are only taken off the list.
   private func deleteAllStagedLockedInWrite(_ db: GRDB.Database) throws -> (hashes: [String], deleted: Bool) {
     let memoryIDs = pendingDeleteSnapshot().ids
     var allIDs = Set(memoryIDs)
@@ -1571,13 +1594,19 @@ public final class ClipStore: @unchecked Sendable {
       try Self.setPendingDeleteBit(db, false)
     }
     guard !allIDs.isEmpty else { return ([], false) }
+    let wanted: Set<String> = lock.withLock {
+      wantedTokens.keys.reduce(into: []) { $0.formUnion(pendingDeleteTokens[$1] ?? []) }
+    }
     var hashes: [String] = []
     var deletedAny = false
-    for raw in allIDs {
+    for raw in allIDs where !wanted.contains(raw) {
       hashes.append(contentsOf: try Self.blobHashes(db, itemID: raw))
       try db.execute(sql: "DELETE FROM item WHERE id = ?", arguments: [raw])
       if db.changesCount > 0 { deletedAny = true }
     }
+    let (joined, blobs) = try Self.joinTwins(db, of: Array(wanted), excluding: [])
+    hashes += blobs
+    lock.withLock { wantedJoins = joined }
     return (hashes, deletedAny)
   }
 
@@ -1596,12 +1625,7 @@ public final class ClipStore: @unchecked Sendable {
       if deleted { try SearchIndex.setRebuildPending(db, true) }
       return (hashes, deleted)
     }
-    lock.withLock {
-      if !pendingDeleteTokens.isEmpty {
-        pendingDeleteTokens.removeAll()
-        pendingDeleteVersion &+= 1
-      }
-    }
+    clearInMemoryPendingDeletes()
     if deleted { onCommit() }
     removeUnreferenced(removed)
     checkpointAfterRemoval()
@@ -2076,12 +2100,20 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   private func clearInMemoryPendingDeletes() {
-    lock.withLock {
-      if !pendingDeleteTokens.isEmpty {
-        pendingDeleteTokens.removeAll()
-        pendingDeleteVersion &+= 1
+    let back: [(tell: @Sendable ([ItemID: ItemID]) -> Void, joined: [ItemID: ItemID])] = lock.withLock {
+      guard !pendingDeleteTokens.isEmpty else { return [] }
+      let joined = wantedJoins
+      let back = wantedTokens.map { token, tell in
+        (tell: tell, joined: joined.filter { pendingDeleteTokens[token]?.contains($0.value.rawValue) == true })
       }
+      noteJoinedLocked(joined)
+      wantedJoins = [:]
+      wantedTokens = [:]
+      pendingDeleteTokens.removeAll()
+      pendingDeleteVersion &+= 1
+      return back
     }
+    back.forEach { $0.tell($0.joined) }
   }
 
   private func deleteItemBatch(ids: [String], hourEnding end: TimeInterval, commitStaged: Bool = false) throws -> Int {
