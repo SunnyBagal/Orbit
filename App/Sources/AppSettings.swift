@@ -94,6 +94,8 @@ final class AppSettings {
   private let hoverPreferences: HoverPreferences
   let shortcutName: KeyboardShortcuts.Name
   @ObservationIgnored private let loginStatus: () -> SMAppService.Status
+  /// Registers Orbit as a login item, or takes it off again. Probes give their own: the real one changes the Mac.
+  @ObservationIgnored private let registerLogin: (Bool) throws -> Void
   private var stored: Values
   @ObservationIgnored private weak var store: ClipStore?
   @ObservationIgnored private weak var hover: HoverInteraction?
@@ -212,11 +214,15 @@ final class AppSettings {
   init(
     defaults: UserDefaults = .standard,
     shortcutName: KeyboardShortcuts.Name = Hotkey.name,
-    loginStatus: @escaping () -> SMAppService.Status = { SMAppService.mainApp.status }
+    loginStatus: @escaping () -> SMAppService.Status = { SMAppService.mainApp.status },
+    registerLogin: @escaping (Bool) throws -> Void = {
+      if $0 { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+    }
   ) {
     self.defaults = defaults
     self.shortcutName = shortcutName
     self.loginStatus = loginStatus
+    self.registerLogin = registerLogin
     let hoverPreferences = HoverPreferences(defaults: defaults)
     self.hoverPreferences = hoverPreferences
     hoverOnNotchedDisplay = hoverPreferences.isEnabled(hasNotch: true)
@@ -263,8 +269,7 @@ final class AppSettings {
   }
 
   func setLaunchAtLogin(_ enabled: Bool) {
-    let service = SMAppService.mainApp
-    let status = service.status
+    let status = loginStatus()
     guard status != .notFound else {
       loginNotice = "macOS couldn’t find Orbit’s login item."
       return
@@ -272,9 +277,9 @@ final class AppSettings {
     do {
       switch status {
       case .notRegistered where enabled:
-        try service.register()
+        try registerLogin(true)
       case .enabled, .requiresApproval:
-        if !enabled { try service.unregister() }
+        if !enabled { try registerLogin(false) }
       default:
         break
       }
