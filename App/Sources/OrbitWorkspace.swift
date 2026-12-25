@@ -173,6 +173,16 @@ final class OrbitWorkspace {
     update { $0.join(clips) }
   }
 
+  /// A copy that was read half written got the rest and kept its ID, so what was read of it before is only
+  /// its first half. Whoever keeps clips by ID forgets these: `userInfo["clips"]`, a set of ID strings.
+  static let clipsCompleted = Notification.Name("OrbitClipsCompleted")
+
+  func completed(_ clips: Set<ItemID>) {
+    let ids = Set(clips.map(\.rawValue))
+    pasteMode?.completed(ids)
+    NotificationCenter.default.post(name: Self.clipsCompleted, object: self, userInfo: ["clips": ids])
+  }
+
   /// Every queue edit made by hand can be taken back once.
   func editQueue(_ edit: (inout [String]) -> Void) {
     let before = data.queue

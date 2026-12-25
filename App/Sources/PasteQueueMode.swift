@@ -91,6 +91,8 @@ final class PasteQueueMode {
   private var ready: Ready?
   private var preparing: Task<Void, Never>?
   private var preparingID: String?
+  /// How often a clip got the rest of its copy, for a ⌘V that already holds what was read of it.
+  private var completions = 0
   private var preparingMode = WriteMode.normal
   /// Deleted, but Undo can still bring it back. It is passed over only when its turn comes.
   private var stagedID: String?
@@ -237,6 +239,14 @@ final class PasteQueueMode {
     tell?(PasteNotice(title: "Skipped \(what).", detail: left == 0 ? "The queue is empty. ⌘V is normal again." : "\(left) left in the queue."))
   }
 
+  /// These clips got the rest of their copy, so one that was read before is read again.
+  func completed(_ ids: Set<String>) {
+    completions += 1
+    if let id = ready?.id, ids.contains(id) { ready = nil }
+    if let id = preparingID, ids.contains(id) { preparingID = nil }
+    prepare()
+  }
+
   private enum Found { case ready(Ready), gone, staged, noFiles(PasteNotice), failed }
 
   /// Reads the first clip now, so a press only has to write it. Reads it again if the setting for
@@ -311,9 +321,10 @@ final class PasteQueueMode {
         continue
       }
       if isClear(at: now), isCapturing?() != true, isDelivering?() != true, let ready, ready.id == hub.data.queue.first {
+        let whole = completions
         guard await isStillThere(ready) else { continue }
         // The check above can take a moment, and the queue may have changed in it.
-        guard isOn, self.ready?.id == ready.id, hub.data.queue.first == ready.id else { continue }
+        guard isOn, whole == completions, self.ready?.id == ready.id, hub.data.queue.first == ready.id else { continue }
         // The person may have gone to one of Orbit's windows during the wait. The clip isn't for it.
         guard !environment.ownsKeyboard() else { notPasted("An Orbit window came to the front."); return .take }
         // Something copied during the wait is saved first, too.
