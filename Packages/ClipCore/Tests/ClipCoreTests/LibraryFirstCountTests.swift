@@ -4,7 +4,7 @@ import GRDB
 import Testing
 @testable import ClipCore
 
-/// The Library's first look at a long history: read in the table's order, and titles sorted
+/// The Library's first look at a long history: read once, in the table's order, and titles sorted
 /// into categories byte by byte with the same answers as character by character.
 @Suite("Library first count")
 struct LibraryFirstCountTests {
@@ -54,6 +54,21 @@ struct LibraryFirstCountTests {
     var copy = title
     #expect(copy.withUTF8(LibraryCategory.classifyPlainTitle) == nil)
     #expect(LibraryCategory.classifyTextTitle(title) == LibraryCategory.classifyAnyTitle(title))
+  }
+
+  @Test("The totals and the categories read the history once between them")
+  func readOnce() throws {
+    let store = try freshStore()
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let clock = Clock()
+    for index in 0..<20 { _ = try store.copyText("synthetic clip \(index)", clock: clock) }
+    var copies = 0, categories: [LibraryCategory: Int] = [:]
+    let read = try statements(store) {
+      copies = try store.libraryStats().totalCopies
+      categories = try store.libraryCategoryCounts()
+    }.filter { $0.contains("numberOfCopies") }
+    #expect(copies == 20 && categories == [.snippets: 20])
+    #expect(read.count == 1, "\(read.count) reads of the whole history")
   }
 
   @Test("The file clips are found in the table's own order")
