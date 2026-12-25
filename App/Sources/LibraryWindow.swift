@@ -4291,10 +4291,63 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private let headingLabel = NSTextField(labelWithString: "All Clips")
   private let statsLabel = NSTextField(labelWithString: "")
   private lazy var clearFiltersButton = StudyButton("Clear filters", palette: study) { [weak self] in self?.clearFilters() }
-  private let collections = CollectionsPage()
-  private let pinsQueue = PinsQueuePage()
-  private let sessions = SessionsPage()
-  private let calendarPage = CalendarPage(inNotch: false)
+  // Four pages that are built when they are first needed: opening the history builds none of them.
+  private var madeCollections: CollectionsPage?, madePinsQueue: PinsQueuePage?
+  private var madeSessions: SessionsPage?, madeCalendar: CalendarPage?
+  private var pageFrame = NSRect.zero, shelfTier = 2
+  private var collections: CollectionsPage {
+    if let page = madeCollections { return page }
+    let page = CollectionsPage()
+    madeCollections = page
+    page.palette = study
+    page.store = model.storeForIdleRelease
+    page.onOpen = { [weak self] shelf, item in self?.openShelf(shelf, focusing: item) }
+    page.onFloat = { shelf in OrbitWorkspace.shared.floatShelf?(shelf, NSEvent.mouseLocation) }
+    addPage(page)
+    return page
+  }
+  private var pinsQueue: PinsQueuePage {
+    if let page = madePinsQueue { return page }
+    let page = PinsQueuePage()
+    madePinsQueue = page
+    page.palette = study
+    page.model = model
+    page.onBrowse = { [weak self] in self?.model.selectScope(.all) }
+    page.onLook = { [weak self] item in self?.showQuickLook(item) }
+    addPage(page)
+    return page
+  }
+  private var sessions: SessionsPage {
+    if let page = madeSessions { return page }
+    let page = SessionsPage()
+    madeSessions = page
+    page.palette = study
+    page.onActivity = { [weak self] in self?.model.selectSection(.tool(.activity)) }
+    page.onFilter = { [weak self] in self?.syncToolbar(); self?.layoutAll() }
+    page.onSearch = { [weak self] _ in self?.syncToolbar() }
+    addPage(page)
+    return page
+  }
+  private var calendarPage: CalendarPage {
+    if let page = madeCalendar { return page }
+    let page = CalendarPage(inNotch: false)
+    madeCalendar = page
+    page.palette = study
+    addPage(page)
+    return page
+  }
+  private func addPage(_ page: NSView) {
+    page.isHidden = true
+    workspace.addSubview(page, positioned: .below, relativeTo: toolbar.superview === workspace ? toolbar : nil)
+    placePages()
+  }
+  private func placePages() {
+    madeCollections?.tier = shelfTier
+    madeCollections?.frame = pageFrame
+    madeSessions?.frame = pageFrame
+    madePinsQueue?.frame = pageFrame
+    madeCalendar?.frame = pageFrame.insetBy(dx: pagePadding, dy: 0)
+  }
   func openDay(_ day: Date) { calendarPage.selectedDate = day }
   private var browsingShelves = false
   private lazy var exportViewBtn: StudyButton = {
@@ -4647,18 +4700,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
     setupSidebar()
     setupLibraryWorkspace()
-    for page in [calendarPage, collections, pinsQueue, sessions] as [NSView] { page.isHidden = true; workspace.addSubview(page) }
     workspace.addSubview(toolbar)
     workspace.addSubview(bannerView)
-    collections.store = model.storeForIdleRelease
-    collections.onOpen = { [weak self] shelf, item in self?.openShelf(shelf, focusing: item) }
-    collections.onFloat = { shelf in OrbitWorkspace.shared.floatShelf?(shelf, NSEvent.mouseLocation) }
-    pinsQueue.model = model
-    pinsQueue.onBrowse = { [weak self] in self?.model.selectScope(.all) }
-    pinsQueue.onLook = { [weak self] item in self?.showQuickLook(item) }
-    sessions.onActivity = { [weak self] in self?.model.selectSection(.tool(.activity)) }
-    sessions.onFilter = { [weak self] in self?.syncToolbar(); self?.layoutAll() }
-    sessions.onSearch = { [weak self] _ in self?.syncToolbar() }
     OrbitWorkspace.shared.onLibraryChange = { [weak self] activity in self?.workspaceChanged(activity: activity) }
 
     model.onChange = { [weak self] kind in
@@ -5103,10 +5146,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     mediaStage.isFlat = model.tool != .shelves
     Study.set(brandTitle, "Orbit", 22, 670, p.ink, kern: -0.9)
     previewTextView.insertionPointColor = p.accent
-    collections.palette = p
-    pinsQueue.palette = p
-    sessions.palette = p
-    calendarPage.palette = p
+    madeCollections?.palette = p
+    madePinsQueue?.palette = p
+    madeSessions?.palette = p
+    madeCalendar?.palette = p
     updateSearchChrome()
   }
 
@@ -5176,7 +5219,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   private func workspaceChanged(activity: Bool) {
     guard !activity else {
-      sessions.refresh()
+      madeSessions?.refresh()
       syncLiveCounts()
       return
     }
@@ -5350,11 +5393,11 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func showShelfGrid(_ show: Bool) {
     browsingShelves = show
     libraryContainer.isHidden = show
-    collections.isHidden = !show
-    if show { collections.reload(group: model.shelfGroup) } else { collections.pause() }
+    if show { collections.isHidden = false; collections.reload(group: model.shelfGroup) }
+    else { madeCollections?.isHidden = true; madeCollections?.pause() }
     syncToolbar()
     layoutAll()
-    OrbitMotion.animateEntrance((show ? collections : libraryContainer).layer, fromOpacity: 0.35, duration: 0.15, timing: OrbitMotion.easeOut)
+    OrbitMotion.animateEntrance((show ? collections : libraryContainer as NSView).layer, fromOpacity: 0.35, duration: 0.15, timing: OrbitMotion.easeOut)
   }
 
   private func refreshWorkspace() {
@@ -5380,12 +5423,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func syncSectionVisibility() {
     let page = model.tool, history = model.activeSection == .library
     browsingShelves = page == .shelves
-    calendarPage.isHidden = page != .calendar
-    if page == .activity || page == .agents { sessions.show(agents: page == .agents) } else { sessions.stop() }
-    collections.isHidden = !browsingShelves
-    if browsingShelves { collections.reload(group: model.shelfGroup) } else { collections.stop() }
-    pinsQueue.isHidden = page != .queue
-    if page == .queue { pinsQueue.reload() } else { pinsQueue.stop() }
+    if page == .calendar { calendarPage.isHidden = false } else { madeCalendar?.isHidden = true }
+    if page == .activity || page == .agents { sessions.show(agents: page == .agents) } else { madeSessions?.stop() }
+    if browsingShelves { collections.isHidden = false; collections.reload(group: model.shelfGroup) }
+    else { madeCollections?.isHidden = true; madeCollections?.stop() }
+    if page == .queue { pinsQueue.isHidden = false; pinsQueue.reload() }
+    else { madePinsQueue?.isHidden = true; madePinsQueue?.stop() }
     historyFilter.isHidden = !history
     sortMenu.isHidden = !history
     sortIcon.isHidden = !history
@@ -6479,11 +6522,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     layoutToolbar(width: deskW)
     let page = NSRect(x: 0, y: toolbar.frame.height, width: deskW, height: max(0, bounds.height - toolbar.frame.height))
     libraryContainer.frame = page
-    collections.tier = sidebarW >= 222 ? 2 : sidebarW >= 188 ? 1 : 0
-    collections.frame = page
-    sessions.frame = page
-    pinsQueue.frame = page
-    calendarPage.frame = page.insetBy(dx: pagePadding, dy: 0)
+    pageFrame = page
+    shelfTier = sidebarW >= 222 ? 2 : sidebarW >= 188 ? 1 : 0
+    placePages()
 
     // The inspector's width follows the study's clamps; the list takes the rest.
     let detail = model.tool == .shelves
@@ -7244,9 +7285,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     feedTable.onMarkAll = nil
     quickLook?.removeFromSuperview()
     quickLook = nil
-    collections.stop()
-    pinsQueue.stop()
-    sessions.stop()
+    madeCollections?.stop()
+    madePinsQueue?.stop()
+    madeSessions?.stop()
     OrbitWorkspace.shared.onLibraryChange = nil
     feedRows.removeAll()
     feedTable.reloadData()
