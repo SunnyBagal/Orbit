@@ -7,7 +7,7 @@ import Testing
 /// Two threads can need the reserve's room at once: the limits keep it between their steps, and a delete
 /// in the Library comes in between. The file may only be made again when nobody needs the room.
 /// The disk images are small, so the reserve is there; single commits are refused with hardly any room left.
-@Suite("The reserve while several need it")
+@Suite("The reserve while several need it", .serialized)
 struct ReserveLoanTests {
   private func withStore(_ body: (ClipStore, [ItemID], RemovalInPartsTests.Disk, _ hasFile: () -> Bool, Clock) throws -> Void) throws {
     let image = try FullDiskTests.SmallDisk()

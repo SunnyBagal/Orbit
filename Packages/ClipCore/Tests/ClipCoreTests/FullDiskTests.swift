@@ -6,7 +6,8 @@ import Testing
 
 /// A full disk must not stop anyone from removing clips, or from opening the history. Each test fills a
 /// small disk image of its own, never the Mac's disk. All content is made up.
-@Suite("Full disk")
+/// One after the other, as each image takes 150 MB.
+@Suite("Full disk", .serialized)
 struct FullDiskTests {
   private struct DiskFailure: Error { let status: Int32 }
 
