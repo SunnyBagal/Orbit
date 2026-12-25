@@ -64,7 +64,9 @@ final class AgentLookSettings: NSView {
   /// The Panel Background can change while this page is open.
   @objc nonisolated private func chosen() { Task { @MainActor [weak self] in self?.colour() } }
   private func colour() {
+    // Any setting that is saved comes by here, and each copied clip saves one.
     let inks = hub.agentSquareInks
+    guard inks != square.inks else { return }
     square.inks = inks
     for tile in groups[1].tiles { (tile.picture as? AgentPictureFrame)?.part.inks = inks }
   }
