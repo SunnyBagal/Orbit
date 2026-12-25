@@ -37,6 +37,8 @@ public final class ClipStore: @unchecked Sendable {
   private var lastOwnWrite: (itemID: ItemID, changeCount: Int)?
   /// The last copy that merged into an older clip, and what it changed there: see `takeBack`.
   private var lastMerge: (clip: String, at: Double, previousTime: Double, previousApp: String?)?
+  /// How many clips the last run had staged for deletion, and this one deleted when it opened the store.
+  public private(set) var deletedAtLaunch = 0
   /// The last half of a copy that joined an older clip, and that clip: see `current`.
   private var lastJoin: (half: ItemID, clip: ItemID)?
   /// Copies whose date is too early for when they came, in the order they came, each with the date of the
@@ -188,6 +190,7 @@ public final class ClipStore: @unchecked Sendable {
     erasureCheckpointPending = blobs.exists(directory.appendingPathComponent("orbit.sqlite-wal"))
     do { db = try Schema.makeQueue(at: dbURL, blobs: blobs) } catch { throw reserve.cause(of: error) }
     db.add(transactionObserver: tally, extent: .databaseLifetime)
+    deletedAtLaunch = try countStagedDeletes()
     try recoverStagedDeletesOnLaunch()
     resumeRemovals()
     _ = try sweepOrphans()
@@ -1685,6 +1688,13 @@ public final class ClipStore: @unchecked Sendable {
       lock.withLock { singleDeleteHandler }?()
     }
     return deleted
+  }
+
+  private func countStagedDeletes() throws -> Int {
+    try db.read { db in
+      guard try Self.hasPendingDeleteBit(db), try db.tableExists("pending_delete") else { return 0 }
+      return try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM item WHERE id IN (SELECT itemID FROM pending_delete)") ?? 0
+    }
   }
 
   /// Crash recovery on launch: if the previous process died mid-undo-window (`user_version` bit 2

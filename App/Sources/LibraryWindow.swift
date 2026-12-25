@@ -2139,7 +2139,7 @@ final class LibraryViewModel {
         back()
       } catch {
         // Only a quit takes the failure over, and must not wait for this any longer.
-        if deletes.deferFailure(StorageFailure(error)) { _ = deletes.end(token, failure: nil) }
+        if (deletes.deferUndoFailure ?? deletes.deferFailure)(StorageFailure(error)) { _ = deletes.end(token, failure: nil) }
         else { tryAgainBeforeOthers(pending, in: store, deletes, back) }
       }
     }
