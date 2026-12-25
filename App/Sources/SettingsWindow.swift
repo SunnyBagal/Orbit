@@ -1182,6 +1182,16 @@ final class OrbitSettingsViewController: NSViewController {
         limitRows.append(makeNoticeRow("Pinned clips fill the disk budget. They always stay, and other clips get a tenth of the budget beside them. To keep more, raise the budget or unpin clips.", width: innerW))
       }
       askWhetherPinsFillBudget()
+      if settings.values.limitsOnHold {
+        limitRows.insert(makeWarningRow("Orbit couldn’t read its saved settings. No limit deletes clips until you check the limits below and choose Use These Limits.", width: innerW), at: 0)
+        let use = OrbitPillButton(title: "Use These Limits", fontSize: 12, weight: .medium, cornerRadius: LibraryTokens.radii.control)
+        use.frame.size = NSSize(width: 130, height: 26)
+        use.onPress = { [weak self] in
+          self?.settings.values.limitsOnHold = false
+          self?.rebuildTabContent()
+        }
+        limitRows.append(makeControlRow(title: "", control: use, width: innerW))
+      }
       addCard(title: "Retention Limits", subtitle: "Pinned clips are always kept regardless of limits", rows: limitRows)
 
       addCard(title: "Deleting History", subtitle: "Commands in Orbit’s menu bar menu", rows: [

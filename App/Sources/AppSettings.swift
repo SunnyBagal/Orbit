@@ -22,6 +22,11 @@ final class AppSettings {
     var hoverDwellMilliseconds = 200
     var secureTextExportDirectory: String?
     var imageExportDirectory: String?
+    /// Saved settings couldn't be read, so the limits here may not be the person's own: none of them
+    /// removes a clip until the person confirms them. Saved, so that a restart doesn't end it.
+    var limitsOnHold = false
+    /// Something in the saved data was unreadable just now. Never saved.
+    var wasUnreadable = false
 
     static let minimumDiskBudgetMB = 100
 
@@ -29,7 +34,7 @@ final class AppSettings {
       case plainTextDefault, historyLimit, diskBudgetMB, expireAfterDays
       case ignoredApps, ignoreAllAppsExceptListed, ignoredTypes, regexRules
       case clearOnQuit, excludeFromBackup, launchAtLogin, hoverDwellMilliseconds
-      case secureTextExportDirectory, imageExportDirectory
+      case secureTextExportDirectory, imageExportDirectory, limitsOnHold
     }
 
     init() {}
@@ -37,22 +42,32 @@ final class AppSettings {
     init(from decoder: Decoder) throws {
       self.init()
       let saved = try decoder.container(keyedBy: CodingKeys.self)
-      plainTextDefault = try saved.decodeIfPresent(Bool.self, forKey: .plainTextDefault) ?? plainTextDefault
-      historyLimit = try saved.decodeIfPresent(Int.self, forKey: .historyLimit) ?? historyLimit
-      diskBudgetMB = try saved.decodeIfPresent(Int.self, forKey: .diskBudgetMB) ?? diskBudgetMB
-      expireAfterDays = try saved.decodeIfPresent(Int.self, forKey: .expireAfterDays) ?? expireAfterDays
-      ignoredApps = try saved.decodeIfPresent([String].self, forKey: .ignoredApps) ?? ignoredApps
-      ignoreAllAppsExceptListed = try saved.decodeIfPresent(Bool.self, forKey: .ignoreAllAppsExceptListed)
-        ?? ignoreAllAppsExceptListed
-      ignoredTypes = try saved.decodeIfPresent([String].self, forKey: .ignoredTypes) ?? ignoredTypes
-      regexRules = try saved.decodeIfPresent([String].self, forKey: .regexRules) ?? regexRules
-      clearOnQuit = try saved.decodeIfPresent(Bool.self, forKey: .clearOnQuit) ?? clearOnQuit
-      excludeFromBackup = try saved.decodeIfPresent(Bool.self, forKey: .excludeFromBackup) ?? excludeFromBackup
-      launchAtLogin = try saved.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? launchAtLogin
-      hoverDwellMilliseconds = try saved.decodeIfPresent(Int.self, forKey: .hoverDwellMilliseconds)
-        ?? hoverDwellMilliseconds
-      secureTextExportDirectory = try saved.decodeIfPresent(String.self, forKey: .secureTextExportDirectory)
-      imageExportDirectory = try saved.decodeIfPresent(String.self, forKey: .imageExportDirectory)
+      var unreadable: Set<CodingKeys> = []
+      /// Nil if there is none, or if it can't be read: one bad value doesn't cost the others.
+      func read<T: Decodable>(_ key: CodingKeys) -> T? {
+        do { return try saved.decodeIfPresent(T.self, forKey: key) } catch { unreadable.insert(key); return nil }
+      }
+      plainTextDefault = read(.plainTextDefault) ?? plainTextDefault
+      historyLimit = read(.historyLimit) ?? historyLimit
+      diskBudgetMB = read(.diskBudgetMB) ?? diskBudgetMB
+      expireAfterDays = read(.expireAfterDays)
+      ignoredApps = read(.ignoredApps) ?? ignoredApps
+      ignoreAllAppsExceptListed = read(.ignoreAllAppsExceptListed) ?? ignoreAllAppsExceptListed
+      ignoredTypes = read(.ignoredTypes) ?? ignoredTypes
+      regexRules = read(.regexRules) ?? regexRules
+      clearOnQuit = read(.clearOnQuit) ?? clearOnQuit
+      excludeFromBackup = read(.excludeFromBackup) ?? excludeFromBackup
+      launchAtLogin = read(.launchAtLogin) ?? launchAtLogin
+      hoverDwellMilliseconds = read(.hoverDwellMilliseconds) ?? hoverDwellMilliseconds
+      secureTextExportDirectory = read(.secureTextExportDirectory)
+      imageExportDirectory = read(.imageExportDirectory)
+      limitsOnHold = read(.limitsOnHold) ?? limitsOnHold
+      // The defaults are apps to ignore, so they never stand in for a list of allowed ones.
+      if ignoreAllAppsExceptListed, unreadable.contains(.ignoredApps) { ignoredApps = [] }
+      if unreadable.contains(.ignoreAllAppsExceptListed) {
+        ignoredApps = SettingsValidation.mergeIgnoredApps(existing: Settings().ignoredApps, adding: ignoredApps)
+      }
+      if !unreadable.isEmpty { (limitsOnHold, wasUnreadable) = (true, true) }
     }
 
     var normalized: Self {
@@ -66,9 +81,9 @@ final class AppSettings {
 
     // Only copy fields owned by Settings. Pause and Ignore Next Copy are capture controls.
     func apply(to settings: inout Settings) {
-      settings.historyLimit = historyLimit
-      settings.diskBudgetBytes = diskBudgetMB * 1_000_000
-      settings.ageLimit = expireAfterDays.map { Double($0) * 86_400 }
+      settings.historyLimit = limitsOnHold ? .max : historyLimit
+      settings.diskBudgetBytes = limitsOnHold ? .max : diskBudgetMB * 1_000_000
+      settings.ageLimit = limitsOnHold ? nil : expireAfterDays.map { Double($0) * 86_400 }
       settings.ignoredApps = ignoredApps
       settings.ignoreAllAppsExceptListed = ignoreAllAppsExceptListed
       settings.ignoredTypes = ignoredTypes
@@ -89,6 +104,9 @@ final class AppSettings {
   static let captureStatusDidChange = Notification.Name("OrbitCaptureStatusDidChange")
 
   private static let valuesKey = "OrbitSettings"
+  /// Saved settings that couldn't be read, oldest first, kept when new ones take their place.
+  private static let unreadableKey = "OrbitSettingsUnreadable"
+  @ObservationIgnored private var unreadable: Any?
   private static let quitDeletionFailureKey = "OrbitQuitDeletionFailure"
   private let defaults: UserDefaults
   private let hoverPreferences: HoverPreferences
@@ -227,12 +245,19 @@ final class AppSettings {
     self.hoverPreferences = hoverPreferences
     hoverOnNotchedDisplay = hoverPreferences.isEnabled(hasNotch: true)
     hoverOnUnnotchedDisplay = hoverPreferences.isEnabled(hasNotch: false)
-    let decoded = defaults.data(forKey: Self.valuesKey).flatMap {
-      try? PropertyListDecoder().decode(Values.self, from: $0)
+    var loaded = Values()
+    if let saved = defaults.object(forKey: Self.valuesKey) {
+      if let decoded = (saved as? Data).flatMap({ try? PropertyListDecoder().decode(Values.self, from: $0) }) {
+        loaded = decoded
+      } else {
+        (loaded.limitsOnHold, loaded.wasUnreadable) = (true, true)
+      }
+      if loaded.wasUnreadable { unreadable = saved }
+      loaded.wasUnreadable = false
     }
     let currentShortcut = KeyboardShortcuts.getShortcut(for: shortcutName)
     lastValidShortcut = Self.isValidHotkey(currentShortcut) ? currentShortcut : Hotkey.defaultShortcut
-    stored = (decoded ?? Values()).normalized
+    stored = loaded.normalized
   }
 
   func connect(store: ClipStore, hover: HoverInteraction) {
@@ -326,6 +351,10 @@ final class AppSettings {
 
   private func persist() {
     guard let data = try? PropertyListEncoder().encode(stored) else { return }
+    if let unreadable {
+      defaults.set((defaults.array(forKey: Self.unreadableKey) ?? []) + [unreadable], forKey: Self.unreadableKey)
+      self.unreadable = nil
+    }
     defaults.set(data, forKey: Self.valuesKey)
   }
 
