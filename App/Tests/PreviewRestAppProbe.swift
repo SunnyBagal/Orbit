@@ -59,32 +59,35 @@ enum PreviewRestAppProbe {
       try rest()
       try pass()
       try open()
-      print("Preview rest: 0.3 s on one row opens it, a slow pass over ten rows does not, and an open one follows as before.")
+      print("Preview rest: \(wait) s on one row opens it, a slow pass over ten rows does not, and an open one follows as before.")
     } catch {
       print("Preview rest probe failed: \(error)")
       exit(1)
     }
   }
 
+  /// How long the app waits before the first preview.
+  static let wait = PreviewHoverDwell.firstRest
+
   static func rest() throws {
     // At rest from the start, with a hand that trembles by a point, and stopping just after coming onto the row.
     let still = Bench()
     still.hover()
-    still.move(for: 0.29)
-    try require(still.shown.isEmpty, "The preview opened before 0.3 s")
+    still.move(for: wait - 0.01)
+    try require(still.shown.isEmpty, "The preview opened before \(wait) s")
     still.move(for: 0.02)
-    try require(still.shown.count == 1, "A rest of 0.3 s on one row did not open the preview")
+    try require(still.shown.count == 1, "A rest of \(wait) s on one row did not open the preview")
     let trembling = Bench()
     trembling.pointer.y = 20
     trembling.hover()
-    for _ in 0..<8 { trembling.move(50, 50, for: 0.02); trembling.move(-50, -50, for: 0.02) }
-    try require(trembling.shown.count == 1 && trembling.shown[0].at < 0.32, "A trembling hand kept the preview away")
+    while trembling.now < wait + 0.01 { trembling.move(50, 50, for: 0.02); trembling.move(-50, -50, for: 0.02) }
+    try require(trembling.shown.count == 1 && trembling.shown[0].at < wait + 0.02, "A trembling hand kept the preview away")
     let arriving = Bench()
     arriving.pointer.y = -20
     arriving.hover()
     arriving.move(0, 200, for: 0.2)
-    arriving.move(for: 0.21)
-    try require(arriving.shown.map(\.id) == [ItemID("row 0")], "Coming to a stop on a row did not open its preview 0.3 s after reaching it")
+    arriving.move(for: wait - 0.09)
+    try require(arriving.shown.map(\.id) == [ItemID("row 0")], "Coming to a stop on a row did not open its preview \(wait) s after reaching it")
   }
 
   static func pass() throws {
@@ -93,7 +96,7 @@ enum PreviewRestAppProbe {
       bench.hover()
       bench.move(0, Bench.row / seconds, for: seconds * 10 - 0.02)
       try require(bench.shown.isEmpty, "A pass over ten rows, \(seconds) s each, opened the preview")
-      bench.move(for: 0.32)
+      bench.move(for: wait + 0.02)
       try require(bench.shown.count == 1, "Stopping after a pass of \(seconds) s a row did not open the preview")
     }
     // Across one wide picture, then off it.
