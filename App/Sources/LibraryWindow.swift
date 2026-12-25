@@ -944,6 +944,7 @@ final class LibraryViewModel {
     let cursor: PageCursor?, offset: Int?, key: ViewKey?, chosen: ItemID?
   }
   private var kept: KeptList?
+  fileprivate var keepsClipboard: Bool { kept != nil }
   private var goneTask: Task<Void, Never>?
   private var mayHoldGone = false
   /// Clips can be checked only while the rows on screen are the ones the view asks for. Otherwise a
@@ -5733,7 +5734,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   /// when they come on screen.
   private var listWaits = false
   /// An emptied list is the exception, so cleared clips leave the hidden rows too.
-  private var skipsList: Bool { listWaits && libraryContainer.isHidden && !model.items.isEmpty }
+  private var skipsList: Bool { listWaits && libraryContainer.isHidden && (!model.items.isEmpty || model.keepsClipboard) }
   private var shownSection: LibrarySection?
   /// Where Clipboard's list was when another section opened.
   private var clipboardTop: CGFloat = 0
