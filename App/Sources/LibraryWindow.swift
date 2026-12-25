@@ -2104,8 +2104,9 @@ final class LibraryViewModel {
   }
 
   /// Undo failed. Time and other deletes no longer delete the clips. Any other delete tries Undo again
-  /// first, and brings them back itself if it works. A quit has the last try: if the store still refuses
-  /// then, the next launch finds the clips staged and deletes them.
+  /// first, and brings them back itself if it works. So does the next copy that is saved. A quit has the
+  /// last try: if the store still refuses then, or Orbit crashes before any of these, the next launch finds
+  /// the clips staged and deletes them.
   private func keep(_ pending: PendingLibraryDelete) {
     pending.undoFailed = true
     let deletes = userDeletes, refresh = onStoreMutated, store = self.store
@@ -2113,7 +2114,7 @@ final class LibraryViewModel {
       refresh()
       if let library = Self.open, library.store === store { library.showBack(pending) }
     }
-    store.keepStaged(token: pending.storeToken) { joined in
+    store.keepStaged(token: pending.storeToken, triesOnCopy: true) { joined in
       DispatchQueue.main.async {
         MainActor.assumeIsolated {
           if !joined.isEmpty { OrbitWorkspace.shared.join(joined) }
