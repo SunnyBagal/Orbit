@@ -380,8 +380,9 @@ extension ClipStore {
   }
 
   /// Makes the full count if there is none yet, and lets pages load between its steps.
-  func countInSteps() throws {
-    while try !db.read({ try tally.advance($0) }) {}
+  /// With `onlyClips` it stops when the totals are known, before it looks for the files.
+  func countInSteps(onlyClips: Bool = false) throws {
+    while try !db.read({ try tally.advance($0, onlyClips: onlyClips) }) {}
   }
 
   /// Fast aggregate counts and top source-app buckets for the Library sidebar and stats card.
@@ -394,7 +395,7 @@ extension ClipStore {
     let pendingSnapshot = pendingDeleteSnapshot()
     let pending = pendingSnapshot.ids
     let pendingClause = Self.pendingExclusionClause(pending: pending)
-    try countInSteps()
+    try countInSteps(onlyClips: true)
     let snapshot = try db.read { db -> (
       total: Int, text: Int, images: Int, pinned: Int,
       today: Int, yesterday: Int,
@@ -495,8 +496,8 @@ extension ClipStore {
         return (total, textCount, imageCount, pinned, today, yesterday, signature, cached, cached.totalCopies, cached.topApps, cached.appCounts)
       }
 
-      // The first time this reads the whole history, once for these totals and the categories after them.
-      let counts = try self.tally.count(db, excluding: pending)
+      // The first time this reads every clip, once for these totals and the categories after them.
+      let counts = try self.tally.totals(db, excluding: pending)
       var buckets = counts.apps.map { LibraryAppBucket(bundleID: $0.key, count: $0.value) }
       buckets.sort { lhs, rhs in
         if lhs.count != rhs.count { return lhs.count > rhs.count }
