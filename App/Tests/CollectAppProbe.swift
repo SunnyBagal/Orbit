@@ -198,6 +198,46 @@ enum CollectAppProbe {
     addRich()
     await look()
     expect(["half"], "…and doesn't come back after it was taken out by hand")
+
+    // The first half equals an older clip, and the whole copy is a new one with the same text.
+    func older(_ text: String) async throws -> String {
+      fresh(on: false)
+      await copy(text)
+      guard let id = try store.page(.text, limit: 1).items.first?.id.rawValue else { throw Failure(description: "No older clip") }
+      return id
+    }
+    func isWhole(_ id: String?) -> Bool {
+      id.flatMap { try? store.summary(ItemID($0)) }?.representationTypes.contains(PasteboardTypes.rtf) == true
+    }
+    var old = try await older("twin 1")
+    collector.turnOn()
+    await copy("twin 1")
+    addRich()
+    await look()
+    check(hub.data.queue.count == 1 && hub.data.queue.first != old && isWhole(hub.data.queue.first),
+          "a copy whose first half equals an older clip: the whole copy takes the place", "\(hub.data.queue.count) queued")
+    mark(PasteboardTypes.concealed)
+    await look()
+    expect([], "…and leaves it when it turns out to be secret")
+
+    old = try await older("twin 2")
+    hub.update { $0.queue = [old] }
+    collector.turnOn()
+    await copy("twin 2")
+    addRich()
+    await look()
+    check(hub.data.queue.count == 2 && hub.data.queue.first == old && isWhole(hub.data.queue.last),
+          "the older clip keeps a place it had before, and the whole copy stands at the end", "\(hub.data.queue.count) queued")
+
+    old = try await older("twin 3")
+    collector.turnOn()
+    await copy("twin 3")
+    hub.editQueue { $0.removeAll() }
+    addRich()
+    await look()
+    expect([], "taken out by hand between the halves: the whole copy doesn't come in")
+    hub.undoQueueEdit()
+    check(hub.data.queue.count == 1 && isWhole(hub.data.queue.first), "…and Undo brings back the whole copy, not the older clip", "\(hub.data.queue.count) queued")
   }
 
   static func own() async throws {
