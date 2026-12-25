@@ -480,6 +480,27 @@ enum LibrarySectionsAppProbe {
     try press("Pins & queue")
     draw()
     check("choice", !says("Made-up clip number 2"), "a clip unpinned in the panel is still a pin")
+
+    // A copy arrives while the page is on screen and the section is brought up to date again.
+    try await wait("the pin that is left") { says("Made-up clip number 0") }
+    library.refreshIfOpen()
+    model.onChange?(.layout)
+    draw()
+    check("choice", says("Made-up clip number 0"), "Pins & queue goes empty when a copy arrives")
+    try press("Collections")
+    let page = library.probeController!.probeCollections
+    try await wait("the shelves again") { !page.isLoading && !page.rows.isEmpty }
+    try await rest(300)
+    let clip = page.scroll.contentView
+    clip.scroll(to: NSPoint(x: 0, y: 60))
+    page.scroll.reflectScrolledClipView(clip)
+    draw()
+    let cards = page.cards.count, rows = page.rows.count, top = clip.bounds.minY
+    library.refreshIfOpen()
+    model.onChange?(.layout)
+    draw()
+    check("choice", page.cards.count == cards && page.rows.count == rows && !page.isLoading, "Collections goes empty when a copy arrives")
+    check("choice", top > 0 && clip.bounds.minY == top, "Collections loses its place when a copy arrives: \(top) then \(clip.bounds.minY)")
   }
 
   /// The other glass design has the same heading place, Settings' plate included.
