@@ -29,6 +29,8 @@ struct CutShortAgainTests {
     func tell(_ gone: Int) { lock.withLock { if gone != last { counts.append(gone); last = gone } } }
   }
   private let store: ClipStore, disk = Disk(), ids: [ItemID], kept: ItemID
+  /// While it is lent, removals go in parts, as they do once a full disk refused them. This disk has room.
+  private let room: DiskReserve.Loan
   init() throws {
     let store = try freshStore(), clock = Clock()
     func add(_ n: Int) throws -> ItemID {
@@ -38,6 +40,7 @@ struct CutShortAgainTests {
     kept = try add(120)
     self.store = store
     store.db.add(transactionObserver: disk, extent: .databaseLifetime)
+    room = store.reserve.borrow()
   }
   private var gone: Int { get throws { try store.missingClips(Set(ids.map(\.rawValue))).count } }
   private func shown(_ store: ClipStore) throws -> [ItemID] { try store.allItems(.text).map(\.id) }
@@ -46,7 +49,7 @@ struct CutShortAgainTests {
   /// The delete is cut short after a part, and Undo is refused too.
   private func cutShort(_ told: Told) throws {
     let token = try store.stageDelete(ids, asked: true)
-    disk.fill { $0 != 2 }
+    disk.fill { $0 != 1 }
     #expect(throws: (any Error).self) { try store.commitStagedDelete(token: token) }
     #expect(throws: (any Error).self) { try store.undoStagedDelete(token: token) }
     store.finishLater(token: token) { [store, ids] in
@@ -61,10 +64,11 @@ struct CutShortAgainTests {
     try cutShort(told)
     store.finishRemovals()
     #expect(try gone == 50 && told.gone.isEmpty, "nothing went, so nobody hears of any")
-    disk.fill { $0 != 2 }
+    disk.fill { $0 != 1 }
     store.finishRemovals()
     #expect(try gone == 100 && shown(store) == [kept] && store.hasUnfinishedRemovals)
     #expect(told.gone == [100])
+    room.end()
     disk.fill { _ in false }
     store.finishRemovals()
     #expect(try gone == 120 && shown(store) == [kept] && !store.hasUnfinishedRemovals && files(store) == 1)
