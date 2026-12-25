@@ -92,7 +92,7 @@ public final class ClipStore: @unchecked Sendable {
   private var pendingDeleteVersion = 0
   /// Staged deletes whose Undo failed, and whom to tell once their clips are back: see `keepStaged`.
   private var wantedTokens: [Int: @Sendable ([ItemID: ItemID]) -> Void] = [:]
-  /// Clips that joined a wanted one in a write whose in-memory half hasn't run yet.
+  /// Clips that joined a wanted one in a committed delete that hasn't told anyone yet.
   private var wantedJoins: [ItemID: ItemID] = [:]
 
   public var settings: Settings { lock.withLock { _settings } }
@@ -1381,7 +1381,7 @@ public final class ClipStore: @unchecked Sendable {
   /// each such clip with the one it became.
   @discardableResult
   public func undoStagedDelete(token: Int, onJoin: ([ItemID: ItemID]) -> Void = { _ in }) throws -> [ItemID] {
-    let (restored, joined, blobs): ([ItemID], [ItemID: ItemID], [String]) = try db.write { db in
+    var (restored, joined, blobs): ([ItemID], [ItemID: ItemID], [String]) = try db.write { db in
       let (tokenIDs, stillStagedElsewhere): ([String], Set<String>) = lock.withLock {
         guard let ids = pendingDeleteTokens[token] else { return ([], []) }
         var other = Set<String>()
@@ -1412,6 +1412,10 @@ public final class ClipStore: @unchecked Sendable {
         pendingDeleteVersion &+= 1
       }
       wantedTokens[token] = nil
+      // A delete that brought them back a moment ago leaves telling to this Undo.
+      let back = Set(restored), earlier = wantedJoins.filter { back.contains($0.value) }
+      earlier.keys.forEach { wantedJoins[$0] = nil }
+      joined.merge(earlier) { new, _ in new }
       noteJoinedLocked(joined)
     }
     if !joined.isEmpty {
@@ -1606,7 +1610,10 @@ public final class ClipStore: @unchecked Sendable {
     }
     let (joined, blobs) = try Self.joinTwins(db, of: Array(wanted), excluding: [])
     hashes += blobs
-    lock.withLock { wantedJoins = joined }
+    if !joined.isEmpty {
+      // Only once it is committed. Another delete can follow before this one has told whoever wants them.
+      db.afterNextTransaction { _ in self.lock.withLock { self.wantedJoins.merge(joined) { _, new in new } } }
+    }
     return (hashes, deletedAny)
   }
 

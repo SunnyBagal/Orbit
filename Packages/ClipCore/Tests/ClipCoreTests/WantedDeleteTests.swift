@@ -104,6 +104,27 @@ struct WantedDeleteTests {
     #expect(try store.summary(wanted).numberOfCopies == 2)
   }
 
+  @Test("A delete that is rolled back at its end leaves nothing of the join behind")
+  func rolledBackJoin() throws {
+    let store = try ClipStore(directory: makeTemporaryStoreDirectory("wanted-rollback")), told = Told()
+    let wanted = try add(store, "same", 1), other = try add(store, "other", 2)
+    store.keepStaged(token: try store.stageDelete([wanted])) { told.add($0) }
+    let again = try add(store, "same", 3)
+    // The constraint is only checked by the commit, after the clips have joined.
+    try store.db.write { try $0.execute(sql: """
+      CREATE TABLE late_parent (id INTEGER PRIMARY KEY);
+      CREATE TABLE late (parent INTEGER REFERENCES late_parent(id) DEFERRABLE INITIALLY DEFERRED);
+      CREATE TRIGGER late_refusal AFTER DELETE ON item BEGIN INSERT INTO late VALUES (1); END
+      """) }
+    #expect(throws: (any Error).self) { try store.delete(other) }
+    #expect(told.calls.isEmpty && store.hasPendingDeletes)
+    #expect(try shown(store) == [other, again])
+    try store.db.write { try $0.execute(sql: "DROP TRIGGER late_refusal") }
+    try store.delete(again)
+    #expect(told.calls == [[:]], "the clip that had joined was deleted instead")
+    #expect(try shown(store) == [wanted, other])
+  }
+
   @Test("After Undo worked, or for a delete already committed, nothing is told")
   func endedTokens() throws {
     let store = try ClipStore(directory: makeTemporaryStoreDirectory("wanted-ended")), told = Told()
