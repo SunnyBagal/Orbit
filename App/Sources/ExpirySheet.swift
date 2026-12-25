@@ -48,6 +48,10 @@ final class ExpirySheet: NSObject, NSTextFieldDelegate {
   private var chosen: Int?
   private weak var parent: NSWindow?
 
+  /// Puts the panel on the window and calls back when it has ended. Only probes replace these two, to keep it off screen.
+  static var begin: (NSWindow, NSPanel, @escaping () -> Void) -> Void = { window, panel, ended in window.beginSheet(panel) { _ in ended() } }
+  static var finish: (NSWindow, NSPanel) -> Void = { window, panel in window.endSheet(panel) }
+
   /// `count` says how many clips are older than that many days, or nil if it can't.
   /// `done` gets the days, or nil if Expire stays off.
   static func ask(on window: NSWindow, count: @escaping (Int) async -> Int?, done: @escaping (Int?) -> Void) {
@@ -137,7 +141,7 @@ final class ExpirySheet: NSObject, NSTextFieldDelegate {
     let center = NotificationCenter.default
     center.addObserver(self, selector: #selector(leave), name: NSWindow.willCloseNotification, object: window)
     center.addObserver(self, selector: #selector(leave), name: LibraryDesign.didChangeNotification, object: nil)
-    window.beginSheet(panel) { _ in // keeps this object until the sheet ends
+    Self.begin(window, panel) { // keeps this object until the sheet ends
       center.removeObserver(self)
       done(self.chosen)
     }
@@ -151,7 +155,7 @@ final class ExpirySheet: NSObject, NSTextFieldDelegate {
     counting?.cancel()
     chosen = days
     panel.stops = []
-    parent?.endSheet(panel)
+    if let parent { Self.finish(parent, panel) }
     panel.orderOut(nil)
   }
 
