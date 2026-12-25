@@ -27,7 +27,7 @@ A normal paste gives the app everything that came with the copy, such as that ad
 | Images you save | Your screenshot folder, else the Desktop, or a folder you choose |
 | The key for T3 Code, if you sign in | This Mac's login keychain, never synced |
 
-The history folder is open to your account only. Orbit puts a file there that asks Spotlight to leave it out; we haven't checked that macOS always does. Time Machine skips it unless you change that in Settings.
+The history folder is open to your account only. Orbit puts a file there that asks Spotlight to leave it out; we haven't checked that macOS always does. Time Machine skips it unless you change that in Settings. The `Orbit Secure Texts` folder is set up the same way, but there you can't change it: **Time Machine doesn't back up what you save there.**
 
 **Orbit doesn't encrypt the history.** Any program that runs as you can read it, and so can someone with your unlocked Mac. Turn on FileVault to protect it when the Mac is off.
 
