@@ -28,6 +28,123 @@ struct FaultSearchFourRepairTests {
     #expect(store.settings.ignoredApps == ["com.example.secrets", "COM.Example.Upper"], "the list stays as it was typed")
   }
 
+  // MARK: A clock that is far ahead
+
+  private static let start = Date(timeIntervalSince1970: 1_800_000_000), day: TimeInterval = 86_400
+
+  /// Hours that go by without waiting for them.
+  private final class Ticks: @unchecked Sendable {
+    private let lock = NSLock(), start = ContinuousClock.now
+    private var seconds = 0.0
+    func pass(_ time: TimeInterval) { lock.withLock { seconds += time } }
+    var now: ContinuousClock.Instant { lock.withLock { start + .seconds(seconds) } }
+  }
+
+  private func save(_ store: ClipStore, _ text: String, _ date: Date) throws -> ItemID {
+    try #require(try store.ingest(RecordingSnapshot(changeCount: 1, [(T.plainText, .text(text))]),
+                                  context: CaptureContext(frontmostAppBundleID: "com.example.app", now: date)).itemID)
+  }
+
+  /// Five clips and Expire at 30 days. Its limits were checked once, at `start` + 10 s.
+  private func storeWithExpire(_ ticks: Ticks) throws -> ClipStore {
+    var settings = Settings()
+    settings.ageLimit = 30 * Self.day
+    let store = try freshStore(settings)
+    store.steadyClock.ticks = { ticks.now }
+    for n in 0..<5 { _ = try save(store, "clip \(n)", Self.start + Double(n)) }
+    #expect(try store.enforceLimits(now: Self.start + 10).isEmpty) // control
+    return store
+  }
+
+  @Test("a clock that is years ahead for a moment costs no clips, also with a copy or a restart meanwhile")
+  func clockAhead() throws {
+    let ticks = Ticks()
+    var store = try storeWithExpire(ticks)
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let wrong = Self.start + 5 * 365 * Self.day
+    #expect(try store.enforceLimits(now: wrong).isEmpty)
+    ticks.pass(600)
+    _ = try save(store, "made meanwhile", wrong + 600)
+    #expect(try store.enforceLimits(now: wrong + 600).isEmpty)
+    store = try ClipStore(directory: store.directory, settings: store.settings)
+    store.steadyClock.ticks = { ticks.now }
+    #expect(try store.enforceLimits(now: wrong + 610).isEmpty, "after a restart")
+    ticks.pass(1_200)
+    #expect(try store.enforceLimits(now: Self.start + 1_810).isEmpty, "the clock is right again")
+    // The time ahead doesn't count towards the next one.
+    ticks.pass(3_000)
+    #expect(try store.enforceLimits(now: wrong + 4_810).isEmpty)
+    #expect(try store.allItems(.text).count == 6)
+  }
+
+  @Test("a Mac that was off for months expires its clips an hour later")
+  func offForMonths() throws {
+    let ticks = Ticks()
+    var store = try storeWithExpire(ticks)
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    store = try ClipStore(directory: store.directory, settings: store.settings)
+    store.steadyClock.ticks = { ticks.now }
+    let later = Self.start + 90 * Self.day
+    #expect(try store.enforceLimits(now: later).isEmpty)
+    ticks.pass(3_500)
+    #expect(try store.enforceLimits(now: later + 3_500).isEmpty)
+    ticks.pass(200)
+    #expect(try store.enforceLimits(now: later + 3_700).count == 5)
+  }
+
+  @Test("time that really went by, awake or asleep, expires clips at once")
+  func timeGoesBy() throws {
+    let ticks = Ticks(), store = try storeWithExpire(ticks)
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    ticks.pass(40 * Self.day)
+    #expect(try store.enforceLimits(now: Self.start + 40 * Self.day).count == 5)
+  }
+
+  @Test("the count limit doesn't wait for the clock")
+  func countLimitWithAWrongClock() throws {
+    let store = try storeWithExpire(Ticks())
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    try store.update { $0.historyLimit = 3 }
+    #expect(try store.enforceLimits(now: Self.start + 5 * 365 * Self.day).count == 2)
+  }
+
+  // MARK: A clock that is behind
+
+  @Test("copies made while the clock is behind go in the order they came", arguments: [false, true])
+  func clockBehind(copiedAgain: Bool) throws {
+    var settings = Settings()
+    settings.historyLimit = 5
+    let store = try freshStore(settings), wrong = Self.start - 365 * Self.day
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    var clips: [ItemID] = []
+    for n in 0..<5 { clips.append(try save(store, "clip \(n)", Self.start + Double(n))) }
+    // Copying the oldest clip again makes it the newest.
+    let first = try save(store, copiedAgain ? "clip 0" : "wrong 0", wrong)
+    #expect(try store.enforceLimits(now: wrong) == (copiedAgain ? [] : [clips[0]]))
+    #expect(try store.summary(first).lastCopiedAt == wrong, "the date shown is the clock's")
+    let second = try save(store, "wrong 1", wrong + 1)
+    #expect(try store.enforceLimits(now: wrong + 1) == [clips[1]])
+    // The clock is right again. The clips from before still go first, then these two.
+    var gone: [ItemID] = []
+    for n in 0..<6 {
+      _ = try save(store, "right \(n)", Self.start + 100 + Double(n))
+      gone += try store.enforceLimits(now: Self.start + 100 + Double(n))
+    }
+    #expect(Array(gone.prefix(5)) == [clips[2], clips[3], clips[4], first, second])
+  }
+
+  @Test("a clip that is really too old expires before one that isn't, whatever the clock was")
+  func expiryUsesTheDate() throws {
+    var settings = Settings()
+    settings.ageLimit = 30 * Self.day
+    let store = try freshStore(settings)
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let new = try save(store, "dated today", Self.start)
+    let old = try save(store, "dated a year ago", Self.start - 365 * Self.day)
+    #expect(try store.enforceLimits(now: Self.start + 1) == [old])
+    #expect(try store.summary(new).id == new)
+  }
+
   // MARK: Pins and the disk budget
 
   private static let budget = 10_000_000, share = budget / 10
