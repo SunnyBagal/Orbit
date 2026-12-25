@@ -11,7 +11,7 @@ Every clip has a checkbox. Check several and Copy, Save, Add to shelf and the qu
 - **Copy** takes one clip of any kind, or any number of texts joined in the order you checked them. It is unavailable for several pictures or when a file is among them.
 - **Save** writes one picture, one text file, a copy of one file, or a ZIP for a mixture. Pictures go to your images folder. Anything that includes text or a file goes to the private folder, readable only by you.
 - **Add to queue** puts the checked clips at the end of the paste queue in the order you checked them. Clips that are already queued keep their place. Undo in Pins & queue takes them all back. The button needs the clip on show to be one of the checked ones; right-clicking a checked clip always works.
-- **Select all** includes clips that have not been loaded yet. Copy, Save and Delete take up to 5,000 clips at a time; past that they are unavailable and the count says so. Searching, filtering or changing section clears the checks. Clicking a row clears them and shows that clip.
+- **Select all** includes clips that have not been loaded yet. Copy, Save, Delete and Add to queue take up to 5,000 clips at a time; past that they are unavailable and the count says so. Searching, filtering or changing section clears the checks. Clicking a row clears them and shows that clip.
 - If a checked clip has been removed from history, Orbit unchecks it, says so, and does nothing else until you try again.
 - When something new is copied, the list keeps the clip you are on and your place in it. **Show in Clipboard** looks through the 5,000 newest clips, and says so when a clip is further back.
 
