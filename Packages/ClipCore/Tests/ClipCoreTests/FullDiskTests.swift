@@ -46,9 +46,18 @@ struct FullDiskTests {
 
   /// A history whose database is larger than anything Orbit could keep free for a removal.
   private func largeStore(_ directory: URL, _ clock: Clock) throws -> (ClipStore, [ItemID]) {
-    let store = try ClipStore(directory: directory)
-    let ids = try (0..<1_500).map { n in
-      try #require(try store.copyText("clip \(n) " + Synthetic.text(length: 3_500, seed: UInt64(n)), clock: clock).itemID)
+    let store = try ClipStore(directory: directory), ids = (0..<1_500).map { ItemID("clip \($0)") }
+    // In one write: saved copy by copy this takes minutes.
+    try store.db.write { db in
+      for (n, id) in ids.enumerated() {
+        let text = "clip \(n) " + Synthetic.text(length: 3_500, seed: UInt64(n)), at = clock.tick().1.timeIntervalSince1970
+        try db.execute(sql: """
+          INSERT INTO item (id, panel, title, firstCopiedAt, lastCopiedAt, contentHash) VALUES (?, 'text', ?, ?, ?, ?)
+          """, arguments: [id.rawValue, String(text.prefix(100)), at, at, "hash \(n)"])
+        try db.execute(sql: "INSERT INTO representation (itemId, ord, type, data) VALUES (?, 0, ?, ?)",
+                       arguments: [id.rawValue, T.plainText, Data(text.utf8)])
+        try SearchIndex.write(db, itemID: id.rawValue, text: text)
+      }
     }
     _ = try store.db.writeWithoutTransaction { try $0.checkpoint(.truncate) }
     #expect(try store.diskUsage().databaseBytes > 20 << 20, "too small to show anything")
