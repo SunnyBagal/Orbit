@@ -389,6 +389,40 @@ enum FaultRepairsAppProbe {
 
   // MARK: Saving a clip of several files
 
+  enum Meanwhile: String, CaseIterable { case nothing = "nothing", edited = "is edited", replaced = "is replaced by another file" }
+
+  /// The second file can't be copied. What happened to the first copy while Orbit tried?
+  static func copiesMeanwhile(_ what: Meanwhile) throws {
+    let root = try makeTemporaryStoreDirectory("repairs-copies"), files = FileManager.default, out = root.appendingPathComponent("out")
+    try files.createDirectory(at: out, withIntermediateDirectories: true)
+    let one = root.appendingPathComponent("one.txt"), copy = out.appendingPathComponent("one.txt")
+    try Data("synthetic".utf8).write(to: one)
+    var step = 0, theirs = Data()
+    let sources = AnySequence { AnyIterator { () -> URL? in
+      step += 1
+      if step == 1 { return one }
+      if step == 2 {
+        switch what {
+        case .nothing: break
+        case .edited: // the same length, so only the date tells
+          theirs = Data("SYNTHETIC".utf8)
+          if let handle = try? FileHandle(forWritingTo: copy) { try? handle.write(contentsOf: theirs); try? handle.close() }
+        case .replaced:
+          theirs = Data("their own".utf8)
+          let new = root.appendingPathComponent("new.txt")
+          try? theirs.write(to: new)
+          if let date = try? files.attributesOfItem(atPath: copy.path)[.modificationDate] { try? files.setAttributes([.modificationDate: date], ofItemAtPath: new.path) }
+          _ = rename(new.path, copy.path)
+        }
+        return root.appendingPathComponent("missing.txt")
+      }
+      return nil
+    } }
+    check((try? ClipBundle.copyFiles(sources, into: out)) == nil, "control: the save fails, and the first copy \(what == .nothing ? "is as it was" : what.rawValue) meanwhile")
+    let left = try? Data(contentsOf: copy)
+    check(what == .nothing ? left == nil : left == theirs, what == .nothing ? "…the copy is removed" : "…the person's file stays")
+  }
+
   static func saveFiles(refused: Bool, library: Bool) async throws {
     let root = try makeTemporaryStoreDirectory("repairs-files"), files = FileManager.default
     let store = try ClipStore(directory: root.appendingPathComponent("store")), out = root.appendingPathComponent("out")
@@ -467,6 +501,7 @@ enum FaultRepairsAppProbe {
       ("Apps", { try lastListedApp() }),
       ("Drop", { try await shelfDrop(cancels: false); try await shelfDrop(cancels: true) }),
       ("Files", { for library in [false, true] { for refused in [false, true] { try await saveFiles(refused: refused, library: library) } } }),
+      ("Copies", { for what in Meanwhile.allCases { try copiesMeanwhile(what) } }),
       ("Down", { try await downWhileReading(waits: true); try await downWhileReading(waits: false) }),
       ("Join", { try await placeOfAHalf(joins: false); try await placeOfAHalf(joins: true) }),
       ("Whole", { for page in Page.allCases { try await completed(page) } }),
