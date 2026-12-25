@@ -252,7 +252,7 @@ enum FaultSearchTwoAppProbe {
     let suite = "orbit-fault2-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let settings = AppSettings(defaults: defaults), (owner, window) = try settingsPage(.history, settings)
-    guard let field = window.contentView.map(views)?.compactMap({ $0 as? NSTextField }).first(where: { $0.accessibilityLabel() == "Unpinned items to keep" && $0.isEditable }),
+    guard let field = window.contentView.map(views)?.compactMap({ $0 as? NSTextField }).first(where: { $0.accessibilityLabel() == "Clips to keep, without pinned (100 to 100,000)" && $0.isEditable }),
           window.makeFirstResponder(field), let editor = field.currentEditor() as? NSTextView else { throw Failure(what: "no number field") }
     editor.selectAll(nil)
     editor.insertText("250", replacementRange: editor.selectedRange())

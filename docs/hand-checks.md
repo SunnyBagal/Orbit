@@ -32,7 +32,7 @@ Write down each old value first. Then change all ten in the test copy's Settings
 | 3 | Hover dwell (ms) | General | 300 |
 | 4 | Paste as plain text by default | General | the other state |
 | 5 | Launch at login | General | on |
-| 6 | Unpinned items to keep, and Disk budget (MB) | History | 900 and 800 |
+| 6 | Clips to keep, without pinned (100 to 100,000), and Space on disk in MB (100 or more) | History | 900 and 800 |
 | 7 | Exclude clipboard history from Time Machine | History | the other state |
 | 8 | Ignored Applications | Filters | add `com.example.orbit-hand` |
 | 9 | Ignored Pasteboard Types | Filters | add `com.example.orbit-type` |

@@ -1186,11 +1186,11 @@ final class OrbitSettingsViewController: NSViewController {
 
     case .history:
       var limitRows: [NSView] = [
-        makeNumberRow("Unpinned items to keep", value: settings.values.historyLimit, width: innerW, savedLimit: { [settings] in settings.values.historyLimit }) { [weak self] val in
+        makeNumberRow("Clips to keep, without pinned (100 to 100,000)", value: settings.values.historyLimit, width: innerW, savedLimit: { [settings] in settings.values.historyLimit }) { [weak self] val in
           self?.settings.values.historyLimit = val
           self?.rebuildTabContent()
         },
-        makeNumberRow("Disk budget (MB)", value: settings.values.diskBudgetMB, width: innerW, savedLimit: { [settings] in settings.values.diskBudgetMB }) { [weak self] val in
+        makeNumberRow("Space on disk in MB (100 or more)", value: settings.values.diskBudgetMB, width: innerW, savedLimit: { [settings] in settings.values.diskBudgetMB }) { [weak self] val in
           self?.settings.values.diskBudgetMB = val
           self?.rebuildTabContent()
         },
