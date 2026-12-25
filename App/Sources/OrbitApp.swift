@@ -1055,6 +1055,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       guard let self else { return }
       hover.resize(to: geometry, rail: workspaceNotch.railTarget)
     }
+    for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
+                 NSWorkspace.sessionDidBecomeActiveNotification, NSWorkspace.didActivateApplicationNotification] {
+      NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(recheckPointer), name: name, object: nil)
+    }
     hub.openLibrary = { [weak self] in self?.openLibrary(section: .library) }
     hub.openCalendar = { [weak self] day in
       self?.openLibrary(section: .tool(.calendar))
@@ -1262,6 +1266,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       if !isTerminating { workspaceNotch.rest.refresh() }
     }
   }
+
+  /// The Mac woke or another app came to the front while a panel was open on hover.
+  @objc private func recheckPointer() { hover.recheck() }
 
   private func fitActivityTriggers() {
     let chips = workspaceNotch.rest.current
