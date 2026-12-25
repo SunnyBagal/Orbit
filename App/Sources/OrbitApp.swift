@@ -1682,9 +1682,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private func didDeleteItem(_ id: ItemID) {
     // Also called when a delete is only staged: shelves and queue wait until the clip is really gone.
     // One that had joined another clip went as that clip.
-    if let store, let gone = try? store.missingClips([id.rawValue, store.current(id).rawValue]), !gone.isEmpty {
-      OrbitWorkspace.shared.forget(gone)
-    }
+    let clips = Set([id, store?.current(id) ?? id])
+    if let gone = try? store?.missingClips(Set(clips.map(\.rawValue))), !gone.isEmpty { OrbitWorkspace.shared.forget(gone) }
     previewDwell?.cancel()
     preview?.close()
     pinsTask?.cancel()
@@ -1693,7 +1692,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     historyApplied = false
     textList?.releaseWindow(keepingScroll: true)
     imageGrid?.clearAfterHistoryReset()
-    libraryWindow.removeDeletedItemIfOpen(id)
+    clips.forEach(libraryWindow.removeDeletedItemIfOpen)
     if search?.query.isEmpty == false { search?.refresh() }
   }
 
