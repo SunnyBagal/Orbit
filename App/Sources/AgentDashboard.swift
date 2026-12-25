@@ -169,9 +169,9 @@ final class AgentDashboard: NSView, NotchPage {
     let text = AgentEmptyText(hub)
     empty.describe(text.title, text.hint)
     empty.paint = { rect in
-      UsageInk.box(rect, UsageInk.card, 18)
+      AgentPages.ground(rect)
       let y = rect.midY + 28
-      StudyIcon.agents.draw(in: NSRect(x: rect.midX - 15, y: y - 85, width: 30, height: 30), color: NotchInk.mint)
+      StudyIcon.agents.draw(in: NSRect(x: rect.midX - 15, y: y - 85, width: 30, height: 30), color: AgentSessionLook.violet)
       for (i, line) in ([text.title] + text.lines).enumerated() {
         NotchInk.text(line, i == 0 ? 17 : 12, i == 0 ? 600 : 400, i == 0 ? .white : NotchInk.quiet,
                       x: 8, mid: y - 32 + CGFloat(i) * 22, width: rect.width - 16, align: .center)

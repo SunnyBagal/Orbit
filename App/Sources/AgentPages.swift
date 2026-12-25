@@ -23,7 +23,7 @@ final class AgentPages: NSView {
   private var quiet = 0.0, woven = 0.0
   private static let patience = 30.0
   private var link: CADisplayLink?, last: CFTimeInterval = 0
-  private var asleep = false
+  private var asleep = false, contrast = AgentHeat.strong()
   override var isFlipped: Bool { true }
 
   init(hub: OrbitWorkspace) {
@@ -66,6 +66,8 @@ final class AgentPages: NSView {
     if enters { quiet = 0 }
     shown = (tab, print)
     arrives = false
+    let held = before != nil && window?.firstResponder === before
+    before?.onHover = nil
     cards.forEach { $0.removeFromSuperview() }
     before?.removeFromSuperview()
     (cards, week) = ([], nil)
@@ -106,6 +108,7 @@ final class AgentPages: NSView {
     layoutSubtreeIfNeeded()
     silk.shape = week?.shape ?? (tab == 0 ? .grid : tab == 2 ? .ridge : .wheel)
     arrange(before, enters: enters)
+    if held, let week { window?.makeFirstResponder(week) }
   }
 
   /// The newest word on each limit.
@@ -208,14 +211,14 @@ final class AgentPages: NSView {
     for (i, limit) in limits.enumerated() {
       let y = box.minY + CGFloat(i) * room, current = current(limit, now: now)
       guard y + 38 < box.maxY else { break }
-      AgentMark.draw(limit.provider, in: NSRect(x: box.minX, y: y + 2, width: 15, height: 15))
-      NotchInk.text(limit.provider + " · " + limit.window, 12, 550, .white, x: box.minX + 22, mid: y + 9.5, width: box.width - 78)
-      let heat = CGFloat(min(100, current ?? 0)) / 100
-      NotchInk.text(current.map { "\($0)%" } ?? "—", 12, 600, current == nil ? NotchInk.quiet : AgentHeat.ink(heat), x: box.maxX - 60, mid: y + 9.5, width: 60, align: .right, tabular: true)
+      AgentMark.draw(limit.provider, in: NSRect(x: box.minX, y: y, width: 18, height: 18))
+      NotchInk.text(limit.provider + " · " + limit.window, 12, 550, .white, x: box.minX + 25, mid: y + 9.5, width: box.width - 81)
+      let heat = CGFloat(min(100, current ?? 0)) / 100, ink = (current ?? 0) >= 90 ? NotchInk.orange : AgentHeat.ink(heat)
+      NotchInk.text(current.map { "\($0)%" } ?? "—", 12, 600, current == nil ? NotchInk.quiet : ink, x: box.maxX - 60, mid: y + 9.5, width: 60, align: .right, tabular: true)
       let bar = NSRect(x: box.minX, y: y + 21, width: box.width, height: 5)
-      UsageInk.box(bar, .white.withAlphaComponent(0.08), 2.5)
+      UsageInk.box(bar, .white.withAlphaComponent(AgentHeat.strong() ? 0.3 : 0.08), 2.5)
       let t = CGFloat(min(1, max(0, (since - Double(i) * 0.12) / 0.7))), fill = 1 - pow(1 - t, 3)
-      if heat > 0, fill > 0 { UsageInk.box(NSRect(x: bar.minX, y: bar.minY, width: max(5, bar.width * heat * fill), height: 5), AgentHeat.ink(heat), 2.5) }
+      if heat > 0, fill > 0 { UsageInk.box(NSRect(x: bar.minX, y: bar.minY, width: max(5, bar.width * heat * fill), height: 5), ink, 2.5) }
       NotchInk.text(time(limit, now: now), 10.5, 450, .study(0xA0A0A8), x: box.minX, mid: y + 34.5, width: box.width)
     }
   }
@@ -274,6 +277,7 @@ final class AgentPages: NSView {
 
   /// Unseen, nothing moves and nothing wakes Orbit: the page is a still picture of its end.
   @objc private func refresh() {
+    if contrast != AgentHeat.strong() { contrast.toggle(); week?.needsDisplay = true }
     let moves = mayMove && shown.tab != 1
     silk.run(moves && quiet < Self.patience)
     motes.run(silk.isMoving)

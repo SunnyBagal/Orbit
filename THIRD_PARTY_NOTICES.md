@@ -15,6 +15,34 @@ The logos of agents and browsers in the app are trademarks of their owners. They
 
 Three logo files come from open-source repositories: [Aider](https://github.com/Aider-AI/aider/blob/main/LICENSE.txt) and [Goose](https://github.com/aaif-goose/goose/blob/main/LICENSE) (Apache License 2.0), and [T3 Code](https://github.com/pingdotgg/t3code/blob/main/LICENSE) (MIT, Copyright (c) 2026 T3 Tools Inc.).
 
+## Fabric Kit
+
+The loading squares Moon, Ripple and Drape in `App/Sources/AgentOrbs.swift` are written after the engines of the same names in [Fabric Kit](https://github.com/inkspireadi/fabric-kit).
+
+```
+MIT License
+
+Copyright (c) 2026 Aditya Sur
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## GRDB.swift
 
 ```

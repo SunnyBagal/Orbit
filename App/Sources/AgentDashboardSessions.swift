@@ -6,7 +6,7 @@ final class AgentDashboardSessions: NSScrollView {
   private let canvas = AgentUsageCanvas(), column = AgentUsageCanvas()
   /// The card that holds the list, and what lets its last line fade.
   private let side = AgentUsageCanvas(), list = NSScrollView(), veil = CAGradientLayer()
-  private var piles: [NotchHit] = [], highest = 0
+  private var piles: [NotchHit] = [], highest = 0, abreast = 3
   private var ranks: [UUID: AgentSessionGroup] = [:]
   private(set) var rows: [UUID: AgentProviderRow] = [:]
   private(set) var selected: UUID?
@@ -28,9 +28,11 @@ final class AgentDashboardSessions: NSScrollView {
   private let spinner: AgentMotionView
   let square: AgentMotionView
   /// What the square leaves room for, and the side that came of it.
-  private var room = AgentSquareRoom(), fitted: (id: UUID?, room: AgentSquareRoom, size: NSSize, side: CGFloat)?
+  private var room = AgentSquareRoom(), fitted: (id: UUID?, room: AgentSquareRoom, size: NSSize, side: CGFloat, low: Bool)?
   private var works = false
   private var pillWidth: CGFloat = 0
+  /// Icons of the apps that agents run in, where Orbit has no logo.
+  private let hosts = AgentDashboardHosts()
   private var commandTop: CGFloat = 0
   /// What each row and the right side said last, to fade in only what is new.
   private var shown: [UUID: String] = [:]
@@ -73,8 +75,8 @@ final class AgentDashboardSessions: NSScrollView {
 
   init(hub: OrbitWorkspace) {
     self.hub = hub
-    spinner = AgentMotionView(.icon(hub.agentThinking))
-    square = AgentMotionView(.square(hub.agentEffect))
+    spinner = AgentMotionView(.icon(hub.agentThinking), inks: [AgentSessionLook.violet])
+    square = AgentMotionView(.square(hub.agentEffect), inks: hub.agentSquareInks)
     super.init(frame: .zero)
     for scroll in [self, list] {
       scroll.drawsBackground = false
@@ -87,7 +89,9 @@ final class AgentDashboardSessions: NSScrollView {
     list.documentView = column
     canvas.addSubview(side)
     side.wantsLayer = true
-    side.layer?.backgroundColor = UsageInk.card.cgColor
+    side.layer?.backgroundColor = AgentHeat.ground.cgColor
+    side.layer?.borderColor = AgentHeat.rim.cgColor
+    side.layer?.borderWidth = 0.75
     side.layer?.cornerRadius = 18
     side.layer?.cornerCurve = .continuous
     canvas.addSubview(list)
@@ -97,7 +101,9 @@ final class AgentDashboardSessions: NSScrollView {
     (veil.startPoint, veil.endPoint) = (CGPoint(x: 0, y: 0), CGPoint(x: 0, y: 1))
     canvas.addSubview(inspector)
     inspector.wantsLayer = true
-    inspector.layer?.backgroundColor = UsageInk.card.cgColor
+    inspector.layer?.backgroundColor = AgentHeat.ground.cgColor
+    inspector.layer?.borderColor = AgentHeat.rim.cgColor
+    inspector.layer?.borderWidth = 0.75
     inspector.layer?.cornerRadius = 18
     inspector.layer?.cornerCurve = .continuous
     inspector.addSubview(header)
@@ -119,6 +125,7 @@ final class AgentDashboardSessions: NSScrollView {
         view.enterNotch()
       }
     }
+    hosts.changed = { [weak self] in self?.header.needsDisplay = true }
     column.addSubview(folder)
     folder.run = { [weak self] in
       guard let self else { return }
@@ -136,8 +143,8 @@ final class AgentDashboardSessions: NSScrollView {
   }
   required init?(coder: NSCoder) { nil }
 
-  /// One pile of squares for each thing agents do. A press shows its first name below.
-  private func showPiles() {
+  /// One pile of logos for each thing agents do. A press shows its first name below.
+  private func showPiles(_ names: [UUID: String]) {
     let sorted = Dictionary(grouping: live) { AgentSessionLook.pile(ranks[$0] ?? .working) }
     highest = sorted.values.map(\.count).max() ?? 0
     if piles.isEmpty {
@@ -161,7 +168,8 @@ final class AgentDashboardSessions: NSScrollView {
       }
       pile.setAccessibilityValue("\(ids.count)")
       pile.toolTip = group == .waiting ? "Waiting for background jobs" : nil
-      pile.paint = { AgentSessionLook.pile(ids.count, group, name, chosen: chosen, in: $0, hot: $1) }
+      let agents = ids.map { rows[$0]?.name ?? names[$0] ?? "" }
+      pile.paint = { [weak self] in AgentSessionLook.pile(agents, group, name, chosen: chosen, in: $0, across: self?.abreast ?? 3, hot: $1) }
     }
     side.paint = { [weak self] rect in
       guard let self, !live.isEmpty else { return }
@@ -225,7 +233,7 @@ final class AgentDashboardSessions: NSScrollView {
     }.map(\.element)
     ranks = all
     finished = ended
-    showPiles()
+    showPiles(Dictionary(uniqueKeysWithValues: sessions.map { ($0.id, $0.agent ?? $0.app) }))
     folder.isHidden = ended.isEmpty
     folder.setAccessibilityValue("\(ended.count), " + (expanded ? "expanded" : "collapsed"))
     folder.needsDisplay = true
@@ -238,14 +246,14 @@ final class AgentDashboardSessions: NSScrollView {
         line.setAccessibilityRole(.staticText)
         line.toolTip = item.label
         line.paint = { rect in
-          AgentMark.draw(item.agent, in: NSRect(x: 5, y: rect.midY - 6.5, width: 13, height: 13))
+          AgentMark.draw(item.agent, in: NSRect(x: 8, y: rect.midY - 9, width: 18, height: 18))
           // The column is narrow, so a longer line wraps instead of losing its end.
           let text = NSAttributedString(string: item.label, attributes: [
             .font: NSFont.study(11, 450), .foregroundColor: NotchInk.quiet, .kern: -0.16])
-          let room = NSSize(width: rect.width - 34, height: rect.height)
+          let room = NSSize(width: rect.width - 44, height: rect.height)
           let options: NSString.DrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
           let height = min(room.height, ceil(text.boundingRect(with: room, options: options).height))
-          text.draw(with: NSRect(x: 24, y: ((rect.height - height) / 2).rounded(), width: room.width, height: height), options: options)
+          text.draw(with: NSRect(x: 35, y: ((rect.height - height) / 2).rounded(), width: room.width, height: height), options: options)
         }
         column.addSubview(line)
         return line
@@ -286,9 +294,13 @@ final class AgentDashboardSessions: NSScrollView {
       if row.chosen { inspect(s, d, status: status, acts: told?.action != nil || told?.summary != nil, title: title, rate: rate, words: words) }
       row.time = words?.brief(at: now) ?? (d == nil || s.finished != nil ? hub.about(s) + WatchSession.span(s.elapsed(at: now)) : "")
       let group = s.finished != nil ? .over : ranks[id] ?? .working
+      // A command by itself, the job it waits for, or "Run npm test" in its own words.
+      let said = hub.agent(id)?.said, does = d?.action ?? said?.words
+      row.command = hidden || s.finished != nil || words?.moves == false ? nil
+        : AgentCommandList.newest(hub.agents.commands[id] ?? [])?.text ?? said?.job ?? does.map { $0.hasPrefix("Run ") ? String($0.dropFirst(4)) : $0 }
       row.paint = { [weak row] rect, hot in
         guard let row else { return }
-        AgentSessionLook.draw(.init(title: title, line: action, time: row.time, group: group, chosen: row.chosen), in: rect, hot: hot)
+        AgentSessionLook.draw(.init(agent: name, title: title, line: action, time: row.time, group: group, program: row.program, chosen: row.chosen), in: rect, hot: hot)
       }
       guard row.summary != summary else { continue }
       // Only new words fade in. A time that goes on doesn't.
@@ -304,25 +316,43 @@ final class AgentDashboardSessions: NSScrollView {
 
   private func inspect(_ s: WatchSession, _ d: AgentDetails?, status: String, acts: Bool, title: String, rate: String?, words: AgentWords?) {
     let now = Date(), hidden = hub.agentPrivacy
-    let tint = words?.ink ?? s.tint(light: false)
+    let tint = s.finished != nil ? words?.ink ?? s.tint(light: false) : AgentSessionLook.ink(ranks[s.id] ?? .working)
     let steps = d?.plan ?? []
     let working = words?.moves ?? (status == "Working") || status == "Running" && d != nil
     let folder = hidden ? nil : d?.project ?? hub.detected[s.id]?.project?.value
-    let subtitle = [title == s.agent && !hidden ? nil : s.agent, folder == title ? nil : folder, d?.model, hub.agent(s.id).map { $0.app == nil } == true ? nil : s.app].compactMap { $0 }.joined(separator: " · ")
+    let host = hub.agent(s.id).map { $0.app == nil } == true ? nil : s.app
+    let about = [title == s.agent && !hidden ? nil : s.agent, folder == title ? nil : folder, d?.model].compactMap { $0 }.joined(separator: " · ")
+    let subtitle = [about, host ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    let logo = host.flatMap(CompanyLogo.named) ?? CompanyLogo.app(s.bundle), bundle = s.bundle, agent = s.agent ?? s.app
+    if host != nil, logo == nil { hosts.request(bundle) }
     let pill = status == "Working" ? "Working..." : status
     pillWidth = ceil(Study.width(pill, .study(11, 550))) + 18
     let pillWidth = self.pillWidth
     header.describe(title, subtitle + ", " + status)
     header.toolTip = title + " · " + subtitle
-    header.paint = { rect in
-      let left = rect.width - pillWidth
-      NotchInk.text(title, 14, 600, .white, x: 0, mid: 11.5, width: left - (working ? 34 : 9))
-      NotchInk.text(subtitle, 11, 450, .study(0xADADB4), x: 0, mid: 33, width: rect.width - (steps.isEmpty ? 0 : 96))
-      UsageInk.box(NSRect(x: left, y: 2, width: pillWidth, height: 22), tint.withAlphaComponent(0.3), 11)
+    header.paint = { [hosts] rect in
+      let left = rect.width - pillWidth, x: CGFloat = 43, soft = NSColor.study(0xADA9BA), room = rect.width - x - (steps.isEmpty ? 0 : 96)
+      UsageInk.box(NSRect(x: left, y: 2, width: pillWidth, height: 22), tint.withAlphaComponent(0.24), 11)
       NotchInk.text(pill, 11, 550, tint.mixed(0.25, with: .white), x: left, mid: 13, width: pillWidth, align: .center)
+      AgentMark.draw(agent, in: NSRect(x: 0, y: 4, width: 32, height: 32))
+      NotchInk.text(title, 14, 600, .white, x: x, mid: 11.5, width: left - x - (working ? 34 : 9))
+      // The app it runs in keeps its name and logo. The rest gives way.
+      let icon = hosts.icon(bundle), pictured = host != nil && (logo != nil || icon != nil)
+      let last = host.map { Study.width($0, .study(11, 450)) + 1 } ?? 0, lead = about.isEmpty ? "" : host == nil ? about : about + " · "
+      let used = lead.isEmpty ? 0 : min(Study.width(lead, .study(11, 450)) + 1, max(0, room - last - (pictured ? 16 : 0)))
+      NotchInk.text(lead, 11, 450, soft, x: x, mid: 33, width: used)
+      guard let host else { return }
+      var at = x + used + (lead.isEmpty ? 0 : 2)
+      if pictured {
+        let box = NSRect(x: at, y: 27, width: 12, height: 12)
+        if logo?.draw(in: box, light: false) != true { icon?.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil) }
+        at += 16
+      }
+      NotchInk.text(host, 11, 450, soft, x: at, mid: 33, width: x + room - at)
     }
     spinner.kind = .icon(hub.agentThinking)
     square.kind = .square(hub.agentEffect)
+    square.inks = hub.agentSquareInks
     spinner.running = working
     works = working
     if !working { square.running = false }
@@ -400,7 +430,7 @@ final class AgentDashboardSessions: NSScrollView {
       room.say(line, height: height, beside: beside + 6)
       room.keep(facts.map { 96 + Study.width($0.1, .study(11.5, 500)) } + [beside + 126])
       stats.paint = { rect in
-        let soft = NSColor.study(0xADADB4), room = clocks(rect, soft)
+        let soft = NSColor.study(0xADA9BA), room = clocks(rect, soft)
         line.draw(with: NSRect(x: 0, y: 3, width: max(120, room - 6), height: height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
         for (i, fact) in facts.enumerated() {
           let y = factTop + CGFloat(i) * 21
@@ -415,17 +445,15 @@ final class AgentDashboardSessions: NSScrollView {
         .font: NSFont.study(11.5, 550), .foregroundColor: s.state == .attention ? tint : .study(0xDADADF), .kern: -0.16])
       if !runs { room.say(line, height: lists ? 17 : 34) }
       let rows = AgentSquareRoom.rows(tokens: tokens, speed: speed, times: beside, counts: counts.map { ($0.0, $0.1.map(Self.number)) }, coming: coming)
-      room.keep(rows)
+      // The gaps between the counts can close that much without anything else giving way.
+      room.keep([rows[0], rows[1] - 14, rows[2]])
       stats.paint = { rect in
-        let w = rect.width, soft = NSColor.study(0xADADB4)
+        let w = rect.width, soft = NSColor.study(0xADA9BA)
         var x = NotchInk.text(tokens, 29, 700, .white, x: 0, mid: 24.5, width: w * 0.4, tabular: true) + 8
         x += NotchInk.text("tokens", 11, 500, soft, x: x, mid: 30.5, width: 60) + 8
         if let speed { NotchInk.text(speed, 11, 550, tint, x: x, mid: 30.5, width: 80, tabular: true) }
         _ = clocks(rect, soft)
-        UsageInk.box(NSRect(x: 0, y: 51, width: w, height: 5.5), .white.withAlphaComponent(0.27), 2.75)
-        if let used, let capacity, capacity > 0 {
-          UsageInk.box(NSRect(x: 0, y: 51, width: w * min(1, CGFloat(used) / CGFloat(capacity)), height: 5.5), .study(0xEDEDEF), 2.75)
-        }
+        AgentSessionLook.bar(capacity.map { $0 > 0 ? CGFloat(used ?? 0) / CGFloat($0) : 0 } ?? 0, in: NSRect(x: 0, y: 51, width: w, height: 5.5))
         // In a narrow card the gaps give way first, then the little squares, so that no number runs into the next.
         let short = rows[1] - 10.5 - w, marked = short <= 13, tight = min(6.5, max(0, marked ? short : short - 31.5) / 2)
         x = 0
@@ -442,7 +470,7 @@ final class AgentDashboardSessions: NSScrollView {
             NotchInk.text(metric.0, 11.25, 500, soft, x: w - width - label - 5, mid: 74, width: label + 1)
             NotchInk.text(value, 11.25, 600, .white, x: w - width - 1, mid: 74, width: width + 1)
           } else {
-            if marked { UsageInk.box(NSRect(x: x, y: 71.5, width: 5, height: 5), .white.withAlphaComponent([0.95, 0.7, 0.45][i]), 1.2) } else { x -= 10.5 }
+            if marked { UsageInk.box(NSRect(x: x, y: 71.5, width: 5, height: 5), AgentHeat.ink([0.6, 0.74, 0.88][i]), 1.2) } else { x -= 10.5 }
             x += NotchInk.text(metric.0, 11.25, 500, soft, x: x + 10.5, mid: 74, width: 60) + 16.5
             x += NotchInk.text(value, 11.25, 600, .white, x: x, mid: 74, width: 60) + 15.5 - tight
           }
@@ -462,24 +490,29 @@ final class AgentDashboardSessions: NSScrollView {
   }
 
   /// The square's side. A number that grows by a digit and back doesn't make it breathe.
-  private func fit(_ size: NSSize) -> CGFloat {
-    if let fitted, fitted.room == room, fitted.size == size, fitted.id == selected { return fitted.side }
-    var side = room.side(in: size, commands: commands)
-    if let fitted, fitted.id == selected, fitted.size == size, side > fitted.side, side - fitted.side < 24 { side = fitted.side }
-    fitted = (selected, room, size, side)
-    return side
+  /// It stands beside the numbers, or `low`: under them, beside the commands. Where it can be bigger, it goes.
+  private func fit(_ size: NSSize) -> (side: CGFloat, low: Bool) {
+    if let fitted, fitted.room == room, fitted.size == size, fitted.id == selected { return (fitted.side, fitted.low) }
+    let top = room.side(in: size, commands: commands), under = room.low(in: size, commands: commands)
+    var (side, low) = under > top ? (under, true) : (top, false)
+    if let fitted, fitted.id == selected, fitted.size == size, fitted.side > 0, side - fitted.side < 24, (fitted.low ? under : top) >= fitted.side { (side, low) = (fitted.side, fitted.low) }
+    fitted = (selected, room, size, side, low)
+    return (side, low)
   }
 
   override func layout() {
     super.layout()
     let w = max(560, contentSize.width), h = max(250, contentSize.height)
     canvas.setFrameSize(NSSize(width: w, height: h))
-    let left = floor(w * 0.326), gap: CGFloat = 14, inset = AgentSessionLook.inset, across = left - inset * 2
+    let left = floor(w * 0.35), gap: CGFloat = 14, inset = AgentSessionLook.inset, across = left - inset * 2
     side.frame = NSRect(x: 0, y: 0, width: left, height: h)
-    let above = live.isEmpty ? 5 : 14 + AgentSessionLook.tall(highest) + 13, begins = AgentSessionLook.begins.map { 14 + $0 * (left - 28) / 200 } + [left - 11]
+    let begins = AgentSessionLook.begins.map { 14 + $0 * (left - 28) / 200 } + [left - 11]
+    let fits = AgentSessionLook.across(begins[2] - begins[1])
+    if fits != abreast { abreast = fits; piles.forEach { $0.needsDisplay = true } }
+    let tall = AgentSessionLook.tall(highest, across: abreast), above = live.isEmpty ? 5 : 14 + tall + 13
     for (i, pile) in piles.enumerated() {
       pile.isHidden = live.isEmpty
-      pile.frame = NSRect(x: begins[i] - AgentSessionLook.edge, y: 14, width: begins[i + 1] - begins[i], height: AgentSessionLook.tall(highest))
+      pile.frame = NSRect(x: begins[i] - AgentSessionLook.edge, y: 14, width: begins[i + 1] - begins[i], height: tall)
     }
     // Under the piles and inside the card's round corners. The scroller runs over its right edge.
     list.frame = NSRect(x: 0, y: above, width: left - 1, height: h - 5 - above)
@@ -516,11 +549,11 @@ final class AgentDashboardSessions: NSScrollView {
     inspector.frame = NSRect(x: left + gap, y: 0, width: w - left - gap, height: h)
     let inner = inspector.frame.width - 32
     header.frame = NSRect(x: 16, y: 12, width: inner, height: 44)
-    let side = works && plan.isHidden ? fit(NSSize(width: inner, height: (offer.isHidden ? h - 52 : h - 126) - 58)) : 0
-    let aside = side > 0 ? side + AgentSquareRoom.gap : 0, below = side > 0 && room.reaches(side) ? aside : 0
-    square.frame = NSRect(x: 16, y: 58 + AgentSquareRoom.top, width: side, height: side)
+    let (side, low) = works && plan.isHidden ? fit(NSSize(width: inner, height: (offer.isHidden ? h - 52 : h - 126) - 58)) : (0, false)
+    let room = side > 0 ? side + AgentSquareRoom.gap : 0, aside = low ? 0 : room, below = low || side > 0 && self.room.reaches(side) ? room : 0
+    square.frame = NSRect(x: 16, y: 58 + (low ? commandTop : AgentSquareRoom.top), width: side, height: side)
     square.running = side > 0
-    stats.frame = NSRect(x: 16 + aside, y: 58, width: inner - aside, height: h - 130)
+    stats.frame = NSRect(x: 16 + aside, y: 58, width: inner - aside, height: low ? commandTop : h - 130)
     commands.frame = NSRect(x: 16 + below, y: stats.frame.minY + commandTop, width: inner - below, height: max(0, h - 52 - stats.frame.minY - commandTop))
     offer.frame = NSRect(x: 16, y: h - 72 - 46, width: inner, height: 34)
     toggle.frame = NSRect(x: 16 + inner - 89, y: 38, width: 89, height: 21)

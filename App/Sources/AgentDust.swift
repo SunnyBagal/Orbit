@@ -3,6 +3,8 @@ import QuartzCore
 
 /// The colours of the week's charts, from nothing to the busiest hour.
 enum AgentHeat {
+  /// Increase Contrast. Probes set it themselves.
+  nonisolated(unsafe) static var strong: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast }
   static let ground = NSColor.study(0x0F0D17), rim = NSColor.white.withAlphaComponent(0.09)
   static let stops: [(at: CGFloat, r: CGFloat, g: CGFloat, b: CGFloat)] = [
     (0, 0x25, 0x1F, 0x33), (0.18, 0x3A, 0x2F, 0x63), (0.42, 0x69, 0x4F, 0xC2), (0.6, 0xA8, 0x88, 0xFA),

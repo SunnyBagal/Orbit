@@ -44,6 +44,8 @@ final class AgentDashboardHosts {
     return context.makeImage()
   }
 
+  func icon(_ bundle: String) -> NSImage? { icons.object(forKey: bundle as NSString) }
+
   /// The app's real icon. Its logo only once that turned out unreadable, so one never flashes before the other.
   func draw(_ bundle: String, light: Bool = false, fallback: StudyIcon, in rect: NSRect) {
     if let icon = icons.object(forKey: bundle as NSString) {

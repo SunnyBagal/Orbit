@@ -19,15 +19,9 @@ enum AgentArt {
   static func square(_ effect: AgentEffect, side: CGFloat, scale: CGFloat, phase: CGFloat) -> CGImage? {
     picture(side, scale) { context in
       switch effect {
-      case .halftone: halftone(context, side, phase)
       case .ascii: ascii(context, side, phase)
-      case .blocks: blocks(context, side, phase)
-      case .dither: dither(context, side, phase)
       case .letters: letters(context, side, phase)
-      case .rain: rain(context, side, phase)
-      case .build: build(context, side, phase)
-      case .ripple: ripple(context, side, phase)
-      case .orbits: orbits(context, side, phase)
+      default: AgentOrbs(context, side, scale)?.draw(effect, phase)
       }
     }
   }
@@ -58,27 +52,17 @@ enum AgentArt {
     return CGFloat(h ^ (h >> 16)) / 4_294_967_296
   }
 
-  /// One place in a grid: its column and row, its middle in points, and its middle from -1 to 1.
+  /// One place in a grid, which stops as far from the edge as the dots do: its column and row, its middle in points, and its middle from -1 to 1.
   private struct Cell { let i: Int, j: Int, x: CGFloat, y: CGFloat, u: CGFloat, v: CGFloat, size: CGFloat }
   private static func grid(_ side: CGFloat, _ count: Int, _ each: (Cell) -> Void) {
-    let size = side / CGFloat(count)
+    let edge = side * 0.06, size = (side - 2 * edge) / CGFloat(count)
     for j in 0..<count {
       for i in 0..<count {
         let a = CGFloat(i) + 0.5, b = CGFloat(j) + 0.5
-        each(Cell(i: i, j: j, x: a * size, y: b * size, u: a / CGFloat(count) * 2 - 1, v: b / CGFloat(count) * 2 - 1, size: size))
+        each(Cell(i: i, j: j, x: edge + a * size, y: edge + b * size, u: a / CGFloat(count) * 2 - 1, v: b / CGFloat(count) * 2 - 1, size: size))
       }
     }
   }
-
-  /// The 8 by 8 order in which pixels fill, 0 to 63.
-  private static let bayer: [[Int]] = {
-    var m = [[0]]
-    for _ in 0..<3 {
-      let n = m.count, old = m
-      m = (0..<2 * n).map { y in (0..<2 * n).map { x in 4 * old[y % n][x % n] + [[0, 2], [3, 1]][y / n][x / n] } }
-    }
-    return m
-  }()
 
   /// Signs of one width, each in the middle of its place.
   private struct Signs {
@@ -156,161 +140,27 @@ enum AgentArt {
     }
   }
 
-  // MARK: The squares
-
-  /// How bright a turning planet with a ring is, x and y from -1 to 1.
-  private static func planet(_ x: CGFloat, _ y: CGFloat, _ p: CGFloat) -> CGFloat {
-    let r = hypot(x, y), size: CGFloat = 0.5, a = p * turn
-    var v: CGFloat = 0
-    if r < size {
-      let z = sqrt(size * size - r * r) / size, light = x / size * cos(a) - y / size * 0.35 + z * (0.55 + 0.45 * sin(a))
-      v = clamp(0.3 + 0.7 * clamp(light) + 0.12 * sin(y * 16 + sin(x * 5 + a) * 1.2) * z)
-    }
-    let c = cos(-0.42 as CGFloat), s = sin(-0.42 as CGFloat), u = x * c - y * s, w = (x * s + y * c) / 0.34, q = hypot(u, w)
-    if w > 0, abs(q - 0.9) < 0.3, r < size { v = 0 }
-    if abs(q - 0.9) < 0.14, r >= size + 0.05 || w > 0 {
-      let g = 1 - part(p - atan2(w, u) / turn)
-      v = 0.38 + 0.62 * g * g
-    }
-    return v
-  }
-
-  private static func halftone(_ context: CGContext, _ side: CGFloat, _ p: CGFloat) {
-    grid(side, 23) { c in
-      let b = planet(c.u, c.v, p)
-      ink(context, 0.14 + 0.86 * b)
-      dot(context, c.x, c.y, c.size * (0.09 + 0.4 * sqrt(b)))
-    }
-  }
+  // MARK: The squares made of signs
 
   private static let ramp = Array(" .:-=+*#%@")
   private static func ascii(_ context: CGContext, _ side: CGFloat, _ p: CGFloat) {
-    let signs = Signs(side / 13 * 1.12, String(ramp))
-    grid(side, 13) { c in
-      let r = hypot(c.u, c.v), b = clamp((0.5 + 0.5 * sin(3 * atan2(c.v, c.u) + r * 7 - p * turn * 2)) * (1.12 - r * 0.8))
-      ink(context, 0.25 + 0.75 * b)
-      signs.draw(ramp[min(9, Int(b * 10))], c, context)
+    let count = 15, signs = Signs(side / CGFloat(count), String(ramp))
+    grid(side, count) { c in
+      let b = clamp(0.86 * (0.55 + 0.55 * sin(2 * atan2(c.v, c.u) + hypot(c.u, c.v) * 5 - p * turn * 2)))
+      ink(context, 0.18 + 0.7 * b)
+      signs.draw(ramp[max(1, min(9, Int(b * 10)))], c, context)
     }
   }
 
-  private static func blocks(_ context: CGContext, _ side: CGFloat, _ p: CGFloat) {
-    grid(side, 12) { c in
-      let top = 0.15 + 0.28 * sin(c.u * 3.2 + p * turn) + 0.12 * sin(c.u * 6.1 - p * turn * 2)
-      let level = min(4, Int(clamp((c.v + top) * 1.35 + 0.18) * 4.99)), d = c.size / 4, x = c.x - c.size / 2, y = c.y - c.size / 2
-      ink(context, [0.1, 0.55, 0.7, 0.85, 1][level])
-      switch level {
-      case 0: context.fill(CGRect(x: c.x - d / 2, y: c.y - d / 2, width: d, height: d))
-      case 4: context.fill(CGRect(x: x, y: y, width: c.size + 0.3, height: c.size + 0.3))
-      default:
-        for a in 0..<4 {
-          for e in 0..<4 where bayer[e][a] % 16 < level * 4 {
-            context.fill(CGRect(x: x + CGFloat(a) * d, y: y + CGFloat(e) * d, width: d * 0.92, height: d * 0.92))
-          }
-        }
-      }
-    }
-  }
-
-  private static func dither(_ context: CGContext, _ side: CGFloat, _ p: CGFloat) {
-    let size: CGFloat = 0.82, a = p * turn
-    ink(context, 1)
-    grid(side, 32) { c in
-      let r = hypot(c.u, c.v)
-      guard r <= size else { return }
-      let z = sqrt(size * size - r * r) / size
-      guard clamp(0.06 + 0.98 * clamp(c.u / size * sin(a) + z * cos(a) * 0.95 + 0.08)) > (CGFloat(bayer[c.j % 8][c.i % 8]) + 0.5) / 64 else { return }
-      context.fill(CGRect(x: c.x - c.size / 2, y: c.y - c.size / 2, width: c.size * 0.94, height: c.size * 0.94))
-    }
-  }
-
-  private static let word = Array("ORBIT"), letterSigns = Array("ABCDEFGHJKLMNPQRSTUVWXYZ0123456789")
+  private static let word = Array("SOLTRO"), letterSigns = Array("ABCDEFGHJKLMNPQRSTUVWXYZ0123456789")
   private static func letters(_ context: CGContext, _ side: CGFloat, _ p: CGFloat) {
-    let signs = Signs(side / 9 * 0.98, String(letterSigns) + String(word)), said = p > 0.42 && p < 0.9
-    grid(side, 9) { c in
-      let on = c.j == 4 && c.i > 1 && c.i < 7 && p > 0.42 + 0.05 * CGFloat(c.i - 2) && p < 0.9
-      let step = Int(p * 36 + hash(c.i, c.j) * 3) % 36, wave = 0.5 + 0.5 * sin(turn * (p * 2 - CGFloat(c.i + c.j) / 12))
-      ink(context, on ? 1 : (0.1 + 0.5 * wave * hash(c.i * 7, c.j)) * (said ? 0.55 : 1))
-      signs.draw(on ? word[c.i - 2] : letterSigns[Int(hash(c.i + step * 13, c.j + step * 5) * CGFloat(letterSigns.count))], c, context)
-    }
-  }
-
-  private static let digits = Array("0123456789"), rainCount = 12
-  /// How far a number is behind the head of its column. Below 0 the head hasn't come yet.
-  private static func behind(_ i: Int, _ j: Int, _ p: CGFloat) -> CGFloat {
-    let turns = 1 + (hash(i, 3) * 2).rounded(.down)
-    return part(p * turns + hash(i, 1)) * 1.55 - 0.2 - (CGFloat(j) + 0.5) / CGFloat(rainCount)
-  }
-  private static func rain(_ context: CGContext, _ side: CGFloat, _ p: CGFloat) {
-    let signs = Signs(side / CGFloat(rainCount), String(digits) + "·")
-    grid(side, rainCount) { c in
-      let d = behind(c.i, c.j, p), b = d < 0 ? 0 : clamp(1 - d / 0.6), head = d < 0.09
-      guard b > 0 else {
-        ink(context, 0.08)
-        return signs.draw("·", c, context)
-      }
-      ink(context, head ? 1 : b * b)
-      signs.draw(digits[Int(hash(c.i * 3 + c.j, (head ? Int(p * 24) % 24 : 0) + c.j) * 10)], c, context)
-    }
-  }
-  /// The colours of the rain, a pixel for each number: the first of a column is nearly white.
-  static func rainInk(_ tint: CGColor, phase: CGFloat) -> CGImage? {
-    guard let context = CGContext(data: nil, width: rainCount, height: rainCount, bitsPerComponent: 8, bytesPerRow: 0,
-      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-    context.setFillColor(tint)
-    context.fill(CGRect(x: 0, y: 0, width: rainCount, height: rainCount))
-    context.setFillColor(CGColor(srgbRed: 0xEA / 255, green: 1, blue: 0xF6 / 255, alpha: 1))
-    for i in 0..<rainCount {
-      for j in 0..<rainCount where (0..<0.09).contains(behind(i, j, phase)) { context.fill(CGRect(x: i, y: rainCount - 1 - j, width: 1, height: 1)) }
-    }
-    return context.makeImage()
-  }
-
-  /// The order in which blocks wind in from the corner, for each place.
-  private static let spiral: [Int] = {
-    let n = 8
-    var order = [Int](repeating: 0, count: n * n), (x0, y0, x1, y1, k) = (0, 0, n - 1, n - 1, 0)
-    func next(_ x: Int, _ y: Int) { order[y * n + x] = k; k += 1 }
-    while x0 <= x1, y0 <= y1 {
-      for x in x0...x1 { next(x, y0) }
-      y0 += 1
-      if y0 <= y1 { for y in y0...y1 { next(x1, y) } }
-      x1 -= 1
-      if y0 <= y1, x0 <= x1 { for x in (x0...x1).reversed() { next(x, y1) } }
-      y1 -= 1
-      if x0 <= x1, y0 <= y1 { for y in (y0...y1).reversed() { next(x0, y) } }
-      x0 += 1
-    }
-    return order
-  }()
-  private static func build(_ context: CGContext, _ side: CGFloat, _ p: CGFloat) {
-    let k = p * 2
-    grid(side, 8) { c in
-      let at = CGFloat(spiral[c.j * 8 + c.i]) / 64, e = k < 1 ? clamp((k * 1.15 - at) * 7) : clamp(1 - ((k - 1) * 1.15 - at) * 7)
-      let s = c.size * (0.18 + 0.7 * e)
-      ink(context, 0.14 + 0.86 * e * (0.55 + 0.45 * (1 - at)))
-      context.addPath(CGPath(roundedRect: CGRect(x: c.x - s / 2, y: c.y - s / 2, width: s, height: s), cornerWidth: s * 0.18, cornerHeight: s * 0.18, transform: nil))
-      context.fillPath()
-    }
-  }
-
-  private static func ripple(_ context: CGContext, _ side: CGFloat, _ p: CGFloat) {
-    grid(side, 17) { c in
-      func wave(_ a: CGFloat, _ b: CGFloat) -> CGFloat { sin(hypot(c.u - a, c.v - b) * 9 - p * turn * 2) }
-      let b = clamp(0.5 + 0.28 * (wave(-0.5, -0.45) + wave(0.55, 0.5)))
-      ink(context, 0.12 + 0.88 * b)
-      dot(context, c.x, c.y, c.size * (0.08 + 0.38 * b))
-    }
-  }
-
-  private static func orbits(_ context: CGContext, _ side: CGFloat, _ p: CGFloat) {
-    grid(side, 19) { c in
-      let q = hypot(c.u, c.v)
-      var b: CGFloat = q < 0.2 ? 1 : 0
-      for (r, turns, start) in [(0.42, 3, 0), (0.66, 2, 0.35), (0.9, 1, 0.7)] as [(CGFloat, CGFloat, CGFloat)] where abs(q - r) < 0.075 {
-        b = max(b, 0.1 + 0.9 * pow(1 - part(p * turns + start - atan2(c.v, c.u) / turn), 3))
-      }
-      ink(context, 0.1 + 0.9 * b)
-      dot(context, c.x, c.y, c.size * (0.08 + 0.38 * b))
+    let signs = Signs(side * 0.074, String(letterSigns) + String(word)), said = p > 0.42 && p < 0.9
+    // An even number of places, so that the word stands in the middle.
+    grid(side, 12) { c in
+      let on = c.j == 5 && word.indices.contains(c.i - 3) && p > 0.42 + 0.05 * CGFloat(c.i - 3) && p < 0.9
+      let step = Int(p * 36 + hash(c.i, c.j) * 3) % 36, wave = 0.5 + 0.5 * sin(turn * (p * 2 - CGFloat(c.i + c.j) / 14))
+      ink(context, on ? 0.95 : (0.1 + 0.55 * wave * wave) * (said ? 0.5 : 1))
+      signs.draw(on ? word[c.i - 3] : letterSigns[Int(hash(c.i + step * 13, c.j + step * 5) * CGFloat(letterSigns.count))], c, context)
     }
   }
 }

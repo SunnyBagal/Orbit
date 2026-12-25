@@ -36,6 +36,9 @@ final class AgentProviderRow: NSButton {
   var chosen = false
   /// The time in its corner, which goes on while the words stay.
   var time = "" { didSet { if time != oldValue { needsDisplay = true } } }
+  /// The command it runs or waits for, and the program that is.
+  var command: String? { didSet { if command != oldValue { program = command.flatMap(AgentProgram.init); needsDisplay = true } } }
+  private(set) var program: AgentProgram?
   private var hot = false
 
   init(_ name: String) {

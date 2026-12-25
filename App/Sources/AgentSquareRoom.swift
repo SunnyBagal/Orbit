@@ -42,6 +42,14 @@ struct AgentSquareRoom: Equatable {
     } ?? 0
   }
 
+  /// The biggest side under the numbers, with the commands beside it, or 0.
+  @MainActor func low(in size: NSSize, commands list: AgentCommandList) -> CGFloat {
+    guard numbers > 0 else { return 0 }
+    return Self.sides.first { side in
+      commandTop + side <= size.height && (commands.isEmpty || commandsFit(size.width - side - Self.gap, of: size, list))
+    } ?? 0
+  }
+
   /// Whether the commands start beside the square. One that ends above them leaves them the whole width.
   func reaches(_ side: CGFloat) -> Bool { !commands.isEmpty && Self.top + side > commandTop - 6 }
 
@@ -67,7 +75,7 @@ struct AgentSquareRoom: Equatable {
     let lines = max(1, Int((size.height + 0.5) / AgentCommandList.line))
     guard !list.command.isHidden else { return (0, min(done, lines)) }
     let words = NSTextStorage(string: list.text.string, attributes: list.text.typingAttributes)
-    let manager = NSLayoutManager(), container = NSTextContainer(size: NSSize(width: max(1, size.width - 84), height: .greatestFiniteMagnitude))
+    let manager = NSLayoutManager(), container = NSTextContainer(size: NSSize(width: max(1, size.width - AgentCommandList.lead - AgentCommandList.tail), height: .greatestFiniteMagnitude))
     container.lineFragmentPadding = 0
     manager.delegate = list
     manager.addTextContainer(container)
@@ -83,6 +91,6 @@ struct AgentSquareRoom: Equatable {
     let line = command.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? command.text
     let result = (command.failed ? "failed" : "ok") + (command.time(at: command.ended!).map { "  " + WatchSession.span($0) } ?? "")
     return ceil((line as NSString).size(withAttributes: [.font: NSFont.code(10, .regular)]).width)
-      + Study.width(result, .study(10, 500, tabular: true)) + 12
+      + Study.width(result, .study(10, 500, tabular: true)) + AgentCommandList.lead + 12
   }
 }

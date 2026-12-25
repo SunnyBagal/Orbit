@@ -144,7 +144,7 @@ enum CompanyLogoPagesAppProbe {
       for (agent, expected) in [("Cursor", CompanyLogo.cursor), ("Codex", .codex), ("Goose", .goose)] {
         let row = SessionRow(agent: agent, tint: .clear, title: "", note: "", status: "", palette: palette)
         row.frame = place
-        try require(shot(place) { _ in row.draw(place) } == shot(place) { _ in expected.draw(in: NSRect(x: 12, y: 10.5, width: 39, height: 39), light: light) },
+        try require(shot(place) { _ in row.draw(place) } == shot(place) { _ in expected.draw(in: NSRect(x: 11, y: 15, width: 30, height: 30), light: light) },
                     "\(agent)'s row on \(light ? "light" : "dark") shows something else")
       }
     }
