@@ -63,9 +63,10 @@ enum LibraryChartsRestAppProbe {
     let groups = Dictionary(grouping: hub.data.sessions.map(hub.group)) { $0 }
     let wanted = groups.sorted { $0.key < $1.key }.map { "\($0.key.name)  \($0.value.count)" }
     let all = Set([AgentSessionGroup.needsYou, .working, .waiting, .running, .yourTurn, .over].map(\.name))
-    let heads = seen(page).compactMap { $0 as? NSTextField }.filter { head in all.contains { head.stringValue.hasPrefix($0 + "  ") } }
-      .sorted { $0.frame.minY < $1.frame.minY }.map(\.stringValue)
+    let labels = seen(page).compactMap { $0 as? NSTextField }.filter { head in all.contains { head.stringValue.hasPrefix($0 + "  ") } }
+    let heads = labels.sorted { $0.frame.minY < $1.frame.minY }.map(\.stringValue)
     check(heads == wanted, "\(when): the headings are right", (heads, wanted))
+    check(labels.allSatisfy { label in rows(page).allSatisfy { !$0.frame.intersects(label.frame) } }, "\(when): no row stands over a heading")
     check(rows(page).count == names.count, "\(when): a row for each agent", rows(page).count)
   }
 
