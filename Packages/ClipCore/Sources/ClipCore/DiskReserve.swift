@@ -67,6 +67,9 @@ final class DiskReserve: Sendable {
 
   private let loans = OSAllocatedUnfairLock(initialState: (count: 0, given: 0))
 
+  /// The disk was full a moment ago, and someone removes clips with the room now.
+  var isLent: Bool { loans.withLock { $0.count > 0 } }
+
   /// Frees the room and returns its size.
   private func giveUp() -> Int {
     let size = kept
@@ -118,7 +121,8 @@ extension ClipStore {
     _ write: (GRDB.Database) throws -> T
   ) throws -> T {
     // The log of the refused try stays as large as it got, so a disk that it filled still counts as full.
-    do { return try db.write(write) } catch where StorageFailure(error) == .diskFull && reserve.isDiskFull {}
+    // Not while the room is lent: the log of one large write would take all of it, and nothing is left to give.
+    if !reserve.isLent { do { return try db.write(write) } catch where StorageFailure(error) == .diskFull && reserve.isDiskFull {} }
     let loan = reserve.borrow()
     var inParts = false, isDone = false
     defer {
