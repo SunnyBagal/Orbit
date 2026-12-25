@@ -902,7 +902,7 @@ final class OrbitSettingsViewController: NSViewController {
     return Shown(tab: selectedTab, values: settings.values, rules: settings.regexStatuses,
                  notices: [settings.loginNotice, settings.shortcutNotice, settings.storageNotice, t3Code.note.map { "\($0)" }],
                  switches: [settings.hoverOnNotchedDisplay, settings.hoverOnUnnotchedDisplay, t3Code.isOn, hub.showsRunningAgents,
-                            hub.showsAgentProjects, hub.agentPrivacy])
+                            hub.showsAgentProjects, hub.agentPrivacy, pinsFillBudget])
   }
   private var visit = 0
   private var agentFolders: [String]?
@@ -920,6 +920,7 @@ final class OrbitSettingsViewController: NSViewController {
       settings.refreshRuleStatuses()
       settings.refreshLoginPreference()
       if shown != current() || selectedTab == .general && agentFolders != agentConnect?.folders { rebuildTabContent() }
+      else if selectedTab == .history { askWhetherPinsFillBudget() } // building the page asks too
       refreshDirectPasteStatus()
       if selectedTab == .general { t3Code.refresh() }
     }
