@@ -957,7 +957,10 @@ final class NotchShelfPage: NSView, NotchPage {
     if let held {
       // The page's own button kept the keyboard: its new self has it, or the next thing when it is gone.
       let buttons = subviews.compactMap { $0 as? StudyButton }, clears = held.title.hasPrefix("Clear")
-      if let same = buttons.first(where: { clears ? $0.title.hasPrefix("Clear") : $0.accessibilityLabel() == held.accessibilityLabel() }) ?? (queue ? buttons.first { $0.title == "Undo" } : nil) {
+      // Collect says in its name whether it is on, and counts.
+      func collects(_ button: StudyButton) -> Bool { queue && button.accessibilityLabel()?.hasPrefix("Collect") == true }
+      if let same = buttons.first(where: { clears ? $0.title.hasPrefix("Clear") : collects(held) ? collects($0) : $0.accessibilityLabel() == held.accessibilityLabel() })
+        ?? (queue ? buttons.first { $0.title == "Undo" } : nil) {
         window?.makeFirstResponder(same)
         return
       }
