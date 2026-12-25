@@ -315,6 +315,27 @@ enum AgentWeekChartsAppProbe {
     full.tabs.picked?(1)
     AgentPages.forgetFlown()
 
+    // On Sessions, or with the page closed, the chart and the silk are let go. Back again, both are there, also with Reduce Motion.
+    weak var chart: AgentWeekCard?
+    func silk(_ pages: AgentPages) -> Bool { pages.silk.layer?.sublayers?.first?.contents != nil }
+    AgentMotionView.reduceMotion = { true }
+    for how in ["Sessions", "closed"] {
+      autoreleasepool {
+        full.tabs.picked?(0)
+        full.layoutSubtreeIfNeeded()
+        full.layer.map(layers)
+        chart = full.pages.week
+        check(chart != nil && silk(full.pages), "\(how): there is a chart")
+        if how == "Sessions" { full.tabs.picked?(1) } else { full.isHidden = true }
+      }
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+      check(chart == nil && full.pages.cards.isEmpty && !silk(full.pages), "\(how): its pictures are let go", (chart == nil, full.pages.cards.count, silk(full.pages)))
+      if how == "closed" { full.isHidden = false; full.refresh() } else { full.tabs.picked?(0) }
+      check(full.pages.week?.time == AgentDust.end && silk(full.pages), "\(how): and back again", full.pages.week?.time ?? -1)
+    }
+    AgentMotionView.reduceMotion = { false }
+    full.tabs.picked?(1)
+
     // The moments of the dust, one tab after another as a person presses them.
     let film = ProcessInfo.processInfo.environment["ORBIT_FILM"] != nil
     for (tab, name) in [(0, "overview"), (2, "usage"), (3, "limits")] {
