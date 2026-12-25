@@ -98,6 +98,7 @@ private final class ReadCopy: @unchecked Sendable {
   private var second: Copy?
   private var isRemoved = false
   private var joined: [ItemID: ItemID] = [:]
+  private var completed: Set<ItemID> = []
 
   var newest: Copy? { lock.withLock { copy } }
   /// Copies that weren't to be saved are left alone. `first`: the look before this one.
@@ -123,6 +124,9 @@ private final class ReadCopy: @unchecked Sendable {
   /// The half became a part of an older clip that equals the whole copy.
   func join(_ half: ItemID, into clip: ItemID) { lock.withLock { joined[half] = clip } }
   func takeJoined() -> [ItemID: ItemID] { lock.withLock { defer { joined = [:] }; return joined } }
+  /// The clip got the rest of its copy and kept its ID.
+  func complete(_ clip: ItemID) { lock.withLock { _ = completed.insert(clip) } }
+  func takeCompleted() -> Set<ItemID> { lock.withLock { defer { completed = [] }; return completed } }
   func removed() { lock.withLock { isRemoved = true } }
   func takeRemoved() -> Bool { lock.withLock { defer { isRemoved = false }; return isRemoved } }
   func takeSecond(of polled: PolledCapture) -> Copy? {
@@ -239,6 +243,7 @@ final class CaptureService {
               read.removed()
             }
           }
+          if let clip = first.clip, outcome == .merged(clip) { read.complete(clip) }
           if !first.isLast { read.set(polled, snapshot.allTypes, outcome, after: first) }
         } else {
           outcome = try store.ingest(snapshot, polled: polled)
@@ -482,6 +487,8 @@ final class CaptureService {
         guard let self else { return }
         let joined = self.read.takeJoined()
         if !joined.isEmpty { OrbitWorkspace.shared.join(joined) }
+        let completed = self.read.takeCompleted()
+        if !completed.isEmpty { OrbitWorkspace.shared.completed(completed) }
         self.onSaved?()
       }
     }
