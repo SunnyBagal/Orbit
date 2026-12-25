@@ -43,7 +43,7 @@ final class AgentRequestCard: NSView {
     text.isEditable = false
     text.isSelectable = false
     text.drawsBackground = false
-    text.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+    text.font = .code(12, .regular)
     text.textColor = .study(0xEDEDEF)
     text.textContainerInset = NSSize(width: 12, height: 12)
     text.textContainer?.lineFragmentPadding = 0

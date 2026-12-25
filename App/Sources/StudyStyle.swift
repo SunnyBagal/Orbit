@@ -1,5 +1,6 @@
 import AppKit
 import ClipCore
+import os
 
 extension NSColor {
   /// `0xRRGGBB` in sRGB, with a CSS-style 0–255 alpha where the study writes one.
@@ -23,6 +24,20 @@ extension NSColor {
 }
 
 extension NSFont {
+  private static let codes = OSAllocatedUnfairLock(uncheckedState: [CodeFont: NSFont]())
+  private struct CodeFont: Hashable { let size: CGFloat, weight: CGFloat }
+  /// The system's monospaced font. Each one is kept for good, and there are few: macOS 27.3 can throw "attempt to insert
+  /// nil object" from any text drawing when such a font was let go and is made again. No other font does that.
+  static func code(_ size: CGFloat, _ weight: Weight) -> NSFont {
+    let key = CodeFont(size: size, weight: weight.rawValue)
+    return codes.withLockUnchecked { all in
+      if let font = all[key] { return font }
+      let font = NSFont.monospacedSystemFont(ofSize: size, weight: weight)
+      all[key] = font
+      return font
+    }
+  }
+
   /// CSS weights between AppKit's named ones (the study uses 480, 540, 610, 650…).
   static func study(_ size: CGFloat, _ css: CGFloat = 400, tabular: Bool = false) -> NSFont {
     let stops: [(CGFloat, CGFloat)] = [(400, 0), (500, 0.23), (600, 0.3), (700, 0.4)]

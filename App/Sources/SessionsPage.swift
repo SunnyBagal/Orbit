@@ -722,7 +722,7 @@ private final class SessionDetail: NSView {
            .study(12), .study(0xBDCCE8), x: pad + 36, mid: 151, width: w - pad * 2 - 50)
       let line = words.map { $0.news ?? $0.spokenTime(at: Date()) ?? "" }
         ?? (asking ? "Review in \(s.app)" : OrbitWorkspace.shared.clock(s) + " active")
-      text(line, .monospacedSystemFont(ofSize: 13, weight: .semibold), .study(0xF8FAFE), x: pad + 15, mid: 181, width: w - pad * 2 - 30, kern: 0)
+      text(line, .code(13, .semibold), .study(0xF8FAFE), x: pad + 15, mid: 181, width: w - pad * 2 - 30, kern: 0)
       var y: CGFloat = 205
       if asking {
         text("Orbit can’t answer for you. Decide in \(s.app).", .study(13), palette.dim, x: pad, mid: 228)

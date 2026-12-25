@@ -112,7 +112,7 @@ final class QuickLookOverlay: NSView {
         let style = NSMutableParagraphStyle()
         style.lineHeightMultiple = 1.2
         text.textStorage?.setAttributedString(NSAttributedString(string: body, attributes: [
-          .font: code ? NSFont.monospacedSystemFont(ofSize: 15, weight: .regular) : NSFont.study(body.count < 240 ? 22 : 16, body.count < 240 ? 520 : 400),
+          .font: code ? NSFont.code(15, .regular) : NSFont.study(body.count < 240 ? 22 : 16, body.count < 240 ? 520 : 400),
           .foregroundColor: ink, .paragraphStyle: style]))
       }
     }

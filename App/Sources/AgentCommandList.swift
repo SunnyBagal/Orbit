@@ -5,7 +5,7 @@ import AppKit
 @MainActor
 final class AgentCommandList: NSView {
   static let line: CGFloat = 12.5
-  static let font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .medium)
+  static let font = NSFont.code(10.5, .medium)
   let command = AgentRequestCard.Command(), text = NSTextView()
   private let face = AgentUsageCanvas()
   private var running: AgentCommand?
@@ -91,7 +91,7 @@ final class AgentCommandList: NSView {
         style.lineBreakMode = .byTruncatingTail
         let line = c.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? c.text
         (line as NSString).draw(in: NSRect(x: 0, y: mid - 6.5, width: rect.width - width - 10, height: 13), withAttributes: [
-          .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .regular), .foregroundColor: NSColor.white.withAlphaComponent(fade), .paragraphStyle: style])
+          .font: NSFont.code(10, .regular), .foregroundColor: NSColor.white.withAlphaComponent(fade), .paragraphStyle: style])
       }
     }
   }

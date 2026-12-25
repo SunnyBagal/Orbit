@@ -49,7 +49,7 @@ enum DocumentIcon {
     context.fillPath()
 
     let size: CGFloat = 5
-    let font = monospaced ? NSFont.monospacedSystemFont(ofSize: size, weight: .regular) : .systemFont(ofSize: size)
+    let font = monospaced ? NSFont.code(size, .regular) : .systemFont(ofSize: size)
     let words = NSAttributedString(string: text, attributes: [
       .font: font, NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0.12, alpha: 1),
     ])
