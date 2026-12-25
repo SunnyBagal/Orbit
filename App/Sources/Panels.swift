@@ -577,8 +577,10 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
   var onHoverItem: ((ItemID?, Bool) -> Void)?
 
   private let origins: ClipOrigins
+  private let store: ClipStore
 
   init(store: ClipStore) {
+    self.store = store
     history = HistoryPanelRows(store: store, panel: .text)
     origins = ClipOrigins(store: store)
     super.init()
@@ -827,8 +829,9 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     return true
   }
 
-  /// The chosen row in words: the kind and title it shows, and its place in the list.
-  var spokenSelection: String? {
+  /// The chosen row in words: the kind and title it shows, and its place in the list. Without the title when
+  /// the clip is gone or turned out to be secret, which the rows here may not know yet, or when the store can't tell.
+  func spokenSelection() async -> String? {
     let row = table.selectedRow
     guard (0..<rowCount).contains(row), !isHeading(row) else { return nil }
     let shown = searchRows.map { $0[row].match.map { ($0.id, $0.title) } } ?? history.row(at: row).flatMap { found in found.id.map { ($0, found.title) } }
@@ -836,7 +839,10 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     let kind = origins.origin(id)?.category ?? .suggested(byTitle: title)
     let headings = searchRows.map { rows in rows.indices.filter { rows[$0].match == nil } } ?? history.headings
     let place = row + 1 - headings.count { $0 < row }
-    return "\(kind.kindName), \(PanelPresentationHelpers.singleLineRowTitle(title).prefix(160)), \(place) of \(rowCount - headings.count)"
+    let end = "\(place) of \(rowCount - headings.count)"
+    // Off the main thread: a busy store makes the words late, never the keys.
+    let isKept = await Task.detached { [store] in (try? store.clipsToForget([store.current(id).rawValue]))?.isEmpty == true }.value
+    return isKept ? "\(kind.kindName), \(PanelPresentationHelpers.singleLineRowTitle(title).prefix(160)), \(end)" : "\(kind.kindName), \(end)"
   }
 
   /// The selected item now. A waiting Return reads it when it runs, not when it was pressed.
