@@ -31,6 +31,9 @@ final class OrbitWorkspace {
   /// Only its name is saved, apart from the record, so an older Orbit never reads it.
   private(set) var lastSection = WorkspaceNotch.Destination.home
   private let sectionKey = "OrbitNotchSection"
+  /// When Orbit last ran with a watch open. After a crash a watch ends there, not at the next start.
+  private let seenKey = "OrbitWatchesSeen"
+  private var seen = Date.distantPast
   var agents = AgentLedger()
   private let discovery: AgentDiscovery
   /// Everything about agents is in memory only: the store, its rows here and the two links to watches.
@@ -130,7 +133,10 @@ final class OrbitWorkspace {
     if let bytes = defaults.data(forKey: key),
        let saved = try? JSONDecoder().decode(WorkspaceRecord.self, from: bytes) {
       data = saved
-      stopAll()
+      let now = Date(), last = min(now, defaults.object(forKey: seenKey) as? Date ?? now)
+      for session in saved.sessions where session.finished == nil {
+        change(session.id, to: .stopped, at: max(last, session.resumed ?? session.started))
+      }
     }
     NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(terminated(_:)),
       name: NSWorkspace.didTerminateApplicationNotification, object: nil)
@@ -240,6 +246,7 @@ final class OrbitWorkspace {
       saved.sessions.removeAll { detected[$0.id] != nil }
       for i in saved.sessions.indices where isLent(saved.sessions[i]) { saved.sessions[i].state = .running }
       if let bytes = try? JSONEncoder().encode(saved) { defaults.set(bytes, forKey: key) }
+      sawWatches(at: Date())
     }
     onChange?(activity)
     onLibraryChange?(activity)
@@ -357,9 +364,17 @@ final class OrbitWorkspace {
   }
 
   /// The only thing that starts a sweep or asks an adapter. It runs on the clipboard check's own wake.
-  func pollDiscovery(idle: Bool) {
+  func pollDiscovery(idle: Bool, at now: Date = Date()) {
     discovery.poll(idle: idle)
     ask()
+    if now >= seen + 60 || now < seen { sawWatches(at: now) } // a crash can cost a watch its last minute
+  }
+
+  /// One date in the preferences, and only while a watch is open.
+  private func sawWatches(at now: Date) {
+    guard let defaults, data.sessions.contains(where: { $0.finished == nil && detected[$0.id] == nil }) else { return }
+    seen = now
+    defaults.set(now, forKey: seenKey)
   }
 
   /// The screen is back after a lock or sleep. Calls that came meanwhile were dropped, so every adapter is asked for its
@@ -782,9 +797,9 @@ final class OrbitWorkspace {
     quit.remove(id)
   }
 
-  func change(_ id: UUID, to state: WatchSession.State) {
+  func change(_ id: UUID, to state: WatchSession.State, at now: Date = Date()) {
     guard detected[id] == nil, let i = data.sessions.firstIndex(where: { $0.id == id && $0.finished == nil }) else { return }
-    update(activity: true) { $0.sessions[i].change(to: state, at: Date()) }
+    update(activity: true) { $0.sessions[i].change(to: state, at: now) }
     if data.sessions[i].finished != nil { endObservation(id) }
     else if state == .running { scheduleRead(id) }
   }
