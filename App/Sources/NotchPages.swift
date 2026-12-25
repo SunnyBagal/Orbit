@@ -789,6 +789,7 @@ final class NotchShelfPage: NSView, NotchPage {
     if !queue, let was, let focused, !shown.contains(focused) { self.focused = shown.isEmpty ? nil : shown[min(was, shown.count - 1)] }
     let scrolled = lead(strip), tabsScrolled = lead(tabs), rtl = mirrored
     let hadKeyboard = focused != nil && (window?.firstResponder as? NSView)?.isDescendant(of: row) == true
+    let held = window?.isKeyWindow == true ? subviews.first { $0 is StudyButton && $0 === window?.firstResponder } as? StudyButton : nil
     cards = [:]
     tabHits = [:]
     subviews.forEach { $0.removeFromSuperview() }
@@ -934,6 +935,15 @@ final class NotchShelfPage: NSView, NotchPage {
     }
     footer(y: trayY + 162)
     if rtl { mirrorSubviews() }
+    if let held {
+      // The page's own button kept the keyboard: its new self has it, or the next thing when it is gone.
+      let buttons = subviews.compactMap { $0 as? StudyButton }, clears = held.title.hasPrefix("Clear")
+      if let same = buttons.first(where: { clears ? $0.title.hasPrefix("Clear") : $0.accessibilityLabel() == held.accessibilityLabel() }) ?? (queue ? buttons.first { $0.title == "Undo" } : nil) {
+        window?.makeFirstResponder(same)
+        return
+      }
+      if place == nil, !queue { place = .shelf }
+    }
     if !queue { focusPlace(scrolls: false) } else if hadKeyboard, let focused { focus(focused) }
   }
 
@@ -1177,7 +1187,7 @@ final class NotchShelfPage: NSView, NotchPage {
       if picked.isEmpty {
         add(confirming ? "Clear \(n)?" : "Clear", nil, confirming ? .notchHot : .notch) { [weak self] in
           guard let self else { return }
-          guard confirming else { confirming = true; rebuild(); return }
+          guard confirming else { confirming = true; rebuild(); Spoken.say("Clear \(n)? Press again to clear.", from: self); return }
           confirming = false
           if queue { hub.editQueue { $0.removeAll() } }
           else { hub.update { record in
