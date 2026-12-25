@@ -2121,11 +2121,13 @@ public final class ClipStore: @unchecked Sendable {
     }
 
     defer { checkpointAfterRemoval() }
+    let leftovers = Result { try blobs.removeLeftovers() }
     _ = try sweepOrphans()
     if let rewriteError = state.rewriteError {
       guard state.reportRewriteFailure else { throw rewriteError }
       throw ClearSearchRewriteFailure(failure: StorageFailure(rewriteError))
     }
+    try leftovers.get()
     return false
   }
 
