@@ -52,13 +52,28 @@ final class QueueCollector {
         if newest.isAdded { hub.pasted(newest.clip) }
         return
       }
-      return join([newest.clip: clip.rawValue])
+      return became(clip.rawValue, newest)
     }
     guard let clip, copy > after, copy <= upTo else { return }
     let isAdded = !hub.data.queue.contains(clip.rawValue)
     newest = (copy, clip.rawValue, isAdded)
     // Not an edit by hand, so Undo stays with the last one.
     if isAdded { hub.update { $0.queue.append(clip.rawValue) } }
+  }
+
+  /// The rest of a copy came, and the whole of it is another clip than its first half. That half can equal an
+  /// older clip, which keeps only a place that it had before this copy.
+  private func became(_ clip: String, _ half: (copy: Int, clip: String, isAdded: Bool)) {
+    guard clip != half.clip else { return }
+    let queue = hub.data.queue, isNew = !queue.contains(clip)
+    if half.isAdded {
+      newest = (half.copy, clip, isNew)
+      hub.replaceInQueue(half.clip, with: clip)
+    } else {
+      let joins = isNew && queue.contains(half.clip) // taken out by hand since, it stays out
+      newest = (half.copy, clip, joins)
+      if joins { hub.update { $0.queue.append(clip) } }
+    }
   }
 
   /// Clips are about to become other ones. One that has a place of its own in the queue keeps it.

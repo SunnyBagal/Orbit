@@ -231,6 +231,14 @@ final class OrbitWorkspace {
     update { $0.queue.removeAll { $0 == id } }
   }
 
+  /// Another clip takes this one's place in the queue and in its Undo, unless it has one there. Shelves stay.
+  func replaceInQueue(_ id: String, with clip: String) {
+    if let edit = queueEdit {
+      queueEdit = (WorkspaceRecord.joined(edit.before, [id: clip]), WorkspaceRecord.joined(edit.after, [id: clip]))
+    }
+    update { $0.queue = WorkspaceRecord.joined($0.queue, [id: clip]) }
+  }
+
   /// In the queue or out of it, from any clip's queue button.
   func toggleQueued(_ id: String) {
     editQueue { queue in if queue.contains(id) { queue.removeAll { $0 == id } } else { queue.append(id) } }
