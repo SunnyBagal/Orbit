@@ -217,6 +217,15 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
     }
   }
 
+  /// These clips were deleted: what was read of them goes. One that Undo can bring back keeps its place
+  /// on the shelf. A page on screen, or one still reading, reads its shelves again.
+  func drop(_ ids: Set<String>) {
+    let reading = isLoading && job != nil
+    guard reading || ids.contains(where: { entries[$0] != nil }) else { return }
+    ids.forEach { entries[$0] = nil }
+    if reading || !isHidden { reload(group: group) }
+  }
+
   /// Hidden behind a shelf: keeps the search, filter and scroll position for Back.
   /// A second shelf opened from the first keeps the place: the hidden page may have moved since.
   func pause() { if pausedScroll == nil { pausedScroll = scroll.contentView.bounds.minY } }

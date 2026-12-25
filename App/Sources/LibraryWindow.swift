@@ -857,6 +857,8 @@ final class LibraryViewModel {
   var onUndoAnnouncement: ((String) -> Void)?
 
   var onChange: ((ChangeKind) -> Void)?
+  /// These clips were deleted, or wait for Undo.
+  var onRemoved: ((Set<ItemID>) -> Void)?
 
   var activeSection: LibrarySection {
     didSet { if activeSection != oldValue { onChange?(.layout) } }
@@ -1242,6 +1244,7 @@ final class LibraryViewModel {
     let removedSet = Set(ids)
     destructiveGeneration &+= 1
     removals &+= 1
+    onRemoved?(removedSet)
     pageTask?.cancel()
     hoverDebounceTask?.cancel()
     let selectedRemoved = selectedID.map { removedSet.contains($0) } ?? false
@@ -2696,6 +2699,7 @@ final class LibraryViewModel {
     goneTask?.cancel()
     kept = nil
     onChange = nil
+    onRemoved = nil
     onUndoAnnouncement = nil
     markAllTask?.cancel()
     pageTask?.cancel()
@@ -5091,6 +5095,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     model.onChange = { [weak self] kind in
       self?.handleModelChange(kind)
     }
+    model.onRemoved = { [weak self] ids in self?.madeCollections?.drop(Set(ids.map(\.rawValue))) }
     model.onUndoAnnouncement = { [weak self] notice in
       guard let self else { return }
       NSAccessibility.post(element: self.view, notification: .announcementRequested, userInfo: [
