@@ -123,7 +123,11 @@ enum UnreadableSettingsAppProbe {
       check(says() && use() != nil, "Settings says so, beside the limits")
       second.values.historyLimit = 250
       check(second.initialStoreSettings.historyLimit > 100_000, "one limit typed: the others don't start to delete")
+      // No history is open here, so it asks without a number: see HoldAndExpireAppProbe.
+      (window.contentViewController as? OrbitSettingsViewController)?.askOnSheet = { _, _ in .alertSecondButtonReturn }
       use()?.onPress?()
+      let end = Date() + 3
+      while Date() < end, second.values.limitsOnHold { RunLoop.main.run(until: Date() + 0.02) }
       window.layoutIfNeeded()
       check(second.initialStoreSettings.historyLimit == 250 && second.initialStoreSettings.diskBudgetBytes == 1_000_000_000,
             "the button: the limits count again")
