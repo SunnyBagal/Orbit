@@ -375,6 +375,8 @@ struct PreviewPointerTravel {
 /// only passes over the rows, however slowly, is not at rest.
 @MainActor
 final class PreviewHoverDwell {
+  /// The rest before the first preview opens.
+  static let firstRest: TimeInterval = 0.3
   private let dwell: TimeInterval
   private let retargetDelay: TimeInterval
   private let isOpen: () -> Bool
@@ -400,7 +402,7 @@ final class PreviewHoverDwell {
   /// so a fast sweep over many rows loads only where it stops. `travelDelay` replaces it while
   /// the pointer heads for the open preview, so items crossed on the way don't replace it.
   /// Leaving the items keeps the preview: it closes with the panels.
-  init(dwell: TimeInterval = 0.3, retargetDelay: TimeInterval = 0.08, travelDelay: TimeInterval = 0.4,
+  init(dwell: TimeInterval = PreviewHoverDwell.firstRest, retargetDelay: TimeInterval = 0.08, travelDelay: TimeInterval = 0.4,
        wait: @escaping Wait = PreviewHoverDwell.timer,
        pointer: @escaping () -> NSPoint = { NSEvent.mouseLocation },
        isOpen: @escaping () -> Bool, show: @escaping (ItemID) -> Void) {
