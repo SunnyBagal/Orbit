@@ -58,7 +58,7 @@ class ScriptSafetyTests(unittest.TestCase):
             DeletePaths DeletedRow DirectPasteSettings DocumentIcon DropHoverIcon DropToNotch EarlyReturn EmptyStatesAndLeaks
             FeedRowActionLabels FirstMinutes FrostedSettingsHeaderPlate FrostedTheme HerdrAdapter HerdrClose HistoryOrdering HistoryUnavailable
             Hover IdleMemoryPurge IgnoredAtStart Image LibraryActionPaths LibraryBackdrops LibraryDisplayOptions LibraryFailedDelete LibraryFocusRing LibraryHoverIntent LibraryIconsSidebar LibraryKeyboard LibraryLeftover LibraryMotion LibraryPages LibraryPreviewPane
-            LibraryScale LibrarySections LibrarySelection LibrarySettingsSections LibrarySidebarHover LibraryThemeContrast LibraryThemeLayout
+            LibraryScale LibraryKeptRows LibrarySections LibrarySelection LibrarySettingsSections LibrarySidebarHover LibraryThemeContrast LibraryThemeLayout
             LibraryTimeColumn LibraryUndoDelete LibraryWindow LogoColours MemoryRetention MissingFile NotchHandoff NotchHoverSelection
             NotchShell PanelBackground PanelMotion PanelTabOrder PasteDestination PasteQueue PasteQueueGate PasteQueueNext PasteQueueNotch PasteQueueRepeat PasteQueueTurns PauseEndsClosed PictureLimit Pins Preview PreviewPerf PreviewReuse PreviewSelection
             QuitClearScope QuitConfirmedDeletion QuitDropShutdown QuitFailureNotice QuitLateUserDeletion
