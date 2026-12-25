@@ -267,15 +267,18 @@ final class AppActivation {
   }
 }
 
-/// Orbit's menu bar while the Library is open. Items that act on the app (About, Settings, Quit)
+/// Orbit's menu bar while it is in the Dock. Items that act on the app (About, Settings, Quit)
 /// are disabled while a notch panel is key, so a stray ⌘Q or ⌘, in the history panel does nothing.
+/// Open Library is for ⌘-Tab to Orbit with no window open: macOS shows only the menu bar then.
 @MainActor
 final class OrbitMainMenu: NSObject, NSMenuItemValidation {
   let menu = NSMenu(title: "Main Menu")
   private let openSettings: () -> Void
+  private let openLibrary: () -> Void
 
-  init(openSettings: @escaping () -> Void) {
+  init(openSettings: @escaping () -> Void, openLibrary: @escaping () -> Void = {}) {
     self.openSettings = openSettings
+    self.openLibrary = openLibrary
     super.init()
     build()
   }
@@ -289,6 +292,7 @@ final class OrbitMainMenu: NSObject, NSMenuItemValidation {
     add(appMenu, "Quit Orbit", #selector(quit(_:)), "q")
 
     let file = submenu("File")
+    add(file, "Open Library", #selector(library(_:)), "o")
     add(file, "Close", #selector(closeWindow(_:)), "w")
 
     let edit = submenu("Edit")
@@ -344,6 +348,7 @@ final class OrbitMainMenu: NSObject, NSMenuItemValidation {
   }
 
   @objc func settings(_ sender: Any?) { openSettings() }
+  @objc func library(_ sender: Any?) { openLibrary() }
   @objc func quit(_ sender: Any?) { NSApp.terminate(sender) }
   @objc func closeWindow(_ sender: Any?) { documentWindow?.performClose(sender) }
   @objc func minimizeWindow(_ sender: Any?) { documentWindow?.performMiniaturize(sender) }
