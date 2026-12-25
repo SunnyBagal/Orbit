@@ -22,14 +22,31 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
   private let isClosed = OSAllocatedUnfairLock(initialState: false)
 
   /// Nil for a clip that can't be dragged: it is deleted, waiting for its delete or known as secret.
-  init?(_ id: ItemID, store: ClipStore, files: FileLinkChecker, tell: @escaping Tell) {
-    guard let kind = try? store.dragKind(of: id) else { return nil }
+  /// Nor while the store is too busy to say, which `tell` hears.
+  @MainActor init?(_ id: ItemID, store: ClipStore, files: FileLinkChecker, tell: @escaping Tell) {
+    switch Self.kind(of: id, in: store) {
+    case .success(let kind): self.kind = kind
+    case .failure(ClipCoreError.unknownItem): return nil
+    case .failure, nil: tell(.storeBusy); return nil
+    }
     self.id = store.current(id)
-    self.kind = kind
     self.store = store
     self.files = files
     self.tell = tell
   }
+
+  /// The pointer waits for this answer, and a long delete or clean-up holds up every read. Nil: none in time.
+  private static func kind(of id: ItemID, in store: ClipStore) -> Result<DragKind, any Error>? {
+    let answer = OSAllocatedUnfairLock<Result<DragKind, any Error>?>(initialState: nil), done = DispatchSemaphore(value: 0)
+    DispatchQueue.global(qos: .userInteractive).async {
+      let found = Result { try store.dragKind(of: id) }
+      answer.withLock { $0 = found }
+      done.signal()
+    }
+    _ = done.wait(timeout: .now() + patience)
+    return answer.withLock { $0 }
+  }
+  private static let patience: TimeInterval = 0.2
 
   var isHidden: Bool { store.isHidden(id) }
   private var isOpen: Bool { !isClosed.withLock { $0 } && !isHidden }
@@ -162,5 +179,6 @@ extension FileLinkChecker {
 }
 
 extension PasteNotice {
+  static let storeBusy = PasteNotice(title: "Not yet. Try again.", detail: "Orbit is busy with your history.")
   static let severalParts = PasteNotice(title: "This clip has several parts.", detail: "Copy it and paste instead.")
 }
