@@ -1501,7 +1501,8 @@ final class LibraryViewModel {
     statsTask?.cancel()
     let store = self.store
     statsTask = Task { [weak self] in
-      let loaded: LibraryStats? = await Task.detached(priority: .utility) {
+      // Someone is looking at the sidebar and waits for these.
+      let loaded: LibraryStats? = await Task.detached(priority: .userInitiated) {
         try? store.libraryStats()
       }.value
       guard !Task.isCancelled, let self, let loaded else { return }
@@ -1509,7 +1510,7 @@ final class LibraryViewModel {
       resolveApps(for: loaded.topApps.map(\.bundleID))
       onChange?(.sidebar)
       guard !settings.librarySectionCollapsed("Categories") else { return }
-      let counts = await Task.detached(priority: .utility) { try? store.libraryCategoryCounts() }.value
+      let counts = await Task.detached(priority: .userInitiated) { try? store.libraryCategoryCounts() }.value
       guard !Task.isCancelled, let counts, counts != categoryCounts else { return }
       categoryCounts = counts
       onChange?(.sidebar)

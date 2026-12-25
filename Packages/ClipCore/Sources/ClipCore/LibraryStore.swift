@@ -379,6 +379,11 @@ extension ClipStore {
     }
   }
 
+  /// Makes the full count if there is none yet, and lets pages load between its steps.
+  func countInSteps() throws {
+    while try !db.read({ try tally.advance($0) }) {}
+  }
+
   /// Fast aggregate counts and top source-app buckets for the Library sidebar and stats card.
   public func libraryStats(now: Date = Date(), calendar: Calendar = .current) throws -> LibraryStats {
     let startOfToday = calendar.startOfDay(for: now)
@@ -389,6 +394,7 @@ extension ClipStore {
     let pendingSnapshot = pendingDeleteSnapshot()
     let pending = pendingSnapshot.ids
     let pendingClause = Self.pendingExclusionClause(pending: pending)
+    try countInSteps()
     let snapshot = try db.read { db -> (
       total: Int, text: Int, images: Int, pinned: Int,
       today: Int, yesterday: Int,

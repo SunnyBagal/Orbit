@@ -2,10 +2,11 @@ import Foundation
 import GRDB
 
 extension ClipStore {
-  /// How many clips each Library category holds, for the sidebar. The first call reads every title
-  /// and its stored types in a single read; later ones only the clips that changed (`LibraryTally`).
+  /// How many clips each Library category holds, for the sidebar. The first call reads every title,
+  /// a few thousand at a time; later ones only the clips that changed (`LibraryTally`).
   public func libraryCategoryCounts() throws -> [LibraryCategory: Int] {
     let pending = pendingDeleteSnapshot().ids
+    try countInSteps()
     return try db.read { try tally.count($0, excluding: pending).categories }
   }
 
