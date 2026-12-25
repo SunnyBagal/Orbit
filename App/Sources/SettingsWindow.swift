@@ -1133,7 +1133,10 @@ final class OrbitSettingsViewController: NSViewController {
       if let notice = settings.loginNotice {
         startupRows.append(makeNoticeRow(notice, width: innerW))
       }
-      addCard(title: "Startup", subtitle: "Keep Orbit capturing in the menu bar when you sign in", rows: startupRows)
+      startupRows.append(makeToggleRow("Keep in Dock", isOn: settings.values.keepInDock, width: innerW) { [weak self] on in
+        self?.settings.values.keepInDock = on
+      })
+      addCard(title: "Startup", subtitle: "Open Orbit when you sign in, and keep its icon in the Dock when the Library is closed", rows: startupRows)
 
     case .appearance:
       let tileGap: CGFloat = 12
