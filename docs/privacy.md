@@ -37,7 +37,7 @@ The history folder is open to your account only. Orbit puts a file there that as
 - There is no time limit unless you set one. Until a limit is reached, a clip stays.
 - **Pinned clips stay until you delete them.** A shelf or the paste queue doesn't keep a clip: it goes with the limits and with *Clear History* unless it's pinned.
 - *Delete Last Hour* and *Clear History* keep pinned clips. *Clear All* deletes them too. Orbit can also clear everything each time you quit.
-- When you delete a clip of up to 4 KB, it is overwritten in the database file. Larger ones are files of their own, and those are deleted the ordinary way. Either way a disk can still hold old traces for a while.
+- When you delete a clip of up to 4 KB, it is overwritten in the database file. Larger ones and all pictures are files of their own, and those are deleted the ordinary way. Either way a disk can still hold old traces for a while.
 - When Orbit removes old clips by itself, because of a limit, pieces of their text can stay in its search index until the index is rewritten. Deleting clips yourself starts that rewrite.
 - Files you saved from Orbit stay until you delete them.
 
