@@ -259,6 +259,14 @@ enum AgentWeekChartsAppProbe {
     live.hours = Array(sample(Date()).prefix(6))
     full.tabs.picked?(0)
     try save(full, "notch-overview-first-day")
+    // Increase Contrast, switched while the page is open: every card follows, not the chart alone.
+    let parts = all(full.pages).filter { $0 is AgentUsageCanvas || $0 is AgentWeekCard }, before = AgentHeat.strong
+    parts.forEach { $0.needsDisplay = false }
+    AgentHeat.strong = { !before() }
+    NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: NSWorkspace.shared)
+    check(parts.count > 4 && parts.allSatisfy(\.needsDisplay), "Increase Contrast redraws the whole page", (parts.count, parts.count(where: \.needsDisplay)))
+    AgentHeat.strong = before
+    NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: NSWorkspace.shared)
     live.hours = []
     full.tick()
     check(full.pages.week == nil, "no hours, no chart of them")

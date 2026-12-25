@@ -1,7 +1,7 @@
 import AppKit
 
 /// The program a command is about: the first agent Orbit has a logo for, past `cd`, variables and words such as `sudo`.
-/// It reads only names that stand where a program is started, never text in quotes or an argument.
+/// It reads only names that stand where a program is started, never text in quotes, an argument, or the text after `<<`.
 enum AgentProgram: Equatable {
   case company(CompanyLogo)
 
@@ -36,7 +36,39 @@ enum AgentProgram: Equatable {
       }
       return nil
     }
-    for c in command.prefix(600) {
+    let text = Array(command.prefix(600))
+    var i = 0, marks: [(word: String, tabs: Bool)] = []
+    /// The word after `<<` that ends the text which begins on the next line. `<<<` has no such text.
+    func mark() {
+      var at = i + 1
+      let tabs = at < text.count && text[at] == "-"
+      if tabs { at += 1 }
+      while at < text.count, text[at] == " " || text[at] == "\t" { at += 1 }
+      var end = "", open: Character?
+      while at < text.count {
+        let c = text[at]
+        if let quote = open { if c == quote { open = nil } else { end.append(c) } }
+        else if c == "\"" || c == "'" { open = c }
+        else if c.isWhitespace || ";|&()<>".contains(c) { break }
+        else if c != "\\" { end.append(c) }
+        at += 1
+      }
+      // A number is a shift in a sum, not such a word.
+      if !end.isEmpty, end.first?.isNumber == false { marks.append((end, tabs)); i = at }
+    }
+    /// Goes past the texts that begin here.
+    func skip() {
+      while !marks.isEmpty, i < text.count {
+        let end = text[i...].firstIndex(where: \.isNewline) ?? text.count
+        var line = String(text[i..<end])
+        if marks[0].tabs { line = String(line.drop { $0 == "\t" }) }
+        if line == marks[0].word { marks.removeFirst() }
+        i = min(end + 1, text.count)
+      }
+    }
+    while i < text.count {
+      let c = text[i]
+      i += 1
       if escaped { escaped = false; word.append(c); continue }
       if let open = quote {
         if c == open { quote = nil } else if c == "\\", open == "\"" { escaped = true }
@@ -47,6 +79,9 @@ enum AgentProgram: Equatable {
       case "\"", "'": (quote, quoted) = (c, !word.contains("=")) // A="b c" is still a variable
       case ";", "|", "&", "\n", "\r\n", "(", ")":
         if let found = ends() { self = found; return }
+        if c.isNewline { skip() }
+      case "<" where i < text.count && text[i] == "<":
+        if i + 1 < text.count, text[i + 1] == "<" { i += 2 } else { mark() }
       case " ", "\t":
         if !word.isEmpty || quoted { words.append(quoted ? "\"" : word) }
         (word, quoted) = ("", false)

@@ -289,11 +289,11 @@ final class AgentDashboardSessions: NSScrollView {
       let tokens = Self.number(d?.tokens)
       let rate = runs ? d?.rate.map { Self.rate($0) + " t/s" } : nil
       let now = Date(), time = words.map { $0.spokenTime(at: now) } ?? hub.clock(s).spokenTime
-      let summary = [title, app, status, action == status ? nil : action, d?.tokens.map { "\($0) tokens" }, rate ?? time]
+      let group = s.finished != nil ? .over : ranks[id] ?? .working
+      let summary = [title, app, group == .waiting ? group.name : status, action == status ? nil : action, d?.tokens.map { "\($0) tokens" }, rate ?? time]
         .compactMap { $0 }.joined(separator: ", ")
       if row.chosen { inspect(s, d, status: status, acts: told?.action != nil || told?.summary != nil, title: title, rate: rate, words: words) }
       row.time = words?.brief(at: now) ?? (d == nil || s.finished != nil ? hub.about(s) + WatchSession.span(s.elapsed(at: now)) : "")
-      let group = s.finished != nil ? .over : ranks[id] ?? .working
       // A command by itself, the job it waits for, or "Run npm test" in its own words.
       let said = hub.agent(id)?.said, does = d?.action ?? said?.words
       row.command = hidden || s.finished != nil || words?.moves == false ? nil
