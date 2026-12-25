@@ -146,8 +146,12 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
 
   /// These clips got the rest of their copy: read them again. No pins can mean that they are still being read.
   @objc private func clipsCompleted(_ note: Notification) {
-    guard let clips = note.userInfo?["clips"] as? Set<String>, model?.tool == .queue,
-          pins.isEmpty || pins.contains(where: { clips.contains($0.id.rawValue) }) || !clips.isDisjoint(with: hub.data.queue) else { return }
+    guard let clips = note.userInfo?["clips"] as? Set<String> else { return }
+    guard model?.tool == .queue else {
+      if pins.contains(where: { clips.contains($0.id.rawValue) }) { forget() } // built again on the next visit
+      return
+    }
+    guard pins.isEmpty || pins.contains(where: { clips.contains($0.id.rawValue) }) || !clips.isDisjoint(with: hub.data.queue) else { return }
     thumbs.clear()
     next.clear()
     reload()
