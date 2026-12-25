@@ -4,7 +4,8 @@ import ClipCoreTestSupport
 import KeyboardShortcuts
 
 /// Someone pauses for a time and Orbit is closed. They copy, the pause ends, and Orbit starts: that copy
-/// can be from the pause, so it stays out. A copy that Orbit saw before the pause is still saved.
+/// can be from the pause, so it stays out. A copy that Orbit saw before the pause is still saved, unless
+/// the store refused it until then: that one stays out for good.
 /// The launched app and its menu. Synthetic text, private pasteboards, own stores and defaults.
 @main @MainActor
 enum PauseEndsClosedAppProbe {
@@ -163,9 +164,16 @@ enum PauseEndsClosedAppProbe {
   /// Copied before the pause.
   static func before() async throws {
     var rig = try await Rig()
+    rig.fault.set(true); rig.copy("wanted"); await rig.look()
+    check(rig.titles == ["older"], "control: the full disk refuses the copy", "\(rig.titles)")
+    rig.close(); rig.fault.set(false); try await rig.open()
+    check(rig.titles == ["older", "wanted"], "the disk was full and Orbit closed without a pause: saved at the start", "\(rig.titles)")
+    await rig.end()
+
+    rig = try await Rig()
     rig.fault.set(true); rig.copy("wanted"); await rig.look(); try rig.pause("15 Minutes"); rig.close()
     try rig.pauseEnds(in: -60); rig.fault.set(false); try await rig.open()
-    check(rig.titles == ["older", "wanted"], "seen before the pause, and the disk was full: saved at the start", "\(rig.titles)")
+    check(rig.titles == ["older"], "refused by a full disk, then a pause: stays out for good, also after the start", "\(rig.titles)")
     await rig.end()
 
     rig = try await Rig()
@@ -222,7 +230,7 @@ enum PauseEndsClosedAppProbe {
     rig = try await Rig()
     rig.fault.set(true); rig.copy("wanted"); await rig.look(); try rig.press("Ignore Next Copy"); rig.close()
     rig.fault.set(false); try await rig.open()
-    check(rig.titles == ["older", "wanted"], "seen before Ignore Next Copy, and the disk was full: saved at the start", "\(rig.titles)")
+    check(rig.titles == ["older"], "refused by a full disk, then Ignore Next Copy: stays out for good, also after the start", "\(rig.titles)")
     await rig.end()
 
     rig = try await Rig()
