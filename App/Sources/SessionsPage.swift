@@ -106,7 +106,24 @@ final class SessionsPage: NSView {
   private(set) var filter = 0
   private(set) var selected: UUID?
   private lazy var clock = PageClock { [weak self] in self?.tick() }
-  private var shape: [String] = []
+  /// What was built for Live Activity or for Agents. It stays while the Library is open, so a second
+  /// visit only brings its times up to date.
+  @MainActor private final class Built {
+    let list = StudyBox(), detail = SessionDetail()
+    var rows: [SessionRow] = [], backgroundRows: [SessionRow] = [], buttons: [StudyButton] = []
+    /// The headings of the groups, each with the row it stands over.
+    var heads: [(label: NSTextField, row: Int)] = []
+    var shape: [String] = [], kinds: [String] = []
+  }
+  private let built = [false: Built(), true: Built()]
+  private var side: Built { built[agents]! }
+  private var list: StudyBox { side.list }
+  private var detail: SessionDetail { side.detail }
+  private var shape: [String] { get { side.shape } set { side.shape = newValue } }
+  private var rows: [SessionRow] { get { side.rows } set { side.rows = newValue } }
+  private var heads: [(label: NSTextField, row: Int)] { get { side.heads } set { side.heads = newValue } }
+  private var backgroundRows: [SessionRow] { get { side.backgroundRows } set { side.backgroundRows = newValue } }
+  private var paneButtons: [StudyButton] { get { side.buttons } set { side.buttons = newValue } }
   var showsApps: Bool { !agents && filter == 3 }
 
   private let heading = NSTextField(labelWithString: "")
@@ -121,7 +138,6 @@ final class SessionsPage: NSView {
   private let stage = StudyBox()
   private var showsBoard: Bool { agents && hub.live != nil && tabs.selected != 1 }
   private let scroll = NSScrollView.study(nil)
-  private let list = StudyBox()
   private let footer = StudyBox()
   private let footerLine = StudyGhostBox()
   private let footNote = NSTextField(labelWithString: "Monitoring time excludes pauses.")
@@ -130,12 +146,8 @@ final class SessionsPage: NSView {
   private let pane = StudyBox()
   private let paneEdge = StudyGhostBox()
   private let paneScroll = NSScrollView.study(nil)
-  private let detail = SessionDetail()
   private let paneLine = StudyGhostBox()
   private let paneNote = NSTextField(labelWithString: "")
-  private var paneButtons: [StudyButton] = []
-  private var rows: [SessionRow] = []
-  private var backgroundRows: [SessionRow] = []
   private var hosts = AgentDashboardHosts()
   private let empty = NSTextField(labelWithString: "")
   private let emptyHint = NSTextField(wrappingLabelWithString: "")
@@ -176,8 +188,7 @@ final class SessionsPage: NSView {
 
   private func configureIcons() {
     hosts.changed = { [weak self] in
-      self?.rows.forEach { $0.needsDisplay = true }
-      self?.backgroundRows.forEach { $0.needsDisplay = true }
+      self?.built.values.forEach { ($0.rows + $0.backgroundRows).forEach { $0.needsDisplay = true } }
     }
   }
 
@@ -194,11 +205,22 @@ final class SessionsPage: NSView {
     let place = places[agents]
     if agents != self.agents { query = "" }
     self.agents = agents
+    if scroll.documentView !== list {
+      scroll.documentView = list
+      paneScroll.documentView = detail
+    }
     filter = place?.filter ?? 0
     segments.selected = filter
     selected = place?.selected
     isHidden = false
-    rebuild()
+    if !shape.isEmpty, shape == fingerprint(), side.kinds == kinds() {
+      dress()
+      self.place()
+      tick()
+      startClock()
+    } else {
+      rebuild()
+    }
     let clip = scroll.contentView
     clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: place?.top ?? 0), size: clip.bounds.size)).origin)
     scroll.reflectScrolledClipView(clip)
@@ -208,13 +230,22 @@ final class SessionsPage: NSView {
     keepPlace()
     clock.stop()
     isHidden = true
+    // The lists stay for the next visit. The charts don't: hidden, they let their pictures go, which take megabytes.
     if hasBoard { board.isHidden = true }
-    rows = []
-    heads = []
-    backgroundRows = []
-    list.subviews.forEach { $0.removeFromSuperview() }
-    detail.clear()
-    shape = []
+  }
+  /// The Library closes.
+  func close() {
+    stop()
+    for side in built.values {
+      side.rows = []
+      side.heads = []
+      side.backgroundRows = []
+      side.list.subviews.forEach { $0.removeFromSuperview() }
+      side.buttons.forEach { $0.removeFromSuperview() }
+      side.buttons = []
+      side.detail.clear()
+      side.shape = []
+    }
     hosts = AgentDashboardHosts()
     configureIcons()
   }
@@ -230,8 +261,6 @@ final class SessionsPage: NSView {
     return all.enumerated().map { i, s in (rank: agents ? hub.group(s).rawValue : s.state == .attention ? 0 : s.finished == nil ? 1 : 2, place: i, session: s) }
       .sorted { ($0.rank, $0.place) < ($1.rank, $1.place) }.map(\.session)
   }
-  /// The headings of the groups, each with the row it stands over.
-  private var heads: [(label: NSTextField, row: Int)] = []
   private var current: WatchSession? { chosen(in: sessions) }
   private func chosen(in list: [WatchSession]) -> WatchSession? { list.first { $0.id == selected } ?? list.first }
 
@@ -254,6 +283,10 @@ final class SessionsPage: NSView {
     }
     return result
   }
+
+  /// The heading each row stands under and the logo it has: the same again on a second visit, or the list is
+  /// built anew. Its words don't count, every tick brings them up to date in the row that is there.
+  private func kinds() -> [String] { sessions.map { "\(agents ? hub.group($0).rawValue : 0)/\($0.agent ?? "")" } }
 
   private struct AppTotal { let name: String; let sessions: [WatchSession]; var running: Int { sessions.filter { $0.resumed != nil }.count } }
   private var apps: [AppTotal] {
@@ -297,29 +330,13 @@ final class SessionsPage: NSView {
   private func rebuild() {
     guard !isHidden, bounds.width > 0 else { return }
     shape = fingerprint()
+    side.kinds = kinds()
     rows.forEach { $0.removeFromSuperview() }
     rows = []
     heads = []
     backgroundRows = []
-    segments.palette = palette
-    segments.isHidden = agents
-    tabs.palette = palette
-    tabs.isHidden = !agents || hub.live == nil
-    stage.isHidden = !showsBoard
-    if showsBoard, !hasBoard {
-      stage.addSubview(board)
-      hasBoard = true
-    }
-    if hasBoard { board.isHidden = !showsBoard }
-    scroll.isHidden = showsBoard
-    footer.isHidden = showsApps || showsBoard
-    pane.isHidden = showsApps || showsBoard
     list.subviews.forEach { $0.removeFromSuperview() }
     let all = sessions
-    LibraryFrame.heading(heading, agents ? "Agents" : "Live Activity", palette.ink)
-    let n = all.count
-    Study.set(summary, showsApps ? "Active watch time by application. Simultaneous watches count separately. Choose an app to inspect its sessions."
-      : "\(n) \(n == 1 ? "session" : "sessions")", 12, 400, palette.muted)
     if showsApps {
       for app in apps {
         let row = SessionRow(glyph: app.sessions[0].glyph, tint: palette.accent, title: app.name,
@@ -374,6 +391,32 @@ final class SessionsPage: NSView {
         addRecent(all)
       }
     }
+    buildPane()
+    dress()
+    place()
+    tick()
+    startClock()
+  }
+
+  /// The parts that Live Activity and Agents share.
+  private func dress() {
+    let n = sessions.count, chosen = current != nil
+    segments.palette = palette
+    segments.isHidden = agents
+    tabs.palette = palette
+    tabs.isHidden = !agents || hub.live == nil
+    stage.isHidden = !showsBoard
+    if showsBoard, !hasBoard {
+      stage.addSubview(board)
+      hasBoard = true
+    }
+    if hasBoard { board.isHidden = !showsBoard }
+    scroll.isHidden = showsBoard
+    footer.isHidden = showsApps || showsBoard
+    pane.isHidden = showsApps || showsBoard
+    LibraryFrame.heading(heading, agents ? "Agents" : "Live Activity", palette.ink)
+    Study.set(summary, showsApps ? "Active watch time by application. Simultaneous watches count separately. Choose an app to inspect its sessions."
+      : "\(n) \(n == 1 ? "session" : "sessions")", 12, 400, palette.muted)
     Study.set(empty, !query.isEmpty ? "No matching activity" : agents ? AgentEmptyText(hub).title : filter == 1 ? "Nothing is running" : "No sessions yet", 14, 600, palette.dim)
     let hint = agents
       ? AgentEmptyText(hub).hint
@@ -389,10 +432,13 @@ final class SessionsPage: NSView {
     footNote.isHidden = agents
     Study.set(footNote, "Monitoring time excludes pauses.", 12, 400, palette.muted)
     clearButton.isHidden = !hub.data.sessions.contains { $0.finished != nil && (!agents || $0.agent != nil) }
-    buildPane()
-    place()
-    tick()
-    startClock()
+    pane.fill = palette.panel
+    paneEdge.fill = palette.sep
+    paneLine.fill = palette.sep
+    paneLine.isHidden = !agents || !chosen
+    paneNote.isHidden = !agents || !chosen
+    // Agents' buttons stand in the pane itself, Live Activity's in its details.
+    built[true]!.buttons.forEach { $0.isHidden = !agents }
   }
   private func startClock() {
     // The limits on the board run out by themselves, also with no agent left.
@@ -420,12 +466,9 @@ final class SessionsPage: NSView {
   }
 
   private func buildPane() {
-    pane.fill = palette.panel
-    paneEdge.fill = palette.sep
-    paneLine.fill = palette.sep
     paneButtons.forEach { $0.removeFromSuperview() }
     paneButtons = []
-    guard let session = current else { detail.clear(); paneLine.isHidden = true; paneNote.isHidden = true; return }
+    guard let session = current else { detail.clear(); return }
     detail.show(session, agent: agents, palette: palette)
     let id = session.id, hub = self.hub
     func add(_ title: String, _ look: StudyButton.Look = .pill, _ run: @escaping () -> Void) {
@@ -447,8 +490,6 @@ final class SessionsPage: NSView {
     } else {
       add("Remove entry") { hub.update(activity: true) { $0.sessions.removeAll { $0.id == id } } }
     }
-    paneLine.isHidden = !agents
-    paneNote.isHidden = !agents
   }
 
   private func clearEnded() {
@@ -633,6 +674,9 @@ final class SessionRow: NSButton {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
   override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
   override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
+  // The page goes while the pointer rests here: no exit comes.
+  override func viewDidHide() { super.viewDidHide(); hovering = false; needsDisplay = true }
+  override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); hovering = false }
   override func drawFocusRingMask() { NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill() }
   override var focusRingMaskBounds: NSRect { bounds }
   override func isAccessibilitySelected() -> Bool { isChosen }
