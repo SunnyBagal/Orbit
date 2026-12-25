@@ -1175,6 +1175,7 @@ final class OrbitSettingsViewController: NSViewController {
           self?.rebuildTabContent()
         })
       }
+      if let notice = settings.pinnedNotice { limitRows.append(makeNoticeRow(notice, width: innerW)) }
       addCard(title: "Retention Limits", subtitle: "Pinned clips are always kept regardless of limits", rows: limitRows)
 
       addCard(title: "Deleting History", subtitle: "Commands in Orbit’s menu bar menu", rows: [
