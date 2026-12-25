@@ -91,15 +91,19 @@ enum NotchWordsAppProbe {
     second.enterNotch(reduceMotion: false)
     try require(mask?.animation(forKey: "notch-path") != nil, "The shape stopped when the page changed")
     try requireSharp(second)
-    try await Task.sleep(for: .milliseconds(400))
-    CATransaction.flush()
+    // Its length is checked above, from the animation itself. A busy Mac may take the ended one away late.
+    func left() -> [String] { (second.layer?.animationKeys() ?? []).filter { $0.hasPrefix("notch-enter") } }
+    let started = ContinuousClock.now
+    while !left().isEmpty {
+      try require(ContinuousClock.now < started + .seconds(3), "The entrance never ended: \(left())")
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    print("The new page's entrance was taken away after \((ContinuousClock.now - started) / .milliseconds(1)) ms")
     for view in [first, second] {
       try requireSharp(view)
       try require(view.layer?.opacity == 1 && CATransform3DIsIdentity(view.layer?.transform ?? CATransform3DMakeScale(2, 2, 2)),
                   "A page is not whole after its entrance")
     }
-    let left = (second.layer?.animationKeys() ?? []).filter { $0.hasPrefix("notch-enter") }
-    try require(left.isEmpty, "The entrance never ended: \(left)")
   }
 
   static func reduceMotion() throws {
