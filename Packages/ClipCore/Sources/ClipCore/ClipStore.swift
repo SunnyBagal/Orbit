@@ -2314,6 +2314,26 @@ public final class ClipStore: @unchecked Sendable {
     }
   }
 
+  /// What clips that aren't pinned may always use, however much the pins take.
+  private static func unpinnedShare(of budget: Int) -> Int { budget / 10 }
+
+  /// What the pinned clips take up: their files, once each, with thumbnails, and their short texts.
+  /// Their titles and their part of the search index aren't counted, so it is a little too low.
+  func pinnedBytes() throws -> Int {
+    let (texts, hashes) = try db.read { db in
+      let pinned = "FROM representation WHERE itemId IN (SELECT id FROM item WHERE pinOrder IS NOT NULL)"
+      return (try Int.fetchOne(db, sql: "SELECT IFNULL(SUM(LENGTH(data)), 0) \(pinned)") ?? 0,
+              try String.fetchAll(db, sql: "SELECT DISTINCT blobHash \(pinned) AND blobHash IS NOT NULL"))
+    }
+    return texts + blobs.bytes(of: hashes)
+  }
+
+  /// Whether pinned clips leave the others no more than their share of the disk budget.
+  public func pinsFillBudget() throws -> Bool {
+    let budget = max(0, settings.diskBudgetBytes)
+    return try pinnedBytes() > budget - Self.unpinnedShare(of: budget)
+  }
+
   /// How many of the oldest clips can go in one write without freeing more than `excess`, at least one.
   /// A clip takes up a few times its text, with its title, preview and index: an eighth of the excess
   /// leaves room for that. A clip with a file of its own can free a lot, so it goes alone.
