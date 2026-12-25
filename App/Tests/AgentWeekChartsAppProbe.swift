@@ -355,9 +355,15 @@ enum AgentWeekChartsAppProbe {
       }
       RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
       check(chart == nil && full.pages.cards.isEmpty && !silk(full.pages), "\(how): its pictures are let go", (chart == nil, full.pages.cards.count, silk(full.pages)))
-      if how == "closed" { full.isHidden = false; full.refresh() } else { full.tabs.picked?(0) }
+      // Shown again by its parent, nobody calls the page before the next tick: it has to be whole by itself.
+      if how == "closed" { full.isHidden = false } else { full.tabs.picked?(0) }
       check(full.pages.week?.time == AgentDust.end && silk(full.pages), "\(how): and back again", full.pages.week?.time ?? -1)
     }
+    // A tick while the parent is hidden makes nothing.
+    full.isHidden = true
+    full.refresh()
+    check(full.pages.week == nil && full.pages.cards.isEmpty, "hidden: a tick makes no chart", full.pages.cards.count)
+    full.isHidden = false
     AgentMotionView.reduceMotion = { false }
     full.tabs.picked?(1)
 
