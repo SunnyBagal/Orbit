@@ -80,6 +80,8 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
   private(set) var isLoading = false
   private let thumbs = ClipThumbs()
   private var entries: [String: Entry] = [:]
+  /// Clips that are gone from the store and still stand on a shelf until it is tidied. Asked for once.
+  private var gone: Set<String> = []
   private var job: Task<Void, Never>?
   private var shelves: [Shelf] = []
   private(set) var rows: [Row] = []
@@ -186,14 +188,15 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
       scroll.contentView.scroll(to: .zero)
     }
     shelves = OrbitWorkspace.shared.data.shelves
-    let wanted = Set(shelves.flatMap(\.ids)), missing = wanted.filter { entries[$0] == nil }
+    let wanted = Set(shelves.flatMap(\.ids)), missing = wanted.filter { entries[$0] == nil && !gone.contains($0) }
     entries = entries.filter { wanted.contains($0.key) }
+    gone.formIntersection(wanted)
     job?.cancel()
     guard !missing.isEmpty, let store else { isLoading = false; arrange(); return }
     isLoading = true
     arrange()
     job = Task { [weak self] in
-      let work = Task.detached(priority: .userInitiated) { () -> [String: Entry] in
+      let work = Task.detached(priority: .userInitiated) { () -> ([String: Entry], Set<String>) in
         var found: [String: Entry] = [:]
         for id in missing {
           guard !Task.isCancelled else { break }
@@ -201,11 +204,14 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
           let title = String(item.title.prefix(400)).split(whereSeparator: \.isWhitespace).joined(separator: " ")
           found[id] = Entry(print: FolderPrint(id: item.id, title: title, category: .classify(item)), form: ClipForm(item))
         }
-        return found
+        // A clip whose delete can still be undone has no summary either, but the store still has it.
+        let unread = missing.subtracting(found.keys)
+        return (found, unread.isEmpty ? [] : (try? store.missingClips(unread)) ?? [])
       }
-      let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+      let (found, lost) = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
       guard !Task.isCancelled, let self else { return }
       entries.merge(found) { _, new in new }
+      gone.formUnion(lost)
       isLoading = false
       arrange()
     }
@@ -233,6 +239,7 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
     isLoading = false
     thumbs.clear()
     entries = [:]
+    gone = []
     cards.forEach { $0.removeFromSuperview() }
     cards = []
     rows = []
