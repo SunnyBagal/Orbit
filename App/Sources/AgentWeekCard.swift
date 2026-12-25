@@ -264,7 +264,9 @@ final class AgentWeekCard: NSView {
   }
 
   /// What the reading says at this moment, what it said before, and since when: the busiest hour the finished chart shows so far.
-  private var reading: (now: AgentWeek.Slot?, before: AgentWeek.Slot?, age: Double) {
+  /// Beside the words "Busiest hour" it is that hour from the start.
+  var reading: (now: AgentWeek.Slot?, before: AgentWeek.Slot?, age: Double) {
+    guard shape == .wheel else { return (week.best, nil, time) }
     var now: AgentWeek.Slot?, before: AgentWeek.Slot?, since = 0.0
     // Only a clear step up is news, or the reading would never stand still.
     for hour in 0..<24 {
@@ -379,9 +381,13 @@ final class AgentWeekCard: NSView {
       c.drawLinearGradient(scale, start: CGPoint(x: bar.minX, y: 0), end: CGPoint(x: bar.maxX, y: 0), options: [])
     }
     c.restoreGState()
-    mono(AgentWeek.amount(week.peak), 9.5, .regular, quiet, x: bar.maxX + 6, mid: y)
-    if foot.width > 350 { NotchInk.text("Average per hour, no count is 0", 10.5, 450, quiet, x: foot.maxX - 180, mid: y, width: 180, align: .right) }
+    let room = foot.maxX - bar.maxX - 6 - mono(AgentWeek.amount(week.peak), 9.5, .regular, quiet, x: bar.maxX + 6, mid: y) - 10
+    footnote = Self.footnotes.first { Study.width($0, .study(10.5, 450)) + 2 <= room } ?? ""
+    NotchInk.text(footnote, 10.5, 450, quiet, x: foot.maxX - room, mid: y, width: room, align: .right)
   }
+  /// What an hour's number means, as fully as there is room for.
+  private static let footnotes = ["Average per hour, no count is 0", "Average, no count is 0", "No count is 0"]
+  private(set) var footnote = ""
 
   private func note(in box: NSRect) {
     guard let note = week.note else { return }
