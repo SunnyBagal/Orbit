@@ -1057,11 +1057,9 @@ final class FrostedToolbarPlateView: NSView {
   }
 }
 
-/// Classic's glass: the desktop, blurred, under the study's own diagonal wash. Night uses a
-/// neutral wash for Clipboard and a blue-violet one for every other section.
+/// Classic's glass: the desktop, blurred, under the study's own diagonal wash, neutral at night.
 final class ClassicBackdropView: NSView, LibraryBackdrop {
   var palette: BackdropPalette
-  var isHistory = true { didSet { if isHistory != oldValue { refresh() } } }
   private let blur = NSVisualEffectView()
   private let wash = CAGradientLayer()
   private let veil = NSView()
@@ -1091,8 +1089,7 @@ final class ClassicBackdropView: NSView, LibraryBackdrop {
   private func refresh() {
     var colors: [NSColor], stops: [NSNumber] = [0, 1]
     if theme.isLight { colors = [.study(0xEEF5FF, 0xDC), .study(0xFAF1FF, 0xCB), .study(0xFFF9ED, 0xE6)]; stops = [0, 0.55, 1] }
-    else if isHistory { colors = [.study(0x191A1D, 0xF2), .study(0x292830, 0xED)] }
-    else { colors = [.study(0x111529, 0xED), .study(0x272237, 0xD9)] }
+    else { colors = [.study(0x191A1D, 0xF2), .study(0x292830, 0xED)] }
     if !theme.isGlass { colors = colors.map { $0.withAlphaComponent(1) } }
     CATransaction.begin()
     CATransaction.setDisableActions(true)
@@ -1101,7 +1098,7 @@ final class ClassicBackdropView: NSView, LibraryBackdrop {
     wash.colors = colors.map(\.cgColor)
     wash.locations = stops
     // CSS gradient line for the angle, in the layer's unit space (layer y runs upward here).
-    let degrees: CGFloat = theme.isLight ? 155 : isHistory ? 157 : 125
+    let degrees: CGFloat = theme.isLight ? 155 : 157
     let a = degrees * .pi / 180, w = max(1, bounds.width), h = max(1, bounds.height)
     let half = (abs(w * sin(a)) + abs(h * cos(a))) / 2
     let dx = sin(a) * half / w, dy = cos(a) * half / h

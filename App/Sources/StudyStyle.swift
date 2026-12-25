@@ -51,7 +51,7 @@ extension NSFont {
 
 /// The Classic Library's surfaces, read from the approved study's final cascade. The other
 /// designs fill the same roles from their own palettes, so every theme shares one composition.
-struct StudyPalette: @unchecked Sendable {
+struct StudyPalette: Equatable, @unchecked Sendable {
   var ink, dim, muted, accent, sep, surface, paper, hover, selected, sideOn, page, panel: NSColor
   let isLight: Bool
   /// Increase Contrast is on: secondary and coloured text move toward full ink.
@@ -61,12 +61,12 @@ struct StudyPalette: @unchecked Sendable {
   var danger: NSColor { isStrong ? (isLight ? .study(0xA32424) : .study(0xFF9D94)) : .study(0xDA5151) }
   var dateRed: NSColor { isStrong ? (isLight ? .study(0xB3261E) : .study(0xFF9D94)) : .study(0xED6565) }
 
-  /// Clipboard uses neutral grays at night. Every other section is navy.
+  /// The Library's one palette, the same in every section. `history` names nothing any more: a probe passes it.
   @MainActor
-  static func current(history: Bool) -> StudyPalette {
+  static func current(history: Bool = true) -> StudyPalette {
     let theme = LibraryTheme.current
     let workspace = NSWorkspace.shared
-    let p = make(theme, history: history)
+    let p = make(theme)
     return workspace.accessibilityDisplayShouldIncreaseContrast ? p.strengthened() : p
   }
 
@@ -81,10 +81,10 @@ struct StudyPalette: @unchecked Sendable {
     return p
   }
 
-  static func make(_ theme: LibraryTheme, history: Bool) -> StudyPalette {
+  static func make(_ theme: LibraryTheme) -> StudyPalette {
     switch theme.variant {
     case .classicLight: return light
-    case .classicDark: return history ? historyNight : night
+    case .classicDark: return historyNight
     default:
       let c = theme.colors
       return StudyPalette(ink: c.primaryText, dim: c.subtleText, muted: c.mutedText, accent: c.accent, sep: c.border,
@@ -100,6 +100,7 @@ struct StudyPalette: @unchecked Sendable {
                         hover: .study(0x243769, 0x0E), selected: .study(0xE5EEFF), sideOn: .study(0xFFFFFF, 0xAD),
                         page: page, panel: page.mixed(0.024, with: ink), isLight: true, sideText: .study(0x4A546A))
   }()
+  /// The notch, its panels and the sheets over them.
   static let night: StudyPalette = {
     let page = NSColor.study(0x151925), ink = NSColor.study(0xF4F5FD)
     return StudyPalette(ink: ink, dim: .study(0xB8C0D4), muted: .study(0xA4AEC7), accent: .study(0x94BAFF),
@@ -107,6 +108,7 @@ struct StudyPalette: @unchecked Sendable {
                         hover: .study(0xBBCFFF, 0x13), selected: .study(0x223657), sideOn: .study(0xAEC6FF, 0x20),
                         page: page, panel: page.mixed(0.024, with: ink), isLight: false)
   }()
+  /// The Library at night: neutral grays.
   static let historyNight: StudyPalette = {
     var p = night
     p.page = .study(0x202124)

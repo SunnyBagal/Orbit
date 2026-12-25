@@ -4385,7 +4385,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private weak var hoveredSidebarRow: SidebarNavButton?
 
   // The page beside the sidebar: one toolbar, then the section's own panes.
-  private(set) var study = StudyPalette.current(history: true)
+  /// One look for every section. Another theme or display option builds the views again.
+  let study = StudyPalette.current()
   private let toolbar = StudyBox()
   private let toolbarLine = StudyGhostBox()
   private let toolbarTitle = NSTextField(labelWithString: "")
@@ -5208,15 +5209,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     applyStudy()
   }
 
-  /// Colours every part that outlives a section change. At night Clipboard is neutral and the
-  /// other sections are navy, so moving between them recolours the same views.
+  /// Colours the parts, once: no section has colours of its own.
   private func applyStudy() {
-    let history = model.activeSection == .library || model.activeSection == .settings
-    study = .current(history: history)
     let p = study
-    (backdrop as? ClassicBackdropView)?.isHistory = history
-    for box in [workspace, libraryContainer] { box.fillColor = nil }
-    workspace.fillColor = model.activeSection == .settings && !theme.isGlass ? nil : p.page
+    workspace.fillColor = p.page
     previewCard.fillColor = p.panel
     sidebarDivider.fillColor = p.sep
     searchBox.fillColor = p.surface
@@ -5251,13 +5247,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     appearanceButton.toolTip = !appearanceButton.isEnabled ? "Paper is always light" : p.isLight ? "Dark appearance" : "Light appearance"
     appearanceButton.setAccessibilityLabel(appearanceButton.toolTip)
     mediaStage.palette = p
-    mediaStage.isFlat = model.tool != .shelves
     Study.set(brandTitle, "Orbit", 22, 670, p.ink, kern: -0.9)
     previewTextView.insertionPointColor = p.accent
-    madeCollections?.palette = p
-    madePinsQueue?.palette = p
-    madeSessions?.palette = p
-    madeCalendar?.palette = p
     updateSearchChrome()
   }
 
@@ -5446,7 +5437,6 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     switch kind {
     case .marks: syncMarks()
     case .layout:
-      applyStudy()
       syncSectionVisibility()
       rebuildSidebar(animatedPill: true)
       layoutAll()
@@ -6370,7 +6360,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       paragraph.lineHeightMultiple = centred ? 1.22 : 1.28
       paragraph.alignment = centred ? .center : .natural
       let ink = dark ? NSColor.study(0xE6F4FE) : category == .links ? study.accent : study.ink
-      previewTextSheet.fillColor = dark ? .study(model.tool == .shelves ? 0x202635 : 0x171B24) : centred ? nil : study.paper
+      previewTextSheet.fillColor = dark ? .study(0x171B24) : centred ? nil : study.paper
       previewTextSheet.borderColor = dark || centred ? nil : study.sep
       previewTextSheet.borderWidth = dark || centred ? 0 : 1
       previewTextSheet.applyLayerStyle()
