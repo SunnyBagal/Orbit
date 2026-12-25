@@ -590,6 +590,13 @@ final class OrbitSettingsViewController: NSViewController {
     }
   }
 
+  /// Quit with a number still being typed: it counts, as when the field is left.
+  static func takeTypedNumber() {
+    for window in NSApp.windows where (window.firstResponder as? NSTextView)?.delegate is NumericField {
+      window.makeFirstResponder(nil)
+    }
+  }
+
   private final class InputTextField: NSTextField, NSTextFieldDelegate {
     var onSubmit: (() -> Void)?
     var onFocusChange: ((Bool) -> Void)?
