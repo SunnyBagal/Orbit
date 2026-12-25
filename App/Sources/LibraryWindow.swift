@@ -130,6 +130,7 @@ enum LibraryFrame {
   }
   static func footer(in height: CGFloat) -> CGFloat { height < 520 ? 44 : 56 }
 
+  @MainActor
   static func heading(_ field: NSTextField, _ text: String, _ ink: NSColor) {
     Study.set(field, text, headingSize, 660, ink, kern: -0.75)
   }
