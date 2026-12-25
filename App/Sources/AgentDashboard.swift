@@ -85,7 +85,9 @@ final class AgentDashboard: NSView, NotchPage {
     offer.connect = { [weak self] in self?.connect() }
     sessions.connect = { [weak self] in self?.connect($0) }
     offer.close = { [weak self] in AgentConnectSheet.closeSuggestion(); self?.tick() }
+    NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(displayChanged), name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
   }
+  @objc private func displayChanged() { sessions.redraw() }
   required init?(coder: NSCoder) { nil }
 
   /// Where the keyboard starts: the chosen row, which moves with the arrow keys.

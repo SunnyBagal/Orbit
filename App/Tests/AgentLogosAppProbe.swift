@@ -78,10 +78,13 @@ enum AgentLogosAppProbe {
       ("W=/tmp/work; echo \"gemini\"; claude -C \"$W\" log", .company(.claude)), ("A=\"b c\" NODE_ENV=test goose index.js", .company(.goose)), ("sudo -n amp ps", .company(.amp)),
       ("timeout 60 grok test", .company(.grok)), ("for i in 1 2; do aider test ./...; done", .company(.aider)), ("(cd web && copilot run dev) &", .company(.copilot)), ("opencode pr view 12", .company(.opencode)),
       ("echo one\nhc test.db .schema", .company(.herdr)), ("hc send t2 \"hello\"", .company(.herdr)), ("claude -p \"look\"", .company(.claude)), ("codex exec x", .company(.codex)),
+      ("cat <<EOF > notes.txt\nhello\nEOF\nclaude add notes.txt", .company(.claude)), ("cat <<EOF | claude apply\nx\nEOF", .company(.claude)), ("gemini - <<'P'\nclaude = 1\nP", .company(.gemini)),
+      ("cat <<-'A B' <<C\none\n\tA B\ntwo\nC\ncodex test", .company(.codex)), ("cat <<< word\nclaude log", .company(.claude)), ("echo $((1 << 2))\nclaude log", .company(.claude)),
     ]
     for (text, program) in known { check(AgentProgram(text) == program, text, AgentProgram(text) as Any) }
     for text in ["", "   ", "ls -la", "echo gemini", "echo 'x; gemini y'", "echo \"a && claude b\"", "cat claude", "grep -r cursor-agent .", "Run the last probes", "Go through the logs", "\"gemini\"", "codexx", "amps", "claudette",
-                 "cd gemini", "Edit goose.ts", "X=gemini", "\\"] {
+                 "cd gemini", "Edit goose.ts", "X=gemini", "\\",
+                 "cat <<EOF\nclaude is a tool\nEOF", "cat <<'EOF' > a.txt\nclaude log\nEOF\nls", "tee a <<-EOF\n\tclaude log\n\tEOF", "cat << \"EOF\"\nx; claude log", "cat <<A <<B\nclaude a\nA\nclaude b\nB\n", "cat <<EOF\r\nclaude a\r\nEOF\r\nls"] {
       check(AgentProgram(text) == nil, "\"\(text)\" shows no program", AgentProgram(text) as Any)
     }
     // Other programs have no logo here, and stand for nothing else.
@@ -215,6 +218,45 @@ enum AgentLogosAppProbe {
       try save(full, "sessions-notch-black")
     }
     check(seen.count == 9 && AgentSquareInk.colours(nil) == AgentSquareInk.colours("Classic Dusk") && AgentSquareInk.colours("gone") == AgentSquareInk.colours("slate"), "nine backgrounds, nine looks", seen.count)
+    // Waiting is a ring, and brighter: it doesn't take colour to tell it from Working. VoiceOver says which it is.
+    check(contrast(AgentSessionLook.ink(.working), AgentSessionLook.ink(.waiting)) > 1.9, "Waiting is clearly brighter than Working")
+    func corner(_ group: AgentSessionGroup) -> (middle: NSColor, edge: NSColor, side: NSColor)? {
+      let scale = 4, rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 200 * scale, pixelsHigh: 32 * scale, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+      rep.size = NSSize(width: 200, height: 32)
+      let context = NSGraphicsContext(bitmapImageRep: rep)!
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(cgContext: context.cgContext, flipped: true)
+      context.cgContext.translateBy(x: 0, y: 32)
+      context.cgContext.scaleBy(x: 1, y: -1)
+      AgentSessionLook.draw(.init(agent: "Claude", title: "", line: "", time: "", group: group, program: nil, chosen: false), in: NSRect(x: 0, y: 0, width: 200, height: 32), hot: true)
+      NSGraphicsContext.restoreGraphicsState()
+      // The dot is 7 wide at (22, 4).
+      guard let middle = rep.colorAt(x: Int(25.5 * 4), y: Int(7.5 * 4)), let edge = rep.colorAt(x: Int(23 * 4), y: Int(7.5 * 4)), let side = rep.colorAt(x: 117, y: Int(7.5 * 4)) else { return nil }
+      return (middle, edge, side) // the last one is just beside a dot, and in the tip of a diamond
+    }
+    if let dot = corner(.working), let ring = corner(.waiting), let diamond = corner(.yourTurn) {
+      check(contrast(dot.middle, dot.side) > 4 && contrast(diamond.middle, diamond.edge) < 1.1 && contrast(diamond.middle, diamond.side) < 1.1, "Your turn is a diamond", (contrast(dot.middle, dot.side), contrast(diamond.middle, diamond.edge), contrast(diamond.middle, diamond.side)))
+      check(contrast(dot.middle, dot.edge) < 1.1 && contrast(ring.middle, ring.edge) > 4, "Working is a dot and Waiting is a ring", (contrast(dot.middle, dot.edge), contrast(ring.middle, ring.edge)))
+    } else { check(false, "the dots are drawn") }
+    let waits = hub.data.sessions.filter { AgentSessionGroup(AgentWords($0.id, hub: hub), asks: false) == .waiting }, works = hub.data.sessions.filter { AgentSessionGroup(AgentWords($0.id, hub: hub), asks: false) == .working }
+    check(!waits.isEmpty && waits.allSatisfy { full.sessions.rows[$0.id]?.summary.contains("Waiting for jobs") == true }, "VoiceOver says that it waits for jobs", waits.count)
+    check(!works.isEmpty && works.allSatisfy { full.sessions.rows[$0.id]?.summary.contains("Waiting") == false }, "and not of one that works", works.count)
+    let turns = hub.data.sessions.filter { AgentSessionGroup(AgentWords($0.id, hub: hub), asks: false) == .yourTurn }
+    check(!turns.isEmpty && turns.allSatisfy { full.sessions.rows[$0.id]?.summary.lowercased().contains("your turn") == true }, "VoiceOver says when it is your turn", turns.count)
+    // Increase Contrast, switched while the page is open.
+    let window = NSWindow(contentRect: full.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = full
+    full.layoutSubtreeIfNeeded()
+    for strong in [true, false] {
+      full.sessions.rows.values.forEach { $0.needsDisplay = false }
+      check(full.sessions.rows.values.allSatisfy { !$0.needsDisplay }, "the rows stand drawn")
+      AgentHeat.strong = { strong }
+      NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: NSWorkspace.shared)
+      check(full.sessions.rows.values.allSatisfy(\.needsDisplay), "Increase Contrast \(strong ? "on" : "off"): every row is drawn again")
+      if strong { try save(full, "sessions-contrast") }
+    }
+    window.contentView = nil
     hub.agentPrivacy = true
     again()
     check(full.sessions.rows.values.allSatisfy { $0.program == nil && $0.command == nil }, "Privacy mode shows no program")

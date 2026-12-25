@@ -12,6 +12,14 @@ enum UsageInk {
   }
 }
 
+extension NSView {
+  /// Draws it again with all that stands in it, after Increase Contrast changed.
+  func redraw() {
+    needsDisplay = true
+    subviews.forEach { $0.redraw() }
+  }
+}
+
 final class AgentUsageCanvas: NSView {
   var paint: ((NSRect) -> Void)?
   override var isFlipped: Bool { true }

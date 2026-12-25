@@ -37,7 +37,8 @@ enum AgentSessionLook {
   static let piles: [AgentSessionGroup] = [.needsYou, .working, .waiting, .yourTurn]
   /// Where each pile begins, so that the words under them stand equally far apart. `edge` is room for the light behind a logo.
   static let begins: [CGFloat] = [0, 57, 105, 153], edge: CGFloat = 3
-  static let quiet = NSColor.study(0x9A96A8), lifted = NSColor.study(0x2D2645), hot = NSColor.study(0x1E1A2D)
+  static var quiet: NSColor { .study(AgentHeat.strong() ? 0xD2CEDE : 0x9A96A8) }
+  static let lifted = NSColor.study(0x2D2645), hot = NSColor.study(0x1E1A2D)
   static let violet = AgentHeat.ink(0.6), pink = AgentHeat.ink(0.74)
   static func height(_ group: AgentSessionGroup) -> CGFloat { group == .needsYou ? 46 : 32 }
   /// One that runs without a word on what it does stands with those that work.
@@ -47,7 +48,7 @@ enum AgentSessionLook {
     switch group {
     case .needsYou: NotchInk.orange
     case .working, .running: violet
-    case .waiting: .study(0x8A78DC)
+    case .waiting: .study(0xE0D6FF) // twice as bright as the violet of Working
     case .yourTurn: pink
     case .over: quiet
     }
@@ -84,7 +85,7 @@ enum AgentSessionLook {
     }
     // Thin and large, as only a number that stands alone can be.
     let number = NSAttributedString(string: "\(count)", attributes: [
-      .font: NSFont.systemFont(ofSize: 24, weight: .light), .foregroundColor: count == 0 ? .study(0x5E5A6B) : ink(group), .kern: -1])
+      .font: NSFont.systemFont(ofSize: 24, weight: .light), .foregroundColor: count == 0 ? .study(AgentHeat.strong() ? 0xA39EB2 : 0x5E5A6B) : ink(group), .kern: -1])
     number.draw(at: NSPoint(x: edge - 1, y: (ground - (count == 0 ? 0 : CGFloat(rows) * step) - 12 - number.size().height / 2).rounded()))
     label(name, 8.5, hot ? .white : group == .needsYou && count > 0 ? ink(group) : quiet, x: edge, mid: rect.height - 6)
   }
@@ -98,15 +99,22 @@ enum AgentSessionLook {
     let logo = NSRect(x: 8, y: rect.midY - 9, width: 18, height: 18)
     if let c = NSGraphicsContext.current?.cgContext {
       c.saveGState()
-      c.setAlpha(r.group == .over && !r.chosen ? 0.55 : 1)
+      c.setAlpha(r.group == .over && !r.chosen && !AgentHeat.strong() ? 0.55 : 1)
       AgentMark.draw(r.agent, in: logo)
       c.restoreGState()
     }
-    // Its state, at the corner of its logo.
+    // Its state, at the corner of its logo. Each has its own shape, so that it doesn't take colour to see it:
+    // a dot works, a ring waits for jobs, a diamond is your turn. One that needs you has a line of its own below.
     if r.group != .over {
       let dot = NSRect(x: logo.maxX - 4, y: logo.minY - 3, width: 7, height: 7)
-      UsageInk.box(dot.insetBy(dx: -1.5, dy: -1.5), ground, 5)
-      UsageInk.box(dot, ink(r.group), 3.5)
+      if r.group == .yourTurn {
+        diamond(dot.insetBy(dx: -3, dy: -3), ground)
+        diamond(dot.insetBy(dx: -1, dy: -1), ink(r.group))
+      } else {
+        UsageInk.box(dot.insetBy(dx: -1.5, dy: -1.5), ground, 5)
+        UsageInk.box(dot, ink(r.group), 3.5)
+      }
+      if r.group == .waiting { UsageInk.box(dot.insetBy(dx: 2, dy: 2), ground, 1.5) }
     }
     let time = r.time.isEmpty ? 0 : ceil((r.time as NSString).size(withAttributes: [.font: NSFont.code(10, .regular)]).width)
     label(r.time, 10, r.chosen ? .study(0xD2CDE2) : quiet, x: w, mid: mid, right: true)
@@ -115,6 +123,16 @@ enum AgentSessionLook {
     if let program = r.program, program.draw(in: NSRect(x: right - 12, y: mid - 6, width: 12, height: 12)) { right -= 19 }
     NotchInk.text(r.title, 12.5, 500, r.group == .over && !r.chosen ? .study(0xB4B0C0) : .white, x: x, mid: mid, width: right - x)
     if asks { NotchInk.text(r.line, 11, 450, NotchInk.orange, x: x, mid: rect.midY + 8.5, width: w - x) }
+  }
+
+  /// Its corners reach the sides of `box`. At 9 points it weighs as much as a dot of 7.
+  private static func diamond(_ box: NSRect, _ color: NSColor) {
+    let path = NSBezierPath()
+    path.move(to: NSPoint(x: box.midX, y: box.minY))
+    for point in [NSPoint(x: box.maxX, y: box.midY), NSPoint(x: box.midX, y: box.maxY), NSPoint(x: box.minX, y: box.midY)] { path.line(to: point) }
+    path.close()
+    color.setFill()
+    path.fill()
   }
 
   /// All that is over, behind one line.
@@ -127,7 +145,7 @@ enum AgentSessionLook {
   /// How full the context is: the bar shows as much of Overview's scale as is used.
   static func bar(_ used: CGFloat, in rect: NSRect) {
     let r = rect.height / 2
-    UsageInk.box(rect, .white.withAlphaComponent(0.1), r)
+    UsageInk.box(rect, .white.withAlphaComponent(AgentHeat.strong() ? 0.3 : 0.1), r)
     guard used > 0, let c = NSGraphicsContext.current?.cgContext else { return }
     let stops: [CGFloat] = [0.42, 0.6, 0.74, 0.88, 1]
     guard let scale = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: stops.map { AgentHeat.color($0) } as CFArray, locations: [0, 0.35, 0.65, 0.85, 1]) else { return }
