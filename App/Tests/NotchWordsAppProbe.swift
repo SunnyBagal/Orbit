@@ -98,7 +98,9 @@ enum NotchWordsAppProbe {
       try require(ContinuousClock.now < started + .seconds(3), "The entrance never ended: \(left())")
       try await Task.sleep(for: .milliseconds(20))
     }
-    print("The new page's entrance was taken away after \((ContinuousClock.now - started) / .milliseconds(1)) ms")
+    var load = [0.0]
+    getloadavg(&load, 1)
+    print(String(format: "The new page's entrance was taken away after %.0f ms, load %.1f", (ContinuousClock.now - started) / .milliseconds(1), load[0]))
     for view in [first, second] {
       try requireSharp(view)
       try require(view.layer?.opacity == 1 && CATransform3DIsIdentity(view.layer?.transform ?? CATransform3DMakeScale(2, 2, 2)),
