@@ -221,6 +221,15 @@ final class PreviewPopover {
     return true
   }
 
+  /// Scrolls the text or moves the picture. False when the key can do nothing with what is shown.
+  func move(_ key: PreviewKey) -> Bool {
+    guard isOpen, let controller, !controller.isEmpty else { return false }
+    if !controller.zoomView.isHidden { controller.zoomView.move(key); return true }
+    guard !controller.textScrollView.isHidden, !key.zooms, key != .left, key != .right else { return false }
+    key.scroll(controller.textScrollView)
+    return true
+  }
+
   /// Pinch zoom asked for more (or, back at fit, less) detail. Off the main thread and capped
   /// like the Library's; a decode for an item no longer shown is dropped.
   private func decodeForZoom(longestSide: Int) {

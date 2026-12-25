@@ -717,6 +717,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
     bar.onAction = { [weak self] action in self?.handleSearchAction(action) }
     bar.onQuery = { [weak self] query in self?.editSearch(query) }
+    bar.onPreviewKey = { [weak self] event in self?.movePreview(event) ?? false }
     bar.onPromote = { [weak self] in
       if self?.panelMode == .hover { self?.enterKeyboardMode() }
     }
@@ -1762,6 +1763,16 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     case .paste(let flags): returnPressed(flags)
     case .pins(let action): handlePins(action)
     }
+  }
+
+  /// With a preview open, ⌥ and an arrow or page key scroll it, and ⌘ with +, - or 0 zooms its picture.
+  private func movePreview(_ event: NSEvent) -> Bool {
+    guard preview?.isOpen == true, let key = PreviewKey(event) else { return false }
+    let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
+    guard key.zooms ? flags.subtracting(.shift) == .command : flags == .option else { return false }
+    // In a query ⌥← and ⌥→ go from word to word.
+    if key == .left || key == .right, search?.query.isEmpty == false { return false }
+    return preview?.move(key) ?? false
   }
 
   private func editSearch(_ query: String) {
