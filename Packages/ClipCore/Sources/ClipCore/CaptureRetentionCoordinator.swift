@@ -14,7 +14,9 @@ import Foundation
 /// - delivers a dedicated `onEviction` callback when eviction removes rows so the app can
 ///   refresh search results on eviction without disrupting active search on ordinary captures;
 /// - coalesces rapid back-to-back retention triggers while always re-running if a new capture
-///   lands during an in-flight eviction.
+///   lands during an in-flight eviction;
+/// - runs a pass in short steps with the queue free between them, so a copy never waits for a big
+///   cut. While a capture is in flight the pass stands still, and it checks every limit again after it.
 ///
 /// Privacy: never logs clipboard text, titles, or bytes — only counts and error types.
 public final class CaptureRetentionCoordinator: @unchecked Sendable {
@@ -36,12 +38,17 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
   private let deliver: @Sendable (@escaping @Sendable () -> Void) -> Void
   private let now: @Sendable () -> Date
   private let ingestAction: @Sendable (any PasteboardSnapshot, PolledCapture) throws -> IngestOutcome?
-  private let evictAction: @Sendable (Date) throws -> Int
+  /// One step of a pass; `true` when more remains.
+  private let evictStep: @Sendable (inout ClipStore.LimitsPass, Date) throws -> Bool
 
   private let lock = NSLock()
   private var activeCaptures = 0
   private var pendingRetentionDate: Date?
   private var retentionScheduled = false
+  /// Something was saved, or a limit changed, since the last step.
+  private var newWork = false
+  /// The pass that is under way. Only touched on `workQueue`.
+  private var pass: ClipStore.LimitsPass?
 
   /// Called on `deliver` when a capture stored, merged, or touched an item.
   public var onChange: (@Sendable () -> Void)?
@@ -76,8 +83,10 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
     self.workQueue = workQueue
     self.deliver = deliver
     self.ingestAction = ingest ?? { snapshot, polled in try store.ingest(snapshot, polled: polled) }
-    self.evictAction = { date in
-      try evict.map { try $0(date).evictedItems.count } ?? store.enforceLimits(now: date).count
+    self.evictStep = { pass, date in
+      guard let evict else { return try store.stepLimits(&pass, now: date) }
+      pass.evicted = try evict(date).evictedItems
+      return false
     }
   }
 
@@ -158,6 +167,7 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
   /// triggers while a pass or capture is active.
   public func scheduleRetention(at date: Date) {
     let shouldEnqueue: Bool = lock.withLock {
+      newWork = true
       mergePendingRetentionDate(date)
       guard activeCaptures == 0, !retentionScheduled else { return false }
       retentionScheduled = true
@@ -188,7 +198,10 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
   }
 
   private func recordPendingRetention(at date: Date) {
-    lock.withLock { mergePendingRetentionDate(date) }
+    lock.withLock {
+      newWork = true
+      mergePendingRetentionDate(date)
+    }
   }
 
   /// Must be called while holding `lock`.
@@ -206,10 +219,11 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
     }
   }
 
+  /// Runs one step of the pass and queues the next one behind whatever came in meanwhile.
   private func runRetentionPass() {
     let runDate: Date? = lock.withLock {
-      // If a capture started before this pass began executing, yield and keep pendingRetentionDate
-      // so the pass runs only after that capture's gate.captureFinished (and waiting Return).
+      // If a capture started before this step began executing, yield and keep pendingRetentionDate
+      // so the pass goes on only after that capture's gate.captureFinished (and waiting Return).
       guard activeCaptures == 0, let date = pendingRetentionDate else {
         retentionScheduled = false
         return nil
@@ -220,8 +234,21 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
     guard let runDate else { return }
 
     let offMain = !Thread.isMainThread
+    var pass = self.pass ?? ClipStore.LimitsPass()
+    self.pass = nil
+    if lock.withLock({ defer { newWork = false }; return newWork }) { pass.startAgain() }
     do {
-      let count = try evictAction(runDate)
+      if try evictStep(&pass, runDate) {
+        let goesOn: Bool = lock.withLock {
+          mergePendingRetentionDate(runDate)
+          retentionScheduled = activeCaptures == 0
+          return retentionScheduled
+        }
+        self.pass = pass
+        if goesOn { enqueueRetentionPass() }
+        return
+      }
+      let count = pass.evicted.count
       deliver { [weak self] in
         guard let self else { return }
         self.onRetentionCompleted?(EvictionOutcome(evictedCount: count, ranOffMainThread: offMain, failed: false))
