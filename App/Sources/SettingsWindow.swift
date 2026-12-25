@@ -1027,12 +1027,10 @@ final class OrbitSettingsViewController: NSViewController {
       card.addSubview(heading)
       cy += 20
 
-      let sub = NSTextField(labelWithString: subtitle)
-      sub.font = .systemFont(ofSize: 11.5)
-      sub.textColor = LibraryPalette.subtleText
-      sub.frame = NSRect(x: pad, y: cy, width: innerW, height: 16)
+      let sub = wrappedLabel(subtitle, size: 11.5, color: LibraryPalette.subtleText, width: innerW)
+      sub.frame = NSRect(x: pad, y: cy, width: innerW, height: max(16, sub.frame.height))
       card.addSubview(sub)
-      cy += 24
+      cy += sub.frame.height + 8
 
       for (index, row) in rows.enumerated() {
         row.frame = NSRect(x: pad, y: cy, width: innerW, height: row.frame.height)
