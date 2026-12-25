@@ -945,7 +945,8 @@ final class LibraryViewModel {
   }
   private var kept: KeptList?
   fileprivate var keepsClipboard: Bool { kept != nil }
-  /// Counts deletes, clears and changed pins, so a page that was built before one doesn't show what is gone.
+  /// Counts deletes, clears, changed pins and changes from outside, so a page that was built before one
+  /// doesn't show what is gone.
   private(set) var removals = 0
   private var goneTask: Task<Void, Never>?
   private var mayHoldGone = false
@@ -1423,6 +1424,8 @@ final class LibraryViewModel {
   /// reloads once instead of re-running the stats scan and the page query per copy, and the
   /// reload keeps as many rows as were loaded, so the list doesn't snap back to the first page.
   func scheduleRefresh() {
+    // A limit may have removed any clip, on a shelf or not, and the panel may have changed a pin.
+    removals &+= 1
     if activeSection != .library { dropGoneRows() }
     dropGonePreviews()
     refreshTask?.cancel()
