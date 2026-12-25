@@ -25,6 +25,9 @@ final class AgentMotionView: NSView {
   /// Draws the pictures while the still one stands. They are let go when it stops.
   private var preparing: Task<Void, Never>?, round = 0
   private var built = NSSize.zero
+  /// For a long page: scrolled out of view it rests too. Set before it comes into a window.
+  var onlyInView = false
+  private weak var clip: NSClipView?
   private(set) var isMoving = false
 
   init(_ kind: Kind, inks: [NSColor] = [NotchInk.mint]) {
@@ -55,14 +58,24 @@ final class AgentMotionView: NSView {
     if let window { NotificationCenter.default.removeObserver(self, name: name, object: window) }
     if let next { NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: name, object: next) }
   }
-  override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    let names = [NSView.boundsDidChangeNotification, NSView.frameDidChangeNotification]
+    if let clip { names.forEach { NotificationCenter.default.removeObserver(self, name: $0, object: clip) } }
+    clip = onlyInView && window != nil ? enclosingScrollView?.contentView : nil
+    if let clip {
+      (clip.postsBoundsChangedNotifications, clip.postsFrameChangedNotifications) = (true, true)
+      names.forEach { NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: $0, object: clip) }
+    }
+    refresh()
+  }
   override func viewDidHide() { super.viewDidHide(); refresh() }
   override func viewDidUnhide() { super.viewDidUnhide(); refresh() }
   override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); rebuild() }
   override func layout() { super.layout(); if bounds.size != built { rebuild() } }
 
   @objc private func refresh() {
-    let moves = running && window.map(Self.isSeen) == true && !isHiddenOrHasHiddenAncestor && !Self.reduceMotion() && !Self.asleep
+    let moves = running && window.map(Self.isSeen) == true && !isHiddenOrHasHiddenAncestor && !Self.reduceMotion() && !Self.asleep && (clip == nil || !visibleRect.isEmpty)
     guard moves != isMoving else { return }
     isMoving = moves
     if moves { play() } else { stop() }
