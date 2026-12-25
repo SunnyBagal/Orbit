@@ -250,11 +250,25 @@ final class SessionsPage: NSView {
       return
     }
     let all = sessions
-    for (row, session) in zip(rows, all) { row.setTime(hub.time(session, at: now)) }
+    for (row, session) in zip(rows, all) {
+      row.setTime(hub.time(session, at: now))
+      row.setWords(says(session))
+    }
     if let current {
       detail.update(current)
       Study.set(paneNote, current.trouble ?? hub.sourceTrouble(current.id) ?? current.method, 12, 400, palette.muted)
     }
+  }
+
+  /// The words of a row. They change with what the agent does and with Privacy mode, so each tick brings them up to
+  /// date in the row that is there: a list built again would lose a press.
+  private func says(_ session: WatchSession) -> (title: String, note: String) {
+    let words = session.discovered == nil ? nil : AgentWords(session.id, hub: hub)
+    let project = words.map { $0.title == session.agent ? nil : $0.title } ?? session.folder
+    let provider = session.agent ?? "Agent"
+    return agents
+      ? (project ?? provider, words?.news ?? (project == nil ? session.app : provider + " · " + session.app))
+      : (session.app, words?.news ?? project ?? session.agent ?? session.method)
   }
 
   private func rebuild() {
@@ -293,16 +307,12 @@ final class SessionsPage: NSView {
     } else {
       let id = current?.id
       for session in all {
-        let words = session.discovered == nil ? nil : AgentWords(session.id, hub: hub)
-        let project = words.map { $0.title == session.agent ? nil : $0.title } ?? session.folder
-        let provider = session.agent ?? "Agent"
-        let does = words?.news
+        let words = says(session)
         let row = agents
           ? SessionRow(agent: session.agent ?? "Agent", tint: session.isYourTurn ? palette.dim : session.state == .running ? palette.accent : session.state == .success ? palette.green : session.tint(light: palette.isLight),
-                       title: project ?? provider, note: does ?? (project == nil ? session.app : provider + " · " + session.app),
-                       status: session.shown, palette: palette)
-          : SessionRow(glyph: session.glyph, logo: session.logo, tint: session.tint(light: palette.isLight), title: session.app,
-                       note: does ?? project ?? session.agent ?? session.method, status: session.shown, palette: palette, style: .session)
+                       title: words.title, note: words.note, status: session.shown, palette: palette)
+          : SessionRow(glyph: session.glyph, logo: session.logo, tint: session.tint(light: palette.isLight), title: words.title,
+                       note: words.note, status: session.shown, palette: palette, style: .session)
         if agents, let app = session.discovered?.app { row.showApp(app.bundle, icons: hosts) }
         row.isChosen = session.id == id
         row.run = { [weak self, id = session.id] in self?.selected = id; self?.rebuild() }
@@ -545,8 +555,8 @@ final class SessionRow: NSButton {
 
   var run: (() -> Void)?
   var isChosen = false { didSet { needsDisplay = true } }
-  private let palette: StudyPalette, style: Style, glyph: StudyIcon?, logo: CompanyLogo?, agent: String?, tint: NSColor, name: String, note: String, status: String
-  private var time = ""
+  private let palette: StudyPalette, style: Style, glyph: StudyIcon?, logo: CompanyLogo?, agent: String?, tint: NSColor, status: String
+  private var name: String, note: String, time = ""
   private var hovering = false
 
   init(glyph: StudyIcon? = nil, logo: CompanyLogo? = nil, agent: String? = nil, tint: NSColor, title: String, note: String, status: String, palette: StudyPalette, style: Style = .agent) {
@@ -573,6 +583,11 @@ final class SessionRow: NSButton {
   override func accessibilityLabel() -> String? { [name, note, status, time.spokenTime].filter { !$0.isEmpty }.joined(separator: ", ") }
 
   func setTime(_ value: String) { if value != time { time = value; needsDisplay = true } }
+  func setWords(_ words: (title: String, note: String)) {
+    guard words != (name, note) else { return }
+    (name, note, title) = (words.title, words.note, words.title)
+    needsDisplay = true
+  }
 
   override func draw(_ dirtyRect: NSRect) {
     if isChosen || (isEnabled && hovering) {
