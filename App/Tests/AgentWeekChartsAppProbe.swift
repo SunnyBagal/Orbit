@@ -301,7 +301,7 @@ enum AgentWeekChartsAppProbe {
     window.contentView = nil
   }
 
-  static func library(_ hub: OrbitWorkspace) throws {
+  private static func library(_ hub: OrbitWorkspace, _ live: Live) throws {
     AgentMotionView.isSeen = { _ in false }
     for (palette, look) in [(StudyPalette.light, "light"), (.night, "dark")] {
       for (width, height) in [(900.0, 620.0), (860, 560), (690, 500)] {
@@ -324,6 +324,7 @@ enum AgentWeekChartsAppProbe {
         let (see, sleep) = (PageClock.canBeSeen, PageClock.sleep)
         PageClock.canBeSeen = { _ in true }
         PageClock.sleep = { _ in try await Task.sleep(for: .milliseconds(20)) }
+        live.limits = [AgentLimit(provider: "Claude", window: "5 hours", used: 64, resets: Date(timeIntervalSinceNow: 7_500), at: Date())]
         page.tabs.buttons[3].run?()
         check(hub.data.sessions.isEmpty && words(page.board).contains("64 percent"), "limits without an agent", words(page.board))
         page.board.time = { Date(timeIntervalSinceNow: 8_000) }
@@ -331,6 +332,7 @@ enum AgentWeekChartsAppProbe {
         while words(page.board).contains("64 percent"), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
         check(!words(page.board).contains("64 percent"), "they run out while the page is only looked at")
         (PageClock.canBeSeen, PageClock.sleep) = (see, sleep)
+        live.limits = []
         page.show(agents: false)
         check(page.tabs.isHidden, "Live Activity has no such tabs")
         page.stop()
@@ -348,7 +350,7 @@ enum AgentWeekChartsAppProbe {
     let (hub, live) = world()
     dust(AgentWeek(sample(Date()), now: Date())!)
     try pages(hub, live as! Live)
-    try library(hub)
+    try library(hub, live as! Live)
     print("RESULT passed \(passed), missed \(missed)")
     if missed > 0 { print("FAIL"); exit(1) }
     print("PASS")
