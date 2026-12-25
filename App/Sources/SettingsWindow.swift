@@ -1519,7 +1519,7 @@ final class OrbitSettingsViewController: NSViewController {
     let window = view.window, settings = settings
     rebuildTabContent() // off until the answer
     guard let window else { return }
-    ExpirySheet.ask(on: window, count: { await settings.countExpired(after: $0) }) { [weak self] days in
+    ExpirySheet.ask(on: window, onHold: settings.values.limitsOnHold, count: { await settings.countExpired(after: $0) }) { [weak self] days in
       guard let days else { return }
       settings.values.expireAfterDays = days
       self?.rebuildTabContent()
