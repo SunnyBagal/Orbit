@@ -24,6 +24,10 @@ final class AgentPages: NSView {
   private static let patience = 30.0
   private var link: CADisplayLink?, last: CFTimeInterval = 0
   private var asleep = false, contrast = AgentHeat.strong()
+  /// The time the cards show, and what says it aloud again when a minute has passed.
+  private var now = Date(), aloud: [() -> Void] = []
+  /// Only probes replace it.
+  var time: () -> Date = { Date() }
   override var isFlipped: Bool { true }
 
   init(hub: OrbitWorkspace) {
@@ -51,10 +55,20 @@ final class AgentPages: NSView {
   func show(_ tab: Int) {
     guard !isHidden, let live = hub.live else { return }
     defer { refresh() }
-    let now = Date(), limits = Self.standing(live.limits), sessions = hub.data.sessions.filter { $0.agent != nil && $0.finished == nil }
-    // By the minute, for the time left.
-    let hours = live.hours, print = "\(live.usage.hashedShape)/\(hours.reduce(into: Hasher()) { $0.combine($1.hour); $0.combine($1.tokens) }.finalize())/\(limits.map { "\($0.provider)\($0.window)\($0.used)\($0.resets?.timeIntervalSince1970 ?? 0)" })/\(sessions.map { "\($0.agent ?? "")\($0.state)\(hub.word($0) ?? "")" })/\(Int(now.timeIntervalSince1970 / 60))/\(hub.agentChart)/\(bounds.size)"
-    guard arrives || shown.tab != tab || shown.print != print else { return }
+    let now = time(), limits = Self.standing(live.limits), groups = hub.data.sessions.filter { $0.agent != nil && $0.finished == nil }.map(hub.group)
+    // A new hour or day changes the charts, and a limit that ran out has no number any more.
+    let hours = live.hours, print = "\(live.usage.hashedShape)/\(hours.reduce(into: Hasher()) { $0.combine($1.hour); $0.combine($1.tokens) }.finalize())/\(limits.map { "\($0.provider)\($0.window)\(Self.current($0, now: now) ?? -1)\($0.resets?.timeIntervalSince1970 ?? 0)\($0.at.timeIntervalSince1970)" })/\(groups.map(\.rawValue))/\(Int(now.timeIntervalSince1970 / 3600))\(Calendar.current.startOfDay(for: now))/\(hub.agentChart)/\(bounds.size)"
+    guard arrives || shown.tab != tab || shown.print != print else {
+      // Another minute only: the cards stay, and with them VoiceOver's place.
+      if Int(now.timeIntervalSince1970 / 60) != Int(self.now.timeIntervalSince1970 / 60) {
+        self.now = now
+        aloud.forEach { $0() }
+        column.redrawAll()
+      }
+      return
+    }
+    self.now = now
+    aloud = []
     let w = bounds.width, h = bounds.height
     guard w > 0 else { return }
     let before = week, enters = arrives || shown.tab != tab, known = AgentWeek(hours, now: now)
@@ -74,14 +88,17 @@ final class AgentPages: NSView {
     let chart = AgentUsageChart(live.usage, now: now)
     switch tab {
     case 0:
-      let words = sessions.map { hub.word($0) ?? $0.dashboardStatus(hub.agents.details[$0.id]) }
-      let asks = sessions.count { $0.state == .attention }, quarter = (w - 3 * 10) / 4
+      let works = groups.count { AgentSessionLook.pile($0) == .working }, waits = groups.count { $0 == .waiting }
+      let asks = groups.count { $0 == .needsYou }, quarter = (w - 3 * 10) / 4
       let counted = chart.first != nil
-      let tiles = [("Working", "\(words.count { $0 == "Working" || $0 == "Running" })"), ("Waiting for you", "\(asks)"),
+      let tiles = [("Working", "\(works)"), ("Waiting for you", "\(asks)"),
                    ("Tokens today", counted ? AgentUsageChart.amount(chart.total(last: 1)) : "—"),
                    ("Last 7 days", counted ? AgentUsageChart.amount(chart.total(last: 7)) : "—")]
       for (i, tile) in tiles.enumerated() {
-        add(NSRect(x: CGFloat(i) * (quarter + 10), y: 0, width: quarter, height: 62), tile.0, tile.1) { rect in
+        // One that waits for its own jobs neither works nor needs anyone, but it is there.
+        let more = i == 0 && waits > 0
+        add(NSRect(x: CGFloat(i) * (quarter + 10), y: 0, width: quarter, height: 62), tile.0, tile.1 + (more ? ", and \(waits) waiting for jobs" : "")) { rect in
+          if more { NotchInk.text("+\(waits) waiting", 11, 500, .study(0xADADB4), x: rect.width - 94, mid: 42, width: 80, align: .right, tabular: true) }
           NotchInk.text(tile.0, 11, 500, .study(0xADADB4), x: 14, mid: 19, width: rect.width - 24)
           NotchInk.text(tile.1, 20, 650, i == 1 && asks > 0 ? NotchInk.orange : .white, x: 14, mid: 41, width: rect.width - 24, tabular: true)
         }
@@ -98,8 +115,12 @@ final class AgentPages: NSView {
       if let known {
         let card = add(known, .wheel, NSRect(x: 0, y: 0, width: w, height: max(h, CGFloat(limits.count) * Self.room + 130)))
         card.setAccessibilityLabel("Limits")
-        card.setAccessibilityValue((limits.isEmpty ? Self.none.title + ". " + Self.none.hint : limits.map { Self.spoken($0, now: now) }.joined(separator: ". ")) + " " + known.spoken)
-        card.aside = { room, since in Self.limits(limits, in: room, now: now, since: since) }
+        aloud.append { [weak self, weak card] in
+          guard let self, let card else { return }
+          card.setAccessibilityValue((limits.isEmpty ? Self.none.title + ". " + Self.none.hint : limits.map { Self.spoken($0, now: self.now) }.joined(separator: ". ")) + " " + known.spoken)
+        }
+        aloud.last?()
+        card.aside = { [weak self] room, since in Self.limits(limits, in: room, now: self?.now ?? now, since: since) }
         break
       }
       meters(limits, NSRect(x: 0, y: 0, width: w, height: max(h, CGFloat(limits.count) * 52 + 24)), now: now, most: .max)
@@ -138,7 +159,8 @@ final class AgentPages: NSView {
     UsageInk.box(rect.insetBy(dx: 0.75, dy: 0.75), AgentHeat.ground, 17.25)
   }
 
-  private func add(_ frame: NSRect, _ title: String, _ value: String, _ paint: @escaping (NSRect) -> Void) {
+  @discardableResult
+  private func add(_ frame: NSRect, _ title: String, _ value: String, _ paint: @escaping (NSRect) -> Void) -> AgentUsageCanvas {
     let card = AgentUsageCanvas()
     card.frame = frame
     card.describe(title, value)
@@ -148,6 +170,7 @@ final class AgentPages: NSView {
     }
     column.addSubview(card)
     cards.append(card)
+    return card
   }
 
   private func say(_ frame: NSRect, _ title: String, _ hint: String) {
@@ -192,9 +215,13 @@ final class AgentPages: NSView {
       return
     }
     let shown = Array(limits.prefix(most))
-    add(frame, "Limits", shown.map { Self.spoken($0, now: now) }.joined(separator: ". ")) { rect in
-      Self.limits(shown, in: NSRect(x: 16, y: 14, width: rect.width - 32, height: rect.height - 14), now: now, since: .infinity)
+    let card = add(frame, "Limits", "") { [weak self] rect in
+      Self.limits(shown, in: NSRect(x: 16, y: 14, width: rect.width - 32, height: rect.height - 14), now: self?.now ?? now, since: .infinity)
     }
+    aloud.append { [weak self, weak card] in
+      if let self { card?.setAccessibilityValue(shown.map { Self.spoken($0, now: self.now) }.joined(separator: ". ")) }
+    }
+    aloud.last?()
   }
 
   private static let none = (title: "No limits yet", hint: "A limit shows here once a connected agent reports it.")

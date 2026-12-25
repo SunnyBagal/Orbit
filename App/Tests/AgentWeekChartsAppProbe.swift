@@ -154,6 +154,11 @@ enum AgentWeekChartsAppProbe {
       func press(_ code: UInt16) {
         if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) { card.keyDown(with: event) }
       }
+      if shape != .wheel {
+        card.time = 0.1
+        check(card.reading.now == week.best, "\(name): the busiest hour is the final one from the start")
+        card.time = AgentDust.end
+      }
       press(124)
       check(card.hovered == week.best, "\(name): the first key goes to the busiest hour")
       press(123)
@@ -219,6 +224,23 @@ enum AgentWeekChartsAppProbe {
     full.tick()
     check(full.pages.week?.hovered == .init(day: 2, hour: 9) && full.pages.week?.time == AgentDust.end, "new numbers don't let go of the pointer or start the dust again")
 
+    // A minute later the cards are the same ones. When a limit has run out, its number goes.
+    let kept = full.pages.week, start = Calendar.current.dateInterval(of: .hour, for: Date())!.start, limits = live.limits
+    live.limits = [AgentLimit(provider: "Claude", window: "5 hours", used: 64, resets: start.addingTimeInterval(1_800), at: start)]
+    full.pages.time = { start.addingTimeInterval(60) }
+    full.tick()
+    let first = full.pages.week, said = words(full.pages)
+    check(first !== kept && said.contains("64 percent") && said.contains("resets in 29m"), "a new limit is shown", said)
+    full.pages.time = { start.addingTimeInterval(125) }
+    full.tick()
+    check(full.pages.week === first && words(full.pages).contains("resets in 28m"), "another minute changes the words and keeps the cards", words(full.pages))
+    full.pages.time = { start.addingTimeInterval(1_801) }
+    full.tick()
+    check(!words(full.pages).contains("64 percent") && words(full.pages).contains("Reset since"), "a limit that ran out shows no old number", words(full.pages))
+    full.pages.time = { Date() }
+    live.limits = limits
+    full.tick()
+
     // Seen: it moves until it is done, and stops when it can't be seen.
     AgentMotionView.isSeen = { _ in true }
     full.tabs.picked?(0)
@@ -282,7 +304,7 @@ enum AgentWeekChartsAppProbe {
   static func library(_ hub: OrbitWorkspace) throws {
     AgentMotionView.isSeen = { _ in false }
     for (palette, look) in [(StudyPalette.light, "light"), (.night, "dark")] {
-      for (width, height) in [(900.0, 620.0), (690, 500)] {
+      for (width, height) in [(900.0, 620.0), (860, 560), (690, 500)] {
         let page = SessionsPage(frame: NSRect(x: 0, y: 0, width: width, height: height)), window = host(page)
         page.palette = palette
         page.show(agents: false)
@@ -296,7 +318,19 @@ enum AgentWeekChartsAppProbe {
           page.layoutSubtreeIfNeeded()
           if tab != 1 { check(page.board.week != nil && !page.board.isHidden, "\(look) \(name) in the Library") }
           try save(page, "library-\(look)-\(Int(width))-\(name)")
+          if tab != 1 { check(page.board.week?.footnote.contains("o count is 0") == true, "\(name) \(Int(width)) wide says what no count means", page.board.week?.footnote ?? "-") }
         }
+        // With no agent at all the limits still run out by themselves.
+        let (see, sleep) = (PageClock.canBeSeen, PageClock.sleep)
+        PageClock.canBeSeen = { _ in true }
+        PageClock.sleep = { _ in try await Task.sleep(for: .milliseconds(20)) }
+        page.tabs.buttons[3].run?()
+        check(hub.data.sessions.isEmpty && words(page.board).contains("64 percent"), "limits without an agent", words(page.board))
+        page.board.time = { Date(timeIntervalSinceNow: 8_000) }
+        let end = Date(timeIntervalSinceNow: 5)
+        while words(page.board).contains("64 percent"), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+        check(!words(page.board).contains("64 percent"), "they run out while the page is only looked at")
+        (PageClock.canBeSeen, PageClock.sleep) = (see, sleep)
         page.show(agents: false)
         check(page.tabs.isHidden, "Live Activity has no such tabs")
         page.stop()
