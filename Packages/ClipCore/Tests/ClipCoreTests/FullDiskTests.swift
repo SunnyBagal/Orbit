@@ -1,0 +1,171 @@
+@testable import ClipCore
+import ClipCoreTestSupport
+import Foundation
+import GRDB
+import Testing
+
+/// A full disk must not stop anyone from removing clips, or from opening the history. Each test fills a
+/// small disk image of its own, never the Mac's disk. All content is made up.
+@Suite("Full disk")
+struct FullDiskTests {
+  private struct DiskFailure: Error { let status: Int32 }
+
+  private func hdiutil(_ arguments: String...) throws {
+    let run = Process()
+    run.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+    run.arguments = arguments
+    run.standardOutput = FileHandle.nullDevice
+    run.standardError = FileHandle.nullDevice
+    try run.run()
+    run.waitUntilExit()
+    guard run.terminationStatus == 0 else { throw DiskFailure(status: run.terminationStatus) }
+  }
+
+  private func withSmallDisk(_ body: (URL) throws -> Void) throws {
+    let folder = try makeTemporaryStoreDirectory()
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let image = folder.appendingPathComponent("disk.dmg"), disk = folder.appendingPathComponent("disk", isDirectory: true)
+    try FileManager.default.createDirectory(at: disk, withIntermediateDirectories: true)
+    try hdiutil("create", "-size", "150m", "-fs", "APFS", "-volname", "ORBITFULL", image.path)
+    try hdiutil("attach", "-nobrowse", "-noautoopen", "-mountpoint", disk.path, image.path)
+    defer { try? hdiutil("detach", "-force", disk.path) }
+    try body(disk)
+  }
+
+  /// Writes a file until nothing more fits.
+  private func fill(_ disk: URL) throws {
+    let descriptor = open(disk.appendingPathComponent("filler").path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+    guard descriptor >= 0 else { throw DiskFailure(status: errno) }
+    defer { _ = close(descriptor) }
+    for size in [1 << 20, 1 << 16, 1 << 12] {
+      let block = Data(repeating: 0x41, count: size)
+      while block.withUnsafeBytes({ write(descriptor, $0.baseAddress!, size) }) > 0 {}
+      _ = fsync(descriptor)
+    }
+  }
+
+  /// A history whose database is larger than anything Orbit could keep free for a removal.
+  private func largeStore(_ directory: URL, _ clock: Clock) throws -> (ClipStore, [ItemID]) {
+    let store = try ClipStore(directory: directory)
+    let ids = try (0..<1_500).map { n in
+      try #require(try store.copyText("clip \(n) " + Synthetic.text(length: 3_500, seed: UInt64(n)), clock: clock).itemID)
+    }
+    _ = try store.db.writeWithoutTransaction { try $0.checkpoint(.truncate) }
+    #expect(try store.diskUsage().databaseBytes > 20 << 20, "too small to show anything")
+    return (store, ids)
+  }
+
+  private func count(_ store: ClipStore) throws -> Int {
+    try store.db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM item") ?? -1 }
+  }
+
+  @Test("on a full disk clips can be deleted one by one, with Undo, as secrets, and by Clear All")
+  func deleteAndClear() throws {
+    try withSmallDisk { disk in
+      let directory = disk.appendingPathComponent("Orbit", isDirectory: true), clock = Clock()
+      let (store, ids) = try largeStore(directory, clock)
+      let marker = "synthetic marker \(UUID())"
+      let large = try #require(try store.copyText(marker + Synthetic.text(length: 200_000, seed: 9), clock: clock).itemID)
+      let inline = try #require(try store.copyText(marker + " small", clock: clock).itemID)
+      try store.pin(ids[9])
+
+      try fill(disk)
+      #expect(throws: (any Error).self) { try store.copyText(Synthetic.text(length: 4_000_000, seed: 77), clock: clock) }
+      #expect(throws: Never.self, "a clip with a file") { try store.delete(large) }
+      try fill(disk)
+      #expect(throws: Never.self, "a small clip") { try store.delete(inline) }
+      #expect(!anyFile(under: directory, contains: Data(marker.utf8)))
+
+      try fill(disk)
+      #expect(throws: Never.self, "with Undo") {
+        let token = try store.stageDelete([ids[0], ids[1]], asked: true)
+        try fill(disk)
+        try store.commitStagedDelete(token: token)
+      }
+      try fill(disk)
+      store.removeSecret(ids[2])
+      #expect(!store.hasUnfinishedRemovals, "a secret")
+      #expect(try count(store) == 1_497)
+
+      try fill(disk)
+      #expect(throws: Never.self, "Clear History") { try store.clearHistory() }
+      #expect(try store.allItems(.text).map(\.id) == [ids[9]], "only the pin stays")
+      try fill(disk)
+      #expect(throws: Never.self, "Clear All") { try store.clearAll() }
+      #expect(try count(store) == 0)
+      #expect(try !store.isSearchRebuildPending())
+    }
+  }
+
+  @Test("on a full disk a lower limit, Delete Last Hour and a delete of many clips work")
+  func manyAtOnce() throws {
+    try withSmallDisk { disk in
+      let clock = Clock()
+      let (store, ids) = try largeStore(disk.appendingPathComponent("Orbit", isDirectory: true), clock)
+      try fill(disk)
+      #expect(throws: Never.self, "a lower limit") {
+        try store.update(settings: { $0.historyLimit = 900 })
+        let removed = try store.enforceLimits(now: clock.now)
+        #expect(Set(removed) == Set(ids.prefix(600)))
+      }
+      #expect(try count(store) == 900)
+
+      try fill(disk)
+      #expect(throws: Never.self, "many clips") { try store.delete(Array(ids[600..<1_200])) }
+      #expect(try count(store) == 300)
+
+      try fill(disk)
+      #expect(throws: Never.self, "Delete Last Hour") { try store.deleteLastHour(endingAt: clock.now) }
+      #expect(try count(store) == 0)
+    }
+  }
+
+  @Test("a delete of many clips on a full disk leaves none of their files")
+  func filesGoToo() throws {
+    try withSmallDisk { disk in
+      let directory = disk.appendingPathComponent("Orbit", isDirectory: true), clock = Clock()
+      let store = try ClipStore(directory: directory)
+      let ids = try (0..<200).map { n in
+        try #require(try store.copyText("file \(n) " + Synthetic.text(length: 9_000, seed: UInt64(n)), clock: clock).itemID)
+      }
+      try fill(disk)
+      #expect(throws: Never.self) { try store.delete(Array(ids.dropLast())) }
+      #expect(try count(store) == 1)
+      #expect(filesUnder(directory).filter { $0.lastPathComponent.count == 64 }.count == 1)
+    }
+  }
+
+  @Test("a closed history opens again on a full disk")
+  func openAgain() throws {
+    try withSmallDisk { disk in
+      let directory = disk.appendingPathComponent("Orbit", isDirectory: true), clock = Clock()
+      do {
+        let store = try ClipStore(directory: directory)
+        for n in 0..<200 { _ = try store.copyText("clip \(n)", clock: clock) }
+      }
+      for _ in 0..<2 {
+        try fill(disk)
+        var opened = -1
+        #expect(throws: Never.self) { opened = try count(ClipStore(directory: directory)) }
+        #expect(opened == 200)
+      }
+    }
+  }
+
+  @Test("a history that can't open because the disk is full says so")
+  func namesTheCause() throws {
+    try withSmallDisk { disk in
+      let directory = disk.appendingPathComponent("Orbit", isDirectory: true)
+      do { _ = try ClipStore(directory: directory).copyText("one", clock: Clock()) }
+      // As in a history from before Orbit kept some room.
+      try? FileManager.default.removeItem(at: directory.appendingPathComponent("orbit.sqlite-reserve"))
+      try fill(disk)
+      do {
+        _ = try ClipStore(directory: directory)
+        Issue.record("the disk wasn't full")
+      } catch {
+        #expect(StorageFailure(error) == .diskFull)
+      }
+    }
+  }
+}
