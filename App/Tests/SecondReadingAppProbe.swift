@@ -1,6 +1,7 @@
 import AppKit
 import ClipCore
 import ClipCoreTestSupport
+import SQLite3
 
 /// Four small faults that the second reading of the 25 December build found.
 /// Synthetic text, private pasteboards, own stores and defaults.
@@ -120,26 +121,44 @@ enum SecondReadingAppProbe {
     guard model.items.count == count else { throw Failure(what: "\(model.items.count) rows") }
   }
 
-  /// `gone`: the clip also leaves the store, so only the read from before can bring its text.
-  static func completedWhileHovered(gone: Bool) async throws {
-    let rig = try Rig()
-    defer { rig.end() }
-    rig.board.clearContents(); rig.rich("first"); await rig.look()
-    let model = rig.library()
+  /// The half has so much markup that reading its text takes a while. From the moment the read is seen until
+  /// the app hears of the whole copy the main thread is never free, so the read's answer always comes after it.
+  static func completedWhileHovered() async throws {
+    let folder = try makeTemporaryStoreDirectory("reading-hover"), store = try ClipStore(directory: folder)
+    let markup = Data(("<b>synthetic half</b>" + String(repeating: "<i></i>", count: 100_000)).utf8)
+    _ = try store.ingest(RecordingSnapshot(changeCount: 1, [(PasteboardTypes.html, .bytes(markup))]), context: CaptureContext(frontmostAppBundleID: nil, now: Date()))
+    let suite = "orbit-reading-hover-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let model = LibraryViewModel(store: store, settings: AppSettings(defaults: defaults), onCopy: { _, _, _ in }, onStoreMutated: {}, onOpenSettings: {})
     defer { model.teardown() }
     try await loaded(model, 1)
     model.selectItem(nil)
     let half = model.items[0]
     func isReading() -> Bool { Mirror(reflecting: model).children.first { $0.label == "hoverLoadPending" }?.value as? Bool ?? false }
     model.hoverItem(half)
-    for _ in 0..<200 where !isReading() { await pause(1) }
+    for _ in 0..<500 where !isReading() { await pause(1) }
     check(isReading(), "control: the preview is being read")
-    usleep(200_000) // the read ends, and its answer waits for the main thread
-    if gone { try rig.store.delete(half.id) }
+    usleep(300_000) // the read has the half's rows by now
+    try addPlainText("synthetic whole", to: half.id, in: folder)
     hub.completed([half.id]) // what the app says after the save
+    for _ in 0..<1_000 where model.selectedTextPreview == nil { await pause(20) }
     await pause(500)
-    if gone { try check(kept(model, half.id) == nil, "a preview read before its clip was completed isn’t kept") }
-    else { check(model.selectedID == half.id && model.selectedTextPreview != nil, "the pointer still gets the completed clip’s preview") }
+    let cached = try kept(model, half.id)
+    check(cached == "synthetic whole", "a preview read before its clip was completed isn’t kept", "\(cached?.count ?? 0) characters")
+    check(model.selectedID == half.id && model.selectedTextPreview == "synthetic whole", "the pointer gets the preview of the whole copy",
+          "\(model.selectedTextPreview?.count ?? 0) characters")
+  }
+
+  /// The rest of a copy, written without the app hearing of it.
+  static func addPlainText(_ text: String, to id: ItemID, in folder: URL) throws {
+    var db: OpaquePointer?, row: OpaquePointer?
+    defer { sqlite3_finalize(row); sqlite3_close(db) }
+    guard sqlite3_open(folder.appendingPathComponent("orbit.sqlite").path, &db) == SQLITE_OK, sqlite3_busy_timeout(db, 5_000) == SQLITE_OK,
+          sqlite3_prepare_v2(db, "INSERT INTO representation (itemId, ord, type, data) VALUES (?, 1, ?, CAST(? AS BLOB))", -1, &row, nil) == SQLITE_OK
+    else { throw Failure(what: "no plain text") }
+    let copies = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    for (n, value) in [id.rawValue, PasteboardTypes.plainText, text].enumerated() { sqlite3_bind_text(row, Int32(n + 1), value, -1, copies) }
+    guard sqlite3_step(row) == SQLITE_DONE else { throw Failure(what: "plain text not written") }
   }
 
   static func removedAndRefused() async throws {
@@ -176,8 +195,7 @@ enum SecondReadingAppProbe {
     NSApp.setActivationPolicy(.prohibited)
     let cases: [(String, () async throws -> Void)] = [
       ("drop", { try await lateDrop(cancels: false) }), ("late drop", { try await lateDrop(cancels: true) }), ("drag", draggedHalf),
-      ("collections", hiddenCollections), ("hover", { try await completedWhileHovered(gone: true) }),
-      ("hover again", { try await completedWhileHovered(gone: false) }), ("removed", removedAndRefused),
+      ("collections", hiddenCollections), ("hover", completedWhileHovered), ("removed", removedAndRefused),
     ]
     for (name, run) in cases {
       do { try await run() } catch { check(false, name, "stopped: \((error as? Failure)?.what ?? String(describing: type(of: error)))") }
