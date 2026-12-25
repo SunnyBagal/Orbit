@@ -3737,7 +3737,9 @@ private final class LibraryFeedTableView: NSTableView {
 
   override func updateTrackingAreas() {
     super.updateTrackingAreas()
-    if let trackingAreaRef { removeTrackingArea(trackingAreaRef) }
+    // One area, which follows the visible part by itself. Replacing it under the pointer lost the
+    // exit that was due to the old one, and the row stayed lit.
+    guard trackingAreaRef == nil else { return }
     let area = NSTrackingArea(
       rect: .zero,
       options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
@@ -3766,13 +3768,6 @@ private final class LibraryFeedTableView: NSTableView {
     }
   }
 
-  override func scrollWheel(with event: NSEvent) {
-    super.scrollWheel(with: event)
-    if let window {
-      updateHover(atWindowPoint: window.mouseLocationOutsideOfEventStream)
-    }
-  }
-
   override func menu(for event: NSEvent) -> NSMenu? {
     let row = row(at: convert(event.locationInWindow, from: nil))
     guard row >= 0 else { return nil }
@@ -3787,7 +3782,8 @@ private final class LibraryFeedTableView: NSTableView {
     updateHover(atWindowPoint: point)
   }
 
-  private func updateHover(atWindowPoint point: NSPoint) {
+  /// Lights the row under `point`, or none. Also called when the rows move under a resting pointer.
+  func updateHover(atWindowPoint point: NSPoint) {
     let local = convert(point, from: nil)
     let nextRow: Int? = visibleRect.contains(local) ? {
       let idx = row(at: local)
@@ -4908,17 +4904,23 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       MainActor.assumeIsolated { self?.refreshSidebarHover() }
     })
     windowObservers.append(center.addObserver(forName: NSView.boundsDidChangeNotification, object: feedScroll.contentView, queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { self?.staggerNewlyVisibleRows() }
+      MainActor.assumeIsolated {
+        self?.staggerNewlyVisibleRows()
+        // Rows that a key or a reload moved only light up: the choice stays with the key.
+        self?.refreshFeedHover(quietly: NSApp.currentEvent?.type != .scrollWheel)
+      }
     })
     windowObservers.append(center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated {
         self?.refreshSidebarHover()
+        self?.refreshFeedHover(quietly: true)
         self?.refreshFeedSelectionHighlights()
       }
     })
     windowObservers.append(center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated {
         self?.updateSidebarHover(atWindowPoint: nil)
+        self?.refreshFeedHover(quietly: true)
         self?.refreshFeedSelectionHighlights()
       }
     })
@@ -5016,6 +5018,15 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
 
 
+
+  /// The list's rows moved under a resting pointer, or it left while no event said so.
+  private func refreshFeedHover(quietly: Bool) {
+    guard let point = pointerInWindow() else { return }
+    let was = isRefreshingHoverAfterReload
+    isRefreshingHoverAfterReload = was || quietly
+    feedTable.updateHover(atWindowPoint: point)
+    isRefreshingHoverAfterReload = was
+  }
 
   private func setupLibraryWorkspace() {
     workspace.addSubview(libraryContainer)
@@ -6096,9 +6107,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       markFeedRowsSeen()
     } else {
       feedRows = rows
+      hoveredRowIndex = nil // before the new rows are drawn, or the old index lights one of them
       feedTable.reloadData()
       markFeedRowsSeen()
-      hoveredRowIndex = nil
     }
     restoreFeedPlace(place)
     isRefreshingHoverAfterReload = true
