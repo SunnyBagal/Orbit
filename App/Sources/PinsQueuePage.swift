@@ -386,6 +386,7 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
   func tableView(_ tableView: NSTableView, acceptDrop info: NSDraggingInfo, row: Int, dropOperation: NSTableView.DropOperation) -> Bool {
     let ids = ClipDrag.clips(in: info.draggingPasteboard)
     guard !ids.isEmpty, let items = model?.items else { return false }
+    ClipDrag.landed()
     hub.placeInQueue(ids, before: items.indices.contains(row) ? items[row].id.rawValue : nil, moving: ClipDrag.fromQueue)
     return true
   }
@@ -416,6 +417,7 @@ private final class QueuePane: StudyBox {
   override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
     let ids = ClipDrag.clips(in: sender.draggingPasteboard)
     guard !ids.isEmpty else { return false }
+    ClipDrag.landed()
     onDrop?(ids)
     return true
   }

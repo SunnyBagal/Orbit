@@ -278,7 +278,7 @@ private final class FloatingCard: NSView {
     over = false
     // A pin or row dragged inside Orbit is already stored: shelve it without importing it again.
     let ids = ClipDrag.clips(in: sender.draggingPasteboard)
-    if !ids.isEmpty { take?(ids); return true }
+    if !ids.isEmpty { ClipDrag.landed(); take?(ids); return true }
     return receive?(LivePasteboardSnapshot(sender.draggingPasteboard)) ?? false
   }
 }

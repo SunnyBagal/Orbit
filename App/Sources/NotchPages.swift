@@ -413,6 +413,7 @@ private final class ShelfTrayDrop: NSView {
     if board.types?.contains(ClipDrag.type) == true {
       let ids = ClipDrag.clips(in: board)
       guard !ids.isEmpty else { return false }
+      ClipDrag.landed()
       hub.update { record in for id in ids { record.add(id, to: shelf.id) } }
       return true
     }

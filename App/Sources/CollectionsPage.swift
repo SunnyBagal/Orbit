@@ -469,6 +469,7 @@ final class ShelfCard: NSButton {
   override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
     let ids = ClipDrag.clips(in: sender.draggingPasteboard)
     guard !ids.isEmpty else { return false }
+    ClipDrag.landed()
     onTake?(ids)
     return true
   }
