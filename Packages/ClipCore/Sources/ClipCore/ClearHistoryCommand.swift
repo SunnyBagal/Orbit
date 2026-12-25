@@ -58,7 +58,7 @@ public enum ClearCommand: String, CaseIterable, Equatable, Sendable {
       Confirmation(
         command: .clearHistory,
         title: "Clear History?",
-        message: "This removes all unpinned clipboard history. Pinned items will be kept.",
+        message: "Deletes every unpinned clip, also those on shelves and in the queue. Pinned clips are kept.",
         confirmButtonTitle: "Clear History",
         cancelButtonTitle: "Cancel",
         preservesPins: true
