@@ -50,6 +50,17 @@ The badges and the timer hide only while something covers the notch, which is an
 
 Point at a clip in Clipboard, or open a shelf in the notch, and press the queue button on it. A check means it is queued; press it again to take it out. In Clipboard, Command-E does the same for the selected clip and VoiceOver says which; the button there is for the pointer. Queue in the pill shows the clips in the order they will be pasted, with the next one marked. Drag a clip to move it. After a click on a clip, the arrow keys go from clip to clip, Option with ← or → moves it, Delete removes it and Command-Z takes back the last change. The notch and the Library show the same queue.
 
+### Collect
+
+Turn on **Collect** on the notch's Queue page, in Pins & queue or in the menu-bar menu, then copy as you always do. Each copy goes to your history and also to the end of the queue. Then turn on **Paste with ⌘V** and paste them in the same order. That ends collecting, and so does a second press. Collect adds to what is already in the queue. To start empty, press Clear first.
+
+- The closed notch and the menu-bar icon show that Collect is on and how many clips the queue holds. It is off after a restart.
+- The same thing copied twice stands in the queue once, at its first place.
+- Only what your history takes is collected. A copy marked as secret, one from an ignored app or of an ignored type, one that a text rule skips, one made during a pause and the one that Ignore Next Copy skips all stay out. If a copy is marked as secret a moment later, it leaves the queue again.
+- What Orbit itself puts on the clipboard isn't collected.
+- A copy made just before you turn Collect on stays out. One made just before you turn it off still gets in.
+- You can give Collect a shortcut of its own in Settings under Keyboard. It has none until you do.
+
 ### Paste with ⌘V
 
 Turn on **Paste with ⌘V** on the notch's Queue page or in Pins & queue. Until you do, filling the queue changes nothing about ⌘V.
