@@ -3314,12 +3314,22 @@ enum AccessibilityAuditAppProbe {
 
       settings.values.expireAfterDays = nil
       var switchOK = false, switchDetail = "setup: no switch to focus"
+      var asking: NSPanel?, answered: (() -> Void)?
+      let begin = ExpirySheet.begin, finish = ExpirySheet.finish
+      ExpirySheet.begin = { _, panel, done in asking = panel; answered = done }
+      ExpirySheet.finish = { _, panel in
+        guard panel === asking else { return }
+        let done = answered
+        (asking, answered) = (nil, nil)
+        done?()
+      }
+      defer { (ExpirySheet.begin, ExpirySheet.finish) = (begin, finish) }
       if let (window, toggle) = await open(.history, focus: expiry) {
         /// The sheet that asks for the days, once it has counted; nil if a part has no name or role.
         func sheet() async -> (cancel: NSView, turnOn: NSView)? {
           for _ in 0..<40 {
             await settle(window, passes: 1)
-            let parts = (window.attachedSheet?.contentView.map(allViews) ?? []).filter { !$0.isHiddenOrHasHiddenAncestor }
+            let parts = (asking?.contentView.map(allViews) ?? []).filter { !$0.isHiddenOrHasHiddenAncestor }
             func part(_ role: NSAccessibility.Role, _ fits: (NSView) -> Bool) -> NSView? { parts.first { $0.accessibilityRole() == role && fits($0) } }
             guard let field = part(.textField, { $0.accessibilityLabel() == "Keep items for (days)" }), field.accessibilityValue() as? String == "30",
                   part(.staticText, { ($0.accessibilityValue() as? String)?.contains("older than that") == true }) != nil,
@@ -3337,7 +3347,7 @@ enum AccessibilityAuditAppProbe {
         let waits = settings.values.expireAfterDays == nil
         _ = first?.cancel.accessibilityPerformPress()
         await settle(window, passes: 2)
-        let cancelled = window.attachedSheet == nil && settings.values.expireAfterDays == nil
+        let cancelled = asking == nil && settings.values.expireAfterDays == nil
         let again = control(expiry, in: window) as? NSSwitch
         let shownOff = again?.state == .off
         if let again { window.makeFirstResponder(again) }
@@ -3345,7 +3355,7 @@ enum AccessibilityAuditAppProbe {
         let second = await sheet()
         _ = second?.turnOn.accessibilityPerformPress()
         await settle(window, passes: 2)
-        let asked = first != nil && waits && cancelled && shownOff && second != nil && window.attachedSheet == nil
+        let asked = first != nil && waits && cancelled && shownOff && second != nil && asking == nil
         let on = settings.values.expireAfterDays != nil, loose = window.firstResponder === window
         (focusedView(window) as? NSSwitch)?.performClick(nil)
         await settle(window, passes: 2)
