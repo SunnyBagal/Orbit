@@ -103,6 +103,8 @@ final class AgentRequestBanner {
   }
 
   private func retract(animated: Bool) {
+    // Every look comes by here while nothing asks: without a banner there is nothing to take back, now or later.
+    guard !panels.isEmpty else { return }
     let going = panels, from = places
     faces.forEach { $0.buttons?.end() }
     panels = []
