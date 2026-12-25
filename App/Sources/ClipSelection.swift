@@ -628,6 +628,18 @@ extension LibraryViewModel {
                revealURL: nil, isError: false, hold: 1.6)
   }
 
+  /// The checked clips join the end of the queue in the order they were checked, all or none.
+  func queuePicked() {
+    if refusesChangedSelection() { return }
+    let wanted = picked.map(\.id)
+    Task { [weak self] in
+      guard let self, let found = await resolve(wanted) else { return }
+      let new = OrbitWorkspace.shared.addToQueue(found.map(\.id.rawValue))
+      showBanner(new == 0 ? "Already in the queue" : "Added \(new == 1 ? "1 clip" : "\(new) clips") to the queue",
+                 revealURL: nil, isError: false, hold: 1.6)
+    }
+  }
+
   func removePickedFromShelf() {
     if refusesChangedSelection() { return }
     let ids = Set(picked.map(\.id.rawValue)), hub = OrbitWorkspace.shared
