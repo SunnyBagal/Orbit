@@ -6,6 +6,9 @@ import GRDB
 /// On a full disk a Library delete of many clips goes in parts, and can be cut short. The app is told of
 /// each clip once, when it is really gone, so that shelves and the queue let go of it and nothing else
 /// moves. The rest goes on Orbit's own polls, or comes back if Undo works. SQLite's refusals are made up.
+/// This disk has room, so the probe borrows the reserve's room, and the delete goes in parts at once. On a
+/// full disk one try to delete them all is refused before that, and the store sees that the disk is full:
+/// ClipCore's FullDiskTests and RemovalInPartsTests look at those two steps on a small disk.
 /// Synthetic text, a private pasteboard, own stores and defaults. Nothing is shown.
 @main @MainActor
 enum ToldOnceAppProbe {
@@ -45,6 +48,8 @@ enum ToldOnceAppProbe {
     let ids: [ItemID], kept: ItemID
     /// How often the app was told of each clip since the time for Undo ended.
     var told: [ItemID: Int] = [:]
+    /// While it is lent, removals go in parts, as they do once a full disk refused them.
+    var room: DiskReserve.Loan?
     init() throws {
       defaults = UserDefaults(suiteName: suite)!
       folder = try makeTemporaryStoreDirectory("told-once")
@@ -110,8 +115,9 @@ enum ToldOnceAppProbe {
   /// `restarts`: Orbit is killed after the first part.
   static func undoRefused(restarts: Bool = false) async throws {
     let rig = try Rig(), name = restarts ? "killed after a part" : "Undo is refused"
-    // The delete in one go is refused, a part works, and then nothing does.
-    try await rig.deleteAll { $0 != 2 }
+    // A part works, and then nothing does.
+    rig.room = rig.store.reserve.borrow()
+    try await rig.deleteAll { $0 != 1 }
     check(rig.gone.count == 50 && rig.shown == [rig.kept], "control: \(name): 50 are gone, and none shows", rig.seen)
     if restarts {
       let copy = try makeTemporaryStoreDirectory("told-once-killed").appendingPathComponent("store")
@@ -128,11 +134,12 @@ enum ToldOnceAppProbe {
     }
     check(rig.toldFits, "\(name): the app is told of those 50, once", rig.seen)
     check(rig.placesFit, "\(name): shelves and the queue let go of them only")
-    rig.disk.fill { $0 != 2 }
+    rig.disk.fill { $0 != 1 }
     await settle { rig.gone.count == 100 }
     check(rig.gone.count == 100 && rig.shown == [rig.kept], "control: \(name): the next try is cut short too", rig.seen)
     check(rig.toldFits, "\(name): the app is told of the next 50 now, and not again of the first", rig.seen)
     check(rig.placesFit, "\(name): shelves and the queue let go of them too")
+    rig.room = nil
     rig.disk.fill { _ in false }
     await settle(20) { rig.gone.count == 120 && !rig.store.hasUnfinishedRemovals }
     check(rig.gone.count == 120 && rig.shown == [rig.kept] && rig.files == 1, "\(name): with room all go, with their files", "\(rig.files) files")
@@ -142,7 +149,9 @@ enum ToldOnceAppProbe {
 
   static func undoWorks() async throws {
     let rig = try Rig(), name = "Undo works"
-    try await rig.deleteAll { $0 == 1 || $0 == 3 }
+    // The second part is refused, and Undo is not.
+    rig.room = rig.store.reserve.borrow()
+    try await rig.deleteAll { $0 == 2 }
     check(rig.gone.count == 50 && rig.shown.count == 71 && !rig.store.hasUnfinishedRemovals,
           "control: \(name): 50 are gone and the others are back", rig.seen)
     check(rig.toldFits, "\(name): the app is told of those 50, once", rig.seen)
