@@ -82,7 +82,7 @@ private final class HandledCopies: @unchecked Sendable {
 /// it empties the clipboard, not when it is done.
 private final class ReadCopy: @unchecked Sendable {
   struct Copy {
-    let polled: PolledCapture
+    var polled: PolledCapture
     let types: Set<String>
     /// The clip it became, or nil when there was nothing to save yet.
     let clip: ItemID?
@@ -129,11 +129,65 @@ private final class ReadCopy: @unchecked Sendable {
   func takeCompleted() -> Set<ItemID> { lock.withLock { defer { completed = [] }; return completed } }
   func removed() { lock.withLock { isRemoved = true } }
   func takeRemoved() -> Bool { lock.withLock { defer { isRemoved = false }; return isRemoved } }
+  /// The look at the rest of a copy was refused and is made again.
+  func resume(_ half: Copy, as polled: PolledCapture) {
+    var half = half
+    half.polled = polled
+    lock.withLock { second = half }
+  }
   func takeSecond(of polled: PolledCapture) -> Copy? {
     lock.withLock {
       guard let second, second.polled == polled else { return nil }
       self.second = nil
       return second
+    }
+  }
+}
+
+/// The newest copy while the store refuses it. It is still on the clipboard, so it can be tried again.
+private final class RefusedCopy: @unchecked Sendable {
+  struct Copy {
+    let polled: PolledCapture
+    /// It was the look at launch.
+    let isInitial: Bool
+    /// The first half of it, which is saved.
+    let half: ReadCopy.Copy?
+    var tries = 0
+    var next = ContinuousClock.now
+  }
+  private let lock = NSLock()
+  private var copy: Copy?
+  /// The newest copy that isn't to be tried again.
+  private var settled = Int.min
+
+  var newest: Copy? { lock.withLock { copy } }
+  /// A copy is about to be saved. Until `end` it counts as refused.
+  func begin(_ polled: PolledCapture, isInitial: Bool, half: ReadCopy.Copy?) {
+    lock.withLock {
+      guard polled.changeCount > settled else { return copy = nil }
+      let tries = copy?.polled.changeCount == polled.changeCount ? copy?.tries ?? 0 : 0
+      copy = Copy(polled: polled, isInitial: isInitial, half: half, tries: tries)
+    }
+  }
+  /// Saved, or not to be.
+  func end() { lock.withLock { copy = nil } }
+  /// How often it was refused by now, or nil if it isn't to be tried again. Each pause is twice as long
+  /// as the one before, up to a minute.
+  func refused() -> Int? {
+    lock.withLock {
+      guard var refused = copy else { return nil }
+      refused.next = .now + .seconds(min(60, 1 << min(refused.tries, 6)))
+      refused.tries += 1
+      copy = refused
+      return refused.tries
+    }
+  }
+  /// Nothing up to `changeCount` is tried again. Answers whether a copy was waiting.
+  @discardableResult func settle(_ changeCount: Int) -> Bool {
+    lock.withLock {
+      settled = max(settled, changeCount)
+      defer { copy = nil }
+      return copy != nil
     }
   }
 }
@@ -160,6 +214,9 @@ final class CaptureService {
   /// was on, when Orbit stopped.
   var skipsUnseenAtStart = false
   private let read = ReadCopy()
+  private let refused = RefusedCopy()
+  /// The copy whose refusal has already held up a write by Orbit.
+  private var heldUp: Int?
   private let pasteboard: NSPasteboard
   private let store: ClipStore
   let sealBudget = SealedSnapshotBudget()
@@ -173,6 +230,8 @@ final class CaptureService {
   private var lastChangeCount: Int
   /// The app in front since the last look or change of apps.
   private var front: String?
+  /// Where the newest copy can have been made.
+  private var newestApps: [String?] = []
   /// Orbit's own last write. Nothing on the clipboard is lost by writing over it.
   private var ownChangeCount: Int?
   /// Copies taken since nothing was in flight, without those that aren't to be saved.
@@ -192,8 +251,8 @@ final class CaptureService {
   var onChange: (() -> Void)?
   /// Called on the main thread when a copy was saved (stored or merged).
   var onSaved: (() -> Void)?
-  /// Called on the main thread when a copy couldn't be saved. It is not retried: by then the
-  /// clipboard may hold something else.
+  /// Called on the main thread when a copy couldn't be saved, once per copy. It is tried again while it
+  /// is still on the clipboard.
   var onSaveFailed: ((StorageFailure) -> Void)?
   /// Called on the main thread after background retention evicted one or more items.
   var onEviction: (() -> Void)?
@@ -222,17 +281,20 @@ final class CaptureService {
     self.pasteboard = pasteboard
     self.store = store
     self.scheduler = PollScheduler(idleSeconds: Self.hidIdleSeconds)
-    let tracker = self.initialTracker, read = self.read
+    let tracker = self.initialTracker, read = self.read, refused = self.refused
     self.coordinator = CaptureRetentionCoordinator(
       store: store,
       workQueue: workQueue,
       ingest: { snapshot, polled in
+        let isInitial = tracker.consume(changeCount: polled.changeCount)
+        let first = isInitial ? nil : read.takeSecond(of: polled)
+        refused.begin(polled, isInitial: isInitial, half: first)
         try beforeIngest?()
         let outcome: IngestOutcome?
-        if tracker.consume(changeCount: polled.changeCount) {
-          guard polled.matches(snapshot) else { return nil }
+        if isInitial {
+          guard polled.matches(snapshot) else { refused.end(); return nil }
           outcome = try store.ingestInitial(snapshot, context: polled.context)
-        } else if let first = read.takeSecond(of: polled) {
+        } else if let first {
           outcome = try store.ingest(snapshot, polled: polled, completing: first.clip, halfWasOlder: !first.isNewClip)
           if first.isNewClip, let clip = first.clip {
             if case .merged(let whole)? = outcome, whole != clip { read.join(clip, into: whole) }
@@ -248,6 +310,7 @@ final class CaptureService {
           outcome = try store.ingest(snapshot, polled: polled)
           read.set(polled, snapshot.allTypes, outcome)
         }
+        refused.end()
         // Without an outcome the poll was late, unless this was the look at launch: it is stored already.
         if polled.matches(snapshot), outcome != .skipped(.changedDuringCapture) { handled.add(polled.changeCount) }
         // Persisted at notice level so a silent capture stop can be diagnosed later.
@@ -318,6 +381,10 @@ final class CaptureService {
   /// The history was cleared: a copy from before that isn't taken at the next launch, saved or not.
   func passOver() { handled.add(lastChangeCount) }
 
+  /// The person has just confirmed a clear: a copy from before that isn't tried again, or it would come
+  /// back behind the clear. One that is being saved now is ahead of it.
+  func giveUp() { refused.settle(lastChangeCount) }
+
   /// A copy that is to be saved isn't yet.
   var isSaving: Bool { gate.capturesInFlight > 0 && !unsaved.isEmpty }
 
@@ -326,14 +393,26 @@ final class CaptureService {
   /// The change count, or `nil` while a copy is being saved.
   func look() -> Int? {
     let count = pasteboard.changeCount
-    if count == lastChangeCount { lookAgain() } else if count != ownChangeCount { captureNow() }
+    if count == lastChangeCount {
+      // Orbit is about to write over it. If the store still refuses it, only the first such write waits.
+      if count != ownChangeCount, let copy = refused.newest, copy.tries > 0, heldUp != count, tryAgain(atOnce: true) {
+        heldUp = count
+      } else { lookAgain() }
+    } else if count != ownChangeCount { captureNow() }
     return isSaving ? nil : count
   }
 
   /// Takes a copy that the poll hasn't seen, and runs `change` once every copy so far has been judged.
   /// The queue keeps the order, so a copy made after `change` was asked for is judged by the new setting.
-  private func afterCopies(_ change: @escaping @Sendable () -> Void) {
+  private func afterCopies(_ edit: @escaping @Sendable () -> Void) {
     poll()
+    let count = lastChangeCount
+    let change: @Sendable () -> Void = { [store, refused, handled] in
+      edit()
+      let settings = store.settings
+      // Nothing is saved from here on, so a copy that the store still refuses stays out for good.
+      if settings.paused || settings.ignoreNextCopy, refused.settle(count) { handled.add(count) }
+    }
     guard gate.capturesInFlight > 0 else { return change() }
     workQueue.async { [weak self] in
       change()
@@ -517,9 +596,10 @@ final class CaptureService {
     coordinator.onIngestError = { [weak self] error in
       MainActor.assumeIsolated {
         let failure = StorageFailure(error)
-        self?.log.error("ingest failed: \(failure.rawValue, privacy: .public)")
         self?.failures += 1
-        self?.onSaveFailed?(failure)
+        guard let self, (self.refused.refused() ?? 1) == 1 else { return }
+        self.log.error("ingest failed: \(failure.rawValue, privacy: .public)")
+        self.onSaveFailed?(failure)
       }
     }
     coordinator.onRetentionError = { [weak self] error in
@@ -553,14 +633,14 @@ final class CaptureService {
   }
 
   /// The app in front now isn't where the copy was made, so it says nothing about it.
-  private func captureInitialClipboard(changeCount count: Int) {
+  private func captureInitialClipboard(changeCount count: Int, at date: Date = Date()) {
     let source = handled.source(of: count)
     if skipsUnseenAtStart, source == nil { return handled.add(count) }
     initialTracker.arm(changeCount: count)
     let polled = PolledCapture(
       changeCount: count,
       context: CaptureContext(
-        frontmostAppBundleID: source ?? Self.unknownApp(in: store.settings), now: Date()))
+        frontmostAppBundleID: source ?? Self.unknownApp(in: store.settings), now: date))
     submit(polled)
   }
 
@@ -587,6 +667,28 @@ final class CaptureService {
     if again { submit(copy.polled) }
   }
 
+  /// Tries to save the newest copy once more if the store refused it, at a poll that runs anyway. All
+  /// that can keep a copy out is asked again. Answers whether it is being tried.
+  private func tryAgain(atOnce: Bool = false) -> Bool {
+    guard scheduler.isStarted, gate.capturesInFlight == 0, let copy = refused.newest else { return false }
+    let count = copy.polled.changeCount, settings = store.settings
+    guard count == lastChangeCount else { refused.end(); return false }
+    guard !settings.paused, !settings.ignoreNextCopy else {
+      if refused.settle(count) { handled.add(count) }
+      return false
+    }
+    guard atOnce || ContinuousClock.now >= copy.next else { return false }
+    if copy.isInitial {
+      captureInitialClipboard(changeCount: count, at: copy.polled.context.now)
+      return true
+    }
+    var polled = copy.polled
+    if let ignored = newestApps.first(where: { !settings.permitsCapture(from: $0) }) { polled.context.frontmostAppBundleID = ignored }
+    if let half = copy.half { read.resume(half, as: polled) }
+    submit(polled)
+    return true
+  }
+
   private static func isPlaced(_ clip: ItemID?) -> Bool {
     guard let id = clip?.rawValue else { return false }
     let data = OrbitWorkspace.shared.data
@@ -599,11 +701,15 @@ final class CaptureService {
     guard scheduler.isStarted else { return }
     if store.hasUnfinishedRemovals { workQueue.async { [store] in store.finishRemovals() } }
     let count = pasteboard.changeCount
-    guard count != lastChangeCount else { return lookAgain() }
+    guard count != lastChangeCount else {
+      if !tryAgain() { lookAgain() }
+      return
+    }
     lastChangeCount = count
     // One ignored app among them is enough to skip the copy.
     let settings = store.settings, now = Self.frontmostApp, apps = apps ?? [now, front]
     front = now
+    newestApps = apps
     let app = apps.first { !settings.permitsCapture(from: $0) } ?? apps[0]
     // Not to be saved: the next launch couldn't tell, so it is settled now.
     if settings.paused || settings.ignoreNextCopy || !settings.permitsCapture(from: app) {

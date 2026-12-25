@@ -188,7 +188,12 @@ struct HistoryWriters {
     drops = isBench ? nil : environment.makeDrops(store)
     drops?.workQueue = capture.workQueue
     clears = ClearHistoryDispatcher(
-      store: store, workQueue: capture.workQueue, confirm: confirm,
+      store: store, workQueue: capture.workQueue,
+      confirm: { confirmation in
+        guard confirm(confirmation) else { return false }
+        capture.giveUp()
+        return true
+      },
       onRefresh: { command in
         MainActor.assumeIsolated { capture.passOver() }
         onRefresh(command)
