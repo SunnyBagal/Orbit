@@ -2192,6 +2192,20 @@ public final class ClipStore: @unchecked Sendable {
     return EvictionReport(evictedItems: evicted, usageAfter: try diskUsage())
   }
 
+  /// How many clips an age limit would remove now. Only the number, read from the index alone.
+  public func countUnpinned(olderThan age: TimeInterval, now: Date = Date()) throws -> Int {
+    let pending = pendingDeleteSnapshot().ids
+    return try db.read { db in
+      var sql = "SELECT COUNT(*) FROM item WHERE pinOrder IS NULL AND lastCopiedAt < ?"
+      var arguments: StatementArguments = [now.timeIntervalSince1970 - max(0, age)]
+      if let excl = Self.pendingExclusionClause(pending: pending) {
+        sql += " AND \(excl.sql)"
+        arguments += excl.arguments
+      }
+      return try Int.fetchOne(db, sql: sql, arguments: arguments) ?? 0
+    }
+  }
+
   /// The pass after every capture: `evict` without its usage report. The report looks each stored
   /// file up in the database to count orphans, which costs more than everything else here and
   /// decides nothing: the budget needs only the bytes.
