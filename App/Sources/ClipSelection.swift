@@ -197,7 +197,8 @@ enum ClipBundle {
   static func copyFile(_ source: URL, to destination: URL, replaces: Bool = true) throws {
     let files = FileManager.default, exists = replaces && files.fileExists(atPath: destination.path)
     if exists, isSameFile(source, destination) { throw Failure.sameFile }
-    let partial = UnfinishedExport.partial.fresh(in: destination.deletingLastPathComponent())
+    let unfinished = UnfinishedExport(.partial, in: destination.deletingLastPathComponent()), partial = unfinished.file
+    defer { unfinished.end() }
     do {
       try files.copyItem(at: source, to: partial)
       if exists { _ = try files.replaceItemAt(destination, withItemAt: partial) }
@@ -237,7 +238,8 @@ enum ClipBundle {
   /// half-written archive behind and never replaces a file.
   static func writeArchive(_ items: [ItemSummary], from store: ClipStore, to destination: URL, replacing: Bool) throws {
     let files = FileManager.default
-    let partial = UnfinishedExport.partial.fresh(in: destination.deletingLastPathComponent())
+    let unfinished = UnfinishedExport(.partial, in: destination.deletingLastPathComponent()), partial = unfinished.file
+    defer { unfinished.end() }
     guard files.createFile(atPath: partial.path, contents: nil, attributes: [.posixPermissions: 0o600]),
           let handle = try? FileHandle(forWritingTo: partial) else { throw Failure.unreadableFile }
     do {

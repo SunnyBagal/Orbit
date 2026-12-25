@@ -201,7 +201,8 @@ public enum ClipboardExporter {
   private static func writeNewFile(
     _ data: Data, in directory: URL, stem: String, extension ext: String, permissions: mode_t
   ) throws -> URL {
-    let tempURL = try writeTemporaryFile(data, in: directory, permissions: permissions)
+    let unfinished = try writeTemporaryFile(data, in: directory, permissions: permissions), tempURL = unfinished.file
+    defer { unfinished.end() }
     var committed = false
     defer { if !committed { _ = unlink(tempURL.path) } }
     var renames = true
@@ -230,7 +231,8 @@ public enum ClipboardExporter {
   private static func writeAtomically(_ data: Data, to destinationURL: URL, permissions: mode_t) throws {
     let parent = destinationURL.deletingLastPathComponent()
     guard !parent.path.isEmpty else { throw ExportError.invalidDestination }
-    let tempURL = try writeTemporaryFile(data, in: parent, permissions: permissions)
+    let unfinished = try writeTemporaryFile(data, in: parent, permissions: permissions), tempURL = unfinished.file
+    defer { unfinished.end() }
     var committed = false
     defer { if !committed { _ = unlink(tempURL.path) } }
     if rename(tempURL.path, destinationURL.path) != 0 {
@@ -239,11 +241,11 @@ public enum ClipboardExporter {
     committed = true
   }
 
-  private static func writeTemporaryFile(_ data: Data, in directory: URL, permissions: mode_t) throws -> URL {
+  private static func writeTemporaryFile(_ data: Data, in directory: URL, permissions: mode_t) throws -> UnfinishedExport {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let tempURL = UnfinishedExport.export.fresh(in: directory)
-    try createFile(data, at: tempURL, permissions: permissions)
-    return tempURL
+    let unfinished = UnfinishedExport(.export, in: directory)
+    do { try createFile(data, at: unfinished.file, permissions: permissions) } catch { unfinished.end(); throw error }
+    return unfinished
   }
 
   /// Creates a file with `O_EXCL` (never follows or reuses an existing path), writes all of `data`, and

@@ -36,12 +36,13 @@ The history folder is open to your account only. Besides the clips it holds a sm
 - Orbit keeps the newest 1,000 clips, pinned ones not counted, and about 1 GB in all, pinned ones included. Older ones go first. You can change both numbers in Settings, History.
 - If pinned clips fill that space, the others still get a tenth of it on top.
 - There is no time limit unless you set one. Until a limit is reached, a clip stays. After your Mac was off for more than a day, or its clock was wrong, old clips go with the first copy after another hour.
-- If Orbit can't read its saved settings, no limit deletes clips until you confirm the limits in Settings, History. The menu says so.
+- If Orbit can't read its saved settings, no limit deletes clips until you confirm the limits in Settings, History. The menu says so. Check the app list in Settings, Filters too: "only the listed apps" may be off again.
 - **Pinned clips stay until you delete them.** A shelf or the paste queue doesn't keep a clip: it goes with the limits and with *Clear History* unless it's pinned.
 - *Delete Last Hour* and *Clear History* keep pinned clips. *Clear All* deletes them too. Orbit can also clear everything each time you quit.
 - When you delete a clip of up to 4 KB, it is overwritten in the database file. Larger ones and all pictures are files of their own, and those are deleted the ordinary way. Either way a disk can still hold old traces for a while.
 - When Orbit removes old clips by itself, because of a limit, pieces of their text can stay in its search index until the index is rewritten. Deleting clips yourself starts that rewrite.
 - Files you saved from Orbit stay until you delete them.
+- While Orbit saves a file into a folder of yours, it notes the path of the unfinished file in its own data, and takes the note out when the save ends. If Orbit is stopped in between, its next start removes that one file. It doesn't look at what else is in the folder. If the disk isn't connected then, the note stays until a start when it is.
 
 ## What Orbit doesn't save
 
