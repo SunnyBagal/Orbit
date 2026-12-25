@@ -20,6 +20,7 @@ struct LaunchEnvironment {
   var makeDrops: (ClipStore) -> DropToNotchController = { DropToNotchController(store: $0) }
   var startDrops: (DropToNotchController) -> Void = { $0.start() }
   var registerHotkey: (@escaping () -> Void) -> Void = { Hotkey.register(action: $0) }
+  var registerCollectHotkey: (@escaping () -> Void) -> Void = { Hotkey.registerCollect(action: $0) }
   var requestAccessibility: () -> Void = { AccessibilityWelcome.live.showIfNeeded() }
   var dismissAccessibilityWelcome: () -> Void = { AccessibilityWelcome.live.dismiss() }
   /// Returns true for Try Again.
@@ -671,6 +672,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     refreshPins()
 
     environment.registerHotkey { [weak self] in self?.hotkeyPressed() }
+    environment.registerCollectHotkey { OrbitWorkspace.shared.collector.toggle() }
     if benchStore == nil, !environment.isBenchLaunch() { environment.requestAccessibility() }
 
     NSWorkspace.shared.notificationCenter.addObserver(
