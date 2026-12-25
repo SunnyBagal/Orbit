@@ -268,6 +268,59 @@ enum SecondReaderAppProbe {
     }
   }
 
+  // MARK: Back to Clipboard while the store is busy
+
+  /// Keeps the store at one write for `time`: another connection has the lock, and a pin waits for it.
+  static func keepBusy(_ rig: Rig, _ id: ItemID, for time: TimeInterval) async throws {
+    let path = rig.folder.appendingPathComponent("orbit.sqlite").path, store = rig.store
+    let isLocked = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+      Thread.detachNewThread {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        let ok = sqlite3_open(path, &db) == SQLITE_OK && sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK
+        done.resume(returning: ok)
+        Thread.sleep(forTimeInterval: time)
+        sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+      }
+    }
+    guard isLocked else { throw Failure(what: "lock") }
+    Thread.detachNewThread { try? store.pin(id) }
+    try await pause(50)
+  }
+
+  static func busyStore() async throws {
+    let rig = try Rig("busy")
+    var clips: [ItemID] = []
+    for n in 1...6 { clips.append(try await rig.copy("row \(n)")) }
+    let model = try rig.library()
+    try await settle { model.items.count == 6 }
+    func draw() throws { let view = try rig.window.activeWindow?.contentView; view?.layoutSubtreeIfNeeded(); view?.displayIfNeeded() }
+    for (section, name) in [(LibrarySection.tool(.shelves), "Collections"), (.settings, "Settings"), (.tool(.agents), "Agents")] {
+      for busy in [false, true] {
+        let dropped = clips.removeLast(), what = "back from \(name), \(busy ? "the store is busy" : "control: it isn't")"
+        model.selectSection(section)
+        try await pause(200)
+        try rig.store.delete(dropped) // as the history limit does: the app then only asks for a refresh
+        if busy { try await keepBusy(rig, clips[0], for: 1.2) }
+        try rig.window.refreshIfOpen()
+        let start = ContinuousClock.now
+        model.selectSection(.library)
+        try draw()
+        let took = ContinuousClock.now - start
+        if busy { check(took < .milliseconds(300), "\(what): the main thread doesn't wait for it", "\(took)") }
+        else { check(!model.items.isEmpty, "\(what): the rows are there at once") }
+        var seen = model.containsItem(dropped)
+        let end = ContinuousClock.now + .milliseconds(busy ? 1_800 : 500)
+        while ContinuousClock.now < end { try await pause(10); seen = seen || model.containsItem(dropped) }
+        check(!seen, "\(what): the row that is gone never shows")
+        try await settle { Set(model.items.map(\.id)) == Set(clips) }
+        check(Set(model.items.map(\.id)) == Set(clips) && model.selectedID != nil, "\(what): then the others are there, and one is chosen", "\(model.items.count) of \(clips.count)")
+      }
+      if clips.count < 3 { for n in 7...10 { clips.append(try await rig.copy("row \(n)")) }; try await settle { model.items.count == clips.count } }
+    }
+    try rig.end()
+  }
+
   static func main() {
     setvbuf(stdout, nil, _IOLBF, 0)
     _ = ReplyApplication.shared
@@ -278,6 +331,7 @@ enum SecondReaderAppProbe {
       ("Refused secret", refusedSecret),
       ("Joined half", joinedHalf),
       ("Failed Undo and quit", failedUndoAndQuit),
+      ("Busy store", busyStore),
     ]
     var finished = false
     Task { @MainActor in
