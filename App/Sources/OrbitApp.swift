@@ -871,7 +871,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       onOpenSettings: { [weak self] in self?.showSettings() },
       onOpenSettingsWindow: { [weak self] tab in
         guard let self else { return }
-        self.settingsWindow.show(settings: self.settings, tab: tab)
+        // An app window like the Library: closing either one leaves the other its icon and the focus.
+        self.presence.openWindow(frontmost: self.environment.frontmostApp(), activation: self.windowActivation) {
+          self.settingsWindow.show(settings: self.settings, tab: tab)
+        }
       },
       userDeletes: userDeletes,
       onDeleted: { [weak self] id in self?.didDeleteItem(id) },
@@ -1177,6 +1180,11 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     delivering = true
     let mode: WriteMode = paste ? defaultPasteMode : .copyOnly
     if paste, NSApp.isActive, libraryWindow.activeWindow?.isKeyWindow == true {
+      // Closing the Library alone would leave Orbit in front, with Settings, and ⌘V would go there.
+      guard presence.openWindowCount < 2 else {
+        queueReturnFailed(PasteNotice(title: "Close Settings first.", detail: "It is open in its own window. Queue unchanged."))
+        return
+      }
       guard let target = presence.previousApp, !target.isTerminated, presence.openWindowCount == 1 else {
         queueReturnFailed()
         return
@@ -1218,13 +1226,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   /// Orbit, or nothing, is in front: the previous app isn't back yet.
   private static func isSwitching(_ front: NSRunningApplication?) -> Bool { front == nil || front == .current }
 
-  private func queueReturnFailed() {
+  private func queueReturnFailed(_ notice: PasteNotice = PasteNotice(title: "Couldn’t return to the app.", detail: "Queue unchanged.")) {
     delivering = false
     guard !isTerminating else { return }
     NSSound.beep()
     if let screen = screenUnderPointer {
-      accessibilityHint.show(PasteNotice(title: "Couldn’t return to the app.", detail: "Queue unchanged."),
-                             in: NotchGeometry(screen: screen))
+      accessibilityHint.show(notice, in: NotchGeometry(screen: screen))
     }
   }
 
