@@ -115,6 +115,19 @@ struct UnfinishedRemovalTests {
     #expect(try store.allItems(.text).map(\.id) == [kept])
   }
 
+  @Test("A benchmark store with a note is still taken as one, and a new seed removes the note")
+  func benchStore() throws {
+    let root = try makeTemporaryStoreDirectory("removal-bench"), bench = root.appendingPathComponent("bench")
+    let ordinary = root.appendingPathComponent("ordinary"), note = bench.appendingPathComponent(".remove-" + UUID().uuidString)
+    do { try BenchStoreLease.seed(at: bench, protecting: ordinary).markReady(itemCount: 0) }
+    #expect(FileManager.default.createFile(atPath: note.path, contents: nil))
+    do { _ = try BenchStoreLease.open(at: bench, protecting: ordinary) }
+    do { _ = try BenchStoreLease.seed(at: bench, protecting: ordinary) }
+    #expect(!FileManager.default.fileExists(atPath: note.path))
+    #expect(FileManager.default.createFile(atPath: bench.appendingPathComponent("other").path, contents: nil))
+    #expect(throws: BenchStoreLease.Failure.self, "control: another file") { _ = try BenchStoreLease.seed(at: bench, protecting: ordinary) }
+  }
+
   @Test("Another delete that takes it along ends it too")
   func takenAlong() throws {
     let store = try freshStore(), id = try secret(store, Clock())
