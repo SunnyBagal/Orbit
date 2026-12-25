@@ -297,8 +297,9 @@ extension OrbitPanel {
 
 extension NSView {
   /// The study's entrance: from nearly clear, 5 pt high, a touch small and out of focus.
-  func enterNotch() {
-    guard let layer, bounds.width > 0 else { return }
+  /// Reduce Motion: it is just there.
+  func enterNotch(reduceMotion: Bool = OrbitMotion.reduceMotion) {
+    guard !reduceMotion, let layer, bounds.width > 0 else { return }
     let rise = superview?.isFlipped == true ? -NotchMotion.contentRise : NotchMotion.contentRise, scale = NotchMotion.contentScale
     // Scaled about the middle whatever the layer's anchor is.
     let dx = layer.bounds.width * (0.5 - layer.anchorPoint.x), dy = layer.bounds.height * (0.5 - layer.anchorPoint.y)
