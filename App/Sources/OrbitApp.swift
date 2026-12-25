@@ -440,14 +440,18 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     if benchStore == nil, !environment.isBenchLaunch() { showQuitDeletionFailureIfNeeded() }
   }
 
-  /// Opens history and starts everything that needs it, at launch and from Try Again. Nothing
+  /// History is closed only because there was no screen, not because of the store.
+  private var waitsForScreen = false
+
+  /// Opens history and starts everything that needs it, at launch, from Try Again and when the first screen comes. Nothing
   /// starts before the store is open, and an open store ends the retries, so nothing starts twice.
   /// A failure never deletes, moves or replaces the store, and never opens another one.
   @discardableResult
   private func openHistory() -> Bool {
     guard store == nil else { return true }
     do {
-      // Without a display there is nowhere to put the panels.
+      // Without a display there is nowhere to put the panels. History opens when one comes.
+      waitsForScreen = screenUnderPointer == nil
       guard let screen = screenUnderPointer else { throw StorageFailure.other }
       // A bad benchmark destination must never fall back to the ordinary store. A lease that
       // opened is kept: taking it again would find it in use.
@@ -2216,6 +2220,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   }
 
   func applicationDidChangeScreenParameters(_ notification: Notification) {
+    if waitsForScreen, screenUnderPointer != nil { openHistory(); return }
     guard leftPanel != nil else { return }
     dropToNotch?.cancel()
     accessibilityHint.dismiss()
