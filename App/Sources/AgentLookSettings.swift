@@ -36,8 +36,7 @@ final class AgentLookSettings: NSView {
     }
     session.addSubview(icon)
     session.addSubview(square)
-    square.running = true
-    icon.running = true
+    for part in [square, icon] { (part.onlyInView, part.running) = (true, true) }
     let chart = Self.sample
     groups = [
       AgentLookGroup("Usage chart", "The same thirty days, drawn the way you read them best.", AgentChartStyle.allCases.map(\.rawValue),
@@ -131,6 +130,7 @@ final class AgentPictureFrame: NSView {
     (self.part, self.size) = (part, size)
     super.init(frame: .zero)
     addSubview(part)
+    part.onlyInView = true
     part.running = true
   }
   required init?(coder: NSCoder) { nil }
