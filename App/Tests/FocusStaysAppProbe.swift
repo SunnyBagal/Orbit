@@ -116,7 +116,7 @@ enum FocusStaysAppProbe {
       clip = saved
     }
 
-    var library: NSWindow? { NSApp.windows.first { $0.title == "Orbit" && $0.isVisible } }
+    var library: NSWindow? { NSApp.windows.first { $0.title == "Soltro" && $0.isVisible } }
     var settings: NSWindow? { NSApp.windows.first { $0.toolbar?.identifier == "OrbitSettingsToolbar" && $0.isVisible } }
     /// As Settings… in the menu does.
     func openSettings() { app.perform(NSSelectorFromString("showSettings")) }
@@ -185,7 +185,7 @@ enum FocusStaysAppProbe {
       _ = try inLibrary()
       hub.openClipboard?()
       await pause(700)
-      check(NSApp.windows.contains { $0.isVisible && $0.accessibilityLabel() == "Orbit Text History" }, "control: Clipboard in the Library opens the panels")
+      check(NSApp.windows.contains { $0.isVisible && $0.accessibilityLabel() == "Soltro Text History" }, "control: Clipboard in the Library opens the panels")
       check(handedTo == [other] && person.app.snapshotDestination(for: .normal)?.pid == other.processIdentifier, "2 a paste from them goes to the other app, never to Orbit",
             "\(handedTo.count) \(person.app.snapshotDestination(for: .normal)?.pid == ProcessInfo.processInfo.processIdentifier ? "Orbit" : "not Orbit")")
       check(settings.isVisible && person.policies == [.regular], "2 and Settings stays open then too", "\(person.policies.map(\.rawValue))")
