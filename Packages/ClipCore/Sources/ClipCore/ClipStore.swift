@@ -27,6 +27,7 @@ public final class ClipStore: @unchecked Sendable {
   internal let blobs: BlobStore
   internal let tally = LibraryTally()
   internal let steadyClock: SteadyClock
+  internal let reserve: DiskReserve
   internal let removals = UnfinishedRemovals()
   private let thumbnailQueue = DispatchQueue(label: "com.sunnybagal.orbit.thumbnails", qos: .utility)
   private let thumbnailGenerator: @Sendable (URL) -> Data?
@@ -167,6 +168,9 @@ public final class ClipStore: @unchecked Sendable {
     self._settings = settings
     self.thumbnailGenerator = thumbnailGenerator
     self.regexFilter = RegexFilter(rules: settings.regexRules)
+    let reserve = DiskReserve(directory: directory)
+    self.reserve = reserve
+    defer { reserve.keep() }
     try Self.prepareDataFolder(directory, excludeFromBackup: settings.excludeFromBackup)
     blobs = try BlobStore(directory: directory)
     // Beside the opening and the sweep below, and done before the first copy can be saved.
@@ -2394,6 +2398,8 @@ public final class ClipStore: @unchecked Sendable {
     // for a scan of every file. Orphans are swept at launch and on Clear (SPEC pipeline 10).
     switch pass.stage {
     case .rows:
+      // Here because this runs after every copy: the disk can fill up while Orbit runs.
+      reserve.keep()
       let historyLimit = max(0, limits.historyLimit)
       // Asked without an age limit too, so that the time is known when one is set.
       let isSteady = steadyClock.isSteady(at: now)
