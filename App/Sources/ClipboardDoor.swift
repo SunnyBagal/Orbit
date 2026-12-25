@@ -36,6 +36,14 @@ enum ClipboardDoor {
     return capture.look().map { Pass(board, $0) }
   }
 
+  /// Whether a copy is still being judged, on any pasteboard, after a look at what was added since. It can
+  /// take back a clip that was saved a moment ago: a mark as secret can come late.
+  static func isJudging() -> Bool {
+    let running = watches.values.compactMap(\.capture)
+    running.forEach { $0.glance() }
+    return running.contains(where: \.isJudging)
+  }
+
   /// Looks, and waits if a copy is being saved. Answers before it returns when nothing is.
   /// `nil`: the copy couldn't be saved, or not in time, so it has to stay on the clipboard.
   static func look(_ board: NSPasteboard, then: @escaping @MainActor (Pass?) -> Void) {
