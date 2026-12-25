@@ -68,6 +68,7 @@ class ScriptSafetyTests(unittest.TestCase):
             CopyChanged
             Collect QueueTicked
             DragOut DragOutShelf
+            LibraryChartsRest
         """.split()
         expected = sorted(name + "AppProbe" for name in reviewed)
         files = (HERE.parent / "App/Tests").glob("*AppProbe.swift")
