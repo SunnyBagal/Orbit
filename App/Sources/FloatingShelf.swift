@@ -57,7 +57,7 @@ final class FloatingShelf: NSObject {
     }
     fill(window, shelf)
     window.orderFrontRegardless()
-    if isNew { window.contentView?.subviews.forEach { $0.enterNotch() } }
+    if isNew, !OrbitMotion.reduceMotion { window.contentView?.subviews.forEach { $0.enterNotch() } }
   }
 
   func refresh() {
