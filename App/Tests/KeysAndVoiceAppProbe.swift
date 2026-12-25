@@ -88,17 +88,23 @@ enum KeysAndVoiceAppProbe {
     app.configureHistoryPanels(store: store, geometry: NotchGeometry(screen: screen, panelSize: NSSize(width: 440, height: 473)))
     hub.connect(defaults: defaults)
 
-    try await panels(app)
+    /// One part that can't go on doesn't hide the others.
+    func part(_ name: String, _ run: () async throws -> Void) async {
+      do { try await run() } catch { check(false, "\(name) stopped", "\(error)") }
+    }
+    await part("panels") { try await panels(app) }
     let library = LibraryWindow()
     library.show(store: store, settings: settings, section: .library, onCopy: { _, _, done in done(.init(result: .copiedOnly)) }, onStoreMutated: {})
     defer { library.close() }
-    try await queue(library, ids)
-    try await pins(library, store, ids)
-    try await shelves(library, ids)
+    await part("queue") { try await queue(library, ids) }
+    hub.update { $0.queue = [] }
+    await part("pins") { try await pins(library, store, ids) }
+    await part("shelves") { try await shelves(library, ids) }
     sidebar(library)
-    try await quickLook(store, ids)
+    await part("Quick Look") { try await quickLook(store, ids) }
     calendar()
-    try await notch(store, ids)
+    await part("notch queue") { try await notch(store, ids, queue: true) }
+    await part("notch shelf") { try await notch(store, ids, queue: false) }
     shelfSheet()
     withExtendedLifetime(app) {}
   }
@@ -345,30 +351,28 @@ enum KeysAndVoiceAppProbe {
     }
   }
 
-  static func notch(_ store: ClipStore, _ ids: [ItemID]) async throws {
-    for queue in [true, false] {
-      let place = queue ? "queue" : "shelf"
-      hub.update { record in
-        let list = ids[2...6].map(\.rawValue)
-        if queue { record.queue = list } else { for id in list { record.add(id, to: record.shelves[0].id) }; record.selected = record.shelves[0].id; record.shelves[0].ids = list }
-      }
-      let page = NotchShelfPage(store: store, queue: queue), window = host(page, NSSize(width: 760, height: page.height(for: 760)))
-      page.refresh()
-      try await until("the \(place)'s cards") { button("Select ", in: page) != nil }
-      guard let clear = button("Clear", in: page) else { throw Failure(what: "no Clear") }
-      said = []
-      window.makeFirstResponder(clear)
-      clear.performClick(nil)
-      check(said.count == 1 && said[0].hasPrefix("Clear 5?"), "12 the \(place)'s Clear asks aloud", "\(said)")
-      check(name(window.firstResponder) == "Clear 5?", "11 the \(place)'s Clear keeps the keyboard for the second press", name(window.firstResponder))
-      button("Clear 5?", in: page)?.performClick(nil)
-      page.refresh()
-      let left = queue ? hub.data.queue : hub.data.shelves[0].ids
-      check(left.isEmpty, "control: the second press clears the \(place)", "\(left.count) left")
-      let now = name(window.firstResponder)
-      check(queue ? now == "Undo" : now.hasSuffix(", 0 items"), "11 then the keyboard is on \(queue ? "Undo" : "the shelf")", now)
-      withExtendedLifetime(window) {}
+  static func notch(_ store: ClipStore, _ ids: [ItemID], queue: Bool) async throws {
+    let place = queue ? "queue" : "shelf"
+    hub.update { record in
+      let list = ids[2...6].map(\.rawValue)
+      if queue { record.queue = list } else { for id in list { record.add(id, to: record.shelves[0].id) }; record.selected = record.shelves[0].id; record.shelves[0].ids = list }
     }
+    let page = NotchShelfPage(store: store, queue: queue), window = host(page, NSSize(width: 760, height: page.height(for: 760)))
+    page.refresh()
+    try await until("the \(place)'s cards") { button("Select ", in: page) != nil }
+    guard let clear = button("Clear", in: page) else { throw Failure(what: "no Clear") }
+    said = []
+    window.makeFirstResponder(clear)
+    clear.performClick(nil)
+    check(said.count == 1 && said[0].hasPrefix("Clear 5?"), "12 the \(place)'s Clear asks aloud", "\(said)")
+    check(name(window.firstResponder) == "Clear 5?", "11 the \(place)'s Clear keeps the keyboard for the second press", name(window.firstResponder))
+    button("Clear 5?", in: page)?.performClick(nil)
+    page.refresh()
+    let left = queue ? hub.data.queue : hub.data.shelves[0].ids
+    check(left.isEmpty, "control: the second press clears the \(place)", "\(left.count) left")
+    let now = name(window.firstResponder)
+    check(queue ? now == "Undo" : now.hasSuffix(", 0 items"), "11 then the keyboard is on \(queue ? "Undo" : "the shelf")", now)
+    withExtendedLifetime(window) {}
   }
 
   static func shelfSheet() {
