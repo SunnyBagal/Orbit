@@ -12,7 +12,7 @@ This page describes the app as it is in this repository. If the app changes, the
 
 A normal paste gives the app everything that came with the copy, such as that address, and tells it which app the copy came from. *Paste as plain text* leaves the extra formats out if the clip has text, but not the name of the app. A picture without text goes out with everything that came with it.
 
-When you drag a clip out of Orbit, it is read only when an app asks for it, which some apps do while you are still over their window. The app gets the same extra formats as from a paste, but not the name of the app. After a drop, that clip can still be asked for during 30 seconds; after a cancelled drag it can't. Orbit makes no temporary file.
+When you drag a clip out of Orbit, it is read only when an app asks for it, which some apps do while you are still over their window. The app gets the same extra formats as from a paste, but not the name of the app. For a file clip, Orbit itself looks when the drag starts whether the file is still there. After a drop in another app, that clip can still be asked for during 30 seconds; after a cancelled drag or a drop inside Orbit it can't. While a new copy is still being checked against your privacy rules, no clip is handed over, and a note asks you to try again. Orbit makes no temporary file.
 
 **Your setup.** Settings, with the apps, types and text rules you ignore. Shelf names, the paste queue and the timers you start, with the name of the app you timed. For a connected coding agent, the path of its folder, and the port and the secret word for its token counts.
 
