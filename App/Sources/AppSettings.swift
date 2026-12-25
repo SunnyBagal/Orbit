@@ -59,7 +59,7 @@ final class AppSettings {
       var value = self
       value.historyLimit = min(max(historyLimit, 100), 100_000)
       value.diskBudgetMB = min(max(diskBudgetMB, Self.minimumDiskBudgetMB), Int.max / 1_000_000)
-      value.expireAfterDays = expireAfterDays.map { max(1, $0) }
+      value.expireAfterDays = expireAfterDays.flatMap { $0 < 1 ? nil : $0 }
       value.hoverDwellMilliseconds = min(max(hoverDwellMilliseconds, 50), 2_000)
       return value
     }
@@ -112,7 +112,10 @@ final class AppSettings {
     get { stored }
     set {
       let previous = stored
-      stored = newValue.normalized
+      var next = newValue
+      // 0 days isn't a limit. Taking it for 1 would delete almost everything.
+      if let days = next.expireAfterDays, days < 1 { next.expireAfterDays = previous.expireAfterDays }
+      stored = next.normalized
       guard stored != previous else { return }
       if stored.storeSettings != previous.storeSettings { updateStore() }
       if stored.dwell != previous.dwell { hover?.updateDwell(stored.dwell) }
