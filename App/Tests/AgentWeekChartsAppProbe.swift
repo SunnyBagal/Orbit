@@ -202,6 +202,18 @@ enum AgentWeekChartsAppProbe {
     check((0..<0.3).contains(gold([three[0]], at: 21.4)), "one hour alone has none", gold([three[0]], at: 21.4))
   }
 
+  /// A code font is kept for good, so a wheel that is dragged through every height may ask for a few only.
+  static func letters(_ week: AgentWeek) {
+    let card = AgentWeekCard(week, .wheel, title: "", spoken: ""), window = host(card), before = NSFont.codesKept
+    for height in stride(from: CGFloat(140), to: 300, by: 2) {
+      card.frame = NSRect(x: 0, y: 0, width: 700, height: height)
+      if let rep = card.bitmapImageRepForCachingDisplay(in: card.bounds) { card.cacheDisplay(in: card.bounds, to: rep) }
+    }
+    let new = NSFont.codesKept - before
+    check((1...60).contains(new),"eighty heights of the wheel need few fonts", new)
+    window.contentView = nil
+  }
+
   static func dust(_ week: AgentWeek) {
     for (shape, name) in [(AgentWeekShape.grid, "grid"), (.ridge, "ridge"), (.wheel, "wheel")] {
       let card = AgentWeekCard(week, shape, title: "", spoken: "")
@@ -397,6 +409,7 @@ enum AgentWeekChartsAppProbe {
     try reach(AgentWeek(sample(Date()), now: Date())!)
     let (hub, live) = world()
     dust(AgentWeek(sample(Date()), now: Date())!)
+    letters(AgentWeek(sample(Date()), now: Date())!)
     try pages(hub, live as! Live)
     try library(hub, live as! Live)
     print("RESULT passed \(passed), missed \(missed)")
