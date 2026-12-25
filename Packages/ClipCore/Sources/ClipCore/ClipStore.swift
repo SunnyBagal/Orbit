@@ -39,7 +39,7 @@ public final class ClipStore: @unchecked Sendable {
   private var lastJoin: (half: ItemID, clip: ItemID)?
   /// Copies whose date is too early for when they came, in the order they came, each with the date of the
   /// clip it came after. The limits remove clips in that order. Not kept over a restart.
-  private var misdated: [(id: String, place: Double)] = []
+  private(set) var misdated: [(id: String, place: Double)] = []
   private var _lastDropped: [DroppedRepresentation] = []
   private var erasureCheckpointPending = false
   private var rebuildStepsSinceMaintenance = 0
@@ -426,10 +426,9 @@ public final class ClipStore: @unchecked Sendable {
     let outcome: IngestOutcome?
     let replaced: [String]
     let discardedRepresentation: Bool
-    var newest: Double?
     do {
       (outcome, replaced, discardedRepresentation) = try db.write { db in
-        newest = try Self.newestDate(db)
+        let newest = try Self.newestDate(db)
         let writePending = pendingDeleteSnapshot().ids
         var lookupSQL = "SELECT id, lastCopiedAt, sourceApp FROM item WHERE contentHash = ?"
         var lookupArgs: StatementArguments = hash.map { [$0] } ?? []
@@ -477,6 +476,8 @@ public final class ClipStore: @unchecked Sendable {
           try db.execute(sql: "DELETE FROM representation WHERE itemId = ?", arguments: [existing])
           try insertRepresentations(db, itemID: existing, prepared)
           try SearchIndex.write(db, itemID: existing, text: searchText)
+          // Inside the write, so that no pass over the limits comes between.
+          noteArrival(ItemID(existing), at: now, after: newest)
           return (.merged(ItemID(existing)), old, discarded)
         }
         let id = ItemID(UUID().uuidString)
@@ -486,6 +487,7 @@ public final class ClipStore: @unchecked Sendable {
           """, arguments: [id.rawValue, panel.rawValue, title, now, now, sourceApp, hash])
         try insertRepresentations(db, itemID: id.rawValue, prepared)
         try SearchIndex.write(db, itemID: id.rawValue, text: searchText)
+        noteArrival(id, at: now, after: newest)
         return (.stored(id), [], false)
       }
     } catch {
@@ -494,10 +496,6 @@ public final class ClipStore: @unchecked Sendable {
       throw error
     }
     guard let outcome else { return nil }
-    switch outcome {
-    case .stored(let id), .merged(let id), .ownWriteTouched(let id): noteArrival(id, at: now, after: newest)
-    case .skipped: break
-    }
     if let completing, case .merged(let clip) = outcome, clip != completing { lock.withLock { lastJoin = (completing, clip) } }
     removeUnreferenced(replaced)
     if let image, let hash = prepared.first(where: { $0.type == image.type })?.blob?.hash {
@@ -635,13 +633,11 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   private func touch(_ id: ItemID, at date: Date) throws {
-    let newest = try db.write { db in
-      let newest = try Self.newestDate(db)
-      try db.execute(sql: "UPDATE item SET lastCopiedAt = ? WHERE id = ?",
-                     arguments: [date.timeIntervalSince1970, id.rawValue])
-      return newest
+    try db.write { db in
+      let newest = try Self.newestDate(db), time = date.timeIntervalSince1970
+      try db.execute(sql: "UPDATE item SET lastCopiedAt = ? WHERE id = ?", arguments: [time, id.rawValue])
+      noteArrival(id, at: time, after: newest)
     }
-    noteArrival(id, at: date.timeIntervalSince1970, after: newest)
   }
 
   /// Representations dropped by the most recent `ingest` (type and size only).
@@ -2329,9 +2325,7 @@ public final class ClipStore: @unchecked Sendable {
         return true
       }
       // A single large blob can meet the budget. Stop as soon as enough was freed.
-      // With misdated clips the next ones aren't the oldest by date, so they go one by one.
-      let oneByOne = lock.withLock { !misdated.isEmpty }
-      let batch = try evictOldestUnpinned { try oneByOne ? 1 : Self.clipsFarWithin($0, excess: excess) }
+      let batch = try evictOldestUnpinned { try clipsFarWithin($0, excess: excess) }
       guard !batch.ids.isEmpty else { return false }
       pass.evicted.append(contentsOf: batch.ids)
       removeUnreferenced(batch.hashes)
@@ -2363,14 +2357,13 @@ public final class ClipStore: @unchecked Sendable {
   /// How many of the oldest clips can go in one write without freeing more than `excess`, at least one.
   /// A clip takes up a few times its text, with its title, preview and index: an eighth of the excess
   /// leaves room for that. A clip with a file of its own can free a lot, so it goes alone.
-  private static func clipsFarWithin(_ db: GRDB.Database, excess: Int) throws -> Int {
-    let clips = try Row.fetchCursor(db, sql: """
-      SELECT (SELECT IFNULL(SUM(LENGTH(data)), 0) FROM representation WHERE itemId = item.id) AS bytes,
-        EXISTS (SELECT 1 FROM representation WHERE itemId = item.id AND blobHash IS NOT NULL) AS hasFile
-      FROM item WHERE pinOrder IS NULL ORDER BY lastCopiedAt, id LIMIT ?
-      """, arguments: [limitsBatchSize])
+  private func clipsFarWithin(_ db: GRDB.Database, excess: Int) throws -> Int {
+    let size = try db.cachedStatement(sql: """
+      SELECT IFNULL(SUM(LENGTH(data)), 0) AS bytes, COUNT(blobHash) > 0 AS hasFile FROM representation WHERE itemId = ?
+      """)
     var count = 0, bytes = 0
-    while let clip = try clips.next(), !(clip["hasFile"] as Bool) {
+    for id in try oldestUnpinned(db, limit: Self.limitsBatchSize) {
+      guard let clip = try Row.fetchOne(size, arguments: [id]), !(clip["hasFile"] as Bool) else { break }
       bytes += (clip["bytes"] as Int) + 512
       guard bytes <= excess / 8 else { break }
       count += 1
@@ -2407,17 +2400,46 @@ public final class ClipStore: @unchecked Sendable {
   private func noteArrival(_ id: ItemID, at time: Double, after newest: Double?) {
     lock.withLock {
       misdated.removeAll { $0.id == id.rawValue }
-      guard let newest, time < newest else { return }
-      misdated.append((id.rawValue, max(newest, misdated.last?.place ?? newest)))
+      guard let newest else { return misdated.removeAll() }
+      // The clip they came after may be gone. No place is later than the newest clip that is still here,
+      // or a copy made from now on would go before them.
+      for index in misdated.indices { misdated[index].place = min(misdated[index].place, newest) }
+      guard time < newest else { return }
+      misdated.append((id.rawValue, newest))
       if misdated.count > 1_000 { misdated.removeFirst() }
     }
   }
 
+  /// Forgets the misdated clips that are gone or pinned, and those that are in order by their date again
+  /// because the later-dated clips before them are gone. Returns the rest.
+  private func currentMisdated(_ db: GRDB.Database) throws -> [(id: String, place: Double)] {
+    let noted = lock.withLock { misdated }
+    guard !noted.isEmpty else { return [] }
+    let marks = Array(repeating: "?", count: noted.count).joined(separator: ", "), ids = StatementArguments(noted.map(\.id))
+    let dates = try Row.fetchAll(db, sql: "SELECT id, lastCopiedAt FROM item WHERE pinOrder IS NULL AND id IN (\(marks))", arguments: ids)
+      .reduce(into: [String: Double]()) { $0[$1[0]] = $1[1] }
+    var kept: [(id: String, place: Double)] = [], before: (place: Double, date: Double?)?
+    for clip in noted {
+      guard let date = dates[clip.id] else { continue }
+      if before?.place != clip.place {
+        before = (clip.place, try Double.fetchOne(db, sql: """
+          SELECT lastCopiedAt FROM item WHERE pinOrder IS NULL AND lastCopiedAt <= ? AND id NOT IN (\(marks))
+          ORDER BY lastCopiedAt DESC, id DESC LIMIT 1
+          """, arguments: [clip.place] + ids))
+      }
+      if (before?.date ?? date) > date || (kept.last?.place ?? date) > date { kept.append(clip) }
+    }
+    let left = Set(kept.map(\.id)), seen = Set(noted.map(\.id))
+    lock.withLock { misdated.removeAll { seen.contains($0.id) && !left.contains($0.id) } }
+    return kept
+  }
+
   /// The unpinned clips that came first. A misdated one stands where it came, unless it is too old by its own date.
-  private func oldestUnpinned(_ db: GRDB.Database, limit: Int, expiredBefore cutoff: Double?) throws -> [String] {
-    let misdated = lock.withLock { self.misdated }
+  private func oldestUnpinned(_ db: GRDB.Database, limit: Int, expiredBefore cutoff: Double? = nil) throws -> [String] {
+    let misdated = try currentMisdated(db)
     let marks = Array(repeating: "?", count: misdated.count).joined(separator: ", ")
     let ids = StatementArguments(misdated.map(\.id))
+    // Read by the index of the dates alone, so a long list costs little.
     var clips = try Row.fetchAll(db, sql: """
       SELECT id, lastCopiedAt FROM item WHERE pinOrder IS NULL AND id NOT IN (\(marks)) ORDER BY lastCopiedAt, id LIMIT ?
       """, arguments: ids + [limit]).map { (id: $0[0] as String, place: $0[1] as Double, order: 0) }
