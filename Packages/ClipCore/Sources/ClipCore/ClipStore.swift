@@ -1614,7 +1614,8 @@ public final class ClipStore: @unchecked Sendable {
   @discardableResult
   public func commitStagedDelete(token: Int, onCommit: @Sendable () -> Void = {}) throws -> Bool {
     let chunkSize = 500
-    let (removed, deleted): ([String], Bool) = try db.write { db in
+    let staged = { (_: GRDB.Database) in self.lock.withLock { Array(self.pendingDeleteTokens[token] ?? []) } }
+    let (removed, deleted): ([String], Bool) = try removing(staged) { db in
       let ids: [String]? = lock.withLock { pendingDeleteTokens[token].map { Array($0) } }
       guard let ids, !ids.isEmpty else { return ([], false) }
       var hashes: Set<String> = []
@@ -1664,7 +1665,8 @@ public final class ClipStore: @unchecked Sendable {
   private func recoverStagedDeletesOnLaunch() throws {
     let needsRecovery = try db.read(Self.hasPendingDeleteBit)
     guard needsRecovery else { return }
-    let (removed, deleted): ([String], Bool) = try db.write { db in
+    let staged = { (db: GRDB.Database) in (try? String.fetchAll(db, sql: "SELECT itemID FROM pending_delete")) ?? [] }
+    let (removed, deleted): ([String], Bool) = try removing(staged) { db in
       let tableExists = try Bool.fetchOne(
         db, sql: "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pending_delete')"
       ) ?? false
@@ -1804,7 +1806,7 @@ public final class ClipStore: @unchecked Sendable {
     guard !unique.isEmpty else { return }
 
     let chunkSize = 500
-    let (removed, deleted, ended) = try db.write { db -> ([String], Bool, Set<Int>) in
+    let (removed, deleted, ended) = try removing({ _ in unique }) { db -> ([String], Bool, Set<Int>) in
       if asked != nil { unique = try asForPerson(db, unique) }
       var hashes: Set<String> = []
       var deletedCount = 0
@@ -2214,8 +2216,9 @@ public final class ClipStore: @unchecked Sendable {
         // Full clears keep a single delete transaction: chunking 100k row deletes across
         // hundreds of commits triggers repeated FTS5 segment flushes (4x slower).
         let last = state.staged, ended: Set<Int>
-        (deletedCount, ended) = try db.write { db in
-          try db.execute(sql: preservingPins ? "DELETE FROM item WHERE pinOrder IS NULL" : "DELETE FROM item")
+        let which = preservingPins ? "FROM item WHERE pinOrder IS NULL" : "FROM item"
+        (deletedCount, ended) = try removing({ try String.fetchAll($0, sql: "SELECT id \(which)") }) { db in
+          try db.execute(sql: "DELETE \(which)")
           var count = db.changesCount
           let staged = try deleteAllStagedLockedInWrite(db, upTo: last)
           if staged.deleted { count += 1 }
