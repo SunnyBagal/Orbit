@@ -3,7 +3,7 @@
 
   scripts/release/make_release.py --out NEW_FOLDER          say what would happen, and do nothing
   scripts/release/make_release.py --out NEW_FOLDER --go     do it
-  scripts/release/make_release.py --check Orbit-1.0.dmg     look at a finished download again
+  scripts/release/make_release.py --check Soltro-1.0.dmg     look at a finished download again
 
 From the environment, never from the command line:
   ORBIT_SIGN_IDENTITY    "Developer ID Application: ..." or the certificate's SHA-1
@@ -178,7 +178,7 @@ class Release:
         (folder / "Applications").symlink_to("/Applications")
         for paper in PAPERS:
             shutil.copyfile(app / "Contents/Resources" / paper, folder / paper)
-        self.run("hdiutil", "create", "-volname", "Orbit", "-srcfolder", folder, "-format", "UDZO", dmg)
+        self.run("hdiutil", "create", "-volname", "Soltro", "-srcfolder", folder, "-format", "UDZO", dmg)
         self.run("codesign", "--force", "--timestamp", "--sign", self.identity, dmg)
 
     # Checks
@@ -260,7 +260,7 @@ class Release:
         self.run("ditto", "-c", "-k", "--keepParent", app, work / "Orbit.zip")
         self.notarize(work / "Orbit.zip", work / "notary-app.json")
         self.staple(app)
-        dmg = work / f"Orbit-{version}.dmg"
+        dmg = work / f"Soltro-{version}.dmg"
         self.pack(app, dmg, work)
         self.say("Waiting for Apple's notary service: the disk image.")
         self.notarize(dmg, work / "notary-image.json")

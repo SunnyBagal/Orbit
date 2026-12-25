@@ -128,14 +128,14 @@ class MakeReleaseTests(unittest.TestCase):
     def test_a_whole_release(self):
         code, said = self.make()
         self.assertEqual(code, 0, said)
-        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["Orbit-0.0.1.dmg", "Orbit-0.0.1.dmg.sha256", "work"])
-        dmg = self.out / "Orbit-0.0.1.dmg"
+        self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["Soltro-0.0.1.dmg", "Soltro-0.0.1.dmg.sha256", "work"])
+        dmg = self.out / "Soltro-0.0.1.dmg"
         self.assertTrue(dmg.read_bytes().endswith(b"TICKET"))
         self.assertEqual((self.out / (dmg.name + ".sha256")).read_text(), f"{hashlib.sha256(dmg.read_bytes()).hexdigest()}  {dmg.name}\n")
         subprocess.run(["/usr/bin/shasum", "-a", "256", "-c", dmg.name + ".sha256"], cwd=self.out, check=True, capture_output=True)
 
         signs = [args for _, args, _ in self.calls("codesign") if "--sign" in args]
-        self.assertEqual([Path(a[-1]).name for a in signs], ["agents-helper", "chats-helper", "Orbit.app", "Orbit-0.0.1.dmg"])
+        self.assertEqual([Path(a[-1]).name for a in signs], ["agents-helper", "chats-helper", "Orbit.app", "Soltro-0.0.1.dmg"])
         for args in signs:
             self.assertIn("--timestamp", args)
             self.assertEqual(args[args.index("--sign") + 1], IDENTITY)
@@ -218,7 +218,7 @@ class MakeReleaseTests(unittest.TestCase):
 
         self.out = self.home / "good"
         self.assertEqual(self.make()[0], 0)
-        dmg = self.out / "Orbit-0.0.1.dmg"
+        dmg = self.out / "Soltro-0.0.1.dmg"
         self.assertEqual(self.make("--check", str(dmg))[0], 0)
         with dmg.open("ab") as file:
             file.write(b"x")
