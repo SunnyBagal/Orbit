@@ -12,8 +12,12 @@ final class AppSettings {
     var historyLimit = 1_000
     var diskBudgetMB = 1_000
     var expireAfterDays: Int?
+    /// The list of the mode that is on: the apps to ignore, or with `ignoreAllAppsExceptListed` the only
+    /// ones to save from. Earlier versions know just this one.
     var ignoredApps = Settings().ignoredApps
     var ignoreAllAppsExceptListed = false
+    /// The list of the mode that is off. Nil until the switch was used: then that mode starts anew.
+    var otherModeApps: [String]?
     var ignoredTypes = Settings().ignoredTypes
     var regexRules: [String] = []
     var clearOnQuit = false
@@ -34,7 +38,7 @@ final class AppSettings {
       case plainTextDefault, historyLimit, diskBudgetMB, expireAfterDays
       case ignoredApps, ignoreAllAppsExceptListed, ignoredTypes, regexRules
       case clearOnQuit, excludeFromBackup, launchAtLogin, hoverDwellMilliseconds
-      case secureTextExportDirectory, imageExportDirectory, limitsOnHold
+      case secureTextExportDirectory, imageExportDirectory, limitsOnHold, otherModeApps
     }
 
     init() {}
@@ -53,6 +57,7 @@ final class AppSettings {
       expireAfterDays = read(.expireAfterDays)
       ignoredApps = read(.ignoredApps) ?? ignoredApps
       ignoreAllAppsExceptListed = read(.ignoreAllAppsExceptListed) ?? ignoreAllAppsExceptListed
+      otherModeApps = read(.otherModeApps)
       ignoredTypes = read(.ignoredTypes) ?? ignoredTypes
       regexRules = read(.regexRules) ?? regexRules
       clearOnQuit = read(.clearOnQuit) ?? clearOnQuit
@@ -77,6 +82,13 @@ final class AppSettings {
       value.expireAfterDays = expireAfterDays.flatMap { $0 < 1 ? nil : $0 }
       value.hoverDwellMilliseconds = min(max(hoverDwellMilliseconds, 50), 2_000)
       return value
+    }
+
+    /// Each mode keeps its own list, so an allowed app never becomes an ignored one or the reverse.
+    mutating func saveOnlyFromListed(_ on: Bool) {
+      guard on != ignoreAllAppsExceptListed else { return }
+      let next = otherModeApps ?? (on ? [] : Settings().ignoredApps)
+      (otherModeApps, ignoredApps, ignoreAllAppsExceptListed) = (ignoredApps, next, on)
     }
 
     // Only copy fields owned by Settings. Pause and Ignore Next Copy are capture controls.

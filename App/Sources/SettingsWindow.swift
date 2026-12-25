@@ -1536,36 +1536,28 @@ final class OrbitSettingsViewController: NSViewController {
     }
   }
 
-  /// Allowlist mode turns the ignore list inside out: the listed apps become the only ones
-  /// captured. One stray click on a plain switch (with a list like Passwords and Keychain
-  /// Access) silently stopped all capture, so turning it on asks first and names the apps.
+  /// Allowlist mode has a list of its own: the only apps captured. One stray click on a plain switch
+  /// could silently stop all capture, so turning it on asks first and names the apps. While none is
+  /// listed, the person chooses them first: Orbit would capture nothing.
   private func toggleAllowListMode(_ enable: Bool) {
+    defer { rebuildTabContent() }
     guard enable else {
-      settings.values.ignoreAllAppsExceptListed = false
-      rebuildTabContent()
+      settings.values.saveOnlyFromListed(false)
       return
     }
-    let apps = settings.values.ignoredApps
+    var next = settings.values
+    next.saveOnlyFromListed(true)
+    if next.ignoredApps.isEmpty { next.ignoredApps = pickApps(title: "Choose Allowed Applications") }
+    guard !next.ignoredApps.isEmpty else { return }
     let alert = NSAlert()
-    if apps.isEmpty {
-      alert.messageText = "Add apps to the list first"
-      alert.informativeText = "With no apps listed, Orbit would capture nothing."
-      alert.addButton(withTitle: "OK")
-      showRefusal(alert)
-      rebuildTabContent()
-      return
-    }
     alert.messageText = "Capture only from the listed apps?"
     alert.informativeText = "Orbit will skip every copy except those made in:\n\n"
-      + apps.joined(separator: "\n")
-      + "\n\nTo skip only these apps instead, leave this off."
+      + next.ignoredApps.joined(separator: "\n")
+      + "\n\nYour list of ignored apps is kept for when you turn this off."
     alert.alertStyle = .warning
     alert.addButton(withTitle: "Cancel")
     alert.addButton(withTitle: "Capture Only These Apps")
-    if alert.runModal() == .alertSecondButtonReturn {
-      settings.values.ignoreAllAppsExceptListed = true
-    }
-    rebuildTabContent()
+    if alert.runModal() == .alertSecondButtonReturn { settings.values = next }
   }
 
   /// Orbit would save nothing any more. It doesn't turn the switch off by itself either: that would save
@@ -1897,18 +1889,22 @@ final class OrbitSettingsViewController: NSViewController {
   }
 
   private func chooseIgnoredApps() {
+    settings.addIgnoredApps(pickApps(
+      title: settings.values.ignoreAllAppsExceptListed ? "Choose Allowed Applications" : "Choose Applications to Ignore"))
+    rebuildTabContent()
+  }
+
+  private func pickApps(title: String) -> [String] {
     let panel = NSOpenPanel()
-    panel.title = settings.values.ignoreAllAppsExceptListed ? "Choose Allowed Applications" : "Choose Applications to Ignore"
+    panel.title = title
     panel.prompt = "Add"
     panel.allowedContentTypes = [.application]
     panel.allowsMultipleSelection = true
     panel.canChooseFiles = true
     panel.canChooseDirectories = false
     panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
-    guard panel.runModal() == .OK else { return }
-    let bundleIDs = panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier }
-    settings.addIgnoredApps(bundleIDs)
-    rebuildTabContent()
+    guard panel.runModal() == .OK else { return [] }
+    return panel.urls.compactMap { Bundle(url: $0)?.bundleIdentifier }
   }
 
   private func chooseExportDirectory(isImages: Bool) {
