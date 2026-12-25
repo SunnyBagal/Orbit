@@ -59,9 +59,11 @@ The history folder is open to your account only. Besides the clips it holds a sm
 
 If capture was paused or *Ignore Next Copy* was on when Orbit stopped, the last copy stays out unless Orbit saw it before that. This holds even if the pause has ended since: Orbit can't know which of the two came first.
 
+If a copy can't be saved, for example because the disk is full, Orbit tries again now and then while that copy is on the clipboard. Each time your rules decide anew. If you pause capture, turn on *Ignore Next Copy* or clear the history meanwhile, that copy stays out for good.
+
 A copy that is marked as secret stays out in every case, and your rules for types and text apply as always.
 
-Some apps add the mark, or the text that a rule of yours matches, a moment after the rest of the copy. Orbit looks at each copy once more a moment later, and takes such a clip out of the history again. It shows no notice for that; only the paste queue says that it skipped a clip. With the mark it does so even if you have already pinned the clip, put it on a shelf or queued it. If only a rule for text matches, such a clip stays as it was before the text came.
+Some apps add the mark, or the text that a rule of yours matches, a moment after the rest of the copy. Orbit looks at each copy once more a moment later, and takes such a clip out of the history again. It shows no notice for that; only the paste queue says that it skipped a clip. If the history can't be written at that moment, Orbit hides the clip everywhere and deletes it as soon as it can, also after a restart. Until then it notes the clip's random ID, never what is in it. With the mark it does so even if you have already pinned the clip, put it on a shelf or queued it. If only a rule for text matches, such a clip stays as it was before the text came.
 
 A password you copy from a web page or a note is ordinary text to Orbit. Use *Ignore Next Copy* before you copy it, or delete the clip after.
 
