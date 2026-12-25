@@ -38,6 +38,9 @@ extension NSFont {
     }
   }
 
+  /// Only for probes: how many are kept.
+  static var codesKept: Int { codes.withLockUnchecked { $0.count } }
+
   /// CSS weights between AppKit's named ones (the study uses 480, 540, 610, 650…).
   static func study(_ size: CGFloat, _ css: CGFloat = 400, tabular: Bool = false) -> NSFont {
     let stops: [(CGFloat, CGFloat)] = [(400, 0), (500, 0.23), (600, 0.3), (700, 0.4)]
