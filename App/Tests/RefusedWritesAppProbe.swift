@@ -201,11 +201,13 @@ enum RefusedWritesAppProbe {
     _ = try await lateSecret(rig, locked: false)
     check(rig.other.rows() == 1 && rig.titles.isEmpty, "control: a slow store refuses the delete")
     await pause(1_500); await rig.capture.drain()
+    // Measured before the looks: behind a pile of tries it would wait for the store itself.
+    let one = try oneTry(rig)
     for _ in 1...20 { rig.capture.captureNow() }
     let start = ContinuousClock.now
     rig.copy("next"); rig.capture.captureNow()
     while !rig.titles.contains("next"), ContinuousClock.now - start < .seconds(10) { await pause(5) }
-    let took = ContinuousClock.now - start, one = try oneTry(rig)
+    let took = ContinuousClock.now - start
     check(rig.titles == ["next"] && took < one * 4, "20 looks, then a copy: it doesn't wait behind 20 tries", "\(took), one try \(one)")
     try rig.other.run("DROP TRIGGER refuse")
     rig.copy("later"); await rig.look()
