@@ -4995,6 +4995,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         guard let self else { return }
         LibraryTokens.styleOverlayScroller(self.feedScroll)
         LibraryTokens.styleOverlayScroller(self.previewTextScroll)
+        LibraryTokens.styleOverlayScroller(self.detailsRowsScroll)
       }
     })
     // Sidebar hover: rows move under a resting pointer on scroll, and only a key window tracks it.
