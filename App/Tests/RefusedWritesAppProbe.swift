@@ -98,12 +98,14 @@ enum RefusedWritesAppProbe {
     func refused(_ text: String = "wanted") async { fault.set(true); copy(text); await look() }
     var items: [ItemSummary] { (try? store.page(.text, limit: 50).items) ?? [] }
     var titles: [String] { items.map { $0.title.replacingOccurrences(of: "synthetic ", with: "") }.sorted() }
-    /// The files at the top of the store's folder, but SQLite's own and the fixed ones.
+    /// The files at the top of the store's folder, but SQLite's own and the fixed ones. The last time (SteadyClock) is one of these.
     var notes: [URL] {
       ((try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []).filter {
-        !$0.lastPathComponent.hasPrefix("orbit.sqlite") && !["blobs", "thumbnails", ".metadata_never_index"].contains($0.lastPathComponent)
+        !$0.lastPathComponent.hasPrefix("orbit.sqlite") && !["blobs", "thumbnails", ".metadata_never_index", ".last-time"].contains($0.lastPathComponent)
       }
     }
+    /// A note's name is a clip's ID, never content.
+    var noteNames: String { "\(notes.map(\.lastPathComponent).sorted())" }
     /// Orbit writes the clipboard, as a paste does. Nil: it was refused, because the copy there isn't saved.
     func write() async -> Bool {
       await withCheckedContinuation { done in
@@ -149,11 +151,11 @@ enum RefusedWritesAppProbe {
     check(rig.failures == 0, "refused: Orbit doesn't say that a copy wasn't saved", "\(rig.failures)")
     let notes = rig.notes
     check(notes.count == 1 && notes.allSatisfy { $0.lastPathComponent.hasSuffix(id.rawValue) && (try? Data(contentsOf: $0))?.isEmpty == true },
-          "refused: a note beside the store holds the clip's ID and nothing else", "\(notes.count) notes")
+          "refused: a note beside the store holds the clip's ID and nothing else", rig.noteNames)
     rig.other.release()
     await rig.polls()
     check(rig.other.rows() == 0, "the store works again: gone soon after", "\(rig.other.rows()) rows")
-    check(rig.notes.isEmpty, "…and so is the note", "\(rig.notes.count) notes")
+    check(rig.notes.isEmpty, "…and so is the note", rig.noteNames)
     rig.copy("next"); await rig.look()
     check(rig.titles == ["next"], "…and the next copy is saved", "\(rig.titles)")
     rig.end()
@@ -164,7 +166,7 @@ enum RefusedWritesAppProbe {
     rig.other.release()
     try await rig.relaunch()
     check(rig.other.rows() == 0 && rig.titles.isEmpty, "refused, then a new start: gone", "\(rig.other.rows()) rows")
-    check(rig.notes.isEmpty, "…and so is the note")
+    check(rig.notes.isEmpty, "…and so is the note", rig.noteNames)
     rig.end()
 
     // A delete in the Library that can still be undone.
