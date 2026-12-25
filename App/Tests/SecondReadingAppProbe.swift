@@ -121,11 +121,11 @@ enum SecondReadingAppProbe {
     guard model.items.count == count else { throw Failure(what: "\(model.items.count) rows") }
   }
 
-  /// The half has so much markup that reading its text takes a while. From the moment the read is seen until
-  /// the app hears of the whole copy the main thread is never free, so the read's answer always comes after it.
+  /// The half has so much markup that reading its text takes a while. From the control until the app hears of
+  /// the whole copy the main thread is never free, so the read's answer always comes after it.
   static func completedWhileHovered() async throws {
     let folder = try makeTemporaryStoreDirectory("reading-hover"), store = try ClipStore(directory: folder)
-    let markup = Data(("<b>synthetic half</b>" + String(repeating: "<i></i>", count: 100_000)).utf8)
+    let markup = Data(("<b>synthetic half</b>" + String(repeating: "<i></i>", count: 300_000)).utf8)
     _ = try store.ingest(RecordingSnapshot(changeCount: 1, [(PasteboardTypes.html, .bytes(markup))]), context: CaptureContext(frontmostAppBundleID: nil, now: Date()))
     let suite = "orbit-reading-hover-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
@@ -137,8 +137,9 @@ enum SecondReadingAppProbe {
     func isReading() -> Bool { Mirror(reflecting: model).children.first { $0.label == "hoverLoadPending" }?.value as? Bool ?? false }
     model.hoverItem(half)
     for _ in 0..<500 where !isReading() { await pause(1) }
-    check(isReading(), "control: the preview is being read")
-    usleep(300_000) // the read has the half's rows by now
+    // Asked for isn't started: the read begins in a later turn of the main thread, and then has the half's rows.
+    await pause(100)
+    check(isReading() && model.selectedTextPreview == nil, "control: the preview is being read")
     try addPlainText("synthetic whole", to: half.id, in: folder)
     hub.completed([half.id]) // what the app says after the save
     for _ in 0..<1_000 where model.selectedTextPreview == nil { await pause(20) }
