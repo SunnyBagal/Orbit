@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import GRDB
 
 /// Room that Orbit keeps for itself once the disk gets tight, in an empty file beside the history.
 /// SQLite can't remove a clip, or open the history, without writing first. On a full disk this file is
@@ -52,5 +53,15 @@ final class DiskReserve: Sendable {
       if fcntl(descriptor, F_PREALLOCATE, &room) == 0, ftruncate(descriptor, off_t(size)) == 0 { return }
     }
     unlink(file)
+  }
+
+  /// A full disk still reports a few megabytes free that no one can use.
+  var isDiskFull: Bool { free.map { $0 < Self.size } ?? false }
+
+  /// Why the history didn't open: on a full disk SQLite only says that it can't open the file.
+  func cause(of error: any Error) -> any Error {
+    guard isDiskFull, let code = (error as? DatabaseError)?.resultCode.primaryResultCode,
+          code == .SQLITE_CANTOPEN || code == .SQLITE_IOERR else { return error }
+    return StorageFailure.diskFull
   }
 }
