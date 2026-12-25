@@ -47,7 +47,7 @@ final class StatusIndicator: NSObject {
   /// Saved settings couldn't be read. The menu says so, and the line opens the limits.
   var limitsOnHold = false { didSet { limitsItem.isHidden = !limitsOnHold } }
   var showLimits: (() -> Void)?
-  private let limitsItem = NSMenuItem(title: "Saved settings couldn’t be read. No limit deletes clips.", action: #selector(openLimits), keyEquivalent: "")
+  private let limitsItem = NSMenuItem(title: "Saved settings couldn’t be read. Check your limits and app list.", action: #selector(openLimits), keyEquivalent: "")
 
   private(set) var image: NSImage?
   private(set) var toolTip = "Orbit"
