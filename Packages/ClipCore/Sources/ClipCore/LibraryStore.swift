@@ -798,10 +798,15 @@ extension ClipStore {
   /// The clips that hold a file, when there are few; nil when there are many. One pass over the
   /// stored types is far cheaper than asking every clip of a long history for its own.
   private static func fewFileClips(_ db: GRDB.Database, atMost most: Int = 500) throws -> [String]? {
-    let ids = try String.fetchAll(
-      db, sql: "SELECT DISTINCT itemId FROM representation WHERE type = ? LIMIT ?",
-      arguments: [PasteboardTypes.fileURL, most + 1])
-    return ids.count > most ? nil : ids
+    // In the table's own order. DISTINCT would walk the index by clip and jump to every row.
+    var ids: Set<String> = []
+    let found = try String.fetchCursor(
+      db, sql: "SELECT itemId FROM representation NOT INDEXED WHERE type = ?", arguments: [PasteboardTypes.fileURL])
+    while let id = try found.next() {
+      ids.insert(id)
+      if ids.count > most { return nil }
+    }
+    return Array(ids)
   }
 
   /// Builds the streaming SQL query for text-heuristic categories (`.links`, `.code`, `.notes`, `.snippets`).
