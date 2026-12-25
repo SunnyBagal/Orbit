@@ -1378,7 +1378,7 @@ final class OrbitSettingsViewController: NSViewController {
         ),
       ])
 
-      addCard(title: "Regex Rules", subtitle: "Skip plain text matching any active regular expression", rows: [
+      addCard(title: "Regex Rules", subtitle: "Skips a copy if a rule matches in the first 64 KB of its text.", rows: [
         makeFilterBlock(
           placeholder: "Regular expression",
           fieldLabel: "Ignore regex rule",
