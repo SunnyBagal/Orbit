@@ -1,0 +1,164 @@
+import AppKit
+import ClipCore
+import os
+
+/// One clip on its way to another app. The drag names types only; the clip is read when an app asks for
+/// one of them, and never when it was deleted or turned out to be secret meanwhile.
+final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProviderDelegate, Sendable {
+  typealias Tell = @MainActor @Sendable (PasteNotice) -> Void
+  /// Some apps read what was dropped on them only after the drag has ended.
+  static let lateReads: TimeInterval = 30
+  private static let writes: OperationQueue = {
+    let queue = OperationQueue()
+    queue.qualityOfService = .userInitiated
+    return queue
+  }()
+
+  let id: ItemID
+  let kind: DragKind
+  let tell: Tell
+  private let store: ClipStore
+  private let files: FileLinkChecker
+  private let isClosed = OSAllocatedUnfairLock(initialState: false)
+
+  /// Nil for a clip that can't be dragged: it is deleted, waiting for its delete or known as secret.
+  init?(_ id: ItemID, store: ClipStore, files: FileLinkChecker, tell: @escaping Tell) {
+    guard let kind = try? store.dragKind(of: id) else { return nil }
+    self.id = store.current(id)
+    self.kind = kind
+    self.store = store
+    self.files = files
+    self.tell = tell
+  }
+
+  var isHidden: Bool { store.isHidden(id) }
+  private var isOpen: Bool { !isClosed.withLock { $0 } && !isHidden }
+  func close() { isClosed.withLock { $0 = true } }
+
+  /// `mark` stands for the clip inside Orbit. Another app also gets the types it can ask for.
+  @MainActor func writer(_ mark: NSPasteboardItem) -> NSPasteboardWriting {
+    switch kind {
+    case .severalParts: break
+    case .file: offer([PasteboardTypes.fileURL], on: mark)
+    case .text(let types): offer(types, on: mark)
+    case .picture(let type, let stored, _):
+      let converted = [PasteboardTypes.png, PasteboardTypes.tiff].filter { !stored.contains($0) }
+      offer(stored + converted, on: mark)
+      return PictureOut(mark, NSFilePromiseProvider(fileType: type, delegate: self))
+    }
+    return mark
+  }
+
+  @MainActor private func offer(_ types: [String], on item: NSPasteboardItem) {
+    // One by one: a type name that macOS doesn't take leaves the others alone.
+    for type in types { item.setDataProvider(self, forTypes: [NSPasteboard.PasteboardType(type)]) }
+  }
+
+  // MARK: Handing over
+
+  func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+    guard let data = data(for: type.rawValue) else { return }
+    item.setData(data, forType: type)
+  }
+
+  func data(for type: String) -> Data? {
+    guard isOpen, let plan = try? store.writePlan(for: id, mode: .normal, remember: false),
+          let data = autoreleasepool(invoking: { Paster.data(for: type, in: plan) }) else { return nil }
+    if type == PasteboardTypes.fileURL || type == "public.url", FileLinkChecker.isFileLink(data) {
+      let status = files.wait(for: data)
+      guard status == .present else {
+        DispatchQueue.main.async { [tell] in tell(.noFiles(1, unavailable: status == .unavailable)) }
+        return nil
+      }
+    }
+    // Reading can take a moment, and the clip can go in it.
+    return isOpen ? data : nil
+  }
+
+  @MainActor func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
+    guard case .picture(let type, _, let copied) = kind else { return "Orbit" }
+    return ClipboardExporter.dragFileName(for: type, copied: copied)
+  }
+
+  @MainActor func operationQueue(for provider: NSFilePromiseProvider) -> OperationQueue { Self.writes }
+
+  func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL,
+                           completionHandler: @escaping (Error?) -> Void) {
+    do {
+      guard isOpen, let picture = try store.exportableImage(for: store.current(id)), isOpen else { throw ClipCoreError.unknownItem(id) }
+      try ClipboardExporter.writeDropped(picture, to: url)
+      completionHandler(nil)
+    } catch {
+      completionHandler(error)
+    }
+  }
+}
+
+/// A picture as data, and as a file for the apps that want one. A subclass of the promise can't do both:
+/// AppKit never asks it for the data (tried on macOS 27.3 with a private pasteboard).
+private final class PictureOut: NSObject, NSPasteboardWriting {
+  private let data: NSPasteboardItem
+  private let file: NSFilePromiseProvider
+
+  init(_ data: NSPasteboardItem, _ file: NSFilePromiseProvider) {
+    self.data = data
+    self.file = file
+  }
+
+  private func isData(_ type: NSPasteboard.PasteboardType) -> Bool { data.types.contains(type) }
+
+  func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
+    file.writableTypes(for: pasteboard) + data.types
+  }
+  func writingOptions(forType type: NSPasteboard.PasteboardType, pasteboard: NSPasteboard) -> NSPasteboard.WritingOptions {
+    guard isData(type) else { return file.writingOptions(forType: type, pasteboard: pasteboard) }
+    return type == ClipDrag.type ? [] : .promised
+  }
+  func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
+    isData(type) ? data.data(forType: type) : file.pasteboardPropertyList(forType: type)
+  }
+}
+
+extension ClipDrag {
+  private(set) static var out: DragOut?
+
+  /// One clip, for Orbit and for other apps. Nil when it can't be dragged.
+  static func item(for id: ItemID, in store: ClipStore, files: FileLinkChecker = FileLinkChecker(),
+                   tell: @escaping DragOut.Tell) -> NSPasteboardWriting? {
+    out?.close()
+    out = DragOut(id, store: store, files: files, tell: tell)
+    return out.map { $0.writer(item(for: [$0.id.rawValue])) }
+  }
+
+  /// The drag is over. After a drop, an app may still be reading; after anything else nobody is.
+  static func end(_ operation: NSDragOperation) {
+    if let out {
+      if operation.isEmpty {
+        out.close()
+        if out.kind == .severalParts { out.tell(.severalParts) }
+      } else {
+        DispatchQueue.main.asyncAfter(deadline: .now() + DragOut.lateReads) { out.close() }
+      }
+    }
+    out = nil
+    end()
+  }
+}
+
+extension FileLinkChecker {
+  /// Waits for the disk, but no longer than the deadline.
+  func wait(for link: Data) -> FileLinkStatus {
+    let answer = OSAllocatedUnfairLock(initialState: FileLinkStatus.unavailable), done = DispatchSemaphore(value: 0)
+    DispatchQueue.global(qos: .userInitiated).async { [status] in
+      let found = status(link)
+      answer.withLock { $0 = found }
+      done.signal()
+    }
+    _ = done.wait(timeout: .now() + deadline)
+    return answer.withLock { $0 }
+  }
+}
+
+extension PasteNotice {
+  static let severalParts = PasteNotice(title: "This clip has several parts.", detail: "Copy it and paste instead.")
+}
