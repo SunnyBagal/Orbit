@@ -560,6 +560,10 @@ final class OrbitSettingsViewController: NSViewController {
     var onFocusChange: ((Bool) -> Void)?
     /// What was typed isn't a whole number, so the field shows this one again.
     var onUnreadable: ((Int) -> Void)?
+    /// The saved limit, for a number that deletes clips when it goes down.
+    var savedLimit: (() -> Int)?
+    /// Set while Orbit quits: a lower limit may be half typed, and the next start would delete by it.
+    var isQuitting = false
     private(set) var committed: Int
     override func becomeFirstResponder() -> Bool {
       let ok = super.becomeFirstResponder()
@@ -583,7 +587,7 @@ final class OrbitSettingsViewController: NSViewController {
     func controlTextDidEndEditing(_ obj: Notification) {
       onFocusChange?(false)
       let read = Self.whole(stringValue.trimmingCharacters(in: .whitespacesAndNewlines))
-      guard let v = read, v != committed else {
+      guard let v = read, v != committed, !(isQuitting && v < (savedLimit?() ?? .min)) else {
         stringValue = "\(committed)"
         if read == nil { onUnreadable?(committed) }
         return
@@ -600,10 +604,13 @@ final class OrbitSettingsViewController: NSViewController {
     }
   }
 
-  /// Quit with a number still being typed: it counts, as when the field is left.
+  /// Quit with a number still being typed: it counts, unless it would delete clips. 5 may be the start of 5000.
   static func takeTypedNumber() {
-    for window in NSApp.windows where (window.firstResponder as? NSTextView)?.delegate is NumericField {
+    for window in NSApp.windows {
+      guard let field = (window.firstResponder as? NSTextView)?.delegate as? NumericField else { continue }
+      field.isQuitting = true
       window.makeFirstResponder(nil)
+      field.isQuitting = false
     }
   }
 
@@ -1178,11 +1185,11 @@ final class OrbitSettingsViewController: NSViewController {
 
     case .history:
       var limitRows: [NSView] = [
-        makeNumberRow("Unpinned items to keep", value: settings.values.historyLimit, width: innerW) { [weak self] val in
+        makeNumberRow("Unpinned items to keep", value: settings.values.historyLimit, width: innerW, savedLimit: { [settings] in settings.values.historyLimit }) { [weak self] val in
           self?.settings.values.historyLimit = val
           self?.rebuildTabContent()
         },
-        makeNumberRow("Disk budget (MB)", value: settings.values.diskBudgetMB, width: innerW) { [weak self] val in
+        makeNumberRow("Disk budget (MB)", value: settings.values.diskBudgetMB, width: innerW, savedLimit: { [settings] in settings.values.diskBudgetMB }) { [weak self] val in
           self?.settings.values.diskBudgetMB = val
           self?.rebuildTabContent()
         },
@@ -1196,7 +1203,7 @@ final class OrbitSettingsViewController: NSViewController {
         },
       ]
       if let days = settings.values.expireAfterDays {
-        limitRows.append(makeNumberRow("Keep items for (days)", value: days, width: innerW) { [weak self] val in
+        limitRows.append(makeNumberRow("Keep items for (days)", value: days, width: innerW, savedLimit: { [settings] in settings.values.expireAfterDays ?? .max }) { [weak self] val in
           self?.settings.values.expireAfterDays = val
           self?.rebuildTabContent()
         })
@@ -1521,10 +1528,11 @@ final class OrbitSettingsViewController: NSViewController {
     return makeControlRow(title: title, control: toggle, width: width)
   }
 
-  private func makeNumberRow(_ title: String, value: Int, width: CGFloat, onCommit: @escaping (Int) -> Void) -> NSView {
+  private func makeNumberRow(_ title: String, value: Int, width: CGFloat, savedLimit: (() -> Int)? = nil, onCommit: @escaping (Int) -> Void) -> NSView {
     let box = LayerCardView(fill: LibraryPalette.inputFill, border: LibraryPalette.border, cornerRadius: LibraryTokens.radii.control)
     box.frame = NSRect(x: 0, y: 0, width: 92, height: 26)
     let field = NumericField(value: value, onCommit: onCommit)
+    field.savedLimit = savedLimit
     field.setAccessibilityLabel(title)
     field.frame = NSRect(x: 8, y: 4, width: 76, height: 18)
     box.addSubview(field)
