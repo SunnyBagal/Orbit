@@ -67,16 +67,48 @@ final class DiskReserve: Sendable {
 }
 
 extension ClipStore {
+  /// Clips removed in one write on a full disk.
+  static let fullDiskBatchSize = 50
+
   /// A write that removes clips. If the disk is full it is done again with the reserve's room.
-  func removing<T>(_ write: (GRDB.Database) throws -> T) throws -> T {
+  ///
+  /// The log of one write can grow as large as the whole history. So `clips`, those it will remove, then
+  /// go in small parts first, all but the last few: `write` removes the rest and does what belongs to it.
+  /// No other write comes between, but parts that are gone stay gone if a later one fails.
+  func removing<T>(
+    _ clips: (GRDB.Database) throws -> [String] = { _ in [] }, _ write: (GRDB.Database) throws -> T
+  ) throws -> T {
     do { return try db.write(write) } catch where StorageFailure(error) == .diskFull {}
     let given = reserve.giveUp()
+    var inParts = false
     defer {
+      // `write` never saw the files of clips that went before it.
+      if inParts { _ = try? sweepOrphans() }
       // The log is emptied first: it can take as much room as the reserve.
       checkpointAfterRemoval()
       reserve.refill(given)
     }
     checkpointAfterRemoval()
-    return try db.write(write)
+    return try db.writeWithoutTransaction { db in
+      var left = try clips(db)
+      while left.count > Self.fullDiskBatchSize {
+        let part = Array(left.suffix(Self.fullDiskBatchSize))
+        let marks = Array(repeating: "?", count: part.count).joined(separator: ", ")
+        try db.inTransaction {
+          try db.execute(sql: "DELETE FROM item WHERE id IN (\(marks))", arguments: StatementArguments(part))
+          try SearchIndex.setRebuildPending(db, true)
+          return .commit
+        }
+        inParts = true
+        left.removeLast(part.count)
+        _ = try? db.checkpoint(.truncate)
+      }
+      var result: T?
+      try db.inTransaction {
+        result = try write(db)
+        return .commit
+      }
+      return result!
+    }
   }
 }
