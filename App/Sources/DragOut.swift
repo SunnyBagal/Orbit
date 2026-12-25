@@ -161,7 +161,13 @@ extension ClipDrag {
     return out.map { $0.writer(item(for: [$0.id.rawValue])) }
   }
 
-  /// The drag is over. After a drop, an app may still be reading; after anything else nobody is.
+  /// Dropped inside Orbit, which goes by the clip's ID: from here on no app gets it.
+  static func landed() {
+    out?.close()
+    out = nil
+  }
+
+  /// The drag is over. After a drop in another app, an app may still be reading; after anything else nobody is.
   static func end(_ operation: NSDragOperation) {
     if let out {
       if operation.isEmpty {
