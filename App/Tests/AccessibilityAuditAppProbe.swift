@@ -3315,13 +3315,42 @@ enum AccessibilityAuditAppProbe {
       settings.values.expireAfterDays = nil
       var switchOK = false, switchDetail = "setup: no switch to focus"
       if let (window, toggle) = await open(.history, focus: expiry) {
+        /// The sheet that asks for the days, once it has counted; nil if a part has no name or role.
+        func sheet() async -> (cancel: NSView, turnOn: NSView)? {
+          for _ in 0..<40 {
+            await settle(window, passes: 1)
+            let parts = (window.attachedSheet?.contentView.map(allViews) ?? []).filter { !$0.isHiddenOrHasHiddenAncestor }
+            func part(_ role: NSAccessibility.Role, _ fits: (NSView) -> Bool) -> NSView? { parts.first { $0.accessibilityRole() == role && fits($0) } }
+            guard let field = part(.textField, { $0.accessibilityLabel() == "Keep items for (days)" }), field.accessibilityValue() as? String == "30",
+                  part(.staticText, { ($0.accessibilityValue() as? String)?.contains("older than that") == true }) != nil,
+                  let cancel = part(.button, { $0.accessibilityLabel() == "Cancel" }),
+                  let turnOn = part(.button, { $0.accessibilityLabel() == "Turn On" && $0.isAccessibilityEnabled() }) else {
+              try? await Task.sleep(for: .milliseconds(25))
+              continue
+            }
+            return (cancel, turnOn)
+          }
+          return nil
+        }
         (toggle as? NSSwitch)?.performClick(nil) // what Space does on a focused switch
+        let first = await sheet()
+        let waits = settings.values.expireAfterDays == nil
+        _ = first?.cancel.accessibilityPerformPress()
         await settle(window, passes: 2)
+        let cancelled = window.attachedSheet == nil && settings.values.expireAfterDays == nil
+        let again = control(expiry, in: window) as? NSSwitch
+        let shownOff = again?.state == .off
+        if let again { window.makeFirstResponder(again) }
+        again?.performClick(nil)
+        let second = await sheet()
+        _ = second?.turnOn.accessibilityPerformPress()
+        await settle(window, passes: 2)
+        let asked = first != nil && waits && cancelled && shownOff && second != nil && window.attachedSheet == nil
         let on = settings.values.expireAfterDays != nil, loose = window.firstResponder === window
         (focusedView(window) as? NSSwitch)?.performClick(nil)
         await settle(window, passes: 2)
-        switchOK = on && loose && settings.values.expireAfterDays != nil
-        switchDetail = "turnedOn=\(on) focus=\(responderKind(window.firstResponder)) stillOnAfterNextSpace=\(settings.values.expireAfterDays != nil)"
+        switchOK = asked && on && loose && settings.values.expireAfterDays != nil
+        switchDetail = "sheet=\(first != nil) waits=\(waits) cancelLeavesOff=\(cancelled && shownOff) sheetAgain=\(second != nil) turnedOn=\(on) focus=\(responderKind(window.firstResponder)) stillOnAfterNextSpace=\(settings.values.expireAfterDays != nil)"
       }
       record("SettingsFocus", "A switch used by keyboard isn't flipped back by the next Space (\(place))", switchOK, switchDetail)
 
