@@ -7417,7 +7417,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     let over = model.overLimit
     if key != nil, over {
-      menu.addItem(disabledMenuItem("Copy, Save and Delete take up to \(ClipBundle.limit.formatted(.number)) clips"))
+      menu.addItem(disabledMenuItem("Copy, Save, Delete and Add to Queue take up to \(ClipBundle.limit.formatted(.number)) clips"))
       menu.addItem(.separator())
     }
     func command(_ title: String, limited: Bool = true, _ action: @escaping () -> Void) -> NSMenuItem {
