@@ -1226,7 +1226,7 @@ final class OrbitSettingsViewController: NSViewController {
       addCard(title: "Deleting History", subtitle: "Commands in Orbit’s menu bar menu", rows: [
         makeTextRow("Delete Last Hour deletes clips last copied in the hour before you confirm. An older clip copied again in that hour is deleted entirely. Pinned clips stay.", width: innerW),
         makeTextRow("Clear History deletes every unpinned clip. Clear All also deletes pinned clips.", width: innerW),
-        makeTextRow("These commands change only Orbit’s history. The current clipboard, original files and exports stay.", width: innerW),
+        makeTextRow("Shelves and the queue lose these clips too. The current clipboard, original files and exports stay.", width: innerW),
       ])
 
       var privacyRows: [NSView] = [
