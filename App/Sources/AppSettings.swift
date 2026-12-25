@@ -236,6 +236,14 @@ final class AppSettings {
     updateStore()
   }
 
+  /// How many clips Expire would delete at once with this many days, or nil if they can't be counted.
+  func countExpired(after days: Int) async -> Int? {
+    guard let store else { return nil }
+    return await Task.detached(priority: .userInitiated) {
+      try? store.countUnpinned(olderThan: Double(days) * 86_400)
+    }.value
+  }
+
   func hoverEnabled(hasNotch: Bool) -> Bool {
     hasNotch ? hoverOnNotchedDisplay : hoverOnUnnotchedDisplay
   }
