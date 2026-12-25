@@ -32,6 +32,9 @@ final class HoverInteraction {
   private var movementMonitor: Any?
   private var localMovementMonitor: Any?
 
+  /// While a button is down, or macOS believes one is, movement arrives as a drag of that button.
+  static let movement: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .leftMouseDown]
+
   // Shrinking a panel can move the rail away from a stationary click. Ignore the
   // synthetic exit, then track real motion until the pointer reaches the new panel.
   func waitForPointerMovement() {
@@ -41,13 +44,13 @@ final class HoverInteraction {
     let origin = pointerLocation()
     guard !contains(origin, in: geometry) else { return }
     switchOrigin = origin
-    localMovementMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown]) { [weak self] event in
+    localMovementMonitor = NSEvent.addLocalMonitorForEvents(matching: Self.movement) { [weak self] event in
       MainActor.assumeIsolated {
         if let self { self.pointerCrossedBoundary(at: self.pointerLocation()) }
       }
       return event
     }
-    movementMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown]) { [weak self] _ in
+    movementMonitor = NSEvent.addGlobalMonitorForEvents(matching: Self.movement) { [weak self] _ in
       MainActor.assumeIsolated {
         guard let self else { return }
         self.pointerCrossedBoundary(at: self.pointerLocation())
