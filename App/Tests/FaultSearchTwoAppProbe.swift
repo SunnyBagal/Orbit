@@ -275,11 +275,12 @@ enum FaultSearchTwoAppProbe {
     check(settings.values.storeSettings.permitsCapture(from: "org.example.only"), "control: with one app listed, its copies are saved")
     guard let remove = window.contentView.map(views)?.compactMap({ $0 as? OrbitPillButton }).first(where: { $0.accessibilityName == "Remove org.example.only" })
     else { throw Failure(what: "no Remove") }
+    (window.contentViewController as? OrbitSettingsViewController)?.showRefusal = { _ in }
     remove.onPress?()
     await pause(100)
     let now = settings.values
-    check(now.ignoredApps.isEmpty, "control: Remove takes the last app off the list")
-    check(!now.ignoreAllAppsExceptListed, "the last listed app is removed: Orbit doesn't go on saving nothing at all", "allowlist \(now.ignoreAllAppsExceptListed), listed \(now.ignoredApps.count)")
+    check(now.ignoreAllAppsExceptListed && now.ignoredApps == ["org.example.only"] && now.storeSettings.permitsCapture(from: "org.example.only"),
+          "the last listed app stays, and its copies are still saved", "listed \(now.ignoredApps.count)")
     withExtendedLifetime(owner) {}
   }
 
