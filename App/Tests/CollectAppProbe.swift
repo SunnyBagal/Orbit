@@ -117,6 +117,17 @@ enum CollectAppProbe {
     check(!collector.isOn && notes.last == "Collect is off.", "a second press turns it off and says so")
     await copy("after")
     expect(five, "a copy after that stays out")
+    fresh()
+    write("while on") // not seen by a poll yet
+    collector.turnOff()
+    collector.turnOn()
+    await look()
+    expect(["while on"], "a copy made while it was on counts, also after a quick off and on")
+    collector.turnOff()
+    write("while off")
+    collector.turnOn()
+    await look()
+    expect(["while on"], "one made while it was off doesn't")
     check(OrbitWorkspace().collector.isOn == false, "a new start has it off")
   }
 
