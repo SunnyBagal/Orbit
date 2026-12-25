@@ -129,6 +129,29 @@ struct UndoLeftoverTests {
     #expect(try afterCrash(folder) == [wanted, copied])
   }
 
+  private enum Again: CaseIterable { case inPanel, inLibrary, afterItCameBack }
+
+  @Test("Privacy: a clip that is deleted again after its Undo failed stays gone when a copy is saved", arguments: Again.allCases)
+  private func deletedAgain(_ again: Again) throws {
+    let (store, folder) = try open("deleted-again"), told = Told()
+    let clip = try add(store, "clip", 1), token = try failUndo(store, [clip], told)
+    try accept(store)
+    var expected = Set<ItemID>()
+    if again == .afterItCameBack {
+      expected.insert(try add(store, "brings it back", 2))
+      #expect(try shown(store).contains(clip))
+    }
+    if again == .inPanel { try store.delete(clip, asked: store.stagedSoFar) } else { try store.stageDelete([clip], asked: true) }
+    #expect(told.calls == [[:]], "nobody waits for it any more")
+    expected.insert(try add(store, "copy", 3))
+    expected.insert(try add(store, "another copy", 4))
+    #expect(try shown(store) == expected)
+    #expect(try store.undoStagedDelete(token: token).isEmpty, "the old Undo has nothing left")
+    #expect(try shown(store) == expected)
+    #expect(try afterCrash(folder) == expected)
+    #expect(try rows(ClipStore(directory: folder)) == expected.count)
+  }
+
   @Test("The same content copied again counts as a copy of the clip that comes back")
   func sameAgain() throws {
     let (store, _) = try open("same-again"), told = Told()
