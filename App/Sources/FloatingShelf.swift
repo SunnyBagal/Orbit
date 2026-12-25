@@ -4,7 +4,7 @@ import ClipCore
 /// Small glass cards that keep a shelf nearby. Several can float at once, each where it was left.
 /// A card follows its shelf, takes drops, and closes when the shelf goes.
 @MainActor
-final class FloatingShelf: NSObject {
+final class FloatingShelf: NSObject, NSDraggingSource {
   private var cards: [UUID: NSPanel] = [:]
   private var store: ClipStore?
   private let thumbs = ClipThumbs()
@@ -12,6 +12,12 @@ final class FloatingShelf: NSObject {
   var drop: ((Shelf, LivePasteboardSnapshot) -> Bool)?
   /// Opens the Library on this shelf's own clips. Unset, Open shows the Collections page.
   var open: ((UUID) -> Void)?
+  /// A dragged clip couldn't be handed over.
+  var tell: ((PasteNotice) -> Void)?
+  /// Replaced by checks, which must not start a drag.
+  var startDrag: (NSView, NSDraggingItem, NSEvent, any NSDraggingSource) -> Void = {
+    $0.beginDraggingSession(with: [$1], event: $2, source: $3)
+  }
   static let size = NSSize(width: 246, height: 215)
   var probeCards: [UUID: NSPanel] { cards }
 
@@ -80,8 +86,29 @@ final class FloatingShelf: NSObject {
     surface.show(shelf, thumbs: thumbs, store: store, copy: { [weak self] in self?.copy?($0) }, close: { [weak self] in self?.close(shelf.id) },
                  open: { [weak self] in
                    if let open = self?.open { open(shelf.id) } else { OrbitWorkspace.shared.open?(.shelves) }
+                 }, drag: { [weak self, weak surface] in
+                   if let surface { self?.drag($0, picture: $1, in: $2, of: surface, $3) }
                  })
   }
+
+  // MARK: Dragging a clip away
+
+  /// The card is what the drag starts from: a refresh meanwhile replaces everything on it.
+  private func drag(_ id: ItemID, picture: CGImage?, in frame: NSRect, of card: NSView, _ event: NSEvent) {
+    guard let store, let writer = ClipDrag.item(for: id, in: store, tell: { [weak self] in self?.tell?($0) }) else { return }
+    let item = NSDraggingItem(pasteboardWriter: writer)
+    if let picture {
+      let scale = min(frame.width / CGFloat(picture.width), frame.height / CGFloat(picture.height))
+      let size = NSSize(width: CGFloat(picture.width) * scale, height: CGFloat(picture.height) * scale)
+      item.setDraggingFrame(NSRect(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2, width: size.width, height: size.height),
+                            contents: NSImage(cgImage: picture, size: size))
+    } else {
+      item.draggingFrame = frame
+    }
+    startDrag(card, item, event, self)
+  }
+  func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+  func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) { ClipDrag.end(operation) }
 }
 
 private final class FloatingCard: NSView {
@@ -135,7 +162,7 @@ private final class FloatingCard: NSView {
   }
 
   func show(_ shelf: Shelf, thumbs: ClipThumbs, store: ClipStore, copy: @escaping (ItemID) -> Void, close: @escaping () -> Void,
-            open openInLibrary: @escaping () -> Void) {
+            open openInLibrary: @escaping () -> Void, drag: @escaping (ItemID, CGImage?, NSRect, NSEvent) -> Void) {
     tint = (shelf.tint ?? .blue).dot
     paint()
     setAccessibilityLabel("Floating shelf " + shelf.name)
@@ -187,6 +214,11 @@ private final class FloatingCard: NSView {
               ring.stroke()
             }
           }) { copy(print.id) }
+          hit.dragsAnyWay = true
+          hit.drag = { [weak self, weak hit, weak picture] event in
+            guard let self, let hit else { return }
+            drag(print.id, picture?.contents.map { $0 as! CGImage }, convert(hit.bounds, from: hit), event)
+          }
           hit.toolTip = "Copy"
           hit.setAccessibilityValue(print.title)
           hit.frame = tile.frame
