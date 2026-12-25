@@ -78,6 +78,21 @@ struct UnfinishedRemovalTests {
     #expect(try rows(next) == 0 && notes(next).isEmpty)
   }
 
+  @Test("Only deletes are refused: the clip is hidden, and other copies are still saved")
+  func onlyDeletes() throws {
+    let store = try freshStore(), clock = Clock(), id = try secret(store, clock)
+    try store.db.write { try $0.execute(sql: "CREATE TRIGGER refuse BEFORE DELETE ON item BEGIN SELECT RAISE(ABORT, 'refused'); END") }
+    store.removeSecret(id)
+    #expect(try rows(store) == 1 && store.allItems(.text).isEmpty && store.hasUnfinishedRemovals)
+    #expect(try notes(store).isEmpty, "the store could take the note itself")
+    let next = try #require(try store.copyText("synthetic next", clock: clock).itemID)
+    #expect(try store.allItems(.text).map(\.id) == [next])
+    try store.db.write { try $0.execute(sql: "DROP TRIGGER refuse") }
+    store.finishRemovals()
+    #expect(try rows(store) == 1 && !store.hasUnfinishedRemovals)
+    #expect(try store.allItems(.text).map(\.id) == [next])
+  }
+
   @Test("The same text copied again without a mark is a clip of its own and stays")
   func sameText() throws {
     let store = try freshStore(), clock = Clock(), id = try secret(store, clock)

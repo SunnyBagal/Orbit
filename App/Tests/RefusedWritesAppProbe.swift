@@ -26,6 +26,7 @@ enum RefusedWritesAppProbe {
     }
     func lock() throws { guard sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK else { throw Failure(what: "lock") } }
     func release() { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) }
+    func run(_ sql: String) throws { guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw Failure(what: "sql") } }
     /// What is really in the file, also what the store hides.
     func rows() -> Int {
       var statement: OpaquePointer?
@@ -141,8 +142,8 @@ enum RefusedWritesAppProbe {
     check(notes.count == 1 && notes.allSatisfy { $0.lastPathComponent.hasSuffix(id.rawValue) && (try? Data(contentsOf: $0))?.isEmpty == true },
           "refused: a note beside the store holds the clip's ID and nothing else", "\(notes.count) notes")
     rig.other.release()
-    await rig.polls(2.8)
-    check(rig.other.rows() == 0, "the store works again: gone at the next poll", "\(rig.other.rows()) rows")
+    await rig.polls()
+    check(rig.other.rows() == 0, "the store works again: gone soon after", "\(rig.other.rows()) rows")
     check(rig.notes.isEmpty, "…and so is the note", "\(rig.notes.count) notes")
     rig.copy("next"); await rig.look()
     check(rig.titles == ["next"], "…and the next copy is saved", "\(rig.titles)")
@@ -164,10 +165,49 @@ enum RefusedWritesAppProbe {
     let token = try rig.store.stageDelete([kept])
     _ = try await lateSecret(rig)
     rig.other.release()
-    await rig.polls(2.8)
+    await rig.polls()
     check(rig.other.rows() == 1, "refused beside a delete with Undo: only the secret goes", "\(rig.other.rows()) rows")
     check((try? rig.store.undoStagedDelete(token: token)) == [kept] && rig.titles == ["kept"], "…and Undo still works")
     rig.end()
+  }
+
+  /// Tries that fail don't pile up in front of new copies.
+  static func manyLooks() async throws {
+    var rig = try await Rig()
+    _ = try await lateSecret(rig)
+    for _ in 1...20 { rig.capture.captureNow() }
+    await rig.polls(8) // the pause between two tries is long by now
+    rig.other.release()
+    rig.copy("next"); await rig.look()
+    check(rig.titles == ["next"], "20 looks while the store is locked: a copy after it is saved", "\(rig.titles)")
+    check(rig.other.rows() == 1, "…and once that write worked, the secret goes at once", "\(rig.other.rows()) rows")
+    rig.end()
+
+    // Every refused delete takes a while here, so that waiting behind 20 of them shows.
+    rig = try await Rig()
+    try rig.other.run("""
+      CREATE VIEW slow AS WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000000) SELECT COUNT(*) AS c FROM n;
+      CREATE TRIGGER refuse BEFORE DELETE ON item BEGIN SELECT RAISE(ABORT, 'refused') FROM slow WHERE c > 0; END;
+      """)
+    _ = try await lateSecret(rig, locked: false)
+    check(rig.other.rows() == 1 && rig.titles.isEmpty, "control: a slow store refuses the delete")
+    await pause(1_500); await rig.capture.drain()
+    for _ in 1...20 { rig.capture.captureNow() }
+    let start = ContinuousClock.now
+    rig.copy("next"); rig.capture.captureNow()
+    while !rig.titles.contains("next"), ContinuousClock.now - start < .seconds(10) { await pause(5) }
+    let took = ContinuousClock.now - start, one = try oneTry(rig)
+    check(rig.titles == ["next"] && took < one * 4, "20 looks, then a copy: it doesn't wait behind 20 tries", "\(took), one try \(one)")
+    try rig.other.run("DROP TRIGGER refuse")
+    rig.copy("later"); await rig.look()
+    check(rig.other.rows() == 2, "…and the secret goes once deletes work", "\(rig.other.rows()) rows")
+    rig.end()
+  }
+  /// How long one refused delete takes on this Mac now.
+  static func oneTry(_ rig: Rig) throws -> Duration {
+    let start = ContinuousClock.now
+    guard (try? rig.other.run("DELETE FROM item")) == nil else { throw Failure(what: "the delete worked") }
+    return ContinuousClock.now - start
   }
 
   // MARK: A copy that couldn't be saved
@@ -308,7 +348,7 @@ enum RefusedWritesAppProbe {
     NSApp.setActivationPolicy(.prohibited)
     do {
       try swapFrontmost()
-      print("== secret"); try await secret()
+      print("== secret"); try await secret(); try await manyLooks()
       print("== again"); try await again()
       print("== unwanted"); try await unwanted()
       print("== own write"); try await ownWrite()
