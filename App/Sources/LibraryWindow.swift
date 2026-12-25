@@ -5554,18 +5554,20 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   /// Opens a shelf from the grid, on one of its items when that item's row was chosen.
   func openShelf(_ id: UUID, focusing item: ItemID?) {
+    let typing = searchField.currentEditor() != nil // whoever types in the search stays there
     model.focusWanted = item
     model.openShelf(id)
     showShelfGrid(false)
     syncSidebar()
-    view.window?.makeFirstResponder(feedTable) // the page that had the keyboard is hidden
+    if !typing { view.window?.makeFirstResponder(feedTable) } // the page that had the keyboard is hidden
   }
 
   /// Back returns to the grid as it was: same collection, search, filter and scroll position.
   private func leaveShelf() {
+    let typing = searchField.currentEditor() != nil
     showShelfGrid(true)
     syncSidebar()
-    if let id = OrbitWorkspace.shared.data.current?.id { collections.focusShelf(id) }
+    if !typing, let id = OrbitWorkspace.shared.data.current?.id { collections.focusShelf(id) }
   }
 
   private func clearFilters() {

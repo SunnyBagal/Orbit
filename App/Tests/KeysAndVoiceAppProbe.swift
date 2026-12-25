@@ -100,6 +100,7 @@ enum KeysAndVoiceAppProbe {
     hub.update { $0.queue = [] }
     await part("pins") { try await pins(library, store, ids) }
     await part("shelves") { try await shelves(library, ids) }
+    await part("shelf while typing") { try await shelfWhileTyping(library) }
     sidebar(library)
     await part("Quick Look") { try await quickLook(store, ids) }
     calendar()
@@ -280,6 +281,29 @@ enum KeysAndVoiceAppProbe {
       await pause(300)
       check(name(window?.firstResponder).hasPrefix("Open \(shelf.name),"), "15 Back puts it on the folder of \(shelf.name)", name(window?.firstResponder))
     }
+  }
+
+  /// A folder clicked, or a floating shelf's Open, while the person types in the search.
+  static func shelfWhileTyping(_ library: LibraryWindow) async throws {
+    let content = await open(library, .shelves), window = library.activeWindow
+    guard let field = all(content).compactMap({ $0 as? NSTextField }).first(where: { $0.isEditable && !$0.isHiddenOrHasHiddenAncestor }),
+          let shelf = hub.data.shelves.first(where: { $0.name == "Full" }), let card = button("Open Full,", in: content) else { throw Failure(what: "no search or folder") }
+    window?.makeFirstResponder(field)
+    check(field.currentEditor() != nil, "control: the search has the keyboard")
+    func types(_ text: String) -> Bool {
+      (window?.firstResponder as? NSTextView)?.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+      return field.currentEditor() != nil && field.stringValue.hasSuffix(text)
+    }
+    card.performClick(nil)
+    await pause(300)
+    check(types("sy"), "15 a shelf opened while typing leaves the typing in the search", name(window?.firstResponder))
+    button("Back to shelves", in: content)?.performClick(nil)
+    await pause(300)
+    check(types("nt"), "15 and so does Back", name(window?.firstResponder))
+    library.openShelf(shelf.id)
+    await pause(300)
+    check(types("he"), "15 and a floating shelf's Open", name(window?.firstResponder))
+    window?.makeFirstResponder(nil)
   }
 
   static func sidebar(_ library: LibraryWindow) {
