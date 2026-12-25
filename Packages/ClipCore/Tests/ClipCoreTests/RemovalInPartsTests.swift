@@ -5,17 +5,22 @@ import GRDB
 import Testing
 
 /// What a removal does that a full disk refused at first: it runs again, and many clips go in parts.
-/// Single commits are refused here as SQLite refuses them; `FullDiskTests` fills a real disk.
+/// Single commits are refused here as SQLite refuses them, on a small disk image with hardly any room
+/// left; `FullDiskTests` fills one completely.
 @Suite("Removals that run again on a full disk")
 struct RemovalInPartsTests {
   /// Refuses the commits it is asked to, and looks at the store at each one that it lets through.
   final class Disk: TransactionObserver, @unchecked Sendable {
     private let lock = NSLock()
+    private let image: FullDiskTests.SmallDisk?
+    /// Without an image nothing but the commits is refused.
+    init(_ image: FullDiskTests.SmallDisk? = nil) { self.image = image }
     private var number = 0, isFull: (Int) -> Bool = { _ in false }, onCommit: (Int, GRDB.Database) -> Void = { _, _ in }
     func fill(_ isFull: @escaping (Int) -> Bool, onCommit: @escaping (Int, GRDB.Database) -> Void = { _, _ in }) {
+      #expect(throws: Never.self) { try image?.leave(11) }
       lock.withLock { (number, self.isFull, self.onCommit) = (0, isFull, onCommit) }
     }
-    func free() { fill { _ in false } }
+    func free() { lock.withLock { (number, isFull, onCommit) = (0, { _ in false }, { _, _ in }) } }
     func observes(eventsOfKind eventKind: DatabaseEventKind) -> Bool { true }
     func databaseDidChange(with event: DatabaseEvent) { changed = true }
     private var changed = false
@@ -38,9 +43,11 @@ struct RemovalInPartsTests {
     var count: Int { lock.withLock { number } }
   }
 
-  private let store: ClipStore, disk = Disk(), clock = Clock()
+  private let store: ClipStore, disk: Disk, clock = Clock()
   init() throws {
-    store = try ClipStore(directory: try makeTemporaryStoreDirectory("in-parts"))
+    let image = try FullDiskTests.SmallDisk()
+    disk = Disk(image)
+    store = try ClipStore(directory: image.url.appendingPathComponent("Orbit", isDirectory: true))
     store.db.add(transactionObserver: disk, extent: .databaseLifetime)
   }
 
@@ -151,6 +158,23 @@ struct RemovalInPartsTests {
     store.finishRemovals()
     #expect(!store.hasUnfinishedRemovals)
     #expect(try stored().isEmpty)
+  }
+
+  /// Also on a Mac with less than 5 GB free, where the reserve's file is there.
+  @Test("a write that is refused while the disk has room isn't tried again", arguments: [false, true])
+  func notFull(_ isTight: Bool) throws {
+    let image = isTight ? try FullDiskTests.SmallDisk() : nil
+    let folder = try image?.url.appendingPathComponent("Orbit", isDirectory: true) ?? makeTemporaryStoreDirectory("not-full")
+    let store = try ClipStore(directory: folder), disk = Disk()
+    let ids = try (0..<3).map { try #require(try store.copyText("synthetic \($0)", clock: clock).itemID) }
+    store.db.add(transactionObserver: disk, extent: .databaseLifetime)
+    disk.fill { $0 == 1 }
+    #expect(throws: DatabaseError.self) { try store.delete(ids[0]) }
+    try store.update(settings: { $0.historyLimit = 1 })
+    disk.fill { $0 == 1 }
+    #expect(throws: DatabaseError.self) { try store.enforceLimits(now: clock.now) }
+    #expect(try store.allItems(.text).count == 3)
+    withExtendedLifetime(image) {}
   }
 
   @Test("a lower limit that is refused at first removes the oldest clips in small batches")
