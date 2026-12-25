@@ -1,6 +1,6 @@
-# Uninstall Orbit
+# Uninstall Soltro
 
-Dragging the app to the Trash isn't enough: your history and settings stay behind. Do the steps in this order. Steps 1 to 3 need Orbit to still be there.
+Dragging the app to the Trash isn't enough: your history and settings stay behind. Do the steps in this order. Steps 1 to 3 need Soltro to still be there.
 
 **Save first what you want to keep.** Step 5 deletes your history, pinned clips included, and nothing brings it back.
 
@@ -8,11 +8,11 @@ Dragging the app to the Trash isn't enough: your history and settings stay behin
 
 Skip this if you never connected one.
 
-1. Open Orbit's **Settings → General → Agents**.
-2. Press **Disconnect…** beside each Claude Code folder, look at the change, and confirm. **Do this before you delete the app.** Your Claude Code status line runs inside Orbit's helper and would be gone without it.
-3. Turn off **Show T3 Code threads** and wait until it says that no key is left in the keychain. If it says that T3 Code still lists Orbit, remove it in T3 Code under Settings, Sharing & access.
+1. Open Soltro's **Settings → General → Agents**.
+2. Press **Disconnect…** beside each Claude Code folder, look at the change, and confirm. **Do this before you delete the app.** Your Claude Code status line runs inside Soltro's helper and would be gone without it.
+3. Turn off **Show T3 Code threads** and wait until it says that no key is left in the keychain. If it says that T3 Code still lists Soltro, remove it in T3 Code under Settings, Sharing & access.
 
-Codex needs nothing: Orbit changes no Codex setting.
+Codex needs nothing: Soltro changes no Codex setting.
 
 ## 2. Turn off the login item
 
@@ -20,11 +20,11 @@ In **Settings → General → Startup**, turn off **Launch at login**.
 
 ## 3. Quit
 
-Choose **Quit Orbit** in its menu-bar menu.
+Choose **Quit Soltro** in its menu-bar menu.
 
 ## 4. Delete the app
 
-Move Orbit from the Applications folder to the Trash.
+Move Soltro from the Applications folder to the Trash.
 
 ## 5. Delete what it kept
 
@@ -37,11 +37,11 @@ In Finder choose **Go → Go to Folder…**, paste each path, and move the folde
 
 Only these exact names. Then empty the Trash.
 
-Files you saved from Orbit are yours, so decide yourself. Texts are in `~/Documents/Orbit Secure Texts` unless you chose another folder. Images are in your screenshot folder or on the Desktop.
+Files you saved from Soltro are yours, so decide yourself. Texts are in `~/Documents/Orbit Secure Texts` unless you chose another folder. Images are in your screenshot folder or on the Desktop.
 
 ## 6. Delete settings and permissions
 
-Paste these lines into Terminal. They touch Orbit only:
+Paste these lines into Terminal. They touch Soltro only:
 
 ```sh
 defaults delete com.sunnybagal.orbit
@@ -49,7 +49,7 @@ tccutil reset Accessibility com.sunnybagal.orbit
 tccutil reset Calendar com.sunnybagal.orbit
 ```
 
-The first deletes Orbit's settings, shelves and shortcut. The others take back its permissions. If a line says that it found nothing, there was nothing to remove. If Orbit is still in the list under **System Settings → Privacy & Security → Accessibility**, select it and press **−**.
+The first deletes Soltro's settings, shelves and shortcut. The others take back its permissions. If a line says that it found nothing, there was nothing to remove. If Soltro is still in the list under **System Settings → Privacy & Security → Accessibility**, select it and press **−**.
 
 ## 7. What can be left
 
@@ -62,7 +62,7 @@ The first deletes Orbit's settings, shelves and shortcut. The others take back i
 
 ## If the app is already gone
 
-If Claude Code shows errors from `agents-helper` or your status line is missing, the simplest way is to install Orbit again, do step 1, and go on from there.
+If Claude Code shows errors from `agents-helper` or your status line is missing, the simplest way is to install Soltro again, do step 1, and go on from there.
 
 By hand: quit Claude Code, open `settings.json` in the folder you connected (usually `~/.claude`), and keep a copy of it. Then change only this:
 
