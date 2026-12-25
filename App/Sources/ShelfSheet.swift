@@ -215,6 +215,7 @@ final class ShelfSheet: NSObject, NSTextFieldDelegate {
       delete.title = "Delete shelf?"
       delete.frame.size.width = delete.naturalWidth
       Study.set(warning, "Its clips stay in your clipboard history.", 12, 400, .study(0xBBBCC3))
+      Spoken.say(delete.title + " " + warning.stringValue, from: panel)
       return
     }
     stop(.delete)
