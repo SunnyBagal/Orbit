@@ -176,6 +176,28 @@ enum AgentWeekChartsAppProbe {
     }
   }
 
+  /// The gold arc along the wheel's rim stands for three hours in a row that are known, as the sentence does.
+  static func arc() {
+    var calendar = Calendar.current
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 23, minute: 59))!, late = calendar.dateInterval(of: .hour, for: now)!.start
+    func gold(_ hours: [AgentUsageHour], at hour: Double) -> Double {
+      guard let week = AgentWeek(hours, now: now, calendar: calendar) else { return -1 }
+      let card = AgentWeekCard(week, .wheel, title: "", spoken: "")
+      card.frame = NSRect(x: 0, y: 0, width: 700, height: 278)
+      let window = host(card)
+      defer { window.contentView = nil }
+      guard let rep = card.bitmapImageRepForCachingDisplay(in: card.bounds) else { return -1 }
+      card.cacheDisplay(in: card.bounds, to: rep)
+      let turn = .pi / 12 + hour * (2 * .pi - .pi / 6) / 24, r = Double(card.plot.width) / 2 + 3.5, scale = Double(rep.pixelsWide) / 700
+      let color = rep.colorAt(x: Int((Double(card.plot.midX) + sin(turn) * r) * scale), y: Int((Double(card.plot.midY) - cos(turn) * r) * scale))?.usingColorSpace(.sRGB)
+      return Double(color?.redComponent ?? -1)
+    }
+    let three = (0..<4).map { AgentUsageHour(hour: late.addingTimeInterval(Double(-$0) * 3600), tokens: 9_000) }
+    check(gold(three, at: 21.4) > 0.5, "three known hours have their arc", gold(three, at: 21.4))
+    check((0..<0.3).contains(gold([three[0]], at: 21.4)), "one hour alone has none", gold([three[0]], at: 21.4))
+  }
+
   static func dust(_ week: AgentWeek) {
     for (shape, name) in [(AgentWeekShape.grid, "grid"), (.ridge, "ridge"), (.wheel, "wheel")] {
       let card = AgentWeekCard(week, shape, title: "", spoken: "")
@@ -366,6 +388,7 @@ enum AgentWeekChartsAppProbe {
     try requireOrbitGuard()
     _ = NSApplication.shared
     counts()
+    arc()
     try old()
     try reach(AgentWeek(sample(Date()), now: Date())!)
     let (hub, live) = world()
