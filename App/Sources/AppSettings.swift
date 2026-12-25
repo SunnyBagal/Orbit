@@ -268,6 +268,12 @@ final class AppSettings {
     regexStatuses = statuses
   }
 
+  /// Said beside the disk budget when pinned clips leave no more than a small share of it.
+  var pinnedNotice: String? {
+    guard let store, (try? store.pinsFillBudget()) == true else { return nil }
+    return "Pinned clips fill the disk budget. They always stay, and other clips get a tenth of the budget beside them. To keep more, raise the budget or unpin clips."
+  }
+
   func setLaunchAtLogin(_ enabled: Bool) {
     do {
       switch loginStatus() {
