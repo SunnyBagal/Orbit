@@ -134,12 +134,33 @@ enum HoldAndExpireAppProbe {
     closed.end()
   }
 
+  /// Turning Expire on while on hold deletes nothing yet, so its sheet promises nothing for now.
+  static func expireOnHold() async throws {
+    let rig = try Rig(keep: 1_000)
+    let (begin, finish) = (ExpirySheet.begin, ExpirySheet.finish)
+    var panel: NSPanel?, ended: (() -> Void)?
+    ExpirySheet.begin = { (panel, ended) = ($1, $2) }
+    ExpirySheet.finish = { _, _ in ended?(); ended = nil }
+    defer { (ExpirySheet.begin, ExpirySheet.finish) = (begin, finish); rig.end() }
+    rig.parts.compactMap { $0 as? NSSwitch }.first { $0.accessibilityLabel() == ExpirySheet.title }?.performClick(nil)
+    func turnOn() -> OrbitPillButton? { panel?.contentView.map(views)?.compactMap { $0 as? OrbitPillButton }.first { $0.accessibilityLabel() == "Turn On" } }
+    await until { turnOn()?.isEnabled == true }
+    guard let content = panel?.contentView, let button = turnOn() else { return check(false, "the switch asks for the days") }
+    let words = views(content).compactMap { ($0 as? NSTextField)?.stringValue }
+    check(words.contains { $0.contains("until you choose Use These Limits") } && !words.contains { $0.contains("when you turn this on") },
+          "Expire's sheet says that it starts with Use These Limits")
+    button.onPress?()
+    await until { rig.settings.values.expireAfterDays != nil }
+    let left = try rig.left()
+    check(rig.settings.values.expireAfterDays == 30 && rig.held && left == 120, "turned on: still on hold, nothing goes", "\(left) left")
+  }
+
   static func main() async {
     setvbuf(stdout, nil, _IOLBF, 0)
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
-    for (name, run) in [("The question", theQuestion), ("Other answers", otherAnswers)] as [(String, @MainActor () async throws -> Void)] {
+    for (name, run) in [("The question", theQuestion), ("Other answers", otherAnswers), ("Expire on hold", expireOnHold)] as [(String, @MainActor () async throws -> Void)] {
       do { try await run() } catch { check(false, "\(name) stopped", "\(error)") }
     }
     print(failed == 0 ? "Hold and expire: every check passed." : "Hold and expire: \(failed) checks failed.")
