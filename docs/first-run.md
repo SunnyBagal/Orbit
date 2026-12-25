@@ -5,7 +5,7 @@ What a new user sees, in order, read from the code. Line numbers are those of `1
 ## What happens
 
 1. **macOS asks** whether to open an app from the internet. That's Gatekeeper, for a notarized download.
-2. **The icon appears in the menu bar**: a planet with a ring, in the menu bar's own colour (`StatusIndicator.swift`). Orbit opens no main window. Its icon is also in the Dock from the start, without a window and without taking the focus (`AppPresence.swift`; `LSUIElement` in `App/Info.plist` only keeps the launch itself quiet). A click on it opens the Library, and closing the Library leaves it there. Settings, General, *Keep in Dock* turns that off: then the icon is there only while the Library is open. The app's icon is the planet in Dusk. Settings, Appearance offers ten colours, and a switch to show the colour in the menu bar too (`LogoChoice.swift`).
+2. **The icon appears in the menu bar**: a planet with a ring, in the menu bar's own colour (`StatusIndicator.swift`). Soltro opens no main window. Its icon is also in the Dock from the start, without a window and without taking the focus (`AppPresence.swift`; `LSUIElement` in `App/Info.plist` only keeps the launch itself quiet). A click on it opens the Library, and closing the Library leaves it there. Settings, General, *Keep in Dock* turns that off: then the icon is there only while the Library is open. The app's icon is the planet in Dusk. Settings, Appearance offers ten colours, and a switch to show the colour in the menu bar too (`LogoChoice.swift`).
 3. **The history opens**, empty (`OrbitApp.swift:430`). If it can't, the menu says why and offers Try Again.
 4. **Soltro starts to look for coding agents** (`OrbitApp.swift:546`; the switch is on by default, `OrbitWorkspace.swift:299`). If Herdr runs, Soltro connects to it.
 5. **Hovering the notch works**, on a display that has one. On others it's off (`HoverInteraction.swift:7`). The first hover opens Workspace, not the clipboard (`OrbitWorkspace.swift:32`).
@@ -19,7 +19,7 @@ What a new user sees, in order, read from the code. Line numbers are those of `1
 
    Every new user sees it. New means: no history, no saved settings and no capture before this launch (`AppSettings.noteIfNew`), decided before the history opens. If that first launch fails, the person still counts as new. Someone who already used Soltro with the permission never sees it. Someone without the permission who has never seen it does, history or not.
 9. **The first paste.** Without Accessibility the clip is copied and a hint says "Copied. Press ⌘V to paste", with a button to the settings. It stays 5 seconds the first three times, then about 1.5 (`AccessibilityHintPanel.swift`).
-10. **After a restart Orbit is gone**, because Launch at login is off (`AppSettings.swift:21`), and its Dock icon with it.
+10. **After a restart Soltro is gone**, because Launch at login is off (`AppSettings.swift:21`), and its Dock icon with it.
 
 Later, and only on request: Calendar access, connecting Claude Code or Codex, signing in to T3 Code. Saving a file can make macOS ask about the Documents or Desktop folder (expected, not tried).
 

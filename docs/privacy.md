@@ -12,7 +12,7 @@ This page describes the app as it is in this repository. If the app changes, the
 
 A normal paste gives the app everything that came with the copy, such as that address, and tells it which app the copy came from. *Paste as plain text* leaves the extra formats out if the clip has text, but not the name of the app. A picture without text goes out with everything that came with it.
 
-When you drag a clip out of Orbit, it is read only when an app asks for it, which some apps do while you are still over their window. The app gets the same extra formats as from a paste, but not the name of the app. For a file clip, Orbit itself looks when the drag starts whether the file is still there. After a drop in another app, that clip can still be asked for during 30 seconds; after a cancelled drag or a drop inside Orbit it can't. While a new copy is still being checked against your privacy rules, no clip is handed over, and a note asks you to try again. Orbit makes no temporary file.
+When you drag a clip out of Soltro, it is read only when an app asks for it, which some apps do while you are still over their window. The app gets the same extra formats as from a paste, but not the name of the app. For a file clip, Soltro itself looks when the drag starts whether the file is still there. After a drop in another app, that clip can still be asked for during 30 seconds; after a cancelled drag or a drop inside Soltro it can't. While a new copy is still being checked against your privacy rules, no clip is handed over, and a note asks you to try again. Soltro makes no temporary file.
 
 **Your setup.** Settings, with the apps, types and text rules you ignore. Shelf names, the paste queue and the timers you start, with the name of the app you timed. For a connected coding agent, the path of its folder, and the port and the secret word for its token counts.
 
@@ -29,22 +29,22 @@ When you drag a clip out of Orbit, it is read only when an app asks for it, whic
 | Images you save | Your screenshot folder, else the Desktop, or a folder you choose |
 | The key for T3 Code, if you sign in | This Mac's login keychain, never synced |
 
-The history folder is open to your account only. Besides the clips it holds a small file, `.last-time`, with the last time Orbit knew, about once an hour, and nothing else. Orbit uses it to notice a wrong clock, so that no clips expire because of one. It stays when you clear the history. Once less than 5 GB of the disk is free, there is also an empty file of up to 16 MB, `orbit.sqlite-reserve`: Orbit gives its room up when the disk is full, so that you can still delete clips. Orbit puts a file there that asks Spotlight to leave it out; we haven't checked that macOS always does. Time Machine skips it unless you change that in Settings. The `Orbit Secure Texts` folder is set up the same way, but there you can't change it: **Time Machine doesn't back up what you save there.**
+The history folder is open to your account only. Besides the clips it holds a small file, `.last-time`, with the last time Soltro knew, about once an hour, and nothing else. Soltro uses it to notice a wrong clock, so that no clips expire because of one. It stays when you clear the history. Once less than 5 GB of the disk is free, there is also an empty file of up to 16 MB, `orbit.sqlite-reserve`: Soltro gives its room up when the disk is full, so that you can still delete clips. Soltro puts a file there that asks Spotlight to leave it out; we haven't checked that macOS always does. Time Machine skips it unless you change that in Settings. The `Orbit Secure Texts` folder is set up the same way, but there you can't change it: **Time Machine doesn't back up what you save there.**
 
 **Soltro doesn't encrypt the history.** Any program that runs as you can read it, and so can someone with your unlocked Mac. Turn on FileVault to protect it when the Mac is off.
 
 ## How long
 
-- Orbit keeps the newest 1,000 clips, pinned ones not counted, and about 1 GB in all, pinned ones included. Older ones go first. You can change both numbers in Settings, History.
+- Soltro keeps the newest 1,000 clips, pinned ones not counted, and about 1 GB in all, pinned ones included. Older ones go first. You can change both numbers in Settings, History.
 - If pinned clips fill that space, the others still get a tenth of it on top.
 - There is no time limit unless you set one. Until a limit is reached, a clip stays. After your Mac was off for more than a day, or its clock was wrong, old clips go with the first copy after another hour.
-- If Orbit can't read its saved settings, no limit deletes clips until you confirm the limits in Settings, History. The menu says so. Check the app list in Settings, Filters too: "only the listed apps" may be off again.
+- If Soltro can't read its saved settings, no limit deletes clips until you confirm the limits in Settings, History. The menu says so. Check the app list in Settings, Filters too: "only the listed apps" may be off again.
 - **Pinned clips stay until you delete them.** A shelf or the paste queue doesn't keep a clip: it goes with the limits and with *Clear History* unless it's pinned.
 - *Delete Last Hour* and *Clear History* keep pinned clips. *Clear All* deletes them too. Soltro can also clear everything each time you quit.
 - When you delete a clip of up to 4 KB, it is overwritten in the database file. Larger ones and all pictures are files of their own, and those are deleted the ordinary way. Either way a disk can still hold old traces for a while.
-- When Orbit removes old clips by itself, because of a limit, pieces of their text can stay in its search index until the index is rewritten. Deleting clips yourself starts that rewrite.
-- Files you saved from Orbit stay until you delete them.
-- While Orbit saves a file into a folder of yours, it notes the path of the unfinished file in its own data, and takes the note out when the save ends. If Orbit is stopped in between, its next start removes that one file. It doesn't look at what else is in the folder. If the disk isn't connected then, the note stays until a start when it is.
+- When Soltro removes old clips by itself, because of a limit, pieces of their text can stay in its search index until the index is rewritten. Deleting clips yourself starts that rewrite.
+- Files you saved from Soltro stay until you delete them.
+- While Soltro saves a file into a folder of yours, it notes the path of the unfinished file in its own data, and takes the note out when the save ends. If Soltro is stopped in between, its next start removes that one file. It doesn't look at what else is in the folder. If the disk isn't connected then, the note stays until a start when it is.
 
 ## What Soltro doesn't save
 
@@ -63,11 +63,11 @@ The history folder is open to your account only. Besides the clips it holds a sm
 
 If capture was paused or *Ignore Next Copy* was on when Soltro stopped, the last copy stays out unless Soltro saw it before that. This holds even if the pause has ended since: Soltro can't know which of the two came first.
 
-If a copy can't be saved, for example because the disk is full, Orbit tries again now and then while that copy is on the clipboard. Each time your rules decide anew. If you pause capture, turn on *Ignore Next Copy* or clear the history meanwhile, that copy stays out for good.
+If a copy can't be saved, for example because the disk is full, Soltro tries again now and then while that copy is on the clipboard. Each time your rules decide anew. If you pause capture, turn on *Ignore Next Copy* or clear the history meanwhile, that copy stays out for good.
 
 A copy that is marked as secret stays out in every case, and your rules for types and text apply as always.
 
-Some apps add the mark, or the text that a rule of yours matches, a moment after the rest of the copy. Orbit looks at each copy once more a moment later, and takes such a clip out of the history again. It shows no notice for that; only the paste queue says that it skipped a clip. If the history can't be written at that moment, Orbit hides the clip everywhere and deletes it as soon as it can, also after a restart. Until then it notes the clip's random ID, never what is in it. With the mark it does so even if you have already pinned the clip, put it on a shelf or queued it. If only a rule for text matches, such a clip stays as it was before the text came.
+Some apps add the mark, or the text that a rule of yours matches, a moment after the rest of the copy. Soltro looks at each copy once more a moment later, and takes such a clip out of the history again. It shows no notice for that; only the paste queue says that it skipped a clip. If the history can't be written at that moment, Soltro hides the clip everywhere and deletes it as soon as it can, also after a restart. Until then it notes the clip's random ID, never what is in it. With the mark it does so even if you have already pinned the clip, put it on a shelf or queued it. If only a rule for text matches, such a clip stays as it was before the text came.
 
 A password you copy from a web page or a note is ordinary text to Soltro. Use *Ignore Next Copy* before you copy it, or delete the clip after.
 
