@@ -144,6 +144,7 @@ final class AppSettings {
   @ObservationIgnored private var lastValidShortcut: KeyboardShortcuts.Shortcut?
   private(set) var regexStatuses: [String: RegexRuleStatus] = [:]
   private(set) var shortcutNotice: String?
+  private(set) var collectShortcutNotice: String?
   private(set) var storageNotice: String?
   private(set) var loginNotice: String?
 
@@ -205,10 +206,19 @@ final class AppSettings {
     if Self.isValidHotkey(recorded) {
       lastValidShortcut = recorded
       shortcutNotice = nil
+      handleCollectShortcut(KeyboardShortcuts.getShortcut(for: Hotkey.collect)) // it can be the same one now
     } else {
       KeyboardShortcuts.setShortcut(lastValidShortcut, for: shortcutName)
       shortcutNotice = SettingsValidation.hotkeyModifierNotice
     }
+  }
+
+  /// Collect has none unless the person wants one. One that types text or opens the history is taken away again.
+  func handleCollectShortcut(_ recorded: KeyboardShortcuts.Shortcut?) {
+    let isTaken = recorded != nil && recorded == KeyboardShortcuts.getShortcut(for: shortcutName)
+    collectShortcutNotice = isTaken ? "Open history has this shortcut. Choose another one for Collect."
+      : Self.isValidHotkey(recorded) ? nil : SettingsValidation.hotkeyModifierNotice
+    if collectShortcutNotice != nil { KeyboardShortcuts.setShortcut(nil, for: Hotkey.collect) }
   }
 
   var resolvedSecureTextExportDirectory: URL {

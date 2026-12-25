@@ -694,7 +694,7 @@ final class OrbitSettingsViewController: NSViewController {
   private weak var captureStatusLabel: NSTextField?
   private weak var capturePauseButton: NSPopUpButton?
   private weak var ignoreNextCopyButton: NSButton?
-  private static let recorderLabel = "Open history shortcut"
+  private static let recorderLabel = "Open history shortcut", collectLabel = "Collect shortcut"
 
   init(
     settings: AppSettings,
@@ -1011,7 +1011,7 @@ final class OrbitSettingsViewController: NSViewController {
   private func rebuildTabContent(keepingFocus: Bool = true) {
     // Focus on the shortcut recorder means it is recording, and it reports a new shortcut before it
     // lets go of focus. Giving focus to its replacement would start recording again.
-    let focusedLabel = keepingFocus ? focusedControlLabel().flatMap { $0 == Self.recorderLabel ? nil : $0 } : nil
+    let focusedLabel = keepingFocus ? focusedControlLabel().flatMap { [Self.recorderLabel, Self.collectLabel].contains($0) ? nil : $0 } : nil
     documentView.subviews.forEach { $0.removeFromSuperview() }
     let contentWidth = min(max(320, scrollView.bounds.width - 14), 760)
     lastRenderedContentWidth = contentWidth
@@ -1059,22 +1059,29 @@ final class OrbitSettingsViewController: NSViewController {
       var kbRows: [NSView] = []
       // Host RecorderCocoa inside a standard non-flipped wrapper with Auto Layout so
       // NSSearchFieldCell renders the recorded key glyphs cleanly without overlap.
-      let recorderHost = NSView(frame: NSRect(x: 0, y: 0, width: 164, height: 26))
-      let recorder = KeyboardShortcuts.RecorderCocoa(for: settings.shortcutName) { [weak self] shortcut in
-        self?.settings.handleRecordedShortcut(shortcut)
-        self?.rebuildTabContent()
+      func addRecorder(_ title: String, _ label: String, for name: KeyboardShortcuts.Name, notice: String?,
+                       _ recorded: @escaping (KeyboardShortcuts.Shortcut?) -> Void) {
+        let recorderHost = NSView(frame: NSRect(x: 0, y: 0, width: 164, height: 26))
+        let recorder = KeyboardShortcuts.RecorderCocoa(for: name) { [weak self] shortcut in
+          recorded(shortcut)
+          self?.rebuildTabContent()
+        }
+        recorder.setAccessibilityLabel(label)
+        recorder.translatesAutoresizingMaskIntoConstraints = false
+        recorderHost.addSubview(recorder)
+        NSLayoutConstraint.activate([
+          recorder.leadingAnchor.constraint(equalTo: recorderHost.leadingAnchor),
+          recorder.trailingAnchor.constraint(equalTo: recorderHost.trailingAnchor),
+          recorder.centerYAnchor.constraint(equalTo: recorderHost.centerYAnchor),
+        ])
+        kbRows.append(makeControlRow(title: title, control: recorderHost, width: innerW))
+        if let notice { kbRows.append(makeNoticeRow(notice, width: innerW)) }
       }
-      recorder.setAccessibilityLabel(Self.recorderLabel)
-      recorder.translatesAutoresizingMaskIntoConstraints = false
-      recorderHost.addSubview(recorder)
-      NSLayoutConstraint.activate([
-        recorder.leadingAnchor.constraint(equalTo: recorderHost.leadingAnchor),
-        recorder.trailingAnchor.constraint(equalTo: recorderHost.trailingAnchor),
-        recorder.centerYAnchor.constraint(equalTo: recorderHost.centerYAnchor),
-      ])
-      kbRows.append(makeControlRow(title: "Open history", control: recorderHost, width: innerW))
-      if let notice = settings.shortcutNotice {
-        kbRows.append(makeNoticeRow(notice, width: innerW))
+      addRecorder("Open history", Self.recorderLabel, for: settings.shortcutName, notice: settings.shortcutNotice) { [weak settings] in
+        settings?.handleRecordedShortcut($0)
+      }
+      addRecorder("Collect copies into the queue", Self.collectLabel, for: Hotkey.collect, notice: settings.collectShortcutNotice) { [weak settings] in
+        settings?.handleCollectShortcut($0)
       }
       kbRows.append(makeToggleRow("Paste as plain text by default", isOn: settings.values.plainTextDefault, width: innerW) { [weak self] on in
         self?.settings.values.plainTextDefault = on
