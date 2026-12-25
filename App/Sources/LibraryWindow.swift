@@ -112,8 +112,6 @@ enum LibraryTokens {
   }
 }
 
-/// Non-blocking handoff for a background first-page fetch launched at the start of `LibraryWindow.show`
-/// so warm SQLite reads (~0.5 ms) overlap with `NSWindow` and view-controller construction.
 /// Where the parts of a page stand, the same in every section: the toolbar, the heading and the line
 /// under it, the filters, the right column and the footer.
 enum LibraryFrame {
@@ -136,6 +134,8 @@ enum LibraryFrame {
   }
 }
 
+/// Non-blocking handoff for a background first-page fetch launched at the start of `LibraryWindow.show`
+/// so warm SQLite reads (~0.5 ms) overlap with `NSWindow` and view-controller construction.
 final class InitialPagePrefetch: @unchecked Sendable {
   static let queue = DispatchQueue(label: "com.sunnybagal.orbit.library-prefetch", qos: .userInteractive)
   private let holder = ResultBox()
