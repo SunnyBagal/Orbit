@@ -29,13 +29,16 @@ extension ClipStore {
   /// `completing`: the clip that this same copy became when it was read half written. It gets what
   /// was missing. If the whole copy equals an older clip, the half joins that one: `.merged` then names
   /// the older clip. An older clip that only equals the half stays as it was, and the whole copy gets a
-  /// clip of its own. Nothing is stored if the clip is gone.
+  /// clip of its own. Nothing is stored if the clip is gone, unless `halfWasOlder`: then the clip was
+  /// there before this copy, so deleting it says nothing about this copy, which gets a clip of its own.
   public func ingest(
-    _ snapshot: any PasteboardSnapshot, polled poll: PolledCapture, completing clip: ItemID? = nil
+    _ snapshot: any PasteboardSnapshot, polled poll: PolledCapture, completing clip: ItemID? = nil,
+    halfWasOlder: Bool = false
   ) throws -> IngestOutcome? {
     guard poll.matches(snapshot) else { return nil }
     guard let clip else { return try ingest(snapshot, context: poll.context) }
-    return try ingest(snapshot, context: poll.context, skipExistingHash: false, completing: clip)
+    return try ingest(snapshot, context: poll.context, skipExistingHash: false, completing: clip,
+                      halfWasOlder: halfWasOlder)
   }
 }
 
