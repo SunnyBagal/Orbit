@@ -38,6 +38,40 @@ enum SmallFaultsAppProbe {
           "\(quits ? "control: a quit" : "a crash"), then 4 s without Orbit: the watch doesn't count them", String(format: "%.1f s, %@", session.accumulated, session.state.rawValue))
   }
 
+  /// How the last time seen is kept: once a minute while a watch is open, on the clipboard check's wake.
+  static func lastSeen() throws {
+    let suite = "orbit-small-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!, key = "OrbitWatchesSeen"
+    defer { defaults.removePersistentDomain(forName: suite) }
+    func kept() -> Date? { defaults.object(forKey: key) as? Date }
+    func open() -> OrbitWorkspace {
+      let hub = OrbitWorkspace(adapters: { _ in [] }, usage: nil)
+      hub.connect(defaults: defaults)
+      return hub
+    }
+    let first = open(), now = Date(), start = now.addingTimeInterval(-7_200)
+    first.update { $0.queue = [] }
+    first.pollDiscovery(idle: false, at: now + 600)
+    check(kept() == nil, "without a watch no time is written")
+    var paused = WatchSession(app: "Editor", bundle: "example.editor", agent: nil, started: start, resumed: start)
+    paused.change(to: .paused, at: start + 60)
+    first.update(activity: true) { $0.sessions = [WatchSession(app: "Editor", bundle: "example.editor", agent: nil, started: start, resumed: start), paused] }
+    let begun = kept() ?? .distantPast
+    first.pollDiscovery(idle: false, at: begun + 59)
+    check(begun != .distantPast && kept() == begun, "a wake within the minute writes nothing")
+    first.pollDiscovery(idle: false, at: begun + 61)
+    check(kept() == begun + 61, "a wake after a minute writes the time")
+    first.pollDiscovery(idle: false, at: now - 3_600) // the clock went back: that counts at once
+    check(kept() == now - 3_600, "a clock that went back is followed")
+    let again = open().data.sessions
+    check(again.count == 2 && abs(again[0].accumulated - 3_600) < 1 && abs((again[0].finished ?? now).timeIntervalSince(now) + 3_600) < 1,
+          "a watch of two hours, last seen an hour ago: it ends there, with one hour", String(format: "%.0f s", again.first?.accumulated ?? -1))
+    check(again.last?.accumulated == 60 && again.last?.finished != nil, "a paused watch keeps its minute")
+    let bytes = try JSONEncoder().encode(first.data)
+    defaults.set(bytes, forKey: "OrbitWorkspace.v1")
+    defaults.removeObject(forKey: key)
+    check(abs((open().data.sessions.first?.accumulated ?? 0) - 7_200) < 5, "a record from an older Orbit has no such time: it ends now, as before")
+  }
+
   // MARK: N. Saving files with long and strange names
 
   static func names() throws {
@@ -274,7 +308,7 @@ enum SmallFaultsAppProbe {
       exit(0)
     }
     let cases: [(String, @MainActor () async throws -> Void)] = [
-      ("W", { try await watch(quits: true); try await watch(quits: false) }),
+      ("W", { try await watch(quits: true); try await watch(quits: false); try lastSeen() }),
       ("N", { try names(); try archiveNames() }),
       ("T", { try blankTitle() }),
       ("R", { try floating() }),
