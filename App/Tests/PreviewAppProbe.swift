@@ -31,7 +31,8 @@ enum PreviewAppProbe {
   static func verifyDwell() async throws {
     var open = false
     var shown: [ItemID] = []
-    let dwell = PreviewHoverDwell(dwell: 0.12, retargetDelay: 0.04, isOpen: { open }) { id in
+    // A pointer of its own: the real one may move meanwhile, and then nothing opens.
+    let dwell = PreviewHoverDwell(dwell: 0.12, retargetDelay: 0.04, pointer: { .zero }, isOpen: { open }) { id in
       shown.append(id)
       open = true
     }
@@ -63,7 +64,7 @@ enum PreviewAppProbe {
     try await eventually("Returning to a row did not retarget the open preview") { shown == [c, b, a] }
     // On the way to the preview, an item the pointer crosses slowly doesn't replace what it shows;
     // one it stays on does. Leaving the items for the preview keeps it open on the same item.
-    let travel = PreviewHoverDwell(dwell: 0.02, retargetDelay: 0.02, travelDelay: 0.16, isOpen: { open }) { id in
+    let travel = PreviewHoverDwell(dwell: 0.02, retargetDelay: 0.02, travelDelay: 0.16, pointer: { .zero }, isOpen: { open }) { id in
       shown.append(id)
     }
     shown = []
