@@ -2294,7 +2294,11 @@ public final class ClipStore: @unchecked Sendable {
       // Left by a removal that Orbit didn't live to finish.
       checkpointAfterRemoval(required: false)
       let diskBudget = max(0, limits.diskBudgetBytes)
-      let excess = try libraryStorageBytes() - diskBudget
+      let used = try libraryStorageBytes()
+      guard used > diskBudget else { return false }
+      // Pins never go, so beside many of them the other clips keep a share of their own. Without it
+      // every new copy would be removed right after it was saved.
+      let excess = try used - max(diskBudget, pinnedBytes() + Self.unpinnedShare(of: diskBudget))
       guard excess > 0 else { return false }
       if !pass.reclaimed {
         pass.reclaimed = true
