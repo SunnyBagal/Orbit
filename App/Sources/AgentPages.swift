@@ -11,6 +11,8 @@ final class AgentPages: NSView {
   let silk = AgentSilkView()
   private let scroll = NSScrollView(), column = AgentUsageCanvas(), cloud = AgentDustView(), motes = AgentMotesView(), tip = AgentHourTip()
   private var shown: (tab: Int, print: String) = (1, "")
+  /// The tab the page was last asked for, also while it's hidden. 1 is Sessions, which isn't drawn here.
+  private var asked = 1
   /// How far the silk and the dust reach past the cards, to the edges of what holds the page.
   var bleed = NSEdgeInsets() { didSet { needsLayout = true } }
   /// The page comes into sight: its dust flies.
@@ -57,7 +59,8 @@ final class AgentPages: NSView {
   required init?(coder: NSCoder) { nil }
 
   func show(_ tab: Int) {
-    guard !isHidden, let live = hub.live else { return }
+    asked = tab
+    guard !isHiddenOrHasHiddenAncestor, let live = hub.live else { return }
     defer { refresh() }
     let now = time(), limits = Self.standing(live.limits), groups = hub.data.sessions.filter { $0.agent != nil && $0.finished == nil }.map(hub.group)
     // A new hour or day changes the charts, and a limit that ran out has no number any more.
@@ -307,7 +310,7 @@ final class AgentPages: NSView {
   }
   override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
   override func viewDidHide() { super.viewDidHide(); refresh(); letGo() }
-  override func viewDidUnhide() { super.viewDidUnhide(); refresh() }
+  override func viewDidUnhide() { super.viewDidUnhide(); if asked == 1 { refresh() } else { show(asked) } }
 
   /// Unseen, nothing moves and nothing wakes Orbit: the page is a still picture of its end.
   @objc private func refresh() {
