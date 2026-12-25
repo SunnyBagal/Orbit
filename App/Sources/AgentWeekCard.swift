@@ -448,9 +448,10 @@ final class AgentWeekCard: NSView {
     guard strength > 0, let light = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [AgentHeat.color(1, alpha: 0.42 * strength), AgentHeat.color(1, alpha: 0)] as CFArray, locations: nil) else { return }
     c.drawRadialGradient(light, startCenter: p, startRadius: 0, endCenter: p, endRadius: r, options: [])
     if shape == .ridge { dot(p, c, strength) }
-    guard shape == .wheel else { return }
-    // The three busiest hours, along the rim.
-    let from = CGFloat(week.busiest.from), grown = 3 * strength
+    // The three busiest hours, along the rim, once three in a row are known.
+    let busiest = week.busiest
+    guard shape == .wheel, busiest.value > 0 else { return }
+    let from = CGFloat(busiest.from), grown = 3 * strength
     c.addArc(center: hub, radius: plot.width / 2 + 3.5, startAngle: Self.angle(from) - .pi / 2, endAngle: Self.angle(from + max(0.01, grown)) - .pi / 2, clockwise: false)
     c.setStrokeColor(AgentHeat.color(1, alpha: 0.8 * strength))
     c.setLineWidth(1.4)
