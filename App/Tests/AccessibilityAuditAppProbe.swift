@@ -3314,6 +3314,11 @@ enum AccessibilityAuditAppProbe {
 
       settings.values.expireAfterDays = nil
       var switchOK = false, switchDetail = "setup: no switch to focus"
+      // The sheet counts in the store of these settings: one of their own, so the other audits' store keeps its limits.
+      let counted = try? ClipStore(directory: makeTemporaryStoreDirectory("a11y-expiry")), hover = HoverInteraction(onLeave: {})
+      if let counted { settings.connect(store: counted, hover: hover) }
+      defer { withExtendedLifetime((counted, hover)) {} }
+      var said = "nothing"
       var asking: NSPanel?, answered: (() -> Void)?
       let begin = ExpirySheet.begin, finish = ExpirySheet.finish
       ExpirySheet.begin = { _, panel, done in asking = panel; answered = done }
@@ -3330,6 +3335,7 @@ enum AccessibilityAuditAppProbe {
           for _ in 0..<40 {
             await settle(window, passes: 1)
             let parts = (asking?.contentView.map(allViews) ?? []).filter { !$0.isHiddenOrHasHiddenAncestor }
+            said = parts.compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " / ")
             func part(_ role: NSAccessibility.Role, _ fits: (NSView) -> Bool) -> NSView? {
               // VoiceOver meets a text field as its cell.
               parts.first { (($0 as? NSTextField)?.cell?.accessibilityRole() ?? $0.accessibilityRole()) == role && fits($0) }
@@ -3363,7 +3369,7 @@ enum AccessibilityAuditAppProbe {
         (focusedView(window) as? NSSwitch)?.performClick(nil)
         await settle(window, passes: 2)
         switchOK = asked && on && loose && settings.values.expireAfterDays != nil
-        switchDetail = "sheet=\(first != nil) waits=\(waits) cancelLeavesOff=\(cancelled && shownOff) sheetAgain=\(second != nil) turnedOn=\(on) focus=\(responderKind(window.firstResponder)) stillOnAfterNextSpace=\(settings.values.expireAfterDays != nil)"
+        switchDetail = "sheet=\(first != nil) said=\(said) waits=\(waits) cancelLeavesOff=\(cancelled && shownOff) sheetAgain=\(second != nil) turnedOn=\(on) focus=\(responderKind(window.firstResponder)) stillOnAfterNextSpace=\(settings.values.expireAfterDays != nil)"
       }
       record("SettingsFocus", "A switch used by keyboard isn't flipped back by the next Space (\(place))", switchOK, switchDetail)
 
