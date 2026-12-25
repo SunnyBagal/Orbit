@@ -170,7 +170,9 @@ public final class ClipStore: @unchecked Sendable {
     self.regexFilter = RegexFilter(rules: settings.regexRules)
     let reserve = DiskReserve(directory: directory)
     self.reserve = reserve
-    defer { reserve.keep() }
+    // On a full disk even SQLite's small files beside the history, and marks on its folder, find no room.
+    let given = reserve.isDiskFull ? reserve.giveUp() : 0
+    defer { if given > 0 { reserve.refill(given) } else { reserve.keep() } }
     try Self.prepareDataFolder(directory, excludeFromBackup: settings.excludeFromBackup)
     blobs = try BlobStore(directory: directory)
     // Beside the opening and the sweep below, and done before the first copy can be saved.
@@ -181,7 +183,7 @@ public final class ClipStore: @unchecked Sendable {
     let dbURL = Self.databaseURL(in: directory)
     // A normal end leaves no log. One that is still here can hold clips that were being removed.
     erasureCheckpointPending = blobs.exists(directory.appendingPathComponent("orbit.sqlite-wal"))
-    db = try Schema.makeQueue(at: dbURL, blobs: blobs)
+    do { db = try Schema.makeQueue(at: dbURL, blobs: blobs) } catch { throw reserve.cause(of: error) }
     db.add(transactionObserver: tally, extent: .databaseLifetime)
     try recoverStagedDeletesOnLaunch()
     resumeRemovals()
