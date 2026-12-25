@@ -1,6 +1,8 @@
 import AppKit
 import ClipCore
 import ClipCoreTestSupport
+import SQLite3
+import os
 
 /// "Copy Changed" in the Library's menu for one text: what the menu offers, that the changed text is an
 /// ordinary new copy and the stored clip stays as it was, and that nothing comes back that is deleted or
@@ -60,6 +62,7 @@ enum CopyChangedAppProbe {
                            (PasteboardTypes.rtf, .bytes(Data(#"{\rtf1 made up  stra\'dfe}"#.utf8)))])
     let link = try text("https://example.com/a?id=7&utm_source=mail#part")
     let long = try text("https://example.com/?q=" + String(repeating: "x", count: 1_200) + " and more")
+    let staged = try text("made up staged"), slow = try text("made up slow")
     let blank = try text(" \n  "), going = try text("going away"), ruled = try text("made up rule")
     let paper = folder.appendingPathComponent("paper.txt")
     try Data("paper".utf8).write(to: paper)
@@ -73,14 +76,22 @@ enum CopyChangedAppProbe {
                                  beforeIngest: { hold.pause() })
     capture.start()
     defer { capture.stop(); board.releaseGlobally() }
+    // Called when the copy asks whether something newer came, and when it writes.
+    var onAsk: (() -> Void)?, onWrite: (() -> Void)?
     let library = LibraryWindow()
     defer { library.close() }
     library.show(store: store, settings: settings, onCopy: { _, _, done in done(.init(result: .copiedOnly)) },
-                 onStoreMutated: {}, onCopyText: { Paster.textCopy(to: board) })
+                 onStoreMutated: {}, onCopyText: {
+      let write = Paster.textCopy(to: board)
+      return { text in
+        if text == nil { onAsk?() } else { onWrite?() }
+        return write(text)
+      }
+    })
     guard let window = library.activeWindow, let content = window.contentView, let model = library.activeModel,
           let feed = library.probeController?.probeFeedTable else { throw Failure(description: "No Library") }
     window.setContentSize(NSSize(width: 1340, height: 1400))
-    try await wait("the clips") { model.items.count == 8 && model.showsCurrentView && !model.isLoadingPage }
+    try await wait("the clips") { model.items.count == 10 && model.showsCurrentView && !model.isLoadingPage }
     content.layoutSubtreeIfNeeded()
 
     func menu(_ id: ItemID) throws -> NSMenu {
@@ -182,6 +193,43 @@ enum CopyChangedAppProbe {
     try press(held)
     said = try await note()
     check(said == "This clip is no longer in history." && board.changeCount == count, "…nor does one deleted for good", said)
+
+    // Deleted at the last moment, after the store was asked.
+    var last: Int?
+    onAsk = { last = last ?? (try? store.stageDelete([staged])) }
+    try choose("CAPITALS", staged)
+    said = try await note()
+    onAsk = nil
+    check(last != nil && said == "This clip is no longer in history." && board.changeCount == count, "…nor one deleted right before the write", said)
+
+    // A delete that takes seconds, as one of very many clips can, begins before the write.
+    func execute(_ sql: String) throws {
+      var db: OpaquePointer?
+      defer { sqlite3_close(db) }
+      guard sqlite3_open(folder.appendingPathComponent("store/orbit.sqlite").path, &db) == SQLITE_OK,
+            sqlite3_busy_timeout(db, 2000) == SQLITE_OK, sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw Failure(description: "sql") }
+    }
+    try execute("""
+      CREATE VIEW slow AS WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 20000000) SELECT count(*) AS c FROM n;
+      CREATE TRIGGER slow_delete BEFORE DELETE ON item BEGIN SELECT c FROM slow; END
+      """)
+    let isDone = OSAllocatedUnfairLock(initialState: false)
+    var job: Task<Bool, Never>?, isBusyAtWrite: Bool?
+    onAsk = {
+      guard job == nil else { return }
+      job = Task.detached {
+        defer { isDone.withLock { $0 = true } }
+        return (try? store.delete(slow)) != nil
+      }
+      Thread.sleep(forTimeInterval: 0.15) // until the delete holds the store
+    }
+    onWrite = { isBusyAtWrite = !isDone.withLock { $0 } }
+    try choose("CAPITALS", ruled)
+    said = try await note()
+    (onAsk, onWrite) = (nil, nil)
+    check(isBusyAtWrite == true && said == "Copied in capitals", "a long delete doesn't hold the window up before the write", said)
+    check(await job?.value == true, "control: that delete goes through")
+    try execute("DROP TRIGGER slow_delete; DROP VIEW slow")
 
     // Saved, then marked as secret by its app, and Copy Changed before Orbit has judged the mark.
     await save()
