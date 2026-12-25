@@ -21,7 +21,7 @@ public final class BenchStoreLease {
   private static let sealName = ".orbit-bench.json"
   private static let storeEntries: Set<String> = [
     "orbit.sqlite", "orbit.sqlite-wal", "orbit.sqlite-shm", "orbit.sqlite-journal",
-    "blobs", "thumbnails", ".metadata_never_index",
+    "blobs", "thumbnails", ".metadata_never_index", SteadyClock.fileName,
   ]
   private static let allEntries = storeEntries.union([lockName, sealName])
 
