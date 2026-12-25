@@ -32,6 +32,7 @@ enum AgentWordsAppProbe {
     verifyClear()
     verifyWho()
     verifyPrivacy()
+    verifyOpenList()
     verifyCommands()
     print("CHECKS \(passed) passed, \(failed.count) missed")
     guard failed.isEmpty else { exit(1) }
@@ -384,6 +385,31 @@ enum AgentWordsAppProbe {
     w.hub.update { _ in }
     let saved = w.defaults.dictionaryRepresentation().values.map { v in (v as? Data).map { String(decoding: $0, as: UTF8.self) } ?? "\(v)" }.joined()
     check("nothing of it is saved", !saved.contains("SECRET"))
+    w.close()
+  }
+
+  /// Privacy mode turned on while the Library's list is open, with agents whose folder nobody knows.
+  private static func verifyOpenList() {
+    let w = world([20, 21], [terminal("t2", 20, says("working", #""title":"SECRETTITLE","msg":"SECRETMSG""#), folder: "/"),
+                             terminal("t3", 21, says("done"), records: #"{"a":{"state":"working","title":"SECRETJOB"}}"#, folder: "/")])
+    check("no folder is known", w.hub.data.sessions.allSatisfy { $0.folder == nil })
+    for agents in [true, false] {
+      let name = agents ? "Agents" : "Live Activity", library = SessionsPage(frame: NSRect(x: 0, y: 0, width: 860, height: 620))
+      library.show(agents: agents)
+      library.layoutSubtreeIfNeeded()
+      func rows() -> [SessionRow] { descendants(library).compactMap { $0 as? SessionRow } }
+      func said() -> String { spoken(library).joined(separator: "\n") + rows().map(\.title).joined(separator: "\n") }
+      let before = rows()
+      check("\(name): the open list shows what they do", ["SECRETMSG", "SECRETJOB"].allSatisfy(said().contains), said())
+      w.hub.agentPrivacy = true
+      library.refresh()
+      check("\(name): Privacy mode takes it out of the open list, and from VoiceOver", !said().contains("SECRET"), said())
+      w.hub.agentPrivacy = false
+      library.refresh()
+      check("\(name): and gives it back", ["SECRETMSG", "SECRETJOB"].allSatisfy(said().contains), said())
+      check("\(name): in the same rows, so that no press is lost", !before.isEmpty && before.elementsEqual(rows(), by: ===))
+      library.stop()
+    }
     w.close()
   }
 
