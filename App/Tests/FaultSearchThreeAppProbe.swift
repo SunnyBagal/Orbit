@@ -55,6 +55,8 @@ enum FaultSearchThreeAppProbe {
     func look() async { capture.captureNow(); await capture.drain(); await FaultSearchThreeAppProbe.pause(20); await capture.drain() }
     /// 0.5 s apart, or 2 s and a fifth when nobody is at the Mac.
     func polls() async { await FaultSearchThreeAppProbe.pause(3_000); await capture.drain() }
+    /// The test's own text is looked for, so Orbit's own write can't pass for it.
+    func has(_ text: String) -> Bool { ((try? store.page(.text, limit: 50).items) ?? []).contains { $0.title == "synthetic " + text } }
     var clips: Int { ((try? store.page(.text, limit: 50).items) ?? []).count }
     func end() { capture.stop(); board.releaseGlobally(); defaults.removePersistentDomain(forName: suite) }
   }
@@ -91,7 +93,7 @@ enum FaultSearchThreeAppProbe {
     rig.copy("wanted"); let count = rig.board.changeCount
     await rig.look()
     lock?.release()
-    if !locked { return check(rig.clips == 1 && rig.failures.isEmpty, "control: no lock: the copy is saved") }
+    if !locked { return check(rig.has("wanted") && rig.failures.isEmpty, "control: no lock: the copy is saved") }
     check(rig.clips == 0 && rig.failures.count == 1, "control: the locked store refuses the copy and Orbit says so once", "\(rig.failures.map(\.rawValue))")
     switch after {
     case .nothing:
@@ -118,7 +120,10 @@ enum FaultSearchThreeAppProbe {
         }
       }
       await rig.look()
-      check(!wrote || rig.clips == 1, "locked for a moment: Orbit's own next write doesn't destroy the unsaved copy", "wrote \(wrote), \(rig.clips) clips")
+      await rig.restart()
+      let onBoard = rig.board.string(forType: .string) == "synthetic wanted"
+      check(rig.has("wanted") || onBoard, "locked for a moment: Orbit's own next write doesn't destroy the unsaved copy",
+            "wrote \(wrote), in the history \(rig.has("wanted")), still on the clipboard \(onBoard)")
     }
   }
 
@@ -149,7 +154,7 @@ enum FaultSearchThreeAppProbe {
     let list = [("control: a short name", "short.txt"), ("a name of 255 letters", String(repeating: "a", count: 251) + ".txt"),
                 ("a name of 252 letters", String(repeating: "b", count: 248) + ".txt"), ("emoji", "👩‍👩‍👧 report.txt"), ("right to left", "דוח.txt"),
                 ("a direction mark in the ending", "x.\u{202E}txt"), ("a new line", "two\nlines.txt"), ("a leading dot", ".hidden.txt"),
-                ("a trailing dot", "end."), ("a blank in the ending", "v1. final draft")]
+                ("a trailing dot", "end."), ("a blank in the ending", "v1. final draft"), ("a number with a dot", "Meeting 12.5 notes")]
     for (n, (what, name)) in list.enumerated() {
       let from = root.appendingPathComponent("from\(n)"), out = root.appendingPathComponent("out\(n)"), url = from.appendingPathComponent(name)
       try files.createDirectory(at: from, withIntermediateDirectories: true)
@@ -159,7 +164,7 @@ enum FaultSearchThreeAppProbe {
       func save() -> String { do { return try ClipBundle.save([id], from: store, images: out, texts: out).lastPathComponent } catch { return "error \((error as NSError).domain) \((error as NSError).code)" } }
       let first = save(), second = save()
       let there = ((try? files.contentsOfDirectory(atPath: ClipboardExporter.ownedSecureDirectory(for: out).path)) ?? []).filter { !$0.hasSuffix(".orbit-partial") && $0 != ".metadata_never_index" }.count
-      check(!first.hasPrefix("error") && first == name, "\(what): saved under its own name", first.hasPrefix("error") ? first : "\(first == name)")
+      check(!first.hasPrefix("error") && first == name, "\(what): saved under its own name", first == name ? "" : "saved as \(first.debugDescription)")
       check(!second.hasPrefix("error") && second != first, "\(what): saved a second time beside it", "\(second.hasPrefix("error") ? second : "saved"), \(there) files")
     }
   }
