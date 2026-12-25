@@ -469,6 +469,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         settings.capturePause = pause
       }
       store = opened
+      if benchStore == nil {
+        UnfinishedExport.keepNotes(in: environment.ordinaryStore)
+        Task.detached(priority: .utility) { UnfinishedExport.removeLeftovers() }
+      }
       indicator.problem = nil
       startServices(store: opened, geometry: NotchGeometry(screen: screen))
     } catch {
