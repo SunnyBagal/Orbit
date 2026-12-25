@@ -16,7 +16,13 @@ enum NotchWordsAppProbe {
   static func main() async {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
+    // Inside the app's own event loop: without it Core Animation sometimes leaves an ended animation on its layer.
+    // From a run loop block, so main-queue work still runs in there.
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) {
+      MainActor.assumeIsolated { NSApp.run() }
+    }
     do {
+      while !NSApp.isRunning { try await Task.sleep(for: .milliseconds(10)) }
       try entrance()
       try await pageChange()
       try reduceMotion()
