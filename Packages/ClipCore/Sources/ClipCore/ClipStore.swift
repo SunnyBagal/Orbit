@@ -2377,6 +2377,9 @@ public final class ClipStore: @unchecked Sendable {
     fileprivate var reclaimed = false
     /// Counted once: a pin made meanwhile counts in the next pass.
     fileprivate var pinnedBytes: Int?
+    /// The disk turned out to be full, and this much of the reserve was given up for the rest of the pass.
+    fileprivate var given: Int?
+    fileprivate var batchSize: Int { given == nil ? ClipStore.limitsBatchSize : ClipStore.fullDiskBatchSize }
 
     /// Checks every limit again, for a copy that came in meanwhile. What was removed still counts.
     mutating func startAgain() {
@@ -2397,6 +2400,26 @@ public final class ClipStore: @unchecked Sendable {
   /// last clip went: until then removed clips are out of the database, but can still be in the log.
   /// If Orbit ends before that, the next launch goes on and empties the log (`erasureCheckpointPending`).
   func stepLimits(_ pass: inout LimitsPass, now: Date) throws -> Bool {
+    var hasMore = false
+    defer {
+      if !hasMore, let given = pass.given {
+        pass.given = nil
+        checkpointAfterRemoval()
+        reserve.refill(given)
+      }
+    }
+    do {
+      hasMore = try nextLimitsStep(&pass, now: now)
+    } catch where StorageFailure(error) == .diskFull && pass.given == nil {
+      // The same step again, with the reserve's room and in small batches.
+      pass.given = reserve.giveUp()
+      checkpointAfterRemoval()
+      hasMore = true
+    }
+    return hasMore
+  }
+
+  private func nextLimitsStep(_ pass: inout LimitsPass, now: Date) throws -> Bool {
     // Read again at each step: a limit that was raised meanwhile saves the clips still here.
     let limits = settings
     // No orphan sweep here: this runs after every capture, and a sweep holds the writer
@@ -2404,12 +2427,12 @@ public final class ClipStore: @unchecked Sendable {
     switch pass.stage {
     case .rows:
       // Here because this runs after every copy: the disk can fill up while Orbit runs.
-      reserve.keep()
+      if pass.given == nil { reserve.keep() }
       let historyLimit = max(0, limits.historyLimit)
       // Asked without an age limit too, so that the time is known when one is set.
       let isSteady = steadyClock.isSteady(at: now)
       let ageCutoff = isSteady ? limits.ageLimit.map { now.timeIntervalSince1970 - max(0, $0) } : nil
-      let maximumBatch = Self.limitsBatchSize
+      let maximumBatch = pass.batchSize
       let batch = try evictOldestUnpinned(expiredBefore: ageCutoff) { db in
         // All clips less the pins: counting the unpinned ones would read an index entry for each.
         let count = try Int.fetchOne(db, sql: """
@@ -2430,6 +2453,7 @@ public final class ClipStore: @unchecked Sendable {
         lock.withLock { erasureCheckpointPending = true }
         pass.evicted.append(contentsOf: batch.ids)
         removeUnreferenced(batch.hashes)
+        if pass.given != nil { checkpointAfterRemoval() }
         // A smaller batch was the last one.
         if batch.ids.count == maximumBatch { return true }
       }
@@ -2463,7 +2487,8 @@ public final class ClipStore: @unchecked Sendable {
         return true
       }
       // A single large blob can meet the budget. Stop as soon as enough was freed.
-      let batch = try evictOldestUnpinned { try clipsFarWithin($0, excess: excess) }
+      let most = pass.batchSize
+      let batch = try evictOldestUnpinned { min(most, try clipsFarWithin($0, excess: excess)) }
       guard !batch.ids.isEmpty else { return false }
       pass.evicted.append(contentsOf: batch.ids)
       removeUnreferenced(batch.hashes)
