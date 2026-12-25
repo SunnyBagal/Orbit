@@ -378,45 +378,55 @@ final class PreviewHoverDwell {
   private let retargetDelay: TimeInterval
   private let isOpen: () -> Bool
   private let show: (ItemID) -> Void
-  private var timer: Timer?
+  private let wait: Wait
+  private let pointer: () -> NSPoint
+  private var stopWaiting: (() -> Void)?
   private(set) var hovered: ItemID?
   private let travelDelay: TimeInterval
+
+  /// Runs the work after a time, unless the closure it returns is called first. Probes bring their own clock.
+  typealias Wait = @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> () -> Void
+  static let timer: Wait = { delay, work in
+    let timer = Timer(timeInterval: delay, repeats: false) { _ in MainActor.assumeIsolated { work() } }
+    RunLoop.main.add(timer, forMode: .common)
+    return { timer.invalidate() }
+  }
 
   /// `retargetDelay`: once open, the preview follows a row the pointer stays on this long,
   /// so a fast sweep over many rows loads only where it stops. `travelDelay` replaces it while
   /// the pointer heads for the open preview, so items crossed on the way don't replace it.
   /// Leaving the items keeps the preview: it closes with the panels.
   init(dwell: TimeInterval = 0.6, retargetDelay: TimeInterval = 0.08, travelDelay: TimeInterval = 0.4,
+       wait: @escaping Wait = PreviewHoverDwell.timer,
+       pointer: @escaping () -> NSPoint = { NSEvent.mouseLocation },
        isOpen: @escaping () -> Bool, show: @escaping (ItemID) -> Void) {
     self.dwell = dwell
     self.retargetDelay = retargetDelay
     self.isOpen = isOpen
     self.show = show
     self.travelDelay = travelDelay
+    self.wait = wait
+    self.pointer = pointer
   }
 
   /// The row under the pointer changed (`nil`: a heading, or off the list).
   func hover(_ id: ItemID?, towardPreview: Bool = false) {
     guard id != hovered else { return }
     hovered = id
-    timer?.invalidate()
-    timer = nil
+    stopWaiting?()
+    stopWaiting = nil
     guard let id else { return }
     let delay = isOpen() ? (towardPreview ? travelDelay : retargetDelay) : dwell
-    let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
-      MainActor.assumeIsolated {
-        guard let self, self.hovered == id else { return }
-        self.timer = nil
-        self.show(id)
-      }
+    stopWaiting = wait(delay) { [weak self] in
+      guard let self, hovered == id else { return }
+      stopWaiting = nil
+      show(id)
     }
-    self.timer = timer
-    RunLoop.main.add(timer, forMode: .common)
   }
 
   func cancel(keepingHover: Bool = false) {
-    timer?.invalidate()
-    timer = nil
+    stopWaiting?()
+    stopWaiting = nil
     if !keepingHover { hovered = nil }
   }
 }
