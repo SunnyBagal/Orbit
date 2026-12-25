@@ -22,6 +22,8 @@ enum DragOutAppProbe {
     let suite = "orbit-drag-out-" + UUID().uuidString, defaults: UserDefaults
     let folder: URL, store: ClipStore, library = LibraryWindow(), drag = NSPasteboard.withUniqueName()
     private var change = 0
+    /// The private board that a running capture looks at, while there is one.
+    var clipboard: NSPasteboard?
 
     init() throws {
       defaults = UserDefaults(suiteName: suite)!
@@ -264,6 +266,7 @@ enum DragOutAppProbe {
         guard capture.gate.capturesInFlight == 0 else { throw Failure(what: "the copy") }
       }
       board.setData(data, forType: .init(type))
+      rig.clipboard = board
       try await judge()
       guard let id = try rig.store.page(type == PasteboardTypes.png ? .images : .text, limit: 1).items.first?.id else { throw Failure(what: "no copy") }
       try await body(rig, id, { hold.set(true); board.setString("", forType: .init(PasteboardTypes.concealed)) }, judge)
@@ -301,6 +304,23 @@ enum DragOutAppProbe {
       ClipDrag.end([])
       try await judge()
       check(rig.store.isHidden(id) || (try? rig.store.dragKind(of: id)) == nil, "control: it was secret")
+    }
+    try await copied(PasteboardTypes.plainText, words) { rig, id, mark, judge in
+      // The app adds a format late, and the mark only after the drag's look has read that one.
+      usleep(120_000)
+      rig.clipboard?.setData(Synthetic.html("made up password"), forType: .init(PasteboardTypes.html))
+      check(!begin(rig, id), "a drag waits for the rest of a copy")
+      // Saved on another thread meanwhile. The timed poll gets no turn, so the mark is there before its look.
+      var isRead = false
+      for _ in 0..<200 where !isRead {
+        usleep(10_000)
+        if case .text(let types)? = try? rig.store.dragKind(of: id) { isRead = types.contains(PasteboardTypes.html) }
+      }
+      check(isRead, "control: the rest was read, without the mark")
+      mark()
+      try await judge()
+      try await judge()
+      check(rig.store.isHidden(id) || (try? rig.store.dragKind(of: id)) == nil, "a drag's look isn't the last one: a mark that comes after it is seen")
     }
     try await copied(PasteboardTypes.png, Synthetic.image(width: 40, height: 30, format: .png, seed: 6)) { rig, id, mark, judge in
       check(begin(rig, id), "control: a picture is dragged")
