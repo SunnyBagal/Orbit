@@ -1,4 +1,4 @@
-# Orbit Owner Runbook — Installed-App Verification in One Sitting
+# Soltro Owner Runbook — Installed-App Verification in One Sitting
 
 One sequential pass for the owner to run every installed-app check against a signed Release build of `/Applications/Orbit.app`, with exact commands verified against the repository scripts and what to paste back into GitHub issues.
 
@@ -37,7 +37,7 @@ scripts/owner-session.sh
 scripts/owner-session.sh --skip-build --build-sha SHA
 ```
 
-- **Live sessions** require an interactive terminal. The session asks before each step and passes `--owner-run` to the live tools for you. Use `scripts/owner-session.sh --skip-build` for an existing signed installation. The build step uses a clean archive of HEAD, so it excludes untracked signing settings. It requires Orbit to be closed and the install path to be vacant.
+- **Live sessions** require an interactive terminal. The session asks before each step and passes `--owner-run` to the live tools for you. Use `scripts/owner-session.sh --skip-build` for an existing signed installation. The build step uses a clean archive of HEAD, so it excludes untracked signing settings. It requires Soltro to be closed and the install path to be vacant.
 - **Session files** live outside the checkout. The script prints the session root under `~/Projects/orbit-work/builds/owner-session-<unique>/`. Inside it, review summaries in `bench/results/owner-session-<sha>-<timestamp>/`. Keep traces, XML and build logs in `bench/results/raw/owner-session-<sha>-<timestamp>/` private.
 - **End-of-session summary:** prints pass/fail/skip status per step and lists which `features.json` IDs (`B04`–`B09`, `B11`) each passing result can flip. `B08` needs both the signposts and the paste step to pass on the same installed build. Full acceptance (`A001`–`A028`), `B01` (`scripts/mem-gate.sh --mode full`), `B02`/`B12`, `B03`, `B10`, `B13`, and `D001`–`D004` remain in Steps 1, 3B–3D, 3G–3H, and 4 below.
 
@@ -53,15 +53,15 @@ scripts/test-day.sh step 4 --owner-run    # one step; without --owner-run nothin
 scripts/test-day.sh table                 # the results so far against bench/budgets.json
 ```
 
-- **The order.** Step 1 first: it builds and installs the Orbit that everything else measures. Then the test copy for the acceptance driver (Step 1 below), made from that installed app, so nothing is moved in between. Then steps 2 to 9. The table's second line says whether the test copy is the same build as step 1; if not, its results, `B08`'s pastes included, don't count for this build.
-- **It refuses** while a clipboard manager or any Orbit runs, on battery, while the screen is locked, with less than 10 GB free, and when the installed Orbit isn't the one step 1 installed. It finds clipboard managers by their app's name, so it can miss one with an unusual name. The scripts of Steps 3C and 3E to 3H refuse for the same reasons, but expect the Orbit they measure to be open (3G: none).
+- **The order.** Step 1 first: it builds and installs the Soltro that everything else measures. Then the test copy for the acceptance driver (Step 1 below), made from that installed app, so nothing is moved in between. Then steps 2 to 9. The table's second line says whether the test copy is the same build as step 1; if not, its results, `B08`'s pastes included, don't count for this build.
+- **It refuses** while a clipboard manager or any Soltro runs, on battery, while the screen is locked, with less than 10 GB free, and when the installed Soltro isn't the one step 1 installed. It finds clipboard managers by their app's name, so it can miss one with an unusual name. The scripts of Steps 3C and 3E to 3H refuse for the same reasons, but expect the Soltro they measure to be open (3G: none).
 - **The clipboard.** Each step empties it of its own last made-up clip, also after Control-C. Something copied since stays, but copy nothing during steps 4 and 7: the next made-up clip replaces it within about a second. It compares macOS's count of clipboard changes and never reads what was copied.
 - **The pointer.** Steps 4 to 7 move it and put it back where it was when they end, also after Control-C. A single script below, started by itself, doesn't put it back.
-- **Step 7:** hands off, the pointer moves by itself. Its table row says `can't judge` instead of `pass` if Orbit stored fewer than the 20 pictures.
-- **What spoils a round:** a screen locked meanwhile, a clipboard manager that came up, another Orbit in `/Applications`, or an Orbit that didn't have its made-up store open.
-- **Control-C** stops a step. It closes the Orbit it opened, also one that was still starting; if that fails, it says so. Finished rounds stay, and the same command goes on with the next one. Press it once and wait up to a minute: further presses are ignored until everything is closed and saved.
+- **Step 7:** hands off, the pointer moves by itself. Its table row says `can't judge` instead of `pass` if Soltro stored fewer than the 20 pictures.
+- **What spoils a round:** a screen locked meanwhile, a clipboard manager that came up, another Soltro in `/Applications`, or a Soltro that didn't have its made-up store open.
+- **Control-C** stops a step. It closes the Soltro it opened, also one that was still starting; if that fails, it says so. Finished rounds stay, and the same command goes on with the next one. Press it once and wait up to a minute: further presses are ignored until everything is closed and saved.
 - **It keeps numbers only**, in `~/Projects/orbit-work/builds/test-day-results/`. `--again` measures a finished step once more; the old rounds are set aside and the table says how many.
-- **Step 5** opens your own Orbit with your history five times, because this check measures it as you use it. An ordinary launch saves what is on the clipboard, so this step refuses while a test clip may be there. It also refuses while saving copies is paused. It ends Orbit without the ordinary quit, so "Clear all history when quitting" doesn't run.
+- **Step 5** opens your own Soltro with your history five times, because this check measures it as you use it. An ordinary launch saves what is on the clipboard, so this step refuses while a test clip may be there. It also refuses while saving copies is paused. It ends Soltro without the ordinary quit, so "Clear all history when quitting" doesn't run.
 - `can't judge` in the table always comes with the reason. A pass there is not yet a tick in `features.json`.
 
 The four checks by hand are in [`hand-checks.md`](hand-checks.md). The single scripts below still work on their own.
@@ -77,7 +77,7 @@ Sources: `CLAUDE.md`, `Config/Signing.local.xcconfig.example`, `scripts/mem-gate
    git rev-parse --short HEAD
    pmset -g batt | head -1
    ```
-2. Quit Orbit yourself. If the correct signed build is already installed, continue to step 3. Otherwise use a vacant `/Applications/Orbit.app` path. Build from the checkout to include your local, git-ignored `Config/Signing.local.xcconfig`.
+2. Quit Soltro yourself. If the correct signed build is already installed, continue to step 3. Otherwise use a vacant `/Applications/Orbit.app` path. Build from the checkout to include your local, git-ignored `Config/Signing.local.xcconfig`.
    ```sh
    xcodegen generate &&
    xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release \
@@ -89,10 +89,10 @@ Sources: `CLAUDE.md`, `Config/Signing.local.xcconfig.example`, `scripts/mem-gate
      open /Applications/Orbit.app
    ```
 3. Verify permissions in **System Settings → Privacy & Security**:
-   - **Accessibility:** granted to **Orbit** (`/Applications/Orbit.app`) and to the **terminal app** running the scripts.
+   - **Accessibility:** granted to **Soltro** (`/Applications/Orbit.app`) and to the **terminal app** running the scripts.
    - **Input Monitoring:** granted to the **terminal app** running the scripts.
    - **Automation:** allow your terminal app to control **TextEdit**, **Safari**, and **Terminal** when macOS prompts on the first run.
-4. Run the read-only preflight check from the repository root to verify signed `/Applications/Orbit.app`, AC power, single running Orbit process, data folder permissions/Spotlight/Time Machine metadata, and `scripts/mem-gate.sh` status:
+4. Run the read-only preflight check from the repository root to verify signed `/Applications/Orbit.app`, AC power, single running Soltro process, data folder permissions/Spotlight/Time Machine metadata, and `scripts/mem-gate.sh` status:
    ```sh
    scripts/preflight-check.sh
    ```
@@ -107,15 +107,15 @@ Sources: `tools/acceptance-driver/README.md`, `tools/acceptance-driver/run.sh`, 
 ### Scope by slice
 - **Slice 1 (on `main`, PR 143):** `A001`, `A003`–`A008`.
 - **Slice 2 (on `main`, PR 149):** `A002`, `A009`–`A022` (includes `--accessibility-denied` for `A020`). Hovering opens the section opened last, so press the shortcut once and close the panels before the hover checks: they expect Clipboard.
-- **Slice 3 (on `main`, PR 159):** `A023`–`A028`. `A024` and `A025` quit Orbit through its own menu and launch it again; `A025` changes six harmless settings and puts them back (see below).
+- **Slice 3 (on `main`, PR 159):** `A023`–`A028`. `A024` and `A025` quit Soltro through its own menu and launch it again; `A025` changes six harmless settings and puts them back (see below).
 - All three slices (`A001`–`A028`) are on `main`. The driver never edits `features.json`.
 - **Owner note (issue 228):** The panels were 720 pt high (PR 223), and the frozen `HoverPlan.away` landed inside them. Today they are at most 473 pt high, so by reading that point (760 pt under the menu bar) is outside them and `A011` needs no frozen change. Not tried on a real run.
-- **`A018` fails today by design:** its frozen check expects five entries in the right-click menu, and Orbit now also has Add to Shelf and Add to Queue.
+- **`A018` fails today by design:** its frozen check expects five entries in the right-click menu, and Soltro now also has Add to Shelf and Add to Queue.
 
 ### Prerequisites & hands-off rule
-- A **test copy** of Orbit running with Accessibility granted, and your own Orbit, Maccy and every other clipboard manager quit. Quitting them is required: a manager would record the test clips and could push your real ones out. The driver refuses to run on `/Applications/Orbit.app`, and while Maccy or another Orbit runs. macOS's own Universal Clipboard and Spotlight clipboard history can't be quit and may take the test clips too; turn them off for the run if you don't want that. Make the copy with `python3 -B scripts/prepare_test_copy.py --owner-run`; the first run, step by step, is in `tools/acceptance-driver/README.md` ("First run"). Below, "Orbit" means the test copy.
+- A **test copy** of Soltro running with Accessibility granted, and your own Soltro, Maccy and every other clipboard manager quit. Quitting them is required: a manager would record the test clips and could push your real ones out. The driver refuses to run on `/Applications/Orbit.app`, and while Maccy or another Soltro runs. macOS's own Universal Clipboard and Spotlight clipboard history can't be quit and may take the test clips too; turn them off for the run if you don't want that. Make the copy with `python3 -B scripts/prepare_test_copy.py --owner-run`; the first run, step by step, is in `tools/acceptance-driver/README.md` ("First run"). Below, "Soltro" means the test copy.
 - Terminal app has Accessibility, Input Monitoring, and Automation for TextEdit, Safari, and Terminal.
-- Orbit's paste settings as shipped, or pass the matching flags below.
+- Soltro's paste settings as shipped, or pass the matching flags below.
 - **Do not touch the keyboard, pointer, or clipboard while it runs** (~35 min with all three slices). `Ctrl-C` stops the run and closes its scratch windows.
 
 ### Main run command
@@ -134,7 +134,7 @@ Supported options (from `tools/acceptance-driver/Sources/DriverCore/Options.swif
 | `--trials-per-app N` | `50` | `A004` Return pastes per app (TextEdit, Safari, Terminal). `< 50` reports `skipped`, never `pass`. |
 | `--click-trials N` | `50` | `A005` clicks on rows, and again on tiles. `< 50` reports `skipped`. |
 | `--latency-trials N` | `10` | `A001` copies timed. |
-| `--plain-text-default` | off | Pass if Orbit's "paste as plain text by default" is enabled. |
+| `--plain-text-default` | off | Pass if Soltro's "paste as plain text by default" is enabled. |
 | `--accessibility-denied` | off | Separate `A020` run; see below. |
 
 ### Before the hover checks (`A009`–`A012`, `A021`)
@@ -150,7 +150,7 @@ If a click trial fails with "did not click: …", the driver didn't find its own
 - **Shortened trial counts (`--trials-per-app < 50` or `--click-trials < 50`):** `A004`/`A005` skip.
 - **Normal run (Accessibility on):** `A020` skips until run separately below.
 - **No Screen Recording for the terminal:** `A026` skips.
-- **Capture paused in Orbit's menu:** `A023` and `A024` skip. `A023` also skips with "Ignore all apps except those listed" on, and its ignored-type or ignored-app part skips if you removed every default entry of that list.
+- **Capture paused in Soltro's menu:** `A023` and `A024` skip. `A023` also skips with "Ignore all apps except those listed" on, and its ignored-type or ignored-app part skips if you removed every default entry of that list.
 - **"Clear all history when quitting" on:** `A025` and `A024`'s Quit part skip (quitting would erase the history).
 - **On the test copy, always:** `A001` and `A023` (the copy stores only clips the driver marks as its own).
 - **Always:** `A025` skips, after running, for the settings it never changes (hotkey, launch at login, limits, age limit, clear on quit, Time Machine exclusion, ignored apps). `A028` skips: a Release build has no outside way to count live rows and tiles.
@@ -160,8 +160,8 @@ If a click trial fails with "did not click: …", the driver didn't find its own
 ### Slice 3 prerequisites and what it changes
 - **Screen Recording** for the terminal app (System Settings → Privacy & Security → Screen & System Audio Recording), for `A026`'s pixel contrast and `A027`'s placeholders. The driver never asks for it.
 - Capture running (not paused) and "Clear all history when quitting" off.
-- `A025` changes, through Orbit's Settings window: "Paste as plain text by default", both "Open on hover" toggles, the hover dwell (by 10 ms), one synthetic ignored pasteboard type and one synthetic regex rule. It then quits Orbit, writes back exactly what was saved, and relaunches it. The console prints one `A025 setting restored: …` or `A025 setting NOT restored: …` line per setting, with what to set back by hand.
-- `A024` pauses and resumes capture, arms Ignore Next Copy, opens Settings and quits Orbit. It opens both Clear confirmations only to press Esc (Cancel); it never accepts a Clear.
+- `A025` changes, through Soltro's Settings window: "Paste as plain text by default", both "Open on hover" toggles, the hover dwell (by 10 ms), one synthetic ignored pasteboard type and one synthetic regex rule. It then quits Soltro, writes back exactly what was saved, and relaunches it. The console prints one `A025 setting restored: …` or `A025 setting NOT restored: …` line per setting, with what to set back by hand.
+- `A024` pauses and resumes capture, arms Ignore Next Copy, opens Settings and quits Soltro. It opens both Clear confirmations only to press Esc (Cancel); it never accepts a Clear.
 - `A027` adds three large synthetic images (~17 MB each) to the history.
 
 ### Separate `A020` run (Accessibility off)
@@ -172,8 +172,8 @@ Source: `tools/acceptance-driver/README.md` (PR 149).
    ```sh
    tools/acceptance-driver/run.sh --owner-run --only A020 --accessibility-denied
    ```
-3. When the driver prompts you, turn **Orbit Test Copy** back on in Accessibility and press **Return** in the terminal (within 3 minutes). It verifies Return pastes without relaunching Orbit.
-   *(If Orbit still posts ⌘V while supposed to be off, Accessibility was still enabled and `A020` reports `skipped`.)*
+3. When the driver prompts you, turn **Orbit Test Copy** back on in Accessibility and press **Return** in the terminal (within 3 minutes). It verifies Return pastes without relaunching Soltro.
+   *(If Soltro still posts ⌘V while supposed to be off, Accessibility was still enabled and `A020` reports `skipped`.)*
 
 ### What to paste back
 - The console summary printed by `tools/acceptance-driver/run.sh` (one line per ID, plus any leftover-pin and `A025 setting …` lines) and the installed build SHA.
@@ -185,20 +185,20 @@ Source: `tools/acceptance-driver/README.md` (PR 149).
 
 Sources: `scripts/signpost-report.sh`, `scripts/signpost_report.py`, `bench/budgets.json`.
 
-The report ends in `Verdict: PASS` and exits `0` only when `B04`–`B08` each have at least 100 finished samples (`SPEC.md`, "Budgets and measurement method") and a p95 within budget, the store held at least 100,000 rows (`B07`), the export holds one Orbit process and no interval twice, and the build is proven. An empty, short or slow interval is a `FAIL` that says which.
+The report ends in `Verdict: PASS` and exits `0` only when `B04`–`B08` each have at least 100 finished samples (`SPEC.md`, "Budgets and measurement method") and a p95 within budget, the store held at least 100,000 rows (`B07`), the export holds one Soltro process and no interval twice, and the build is proven. An empty, short or slow interval is a `FAIL` that says which.
 
 - **Which build:** only `scripts/owner-session.sh --only build,signposts` proves it. The build step records the commit and the code hash of the app it built, and the report compares that hash with the installed app. With `--build-sha SHA` the report prints "build stated by the owner, not proven", its best verdict is `NOT PROVEN` and it exits `3`; `scripts/owner-session.sh --only signposts --skip-build --build-sha SHA` runs steps 1, 3 and 4 for you that way and counts the rows itself.
 - **Which intervals are slow:** failed, unfinished and untagged ones always. Superseded, cancelled, capture-wait and copy-only ones when they took longer than that interval's limit; shorter ones are left out. The verdict prints how many of each.
 
-With Accessibility re-enabled after `A020`, quit Orbit and launch the signed Release app on a synthetic 100,000-row store. Use the Step 3 setup and the commands in 3C, with `--scale 100000` added to `scripts/bench-seed.sh`.
+With Accessibility re-enabled after `A020`, quit Soltro and launch the signed Release app on a synthetic 100,000-row store. Use the Step 3 setup and the commands in 3C, with `--scale 100000` added to `scripts/bench-seed.sh`.
 
 1. Start recording in a terminal:
    ```sh
    xcrun xctrace record --instrument os_signpost --attach Orbit --output orbit-signposts.trace
    ```
 2. Perform the workload against a scratch TextEdit document. Do a few more than 100 of each: an interval that never finishes counts as a slow one.
-   - **100 hotkey opens** (B04, `HotkeyPanelsVisible`, p95 ≤ 50 ms): press Orbit's hotkey from a **closed** state, wait for both panels to appear, press `Esc` to close, repeat ×100. *(Repeat hotkey presses while already open do not emit `HotkeyPanelsVisible`.)*
-   - **100 pastes** (B08, `PastePosted`, `outcome=posted`, p95 ≤ 30 ms): open Orbit and commit a paste (Return, click, or context-menu Paste) into the scratch document, repeat ×100. The 50/50 correct pastes come from Step 3A.
+   - **100 hotkey opens** (B04, `HotkeyPanelsVisible`, p95 ≤ 50 ms): press Soltro's hotkey from a **closed** state, wait for both panels to appear, press `Esc` to close, repeat ×100. *(Repeat hotkey presses while already open do not emit `HotkeyPanelsVisible`.)*
+   - **100 pastes** (B08, `PastePosted`, `outcome=posted`, p95 ≤ 30 ms): open Soltro and commit a paste (Return, click, or context-menu Paste) into the scratch document, repeat ×100. The 50/50 correct pastes come from Step 3A.
    - **100 Clipboard hover opens** (B05, `HoverPanelsVisible`, `outcome=visible`, p95 ≤ 50 ms): open Clipboard with the hotkey once first, then rest on the notch, leave, repeat ×100. A hover that brings back another section, or a featured watch, isn't timed.
    - **100 opens with images in view** (B06, `VisibleThumbnails`, p95 ≤ 100 ms): the opens above count if you leave the panels up until the thumbnails fill.
    - **100 search keystrokes** (B07, `SearchResultsShown`, `outcome=shown`, p95 ≤ 50 ms): type in the search field and let each result show.
@@ -210,7 +210,7 @@ With Accessibility re-enabled after `A020`, quit Orbit and launch the signed Rel
      --output orbit-signposts.xml
    scripts/signpost-report.sh orbit-signposts.xml --build-sha SHA --count-rows-of "$(pgrep -x Orbit)"
    ```
-   Keep the recorded Orbit open until then: the report counts the rows of its store itself. With `--store-rows N` instead it says the number was "typed by hand, not counted".
+   Keep the recorded Soltro open until then: the report counts the rows of its store itself. With `--store-rows N` instead it says the number was "typed by hand, not counted".
 5. Delete or keep `orbit-signposts.trace` and `orbit-signposts.xml` strictly local — never commit or upload them.
 
 ### What to paste back
@@ -239,7 +239,7 @@ Sources: `scripts/paste-trials.sh`, issue 30.
 
 > **Off for now.** The script and the session's `paste` step refuse until they are moved to the test copy: they put test clips into your real history, and each can push a real clip out when it's full.
 
-1. Leave the keyboard, mouse, and clipboard alone, with Orbit running and Accessibility + Input Monitoring + Automation granted.
+1. Leave the keyboard, mouse, and clipboard alone, with Soltro running and Accessibility + Input Monitoring + Automation granted.
 2. Run:
    ```sh
    scripts/paste-trials.sh --owner-run
@@ -250,15 +250,15 @@ Sources: `scripts/paste-trials.sh`, issue 30.
 ### 3B. Memory/CPU gate (`scripts/mem-gate.sh --mode full`)
 Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, `scripts/day_steps.py`.
 
-- **What it does:** builds Orbit, installs it, and five times seeds a fresh made-up store, opens Orbit on it, waits 120 s (`B01`), measures the processor for 10 minutes, opens and closes the panels 50 times, waits 90 s and measures again. About 75 minutes plus the build, hands off. PR 352 added the seeding.
-- **Don't start it by hand yet.** As it is on `main`, it quits a running Orbit and deletes the one in `/Applications` without asking. The owner has the change that makes it ask and refuse instead (decision 1). `scripts/test-day.sh step 1 --owner-run` refuses until that change is in the file.
+- **What it does:** builds Soltro, installs it, and five times seeds a fresh made-up store, opens Soltro on it, waits 120 s (`B01`), measures the processor for 10 minutes, opens and closes the panels 50 times, waits 90 s and measures again. About 75 minutes plus the build, hands off. PR 352 added the seeding.
+- **Don't start it by hand yet.** As it is on `main`, it quits a running Soltro and deletes the one in `/Applications` without asking. The owner has the change that makes it ask and refuse instead (decision 1). `scripts/test-day.sh step 1 --owner-run` refuses until that change is in the file.
 - **It never says "pass".** Full mode doesn't compare its numbers with `bench/budgets.json` and always exits `1`. `scripts/test-day.sh table` does the comparison: `B01` passes when the median of five launches is at most 28 MiB and none is over 30.8.
-- **It goes first.** It installs its own build. Step 1 checks by code hash that this very build is the installed one and records its commit; all other steps then measure that app and refuse any other. So there is one build, and your own Orbit is moved out of `/Applications` once.
+- **It goes first.** It installs its own build. Step 1 checks by code hash that this very build is the installed one and records its commit; all other steps then measure that app and refuse any other. So there is one build, and your own Soltro is moved out of `/Applications` once.
 - Use a fresh checkout of the final commit, with `Config/Signing.local.xcconfig` in place. With other changes in the source folder the build can't be named, and step 1 refuses. The one exception is `Packages/ClipCore/Package.resolved`, which every build rewrites: it may differ as long as every package version in it stays.
 
 ### 3C. Panel churn and leaks (B02 and B12)
 
-1. Quit Orbit, then seed a fresh synthetic store and launch the signed Release app against it.
+1. Quit Soltro, then seed a fresh synthetic store and launch the signed Release app against it.
 
    ```sh
    fixture_root="$(mktemp -d "$builds/fixture.XXXXXXXX")" &&
@@ -269,7 +269,7 @@ Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, `scripts/day_steps.py`.
 
    The seeder creates `$fixture_store` and removes its own build cache. The synthetic store stays in `$fixture_root` after you quit the test app. Keep the terminal open for the commands that use these variables.
 
-2. Enable Open on Hover for the test display and grant the terminal Accessibility. Close both panels, leave Orbit idle on AC for 120 seconds, and keep the keyboard and pointer free while the script runs.
+2. Enable Open on Hover for the test display and grant the terminal Accessibility. Close both panels, leave Soltro idle on AC for 120 seconds, and keep the keyboard and pointer free while the script runs.
 3. Set `B1_MEDIAN_MIB` to the loaded-fixture idle median from Step 3B for this installed build. Run the following from the repository root.
 
    ```sh
@@ -277,7 +277,7 @@ Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, `scripts/day_steps.py`.
    ```
 
    The script runs 25 hotkey cycles followed by 25 hover cycles, scrolls both panels in each cycle, and samples footprint 90 seconds after the final close. It then records only the process-wide leak count and byte total. If the B1 median is pending, omit `--b1-median-mib "$B1_MEDIAN_MIB"` to collect the absolute comparison. A nonzero leak count requires local attribution to app code before B12 can be judged.
-   - **Dec 16 memory changes (PRs 301, 316):** Panels now pack displayed rows into a contiguous `CompactRowBuffer` with lazy `PinSlotBadge`s and purge idle view pools and SQLite page cache after 60 s closed. On macOS 27, `xzone_malloc` can keep freed empty slabs resident (~33 MiB settled even when 0 Orbit panel views remain live), so record both the settled footprint and the `leaks` totals in your report.
+   - **Dec 16 memory changes (PRs 301, 316):** Panels now pack displayed rows into a contiguous `CompactRowBuffer` with lazy `PinSlotBadge`s and purge idle view pools and SQLite page cache after 60 s closed. On macOS 27, `xzone_malloc` can keep freed empty slabs resident (~33 MiB settled even when 0 Soltro panel views remain live), so record both the settled footprint and the `leaks` totals in your report.
 4. Share the summary JSON and the installed build SHA. Exit status `0` means `B02` and `B12` are both `within`; `1` means over budget, no B1 median, or leaks still to attribute; `2` means the trial could not complete. The leaks are counted after this churn, in the same process: a `leaks` run on a fresh or bench-toggled app is not B12. Use a new synthetic store and a fresh launch for each repeat.
 
 ### 3D. Storage retention (`scripts/retention-check.sh`, issue 116)
@@ -319,9 +319,9 @@ Measures B09 (`B9_copy_to_visible_s` ≤ 1.0 s while active, `HIDIdleTime < 60 s
 
 ### 3G. Scale footprint comparison (`scripts/scale-footprint.sh`, B10, issue 94)
 
-Compares Orbit's idle `phys_footprint` at 1,000 rows vs 100,000 rows against `B10_scale_footprint_delta_mb` (≤ 2.0 MiB delta, `bench/budgets.json`) using interleaved fresh launches (`1k, 100k` × 5) without waiting on issue 124's edit to frozen `scripts/mem-gate.sh`:
+Compares Soltro's idle `phys_footprint` at 1,000 rows vs 100,000 rows against `B10_scale_footprint_delta_mb` (≤ 2.0 MiB delta, `bench/budgets.json`) using interleaved fresh launches (`1k, 100k` × 5) without waiting on issue 124's edit to frozen `scripts/mem-gate.sh`:
 
-1. Quit any running Orbit instance and confirm AC power (`pmset -g batt | head -1`).
+1. Quit any running Soltro instance and confirm AC power (`pmset -g batt | head -1`).
 2. Run from the repository root (~22 min for 10 interleaved 120-second idle launches plus seeding):
    ```sh
    scripts/scale-footprint.sh --owner-run > "$results/orbit-b10.json"
@@ -336,8 +336,8 @@ Compares Orbit's idle `phys_footprint` at 1,000 rows vs 100,000 rows against `B1
 
 Measures peak `phys_footprint` during the frozen `bench/workload/burst-5k-v1.json` 20 × 5K PNG capture burst (1 s apart) against `B3_burst_peak_footprint_mb` (≤ B1 + 120 MiB, absolute ≤ 148 MiB):
 
-1. Quit Orbit, seed a fresh disposable synthetic store (`fixture_store` from Step 3C), launch `/Applications/Orbit.app` with `-OrbitBenchHooks YES -OrbitStoreDirectory "$fixture_store"`, and let Orbit idle for 120 seconds on AC power with both panels closed.
-2. Run from the repository root, hands off: the pointer moves by itself, a little before each picture, so that Orbit looks as often as while somebody takes screenshots. The terminal needs Accessibility for that. Leave the keyboard and clipboard alone too (this replaces the general pasteboard with synthetic PNGs and leaves the last one there):
+1. Quit Soltro, seed a fresh disposable synthetic store (`fixture_store` from Step 3C), launch `/Applications/Orbit.app` with `-OrbitBenchHooks YES -OrbitStoreDirectory "$fixture_store"`, and let Soltro idle for 120 seconds on AC power with both panels closed.
+2. Run from the repository root, hands off: the pointer moves by itself, a little before each picture, so that Soltro looks as often as while somebody takes screenshots. The terminal needs Accessibility for that. Leave the keyboard and clipboard alone too (this replaces the general pasteboard with synthetic PNGs and leaves the last one there):
    ```sh
    scripts/burst-footprint.sh --owner-run --b1-median-mib "$B1_MEDIAN_MIB" > "$results/orbit-b03.json"
    ```
@@ -352,7 +352,7 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 
 | Issue | Check / Requirement | Status (`covered by driver ID X` or `manual: step`) |
 |---|---|---|
-| **134** | `A024` — Menu bar items (`Settings…`, `Pause Capture` Until Resumed / 15 Min / 1 Hour, paused symbol + under-notch mark not covering open panels, pause survives relaunch, `Resume`, `Ignore Next Copy` checked & skips 1 copy, `Delete Last Hour…`, `Clear History` & `Clear All` confirmations, `About Orbit` just above `Quit` [PR 298], `Quit`) | **covered by driver ID `A024`** (Slice 3; Quit part needs clear on quit off). **manual:** accept a Clear only on a disposable synthetic store, if wanted; the driver only cancels. Also spot-check `About Orbit` above `Quit`. |
+| **134** | `A024` — Menu bar items (`Settings…`, `Pause Capture` Until Resumed / 15 Min / 1 Hour, paused symbol + under-notch mark not covering open panels, pause survives relaunch, `Resume`, `Ignore Next Copy` checked & skips 1 copy, `Delete Last Hour…`, `Clear History` & `Clear All` confirmations, `About Soltro` just above `Quit` [PR 298], `Quit`) | **covered by driver ID `A024`** (Slice 3; Quit part needs clear on quit off). **manual:** accept a Clear only on a disposable synthetic store, if wanted; the driver only cancels. Also spot-check `About Soltro` above `Quit`. |
 | **134** | `A026` — Text contrast ≥ 4.5:1 on rendered pixels of both panels, plus **Frosted** theme Light/Dark plates (PRs 299, 313, 325) | **covered by driver ID `A026`** (Slice 3; needs Screen Recording; measured in the current appearance). **manual:** switch Library to **Frosted** (follows system Light/Dark) and spot-check header/embedded-Settings title plate and secondary text legibility in both Light and Dark appearances; note Library row Copy flashes a checkmark rather than a toast (PR 296) and row Copy/More buttons announce clip kind only (PR 325). |
 | **134** | `A027` — Empty states (`"No images"`, `"No text matches"`) and image placeholders while thumbnails load | **covered by driver ID `A027`** (Slice 3; empty states on a search miss). **manual:** `"No images"` in a fully empty history, on a disposable store only. |
 | **134** | `A028` — Rows and tiles deallocate when scrolled away and on close (`CompactRowBuffer` + lazy `PinSlotBadge` + 60 s idle view-pool purge, PRs 301, 316) | Driver ID `A028` reports `skipped` (no outside hook in a Release build). Step 3C records process-wide leak totals. Use Instruments Allocations to inspect row and tile lifetimes locally. Check twice: right after closing, no row or tile may still hold a clip; cached thumbnails and empty pooled views may stay until the purge 60 s after closing, and must be gone after it. |
@@ -368,7 +368,7 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 | **94** | `A013` — Search query + Return paste into TextEdit, Safari, Terminal keeping target frontmost | **covered by driver ID `A013`** (Slice 2). **manual:** also spot-check one inline editor (e.g. Safari address bar or Notes). |
 | **94** | `A014` — `Space` preview (empty query), typed space in query, `⌘Y` preview | **covered by driver ID `A014`** (Slice 2). |
 | **94** | `A015` — `Esc` clears query then closes; Return with no matches does nothing | **covered by driver ID `A015`** (Slice 2). |
-| **94** | In-panel search bar promotes hover mode to keyboard mode | **manual:** open panels by hover, click the search bar at the top of the text panel, and confirm typing filters results without activating Orbit. |
+| **94** | In-panel search bar promotes hover mode to keyboard mode | **manual:** open panels by hover, click the search bar at the top of the text panel, and confirm typing filters results without activating Soltro. |
 | **94** | `B07` — Search latency (`SearchResultsShown` p50, p95) | **manual:** collect via Step 2 signpost trace (`scripts/signpost-report.sh` reports `SearchResultsShown` `outcome=shown` against the 50 ms p95 budget). |
 | **94** | `B10` footprint and latency at 1,000 and 100,000 items | Run `scripts/scale-footprint.sh --owner-run` in **Step 3G** and attach `$results/orbit-b10.json` for the footprint delta; pair it with `B04` and `B07` from Step 2 traces at both sizes (Step 3G, item 3). |
 | **85** | `A009` — Notch hover dwell opens panels; fast pass stays closed | **covered by driver ID `A009`** (Slice 2; requires notch screen). |
@@ -392,7 +392,7 @@ Post a short comment on each verified issue (or one combined summary referencing
 
 ## Step 5 — Deletion, Undo Toast, and Quit Checks on the Installed App
 
-> **Off for now.** The session's `delete-quit` step refuses until it is moved to the test copy. Don't do these checks by hand in the Orbit you use either: they delete its history. Use a separate macOS test account.
+> **Off for now.** The session's `delete-quit` step refuses until it is moved to the test copy. Don't do these checks by hand in the Soltro you use either: they delete its history. Use a separate macOS test account.
 
 Run this step interactively via `scripts/owner-session.sh --only delete-quit` or directly against a normal launch of the signed installed build (includes PRs 277, 281, 306, 320, 321, and 325), with **test-only history and non-sensitive copies** (use a separate macOS test account if your usual history must be kept). Benchmark launches from Step 3C (`-OrbitBenchHooks YES`) skip normal quit handling, so do not use them for this step. Start with Clear on Quit off, a recent unpinned test clip, a pinned test clip, and an older unpinned test clip last copied more than an hour ago. If no older test clip is available, mark that check pending rather than waiting an hour. Replenish test copies between destructive checks; restore your Clear on Quit preference afterwards.
 

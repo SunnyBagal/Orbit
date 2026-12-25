@@ -4,9 +4,9 @@ About 25 minutes (a guess). The automatic run can't finish these four, so you do
 Write down **pass** or **fail** and the numbers, nothing else. If a step can't be done, write "not checked", never "pass".
 
 ## Before
-1. Do this after the automatic run, on **Orbit Test Copy**, made from the Orbit that `scripts/test-day.sh step 1` installed. Your own Orbit, Maccy and every other clipboard manager are quit.
+1. Do this after the automatic run, on **Orbit Test Copy**, made from the Soltro that `scripts/test-day.sh step 1` installed. Your own Soltro, Maccy and every other clipboard manager are quit.
 2. In the test copy: **Settings → Filters**, switch **Ignore all apps except those listed** off. Until you switch it on again, the test copy keeps whatever you copy: copy only the made-up words below.
-3. Open TextEdit with an empty document, and Terminal in Orbit's source folder.
+3. Open TextEdit with an empty document, and Terminal in Soltro's source folder.
 
 ## A001: a copy in any app shows up within a second
 1. Open the test copy's **Library** window and leave it visible beside the other windows. Don't open the notch panels: opening them fetches the copy early.
@@ -55,7 +55,7 @@ Do this before step 4 of A025 or after a new automatic run: the test copy needs 
 
 **Passed:** in step 2 neither number is more than twice that of step 1, and in step 3 both are 0, all three times.
 If the command says macOS doesn't let it look, write "not checked".
-Honestly: the automatic rule wants the rows gone 2 seconds after closing. Orbit keeps some ready for a minute on purpose, so this looks after 90 seconds. "Twice" is a judgement, not a measured limit.
+Honestly: the automatic rule wants the rows gone 2 seconds after closing. Soltro keeps some ready for a minute on purpose, so this looks after 90 seconds. "Twice" is a judgement, not a measured limit.
 
 ## Afterwards
 1. **Settings → Filters**: switch **Ignore all apps except those listed** on again, with `com.sunnybagal.orbit.testcopy.clips` as the only app. Or make a fresh test copy before the next automatic run.

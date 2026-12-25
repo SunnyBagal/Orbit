@@ -1,17 +1,17 @@
 # Third-party notices
 
-Orbit is MIT licensed (see `LICENSE`). The app also contains the work of others. Their notices follow, word for word.
+Soltro is MIT licensed (see `LICENSE`). The app also contains the work of others. Their notices follow, word for word.
 
 | Part | Version | Licence | What ships |
 | --- | --- | --- | --- |
 | [GRDB.swift](https://github.com/groue/GRDB.swift) | 7.12.1 | MIT | Compiled into the app, with its privacy manifest |
 | [KeyboardShortcuts](https://github.com/sindresorhus/KeyboardShortcuts) | 3.1.0 | MIT | Compiled into the app, with its translations |
 
-Orbit uses the SQLite that comes with macOS and doesn't ship a copy. The browser extension and the two helpers inside the app use no third-party code.
+Soltro uses the SQLite that comes with macOS and doesn't ship a copy. The browser extension and the two helpers inside the app use no third-party code.
 
 ## Product logos
 
-The logos of agents and browsers in the app are trademarks of their owners. They aren't covered by Orbit's licence, and their use doesn't mean that any owner endorses Orbit. Their sources are listed in `App/Resources/Assets.xcassets/CompanyLogos/README.md`.
+The logos of agents and browsers in the app are trademarks of their owners. They aren't covered by Soltro's licence, and their use doesn't mean that any owner endorses Soltro. Their sources are listed in `App/Resources/Assets.xcassets/CompanyLogos/README.md`.
 
 Three logo files come from open-source repositories: [Aider](https://github.com/Aider-AI/aider/blob/main/LICENSE.txt) and [Goose](https://github.com/aaif-goose/goose/blob/main/LICENSE) (Apache License 2.0), and [T3 Code](https://github.com/pingdotgg/t3code/blob/main/LICENSE) (MIT, Copyright (c) 2026 T3 Tools Inc.).
 
