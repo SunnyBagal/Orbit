@@ -1,6 +1,7 @@
 import AppKit
 import ClipCore
 import ClipCoreTestSupport
+import SQLite3
 
 /// Moving between the Library's sections: one look, nothing jumps, one lit row, and each section
 /// keeps its choice and its place. Made-up clips and watches, offscreen; the pointer is made up too.
@@ -594,12 +595,62 @@ enum LibrarySectionsAppProbe {
     try press("Collections")
     try await returned("Undo in Clipboard")
 
-    // A limit takes the clip, and the app only asks for a refresh.
+    // A limit takes the clip, and the app only asks for a refresh. The store has answered before Back.
     try await open()
     try store(model).delete(ItemID(clip))
     library.refreshIfOpen()
+    try await rest(200)
     try back()
     try await away("Lost to the limit while its shelf was open, Back")
+
+    // The same behind a long write, with a search, a filter and a place in the page: Back doesn't wait,
+    // shows none of the clips it can't be sure of, and has the right ones after the write.
+    page.query = "clip number" // in the titles, not in the names of the shelves
+    guard let filter = views(page).compactMap({ $0 as? StudySegments }).first(where: { $0.accessibilityLabel() == "Filter items" }) else {
+      throw Failure(description: "No filter")
+    }
+    filter.buttons[2].run?()
+    draw()
+    page.scroll.contentView.scroll(to: NSPoint(x: 0, y: 160))
+    let kept = order().filter { $0 != shelf.ids[0] }, folders = page.cards.count
+    check("choice", kept.count == order().count - 1 && folders > 1, "control: \(order().count) items and \(folders) folders before the long write")
+    try await open()
+    try store(model).delete(ItemID(shelf.ids[0]))
+    try await keepBusy(store(model), ItemID(next), for: 1.2)
+    library.refreshIfOpen()
+    library.refreshIfOpen() // a second copy while the first answer is out
+    let start = ContinuousClock.now
+    try back()
+    let took = ContinuousClock.now - start
+    check("choice", took < .milliseconds(300), "Back during a long write took \(took)")
+    check("choice", order().isEmpty, "Back during a long write: \(order().count) items show before the store has answered")
+    var seen = false
+    let end = ContinuousClock.now + .seconds(4)
+    while ContinuousClock.now < end, order() != kept { try await rest(10); seen = seen || order().contains(shelf.ids[0]) }
+    try await rest(300)
+    check("choice", !seen && order() == kept && folder("1 text clip"), "Back during a long write: \(order().count) items afterwards, wanted \(kept.count)\(seen ? ", and the lost clip showed" : "")")
+    check("choice", page.cards.count == folders && page.query == "clip number" && filter.selected == 2 && abs(page.scroll.contentView.bounds.minY - 160) < 1,
+          "Back during a long write: \(page.cards.count) of \(folders) folders, search '\(page.query)', filter \(filter.selected), place \(page.scroll.contentView.bounds.minY)")
+    filter.buttons[0].run?()
+    page.query = ""
+  }
+
+  /// Keeps the store at one write for `time`: another connection has the lock, and an unpin waits for it.
+  static func keepBusy(_ store: ClipStore, _ id: ItemID, for time: TimeInterval) async throws {
+    let path = store.directory.appendingPathComponent("orbit.sqlite").path
+    let isLocked = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+      Thread.detachNewThread {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        let ok = sqlite3_open(path, &db) == SQLITE_OK && sqlite3_exec(db, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK
+        done.resume(returning: ok)
+        Thread.sleep(forTimeInterval: time)
+        sqlite3_exec(db, "ROLLBACK", nil, nil, nil)
+      }
+    }
+    guard isLocked else { throw Failure(description: "The store is not locked") }
+    Thread.detachNewThread { try? store.unpin(id) }
+    try await Task.sleep(for: .milliseconds(50))
   }
 
   /// The other glass design has the same heading place, Settings' plate included.
