@@ -45,6 +45,7 @@ enum FocusStaysAppProbe {
     await part("the Library and Settings") { try await twoWindows() }
     LibraryWindow.benchOffscreen = true
     await part("Quick Look") { try await quickLook() }
+    await part("the notch's queue") { try await queue() }
   }
 
   // MARK: Stand-ins
@@ -222,5 +223,83 @@ enum FocusStaysAppProbe {
     check(window.firstResponder is NSTextView, "control: closed, ⌘Z has undone the delete and ⌘F is in the search again", name(window.firstResponder))
     _ = window.performKeyEquivalent(with: key(43, .command, ",", in: window))
     check(model.activeSection == .settings, "control: and ⌘, opens Settings", "\(model.activeSection)")
+  }
+
+  // MARK: The notch's queue
+
+  /// A window whose keyboard the probe gives and takes.
+  final class Panel: NSWindow {
+    var hasKeyboard = true
+    override var isKeyWindow: Bool { hasKeyboard }
+  }
+
+  static func queue() async throws {
+    let suite = "focus-stays-queue-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let hub = OrbitWorkspace.shared
+    hub.connect(defaults: defaults)
+    let (store, ids) = try store("queue", (1...3).map { (PasteboardTypes.plainText, .text("synthetic note \($0)")) })
+    let clips = ids.map(\.rawValue)
+
+    /// The page with these clips, the first of them chosen.
+    func open(_ clips: [String], keyboard: Bool = true) async throws -> (NotchShelfPage, Panel) {
+      hub.update { $0.queue = clips }
+      let page = NotchShelfPage(store: store, queue: true), size = NSSize(width: 760, height: page.height(for: 760))
+      let window = Panel(contentRect: NSRect(origin: NSPoint(x: -9000, y: -9000), size: size), styleMask: .borderless, backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.hasKeyboard = keyboard
+      page.frame = NSRect(origin: .zero, size: size)
+      window.contentView!.addSubview(page)
+      page.layoutSubtreeIfNeeded()
+      page.refresh()
+      try await until("the cards") { button("Select ", in: page) != nil }
+      if keyboard { window.makeFirstResponder(button("Select ", in: page)) }
+      return (page, window)
+    }
+    func button(_ start: String, in page: NSView) -> NSButton? {
+      all(page).compactMap { $0 as? NSButton }.first { !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel()?.hasPrefix(start) == true }
+    }
+    /// As the app does with a key, and then the page is drawn again.
+    func press(_ event: NSEvent, _ page: NotchShelfPage, _ window: Panel) {
+      if !(event.modifierFlags.contains(.command) && window.performKeyEquivalent(with: event)) { window.firstResponder?.keyDown(with: event) }
+      page.refresh()
+    }
+    func isOn(_ page: NSView, _ window: NSWindow) -> Bool { (window.firstResponder as? NSView)?.isDescendant(of: page) == true }
+    let delete: UInt16 = 51, z: UInt16 = 6
+
+    var (page, window) = try await open([clips[0]])
+    press(key(delete, [], "\u{7f}", in: window), page, window)
+    check(hub.data.queue.isEmpty && name(window.firstResponder) == "Undo", "4 after the last clip is deleted the keyboard is on Undo", name(window.firstResponder))
+    press(key(z, .command, "z", in: window), page, window)
+    check(hub.data.queue == [clips[0]], "4 and ⌘Z brings the clip back", "\(hub.data.queue.count)")
+    check(name(window.firstResponder).hasPrefix("Select "), "4 which then has the keyboard", name(window.firstResponder))
+
+    (page, window) = try await open(clips)
+    for _ in 1...2 { button("Clear", in: page)?.performClick(nil); page.refresh() }
+    guard hub.data.queue.isEmpty, let undo = button("Undo", in: page) else { throw Failure(what: "Clear") }
+    window.makeFirstResponder(undo)
+    undo.performClick(nil)
+    page.refresh()
+    check(hub.data.queue == clips && button("Undo", in: page) == nil && name(window.firstResponder).hasPrefix("Select "),
+          "4 after Undo, which is gone then, the keyboard is on a clip", "\(hub.data.queue.count) \(name(window.firstResponder))")
+
+    // The panel has the keyboard, and nothing on the page does.
+    (page, window) = try await open(clips)
+    window.makeFirstResponder(nil)
+    hub.editQueue { $0.removeLast() }
+    page.refresh()
+    check(!isOn(page, window), "4 a change alone puts the keyboard on nothing", name(window.firstResponder))
+    press(key(z, .command, "z", in: window), page, window)
+    check(hub.data.queue == clips, "4 ⌘Z works while the panel has the keyboard, whatever is chosen", "\(hub.data.queue.count)")
+
+    // The panel doesn't have it: a click on a clip's Remove.
+    (page, window) = try await open([clips[0]], keyboard: false)
+    button("Remove ", in: page)?.performClick(nil)
+    page.refresh()
+    check(hub.data.queue.isEmpty && !isOn(page, window), "4 without the keyboard the page never takes it", "\(hub.data.queue.count) \(name(window.firstResponder))")
+    _ = window.performKeyEquivalent(with: key(z, .command, "z", in: window))
+    check(hub.data.queue.isEmpty, "4 and ⌘Z is left to the app in front", "\(hub.data.queue.count)")
+    hub.update { $0.queue = [] }
+    withExtendedLifetime(window) {}
   }
 }
