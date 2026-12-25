@@ -11,10 +11,21 @@ import Foundation
 public struct PolledCapture: Sendable, Equatable {
   public var changeCount: Int
   public var context: CaptureContext
+  /// A new text that Orbit wrote itself. Ignore Next Copy waits for a copy the person makes elsewhere.
+  public var isOrbitText: Bool
 
-  public init(changeCount: Int, context: CaptureContext) {
+  public init(changeCount: Int, context: CaptureContext, isOrbitText: Bool = false) {
     self.changeCount = changeCount
     self.context = context
+    self.isOrbitText = isOrbitText
+  }
+
+  /// The settings as they apply to this copy.
+  public func applying(_ settings: Settings) -> Settings {
+    guard isOrbitText else { return settings }
+    var settings = settings
+    settings.ignoreNextCopy = false
+    return settings
   }
 
   /// Whether `snapshot` is the pasteboard this poll saw.
@@ -36,9 +47,12 @@ extension ClipStore {
     halfWasOlder: Bool = false
   ) throws -> IngestOutcome? {
     guard poll.matches(snapshot) else { return nil }
-    guard let clip else { return try ingest(snapshot, context: poll.context) }
+    guard let clip else {
+      return try ingest(snapshot, context: poll.context, skipExistingHash: false, isOrbitText: poll.isOrbitText)
+        ?? .skipped(.noUsableRepresentation)
+    }
     return try ingest(snapshot, context: poll.context, skipExistingHash: false, completing: clip,
-                      halfWasOlder: halfWasOlder)
+                      halfWasOlder: halfWasOlder, isOrbitText: poll.isOrbitText)
   }
 }
 

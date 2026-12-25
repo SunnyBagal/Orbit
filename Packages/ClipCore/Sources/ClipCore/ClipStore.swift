@@ -278,7 +278,8 @@ public final class ClipStore: @unchecked Sendable {
     context: CaptureContext,
     skipExistingHash: Bool,
     completing: ItemID? = nil,
-    halfWasOlder: Bool = false
+    halfWasOlder: Bool = false,
+    isOrbitText: Bool = false
   ) throws -> IngestOutcome? {
     let types = snapshot.allTypes
     lock.withLock { _lastDropped = [] }
@@ -303,7 +304,8 @@ public final class ClipStore: @unchecked Sendable {
     let current = settings
     if !types.isDisjoint(with: current.ignoredTypes) { return .skipped(.ignoredType) }
     if current.paused { return .skipped(.paused) }
-    if current.ignoreNextCopy {
+    // Ignore Next Copy is for what the person copies, so a text of Orbit's own doesn't use it up.
+    if current.ignoreNextCopy, !isOrbitText {
       if !skipExistingHash {
         // A drop may have spent it since `current` was read; then this copy is captured.
         let consumed = lock.withLock {
