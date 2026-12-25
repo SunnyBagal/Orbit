@@ -94,8 +94,8 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
 
   let scroll = NSScrollView.study(nil)
   private let doc = StudyBox()
-  private let heading = Study.label("", 28, 670, .labelColor)
-  private let stats = Study.label("", 13, 400, .labelColor)
+  private let heading = Study.label("", LibraryFrame.headingSize, 660, .labelColor)
+  private let stats = Study.label("", 12, 400, .labelColor)
   private lazy var sortButton = StudyButton("Created", glyph: .sort, look: .plain, palette: palette) { [weak self] in self?.alphabetical.toggle() }
   private lazy var views = StudySegments(["Grid view", "List view"], glyphs: [.tiles, .rows], palette: palette, height: 26)
   private let rule = StudyGhostBox()
@@ -273,9 +273,9 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
   private var uniqueItems = 0
 
   private func syncHeading() {
-    Study.set(heading, group ?? "Collections", 28, 670, palette.ink, kern: -1)
+    LibraryFrame.heading(heading, group ?? "Collections", palette.ink)
     let n = visibleShelves.count
-    Study.set(stats, "\(n) \(n == 1 ? "shelf" : "shelves")  ·  \(uniqueItems.formatted(.number)) \(uniqueItems == 1 ? "item" : "items")", 13, 400, palette.muted)
+    Study.set(stats, "\(n) \(n == 1 ? "shelf" : "shelves")  ·  \(uniqueItems.formatted(.number)) \(uniqueItems == 1 ? "item" : "items")", 12, 400, palette.muted)
     sortButton.title = alphabetical ? "A – Z" : "Created"
     let text = visibleShelves.isEmpty ? (query.isEmpty ? "No shelves in this collection" : "No matching shelves")
       : isLoading ? "" : uniqueItems == 0 ? "Clips you add to a shelf are listed here" : "No items match this filter"
@@ -301,14 +301,13 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
   var tier = 2 { didSet { if tier != oldValue { lastSize = .zero; needsLayout = true } } }
 
   private func place() {
-    let pad: CGFloat = tier == 2 ? 32 : tier == 1 ? 21 : 15
-    let w = bounds.width - pad * 2
+    let pad = LibraryFrame.margin, w = bounds.width - pad * 2
     views.place(at: NSPoint(x: 0, y: 0))
     let viewsX = pad + w - views.frame.width
-    views.setFrameOrigin(NSPoint(x: viewsX, y: 22))
-    sortButton.frame = NSRect(x: viewsX - 12 - sortButton.naturalWidth, y: 24, width: sortButton.naturalWidth, height: 28)
-    Study.place(heading, x: pad - 2, midY: 38, width: sortButton.frame.minX - pad - 12)
-    Study.place(stats, x: pad - 2, midY: 66, width: w)
+    views.setFrameOrigin(NSPoint(x: viewsX, y: LibraryFrame.headingY - 13))
+    sortButton.frame = NSRect(x: viewsX - 12 - sortButton.naturalWidth, y: LibraryFrame.headingY - 14, width: sortButton.naturalWidth, height: 28)
+    Study.place(heading, x: LibraryFrame.headingX, midY: LibraryFrame.headingY, width: sortButton.frame.minX - pad - 12)
+    Study.place(stats, x: LibraryFrame.headingX, midY: LibraryFrame.noteY, width: w)
     var y: CGFloat = 88
     if asList {
       for card in cards {

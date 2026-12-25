@@ -252,10 +252,10 @@ final class SessionsPage: NSView {
     pane.isHidden = showsApps
     list.subviews.forEach { $0.removeFromSuperview() }
     let all = sessions
-    Study.set(heading, agents ? "Agents" : "Live Activity", showsApps ? 28 : 24, 660, palette.ink, kern: showsApps ? -1 : -0.85)
+    LibraryFrame.heading(heading, agents ? "Agents" : "Live Activity", palette.ink)
     let n = all.count
     Study.set(summary, showsApps ? "Active watch time by application. Simultaneous watches count separately. Choose an app to inspect its sessions."
-      : "\(n) \(n == 1 ? "session" : "sessions")", showsApps ? 13 : 12, 400, showsApps ? palette.dim : palette.muted)
+      : "\(n) \(n == 1 ? "session" : "sessions")", 12, 400, palette.muted)
     if showsApps {
       for app in apps {
         let row = SessionRow(glyph: app.sessions[0].glyph, tint: palette.accent, title: app.name,
@@ -398,24 +398,19 @@ final class SessionsPage: NSView {
   private func place() {
     let w = bounds.width, h = bounds.height, wide = w > 780
     guard w > 0 else { return }
-    let footH: CGFloat = h < 520 ? 44 : 56
+    let footH = LibraryFrame.footer(in: h), left = LibraryFrame.columnX(in: w), side = w - left, headW = (showsApps ? w : left) - 38
+    Study.place(heading, x: LibraryFrame.headingX, midY: LibraryFrame.headingY, width: headW)
+    Study.place(summary, x: LibraryFrame.headingX, midY: LibraryFrame.noteY, width: headW)
+    segments.place(at: NSPoint(x: w <= 870 ? 11 : 19, y: LibraryFrame.filterY), padding: wide ? 13 : 8)
     if showsApps {
-      let pad: CGFloat = w >= 758 ? 32 : w >= 686 ? 21 : 15
-      Study.place(heading, x: pad - 2, midY: 38, width: w - pad * 2)
-      Study.place(summary, x: pad - 2, midY: 71, width: w - pad * 2)
-      segments.place(at: NSPoint(x: pad, y: 101), padding: 12, fontSize: 13)
-      scroll.frame = NSRect(x: pad, y: 148, width: w - pad * 2, height: max(0, h - 148))
+      let pad = LibraryFrame.margin, top = LibraryFrame.listTop
+      scroll.frame = NSRect(x: pad, y: top, width: w - pad * 2, height: max(0, h - top))
       for (i, row) in rows.enumerated() { row.frame = NSRect(x: 0, y: CGFloat(i) * 64, width: w - pad * 2, height: 64) }
       list.frame = NSRect(x: 0, y: 0, width: w - pad * 2, height: max(scroll.frame.height, CGFloat(rows.count) * 64 + 20))
       Study.place(empty, x: pad, midY: 220, width: w - pad * 2)
       return
     }
-    let side = (wide ? min(max(w * 0.46, 370), 430) : max(w * 0.47, 326)).rounded(), left = w - side, inset: CGFloat = wide ? 23 : 14
-    let noteW = ceil(summary.attributedStringValue.size().width) + 5
-    Study.place(heading, x: inset - 2, midY: 36, width: left - noteW - inset * 2)
-    Study.place(summary, x: left - inset - noteW + 2, midY: 36, width: noteW)
-    segments.place(at: NSPoint(x: wide ? 22 : 12, y: 63), padding: wide ? 13 : 8)
-    let top: CGFloat = agents ? 66 : 106, pad: CGFloat = wide ? 14 : 8
+    let top = agents ? LibraryFrame.filterY : LibraryFrame.listTop, pad: CGFloat = wide ? 14 : 8
     scroll.frame = NSRect(x: 0, y: top, width: left, height: max(0, h - footH - top))
     var y: CGFloat = 3
     for row in rows + backgroundRows {
