@@ -1,4 +1,5 @@
 import AppKit
+import ClipCore
 
 /// The charts of the usual week on Overview, Usage and Limits: what they count, what they say, where the pointer is, that nothing
 /// moves unseen or with Reduce Motion, and pictures of the moments of the dust. Every number is made up.
@@ -172,6 +173,27 @@ enum AgentWeekChartsAppProbe {
   }
 
   /// Arrow keys, Increase Contrast, and hours nobody counted.
+  /// The notch neither hides its page nor keeps it without a window: it drops the page, and the chart has to go with it.
+  static func notch() throws {
+    let notch = WorkspaceNotch(), place = NotchGeometry(screenFrame: NSRect(x: -5000, y: 0, width: 1440, height: 960), menuBarHeight: 32, notchWidth: 204)
+    let clips = try ClipStore(directory: URL(fileURLWithPath: FileManager.default.currentDirectoryPath + "/clips-" + UUID().uuidString))
+    weak var page: AgentDashboard?
+    weak var chart: AgentWeekCard?
+    AgentMotionView.reduceMotion = { true }
+    defer { AgentMotionView.reduceMotion = { false } }
+    autoreleasepool {
+      _ = notch.showDestination(.tool(.agents), in: place, store: clips)
+      page = notch.page as? AgentDashboard
+      page?.tabs.picked?(0)
+      page?.layer.map(layers)
+      chart = page?.pages.week
+      check(chart != nil, "notch: there is a chart")
+      notch.hide()
+    }
+    let end = Date(timeIntervalSinceNow: 2)
+    while page != nil || chart != nil, Date() < end { autoreleasepool { _ = RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02)) } }
+    check(page == nil && chart == nil, "notch: closed, the page and its chart are gone", (page == nil, chart == nil))
+  }
   static func reach(_ week: AgentWeek) throws {
     for (shape, name) in [(AgentWeekShape.grid, "grid"), (.ridge, "ridge"), (.wheel, "wheel")] {
       let card = AgentWeekCard(week, shape, title: "", spoken: ""), few = AgentWeekCard(AgentWeek(Array(sample(Date()).prefix(6)), now: Date())!, shape, title: "", spoken: "")
@@ -463,6 +485,7 @@ enum AgentWeekChartsAppProbe {
     dust(AgentWeek(sample(Date()), now: Date())!)
     letters(AgentWeek(sample(Date()), now: Date())!)
     try pages(hub, live as! Live)
+    try notch()
     try library(hub, live as! Live)
     print("RESULT passed \(passed), missed \(missed)")
     if missed > 0 { print("FAIL"); exit(1) }
