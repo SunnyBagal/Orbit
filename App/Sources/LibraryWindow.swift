@@ -5558,12 +5558,14 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     model.openShelf(id)
     showShelfGrid(false)
     syncSidebar()
+    view.window?.makeFirstResponder(feedTable) // the page that had the keyboard is hidden
   }
 
   /// Back returns to the grid as it was: same collection, search, filter and scroll position.
   private func leaveShelf() {
     showShelfGrid(true)
     syncSidebar()
+    if let id = OrbitWorkspace.shared.data.current?.id { collections.focusShelf(id) }
   }
 
   private func clearFilters() {
