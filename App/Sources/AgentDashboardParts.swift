@@ -14,9 +14,9 @@ enum UsageInk {
 
 extension NSView {
   /// Draws it again with all that stands in it, after Increase Contrast changed.
-  func redraw() {
+  func redrawAll() {
     needsDisplay = true
-    subviews.forEach { $0.redraw() }
+    subviews.forEach { $0.redrawAll() }
   }
 }
 

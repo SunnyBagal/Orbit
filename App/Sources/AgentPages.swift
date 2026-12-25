@@ -277,7 +277,7 @@ final class AgentPages: NSView {
 
   /// Unseen, nothing moves and nothing wakes Orbit: the page is a still picture of its end.
   @objc private func refresh() {
-    if contrast != AgentHeat.strong() { contrast.toggle(); column.redraw() }
+    if contrast != AgentHeat.strong() { contrast.toggle(); column.redrawAll() }
     let moves = mayMove && shown.tab != 1
     silk.run(moves && quiet < Self.patience)
     motes.run(silk.isMoving)
