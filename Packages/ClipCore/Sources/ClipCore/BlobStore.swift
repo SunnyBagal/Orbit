@@ -60,9 +60,29 @@ struct BlobStore: Sendable {
   func stage(_ data: Data) throws -> Staged {
     let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     // Read, not only looked for: a damaged file is replaced by this copy.
-    let isWhole = (try? read(hash)) == data
-    let temporary = isWhole ? nil : try writeTemporary(data, in: payloads)
+    let temporary = Self.holds(payloadURL(hash), data) ? nil : try writeTemporary(data, in: payloads)
     return Staged(hash: hash, temporary: temporary)
+  }
+
+  /// Whether the file is exactly `data`. The size decides most; the rest is read in pieces, so that a
+  /// picture of 50 MB isn't in memory twice.
+  static func holds(_ url: URL, _ data: Data) -> Bool {
+    let descriptor = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+    guard descriptor >= 0 else { return false }
+    defer { close(descriptor) }
+    var file = stat()
+    guard fstat(descriptor, &file) == 0, Int(file.st_size) == data.count else { return false }
+    return data.withUnsafeBytes { whole in
+      withUnsafeTemporaryAllocation(byteCount: 1 << 18, alignment: 16) { piece in
+        var offset = 0
+        while offset < whole.count {
+          let count = Darwin.read(descriptor, piece.baseAddress!, min(piece.count, whole.count - offset))
+          guard count > 0, memcmp(piece.baseAddress!, whole.baseAddress! + offset, count) == 0 else { return false }
+          offset += count
+        }
+        return true
+      }
+    }
   }
 
   /// Publish under SQLite's writer lock, before committing any database references.
