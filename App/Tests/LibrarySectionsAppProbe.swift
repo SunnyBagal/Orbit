@@ -474,14 +474,10 @@ enum LibrarySectionsAppProbe {
     if let two = try store(model).libraryPage(filter: LibraryFilter(scope: .pinned), after: nil, limit: 10).items.first(where: { $0.title == "Made-up clip number 2" }) {
       try store(model).unpin(two.id)
     }
-    OrbitWorkspace.shared.reconcile(try store(model)) // what the app does after a limit: the clip leaves its shelves a moment later
     library.refreshIfOpen()
     try press("Collections")
     draw()
     check("choice", !library.probeController!.probeCollections.rows.contains { $0.entry.print.id == shelved?.entry.print.id }, "a shelf clip removed by the limit shows again")
-    if let gone = shelved?.entry.print.id.rawValue {
-      try await wait("the clip to leave its shelf") { !OrbitWorkspace.shared.data.shelves.contains { $0.ids.contains(gone) } }
-    }
     try press("Pins & queue")
     draw()
     check("choice", tiles() < 2, "a clip unpinned in the panel is still a pin")
@@ -501,12 +497,39 @@ enum LibrarySectionsAppProbe {
     page.scroll.reflectScrolledClipView(clip)
     draw()
     let cards = page.cards.count, rows = page.rows.count, top = clip.bounds.minY
+    check("edges", top > 0, "Collections was not scrolled")
+    func copyArrives(_ when: String) async throws {
+      library.refreshIfOpen()
+      model.onChange?(.layout)
+      check("choice", !page.isLoading, "\(when), a copy arrives: Collections asks again for clips it knows about")
+      for look in 0..<10 { // from the first frame to after the store is read
+        draw()
+        check("choice", page.cards.count == cards && page.rows.count == rows,
+              "\(when), a copy arrives, look \(look): \(cards) folders then \(page.cards.count), \(rows) clips then \(page.rows.count)")
+        check("choice", clip.bounds.minY == top, "\(when), a copy arrives, look \(look): Collections moves from \(top) to \(clip.bounds.minY)")
+        try await Task.sleep(for: .milliseconds(50))
+      }
+    }
+    // The removed clip still stands on its shelf: the app tidies that a moment later, or not at all if the store refuses.
+    guard let lost = shelved?.entry.print.id.rawValue else { return }
+    check("choice", OrbitWorkspace.shared.data.shelves.contains { $0.ids.contains(lost) }, "control: the lost clip is still on its shelf")
+    try await copyArrives("Before the shelf is tidied")
+    try await copyArrives("Before the shelf is tidied, again")
+    OrbitWorkspace.shared.reconcile(store(model))
+    try await wait("the clip to leave its shelf") { !OrbitWorkspace.shared.data.shelves.contains { $0.ids.contains(lost) } }
+    try await copyArrives("After the shelf is tidied")
+
+    // A delete that can still be undone is no lost clip: after the undo it is back on its shelf.
+    guard let undone = page.rows.last?.entry.print.id else { return check("choice", false, "no shelf clip to delete and undo") }
+    try press("Clipboard")
+    let token = try store(model).stageDelete([undone])
     library.refreshIfOpen()
-    model.onChange?(.layout)
-    draw()
-    check("choice", page.cards.count == cards && page.rows.count == rows && !page.isLoading,
-          "Collections goes empty when a copy arrives: \(cards) folders then \(page.cards.count), \(rows) clips then \(page.rows.count), loading \(page.isLoading)")
-    check("choice", top > 0 && clip.bounds.minY == top, "Collections loses its place when a copy arrives: \(top) then \(clip.bounds.minY)")
+    try press("Collections")
+    try await wait("the shelves without the clip") { !page.isLoading && page.rows.count == rows - 1 }
+    _ = try store(model).undoStagedDelete(token: token)
+    page.reload(group: page.group)
+    try await wait("the clip back on its shelf") { !page.isLoading }
+    check("choice", page.rows.contains { $0.entry.print.id == undone }, "a clip whose delete was undone stays away from its shelf")
   }
 
   /// The other glass design has the same heading place, Settings' plate included.
