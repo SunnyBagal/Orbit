@@ -27,10 +27,10 @@ enum LibraryChartsRestAppProbe {
   }
 
   private static let now = Date(), source = Source(), live = Live(), names = ["Claude", "Codex", "Gemini"]
+  /// Without a folder: Privacy mode hides that one too, and a change of it alone has the list built again.
   private static func report(_ i: Int, _ state: AgentSession.State, _ words: String, jobs: Int = 0, at: Date) -> AgentReport {
     AgentReport(provider: names[i], key: NativeKey(provider: names[i], digest: "\(i)"),
       state: Fact(value: state, source: .herdr, at: at), started: Fact(value: now.addingTimeInterval(-9_000 - Double(i)), source: .herdr, at: now),
-      project: Fact(value: "storefront", source: .herdr, at: now),
       said: AgentSaid(place: "t\(i + 2)", name: nil, title: "Task \(i)", words: words, ask: nil, progress: nil, jobs: jobs, job: jobs > 0 ? "Job \(i)" : nil, since: at))
   }
   private static func tell(_ hub: OrbitWorkspace, _ reports: [AgentReport], until ok: () -> Bool) -> Bool {
@@ -46,6 +46,16 @@ enum LibraryChartsRestAppProbe {
   private static func rows(_ page: SessionsPage) -> [SessionRow] { seen(page).compactMap { $0 as? SessionRow } }
   private static func ids(_ page: SessionsPage) -> Set<ObjectIdentifier> { Set(rows(page).map(ObjectIdentifier.init)) }
   private static func said(_ page: SessionsPage) -> String { rows(page).compactMap { $0.accessibilityLabel() }.joined(separator: "\n") }
+  /// Every word in the page, read or spoken, also in what is hidden.
+  private static func everything(_ page: SessionsPage) -> String {
+    all(page).flatMap { [$0.accessibilityLabel(), $0.accessibilityValue() as? String, $0.toolTip, ($0 as? NSTextField)?.stringValue, ($0 as? NSButton)?.title] }
+      .compactMap { $0 }.joined(separator: "\n")
+  }
+  private static func tells(_ page: SessionsPage) -> Bool { ["Task ", "summary", "tests", "Job "].contains { everything(page).contains($0) } }
+  /// What the pane beside the list says aloud.
+  private static func pane(_ page: SessionsPage) -> String {
+    all(page).filter { String(describing: type(of: $0)) == "SessionDetail" }.compactMap { $0.accessibilityLabel() }.joined()
+  }
   private static func hasSilk(_ page: SessionsPage) -> Bool { page.board.silk.layer?.sublayers?.first?.contents != nil }
 
   /// The headings of the list are those of the groups now.
@@ -161,6 +171,49 @@ enum LibraryChartsRestAppProbe {
     check(tell(hub, [report(2, .yourTurn, "Waits for the build", jobs: 1, at: Date())]) { group(2) == .waiting }, "Gemini waits again", group(2) as Any)
     open(agents: true)
     checkHeads(page, hub, "back from Live Activity after a change")
+
+    // Privacy mode comes on while the page is away. Read at once after the return, before anything is drawn.
+    for (tab, name) in [(1, "Sessions"), (0, "Overview")] {
+      for away in ["Live Activity", "another section"] {
+        let when = "\(name), over \(away)"
+        pick(1)
+        check(tells(page), "\(when): control, the list says what they do")
+        pick(tab)
+        if away == "Live Activity" { open(agents: false) } else { page.stop() }
+        hub.agentPrivacy = true
+        page.show(agents: true)
+        check(!tells(page), "\(when): Privacy mode holds at once, also in what is hidden", everything(page))
+        page.show(agents: false)
+        check(!tells(page), "\(when): …and in Live Activity", everything(page))
+        page.show(agents: true)
+        hub.agentPrivacy = false
+        page.refresh()
+      }
+    }
+
+    // An entry is removed while the page is away, then all of them.
+    for tab in [1, 0] {
+      let gone = tab == 1 ? 0 : 1, when = tab == 1 ? "Sessions" : "Overview"
+      pick(1)
+      check(everything(page).contains("Task \(gone)"), "\(when): control, the entry is there")
+      pick(tab)
+      open(agents: false)
+      hub.update(activity: true) { data in data.sessions.removeAll { $0.agent == names[gone] } }
+      page.show(agents: true)
+      check(!everything(page).contains("Task \(gone)"), "\(when): a removed entry is gone at once, also from what is hidden", everything(page))
+      page.show(agents: false)
+      check(!everything(page).contains("Task \(gone)"), "\(when): …and from Live Activity", everything(page))
+      open(agents: true)
+    }
+    pick(1)
+    check(pane(page).contains(names[2]), "control: the pane speaks of the last entry", pane(page))
+    open(agents: false)
+    hub.update(activity: true) { $0.sessions.removeAll() }
+    for agents in [true, false] {
+      page.show(agents: agents)
+      check(rows(page).isEmpty && pane(page).isEmpty && !tells(page), "all removed, \(agents ? "Agents" : "Live Activity"): the pane says nothing of the last one", (rows(page).count, pane(page)))
+    }
+    page.show(agents: true)
 
     // The Library closes.
     pick(3)
