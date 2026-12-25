@@ -942,7 +942,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         }
         record.add(id.rawValue, to: shelf)
       }
-      self?.draftShelf = nil
+      if draft?.id == shelf { self?.draftShelf = nil } // another drag may have started a new shelf meanwhile
       if draft?.id != shelf, self?.workspaceNotch.active == .shelves, hub.data.current?.id == shelf { return }
       if let target = hub.data.shelves.first(where: { $0.id == shelf }) {
         hub.floatShelf?(target, NSEvent.mouseLocation)
