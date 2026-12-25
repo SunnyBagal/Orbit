@@ -31,6 +31,7 @@ enum NotchWordsAppProbe {
         for words in [false, true] { try await shapeLeaves(words: words) }
       }
       try await turnedRound()
+      try await closedAtOnce()
       try reduceMotion()
       print("Notch words: soon readable, sharp, whole at the end, also when the page changes on the way and with Reduce Motion.")
     } catch {
@@ -207,6 +208,33 @@ enum NotchWordsAppProbe {
     }
     try require(looks > 0, "The Mac was too busy to look at the way back after the first move's end")
     print("Turned round halfway: the way back ran to its end, looked at \(looks) times after the first move's end")
+  }
+
+  /// Waits until nothing moves on the mask any more. Returns how long that took.
+  @discardableResult
+  static func still(_ mask: CALayer, _ what: String, since started: Double = CACurrentMediaTime()) async throws -> Double {
+    while !(mask.animationKeys() ?? []).isEmpty {
+      try require(CACurrentMediaTime() - started < 1, "The ended move stays: \(what)")
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    return CACurrentMediaTime() - started
+  }
+
+  /// An opening closed in the same turn of the loop: the way back replaces it and runs its whole length.
+  static func closedAtOnce() async throws {
+    let panel = OrbitPanel.make(frame: geometry.leftPanelRect, background: .slate, edge: .left)
+    guard let content = panel.contentView else { throw Failure(description: "No content") }
+    content.addSubview(page())
+    panel.orderFrontRegardless()
+    defer { panel.orderOut(nil) }
+    panel.reveal(in: geometry, hasNotch: true, animated: true)
+    guard let mask = content.layer?.mask as? CAShapeLayer else { throw Failure(description: "No mask") }
+    let closed = NotchOutline.closed(geometry, hasNotch: true).offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY).path
+    NotchMotion.move(mask, to: closed, timing: NotchMotion.closeTiming)
+    let gone = try await still(mask, "closed at once")
+    print(String(format: "Closed at once: the way back was gone after %.0f ms", gone * 1000))
+    try require(gone >= NotchMotion.duration - 0.02, "Closed at once: the way back was cut short")
+    try require(mask.path?.boundingBoxOfPath == closed.boundingBoxOfPath, "Closed at once: the shape is not in the notch")
   }
 
   static func reduceMotion() throws {
