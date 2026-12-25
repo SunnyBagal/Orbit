@@ -94,6 +94,14 @@ struct BlobStore: Sendable {
 
   func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
+  /// The size of these payloads and their thumbnails. A missing file counts as nothing.
+  func bytes(of hashes: [String]) -> Int {
+    var file = stat()
+    return hashes.flatMap { [payloadURL($0), thumbnailURL($0)] }.reduce(0) {
+      lstat($1.path, &file) == 0 ? $0 + Int(file.st_size) : $0
+    }
+  }
+
   func remove(_ hash: String) throws {
     guard Self.isHash(hash) else { return }
     for url in [payloadURL(hash), thumbnailURL(hash)] {
