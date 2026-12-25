@@ -457,6 +457,29 @@ enum LibrarySectionsAppProbe {
     check("choice", !says("Made-up clip number 1"), "a deleted pin shows again")
     try await rest(400)
     check("choice", says("Made-up clip number 2") && !says("Made-up clip number 1"), "the pins after a delete are not the other two")
+
+    // A limit removes a clip that is on a shelf, the panel unpins one, both while Clipboard is open:
+    // the app then only asks for a refresh.
+    try press("Collections")
+    try await wait("the shelves") { !library.probeController!.probeCollections.isLoading }
+    try await rest(300)
+    let shelved = library.probeController!.probeCollections.rows.first {
+      let title = $0.entry.print.title // not one of the pins
+      return ![" 0", " 1", " 2"].contains(where: title.hasSuffix)
+    }
+    try press("Clipboard")
+    try await rest(100)
+    if let shelved { try store(model).delete(shelved.entry.print.id) } else { check("choice", false, "no shelf clip to remove") }
+    if let two = try store(model).libraryPage(filter: LibraryFilter(scope: .pinned), after: nil, limit: 10).items.first(where: { $0.title == "Made-up clip number 2" }) {
+      try store(model).unpin(two.id)
+    }
+    library.refreshIfOpen()
+    try press("Collections")
+    draw()
+    check("choice", !library.probeController!.probeCollections.rows.contains { $0.entry.print.id == shelved?.entry.print.id }, "a shelf clip removed by the limit shows again")
+    try press("Pins & queue")
+    draw()
+    check("choice", !says("Made-up clip number 2"), "a clip unpinned in the panel is still a pin")
   }
 
   /// The other glass design has the same heading place, Settings' plate included.
