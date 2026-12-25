@@ -83,6 +83,8 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
   /// Clips that are gone from the store and still stand on a shelf until it is tidied. Asked for once.
   private var gone: Set<String> = []
   private var job: Task<Void, Never>?
+  /// Which clips are gone, from the moment one may be until the store has answered.
+  private var question: Task<Void, Never>?
   private var shelves: [Shelf] = []
   private(set) var rows: [Row] = []
   private var form: ClipForm?
@@ -206,7 +208,7 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
         }
         // A clip whose delete can still be undone has no summary either, but the store still has it.
         let unread = missing.subtracting(found.keys)
-        return (found, unread.isEmpty ? [] : (try? store.missingClips(unread)) ?? [])
+        return (found, unread.isEmpty ? [] : (try? store.clipsToForget(unread)) ?? [])
       }
       let (found, lost) = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
       guard !Task.isCancelled, let self else { return }
@@ -226,10 +228,29 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
     if reading || !isHidden { reload(group: group) }
   }
 
-  /// Any clip may have gone while a shelf was open. Asked before the page shows, so none is there for a frame.
-  func dropLost() {
+  /// Any clip may have gone. Asked at once and off the main thread, so that the answer is there before
+  /// Back from an open shelf. A newer question takes the place of an older one.
+  func askLost() {
+    if isLoading { reload(group: group) } // what was read so far may be gone too
     guard let store, !entries.isEmpty else { return }
-    drop((try? store.missingClips(Set(entries.keys))) ?? [])
+    let ids = Set(entries.keys)
+    question?.cancel()
+    question = Task { [weak self] in
+      let lost = await Task.detached(priority: .userInitiated) { try? store.clipsToForget(ids) }.value
+      guard !Task.isCancelled, let self, let lost else { return } // a failed read is no answer
+      question = nil
+      gone.formUnion(lost)
+      if !lost.isEmpty { drop(lost) }
+    }
+  }
+
+  /// Back from an open shelf never waits for the store. Without its answer any clip may be gone, so
+  /// none is shown until all are read again. The folders, search, filter and place stay.
+  func dropUnsure() {
+    guard question != nil else { return }
+    question?.cancel()
+    question = nil
+    entries = [:]
   }
 
   /// Undo may have brought a clip back to its shelf.
@@ -243,9 +264,9 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
   func pause() { if pausedScroll == nil { pausedScroll = scroll.contentView.bounds.minY } }
 
   /// Another section. The folders stay built, with their own pictures and place, for the next visit;
-  /// if one still waits for a picture, all are built again then.
+  /// if one still waits for a picture, or a clip may be gone, all are built again then.
   func stop() {
-    guard thumbs.isIdle, !isLoading else { return forget() }
+    guard thumbs.isIdle, !isLoading, question == nil else { return forget() }
     pause()
     thumbs.clear()
     if form != nil { form = nil; filter.selected = 0; arrange() }
@@ -257,6 +278,8 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
     pause()
     job?.cancel()
     job = nil
+    question?.cancel()
+    question = nil
     isLoading = false
     thumbs.clear()
     entries = [:]
@@ -320,7 +343,7 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
     let n = visibleShelves.count
     Study.set(stats, "\(n) \(n == 1 ? "shelf" : "shelves")  ·  \(uniqueItems.formatted(.number)) \(uniqueItems == 1 ? "item" : "items")", 12, 400, palette.muted)
     sortButton.title = alphabetical ? "A – Z" : "Created"
-    let text = visibleShelves.isEmpty ? (query.isEmpty ? "No shelves in this collection" : "No matching shelves")
+    let text = visibleShelves.isEmpty ? (query.isEmpty ? "No shelves in this collection" : isLoading ? "" : "No matching shelves")
       : isLoading ? "" : uniqueItems == 0 ? "Clips you add to a shelf are listed here" : "No items match this filter"
     Study.set(note, text, 14, 400, palette.dim)
   }
