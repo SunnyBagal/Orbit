@@ -2,7 +2,8 @@ import AppKit
 import QuartzCore
 
 /// How soon the words in the notch can be read: the entrance every page there shares, its end state,
-/// a page that changes while the shape still moves, and Reduce Motion. Windows stay off screen.
+/// a page that changes while the shape still moves, and Reduce Motion. Also that the shape's ended move leaves.
+/// Windows stay off screen.
 @main
 @MainActor
 enum NotchWordsAppProbe {
@@ -25,6 +26,10 @@ enum NotchWordsAppProbe {
       while !NSApp.isRunning { try await Task.sleep(for: .milliseconds(10)) }
       try entrance()
       try await pageChange()
+      for _ in 0..<3 {
+        for words in [false, true] { try await shapeLeaves(words: words) }
+      }
+      try await turnedRound()
       try reduceMotion()
       print("Notch words: soon readable, sharp, whole at the end, also when the page changes on the way and with Reduce Motion.")
     } catch {
@@ -112,6 +117,72 @@ enum NotchWordsAppProbe {
       try require(view.layer?.opacity == 1 && CATransform3DIsIdentity(view.layer?.transform ?? CATransform3DMakeScale(2, 2, 2)),
                   "A page is not whole after its entrance")
     }
+  }
+
+  /// The shape's ended move leaves the panel's mask by itself, with nothing else changing. Only the keys are read while it waits.
+  static func shapeLeaves(words: Bool) async throws {
+    let panel = OrbitPanel.make(frame: geometry.leftPanelRect, background: .slate, edge: .left)
+    guard let content = panel.contentView else { throw Failure(description: "No content") }
+    func filled() -> NSView {
+      let view = page()
+      guard words else { return view }
+      let label = NSTextField(labelWithString: "Made-up words")
+      label.frame = NSRect(x: 12, y: 300, width: 300, height: 20)
+      view.addSubview(label)
+      return view
+    }
+    let first = filled()
+    content.addSubview(first)
+    panel.orderFrontRegardless()
+    defer { panel.orderOut(nil) }
+    panel.reveal(in: geometry, hasNotch: true, animated: true)
+    try await Task.sleep(for: .milliseconds(60))
+    first.removeFromSuperview()
+    content.addSubview(filled())
+    panel.reveal(in: geometry, hasNotch: true, animated: true)
+    let mask = content.layer?.mask as? CAShapeLayer, started = CACurrentMediaTime()
+    try require(mask?.animation(forKey: "notch-path") != nil, "The shape does not move")
+    var gone = 0.0
+    while !(mask?.animationKeys() ?? []).isEmpty {
+      try require(CACurrentMediaTime() - started < 1, "The shape's ended move stays on the mask, \(words ? "page with words" : "empty page")")
+      try await Task.sleep(for: .milliseconds(10))
+      gone = CACurrentMediaTime() - started
+    }
+    print(String(format: "The shape's move was gone after %.0f ms, %@", gone * 1000, words ? "page with words" : "empty page"))
+    try require(gone >= NotchMotion.duration - 0.02, "The shape's move was cut short")
+  }
+
+  /// An opening sent back halfway: the end of the first move leaves the second one alone.
+  static func turnedRound() async throws {
+    let panel = OrbitPanel.make(frame: geometry.leftPanelRect, background: .slate, edge: .left)
+    guard let content = panel.contentView else { throw Failure(description: "No content") }
+    content.addSubview(page())
+    panel.orderFrontRegardless()
+    defer { panel.orderOut(nil) }
+    let closed = NotchOutline.closed(geometry, hasNotch: true).offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY).path
+    var looks = 0
+    for _ in 0..<5 where looks == 0 {
+      panel.reveal(in: geometry, hasNotch: true, animated: true)
+      let opened = CACurrentMediaTime()
+      try await Task.sleep(for: .milliseconds(150))
+      guard let mask = content.layer?.mask as? CAShapeLayer else { throw Failure(description: "No mask") }
+      NotchMotion.move(mask, to: closed, timing: NotchMotion.closeTiming)
+      let turned = CACurrentMediaTime()
+      while true {
+        let runs = mask.animation(forKey: "notch-path") != nil, now = CACurrentMediaTime()
+        // Read before the clock, so a busy Mac can't make a move that has rightly ended look cut short.
+        if now - turned < NotchMotion.duration - 0.02 {
+          try require(runs, "The way back was cut short after \(Int((now - turned) * 1000)) ms")
+          if now - opened > NotchMotion.duration + 0.03 { looks += 1 }
+        } else if !runs { break }
+        try require(now - turned < 1, "The way back stays on the mask")
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      let shown = (mask.presentation() ?? mask).path?.boundingBoxOfPath ?? .null, goal = closed.boundingBoxOfPath
+      try require(abs(shown.minY - goal.minY) < 0.5 && abs(shown.width - goal.width) < 0.5, "The shape did not end in the notch")
+    }
+    try require(looks > 0, "The Mac was too busy to look at the way back after the first move's end")
+    print("Turned round halfway: the way back ran to its end, looked at \(looks) times after the first move's end")
   }
 
   static func reduceMotion() throws {
