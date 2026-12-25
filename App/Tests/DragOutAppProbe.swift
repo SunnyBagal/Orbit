@@ -207,6 +207,78 @@ enum DragOutAppProbe {
     }
   }
 
+  // MARK: A mark as secret that comes late
+
+  /// Holds the queue that saves copies, as a long index write does.
+  final class Hold: Sendable {
+    private let isOn = OSAllocatedUnfairLock(initialState: false)
+    func set(_ on: Bool) { isOn.withLock { $0 = on } }
+    func pause() { if isOn.withLock({ $0 }) { Thread.sleep(forTimeInterval: 0.6) } }
+  }
+  /// Saves one copy as the running app does, then hands over what marks that copy as secret, too late.
+  /// Until the first `await` of `body` no timed poll can look at the copy, so only the drag does.
+  static func copied(_ type: String, _ data: Data, _ body: (Rig, ItemID, _ mark: () -> Void, _ judge: () async throws -> Void) async throws -> Void) async throws {
+    try await with { rig in
+      let board = NSPasteboard.withUniqueName(), hold = Hold()
+      board.clearContents()
+      let capture = CaptureService(store: rig.store, defaults: rig.defaults, pasteboard: board, beforeIngest: { hold.pause() })
+      capture.start()
+      defer { capture.stop(); board.releaseGlobally() }
+      @MainActor func judge() async throws {
+        hold.set(false)
+        _ = ClipboardDoor.pass(board)
+        for _ in 0..<1000 where capture.gate.capturesInFlight > 0 { await pause(4) }
+        guard capture.gate.capturesInFlight == 0 else { throw Failure(what: "the copy") }
+      }
+      board.setData(data, forType: .init(type))
+      try await judge()
+      guard let id = try rig.store.page(type == PasteboardTypes.png ? .images : .text, limit: 1).items.first?.id else { throw Failure(what: "no copy") }
+      try await body(rig, id, { hold.set(true); board.setString("", forType: .init(PasteboardTypes.concealed)) }, judge)
+    }
+  }
+  static func late() async throws {
+    let words = Data("made up password".utf8)
+    var notes: [PasteNotice] = []
+    // A row asks for the same, but would need time to show up.
+    @MainActor func begin(_ rig: Rig, _ id: ItemID) -> Bool {
+      rig.drag.clearContents()
+      guard let writer = ClipDrag.item(for: id, in: rig.store, tell: { notes.append($0) }) else { return false }
+      return rig.drag.writeObjects([writer])
+    }
+    func isBusy() -> Bool { notes.count == 1 && notes[0].title == "Not yet. Try again." }
+
+    try await copied(PasteboardTypes.plainText, words) { rig, id, mark, judge in
+      check(begin(rig, id), "control: a clip that was just copied can be dragged")
+      ClipDrag.end([])
+      mark()
+      check(!begin(rig, id), "marked as secret, but not judged yet, it can't")
+      check(isBusy(), "…and a note says to try again", "\(notes.count) notes")
+      try await judge()
+      check(rig.store.isHidden(id) || (try? rig.store.dragKind(of: id)) == nil, "control: it was secret")
+    }
+    notes = []
+    try await copied(PasteboardTypes.plainText, words) { rig, id, mark, judge in
+      // From 100 ms on, a look at the clipboard can be the last one at this copy. The drag's isn't.
+      usleep(120_000)
+      check(begin(rig, id), "control: a clip is dragged")
+      mark()
+      check((rig.data(PasteboardTypes.plainText) ?? Data()).isEmpty, "marked as secret during the drag, an app gets nothing")
+      await pause(50)
+      check(isBusy(), "…and a note says to try again", "\(notes.count) notes")
+      ClipDrag.end([])
+      try await judge()
+      check(rig.store.isHidden(id) || (try? rig.store.dragKind(of: id)) == nil, "control: it was secret")
+    }
+    try await copied(PasteboardTypes.png, Synthetic.image(width: 40, height: 30, format: .png, seed: 6)) { rig, id, mark, judge in
+      check(begin(rig, id), "control: a picture is dragged")
+      mark()
+      let out = ClipDrag.out!, target = try makeTemporaryStoreDirectory("drag-late").appendingPathComponent("x.png")
+      check(await write(out, to: target) != nil && !FileManager.default.fileExists(atPath: target.path), "marked as secret during the drag, it leaves no file")
+      ClipDrag.end([])
+      try await judge()
+    }
+  }
+
   // MARK: Files
 
   /// Every name a folder showed while it was watched: what a kill at that moment would leave behind.
@@ -339,7 +411,7 @@ enum DragOutAppProbe {
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
     let cases: [(String, () async throws -> Void)] = [
-      ("text", text), ("picture", picture), ("file", file), ("hidden", hidden), ("files", files), ("busy", busy), ("home", home),
+      ("text", text), ("picture", picture), ("file", file), ("hidden", hidden), ("late", late), ("files", files), ("busy", busy), ("home", home),
     ]
     for (name, run) in cases {
       do { try requireOrbitGuard(); try await run() } catch { check(false, name, "stopped: \((error as? Failure)?.what ?? "\(type(of: error))")") }
