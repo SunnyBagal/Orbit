@@ -5770,18 +5770,18 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     totalWidth >= 980 ? 222 : totalWidth >= 874 ? 188 : 166
   }
 
+  /// Where each row of the sidebar ends, and all of them with the space under the last.
+  private var sidebarRowEnds: [CGFloat] = [], sidebarRowsEnd: CGFloat = 0
+
   /// Brings the sidebar's rows up to date in place. Every row has the same place in every section:
   /// Clipboard's own filters come last and stay there, so nothing above them ever moves for them.
-  /// Where the sidebar's rows end, with the space under them.
-  private var sidebarRowsEnd: CGFloat = 0
-
   private func syncSidebar(animatedSections: Bool = false) {
     let animated = animatedSections && !OrbitMotion.reduceMotion
     let pal = study, hub = OrbitWorkspace.shared
     let sideInset: CGFloat = lastSidebarWidth >= 222 ? 13 : 9
     let w = max(140, lastSidebarWidth - 1 - sideInset * 2)
     var y: CGFloat = 0
-    var order: [SidebarItem] = []
+    var order: [SidebarItem] = [], ends: [CGFloat] = []
 
     func glide(_ view: NSView, to frame: NSRect, fadingIn: Bool = false) {
       if fadingIn { view.alphaValue = 0 }
@@ -5797,6 +5797,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       order.append(item)
       let frame = NSRect(x: 0, y: y, width: w, height: height)
       y += height
+      ends.append(y)
       if let row = sidebarViews[item] {
         row.show(title, look: look, count: count)
         if row.frame != frame { if animated { glide(row, to: frame) } else { row.frame = frame } }
@@ -5879,6 +5880,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       sidebarViews[item] = nil
       if focused { view.window?.makeFirstResponder(sidebarViews[.scope(.all)]) }
     }
+    sidebarRowEnds = ends
     sidebarRowsEnd = y + 12
     placeSidebarList()
 
@@ -6738,8 +6740,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func placeSidebarList() {
     let top: CGFloat = 105, inset: CGFloat = lastSidebarWidth >= 222 ? 13 : 9, w = max(140, lastSidebarWidth - 1 - inset * 2)
     let room = max(0, view.bounds.height - top - 42)
-    let rows = sidebarOrder.compactMap { sidebarViews[$0]?.frame.maxY }
-    let height = sidebarRowsEnd <= room ? room : rows.filter { $0 <= room }.max() ?? room
+    let height = sidebarRowsEnd <= room ? room : sidebarRowEnds.last { $0 <= room } ?? room
     let frame = NSRect(x: inset, y: top, width: w, height: height)
     if sidebarScroll.frame != frame { sidebarScroll.frame = frame }
     let doc = NSRect(x: 0, y: 0, width: w, height: max(sidebarRowsEnd, height))
