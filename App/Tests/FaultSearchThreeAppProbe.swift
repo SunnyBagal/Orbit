@@ -285,14 +285,19 @@ enum FaultSearchThreeAppProbe {
     window.makeFirstResponder(nil)
     await pause(100)
     guard let again = owner.window else { throw Failure(what: "window") }
-    try typed("250", in: "Unpinned items to keep", of: again)
+    let left = AppSettings(defaults: defaults).values.diskBudgetMB
+    check(budget != 777 && left == 777, "control: a number typed and the field left: kept", "\(left)")
+    try typed("2500", in: "Disk budget (MB)", of: again)
+    // A lower limit is dropped at Quit on purpose: it may be half typed, and the next start would delete by it.
+    let (second, other) = try historyPage(settings)
+    try typed("250", in: "Unpinned items to keep", of: other)
     // Registered after the delegate, so it runs after the delegate's own applicationWillTerminate.
     let last = AtQuit {
       let kept = AppSettings(defaults: defaults).values
-      check(budget != 777 && kept.diskBudgetMB == 777, "control: a number typed and the field left, then Quit: kept", "\(kept.diskBudgetMB)")
-      check(kept.historyLimit == 250, "a number typed, then Quit: kept", "\(kept.historyLimit)")
+      check(kept.diskBudgetMB == 2_500, "a higher limit typed, then Quit: kept", "\(kept.diskBudgetMB)")
+      check(kept.historyLimit == 1_000, "a lower limit typed, then Quit: the saved one stays", "\(kept.historyLimit)")
       defaults.removePersistentDomain(forName: suite); board.releaseGlobally()
-      withExtendedLifetime((owner, app)) {}
+      withExtendedLifetime((owner, second, app)) {}
       print("\(good) of \(good + bad) ok")
       fflush(stdout)
       if bad > 0 { exit(1) }
