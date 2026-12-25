@@ -789,6 +789,7 @@ final class NotchShelfPage: NSView, NotchPage {
     if !queue, let was, let focused, !shown.contains(focused) { self.focused = shown.isEmpty ? nil : shown[min(was, shown.count - 1)] }
     let scrolled = lead(strip), tabsScrolled = lead(tabs), rtl = mirrored
     let hadKeyboard = focused != nil && (window?.firstResponder as? NSView)?.isDescendant(of: row) == true
+    let hadPage = queue && window?.isKeyWindow == true && (window?.firstResponder as? NSView)?.isDescendant(of: self) == true
     let held = window?.isKeyWindow == true ? subviews.first { $0 is StudyButton && $0 === window?.firstResponder } as? StudyButton : nil
     cards = [:]
     tabHits = [:]
@@ -945,6 +946,16 @@ final class NotchShelfPage: NSView, NotchPage {
       if place == nil, !queue { place = .shelf }
     }
     if !queue { focusPlace(scrolls: false) } else if hadKeyboard, let focused { focus(focused) }
+    if hadPage { keepKeyboard(near: was ?? 0) }
+  }
+
+  /// What had the keyboard on the queue's page is gone: a clip has it now, else Undo, else the paste button.
+  private func keepKeyboard(near place: Int) {
+    guard let window, (window.firstResponder as? NSView)?.isDescendant(of: self) != true else { return }
+    let drawn = shown.filter { cards[$0] != nil }
+    if !drawn.isEmpty { focus(drawn[min(place, drawn.count - 1)]); return }
+    let buttons = subviews.compactMap { $0 as? StudyButton }
+    if let next = buttons.first(where: { $0.title == "Undo" }) ?? buttons.first(where: { $0.accessibilityLabel() == "Paste with ⌘V" }) { window.makeFirstResponder(next) }
   }
 
   /// How far a row is scrolled from the side it starts on.
@@ -1050,6 +1061,12 @@ final class NotchShelfPage: NSView, NotchPage {
   /// ⌘ keys come here before the menu bar's, which has a Copy of its own.
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if !queue, event.modifierFlags.contains(.command), handleShelfKey(event) { return true }
+    // Also when nothing on the queue's page has the focus.
+    if queue, window?.isKeyWindow == true, hub.canUndoQueue, event.charactersIgnoringModifiers?.lowercased() == "z",
+       event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command {
+      hub.undoQueueEdit()
+      return true
+    }
     return super.performKeyEquivalent(with: event)
   }
 
