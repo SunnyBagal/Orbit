@@ -1634,9 +1634,11 @@ public final class ClipStore: @unchecked Sendable {
       try Self.setPendingDeleteBit(db, false)
     }
     guard !allIDs.isEmpty else { return ([], false) }
-    let wanted: Set<String> = lock.withLock {
+    let staged: Set<String> = lock.withLock {
       wantedTokens.keys.reduce(into: []) { $0.formUnion(pendingDeleteTokens[$1] ?? []) }
     }
+    // A clip that turned out to be secret isn't wanted any more.
+    let wanted = staged.subtracting(removals.ids)
     var hashes: [String] = []
     var deletedAny = false
     for raw in allIDs where !wanted.contains(raw) {
