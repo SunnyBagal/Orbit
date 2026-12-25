@@ -133,6 +133,111 @@ struct FaultSearchFourRepairTests {
     #expect(Array(gone.prefix(5)) == [clips[2], clips[3], clips[4], first, second])
   }
 
+  @Test("a copy dated a few ms too early is forgotten once it is in order again, and when it is pinned or deleted")
+  func misdatedAreForgotten() throws {
+    var settings = Settings()
+    settings.historyLimit = 5
+    let store = try freshStore(settings)
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    var clips: [ItemID] = []
+    for n in 0..<4 { clips.append(try save(store, "clip \(n)", Self.start + Double(n))) }
+    let early = try save(store, "early", Self.start + 2.995)
+    #expect(store.misdated.map(\.id) == [early.rawValue])
+    var gone: [ItemID] = []
+    for n in 0..<6 {
+      _ = try save(store, "later \(n)", Self.start + 10 + Double(n))
+      gone += try store.enforceLimits(now: Self.start + 10 + Double(n))
+    }
+    #expect(Array(gone.prefix(5)) == clips + [early])
+    #expect(store.misdated.isEmpty)
+
+    for pins in [true, false] {
+      let other = try save(store, "early again \(pins)", Self.start + 14.5)
+      #expect(store.misdated.map(\.id) == [other.rawValue])
+      if pins { try store.pin(other) } else { try store.delete(other) }
+      for n in 0..<2 { _ = try save(store, "more \(pins) \(n)", Self.start + (pins ? 20 : 30) + Double(n)) }
+      _ = try store.enforceLimits(now: Self.start + 40)
+      #expect(store.misdated.isEmpty, "pinned: \(pins)")
+    }
+  }
+
+  @Test("copies made after one from the future go in order, also when that one is deleted")
+  func futureClipDeleted() throws {
+    var settings = Settings()
+    settings.historyLimit = 4
+    let store = try freshStore(settings)
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let future = try save(store, "from the future", Self.start + 365 * Self.day)
+    var copies: [ItemID] = []
+    for n in 0..<3 { copies.append(try save(store, "copy \(n)", Self.start + Double(n))) }
+    #expect(store.misdated.count == 3)
+    try store.delete(future)
+    var gone: [ItemID] = []
+    for n in 3..<12 {
+      copies.append(try save(store, "copy \(n)", Self.start + Double(n)))
+      gone += try store.enforceLimits(now: Self.start + Double(n))
+    }
+    #expect(gone == Array(copies.prefix(8)))
+    #expect(store.misdated.isEmpty)
+  }
+
+  @Test("one misdated copy doesn't make a cut for a lower budget slower")
+  func stepsWithAMisdatedCopy() throws {
+    func steps(misdated: Bool) throws -> (steps: Int, gone: Int) {
+      var settings = Settings()
+      settings.historyLimit = 100_000
+      let store = try freshStore(settings), count = 12_000, start = Self.start.timeIntervalSince1970
+      defer { try? FileManager.default.removeItem(at: store.directory) }
+      try store.db.write { db in
+        for n in 0..<count {
+          let id = "clip \(n)", text = "synthetic clip \(n)", at = start + Double(n)
+          try db.execute(sql: """
+            INSERT INTO item (id, panel, title, firstCopiedAt, lastCopiedAt, contentHash) VALUES (?, 'text', ?, ?, ?, ?)
+            """, arguments: [id, text, at, at, "hash \(n)"])
+          try db.execute(sql: "INSERT INTO representation (itemId, ord, type, data) VALUES (?, 0, ?, ?)",
+                         arguments: [id, T.plainText, Data(repeating: 0x78, count: 3_000)])
+          try SearchIndex.write(db, itemID: id, text: text)
+        }
+      }
+      // As after a clock correction of 5 ms, or on time.
+      _ = try save(store, "one more", Date(timeIntervalSince1970: start + Double(count) - 1 + (misdated ? -0.005 : 0.005)))
+      #expect(store.misdated.count == (misdated ? 1 : 0))
+      _ = try store.enforceLimits(now: Self.start + Double(count))
+      let budget = try store.libraryStorageBytes() - 24_000_000
+      try store.update { $0.diskBudgetBytes = budget }
+      var pass = ClipStore.LimitsPass(), steps = 1
+      while try store.stepLimits(&pass, now: Self.start + Double(count)) { steps += 1 }
+      #expect(try store.libraryStorageBytes() <= budget)
+      return (steps, pass.evicted.count)
+    }
+    let without = try steps(misdated: false), with = try steps(misdated: true)
+    #expect(abs(with.steps - without.steps) <= 1, "\(with), \(without)")
+    #expect(abs(with.gone - without.gone) <= without.gone / 50, "\(with), \(without)")
+    #expect(with.gone > 2_000 && with.steps < 100, "\(with)")
+  }
+
+  // MARK: The file with the last time
+
+  @Test("the file holds one time, for the owner only, and a benchmark store with it opens again")
+  func lastTimeFile() throws {
+    let folder = try makeTemporaryStoreDirectory(), bench = folder.appendingPathComponent("bench")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let elsewhere = folder.appendingPathComponent("ordinary")
+    do {
+      let lease = try BenchStoreLease.seed(at: bench, protecting: elsewhere), store = try ClipStore(directory: bench)
+      _ = try save(store, "synthetic", Self.start)
+      _ = try store.enforceLimits(now: Self.start)
+      try store.clearAll()
+      try lease.markReady(itemCount: 0)
+    }
+    let file = bench.appendingPathComponent(".last-time")
+    #expect(try Double(String(contentsOf: file, encoding: .utf8)) == Self.start.timeIntervalSince1970)
+    #expect((try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+    do { _ = try BenchStoreLease.open(at: bench, protecting: elsewhere) }
+    _ = try BenchStoreLease.seed(at: bench, protecting: elsewhere)
+    #expect(!FileManager.default.fileExists(atPath: file.path), "a new seed starts without it")
+  }
+
   @Test("a clip that is really too old expires before one that isn't, whatever the clock was")
   func expiryUsesTheDate() throws {
     var settings = Settings()
