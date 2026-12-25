@@ -10,9 +10,12 @@ struct AgentUsageLog {
   private var entries: [Entry] = []
   private var saved = Date.distantPast
   private var isChanged = false
+  /// Where the writing happens: at once, or in order on a queue.
+  typealias Write = @Sendable (@escaping @Sendable () -> Void) -> Void
+  private let write: Write
 
-  init(_ file: URL?, calendar: Calendar = .current) {
-    (self.file, self.calendar) = (file, calendar)
+  init(_ file: URL?, calendar: Calendar = .current, write: @escaping Write = { $0() }) {
+    (self.file, self.calendar, self.write) = (file, calendar, write)
     guard let file, let data = try? Data(contentsOf: file), data.count < 1 << 20, let old = try? JSONDecoder().decode([Entry].self, from: data) else { return }
     entries = old.filter { date($0.day) != nil && $0.provider.count <= 40 && (1...1_000_000_000_000_000).contains($0.tokens) }
   }
@@ -47,9 +50,12 @@ struct AgentUsageLog {
     (isChanged, saved) = (false, now)
     let first = first(now)
     entries.removeAll { $0.day < first }
-    mkdir(file.deletingLastPathComponent().path, 0o700)
-    guard let data = try? JSONEncoder().encode(entries), (try? data.write(to: file, options: .atomic)) != nil else { return }
-    chmod(file.path, 0o600)
+    let entries = entries
+    write {
+      mkdir(file.deletingLastPathComponent().path, 0o700)
+      guard let data = try? JSONEncoder().encode(entries), (try? data.write(to: file, options: .atomic)) != nil else { return }
+      chmod(file.path, 0o600)
+    }
   }
 
   private func first(_ now: Date) -> String { name(calendar.date(byAdding: .day, value: 1 - Self.days, to: now) ?? now) }

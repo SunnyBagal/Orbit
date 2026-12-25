@@ -86,6 +86,8 @@ final class AgentLiveStore: AgentLiveSource {
   private var news: [AgentSource: AgentNews] = [:]
   private var adapters: [AgentSource: any AgentNewsAdapter] = [:]
   private var log: AgentUsageLog, hourLog: AgentHourLog
+  /// Writes both files one after another, away from the main thread.
+  private let files: DispatchQueue
   private(set) var requests: [AgentRequest] = []
   /// Nothing is answered behind a locked or sleeping screen.
   var locked: () -> Bool = { false }
@@ -96,7 +98,9 @@ final class AgentLiveStore: AgentLiveSource {
   var onRequests: (() -> Void)?
 
   init(_ file: URL?) {
-    (log, hourLog) = (AgentUsageLog(file), AgentHourLog(beside: file))
+    let files = DispatchQueue(label: "com.sunnybagal.orbit.agent-counts", qos: .utility)
+    self.files = files
+    (log, hourLog) = (AgentUsageLog(file) { files.async(execute: $0) }, AgentHourLog(beside: file) { files.async(execute: $0) })
     // Old counts go at every start, even if no agent is ever connected again and nobody opens the page.
     log.trim(at: Date())
     hourLog.trim(at: Date())
@@ -125,6 +129,7 @@ final class AgentLiveStore: AgentLiveSource {
   func clear() {
     news = [:]
     if !adapters.isEmpty { log.save(at: Date()); hourLog.save(at: Date()) }
+    files.sync {} // Orbit may be quitting: what was counted is in the files first
     adapters = [:]
     arrange()
   }

@@ -14,9 +14,10 @@ struct AgentHourLog {
   private var entries: [Entry] = []
   private var saved = Date.distantPast
   private var isChanged = false
+  private let write: AgentUsageLog.Write
 
-  init(beside days: URL?, calendar: Calendar = .current) {
-    self.calendar = calendar
+  init(beside days: URL?, calendar: Calendar = .current, write: @escaping AgentUsageLog.Write = { $0() }) {
+    (self.calendar, self.write) = (calendar, write)
     file = days?.deletingLastPathComponent().appendingPathComponent("usage-hours.json")
     guard let file, let data = try? Data(contentsOf: file), data.count < 1 << 20, let old = try? JSONDecoder().decode([Entry].self, from: data) else { return }
     entries = old.filter { (0...10_000_000_000).contains($0.hour) && (1...1_000_000_000_000_000).contains($0.tokens) }
@@ -53,8 +54,11 @@ struct AgentHourLog {
     (isChanged, saved) = (false, now)
     let first = first(now)
     entries.removeAll { $0.hour < first }
-    mkdir(file.deletingLastPathComponent().path, 0o700)
-    guard let data = try? JSONEncoder().encode(entries), (try? data.write(to: file, options: .atomic)) != nil else { return }
-    chmod(file.path, 0o600)
+    let entries = entries
+    write {
+      mkdir(file.deletingLastPathComponent().path, 0o700)
+      guard let data = try? JSONEncoder().encode(entries), (try? data.write(to: file, options: .atomic)) != nil else { return }
+      chmod(file.path, 0o600)
+    }
   }
 }
