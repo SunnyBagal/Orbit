@@ -1349,12 +1349,16 @@ final class LibraryViewModel {
   private func clipsCompleted(_ ids: Set<ItemID>) {
     ids.forEach(forgetContent)
     if selectedID.map(ids.contains) == true { detailTask?.cancel() } // it may be reading the half
-    let store = self.store, listed = ids.filter(containsItem), generation = destructiveGeneration
+    let store = self.store, generation = destructiveGeneration
+    let listed = ids.filter { id in containsItem(id) || kept?.items.contains { $0.id == id } == true }
     guard !listed.isEmpty else { return }
     Task { [weak self] in
       let fresh = await Task.detached(priority: .userInitiated) { listed.compactMap { try? store.summary($0) } }.value
       guard let self, destructiveGeneration == generation else { return }
-      for item in fresh { if let index = itemIndexByID[item.id], index < items.count { items[index] = item } }
+      for item in fresh {
+        if let index = itemIndexByID[item.id], index < items.count { items[index] = item }
+        if let index = kept?.items.firstIndex(where: { $0.id == item.id }) { kept?.items[index] = item }
+      }
       onChange?(.feed)
       if let item = selectedItem, ids.contains(item.id) { selectItem(item) }
     }
