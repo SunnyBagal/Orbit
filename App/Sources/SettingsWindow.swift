@@ -1192,6 +1192,7 @@ final class OrbitSettingsViewController: NSViewController {
         limitRows.insert(makeWarningRow("Orbit couldn’t read its saved settings. No limit deletes clips until you check the limits below and choose Use These Limits. Check the app list in Filters too.", width: innerW), at: 0)
         let use = OrbitPillButton(title: "Use These Limits", fontSize: 12, weight: .medium, cornerRadius: LibraryTokens.radii.control)
         use.frame.size = NSSize(width: 130, height: 26)
+        use.clickKeepsFocus = true
         use.onPress = { [weak self] in self?.useLimits() }
         limitRows.append(makeControlRow(title: "", control: use, width: innerW))
       }
@@ -1529,6 +1530,7 @@ final class OrbitSettingsViewController: NSViewController {
   /// Ends the hold on the limits. If clips go then, the person sees how many, and can still say no.
   private func useLimits() {
     limitsTask?.cancel()
+    guard enterTypedNumber() else { return }
     limitsTask = Task { [weak self, settings] in
       let counted = settings.values, effect = await settings.effectOfLimits()
       guard !Task.isCancelled, let self, settings.values.limitsOnHold else { return }
@@ -1540,6 +1542,17 @@ final class OrbitSettingsViewController: NSViewController {
       settings.values.limitsOnHold = false
       rebuildTabContent()
     }
+  }
+
+  /// Enters a number that is still being typed. False if the field didn't take it.
+  private func enterTypedNumber() -> Bool {
+    guard let window = view.window, let editor = window.firstResponder as? NSTextView,
+          let field = editor.delegate as? NumericField, field.isDescendant(of: documentView) else { return true }
+    let typed = editor.string.trimmingCharacters(in: .whitespacesAndNewlines), reader = NumberFormatter()
+    reader.numberStyle = .decimal
+    reader.allowsFloats = false
+    window.makeFirstResponder(nil)
+    return (Int(typed) ?? reader.number(from: typed).flatMap { Int(exactly: $0) }) == field.committed
   }
 
   private func limitsQuestion(_ effect: ClipStore.LimitsEffect?) -> NSAlert {

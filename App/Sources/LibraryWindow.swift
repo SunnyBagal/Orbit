@@ -3386,7 +3386,12 @@ final class OrbitPillButton: NSView {
 
   /// A button inside a group that owns the keyboard (a segmented control) is not a key view itself.
   var ownedByKeyGroup = false
-  override var acceptsFirstResponder: Bool { isEnabled && !ownedByKeyGroup }
+  /// A click leaves the focus in the text field that has it: the press ends the typing itself.
+  /// Otherwise the entry could build the page again under the click, and the press would be lost.
+  var clickKeepsFocus = false
+  override var acceptsFirstResponder: Bool {
+    isEnabled && !ownedByKeyGroup && !(clickKeepsFocus && NSApp.currentEvent?.type == .leftMouseDown)
+  }
   override var canBecomeKeyView: Bool { isEnabled && !ownedByKeyGroup && NSApp.isFullKeyboardAccessEnabled }
   override var focusRingMaskBounds: NSRect { KeyboardFocusCue.ringBounds(for: self) }
   override func drawFocusRingMask() {
