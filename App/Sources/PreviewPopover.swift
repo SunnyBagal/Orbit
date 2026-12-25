@@ -376,7 +376,7 @@ struct PreviewPointerTravel {
 @MainActor
 final class PreviewHoverDwell {
   /// The rest before the first preview opens.
-  static let firstRest: TimeInterval = 0.3
+  static let firstRest: TimeInterval = 0.6
   private let dwell: TimeInterval
   private let retargetDelay: TimeInterval
   private let isOpen: () -> Bool
