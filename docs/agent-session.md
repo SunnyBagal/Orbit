@@ -2,7 +2,7 @@
 
 Start a supported agent in a terminal and it shows up by itself, with nothing to set up. While one runs, the closed notch shows its badge and how many run. Open **Agents** in the notch or **Library → Agents** for the list. Each session shows its title, what it does now, a state, and how long its turn or that state has lasted. Those that need you come first, then those at work, then those whose turn is over. **Open app** brings the owning app forward when Orbit can identify it. Elapsed time starts at process launch and includes idle time. Orbit cannot pause or stop a session it detected. **Ended** means the agent stopped appearing as a terminal session. If its process ended while the screen was locked, the row still has the time it ended. When nobody saw the end, its time has a ~ in front. Only an explicit report can establish an outcome.
 
-In **Settings → General → Agents**, both switches start on. Turn off **Show project folder names** to skip working directory lookups and clear the names already displayed, including those from Herdr. Turn off **Show running agents automatically** to stop discovery, close the connections to Herdr and T3 Code and clear the rows. Manual timers and connected watches remain.
+In **Settings → General → Agents**, two switches start on. Turn off **Show project folder names** to skip working directory lookups and clear the names already displayed, including those from Herdr. Turn off **Show running agents automatically** to stop discovery, close the connections to Herdr and T3 Code and clear the rows. Manual timers and connected watches remain.
 
 ## States
 
