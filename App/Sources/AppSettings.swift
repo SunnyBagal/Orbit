@@ -269,14 +269,10 @@ final class AppSettings {
   }
 
   func setLaunchAtLogin(_ enabled: Bool) {
-    let status = loginStatus()
-    guard status != .notFound else {
-      loginNotice = "macOS couldn’t find Orbit’s login item."
-      return
-    }
     do {
-      switch status {
-      case .notRegistered where enabled:
+      switch loginStatus() {
+      // An app that was never registered can be "not found" until it is.
+      case .notRegistered where enabled, .notFound where enabled:
         try registerLogin(true)
       case .enabled, .requiresApproval:
         if !enabled { try registerLogin(false) }
@@ -284,6 +280,7 @@ final class AppSettings {
         break
       }
       refreshLoginPreference()
+      if enabled, loginStatus() == .notFound { loginNotice = "macOS couldn’t find Orbit’s login item." }
     } catch {
       loginNotice = enabled ? "Orbit couldn’t enable launching at login." : "Orbit couldn’t turn off launching at login."
     }
