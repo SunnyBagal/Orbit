@@ -834,7 +834,6 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       // No store: Settings is the only app window. It gets the same Dock icon, menu bar and ⌘W.
       presence.openWindow(frontmost: environment.frontmostApp(), activation: windowActivation) {
         settingsWindow.show(settings: settings, tab: tab)
-        return NSApp.windows.first { $0.title == "Orbit Settings" && $0.isVisible }
       }
     }
   }
