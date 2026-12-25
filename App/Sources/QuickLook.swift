@@ -151,8 +151,13 @@ final class QuickLookOverlay: NSView {
   override func keyDown(with event: NSEvent) {
     switch event.keyCode {
     case 49, 53: onClose?()
-    default: break // Nothing under the overlay may act while it is open.
+    default:
+      // Nothing under the overlay may act while it is open.
+      if event.modifierFlags.isDisjoint(with: [.command, .control, .option]), let key = PreviewKey(event) { move(key) }
     }
+  }
+  private func move(_ key: PreviewKey) {
+    if isImage { picture.move(key) } else { key.scroll(textScroll) }
   }
   override func cancelOperation(_ sender: Any?) { onClose?() }
   override func mouseDown(with event: NSEvent) {
@@ -160,6 +165,8 @@ final class QuickLookOverlay: NSView {
   }
   override func scrollWheel(with event: NSEvent) {}
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.modifierFlags.contains(.command), event.modifierFlags.isDisjoint(with: [.control, .option]),
+       let key = PreviewKey(event), key.zooms { move(key); return true }
     // ⌘-commands for the list behind stay off; the window's own (⌘W, ⌘Q) pass.
     guard let key = event.charactersIgnoringModifiers?.lowercased(), ["c", "a", "f", "z", ","].contains(key) else { return super.performKeyEquivalent(with: event) }
     return super.performKeyEquivalent(with: event) || true
