@@ -3330,8 +3330,11 @@ enum AccessibilityAuditAppProbe {
           for _ in 0..<40 {
             await settle(window, passes: 1)
             let parts = (asking?.contentView.map(allViews) ?? []).filter { !$0.isHiddenOrHasHiddenAncestor }
-            func part(_ role: NSAccessibility.Role, _ fits: (NSView) -> Bool) -> NSView? { parts.first { $0.accessibilityRole() == role && fits($0) } }
-            guard let field = part(.textField, { $0.accessibilityLabel() == "Keep items for (days)" }), field.accessibilityValue() as? String == "30",
+            func part(_ role: NSAccessibility.Role, _ fits: (NSView) -> Bool) -> NSView? {
+              // VoiceOver meets a text field as its cell.
+              parts.first { (($0 as? NSTextField)?.cell?.accessibilityRole() ?? $0.accessibilityRole()) == role && fits($0) }
+            }
+            guard let field = part(.textField, { ($0 as? NSTextField)?.cell?.accessibilityLabel() == "Keep items for (days)" }), field.accessibilityValue() as? String == "30",
                   part(.staticText, { ($0.accessibilityValue() as? String)?.contains("older than that") == true }) != nil,
                   let cancel = part(.button, { $0.accessibilityLabel() == "Cancel" }),
                   let turnOn = part(.button, { $0.accessibilityLabel() == "Turn On" && $0.isAccessibilityEnabled() }) else {
