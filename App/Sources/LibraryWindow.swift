@@ -3691,10 +3691,12 @@ private final class SidebarNavButton: NSView {
     /// A green dot before the count: something is being watched now.
     var isLive = false
     var usesSharedPill = false
+    /// What the count means, for VoiceOver. Without it the row counts clips.
+    var spokenCount: String?
 
     static func == (a: Look, b: Look) -> Bool {
       a.glyph == b.glyph && a.tint == b.tint && a.appIcon === b.appIcon && a.dot == b.dot
-        && a.isFacet == b.isFacet && a.isLive == b.isLive && a.usesSharedPill == b.usesSharedPill
+        && a.isFacet == b.isFacet && a.isLive == b.isLive && a.usesSharedPill == b.usesSharedPill && a.spokenCount == b.spokenCount
     }
   }
 
@@ -3776,7 +3778,7 @@ private final class SidebarNavButton: NSView {
   override func isAccessibilityElement() -> Bool { true }
   override func accessibilityRole() -> NSAccessibility.Role? { .button }
   override func accessibilityLabel() -> String? {
-    if let countValue, countValue > 0 { return "\(titleText), \(countValue) clips" }
+    if let countValue, countValue > 0 { return titleText + ", " + (look.spokenCount ?? "\(countValue) \(countValue == 1 ? "clip" : "clips")") }
     return titleText
   }
   /// Clipboard stays drawn as the open section while a category or app in it is the selected row.
@@ -5918,8 +5920,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       if tool == .activity {
         count = hub.data.sessions.filter { $0.state == .running }.count
         look.isLive = (count ?? 0) > 0
+        look.spokenCount = "\(count ?? 0) running"
       } else if tool == .agents {
         count = hub.data.sessions.filter { $0.agent != nil && $0.state == .attention }.count
+        look.spokenCount = "\(count ?? 0) waiting"
       }
       add(.tool(tool), tool.title, look, count: count, height: 33)
       y += 4
@@ -5936,7 +5940,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let addFrame = NSRect(x: w - 30, y: y - 30, width: 24, height: 22)
     if addCollectionButton.frame != addFrame { addCollectionButton.frame = addFrame }
     for (i, name) in hub.data.groups.enumerated() {
-      add(.group(name), name, .init(dot: ShelfTint.dot(i), usesSharedPill: true), count: hub.data.shelves.filter { $0.group == name }.count, height: 33)
+      let shelves = hub.data.shelves.filter { $0.group == name }.count
+      add(.group(name), name, .init(dot: ShelfTint.dot(i), usesSharedPill: true, spokenCount: "\(shelves) \(shelves == 1 ? "shelf" : "shelves")"), count: shelves, height: 33)
       y += 4
     }
 
