@@ -23,11 +23,15 @@ struct AgentWeek: Equatable {
       let part = calendar.dateComponents([.weekday, .hour], from: date)
       return Slot(day: ((part.weekday ?? 1) - calendar.firstWeekday + 7) % 7, hour: part.hour ?? 0)
     }
-    var hour = first
-    while hour + 3600 <= now { // at most 720 steps
+    // By this calendar's own hours: the first count may come from a zone where they begin at another minute.
+    func whole(_ date: Date) -> DateInterval {
+      calendar.dateInterval(of: .hour, for: date).flatMap { $0.duration > 0 ? $0 : nil } ?? DateInterval(start: date, duration: 3600)
+    }
+    var hour = whole(first).start
+    while case let end = whole(hour).end, end <= now, end > hour { // at most 721 steps
       let s = slot(hour)
       times[s.day][s.hour] += 1
-      hour += 3600
+      hour = end
     }
     // The hour still running isn't a whole one: it shows only where no finished one is known.
     let running = slot(hour), alone = times[running.day][running.hour] == 0
