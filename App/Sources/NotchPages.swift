@@ -446,11 +446,25 @@ final class NotchDrawing: NSView {
 /// Three prints from the shelf, fanned a little; pointing at them fans them wide.
 final class NotchPile: NSView {
   private var cards: [CALayer] = []
+  private let ids: [ItemID]
   private var fanned = false
   override var isFlipped: Bool { true }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+  /// The print at a point, the front one first, as it stands now.
+  func print(at point: NSPoint) -> (id: ItemID, picture: CGImage?, frame: NSRect)? {
+    guard let layer else { return nil }
+    let place = convertToLayer(point)
+    for (id, card) in zip(ids, cards).reversed() where card.contains((card.presentation() ?? card).convert(place, from: layer)) {
+      let face = card.sublayers?.first?.contents
+      return (id, face.map { $0 as! CGImage }, NSRect(x: point.x - card.bounds.midX, y: point.y - card.bounds.midY,
+                                                       width: card.bounds.width, height: card.bounds.height))
+    }
+    return nil
+  }
+
   init(_ prints: [FolderPrint], thumbs: ClipThumbs) {
+    ids = prints.suffix(3).map(\.id)
     super.init(frame: .zero)
     wantsLayer = true
     for (i, print) in prints.suffix(3).enumerated() {
