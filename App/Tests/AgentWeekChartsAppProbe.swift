@@ -139,11 +139,36 @@ enum AgentWeekChartsAppProbe {
     }
     try write()
     check(counts(days) == [11, 22] && counts(hours) == [11, 22], "the files begin with an old count")
-    let store = AgentLiveStore(days)
+    let store = AgentLiveStore(days), end = Date(timeIntervalSinceNow: 5)
+    while counts(days) != [22] || counts(hours) != [22], Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
     check(counts(days) == [22] && counts(hours) == [22], "a start takes the old counts out of both files", (counts(days), counts(hours)))
+    // Both were read at the start, and once is enough: nobody else writes them.
+    try Data("[]".utf8).write(to: days)
+    try Data("[]".utf8).write(to: hours)
+    check(store.usage.map(\.tokens) == [22] && store.hours.map(\.tokens) == [22], "the files are read once", (store.usage.map(\.tokens), store.hours.map(\.tokens)))
+    // At quit, everything counted is in the files before Orbit is gone.
+    var news = AgentNews()
+    news.spent = 5
+    store.take(news, from: Teller())
+    news.spent = 3 // within the same minute, so not written yet
+    store.take(news, from: Teller())
+    store.clear()
+    check(counts(days) == [30] || counts(days) == [8, 22], "the days are saved whole when the sources close", counts(days))
+    check(counts(hours) == [30] || counts(hours) == [8, 22], "and the hours", counts(hours))
+    // A Mac that stays on for weeks: the page takes old ones out as well.
     try write()
-    check(store.usage.map(\.tokens) == [22] && store.hours.map(\.tokens) == [22], "the page reads the new ones")
-    check(counts(days) == [22] && counts(hours) == [22], "and reading takes the old ones out too", (counts(days), counts(hours)))
+    var log = AgentUsageLog(days), hourLog = AgentHourLog(beside: days)
+    log.trim(at: now)
+    hourLog.trim(at: now)
+    check(counts(days) == [22] && counts(hours) == [22] && log.usage(at: now).map(\.tokens) == [22] && hourLog.usage(at: now).map(\.tokens) == [22], "a trim takes the old ones out too", (counts(days), counts(hours)))
+  }
+  private struct Teller: AgentNewsAdapter {
+    let source = AgentSource.claude, provider = "Claude"
+    func snapshot() async -> [AgentReport]? { nil }
+    func changes() async -> [AgentReport] { [] }
+    func close() async {}
+    func news() async -> AgentNews? { nil }
+    func answer(_ id: UUID, _ answer: AgentRequest.Answer) -> Bool { false }
   }
 
   /// Arrow keys, Increase Contrast, and hours nobody counted.
