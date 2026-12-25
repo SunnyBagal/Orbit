@@ -1357,7 +1357,7 @@ final class OrbitSettingsViewController: NSViewController {
       appRows.append(chooseAppRow)
       addCard(title: settings.values.ignoreAllAppsExceptListed ? "Allowed Applications" : "Ignored Applications", subtitle: "Skip sensitive apps or capture only from an allowlist", rows: appRows)
 
-      addCard(title: "Ignored Pasteboard Types", subtitle: "UTI types that Orbit will ignore during capture", rows: [
+      addCard(title: "Ignored Pasteboard Types", subtitle: "Kinds of clipboard data that Orbit skips", rows: [
         makeFilterBlock(
           placeholder: "Pasteboard type",
           fieldLabel: "Ignored pasteboard type",
