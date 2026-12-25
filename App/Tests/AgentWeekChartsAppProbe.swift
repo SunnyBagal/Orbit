@@ -114,6 +114,10 @@ enum AgentWeekChartsAppProbe {
     let twice = [AgentUsageHour(hour: at(17, 19, 0), tokens: 100), AgentUsageHour(hour: at(24, 19, 0), tokens: 50)]
     check(AgentWeek(twice, now: at(24, 19, 30), calendar: india)?.values[3][19] == 100, "an hour still running doesn't pull the average down")
     check(AgentWeek(twice, now: at(24, 20, 0), calendar: india)?.values[3][19] == 75, "two Thursdays are averaged")
+    // The first count was made in Greenwich's hours, 15:30 here, before the Mac came to a zone with a half.
+    let moved = [AgentUsageHour(hour: at(17, 15, 30), tokens: 40), AgentUsageHour(hour: at(17, 16, 0), tokens: 100), AgentUsageHour(hour: at(24, 16, 0), tokens: 900)]
+    check(AgentWeek(moved, now: at(24, 16, 45), calendar: india)?.values[3][16] == 100, "after a journey, too, the hour still running isn't counted as a whole one", AgentWeek(moved, now: at(24, 16, 45), calendar: india)?.values[3][16] as Any)
+    check(AgentWeek(Array(moved.prefix(2)), now: at(17, 16, 15), calendar: india)?.values[3][16] == 100, "and shows where no other is known", AgentWeek(Array(moved.prefix(2)), now: at(17, 16, 15), calendar: india)?.values[3][16] as Any)
     check(week.spoken.contains("Thursday most at 19:00, 120.") && week.spoken.contains("no count as 0"), "VoiceOver hears each day and what the average means", week.spoken)
     check(week.spoken(.init(day: 3, hour: 19)) == "Thursday 19:00, 120 tokens" && week.spoken(.init(day: 0, hour: 1)) == "Monday 01:00, not counted yet", "and a single hour")
   }
