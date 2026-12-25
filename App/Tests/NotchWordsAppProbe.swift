@@ -34,6 +34,7 @@ enum NotchWordsAppProbe {
       try await closedAtOnce()
       for covered in [false, true] { try await hiddenOnTheWay(covered: covered) }
       try reduceMotion()
+      try withoutMotion()
       print("Notch words: soon readable, sharp, whole at the end, also when the page changes on the way and with Reduce Motion.")
     } catch {
       print("Notch words probe failed: \(error)")
@@ -270,6 +271,19 @@ enum NotchWordsAppProbe {
       }
       let open = NotchOutline.open(geometry).offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY).path
       try require(mask.path?.boundingBoxOfPath == open.boundingBoxOfPath && view.layer?.opacity == 1, "\(what): the next opening is not whole")
+    }
+  }
+
+  /// No motion asked for, from closed and in the middle of an opening: open at once, with nothing left to wait for.
+  static func withoutMotion() throws {
+    for halfway in [false, true] {
+      let panel = OrbitPanel.make(frame: geometry.leftPanelRect, background: .slate, edge: .left)
+      if halfway { panel.reveal(in: geometry, hasNotch: true, animated: true) }
+      panel.reveal(in: geometry, hasNotch: true, animated: false)
+      let open = NotchOutline.open(geometry).offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY).path
+      guard let mask = panel.contentView?.layer?.mask as? CAShapeLayer else { throw Failure(description: "No mask") }
+      try require((mask.animationKeys() ?? []).isEmpty && mask.path?.boundingBoxOfPath == open.boundingBoxOfPath,
+                  "Without motion the shape is not simply open")
     }
   }
 
