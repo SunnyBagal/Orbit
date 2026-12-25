@@ -275,9 +275,14 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
         }
       }
     } catch {
+      // Earlier steps may have removed clips: lists must let go of them all the same.
+      let count = pass.evicted.count
       deliver { [weak self] in
         guard let self else { return }
-        self.onRetentionCompleted?(EvictionOutcome(evictedCount: 0, ranOffMainThread: offMain, failed: true))
+        self.onRetentionCompleted?(EvictionOutcome(evictedCount: count, ranOffMainThread: offMain, failed: true))
+        if count > 0 {
+          self.onEviction?(count)
+        }
         self.onRetentionError?(error)
       }
     }
