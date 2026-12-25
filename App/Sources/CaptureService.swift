@@ -238,8 +238,7 @@ final class CaptureService {
             if case .merged(let whole)? = outcome, whole != clip { read.join(clip, into: whole) }
             // Only what came after it was read says that it isn't to be saved.
             if case .skipped(let reason)? = outcome, CaptureService.takesBack(clip, reason, isPlaced: first.isPlaced, in: store) {
-              // Not `delete`: that would also end the Undo of clips deleted just before.
-              try store.commitStagedDelete(token: store.stageDelete([clip]))
+              store.removeSecret(clip)
               read.removed()
             }
           }
@@ -598,6 +597,7 @@ final class CaptureService {
   /// if its notification isn't here yet.
   private func poll(copiedIn apps: [String?]? = nil) {
     guard scheduler.isStarted else { return }
+    if store.hasUnfinishedRemovals { workQueue.async { [store] in store.finishRemovals() } }
     let count = pasteboard.changeCount
     guard count != lastChangeCount else { return lookAgain() }
     lastChangeCount = count
