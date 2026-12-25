@@ -35,15 +35,12 @@ extension ClipStore {
   /// Tries again to delete what `removeSecret` couldn't. Never on the main thread.
   public func finishRemovals() {
     for (id, var removal) in removals.all {
-      if !removal.isNoted {
-        removal.isNoted = (try? persistStagedDelete(token: removal.token)) != nil || noteRemoval(of: id)
-      }
       do {
-        try commitStagedDelete(token: removal.token)
-        // A delete that failed halfway can have ended the staging without the clip being gone.
+        try finish(&removal, of: id)
+        // Another write can have ended the staging, and its note, without the clip being gone.
         if try isStored(id) {
           removal = .init(token: beginStagingDelete([id]))
-          try commitStagedDelete(token: removal.token)
+          try finish(&removal, of: id)
         }
         removals.set(id, nil)
         try? FileManager.default.removeItem(at: noteURL(id))
@@ -51,6 +48,13 @@ extension ClipStore {
         removals.set(id, removal)
       }
     }
+  }
+
+  private func finish(_ removal: inout UnfinishedRemovals.Removal, of id: ItemID) throws {
+    if !removal.isNoted {
+      removal.isNoted = (try? persistStagedDelete(token: removal.token)) != nil || noteRemoval(of: id)
+    }
+    try commitStagedDelete(token: removal.token)
   }
 
   /// At launch: what an earlier one couldn't delete. If the store still refuses, the clips are hidden.
