@@ -14,7 +14,7 @@ A normal paste gives the app everything that came with the copy, such as that ad
 
 **Your setup.** Settings, with the apps, types and text rules you ignore. Shelf names, the paste queue and the timers you start, with the name of the app you timed. For a connected coding agent, the path of its folder, and the port and the secret word for its token counts.
 
-**Token counts.** If you connect a coding agent, the number of tokens for each day and agent, and for each hour, for 30 days.
+**Token counts.** If you connect a coding agent, the number of tokens for each day and agent, and for each hour, for 30 days. Orbit removes older ones from the files when it starts, when it counts and when it shows them.
 
 ## Where
 

@@ -114,6 +114,30 @@ enum AgentWeekChartsAppProbe {
     check(AgentWeek(twice, now: at(24, 19, 30), calendar: india)?.values[3][19] == 75, "two Thursdays are averaged")
   }
 
+  /// Old counts leave the files without a new one: at a start, and when the page reads them.
+  static func old() throws {
+    let folder = URL(fileURLWithPath: FileManager.default.currentDirectoryPath + "/usage-" + UUID().uuidString), days = folder.appendingPathComponent("usage.json"), hours = folder.appendingPathComponent("usage-hours.json")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let now = Date(), past = now.addingTimeInterval(-40 * 86_400)
+    func counts(_ file: URL) -> [Int] { ((try? JSONSerialization.jsonObject(with: Data(contentsOf: file))) as? [[String: Any]] ?? []).compactMap { $0["tokens"] as? Int }.sorted() }
+    // Written by hand, so that nothing but the reading can cut them.
+    func write() throws {
+      let name = DateFormatter()
+      name.locale = Locale(identifier: "en_US_POSIX")
+      name.dateFormat = "yyyy-MM-dd"
+      func hour(_ date: Date) -> Int { Int(date.timeIntervalSince1970) / 3600 * 3600 }
+      try JSONSerialization.data(withJSONObject: [["day": name.string(from: past), "provider": "Claude", "tokens": 11], ["day": name.string(from: now), "provider": "Claude", "tokens": 22]]).write(to: days)
+      try JSONSerialization.data(withJSONObject: [["hour": hour(past), "tokens": 11], ["hour": hour(now), "tokens": 22]]).write(to: hours)
+    }
+    try write()
+    check(counts(days) == [11, 22] && counts(hours) == [11, 22], "the files begin with an old count")
+    let store = AgentLiveStore(days)
+    check(counts(days) == [22] && counts(hours) == [22], "a start takes the old counts out of both files", (counts(days), counts(hours)))
+    try write()
+    check(store.usage.map(\.tokens) == [22] && store.hours.map(\.tokens) == [22], "the page reads the new ones")
+    check(counts(days) == [22] && counts(hours) == [22], "and reading takes the old ones out too", (counts(days), counts(hours)))
+  }
+
   static func dust(_ week: AgentWeek) {
     for (shape, name) in [(AgentWeekShape.grid, "grid"), (.ridge, "ridge"), (.wheel, "wheel")] {
       let card = AgentWeekCard(week, shape, title: "", spoken: "")
@@ -236,6 +260,7 @@ enum AgentWeekChartsAppProbe {
     try requireOrbitGuard()
     _ = NSApplication.shared
     counts()
+    try old()
     let (hub, live) = world()
     dust(AgentWeek(sample(Date()), now: Date())!)
     try pages(hub, live as! Live)
