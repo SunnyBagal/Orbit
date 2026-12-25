@@ -1221,7 +1221,7 @@ final class OrbitSettingsViewController: NSViewController {
         use.onPress = { [weak self] in self?.useLimits() }
         limitRows.append(makeControlRow(title: "", control: use, width: innerW))
       }
-      addCard(title: "Retention Limits", subtitle: "Pinned clips are always kept regardless of limits", rows: limitRows)
+      addCard(title: "Retention Limits", subtitle: "Pinned clips always stay. Clips on shelves go with the limits unless pinned.", rows: limitRows)
 
       addCard(title: "Deleting History", subtitle: "Commands in Orbit’s menu bar menu", rows: [
         makeTextRow("Delete Last Hour deletes clips last copied in the hour before you confirm. An older clip copied again in that hour is deleted entirely. Pinned clips stay.", width: innerW),
