@@ -249,11 +249,17 @@ enum AgentLogosAppProbe {
     window.contentView = full
     full.layoutSubtreeIfNeeded()
     for strong in [true, false] {
-      full.sessions.rows.values.forEach { $0.needsDisplay = false }
-      check(full.sessions.rows.values.allSatisfy { !$0.needsDisplay }, "the rows stand drawn")
+      func draw(_ layer: CALayer) { layer.displayIfNeeded(); layer.sublayers?.forEach(draw) }
+      let rows = full.sessions.rows.filter { !$0.value.isHidden }
+      full.layer.map(draw)
+      var drawn = Set<UUID>()
+      for (id, row) in rows { let paint = row.paint; row.paint = { drawn.insert(id); paint?($0, $1) } }
+      full.layer.map(draw)
+      check(drawn.isEmpty, "the rows stand drawn", drawn.count)
       AgentHeat.strong = { strong }
       NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: NSWorkspace.shared)
-      check(full.sessions.rows.values.allSatisfy(\.needsDisplay), "Increase Contrast \(strong ? "on" : "off"): every row is drawn again")
+      full.layer.map(draw)
+      check(rows.count > 5 && drawn.count == rows.count, "Increase Contrast \(strong ? "on" : "off"): every row is drawn again", (drawn.count, rows.count))
       if strong { try save(full, "sessions-contrast") }
     }
     window.contentView = nil

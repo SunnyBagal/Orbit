@@ -15,8 +15,9 @@ struct AgentOrbs {
     case .ripple: 7.53
     case .drape: 4.49
     case .dither: 7
-    case .halftone, .ascii, .letters, .orbits, .build: 6
+    case .halftone, .letters, .orbits, .build: 6
     case .blocks, .rain: 5
+    case .ascii: 3
     }
   }
 
@@ -42,8 +43,25 @@ struct AgentOrbs {
     pixels = data.assumingMemoryBound(to: UInt8.self)
     (width, row) = (context.width, context.bytesPerRow)
     (self.side, self.scale) = (Float(side), Float(scale))
-    gap = Self.gap(self.side, dots: self.side * self.side * (side <= 64 ? 0.6 : 0.42))
-    dot = max(0.45 / self.scale, gap * 0.28)
+    (gap, dot) = Self.sizes(self.side, self.scale)
+  }
+  private static func sizes(_ side: Float, _ scale: Float) -> (gap: Float, dot: Float) {
+    let gap = gap(side, dots: side * side * (side <= 64 ? 0.6 : 0.42))
+    return (gap, max(0.45 / scale, gap * 0.28))
+  }
+
+  /// How far a drawing ever reaches from the middle, to each side and up or down. The rest of its square stays empty.
+  static func reach(_ effect: AgentEffect, _ side: CGFloat, _ scale: CGFloat) -> CGSize {
+    let (gap, dot) = sizes(Float(side), Float(scale)), soft = CGFloat(dot) + 1 / scale
+    let (x, y): (CGFloat, CGFloat) = switch effect {
+    case .halftone: (0.4385, 0.2385) // the ring, seen from the side
+    case .moon, .build, .dither, .rain, .blocks: (0.43, 0.43)
+    case .ripple: (0.478, 0.478)
+    case .drape: (0.41, 0.43)
+    case .orbits: (0.445 + CGFloat(gap) / side, 0.445 + CGFloat(gap) / side)
+    case .ascii, .letters: (0.44, 0.44)
+    }
+    return CGSize(width: x * side + soft, height: y * side + soft)
   }
   private static func gap(_ side: Float, dots: Float) -> Float { side * 0.43 * (4 * .pi / dots).squareRoot() }
 

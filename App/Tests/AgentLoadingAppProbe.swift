@@ -62,9 +62,17 @@ enum AgentLoadingAppProbe {
         for side in (icons.contains(kind) ? [15, 16, 18, 21] : [44, 48, 64, 104]) as [CGFloat] {
           let what = "\(name(kind)) \(Int(side)) pt \(Int(scale))x"
           guard let loop = AgentMotionPictures(kind, side: side, scale: scale) else { check(false, what); continue }
-          let all = loop.drawings.map(bytes), w = Int(side * scale)
-          check(all.count == AgentMotionPictures.count(kind) && loop.drawings.allSatisfy { $0.width == w && $0.height == w && $0.bitsPerPixel == 8 }, "\(what): pictures of one byte a pixel")
+          let all = loop.drawings.map(bytes), w = Int(side * scale), (across, down) = AgentMotionPictures.margins(kind, side: side, scale: scale)
+          check(all.count == AgentMotionPictures.count(kind) && loop.drawings.allSatisfy { $0.width == w - 2 * across && $0.height == w - 2 * down && $0.bitsPerPixel == 8 }, "\(what): pictures of one byte a pixel")
           if icons.contains(kind) { check(all.allSatisfy { edge($0, w) == 0 }, "\(what): nothing on the outermost pixels", all.map { edge($0, w) }.max() ?? 0) }
+          // The edge that was left off held nothing, and the rest is as it was drawn.
+          let whole = stride(from: 0, to: all.count, by: 5).allSatisfy { i in
+            guard let drawn = AgentMotionPictures.draw(kind, side: side, scale: scale, phase: CGFloat(i) / CGFloat(all.count)).map(bytes) else { return false }
+            var kept = [UInt8](repeating: 0, count: w * w)
+            for y in 0..<(w - 2 * down) { for x in 0..<(w - 2 * across) { kept[(y + down) * w + x + across] = all[i][y * (w - 2 * across) + x] } }
+            return kept == drawn
+          }
+          check(whole, "\(what): nothing is cut off")
           let ink = all.map(mean)
           // Build winds in from nothing, so only its small dots are there at first.
           check((ink.min() ?? 0) > (icons.contains(kind) ? 6 : 1), "\(what): no picture is empty", ink.min() ?? 0)
@@ -211,6 +219,41 @@ enum AgentLoadingAppProbe {
       check(moving(view) == 0, "\(name(kind)): nothing is left when it stops")
       view.removeFromSuperview()
     }
+  }
+
+  /// What each square takes while it plays, and what is left when it has stopped. Twice, because the first time also loads what drawing needs.
+  static func memory() {
+    let panel = OrbitPanel.shellWindow(frame: NSRect(x: -30000, y: -30000, width: 200, height: 200))
+    panel.orderFrontRegardless() // under the guard, out of sight
+    defer { panel.orderOut(nil) }
+    AgentMotionView.reduceMotion = { false }
+    AgentMotionView.isSeen = { _ in true }
+    func settle() { CATransaction.flush(); RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25)) }
+    for turn in 1...2 {
+      for kind in squares {
+        let view = AgentMotionView(kind)
+        view.frame = NSRect(x: 0, y: 0, width: 104, height: 104)
+        panel.contentView?.addSubview(view)
+        view.layoutSubtreeIfNeeded()
+        settle()
+        let before = footprint()
+        view.running = true
+        check(wait { moving(view) > 0 }, "\(name(kind)) plays")
+        settle()
+        let playing = footprint()
+        view.running = false
+        settle()
+        if turn == 2 { print(String(format: "INFO %@ 104 pt: playing takes %.1f MB, %.1f MB is left after it stopped", name(kind), playing - before, footprint() - before)) }
+        view.removeFromSuperview()
+      }
+    }
+  }
+
+  /// What the system counts as this program's memory, in MB.
+  static func footprint() -> Double {
+    var info = task_vm_info_data_t(), count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    _ = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
+    return Double(info.phys_footprint) / 1_048_576
   }
 
   static func moving(_ view: NSView) -> Int {
@@ -559,7 +602,7 @@ enum AgentLoadingAppProbe {
     LibraryWindow.benchOffscreen = true
     setvbuf(stdout, nil, _IOLBF, 0)
     guard let folder = ProcessInfo.processInfo.environment["TMPDIR"], chdir(folder) == 0 else { throw CocoaError(.fileNoSuchFile) }
-    for (name, run) in [("pictures", pictures), ("played", played), ("rests", rests), ("card", card), ("choice", choice), ("look", look)] as [(String, () throws -> Void)] {
+    for (name, run) in [("memory", memory), ("pictures", pictures), ("played", played), ("rests", rests), ("card", card), ("choice", choice), ("look", look)] as [(String, () throws -> Void)] {
       let (p, m) = (passed, missed)
       try run()
       print("PART \(name): \(passed - p) passed, \(missed - m) missed")

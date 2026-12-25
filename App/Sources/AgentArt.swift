@@ -146,7 +146,7 @@ enum AgentArt {
   private static func ascii(_ context: CGContext, _ side: CGFloat, _ p: CGFloat) {
     let count = 15, signs = Signs(side / CGFloat(count), String(ramp))
     grid(side, count) { c in
-      let b = clamp(0.86 * (0.55 + 0.55 * sin(2 * atan2(c.v, c.u) + hypot(c.u, c.v) * 5 - p * turn * 2)))
+      let b = clamp(0.86 * (0.55 + 0.55 * sin(2 * atan2(c.v, c.u) + hypot(c.u, c.v) * 5 - p * turn)))
       ink(context, 0.18 + 0.7 * b)
       signs.draw(ramp[max(1, min(9, Int(b * 10)))], c, context)
     }
