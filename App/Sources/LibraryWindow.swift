@@ -1044,6 +1044,10 @@ final class LibraryViewModel {
   /// A hover preview is loading (the shown clip swaps only when it arrives).
   private var hoverLoadPending = false
   private var searchDebounceTask: Task<Void, Never>?
+  #if DEBUG
+  /// The timing probe sees when a search starts, never what it looks for.
+  var onSearchDispatchForProbe: (() -> Void)?
+  #endif
   private var appLookupTask: Task<Void, Never>?
   private var bannerTask: Task<Void, Never>?
   /// Counts the texts past an export's first 5,000.
@@ -1515,9 +1519,14 @@ final class LibraryViewModel {
     focusWanted = nil
     resetMarks()
     searchDebounceTask?.cancel()
+    // Keys pressed close together are one search. While the store still reads, give it time first.
+    let delay: Duration = isLoadingPage || isLoadingMore ? .milliseconds(120) : .milliseconds(8)
     searchDebounceTask = Task { [weak self] in
-      try? await Task.sleep(for: .milliseconds(120))
+      try? await Task.sleep(for: delay)
       guard !Task.isCancelled else { return }
+      #if DEBUG
+      self?.onSearchDispatchForProbe?()
+      #endif
       self?.loadFirstPage()
     }
   }
