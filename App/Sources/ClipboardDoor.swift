@@ -60,6 +60,21 @@ enum ClipboardDoor {
     }
   }
 
+  /// Waits until every copy so far has been judged, on any pasteboard. `settle` lets a write go ahead of a
+  /// copy that isn't to be saved, but that one can still take back a clip saved a moment ago: a mark as
+  /// secret can come late. False if the limit has passed.
+  static func judged() async -> Bool {
+    let end = ContinuousClock.now + .seconds(waitLimit)
+    for board in watches.keys.map({ NSPasteboard(name: $0) }) {
+      _ = pass(board) // a look at what was added since
+      while watches[board.name]?.capture?.isJudging == true {
+        guard ContinuousClock.now < end else { return false }
+        try? await Task.sleep(for: .milliseconds(4))
+      }
+    }
+    return true
+  }
+
   /// Empties the clipboard and lets `fill` write. Answers the change count of that write, or `nil` if it
   /// failed or something else was copied after the look or during the write: that stays, and isn't
   /// marked as Orbit's. `isNew`: the clip isn't in the history, so capture takes it like any other copy,
