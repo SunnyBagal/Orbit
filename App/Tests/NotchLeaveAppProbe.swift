@@ -22,6 +22,9 @@ enum NotchLeaveAppProbe {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
+    // A real held button needs a real event, so this checks only what a waiting panel listens for.
+    check(HoverInteraction.movement.isSuperset(of: [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]),
+          "a waiting panel misses movement while a button is down")
     await verifyCorridor()
     try await verifyPanels()
     guard faults.isEmpty else {
@@ -193,6 +196,20 @@ enum NotchLeaveAppProbe {
     drop.onDragActiveChange?(false)
     await pause(500)
     await closed("a drag ends")
+
+    // The same shelf chosen on the rail, so it waits for movement. A file's drag is movement too: it
+    // starts the leave timer, and the drop's own rule must still win.
+    await opens(agents, at: below(410))
+    if let now = notch.geometry { notch.navigate?(.tool(.shelves), now) }
+    check(notch.geometry?.containsHoverPoint(point) == false, "setup: the pointer is still inside the shelf")
+    leaves()
+    await pause(120)
+    drop.onDragActiveChange?(true)
+    await pause(500)
+    check(isOpen, "a file's drag closed the shelf it was meant for")
+    drop.onDragActiveChange?(false)
+    await pause(500)
+    await closed("a drag to a chosen shelf ends")
 
     // Opened by the shortcut: the pointer has no say.
     app.open(.keyboard, in: geometry)
