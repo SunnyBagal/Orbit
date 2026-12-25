@@ -310,7 +310,13 @@ final class CaptureService {
             }
           }
           if let clip = first.clip, outcome == .merged(clip) { read.complete(clip) }
-          if !first.isLast { read.set(polled, snapshot.allTypes, outcome, after: first) }
+          var seen = outcome
+          if outcome == nil, first.isNewClip, let clip = first.clip, store.pendingDeleteIDs.contains(clip) {
+            // Deleted in the Library meanwhile, and Undo can bring it back: it gets the rest too, from another look as well.
+            seen = .merged(clip)
+            DispatchQueue.main.async { OrbitWorkspace.shared.completed([clip]) }
+          }
+          if !first.isLast { read.set(polled, snapshot.allTypes, seen, after: first) }
         } else {
           outcome = try store.ingest(snapshot, polled: polled)
           read.set(polled, snapshot.allTypes, outcome)
