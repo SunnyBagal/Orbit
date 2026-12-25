@@ -97,6 +97,8 @@ final class OrbitWorkspace {
   var pasteMode: PasteQueueMode?
   var copyNext: (() -> Void)?
   var pasteNext: (() -> Void)?
+  /// Pastes this clip of the queue, whatever its place.
+  var pasteQueued: ((String) -> Void)?
   var floatShelf: ((Shelf, NSPoint) -> Void)?
   /// The notch shelf's Copy and Save, for the clips it names.
   var copyClips: (([ItemID]) -> Void)?

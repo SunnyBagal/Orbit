@@ -1065,6 +1065,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     configurePasteMode(hub)
     hub.copyNext = { [weak self] in self?.deliverNext(paste: false) }
     hub.pasteNext = { [weak self] in self?.deliverNext(paste: true) }
+    hub.pasteQueued = { [weak self] id in self?.deliverNext(paste: true, chosen: id) }
     workspaceNotch.onBoundary = { [weak self] in self?.hover.pointerCrossedBoundary(at: $0) }
     workspaceNotch.close = { [weak self] in self?.dismissWorkspace() }
     workspaceNotch.railChanged = { [weak self] rail in
@@ -1130,9 +1131,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     Paster.writeMode(flags: [], plainTextByDefault: settings.values.plainTextDefault)
   }
 
-  private func deliverNext(paste: Bool) {
+  /// The first clip of the queue, or the one that was chosen in it.
+  private func deliverNext(paste: Bool, chosen: String? = nil) {
     let hub = OrbitWorkspace.shared
-    guard !isTerminating, !delivering, let first = hub.data.queue.first, let store else { NSSound.beep(); return }
+    guard !isTerminating, !delivering, let first = hub.data.queue.first(where: { chosen == nil || $0 == chosen }), let store else { NSSound.beep(); return }
     // That clip is still first in the queue, and would be given out twice.
     guard hub.pasteMode?.isHandingOver != true else {
       NSSound.beep()
@@ -1148,17 +1150,20 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       }
       libraryWindow.close()
       Task { [weak self] in
-        await self?.awaitQueueTarget(target, first: first, mode: mode, store: store)
+        await self?.awaitQueueTarget(target, first: first, mode: mode, store: store, anyPlace: chosen != nil)
       }
       return
     }
-    deliver(first, mode: mode, store: store, destination: snapshotDestination(for: mode))
+    deliver(first, mode: mode, store: store, destination: snapshotDestination(for: mode), anyPlace: chosen != nil)
   }
 
-  func awaitQueueTarget(_ target: NSRunningApplication, first: String, mode: WriteMode, store: ClipStore,
+  func awaitQueueTarget(_ target: NSRunningApplication, first: String, mode: WriteMode, store: ClipStore, anyPlace: Bool = false,
                         frontmost: () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }) async {
-    if await returned(to: target, frontmost: frontmost, while: { OrbitWorkspace.shared.data.queue.first == store.current(ItemID(first)).rawValue }) {
-      deliver(first, mode: mode, store: store, destination: Paster.Destination(pid: target.processIdentifier))
+    if await returned(to: target, frontmost: frontmost, while: {
+      let queue = OrbitWorkspace.shared.data.queue, id = store.current(ItemID(first)).rawValue
+      return anyPlace ? queue.contains(id) : queue.first == id
+    }) {
+      deliver(first, mode: mode, store: store, destination: Paster.Destination(pid: target.processIdentifier), anyPlace: anyPlace)
     } else {
       queueReturnFailed()
     }
@@ -1190,7 +1195,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
   }
 
-  private func deliver(_ first: String, mode: WriteMode, store: ClipStore, destination: Paster.Destination?) {
+  private func deliver(_ first: String, mode: WriteMode, store: ClipStore, destination: Paster.Destination?, anyPlace: Bool = false) {
     let hub = OrbitWorkspace.shared, paste = mode != .copyOnly
     earlyReturn?.cancel()
     if paste { dismissWorkspace() }
@@ -1199,7 +1204,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       self.delivering = false
       if outcome.result == .pasted { hub.pasteMode?.otherPaste() }
       if paste ? outcome.result == .pasted : outcome.didWrite {
-        hub.update { $0.advance(store.current(ItemID(first)).rawValue, delivered: true) }
+        let id = store.current(ItemID(first)).rawValue
+        if anyPlace { hub.pasted(id) } else { hub.update { $0.advance(id, delivered: true) } }
         if let notice = outcome.notice, let geometry = self.screenUnderPointer.map({ NotchGeometry(screen: $0) }) {
           self.accessibilityHint.show(notice, in: geometry) // some of its files were missing
         }
