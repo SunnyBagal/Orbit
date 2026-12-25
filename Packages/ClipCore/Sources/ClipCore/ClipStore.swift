@@ -101,6 +101,8 @@ public final class ClipStore: @unchecked Sendable {
   private var wantedTokens: [Int: (triesOnCopy: Bool, onBack: @Sendable ([ItemID: ItemID]) -> Void)] = [:]
   /// Clips that joined a wanted one in a committed write that hasn't told anyone yet.
   private var wantedJoins: [ItemID: ItemID] = [:]
+  /// Clips that joined one that came back, since launch: a list can still show them under their own ID.
+  private var joinedClips: [ItemID: ItemID] = [:]
 
   public var settings: Settings { lock.withLock { _settings } }
   /// How many deletes were staged so far. Read when the person asks for another delete, which can then wait
@@ -520,7 +522,14 @@ public final class ClipStore: @unchecked Sendable {
   /// The clip that `id` is now. A half that has just joined an older clip can still be on show, or on its
   /// way to an app, under its own ID.
   public func current(_ id: ItemID) -> ItemID {
-    lock.withLock { lastJoin?.half == id ? lastJoin?.clip : nil } ?? id
+    lock.withLock { joinedLocked(lastJoin?.half == id ? lastJoin?.clip ?? id : id) }
+  }
+
+  /// The clip that `id` joined when that one came back. Call with `lock` held.
+  private func joinedLocked(_ id: ItemID) -> ItemID {
+    var id = id
+    while let clip = joinedClips[id] { id = clip }
+    return id
   }
 
   /// `clip` got a copy that turned out to be the first half of another one. It gives that copy back,
@@ -1374,15 +1383,21 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Persists a staged delete batch in SQLite (`pending_delete` + `user_version` bit 2) so a
   /// crash mid-window deletes the item(s) on next launch instead of resurrecting them.
-  public func persistStagedDelete(token: Int) throws {
+  ///
+  /// `asked`: the person deletes these clips, so they are taken as `asForPerson` says.
+  public func persistStagedDelete(token: Int, asked: Bool = false) throws {
     let ids: [String]? = lock.withLock {
       pendingDeleteTokens[token].map { Array($0) }
     }
     guard let ids, !ids.isEmpty else { return }
     try db.write { db in
       // Re-check inside serialized writer in case undo or commit raced before db.write acquired.
-      let active: [String]? = lock.withLock { pendingDeleteTokens[token].map { Array($0) } }
-      guard let active, !active.isEmpty else { return }
+      guard var active = lock.withLock({ pendingDeleteTokens[token].map { Array($0) } }), !active.isEmpty else { return }
+      if asked {
+        let all = try asForPerson(db, active)
+        active = all
+        db.afterNextTransaction { _ in self.lock.withLock { self.moveStagedLocked(all, to: token) } }
+      }
       try Self.ensurePendingDeleteTable(db)
       var stagedAny = false
       for raw in active {
@@ -1398,14 +1413,34 @@ public final class ClipStore: @unchecked Sendable {
         try Self.cleanupPendingDeleteTableIfEmpty(db)
       }
     }
+    // Deletes that have nothing left to bring back.
+    if asked { endStaged(lock.withLock { Set(wantedTokens.keys.filter { pendingDeleteTokens[$0]?.isEmpty == true }) }) }
+  }
+
+  /// What the person means with a delete of `ids`: the newest wish counts. A clip that has joined another one
+  /// stands for that one, and a clip with the same content whose Undo failed goes along.
+  private func asForPerson(_ db: GRDB.Database, _ ids: [String]) throws -> [String] {
+    let (now, wanted): (Set<String>, Set<String>) = lock.withLock {
+      (Set(ids.map { joinedLocked(ItemID($0)).rawValue }),
+       wantedTokens.keys.reduce(into: []) { $0.formUnion(pendingDeleteTokens[$1] ?? []) })
+    }
+    return try Array(now) + wanted.subtracting(now).filter { try !now.isDisjoint(with: Self.twins(db, of: $0, excluding: [])) }
+  }
+
+  /// `ids` belong to the delete `token` now, and no longer to one whose Undo failed. Call with `lock` held.
+  private func moveStagedLocked(_ ids: [String], to token: Int) {
+    guard pendingDeleteTokens[token] != nil else { return }
+    wantedTokens.keys.forEach { pendingDeleteTokens[$0]?.subtract(ids) }
+    pendingDeleteTokens[token] = Set(ids)
+    pendingDeleteVersion &+= 1
   }
 
   /// Convenience for staging and persisting in one call (used by ClipCore tests and sync callers).
   @discardableResult
-  public func stageDelete(_ ids: [ItemID]) throws -> Int {
+  public func stageDelete(_ ids: [ItemID], asked: Bool = false) throws -> Int {
     let token = beginStagingDelete(ids)
     do {
-      try persistStagedDelete(token: token)
+      try persistStagedDelete(token: token, asked: asked)
       return token
     } catch {
       lock.withLock {
@@ -1439,7 +1474,7 @@ public final class ClipStore: @unchecked Sendable {
       guard !tokenIDs.isEmpty else { return ([], [:], []) }
       let toClear = tokenIDs.filter { !stillStagedElsewhere.contains($0) }
       guard !toClear.isEmpty else { return ([], [:], []) }
-      return try Self.unstage(db, toClear, excluding: stillStagedElsewhere)
+      return try unstage(db, toClear, excluding: stillStagedElsewhere)
     }
     lock.withLock {
       if pendingDeleteTokens.removeValue(forKey: token) != nil {
@@ -1460,19 +1495,20 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   /// Takes clips off the list of staged ones. Returns those that are still stored, the clips that joined
-  /// them, and the blobs that those may have been the last to need.
-  private static func unstage(
+  /// them, and the blobs that those may have been the last to need. Of two equal ones the older one stays.
+  private func unstage(
     _ db: GRDB.Database, _ ids: [String], excluding staged: Set<String>
   ) throws -> (back: [ItemID], joined: [ItemID: ItemID], blobs: [String]) {
     let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ", ")
-    if try hasPendingDeleteBit(db) {
+    if try Self.hasPendingDeleteBit(db) {
       try db.execute(sql: "DELETE FROM pending_delete WHERE itemID IN (\(placeholders))", arguments: StatementArguments(ids))
-      try cleanupPendingDeleteTableIfEmpty(db)
+      try Self.cleanupPendingDeleteTableIfEmpty(db)
     }
     let present = try String.fetchAll(
-      db, sql: "SELECT id FROM item WHERE id IN (\(placeholders))", arguments: StatementArguments(ids))
+      db, sql: "SELECT id FROM item WHERE id IN (\(placeholders)) ORDER BY firstCopiedAt, id",
+      arguments: StatementArguments(ids))
     let (joined, blobs) = try joinTwins(db, of: present, excluding: staged)
-    return (present.map(ItemID.init), joined, blobs)
+    return (present.map(ItemID.init).filter { joined[$0] == nil }, joined, blobs)
   }
 
   /// Undo of this staged delete failed, but the person wants the clips. Only noted in memory, so it can't
@@ -1501,7 +1537,7 @@ public final class ClipStore: @unchecked Sendable {
     guard !back.clips.isEmpty else { return Back() }
     do {
       try db.inSavepoint {
-        let (_, joined, blobs) = try Self.unstage(db, Array(back.clips), excluding: others)
+        let (_, joined, blobs) = try unstage(db, Array(back.clips), excluding: others)
         noteWantedJoins(db, joined)
         back.blobs = blobs
         return .commit
@@ -1523,13 +1559,17 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   /// Clips that come back take in those with the same content that were copied meanwhile.
-  private static func joinTwins(_ db: GRDB.Database, of ids: [String], excluding staged: Set<String>) throws -> (joined: [ItemID: ItemID], blobs: [String]) {
+  private func joinTwins(_ db: GRDB.Database, of ids: [String], excluding staged: Set<String>) throws -> (joined: [ItemID: ItemID], blobs: [String]) {
     var joined: [ItemID: ItemID] = [:], blobs: [String] = []
     for id in ids {
-      for twin in try twins(db, of: id, excluding: staged) {
-        blobs += try join(db, twin, into: id)
+      for twin in try Self.twins(db, of: id, excluding: staged) {
+        blobs += try Self.join(db, twin, into: id)
         joined[ItemID(twin)] = ItemID(id)
       }
+    }
+    if !joined.isEmpty {
+      let new = joined
+      db.afterNextTransaction { _ in self.lock.withLock { self.joinedClips.merge(new) { _, new in new } } }
     }
     return (joined, blobs)
   }
@@ -1708,7 +1748,7 @@ public final class ClipStore: @unchecked Sendable {
       try db.execute(sql: "DELETE FROM item WHERE id = ?", arguments: [raw])
       if db.changesCount > 0 { deletedAny = true }
     }
-    let (joined, blobs) = try Self.joinTwins(db, of: Array(wanted), excluding: later)
+    let (joined, blobs) = try joinTwins(db, of: Array(wanted), excluding: later)
     hashes += blobs
     noteWantedJoins(db, joined)
     return (hashes, deletedAny, tokens)
@@ -1718,13 +1758,15 @@ public final class ClipStore: @unchecked Sendable {
   /// 2026-12-15): the delete persists a "rebuild pending" flag in its own transaction, then
   /// tells the handler set with `setSingleDeleteHandler`, which schedules the rewrite.
   /// `onCommit` runs on the deleting thread after the transaction, before blob cleanup.
-  /// `asked`: `stagedSoFar` when the person asked for this delete. What was staged after that stays staged.
+  /// `asked`: `stagedSoFar` when the person asked for this delete. What was staged after that stays staged,
+  /// and the clip is taken as `asForPerson` says.
   public func delete(_ id: ItemID, asked: Int? = nil, onCommit: @Sendable () -> Void = {}) throws {
+    if asked != nil { return try delete([id], asked: asked, onCommit: onCommit) }
     let (removed, deleted, ended) = try db.write { db in
       var hashes = try Self.blobHashes(db, itemID: id.rawValue)
       try db.execute(sql: "DELETE FROM item WHERE id = ?", arguments: [id.rawValue])
       var deleted = db.changesCount > 0
-      let staged = try deleteAllStagedLockedInWrite(db, upTo: asked)
+      let staged = try deleteAllStagedLockedInWrite(db)
       hashes.append(contentsOf: staged.hashes)
       if staged.deleted { deleted = true }
       if deleted { try SearchIndex.setRebuildPending(db, true) }
@@ -1751,6 +1793,7 @@ public final class ClipStore: @unchecked Sendable {
 
     let chunkSize = 500
     let (removed, deleted, ended) = try db.write { db -> ([String], Bool, Set<Int>) in
+      if asked != nil { unique = try asForPerson(db, unique) }
       var hashes: Set<String> = []
       var deletedCount = 0
       var offset = 0

@@ -820,6 +820,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         self.pinsCacheValid = false
         self.refreshPins()
         if self.search?.query.isEmpty == false { self.search?.refresh() }
+        // A delete can take an equal clip along whose Undo had failed.
+        if let store = self.store { OrbitWorkspace.shared.reconcile(store) }
       },
       onOpenSettings: { [weak self] in self?.showSettings() },
       onOpenSettingsWindow: { [weak self] tab in
@@ -1679,7 +1681,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   /// If that read fails, no deleted selection, row or preview remains actionable.
   private func didDeleteItem(_ id: ItemID) {
     // Also called when a delete is only staged: shelves and queue wait until the clip is really gone.
-    if let gone = try? store?.missingClips([id.rawValue]), !gone.isEmpty { OrbitWorkspace.shared.forget(gone) }
+    // One that had joined another clip went as that clip.
+    if let store, let gone = try? store.missingClips([id.rawValue, store.current(id).rawValue]), !gone.isEmpty {
+      OrbitWorkspace.shared.forget(gone)
+    }
     previewDwell?.cancel()
     preview?.close()
     pinsTask?.cancel()
