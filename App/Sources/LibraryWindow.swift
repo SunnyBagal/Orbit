@@ -2361,12 +2361,13 @@ final class LibraryViewModel {
     let store = self.store
     enum ExportOutcome: Sendable {
       case empty
-      case exported(URL, String)
+      /// `total`: the texts met so far. `rest`: where the view goes on, if it wasn't read to its end.
+      case exported(URL, Int, total: Int, rest: PageCursor?)
       case failed
     }
     let outcome: ExportOutcome = await Task.detached(priority: .userInitiated) {
       do {
-        var textItems: [ItemSummary] = [], total = 0
+        var textItems: [ItemSummary] = [], total = 0, rest: PageCursor?
         if let shelfIDs {
           let query = filter.query.trimmingCharacters(in: .whitespacesAndNewlines)
           for id in shelfIDs {
@@ -2385,20 +2386,18 @@ final class LibraryViewModel {
             textItems.append(item)
           }
         } else {
-        var cursor: PageCursor?
         repeat {
-          let page = try store.libraryPage(filter: filter, after: cursor, limit: 200)
+          let page = try store.libraryPage(filter: filter, after: rest, limit: 200)
           let texts = page.items.filter { $0.panel == .text }
-          total += texts.count // goes on past the 5,000 only to count
+          total += texts.count
           textItems += texts.prefix(5_000 - textItems.count)
-          cursor = page.next
-        } while cursor != nil
+          rest = page.next
+        } while rest != nil && textItems.count < 5_000
         }
-        let isPart = total > textItems.count && textItems.count == 5_000
         guard let written = try Self.writeSecureTextExport(of: textItems, from: store, into: directory, label: label) else {
           return .empty
         }
-        return .exported(written.url, isPart ? "the first \(written.count.formatted()) of \(total.formatted())" : "\(written.count)")
+        return .exported(written.url, written.count, total: total, rest: rest)
       } catch {
         return .failed
       }
@@ -2407,13 +2406,38 @@ final class LibraryViewModel {
     case .empty:
       showBanner("No text clips here. Pick a view with some.", revealURL: nil, isError: true)
       return nil
-    case .exported(let url, let count):
-      showBanner("Exported \(count) clips to \(url.lastPathComponent)", revealURL: url, isError: false)
+    case .exported(let url, let count, let total, let rest):
+      func line(_ total: Int) -> String {
+        let part = total > 5_000 ? "the first \(count.formatted()) of \(total.formatted())" : "\(count)"
+        return "Exported \(part) clips to \(url.lastPathComponent)"
+      }
+      guard let rest else {
+        showBanner(line(total), revealURL: url, isError: false)
+        return url
+      }
+      // Counting a large history takes a while: the line comes first, and the total once it's known.
+      let first = "Exported the first \(count.formatted()) clips to \(url.lastPathComponent)"
+      showBanner(first, revealURL: url, isError: false)
+      Task { [weak self] in
+        let more = await Task.detached(priority: .utility) { try? Self.countTexts(filter, after: rest, in: store) }.value
+        guard let self, let more, statusBanner?.message == first else { return }
+        showBanner(line(total + more), revealURL: url, isError: false)
+      }
       return url
     case .failed:
       showBanner("Couldn't export. Try another folder.", revealURL: nil, isError: true)
       return nil
     }
+  }
+
+  nonisolated private static func countTexts(_ filter: LibraryFilter, after start: PageCursor, in store: ClipStore) throws -> Int {
+    var count = 0, cursor: PageCursor? = start
+    while let after = cursor {
+      let page = try store.libraryPage(filter: filter, after: after, limit: 200)
+      count += page.items.filter { $0.panel == .text }.count
+      cursor = page.next
+    }
+    return count
   }
 
   /// Writes the listed clips' text to one file and returns it with the number of clips written,
