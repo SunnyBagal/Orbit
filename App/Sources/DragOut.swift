@@ -22,8 +22,9 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
   private let isClosed = OSAllocatedUnfairLock(initialState: false)
 
   /// Nil for a clip that can't be dragged: it is deleted, waiting for its delete or known as secret.
-  /// Nor while the store is too busy to say, which `tell` hears.
+  /// Nor while the store is too busy to say or a copy is being judged, which `tell` hears.
   @MainActor init?(_ id: ItemID, store: ClipStore, files: FileLinkChecker, tell: @escaping Tell) {
+    guard !ClipboardDoor.isJudging() else { tell(.storeBusy); return nil }
     switch Self.kind(of: id, in: store) {
     case .success(let kind): self.kind = kind
     case .failure(ClipCoreError.unknownItem): return nil
@@ -72,13 +73,22 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
 
   // MARK: Handing over
 
+  /// Asked before the clip is read and again before it goes out: it can turn out to be secret in between.
+  private func mayLeave() -> Bool {
+    guard isOpen else { return false }
+    let look = { @Sendable in MainActor.assumeIsolated { ClipboardDoor.isJudging() } }
+    guard Thread.isMainThread ? look() : DispatchQueue.main.sync(execute: look) else { return isOpen }
+    DispatchQueue.main.async { [tell] in tell(.storeBusy) }
+    return false
+  }
+
   func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
     guard let data = data(for: type.rawValue) else { return }
     item.setData(data, forType: type)
   }
 
   func data(for type: String) -> Data? {
-    guard isOpen, let plan = try? store.writePlan(for: id, mode: .normal, remember: false),
+    guard mayLeave(), let plan = try? store.writePlan(for: id, mode: .normal, remember: false),
           let data = autoreleasepool(invoking: { Paster.data(for: type, in: plan) }) else { return nil }
     if type == PasteboardTypes.fileURL || type == "public.url", FileLinkChecker.isFileLink(data) {
       let status = files.wait(for: data)
@@ -88,7 +98,7 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
       }
     }
     // Reading can take a moment, and the clip can go in it.
-    return isOpen ? data : nil
+    return mayLeave() ? data : nil
   }
 
   @MainActor func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
@@ -101,7 +111,9 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
   func filePromiseProvider(_ provider: NSFilePromiseProvider, writePromiseTo url: URL,
                            completionHandler: @escaping (Error?) -> Void) {
     do {
-      guard isOpen, let picture = try store.exportableImage(for: store.current(id)), isOpen else { throw ClipCoreError.unknownItem(id) }
+      guard mayLeave(), let picture = try store.exportableImage(for: store.current(id)), mayLeave() else { throw ClipCoreError.unknownItem(id) }
+      // The main thread went on meanwhile, so a copy can have been judged and the clip be gone for good.
+      _ = try store.dragKind(of: id)
       try ClipboardExporter.writeDropped(picture, to: url)
       completionHandler(nil)
     } catch {

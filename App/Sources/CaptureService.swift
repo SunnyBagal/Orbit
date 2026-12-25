@@ -451,6 +451,13 @@ final class CaptureService {
     return isSaving ? nil : count
   }
 
+  /// Takes what `look` would take, for a clip that is leaving Orbit another way. The copy stays on the
+  /// clipboard, so this is never the last look at it.
+  func glance() {
+    let count = pasteboard.changeCount
+    if count == lastChangeCount { lookAgain(mayEnd: false) } else if count != ownChangeCount { captureNow() }
+  }
+
   /// Takes a copy that the poll hasn't seen, and runs `change` once every copy so far has been judged.
   /// The queue keeps the order, so a copy made after `change` was asked for is judged by the new setting.
   private func afterCopies(_ edit: @escaping @Sendable () -> Void) {
@@ -708,7 +715,7 @@ final class CaptureService {
 
   /// Reads the newest copy once more if its app has added to it since. Costs one look at the list of
   /// types per copy, at a poll that runs anyway. A look in the first 100 ms isn't the last one.
-  private func lookAgain() {
+  private func lookAgain(mayEnd: Bool = true) {
     guard scheduler.isStarted, let copy = read.newest, copy.polled.changeCount == lastChangeCount else { return }
     let isLast = ContinuousClock.now - copy.read > .milliseconds(100)
     let types = LivePasteboardSnapshot(pasteboard).allTypes, settings = copy.polled.applying(store.settings)
@@ -717,7 +724,7 @@ final class CaptureService {
     // While Orbit saves nothing, only what can take the saved clip back is worth a look.
     let isOff = settings.paused || settings.ignoreNextCopy
     let again = isMore && (!isOff || copy.isNewClip && Self.canTakeBack(types, settings))
-    guard again || isLast else { return }
+    guard again || (isLast && mayEnd) else { return }
     read.finish(again: again, isLast: isLast, isPlaced: again && Self.isPlaced(copy.clip))
     if again { submit(copy.polled) }
   }
