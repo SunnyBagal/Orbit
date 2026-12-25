@@ -1,7 +1,8 @@
 import Foundation
 import GRDB
 
-/// Clips that turned out to be secret and that the store couldn't delete yet.
+/// Clips that turned out to be secret and that the store couldn't delete yet, and the person's own deletes
+/// that it refused after their time for Undo.
 final class UnfinishedRemovals: @unchecked Sendable {
   struct Removal {
     /// The staged delete that hides the clip.
@@ -11,10 +12,15 @@ final class UnfinishedRemovals: @unchecked Sendable {
   }
   private let lock = NSLock()
   private var removals: [ItemID: Removal] = [:]
+  /// The person's own: the staged delete, and whom to tell once its clips are gone.
+  private var refused: [Int: @Sendable () -> Void] = [:]
 
   var all: [ItemID: Removal] { lock.withLock { removals } }
   var ids: Set<String> { lock.withLock { Set(removals.keys.map(\.rawValue)) } }
   func set(_ id: ItemID, _ removal: Removal?) { lock.withLock { removals[id] = removal } }
+  var allRefused: [(token: Int, onDone: @Sendable () -> Void)] { lock.withLock { refused.sorted { $0.key < $1.key }.map { ($0.key, $0.value) } } }
+  func setRefused(_ token: Int, _ onDone: (@Sendable () -> Void)?) { lock.withLock { refused[token] = onDone } }
+  var isEmpty: Bool { lock.withLock { removals.isEmpty && refused.isEmpty } }
 }
 
 extension ClipStore {
@@ -22,7 +28,7 @@ extension ClipStore {
   /// folder only, so it works while the database is locked.
   static let removalNote = ".remove-"
 
-  public var hasUnfinishedRemovals: Bool { !removals.all.isEmpty }
+  public var hasUnfinishedRemovals: Bool { !removals.isEmpty }
 
   /// Deletes a clip that turned out to be secret. It is hidden everywhere at once. If the store refuses
   /// the delete, it stays hidden until `finishRemovals`, or the next launch, gets through.
@@ -32,7 +38,11 @@ extension ClipStore {
     finishRemovals()
   }
 
-  /// Tries again to delete what `removeSecret` couldn't. Never on the main thread.
+  /// The store refused this staged delete, and its time for Undo is over. Its clips stay hidden, and
+  /// `finishRemovals`, or the next launch, deletes them. `onDone` is called on the deleting thread.
+  public func finishLater(token: Int, onDone: @escaping @Sendable () -> Void) { removals.setRefused(token, onDone) }
+
+  /// Tries again to delete what `removeSecret` couldn't, and then what `finishLater` left. Never on the main thread.
   public func finishRemovals() {
     for (id, var removal) in removals.all {
       do {
@@ -47,6 +57,12 @@ extension ClipStore {
       } catch {
         removals.set(id, removal)
       }
+    }
+    for (token, onDone) in removals.allRefused {
+      // It works, and does nothing, if another delete took the clips along meanwhile.
+      guard (try? commitStagedDelete(token: token)) != nil else { continue }
+      removals.setRefused(token, nil)
+      onDone()
     }
   }
 
