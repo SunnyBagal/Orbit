@@ -120,6 +120,11 @@ final class CalendarPage: NSView {
     guard isShown else { return }
     lastSize = bounds.size
     let focused = (window?.firstResponder as? DayButton)?.day
+    // The arrows, Today and Connect are made again too, and keep the keyboard.
+    let held = (subviews.first { $0 is StudyButton && $0 === window?.firstResponder } as? StudyButton)?.accessibilityLabel()
+    defer {
+      if let held, let button = subviews.first(where: { ($0 as? StudyButton)?.accessibilityLabel() == held }) { window?.makeFirstResponder(button) }
+    }
     subviews.forEach { $0.removeFromSuperview() }
     guard bounds.width > 0, let month = calendar.dateInterval(of: .month, for: selectedDate), let day = calendar.dateInterval(of: .day, for: selectedDate),
           let days = calendar.range(of: .day, in: .month, for: selectedDate) else { return }
