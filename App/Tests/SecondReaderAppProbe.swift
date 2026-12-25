@@ -201,6 +201,40 @@ enum SecondReaderAppProbe {
     }
   }
 
+  // MARK: A half that has just joined an older clip
+
+  /// The person deletes the half where it is still on show, after it joined the older clip.
+  static func joinedHalf() async throws {
+    enum Way: String, CaseIterable { case undo = "in the Library, then Undo", library = "in the Library, no Undo", panel = "in a panel" }
+    for way in Way.allCases {
+      let rig = try Rig("half"), older = try await rig.copy("same", rich: true), kept = try await rig.copy("kept")
+      let model = try rig.library(), half = try await rig.copy("same")
+      check(half != older && half != kept, "control: \(way.rawValue): the half is a clip of its own")
+      let row = try rig.store.summary(half)
+      let menu = try rig.child("textList", TextListController.self).table.onContextMenu?(half)
+      rig.addRich(); try await rig.look()
+      check(try rig.shown() == [older, kept] && rig.store.current(half) == older, "control: \(way.rawValue): then it joins the older clip")
+      if way == .panel {
+        guard let menu, menu.indexOfItem(withTitle: "Delete") >= 0 else { throw Failure(what: "menu") }
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Delete"))
+        try await settle { try !rig.isStored(older) }
+      } else {
+        model.delete(row)
+        check(try rig.shown() == [kept], "deleted \(way.rawValue): the clip is hidden")
+        if way == .undo {
+          check(model.canUndoDelete && model.undoPendingDelete(), "deleted \(way.rawValue): Undo works")
+          try await settle { model.containsItem(older) }
+          check(try rig.shown() == [older, kept] && model.containsItem(older), "deleted \(way.rawValue): the clip is back")
+        } else {
+          try await pause(Int(LibraryWindow.deleteUndoWindow * 1_000))
+          try await settle { try !rig.isStored(older) }
+        }
+      }
+      if way != .undo { check(try !rig.isStored(older) && rig.shown() == [kept] && !model.containsItem(older), "deleted \(way.rawValue): the clip is gone for good, and only that") }
+      try rig.end()
+    }
+  }
+
   static func main() {
     setvbuf(stdout, nil, _IOLBF, 0)
     _ = ReplyApplication.shared
@@ -209,6 +243,7 @@ enum SecondReaderAppProbe {
     let cases: [(String, @MainActor () async throws -> Void)] = [
       ("Late marks", lateMarks),
       ("Refused secret", refusedSecret),
+      ("Joined half", joinedHalf),
     ]
     var finished = false
     Task { @MainActor in
