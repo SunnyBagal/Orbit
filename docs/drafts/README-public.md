@@ -51,7 +51,7 @@ You can use the history without giving any.
 Your history stays on your Mac, in a folder only your account can open. There is no account, no tracking and no server of ours. Orbit doesn't encrypt the history, so turn on FileVault.
 
 - **Secrets.** Copies that an app marks as secret aren't kept, and many password managers mark theirs. A password that you copy from an ordinary page is kept like any other text. Choose *Ignore Next Copy* in the menu first, or delete the clip after.
-- **Apps you don't want in it.** Add them to the ignored apps in Settings.
+- **Apps you don't want in it.** Add them to the ignored apps in Settings, Filters.
 - **When Orbit starts,** it can save the last thing you copied while it was closed. It can't know which app that came from. So if you added an app to the ignored ones, it leaves such a copy out, unless the copy itself names an app you allow.
 - **If it was paused when it closed,** it also leaves out a copy it hadn't seen before, even if the pause has ended since.
 - **Coding agents.** Orbit looks for running agents from the start. You can turn that off in Settings, General, Agents.
