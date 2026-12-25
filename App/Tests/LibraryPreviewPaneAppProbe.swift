@@ -229,7 +229,10 @@ enum LibraryPreviewPaneAppProbe {
 
     // Round 6: scrolling the preview doesn't move the corner buttons.
     let textScroll = try requireValue(controller.previewTextScrollView, "No text preview scroll view")
-    textScroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, (textScroll.documentView?.frame.height ?? 0) - textScroll.contentSize.height)))
+    // On a busy Mac the long text can be laid out later than the preview appears.
+    func hiddenHeight() -> CGFloat { (textScroll.documentView?.frame.height ?? 0) - textScroll.contentSize.height }
+    try await eventually("The long text was not laid out") { hiddenHeight() > 100 }
+    textScroll.contentView.scroll(to: NSPoint(x: 0, y: hiddenHeight()))
     textScroll.reflectScrolledClipView(textScroll.contentView)
     try require(textScroll.contentView.bounds.minY > 100, "The long text preview did not scroll")
     window.contentView?.layoutSubtreeIfNeeded()
