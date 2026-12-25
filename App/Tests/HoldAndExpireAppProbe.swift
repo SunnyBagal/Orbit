@@ -6,7 +6,8 @@ import ClipCoreTestSupport
 /// - the unpinned clips that the limits together remove now, and only after a yes;
 /// - no question when nothing goes, and one without a number when it can't be counted;
 /// - too-old clips aren't promised while the Mac's clock can't be trusted;
-/// - Return and Escape are Cancel.
+/// - Return and Escape are Cancel;
+/// - a number still being typed counts first, and one that can't be read uses nothing.
 /// Synthetic text, own stores and preferences. No sheet is shown.
 @main
 @MainActor
@@ -134,6 +135,46 @@ enum HoldAndExpireAppProbe {
     closed.end()
   }
 
+  /// A number that is typed but not entered counts with the press itself, however the button is pressed.
+  static func typedNumber() async throws {
+    for way in ["mouse", "VoiceOver"] {
+      for (typed, wanted) in [("5000", 5_000), ("abc", 100)] {
+        let rig = try Rig(keep: 100)
+        defer { rig.end() }
+        guard let window = rig.owner.window,
+              let field = rig.parts.compactMap({ $0 as? NSTextField }).first(where: { $0.isEditable && $0.stringValue == "100" })
+        else { check(false, "\(way): the field is there"); continue }
+        rig.yes = true
+        window.makeFirstResponder(field)
+        field.currentEditor()?.selectAll(nil)
+        (field.currentEditor() as? NSTextView)?.insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0))
+        guard let use = rig.use, field.currentEditor()?.string == typed else { check(false, "\(way): the number is typed"); continue }
+        if way == "mouse" { click(use, in: window) } else { _ = use.accessibilityPerformPress() }
+        try? await Task.sleep(for: .milliseconds(800))
+        window.layoutIfNeeded()
+        let left = try rig.left(), keeps = rig.settings.values.historyLimit
+        if typed == "abc" {
+          check(rig.held && rig.asked == 0 && keeps == wanted && left == 120, "\(way), not a number: nothing is used, nothing goes", "\(left) left")
+        } else {
+          check(!rig.held && rig.asked == 0 && keeps == wanted && left == 120, "\(way), 5000 typed: the press counts, with 5000",
+                "keeps \(keeps), \(left) left, \(rig.held ? "on hold" : "in use")")
+        }
+      }
+    }
+  }
+
+  /// Takes both events from the app's own queue, as AppKit does, so that `currentEvent` is right.
+  static func click(_ button: NSView, in window: NSWindow) {
+    let place = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      guard let event = NSEvent.mouseEvent(with: type, location: place, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                           windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { continue }
+      NSApp.postEvent(event, atStart: true)
+      let taken = NSApp.nextEvent(matching: type == .leftMouseDown ? .leftMouseDown : .leftMouseUp, until: Date(), inMode: .default, dequeue: true)
+      window.sendEvent(taken ?? event)
+    }
+  }
+
   /// Turning Expire on while on hold deletes nothing yet, so its sheet promises nothing for now.
   static func expireOnHold() async throws {
     let rig = try Rig(keep: 1_000)
@@ -160,7 +201,7 @@ enum HoldAndExpireAppProbe {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
-    for (name, run) in [("The question", theQuestion), ("Other answers", otherAnswers), ("Expire on hold", expireOnHold)] as [(String, @MainActor () async throws -> Void)] {
+    for (name, run) in [("The question", theQuestion), ("Other answers", otherAnswers), ("A typed number", typedNumber),("Expire on hold", expireOnHold)] as [(String, @MainActor () async throws -> Void)] {
       do { try await run() } catch { check(false, "\(name) stopped", "\(error)") }
     }
     print(failed == 0 ? "Hold and expire: every check passed." : "Hold and expire: \(failed) checks failed.")
