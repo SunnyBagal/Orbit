@@ -2258,7 +2258,9 @@ public final class ClipStore: @unchecked Sendable {
     switch pass.stage {
     case .rows:
       let historyLimit = max(0, limits.historyLimit)
-      let ageCutoff = limits.ageLimit.map { now.timeIntervalSince1970 - max(0, $0) }
+      // Asked without an age limit too, so that the time is known when one is set.
+      let isSteady = steadyClock.isSteady(at: now)
+      let ageCutoff = isSteady ? limits.ageLimit.map { now.timeIntervalSince1970 - max(0, $0) } : nil
       let maximumBatch = Self.limitsBatchSize
       let batch = try evictOldestUnpinned { db in
         // All clips less the pins: counting the unpinned ones would read an index entry for each.
