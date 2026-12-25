@@ -256,6 +256,27 @@ enum AgentWeekChartsAppProbe {
     full.tabs.picked?(1)
     check(!full.pages.moves && !full.pages.silk.isMoving, "on Sessions nothing of it moves")
 
+    // The dust comes once a day for each chart. After that the chart is there at once, in the Library too.
+    full.tabs.picked?(0)
+    check(full.pages.week?.time == AgentDust.end && full.pages.silk.isMoving, "opened again, the chart is there at once", full.pages.week?.time ?? -1)
+    full.tabs.picked?(2)
+    check(full.pages.week?.time == 0, "a chart that only stood still under Reduce Motion still has its dust", full.pages.week?.time ?? -1)
+    let library = SessionsPage(frame: NSRect(x: 0, y: 0, width: 900, height: 620)), second = host(library)
+    library.show(agents: true)
+    library.tabs.buttons[0].run?()
+    library.layoutSubtreeIfNeeded()
+    check(library.board.week?.time == AgentDust.end && library.board.silk.isMoving, "the Library shows it at once when the notch had its dust that day", library.board.week?.time ?? -1)
+    library.tabs.buttons[3].run?()
+    check(library.board.week?.time == 0, "and brings the dust of a chart that is new that day", library.board.week?.time ?? -1)
+    library.stop()
+    second.contentView = nil
+    full.pages.time = { Calendar.current.date(byAdding: .day, value: 1, to: Date())! }
+    full.tabs.picked?(0)
+    check(full.pages.week?.time == 0, "the next day it comes again", full.pages.week?.time ?? -1)
+    full.pages.time = { Date() }
+    full.tabs.picked?(1)
+    AgentPages.forgetFlown()
+
     // The moments of the dust, one tab after another as a person presses them.
     let film = ProcessInfo.processInfo.environment["ORBIT_FILM"] != nil
     for (tab, name) in [(0, "overview"), (2, "usage"), (3, "limits")] {
