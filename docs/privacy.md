@@ -45,7 +45,7 @@ The history folder is open to your account only. Orbit puts a file there that as
 
 - Copies that an app marks as secret, temporary or made by a program. Many password managers mark theirs. **One that doesn't is saved like any other text**, so add it to the ignored apps.
 - Copies made in Apple's Passwords app or Keychain Access.
-- Copies from apps you ignore, of types you ignore, or that match a rule of yours. If you change apps right after a copy and one of the two is ignored, Orbit may leave the copy out to be safe.
+- Copies from apps you ignore, of types you ignore, or whose plain text matches a rule of yours. Orbit checks the first 64 KB of a text; **a match further on isn't found.** If your rules take too long on a copy, it stays out. If you change apps right after a copy and one of the two is ignored, Orbit may leave the copy out to be safe.
 - Anything you copy while capture is paused. What you copied just before you paused is still saved.
 - Whatever was on the clipboard before Orbit started for the first time.
 
