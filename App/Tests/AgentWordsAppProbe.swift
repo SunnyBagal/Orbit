@@ -409,8 +409,50 @@ enum AgentWordsAppProbe {
       check("\(name): and gives it back", ["SECRETMSG", "SECRETJOB"].allSatisfy(said().contains), said())
       check("\(name): in the same rows, so that no press is lost", !before.isEmpty && before.elementsEqual(rows(), by: ===))
       library.stop()
+      for i in before.indices { verifyPane(w.hub, agents: agents, row: i, name: "\(name), agent \(i + 1)") }
     }
     w.close()
+  }
+
+  /// The pane on the right draws its words itself. With Privacy mode turned on over it, its picture has to be the one of
+  /// a page that was opened in Privacy mode. Taken from its layer as it stands: only what the page asks to be drawn again is new.
+  private static func verifyPane(_ hub: OrbitWorkspace, agents: Bool, row: Int, name: String) {
+    func open() -> (page: SessionsPage, window: NSWindow) {
+      let page = SessionsPage(frame: NSRect(x: 0, y: 0, width: 860, height: 620))
+      let window = NSWindow(contentRect: page.frame, styleMask: .borderless, backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.contentView = page
+      page.show(agents: agents)
+      page.layoutSubtreeIfNeeded()
+      descendants(page).compactMap { $0 as? SessionRow }[row].run?()
+      page.layoutSubtreeIfNeeded()
+      return (page, window)
+    }
+    func pane(_ page: SessionsPage) -> NSView? { descendants(page).first { String(describing: type(of: $0)) == "SessionDetail" } }
+    func picture(_ page: SessionsPage) -> Data? {
+      guard let layer = pane(page)?.layer, layer.bounds.width > 0, layer.bounds.height > 0,
+            let context = CGContext(data: nil, width: Int(layer.bounds.width), height: Int(layer.bounds.height), bitsPerComponent: 8, bytesPerRow: 0,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+      layer.displayIfNeeded()
+      layer.render(in: context)
+      return context.makeImage()?.dataProvider?.data as Data?
+    }
+    var shown = false, hidden = false, words = ""
+    // A clock on it may turn between two pictures, so there are a few tries.
+    for _ in 0..<5 where !(shown && hidden) {
+      hub.agentPrivacy = false
+      let over = open(), before = picture(over.page)
+      hub.agentPrivacy = true
+      over.page.refresh()
+      let after = picture(over.page), fresh = open()
+      (shown, hidden) = (before != nil && before != after, after != nil && after == picture(fresh.page))
+      words = pane(over.page).map { spoken($0).joined(separator: "\n") } ?? ""
+      for one in [over, fresh] { one.page.stop(); one.window.contentView = nil }
+    }
+    hub.agentPrivacy = false
+    if agents { check("\(name): its pane shows what it does", shown) }
+    check("\(name): Privacy mode takes it out of the pane too", hidden)
+    check("\(name): and out of what the pane says aloud", !words.isEmpty && !words.contains("SECRET"), words)
   }
 
   private static func report(_ pid: pid_t, _ key: String) -> AgentReport {
