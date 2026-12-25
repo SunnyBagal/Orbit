@@ -168,8 +168,8 @@ enum SmallFaultsAppProbe {
     editor.insertText(text, replacementRange: editor.selectedRange())
   }
 
-  static func historyPage(_ settings: AppSettings) throws -> (SettingsWindow, NSWindow) {
-    OrbitSettingsViewController.lastSelectedTab = .history
+  static func historyPage(_ settings: AppSettings, tab: OrbitSettingsViewController.Tab = .history) throws -> (SettingsWindow, NSWindow) {
+    OrbitSettingsViewController.lastSelectedTab = tab
     let owner = SettingsWindow()
     owner.prepareWindow(settings: settings)
     guard let window = owner.window else { throw Failure(what: "no Settings window") }
@@ -183,8 +183,8 @@ enum SmallFaultsAppProbe {
 
   /// In a process of its own: a Mac's region is read once. Nil: not a number there.
   static let regions: [String: [(String, Int?)]] = [
-    "en_US": [("4000", 4_000), ("5,000", 5_000), ("٦٠٠٠", 6_000), ("7000 ", 7_000), ("5.000", nil), ("many", nil), ("", nil)],
-    "de_DE": [("4000", 4_000), ("5.000", 5_000), ("٦٠٠٠", 6_000), ("5,000", nil)],
+    "en_US": [("4000", 4_000), ("5,000", 5_000), ("٦٠٠٠", 6_000), ("7000 ", 7_000), ("5.000", nil), ("many", nil), ("", nil), ("5,00", nil), ("5,", nil)],
+    "de_DE": [("4000", 4_000), ("5.000", 5_000), ("٦٠٠٠", 6_000), ("5,000", nil), ("5.00", nil)],
     "ar_EG": [("4000", 4_000), ("٥٬٠٠٠", 5_000)],
   ]
 
@@ -243,6 +243,45 @@ enum SmallFaultsAppProbe {
     }
   }
 
+  /// What a half typed number does at Quit: a limit only goes up there, because the next start deletes by it.
+  static func quitLimits() throws {
+    let days = "Keep items for (days)", megabytes = "Disk budget (MB)", dwell = "Hover dwell (ms)"
+    func quit(_ text: String, in label: String, tab: OrbitSettingsViewController.Tab = .history,
+              prepare: (AppSettings) -> Void = { _ in }, behind: (AppSettings, NSWindow) throws -> Void = { _, _ in }) throws -> AppSettings.Values {
+      let suite = "orbit-small-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+      defer { defaults.removePersistentDomain(forName: suite) }
+      let settings = AppSettings(defaults: defaults)
+      prepare(settings)
+      let (owner, window) = try historyPage(settings, tab: tab)
+      defer { window.close(); withExtendedLifetime(owner) {} }
+      try behind(settings, window)
+      try typed(text, in: label, of: window)
+      if label == days, text == "45" { settings.values.expireAfterDays = nil } // switched off elsewhere meanwhile
+      OrbitSettingsViewController.takeTypedNumber()
+      return AppSettings(defaults: defaults).values
+    }
+    func expire(_ settings: AppSettings, _ window: NSWindow) throws {
+      guard let toggle = window.contentView.map(views)?.compactMap({ $0 as? NSSwitch }).first(where: { $0.accessibilityLabel() == "Expire older unpinned items" }) else { throw Failure(what: "no switch") }
+      toggle.performClick(nil)
+      window.layoutIfNeeded()
+      guard settings.values.expireAfterDays == 30 else { throw Failure(what: "not switched on") }
+    }
+    let five = try quit("5", in: label, prepare: { $0.values.historyLimit = 4_000 }).historyLimit
+    check(five == 4_000, "Quit at 5 of 5000: the saved limit stays", "\(five)")
+    let raised = try quit("5000", in: label, prepare: { $0.values.historyLimit = 4_000 }).historyLimit
+    check(raised == 5_000, "Quit with a raised limit typed: kept", "\(raised)")
+    let budget = try quit("200", in: megabytes).diskBudgetMB
+    check(budget == 1_000, "Quit with a lower disk budget typed: the saved one stays", "\(budget)")
+    let age = try quit("3", in: days, behind: expire).expireAfterDays
+    check(age == 30, "the age limit switched on, then Quit at 3: its 30 days stay", "\(age ?? -1)")
+    let longer = try quit("90", in: days, behind: expire).expireAfterDays
+    check(longer == 90, "the age limit switched on, then Quit at 90: kept", "\(longer ?? -1)")
+    let none = try quit("45", in: days, prepare: { $0.values.expireAfterDays = 30 }).expireAfterDays
+    check(none == nil, "no age limit any more, Quit at 45 days: still none", "\(none ?? -1)")
+    let hover = try quit("150", in: dwell, tab: .general).hoverDwellMilliseconds
+    check(hover == 150, "Quit with a lower number that deletes nothing: kept", "\(hover)")
+  }
+
   @MainActor final class AtQuit: NSObject {
     private let work: () -> Void
     init(_ work: @escaping () -> Void) { self.work = work }
@@ -275,12 +314,12 @@ enum SmallFaultsAppProbe {
     window.makeFirstResponder(nil)
     await pause(100)
     guard let again = owner.window else { throw Failure(what: "window") }
-    try typed("250", in: label, of: again)
+    try typed("2500", in: label, of: again)
     // Registered after the delegate, so it runs after the delegate's own applicationWillTerminate.
     let last = AtQuit {
       let kept = AppSettings(defaults: defaults).values
       check(budget != 777 && kept.diskBudgetMB == 777, "control: a number typed and the field left, then Quit: kept", "\(kept.diskBudgetMB)")
-      check(kept.historyLimit == 250, "a number typed, then Quit: kept", "\(kept.historyLimit)")
+      check(kept.historyLimit == 2_500, "a number typed, then Quit: kept", "\(kept.historyLimit)")
       defaults.removePersistentDomain(forName: suite); board.releaseGlobally()
       withExtendedLifetime((owner, app)) {}
       print("\(good) of \(good + bad) ok")
@@ -313,6 +352,7 @@ enum SmallFaultsAppProbe {
       ("T", { try blankTitle() }),
       ("R", { try floating() }),
       ("D", { try grouped() }),
+      ("Q limits", { try quitLimits() }),
       ("Q", { try await quitWhileTyping() }),
     ]
     var finished = false
