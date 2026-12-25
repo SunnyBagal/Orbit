@@ -2238,7 +2238,7 @@ final class LibraryViewModel {
       if !ok && !deferred {
         if let prev = previousSelectedID { self.selectedID = prev }
         self.reloadAll()
-        self.showBanner("Couldn't delete the clip. Try again.", revealURL: nil, isError: true)
+        self.showBanner(Self.deleteFailed(ids.count), revealURL: nil, isError: true)
       } else if ok {
         self.reloadAll()
       }
@@ -2276,7 +2276,7 @@ final class LibraryViewModel {
       // During a quit a failure becomes the next launch's notice instead of a banner.
       let deferred = token.map { deletes?.end($0, failure: failure) ?? false } ?? false
       guard let self else { return }
-      // A thrown delete did not commit. Rewrites are batched separately; only
+      // A thrown delete did not commit, or only in part: the refresh shows what is left. Rewrites are batched separately; only
       // success removes the rows locally, before either refresh can fail.
       for id in ids {
         let key = id.rawValue as NSString
@@ -2290,13 +2290,14 @@ final class LibraryViewModel {
       if ok {
         showBanner(isSingle ? "Deleted clip" : "Deleted \(ids.count) clips", revealURL: nil, isError: false)
       } else if !deferred {
-        showBanner(
-          isSingle ? "Couldn't delete the clip. Try again." : "Couldn't delete the clips. Try again.",
-          revealURL: nil,
-          isError: true
-        )
+        showBanner(Self.deleteFailed(ids.count), revealURL: nil, isError: true)
       }
     }
+  }
+
+  /// On a full disk many clips go in parts, so some of them can be gone.
+  private static func deleteFailed(_ count: Int) -> String {
+    count == 1 ? "Couldn't delete the clip. Try again." : "Couldn't delete all the clips. Try again."
   }
 
   /// One-click save to the configured secure `.txt` folder (`0700` Orbit subfolder, non-indexed, `0600` file).
