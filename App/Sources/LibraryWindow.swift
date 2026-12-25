@@ -2210,16 +2210,16 @@ final class LibraryViewModel {
     let ids = pending.ids
     let userDeleteToken = pending.userDeleteToken
     let previousSelectedID = pending.previousSelectedID
-    let committed: @MainActor @Sendable () -> Void = {
-      for id in ids { onDeleted(id) }
+    let gone = GoneClips(of: ids), tell: @MainActor @Sendable ([ItemID]) -> Void = { $0.forEach(onDeleted) }
+    let committed: @Sendable () -> Void = {
+      let new = gone.next(in: store)
+      if !new.isEmpty { DispatchQueue.main.async { tell(new) } }
     }
     // Keep commit alive even if the Library window closes before SQLite finishes.
     Task { [weak self] in
       let failure: StorageFailure? = await Task.detached(priority: .userInitiated) {
         do {
-          _ = try store.commitStagedDelete(token: storeToken, onCommit: {
-            DispatchQueue.main.async { committed() }
-          })
+          _ = try store.commitStagedDelete(token: storeToken, onCommit: committed)
           return nil
         } catch { return StorageFailure(error) }
       }.value
@@ -2235,7 +2235,7 @@ final class LibraryViewModel {
             return (joined, false)
           } catch {
             // The clips can't be shown again either, so Orbit goes on trying to delete them.
-            store.finishLater(token: storeToken) { DispatchQueue.main.async { committed() } }
+            store.finishLater(token: storeToken, onDone: committed)
             return (joined, true)
           }
         }.value
