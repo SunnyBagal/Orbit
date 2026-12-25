@@ -385,6 +385,12 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
     onOpen?(rows[row].owner.id, rows[row].entry.id)
   }
 
+  /// Back from a shelf: its folder has the keyboard, in the place the page kept.
+  func focusShelf(_ id: UUID) {
+    guard let i = visibleShelves.firstIndex(where: { $0.id == id }), cards.indices.contains(i) else { return }
+    window?.makeFirstResponder(cards[i])
+  }
+
   /// Down or Return from the search field.
   func focusItems() -> Bool {
     guard !rows.isEmpty, let window else { return false }
