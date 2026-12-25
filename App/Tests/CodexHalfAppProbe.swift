@@ -6,7 +6,7 @@ import os
 /// in the terminal already, so nothing is sent. The card stays, and a click works again once the rest has come.
 /// The server is made up, as in CodexLiveAppProbe, and runs in this process. No Codex, no real folder.
 @main @MainActor
-enum CodexHalfMessageAppProbe {
+enum CodexHalfAppProbe {
   static var passed = 0, failures = 0
 
   static func check(_ ok: Bool, _ what: String) {
