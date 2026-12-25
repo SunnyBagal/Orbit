@@ -7457,6 +7457,17 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     menu.addItem(makeMenuItem("Copy") { [weak self] in self?.model.copy(item) })
     if item.panel == .text {
       menu.addItem(makeMenuItem("Copy as Plain Text") { [weak self] in self?.model.copy(item, plainText: true) })
+      if ClipForm(item) == .text {
+        let changes = NSMenu()
+        for change in TextChange.allCases {
+          changes.addItem(change.isOffered(for: item)
+            ? makeMenuItem(change.menuTitle) { [weak self] in self?.model.copyChanged(item, change) }
+            : disabledMenuItem(change.menuTitle))
+        }
+        let changed = NSMenuItem(title: "Copy Changed", action: nil, keyEquivalent: "")
+        changed.submenu = changes
+        menu.addItem(changed)
+      }
       menu.addItem(.separator())
       menu.addItem(makeMenuItem("Save to Secure .txt Folder") { [weak self] in
         guard let self else { return }
