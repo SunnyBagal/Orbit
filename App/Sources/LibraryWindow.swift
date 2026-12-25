@@ -1041,6 +1041,8 @@ final class LibraryViewModel {
   private var searchDebounceTask: Task<Void, Never>?
   private var appLookupTask: Task<Void, Never>?
   private var bannerTask: Task<Void, Never>?
+  /// Counts the texts past an export's first 5,000.
+  private var exportCount: Task<Int, any Error>?
 
   init(
     store: ClipStore,
@@ -2418,9 +2420,11 @@ final class LibraryViewModel {
       // Counting a large history takes a while: the line comes first, and the total once it's known.
       let first = "Exported the first \(count.formatted()) clips to \(url.lastPathComponent)"
       showBanner(first, revealURL: url, isError: false)
+      exportCount?.cancel()
+      let counting = Task.detached(priority: .utility) { try Self.countTexts(filter, after: rest, in: store) }
+      exportCount = counting
       Task { [weak self] in
-        let more = await Task.detached(priority: .utility) { try? Self.countTexts(filter, after: rest, in: store) }.value
-        guard let self, let more, statusBanner?.message == first else { return }
+        guard let more = try? await counting.value, let self, statusBanner?.message == first else { return }
         showBanner(line(total + more), revealURL: url, isError: false)
       }
       return url
@@ -2433,6 +2437,7 @@ final class LibraryViewModel {
   nonisolated private static func countTexts(_ filter: LibraryFilter, after start: PageCursor, in store: ClipStore) throws -> Int {
     var count = 0, cursor: PageCursor? = start
     while let after = cursor {
+      try Task.checkCancellation() // a closed Library lets go of the store after the page at hand
       let page = try store.libraryPage(filter: filter, after: after, limit: 200)
       count += page.items.filter { $0.panel == .text }.count
       cursor = page.next
@@ -2650,6 +2655,7 @@ final class LibraryViewModel {
     searchDebounceTask?.cancel()
     appLookupTask?.cancel()
     bannerTask?.cancel()
+    exportCount?.cancel()
     thumbnailTasks.values.forEach { $0.cancel() }
     thumbnailTasks.removeAll()
     locationTasks.values.forEach { $0.cancel() }
