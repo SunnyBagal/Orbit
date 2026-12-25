@@ -308,6 +308,9 @@ def child_error(directory,name,token,parent):
 # Match only recognized test domains with a fresh UUID. Python, the Objective-C
 # guard and the sandbox use the same grammar. Fixed names never use this path.
 PREF_DIR=USER/"Library/Preferences"
+# ClipCore's BenchSeedTests leave these behind, and core tests may run beside a probe run.
+# They are not compared, and no probe may own one: a probe that opens such a suite fails.
+CORE_TEST_SUITE="orbit-bench-pause-"
 SUITE_PATTERN=(r"^(orbit-[a-z0-9-]+-|orbit[.]probe[.](ordering|quit-order)[.]|"
                r"orbit[.]sealed-poll-(big|probe)[.]|history-unavailable-|missing-file-|"
                r"save-failure-|sidebar-hover-probe-|theme-layout-probe-|accessibility-welcome-)"
@@ -316,10 +319,10 @@ SUITE_PATTERN=(r"^(orbit-[a-z0-9-]+-|orbit[.]probe[.](ordering|quit-order)[.]|"
 def snapshot():
     require(PREF_DIR.resolve()==PREF_DIR and PREF_DIR.is_dir(),"unexpected preferences directory")
     return {n.lower() for n in os.listdir(PREF_DIR)
-            if n.lower().endswith(".plist") and re.fullmatch(SUITE_PATTERN,n[:-6].lower())}
+            if n.lower().endswith(".plist") and not n.lower().startswith(CORE_TEST_SUITE) and re.fullmatch(SUITE_PATTERN,n[:-6].lower())}
 
 def owned(name,before):
-    return bool(re.fullmatch(SUITE_PATTERN,name)) and name.lower()+".plist" not in before
+    return bool(re.fullmatch(SUITE_PATTERN,name)) and not name.lower().startswith(CORE_TEST_SUITE) and name.lower()+".plist" not in before
 
 def retain_empty_receipt(path,directory):
     # cfprefsd may persist an empty dictionary after a successful domain delete.
@@ -796,15 +799,18 @@ def main():
     parser.add_argument("--task",default=os.getenv("ORBIT_TASK"))
     parser.add_argument("--list",action="store_true")
     parser.add_argument("--keep",action="store_true",help="accepted for compatibility, everything is retained")
-    parser.add_argument("--filter")
+    parser.add_argument("--filter",action="append",help="part of a probe name; repeat it to run several sets from one host")
     parser.add_argument("--jobs",type=int,choices=(1,2),default=2)
     parser.add_argument("--self-test",action="store_true")
     args=parser.parse_args()
-    if args.filter=="": parser.error("--filter needs a value")
+    if "" in (args.filter or []): parser.error("--filter needs a value")
     if args.self_test and (args.list or args.filter): parser.error("self-test is standalone")
     root=args.root.resolve()
     if not args.self_test:
-        names=sorted(f.stem for f in (root/"App/Tests").glob("*AppProbe.swift") if (args.filter or "") in f.stem)
+        every=sorted(f.stem for f in (root/"App/Tests").glob("*AppProbe.swift"))
+        names=[n for n in every if any(part in n for part in args.filter or [""])]
+        for part in args.filter or []:
+            require(any(part in n for n in every),"no probe matches "+part)
         require(names and all(re.fullmatch(r"[A-Za-z0-9_]+AppProbe",n) for n in names),"no matching probes or invalid name")
         blocked=incompatible(root,names)
         if args.list:
