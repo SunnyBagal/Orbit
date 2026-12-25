@@ -393,15 +393,7 @@ private struct ClipFace {
   init(_ item: ItemSummary) { self.item = item; category = .classify(item) }
   var isImage: Bool { category == .images }
   var title: String { String(item.title.prefix(240)).split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-  var kind: String {
-    switch category {
-    case .images: "Image"
-    case .links: "Web link"
-    case .code: "Code"
-    case .files: "File"
-    default: "Plain text"
-    }
-  }
+  var kind: String { category.kindName }
   var tile: StudyTile.Kind {
     switch category {
     case .links: .link
