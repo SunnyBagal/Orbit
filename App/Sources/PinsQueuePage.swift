@@ -169,7 +169,16 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     syncQueue()
   }
 
+  /// Another section. The tiles in view stay built for the next visit; if one still waits for its
+  /// picture, they are built again then.
   func stop() {
+    guard thumbs.isIdle, job == nil else { return forget() }
+    thumbs.clear()
+    next.clear()
+  }
+
+  /// Clips were deleted, or the Library closes.
+  func forget() {
     job?.cancel()
     job = nil
     pins = []
@@ -196,6 +205,8 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
       }
       let found = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
       guard !Task.isCancelled, let self else { return }
+      job = nil
+      if found == pins { return }
       pins = found
       let held = tiles.first { $0.value.heldPart != nil }, heldPart = held?.value.heldPart
       tiles.values.forEach { $0.removeFromSuperview() }
