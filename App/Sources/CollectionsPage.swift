@@ -211,8 +211,9 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
   /// A second shelf opened from the first keeps the place: the hidden page may have moved since.
   func pause() { if pausedScroll == nil { pausedScroll = scroll.contentView.bounds.minY } }
 
-  /// Another section: frees the pictures and starts fresh next time.
+  /// Another section: frees the pictures. The place is kept for the next visit.
   func stop() {
+    pause()
     job?.cancel()
     job = nil
     thumbs.clear()
@@ -224,7 +225,6 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
     query = ""
     form = nil
     filter.selected = 0
-    pausedScroll = nil
   }
 
   // MARK: Arranging

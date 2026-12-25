@@ -162,14 +162,31 @@ final class SessionsPage: NSView {
     }
   }
 
+  /// Live Activity and Agents each keep their filter, the chosen session and the place of the list.
+  private struct Place { let filter: Int, selected: UUID?, top: CGFloat }
+  private var places: [Bool: Place] = [:]
+  private func keepPlace() {
+    guard !isHidden else { return }
+    places[agents] = Place(filter: filter, selected: selected, top: scroll.contentView.bounds.minY)
+  }
+
   func show(agents: Bool) {
-    if agents != self.agents { filter = 0; segments.selected = 0; selected = nil; query = "" }
+    keepPlace()
+    let place = places[agents]
+    if agents != self.agents { query = "" }
     self.agents = agents
+    filter = place?.filter ?? 0
+    segments.selected = filter
+    selected = place?.selected
     isHidden = false
     rebuild()
+    let clip = scroll.contentView
+    clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: NSPoint(x: 0, y: place?.top ?? 0), size: clip.bounds.size)).origin)
+    scroll.reflectScrolledClipView(clip)
   }
   func stop() {
     guard !isHidden else { return }
+    keepPlace()
     clock.stop()
     isHidden = true
     rows = []

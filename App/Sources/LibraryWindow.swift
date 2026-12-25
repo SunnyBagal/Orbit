@@ -497,7 +497,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
         model?.openSettingsSection()
       } else {
         model?.selectSection(section)
-        model?.reloadAll()
+        model?.loadFirstPage(keepingLoadedCount: true, reloadStatsAfter: true)
       }
     }
     if Self.benchOffscreen, let window {
@@ -797,6 +797,8 @@ final class LibraryViewModel {
     case marks
     case layout
     case feed
+    /// The list was exchanged for another section's; it is drawn once it is on screen.
+    case listSwapped
     case feedAppMetadata
     case feedLoadingStarted
     case feedAppended(addedCount: Int)
@@ -908,10 +910,20 @@ final class LibraryViewModel {
     let scope: LibraryScope, query: String, order: ClipOrder, tool: WorkspaceTool?, shelf: UUID?, form: ClipForm?
   }
   private var viewKey: ViewKey {
-    ViewKey(scope: scope, query: query, order: clipOrder, tool: tool,
-            shelf: tool == .shelves ? OrbitWorkspace.shared.data.current?.id : nil, form: shelfForm)
+    ViewKey(scope: scope, query: query, order: clipOrder, tool: Self.bringsClips(tool) ? tool : nil,
+            shelf: tool == .shelves ? OrbitWorkspace.shared.data.current?.id : nil, form: tool == .shelves ? shelfForm : nil)
   }
   private var loadedKey: ViewKey?
+
+  /// Collections and the queue fill the list with clips of their own. In every other section
+  /// Clipboard's rows, choice and place just stay where they are.
+  private static func bringsClips(_ tool: WorkspaceTool?) -> Bool { tool == .shelves || tool == .queue }
+  /// Clipboard's rows and choice while another section fills the list.
+  private struct KeptList {
+    var items: [ItemSummary]
+    let cursor: PageCursor?, offset: Int?, key: ViewKey?, chosen: ItemID?
+  }
+  private var kept: KeptList?
   /// Clips can be checked only while the rows on screen are the ones the view asks for. Otherwise a
   /// check could land on a clip the search is about to hide, and Delete would still reach it.
   var showsCurrentView: Bool { loadedKey == viewKey }
@@ -1207,6 +1219,7 @@ final class LibraryViewModel {
     if statsReloadOwed { loadStats() }
     removedSet.forEach(forgetContent)
     items.removeAll { removedSet.contains($0.id) }
+    kept?.items.removeAll { removedSet.contains($0.id) }
     marks.remove(removedSet)
     if selectedRemoved {
       cancelImageResolution()
@@ -1216,31 +1229,59 @@ final class LibraryViewModel {
     onChange?(.feed)
   }
 
-  func selectSection(_ section: LibrarySection) {
-    let previous = tool
+  func selectSection(_ section: LibrarySection) { open(section) }
+
+  /// Every change of section. What the new one shows of the list is there before it is drawn; the
+  /// store is read after that.
+  private func open(_ section: LibrarySection) {
+    guard section != activeSection else { return }
+    let old = tool
     let next: WorkspaceTool? = if case .tool(let page) = section { page } else { nil }
-    // A search belongs to its page. Clear it before the new page draws its toolbar, or the field keeps
-    // showing it over results that no longer use it.
-    if next != previous { query = "" }
+    let from = Self.bringsClips(old), to = Self.bringsClips(next)
+    resetMarks()
+    hoverDebounceTask?.cancel()
+    if next != old {
+      // A search belongs to its page. Clear it before the new page draws its toolbar, or the field
+      // keeps showing it over results that no longer use it.
+      query = ""
+      shelfForm = nil
+    }
+    if to, !from {
+      // Rows of a search that has just been cleared are not worth keeping.
+      kept = showsCurrentView ? KeptList(items: items, cursor: nextCursor, offset: workspaceOffset, key: loadedKey, chosen: selectedID) : nil
+    } else if from, !to {
+      swapList(to: kept)
+      kept = nil
+    }
     activeSection = section
-    if previous != tool { resetWorkspaceSelection() }
+    if to, next != old {
+      swapList(to: nil)
+      loadFirstPage()
+    } else if from, !to {
+      // Back in Clipboard's list: read again what may have changed meanwhile.
+      if let item = selectedItem, selectedTextPreview == nil, selectedImagePreview == nil { selectItem(item) }
+      loadFirstPage(keepingLoadedCount: true)
+    } else if !showsCurrentView, !isLoadingPage || next != old {
+      loadFirstPage()
+    }
   }
 
-  private func resetWorkspaceSelection() {
-    resetMarks()
-    shelfForm = nil
-    query = ""
-    hoverDebounceTask?.cancel()
+  private func swapList(to list: KeptList?) {
+    pageTask?.cancel()
     detailTask?.cancel()
+    hoverLoadPending = false
+    isLoadingPage = false
+    isLoadingMore = false
+    isLoadingDetail = false
     selectedID = nil
     selectedTextPreview = nil
     selectedImagePreview = nil
-    workspaceOffset = nil
-    items = []
-    nextCursor = nil
-    onChange?(.preview)
-    onChange?(.feed)
-    loadFirstPage()
+    items = list?.items ?? []
+    nextCursor = list?.cursor
+    workspaceOffset = list?.offset
+    loadedKey = list?.key
+    if let chosen = list?.chosen, let item = items.first(where: { $0.id == chosen }), !applyCachedPreview(for: item) { selectedID = chosen }
+    onChange?(.listSwapped)
   }
 
   /// What was read of a clip: its preview, row picture and facts.
@@ -1314,6 +1355,7 @@ final class LibraryViewModel {
     let hadMarks = !marks.isEmpty
     resetMarks()
     categoryCounts = [:]
+    kept = nil
     items.removeAll()
     nextCursor = nil
     stats = nil
@@ -1336,27 +1378,27 @@ final class LibraryViewModel {
   func openSettingsSection() {
     settings.refreshRuleStatuses()
     settings.refreshLoginPreference()
-    activeSection = .settings
+    open(.settings)
   }
 
   func selectScope(_ newScope: LibraryScope) {
-    let switchingFromSettings = activeSection != .library
     focusWanted = nil
-    if tool != nil { query = "" } // a shelf's or the queue's search does not carry into Clipboard
-    activeSection = .library
-    guard newScope != scope || switchingFromSettings else { return }
-    if newScope != scope || switchingFromSettings {
+    let changes = newScope != scope
+    if changes {
       scope = newScope
-      resetMarks()
-      hoverDebounceTask?.cancel()
-      detailTask?.cancel()
-      selectedID = nil
-      selectedTextPreview = nil
-      selectedImagePreview = nil
-      onChange?(.sidebarSelection)
-      onChange?(.preview)
-      loadFirstPage()
+      kept = nil // rows of another filter
     }
+    open(.library)
+    guard changes else { return }
+    resetMarks()
+    hoverDebounceTask?.cancel()
+    detailTask?.cancel()
+    selectedID = nil
+    selectedTextPreview = nil
+    selectedImagePreview = nil
+    onChange?(.sidebarSelection)
+    onChange?(.preview)
+    loadFirstPage()
   }
 
   func updateQuery(_ newQuery: String) {
@@ -1427,7 +1469,9 @@ final class LibraryViewModel {
       }
       guard !Task.isCancelled, let self else { return }
       isLoadingPage = false
-      if let loaded {
+      if refreshes, focusWanted == nil, let loaded, loaded.items == items, loaded.next == nextCursor, selectedID != nil {
+        // Nothing changed since these rows were drawn.
+      } else if let loaded {
         items = loaded.items
         loadedKey = key
         keepsPlace = refreshes
@@ -2477,6 +2521,7 @@ final class LibraryViewModel {
       commitPendingDeleteNow(pending)
     }
     loadedKey = nil
+    kept = nil
     onChange = nil
     onUndoAnnouncement = nil
     markAllTask?.cancel()
@@ -5505,27 +5550,57 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     folderPathLabel.setAccessibilityLabel((model.savesToImageFolder ? "Images save to " : "Texts and files save to ") + folderPathLabel.stringValue)
   }
 
+  /// The list and the inspector still show another section's clips and are hidden: they are drawn
+  /// when they come on screen.
+  private var listWaits = false
+  /// An emptied list is the exception, so cleared clips leave the hidden rows too.
+  private var skipsList: Bool { listWaits && libraryContainer.isHidden && !model.items.isEmpty }
+  private var shownSection: LibrarySection?
+  /// Where Clipboard's list was when another section opened.
+  private var clipboardTop: CGFloat = 0
+
+  private func showWaitingList() {
+    guard listWaits, !libraryContainer.isHidden else { return }
+    listWaits = false
+    rebuildFeedRows()
+    syncHeaderStats()
+    syncInspectorTools()
+    layoutFooter()
+    syncPreviewPane()
+    guard model.activeSection == .library else { return }
+    feedScroll.contentView.scroll(to: feedScroll.contentView.constrainBoundsRect(
+      NSRect(origin: NSPoint(x: 0, y: clipboardTop), size: feedScroll.contentView.bounds.size)).origin)
+    feedScroll.reflectScrolledClipView(feedScroll.contentView)
+  }
+
   private func handleModelChange(_ kind: LibraryViewModel.ChangeKind) {
     switch kind {
-    case .marks: syncMarks()
+    case .marks: if !skipsList { syncMarks() }
     case .layout:
+      if shownSection == .library { clipboardTop = feedScroll.contentView.bounds.minY }
+      shownSection = model.activeSection
       syncSectionVisibility()
       syncSidebarSelection()
       layoutAll()
+      showWaitingList()
+    case .listSwapped: listWaits = true // a change of section comes with it, and draws the list
     case .sidebar:
       syncSidebar()
-      syncHeaderStats()
+      if !skipsList { syncHeaderStats() }
     case .sidebarSelection:
       syncSidebarSelection()
       syncHeaderStats()
     case .feed:
-      rebuildFeedRows()
-      syncHeaderStats()
-      syncInspectorTools()
-      layoutFooter()
+      if !skipsList {
+        rebuildFeedRows()
+        syncHeaderStats()
+        syncInspectorTools()
+        layoutFooter()
+      }
       if model.tool == .queue { pinsQueue.syncQueue() }
       followFocus()
     case .feedAppMetadata:
+      guard !skipsList else { return }
       rebuildFeedRows(forceReload: true)
       syncHeaderStats()
     case .feedLoadingStarted:
@@ -5533,12 +5608,14 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         scheduleColdLoadingNotice()
       }
     case .feedAppended(let addedCount):
+      guard !skipsList else { return }
       appendFeedRows(addedCount: addedCount)
       syncInspectorTools()
       followFocus()
     case .loadMoreState:
       updateLoadMoreCellState()
     case .preview:
+      guard !skipsList else { return }
       syncPreviewPane()
       refreshFeedSelectionHighlights()
     case .banner:
@@ -5550,6 +5627,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
 
   private func syncAll() {
+    shownSection = model.activeSection
     lastSidebarWidth = currentSidebarWidth(for: view.bounds.width)
     syncSectionVisibility()
     syncSidebar()
@@ -5567,6 +5645,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     else { madeCollections?.isHidden = true; madeCollections?.pause() }
     syncToolbar()
     layoutAll()
+    showWaitingList()
     OrbitMotion.animateEntrance((show ? collections : libraryContainer as NSView).layer, fromOpacity: 0.35, duration: 0.15, timing: OrbitMotion.easeOut)
   }
 
@@ -5762,6 +5841,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func openSidebarItem(_ item: SidebarItem) {
     switch item {
     case .settings: model.openSettingsSection()
+    // From another section: back to Clipboard as it was. From Clipboard itself: all of it.
+    case .scope(.all) where model.activeSection != .library: model.selectSection(.library)
     case .scope(let scope):
       // A second press of the shown filter clears it.
       model.selectScope(isShown(item) && Self.isFacet(scope) ? .all : scope)
@@ -5822,6 +5903,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   }
 
   private func syncHeaderStats() {
+    guard !skipsList else { return }
     let shelf = OrbitWorkspace.shared.data.current, detail = model.tool == .shelves
     let title = detail ? shelf?.name ?? "Shelf" : model.scopeHeading
     LibraryFrame.heading(headingLabel, title, study.ink)
@@ -6592,6 +6674,13 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     shelfTier = sidebarW >= 222 ? 2 : sidebarW >= 188 ? 1 : 0
     placePages()
 
+    if !libraryContainer.isHidden { layoutPanes(page) }
+    layoutToastOverlay()
+  }
+
+  /// Clipboard's list and inspector, or an open shelf's.
+  private func layoutPanes(_ page: NSRect) {
+    let deskW = page.width
     let leftW = LibraryFrame.columnX(in: deskW)
     let style = FeedRowStyle.make(pane: leftW, desk: deskW, inShelf: model.tool == .shelves)
     let restyled = style != rowStyle
@@ -6601,7 +6690,6 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     layoutLeftPane()
     if restyled, !feedRows.isEmpty { rebuildFeedRows(forceReload: true) }
     layoutPreviewCard()
-    layoutToastOverlay()
   }
 
   private func layoutToolbar(width: CGFloat) {
