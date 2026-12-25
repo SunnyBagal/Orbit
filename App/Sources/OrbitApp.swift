@@ -1745,7 +1745,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     // Also called when a delete is only staged: shelves and queue wait until the clip is really gone.
     // One that had joined another clip went as that clip.
     let clips = Set([id, store?.current(id) ?? id])
-    if let gone = try? store?.missingClips(Set(clips.map(\.rawValue))), !gone.isEmpty { OrbitWorkspace.shared.forget(gone) }
+    if let gone = try? store?.clipsToForget(Set(clips.map(\.rawValue))), !gone.isEmpty { OrbitWorkspace.shared.forget(gone) }
     previewDwell?.cancel()
     preview?.close()
     pinsTask?.cancel()
