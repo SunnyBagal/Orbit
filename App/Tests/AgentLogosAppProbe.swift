@@ -243,6 +243,16 @@ enum AgentLogosAppProbe {
     check(!works.isEmpty && works.allSatisfy { full.sessions.rows[$0.id]?.summary.contains("Waiting") == false }, "and not of one that works", works.count)
     let turns = hub.data.sessions.filter { AgentSessionGroup(AgentWords($0.id, hub: hub), asks: false) == .yourTurn }
     check(!turns.isEmpty && turns.allSatisfy { full.sessions.rows[$0.id]?.summary.lowercased().contains("your turn") == true }, "VoiceOver says when it is your turn", turns.count)
+    // Overview counts the same groups as the piles.
+    full.tabs.picked?(0)
+    func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
+    func tile(_ name: String) -> String? { all(full.pages).first { $0 is AgentUsageCanvas && $0.accessibilityLabel() == name }?.accessibilityValue() as? String }
+    let grouped = Dictionary(grouping: hub.data.sessions.map(hub.group)) { $0 }.mapValues(\.count)
+    check(waits.count == grouped[.waiting] && tile("Working") == "\((grouped[.working] ?? 0) + (grouped[.running] ?? 0)), and \(waits.count) waiting for jobs", "Overview counts who works and who waits", (tile("Working") as Any, grouped))
+    check(tile("Waiting for you") == "\(grouped[.needsYou] ?? 0)" && grouped[.needsYou] == 1, "and who needs an answer", tile("Waiting for you") as Any)
+    try save(full, "overview-groups")
+    full.tabs.picked?(1)
+    again()
     // Increase Contrast, switched while the page is open.
     let window = NSWindow(contentRect: full.frame, styleMask: .borderless, backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
