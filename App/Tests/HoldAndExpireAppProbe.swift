@@ -196,14 +196,21 @@ enum HoldAndExpireAppProbe {
     check(rig.settings.values.expireAfterDays == 30 && rig.held && left == 120, "turned on: still on hold, nothing goes", "\(left) left")
   }
 
-  static func main() async {
+  static func runAll() async {
+    for (name, run) in [("The question", theQuestion), ("Other answers", otherAnswers), ("A typed number", typedNumber),("Expire on hold", expireOnHold)] as [(String, @MainActor () async throws -> Void)] {
+      do { try await run() } catch { check(false, "\(name) stopped", "\(error)") }
+    }
+  }
+
+  /// Not an async main: a posted event stops its run loop, and the probe would end there without a word.
+  static func main() {
     setvbuf(stdout, nil, _IOLBF, 0)
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
-    for (name, run) in [("The question", theQuestion), ("Other answers", otherAnswers), ("A typed number", typedNumber),("Expire on hold", expireOnHold)] as [(String, @MainActor () async throws -> Void)] {
-      do { try await run() } catch { check(false, "\(name) stopped", "\(error)") }
-    }
+    var done = false
+    Task { await runAll(); done = true }
+    while !done { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.02)) }
     print(failed == 0 ? "Hold and expire: every check passed." : "Hold and expire: \(failed) checks failed.")
     if failed > 0 { exit(1) }
   }
