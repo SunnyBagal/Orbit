@@ -100,6 +100,9 @@ def prepare(source, folder, run=subprocess.run, stamp=None):
     info.update(CFBundleIdentifier=BUNDLE_ID, CFBundleName="Orbit Test Copy", CFBundleDisplayName="Orbit Test Copy",
                 LSEnvironment={"CFFIXED_USER_HOME": str(home)})
     (building / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
+    # Or System Settings would list the copy under the app's own name, beside the real one.
+    for names in building.glob("Contents/Resources/*.lproj/InfoPlist.strings"):
+        names.write_text('"CFBundleDisplayName" = "Orbit Test Copy";\n"CFBundleName" = "Orbit Test Copy";\n', encoding="utf-8")
     output(run, "/usr/bin/codesign", "--force", "--options", "runtime", "--preserve-metadata=entitlements",
            "--sign", signer, building)
     output(run, "/usr/bin/codesign", "--verify", "--strict", building)

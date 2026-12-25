@@ -35,6 +35,9 @@ class PrepareTests(unittest.TestCase):
             target = Path(command[2]) / "Contents"
             target.mkdir(parents=True)
             (target / "Info.plist").write_bytes((Path(command[1]) / "Contents/Info.plist").read_bytes())
+            for names in Path(command[1]).glob("Contents/Resources/*.lproj/InfoPlist.strings"):
+                (target / "Resources" / names.parent.name).mkdir(parents=True)
+                (target / "Resources" / names.parent.name / names.name).write_bytes(names.read_bytes())
         if len(self.calls) == self.stop_after:
             raise KeyboardInterrupt
         text = "Identifier=x\nAuthority=Apple Development: Made Up\nAuthority=Root\n" if "-dvv" in command else ""
@@ -64,6 +67,15 @@ class PrepareTests(unittest.TestCase):
         self.assertEqual(self.calls[8][1:], ["-g", str(app)])
         for call in self.calls[2:]:
             self.assertNotIn(str(self.source), call[2:] if Path(call[0]).name == "ditto" else call)
+
+    def test_the_copy_never_shows_the_name_of_the_real_app(self):
+        names = self.source / "Contents/Resources/en.lproj/InfoPlist.strings"
+        names.parent.mkdir(parents=True)
+        names.write_text('"CFBundleDisplayName" = "Soltro";\n', encoding="utf-8")
+        app = self.prepare()
+        copied = (app / "Contents/Resources/en.lproj/InfoPlist.strings").read_text(encoding="utf-8")
+        self.assertEqual(copied, '"CFBundleDisplayName" = "Orbit Test Copy";\n"CFBundleName" = "Orbit Test Copy";\n')
+        self.assertEqual(names.read_text(encoding="utf-8"), '"CFBundleDisplayName" = "Soltro";\n', "the original is only read")
 
     def test_a_hotkey_saved_in_the_last_copy_is_replaced_by_the_default_each_time(self):
         for stamp in ("1", "2"):
