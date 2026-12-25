@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import GRDB
+import os
 
 /// Room that Orbit keeps for itself once the disk gets tight, in an empty file beside the history.
 /// SQLite can't remove a clip, or open the history, without writing first. On a full disk this file is
@@ -27,20 +28,53 @@ final class DiskReserve: Sendable {
     return lstat(file, &info) == 0 ? Int(info.st_size) : 0
   }
 
-  /// Makes or enlarges the file if the disk is tight.
+  /// Makes or enlarges the file if the disk is tight and nobody needs the room now.
   func keep() {
-    guard let free, free < Self.tight, kept < min(Self.size, free / 2) else { return }
-    refill(giveUp())
+    loans.withLock { loans in
+      guard loans.count == 0, let free, free < Self.tight, kept < min(Self.size, free / 2) else { return }
+      refill(giveUp())
+    }
   }
 
+  /// The room, for as long as the loan lasts. Several can have one: the file is made again after the last.
+  func borrow() -> Loan {
+    loans.withLock { loans in
+      loans.count += 1
+      loans.given = max(loans.given, giveUp())
+    }
+    return Loan(self)
+  }
+
+  final class Loan: Sendable {
+    private let reserve: OSAllocatedUnfairLock<DiskReserve?>
+    fileprivate init(_ reserve: DiskReserve) { self.reserve = .init(initialState: reserve) }
+    /// Also ends if it is dropped, as with a pass over the limits that nobody goes on with.
+    deinit { end() }
+
+    func end() {
+      let reserve = reserve.withLock { reserve in
+        defer { reserve = nil }
+        return reserve
+      }
+      reserve?.loans.withLock { loans in
+        loans.count -= 1
+        guard loans.count == 0 else { return }
+        reserve?.refill(loans.given)
+        loans.given = 0
+      }
+    }
+  }
+
+  private let loans = OSAllocatedUnfairLock(initialState: (count: 0, given: 0))
+
   /// Frees the room and returns its size.
-  func giveUp() -> Int {
+  private func giveUp() -> Int {
     let size = kept
     return size > 0 && unlink(file) == 0 ? size : 0
   }
 
   /// As much as fits of what was given up, or up to half of what is free: other programs need room too.
-  func refill(_ given: Int) {
+  private func refill(_ given: Int) {
     guard let free, free < Self.tight else { return }
     let most = max(given, min(Self.size, free / 2)), step = 1 << 20
     guard most >= step else { return }
@@ -84,14 +118,14 @@ extension ClipStore {
     _ write: (GRDB.Database) throws -> T
   ) throws -> T {
     do { return try db.write(write) } catch where StorageFailure(error) == .diskFull {}
-    let given = reserve.giveUp()
+    let loan = reserve.borrow()
     var inParts = false, isDone = false
     defer {
       // `write` never saw the files of clips that went before it.
       if inParts { _ = try? sweepOrphans() }
       // The log is emptied first: it can take as much room as the reserve.
       checkpointAfterRemoval()
-      reserve.refill(given)
+      loan.end()
       if inParts {
         if !isDone { onCutShort() }
         tellSingleDelete()
