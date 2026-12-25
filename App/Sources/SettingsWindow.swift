@@ -202,6 +202,9 @@ final class OrbitSettingsViewController: NSViewController {
   /// The button is hidden while this is nil, and always in the stand-alone window.
   var onOpenInWindow: ((Tab) -> Void)? { didSet { if isViewLoaded { openInWindowButton.isHidden = !showsOpenInWindow; layoutChrome(animatedPill: false) } } }
   private var showsOpenInWindow: Bool { !usesWindowToolbar && onOpenInWindow != nil }
+  /// The last answer to `askWhetherPinsFillBudget`.
+  private var pinsFillBudget = false
+  private var pinsTask: Task<Void, Never>?
 
   func select(_ tab: Tab) { selectTab(tab) }
 
@@ -1175,7 +1178,10 @@ final class OrbitSettingsViewController: NSViewController {
           self?.rebuildTabContent()
         })
       }
-      if let notice = settings.pinnedNotice { limitRows.append(makeNoticeRow(notice, width: innerW)) }
+      if pinsFillBudget {
+        limitRows.append(makeNoticeRow("Pinned clips fill the disk budget. They always stay, and other clips get a tenth of the budget beside them. To keep more, raise the budget or unpin clips.", width: innerW))
+      }
+      askWhetherPinsFillBudget()
       addCard(title: "Retention Limits", subtitle: "Pinned clips are always kept regardless of limits", rows: limitRows)
 
       addCard(title: "Deleting History", subtitle: "Commands in Orbit’s menu bar menu", rows: [
@@ -1504,6 +1510,19 @@ final class OrbitSettingsViewController: NSViewController {
       guard let days else { return }
       settings.values.expireAfterDays = days
       self?.rebuildTabContent()
+    }
+  }
+
+  /// Shows or takes away the line about the pins when the answer is there. While a number is being typed
+  /// the page stays as it is: entering the number builds it again.
+  private func askWhetherPinsFillBudget() {
+    pinsTask?.cancel()
+    pinsTask = Task { [weak self, settings] in
+      let fill = await settings.pinsFillBudget()
+      guard !Task.isCancelled, let self, fill != pinsFillBudget else { return }
+      pinsFillBudget = fill
+      guard selectedTab == .history, !(view.window?.firstResponder is NSText) else { return }
+      rebuildTabContent()
     }
   }
 
