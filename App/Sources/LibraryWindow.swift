@@ -2716,6 +2716,9 @@ final class LibraryViewModel {
     showBanner(message, action: revealURL.map(BannerAction.reveal), isError: isError, hold: hold, announcement: nil)
   }
 
+  /// A dragged clip couldn't be handed over.
+  func tell(_ notice: PasteNotice) { showBanner("\(notice.title) \(notice.detail)", revealURL: nil, isError: true) }
+
   private func showBanner(
     _ message: String,
     action: BannerAction?,
@@ -4662,6 +4665,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     page.store = model.storeForIdleRelease
     page.onOpen = { [weak self] shelf, item in self?.openShelf(shelf, focusing: item) }
     page.onFloat = { shelf in OrbitWorkspace.shared.floatShelf?(shelf, NSEvent.mouseLocation) }
+    page.onNotice = { [weak self] in self?.model.tell($0) }
     addPage(page)
     return page
   }
@@ -5306,7 +5310,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     feedTable.intercellSpacing = .zero
     feedTable.focusRingType = .none
     feedTable.setAccessibilityLabel("Clips")
-    feedTable.setDraggingSourceOperationMask(.copy, forLocal: true)
+    for isLocal in [true, false] { feedTable.setDraggingSourceOperationMask(.copy, forLocal: isLocal) }
     feedTable.dataSource = self
     feedTable.delegate = self
     feedTable.target = self
@@ -7201,18 +7205,19 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   // MARK: - Feed Table DataSource & Delegate
 
-  /// Rows drag onto floating shelves. A checked row carries every checked clip with it.
+  /// Rows drag onto floating shelves and into other apps. A checked row carries every checked clip with it;
+  /// several of them stay inside Orbit.
   func tableView(_ tableView: NSTableView, pasteboardWriterForRow row: Int) -> NSPasteboardWriting? {
     guard feedRows.indices.contains(row), case .item(let item) = feedRows[row] else { return nil }
     let checked = model.marks.contains(item.id)
     if checked, model.refusesChangedSelection() { return nil }
-    let ids = checked ? model.marks.ids : [item.id]
-    return ClipDrag.item(for: ids.map(\.rawValue))
+    if checked, model.marks.ids.count > 1 { return ClipDrag.item(for: model.marks.ids.map(\.rawValue)) }
+    return ClipDrag.item(for: item.id, in: model.store, tell: { [weak model] in model?.tell($0) })
   }
 
   func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession,
                  endedAt screenPoint: NSPoint, operation: NSDragOperation) {
-    ClipDrag.end()
+    ClipDrag.end(operation)
   }
 
   func numberOfRows(in tableView: NSTableView) -> Int {
