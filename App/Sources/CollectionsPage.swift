@@ -226,6 +226,12 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
     if reading || !isHidden { reload(group: group) }
   }
 
+  /// Any clip may have gone while a shelf was open. Asked before the page shows, so none is there for a frame.
+  func dropLost() {
+    guard let store, !entries.isEmpty else { return }
+    drop((try? store.missingClips(Set(entries.keys))) ?? [])
+  }
+
   /// Undo may have brought a clip back to its shelf.
   func readReturned() {
     guard !isLoading, shelves.contains(where: { $0.ids.contains { entries[$0] == nil && !gone.contains($0) } }) else { return }
