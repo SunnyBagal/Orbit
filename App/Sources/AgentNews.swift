@@ -97,10 +97,16 @@ final class AgentLiveStore: AgentLiveSource {
   var isHeld: (AgentSource) -> Bool = { _ in false }
   var onRequests: (() -> Void)?
 
-  init(_ file: URL?) { self.file = file }
+  init(_ file: URL?) {
+    self.file = file
+    // Old counts go at every start, even if no agent is ever connected again and nobody opens the page.
+    var days = AgentUsageLog(file), hours = AgentHourLog(beside: file)
+    days.trim(at: Date())
+    hours.trim(at: Date())
+  }
 
-  var usage: [AgentUsageDay] { log.usage(at: Date()) }
-  var hours: [AgentUsageHour] { hourLog.usage(at: Date()) }
+  var usage: [AgentUsageDay] { let now = Date(); log.trim(at: now); return log.usage(at: now) }
+  var hours: [AgentUsageHour] { let now = Date(); hourLog.trim(at: now); return hourLog.usage(at: now) }
   var updated: Date? { news.values.compactMap(\.updated).max() }
   var limits: [AgentLimit] {
     let now = Date()

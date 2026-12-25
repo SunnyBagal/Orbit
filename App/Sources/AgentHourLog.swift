@@ -39,6 +39,14 @@ struct AgentHourLog {
     if now >= saved + 60 || now < saved { save(at: now) }
   }
 
+  /// Nothing older than 30 days stays in the file, also when no new count comes.
+  mutating func trim(at now: Date) {
+    let first = first(now)
+    guard entries.contains(where: { $0.hour < first }) else { return }
+    isChanged = true
+    save(at: now)
+  }
+
   /// At most once a minute, and when the sources close.
   mutating func save(at now: Date) {
     guard isChanged, let file else { return }
