@@ -32,6 +32,7 @@ enum NotchWordsAppProbe {
       }
       try await turnedRound()
       try await closedAtOnce()
+      for covered in [false, true] { try await hiddenOnTheWay(covered: covered) }
       try reduceMotion()
       print("Notch words: soon readable, sharp, whole at the end, also when the page changes on the way and with Reduce Motion.")
     } catch {
@@ -235,6 +236,41 @@ enum NotchWordsAppProbe {
     print(String(format: "Closed at once: the way back was gone after %.0f ms", gone * 1000))
     try require(gone >= NotchMotion.duration - 0.02, "Closed at once: the way back was cut short")
     try require(mask.path?.boundingBoxOfPath == closed.boundingBoxOfPath, "Closed at once: the shape is not in the notch")
+  }
+
+  /// The panel ordered out, or covered by another, 100 ms into an opening. Says whether the end is reported meanwhile;
+  /// whatever is left then must be gone after the next opening, animated or not.
+  static func hiddenOnTheWay(covered: Bool) async throws {
+    let what = covered ? "Covered" : "Ordered out"
+    for animated in [true, false] {
+      let panel = OrbitPanel.make(frame: geometry.leftPanelRect, background: .slate, edge: .left)
+      let cover = OrbitPanel.make(frame: geometry.leftPanelRect.insetBy(dx: -40, dy: -40), background: .slate, edge: .left)
+      guard let content = panel.contentView else { throw Failure(description: "No content") }
+      let view = page()
+      content.addSubview(view)
+      panel.orderFrontRegardless()
+      defer { panel.orderOut(nil); cover.orderOut(nil) }
+      panel.reveal(in: geometry, hasNotch: true, animated: true)
+      guard let mask = content.layer?.mask as? CAShapeLayer else { throw Failure(description: "No mask") }
+      try await Task.sleep(for: .milliseconds(100))
+      if covered { cover.orderFrontRegardless() } else { panel.orderOut(nil) }
+      try await Task.sleep(for: .milliseconds(700))
+      let left = (mask.animationKeys() ?? []) + animations(view).keys.sorted()
+      print("\(what) on the way: \(left.isEmpty ? "the end was reported meanwhile" : "still there after 0.8 s: \(left)")"
+            + ", window seen as visible: \(panel.occlusionState.contains(.visible))")
+      cover.orderOut(nil)
+      panel.reveal(in: geometry, hasNotch: true, animated: animated)
+      panel.orderFrontRegardless()
+      try require(animated == (mask.animation(forKey: "notch-path") != nil), "\(what): the next opening is not as asked")
+      try await still(mask, "\(what), next opening")
+      let end = CACurrentMediaTime()
+      while !animations(view).isEmpty {
+        try require(CACurrentMediaTime() - end < 1, "\(what): the words' entrance stays after the next opening")
+        try await Task.sleep(for: .milliseconds(10))
+      }
+      let open = NotchOutline.open(geometry).offsetBy(dx: -panel.frame.minX, dy: -panel.frame.minY).path
+      try require(mask.path?.boundingBoxOfPath == open.boundingBoxOfPath && view.layer?.opacity == 1, "\(what): the next opening is not whole")
+    }
   }
 
   static func reduceMotion() throws {
