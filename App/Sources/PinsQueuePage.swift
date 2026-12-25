@@ -74,6 +74,7 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
   /// "Paste with ⌘V", over the list it pastes from.
   private lazy var pasteMode = StudyButton("Paste with ⌘V", glyph: .stack, palette: palette) { [weak self] in self?.hub.pasteMode?.toggle() }
   private let pasteModeNote = NSTextField(labelWithString: "")
+  private lazy var collect = StudyButton("Collect", glyph: .plus, palette: palette) { [weak self] in self?.hub.collector.toggle() }
   private let queueScroll = NSScrollView.study(nil)
   private let queueDoc = StudyBox()
   private let next = NextPreview()
@@ -105,7 +106,7 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     reverse.setAccessibilityLabel("Reverse order")
     pasteNext.glyphTrails = true
     pasteNext.glyphSide = 13
-    for v in [queueTitle, queueCount, reverse, undo, clear, pasteMode, pasteModeNote, queueScroll, emptyIcon, emptyTitle, emptyNote, queueLine, copyNext, pasteNext] as [NSView] {
+    for v in [queueTitle, queueCount, reverse, undo, clear, pasteMode, pasteModeNote, collect, queueScroll, emptyIcon, emptyTitle, emptyNote, queueLine, copyNext, pasteNext] as [NSView] {
       pane.addSubview(v)
     }
     emptyIcon.image = StudyIcon.stack.image(31)
@@ -154,7 +155,7 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     queueLine.fill = palette.sep
     next.palette = palette
     emptyIcon.contentTintColor = palette.dim
-    for b in [browse, reverse, undo, clear, pasteMode, copyNext, pasteNext] { b.palette = palette }
+    for b in [browse, reverse, undo, clear, pasteMode, collect, copyNext, pasteNext] { b.palette = palette }
     tiles.values.forEach { $0.palette = palette }
     LibraryFrame.heading(heading, "Pins & queue", palette.ink)
     Study.set(pinNote, "Pin a clip from Clipboard to keep it here.", 13, 400, palette.dim)
@@ -218,6 +219,7 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     pasteMode.showPasteMode(hub.pasteMode, queued: queue.count, ink: palette.accent)
     Study.set(pasteModeNote, hub.pasteMode?.isOn == true ? "\(queue.count.formatted(.number)) left" : "Each ⌘V pastes the next clip", 12, 400, palette.dim)
     for v in [pasteMode, pasteModeNote, queueScroll] as [NSView] { v.isHidden = queue.isEmpty }
+    collect.showCollect(hub.collector, queued: queue.count, ink: palette.accent)
     copyNext.isHidden = queue.isEmpty
     pasteNext.isHidden = queue.isEmpty
     if shown { next.show(model?.queueHead, thumbs: thumbs) }
@@ -265,7 +267,11 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     }
     reverse.frame = NSRect(x: x - 27, y: 14.5, width: 27, height: 27)
     pasteMode.frame = NSRect(x: 19, y: 52, width: pasteMode.naturalWidth, height: 28)
-    Study.place(pasteModeNote, x: pasteMode.frame.maxX + 8, midY: 66, width: right - pasteMode.frame.maxX - 8)
+    collect.frame = NSRect(x: pasteMode.isHidden ? 19 : right - collect.naturalWidth, y: 52, width: collect.naturalWidth, height: 28)
+    // A narrow pane has no room for the note, which the switch's tooltip says too.
+    let room = right - collect.naturalWidth - 8 - pasteMode.frame.maxX - 8
+    pasteModeNote.isHidden = pasteMode.isHidden || room < Study.width(pasteModeNote.stringValue, .study(12)) + 4
+    Study.place(pasteModeNote, x: pasteMode.frame.maxX + 8, midY: 66, width: max(0, room))
     let listTop: CGFloat = 92
     queueScroll.frame = NSRect(x: 0, y: listTop, width: side, height: max(0, h - listTop - footH))
     let rows = CGFloat(table.numberOfRows) * 51
