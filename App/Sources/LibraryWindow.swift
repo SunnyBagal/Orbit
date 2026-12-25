@@ -5857,6 +5857,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private func showShelfGrid(_ show: Bool) {
     browsingShelves = show
     libraryContainer.isHidden = show
+    if show, collectionsAt != model.removals { collectionsAt = model.removals; madeCollections?.dropLost() }
     if show { collections.isHidden = false; collections.reload(group: model.shelfGroup) }
     else { madeCollections?.isHidden = true; madeCollections?.pause() }
     syncToolbar()
