@@ -978,9 +978,11 @@ final class NotchShelfPage: NSView, NotchPage {
       if scrolls { tab.scrollToVisible(tab.bounds.insetBy(dx: -16, dy: 0)) }
     case .clip:
       guard let wanted = focused ?? shown.first else { place = .shelf; focusPlace(scrolls: scrolls); return }
-      // A clip still being read gets the keyboard when its card is there, not the one beside it.
+      // A clip still being read gets the keyboard when its card is there, not the one beside it. Until
+      // then no shelf has it, or the next key would be for that shelf.
       if cards[wanted] != nil { focus(wanted, scrolls: scrolls) }
-      else if !isReading, let id = shown.first(where: { cards[$0] != nil }) { focus(id, scrolls: scrolls) }
+      else if isReading { window?.makeFirstResponder(nil) }
+      else if let id = shown.first(where: { cards[$0] != nil }) { focus(id, scrolls: scrolls) }
     case nil: break
     }
   }
