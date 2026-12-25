@@ -51,7 +51,7 @@ class ScriptSafetyTests(unittest.TestCase):
             AccessibilityAudit AccessibilityHint AccessibilityWelcome AgentClosedNotch AgentDashboard AgentDashboardHost
             AgentDiscovery AgentHeldPress AgentHerdr AgentHerdrCost AgentHerdrTruth AgentHiddenOpen AgentInk AgentLogin AgentLostLookup AgentNotch AgentOpen AgentSession AgentSources
             AgentLiveLook AgentLoading AgentPage AgentRestCost AgentTitlePress AgentWords
-            AgentStatusFile AppPresence BrowserChats BugSweepRegression CalendarAccess ChatRegistration
+            AgentStatusFile AppNameFit AppPresence BrowserChats BugSweepRegression CalendarAccess ChatRegistration
             CalendarDay CalendarTimeZone CaptureSkipNotice CaptureWaitDestination CheckedMenuFeedback ClassicLibrary ClipActions ClipOriginRefresh
             ClipOriginLateRead CompactRowBuffer CompanyLogo CompanyLogoPages
             AppLists ClipboardDoor CodeFont ContrastAudit CopyHalfWritten CopyJoin CopyNeverWritten CopyPause CopyQuit CopyRelaunch CopySwitch DeleteLastHourMenu DeletePaths DeletedRow DirectPasteSettings DocumentIcon DropHoverIcon DropToNotch EarlyReturn EmptyStatesAndLeaks ExpiryAsks ExportFirst FaultHalfWritten FaultLogo FaultRepairs FaultSearchTwo HoldAndExpire RefusedDeleteAgain RefusedWrites ScreenAtStart UnfinishedExport UnreadableSettings UnsavedCopy UnsavedSlot
