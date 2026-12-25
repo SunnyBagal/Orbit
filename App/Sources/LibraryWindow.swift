@@ -5674,7 +5674,6 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     syncToolbar()
     layoutAll()
     showWaitingList()
-    OrbitMotion.animateEntrance((show ? collections : libraryContainer as NSView).layer, fromOpacity: 0.35, duration: 0.15, timing: OrbitMotion.easeOut)
   }
 
   private func refreshWorkspace() {
@@ -5711,7 +5710,6 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     sortIcon.isHidden = !history
     syncToolbar()
     let showingSettings = model.activeSection == .settings
-    let wasShowingSettings = settingsVC?.view.isHidden == false
     libraryContainer.isHidden = !history
     if showingSettings {
       if settingsVC == nil {
@@ -5725,14 +5723,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       }
       settingsVC?.view.isHidden = false
       settingsVC?.refresh()
-      if !wasShowingSettings {
-        OrbitMotion.animateEntrance(settingsVC?.view.layer, fromOffsetY: 6, fromOpacity: 0, duration: 0.20)
-      }
     } else {
       settingsVC?.view.isHidden = true
-      if wasShowingSettings {
-        OrbitMotion.animateEntrance(libraryContainer.layer, fromOffsetY: 6, fromOpacity: 0, duration: 0.20)
-      }
     }
   }
 
