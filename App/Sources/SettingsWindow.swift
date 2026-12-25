@@ -19,11 +19,14 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
 
   /// With `tab`, an already open window moves to that section too (a new one opens at the last
   /// selected section, which the Library's embedded Settings keeps in step).
-  func show(settings: AppSettings, tab: OrbitSettingsViewController.Tab? = nil) {
+  /// Returns the window: its title is the section's name, so nobody can look for it by title.
+  @discardableResult
+  func show(settings: AppSettings, tab: OrbitSettingsViewController.Tab? = nil) -> NSWindow? {
     prepareWindow(settings: settings)
     if let tab { controller?.select(tab) }
     NSApp.activate()
     window?.makeKeyAndOrderFront(nil)
+    return window
   }
 
   /// Builds the window without ordering it in, so probes can inspect it offscreen.
