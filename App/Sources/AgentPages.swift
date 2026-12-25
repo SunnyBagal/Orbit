@@ -134,6 +134,7 @@ final class AgentPages: NSView {
     needsLayout = true
     layoutSubtreeIfNeeded()
     silk.shape = week?.shape ?? (tab == 0 ? .grid : tab == 2 ? .ridge : .wheel)
+    silk.comeBack()
     arrange(before, enters: enters, flies: flies)
     if held, let week { window?.makeFirstResponder(week) }
   }
@@ -305,7 +306,7 @@ final class AgentPages: NSView {
     if next == nil { rest() }
   }
   override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); refresh() }
-  override func viewDidHide() { super.viewDidHide(); refresh() }
+  override func viewDidHide() { super.viewDidHide(); refresh(); letGo() }
   override func viewDidUnhide() { super.viewDidUnhide(); refresh() }
 
   /// Unseen, nothing moves and nothing wakes Orbit: the page is a still picture of its end.
@@ -323,6 +324,16 @@ final class AgentPages: NSView {
     motes.run(false)
     if dust != nil || blown != nil || (week?.time ?? AgentDust.end) < AgentDust.end { (dust, blown) = (nil, nil); pose(AgentDust.end) }
     settle(1)
+  }
+
+  /// The page closed, or another tab came: its pictures take megabytes and are quickly made again.
+  private func letGo() {
+    cards.forEach { $0.removeFromSuperview() }
+    week?.removeFromSuperview()
+    (cards, week, aloud, dust, blown) = ([], nil, [], nil, nil)
+    cloud.clear()
+    silk.letGo()
+    arrives = true
   }
 
   private var unsettled: Bool {
