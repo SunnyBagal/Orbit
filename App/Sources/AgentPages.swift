@@ -429,7 +429,8 @@ final class AgentPages: NSView {
     motes.frame = all
     silk.frame = NSRect(x: all.minX, y: all.minY + all.height * 0.2, width: all.width, height: all.height * 0.8)
     column.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(bounds.height, (cards.map(\.frame.maxY) + [week?.frame.maxY ?? 0]).max() ?? 0))
-    if shown.tab != 1 { show(shown.tab) }
+    // Also a chart that was chosen before there was any room for it.
+    if asked != 1 { show(asked) }
   }
 }
 
