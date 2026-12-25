@@ -7634,7 +7634,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     quickLook = nil
     madeCollections?.stop()
     madePinsQueue?.stop()
-    madeSessions?.stop()
+    madeSessions?.close()
     OrbitWorkspace.shared.onLibraryChange = nil
     feedRows.removeAll()
     feedTable.reloadData()
