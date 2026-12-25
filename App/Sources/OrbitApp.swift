@@ -260,6 +260,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   private var quitClearRewriteFailure: StorageFailure?
   private let clearSeparator = NSMenuItem.separator()
   private var historyMenuItems: [NSMenuItem] = []
+  private weak var collectMenuItem: NSMenuItem?
   private var clearDispatcher: ClearHistoryDispatcher?
   private var searchRebuild: SearchIndexRebuilder?
   private var captureControls: CaptureControls?
@@ -406,6 +407,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     libraryItem.target = self
     var workspaceItems = WorkspaceTool.allCases.map { menu.addItem(withTitle: $0.rawValue, action: #selector(openTool(_:)), keyEquivalent: "") }
     workspaceItems.append(menu.addItem(withTitle: "Paste Next in Queue", action: #selector(pasteQueuedItem), keyEquivalent: ""))
+    let collectItem = menu.addItem(withTitle: "Collect Copies into Queue", action: #selector(toggleCollect), keyEquivalent: "")
+    workspaceItems.append(collectItem)
+    collectMenuItem = collectItem
     for item in workspaceItems { item.target = self }
     let settingsItem = menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
     settingsItem.target = self
@@ -621,6 +625,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       NSSound.beep()
     }
     capture.onSaved = { [weak self] in self?.saveSucceeded() }
+    capture.onCopy = { OrbitWorkspace.shared.collector.copied($0, $1) }
     capture.onSaveFailed = { [weak self] failure in self?.indicator.problem = .notSaved(.copy, failure) }
     capture.onTick = { [weak self] in
       OrbitWorkspace.shared.pollDiscovery(idle: $0)
@@ -1149,13 +1154,16 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     mode.isDelivering = { [weak self] in self?.delivering == true }
     mode.defaultMode = { [weak self] in self?.defaultPasteMode ?? .normal }
     indicator.stopQueue = { [weak mode] in mode?.turnOff() }
+    hub.collector.clipboard = { [weak self] in self?.capture?.clipboard ?? .max }
+    hub.collector.tell = mode.tell
   }
 
   /// Everything outside the queue's own pages that shows the queue or its ⌘V mode.
   private func showPasteMode() {
-    let left = OrbitWorkspace.shared.pasteMode?.remaining ?? 0
-    if indicator.queueLeft != left {
+    let hub = OrbitWorkspace.shared, left = hub.pasteMode?.remaining ?? 0, collected = hub.collector.isOn ? hub.data.queue.count : nil
+    if indicator.queueLeft != left || indicator.collected != collected {
       indicator.queueLeft = left
+      indicator.collected = collected
       workspaceNotch.rest.refresh()
     }
     guard isOpen else { return }
@@ -1384,6 +1392,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   }
 
   @objc private func pasteQueuedItem() { deliverNext(paste: true) }
+  @objc private func toggleCollect() { OrbitWorkspace.shared.collector.toggle() }
 
   /// The first hotkey in hover mode promotes the visible panels and keeps their selection. A shelf
   /// gets the keyboard the same way; pressed again there, the hotkey opens the history.
@@ -2182,6 +2191,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     captureControls?.updateMenu()
     indicator.limitsOnHold = settings.values.limitsOnHold
     indicator.savesNothing = settings.values.savesNothing
+    collectMenuItem?.state = OrbitWorkspace.shared.collector.isOn ? .on : .off
     guard let screen = screenUnderPointer else { return }
     hoverMenuItem?.state = settings.hoverEnabled(hasNotch: screen.safeAreaInsets.top > 0) ? .on : .off
   }
