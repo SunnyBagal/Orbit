@@ -234,8 +234,8 @@ enum QuitDropShutdownAppProbe {
     defer { hold.cleanup() }
     let drops = controller(store, hold: hold)
     defer { drops.stop() }
-    var effects = 0, reads = 0, feedback = 0
-    drops.onSaved = { _, _ in feedback += 1 }
+    var effects = 0, reads = 0, saved: [ItemID] = []
+    drops.onSaved = { id, _ in saved.append(id) }
     func option() -> Bool { reads += 1; return bench }
     let coordinator = NormalQuitCoordinator()
     let pending = coordinator.request(isBench: bench, clearOnQuit: option(), stop: { effects += 1 },
@@ -247,14 +247,16 @@ enum QuitDropShutdownAppProbe {
     try require(drops.handleDrop(snapshot: snapshot(99, count: 3, external: true)), "ordinary-stop-blocked-later-drop")
     DispatchQueue.global().async { hold.release() }
     await drops.drainForQuit()
-    try require(!hold.expired && feedback == 1 && hold.writes == 2, "normal-feedback")
+    // Both drops are saved, so both are told, also the first one, which ends after the ordinary stop.
+    try require(!hold.expired && saved.count == 2 && Set(saved).count == 2 && hold.writes == 2,
+                "normal-feedback feedback=\(saved.count) clips=\(Set(saved).count) writes=\(hold.writes) expired=\(hold.expired)")
     drops.stop()
     let observed = try counts(store)
     let reopened = try counts(ClipStore(directory: directory))
     try require(observed.rows == 3 && observed.seed == 1 && observed.drop == 1 && observed.second == 1
       && observed.blobs == 2 && observed.orphans == 0 && reopened == observed, "disabled-persistence")
     try require(!coordinator.didAttemptClear && effects == 0 && trace.order.isEmpty, "disabled-clear")
-    print("CASE \(name) \(observed.text) feedback=\(feedback) optionReads=\(reads) sideEffects=\(effects) ordinaryCancel=1")
+    print("CASE \(name) \(observed.text) feedback=\(saved.count) optionReads=\(reads) sideEffects=\(effects) ordinaryCancel=1")
   }
 
   static func failureControl() async throws {
