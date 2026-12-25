@@ -241,7 +241,7 @@ public enum ClipboardExporter {
 
   private static func writeTemporaryFile(_ data: Data, in directory: URL, permissions: mode_t) throws -> URL {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let tempURL = directory.appendingPathComponent(".orbit-export-\(UUID().uuidString).tmp")
+    let tempURL = UnfinishedExport.export.fresh(in: directory)
     try createFile(data, at: tempURL, permissions: permissions)
     return tempURL
   }
