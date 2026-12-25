@@ -195,20 +195,32 @@ public enum ClipboardExporter {
 
   /// Writes `data` to a fresh, auto-named file in `directory` and never replaces an existing
   /// file: the rename is exclusive (`RENAME_EXCL`), so a file that appears between choosing a
-  /// name and publishing it makes Orbit pick the next name instead of overwriting it.
+  /// name and publishing it makes Orbit pick the next name instead of overwriting it. A disk that
+  /// can't rename like that (exFAT, some servers) gets the data written straight into a file that
+  /// Orbit creates with `O_EXCL`, which can't replace anything either.
   private static func writeNewFile(
     _ data: Data, in directory: URL, stem: String, extension ext: String, permissions: mode_t
   ) throws -> URL {
     let tempURL = try writeTemporaryFile(data, in: directory, permissions: permissions)
     var committed = false
     defer { if !committed { _ = unlink(tempURL.path) } }
+    var renames = true
     for attempt in 1...maxNameAttempts {
       let candidate = candidateFileURL(in: directory, stem: stem, extension: ext, attempt: attempt)
-      if renamex_np(tempURL.path, candidate.path, UInt32(RENAME_EXCL)) == 0 {
-        committed = true
-        return candidate
+      if renames {
+        if renamex_np(tempURL.path, candidate.path, UInt32(RENAME_EXCL)) == 0 {
+          committed = true
+          return candidate
+        }
+        if errno == EEXIST { continue }
+        guard errno == ENOTSUP else { throw ExportError.writeFailed(errno) }
+        renames = false
+        _ = unlink(tempURL.path) // makes room on a nearly full disk
       }
-      guard errno == EEXIST else { throw ExportError.writeFailed(errno) }
+      do {
+        try createFile(data, at: candidate, permissions: permissions)
+        return candidate
+      } catch ExportError.writeFailed(EEXIST) { continue }
     }
     throw ExportError.writeFailed(EEXIST)
   }
@@ -227,12 +239,17 @@ public enum ClipboardExporter {
     committed = true
   }
 
-  /// Creates a hidden temporary file with `O_EXCL` (never follows or reuses an existing
-  /// path), writes all of `data`, and sets `permissions` before anything can read it.
   private static func writeTemporaryFile(_ data: Data, in directory: URL, permissions: mode_t) throws -> URL {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let tempURL = directory.appendingPathComponent(".orbit-export-\(UUID().uuidString).tmp")
-    let fd = open(tempURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, permissions)
+    try createFile(data, at: tempURL, permissions: permissions)
+    return tempURL
+  }
+
+  /// Creates a file with `O_EXCL` (never follows or reuses an existing path), writes all of `data`, and
+  /// sets `permissions` before anything can read it. A file that fails halfway is removed.
+  private static func createFile(_ data: Data, at url: URL, permissions: mode_t) throws {
+    let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, permissions)
     guard fd >= 0 else { throw ExportError.writeFailed(errno) }
     var closed = false
     do {
@@ -256,9 +273,8 @@ public enum ClipboardExporter {
       if close(fd) != 0 { throw ExportError.writeFailed(errno) }
     } catch {
       if !closed { _ = close(fd) }
-      _ = unlink(tempURL.path)
+      _ = unlink(url.path)
       throw error
     }
-    return tempURL
   }
 }
