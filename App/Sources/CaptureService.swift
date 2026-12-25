@@ -772,7 +772,8 @@ final class CaptureService {
   private static func isPlaced(_ clip: ItemID?) -> Bool {
     guard let id = clip?.rawValue else { return false }
     let data = OrbitWorkspace.shared.data
-    return data.queue.contains(id) || data.shelves.contains { $0.ids.contains(id) }
+    // Collect isn't the user: what it queued by itself goes like any other half.
+    return data.queue.contains(id) && !OrbitWorkspace.shared.collector.hasAdded(id) || data.shelves.contains { $0.ids.contains(id) }
   }
 
   /// `apps`: where a new copy can have been made. Without it, the app in front, and the one before it
