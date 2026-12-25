@@ -30,19 +30,19 @@ final class AccessibilityWelcome: NSObject, NSWindowDelegate {
 
     var howToOpen: String {
       switch (shortcut, opensFromNotch) {
-      case (let keys?, true): "To open Orbit, press \(keys) or point at the notch."
-      case (let keys?, false): "To open Orbit, press \(keys)."
-      case (nil, true): "To open Orbit, point at the notch."
-      case (nil, false): "To open Orbit, click its icon in the menu bar."
+      case (let keys?, true): "To open Soltro, press \(keys) or point at the notch."
+      case (let keys?, false): "To open Soltro, press \(keys)."
+      case (nil, true): "To open Soltro, point at the notch."
+      case (nil, false): "To open Soltro, click its icon in the menu bar."
       }
     }
   }
 
-  static let title = "Orbit keeps what you copy"
+  static let title = "Soltro keeps what you copy"
   static let history = "Text, images and file links stay in a history on this Mac. You can pause it any time."
-  static let agents = "Orbit also looks for running coding agents. Turn that off in Settings, General, Agents."
-  static let paste = "Orbit can press ⌘V for you if you allow it under Accessibility. That’s optional: without it, you press ⌘V yourself."
-  static let footnote = "Orbit isn’t in that list? Click + and choose it from Applications. Settings, General lists all it’s used for."
+  static let agents = "Soltro also looks for running coding agents. Turn that off in Settings, General, Agents."
+  static let paste = "Soltro can press ⌘V for you if you allow it under Accessibility. That’s optional: without it, you press ⌘V yourself."
+  static let footnote = "Soltro isn’t in that list? Click + and choose it from Applications. Settings, General lists all it’s used for."
 
   /// VoiceOver reads "⌃" as an arrowhead, so it gets the names of the keys.
   static func spoken(_ text: String) -> String {
@@ -105,7 +105,7 @@ final class AccessibilityWelcome: NSObject, NSWindowDelegate {
       backing: .buffered,
       defer: true
     )
-    panel.title = "Orbit"
+    panel.title = "Soltro"
     panel.level = .floating
     panel.hidesOnDeactivate = false
     panel.isReleasedWhenClosed = false

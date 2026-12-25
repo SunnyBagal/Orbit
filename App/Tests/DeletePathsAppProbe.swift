@@ -197,7 +197,7 @@ enum DeletePathsAppProbe {
     }
     func libraryDelete(_ c: Character) async throws {
       _ = app.applicationShouldHandleReopen(sender, hasVisibleWindows: false) // the app's own way to open the Library
-      guard let window = NSApp.windows.first(where: { $0.title == "Orbit" }), let root = window.contentView else { throw Bad(stage: "library-window") }
+      guard let window = NSApp.windows.first(where: { $0.title == "Soltro" }), let root = window.contentView else { throw Bad(stage: "library-window") }
       func tables(_ v: NSView) -> [NSTableView] { (v as? NSTableView).map { [$0] } ?? v.subviews.flatMap(tables) }
       var menu: NSMenu?
       try await DeletePathsAppProbe.until(6, "library-row") {

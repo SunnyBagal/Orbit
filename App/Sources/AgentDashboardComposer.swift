@@ -113,7 +113,7 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
     let trouble = destination.trouble
     // A field that waits says for what. Where it never works it stays as quiet as its place.
     let later = trouble ?? (hub.repliesLater(s.id) ? "Reply when its turn is over" : nil)
-    let reason = later ?? "Orbit can’t send a reply to this session"
+    let reason = later ?? "Soltro can’t send a reply to this session"
     // Only Claude Code can have a reply. The others get no field that never works, and the button takes its room.
     // One that asks has none either: a text would go into its question.
     off.isHidden = canReply || asks || s.finished != nil || s.agent != ClaudeAdapter.name
@@ -242,11 +242,11 @@ final class AgentDashboardComposer: NSView, NSTextFieldDelegate {
   static func words(_ reply: AgentReply) -> (short: String, long: String) {
     switch reply {
     case .sent: ("Sent", "Sent")
-    case .unknown: ("It may have gone in. Look in its pane.", "Orbit doesn’t know whether the text went in. Look in the session’s pane before you send it again.")
+    case .unknown: ("It may have gone in. Look in its pane.", "Soltro doesn’t know whether the text went in. Look in the session’s pane before you send it again.")
     case .refused(let why):
       switch why {
       case .text: ("Not sent: this text can’t go in", "Not sent. Write plain text of up to 4,000 characters, without a backslash at the end. If it looks right, type its start again: a sign that can’t be seen may stand there.")
-      case .agent: ("Only Claude Code can have a reply", "Not sent. For now only Claude Code sessions can have a reply from Orbit.")
+      case .agent: ("Only Claude Code can have a reply", "Not sent. For now only Claude Code sessions can have a reply from Soltro.")
       case .command: ("Not sent: Claude Code would run it", "Not sent. Claude Code runs a text that starts with / or !, and exit, quit, :q or :wq alone closes the session. Put a word in front, and it reads it.")
       case .busy: ("Not sent: another one is on its way", "Not sent. Another reply is still on its way.")
       case .gone: ("Not sent: that session is gone", "Not sent. That session isn’t there any more.")

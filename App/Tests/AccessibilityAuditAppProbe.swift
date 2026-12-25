@@ -438,7 +438,7 @@ enum AccessibilityAuditAppProbe {
   static func auditTextPanel(store: ClipStore) {
     let auditPanelFrame = NSRect(x: -5000, y: -5000, width: 440, height: 420)
     let panel = OrbitPanel.make(frame: auditPanelFrame, background: .defaultStyle, edge: .right)
-    panel.setAccessibilityLabel("Orbit Text History")
+    panel.setAccessibilityLabel("Soltro Text History")
     let controller = TextListController(store: store)
     var activations: [(id: ItemID, flags: NSEvent.ModifierFlags)] = []
     controller.onActivate = { id, flags in activations.append((id, flags)) }
@@ -1694,7 +1694,7 @@ enum AccessibilityAuditAppProbe {
   static func auditImagePanel(store: ClipStore, imageIDs: [ItemID]) {
     let auditPanelFrame = NSRect(x: -5000, y: -5000, width: 440, height: 420)
     let panel = OrbitPanel.make(frame: auditPanelFrame, background: .defaultStyle, edge: .left)
-    panel.setAccessibilityLabel("Orbit Image History")
+    panel.setAccessibilityLabel("Soltro Image History")
     let grid = ImageGridController(store: store, thumbnailEvictionDelay: 60)
     var activated: ItemID?
     grid.collectionView.onActivate = { id, _ in activated = id }
@@ -2143,7 +2143,7 @@ enum AccessibilityAuditAppProbe {
     pauseController.pause(.untilResumed)
     controls.setPanelsOpen(true)
     controls.setPanelsOpen(false)
-    let pausedPanel = NSApp.windows.first { $0.contentView?.accessibilityLabel() == "Orbit capture paused" }
+    let pausedPanel = NSApp.windows.first { $0.contentView?.accessibilityLabel() == "Soltro capture paused" }
     let pill = pausedPanel?.contentView
     let pillRole = pill?.accessibilityRole()
     let pillLabel = pill?.accessibilityLabel() ?? ""

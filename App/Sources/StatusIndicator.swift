@@ -12,7 +12,7 @@ enum StatusProblem: Equatable {
 
   var menuTitle: String {
     switch self {
-    case .historyUnavailable: "History unavailable. Orbit isn’t saving copies."
+    case .historyUnavailable: "History unavailable. Soltro isn’t saving copies."
     case .notSaved(let source, let failure): "Last \(source.rawValue) wasn’t saved: \(failure.reason)"
     }
   }
@@ -26,8 +26,8 @@ enum StatusProblem: Equatable {
 
   fileprivate var label: String {
     switch self {
-    case .historyUnavailable: "Orbit (History Unavailable)"
-    case .notSaved(let source, _): "Orbit (Last \(source.rawValue.capitalized) Not Saved)"
+    case .historyUnavailable: "Soltro (History Unavailable)"
+    case .notSaved(let source, _): "Soltro (Last \(source.rawValue.capitalized) Not Saved)"
     }
   }
 }
@@ -57,7 +57,7 @@ final class StatusIndicator: NSObject {
   private let nothingSavedItem = NSMenuItem(title: "Saving nothing: no app is allowed", action: #selector(openAllowedApps), keyEquivalent: "")
 
   private(set) var image: NSImage?
-  private(set) var toolTip = "Orbit"
+  private(set) var toolTip = "Soltro"
   private weak var statusItem: NSStatusItem?
   private let onTryAgain: () -> Void
   private let problemLine = NSMenuItem(title: "", action: nil, keyEquivalent: "")
@@ -92,11 +92,11 @@ final class StatusIndicator: NSObject {
     // Paused keeps its own symbol after a failed save: it says what Orbit is doing now. The menu
     // still has the line about the save.
     case .notSaved? where isPaused, nil where isPaused:
-      (symbol, label, tip) = ("pause.circle", "Orbit (Paused)", "Orbit — Capture Paused")
+      (symbol, label, tip) = ("pause.circle", "Soltro (Paused)", "Soltro — Capture Paused")
     case let problem?:
       (symbol, label, tip) = (problem.symbolName, problem.label, problem.menuTitle)
     case nil:
-      (symbol, label, tip) = (nil, "Orbit", "Orbit")
+      (symbol, label, tip) = (nil, "Soltro", "Soltro")
     }
     image = symbol.flatMap { BrandIcons.menuBar(symbol: $0, accessibilityDescription: label) }
       ?? BrandIcons.menuBar(accessibilityDescription: label)
@@ -125,16 +125,16 @@ final class StatusIndicator: NSObject {
 
 /// Explains why history isn't open, when the user asks for it.
 struct HistoryUnavailableAlert: Equatable {
-  let title = "Orbit can’t open its history"
+  let title = "Soltro can’t open its history"
   let message: String
 
   init(_ failure: StorageFailure) {
     let cause = switch failure {
     case .diskFull: "The disk is full. Free up some space, then try again."
-    case .noPermission: "Orbit doesn’t have permission to use its history folder."
+    case .noPermission: "Soltro doesn’t have permission to use its history folder."
     case .other: "The history couldn’t be opened because of an unexpected error."
     }
-    message = cause + "\n\nOrbit isn’t saving copies until this is fixed. It hasn’t removed or replaced your history."
+    message = cause + "\n\nSoltro isn’t saving copies until this is fixed. It hasn’t removed or replaced your history."
   }
 
   /// Returns true for Try Again.

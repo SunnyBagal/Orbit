@@ -460,7 +460,7 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
         backing: .buffered,
         defer: false
       )
-      window.title = "Orbit"
+      window.title = "Soltro"
       window.titleVisibility = .hidden
       window.titlebarAppearsTransparent = true
       LibraryTheme.current.style(window)
@@ -2364,7 +2364,7 @@ final class LibraryViewModel {
     panel.title = "Save Text to Secure .txt File"
     panel.allowedContentTypes = [.plainText]
     panel.directoryURL = settings.resolvedSecureTextExportDirectory
-    panel.nameFieldStringValue = "Orbit-Clip.txt"
+    panel.nameFieldStringValue = "Soltro-Clip.txt"
     panel.canCreateDirectories = true
     guard panel.runModal() == .OK, let destination = panel.url else { return }
     let store = self.store
@@ -2579,7 +2579,7 @@ final class LibraryViewModel {
     let panel = NSSavePanel()
     panel.title = "Convert Image"
     panel.allowedContentTypes = [type]
-    panel.nameFieldStringValue = "Orbit-Image." + ext
+    panel.nameFieldStringValue = "Soltro-Image." + ext
     guard panel.runModal() == .OK, let destination = panel.url else { return }
     let store = self.store
     Task { [weak self] in
@@ -2619,7 +2619,7 @@ final class LibraryViewModel {
         panel.allowedContentTypes = [utType]
       }
       panel.directoryURL = settings.resolvedImageExportDirectory
-      panel.nameFieldStringValue = "Orbit-Image.\(exportable.fileExtension)"
+      panel.nameFieldStringValue = "Soltro-Image.\(exportable.fileExtension)"
       panel.canCreateDirectories = true
       guard panel.runModal() == .OK, let destination = panel.url else { return }
       let ok = await Task.detached(priority: .userInitiated) {
@@ -4610,7 +4610,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
 
   // Sidebar
   private let brandMark = LogoBadge(frame: .zero)
-  private let brandTitle = NSTextField(labelWithString: "Orbit")
+  private let brandTitle = NSTextField(labelWithString: "Soltro")
   private let sidebarScroll = NSScrollView()
   private let sidebarDoc = FlippedLayerView()
   private let sidebarActivePill = SidebarActivePillView()
@@ -5531,7 +5531,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     searchField.textColor = p.ink
     Study.set(searchHintLabel, "⌘F", 12, 400, p.dim)
     Study.set(footerHint, "Space for Quick Look", 12, 400, p.muted)
-    Study.set(toolbarTitle, "Orbit Library", 14, 600, p.ink)
+    Study.set(toolbarTitle, "Soltro Library", 14, 600, p.ink)
     appearanceButton.glyph = p.isLight ? .moon : .sun
     appearanceButton.isEnabled = LibraryTheme.current.design.switchesLightAndDark
     appearanceButton.toolTip = !appearanceButton.isEnabled ? "Paper is always light" : p.isLight ? "Dark appearance" : "Light appearance"

@@ -124,7 +124,7 @@ final class PasteQueueMode {
     closeTap()
     guard environment.isTrusted() else { explainAccess?(); return }
     let tap = PasteQueueTap(onLost: { [weak self] in
-      self?.turnOff(PasteNotice(title: "⌘V is normal again.", detail: "macOS stopped Orbit from seeing it."))
+      self?.turnOff(PasteNotice(title: "⌘V is normal again.", detail: "macOS stopped Soltro from seeing it."))
       self?.closeTap()
     }, onMissed: { [weak self] in self?.missed($0) }, decide: { [weak self] turn in
       await self?.pressed(claim: turn.claim) ?? .normal
@@ -327,7 +327,7 @@ final class PasteQueueMode {
         // The check above can take a moment, and the queue may have changed in it.
         guard isOn, whole == completions, self.ready?.id == ready.id, hub.data.queue.first == ready.id else { continue }
         // The person may have gone to one of Orbit's windows during the wait. The clip isn't for it.
-        guard !environment.ownsKeyboard() else { notPasted("An Orbit window came to the front."); return .take }
+        guard !environment.ownsKeyboard() else { notPasted("A Soltro window came to the front."); return .take }
         // Something copied during the wait is saved first, too.
         guard let pass = ClipboardDoor.pass(environment.pasteboard) else {
           guard now - start < Timing.hold else { break }
@@ -351,7 +351,7 @@ final class PasteQueueMode {
     return .take
   }
 
-  private static let busy = "Orbit was busy."
+  private static let busy = "Soltro was busy."
 
   /// The tap took a press before it was answered. Orbit was too busy, and the app never got it.
   private func missed(_ answer: PasteQueueTap.Answer) {
@@ -369,7 +369,7 @@ final class PasteQueueMode {
   func otherPaste() { busyUntil = environment.now() + Timing.otherPaste }
 
   private var waitingFor: String {
-    if isCapturing?() == true { return "Orbit is still saving your last copy." }
+    if isCapturing?() == true { return "Soltro is still saving your last copy." }
     return ready == nil ? "The next clip isn’t ready." : "The app hasn’t taken the last clip."
   }
 

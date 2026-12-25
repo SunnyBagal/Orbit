@@ -31,7 +31,7 @@ final class ClaudeConnect {
         let names = also.map { AgentText(name: AgentPlace.short($0.path)).shown }.joined(separator: ", ")
         return "\(names) \(also.count == 1 ? "uses" : "use") this same file, so this disconnects \(also.count == 1 ? "it" : "them") too."
       }
-      return connects && !counts ? "This file already sends Claude Code’s telemetry somewhere else, so Orbit won’t show tokens for it." : nil
+      return connects && !counts ? "This file already sends Claude Code’s telemetry somewhere else, so Soltro won’t show tokens for it." : nil
     }
     fileprivate let place: ClaudeTokens.Place?
     fileprivate let before: Data?
@@ -45,24 +45,24 @@ final class ClaudeConnect {
     var words: String {
       switch self {
       case .noFolder: "That isn’t a Claude Code folder."
-      case .unreadable: "Orbit can’t safely change settings.json there, so it left it alone. Check that it’s valid JSON."
-      case .readOnly: "settings.json is read-only there, so Orbit left it alone. Allow changes to it first, then try again."
-      case .changed: "settings.json has changed since Orbit showed this. Look at the change again."
-      case .failed: "Orbit couldn’t write settings.json. Nothing was changed."
+      case .unreadable: "Soltro can’t safely change settings.json there, so it left it alone. Check that it’s valid JSON."
+      case .readOnly: "settings.json is read-only there, so Soltro left it alone. Allow changes to it first, then try again."
+      case .changed: "settings.json has changed since Soltro showed this. Look at the change again."
+      case .failed: "Soltro couldn’t write settings.json. Nothing was changed."
       }
     }
   }
 
   /// What the person says yes to.
   static let explanation = [
-    "Orbit adds a small helper to this folder’s settings.json. Claude Code then tells Orbit when a session starts, works, needs you or ends.",
-    "Orbit reads each session’s name, project folder, model, context size and plan limits, and what it does now: the name of the file, or the whole shell command. It shows the commands that run and the last three that ended, and whether they worked, never what they printed. When Claude Code asks for permission, Orbit reads the whole command or the file’s path, so you can answer here.",
+    "Soltro adds a small helper to this folder’s settings.json. Claude Code then tells Soltro when a session starts, works, needs you or ends.",
+    "Soltro reads each session’s name, project folder, model, context size and plan limits, and what it does now: the name of the file, or the whole shell command. It shows the commands that run and the last three that ended, and whether they worked, never what they printed. When Claude Code asks for permission, Soltro reads the whole command or the file’s path, so you can answer here.",
     "Your prompts, Claude’s replies and the contents of files also pass through the helper. It skips them without reading them.",
     "Sessions that are already open show up at once. Their tokens count only after you quit Claude Code and start it again, for example with claude --continue.",
-    "To count tokens, Orbit turns on Claude Code’s own telemetry and has it sent to Orbit on this Mac, not to a server. It also holds your account’s email and IDs, which Orbit skips. If you send Claude Code’s telemetry somewhere from your shell, its logs would come here instead.",
-    "All of this stays in memory on this Mac. Orbit never saves commands, names or titles, only how many tokens were used each day, for 30 days.",
-    "Your other hooks and your status line keep working. Turning this off gives the file back as it was, with the changes you made since. Orbit keeps a copy of it from before beside it.",
-    "Disconnect before you delete Orbit. Your status line runs inside Orbit’s helper, so without Orbit it would be gone until you take Orbit’s lines out of settings.json.",
+    "To count tokens, Soltro turns on Claude Code’s own telemetry and has it sent to Soltro on this Mac, not to a server. It also holds your account’s email and IDs, which Soltro skips. If you send Claude Code’s telemetry somewhere from your shell, its logs would come here instead.",
+    "All of this stays in memory on this Mac. Soltro never saves commands, names or titles, only how many tokens were used each day, for 30 days.",
+    "Your other hooks and your status line keep working. Turning this off gives the file back as it was, with the changes you made since. Soltro keeps a copy of it from before beside it.",
+    "Disconnect before you delete Soltro. Your status line runs inside Soltro’s helper, so without Soltro it would be gone until you take Soltro’s lines out of settings.json.",
   ]
 
   private let defaults: UserDefaults

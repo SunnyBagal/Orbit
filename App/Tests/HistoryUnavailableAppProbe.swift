@@ -126,18 +126,18 @@ enum HistoryUnavailableAppProbe {
     let app = OrbitApp(environment: environment, performPaste: { _, _, _, _ in })
     app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     let menu = app.statusMenu
-    let healthyImage = BrandIcons.menuBar(accessibilityDescription: "Orbit")
-      ?? NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: "Orbit")
+    let healthyImage = BrandIcons.menuBar(accessibilityDescription: "Soltro")
+      ?? NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: "Soltro")
 
     func checkUnavailable(_ step: String) throws {
       try require(app.indicator.problem == .historyUnavailable(.other), "\(step): the status item doesn't show the problem")
-      try require(app.indicator.image?.accessibilityDescription == "Orbit (History Unavailable)"
+      try require(app.indicator.image?.accessibilityDescription == "Soltro (History Unavailable)"
                     && app.indicator.image?.tiffRepresentation != healthyImage?.tiffRepresentation,
                   "\(step): the status item still looks healthy")
-      try require(app.indicator.toolTip == "History unavailable. Orbit isn’t saving copies.", "\(step): wrong tooltip")
+      try require(app.indicator.toolTip == "History unavailable. Soltro isn’t saving copies.", "\(step): wrong tooltip")
       app.menuNeedsUpdate(menu)
-      try require(visibleTitles(menu) == ["History unavailable. Orbit isn’t saving copies.", "Try Again",
-                                          "Open Orbit Library…", "Settings…", "About Orbit", "Quit Orbit"],
+      try require(visibleTitles(menu) == ["History unavailable. Soltro isn’t saving copies.", "Try Again",
+                                          "Open Soltro Library…", "Settings…", "About Soltro", "Quit Soltro"],
                   "\(step): unexpected menu \(visibleTitles(menu))")
       try require(menu.items.last?.action == #selector(NSApplication.terminate(_:)), "\(step): Quit is gone")
       try require(started.isEmpty, "\(step): started \(started) without history")
@@ -151,11 +151,11 @@ enum HistoryUnavailableAppProbe {
     try checkUnavailable("After a copy")
 
     // The Library: from the menu, and from a Dock or Spotlight reopen.
-    try choose("Open Orbit Library…", in: menu)
+    try choose("Open Soltro Library…", in: menu)
     try require(explanations.count == 1, "Opening the Library from the menu explained nothing")
     _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
     try require(explanations.count == 2, "A Dock or Spotlight reopen explained nothing")
-    try require(explanations[0].title == "Orbit can’t open its history" && explanations[0].message.contains("isn’t saving copies"),
+    try require(explanations[0].title == "Soltro can’t open its history" && explanations[0].message.contains("isn’t saving copies"),
                 "The explanation doesn't say what is wrong")
 
     // A retry that fails says so, and starts nothing.
@@ -177,17 +177,17 @@ enum HistoryUnavailableAppProbe {
       }
       return true
     }
-    try choose("Open Orbit Library…", in: menu)
-    let library = NSApp.windows.first { $0.title == "Orbit" && $0.isVisible }
+    try choose("Open Soltro Library…", in: menu)
+    let library = NSApp.windows.first { $0.title == "Soltro" && $0.isVisible }
     defer { library?.close() }
     try require(library != nil, "The Library didn't open after a successful retry")
-    try require(app.indicator.problem == nil && app.indicator.image?.accessibilityDescription == "Orbit",
+    try require(app.indicator.problem == nil && app.indicator.image?.accessibilityDescription == "Soltro",
                 "The status item still shows a problem")
     try require(started.sorted() == ["accessibility", "capture", "drops", "hotkey"], "Started \(started)")
     try require(Set(opened) == [folder], "Orbit tried another store")
     app.menuNeedsUpdate(menu)
     let titles = visibleTitles(menu)
-    try require(titles.first == "Open Orbit Library…" && !titles.contains("Try Again") && titles.contains("Clear History…")
+    try require(titles.first == "Open Soltro Library…" && !titles.contains("Try Again") && titles.contains("Clear History…")
                   && titles.contains("Pause Capture") && titles.contains("Open on Hover"), "Unexpected healthy menu \(titles)")
     try require(Set(titles).count == titles.count, "Duplicate menu items \(titles)")
 

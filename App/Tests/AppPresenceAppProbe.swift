@@ -382,7 +382,7 @@ enum AppPresenceAppProbe {
   static func mainMenu() throws {
     let main = OrbitMainMenu(openSettings: {})
     let titles = main.menu.items.map(\.title)
-    try require(titles == ["Orbit", "File", "Edit", "Window"], "menu bar is \(titles)")
+    try require(titles == ["Soltro", "File", "Edit", "Window"], "menu bar is \(titles)")
     var keys: [String: NSMenuItem] = [:]
     for top in main.menu.items {
       for item in top.submenu?.items ?? [] where !item.keyEquivalent.isEmpty {
@@ -392,7 +392,7 @@ enum AppPresenceAppProbe {
         keys[item.keyEquivalent] = item
       }
     }
-    let expected = ["q": "Quit Orbit", "w": "Close", "m": "Minimize", ",": "Settings…",
+    let expected = ["q": "Quit Soltro", "w": "Close", "m": "Minimize", ",": "Settings…",
                     "c": "Copy", "v": "Paste", "x": "Cut", "a": "Select All", "z": "Undo"]
     for (key, title) in expected {
       try require(keys[key]?.title == title, "⌘\(key) is \(keys[key]?.title ?? "missing"), not \(title)")

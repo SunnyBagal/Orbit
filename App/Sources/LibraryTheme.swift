@@ -37,7 +37,7 @@ enum LibraryDesign: String, CaseIterable, Sendable {
 
   var summary: String {
     switch self {
-    case .classic: "Orbit’s own look"
+    case .classic: "Soltro’s own look"
     case .graphite: "Warm charcoal"
     case .paper: "Soft daylight"
     case .slate: "Cool blue-gray"

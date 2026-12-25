@@ -86,7 +86,7 @@ final class AgentConnect {
     var rows: [NSView] = []
     if let asked = asking {
       let name = Self.name(asked.folder), verb = asked.connects ? "Connect" : "Disconnect"
-      rows.append(text("\(verb) Claude Code: Orbit would change \(name)/settings.json like this."))
+      rows.append(text("\(verb) Claude Code: Soltro would change \(name)/settings.json like this."))
       rows.append(Self.box(asked.text, width: width))
       if let note = asked.note { rows.append(text(note)) }
       if asked.connects { rows += source.words.map(text) }

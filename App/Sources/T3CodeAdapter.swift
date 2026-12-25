@@ -169,7 +169,7 @@ actor T3CodeAdapter: AgentAdapter, AgentJumping, AgentWindowed {
       let port = try await door.open { line in
         guard let end = flow.visit(line) else { return nil }
         visit.yield(end)
-        return end == .denied ? "Orbit wasn't connected. You can close this page." : "Back to Orbit. You can close this page."
+        return end == .denied ? "Soltro wasn't connected. You can close this page." : "Back to Soltro. You can close this page."
       }
       let back = "http://127.0.0.1:\(port)/callback"
       let registered: Data

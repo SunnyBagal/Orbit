@@ -184,12 +184,12 @@ enum LogoColoursAppProbe {
       LogoColour.current = colour
       try require(indicator.image?.isTemplate == false, "The switch doesn't colour the menu bar icon at once")
       try require(indicator.image?.size == NSSize(width: 18, height: 18), "The menu bar icon isn't 18 pt")
-      try require(indicator.image?.accessibilityDescription == "Orbit", "The menu bar icon lost its name")
+      try require(indicator.image?.accessibilityDescription == "Soltro", "The menu bar icon lost its name")
       try require(has(colour.onDark.ring, try bitmap(indicator.image, 72)), "\(colour.title) isn't in a dark menu bar")
       try require(has(colour.onLight.ring, try bitmap(indicator.image, 72, dark: false)), "\(colour.title) isn't in a light menu bar")
     }
     indicator.isPaused = true
-    try require(indicator.image?.accessibilityDescription == "Orbit (Paused)", "Paused lost its own symbol")
+    try require(indicator.image?.accessibilityDescription == "Soltro (Paused)", "Paused lost its own symbol")
     indicator.isPaused = false
     LogoColour.showsInMenuBar = false
     try require(indicator.image?.isTemplate == true, "Switched off, the menu bar icon stays coloured")

@@ -109,7 +109,7 @@ enum QuitRepairedClearNoticeAppProbe {
       alerts += 1
       invalidNotice = invalidNotice || defaults.string(forKey: key) != expected.rawValue
         || alert.messageText != "History Cleanup Did Not Finish"
-        || alert.informativeText != "Orbit could not finish clearing history while quitting: \(expected.reason). Some history or clipboard storage may remain."
+        || alert.informativeText != "Soltro could not finish clearing history while quitting: \(expected.reason). Some history or clipboard storage may remain."
         || !alert.informativeText.contains(expected.reason) || alert.informativeText.contains(folder.path)
       return .alertFirstButtonReturn
     }

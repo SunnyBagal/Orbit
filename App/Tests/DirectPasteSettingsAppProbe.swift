@@ -69,8 +69,8 @@ enum DirectPasteSettingsAppProbe {
     controller.view.layoutSubtreeIfNeeded()
     try require(!window.isVisible, "The probe window became visible")
 
-    let on = "On. Orbit pastes for you."
-    let off = "Off. Orbit copies, and you press ⌘V."
+    let on = "On. Soltro pastes for you."
+    let off = "Off. Soltro copies, and you press ⌘V."
     var card = try directPasteCard(controller)
     let texts = find(NSTextField.self, in: card).map(\.stringValue).joined(separator: "\n")
     try require(access.opened.isEmpty, "Opening Settings opened System Settings")

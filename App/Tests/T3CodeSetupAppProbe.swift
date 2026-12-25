@@ -190,7 +190,7 @@ enum T3CodeSetupAppProbe {
     test.answer = { [door = test.door] in door.approve($0) }
     test.server.scope = "orchestration:read orchestration:operate"
     test.setup.act(.signIn)
-    check("too much access", await test.says("so Orbit gave it back") && test.server.revoked == 1 && test.tokens.count == 0)
+    check("too much access", await test.says("so Soltro gave it back") && test.server.revoked == 1 && test.tokens.count == 0)
     test.server.revokeStatus = 500
     test.setup.act(.signIn)
     check("too much, and T3 didn't take it back", await test.says("T3 Code still lists it") && test.tokens.count == 0)

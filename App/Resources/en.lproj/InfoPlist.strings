@@ -1,0 +1,4 @@
+/* The name that Finder, the Dock and System Settings show. Finder takes it from here only while CFBundleDisplayName
+   in project.yml is the same as the name of the file, Orbit.app. */
+"CFBundleDisplayName" = "Soltro";
+"CFBundleName" = "Soltro";

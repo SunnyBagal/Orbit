@@ -154,8 +154,8 @@ final class T3CodeSetup {
   // MARK: Words
 
   static let explanation = [
-    "Orbit asks T3 Code for Read only access. That access could read all your T3 Code conversations. Orbit uses only whether a thread is working, waiting or done, when it started, and its agent and model.",
-    "The key stays in this Mac’s keychain. Orbit isn’t made by T3.",
+    "Soltro asks T3 Code for Read only access. That access could read all your T3 Code conversations. Soltro uses only whether a thread is working, waiting or done, when it started, and its agent and model.",
+    "The key stays in this Mac’s keychain. Soltro isn’t made by T3.",
   ]
 
   /// Nil when there is nothing to say.
@@ -167,13 +167,13 @@ final class T3CodeSetup {
       case .signedOut: return .init(text: "Off. No key is left in this Mac’s keychain.")
       case .stillListed: return .init(text: Self.listed)
       case .keyLeft:
-        return .init(text: "Orbit couldn’t remove its key from this Mac’s keychain. Try again, or delete “Orbit: T3 Code” in Keychain Access.", action: .removeKey)
+        return .init(text: "Soltro couldn’t remove its key from this Mac’s keychain. Try again, or delete “Orbit: T3 Code” in Keychain Access.", action: .removeKey)
       }
     }
     if signingIn { return .init(text: "Finish in your browser. Pick Read only there.", action: .stop) }
     switch last {
-    case .denied: return .init(text: "You said no in T3 Code. Orbit has no access.", action: .signIn)
-    case .tooMuch: return .init(text: "That was more than Read only, so Orbit gave it back. Pick Read only.", action: .signIn)
+    case .denied: return .init(text: "You said no in T3 Code. Soltro has no access.", action: .signIn)
+    case .tooMuch: return .init(text: "That was more than Read only, so Soltro gave it back. Pick Read only.", action: .signIn)
     case .tooMuchLeft: return .init(text: Self.left, action: .signIn)
     case .timedOut: return .init(text: "The sign-in took too long.", action: .signIn)
     case .needsUpdate: return Self.old
@@ -183,9 +183,9 @@ final class T3CodeSetup {
     switch status {
     case nil: return .init(text: "Looking for T3 Code…")
     case .notRunning: return .init(text: "T3 Code isn’t running on this Mac. Start it, then check again.", action: .check)
-    case .unreachable: return .init(text: "Orbit can’t reach T3 Code, or can’t tell that it’s really T3 Code. Check again in a moment.", action: .check)
+    case .unreachable: return .init(text: "Soltro can’t reach T3 Code, or can’t tell that it’s really T3 Code. Check again in a moment.", action: .check)
     case .connected: return .init(text: "Signed in, Read only.")
-    case .remote: return .init(text: "This T3 Code is on another computer or a network address. Orbit doesn’t support that.", action: .check)
+    case .remote: return .init(text: "This T3 Code is on another computer or a network address. Soltro doesn’t support that.", action: .check)
     case .needsUpdate: return Self.old
     case .signIn: return .init(text: "Not signed in.", action: .signIn)
     case .signInAgain: return .init(text: "Your sign-in has ended.", action: .signInAgain)
@@ -194,7 +194,7 @@ final class T3CodeSetup {
 
   /// Those that need the most room.
   static let longest = [Note(text: left, action: .signInAgain), Note(text: listed)]
-  private static let listed = "Off. No key is left in this Mac’s keychain, but T3 Code couldn’t be told. It lists Orbit for up to 30 days. You can remove it there, under Settings, Sharing & access."
-  private static let left = "That was more than Read only. Orbit didn’t keep it, but T3 Code still lists it. Remove Orbit there, under Settings, Sharing & access."
+  private static let listed = "Off. No key is left in this Mac’s keychain, but T3 Code couldn’t be told. It lists Soltro for up to 30 days. You can remove it there, under Settings, Sharing & access."
+  private static let left = "That was more than Read only. Soltro didn’t keep it, but T3 Code still lists it. Remove Soltro there, under Settings, Sharing & access."
   private static let old = Note(text: "This T3 Code is too old. Update it to 0.1.12 or later, then check again.", action: .check)
 }

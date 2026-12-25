@@ -61,7 +61,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
         backing: .buffered,
         defer: false
       )
-      window.title = "Orbit Settings"
+      window.title = "Soltro Settings"
       window.contentMinSize = NSSize(width: 540, height: 420)
       window.isReleasedWhenClosed = false
       window.autorecalculatesKeyViewLoop = true
@@ -875,7 +875,7 @@ final class OrbitSettingsViewController: NSViewController {
   }
 
   private func directPasteStatusText(trusted: Bool) -> String {
-    trusted ? "On. Orbit pastes for you." : "Off. Orbit copies, and you press ⌘V."
+    trusted ? "On. Soltro pastes for you." : "Off. Soltro copies, and you press ⌘V."
   }
 
   private func setDirectPasteStatus(_ label: NSTextField, trusted: Bool) {
@@ -1088,8 +1088,8 @@ final class OrbitSettingsViewController: NSViewController {
       })
       addCard(title: "Keyboard", subtitle: "Global shortcut and default paste formatting", rows: kbRows)
 
-      addCard(title: "Direct Paste", subtitle: "Optional. Orbit can press ⌘V for you.", rows: [
-        makeTextRow("Orbit uses the Accessibility permission to press ⌘V for you, to check your keys for ⌘V while Paste with ⌘V is on, to zoom an open preview with the trackpad, and to bring an agent’s app to the front. That is all it uses the permission for. Capture, history and search work without it.", width: innerW),
+      addCard(title: "Direct Paste", subtitle: "Optional. Soltro can press ⌘V for you.", rows: [
+        makeTextRow("Soltro uses the Accessibility permission to press ⌘V for you, to check your keys for ⌘V while Paste with ⌘V is on, to zoom an open preview with the trackpad, and to bring an agent’s app to the front. That is all it uses the permission for. Capture, history and search work without it.", width: innerW),
         makeTextRow("Without it, press Return or click a clip to copy it, then press ⌘V yourself.", width: innerW),
         makeDirectPasteStatusRow(width: innerW),
       ])
@@ -1173,7 +1173,7 @@ final class OrbitSettingsViewController: NSViewController {
       let pairsRow = makeTextRow("Paper always stays light. The others follow macOS: Graphite turns into Paper in light mode, and Slate, Harbor, Frosted and macOS use their own light and dark versions.", width: innerW)
       addCard(title: "Design", subtitle: "How the Library and Settings look. Switches right away.", rows: [tiles, matchRow, pairsRow])
 
-      addCard(title: "Orbit Icon", subtitle: "Changes the Dock, About and the Library. Finder always shows Dusk.", rows: [
+      addCard(title: "Soltro Icon", subtitle: "Changes the Dock, About and the Library. Finder always shows Dusk.", rows: [
         LogoColourPicker(width: innerW),
         makeToggleRow("Colour in the menu bar", isOn: LogoColour.showsInMenuBar, width: innerW) { on in
           LogoColour.showsInMenuBar = on
@@ -1233,7 +1233,7 @@ final class OrbitSettingsViewController: NSViewController {
       }
       addCard(title: "Retention Limits", subtitle: "Pinned clips always stay. Clips on shelves go with the limits unless pinned.", rows: limitRows)
 
-      addCard(title: "Deleting History", subtitle: "Commands in Orbit’s menu bar menu", rows: [
+      addCard(title: "Deleting History", subtitle: "Commands in Soltro’s menu bar menu", rows: [
         makeTextRow("Delete Last Hour deletes clips last copied in the hour before you confirm. An older clip copied again in that hour is deleted entirely. Pinned clips stay.", width: innerW),
         makeTextRow("Clear History deletes every unpinned clip. Clear All also deletes pinned clips.", width: innerW),
         makeTextRow("Shelves and the queue lose these clips too. The current clipboard, original files and exports stay.", width: innerW),
@@ -1243,7 +1243,7 @@ final class OrbitSettingsViewController: NSViewController {
         makeToggleRow("Clear all history when quitting", isOn: settings.values.clearOnQuit, width: innerW) { [weak self] on in
           self?.settings.values.clearOnQuit = on
         },
-        makeTextRow("When this is on, a normal quit deletes all of Orbit’s history, including pinned clips. The choice is fixed when you first ask to quit. A change made while Orbit is quitting applies to the next quit.", width: innerW),
+        makeTextRow("When this is on, a normal quit deletes all of Soltro’s history, including pinned clips. The choice is fixed when you first ask to quit. A change made while Soltro is quitting applies to the next quit.", width: innerW),
         makeToggleRow("Exclude clipboard history from Time Machine", isOn: settings.values.excludeFromBackup, width: innerW) { [weak self] on in
           self?.settings.values.excludeFromBackup = on
           self?.rebuildTabContent()
@@ -1329,7 +1329,7 @@ final class OrbitSettingsViewController: NSViewController {
       if settings.values.ignoreAllAppsExceptListed {
         appRows.append(
           makeWarningRow(
-            "Orbit captures only from the apps below. Copies from every other app are skipped.",
+            "Soltro captures only from the apps below. Copies from every other app are skipped.",
             width: innerW
           )
         )

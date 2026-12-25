@@ -114,7 +114,7 @@ enum SaveFailureAppProbe {
                   "\(line): unexpected menu \(visible)")
     }
     func checkClear(_ step: String) throws {
-      try require(app.indicator.problem == nil && app.indicator.image?.accessibilityDescription == "Orbit", "\(step): the problem is still shown")
+      try require(app.indicator.problem == nil && app.indicator.image?.accessibilityDescription == "Soltro", "\(step): the problem is still shown")
       try require(menu.items.first?.isHidden == true, "\(step): the problem line is still in the menu")
     }
     try checkClear("Launch")
@@ -145,7 +145,7 @@ enum SaveFailureAppProbe {
         try await eventually("No state after a copy failed: \(reason)") { app.indicator.problem == .notSaved(.copy, failure) }
         await capture.drain()
       }
-      try checkShown("Last copy wasn’t saved: \(reason)", label: "Orbit (Last Copy Not Saved)")
+      try checkShown("Last copy wasn’t saved: \(reason)", label: "Soltro (Last Copy Not Saved)")
       try require(NSApp.windows.count == windows && explained == 0, "\(reason): a failed copy opened a window")
       try require(try titles().count == saved.count, "\(reason): a failed copy left a row")
       try require(try blobs().filter { !$0.hasPrefix(".") }.count == 0 && blobs().count == 0, "\(reason): a failed copy left a file")
@@ -155,7 +155,7 @@ enum SaveFailureAppProbe {
       try await Task.sleep(for: .milliseconds(700))
       await capture.drain()
       try require(try titles().count == saved.count, "\(reason): the lost copy was retried")
-      try checkShown("Last copy wasn’t saved: \(reason)", label: "Orbit (Last Copy Not Saved)")
+      try checkShown("Last copy wasn’t saved: \(reason)", label: "Soltro (Last Copy Not Saved)")
 
       let good = "Good copy after \(reason)"
       copy(good)
@@ -179,7 +179,7 @@ enum SaveFailureAppProbe {
       guard let card = drops.cardPanel?.cardView else { throw Failure(description: "No card after a failed drop") }
       try require(card.titleText == "Couldn't save drop" && card.subtitleText == cardTexts[failure],
                   "\(reason): the card says \(card.titleText) / \(card.subtitleText)")
-      try checkShown("Last drop wasn’t saved: \(reason)", label: "Orbit (Last Drop Not Saved)")
+      try checkShown("Last drop wasn’t saved: \(reason)", label: "Soltro (Last Drop Not Saved)")
       try require(try titles().count == saved.count && blobs().isEmpty, "\(reason): a failed drop left something")
       drops.cancel()
       try repair()
@@ -195,9 +195,9 @@ enum SaveFailureAppProbe {
     // Paused says what Orbit is doing now; the menu still has the line about the failed save.
     app.indicator.problem = .notSaved(.copy, .diskFull)
     app.indicator.isPaused = true
-    try require(app.indicator.image?.accessibilityDescription == "Orbit (Paused)" && menu.items.first?.isHidden == false,
+    try require(app.indicator.image?.accessibilityDescription == "Soltro (Paused)" && menu.items.first?.isHidden == false,
                 "Paused and a failed save hide each other")
     app.indicator.isPaused = false
-    try checkShown("Last copy wasn’t saved: disk full", label: "Orbit (Last Copy Not Saved)")
+    try checkShown("Last copy wasn’t saved: disk full", label: "Soltro (Last Copy Not Saved)")
   }
 }

@@ -194,9 +194,9 @@ final class CalendarPage: NSView {
       let fresh = access == .notDetermined
       let (title, why) = switch access {
       case .notDetermined: ("Calendar isn’t connected", "Connect it to see each day’s events.")
-      case .restricted: ("Calendar is blocked", "Whoever manages this Mac has turned off calendar access for apps like Orbit.")
-      case .writeOnly: ("Orbit can’t see your events", "It may only add them. In System Settings, open Privacy & Security, then Calendars, and give Orbit Full Access.")
-      default: ("Calendar access is off", "In System Settings, open Privacy & Security, then Calendars, and give Orbit Full Access.")
+      case .restricted: ("Calendar is blocked", "Whoever manages this Mac has turned off calendar access for apps like Soltro.")
+      case .writeOnly: ("Soltro can’t see your events", "It may only add them. In System Settings, open Privacy & Security, then Calendars, and give Soltro Full Access.")
+      default: ("Calendar access is off", "In System Settings, open Privacy & Security, then Calendars, and give Soltro Full Access.")
       }
       add(title, 14, 600, ink, x: 0, mid: agendaTop + 10, width: left)
       let reason = NSTextField(wrappingLabelWithString: "")

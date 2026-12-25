@@ -23,7 +23,7 @@ enum AgentPlace {
 
   /// `paths` are what an edit changes, or the one folder a command runs in.
   static func look(_ paths: [String], runs: Bool, project: String?) -> Finding {
-    let unsure = Finding(words: runs ? "Orbit can’t tell where this really runs." : "Orbit can’t tell which file this really changes.")
+    let unsure = Finding(words: runs ? "Soltro can’t tell where this really runs." : "Soltro can’t tell which file this really changes.")
     guard let project, let root = find(project), !paths.isEmpty,
           !paths.contains(where: { $0.contains(where: \.isNewline) }) else { return unsure } // a second line would look like a second file
     var outside: [String] = [], mounted: [String] = [], linked: [String] = []

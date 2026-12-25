@@ -284,7 +284,7 @@ actor CodexAdapter: AgentNewsAdapter {
   }
 
   private func hello(_ link: Link, without names: [String]) {
-    send(link, .hello, "initialize", #"{"clientInfo":{"name":"orbit","title":"Orbit","version":"1"},"capabilities":{"experimentalApi":false,"requestAttestation":false,"optOutNotificationMethods":\#(CodexMessage.json(names))}}"#)
+    send(link, .hello, "initialize", #"{"clientInfo":{"name":"orbit","title":"Soltro","version":"1"},"capabilities":{"experimentalApi":false,"requestAttestation":false,"optOutNotificationMethods":\#(CodexMessage.json(names))}}"#)
   }
 
   /// Takes everything that waits, the facts first: what a request is about comes there.

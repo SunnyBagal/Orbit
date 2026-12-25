@@ -81,7 +81,7 @@ enum DropToNotchGeometry {
 /// Click-through, non-activating, pure `CALayer` (zero full-size bitmaps), torn down on drag end.
 @MainActor
 final class NotchHighlightPanel: NSPanel {
-  static let accessibilityIdentifierText = "Orbit Notch Drop Highlight"
+  static let accessibilityIdentifierText = "Soltro Notch Drop Highlight"
 
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
@@ -243,7 +243,7 @@ private final class NotchHighlightView: NSView {
 /// Pure AppKit + `CALayer` (zero SwiftUI, zero full-size bitmaps).
 @MainActor
 final class DropCardPanel: NSPanel {
-  static let accessibilityIdentifierText = "Orbit Drop Card"
+  static let accessibilityIdentifierText = "Soltro Drop Card"
 
   override var canBecomeKey: Bool { false }
   override var canBecomeMain: Bool { false }
@@ -677,24 +677,24 @@ private struct CardVisualStyle {
   static func forState(_ state: DropCardState) -> CardVisualStyle {
     switch state {
     case .idle, .nearing:
-      return idleStyle(title: "Drop to save", subtitle: "Saves to Orbit · clipboard unchanged", symbolName: "tray.and.arrow.up")
+      return idleStyle(title: "Drop to save", subtitle: "Saves to Soltro · clipboard unchanged", symbolName: "tray.and.arrow.up")
 
     case .reaching(let kind):
       if kind == .unsupported {
-        return idleStyle(title: "Drop to save", subtitle: "Saves to Orbit · clipboard unchanged", symbolName: "tray.and.arrow.up")
+        return idleStyle(title: "Drop to save", subtitle: "Saves to Soltro · clipboard unchanged", symbolName: "tray.and.arrow.up")
       }
       return idleStyle(title: kind.cardTitle, subtitle: kind.cardSubtitle, symbolName: symbol(for: kind))
 
     case .hovering(let kind):
       if kind == .unsupported {
-        return rejectedStyle(title: "Unsupported item type", subtitle: "Cannot be saved to Orbit", symbolName: "nosign")
+        return rejectedStyle(title: "Unsupported item type", subtitle: "Cannot be saved to Soltro", symbolName: "nosign")
       }
       return styled(DropCardPalette.hover, dashed: false, iconScale: DropCardView.hoverIconScale, symbolName: symbol(for: kind),
                     title: kind.cardTitle, subtitle: kind.cardSubtitle)
 
     case .dropped:
       return styled(DropCardPalette.saved, dashed: false, symbolName: "checkmark", symbolWeight: .bold,
-                    title: "Saved to Orbit", subtitle: "Clipboard unchanged", shadowAlpha: 0.28)
+                    title: "Saved to Soltro", subtitle: "Clipboard unchanged", shadowAlpha: 0.28)
 
     case .rejected(let reason):
       let symbolName = switch reason {

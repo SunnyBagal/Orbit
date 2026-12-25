@@ -15,19 +15,21 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>$(PRODUCT_NAME)</string>
+	<string>Soltro</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
 	<string>0.0.1</string>
 	<key>CFBundleVersion</key>
 	<string>1</string>
+	<key>LSHasLocalizedDisplayName</key>
+	<true/>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>Show your selected day’s events in Orbit when you connect Calendar.</string>
+	<string>Show your selected day’s events in Soltro when you connect Calendar.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Copyright © 2026 Sunny Bagal. MIT License.</string>
 	<key>OrbitSupportsRetentionCheck</key>

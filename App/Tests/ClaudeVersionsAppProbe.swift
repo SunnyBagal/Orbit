@@ -37,7 +37,7 @@ enum ClaudeVersionsAppProbe {
     }
     let unknown = card(of: "2.1.999")
     check(unknown?.answers.isEmpty == true, "2.1.999 can't be answered")
-    check(unknown?.place == "Orbit hasn’t been tried with Claude Code “2.1.999” yet, so you can only open this.", "and its card says why")
+    check(unknown?.place == "Soltro hasn’t been tried with Claude Code “2.1.999” yet, so you can only open this.", "and its card says why")
     print("CHECKS \(passed) passed, \(failures) missed")
     guard failures == 0 else { exit(1) }
     print("PASS only versions on the list can be answered")

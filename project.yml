@@ -46,12 +46,15 @@ targets:
     info:
       path: App/Info.plist
       properties:
+        # People see Soltro, from App/Resources/en.lproj. That works only while this is the name of the file.
         CFBundleDisplayName: Orbit
+        CFBundleName: Soltro
+        LSHasLocalizedDisplayName: true
         CFBundleIconName: AppIcon
         CFBundleShortVersionString: "0.0.1"
         CFBundleVersion: "1"
         LSUIElement: true
-        NSCalendarsFullAccessUsageDescription: "Show your selected day’s events in Orbit when you connect Calendar."
+        NSCalendarsFullAccessUsageDescription: "Show your selected day’s events in Soltro when you connect Calendar."
         LSMinimumSystemVersion: "15.0"
         NSHumanReadableCopyright: "Copyright © 2026 Sunny Bagal. MIT License."
         OrbitSupportsRetentionCheck: true

@@ -539,7 +539,7 @@ extension LibraryViewModel {
     if kind == .file { return await saveFiles(of: first, choosing: choosing, into: folder) }
     var destination: URL?
     if choosing {
-      guard let chosen = askDestination("Orbit-Selection." + kind.fileExtension, folder) else { return nil }
+      guard let chosen = askDestination("Soltro-Selection." + kind.fileExtension, folder) else { return nil }
       destination = chosen
     }
     let target = destination
@@ -551,7 +551,7 @@ extension LibraryViewModel {
         }
         // Orbit names this one itself and never replaces a file, even when two saves meet.
         if kind == .text, target == nil {
-          return try ClipboardExporter.exportSecureText(ClipBundle.joinedText(found, from: store), into: privateRoot, prefix: "Orbit-Selection")
+          return try ClipboardExporter.exportSecureText(ClipBundle.joinedText(found, from: store), into: privateRoot, prefix: "Soltro-Selection")
         }
         let url = target ?? ClipBundle.freshURL(in: folder, name: "Orbit-Selection." + kind.fileExtension)
         if kind == .text { try ClipboardExporter.exportSecureText(ClipBundle.joinedText(found, from: store), to: url) }

@@ -297,12 +297,12 @@ final class OrbitMainMenu: NSObject, NSMenuItemValidation {
   }
 
   private func build() {
-    let appMenu = submenu("Orbit")
-    add(appMenu, "About Orbit", #selector(about(_:)), "")
+    let appMenu = submenu("Soltro")
+    add(appMenu, "About Soltro", #selector(about(_:)), "")
     appMenu.addItem(.separator())
     add(appMenu, "Settings…", #selector(settings(_:)), ",")
     appMenu.addItem(.separator())
-    add(appMenu, "Quit Orbit", #selector(quit(_:)), "q")
+    add(appMenu, "Quit Soltro", #selector(quit(_:)), "q")
 
     let file = submenu("File")
     add(file, "Open Library", #selector(library(_:)), "o")

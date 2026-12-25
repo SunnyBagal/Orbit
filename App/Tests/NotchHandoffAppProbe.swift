@@ -75,7 +75,7 @@ enum NotchHandoffAppProbe {
     defer { withExtendedLifetime(app) {} }
     guard let screen = NSScreen.main else { throw Failure(description: "No backing screen") }
     app.configureHistoryPanels(store: store, geometry: NotchGeometry(screen: screen))
-    guard let panel = NSApp.windows.first(where: { $0.accessibilityLabel() == "Orbit Text History" }),
+    guard let panel = NSApp.windows.first(where: { $0.accessibilityLabel() == "Soltro Text History" }),
           let table = table(in: panel.contentView) else { throw Failure(description: "No text panel") }
     let hub = OrbitWorkspace.shared
 
