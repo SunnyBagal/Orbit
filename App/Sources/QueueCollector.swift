@@ -99,7 +99,7 @@ extension StudyButton {
     textColor = on ? ink : nil
     isEnabled = on || collector.clipboard != nil
     isOn = on
-    toolTip = on ? "What you copy joins the queue. Click to stop." : "Copy several things and each joins the queue by itself"
+    toolTip = on ? "What you copy in other apps joins the queue. Click to stop." : "Copy several things and each joins the queue by itself"
     setAccessibilityLabel(on ? "Collect, on, \(QueueCollector.clips(queued))" : "Collect")
     setAccessibilityHelp(toolTip)
   }
