@@ -59,7 +59,7 @@ class ScriptSafetyTests(unittest.TestCase):
             Hover IdleMemoryPurge IgnoredAtStart Image LibraryActionPaths LibraryBackdrops LibraryDisplayOptions LibraryFailedDelete LibraryFocusRing LibraryHoverIntent LibraryIconsSidebar LibraryKeptRows LibraryKeyboard LibraryLeftover LibraryMotion LibraryPages LibraryPreviewPane LibraryScale LibrarySections LibrarySelection LibrarySettingsSections LibrarySidebarHover LibraryThemeContrast LibraryThemeLayout LibraryTimeColumn LibraryUndoDelete LibraryWindow LimitsAtOnce LoginItem LogoColours MemoryRetention MissingFile NotchHandoff NotchHoverSelection NotchLeave NotchShell PanelBackground PanelMotion PanelTabOrder PasteDestination PasteQueue PasteQueueGate PasteQueueNext PasteQueueNotch PasteQueueRepeat PasteQueueTurns PauseEndsClosed PictureLimit PinnedBudget Pins Preview PreviewPerf PreviewReuse PreviewSelection
             QuitClearScope QuitConfirmedDeletion QuitDropShutdown QuitFailureNotice QuitLateUserDeletion
             QuitOrderedDeletion QuitRepairedClearNotice SaveFailure SealedPoll Search SecondReading Settings SettingsSegmentedKeyboard SettingsToolbar ShelfGridPlace ShelfKeys StudyLibrary T3CodeAdapter T3CodeLook T3CodeOpen T3CodePort T3CodeSetup T3CodeSilence UndoLeftovers WatchAppQuit WatchChannelLabel WatchSignal Workspace WorkspaceNavigation
-            TimerClock TimerClockLaunch
+            TimerClock TimerClockLaunch ToldOnce
             WorkspaceRecord ZoomableImage ZoomableImageResolution
             AgentBannerRest AgentOpenOrder AgentUnlock AgentUnlockCost ClaudeCare ClaudeConnect ClaudeCost ClaudeFacts ClaudeRequests ClaudeVersions CodexLive CodexReading HerdrReply
         """.split()
