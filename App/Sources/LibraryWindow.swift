@@ -351,6 +351,8 @@ final class LibraryWindow: NSObject, NSWindowDelegate {
   var isOpen: Bool { window?.isVisible == true }
   var activeWindow: NSWindow? { window }
   var activeModel: LibraryViewModel? { model }
+  /// Moves an open Settings page to `tab`.
+  func selectSettings(_ tab: OrbitSettingsViewController.Tab) { viewController?.selectSettings(tab) }
   /// Shows one shelf's clips, not the Collections grid (a floating shelf's Open).
   func openShelf(_ id: UUID) { viewController?.openShelf(id, focusing: nil) }
   /// Calendar on the day chosen in the notch.
@@ -5819,6 +5821,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   func takeSettingsEntry() -> OrbitSettingsViewController.EntryState? {
     model.activeSection == .settings ? settingsVC?.takeEntryState(textFocusOnly: true) : nil
   }
+
+  func selectSettings(_ tab: OrbitSettingsViewController.Tab) { settingsVC?.select(tab) }
 
   func restoreSettingsEntry(_ entry: OrbitSettingsViewController.EntryState) {
     guard let settingsVC, let window = view.window else { return }
