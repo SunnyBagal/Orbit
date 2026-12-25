@@ -2,6 +2,7 @@ import AppKit
 import ClipCore
 import ClipCoreTestSupport
 import SQLite3
+import os
 
 /// A row of the Library dragged into another app: what it offers, and what it must not do.
 /// No drag is ever started. The table's own delegate functions run, with a private drag pasteboard.
@@ -64,11 +65,13 @@ enum DragOutAppProbe {
     var types: Set<String> { Set(drag.pasteboardItems?.first?.types.map(\.rawValue) ?? []) }
     /// `id` gets what `other` holds, without Orbit knowing: whoever read it before still has the old bytes.
     func swap(_ id: ItemID, with other: ItemID) throws {
+      try execute("UPDATE representation SET (data, blobHash) = (SELECT data, blobHash FROM representation WHERE itemId = '\(other.rawValue)') WHERE itemId = '\(id.rawValue)'")
+    }
+    func execute(_ sql: String) throws {
       var db: OpaquePointer?
       defer { sqlite3_close(db) }
-      let sql = "UPDATE representation SET (data, blobHash) = (SELECT data, blobHash FROM representation WHERE itemId = '\(other.rawValue)') WHERE itemId = '\(id.rawValue)'"
       guard sqlite3_open(folder.appendingPathComponent("orbit.sqlite").path, &db) == SQLITE_OK,
-            sqlite3_busy_timeout(db, 2000) == SQLITE_OK, sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw Failure(what: "swap") }
+            sqlite3_busy_timeout(db, 2000) == SQLITE_OK, sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw Failure(what: "sql") }
     }
     func finish() {
       ClipDrag.end([])
@@ -258,6 +261,33 @@ enum DragOutAppProbe {
     }
   }
 
+  // MARK: A busy store
+
+  static func busy() async throws {
+    try await with { rig in
+      let id = try rig.text("synthetic stays"), goes = try rig.text("synthetic goes")
+      try await rig.open(2)
+      // A delete that takes seconds, as one of very many clips can.
+      try rig.execute("""
+        CREATE VIEW slow AS WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 20000000) SELECT count(*) AS c FROM n;
+        CREATE TRIGGER slow_delete BEFORE DELETE ON item BEGIN SELECT c FROM slow; END
+        """)
+      let store = rig.store, isDone = OSAllocatedUnfairLock(initialState: false)
+      let job = Task.detached { () -> Bool in
+        defer { isDone.withLock { $0 = true } }
+        return (try? store.delete(goes)) != nil
+      }
+      await pause(150)
+      let start = ContinuousClock.now, begun = try rig.begin(id), waited = ContinuousClock.now - start
+      check(!isDone.withLock { $0 }, "control: the delete is still running")
+      check(!begun && waited < .milliseconds(600), "a drag begun during a long delete doesn't hold the pointer", "\(waited)")
+      check(rig.toast == "Not yet. Try again. Orbit is busy with your history.", "…and a note says why there is none")
+      check(await job.value, "control: the delete goes through")
+      try check(rig.begin(id), "afterwards the clip can be dragged")
+      rig.end([])
+    }
+  }
+
   // MARK: Back on Orbit
 
   static func home() async throws {
@@ -309,7 +339,7 @@ enum DragOutAppProbe {
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
     let cases: [(String, () async throws -> Void)] = [
-      ("text", text), ("picture", picture), ("file", file), ("hidden", hidden), ("files", files), ("home", home),
+      ("text", text), ("picture", picture), ("file", file), ("hidden", hidden), ("files", files), ("busy", busy), ("home", home),
     ]
     for (name, run) in cases {
       do { try requireOrbitGuard(); try await run() } catch { check(false, name, "stopped: \((error as? Failure)?.what ?? "\(type(of: error))")") }
