@@ -153,6 +153,9 @@ struct DirectPasteAccess {
 final class OrbitSettingsViewController: NSViewController {
   /// Says why a change to the allowlist isn't made. Probes replace it.
   var showRefusal: (NSAlert) -> Void = { $0.runModal() }
+  /// Asks before only the listed apps count, and lets the person pick apps under a title. Probes replace both.
+  var askAllowlist: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
+  lazy var pickApps: (String) -> [String] = { [weak self] in self?.runAppPicker(title: $0) ?? [] }
 
   enum Tab: Int, CaseIterable {
     case general
@@ -1547,7 +1550,7 @@ final class OrbitSettingsViewController: NSViewController {
     }
     var next = settings.values
     next.saveOnlyFromListed(true)
-    if next.ignoredApps.isEmpty { next.ignoredApps = pickApps(title: "Choose Allowed Applications") }
+    if next.ignoredApps.isEmpty { next.ignoredApps = pickApps("Choose Allowed Applications") }
     guard !next.ignoredApps.isEmpty else { return }
     let alert = NSAlert()
     alert.messageText = "Capture only from the listed apps?"
@@ -1557,7 +1560,7 @@ final class OrbitSettingsViewController: NSViewController {
     alert.alertStyle = .warning
     alert.addButton(withTitle: "Cancel")
     alert.addButton(withTitle: "Capture Only These Apps")
-    if alert.runModal() == .alertSecondButtonReturn { settings.values = next }
+    if askAllowlist(alert) == .alertSecondButtonReturn { settings.values = next }
   }
 
   /// Orbit would save nothing any more. It doesn't turn the switch off by itself either: that would save
@@ -1890,11 +1893,11 @@ final class OrbitSettingsViewController: NSViewController {
 
   private func chooseIgnoredApps() {
     settings.addIgnoredApps(pickApps(
-      title: settings.values.ignoreAllAppsExceptListed ? "Choose Allowed Applications" : "Choose Applications to Ignore"))
+      settings.values.ignoreAllAppsExceptListed ? "Choose Allowed Applications" : "Choose Applications to Ignore"))
     rebuildTabContent()
   }
 
-  private func pickApps(title: String) -> [String] {
+  private func runAppPicker(title: String) -> [String] {
     let panel = NSOpenPanel()
     panel.title = title
     panel.prompt = "Add"
