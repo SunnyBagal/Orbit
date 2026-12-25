@@ -2,6 +2,7 @@
 import ClipCoreTestSupport
 import Foundation
 import GRDB
+import os
 import Testing
 
 /// A full disk must not stop anyone from removing clips, or from opening the history. Each test fills a
@@ -23,9 +24,20 @@ struct FullDiskTests {
   }
 
   /// A disk image of 150 MB, there for as long as this object is.
-  final class SmallDisk {
+  final class SmallDisk: Sendable {
     let url: URL
     private let folder: URL
+    /// The run can end before the last object is gone, and an image would stay on the Mac.
+    private static let mounted = OSAllocatedUnfairLock(initialState: Set<URL>())
+    private static let atEnd: Void = { atexit { SmallDisk.mounted.withLock { $0 }.forEach { SmallDisk.remove($0) } } }()
+    private static func remove(_ url: URL) {
+      // All of it under the lock, so that the end of the run waits for it.
+      mounted.withLock {
+        guard $0.remove(url) != nil else { return }
+        try? hdiutil("detach", "-force", url.path)
+        try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+      }
+    }
     init() throws {
       folder = try makeTemporaryStoreDirectory()
       url = folder.appendingPathComponent("disk", isDirectory: true)
@@ -33,6 +45,8 @@ struct FullDiskTests {
       try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
       try hdiutil("create", "-size", "150m", "-fs", "APFS", "-volname", "ORBITFULL", image.path)
       try hdiutil("attach", "-nobrowse", "-noautoopen", "-mountpoint", url.path, image.path)
+      _ = Self.atEnd
+      Self.mounted.withLock { _ = $0.insert(url) }
     }
     /// Fills the disk, but for about `megabytes` that the system still reports as free.
     func leave(_ megabytes: Int) throws {
@@ -46,10 +60,7 @@ struct FullDiskTests {
         _ = fsync(descriptor)
       }
     }
-    deinit {
-      try? hdiutil("detach", "-force", url.path)
-      try? FileManager.default.removeItem(at: folder)
-    }
+    deinit { Self.remove(url) }
   }
 
   func withSmallDisk(_ body: (URL) throws -> Void) throws {
