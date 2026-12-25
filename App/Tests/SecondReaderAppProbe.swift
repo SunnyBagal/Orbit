@@ -235,6 +235,39 @@ enum SecondReaderAppProbe {
     }
   }
 
+  // MARK: Undo failed, and Orbit quit
+
+  static func failedUndoAndQuit() async throws {
+    for (count, works) in [(1, false), (2, false), (1, true)] {
+      let name = "\(count) deleted, " + (works ? "the store works again at the quit" : "the store refuses Undo to the end")
+      let rig = try Rig("quit"), kept = try await rig.copy("kept")
+      var wanted: [ItemID] = []
+      for n in 1...count { wanted.append(try await rig.copy("wanted \(n)")) }
+      let model = try rig.library()
+      try await settle { model.items.count == count + 1 }
+      model.delete(try wanted.map(rig.store.summary))
+      try sql(rig.folder, refuse("pending_delete"))
+      check(!model.undoPendingDelete(), "control: \(name): Undo is refused")
+      if works { try sql(rig.folder, accept) }
+      try await rig.quit()
+      check(rig.alerts.isEmpty, "\(name): the quit asks nothing")
+      let next = try Rig("quit", after: rig), said = next.alerts.joined(separator: " // ")
+      check(try next.shown() == (works ? Set(wanted + [kept]) : [kept]), "control: \(name): after the next start the deleted clips are \(works ? "back" : "gone")")
+      if works {
+        check(next.alerts.isEmpty, "\(name): the next start says nothing", said)
+      } else {
+        check(next.alerts.count == 1 && said.contains("undo") && said.contains(count == 1 ? "The clip is" : "The 2 clips are"),
+              "\(name): the next start says that Undo didn't work and what is gone", said)
+        check(!said.contains("clearing") && !said.contains("may remain"), "\(name): …and nothing about a clear")
+        check(!said.contains("wanted") && !wanted.contains { said.contains($0.rawValue) }, "\(name): …and nothing of the clip")
+      }
+      try await next.quit()
+      let last = try Rig("quit", after: next)
+      check(last.alerts.isEmpty, "\(name): the start after that says nothing")
+      try last.end()
+    }
+  }
+
   static func main() {
     setvbuf(stdout, nil, _IOLBF, 0)
     _ = ReplyApplication.shared
@@ -244,6 +277,7 @@ enum SecondReaderAppProbe {
       ("Late marks", lateMarks),
       ("Refused secret", refusedSecret),
       ("Joined half", joinedHalf),
+      ("Failed Undo and quit", failedUndoAndQuit),
     ]
     var finished = false
     Task { @MainActor in
