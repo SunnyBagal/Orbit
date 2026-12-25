@@ -8,6 +8,7 @@ import Foundation
 /// it counts only once it has run on evenly for an hour. After months switched off that hour is all it costs.
 final class SteadyClock: @unchecked Sendable {
   private typealias Reading = (time: Double, at: ContinuousClock.Instant)
+  static let fileName = ".last-time"
   private static let jump = 86_400.0, wait = 3_600.0, saveEvery = 3_600.0
 
   /// Tests let hours go by with it.
@@ -16,7 +17,7 @@ final class SteadyClock: @unchecked Sendable {
   private let lock = NSLock()
   private var known: Reading?, ahead: Reading?, saved: Double?
 
-  init(directory: URL) { file = directory.appendingPathComponent(".last-time").path }
+  init(directory: URL) { file = directory.appendingPathComponent(Self.fileName).path }
 
   func isSteady(at date: Date) -> Bool {
     lock.withLock {
