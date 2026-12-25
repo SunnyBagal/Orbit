@@ -158,7 +158,7 @@ enum FocusStaysAppProbe {
       await pause(100)
       guard let settings = person.settings, let clip = person.clip else { throw Failure(what: "no second window") }
       /// The person is in the Library now.
-      func inLibrary() throws -> NSWindow {
+      @MainActor func inLibrary() throws -> NSWindow {
         guard let library = person.library else { throw Failure(what: "no Library") }
         (inFront, front, keyed) = (true, .current, library)
         handedTo = []
