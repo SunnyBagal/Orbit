@@ -171,6 +171,7 @@ final class OrbitWorkspace {
     queueEdit?.before.removeAll { ids.contains($0) }
     queueEdit?.after.removeAll { ids.contains($0) }
     let lost = data.queue.filter(ids.contains), skipped = lost.isEmpty ? 0 : pasteMode?.losing(lost) ?? 0
+    ClipDrag.forget(ids)
     update { $0.forget(ids) }
     if skipped > 0 { pasteMode?.lostClips(skipped) }
   }
