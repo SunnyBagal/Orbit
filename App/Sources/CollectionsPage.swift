@@ -216,6 +216,7 @@ final class CollectionsPage: NSView, NSTableViewDataSource, NSTableViewDelegate 
     pause()
     job?.cancel()
     job = nil
+    isLoading = false
     thumbs.clear()
     entries = [:]
     cards.forEach { $0.removeFromSuperview() }
