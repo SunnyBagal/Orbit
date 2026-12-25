@@ -81,6 +81,8 @@ final class NotchHit: NSButton {
   private(set) var clicks = 1
   /// Set where a press can also become a drag. It then runs to the end of that drag.
   var drag: ((NSEvent) -> Void)?
+  /// A drag can also begin up or down. In a row that is sorted by dragging it only begins sideways.
+  var dragsAnyWay = false
   /// A click here gives its panel the keyboard.
   var takesKeyboard = false
   override var needsPanelToBecomeKey: Bool { takesKeyboard }
@@ -135,7 +137,8 @@ final class NotchHit: NSButton {
         if bounds.contains(convert(next.locationInWindow, from: nil)) { run?() }
         return
       }
-      if abs(next.locationInWindow.x - start.x) > 4 { drag(event); return }
+      let x = next.locationInWindow.x - start.x, y = next.locationInWindow.y - start.y
+      if (dragsAnyWay ? hypot(x, y) : abs(x)) > 4 { drag(event); return }
     }
   }
   override var isFlipped: Bool { true }
