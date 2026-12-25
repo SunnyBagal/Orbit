@@ -19,7 +19,7 @@ final class UnfinishedRemovals: @unchecked Sendable {
 extension ClipStore {
   /// The start of a note's name; the clip's ID is the rest, and the file is empty. Making one needs the
   /// folder only, so it works while the database is locked.
-  private static let removalNote = ".remove-"
+  static let removalNote = ".remove-"
 
   public var hasUnfinishedRemovals: Bool { !removals.all.isEmpty }
 
