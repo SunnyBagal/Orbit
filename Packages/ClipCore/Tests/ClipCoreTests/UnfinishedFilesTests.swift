@@ -195,6 +195,30 @@ struct UnfinishedFilesTests {
     #expect(unfinished(directory).isEmpty)
   }
 
+  @Test("who else has the store open, a slow question, is asked once and only for a file without an owner")
+  func slowQuestion() throws {
+    let directory = try closedStore()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let blobs = try BlobStore(directory: directory)
+    var asked = 0
+    func look() throws { try blobs.removeLeftovers { _ in asked += 1; return false } }
+
+    try look()
+    let staged = try blobs.stage(Data(repeating: 7, count: 10_000))
+    try leave(".pending-\(getpid())-1-AbC123", in: directory) // an earlier process with this number
+    try look()
+    #expect(asked == 0)
+    #expect(unfinished(directory).map(\.lastPathComponent) == [try #require(staged.temporary).lastPathComponent])
+    blobs.discard(staged)
+
+    try leave(oldName, in: directory)
+    try leave(".pending-XyZ789", in: directory)
+    try leave(oldName, in: directory, folder: "thumbnails")
+    try look()
+    #expect(asked == 1)
+    #expect(unfinished(directory).isEmpty)
+  }
+
   @Test("the file of a save is readable by its owner only")
   func rights() throws {
     let store = try freshStore()
