@@ -127,6 +127,76 @@ enum FaultRepairsAppProbe {
     if asked { check(try ClipStore(directory: folder).missingClips([first.rawValue]).isEmpty, "\(name): the first clip is there after a restart") }
   }
 
+  /// After a refused Undo the person deletes another clip in a panel, once while the store refuses that
+  /// too and once when it works. `later`: the Library was closed and another one is open by then.
+  /// `flush`: the store works again before the panel asks, so its last try brings the clip back.
+  static func panelDelete(flush: Bool, later: Bool) async throws {
+    let folder = try makeTemporaryStoreDirectory("repairs-panel"), store = try ClipStore(directory: folder)
+    let suite = "orbit-repairs-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let wanted = try add(store, text("wanted", 1), 1), other = try add(store, text("other", 2), 2), deletes = PendingUserDeletes()
+    var told = 0
+    func library() -> LibraryViewModel {
+      let model = LibraryViewModel(store: store, settings: AppSettings(defaults: defaults), onCopy: { _, _, _ in },
+                                   onStoreMutated: { told += 1 }, onOpenSettings: {}, userDeletes: deletes, deleteUndoWindow: 60)
+      model.reloadAll()
+      return model
+    }
+    var model = library()
+    model.delete(try store.summary(wanted))
+    try sql(folder, "CREATE TRIGGER refuse BEFORE DELETE ON pending_delete BEGIN SELECT RAISE(ABORT, 'refused'); END")
+    _ = model.undoPendingDelete()
+    if later { model.teardown(); model = library() }
+    await pause(200)
+    let name = (later ? "another Library is open" : "the Library is open") + (flush ? ", the store works again" : ", a panel's delete works, Undo doesn't")
+    check(model.canUndoDelete && model.statusBanner?.isError == true && !model.containsItem(wanted), "control: \(name): the note is there")
+    // As OrbitApp.delete does.
+    func panelDelete() async -> Bool {
+      deletes.flushStaged()
+      let token = deletes.begin()
+      let worked = (try? store.delete(other)) != nil
+      _ = deletes.end(token, failure: nil)
+      await pause(300)
+      return worked
+    }
+    if !flush {
+      try sql(folder, "CREATE TRIGGER refuse_item BEFORE DELETE ON item BEGIN SELECT RAISE(ABORT, 'refused'); END")
+      check(await !panelDelete(), "control: \(name): first the panel's delete fails")
+      check(model.canUndoDelete && !deletes.isEmpty, "\(name): Undo can still be tried again, and a quit still waits for it")
+      try sql(folder, "DROP TRIGGER refuse_item")
+    } else { try sql(folder, "DROP TRIGGER refuse") }
+    told = 0
+    check(await panelDelete(), "control: \(name): the panel's delete works")
+    check(try store.page(.text, limit: 5).items.map(\.id) == [wanted], "\(name): the wanted clip is back, the other one is gone")
+    check(!model.canUndoDelete && model.statusBanner == nil && deletes.isEmpty, "\(name): the note is gone and nothing is left open")
+    check(model.containsItem(wanted) && !model.containsItem(other) && told > 0, "\(name): the open Library and the panels read again")
+    model.teardown()
+    await pause(100)
+    check(try ClipStore(directory: folder).missingClips([wanted.rawValue]).isEmpty, "\(name): the clip is there after a restart")
+  }
+
+  /// Undo failed, and then the clip left the store another way. Nothing is left to try.
+  static func nothingLeft() async throws {
+    let folder = try makeTemporaryStoreDirectory("repairs-left"), store = try ClipStore(directory: folder)
+    let suite = "orbit-repairs-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let id = try add(store, text("wanted", 1), 1), deletes = PendingUserDeletes()
+    func library() -> LibraryViewModel {
+      LibraryViewModel(store: store, settings: AppSettings(defaults: defaults), onCopy: { _, _, _ in },
+                       onStoreMutated: {}, onOpenSettings: {}, userDeletes: deletes, deleteUndoWindow: 60)
+    }
+    let model = library()
+    model.delete(try store.summary(id))
+    try sql(folder, "CREATE TRIGGER refuse BEFORE DELETE ON pending_delete BEGIN SELECT RAISE(ABORT, 'refused'); END")
+    check(!model.undoPendingDelete(), "control: Undo is refused")
+    try store.clearAll()
+    model.teardown() // before the store's word about it has come
+    let next = library()
+    check(!next.canUndoDelete && next.statusBanner == nil && deletes.isEmpty, "a wanted clip that a clear deleted leaves no note in the next Library")
+    await pause(200)
+    next.teardown()
+  }
+
   // MARK: ↓ while a shelf is read
 
   final class KeyPanel: NSPanel {
@@ -393,6 +463,7 @@ enum FaultRepairsAppProbe {
           for works in [true, false] { try await nextStep(closes: closes, works: works) }
         }
       }),
+      ("Panel", { for flush in [false, true] { for later in [false, true] { try await panelDelete(flush: flush, later: later) } }; try await nothingLeft() }),
       ("Apps", { try lastListedApp() }),
       ("Drop", { try await shelfDrop(cancels: false); try await shelfDrop(cancels: true) }),
       ("Files", { for library in [false, true] { for refused in [false, true] { try await saveFiles(refused: refused, library: library) } } }),
