@@ -294,6 +294,21 @@ extension OrbitPanel {
   func resetFade() { contentView?.layer?.removeAnimation(forKey: "notch-fade-out") }
 }
 
+extension CALayer {
+  /// Adds an animation and takes it away at its own end. Core Animation can leave an ended one on its layer until
+  /// something else changes. One that has replaced it under the same key stays.
+  func addLeaving(_ animation: CAAnimation, forKey key: String) {
+    var added: CAAnimation?
+    CATransaction.begin()
+    CATransaction.setCompletionBlock { [weak self] in
+      if let self, let added, self.animation(forKey: key) === added { removeAnimation(forKey: key) }
+    }
+    add(animation, forKey: key)
+    added = self.animation(forKey: key)
+    CATransaction.commit()
+  }
+}
+
 extension NSView {
   /// The entrance: from nearly clear, 5 pt high and a touch small. Never blurred, so the words can be read on the way.
   /// Reduce Motion: it is just there.
@@ -311,7 +326,7 @@ extension NSView {
       a.toValue = to
       a.duration = NotchMotion.contentFadeIn
       a.timingFunction = CAMediaTimingFunction(name: .easeOut)
-      layer.add(a, forKey: "notch-enter-" + key)
+      layer.addLeaving(a, forKey: "notch-enter-" + key)
     }
     animate("opacity", 0.05, layer.opacity)
     animate("transform", from, CATransform3DIdentity)
