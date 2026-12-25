@@ -36,6 +36,7 @@ The history folder is open to your account only. Besides the clips it holds a sm
 - Orbit keeps the newest 1,000 clips, pinned ones not counted, and about 1 GB in all, pinned ones included. Older ones go first. You can change both numbers in Settings, History.
 - If pinned clips fill that space, the others still get a tenth of it on top.
 - There is no time limit unless you set one. Until a limit is reached, a clip stays. After your Mac was off for more than a day, or its clock was wrong, old clips go with the first copy after another hour.
+- If Orbit can't read its saved settings, no limit deletes clips until you confirm the limits in Settings, History. The menu says so.
 - **Pinned clips stay until you delete them.** A shelf or the paste queue doesn't keep a clip: it goes with the limits and with *Clear History* unless it's pinned.
 - *Delete Last Hour* and *Clear History* keep pinned clips. *Clear All* deletes them too. Orbit can also clear everything each time you quit.
 - When you delete a clip of up to 4 KB, it is overwritten in the database file. Larger ones and all pictures are files of their own, and those are deleted the ordinary way. Either way a disk can still hold old traces for a while.

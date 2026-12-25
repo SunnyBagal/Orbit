@@ -21,7 +21,7 @@ Space opens Quick Look. Shift-Space checks the clip you are on, the arrow keys k
 - **How many.** 1,000 clips, not counting pinned ones, and about 1 GB with them. Change it in Settings, History: from 100 to 100,000 clips, and 100 MB or more. You can also let clips go after a number of days. The oldest go first. A lower limit works a moment after you set it.
 - **How large.** A text or picture of up to 50 MB. A larger one isn't kept. Orbit says so when you drop it, not when you copy it.
 - **Very large pictures.** Above 200 million pixels (width times height) Orbit keeps the picture and pastes it as it came, but shows a plain tile instead and doesn't convert it.
-- **Which apps.** To save only from some apps, open Settings, Filters, list them, then turn on Ignore all apps except those listed. The same list holds the ignored apps while that is off.
+- **Which apps.** To save only from some apps, open Settings, Filters, and turn on Ignore all apps except those listed. Orbit asks for the apps if you haven't chosen any. The ignored apps have a list of their own, which counts while that is off.
 
 ## Notch
 
