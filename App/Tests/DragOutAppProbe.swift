@@ -189,6 +189,7 @@ enum DragOutAppProbe {
       let out = ClipDrag.out!, target = try makeTemporaryStoreDirectory("drag-hidden").appendingPathComponent("x.png")
       _ = rig.store.beginStagingDelete([picture])
       check(await write(out, to: target) != nil && !FileManager.default.fileExists(atPath: target.path), "a picture deleted during the drag leaves no file")
+      check((rig.data(PasteboardTypes.png) ?? Data()).isEmpty, "…and an app gets nothing of it")
       rig.end([])
     }
   }

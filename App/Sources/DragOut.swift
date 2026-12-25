@@ -43,8 +43,7 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
     case .text(let types): offer(types, on: mark)
     case .picture(let type, let stored, _):
       let converted = [PasteboardTypes.png, PasteboardTypes.tiff].filter { !stored.contains($0) }
-      offer(stored + converted, on: mark)
-      return PictureOut(mark, NSFilePromiseProvider(fileType: type, delegate: self))
+      return PictureOut(mark, self, stored + converted, NSFilePromiseProvider(fileType: type, delegate: self))
     }
     return mark
   }
@@ -97,25 +96,28 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
 /// A picture as data, and as a file for the apps that want one. A subclass of the promise can't do both:
 /// AppKit never asks it for the data (tried on macOS 27.3 with a private pasteboard).
 private final class PictureOut: NSObject, NSPasteboardWriting {
-  private let data: NSPasteboardItem
+  private let mark: NSPasteboardItem
+  private let out: DragOut
+  private let pictures: [NSPasteboard.PasteboardType]
   private let file: NSFilePromiseProvider
 
-  init(_ data: NSPasteboardItem, _ file: NSFilePromiseProvider) {
-    self.data = data
+  init(_ mark: NSPasteboardItem, _ out: DragOut, _ pictures: [String], _ file: NSFilePromiseProvider) {
+    self.mark = mark
+    self.out = out
+    self.pictures = pictures.map { NSPasteboard.PasteboardType($0) }
     self.file = file
   }
 
-  private func isData(_ type: NSPasteboard.PasteboardType) -> Bool { data.types.contains(type) }
-
   func writableTypes(for pasteboard: NSPasteboard) -> [NSPasteboard.PasteboardType] {
-    file.writableTypes(for: pasteboard) + data.types
+    file.writableTypes(for: pasteboard) + mark.types + pictures
   }
   func writingOptions(forType type: NSPasteboard.PasteboardType, pasteboard: NSPasteboard) -> NSPasteboard.WritingOptions {
-    guard isData(type) else { return file.writingOptions(forType: type, pasteboard: pasteboard) }
-    return type == ClipDrag.type ? [] : .promised
+    if pictures.contains(type) { return .promised }
+    return mark.types.contains(type) ? [] : file.writingOptions(forType: type, pasteboard: pasteboard)
   }
   func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
-    isData(type) ? data.data(forType: type) : file.pasteboardPropertyList(forType: type)
+    if pictures.contains(type) { return out.data(for: type.rawValue) }
+    return mark.types.contains(type) ? mark.data(forType: type) : file.pasteboardPropertyList(forType: type)
   }
 }
 
