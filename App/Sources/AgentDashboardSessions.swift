@@ -455,7 +455,7 @@ final class AgentDashboardSessions: NSScrollView {
         _ = clocks(rect, soft)
         AgentSessionLook.bar(capacity.map { $0 > 0 ? CGFloat(used ?? 0) / CGFloat($0) : 0 } ?? 0, in: NSRect(x: 0, y: 51, width: w, height: 5.5))
         // In a narrow card the gaps give way first, then the little squares, so that no number runs into the next.
-        let short = rows[1] - 10.5 - w, marked = short <= 13, tight = min(6.5, max(0, marked ? short : short - 31.5) / 2)
+        let short = rows[1] - 10.5 - w, marked = short <= 13, tight = min(6.5, (max(0, marked ? short : short - 31.5) / 2).rounded(.up))
         x = 0
         for (i, metric) in counts.enumerated() {
           if metric.1 == nil {

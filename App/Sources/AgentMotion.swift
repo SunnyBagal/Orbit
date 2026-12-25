@@ -81,13 +81,14 @@ final class AgentMotionView: NSView {
     built = bounds.size
     guard bounds.width > 0, bounds.height > 0 else { return }
     let side = min(bounds.width, bounds.height), scale = window?.backingScaleFactor ?? 2
-    let still = AgentMotionPictures.draw(kind, side: side, scale: scale, phase: Self.stillPhase)
+    let still = AgentMotionPictures.draw(kind, side: side, scale: scale, phase: Self.stillPhase), full = CGFloat(still?.width ?? 1)
+    let (across, down) = AgentMotionPictures.margins(kind, side: side, scale: scale)
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     ink.frame = CGRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
-    drawing.frame = ink.bounds
+    drawing.frame = ink.bounds.insetBy(dx: CGFloat(across) * side / full, dy: CGFloat(down) * side / full)
     drawing.contentsScale = scale
-    drawing.contents = still
+    drawing.contents = still.flatMap { $0.cropping(to: CGRect(x: across, y: down, width: $0.width - 2 * across, height: $0.height - 2 * down)) }
     CATransaction.commit()
     colour()
     refresh()
@@ -120,7 +121,8 @@ final class AgentMotionView: NSView {
   }
 }
 
-/// One loop, drawn on any thread.
+/// One loop, drawn on any thread. Its pictures lie one after another in one piece of memory, without the empty edge of
+/// their square. Each by itself would take whole pages. All of it goes when the last picture is let go.
 struct AgentMotionPictures: @unchecked Sendable {
   let kind: AgentMotionView.Kind
   private(set) var drawings: [CGImage] = []
@@ -128,12 +130,33 @@ struct AgentMotionPictures: @unchecked Sendable {
   /// Nil when it is no longer wanted.
   init?(_ kind: AgentMotionView.Kind, side: CGFloat, scale: CGFloat) {
     self.kind = kind
-    let count = Self.count(kind)
+    let count = Self.count(kind), full = Int((side * scale).rounded()), (across, down) = Self.margins(kind, side: side, scale: scale)
+    let w = full - 2 * across, h = full - 2 * down
+    guard w > 0, h > 0 else { return nil }
+    // One tall picture of nothing but ink, and each drawing is a part of it.
+    guard let sheet = CGContext(data: nil, width: w, height: h * count, bitsPerComponent: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
+      bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue), let ink = sheet.data else { return nil }
     for i in 0..<count {
       guard !Task.isCancelled else { return nil }
-      guard let drawing = Self.draw(kind, side: side, scale: scale, phase: CGFloat(i) / CGFloat(count)) else { return nil }
-      drawings.append(drawing)
+      let drawn = autoreleasepool {
+        guard let whole = Self.draw(kind, side: side, scale: scale, phase: CGFloat(i) / CGFloat(count)), let data = whole.dataProvider?.data, let from = CFDataGetBytePtr(data),
+              CFDataGetLength(data) >= whole.bytesPerRow * full else { return false }
+        for y in 0..<h { memcpy(ink + (i * h + y) * w, from + (y + down) * whole.bytesPerRow + across, w) }
+        return true
+      }
+      guard drawn else { return nil }
     }
+    guard let all = sheet.makeImage() else { return nil }
+    drawings = (0..<count).compactMap { all.cropping(to: CGRect(x: 0, y: $0 * h, width: w, height: h)) }
+    guard drawings.count == count else { return nil }
+  }
+
+  /// The pixels at the left and right, and above and below, that no picture of this kind ever uses.
+  static func margins(_ kind: AgentMotionView.Kind, side: CGFloat, scale: CGFloat) -> (across: Int, down: Int) {
+    guard case .square(let effect) = kind else { return (0, 0) }
+    let reach = AgentOrbs.reach(effect, side, scale)
+    func free(_ reach: CGFloat) -> Int { max(0, Int(((side / 2 - reach) * scale).rounded(.down))) }
+    return (free(reach.width), free(reach.height))
   }
 
   static func draw(_ kind: AgentMotionView.Kind, side: CGFloat, scale: CGFloat, phase: CGFloat) -> CGImage? {
