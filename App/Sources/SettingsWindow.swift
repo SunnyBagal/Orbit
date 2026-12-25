@@ -155,6 +155,8 @@ final class OrbitSettingsViewController: NSViewController {
   var showRefusal: (NSAlert) -> Void = { $0.runModal() }
   /// Asks before only the listed apps count, and lets the person pick apps under a title. Probes replace both.
   var askAllowlist: (NSAlert) -> NSApplication.ModalResponse = { $0.runModal() }
+  /// Shows a question as a sheet on the window. Probes replace it.
+  var askOnSheet: @MainActor (NSAlert, NSWindow) async -> NSApplication.ModalResponse = { await $0.beginSheetModal(for: $1) }
   lazy var pickApps: (String) -> [String] = { [weak self] in self?.runAppPicker(title: $0) ?? [] }
 
   enum Tab: Int, CaseIterable {
