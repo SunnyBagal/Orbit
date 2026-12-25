@@ -1015,8 +1015,8 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     hub.openClipboard = { [weak self] in
       guard let self, let screen = libraryWindow.activeWindow?.screen ?? screenUnderPointer else { return }
       let geometry = historyGeometry(NotchGeometry(screen: screen))
-      let previous = presence.openWindowCount == 1 ? presence.previousApp : nil
-      libraryWindow.close()
+      let previous = presence.previousApp
+      presence.goBack { libraryWindow.close() }
       Task { @MainActor [weak self] in
         guard let self, !isOpen, !workspaceNotch.isShowingTool else { return }
         open(.keyboard, in: geometry)
@@ -1180,16 +1180,12 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     delivering = true
     let mode: WriteMode = paste ? defaultPasteMode : .copyOnly
     if paste, NSApp.isActive, libraryWindow.activeWindow?.isKeyWindow == true {
-      // Closing the Library alone would leave Orbit in front, with Settings, and ⌘V would go there.
-      guard presence.openWindowCount < 2 else {
-        queueReturnFailed(PasteNotice(title: "Close Settings first.", detail: "It is open in its own window. Queue unchanged."))
-        return
-      }
-      guard let target = presence.previousApp, !target.isTerminated, presence.openWindowCount == 1 else {
+      guard let target = presence.previousApp, !target.isTerminated, presence.openWindowCount > 0 else {
         queueReturnFailed()
         return
       }
-      libraryWindow.close()
+      // Settings can stay open in its own window.
+      presence.goBack { libraryWindow.close() }
       Task { [weak self] in
         await self?.awaitQueueTarget(target, first: first, mode: mode, store: store, anyPlace: chosen != nil)
       }
@@ -1226,12 +1222,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   /// Orbit, or nothing, is in front: the previous app isn't back yet.
   private static func isSwitching(_ front: NSRunningApplication?) -> Bool { front == nil || front == .current }
 
-  private func queueReturnFailed(_ notice: PasteNotice = PasteNotice(title: "Couldn’t return to the app.", detail: "Queue unchanged.")) {
+  private func queueReturnFailed() {
     delivering = false
     guard !isTerminating else { return }
     NSSound.beep()
     if let screen = screenUnderPointer {
-      accessibilityHint.show(notice, in: NotchGeometry(screen: screen))
+      accessibilityHint.show(PasteNotice(title: "Couldn’t return to the app.", detail: "Queue unchanged."),
+                             in: NotchGeometry(screen: screen))
     }
   }
 

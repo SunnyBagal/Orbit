@@ -126,6 +126,19 @@ final class AppPresence: NSObject {
     activation?.bringForward(window)
   }
 
+  /// Closes a window to go back to the app the user came from. When another window of Orbit stays
+  /// open, that one keeps the Dock icon and the focus still goes back.
+  func goBack(closing close: () -> Void) {
+    close()
+    // After `windowWillClose` has done its part, which hands focus back itself after the last window.
+    DispatchQueue.main.async { [weak self] in
+      MainActor.assumeIsolated {
+        guard let self, !self.closeObservers.isEmpty, self.isActive() else { return }
+        self.returnFocus(self.previousApp)
+      }
+    }
+  }
+
   /// Call on `applicationDidResignActive`: the user is in another app now. If the last window has
   /// closed, Orbit goes back to menu-bar only, unless it stays in the Dock; this can't take focus
   /// from anyone.
