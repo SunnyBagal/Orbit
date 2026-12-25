@@ -66,12 +66,11 @@ enum NotchMotion {
   static let duration: CFTimeInterval = 0.265
   static let cornerDuration: CFTimeInterval = 0.2
   nonisolated(unsafe) static let timing = CAMediaTimingFunction(controlPoints: 0.21, 0.93, 0.27, 1.02)
-  /// New content sharpens into place while the shape is still moving.
-  static let contentFadeIn: CFTimeInterval = 0.23
+  /// New content is there to read long before the shape has settled.
+  static let contentFadeIn: CFTimeInterval = 0.10
   static let contentFadeOut: CFTimeInterval = 0.10
   static let contentRise: CGFloat = 5
   static let contentScale: CGFloat = 0.985
-  static let contentBlur: CGFloat = 4
 
   /// Sets a path, moving from what is on screen now (or from `start`).
   @MainActor
@@ -260,7 +259,7 @@ final class NotchShell {
 
 extension OrbitPanel {
   /// Reveals this panel with the shape: its mask follows the shape from where it is now while its
-  /// content sharpens into place. The window itself is full size from the first frame.
+  /// content fades into place. The window itself is full size from the first frame.
   func reveal(in geometry: NotchGeometry, hasNotch: Bool, animated: Bool, from shown: CGPath? = nil) {
     guard let content = contentView, let layer = content.layer else { return }
     let mask = layer.mask as? CAShapeLayer ?? CAShapeLayer()
@@ -296,7 +295,7 @@ extension OrbitPanel {
 }
 
 extension NSView {
-  /// The study's entrance: from nearly clear, 5 pt high, a touch small and out of focus.
+  /// The entrance: from nearly clear, 5 pt high and a touch small. Never blurred, so the words can be read on the way.
   /// Reduce Motion: it is just there.
   func enterNotch(reduceMotion: Bool = OrbitMotion.reduceMotion) {
     guard !reduceMotion, let layer, bounds.width > 0 else { return }
@@ -316,12 +315,5 @@ extension NSView {
     }
     animate("opacity", 0.05, layer.opacity)
     animate("transform", from, CATransform3DIdentity)
-    guard let blur = CIFilter(name: "CIGaussianBlur", parameters: [kCIInputRadiusKey: 0]) else { return }
-    blur.name = "focus"
-    layerUsesCoreImageFilters = true
-    layer.filters = [blur]
-    animate("filters.focus.inputRadius", NotchMotion.contentBlur, 0)
-    // The filter goes once the content is sharp, so nothing is composited through it at rest.
-    DispatchQueue.main.asyncAfter(deadline: .now() + NotchMotion.contentFadeIn + 0.05) { [weak layer] in layer?.filters = nil }
   }
 }
