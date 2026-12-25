@@ -92,7 +92,7 @@ enum AppListsAppProbe {
       let again = AppSettings(defaults: defaults)
       check(saves(again, allowed) && !saves(again, passwords), "…and after a restart")
       try flip()
-      check(settings.values.ignoreAllAppsExceptListed &&settings.values.ignoredApps == [allowed], "switched on again: the same apps are allowed",
+      check(settings.values.ignoreAllAppsExceptListed && settings.values.ignoredApps == [allowed], "switched on again: the same apps are allowed",
             "\(settings.values.ignoredApps.count) listed")
       let back = try saved(defaults)
       check(back.only && back.apps == [allowed], "…also for an earlier version")
