@@ -1212,10 +1212,10 @@ final class NotchShelfPage: NSView, NotchPage {
       return
     }
     let hint = NSTextField(labelWithString: "")
-    let text = NSMutableAttributedString(string: "Click", attributes: [.font: NSFont.study(12, 600), .foregroundColor: NSColor.study(0xDFDFE3), .kern: -0.16])
-    text.append(NSAttributedString(string: " to select, ", attributes: [.font: NSFont.study(12), .foregroundColor: NSColor.study(0xABAAB3), .kern: -0.16]))
-    text.append(NSAttributedString(string: "double-click or Return", attributes: [.font: NSFont.study(12, 600), .foregroundColor: NSColor.study(0xDFDFE3), .kern: -0.16]))
-    text.append(NSAttributedString(string: " to paste, ⌘C to copy. Clips stay in your history.", attributes: [.font: NSFont.study(12), .foregroundColor: NSColor.study(0xABAAB3), .kern: -0.16]))
+    let text = NSMutableAttributedString()
+    for (part, strong) in [("Click or Space", true), (" selects, ", false), ("double-click or Return", true), (" pastes, ⌘C copies. ←→ move, ↓ clips, ↑ shelf.", false)] {
+      text.append(NSAttributedString(string: part, attributes: [.font: NSFont.study(12, strong ? 600 : 400), .foregroundColor: NSColor.study(strong ? 0xDFDFE3 : 0xABAAB3), .kern: -0.16]))
+    }
     hint.attributedStringValue = text
     hint.frame = NSRect(x: 23, y: y + 44, width: bounds.width - 50, height: 17)
     addSubview(hint)
