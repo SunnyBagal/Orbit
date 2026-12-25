@@ -1000,6 +1000,8 @@ final class LibraryViewModel {
     cache.countLimit = 24
     return cache
   }()
+  /// The clips that may have a preview in one of the two caches, which can't list theirs.
+  private var previewed: Set<String> = []
   /// Original sizes of recently previewed images, so a cached preview still zooms to true pixels.
   private var imagePixelSizes: [ItemID: CGSize] = [:]
   /// Filled by the preview loads (which already read the stored payload); a few bytes per clip.
@@ -1031,6 +1033,8 @@ final class LibraryViewModel {
   private var statsReloadOwed = false
   private var refreshTask: Task<Void, Never>?
   private var detailTask: Task<Void, Never>?
+  /// The clip that `detailTask` reads.
+  private var detailID: ItemID?
   private var hoverDebounceTask: Task<Void, Never>?
   /// A hover preview is loading (the shown clip swaps only when it arrives).
   private var hoverLoadPending = false
@@ -1336,6 +1340,12 @@ final class LibraryViewModel {
   private func forgetContent(of id: ItemID) {
     thumbnailTasks.removeValue(forKey: id)?.cancel()
     locationTasks.removeValue(forKey: id)?.cancel()
+    if detailID == id {
+      // What it has read by now would go into the cache after this.
+      detailTask?.cancel()
+      hoverLoadPending = false
+    }
+    previewed.remove(id.rawValue)
     let key = id.rawValue as NSString
     textPreviewCache.removeObject(forKey: key)
     imagePreviewCache.removeObject(forKey: key)
@@ -1347,8 +1357,8 @@ final class LibraryViewModel {
 
   /// These clips got the rest of their copy and kept their ID: read them again.
   private func clipsCompleted(_ ids: Set<ItemID>) {
+    let hovered = hoverLoadPending ? detailID.flatMap { ids.contains($0) ? $0 : nil } : nil
     ids.forEach(forgetContent)
-    if selectedID.map(ids.contains) == true { detailTask?.cancel() } // it may be reading the half
     let store = self.store, generation = destructiveGeneration
     let listed = ids.filter { id in containsItem(id) || kept?.items.contains { $0.id == id } == true }
     guard !listed.isEmpty else { return }
@@ -1360,7 +1370,19 @@ final class LibraryViewModel {
         if let index = kept?.items.firstIndex(where: { $0.id == item.id }) { kept?.items[index] = item }
       }
       onChange?(.feed)
-      if let item = selectedItem, ids.contains(item.id) { selectItem(item) }
+      if let hovered, detailID == hovered, !hoverLoadPending, let index = itemIndexByID[hovered], index < items.count {
+        hoverItem(items[index]) // the pointer still waits for it
+      } else if let item = selectedItem, ids.contains(item.id) { selectItem(item) }
+    }
+  }
+
+  /// A limit, or a copy marked as secret a moment later, took clips away: keep nothing of their text.
+  private func dropGonePreviews() {
+    let read = previewed.union(locationCache.keys.map(\.rawValue)), store = self.store
+    guard !read.isEmpty else { return }
+    Task { [weak self] in
+      let gone = await Task.detached(priority: .userInitiated) { Self.gone(read, from: store) }.value
+      gone.forEach { self?.forgetContent(of: $0) }
     }
   }
 
@@ -1369,6 +1391,7 @@ final class LibraryViewModel {
   /// reload keeps as many rows as were loaded, so the list doesn't snap back to the first page.
   func scheduleRefresh() {
     if activeSection != .library { dropGoneRows() }
+    dropGonePreviews()
     refreshTask?.cancel()
     refreshTask = Task { [weak self] in
       try? await Task.sleep(for: .milliseconds(300))
@@ -1803,6 +1826,7 @@ final class LibraryViewModel {
     let id = item.id
     let key = id.rawValue as NSString
     let isImage = item.panel == .images, box = previewBox
+    detailID = id
     detailTask = Task { [weak self] in
       if isImage {
         let decoded: (CGImage, CGSize, ClipFacts)? = await Task.detached(priority: .userInitiated) {
@@ -1819,6 +1843,7 @@ final class LibraryViewModel {
         if let cgImage {
           if let facts = decoded?.2 { rememberFacts(facts, for: id) }
           imagePreviewCache.setObject(cgImage, forKey: key, cost: cgImage.width * cgImage.height * 4)
+          notePreviewed(id)
           selectedImagePreview = cgImage
           let size = decoded?.1 ?? CGSize(width: cgImage.width, height: cgImage.height)
           selectedImagePixelSize = size
@@ -1850,10 +1875,18 @@ final class LibraryViewModel {
         selectedImagePreview = nil
         if let byteCount { rememberFacts(ClipFacts(byteCount: byteCount), for: id) }
         textPreviewCache.setObject(resolved as NSString, forKey: key)
+        notePreviewed(id)
         selectedTextPreview = resolved
         onChange?(.preview)
       }
     }
+  }
+
+  private func notePreviewed(_ id: ItemID) {
+    if previewed.count > 64 {
+      previewed = previewed.filter { textPreviewCache.object(forKey: $0 as NSString) != nil || imagePreviewCache.object(forKey: $0 as NSString) != nil }
+    }
+    previewed.insert(id.rawValue)
   }
 
   /// The clip's Where / Source URL, or nil. Read once per clip, off the main thread, only for a
