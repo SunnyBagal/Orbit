@@ -523,8 +523,10 @@ public final class ClipStore: @unchecked Sendable {
     guard let outcome else { return nil }
     if let completing, case .merged(let clip) = outcome, clip != completing { lock.withLock { lastJoin = (completing, clip) } }
     removeUnreferenced(replaced)
-    if let image, let hash = prepared.first(where: { $0.type == image.type })?.blob?.hash {
-      enqueueThumbnail(hash)
+    if let image, let blob = prepared.first(where: { $0.type == image.type })?.blob {
+      // A new file: the thumbnail may have failed on a damaged one.
+      if blob.temporary != nil { lock.withLock { _ = failedThumbnails.remove(blob.hash) } }
+      enqueueThumbnail(blob.hash)
     }
     checkpointAfterRemoval(required: discardedRepresentation)
     // The clip is hidden, so nothing was saved for the person to see.

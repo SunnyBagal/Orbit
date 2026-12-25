@@ -59,19 +59,23 @@ struct BlobStore: Sendable {
 
   func stage(_ data: Data) throws -> Staged {
     let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    let temporary = exists(payloadURL(hash)) ? nil : try writeTemporary(data, in: payloads)
+    // Read, not only looked for: a damaged file is replaced by this copy.
+    let isWhole = (try? read(hash)) == data
+    let temporary = isWhole ? nil : try writeTemporary(data, in: payloads)
     return Staged(hash: hash, temporary: temporary)
   }
 
   /// Publish under SQLite's writer lock, before committing any database references.
   func publish(_ staged: Staged, data: Data) throws {
     let url = payloadURL(staged.hash)
-    guard !exists(url) else { return }
+    var old = stat()
+    let isThere = lstat(url.path, &old) == 0
+    guard staged.temporary != nil || !isThere else { return }
     // The last reference may have been deleted between staging and acquiring the writer lock.
     let temporary = try staged.temporary ?? writeTemporary(data, in: payloads)
     defer { try? FileManager.default.removeItem(at: temporary) }
     try renameFile(temporary, to: url)
-    total.add(data.count)
+    total.add(data.count - (isThere ? Int(old.st_size) : 0))
   }
 
   func discard(_ staged: Staged) {
