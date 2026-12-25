@@ -1247,11 +1247,11 @@ final class OrbitSettingsViewController: NSViewController {
     case .exports:
       addCard(
         title: "Quick Save Destinations",
-        subtitle: "One-click exports write texts to a private 0700 Orbit subfolder and images directly to your chosen folder",
+        subtitle: "Texts go to an Orbit folder that Spotlight and Time Machine skip. Images go straight to the folder you choose.",
         rows: [
           makeExportRow(
             title: "Secure text (.txt) folder",
-            detail: "Orbit saves 0600 files inside Orbit Secure Texts/ (no Spotlight, no Time Machine)",
+            detail: "Only your account can open them",
             url: settings.resolvedSecureTextExportDirectory,
             hasCustomOverride: settings.values.secureTextExportDirectory != nil,
             width: innerW,
