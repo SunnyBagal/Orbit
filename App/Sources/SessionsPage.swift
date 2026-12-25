@@ -782,7 +782,7 @@ private final class SessionDetail: NSView {
     (self.session, self.agent, self.palette) = (session, agent, palette)
     needsDisplay = true
   }
-  func clear() { session = nil; subviews.forEach { $0.removeFromSuperview() }; needsDisplay = true }
+  func clear() { session = nil; setAccessibilityLabel(nil); subviews.forEach { $0.removeFromSuperview() }; needsDisplay = true }
   func update(_ session: WatchSession) { self.session = session; describe(); needsDisplay = true }
   private var words: AgentWords? { session.flatMap { $0.discovered == nil ? nil : AgentWords($0.id, hub: .shared) } }
   private func describe() {
