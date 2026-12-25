@@ -137,7 +137,19 @@ enum ExpiryAsksAppProbe {
     check(asked?.preventsApplicationTerminationWhenModal == false, "the sheet doesn’t hold up Quit")
     rig.window.close(); await pause(0.6)
     check(rig.settings.values.expireAfterDays == nil && asked?.isVisible == false, "closing Settings leaves it off")
+    check(AppSettings(defaults: rig.defaults).values.expireAfterDays == nil && rig.store.settings.ageLimit == nil, "…also after a restart")
+
+    // The store changes while the sheet is open: 9 clips would go, and then one of them is pinned.
     rig.page.prepareWindow(settings: rig.settings)
+    rig.window.setFrameOrigin(NSPoint(x: -5_000, y: -5_000)); rig.window.layoutIfNeeded()
+    await rig.press()
+    check(rig.words.hasPrefix("9 clips"), "control: 9 clips would go", rig.words)
+    let pinned = try rig.store.page(.text, limit: 200).items[35].id
+    try rig.store.pin(pinned)
+    rig.button("Turn On")?.onPress?(); await pause(3); await rig.capture.drain()
+    let kept = try rig.store.page(.text, limit: 200).items
+    check(rig.settings.values.expireAfterDays == 30 && kept.count == 32 && kept.filter(\.isPinned).count == 2 && kept.contains { $0.id == pinned },
+          "a clip pinned while the sheet is open stays", "\(kept.count) left")
     rig.end()
 
     // The narrowest Settings window, both directions.
