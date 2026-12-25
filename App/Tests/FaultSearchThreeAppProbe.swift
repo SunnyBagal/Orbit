@@ -248,6 +248,12 @@ enum FaultSearchThreeAppProbe {
     }
   }
 
+  @MainActor final class AtQuit: NSObject {
+    private let work: () -> Void
+    init(_ work: @escaping () -> Void) { self.work = work }
+    @objc func run() { work() }
+  }
+
   /// The real app's delegate and the real `terminate`, so this is the last case: it ends the process.
   static func quitWhileTyping() async throws {
     let suite = "orbit-fault3-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!, board = NSPasteboard.withUniqueName()
@@ -276,21 +282,21 @@ enum FaultSearchThreeAppProbe {
     guard let again = owner.window else { throw Failure(what: "window") }
     try typed("250", in: "Unpinned items to keep", of: again)
     // Registered after the delegate, so it runs after the delegate's own applicationWillTerminate.
-    NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { _ in
-      MainActor.assumeIsolated {
-        let kept = AppSettings(defaults: defaults).values
-        check(budget != 777 && kept.diskBudgetMB == 777, "control: a number typed and the field left, then Quit: kept", "\(kept.diskBudgetMB)")
-        check(kept.historyLimit == 250, "a number typed, then Quit: kept", "\(kept.historyLimit)")
-        defaults.removePersistentDomain(forName: suite); board.releaseGlobally()
-        withExtendedLifetime((owner, app)) {}
-        print("\(good) of \(good + bad) ok")
-        fflush(stdout)
-        if bad > 0 { exit(1) }
-        orbitProbeFinished()
-      }
+    let last = AtQuit {
+      let kept = AppSettings(defaults: defaults).values
+      check(budget != 777 && kept.diskBudgetMB == 777, "control: a number typed and the field left, then Quit: kept", "\(kept.diskBudgetMB)")
+      check(kept.historyLimit == 250, "a number typed, then Quit: kept", "\(kept.historyLimit)")
+      defaults.removePersistentDomain(forName: suite); board.releaseGlobally()
+      withExtendedLifetime((owner, app)) {}
+      print("\(good) of \(good + bad) ok")
+      fflush(stdout)
+      if bad > 0 { exit(1) }
+      orbitProbeFinished()
     }
+    NotificationCenter.default.addObserver(last, selector: #selector(AtQuit.run), name: NSApplication.willTerminateNotification, object: nil)
     NSApp.terminate(nil)
     await pause(4_000)
+    withExtendedLifetime(last) {}
     throw Failure(what: "still running after Quit")
   }
 
