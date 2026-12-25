@@ -5890,7 +5890,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let showingSettings = model.activeSection == .settings
     libraryContainer.isHidden = !history
     if showingSettings {
-      if settingsVC == nil {
+      let isNew = settingsVC == nil // building its view fills it
+      if isNew {
         let vc = OrbitSettingsViewController(settings: model.settings) { [weak self] url in
           self?.model.revealInFinder(url)
         }
@@ -5900,7 +5901,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         settingsVC = vc
       }
       settingsVC?.view.isHidden = false
-      settingsVC?.refresh()
+      if !isNew { settingsVC?.reopen() }
     } else {
       settingsVC?.view.isHidden = true
     }

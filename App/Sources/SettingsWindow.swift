@@ -892,6 +892,38 @@ final class OrbitSettingsViewController: NSViewController {
     }
   }
 
+  /// What the page was built from, as far as it can change while another section is open.
+  private struct Shown: Equatable {
+    let tab: Tab, values: AppSettings.Values, rules: [String: RegexRuleStatus], notices: [String?], switches: [Bool]
+  }
+  private var shown: Shown?
+  private func current() -> Shown {
+    let hub = OrbitWorkspace.shared
+    return Shown(tab: selectedTab, values: settings.values, rules: settings.regexStatuses,
+                 notices: [settings.loginNotice, settings.shortcutNotice, settings.storageNotice, t3Code.note.map { "\($0)" }],
+                 switches: [settings.hoverOnNotchedDisplay, settings.hoverOnUnnotchedDisplay, t3Code.isOn, hub.showsRunningAgents,
+                            hub.showsAgentProjects, hub.agentPrivacy])
+  }
+  private var visit = 0
+
+  /// The section opens again. The page is still built, so it shows at once. macOS and the store are
+  /// asked after the first frame, and the cards are built again only if something changed.
+  func reopen() {
+    guard shown != nil, selectedTab != .appearance else { return refresh() }
+    visit += 1
+    let now = visit
+    if shown != current() { rebuildTabContent() }
+    refreshCaptureStatus()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+      guard let self, visit == now, !view.isHidden else { return }
+      settings.refreshRuleStatuses()
+      settings.refreshLoginPreference()
+      if shown != current() { rebuildTabContent() }
+      refreshDirectPasteStatus()
+      if selectedTab == .general { t3Code.refresh() }
+    }
+  }
+
   func refresh() {
     settings.refreshRuleStatuses()
     settings.refreshLoginPreference()
@@ -1013,6 +1045,7 @@ final class OrbitSettingsViewController: NSViewController {
     // lets go of focus. Giving focus to its replacement would start recording again.
     let focusedLabel = keepingFocus ? focusedControlLabel().flatMap { [Self.recorderLabel, Self.collectLabel].contains($0) ? nil : $0 } : nil
     documentView.subviews.forEach { $0.removeFromSuperview() }
+    defer { shown = current() }
     let contentWidth = min(max(320, scrollView.bounds.width - 14), 760)
     lastRenderedContentWidth = contentWidth
     var y: CGFloat = 0
