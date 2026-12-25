@@ -150,11 +150,15 @@ enum FaultRepairsAppProbe {
     await pause(200)
     let name = (later ? "another Library is open" : "the Library is open") + (flush ? ", the store works again" : ", a panel's delete works, Undo doesn't")
     check(model.canUndoDelete && model.statusBanner?.isError == true && !model.containsItem(wanted), "control: \(name): the note is there")
-    // As OrbitApp.delete does.
+    // As OrbitApp.delete and didDeleteItem do. If the last try worked, the open Library is reading its page by
+    // now, with or without the other clip: that read ends first, and then the app takes the row away. The app's
+    // own refresh after that is left out, so only the Undo can have brought the wanted clip back.
     func panelDelete() async -> Bool {
       deletes.flushStaged()
+      if flush { for _ in 0..<200 where model.isLoadingPage { await pause(10) } }
       let token = deletes.begin()
       let worked = (try? store.delete(other)) != nil
+      if flush, worked { model.removeDeletedItem(other) }
       _ = deletes.end(token, failure: nil)
       await pause(300)
       return worked
