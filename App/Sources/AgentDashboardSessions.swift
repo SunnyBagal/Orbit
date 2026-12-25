@@ -224,7 +224,7 @@ final class AgentDashboardSessions: NSScrollView {
     let before = Set(live), ongoing = Set(running)
     live = live.filter { ongoing.contains($0) } + running.filter { !before.contains($0) }
     let all = Dictionary(uniqueKeysWithValues: sessions.filter { $0.finished == nil }.map { s in
-      (s.id, AgentSessionGroup(hub.detected[s.id].flatMap { _ in AgentWords(s.id, hub: hub) }, asks: s.state == .attention))
+      (s.id, hub.group(s))
     })
     // Stable: a row moves only when its own group changes.
     live = live.enumerated().sorted { a, b in

@@ -226,19 +226,14 @@ final class SessionsPage: NSView {
         && (q.isEmpty || [session.app, session.agent ?? "", session.shown, session.method, session.folder ?? ""].contains { $0.localizedCaseInsensitiveContains(q) })
     }
     // Requests first, then what is running, then the newest.
-    func rank(_ s: WatchSession) -> Int { agents ? group(s).rawValue : s.state == .attention ? 0 : s.finished == nil ? 1 : 2 }
-    return all.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
-  }
-  /// The group of an agent, the same as in the notch.
-  private func group(_ s: WatchSession) -> AgentSessionGroup {
-    s.finished != nil ? .over : .init(s.discovered == nil ? nil : AgentWords(s.id, hub: hub), asks: s.state == .attention)
+    // Each group is worked out once: with many agents it isn't cheap, and this runs every second.
+    return all.enumerated().map { i, s in (rank: agents ? hub.group(s).rawValue : s.state == .attention ? 0 : s.finished == nil ? 1 : 2, place: i, session: s) }
+      .sorted { ($0.rank, $0.place) < ($1.rank, $1.place) }.map(\.session)
   }
   /// The headings of the groups, each with the row it stands over.
   private var heads: [(label: NSTextField, row: Int)] = []
-  private var current: WatchSession? {
-    let list = sessions
-    return list.first { $0.id == selected } ?? list.first
-  }
+  private var current: WatchSession? { chosen(in: sessions) }
+  private func chosen(in list: [WatchSession]) -> WatchSession? { list.first { $0.id == selected } ?? list.first }
 
   /// Progress and clock changes update labels in place, so a press is never lost under the pointer.
   func refresh() {
@@ -282,7 +277,7 @@ final class SessionsPage: NSView {
       row.setTime(hub.time(session, at: now))
       row.setWords(says(session))
     }
-    if let current {
+    if let current = chosen(in: all) {
       detail.update(current)
       Study.set(paneNote, current.trouble ?? hub.sourceTrouble(current.id) ?? current.method, 12, 400, palette.muted)
     }
@@ -343,7 +338,7 @@ final class SessionsPage: NSView {
         rows.append(row)
       }
     } else {
-      let id = current?.id, groups = agents ? all.map(group) : []
+      let id = current?.id, groups = agents ? all.map(hub.group) : []
       for (i, session) in all.enumerated() {
         if agents, i == 0 || groups[i] != groups[i - 1] {
           let label = Study.label(groups[i].name + "  \(groups.count { $0 == groups[i] })", 12, 600, groups[i] == .needsYou ? session.tint(light: palette.isLight) : palette.muted)
@@ -400,7 +395,8 @@ final class SessionsPage: NSView {
     startClock()
   }
   private func startClock() {
-    if !isHidden, sessions.contains(where: { $0.resumed != nil }) { clock.start(in: window) } else { clock.stop() }
+    // The limits on the board run out by themselves, also with no agent left.
+    if !isHidden, showsBoard || sessions.contains(where: { $0.resumed != nil }) { clock.start(in: window) } else { clock.stop() }
   }
   override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); startClock() }
   var onSearch: ((String) -> Void)?

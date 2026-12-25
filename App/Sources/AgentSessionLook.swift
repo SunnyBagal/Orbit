@@ -29,6 +29,13 @@ enum AgentSessionGroup: Int, Comparable {
   }
 }
 
+extension OrbitWorkspace {
+  /// The group an agent stands in, the same on every page.
+  func group(_ s: WatchSession) -> AgentSessionGroup {
+    s.finished != nil ? .over : .init(detected[s.id].flatMap { _ in AgentWords(s.id, hub: self) }, asks: s.state == .attention)
+  }
+}
+
 /// The sessions list. Above, the agents themselves, piled up by what they do; below, their names with the same logos.
 /// The colours are those of Overview: violet works, pink is your turn, orange needs you.
 @MainActor
