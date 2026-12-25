@@ -145,6 +145,7 @@ private final class FloatingCard: NSView {
       openInLibrary()
     }
     func build(_ items: [ItemSummary]) {
+      let scrolled = face.subviews.lazy.compactMap { $0 as? NSScrollView }.first?.contentView.bounds.minX ?? 0
       face.subviews.forEach { $0.removeFromSuperview() }
       func circle(_ glyph: StudyIcon, _ name: String, _ x: CGFloat, _ run: @escaping () -> Void) {
         let b = StudyButton("", glyph: glyph, look: .notchCircle, palette: .night, run: run)
@@ -194,6 +195,7 @@ private final class FloatingCard: NSView {
         }
         row.frame = NSRect(x: 0, y: 0, width: max(222, CGFloat(prints.count) * 100 + 4), height: 110)
         strip.documentView = row
+        strip.contentView.scroll(to: NSPoint(x: min(scrolled, row.frame.width - strip.frame.width), y: 0))
         face.addSubview(strip)
       } else {
         let pile = NotchPile(prints, thumbs: thumbs), hit = NotchHit("Open shelf " + shelf.name) { open() }
