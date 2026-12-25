@@ -5280,9 +5280,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     shelfMenu.setChoices(shelves.map(\.label), selected: shelves.firstIndex { $0.id == target } ?? 0)
     let folder = model.saveFolder
     Study.set(folderPathLabel, (folder.path as NSString).abbreviatingWithTildeInPath, 12, 550, study.dim, kern: 0)
-    folderPathLabel.font = .monospacedSystemFont(ofSize: 12, weight: .medium)
+    folderPathLabel.font = .code(12, .medium)
     folderPathLabel.attributedStringValue = NSAttributedString(string: folderPathLabel.stringValue, attributes: [
-      .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .medium), .foregroundColor: study.dim, .paragraphStyle: {
+      .font: NSFont.code(12, .medium), .foregroundColor: study.dim, .paragraphStyle: {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingMiddle
         return style
@@ -6212,7 +6212,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       let t = LibraryTokens.type
       // Clipboard shows a page. A shelf's card centres short text on the stage, as the study does.
       let centred = model.tool == .shelves && category != .code && category != .files
-      let font: NSFont = category == .code ? .monospacedSystemFont(ofSize: t.code + 0.5, weight: .regular)
+      let font: NSFont = category == .code ? .code(t.code + 0.5, .regular)
         : centred ? .study(17, 520) : .study(category == .files ? 13 : 15)
       let dark = category == .code
       let paragraph = NSMutableParagraphStyle()

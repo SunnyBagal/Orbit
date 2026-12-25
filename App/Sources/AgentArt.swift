@@ -84,7 +84,7 @@ enum AgentArt {
   private struct Signs {
     private let font: CTFont, glyphs: [Character: CGGlyph], drop: CGFloat, half: CGFloat
     init(_ size: CGFloat, _ signs: String) {
-      font = NSFont.monospacedSystemFont(ofSize: size, weight: .bold)
+      font = NSFont.code(size, .bold)
       var all: [Character: CGGlyph] = [:]
       for sign in signs {
         var code = Array(String(sign).utf16), glyph = [CGGlyph](repeating: 0, count: code.count)

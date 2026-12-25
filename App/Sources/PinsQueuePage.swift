@@ -619,7 +619,7 @@ private final class NextPreview: NSView {
       style.alignment = .center
       style.lineHeightMultiple = 1.2
       let text = NSAttributedString(string: clip.title, attributes: [
-        .font: clip.category == .code ? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular) : NSFont.study(15, 520), .kern: -0.35,
+        .font: clip.category == .code ? NSFont.code(13, .regular) : NSFont.study(15, 520), .kern: -0.35,
         .foregroundColor: clip.category == .links ? palette.accent : palette.ink, .paragraphStyle: style])
       let room = NSSize(width: bounds.width - 36, height: 74)
       let h = min(room.height, ceil(text.boundingRect(with: room, options: .usesLineFragmentOrigin).height))

@@ -126,7 +126,7 @@ final class AgentConnect {
     view.isEditable = false
     view.isSelectable = false
     view.drawsBackground = false
-    view.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+    view.font = .code(11, .regular)
     view.textColor = LibraryPalette.primaryText
     view.textContainerInset = NSSize(width: 8, height: 8)
     view.string = change.isEmpty ? "Nothing to change." : change.visible

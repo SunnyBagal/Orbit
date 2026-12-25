@@ -154,7 +154,7 @@ final class AgentRequestBanner {
     }
     required init?(coder: NSCoder) { nil }
 
-    static let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+    static let font = NSFont.code(11, .regular)
 
     func show(_ item: AgentRequestDesk.Item, hub: OrbitWorkspace, view run: @escaping () -> Void, open: @escaping (UUID) -> Void,
               connect: @escaping (String) -> Void = { _ in }) {

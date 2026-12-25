@@ -594,7 +594,7 @@ final class OrbitSettingsViewController: NSViewController {
       isBordered = false
       drawsBackground = false
       focusRingType = .none
-      font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+      font = .code(12.5, .regular)
       textColor = LibraryPalette.primaryText
       delegate = self
     }
@@ -1701,7 +1701,7 @@ final class OrbitSettingsViewController: NSViewController {
     titleLabel.frame = NSRect(x: 0, y: 0, width: textW, height: 18)
 
     let pathLabel = NSTextField(labelWithString: (url.path as NSString).abbreviatingWithTildeInPath)
-    pathLabel.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+    pathLabel.font = .code(12, .regular)
     pathLabel.textColor = LibraryPalette.accent
     pathLabel.lineBreakMode = .byTruncatingMiddle
     pathLabel.frame = NSRect(x: 0, y: 20, width: textW, height: 17)
@@ -1783,7 +1783,7 @@ final class OrbitSettingsViewController: NSViewController {
         }
 
         let entryLabel = NSTextField(labelWithString: entry)
-        entryLabel.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        entryLabel.font = .code(12, .regular)
         entryLabel.textColor = LibraryPalette.primaryText
         entryLabel.lineBreakMode = .byTruncatingMiddle
         entryLabel.frame = NSRect(x: 10, y: 7, width: max(80, rightX - 14), height: 16)
