@@ -291,10 +291,10 @@ enum BugSweepRegressionAppProbe {
     currentStatus = .requiresApproval
     postActive()
     try require(settings.values.launchAtLogin)
-    try require(settings.loginNotice == "Allow Orbit in System Settings under General → Login Items.")
+    try require(settings.loginNotice == "Allow Soltro in System Settings under General → Login Items.")
     try require(loginSwitch()?.state == .on)
     let noticeShown = findViews(NSTextField.self, in: controller.view)
-      .contains { $0.stringValue == "Allow Orbit in System Settings under General → Login Items." }
+      .contains { $0.stringValue == "Allow Soltro in System Settings under General → Login Items." }
     try require(noticeShown)
 
     // Repeated activation with the same status does not rebuild again.
@@ -309,7 +309,7 @@ enum BugSweepRegressionAppProbe {
     try require(!settings.values.launchAtLogin && settings.loginNotice == nil)
     try require(loginSwitch()?.state == .off)
     let noticeCleared = !findViews(NSTextField.self, in: controller.view)
-      .contains { $0.stringValue == "Allow Orbit in System Settings under General → Login Items." }
+      .contains { $0.stringValue == "Allow Soltro in System Settings under General → Login Items." }
     try require(noticeCleared)
   }
 

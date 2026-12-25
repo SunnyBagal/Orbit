@@ -14,8 +14,8 @@ struct AgentHint: Equatable {
   /// The button that shows it where it runs.
   let open: String?
   var explanation: String {
-    connects ? "Orbit can’t see what it asks yet. Turn on Allow to read and answer such requests here."
-      : "Answer it where the agent runs. Orbit can’t answer this kind for you."
+    connects ? "Soltro can’t see what it asks yet. Turn on Allow to read and answer such requests here."
+      : "Answer it where the agent runs. Soltro can’t answer this kind for you."
   }
 }
 

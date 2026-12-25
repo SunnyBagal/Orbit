@@ -329,7 +329,7 @@ enum DropToNotchAppProbe {
     }
     try require(imageProvider.readCount == 1, "Expected lazy image provider to be read once on drop, got \(imageProvider.readCount)")
     try require(controller.highlightPanel == nil, "Notch highlight should tear down once drop completes")
-    try require(imageCard.titleText == "Saved to Orbit" && imageCard.subtitleText == "Clipboard unchanged",
+    try require(imageCard.titleText == "Saved to Soltro" && imageCard.subtitleText == "Clipboard unchanged",
                 "Unexpected saved card text: '\(imageCard.titleText)' / '\(imageCard.subtitleText)'")
     try require(savedEvents.count == 1 && savedEvents[0].1 == .image, "onSaved callback missing image event")
     try require(try store.summary(savedEvents[0].0).panel == .images, "Image drop did not route to Images panel")

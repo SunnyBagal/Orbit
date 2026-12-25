@@ -385,9 +385,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     let item = environment.makeStatusItem()
     statusItem = item
     if let item {
-      let image = BrandIcons.menuBar(accessibilityDescription: "Orbit")
+      let image = BrandIcons.menuBar(accessibilityDescription: "Soltro")
       if image == nil { log.error("status item: brand glyph missing, using the fallback symbol") }
-      item.button?.image = image ?? NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: "Orbit")
+      item.button?.image = image ?? NSImage(systemSymbolName: "circle.dotted", accessibilityDescription: "Soltro")
       let size = item.button?.image?.size ?? .zero
       log.notice("""
         status item: created, autosave \(item.autosaveName ?? "", privacy: .public), \
@@ -445,9 +445,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     historyMenuItems = workspaceItems + [hoverItem, backgroundItem, clearSeparator] + clearMenuItems
     menu.addItem(.separator())
     menu.delegate = self
-    let aboutItem = menu.addItem(withTitle: "About Orbit", action: #selector(showAbout), keyEquivalent: "")
+    let aboutItem = menu.addItem(withTitle: "About Soltro", action: #selector(showAbout), keyEquivalent: "")
     aboutItem.target = self
-    menu.addItem(withTitle: "Quit Orbit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    menu.addItem(withTitle: "Quit Soltro", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     item?.menu = menu
 
     settings.onKeepInDockChange = { [weak self] in self?.updateDockPresence() }
@@ -696,13 +696,13 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       background: panelBackgrounds.style,
       edge: .left
     )
-    left.setAccessibilityLabel("Orbit Image History")
+    left.setAccessibilityLabel("Soltro Image History")
     let right = OrbitPanel.make(
       frame: geometry.rightPanelRect,
       background: panelBackgrounds.style,
       edge: .right
     )
-    right.setAccessibilityLabel("Orbit Text History")
+    right.setAccessibilityLabel("Soltro Text History")
     left.acceptsMouseMovedEvents = true
     right.acceptsMouseMovedEvents = true
     leftPanel = left
@@ -1151,7 +1151,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       present(accessibilityHint, geometry)
     }
     mode.tell = { notice in show { $0.show(notice, in: $1) } }
-    mode.explainAccess = { show { $0.show(message: "Orbit needs Accessibility access for this", in: $1) } }
+    mode.explainAccess = { show { $0.show(message: "Soltro needs Accessibility access for this", in: $1) } }
     mode.captureNow = { [weak self] in self?.capture?.captureNow() }
     mode.isCapturing = { [weak self] in self?.capture?.isSaving == true }
     mode.isDelivering = { [weak self] in self?.delivering == true }
@@ -2265,7 +2265,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     let alert = NSAlert()
     alert.alertStyle = .warning
     alert.messageText = command.failureTitle
-    alert.informativeText = "Orbit could not finish clearing clipboard storage (\(errorType))."
+    alert.informativeText = "Soltro could not finish clearing clipboard storage (\(errorType))."
     alert.addButton(withTitle: "OK")
     _ = environment.runClearAlert(alert)
   }
@@ -2284,7 +2284,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     let alert = NSAlert()
     alert.alertStyle = .warning
     alert.messageText = "History Cleanup Did Not Finish"
-    alert.informativeText = "Orbit could not finish clearing history while quitting: \(failure.reason). Some history or clipboard storage may remain."
+    alert.informativeText = "Soltro could not finish clearing history while quitting: \(failure.reason). Some history or clipboard storage may remain."
     alert.addButton(withTitle: "OK")
     _ = environment.runClearAlert(alert)
     settings.clearQuitDeletionFailure()

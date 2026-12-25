@@ -262,5 +262,5 @@ test('the visible name is written in one place', () => {
   const shipped = fs.readdirSync(folder).sort();
   assert.deepEqual(shipped, ['manifest.json', 'worker.js']);
   const text = shipped.map((file) => fs.readFileSync(path.join(folder, file), 'utf8')).join('');
-  assert.equal(text.match(/Orbit/g).length, 1);
+  assert.equal(text.match(/Soltro/g).length, 1);
 });

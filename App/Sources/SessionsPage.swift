@@ -810,7 +810,7 @@ private final class SessionDetail: NSView {
       text(line, .code(13, .semibold), .study(0xF8FAFE), x: pad + 15, mid: 181, width: w - pad * 2 - 30, kern: 0)
       var y: CGFloat = 205
       if asking {
-        text("Orbit can’t answer for you. Decide in \(s.app).", .study(13), palette.dim, x: pad, mid: 228)
+        text("Soltro can’t answer for you. Decide in \(s.app).", .study(13), palette.dim, x: pad, mid: 228)
         y += 40
       }
       if s.percent != nil { meter(y + 18); y += 30 }

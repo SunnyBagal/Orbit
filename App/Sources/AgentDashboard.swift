@@ -72,7 +72,7 @@ final class AgentDashboard: NSView, NotchPage {
     tools.append(eye)
     addSubview(eye)
     tool("arrow.clockwise", "Refresh agents") { [weak self] in self?.hub.refreshAgents(); self?.tick() }
-    tool("gearshape.fill", "Orbit Settings") { [weak self] in self?.settings?() }
+    tool("gearshape.fill", "Soltro Settings") { [weak self] in self?.settings?() }
     tool("sidebar.left", "Manage agents in Library") { [weak self] in self?.library?() }
     content.wantsLayer = true
     addSubview(content)

@@ -20,7 +20,7 @@ enum PanelBackgroundPreview {
   nonisolated static func seed(_ store: ClipStore) throws {
     let notes = ["Design notes — synthetic preview", "A quiet workspace for ideas", "Review the panel backgrounds",
                  "Collected references for Friday", "The seam shares one continuous field", "Keep the important things close",
-                 "Four moods, one Orbit", "A small detail worth saving", "Readability comes first", "An idea for tomorrow",
+                 "Four moods, one Soltro", "A small detail worth saving", "Readability comes first", "An idea for tomorrow",
                  "Keep the light under the notch", "All content in this preview is synthetic"]
     for (index, text) in notes.enumerated() {
       let result = try store.ingest(PreviewSnapshot(count: index, type: PasteboardTypes.plainText, data: Data(text.utf8)),

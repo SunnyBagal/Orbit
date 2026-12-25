@@ -716,7 +716,7 @@ enum CodexLiveAppProbe {
     // Why it only opens is said, also behind what is said about the place.
     for (i, (cwd, before)) in [(folder, ""), (folder + "/api", "Runs in “api”. ")].enumerated() {
       let desk = waiting("u\(i)") { $0.version.value = "0.181.0" }, card = asked(desk, "0", params("ls", cwd: cwd))
-      check(card?.place == before + "Orbit hasn’t been tried with Codex “0.181.0” yet, so you can only open this." && card?.answers.isEmpty == true, "an untested version is named: \(card?.place ?? "")")
+      check(card?.place == before + "Soltro hasn’t been tried with Codex “0.181.0” yet, so you can only open this." && card?.answers.isEmpty == true, "an untested version is named: \(card?.place ?? "")")
       desk.close()
     }
     // Rules that can't be shown whole, or more than one.
@@ -835,13 +835,13 @@ enum CodexLiveAppProbe {
     see(project + "/turn", [], "Runs in “src”.", true, "a link inside")
     see(project + "/away", [], "Runs in “\(shown)”, outside the project.", false, "a link out")
     see(project + "/twice", [], "Runs in “\(shown)”, outside the project.", false, "a link to a link")
-    see(project + "/src/../../out", [], "Orbit can’t tell where this really runs.", false, "a way back up")
+    see(project + "/src/../../out", [], "Soltro can’t tell where this really runs.", false, "a way back up")
     see(nil, [change(project + "/src/a")], nil, true, "a file")
     see(nil, [change(project + "/src/a"), change(project + "/twice/n", "add")], "Really changes “\(shown)/n”, outside the project.", false, "one of two files through links")
     see(nil, [change(project + "/file")], "Really changes “\(shown)/b”, outside the project.", false, "a file that is a link")
     see(nil, [change(project + "/src/a", to: project + "/away/a")], "Really changes “\(shown)/a”, outside the project.", false, "a move out")
     see(nil, [change("/etc/c", "add")], "Really changes “/private/etc/c”, outside the project.", false, "a file elsewhere")
-    see(nil, [change(project + "/a\nDelete b")], "Orbit can’t tell which file this really changes.", false, "a name of two lines")
+    see(nil, [change(project + "/a\nDelete b")], "Soltro can’t tell which file this really changes.", false, "a name of two lines")
     // To Swift a slash and a sign that joins it are one character. To the system the slash is still there.
     for mark in ["\u{1F3FB}", "\u{301}", "\u{200D}", "\u{FE0F}", "\u{20E3}", "\u{E0061}"] {
       let code = "⟨U+" + String(mark.unicodeScalars.first!.value, radix: 16, uppercase: true) + "⟩"

@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Orbit Chats",
+  "name": "Soltro Chats",
   "description": "Tells the clipboard app on this Mac which AI chat sites are open. Never what is in them.",
   "version": "0.1.0",
   "minimum_chrome_version": "110",

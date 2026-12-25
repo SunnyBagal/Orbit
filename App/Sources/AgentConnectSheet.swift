@@ -146,7 +146,7 @@ final class AgentConnectSheet: NSView {
     } else if let connect, let asked = connect.asking {
       let name = AgentConnect.name(asked.folder), verb = asked.connects ? "Connect" : "Disconnect"
       title.stringValue = verb + " Claude Code"
-      text("Orbit would change \(name)/settings.json exactly like this:", .white)
+      text("Soltro would change \(name)/settings.json exactly like this:", .white)
       let box = AgentConnect.box(asked.text, width: width)
       (box as? NSScrollView)?.backgroundColor = UsageInk.well
       ((box as? NSScrollView)?.documentView as? NSTextView)?.textColor = .study(0xEDEDEF)
@@ -158,7 +158,7 @@ final class AgentConnectSheet: NSView {
       foot = [button("Cancel", "Cancel, change nothing") { connect.cancel() },
               button(verb, "\(verb) Claude Code, \(name)", strong: true) { connect.confirm() }]
     } else {
-      title.stringValue = "Allow and Deny from Orbit"
+      title.stringValue = "Allow and Deny from Soltro"
       if let trouble = connect?.trouble { text(trouble, NotchInk.orange) }
       text("Connect an agent to see its commands and to answer its permission requests from the notch. You see what changes before anything does.")
       if let connect, let claude = Self.home.claude {
@@ -170,7 +170,7 @@ final class AgentConnectSheet: NSView {
                 connect.ask(folder, connects: !on)
               })
         }
-        if folders.count > 1 { text("Each folder has its own settings. Orbit looked at their names only and can’t tell which one an agent uses.") }
+        if folders.count > 1 { text("Each folder has its own settings. Soltro looked at their names only and can’t tell which one an agent uses.") }
         row("Claude Code in another folder", "When you set CLAUDE_CONFIG_DIR yourself", button("Choose…", "Choose another Claude Code folder") {
           if let folder = connect.pickFolder() { connect.ask(folder, connects: true) }
         })

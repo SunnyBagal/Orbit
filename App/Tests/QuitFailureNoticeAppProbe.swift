@@ -146,7 +146,7 @@ enum QuitFailureNoticeAppProbe {
       } else {
         if defaults.string(forKey: key) != StorageFailure.noPermission.rawValue { trace.errors.append("notice-not-retained-through-alert") }
         if alert.messageText != "History Cleanup Did Not Finish" { trace.errors.append("notice-title") }
-        if alert.informativeText != "Orbit could not finish clearing history while quitting: \(StorageFailure.noPermission.reason). Some history or clipboard storage may remain." { trace.errors.append("notice-body") }
+        if alert.informativeText != "Soltro could not finish clearing history while quitting: \(StorageFailure.noPermission.reason). Some history or clipboard storage may remain." { trace.errors.append("notice-body") }
         if !alert.informativeText.contains(StorageFailure.noPermission.reason) { trace.errors.append("notice-category") }
         if alert.informativeText.contains(folder.path) || alert.informativeText.contains("generated-") { trace.errors.append("notice-payload") }
         trace.events.append("notice-shown")

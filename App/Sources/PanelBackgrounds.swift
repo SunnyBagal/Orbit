@@ -24,7 +24,7 @@ final class PanelBackgroundController: NSObject {
     }
     menu.addItem(.separator())
     for theme in StudyBackground.allCases {
-      let item = menu.addItem(withTitle: theme.rawValue, action: #selector(selectStyle(_:)), keyEquivalent: "")
+      let item = menu.addItem(withTitle: theme.title, action: #selector(selectStyle(_:)), keyEquivalent: "")
       item.target = self
       item.representedObject = theme.rawValue
     }
@@ -148,6 +148,9 @@ func applyPanelLabelScrim(_ label: NSTextField) {
 enum StudyBackground: String, CaseIterable {
   case dusk = "Classic Dusk", slate = "Quiet Slate", crimson = "Blue / Crimson"
   case graphite = "Orbit Graphite", aurora = "Notch Aurora"
+
+  /// The raw value is the saved setting, so it keeps the old name.
+  var title: String { self == .graphite ? "Soltro Graphite" : rawValue }
 
   func backdrop(in bounds: CGRect, right: Bool) -> CALayer {
     let root = CALayer()

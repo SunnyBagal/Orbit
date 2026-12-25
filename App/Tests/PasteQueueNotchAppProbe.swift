@@ -275,7 +275,7 @@ struct PasteQueueNotchAppProbe {
     menu.performActionForItem(at: menu.index(of: shown()[0]))
     try require(stops == 1, "The menu's Stop did nothing")
     indicator.queueLeft = 0
-    try require(shown().isEmpty && indicator.toolTip == "Orbit", "The menu kept the queue's line")
+    try require(shown().isEmpty && indicator.toolTip == "Soltro", "The menu kept the queue's line")
   }
 
   // MARK: The Library

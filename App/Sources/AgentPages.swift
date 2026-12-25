@@ -195,7 +195,7 @@ final class AgentPages: NSView {
 
   private func usage(_ chart: AgentUsageChart, _ frame: NSRect, now: Date, legend: Bool) {
     guard let first = chart.first else {
-      say(frame, "No tokens yet", "Orbit counts from today, \(now.formatted(.dateTime.day().month(.wide))), while an agent is connected.")
+      say(frame, "No tokens yet", "Soltro counts from today, \(now.formatted(.dateTime.day().month(.wide))), while an agent is connected.")
       return
     }
     let sum = AgentUsageChart.amount(chart.total()), style = hub.agentChart

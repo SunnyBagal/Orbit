@@ -93,7 +93,7 @@ enum PanelTabOrderAppProbe {
     guard let screen = NSScreen.main else { throw Failure(description: "no screen") }
     let geometry = NotchGeometry(screen: screen, panelSize: NSSize(width: 440, height: 473))
     app.configureHistoryPanels(store: store, geometry: geometry)
-    guard let panel = NSApp.windows.first(where: { $0.accessibilityLabel() == "Orbit Text History" }),
+    guard let panel = NSApp.windows.first(where: { $0.accessibilityLabel() == "Soltro Text History" }),
           let bar = find(SearchBar.self, in: panel.contentView) else { throw Failure(description: "no text panel") }
     var table: NSTableView { find(NSTableView.self, in: panel.contentView)! }
 

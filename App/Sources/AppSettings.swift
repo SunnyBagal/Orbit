@@ -356,7 +356,7 @@ final class AppSettings {
       refreshLoginPreference()
       if enabled, loginStatus() == .notFound { loginNotice = "macOS couldn’t find Orbit’s login item." }
     } catch {
-      loginNotice = enabled ? "Orbit couldn’t enable launching at login." : "Orbit couldn’t turn off launching at login."
+      loginNotice = enabled ? "Soltro couldn’t enable launching at login." : "Soltro couldn’t turn off launching at login."
     }
   }
 
@@ -368,7 +368,7 @@ final class AppSettings {
       loginNotice = nil
     case .requiresApproval:
       values.launchAtLogin = true
-      loginNotice = "Allow Orbit in System Settings under General → Login Items."
+      loginNotice = "Allow Soltro in System Settings under General → Login Items."
     case .notRegistered, .notFound:
       values.launchAtLogin = false
       loginNotice = nil
@@ -386,7 +386,7 @@ final class AppSettings {
       // Preserve the effective backup policy and still apply the other preferences.
       stored.excludeFromBackup = store.settings.excludeFromBackup
       try? store.update(settings: stored.apply)
-      storageNotice = "Orbit couldn’t change the Time Machine setting for clipboard history."
+      storageNotice = "Soltro couldn’t change the Time Machine setting for clipboard history."
     }
     refreshRuleStatuses()
   }

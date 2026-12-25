@@ -607,7 +607,7 @@ enum AgentLiveLookAppProbe {
       full.tabs.picked?(tab)
       full.layoutSubtreeIfNeeded()
       let said = words(full.pages).joined(separator: " ")
-      if tab != 3 { check(said.contains("No tokens yet") && said.contains("Orbit counts from today"), "tab \(tab): from which day Orbit counts") }
+      if tab != 3 { check(said.contains("No tokens yet") && said.contains("Soltro counts from today"), "tab \(tab): from which day Orbit counts") }
       if tab != 2 { check(said.contains("No limits yet"), "tab \(tab): no limits yet") }
       check(!said.contains("0 tokens"), "tab \(tab): no made-up zero")
       try save(full, "page-\(tab)-empty")

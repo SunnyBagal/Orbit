@@ -170,7 +170,7 @@ struct T3CodeSignIn: Sendable {
     var request = try T3CodeWire.request(origin, "/oauth/mcp/register")
     request.httpMethod = "POST"
     request.httpBody = try JSONSerialization.data(withJSONObject: [
-      "client_name": "Orbit", "redirect_uris": [back], "token_endpoint_auth_method": "none"
+      "client_name": "Soltro", "redirect_uris": [back], "token_endpoint_auth_method": "none"
     ] as [String: Any])
     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
     return request

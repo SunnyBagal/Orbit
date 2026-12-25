@@ -303,7 +303,7 @@ enum ClaudeConnectAppProbe {
     // Only the lines that change are shown.
     let windows = ClaudeConnectAppProbe.folder("{\r\n  \"key\": \"private\",\r\n  \"model\": \"opus\"\r\n}\r\n"), last = new()
     check(try !last.change(windows, connect: true).text.contains("private"), "with Windows line ends too")
-    check(ClaudeConnect.explanation.contains { $0.contains("Disconnect before you delete Orbit") }, "the words say to disconnect before deleting Orbit")
+    check(ClaudeConnect.explanation.contains { $0.contains("Disconnect before you delete Soltro") }, "the words say to disconnect before deleting Orbit")
   }
 
   static func state() throws {

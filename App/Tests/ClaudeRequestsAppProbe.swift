@@ -212,7 +212,7 @@ enum ClaudeRequestsAppProbe {
     for name in ["away", "twice", "up"] { see(command(project + "/" + name), "Runs in “\(shown(out))”, outside the project.", [], "a work folder through \(name)") }
     see(command(project + "/away/deep"), "Runs in “\(shown(out))/deep”, outside the project.", [], "a folder below a link")
     see(command("/"), "Runs in “/”, outside the project.", [], "another folder")
-    let unsure = "Orbit can’t tell where this really runs.", unsureFile = "Orbit can’t tell which file this really changes."
+    let unsure = "Soltro can’t tell where this really runs.", unsureFile = "Soltro can’t tell which file this really changes."
     see(command(project + "/src/../../outside"), unsure, [], "a way back up")
     see(command(project + "/loop"), unsure, [], "a link to itself")
     see(edit(project + "/src/a"), nil, both, "a file")
@@ -400,7 +400,7 @@ enum ClaudeRequestsAppProbe {
       app.version.value = version
       none(request(), "version \(version ?? "unknown")")
       let (helper, card) = app.ask(request())
-      check(card?.place == (version.map { "Orbit hasn’t been tried with Claude Code “\($0)” yet, so you can only open this." } ?? "Orbit can’t tell which version of Claude Code this is, so you can only open this.") && card?.note?.hasPrefix(card!.place!) == true, "and the card says why: \(card?.place ?? "nothing")")
+      check(card?.place == (version.map { "Soltro hasn’t been tried with Claude Code “\($0)” yet, so you can only open this." } ?? "Soltro can’t tell which version of Claude Code this is, so you can only open this.") && card?.note?.hasPrefix(card!.place!) == true, "and the card says why: \(card?.place ?? "nothing")")
       app.note(.toolDone)
       _ = wait { helper.ended }
     }

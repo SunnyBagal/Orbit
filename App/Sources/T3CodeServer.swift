@@ -228,7 +228,7 @@ enum T3CodeWire {
     params["_meta"] = [
       "io.modelcontextprotocol/protocolVersion": version,
       "io.modelcontextprotocol/clientCapabilities": ["extensions": ["io.modelcontextprotocol/events": [String: Any]()]],
-      "io.modelcontextprotocol/clientInfo": ["name": "Orbit", "version": "1"]
+      "io.modelcontextprotocol/clientInfo": ["name": "Soltro", "version": "1"]
     ] as [String: Any]
     request.httpMethod = "POST"
     request.httpBody = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 1, "method": method, "params": params])

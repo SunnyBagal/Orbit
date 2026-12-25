@@ -74,7 +74,7 @@ enum EarlyReturnAppProbe {
     }
     defer { withExtendedLifetime(app) {} }
     app.configureHistoryPanels(store: store, geometry: NotchGeometry(screen: screen))
-    guard let panel = NSApp.windows.first(where: { $0.accessibilityLabel() == "Orbit Text History" }),
+    guard let panel = NSApp.windows.first(where: { $0.accessibilityLabel() == "Soltro Text History" }),
           let table = table(in: panel.contentView) else { throw CocoaError(.fileNoSuchFile) }
     let hub = OrbitWorkspace.shared
 

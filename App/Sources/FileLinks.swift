@@ -177,7 +177,7 @@ struct PasteNotice: Equatable {
   var detail: String
 
   /// Writing now would lose what the person copied last.
-  static let notSavedYet = PasteNotice(title: "Not yet. Try again.", detail: "Orbit hasn’t saved your last copy.")
+  static let notSavedYet = PasteNotice(title: "Not yet. Try again.", detail: "Soltro hasn’t saved your last copy.")
 
   static func noFiles(_ count: Int, unavailable: Bool) -> PasteNotice {
     let subject = count == 1 ? "File" : "\(count) files"

@@ -112,7 +112,7 @@ public enum ClipboardExporter {
     _ text: String,
     into directory: URL,
     itemDate: Date = Date(),
-    prefix: String = "Orbit-Clip"
+    prefix: String = "Soltro-Clip"
   ) throws -> URL {
     let secureDir = ownedSecureDirectory(for: directory)
     try prepareSecureTextDirectory(secureDir)
@@ -142,7 +142,7 @@ public enum ClipboardExporter {
       sections.append("[\(timestamp)] (\(app))\n\(entry.text)")
     }
     let body = sections.joined(separator: "\n\n---\n\n") + (sections.isEmpty ? "" : "\n")
-    let stem = "Orbit-\(sanitizePrefix(label))-\(filenameTimestamp(for: now))"
+    let stem = "Soltro-\(sanitizePrefix(label))-\(filenameTimestamp(for: now))"
     return try writeNewFile(Data(body.utf8), in: secureDir, stem: stem, extension: "txt", permissions: 0o600)
   }
 
@@ -172,7 +172,7 @@ public enum ClipboardExporter {
     itemDate: Date = Date()
   ) throws -> URL {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    let stem = "Orbit Image \(filenameTimestamp(for: itemDate))"
+    let stem = "Soltro Image \(filenameTimestamp(for: itemDate))"
     return try writeNewFile(image.data, in: directory, stem: stem, extension: image.fileExtension, permissions: 0o600)
   }
 
@@ -201,7 +201,7 @@ public enum ClipboardExporter {
     let collapsed = String(mapped)
       .split(separator: "-", omittingEmptySubsequences: true)
       .joined(separator: "-")
-    return collapsed.isEmpty ? "Orbit" : String(collapsed.prefix(40))
+    return collapsed.isEmpty ? "Soltro" : String(collapsed.prefix(40))
   }
 
   /// Writes `data` to a fresh, auto-named file in `directory` and never replaces an existing

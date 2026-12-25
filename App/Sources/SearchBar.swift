@@ -67,7 +67,7 @@ final class SearchBar: NSView, NSTextFieldDelegate {
     pausedTag.layer?.cornerRadius = 8
     pausedTag.layer?.cornerCurve = .continuous
     pausedTag.layer?.masksToBounds = true
-    pausedTag.setAccessibilityLabel("Orbit capture paused")
+    pausedTag.setAccessibilityLabel("Soltro capture paused")
     pausedTag.isHidden = true
     addSubview(pausedTag)
 
