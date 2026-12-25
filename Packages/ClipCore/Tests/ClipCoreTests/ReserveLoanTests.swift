@@ -35,7 +35,6 @@ struct ReserveLoanTests {
       #expect(try store.stepLimits(&pass, now: clock.now))
       #expect(!hasFile(), "control: the limits have the room")
 
-      disk.fill { $0 == 1 }
       try store.delete(ids[199])
       #expect(!hasFile(), "the limits still need it")
       while try store.stepLimits(&pass, now: clock.now) {}
@@ -58,6 +57,25 @@ struct ReserveLoanTests {
       #expect(seen == false)
       #expect(try count(store) == 199)
       #expect(hasFile())
+    }
+  }
+
+  @Test("while the room is lent a delete has the same result, error and Undo as without")
+  func sameWhileLent() throws {
+    try withStore { store, ids, disk, _, _ in
+      let loan = store.reserve.borrow()
+      let token = try store.stageDelete([ids[0]], asked: true)
+      #expect(try store.undoStagedDelete(token: token) == [ids[0]])
+      disk.fill { _ in true }
+      do { try store.delete(ids[1]); Issue.record("it was refused") }
+      catch { #expect((error as? DatabaseError)?.resultCode == .SQLITE_FULL) }
+      #expect(try count(store) == 200, "nothing is half done")
+      disk.free()
+      let kept = try store.stageDelete([ids[0]], asked: true)
+      try store.delete(ids[1])
+      #expect(try store.undoStagedDelete(token: kept).isEmpty, "a plain delete ends the one before it")
+      #expect(try count(store) == 198)
+      loan.end()
     }
   }
 
