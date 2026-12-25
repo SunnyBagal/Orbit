@@ -119,7 +119,7 @@ enum UnreadableSettingsAppProbe {
       defer { window.close() }
       window.layoutIfNeeded()
       @MainActor func says() -> Bool { views(content).contains { ($0 as? NSTextField)?.stringValue.hasPrefix("Orbit couldn’t read its saved settings.") == true } }
-      @MainActor func use() -> OrbitPillButton? { views(content).compactMap { $0 as? OrbitPillButton }.first { $0.accessibilityName == button } }
+      @MainActor func use() -> OrbitPillButton? { views(content).compactMap { $0 as? OrbitPillButton }.first { $0.accessibilityLabel() == button } }
       check(says() && use() != nil, "Settings says so, beside the limits")
       second.values.historyLimit = 250
       check(second.initialStoreSettings.historyLimit > 100_000, "one limit typed: the others don't start to delete")
