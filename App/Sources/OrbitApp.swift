@@ -811,14 +811,19 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     openLibrary(section: libraryWindow.activeModel?.activeSection ?? .library)
   }
 
-  @objc private func showSettings() {
+  @objc private func showSettings() { openSettings(at: nil) }
+
+  /// A page made now starts at the last tab; one that is already there is moved.
+  private func openSettings(at tab: OrbitSettingsViewController.Tab?) {
+    if let tab { OrbitSettingsViewController.lastSelectedTab = tab }
     if store != nil {
       openLibrary(section: .settings)
+      if let tab { libraryWindow.selectSettings(tab) }
     } else {
       if isOpen { close() }
       // No store: Settings is the only app window. It gets the same Dock icon, menu bar and ⌘W.
       presence.openWindow(frontmost: environment.frontmostApp(), activation: windowActivation) {
-        settingsWindow.show(settings: settings)
+        settingsWindow.show(settings: settings, tab: tab)
         return NSApp.windows.first { $0.title == "Orbit Settings" && $0.isVisible }
       }
     }
