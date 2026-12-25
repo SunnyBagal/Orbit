@@ -1781,6 +1781,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     previewDwell?.cancel()
     preview?.close()
     refreshPins()
+    libraryWindow.refreshIfOpen()
     if search?.query.isEmpty == false {
       searchSelectionAfterPinAction = action == .delete ? nil : id
       search?.refresh()
