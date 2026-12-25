@@ -289,10 +289,10 @@ enum ClipBundle {
     case .image:
       guard let image = try store.exportableImage(for: first.id) else { throw Failure.noImage }
       return try ClipboardExporter.exportImage(image, into: folder, itemDate: first.lastCopiedAt)
-    case .text: return try ClipboardExporter.exportSecureText(joinedText(items, from: store), into: texts, prefix: items.count == 1 ? "Orbit-Clip" : "Orbit-Selection")
+    case .text: return try ClipboardExporter.exportSecureText(joinedText(items, from: store), into: texts, prefix: items.count == 1 ? "Soltro-Clip" : "Soltro-Selection")
     case .file: return try copyFiles(files(of: first.id, in: store), into: folder)
     case .archive:
-      let url = freshURL(in: folder, name: "Orbit-Selection.zip")
+      let url = freshURL(in: folder, name: "Soltro-Selection.zip")
       try writeArchive(items, from: store, to: url, replacing: false)
       return url
     }
@@ -553,7 +553,7 @@ extension LibraryViewModel {
         if kind == .text, target == nil {
           return try ClipboardExporter.exportSecureText(ClipBundle.joinedText(found, from: store), into: privateRoot, prefix: "Soltro-Selection")
         }
-        let url = target ?? ClipBundle.freshURL(in: folder, name: "Orbit-Selection." + kind.fileExtension)
+        let url = target ?? ClipBundle.freshURL(in: folder, name: "Soltro-Selection." + kind.fileExtension)
         if kind == .text { try ClipboardExporter.exportSecureText(ClipBundle.joinedText(found, from: store), to: url) }
         else { try ClipBundle.writeArchive(found, from: store, to: url, replacing: target != nil) }
         return url

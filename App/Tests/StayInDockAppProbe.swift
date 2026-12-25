@@ -507,7 +507,7 @@ enum StayInDockAppProbe {
   }
 
   static func historyPanel() -> OrbitPanel? {
-    NSApp.windows.compactMap { $0 as? OrbitPanel }.first { $0.accessibilityLabel() == "Orbit Text History" && $0.isVisible }
+    NSApp.windows.compactMap { $0 as? OrbitPanel }.first { $0.accessibilityLabel() == "Soltro Text History" && $0.isVisible }
   }
 
   static func shortcut() throws {

@@ -155,7 +155,7 @@ public enum ClipboardExporter {
 
   /// The name of a dragged picture's file: "Orbit", date and time, and nothing of the clip.
   public static func dragFileName(for type: String, copied: Date) -> String {
-    "Orbit \(filenameTimestamp(for: copied)).\(ClipStore.fileExtension(forImageType: type))"
+    "Soltro \(filenameTimestamp(for: copied)).\(ClipStore.fileExtension(forImageType: type))"
   }
 
   /// Writes a dragged picture where the app it was dropped on wants it, `0600`. There is no temporary file

@@ -113,7 +113,7 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
   }
 
   @MainActor func filePromiseProvider(_ provider: NSFilePromiseProvider, fileNameForType fileType: String) -> String {
-    guard case .picture(let type, _, let copied) = kind else { return "Orbit" }
+    guard case .picture(let type, _, let copied) = kind else { return "Soltro" }
     return ClipboardExporter.dragFileName(for: type, copied: copied)
   }
 
@@ -219,6 +219,6 @@ private final class Answer<Value: Sendable>: Sendable {
 }
 
 extension PasteNotice {
-  static let storeBusy = PasteNotice(title: "Not yet. Try again.", detail: "Orbit is busy with your history.")
+  static let storeBusy = PasteNotice(title: "Not yet. Try again.", detail: "Soltro is busy with your history.")
   static let severalParts = PasteNotice(title: "This clip has several parts.", detail: "Copy it and paste instead.")
 }
