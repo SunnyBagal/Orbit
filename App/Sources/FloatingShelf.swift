@@ -232,6 +232,11 @@ private final class FloatingCard: NSView {
       } else {
         let pile = NotchPile(prints, thumbs: thumbs), hit = NotchHit("Open shelf " + shelf.name) { open() }
         hit.onHover = { [weak pile] in pile?.setFanned($0) }
+        hit.dragsAnyWay = true
+        hit.drag = { [weak self, weak pile] event in
+          guard let self, let pile, let print = pile.print(at: pile.convert(event.locationInWindow, from: nil)) else { return }
+          drag(print.id, print.picture, convert(print.frame, from: pile), event)
+        }
         pile.frame = NSRect(x: 12, y: 46, width: 222, height: 114)
         hit.frame = pile.frame
         face.addSubview(pile)
