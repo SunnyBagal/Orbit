@@ -1262,6 +1262,18 @@ final class LibraryViewModel {
     ((try? store.missingClips(rows)) ?? []).map { ItemID($0) }
   }
   private var clipboardRows: Set<String> { Set((kept?.items ?? items).map(\.id.rawValue)) }
+  /// The same, now: the main thread waits for it one frame at most. Nil if the store
+  /// is busy for longer, or can't be read.
+  private func goneNow() -> [ItemID]? {
+    let rows = clipboardRows, store = self.store
+    let found = OSAllocatedUnfairLock<Set<String>?>(initialState: nil), isDone = DispatchSemaphore(value: 0)
+    DispatchQueue.global(qos: .userInteractive).async {
+      let gone = try? store.missingClips(rows)
+      found.withLock { $0 = gone }
+      isDone.signal()
+    }
+    return isDone.wait(timeout: .now() + .milliseconds(16)) == .success ? found.withLock { $0 }?.map { ItemID($0) } : nil
+  }
 
   /// The history limit can drop a clip while another section is open. Its row goes now, so it isn't
   /// there for a frame on the way back.
@@ -1283,11 +1295,19 @@ final class LibraryViewModel {
   /// store is read after that.
   private func open(_ section: LibrarySection, loading: Bool = true) {
     guard section != activeSection else { return }
+    var startsEmpty = false
     if section == .library, mayHoldGone {
       // Back before that check ended, a few milliseconds after a copy: look here.
       goneTask?.cancel()
       mayHoldGone = false
-      removeDeletedItems(Self.gone(clipboardRows, from: store))
+      if let gone = goneNow() {
+        removeDeletedItems(gone)
+      } else {
+        // One of the rows can be a secret that is gone, so none is shown until the store has read them again.
+        startsEmpty = true
+        kept = nil
+        swapList(to: nil)
+      }
     }
     let old = tool
     let next: WorkspaceTool? = if case .tool(let page) = section { page } else { nil }
@@ -1309,6 +1329,7 @@ final class LibraryViewModel {
       swapList(to: kept)
       kept = nil
     }
+    if startsEmpty { isLoadingPage = true } // so the page isn't drawn as an empty history
     activeSection = section
     guard loading else { return }
     if to {
@@ -1317,7 +1338,7 @@ final class LibraryViewModel {
       // Back in Clipboard's list: read again what may have changed meanwhile.
       if let item = selectedItem, selectedTextPreview == nil, selectedImagePreview == nil { selectItem(item) }
       loadFirstPage(keepingLoadedCount: true)
-    } else if !showsCurrentView, !isLoadingPage || next != old {
+    } else if startsEmpty || !showsCurrentView && (!isLoadingPage || next != old) {
       loadFirstPage()
     }
   }
