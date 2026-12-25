@@ -57,7 +57,7 @@ Turn on **Collect** on the notch's Queue page, in Pins & queue or in the menu-ba
 - The closed notch and the menu-bar icon show that Collect is on and how many clips the queue holds. It is off after a restart.
 - The same thing copied twice stands in the queue once, at its first place.
 - Only what your history takes is collected. A copy marked as secret, one from an ignored app or of an ignored type, one that a text rule skips, one made during a pause and the one that Ignore Next Copy skips all stay out. If a copy is marked as secret a moment later, it leaves the queue again.
-- What Orbit itself puts on the clipboard isn't collected.
+- What Orbit itself puts on the clipboard isn't collected, even when it is new to your history: several texts copied as one, Copy Changed and Copy Text from Picture.
 - A copy made just before you turn Collect on stays out. One made just before you turn it off still gets in.
 - You can give Collect a shortcut of its own in Settings under Keyboard. It has none until you do.
 
