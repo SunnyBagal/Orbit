@@ -349,6 +349,7 @@ public final class ClipStore: @unchecked Sendable {
     var readImage = false
     var representations: [(item: Int, type: String, data: Data)] = []
     var dropped: [DroppedRepresentation] = []
+    var startsOfBigTexts: [String] = []
     var unknownBytes = 0
     for (index, item) in snapshot.items.enumerated() {
       var seenTypes: Set<String> = []
@@ -371,6 +372,7 @@ public final class ClipStore: @unchecked Sendable {
         let typeCap = kind == .unknown ? RepresentationKind.unknownTypeCap : RepresentationKind.allowListedCap
         if data.count > typeCap {
           dropped.append(DroppedRepresentation(type: type, byteCount: data.count, reason: .overTypeCap))
+          if type == PasteboardTypes.plainText { startsOfBigTexts.append(Self.start(ofText: data)) }
           continue
         }
         if kind == .unknown {
@@ -415,7 +417,11 @@ public final class ClipStore: @unchecked Sendable {
        decodedPlainTexts.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
       return .skipped(.whitespaceOnly)
     }
-    if let reason = regexFilter.evaluate(plainTexts: decodedPlainTexts) {
+    // The rules also see what the decoded texts leave out: one with a wrong byte, and the start of one
+    // that is too big to store while its other formats stay.
+    let undecoded = decodedPlainTexts.count == plainReps.count ? [] : plainReps
+      .filter { String(data: $0.data, encoding: .utf8) == nil }.map { Self.start(ofText: $0.data) }
+    if let reason = regexFilter.evaluate(plainTexts: decodedPlainTexts + undecoded + startsOfBigTexts) {
       return .skipped(reason)
     }
 
@@ -643,6 +649,15 @@ public final class ClipStore: @unchecked Sendable {
       }
     }
     if removedAny { invalidateLibraryAggregatesCache() }
+  }
+
+  /// As much of a text as the rules read, with wrong bytes replaced. Without its byte order mark, which
+  /// would keep a rule with `^` from matching. Three bytes more, so that the limit never cuts a letter.
+  private static func start(ofText data: Data) -> String {
+    let mark: [UInt8] = [0xEF, 0xBB, 0xBF]
+    let text = data.starts(with: mark) ? data.dropFirst(mark.count) : data
+    return RegexFilter.prefixWithinUTF8Limit(
+      String(decoding: text.prefix(RegexFilter.maxPlainTextUTF8Bytes + 3), as: UTF8.self))
   }
 
   /// Plain-text prefix for the row. Content: shown in the UI, never logged.
