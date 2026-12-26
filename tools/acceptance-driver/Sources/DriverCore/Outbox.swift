@@ -27,7 +27,7 @@ protocol Clipboard {
 extension NSPasteboard: Clipboard {}
 
 /// Where every key, click, pointer move, menu press, clipboard write and launch of the driver goes out.
-/// Each first proves that the target is the test copy and that neither another Orbit nor Maccy runs,
+/// Each first proves that the target is the test copy and that neither another Orbit nor a known clipboard manager runs,
 /// or throws having sent nothing. A key for one process, and an element, must be that target's own.
 /// One thing needs no proof: the fixed scripts of `ScratchScript` for the driver's own scratch windows (`run`), so those can
 /// still be closed when the copy is gone. Once the run is over (`requireRunning`) only what cleans up goes out. `SystemCallTests` lists every system call that any other file of the driver
@@ -388,7 +388,7 @@ public final class Outbox {
   // MARK: Launching the copy again
 
   /// Opens the test copy after it quit. What will be opened is checked first: the app on disk has the
-  /// copy's own ID, no link leads elsewhere, and neither an Orbit nor Maccy runs.
+  /// copy's own ID, no link leads elsewhere, and neither an Orbit nor a known clipboard manager runs.
   public func reopen() throws {
     if let reason = TestCopy.openRefusal(place: place, in: system) { throw HarnessError(reason) }
     wire.open(place.app, environment: ["CFFIXED_USER_HOME": place.home])

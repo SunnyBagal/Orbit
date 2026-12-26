@@ -38,7 +38,7 @@ The driver never edits `features.json`. The owner reads the results and decides.
 Before the run, and again before every event, menu choice and clipboard write, the driver proves
 from the system that its target is that copy: process, bundle path, bundle ID, and the one
 `orbit.sqlite` the process has open, which may have no second name on disk. It also refuses while
-another Orbit or Maccy runs. Otherwise nothing is sent. `com.sunnybagal.orbit` and anything
+another Orbit, Maccy or another clipboard manager it knows runs. Otherwise nothing is sent. `com.sunnybagal.orbit` and anything
 under `/Applications` are always refused; no option changes that, `--owner-run` included. Before the
 driver opens the copy again (A024, A025) it checks the bundle ID of the app on disk.
 
@@ -111,7 +111,8 @@ The clipboard is shared by the whole Mac, so:
   nothing to save when you open it.
 - **Test clips stay out of other clipboard managers**, but only if you quit them first. A manager records
   every test clip (about 90), and a full history drops a real clip for each. The driver finds Maccy by
-  its bundle ID and refuses while it runs; it can't know every other manager. macOS's own clipboard features
+  its bundle ID and others (Raycast, Alfred, Paste and more) by their app names, as `scripts/day_guard.py` does, and
+  refuses while one runs. It can't know a manager whose name says nothing. macOS's own clipboard features
   can't be quit like an app and may take the test clips too: Universal Clipboard (your other Apple devices) and
   the clipboard history in Spotlight. Turn them off for the run if you don't want that.
 - **The copy leaves your agents alone.** Its "running agents" setting starts off, so it doesn't look for them.
@@ -190,7 +191,7 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
 
 - The test copy open, with **Accessibility** granted to Orbit Test Copy (it posts ⌘V), and no other
   Orbit running. Below, "Orbit" means the test copy.
-- **No other clipboard manager running** (First run, step 1). The driver refuses while Maccy runs.
+- **No other clipboard manager running** (First run, step 1). The driver refuses while Maccy or another one it knows runs.
 - **No overlay open**: Spotlight, a launcher, an emoji picker. No other app may have Orbit's hotkey (⌃⌘V).
 - The terminal app you run the command from has **Accessibility** and **Input Monitoring**
   (System Settings → Privacy & Security). The driver posts input and watches Orbit's ⌘V.
@@ -256,7 +257,7 @@ If Orbit still posts ⌘V, the permission was on, and A020 reports `skipped`.
 - A027 copies three large synthetic images (2400×2400 noise PNGs, about 17 MB each), which
   stay in Orbit's history like the other synthetic copies.
 - Never touches another app's data or settings. For Maccy it only asks macOS whether an app with that
-  bundle ID is running.
+  bundle ID is running, and for other clipboard managers it reads the names of the running programs.
 
 ## Privacy
 
