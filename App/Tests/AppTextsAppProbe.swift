@@ -96,7 +96,8 @@ enum AppTextsAppProbe {
                 "Shelves and the queue lose these clips too. The current clipboard, original files and exports stay."]),
     (.exports, ["Texts go to a Soltro folder that Spotlight and Time Machine skip. Images go straight to the folder you choose.",
                 "Only your account can open them"]),
-    (.filters, ["Skips a copy if a rule matches in the first 64 KB of its text.", "Kinds of clipboard data that Soltro skips"]),
+    (.filters, ["Skips a copy if a rule matches in the first 64 KB of its plain text, or if checking takes too long. Copies with only formatted text aren’t checked.",
+"Kinds of clipboard data that Soltro skips"]),
   ]
 
   /// Settings' own window at its smallest and the page inside the smallest Library, and a wide one.
