@@ -167,53 +167,49 @@ public enum TextExtraction {
   /// With a `limit`, scanning stops once the text passes `limit` UTF-8 bytes (previews need
   /// only a prefix); the result is then a prefix of the full extraction, longer than `limit`.
   public static func html(_ data: Data, limit: Int? = nil) -> String {
-    let source = String(decoding: data, as: UTF8.self)
+    let bytes = [UInt8](data)
     let stopAfter = limit ?? Int.max
-    var out = ""
-    var index = source.startIndex
+    var out: [UInt8] = []
+    var i = 0
     var skipUntil: String?
     var hasClosingAngle = true
-    while index < source.endIndex, out.utf8.count <= stopAfter {
-      let c = source[index]
-      if c == "<", hasClosingAngle {
-        let afterOpen = source.index(after: index)
-        let afterSlash = afterOpen < source.endIndex && source[afterOpen] == "/"
-          ? source.index(after: afterOpen) : afterOpen
-        let startsMarkup = afterSlash < source.endIndex && (
-          source[afterSlash].isLetter
-            || (afterSlash == afterOpen && (source[afterOpen] == "!" || source[afterOpen] == "?"))
-        )
+    while i < bytes.count, out.count <= stopAfter {
+      let c = bytes[i]
+      if c == UInt8(ascii: "<"), hasClosingAngle, i + 1 < bytes.count {
+        let next = bytes[i + 1]
+        let closing = next == UInt8(ascii: "/")
+        let nameStart = closing ? i + 2 : i + 1
         // "a < b > c" does not start a tag name. Keep the "<" without scanning ahead for ">".
-        if startsMarkup {
-          if let close = source[index...].firstIndex(of: ">") {
-            let tag = source[afterOpen..<close].lowercased()
-            let name = String(tag.drop { $0 == "/" }.prefix { $0.isLetter || $0.isNumber })
-            let closing = tag.hasPrefix("/")
+        if (nameStart < bytes.count && isLetter(bytes[nameStart])) || next == UInt8(ascii: "!") || next == UInt8(ascii: "?") {
+          if let close = bytes[nameStart...].firstIndex(of: UInt8(ascii: ">")) {
+            let name = String(decoding: bytes[nameStart..<close].prefix { isLetter($0) || isDigit($0) }, as: UTF8.self).lowercased()
             if let skip = skipUntil {
               if closing, name == skip { skipUntil = nil }
-            } else if !closing, ["script", "style", "head", "title"].contains(name), !tag.hasSuffix("/") {
+            } else if !closing, ["script", "style", "head", "title"].contains(name), bytes[close - 1] != UInt8(ascii: "/") {
               skipUntil = name
             } else if name == "br" || (closing && Self.blockTags.contains(name)) {
-              out.append("\n")
+              out.append(UInt8(ascii: "\n"))
             }
-            index = source.index(after: close)
+            i = close + 1
             continue
           }
           hasClosingAngle = false
         }
       }
-      if skipUntil == nil {
-        if c == "&", let semicolon = source[index...].prefix(12).firstIndex(of: ";"),
-           let decoded = Self.entity(String(source[source.index(after: index)..<semicolon])) {
-          out.append(decoded)
-          index = source.index(after: semicolon)
-          continue
-        }
-        out.append(c)
+      if skipUntil == nil, c == UInt8(ascii: "&"),
+         let semicolon = bytes[(i + 1)..<min(i + 12, bytes.count)].firstIndex(of: UInt8(ascii: ";")),
+         let decoded = Self.entity(String(decoding: bytes[(i + 1)..<semicolon], as: UTF8.self)) {
+        out.append(contentsOf: decoded.utf8)
+        i = semicolon + 1
+        continue
       }
-      index = source.index(after: index)
+      // A letter goes in whole, so that a limit never cuts one.
+      repeat {
+        if skipUntil == nil { out.append(bytes[i]) }
+        i += 1
+      } while i < bytes.count && bytes[i] & 0xC0 == 0x80
     }
-    return out
+    return String(decoding: out, as: UTF8.self)
   }
 
   private static let skippedDestinations: Set<String> = [
@@ -226,6 +222,8 @@ public enum TextExtraction {
   private static func isLetter(_ byte: UInt8) -> Bool {
     (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
   }
+
+  private static func isDigit(_ byte: UInt8) -> Bool { byte >= 48 && byte <= 57 }
 
   private static func controlWord(_ bytes: [UInt8], at index: Int) -> String? {
     guard index + 1 < bytes.count, bytes[index] == UInt8(ascii: "\\"), isLetter(bytes[index + 1]) else { return nil }
