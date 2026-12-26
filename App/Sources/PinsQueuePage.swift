@@ -341,6 +341,13 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     }
   }
 
+  /// macOS answered with names of apps. A tile that stands, also on a page that was left, takes its own.
+  func showAppNames() {
+    for tile in tiles.values {
+      if let name = tile.item.sourceApp.flatMap({ model?.appInfos[$0]?.name }) { tile.showApp(name) }
+    }
+  }
+
   private func unpin(_ item: ItemSummary) {
     guard let model else { return }
     let store = model.storeForIdleRelease
@@ -486,7 +493,7 @@ final class PinTile: StudyBox, NSDraggingSource {
   let item: ItemSummary
   private let titleLabel = NSTextField(labelWithString: "")
   private let kindLabel = NSTextField(labelWithString: "")
-  private let name: String
+  private var name = ""
   private let kind: String
   private lazy var pin = StudyButton("", glyph: .pin, look: .square, palette: palette) { [weak self] in self?.onUnpin?() }
   private lazy var queue = StudyButton("", glyph: .stack, look: .square, palette: palette) { [weak self] in self?.onQueue?() }
@@ -549,7 +556,6 @@ final class PinTile: StudyBox, NSDraggingSource {
     self.palette = palette
     let clip = ClipFace(item)
     face = Face(clip)
-    name = clip.isImage ? (app.map { "Image from " + $0 } ?? "Image") : app ?? clip.kind
     kind = clip.kind
     super.init(radius: 13)
     clips = true
@@ -558,18 +564,25 @@ final class PinTile: StudyBox, NSDraggingSource {
     if clip.isImage { face.picture = thumbs.picture(item.id, pixels: 520) { [weak self] in self?.face.picture = $0 } }
     face.run = { [weak self] in self?.onLook?() }
     face.drag = { [weak self] event in self?.beginDrag(event) }
-    face.setAccessibilityLabel("Preview " + name)
     for b in [pin, queue] { b.glyphSide = 16 }
     pin.isOn = true
     pin.glyphFilled = true
     pin.onInk = .study(0xC17B08)
     pin.onFill = .study(0xFFA914, 0x19)
     pin.toolTip = "Unpin"
-    pin.setAccessibilityLabel("Unpin " + name)
+    showApp(app)
     restyle()
     syncQueued()
   }
   required init?(coder: NSCoder) { nil }
+
+  /// The tile is named after the app, whose name can come later than the tile.
+  func showApp(_ app: String?) {
+    name = face.clip.isImage ? (app.map { "Image from " + $0 } ?? "Image") : app ?? kind
+    face.setAccessibilityLabel("Preview " + name)
+    pin.setAccessibilityLabel("Unpin " + name)
+    Study.set(titleLabel, name, 13, 600, palette.ink)
+  }
 
   private func restyle() {
     fill = palette.paper
