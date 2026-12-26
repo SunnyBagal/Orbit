@@ -30,7 +30,7 @@ enum SearchIndex {
     var parts: [String] = []
     if panel == .images { parts.append(title) }
     let plain = representations.filter { $0.type == PasteboardTypes.plainText }
-      .compactMap { String(data: $0.data, encoding: .utf8) }
+      .map { TextExtraction.plain($0.data) }
     if !plain.isEmpty {
       parts += plain
     } else if let rtf = representations.first(where: { $0.type == PasteboardTypes.rtf }) {

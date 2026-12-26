@@ -409,9 +409,9 @@ public final class ClipStore: @unchecked Sendable {
     // 6. Keep images and file references even if the offered text is only whitespace.
     let files = representations.filter { $0.type == PasteboardTypes.fileURL }
     let plainReps = representations.filter { $0.type == PasteboardTypes.plainText }
-    let decodedPlainTexts = plainReps.compactMap { String(data: $0.data, encoding: .utf8) }
+    let decodedPlainTexts = plainReps.map { TextExtraction.plain($0.data) }
     let hasRich = representations.contains { $0.type == PasteboardTypes.rtf || $0.type == PasteboardTypes.html }
-    if image == nil, files.isEmpty, !hasRich, !plainReps.isEmpty, decodedPlainTexts.count == plainReps.count,
+    if image == nil, files.isEmpty, !hasRich, !plainReps.isEmpty,
        decodedPlainTexts.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
       return .skipped(.whitespaceOnly)
     }
