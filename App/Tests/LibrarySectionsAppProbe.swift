@@ -15,7 +15,16 @@ enum LibrarySectionsAppProbe {
   static var failed: [String: [String]] = [:]
   static var passed: [String: Int] = [:]
 
+  /// The last line that pressed, waited or checked, and whether the probe has said its result.
+  nonisolated(unsafe) static var line = 0, hasResult = false
+
   static func main() async {
+    // Whoever ends the process before the result: say where the probe was and who called exit.
+    atexit {
+      guard !LibrarySectionsAppProbe.hasResult else { return }
+      print("ENDED EARLY after line \(LibrarySectionsAppProbe.line) of LibrarySectionsAppProbe.swift, by:")
+      for call in Thread.callStackSymbols { print("  \(call)") }
+    }
     setvbuf(stdout, nil, _IOLBF, 0)
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
@@ -24,9 +33,11 @@ enum LibrarySectionsAppProbe {
       try requireOrbitGuard()
       try await verify()
     } catch {
+      hasResult = true
       print("Library sections probe failed: \(error)")
       exit(1)
     }
+    hasResult = true
     for group in ["colour", "sidebar", "edges", "highlight", "choice", "appearance"] {
       let bad = failed[group] ?? []
       print("\(group): \(passed[group] ?? 0) passed, \(bad.count) failed")
@@ -36,7 +47,8 @@ enum LibrarySectionsAppProbe {
     print("Library sections: colours, sidebar, edges, highlight, choice and appearance passed.")
   }
 
-  static func check(_ group: String, _ ok: Bool, _ message: @autoclosure () -> String) {
+  static func check(_ group: String, _ ok: Bool, _ message: @autoclosure () -> String, at: Int = #line) {
+    line = at
     if ok { passed[group, default: 0] += 1 } else { failed[group, default: []].append(message()) }
   }
 
@@ -50,8 +62,9 @@ enum LibrarySectionsAppProbe {
   /// In the content view's flipped coordinates.
   static func place(_ view: NSView) -> NSRect { view.convert(view.bounds, to: content) }
   static func draw() { content.layoutSubtreeIfNeeded(); content.displayIfNeeded() }
-  static func rest(_ ms: Int) async throws { try await Task.sleep(for: .milliseconds(ms)); draw() }
-  static func wait(_ what: String, _ ok: () -> Bool) async throws {
+  static func rest(_ ms: Int, at: Int = #line) async throws { line = at; try await Task.sleep(for: .milliseconds(ms)); draw() }
+  static func wait(_ what: String, at: Int = #line, _ ok: () -> Bool) async throws {
+    line = at
     for _ in 0..<200 { if ok() { return }; try await Task.sleep(for: .milliseconds(20)) }
     throw Failure(description: "Timed out: " + what)
   }
@@ -61,7 +74,7 @@ enum LibrarySectionsAppProbe {
     guard let row = shown("SidebarNavButton").first(where: { title($0) == name }) else { throw Failure(description: "No row \(name)") }
     return row
   }
-  static func press(_ name: String) throws { _ = try row(name).accessibilityPerformPress() }
+  static func press(_ name: String, at: Int = #line) throws { line = at; _ = try row(name).accessibilityPerformPress() }
 
   /// Every row and heading of the sidebar that isn't one of Clipboard's own filters, and its place.
   static func sidebar() -> [String: NSRect] {
