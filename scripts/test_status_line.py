@@ -1,7 +1,6 @@
 """The helper in front of a person's own status line, built from App/Sources and run with made-up input.
 It gets no folder, so it can't find a running Soltro, and it reads no settings."""
 import hashlib
-import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -31,7 +30,7 @@ class StatusLineTests(unittest.TestCase):
     def line(self, command, size):
         start = b'{"session_id":"one","more":"'
         said = start + b"x" * (size - len(start) - 2) + b'"}'
-        done = subprocess.run([self.helper, "orbit-status", command], input=said, env={**os.environ, "MADE_UP": "mine"}, capture_output=True, timeout=30)
+        done = subprocess.run([self.helper, "orbit-status", command], input=said, capture_output=True, timeout=30)
         return said, done
 
     def test_it_gets_all_of_the_input(self):
@@ -43,7 +42,7 @@ class StatusLineTests(unittest.TestCase):
     def test_one_that_never_reads_still_ends(self):
         for size in (100, MORE_THAN_A_SOCKET_HOLDS):
             with self.subTest(size=size):
-                _, done = self.line("echo $MADE_UP; echo wrong >&2; exit 3", size)
+                _, done = self.line("echo mine; echo wrong >&2; exit 3", size)
                 self.assertEqual((done.stdout, done.stderr, done.returncode), (b"mine\n", b"wrong\n", 3))
 
 

@@ -116,31 +116,12 @@ enum ClaudeHelper {
     setsockopt(ends[1], SOL_SOCKET, SO_SNDBUF, &size, 4)
     setsockopt(ends[0], SOL_SOCKET, SO_RCVBUF, &size, 4)
     _ = fcntl(ends[1], F_SETFL, O_NONBLOCK) // a status line that never reads must not stop here
-    let sent = max(0, write(ends[1], bytes, bytes.count))
-    _ = fcntl(ends[1], F_SETFD, FD_CLOEXEC)
+    _ = write(ends[1], bytes, bytes.count)
+    close(ends[1])
     dup2(ends[0], 0)
     close(ends[0])
     var list = ["sh", "-c", command].map { strdup($0) } + [nil]
-    if sent == bytes.count { execv("/bin/sh", &list) }
-    else { feed(&list, bytes[sent...], ends[1]) }
-  }
-
-  /// For more than macOS holds in a socket, which is 8 MB: stays to hand over the rest while the status line runs.
-  private static func feed(_ list: inout [UnsafeMutablePointer<CChar>?], _ rest: ArraySlice<UInt8>, _ end: Int32) {
-    var child: pid_t = 0, yes: Int32 = 1, result: Int32 = 0, rest = rest
-    guard posix_spawn(&child, "/bin/sh", nil, nil, &list, environ) == 0 else { return }
-    close(0) // only the status line reads now, so a write fails once it's gone
-    setsockopt(end, SOL_SOCKET, SO_NOSIGPIPE, &yes, 4)
-    _ = fcntl(end, F_SETFL, 0)
-    while !rest.isEmpty {
-      let count = rest.withUnsafeBytes { write(end, $0.baseAddress, $0.count) }
-      if count < 0, errno == EINTR { continue }
-      guard count > 0 else { break }
-      rest = rest.dropFirst(count)
-    }
-    close(end)
-    while waitpid(child, &result, 0) < 0, errno == EINTR {}
-    exit(result & 0x7f == 0 ? result >> 8 & 0xff : 1)
+    execv("/bin/sh", &list)
   }
 
   /// When a process of this person started, in microseconds since the epoch.
