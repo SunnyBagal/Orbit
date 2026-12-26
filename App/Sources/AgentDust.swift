@@ -42,6 +42,20 @@ enum AgentNoise {
   }
 }
 
+// MARK: - Memory
+
+/// A large piece of memory straight from the system, empty at first. When nobody holds it any more it is gone at once.
+/// malloc keeps what it gets back in large pieces, and Orbit would stay as big as its largest moment.
+final class LentMemory {
+  let start: UnsafeMutableRawPointer
+  private let size: Int
+  init?(_ size: Int) {
+    guard size > 0, let start = mmap(nil, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0), start != MAP_FAILED else { return nil }
+    (self.start, self.size) = (start, size)
+  }
+  deinit { munmap(start, size) }
+}
+
 // MARK: - Silk
 
 /// The woven light behind the cards. It flows as long as the page is looked at: a small picture, one pixel for each cell of the weave,
@@ -218,10 +232,41 @@ final class AgentMotesView: NSView {
 struct AgentDust {
   struct Grain {
     var home: SIMD2<Float>, scatter: SIMD2<Float>
+    var last: SIMD2<Float> // where it was drawn before, for the streak
     var due: Float // when it settles, or lets go
     var seed: Float
-    var color: SIMD3<Float>
-    var last: SIMD2<Float> // where it was drawn before, for the streak
+    var paint: UInt32 // its pixel of the chart
+    var color: SIMD3<Float> { SIMD3(Float(paint >> 16 & 255), Float(paint >> 8 & 255), Float(paint & 255)) * (255 / Float(paint >> 24)) }
+  }
+  /// The grains, in memory that is gone with the dust.
+  struct Grains: RandomAccessCollection {
+    private var memory: LentMemory?
+    private(set) var count = 0
+    var startIndex: Int { 0 }
+    var endIndex: Int { count }
+    init() {}
+    /// `fill` gets room for `most` grains and says how many it made.
+    init(most: Int, _ fill: (UnsafeMutablePointer<Grain>) -> Int) {
+      guard let memory = LentMemory(most * MemoryLayout<Grain>.stride) else { return }
+      count = fill(memory.start.bindMemory(to: Grain.self, capacity: most))
+      self.memory = memory
+    }
+    subscript(i: Int) -> Grain {
+      guard let memory, i >= 0, i < count else { preconditionFailure("no such grain") }
+      return memory.start.assumingMemoryBound(to: Grain.self)[i]
+    }
+    /// The grains, to work on. Dust that was copied gets grains of its own first.
+    mutating func change(_ body: (UnsafeMutablePointer<Grain>) -> Void) {
+      guard count > 0 else { return }
+      if !isKnownUniquelyReferenced(&memory) {
+        let old = self
+        self = Grains(most: old.count) { new in
+          for i in 0..<old.count { (new + i).initialize(to: old[i]) }
+          return old.count
+        }
+      }
+      if let memory { body(memory.start.assumingMemoryBound(to: Grain.self)) }
+    }
   }
   static let start: Float = 0.9, sweep: Float = 3, spread: Float = 0.35
   /// After the edge has passed a place: when the chart itself comes through there, and when no grain is left.
@@ -233,7 +278,7 @@ struct AgentDust {
   static let step: CGFloat = 1.5
 
   let leaves: Bool
-  private(set) var grains: [Grain] = []
+  private(set) var grains = Grains()
   private let plot: NSRect, hub: SIMD2<Float>?, floor: Float
   private var drawn: Float = -1
 
@@ -247,19 +292,25 @@ struct AgentDust {
     context.translateBy(x: 0, y: CGFloat(h))
     context.scaleBy(x: 1 / Self.step, y: -1 / Self.step)
     picture(context)
-    for j in 0..<h { for i in 0..<w {
-      let color = pixels[j * w + i], cover = color >> 24
-      guard cover > 90 else { continue }
-      let n = Int32(j * w + i), a = AgentNoise.hash(n, 1), b = AgentNoise.hash(n, 2), c = AgentNoise.hash(n, 3), d = AgentNoise.hash(n, 4)
-      let home = SIMD2(Float(i), Float(j)) * Float(Self.step), place = min(1, max(0, Float(order(CGPoint(x: CGFloat(home.x), y: CGFloat(home.y))))))
-      // Most stay near the middle of the stream, a few stray far.
-      let angle = b * 2 * .pi, far = (c + a) * 0.5 * c * (d > 0.93 ? 3.4 : 1.25)
-      let low = Float((CGFloat(home.y) - plot.minY) / max(1, plot.height))
-      let due = leaves ? 0.05 + place * 0.75 + (1 - low) * 0.3 + d * 0.4 : Self.start + place * Self.sweep + d * Self.spread
-      let k = 255 / Float(cover)
-      grains.append(Grain(home: home, scatter: SIMD2(cos(angle), sin(angle)) * far, due: due, seed: a,
-                          color: SIMD3(Float(color >> 16 & 255), Float(color >> 8 & 255), Float(color & 255)) * k, last: home))
-    } }
+    // Counted first, so that they need their room only once.
+    var most = 0
+    for n in 0..<w * h where pixels[n] >> 24 > 90 { most += 1 }
+    grains = Grains(most: most) { room in
+      var count = 0
+      for j in 0..<h { for i in 0..<w {
+        let color = pixels[j * w + i], cover = color >> 24
+        guard cover > 90 else { continue }
+        let n = Int32(j * w + i), a = AgentNoise.hash(n, 1), b = AgentNoise.hash(n, 2), c = AgentNoise.hash(n, 3), d = AgentNoise.hash(n, 4)
+        let home = SIMD2(Float(i), Float(j)) * Float(Self.step), place = min(1, max(0, Float(order(CGPoint(x: CGFloat(home.x), y: CGFloat(home.y))))))
+        // Most stay near the middle of the stream, a few stray far.
+        let angle = b * 2 * .pi, far = (c + a) * 0.5 * c * (d > 0.93 ? 3.4 : 1.25)
+        let low = Float((CGFloat(home.y) - plot.minY) / max(1, plot.height))
+        let due = leaves ? 0.05 + place * 0.75 + (1 - low) * 0.3 + d * 0.4 : Self.start + place * Self.sweep + d * Self.spread
+        (room + count).initialize(to: Grain(home: home, scatter: SIMD2(cos(angle), sin(angle)) * far, last: home, due: due, seed: a, paint: color))
+        count += 1
+      } }
+      return count
+    }
   }
 
   /// How much of the sweep stands as the finished chart at `time`.
@@ -310,14 +361,18 @@ struct AgentDust {
   /// The same dust, let go in the middle of its flight.
   func loosened(_ time: Double) -> AgentDust {
     var out = AgentDust(like: self, leaves: true)
-    out.grains = grains.compactMap { g in
-      let since = Float(time) - g.due
-      guard since > -1.9 else { return nil }
-      var g = g
-      if since < 0 { g.color = Self.pale }
-      (g.home, g.due) = (place(g, Float(time)), since < 0 ? 0 : 0.05 + g.seed * 0.5)
-      g.last = g.home
-      return g
+    out.grains = Grains(most: grains.count { Float(time) - $0.due > -1.9 }) { room in
+      var count = 0
+      for var g in grains {
+        let since = Float(time) - g.due
+        guard since > -1.9 else { continue }
+        if since < 0 { g.paint = Self.palePaint }
+        (g.home, g.due) = (place(g, Float(time)), since < 0 ? 0 : 0.05 + g.seed * 0.5)
+        g.last = g.home
+        (room + count).initialize(to: g)
+        count += 1
+      }
+      return count
     }
     return out
   }
@@ -326,6 +381,7 @@ struct AgentDust {
   func places(_ time: Double) -> [SIMD2<Float>] { grains.map { place($0, Float(time)) } }
 
   private static let violet = SIMD3<Float>(132, 116, 226), pink = SIMD3<Float>(214, 142, 204), peach = SIMD3<Float>(232, 170, 158), pale = SIMD3<Float>(164, 148, 234)
+  private static let palePaint: UInt32 = 0xFFA4_94EA // the same pale
 
   /// What one grain leaves on a picture: a cell of the weave, or a streak.
   private struct Mark { var at = SIMD2<Float>(), way = SIMD2<Float>(), color = SIMD3<Float>(), alpha: Float = 0, gap: Float = -1 }
@@ -342,8 +398,8 @@ struct AgentDust {
     let marks = UnsafeMutablePointer<Mark>.allocate(capacity: count)
     marks.initialize(repeating: Mark(), count: count)
     defer { marks.deallocate() }
-    grains.withUnsafeMutableBufferPointer { all in
-      nonisolated(unsafe) let grains = all.baseAddress!, marks = marks, pixels = pixels
+    grains.change { grains in
+      nonisolated(unsafe) let grains = grains, marks = marks, pixels = pixels
       DispatchQueue.concurrentPerform(iterations: (count + part - 1) / part) { k in
         for i in (k * part)..<min(count, (k + 1) * part) { marks[i] = mover.mark(&grains[i], time, origin, scale, blur) }
       }
