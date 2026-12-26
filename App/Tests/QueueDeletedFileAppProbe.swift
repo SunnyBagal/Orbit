@@ -71,6 +71,72 @@ enum QueueDeletedFileAppProbe {
       mode.turnOff()
       try? await Task.sleep(for: .milliseconds(100))
     }
+
+    // A clip that was the first half of a copy is pasted as the whole of it, which is a clip of its own.
+    func copy(_ count: Int, _ name: String, whole: Bool, completing half: ItemID? = nil, wasOlder: Bool = false) throws -> ItemID {
+      let types: [(String, Provider)] = [(PasteboardTypes.fileURL, .bytes(Synthetic.fileURL("/synthetic/\(name)")))]
+        + (whole ? [(PasteboardTypes.html, .bytes(Synthetic.html(name)))] : [])
+      let polled = PolledCapture(changeCount: count, context: CaptureContext())
+      switch try store.ingest(RecordingSnapshot(changeCount: count, types), polled: polled, completing: half, halfWasOlder: wasOlder) {
+      case .stored(let id)?, .merged(let id)?: return id
+      default: throw Failure.notStored
+      }
+    }
+    func pasted() -> (link: Data?, isWhole: Bool) {
+      let items = board.pasteboardItems ?? []
+      return (items.lazy.compactMap { $0.data(forType: .fileURL) }.first, items.contains { $0.types.contains(.html) })
+    }
+
+    let half = try copy(3_000_001, "half", whole: false), whole = try copy(3_000_002, "half", whole: true)
+    guard try copy(3_000_003, "half", whole: false) == half,
+          try copy(3_000_003, "half", whole: true, completing: half, wasOlder: true) == whole else { throw Failure.notStored }
+    let next = try copy(3_000_004, "next", whole: false)
+    notes = []
+    board.clearContents()
+    hub.update { $0.queue = [half.rawValue, next.rawValue] }
+    mode.turnOn()
+    try? await Task.sleep(for: .milliseconds(300))
+    look.arm { _ = store.beginStagingDelete([whole]) }
+    let answer = await mode.pressed(claim: { true })
+    guard !look.isArmed else { throw Failure.noLook }
+    check(answer == .paste && !pasted().isWhole && pasted().link == Synthetic.fileURL("/synthetic/next"),
+          "the whole copy is deleted during the look: ⌘V doesn't paste it", "answer \(answer), \(pasted().isWhole ? "the deleted clip" : "another clip")")
+    mode.turnOff()
+    try? await Task.sleep(for: .milliseconds(100))
+
+    // The half of a new copy joins an older clip during the look. It isn't deleted, and its place is the other's now.
+    let older = try copy(4_000_001, "joins", whole: true), first = try copy(4_000_002, "joins", whole: false)
+    let last = try copy(4_000_003, "last", whole: false)
+    notes = []
+    board.clearContents()
+    hub.update { $0.queue = [first.rawValue, last.rawValue] }
+    mode.turnOn()
+    try? await Task.sleep(for: .milliseconds(300))
+    let saving = Saving()
+    mode.isCapturing = { saving.isOn }
+    look.arm {
+      saving.set(true)
+      _ = try? store.ingest(RecordingSnapshot(changeCount: 4_000_002, [
+        (PasteboardTypes.fileURL, .bytes(Synthetic.fileURL("/synthetic/joins"))), (PasteboardTypes.html, .bytes(Synthetic.html("joins")))
+      ]), polled: PolledCapture(changeCount: 4_000_002, context: CaptureContext()), completing: first)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+        MainActor.assumeIsolated { hub.join([first: older]) }
+        saving.set(false)
+      }
+    }
+    let joined = await mode.pressed(claim: { true })
+    guard !look.isArmed, store.current(first) == older else { throw Failure.noLook }
+    check(joined == .paste && pasted().link == Synthetic.fileURL("/synthetic/joins") && notes.isEmpty,
+          "the clip joins an older one during the look: ⌘V pastes it, without a note", "answer \(joined), \(notes.count) notes")
+    mode.turnOff()
+  }
+
+  /// Whether a copy is being saved, set from the thread of the look.
+  final class Saving: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = false
+    var isOn: Bool { lock.withLock { on } }
+    func set(_ value: Bool) { lock.withLock { on = value } }
   }
 
   static func main() async {
