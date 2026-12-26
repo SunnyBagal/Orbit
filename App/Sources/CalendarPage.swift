@@ -9,6 +9,34 @@ struct Appointment: Sendable {
   let color: NSColor
 }
 
+/// Reads events. The search is synchronous and can take long, so EventKit's header says to run it off the main
+/// thread. The event store is made and used only in here, by one read at a time.
+private actor EventReader {
+  private var made: EKEventStore?
+  private var store: EKEventStore {
+    let store = made ?? EKEventStore()
+    made = store
+    return store
+  }
+
+  func events(_ span: DateInterval) -> [Appointment] {
+    guard !Task.isCancelled else { return [] } // another month was picked while this one waited
+    let store = store
+    return store.events(matching: store.predicateForEvents(withStart: span.start, end: span.end, calendars: nil)).compactMap { event -> Appointment? in
+      guard let start = event.startDate, let end = event.endDate else { return nil }
+      return Appointment(title: event.title ?? "Event", startDate: start, endDate: end, isAllDay: event.isAllDay, color: event.calendar?.color ?? .systemBlue)
+    }.sorted { $0.startDate < $1.startDate }
+  }
+  /// The same for checks, with made-up events.
+  func events(_ span: DateInterval, from read: @Sendable (DateInterval) -> [Appointment]) -> [Appointment] {
+    Task.isCancelled ? [] : read(span)
+  }
+
+  func askForAccess(_ done: @escaping @Sendable () -> Void) {
+    store.requestFullAccessToEvents { _, _ in done() }
+  }
+}
+
 /// The day a calendar shows: today, moving on at midnight, until the person picks another.
 struct CalendarDay {
   /// Year, month and day. A moment would fall on another day after a time zone change.
@@ -44,7 +72,10 @@ final class CalendarPage: NSView {
   var offscreenRead: (@Sendable (DateInterval) -> [Appointment])?
   /// The permission checks pretend to have. Read only offscreen.
   var offscreenAccess = EKAuthorizationStatus.notDetermined
-  private var events: EKEventStore?
+  private let reader = EventReader()
+  /// The month's events, kept until the day, the month or a calendar changes, or the page leaves the screen.
+  private var answer: (month: DateInterval, found: [Appointment], isCurrent: Bool)?
+  private var asking: (month: DateInterval, task: Task<Void, Never>)?
   private var connected = false
   private var agenda = NSScrollView.study(nil)
   private var lastSize = NSSize.zero
@@ -66,11 +97,12 @@ final class CalendarPage: NSView {
   }
   required init?(coder: NSCoder) { nil }
   override var isFlipped: Bool { true }
-  @objc private func changed() { rebuild() }
+  /// EventKit doesn't say which thread this arrives on.
+  @objc nonisolated private func changed() { Task { @MainActor [weak self] in self?.readAgain() } }
   /// Access may have just been turned on in System Settings.
   @objc private func cameBack() { if !connected { rebuild() } }
   /// Foundation doesn't say which thread this arrives on.
-  @objc nonisolated private func dayChanged() { Task { @MainActor [weak self] in self?.rebuild() } }
+  @objc nonisolated private func dayChanged() { Task { @MainActor [weak self] in self?.readAgain() } }
 
   /// Events are read only while the page is on screen, and none stay behind when it leaves.
   private var isShown: Bool { window != nil && !isHiddenOrHasHiddenAncestor }
@@ -78,6 +110,7 @@ final class CalendarPage: NSView {
   override func viewDidUnhide() { super.viewDidUnhide(); rebuild() }
   override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); if window == nil { clear() } else { rebuild() } }
   private func clear() {
+    forget()
     subviews.forEach { $0.removeFromSuperview() }
     agenda = .study(nil)
     lastSize = .zero
@@ -105,18 +138,44 @@ final class CalendarPage: NSView {
     onSelect?(day)
   }
 
-  private func appointments(_ month: DateInterval) -> (access: EKAuthorizationStatus, found: [Appointment]) {
-    if LibraryWindow.benchOffscreen, let offscreenRead { return (.fullAccess, offscreenRead(month)) }
-    if LibraryWindow.benchOffscreen { return (offscreenAgenda == nil ? offscreenAccess : .fullAccess, offscreenAgenda ?? []) }
-    let access = EKEventStore.authorizationStatus(for: .event)
-    guard access == .fullAccess else { return (access, []) }
-    let store = events ?? EKEventStore()
-    events = store
-    let found = store.events(matching: store.predicateForEvents(withStart: month.start, end: month.end, calendars: nil)).compactMap { event -> Appointment? in
-      guard let start = event.startDate, let end = event.endDate else { return nil }
-      return Appointment(title: event.title ?? "Event", startDate: start, endDate: end, isAllDay: event.isAllDay, color: event.calendar?.color ?? .systemBlue)
+  /// What is known of the month now. `found` is nil until its events were read once; the page is built again then.
+  private func appointments(_ month: DateInterval) -> (access: EKAuthorizationStatus, found: [Appointment]?) {
+    if LibraryWindow.benchOffscreen, offscreenRead == nil { return (offscreenAgenda == nil ? offscreenAccess : .fullAccess, offscreenAgenda ?? []) }
+    let access = LibraryWindow.benchOffscreen ? .fullAccess : EKEventStore.authorizationStatus(for: .event)
+    guard access == .fullAccess else {
+      forget()
+      return (access, [])
     }
-    return (access, found.sorted { $0.startDate < $1.startDate })
+    let known = answer?.month == month ? answer : nil
+    if asking?.month != month {
+      asking?.task.cancel()
+      asking = nil
+      if known?.isCurrent != true { ask(month) }
+    }
+    return (access, known?.found)
+  }
+
+  private func ask(_ month: DateInterval) {
+    let reader = reader, standIn = offscreenRead
+    asking = (month, Task { [weak self] in
+      let found = if let standIn { await reader.events(month, from: standIn) } else { await reader.events(month) }
+      guard !Task.isCancelled, let self else { return }
+      asking = nil
+      answer = (month, found, true)
+      rebuild()
+    })
+  }
+  /// What is shown stays until the new answer is there. A read under way may have missed the change.
+  private func readAgain() {
+    answer?.isCurrent = false
+    asking?.task.cancel()
+    asking = nil
+    rebuild()
+  }
+  private func forget() {
+    asking?.task.cancel()
+    asking = nil
+    answer = nil
   }
 
   private func rebuild() {
@@ -174,7 +233,7 @@ final class CalendarPage: NSView {
     func touches(_ e: Appointment, _ range: DateInterval) -> Bool { e.startDate < range.end && (e.endDate > range.start || e.startDate >= range.start) }
     for number in days {
       guard let value = calendar.date(byAdding: .day, value: number - 1, to: month.start), let range = calendar.dateInterval(of: .day, for: value) else { continue }
-      let at = first + number - 1, today = calendar.isDateInToday(value), marked = found.contains { touches($0, range) }
+      let at = first + number - 1, today = calendar.isDateInToday(value), marked = found?.contains { touches($0, range) } == true
       let b = DayButton(value, number: number, chosen: calendar.isDate(value, inSameDayAs: selectedDate), today: today, marked: marked, ink: ink, red: red,
                         hover: inNotch ? .white.withAlphaComponent(0.09) : palette.hover)
       b.run = { [weak self] in self?.selectDay(value) }
@@ -213,13 +272,14 @@ final class CalendarPage: NSView {
       connect.frame = NSRect(x: 0, y: reason.frame.maxY + 9, width: min(left, connect.naturalWidth), height: todayH)
       return
     }
-    let mine = found.filter { touches($0, day) }
+    let mine = (found ?? []).filter { touches($0, day) }
     let natural = mine.isEmpty ? 24 : CGFloat(mine.count) * 66 - 8
     // The notch keeps the month's height; the Library gives the agenda the rest of the page.
     let limit = inNotch ? bottom - todayH - 12 - agendaTop : max(120, bounds.height - agendaTop - todayH - 44)
     let shown = min(natural, limit)
-    if mine.isEmpty { add("Nothing planned", 14, 400, quiet, x: 0, mid: agendaTop + 12, width: left) }
-    else {
+    if mine.isEmpty {
+      if found != nil { add("Nothing planned", 14, 400, quiet, x: 0, mid: agendaTop + 12, width: left) }
+    } else {
       let doc = StudyBox()
       doc.frame = NSRect(x: 0, y: 0, width: left, height: natural)
       for (i, event) in mine.enumerated() {
@@ -243,9 +303,8 @@ final class CalendarPage: NSView {
     if inNotch { onConnectInLibrary?(); return }
     guard !LibraryWindow.benchOffscreen else { return }
     if EKEventStore.authorizationStatus(for: .event) == .notDetermined {
-      let store = events ?? EKEventStore()
-      events = store
-      store.requestFullAccessToEvents { [weak self] _, _ in Task { @MainActor in self?.rebuild() } }
+      let reader = reader
+      Task { [weak self] in await reader.askForAccess { Task { @MainActor in self?.rebuild() } } }
     } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
       NSWorkspace.shared.open(url)
     }
