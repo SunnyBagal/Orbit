@@ -1,0 +1,163 @@
+import AppKit
+import ClipCore
+import ClipCoreTestSupport
+import Darwin
+import ImageIO
+import UniformTypeIdentifiers
+
+/// Opening the Library again and again adds nothing to the system's cache of drawn pictures, and its small
+/// pictures look like the ones ImageIO makes. Synthetic pictures in a made-up store; prints sizes, never content.
+@main @MainActor
+enum LibraryPictureCacheAppProbe {
+  static var passed = 0, failures = 0
+
+  static func check(_ ok: Bool, _ what: String) {
+    if ok { passed += 1 } else { failures += 1; print("MISS " + what) }
+  }
+
+  static func main() async throws {
+    try requireOrbitGuard()
+    setvbuf(stdout, nil, _IOLBF, 0)
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.accessory)
+    let folder = try makeTemporaryStoreDirectory("library-picture-cache-probe")
+    defer { try? FileManager.default.removeItem(at: folder) }
+    // The cache first: the comparison below fills it with ImageIO's own drawing.
+    try await openings(folder)
+    try pictures(folder)
+    print("Library picture cache: \(passed) passed, \(failures) failed")
+    if failures > 0 { exit(1) }
+  }
+
+  // MARK: The cache
+
+  /// What the malloc zone of purgeable memory holds. CoreGraphics keeps the pictures it has drawn there.
+  static func drawnPictures() -> Double {
+    var zones: UnsafeMutablePointer<vm_address_t>?, count: UInt32 = 0, bytes = 0
+    malloc_get_all_zones(mach_task_self_, nil, &zones, &count)
+    for index in 0..<Int(count) {
+      guard let zone = UnsafeMutablePointer<malloc_zone_t>(bitPattern: UInt(zones![index])),
+            let name = malloc_get_zone_name(zone), String(cString: name).contains("Purgeable") else { continue }
+      var statistics = malloc_statistics_t()
+      malloc_zone_statistics(zone, &statistics)
+      bytes += statistics.size_in_use
+    }
+    return Double(bytes) / 1_048_576
+  }
+
+  static func openings(_ folder: URL) async throws {
+    let store = try ClipStore(directory: folder)
+    for index in 1...40 {
+      _ = try store.ingest(
+        RecordingSnapshot(changeCount: index, [(PasteboardTypes.png, .bytes(Synthetic.image(width: 1600, height: 1000, format: .png, seed: UInt64(index))))]),
+        context: CaptureContext(now: Date(timeIntervalSince1970: Double(index))))
+    }
+    try await store.drainBackgroundWork()
+    let suite = "orbit-picture-cache-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = AppSettings(defaults: defaults), library = LibraryWindow()
+    let before = drawnPictures()
+    var held: [Double] = []
+    for _ in 0..<4 {
+      library.show(store: store, settings: settings, onCopy: { _, _, _ in }, onStoreMutated: {})
+      library.activeWindow?.alphaValue = 0.02
+      for _ in 0..<10 {
+        library.activeWindow?.displayIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+      }
+      library.close()
+      try await Task.sleep(for: .milliseconds(400))
+      held.append(drawnPictures())
+    }
+    print(String(format: "drawn pictures: %.2f MiB before, then ", before) + held.map { String(format: "%.2f", $0) }.joined(separator: " "))
+    check(held.max()! <= before + 1, String(format: "openings added %.2f MiB of drawn pictures", held.max()! - before))
+  }
+
+  // MARK: The pictures
+
+  static func reference(_ url: URL, _ side: Int) -> CGImage? {
+    CGImageSourceCreateWithURL(url as CFURL, nil).flatMap {
+      CGImageSourceCreateThumbnailAtIndex($0, 0, [
+        kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+        kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: side,
+      ] as CFDictionary)
+    }
+  }
+
+  static func pixels(_ image: CGImage) -> [UInt8] {
+    let width = image.width, height = image.height
+    var bytes = [UInt8](repeating: 0, count: width * height * 4)
+    bytes.withUnsafeMutableBytes { raw in
+      let context = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                              space: CGColorSpace(name: CGColorSpace.displayP3)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+    return bytes
+  }
+
+  /// Stripes, a see-through corner and strong colours, so a wrong turn, colour space or alpha shows.
+  static func drawn(_ width: Int, _ height: Int, _ space: CFString, bits: Int = 8, alpha: Bool = true) -> CGImage {
+    let color = CGColorSpace(name: space)!, gray = color.model == .monochrome
+    let info: CGImageAlphaInfo = gray ? .none : alpha ? .premultipliedLast : .noneSkipLast
+    let order = bits == 16 ? CGBitmapInfo.byteOrder16Little.rawValue : 0
+    let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: bits, bytesPerRow: 0, space: color, bitmapInfo: info.rawValue | order)!
+    func fill(_ parts: [CGFloat], _ rect: CGRect) {
+      context.setFillColor(CGColor(colorSpace: color, components: gray ? [parts[0], parts[3]] : parts)!)
+      context.fill(rect)
+    }
+    let w = CGFloat(width), h = CGFloat(height)
+    fill([0.9, 0.1, 0.2, 1], CGRect(x: 0, y: 0, width: w, height: h / 2))
+    fill([0.1, 0.8, 0.3, 1], CGRect(x: 0, y: h / 2, width: w / 2, height: h / 2))
+    fill([0.2, 0.3, 1, 0.5], CGRect(x: w / 2, y: h / 2, width: w / 4, height: h / 2))
+    for x in stride(from: 0, to: width, by: 7) { fill([0.05, 0.05, 0.05, 1], CGRect(x: x, y: 0, width: 2, height: height / 3)) }
+    return context.makeImage()!
+  }
+
+  static func write(_ image: CGImage, _ type: UTType, _ url: URL, orientation: Int = 1) {
+    let destination = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(destination, image, [kCGImagePropertyOrientation: orientation] as CFDictionary)
+    precondition(CGImageDestinationFinalize(destination))
+  }
+
+  static func pictures(_ folder: URL) throws {
+    let cases: [(String, CGImage, UTType, Int)] = [
+      ("see-through", drawn(1600, 1000, CGColorSpace.sRGB), .png, 1),
+      ("wide colours", drawn(1600, 1000, CGColorSpace.displayP3), .png, 1),
+      ("grey", drawn(1600, 1000, CGColorSpace.genericGrayGamma2_2), .png, 1),
+      ("16 bits", drawn(1600, 1000, CGColorSpace.sRGB, bits: 16), .png, 1),
+      ("photo", drawn(1600, 1000, CGColorSpace.sRGB, alpha: false), .jpeg, 1),
+      ("turned photo", drawn(1600, 1000, CGColorSpace.sRGB, alpha: false), .jpeg, 6),
+      ("mirrored photo", drawn(1600, 1000, CGColorSpace.sRGB, alpha: false), .jpeg, 2),
+      ("odd shape", drawn(2001, 37, CGColorSpace.sRGB), .png, 1),
+      ("small", drawn(90, 61, CGColorSpace.sRGB), .png, 1),
+      ("large", drawn(6000, 4000, CGColorSpace.sRGB, alpha: false), .png, 1),
+    ]
+    for (name, image, type, orientation) in cases {
+      let url = folder.appendingPathComponent(name + "." + type.preferredFilenameExtension!)
+      write(image, type, url, orientation: orientation)
+      for side in [160, 912] {
+        guard let made = LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: side), let wanted = reference(url, side) else {
+          check(false, "\(name) at \(side): no picture")
+          continue
+        }
+        // Three tries each, and the fastest: enough to see a slower way, not a benchmark.
+        func fastest(_ work: () -> CGImage?) -> Double {
+          (0..<3).map { _ in
+            let start = ContinuousClock.now
+            _ = work()
+            return (ContinuousClock.now - start) / .milliseconds(1)
+          }.min()!
+        }
+        let own = fastest { LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: side) }, system = fastest { reference(url, side) }
+        guard made.width == wanted.width, made.height == wanted.height else {
+          check(false, "\(name) at \(side): \(made.width) x \(made.height), ImageIO makes \(wanted.width) x \(wanted.height)")
+          continue
+        }
+        let a = pixels(made), b = pixels(wanted)
+        let mean = Double(zip(a, b).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }) / Double(a.count)
+        print(String(format: "%@ at %d: mean difference %.2f of 255, %.1f ms, ImageIO %.1f ms", name, side, mean, own, system))
+        check(mean <= 3, String(format: "%@ at %d differs from ImageIO's by %.2f of 255", name, side, mean))
+      }
+    }
+  }
+}
