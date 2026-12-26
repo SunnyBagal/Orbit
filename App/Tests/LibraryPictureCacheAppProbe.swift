@@ -148,31 +148,75 @@ enum LibraryPictureCacheAppProbe {
     return context.makeImage()!
   }
 
-  static func write(_ image: CGImage, _ type: UTType, _ url: URL, orientation: Int = 1) {
-    let destination = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, 1, nil)!
-    CGImageDestinationAddImage(destination, image, [kCGImagePropertyOrientation: orientation] as CFDictionary)
+  static func write(_ image: CGImage, _ type: UTType, _ url: URL, _ more: [CFString: Any] = [:], frames: Int = 1) {
+    let destination = CGImageDestinationCreateWithURL(url as CFURL, type.identifier as CFString, frames, nil)!
+    for _ in 0..<frames { CGImageDestinationAddImage(destination, image, more as CFDictionary) }
     precondition(CGImageDestinationFinalize(destination))
   }
 
+  /// What a fixture must turn out to be when it is read back, or its case tests nothing.
+  static func readBack(_ url: URL, _ image: CGImage, _ asked: [CFString: Any], frames: Int) -> Bool {
+    guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) == frames,
+          let found = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return false }
+    let name = image.colorSpace?.name
+    let profile = name == CGColorSpace.displayP3 ? (found[kCGImagePropertyProfileName] as? String)?.contains("P3") == true : true
+    let model = found[kCGImagePropertyColorModel] as? String
+    return found[kCGImagePropertyPixelWidth] as? Int == image.width && found[kCGImagePropertyPixelHeight] as? Int == image.height
+      && found[kCGImagePropertyDepth] as? Int == image.bitsPerComponent && profile
+      && model == (image.colorSpace?.model == .monochrome ? "Gray" : "RGB")
+      && asked.allSatisfy { key, value in (found[key] as? NSNumber).map { abs($0.doubleValue - (value as! NSNumber).doubleValue) < 1 } == true }
+  }
+
+  /// The largest difference of one square of 16 x 16 pixels, on average over its pixels.
+  static func worstTile(_ a: [UInt8], _ b: [UInt8], width: Int, height: Int) -> Double {
+    var worst = 0.0
+    for top in stride(from: 0, to: height, by: 16) {
+      for left in stride(from: 0, to: width, by: 16) {
+        var sum = 0, count = 0
+        for y in top..<min(top + 16, height) {
+          for at in (y * width + left) * 4..<(y * width + min(left + 16, width)) * 4 { sum += abs(Int(a[at]) - Int(b[at])); count += 1 }
+        }
+        worst = max(worst, Double(sum) / Double(count))
+      }
+    }
+    return worst
+  }
+
   static func pictures(_ folder: URL) throws {
-    let cases: [(String, CGImage, UTType, Int)] = [
-      ("see-through", drawn(1600, 1000, CGColorSpace.sRGB), .png, 1),
-      ("wide colours", drawn(1600, 1000, CGColorSpace.displayP3), .png, 1),
-      ("grey", drawn(1600, 1000, CGColorSpace.genericGrayGamma2_2), .png, 1),
-      ("16 bits", drawn(1600, 1000, CGColorSpace.sRGB, bits: 16), .png, 1),
-      ("photo", drawn(1600, 1000, CGColorSpace.sRGB, alpha: false), .jpeg, 1),
-      ("turned photo", drawn(1600, 1000, CGColorSpace.sRGB, alpha: false), .jpeg, 6),
-      ("mirrored photo", drawn(1600, 1000, CGColorSpace.sRGB, alpha: false), .jpeg, 2),
-      ("odd shape", drawn(2001, 37, CGColorSpace.sRGB), .png, 1),
-      ("small", drawn(90, 61, CGColorSpace.sRGB), .png, 1),
-      ("large", drawn(6000, 4000, CGColorSpace.sRGB, alpha: false), .png, 1),
+    let photo = drawn(1600, 1000, CGColorSpace.sRGB, alpha: false)
+    let cases: [(String, CGImage, UTType, [CFString: Any], Int)] = [
+      ("see-through", drawn(1600, 1000, CGColorSpace.sRGB), .png, [:], 1),
+      ("wide colours", drawn(1600, 1000, CGColorSpace.displayP3), .png, [:], 1),
+      ("grey", drawn(1600, 1000, CGColorSpace.genericGrayGamma2_2), .png, [:], 1),
+      ("16 bits", drawn(1600, 1000, CGColorSpace.sRGB, bits: 16), .png, [:], 1),
+      ("photo", photo, .jpeg, [:], 1),
+      ("tiff", photo, .tiff, [:], 1),
+      ("heic", photo, .heic, [:], 1),
+      ("turned photo", photo, .jpeg, [kCGImagePropertyOrientation: 6], 1),
+      ("mirrored photo", photo, .jpeg, [kCGImagePropertyOrientation: 2], 1),
+      ("odd shape", drawn(2001, 37, CGColorSpace.sRGB), .png, [:], 1),
+      ("one pixel high", drawn(1500, 1, CGColorSpace.sRGB), .png, [:], 1),
+      ("one pixel", drawn(1, 1, CGColorSpace.sRGB), .png, [:], 1),
+      ("small", drawn(90, 61, CGColorSpace.sRGB), .png, [:], 1),
+      ("animated", drawn(600, 400, CGColorSpace.sRGB, alpha: false), .gif, [:], 3),
+      ("16 megapixels", drawn(4000, 4000, CGColorSpace.sRGB, alpha: false), .png, [:], 1),
+      ("large", drawn(6000, 4000, CGColorSpace.sRGB, alpha: false), .png, [:], 1),
+      ("cut off", photo, .png, [:], 1),
+      ("cut off photo", photo, .jpeg, [:], 1),
     ]
-    for (name, image, type, orientation) in cases {
+    for (name, image, type, more, frames) in cases {
       let url = folder.appendingPathComponent(name + "." + type.preferredFilenameExtension!)
-      write(image, type, url, orientation: orientation)
+      write(image, type, url, more, frames: frames)
+      check(readBack(url, image, more, frames: frames), "\(name): the made-up picture isn't what it claims to be")
+      if name.hasPrefix("cut off") {
+        let whole = try Data(contentsOf: url)
+        try whole.prefix(whole.count / 2).write(to: url)
+      }
       for side in [160, 912] {
-        guard let made = LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: side), let wanted = reference(url, side) else {
-          check(false, "\(name) at \(side): no picture")
+        let own = LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: side), system = reference(url, side)
+        if own == nil, system == nil, name.hasPrefix("cut off") { print("\(name) at \(side): no picture from either"); continue }
+        guard let made = own, let wanted = system else {
+          check(false, "\(name) at \(side): no picture from \(own == nil ? "the Library" : "ImageIO")")
           continue
         }
         // Three tries each, and the fastest: enough to see a slower way, not a benchmark.
@@ -183,15 +227,17 @@ enum LibraryPictureCacheAppProbe {
             return (ContinuousClock.now - start) / .milliseconds(1)
           }.min()!
         }
-        let own = fastest { LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: side) }, system = fastest { reference(url, side) }
+        let ownTime = fastest { LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: side) }, systemTime = fastest { reference(url, side) }
         guard made.width == wanted.width, made.height == wanted.height else {
           check(false, "\(name) at \(side): \(made.width) x \(made.height), ImageIO makes \(wanted.width) x \(wanted.height)")
           continue
         }
         let a = pixels(made), b = pixels(wanted)
         let mean = Double(zip(a, b).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }) / Double(a.count)
-        print(String(format: "%@ at %d: mean difference %.2f of 255, %.1f ms, ImageIO %.1f ms", name, side, mean, own, system))
+        let tile = worstTile(a, b, width: made.width, height: made.height)
+        print(String(format: "%@ at %d: mean difference %.2f of 255, %.1f ms, ImageIO %.1f ms, worst square %.1f", name, side, mean, ownTime, systemTime, tile))
         check(mean <= 3, String(format: "%@ at %d differs from ImageIO's by %.2f of 255", name, side, mean))
+        check(tile <= 16, String(format: "%@ at %d: one square differs by %.1f of 255", name, side, tile))
       }
     }
   }
