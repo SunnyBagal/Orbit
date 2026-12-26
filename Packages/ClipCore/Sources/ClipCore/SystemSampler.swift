@@ -20,6 +20,18 @@ public enum SystemMemoryPressure: String, Sendable, Equatable {
   }
 }
 
+public struct SystemHostInfo: Sendable, Equatable {
+  public let macOSVersion: String
+  public let uptimeSeconds: TimeInterval?
+  public let cpuModel: String?
+
+  public init(macOSVersion: String, uptimeSeconds: TimeInterval?, cpuModel: String?) {
+    self.macOSVersion = macOSVersion
+    self.uptimeSeconds = uptimeSeconds
+    self.cpuModel = cpuModel
+  }
+}
+
 public struct SystemMemoryCounters: Sendable, Equatable {
   public let totalBytes: UInt64
   public let pageSize: UInt64
@@ -28,9 +40,10 @@ public struct SystemMemoryCounters: Sendable, Equatable {
   public let wiredPages: UInt64
   public let compressedPages: UInt64
   public let swapUsedBytes: UInt64?
+  public let swapTotalBytes: UInt64?
 
   public init(totalBytes: UInt64, pageSize: UInt64, internalPages: UInt64, purgeablePages: UInt64,
-              wiredPages: UInt64, compressedPages: UInt64, swapUsedBytes: UInt64? = nil) {
+              wiredPages: UInt64, compressedPages: UInt64, swapUsedBytes: UInt64? = nil, swapTotalBytes: UInt64? = nil) {
     self.totalBytes = totalBytes
     self.pageSize = pageSize
     self.internalPages = internalPages
@@ -38,6 +51,7 @@ public struct SystemMemoryCounters: Sendable, Equatable {
     self.wiredPages = wiredPages
     self.compressedPages = compressedPages
     self.swapUsedBytes = swapUsedBytes
+    self.swapTotalBytes = swapTotalBytes
   }
 }
 
@@ -49,10 +63,12 @@ public struct SystemMemoryReading: Sendable, Equatable {
   public let usedBytes: UInt64
   public let availableBytes: UInt64
   public let swapUsedBytes: UInt64?
+  public let swapTotalBytes: UInt64?
   public let pressure: SystemMemoryPressure
 
   public init(totalBytes: UInt64, appBytes: UInt64, wiredBytes: UInt64, compressedBytes: UInt64,
-              usedBytes: UInt64, availableBytes: UInt64, swapUsedBytes: UInt64?, pressure: SystemMemoryPressure) {
+              usedBytes: UInt64, availableBytes: UInt64, swapUsedBytes: UInt64?, swapTotalBytes: UInt64? = nil,
+              pressure: SystemMemoryPressure) {
     self.totalBytes = totalBytes
     self.appBytes = appBytes
     self.wiredBytes = wiredBytes
@@ -60,6 +76,7 @@ public struct SystemMemoryReading: Sendable, Equatable {
     self.usedBytes = usedBytes
     self.availableBytes = availableBytes
     self.swapUsedBytes = swapUsedBytes
+    self.swapTotalBytes = swapTotalBytes
     self.pressure = pressure
   }
 
@@ -122,11 +139,81 @@ public struct SystemCPUState: Sendable, Equatable {
   }
 }
 
+public struct SystemGraphicsReading: Sendable, Equatable {
+  public let name: String?
+  public let percent: Double
+
+  public init(name: String?, percent: Double) {
+    self.name = name
+    self.percent = percent
+  }
+}
+
+public struct SystemProcessSample: Sendable, Equatable {
+  public let pid: Int32
+  public let ppid: Int32
+  public let startTimeUsec: UInt64
+  public let uid: UInt32
+  public let executablePath: String?
+  public let name: String
+  public let physFootprint: UInt64?
+
+  public init(pid: Int32, ppid: Int32, startTimeUsec: UInt64, uid: UInt32,
+              executablePath: String?, name: String, physFootprint: UInt64?) {
+    self.pid = pid
+    self.ppid = ppid
+    self.startTimeUsec = startTimeUsec
+    self.uid = uid
+    self.executablePath = executablePath
+    self.name = name
+    self.physFootprint = physFootprint
+  }
+}
+
+public struct SystemTopApp: Sendable, Equatable {
+  public let id: String
+  public let name: String
+  public let appPath: String?
+  public let memoryBytes: UInt64
+
+  public init(id: String, name: String, appPath: String?, memoryBytes: UInt64) {
+    self.id = id
+    self.name = name
+    self.appPath = appPath
+    self.memoryBytes = memoryBytes
+  }
+}
+
+public struct SystemVolumeInfo: Sendable, Equatable {
+  public let name: String
+  public let isRoot: Bool
+  public let isReadOnly: Bool
+  public let isLocal: Bool
+  public let isBrowsable: Bool
+  public let availableBytes: Int64?
+  public let totalBytes: Int64?
+
+  public init(name: String, isRoot: Bool, isReadOnly: Bool, isLocal: Bool, isBrowsable: Bool,
+              availableBytes: Int64?, totalBytes: Int64?) {
+    self.name = name
+    self.isRoot = isRoot
+    self.isReadOnly = isReadOnly
+    self.isLocal = isLocal
+    self.isBrowsable = isBrowsable
+    self.availableBytes = availableBytes
+    self.totalBytes = totalBytes
+  }
+}
+
 public struct SystemDiskReading: Sendable, Equatable {
+  public let name: String
+  public let isRoot: Bool
   public let availableBytes: UInt64
   public let totalBytes: UInt64
 
-  public init(availableBytes: UInt64, totalBytes: UInt64) {
+  public init(name: String, isRoot: Bool, availableBytes: UInt64, totalBytes: UInt64) {
+    self.name = name
+    self.isRoot = isRoot
     self.availableBytes = availableBytes
     self.totalBytes = totalBytes
   }
@@ -140,54 +227,74 @@ public struct SystemDiskReading: Sendable, Equatable {
 }
 
 public struct SystemSnapshot: Sendable, Equatable {
+  public let host: SystemHostInfo?
   public let memory: SystemMemoryReading?
   public let cpu: SystemRate?
-  public let graphicsPercent: Double?
-  public let disk: SystemDiskReading?
+  public let graphics: SystemGraphicsReading?
+  public let topApps: [SystemTopApp]
+  public let disks: [SystemDiskReading]
 
-  public init(memory: SystemMemoryReading?, cpu: SystemRate?, graphicsPercent: Double?, disk: SystemDiskReading?) {
+  public init(
+    host: SystemHostInfo? = nil,
+    memory: SystemMemoryReading?,
+    cpu: SystemRate?,
+    graphics: SystemGraphicsReading?,
+    topApps: [SystemTopApp] = [],
+    disks: [SystemDiskReading] = []
+  ) {
+    self.host = host
     self.memory = memory
     self.cpu = cpu
-    self.graphicsPercent = graphicsPercent
-    self.disk = disk
+    self.graphics = graphics
+    self.topApps = topApps
+    self.disks = disks
   }
 }
 
 public struct SystemReader: Sendable {
+  public var readHostInfo: @Sendable () -> SystemHostInfo?
   public var readMemoryCounters: @Sendable () -> SystemMemoryCounters?
   public var readInitialPressure: @Sendable () -> SystemMemoryPressure
   public var readCPUCounters: @Sendable () -> SystemCPUCounters?
-  public var readGraphicsPercent: @Sendable () -> Double?
-  public var readDisk: @Sendable () -> SystemDiskReading?
+  public var readGraphics: @Sendable () -> SystemGraphicsReading?
+  public var readTopApps: @Sendable () -> [SystemTopApp]
+  public var readDisks: @Sendable () -> [SystemDiskReading]
 
   public init(
+    readHostInfo: @escaping @Sendable () -> SystemHostInfo? = { nil },
     readMemoryCounters: @escaping @Sendable () -> SystemMemoryCounters?,
     readInitialPressure: @escaping @Sendable () -> SystemMemoryPressure,
     readCPUCounters: @escaping @Sendable () -> SystemCPUCounters?,
-    readGraphicsPercent: @escaping @Sendable () -> Double?,
-    readDisk: @escaping @Sendable () -> SystemDiskReading?
+    readGraphics: @escaping @Sendable () -> SystemGraphicsReading?,
+    readTopApps: @escaping @Sendable () -> [SystemTopApp] = { [] },
+    readDisks: @escaping @Sendable () -> [SystemDiskReading]
   ) {
+    self.readHostInfo = readHostInfo
     self.readMemoryCounters = readMemoryCounters
     self.readInitialPressure = readInitialPressure
     self.readCPUCounters = readCPUCounters
-    self.readGraphicsPercent = readGraphicsPercent
-    self.readDisk = readDisk
+    self.readGraphics = readGraphics
+    self.readTopApps = readTopApps
+    self.readDisks = readDisks
   }
 
   public static let live = SystemReader(
+    readHostInfo: SystemSampler.liveHostInfo,
     readMemoryCounters: SystemSampler.liveMemoryCounters,
     readInitialPressure: SystemSampler.liveInitialPressure,
     readCPUCounters: SystemSampler.liveCPUCounters,
-    readGraphicsPercent: SystemSampler.liveGraphicsPercent,
-    readDisk: SystemSampler.liveDisk
+    readGraphics: SystemSampler.liveGraphicsReading,
+    readTopApps: { SystemSampler.groupTopApps(SystemSampler.liveProcessSamples(), limit: 3) },
+    readDisks: SystemSampler.liveDisks
   )
 }
 
-/// Samples memory, processor, graphics and disk off the main thread while started.
+/// Samples memory, processor, graphics, top apps and disks off the main thread while started.
 /// Stops synchronously via a generation lock so nothing runs or stays behind when closed.
 public final class SystemSampler: @unchecked Sendable {
   private let reader: SystemReader
   private let fastIntervalSeconds: Double
+  private let topAppsEvery: Int
   private let diskEvery: Int
   private let useMemoryPressureSource: Bool
   private let queue = DispatchQueue(label: "com.sunnybagal.orbit.system-sampler", qos: .utility)
@@ -203,18 +310,21 @@ public final class SystemSampler: @unchecked Sendable {
   private var pressureSource: DispatchSourceMemoryPressure?
   private var cpuState = SystemCPUState()
   private var currentPressure: SystemMemoryPressure?
-  private var cachedDisk: SystemDiskReading?
+  private var cachedTopApps: [SystemTopApp] = []
+  private var cachedDisks: [SystemDiskReading] = []
   private var tickCount = 0
   private var onSample: (@Sendable (SystemSnapshot) -> Void)?
 
   public init(
     reader: SystemReader = .live,
     fastIntervalSeconds: Double = 2.0,
+    topAppsEvery: Int = 2,
     diskEvery: Int = 5,
     useMemoryPressureSource: Bool = true
   ) {
     self.reader = reader
     self.fastIntervalSeconds = max(0.05, fastIntervalSeconds)
+    self.topAppsEvery = max(1, topAppsEvery)
     self.diskEvery = max(1, diskEvery)
     self.useMemoryPressureSource = useMemoryPressureSource
   }
@@ -237,7 +347,8 @@ public final class SystemSampler: @unchecked Sendable {
       self.onSample = onSample
       self.cpuState.reset()
       self.currentPressure = nil
-      self.cachedDisk = nil
+      self.cachedTopApps = []
+      self.cachedDisks = []
       self.tickCount = 0
 
       if self.useMemoryPressureSource {
@@ -252,7 +363,7 @@ public final class SystemSampler: @unchecked Sendable {
           } else if mask.contains(.normal) {
             self.currentPressure = .normal
           }
-          self.sampleOnQueue(generation: gen, refreshDisk: false)
+          self.sampleOnQueue(generation: gen, refreshApps: false, refreshDisks: false)
         }
         self.pressureSource = source
         source.resume()
@@ -264,9 +375,10 @@ public final class SystemSampler: @unchecked Sendable {
       timer.schedule(deadline: .now(), repeating: .nanoseconds(intervalNs), leeway: .nanoseconds(leewayNs))
       timer.setEventHandler { [weak self] in
         guard let self, self.isCurrent(gen) else { return }
-        let refreshDisk = (self.tickCount % self.diskEvery) == 0
+        let refreshApps = (self.tickCount % self.topAppsEvery) == 0
+        let refreshDisks = (self.tickCount % self.diskEvery) == 0
         self.tickCount += 1
-        self.sampleOnQueue(generation: gen, refreshDisk: refreshDisk)
+        self.sampleOnQueue(generation: gen, refreshApps: refreshApps, refreshDisks: refreshDisks)
       }
       self.timer = timer
       timer.resume()
@@ -294,12 +406,15 @@ public final class SystemSampler: @unchecked Sendable {
     pressureSource = nil
     cpuState.reset()
     currentPressure = nil
-    cachedDisk = nil
+    cachedTopApps = []
+    cachedDisks = []
     tickCount = 0
     onSample = nil
   }
 
-  private func sampleOnQueue(generation: UInt64, refreshDisk: Bool) {
+  private func sampleOnQueue(generation: UInt64, refreshApps: Bool, refreshDisks: Bool) {
+    guard isCurrent(generation) else { return }
+    let host = reader.readHostInfo()
     guard isCurrent(generation) else { return }
     let pressure: SystemMemoryPressure
     if let existing = currentPressure {
@@ -314,16 +429,38 @@ public final class SystemSampler: @unchecked Sendable {
     guard isCurrent(generation) else { return }
     let cpu = reader.readCPUCounters().map { cpuState.sample($0) }
     guard isCurrent(generation) else { return }
-    let graphics = reader.readGraphicsPercent()
+    let graphics = reader.readGraphics()
     guard isCurrent(generation) else { return }
-    if refreshDisk {
-      cachedDisk = reader.readDisk()
+    if refreshApps {
+      cachedTopApps = reader.readTopApps()
+    }
+    guard isCurrent(generation) else { return }
+    if refreshDisks {
+      cachedDisks = reader.readDisks()
     }
     guard isCurrent(generation), let callback = onSample else { return }
-    callback(SystemSnapshot(memory: memory, cpu: cpu, graphicsPercent: graphics, disk: cachedDisk))
+    callback(SystemSnapshot(
+      host: host,
+      memory: memory,
+      cpu: cpu,
+      graphics: graphics,
+      topApps: cachedTopApps,
+      disks: cachedDisks
+    ))
   }
 
   // MARK: - Pure formulas
+
+  public static func formatUptime(_ seconds: TimeInterval?) -> String? {
+    guard let seconds, seconds.isFinite, seconds >= 0 else { return nil }
+    let totalMinutes = Int(seconds / 60)
+    let days = totalMinutes / (60 * 24)
+    let hours = (totalMinutes / 60) % 24
+    let minutes = totalMinutes % 60
+    if days > 0 { return "up \(days)d \(hours)h" }
+    if hours > 0 { return "up \(hours)h \(minutes)m" }
+    return "up \(minutes)m"
+  }
 
   public static func computeMemory(_ counters: SystemMemoryCounters, pressure: SystemMemoryPressure) -> SystemMemoryReading? {
     guard counters.totalBytes > 0, counters.pageSize > 0 else { return nil }
@@ -346,21 +483,61 @@ public final class SystemSampler: @unchecked Sendable {
       usedBytes: usedBytes,
       availableBytes: availableBytes,
       swapUsedBytes: counters.swapUsedBytes,
+      swapTotalBytes: counters.swapTotalBytes,
       pressure: pressure
     )
   }
 
-  public static func computeDisk(availableBytes: Int64?, totalBytes: Int64?) -> SystemDiskReading? {
+  public static func computeDisk(name: String, isRoot: Bool,
+                                 availableBytes: Int64?, totalBytes: Int64?) -> SystemDiskReading? {
     guard let availableBytes, let totalBytes, totalBytes > 0, availableBytes >= 0, availableBytes <= totalBytes else {
       return nil
     }
-    return SystemDiskReading(availableBytes: UInt64(availableBytes), totalBytes: UInt64(totalBytes))
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    return SystemDiskReading(
+      name: trimmed.isEmpty ? (isRoot ? "Start disk" : "Disk") : trimmed,
+      isRoot: isRoot,
+      availableBytes: UInt64(availableBytes),
+      totalBytes: UInt64(totalBytes)
+    )
+  }
+
+  /// Keeps the start volume first, then other real writable local drives visible in Finder.
+  /// Excludes mounted read-only disk images (installers) and non-local/virtual mounts.
+  public static func computeDisks(_ volumes: [SystemVolumeInfo]) -> [SystemDiskReading] {
+    var root: SystemDiskReading?
+    var others: [SystemDiskReading] = []
+    for vol in volumes {
+      if !vol.isRoot {
+        guard vol.isBrowsable, vol.isLocal, !vol.isReadOnly else { continue }
+      }
+      guard let reading = computeDisk(
+        name: vol.name,
+        isRoot: vol.isRoot,
+        availableBytes: vol.availableBytes,
+        totalBytes: vol.totalBytes
+      ) else { continue }
+      if vol.isRoot {
+        if root == nil { root = reading }
+      } else {
+        others.append(reading)
+      }
+    }
+    others.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    return (root.map { [$0] } ?? []) + others
   }
 
   /// "Device Utilization %" in IOAccelerator PerformanceStatistics is no public promise; hide the row when missing or odd.
   public static func parseGraphicsUtilization(from properties: [String: Any]?) -> Double? {
     guard let stats = properties?["PerformanceStatistics"] as? [String: Any] else { return nil }
     return parsePerformanceStatistics(stats)
+  }
+
+  public static func parseGraphicsReading(from properties: [String: Any]?) -> SystemGraphicsReading? {
+    guard let pct = parseGraphicsUtilization(from: properties) else { return nil }
+    let rawModel = (properties?["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let name = rawModel?.isEmpty == false ? rawModel : nil
+    return SystemGraphicsReading(name: name, percent: pct)
   }
 
   public static func parsePerformanceStatistics(_ stats: [String: Any]?) -> Double? {
@@ -387,17 +564,134 @@ public final class SystemSampler: @unchecked Sendable {
     return value
   }
 
-  public static func graphicsUtilization(fromAccelerators entries: [[String: Any]]) -> Double? {
-    var best: Double?
+  public static func graphicsReading(fromAccelerators entries: [[String: Any]]) -> SystemGraphicsReading? {
+    var best: SystemGraphicsReading?
     for entry in entries {
-      if let value = parseGraphicsUtilization(from: entry) {
-        best = best.map { max($0, value) } ?? value
+      if let reading = parseGraphicsReading(from: entry) {
+        if let existing = best {
+          if reading.percent > existing.percent { best = reading }
+        } else {
+          best = reading
+        }
       }
     }
     return best
   }
 
+  /// Outermost `.app` bundle path and display name from an executable path (so helpers group with their host app).
+  public static func outermostAppBundle(from path: String?) -> (path: String, name: String)? {
+    guard let path, !path.isEmpty else { return nil }
+    let components = (path as NSString).pathComponents
+    var built: [String] = []
+    for component in components {
+      built.append(component)
+      if component.hasSuffix(".app"), component.count > 4 {
+        let appPath = NSString.path(withComponents: built)
+        let display = String(component.dropLast(4))
+        return (appPath, display)
+      }
+    }
+    return nil
+  }
+
+  /// Groups processes by outermost `.app` path first, then parent chain (verifying parent birth <= child birth
+  /// so a reused PID never steals an older child), sums `physFootprint`, and returns the top `limit` entries.
+  public static func groupTopApps(_ samples: [SystemProcessSample], limit: Int = 3) -> [SystemTopApp] {
+    guard limit > 0 else { return [] }
+    var byPID: [Int32: SystemProcessSample] = [:]
+    byPID.reserveCapacity(samples.count)
+    for sample in samples where sample.pid > 0 {
+      if let existing = byPID[sample.pid] {
+        if sample.startTimeUsec >= existing.startTimeUsec { byPID[sample.pid] = sample }
+      } else {
+        byPID[sample.pid] = sample
+      }
+    }
+
+    struct Bucket {
+      let id: String
+      let name: String
+      let appPath: String?
+      var bytes: UInt64
+    }
+    var buckets: [String: Bucket] = [:]
+
+    for proc in byPID.values {
+      guard let footprint = proc.physFootprint, footprint > 0 else { continue }
+      let resolved: (id: String, name: String, appPath: String?)
+      if let bundle = outermostAppBundle(from: proc.executablePath) {
+        resolved = (bundle.path.lowercased(), bundle.name, bundle.path)
+      } else {
+        var current = proc
+        var seen: Set<Int32> = [proc.pid]
+        var foundBundle: (path: String, name: String)?
+        var topUserOwner = proc
+        for _ in 0..<16 {
+          let parentPID = current.ppid
+          guard parentPID > 1, seen.insert(parentPID).inserted, let parent = byPID[parentPID] else { break }
+          // A reused PID starts after its apparent child: stop walking so we never misgroup across reuse.
+          guard parent.startTimeUsec <= current.startTimeUsec else { break }
+          if let bundle = outermostAppBundle(from: parent.executablePath) {
+            foundBundle = bundle
+            break
+          }
+          if parent.uid == proc.uid {
+            topUserOwner = parent
+          }
+          current = parent
+        }
+        if let bundle = foundBundle {
+          resolved = (bundle.path.lowercased(), bundle.name, bundle.path)
+        } else {
+          let fallbackName = topUserOwner.name.isEmpty ? "Process" : topUserOwner.name
+          resolved = ("pid:\(topUserOwner.pid):\(topUserOwner.startTimeUsec)", fallbackName, nil)
+        }
+      }
+
+      if var existing = buckets[resolved.id] {
+        let (sum, overflow) = existing.bytes.addingReportingOverflow(footprint)
+        existing.bytes = overflow ? UInt64.max : sum
+        buckets[resolved.id] = existing
+      } else {
+        buckets[resolved.id] = Bucket(id: resolved.id, name: resolved.name, appPath: resolved.appPath, bytes: footprint)
+      }
+    }
+
+    return buckets.values
+      .sorted { a, b in
+        if a.bytes != b.bytes { return a.bytes > b.bytes }
+        return a.name.localizedCaseInsensitiveCompare(b.name) == .orderedAscending
+      }
+      .prefix(limit)
+      .map { SystemTopApp(id: $0.id, name: $0.name, appPath: $0.appPath, memoryBytes: $0.bytes) }
+  }
+
   // MARK: - Live macOS readers
+
+  public static func liveHostInfo() -> SystemHostInfo {
+    let ver = ProcessInfo.processInfo.operatingSystemVersion
+    let versionText = ver.patchVersion > 0
+      ? "macOS \(ver.majorVersion).\(ver.minorVersion).\(ver.patchVersion)"
+      : "macOS \(ver.majorVersion).\(ver.minorVersion)"
+
+    var boot = timeval()
+    var bootSize = MemoryLayout<timeval>.size
+    var mib: [Int32] = [CTL_KERN, KERN_BOOTTIME]
+    let uptime: TimeInterval? = sysctl(&mib, 2, &boot, &bootSize, nil, 0) == 0
+      ? max(0, Date().timeIntervalSince1970 - (Double(boot.tv_sec) + Double(boot.tv_usec) / 1_000_000))
+      : nil
+
+    var brandSize = 0
+    var cpuModel: String?
+    if sysctlbyname("machdep.cpu.brand_string", nil, &brandSize, nil, 0) == 0, brandSize > 1, brandSize < 256 {
+      var buf = [CChar](repeating: 0, count: brandSize)
+      if sysctlbyname("machdep.cpu.brand_string", &buf, &brandSize, nil, 0) == 0 {
+        let text = String(cString: buf).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty { cpuModel = text }
+      }
+    }
+    return SystemHostInfo(macOSVersion: versionText, uptimeSeconds: uptime, cpuModel: cpuModel)
+  }
 
   public static func liveMemoryCounters() -> SystemMemoryCounters? {
     var totalBytes: UInt64 = 0
@@ -422,7 +716,7 @@ public final class SystemSampler: @unchecked Sendable {
 
     var swap = xsw_usage()
     var swapSize = MemoryLayout<xsw_usage>.size
-    let swapUsed: UInt64? = sysctlbyname("vm.swapusage", &swap, &swapSize, nil, 0) == 0 ? swap.xsu_used : nil
+    let hasSwap = sysctlbyname("vm.swapusage", &swap, &swapSize, nil, 0) == 0
 
     return SystemMemoryCounters(
       totalBytes: totalBytes,
@@ -431,7 +725,8 @@ public final class SystemSampler: @unchecked Sendable {
       purgeablePages: UInt64(stats.purgeable_count),
       wiredPages: UInt64(stats.wire_count),
       compressedPages: UInt64(stats.compressor_page_count),
-      swapUsedBytes: swapUsed
+      swapUsedBytes: hasSwap ? swap.xsu_used : nil,
+      swapTotalBytes: hasSwap ? swap.xsu_total : nil
     )
   }
 
@@ -468,14 +763,14 @@ public final class SystemSampler: @unchecked Sendable {
     }
   }
 
-  public static func liveGraphicsPercent() -> Double? {
+  public static func liveGraphicsReading() -> SystemGraphicsReading? {
     // "Device Utilization %" in IOAccelerator PerformanceStatistics is no public promise; hide when missing or odd.
     var iterator: io_iterator_t = 0
     guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iterator) == KERN_SUCCESS else {
       return nil
     }
     defer { IOObjectRelease(iterator) }
-    var best: Double?
+    var best: SystemGraphicsReading?
     while true {
       let service = IOIteratorNext(iterator)
       guard service != 0 else { break }
@@ -485,21 +780,77 @@ public final class SystemSampler: @unchecked Sendable {
             let dict = unmanaged?.takeRetainedValue() as? [String: Any] else {
         continue
       }
-      if let value = parseGraphicsUtilization(from: dict) {
-        best = best.map { max($0, value) } ?? value
+      if let reading = parseGraphicsReading(from: dict) {
+        if let existing = best {
+          if reading.percent > existing.percent { best = reading }
+        } else {
+          best = reading
+        }
       }
     }
     return best
   }
 
-  public static func liveDisk() -> SystemDiskReading? {
-    let url = URL(fileURLWithPath: "/")
-    guard let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]) else {
-      return nil
+  /// Every process with its parent, owner and start, and the memory of this user's own ones: macOS keeps
+  /// the others' to itself. They still count as parents, as `login` does between Terminal and a shell.
+  /// Names and paths are never logged.
+  public static func liveProcessSamples() -> [SystemProcessSample] {
+    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
+    let stride = MemoryLayout<kinfo_proc>.stride
+    var bytes = 0
+    guard sysctl(&mib, 3, nil, &bytes, nil, 0) == 0, bytes > 0 else { return [] }
+    // Room for those that start between the two calls.
+    var table = [kinfo_proc](repeating: kinfo_proc(), count: bytes / stride + 64)
+    bytes = table.count * stride
+    guard sysctl(&mib, 3, &table, &bytes, nil, 0) == 0 else { return [] }
+
+    let me = getuid()
+    var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+    return table.prefix(bytes / stride).compactMap { process -> SystemProcessSample? in
+      let pid = process.kp_proc.p_pid, uid = process.kp_eproc.e_ucred.cr_uid
+      guard pid > 0, process.kp_proc.p_stat != CChar(SZOMB) else { return nil }
+      var usage = rusage_info_v4()
+      let read = uid == me && withUnsafeMutablePointer(to: &usage) { pointer in
+        pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+      } == 0
+      let path: String? = proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : nil
+      let short = withUnsafeBytes(of: process.kp_proc.p_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+      let name = path.map { ($0 as NSString).lastPathComponent } ?? short
+      let started = process.kp_proc.p_un.__p_starttime
+      return SystemProcessSample(
+        pid: pid, ppid: process.kp_eproc.e_ppid,
+        startTimeUsec: UInt64(max(0, started.tv_sec)) * 1_000_000 + UInt64(max(0, started.tv_usec)),
+        uid: uid, executablePath: path, name: name, physFootprint: read ? usage.ri_phys_footprint : nil
+      )
     }
-    return computeDisk(
-      availableBytes: values.volumeAvailableCapacityForImportantUsage,
-      totalBytes: values.volumeTotalCapacity.map(Int64.init)
-    )
+  }
+
+  public static func liveDisks() -> [SystemDiskReading] {
+    let keys: Set<URLResourceKey> = [
+      .volumeNameKey,
+      .volumeIsRootFileSystemKey,
+      .volumeIsReadOnlyKey,
+      .volumeIsLocalKey,
+      .volumeIsBrowsableKey,
+      .volumeAvailableCapacityForImportantUsageKey,
+      .volumeTotalCapacityKey,
+    ]
+    guard let urls = FileManager.default.mountedVolumeURLs(
+      includingResourceValuesForKeys: Array(keys),
+      options: [.skipHiddenVolumes]
+    ) else { return [] }
+    let infos: [SystemVolumeInfo] = urls.compactMap { url in
+      guard let v = try? url.resourceValues(forKeys: keys) else { return nil }
+      return SystemVolumeInfo(
+        name: v.volumeName ?? url.lastPathComponent,
+        isRoot: v.volumeIsRootFileSystem ?? (url.path == "/"),
+        isReadOnly: v.volumeIsReadOnly ?? false,
+        isLocal: v.volumeIsLocal ?? false,
+        isBrowsable: v.volumeIsBrowsable ?? false,
+        availableBytes: v.volumeAvailableCapacityForImportantUsage,
+        totalBytes: v.volumeTotalCapacity.map(Int64.init)
+      )
+    }
+    return computeDisks(infos)
   }
 }
