@@ -2,6 +2,16 @@ import AppKit
 import Carbon.HIToolbox
 import ClipCore
 
+extension NSEvent {
+  /// What the key types while ⌘ is held, in small letters: macOS and its menus go by this too. A Russian or
+  /// Hindi layout then gives Latin letters, and Dvorak - QWERTY ⌘ gives QWERTY's.
+  var commandKey: String? {
+    // With Caps Lock, Russian - PC types its own letters under ⌘ too, so the key is asked for ⌘ alone.
+    let typed = modifierFlags.contains(.capsLock) ? characters(byApplyingModifiers: .command) ?? characters : characters
+    return typed?.lowercased()
+  }
+}
+
 enum PinShortcuts {
   enum Action: Equatable { case slot(Int), toggle, move(Int), delete, queue }
 

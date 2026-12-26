@@ -1045,7 +1045,7 @@ final class NotchShelfPage: NSView, NotchPage {
       return true
     }
     guard let place else { return false }
-    if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "c" {
+    if flags == .command, event.commandKey == "c" {
       let ids = !picked.isEmpty ? picked : place == .clip ? focused.map { [$0] } ?? [] : []
       guard !ids.isEmpty else { return false }
       guard !event.isARepeat else { return true }
@@ -1083,7 +1083,7 @@ final class NotchShelfPage: NSView, NotchPage {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if !queue, event.modifierFlags.contains(.command), handleShelfKey(event) { return true }
     // Also when nothing on the queue's page has the focus.
-    if queue, window?.isKeyWindow == true, hub.canUndoQueue, event.charactersIgnoringModifiers?.lowercased() == "z",
+    if queue, window?.isKeyWindow == true, hub.canUndoQueue, event.commandKey == "z",
        event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command {
       hub.undoQueueEdit()
       return true
@@ -1166,7 +1166,7 @@ final class NotchShelfPage: NSView, NotchPage {
       let gone = shown[i]
       focused = i + 1 < shown.count ? shown[i + 1] : i > 0 ? shown[i - 1] : nil
       hub.editQueue { $0.removeAll { $0 == gone } }
-    case (_, .command) where event.charactersIgnoringModifiers?.lowercased() == "z": hub.undoQueueEdit()
+    case (_, .command) where event.commandKey == "z": hub.undoQueueEdit()
     default: super.keyDown(with: event)
     }
   }

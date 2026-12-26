@@ -168,7 +168,7 @@ final class QuickLookOverlay: NSView {
     if event.modifierFlags.contains(.command), event.modifierFlags.isDisjoint(with: [.control, .option]),
        let key = PreviewKey(event), key.zooms { move(key); return true }
     // ⌘-commands for the list behind stay off; the window's own (⌘W, ⌘Q) pass.
-    guard let key = event.charactersIgnoringModifiers?.lowercased(), ["c", "a", "f", "z", ","].contains(key) else { return super.performKeyEquivalent(with: event) }
+    guard let key = event.commandKey, ["c", "a", "f", "z", ","].contains(key) else { return super.performKeyEquivalent(with: event) }
     return super.performKeyEquivalent(with: event) || true
   }
 }

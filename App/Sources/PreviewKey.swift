@@ -15,11 +15,11 @@ enum PreviewKey {
     case 121: self = .pageDown
     case 115: self = .top
     case 119: self = .bottom
+    case 29, 82: self = .fit // 0 by its place: French needs Shift for it
     default:
-      switch event.charactersIgnoringModifiers {
+      switch event.commandKey {
       case "+", "=": self = .zoomIn
       case "-": self = .zoomOut
-      case "0": self = .fit
       default: return nil
       }
     }

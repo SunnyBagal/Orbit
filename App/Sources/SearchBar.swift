@@ -169,8 +169,8 @@ final class SearchBar: NSView, NSTextFieldDelegate {
     if composing { return nil }
     let key = Int(event.keyCode)
     let flags = event.modifierFlags.intersection([.shift, .control, .option, .command])
-    if let pins = PinShortcuts.action(key, event.charactersIgnoringModifiers, flags) { return .pins(pins) }
-    if flags == .command, event.charactersIgnoringModifiers?.lowercased() == "y" { return .preview }
+    if let pins = PinShortcuts.action(key, event.commandKey, flags) { return .pins(pins) }
+    if flags == .command, event.commandKey == "y" { return .preview }
     switch key {
     case kVK_Return, kVK_ANSI_KeypadEnter: return .paste(flags)
     case kVK_Escape: return .escape
