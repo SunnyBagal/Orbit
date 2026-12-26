@@ -257,6 +257,13 @@ final class SystemSamplerTests: XCTestCase {
     XCTAssertNil(known[-7], "one that is gone is forgotten")
   }
 
+  func testOutermostAppBundle() {
+    func bundle(_ path: String?) -> [String]? { SystemSampler.outermostAppBundle(from: path).map { [$0.path, $0.name] } }
+    XCTAssertEqual(bundle("/Applications/A.app/Contents/Helpers/B.app/Contents/MacOS/B"), ["/Applications/A.app", "A"])
+    XCTAssertEqual(bundle("/Applications/Büro 2.app"), ["/Applications/Büro 2.app", "Büro 2"])
+    for path in [nil, "", "/", "/usr/bin/login", "/x/.app/y", "/x/A.apps/y", "/x/A.app.old/y"] { XCTAssertNil(bundle(path)) }
+  }
+
   func testTopAppsFollowParentsOfAnotherUser() {
     let top = SystemSampler.groupTopApps([
       .init(pid: 10, ppid: 1, startTimeUsec: 1, uid: 501, executablePath: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
