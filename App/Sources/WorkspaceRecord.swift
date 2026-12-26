@@ -210,3 +210,96 @@ struct WorkspaceRecord: Codable {
 enum WorkspaceWidget: String, Codable, CaseIterable {
   case calendar = "Calendar", clipboard = "Clipboard", shelf = "Shelf", agents = "Agents"
 }
+
+// MARK: Reading a saved record
+
+/// What couldn't be read of a saved record: how many of each kind, never what they held.
+/// Used by one decoder, on one thread.
+final class UnreadParts: @unchecked Sendable {
+  static let key = CodingUserInfoKey(rawValue: "OrbitUnreadParts")!
+  private(set) var kinds: [String: Int] = [:]
+  func add(_ kind: String) { kinds[kind, default: 0] += 1 }
+}
+
+private extension Decoder {
+  func missed(_ kind: String) { (userInfo[UnreadParts.key] as? UnreadParts)?.add(kind) }
+}
+
+/// Reads a value, or notes that it can't be read. A name that only a newer version knows counts as that.
+private struct Part<Value: Decodable>: Decodable {
+  let value: Value?
+  init(from decoder: any Decoder) throws {
+    value = try? Value(from: decoder)
+    if value == nil { decoder.missed("\(Value.self)") }
+  }
+}
+
+/// A list without the elements that can't be read.
+private struct Parts<Value: Decodable>: Decodable {
+  var values: [Value] = []
+  init(from decoder: any Decoder) throws {
+    if let list = try? [Part<Value>](from: decoder) {
+      values = list.compactMap(\.value)
+    } else {
+      decoder.missed("list of \(Value.self)")
+    }
+  }
+}
+
+// Each part is read by itself, so that one that can't be read never costs the shelves and the queue.
+extension WorkspaceRecord {
+  init(from decoder: any Decoder) throws {
+    let box = try decoder.container(keyedBy: CodingKeys.self)
+    widgetOrder = try box.decodeIfPresent(Parts<WorkspaceWidget>.self, forKey: .widgetOrder)?.values
+    if let saved = try box.decodeIfPresent(Parts<Shelf>.self, forKey: .shelves)?.values {
+      if !saved.isEmpty { shelves = saved }
+    } else {
+      decoder.missed("shelves")
+    }
+    selected = try box.decodeIfPresent(Part<UUID>.self, forKey: .selected)?.value
+    if let saved = try box.decodeIfPresent(Parts<String>.self, forKey: .queue)?.values { queue = saved } else { decoder.missed("queue") }
+    sessions = try box.decodeIfPresent(Parts<WatchSession>.self, forKey: .sessions)?.values ?? []
+    shake = try box.decodeIfPresent(Part<ShakeLevel>.self, forKey: .shake)?.value ?? .normal
+  }
+}
+
+extension Shelf {
+  /// Its clips matter most: a shelf without a name or a colour that can be read still holds them.
+  init(from decoder: any Decoder) throws {
+    let box = try decoder.container(keyedBy: CodingKeys.self)
+    func part<Value: Decodable>(_ key: CodingKeys, _: Value.Type = Value.self) throws -> Value? {
+      guard let part = try box.decodeIfPresent(Part<Value>.self, forKey: key) else {
+        decoder.missed("shelf without \(key.stringValue)")
+        return nil
+      }
+      return part.value
+    }
+    id = try part(.id) ?? UUID()
+    tint = try box.decodeIfPresent(Part<ShelfTint>.self, forKey: .tint)?.value
+    asGrid = try box.decodeIfPresent(Part<Bool>.self, forKey: .asGrid)?.value
+    group = try part(.group) ?? "Personal"
+    name = try part(.name) ?? "Shelf"
+    ids = try box.decodeIfPresent(Parts<String>.self, forKey: .ids)?.values ?? []
+  }
+}
+
+extension WatchSession {
+  /// Only its marks can be left out one by one. A watch without its app, times or state isn't one.
+  init(from decoder: any Decoder) throws {
+    let box = try decoder.container(keyedBy: CodingKeys.self)
+    id = try box.decode(UUID.self, forKey: .id)
+    app = try box.decode(String.self, forKey: .app)
+    bundle = try box.decode(String.self, forKey: .bundle)
+    agent = try box.decodeIfPresent(String.self, forKey: .agent)
+    started = try box.decode(Date.self, forKey: .started)
+    resumed = try box.decodeIfPresent(Date.self, forKey: .resumed)
+    accumulated = try box.decode(TimeInterval.self, forKey: .accumulated)
+    finished = try box.decodeIfPresent(Date.self, forKey: .finished)
+    state = try box.decode(State.self, forKey: .state)
+    signalUnavailable = try box.decodeIfPresent(Bool.self, forKey: .signalUnavailable)
+    percent = try box.decodeIfPresent(Int.self, forKey: .percent)
+    lastSignal = try box.decodeIfPresent(Date.self, forKey: .lastSignal)
+    // Last, so that a watch that is left out isn't counted with its marks too.
+    log = try box.decodeIfPresent(Parts<Mark>.self, forKey: .log)?.values
+  }
+}
