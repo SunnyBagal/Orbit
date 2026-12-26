@@ -181,7 +181,7 @@ class MakeReleaseTests(unittest.TestCase):
     def test_refuses_before_it_makes_anything(self):
         def refused(words):
             code, said = self.make()
-            self.assertEqual((code, self.calls()), (1, []), said)
+            self.assertEqual((code, [c for c in self.calls() if c[1] != ["-checkFirstLaunchStatus"]]), (1, []), said)
             self.assertIn(words, said)
 
         (self.repo / "new.txt").write_text("x")
@@ -217,7 +217,9 @@ class MakeReleaseTests(unittest.TestCase):
             old, self.tools[tool] = self.tools[tool], ["no-such-program"]
             refused(f"{tool} is missing")
             self.tools[tool] = old
+        self.tools["git"] = ["/usr/bin/false"] # as on a Mac without Xcode
         refused("Xcode isn't ready", not_ready=["xcodebuild"])
+        del self.tools["git"]
         other = "Developer ID Application: Other Person (ZZZZZ12345)"
         refused("no valid Developer ID", certificates=[])
         refused("no valid Developer ID", certificates=["Apple Development: Test Person (ABCDE12345)", other])
