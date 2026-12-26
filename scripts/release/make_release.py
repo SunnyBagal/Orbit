@@ -94,20 +94,20 @@ class Release:
             raise Stop(f"Set {IDENTITY} to a Developer ID Application certificate. No other kind works for a download.")
         if not self.profile:
             raise Stop(f"Set {PROFILE} to the name of your notarytool keychain profile.")
-        if self.run("git", "status", "--porcelain", "--untracked-files=normal", cwd=self.root).stdout.strip():
-            raise Stop("There are changes that aren't committed. Commit them, or use a fresh checkout.")
         if out.exists():
             raise Stop("The output folder is there already. Give a new one.")
         if self.root == out or self.root in out.parents:
             raise Stop("Put the output folder outside the repository.")
         if not out.parent.is_dir():
             raise Stop("The folder to put the output folder in doesn't exist.")
-        # What a new Mac may lack. Without this it would show only after minutes of building.
+        # What a new Mac may lack. Xcode comes before git, which needs it or the Command Line Tools.
         for tool, command in self.tools.items():
             if not shutil.which(command[0], path=self.env.get("PATH")):
                 raise Stop(f"{tool} is missing. scripts/release/README.md names what you need.")
         if self.run("xcodebuild", "-checkFirstLaunchStatus", ok=True).returncode:
             raise Stop("Xcode isn't ready. Install all of Xcode, not only the Command Line Tools, and open it once.")
+        if self.run("git", "status", "--porcelain", "--untracked-files=normal", cwd=self.root).stdout.strip():
+            raise Stop("There are changes that aren't committed. Commit them, or use a fresh checkout.")
         self.certificate()
         # This signs in to Apple and sends nothing.
         done = self.run("notarytool", "history", "--keychain-profile", self.profile, "--output-format", "json", ok=True)
