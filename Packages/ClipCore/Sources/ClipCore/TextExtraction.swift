@@ -315,7 +315,7 @@ public enum TextExtraction {
   }
 
   /// The visible text of an HTML fragment: tags dropped, `script`/`style`/`head` contents
-  /// skipped, block ends and `<br>` become newlines, common entities decoded. A tab stands between the
+  /// skipped, `<br>`, the end of a block and text beside one give newlines, common entities decoded. A tab stands between the
   /// cells of a table's row, a newline after it.
   /// Runs in linear time even on inputs with many unmatched `<` characters.
   /// With a `limit`, scanning stops once the text passes `limit` UTF-8 bytes (previews need
@@ -330,6 +330,7 @@ public enum TextExtraction {
     var quotesEnd = true
     var tables = OpenTables(limit: stopAfter)
     var inTable = false
+    var line = OpenLine()
     while i < bytes.count, out.count <= stopAfter {
       let c = bytes[i]
       if c == UInt8(ascii: "<"), hasClosingAngle, i + 1 < bytes.count {
@@ -368,6 +369,7 @@ public enum TextExtraction {
             case .head:
               if !closing, bytes[close - 1] != UInt8(ascii: "/") { inHead = true }
             case .table:
+              if !inTable, !closing, name == "table", line.hasText(in: out) { out.append(UInt8(ascii: "\n")) }
               let isLayout = !closing && name == "table" && Self.isLayoutTable(bytes[nameEnd..<close])
               tables.read(name, closing: closing, isLayout: isLayout, to: &out)
               inTable = tables.isOpen
@@ -379,9 +381,12 @@ public enum TextExtraction {
                 // As in browsers, a line end right after the tag is no text.
                 if bytes[i...].starts(with: "\r\n".utf8) { i += 2 } else if i < bytes.count, isLineEnd(bytes[i]) { i += 1 }
               }
-            case .lineBreak, .block, .preformatted:
-              guard closing || meaning == .lineBreak else { break }
-              if inTable { tables.hold([UInt8(ascii: "\n")], after: out) } else { out.append(UInt8(ascii: "\n")) }
+            case .paragraph where !closing: break
+            case .lineBreak, .paragraph, .block, .preformatted, .section:
+              if meaning == .section || (!closing && meaning != .lineBreak) {
+                // Only what it stands beside needs the break: an empty line has it already.
+                if inTable { tables.startLine(after: out) } else if line.hasText(in: out) { out.append(UInt8(ascii: "\n")) }
+              } else if inTable { tables.hold([UInt8(ascii: "\n")], after: out) } else { out.append(UInt8(ascii: "\n")) }
             case .rawText, .body: break
             }
             continue
@@ -537,14 +542,35 @@ public enum TextExtraction {
     return UInt8(String(decoding: bytes[index...(index + 1)], as: UTF8.self), radix: 16)
   }
 
-  private enum TagMeaning { case rawText, head, body, table, preformatted, lineBreak, block }
-  /// All in one table, so that a tag is looked up once.
+  private enum TagMeaning { case rawText, head, body, table, preformatted, lineBreak, paragraph, block, section }
+  /// All in one table, so that a tag is looked up once. The end of a block is always a line break, that
+  /// of a section only after text: its last block has written one already. The start of a block or a
+  /// section is one after text, but that of a paragraph isn't: HTMLReadingTests has "After<p>more" as
+  /// "Aftermore".
   private static let tagMeanings: [String: TagMeaning] = [
     "script": .rawText, "style": .rawText, "title": .rawText, "head": .head, "body": .body,
     "table": .table, "tr": .table, "td": .table, "th": .table, "pre": .preformatted, "br": .lineBreak,
-    "p": .block, "div": .block, "li": .block, "blockquote": .block,
+    "p": .paragraph, "div": .block, "li": .block, "blockquote": .block,
     "h1": .block, "h2": .block, "h3": .block, "h4": .block, "h5": .block, "h6": .block,
+    "address": .section, "article": .section, "aside": .section, "center": .section, "dd": .section,
+    "details": .section, "dl": .section, "dt": .section, "fieldset": .section, "figcaption": .section,
+    "figure": .section, "footer": .section, "form": .section, "header": .section, "hr": .section,
+    "main": .section, "nav": .section, "ol": .section, "section": .section, "summary": .section, "ul": .section,
   ]
+
+  /// Whether the last line of the text outside tables holds more than spaces.
+  private struct OpenLine {
+    private var readTo = 0  // no space is read twice, also with many tags after many spaces
+    private var hadText = false
+
+    mutating func hasText(in out: [UInt8]) -> Bool {
+      if let last = out[min(readTo, out.count)...].last(where: { isLineEnd($0) || !isSpace($0) }) {
+        hadText = !isLineEnd(last)
+      }
+      readTo = out.count
+      return hadText
+    }
+  }
 
   /// The HTML tables around the place that is being read, with what isn't yet known to be text. Its own
   /// type, so that a text without tables pays nothing for it.
@@ -625,6 +651,11 @@ public enum TextExtraction {
       }
       dropHeld()
       (table.inCell, table.hasText, table.inPre) = (false, false, false)
+    }
+
+    /// Text beside a block has its own line.
+    mutating func startLine(after out: [UInt8]) {
+      if table.hasText, !heldLineEnd { hold([UInt8(ascii: "\n")], after: out) }
     }
 
     /// Preformatted text starts on a line of its own. The spaces before it are the page's layout.
