@@ -313,12 +313,8 @@ final class ZoomableImageView: NSView {
     guard hasImage else { return false }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
     if flags.contains(.command), flags.isDisjoint(with: [.control, .option]) {
-      switch event.charactersIgnoringModifiers {
-      case "+", "=": zoom(by: 1.25)
-      case "-": zoom(by: 0.8)
-      case "0": resetToFit()
-      default: return false
-      }
+      guard let key = PreviewKey(event), key.zooms else { return false }
+      move(key)
       return true
     }
     guard flags.isDisjoint(with: [.command, .control, .option]) else { return false }
