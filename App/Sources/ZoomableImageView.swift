@@ -500,10 +500,13 @@ extension CGImageSource {
     let scale = min(1, Double(limit) / Double(max(full.width, full.height)))
     let width = max(1, Int((Double(full.width) * scale).rounded())), height = max(1, Int((Double(full.height) * scale).rounded()))
     guard vImageBuffer_InitWithCGImage(&pixels, &format, nil, full, vImage_Flags(kvImageNoAllocate)) == kvImageNoError,
-          !Task.isCancelled, var small = Self.pages(width, height), let smallStart = small.data else { return nil }
+          !Task.isCancelled else { return nil }
+    let solid = [CGImageAlphaInfo.none, .noneSkipFirst, .noneSkipLast].contains(full.alphaInfo)
+    // A file cut off too early to read is no error to vImage: it leaves the pages empty, see-through. ImageIO shows it black.
+    if solid, pixels.data.load(fromByteOffset: 3, as: UInt8.self) == 0 { return nil }
+    guard var small = Self.pages(width, height), let smallStart = small.data else { return nil }
     let smallSize = small.rowBytes * height
     var unclipped = small  // the same pages: clipped where they are
-    let solid = [CGImageAlphaInfo.none, .noneSkipFirst, .noneSkipLast].contains(full.alphaInfo)
     guard vImageScale_ARGB8888(&pixels, &small, nil, vImage_Flags(kvImageHighQualityResampling)) == kvImageNoError,
           // Sharpening can leave a colour stronger than its alpha, a bright fringe. The bytes are B, G, R, alpha: alpha is last.
           solid || vImageClipToAlpha_RGBA8888(&unclipped, &small, vImage_Flags(kvImageNoFlags)) == kvImageNoError,
