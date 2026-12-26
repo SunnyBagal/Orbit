@@ -501,7 +501,11 @@ extension CGImageSource {
     guard vImageBuffer_InitWithCGImage(&pixels, &format, nil, full, vImage_Flags(kvImageNoAllocate)) == kvImageNoError,
           !Task.isCancelled, var small = Self.pages(width, height), let smallStart = small.data else { return nil }
     let smallSize = small.rowBytes * height
+    var unclipped = small  // the same pages: clipped where they are
+    let solid = [CGImageAlphaInfo.none, .noneSkipFirst, .noneSkipLast].contains(full.alphaInfo)
     guard vImageScale_ARGB8888(&pixels, &small, nil, vImage_Flags(kvImageHighQualityResampling)) == kvImageNoError,
+          // Sharpening can leave a colour stronger than its alpha, a bright fringe. The bytes are B, G, R, alpha: alpha is last.
+          solid || vImageClipToAlpha_RGBA8888(&unclipped, &small, vImage_Flags(kvImageNoFlags)) == kvImageNoError,
           let provider = CGDataProvider(dataInfo: nil, data: smallStart, size: smallSize,
                                         releaseData: { _, data, size in munmap(UnsafeMutableRawPointer(mutating: data), size) }) else {
       munmap(smallStart, smallSize)
