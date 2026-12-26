@@ -330,7 +330,7 @@ public enum TextExtraction {
     var quotesEnd = true
     var tables = OpenTables(limit: stopAfter)
     var inTable = false
-    var line = OpenLine()
+    var line = OpenLine(limit: stopAfter)
     while i < bytes.count, out.count <= stopAfter {
       let c = bytes[i]
       if c == UInt8(ascii: "<"), hasClosingAngle, i + 1 < bytes.count {
@@ -369,24 +369,33 @@ public enum TextExtraction {
             case .head:
               if !closing, bytes[close - 1] != UInt8(ascii: "/") { inHead = true }
             case .table:
-              if !inTable, !closing, name == "table", line.hasText(in: out) { out.append(UInt8(ascii: "\n")) }
+              if name == "table" {
+                if !inTable, !closing { line.start(after: out) }
+              } else if closing {
+                if name == "tr" { line.end(to: &out) }
+              } else if name != "tr" {
+                line.breakLine(to: &out)
+              }
               let isLayout = !closing && name == "table" && Self.isLayoutTable(bytes[nameEnd..<close])
               tables.read(name, closing: closing, isLayout: isLayout, to: &out)
               inTable = tables.isOpen
-            case .preformatted where inTable:
-              if closing {
-                tables.closePre(after: out)
-              } else {
-                tables.openPre(after: out)
-                // As in browsers, a line end right after the tag is no text.
+            case .preformatted where !closing:
+              if inTable { tables.openPre() } else { line.start(after: out) }
+              // As in browsers, a line end right after the tag is no text. After text it is the line break.
+              if !(inTable ? tables.breakWaits : line.waits) {
                 if bytes[i...].starts(with: "\r\n".utf8) { i += 2 } else if i < bytes.count, isLineEnd(bytes[i]) { i += 1 }
               }
+            case .preformatted where inTable: tables.closePre(after: out)
             case .paragraph where !closing: break
             case .lineBreak, .paragraph, .block, .preformatted, .section:
               if meaning == .section || (!closing && meaning != .lineBreak) {
-                // Only what it stands beside needs the break: an empty line has it already.
-                if inTable { tables.startLine(after: out) } else if line.hasText(in: out) { out.append(UInt8(ascii: "\n")) }
-              } else if inTable { tables.hold([UInt8(ascii: "\n")], after: out) } else { out.append(UInt8(ascii: "\n")) }
+                if inTable { tables.startLine() } else { line.start(after: out) }
+              } else if inTable {
+                tables.hold([UInt8(ascii: "\n")], after: out)
+              } else {
+                line.end(to: &out)
+                if out.count <= stopAfter { out.append(UInt8(ascii: "\n")) }
+              }
             case .rawText, .body: break
             }
             continue
@@ -397,12 +406,25 @@ public enum TextExtraction {
       if !inHead, c == UInt8(ascii: "&"),
          let semicolon = bytes[(i + 1)..<min(i + 12, bytes.count)].firstIndex(of: UInt8(ascii: ";")),
          let decoded = Self.entity(String(decoding: bytes[(i + 1)..<semicolon], as: UTF8.self)) {
-        if inTable { tables.add(Array(decoded.utf8)[...], to: &out) } else { out.append(contentsOf: decoded.utf8) }
         i = semicolon + 1
+        let text = Array(decoded.utf8)
+        if line.waits, !(inTable && isSpace(text[0])) {
+          if isSpace(text[0]) {
+            _ = line.holdSpaces(in: text, from: 0, to: &out)
+            if line.waits { continue }
+          } else {
+            line.breakLine(to: &out)
+          }
+        }
+        if inTable { tables.add(text[...], to: &out) } else { append(text[...], limit: stopAfter, to: &out) }
         continue
       }
       if inTable, !inHead, isSpace(c) {
         i = tables.holdSpaces(in: bytes, from: i, after: out)
+        continue
+      }
+      if line.waits, !inHead {
+        if isSpace(c) { i = line.holdSpaces(in: bytes, from: i, to: &out) } else { line.breakLine(to: &out) }
         continue
       }
       // The text up to the next "<" or "&", or until the limit is passed. A letter goes in whole, so
@@ -415,7 +437,10 @@ public enum TextExtraction {
       if inHead { continue }
       if inTable { tables.add(bytes[start..<i], to: &out) } else { out += bytes[start..<i] }
     }
-    if i >= bytes.count, inTable { tables.endCell(to: &out) }
+    if i >= bytes.count {
+      if inTable { tables.endCell(to: &out) }
+      line.end(to: &out)
+    }
     return String(decoding: out, as: UTF8.self)
   }
 
@@ -562,12 +587,58 @@ public enum TextExtraction {
     "main": .section, "nav": .section, "ol": .section, "section": .section, "summary": .section, "ul": .section,
   ]
 
-  /// Whether the last line of the text outside tables holds more than spaces.
+  /// Writes up to the limit and one character more, and nothing at all once the limit is passed. So
+  /// what follows a part that was cut is never written, and the text stays a prefix of the full one.
+  private static func append(_ text: ArraySlice<UInt8>, limit: Int, to out: inout [UInt8]) {
+    let room = limit - out.count
+    guard room >= 0 else { return }
+    guard room < text.count else { out += text; return }
+    var end = text.startIndex + room + 1
+    let letterEnd = min(end + 3, text.endIndex)  // see `html` for wrong bytes
+    while end < letterEnd, text[end] & 0xC0 == 0x80 { end += 1 }
+    out += text[..<end]
+  }
+
+  /// The last line of the text outside tables. Text beside a block needs a line break between them, but
+  /// only one: it waits for the next word, and a line end that comes before the word takes its place.
   private struct OpenLine {
+    private(set) var waits = false
+    private var spaces: [UInt8] = []  // those after the break that waits
+    private let limit: Int
     private var readTo = 0  // no space is read twice, also with many tags after many spaces
     private var hadText = false
 
-    mutating func hasText(in out: [UInt8]) -> Bool {
+    init(limit: Int) { self.limit = limit }
+
+    /// A block starts or ends here.
+    mutating func start(after out: [UInt8]) {
+      if !waits { waits = hasText(in: out) }
+    }
+
+    /// Holds the spaces from `start` on, up to a line end. Returns where they end.
+    mutating func holdSpaces(in bytes: [UInt8], from start: Int, to out: inout [UInt8]) -> Int {
+      var i = start
+      while i < bytes.count, isSpace(bytes[i]), !isLineEnd(bytes[i]) { i += 1 }
+      let room = limit - out.count - spaces.count
+      spaces += room < i - start ? bytes[start..<i].prefix(max(0, room + 1)) : bytes[start..<i]
+      if i < bytes.count, isLineEnd(bytes[i]) { end(to: &out) }
+      return i
+    }
+
+    mutating func breakLine(to out: inout [UInt8]) {
+      if waits { append([UInt8(ascii: "\n")], limit: limit, to: &out) }
+      end(to: &out)
+    }
+
+    /// The line, or the whole text, ends without the break.
+    mutating func end(to out: inout [UInt8]) {
+      guard waits else { return }
+      append(spaces[...], limit: limit, to: &out)
+      spaces.removeAll(keepingCapacity: true)
+      waits = false
+    }
+
+    private mutating func hasText(in out: [UInt8]) -> Bool {
       if let last = out[min(readTo, out.count)...].last(where: { isLineEnd($0) || !isSpace($0) }) {
         hadText = !isLineEnd(last)
       }
@@ -593,23 +664,14 @@ public enum TextExtraction {
     private(set) var isOpen = false
     private var held: [UInt8] = []  // spaces and line ends, until it's clear whether they are text
     private var heldLineEnd = false  // whether a line end is among them, also among those past the limit
+    private var breakAt: Int?  // where among them a block starts or ends: a line break, if they hold none
     private var rowEnd = false  // the line break after a row of a table in a cell: written once more follows
     private var spaceWaits = false  // the space between the cells of a layout table: likewise
     private let limit: Int
 
     init(limit: Int) { self.limit = limit }
 
-    /// Writes up to the limit and one character more, and nothing at all once the limit is passed. So
-    /// what follows a part that was cut is never written, and the text stays a prefix of the full one.
-    private func write(_ text: ArraySlice<UInt8>, to out: inout [UInt8]) {
-      let room = limit - out.count
-      guard room >= 0 else { return }
-      guard room < text.count else { out += text; return }
-      var end = text.startIndex + room + 1
-      let letterEnd = min(end + 3, text.endIndex)  // see `html` for wrong bytes
-      while end < letterEnd, text[end] & 0xC0 == 0x80 { end += 1 }
-      out += text[..<end]
-    }
+    private func write(_ text: ArraySlice<UInt8>, to out: inout [UInt8]) { append(text, limit: limit, to: &out) }
 
     private func write(_ sign: Unicode.Scalar, to out: inout [UInt8]) {
       if out.count <= limit { out.append(UInt8(ascii: sign)) }
@@ -640,7 +702,7 @@ public enum TextExtraction {
 
     private mutating func dropHeld() {
       held.removeAll(keepingCapacity: true)
-      heldLineEnd = false
+      (heldLineEnd, breakAt) = (false, nil)
     }
 
     mutating func add(_ text: ArraySlice<UInt8>, to out: inout [UInt8]) {
@@ -653,7 +715,13 @@ public enum TextExtraction {
       spaceWaits = false
       writeRowEnd(to: &out)
       let isIndent = table.inPre || (!heldLineEnd && !table.isLayout)
-      if table.hasText || (table.inCell && isIndent) { write(held[...], to: &out) }
+      if table.hasText, !heldLineEnd, let breakAt {
+        write(held[..<breakAt], to: &out)
+        write("\n", to: &out)
+        write(held[breakAt...], to: &out)
+      } else if table.hasText || (table.inCell && isIndent) {
+        write(held[...], to: &out)
+      }
       write(text[first...last], to: &out)
       dropHeld()
       if last + 1 < text.endIndex { hold(text[(last + 1)...], after: out) }
@@ -674,14 +742,16 @@ public enum TextExtraction {
     }
 
     /// Text beside a block has its own line.
-    mutating func startLine(after out: [UInt8]) {
-      if table.hasText, !heldLineEnd { hold([UInt8(ascii: "\n")], after: out) }
+    mutating func startLine() {
+      if table.hasText, !breakWaits { breakAt = held.count }
     }
 
+    var breakWaits: Bool { breakAt != nil }
+
     /// Preformatted text starts on a line of its own. The spaces before it are the page's layout.
-    mutating func openPre(after out: [UInt8]) {
+    mutating func openPre() {
       dropHeld()
-      if table.hasText { hold([UInt8(ascii: "\n")], after: out) }
+      startLine()
       table.inPre = true
     }
 
