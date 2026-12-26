@@ -434,7 +434,7 @@ public final class SystemSampler: @unchecked Sendable {
           } else if mask.contains(.normal) {
             self.currentPressure = .normal
           }
-          self.sampleOnQueue(generation: gen, refreshApps: false, refreshDisks: false)
+          // The next reading carries the word. One at once would measure the processor over a few milliseconds.
         }
         self.pressureSource = source
         source.resume()
