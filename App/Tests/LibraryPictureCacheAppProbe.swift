@@ -31,46 +31,81 @@ enum LibraryPictureCacheAppProbe {
 
   // MARK: The cache
 
-  /// What the malloc zone of purgeable memory holds. CoreGraphics keeps the pictures it has drawn there.
-  static func drawnPictures() -> Double {
+  /// What the malloc zone of purgeable memory holds. CoreGraphics keeps the pictures it has drawn there. Nil without such a zone.
+  static func drawnPictures() -> Double? {
+    var found = false
     var zones: UnsafeMutablePointer<vm_address_t>?, count: UInt32 = 0, bytes = 0
     malloc_get_all_zones(mach_task_self_, nil, &zones, &count)
     for index in 0..<Int(count) {
       guard let zone = UnsafeMutablePointer<malloc_zone_t>(bitPattern: UInt(zones![index])),
             let name = malloc_get_zone_name(zone), String(cString: name).contains("Purgeable") else { continue }
+      found = true
       var statistics = malloc_statistics_t()
       malloc_zone_statistics(zone, &statistics)
       bytes += statistics.size_in_use
     }
-    return Double(bytes) / 1_048_576
+    return found ? Double(bytes) / 1_048_576 : nil
+  }
+
+  static func wait(_ seconds: Double = 10, _ done: () -> Bool) async throws -> Bool {
+    let end = ContinuousClock.now + .seconds(seconds)
+    while !done(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
+    return done()
+  }
+
+  /// Rows on screen that show a clip's picture; an app's icon is 32 pixels wide.
+  static func pictureRows(_ library: LibraryWindow) -> Int {
+    func filled(_ layer: CALayer) -> Bool {
+      if let contents = layer.contents, CFGetTypeID(contents as CFTypeRef) == CGImage.typeID, (contents as! CGImage).width > 32 { return true }
+      return (layer.sublayers ?? []).contains(where: filled)
+    }
+    guard let table = library.probeController?.probeFeedTable else { return 0 }
+    let rows = table.rows(in: table.visibleRect)
+    return (rows.location..<rows.location + rows.length).filter { row in
+      table.view(atColumn: 0, row: row, makeIfNecessary: false)?.layer.map(filled) == true
+    }.count
   }
 
   static func openings(_ folder: URL) async throws {
     let store = try ClipStore(directory: folder)
     for index in 1...40 {
-      _ = try store.ingest(
+      let outcome = try store.ingest(
         RecordingSnapshot(changeCount: index, [(PasteboardTypes.png, .bytes(Synthetic.image(width: 1600, height: 1000, format: .png, seed: UInt64(index))))]),
         context: CaptureContext(now: Date(timeIntervalSince1970: Double(index))))
+      guard case .stored = outcome else { return check(false, "picture \(index) wasn't stored") }
     }
     try await store.drainBackgroundWork()
     let suite = "orbit-picture-cache-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let settings = AppSettings(defaults: defaults), library = LibraryWindow()
-    let before = drawnPictures()
+    let before = drawnPictures() ?? 0
     var held: [Double] = []
-    for _ in 0..<4 {
+    for opening in 1...4 {
       library.show(store: store, settings: settings, onCopy: { _, _, _ in }, onStoreMutated: {})
-      library.activeWindow?.alphaValue = 0.02
+      guard let window = library.activeWindow else { return check(false, "opening \(opening): no window") }
+      window.alphaValue = 0.02
+      let shown = try await wait {
+        window.displayIfNeeded()
+        return (library.probePreviewPixels?.decoded.width ?? 0) > 160 && pictureRows(library) >= 4
+      }
+      check(shown, "opening \(opening): preview \(library.probePreviewPixels?.decoded.width ?? 0) pixels wide, \(pictureRows(library)) rows with a picture")
       for _ in 0..<10 {
-        library.activeWindow?.displayIfNeeded()
+        window.displayIfNeeded()
         try await Task.sleep(for: .milliseconds(100))
       }
       library.close()
       try await Task.sleep(for: .milliseconds(400))
-      held.append(drawnPictures())
+      held.append(drawnPictures() ?? 0)
     }
     print(String(format: "drawn pictures: %.2f MiB before, then ", before) + held.map { String(format: "%.2f", $0) }.joined(separator: " "))
     check(held.max()! <= before + 1, String(format: "openings added %.2f MiB of drawn pictures", held.max()! - before))
+    // The zone is the right one only if a picture that ImageIO surely draws shows up in it.
+    let known = folder.appendingPathComponent("known.png"), last = held.last!
+    write(drawn(1600, 1000, CGColorSpace.sRGB), .png, known)
+    let kept = [912, 800, 700].compactMap { reference(known, $0) }
+    let answer = drawnPictures()
+    print(String(format: "zone after 3 pictures drawn by ImageIO: %.2f MiB", answer ?? -1))
+    check(kept.count == 3 && (answer ?? 0) > last + 0.5, "the zone doesn't answer to a known drawing")
   }
 
   // MARK: The pictures
