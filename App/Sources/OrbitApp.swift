@@ -1104,6 +1104,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         if workspaceNotch.destination == .home || workspaceNotch.active == .shelves || workspaceNotch.active == .queue {
           workspaceNotch.refresh()
         }
+        workspaceNotch.systemSettingChanged()
       }
     }
     configurePasteMode(hub)
@@ -2363,8 +2364,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       hover.enterNotch(target) { [weak self] in
         guard let self, !isOpen, !workspaceNotch.isShowingTool, dropToNotch?.isDragActive != true else { return }
         // What runs or asks for attention never decides this. A bench launch measures Clipboard.
+        let saved = OrbitWorkspace.shared.lastSection
         let section: WorkspaceNotch.Destination =
-          environment.isBenchLaunch() ? .clipboard : OrbitWorkspace.shared.lastSection
+          environment.isBenchLaunch() ? .clipboard
+          : (saved == .system && !OrbitWorkspace.shared.showsSystemPage ? .home : saved)
         if section == .clipboard {
           openOnHover(in: geometry)
         } else {
