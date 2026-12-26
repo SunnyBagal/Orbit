@@ -138,7 +138,8 @@ public enum TextExtraction {
       }
       if text.isEmpty { (text, end) = (read(page, byte), next) }
       if text.isEmpty { text = read(1252, byte) }
-      text.unicodeScalars.forEach(emit)
+      // Not forEach(emit): `emit` as a value makes every letter of the document slower.
+      for scalar in text.unicodeScalars { emit(scalar) }
       return end
     }
 
