@@ -84,12 +84,20 @@ final class DiskReserve: Sendable {
     let descriptor = open(file, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
     guard descriptor >= 0 else { return }
     defer { close(descriptor) }
-    for size in stride(from: most, through: step, by: -step) {
+    func grow(by more: Int, to size: Int) -> Bool {
       var room = fstore_t(fst_flags: UInt32(F_ALLOCATEALL), fst_posmode: F_PEOFPOSMODE, fst_offset: 0,
-                          fst_length: off_t(size), fst_bytesalloc: 0)
-      if fcntl(descriptor, F_PREALLOCATE, &room) == 0, ftruncate(descriptor, off_t(size)) == 0 { return }
+                          fst_length: off_t(more), fst_bytesalloc: 0)
+      return fcntl(descriptor, F_PREALLOCATE, &room) == 0 && ftruncate(descriptor, off_t(size)) == 0
     }
-    unlink(file)
+    guard var size = stride(from: most, through: step, by: -step).first(where: { grow(by: $0, to: $0) }) else {
+      unlink(file)
+      return
+    }
+    // One large piece needs megabytes free beside it, and small ones don't. Without them the room gets
+    // smaller each time it is lent, as other programs take what is left, until it no longer does for a clear.
+    for more in [step, step / 4, step / 16] {
+      while size + more <= most, grow(by: more, to: size + more) { size += more }
+    }
   }
 
   /// A full disk still reports a few megabytes free that no one can use.
