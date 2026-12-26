@@ -36,6 +36,15 @@ public enum TextExtraction {
     return fallbackTitle
   }
 
+  /// A clip's plain text for its title, search and the ignore rules. Bytes that aren't UTF-8 become
+  /// U+FFFD, as in the preview, so that one wrong byte doesn't hide the rest from them. The strict
+  /// reading goes first: it drops a byte order mark, which would keep a rule with `^` from matching.
+  static func plain(_ data: Data) -> String {
+    if let text = String(data: data, encoding: .utf8) { return text }
+    let mark: [UInt8] = [0xEF, 0xBB, 0xBF]
+    return String(decoding: data.starts(with: mark) ? data.dropFirst(mark.count) : data, as: UTF8.self)
+  }
+
   private static func truncateUTF8(_ text: String, limit: Int) -> String {
     guard text.utf8.count > limit else { return text }
     var out = String.UnicodeScalarView()
