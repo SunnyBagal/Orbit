@@ -76,13 +76,14 @@ jobs:
           import os, re, subprocess, sys, time
           from pathlib import Path
           RUNNER = "scripts/run-app-probes.sh"
-          LOGS = Path.home() / "Projects/orbit-work/builds/probe-trial/logs"
+          # A short task name: some probes open a socket in their folder, and its path may have 104 characters.
+          LOGS = Path.home() / "Projects/orbit-work/builds/pt/logs"
 
           def run(names):
               """Results by name. A probe that stops the runner itself is a failure, and the rest still run."""
               results, left = {}, list(names)
               while left:
-                  cmd = [RUNNER, "--task", "probe-trial", "--jobs", "1"]
+                  cmd = [RUNNER, "--task", "pt", "--jobs", "1"]
                   for name in left:
                       cmd += ["--filter", name]
                   with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as p:
@@ -129,7 +130,7 @@ jobs:
       - name: Show the logs of what failed
         if: failure()
         run: |
-          cd ~/Projects/orbit-work/builds/probe-trial/logs || exit 0
+          cd ~/Projects/orbit-work/builds/pt/logs || exit 0
           find . -name failure.txt -print -exec cat {} \; -exec echo \;
           find . \( -name output.log -o -name build.log -o -name '*-build.log' \) | while read -r log; do
             echo "::group::$log"; tail -n 25 "$log"; echo "::endgroup::"
