@@ -37,7 +37,7 @@ In Finder choose **Go → Go to Folder…**, paste each path, and move the folde
 
 Only these exact names. Then empty the Trash.
 
-Files you saved from Soltro are yours, so decide yourself. Texts are in `~/Documents/Orbit Secure Texts` unless you chose another folder. Images are in your screenshot folder or on the Desktop.
+Files you saved from Soltro are yours, so decide yourself. Texts, files and ZIP archives are in `~/Documents/Orbit Secure Texts`, or in a folder `Orbit Secure Texts` inside the one you chose in Settings. Images are in your screenshot folder, on the Desktop or in the folder you chose for them. What you saved to a place you picked is there.
 
 ## 6. Delete settings and permissions
 
