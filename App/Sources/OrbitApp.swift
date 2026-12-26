@@ -2270,6 +2270,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     alert.messageText = command.failureTitle
     alert.informativeText = "Soltro could not finish clearing clipboard storage (\(errorType))."
     alert.addButton(withTitle: "OK")
+    alert.window.preventsApplicationTerminationWhenModal = false // or Quit would wait for an answer
     _ = environment.runClearAlert(alert)
   }
 
@@ -2289,6 +2290,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     alert.messageText = "History Cleanup Did Not Finish"
     alert.informativeText = "Soltro could not finish clearing history while quitting: \(failure.reason). Some history or clipboard storage may remain."
     alert.addButton(withTitle: "OK")
+    alert.window.preventsApplicationTerminationWhenModal = false // or Quit would wait for an answer
     _ = environment.runClearAlert(alert)
     settings.clearQuitDeletionFailure()
   }
@@ -2305,6 +2307,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       alert.informativeText = "Soltro could not undo a delete before it quit: \(failure.reason). "
         + (count == 1 ? "The clip is deleted for good." : "The \(count) clips are deleted for good.")
       alert.addButton(withTitle: "OK")
+      alert.window.preventsApplicationTerminationWhenModal = false // or Quit would wait for an answer
       _ = environment.runClearAlert(alert)
     }
     settings.quitUndoFailure = nil
