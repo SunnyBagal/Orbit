@@ -279,7 +279,9 @@ extension Shelf {
     asGrid = try box.decodeIfPresent(Part<Bool>.self, forKey: .asGrid)?.value
     group = try part(.group) ?? "Personal"
     name = try part(.name) ?? "Shelf"
-    ids = try box.decodeIfPresent(Parts<String>.self, forKey: .ids)?.values ?? []
+    let clips = try box.decodeIfPresent(Parts<String>.self, forKey: .ids)
+    if clips == nil { decoder.missed("shelf without ids") }
+    ids = clips?.values ?? []
   }
 }
 
