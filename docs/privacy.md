@@ -25,7 +25,7 @@ When you drag a clip out of Soltro, it is read only when an app asks for it, whi
 | History | `~/Library/Application Support/Orbit` |
 | Settings, shelves, queue, timers | Soltro's preferences, `com.sunnybagal.orbit` |
 | Token counts | `~/Library/Application Support/com.sunnybagal.orbit.agents/usage.json` and `usage-hours.json` |
-| Texts, files and ZIP archives you save | `~/Documents/Orbit Secure Texts`, or a place you choose |
+| Texts, files and ZIP archives you save | `~/Documents/Orbit Secure Texts`. If you choose another folder in Settings, a folder `Orbit Secure Texts` inside it. Or the place you pick when Soltro asks where to save |
 | Images you save | Your screenshot folder, else the Desktop, or a folder you choose |
 | The key for T3 Code, if you sign in | This Mac's login keychain, never synced |
 
