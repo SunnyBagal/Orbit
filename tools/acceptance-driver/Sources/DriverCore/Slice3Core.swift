@@ -17,7 +17,7 @@ public enum StatusMenuTitles {
     case "Ignore Next Copy": return .ignoreNextCopy
     case "Clear History…", "Clear History...": return .clearHistory
     case "Clear All…", "Clear All...": return .clearAll
-    case "Quit Orbit": return .quit
+    case "Quit Soltro", "Quit Orbit": return .quit
     case "Until Resumed": return .pauseUntilResumed
     case "15 Minutes": return .pauseFifteenMinutes
     case "1 Hour": return .pauseOneHour

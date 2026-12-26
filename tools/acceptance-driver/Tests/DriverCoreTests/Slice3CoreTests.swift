@@ -9,6 +9,7 @@ struct Slice3CoreTests {
   @Test("Status-menu titles map to fixed entries; the paused line by its prefix; anything else is other")
   func statusTitles() {
     #expect(StatusMenuTitles.entry("Settings…") == .settings && StatusMenuTitles.entry("Quit Orbit") == .quit)
+    #expect(StatusMenuTitles.entry("Quit Soltro") == .quit)
     #expect(StatusMenuTitles.entry("Clear History…") == .clearHistory && StatusMenuTitles.entry("Clear All…") == .clearAll)
     #expect(StatusMenuTitles.entry("Pause Capture") == .pauseCapture && StatusMenuTitles.entry("Resume Capture") == .resumeCapture)
     #expect(StatusMenuTitles.entry("Until Resumed") == .pauseUntilResumed && StatusMenuTitles.entry("1 Hour") == .pauseOneHour)
