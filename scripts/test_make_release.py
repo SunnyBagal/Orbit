@@ -103,7 +103,7 @@ class MakeReleaseTests(unittest.TestCase):
         self.repo, self.bin, self.out = self.home / "repo", self.home / "bin", self.home / "out"
         (self.repo / "App/Sources").mkdir(parents=True)
         self.bin.mkdir()
-        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "App/Info.plist", "App/Orbit.entitlements", "App/Sources/CalendarPage.swift"):
+        for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "project.yml", "App/Info.plist", "App/Orbit.entitlements", "App/Sources/CalendarPage.swift"):
             (self.repo / name).write_bytes((release.ROOT / name).read_bytes())
         self.git("init", "-q")
         self.git("add", ".")
@@ -196,6 +196,21 @@ class MakeReleaseTests(unittest.TestCase):
             old, self.env[name] = self.env[name], value
             refused(words)
             self.env[name] = old
+        for name, old, new, words in (("project.yml", '"0.0.1"', '"next"', "version number"), ("LICENSE", None, None, "LICENSE is missing"),
+                                      ("THIRD_PARTY_NOTICES.md", None, None, "THIRD_PARTY_NOTICES.md is missing")):
+            file = self.repo / name
+            text = file.read_text()
+            if old:
+                self.assertIn(old, text)
+                file.write_text(text.replace(old, new))
+            else:
+                file.unlink()
+            self.git("add", "-A")
+            self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "two")
+            refused(words)
+            file.write_text(text)
+            self.git("add", "-A")
+            self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "three")
         self.assertFalse(self.out.exists())
         self.out.mkdir()
         refused("already")
