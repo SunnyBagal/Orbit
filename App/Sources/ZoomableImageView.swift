@@ -461,15 +461,18 @@ extension CGImageSource {
           let space = full.colorSpace, space.model == .rgb, space.supportsOutput,
           var format = vImage_CGImageFormat(bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: space, bitmapInfo: layout),
           var pixels = Self.pages(full.width, full.height) else { return nil }
-    defer { munmap(pixels.data, pixels.rowBytes * full.height) }
+    // vImage clears `pixels.data` when it can't read the picture; the pages must go back all the same.
+    let pixelsStart = pixels.data, pixelsSize = pixels.rowBytes * full.height
+    defer { munmap(pixelsStart, pixelsSize) }
     let scale = min(1, Double(limit) / Double(max(full.width, full.height)))
     let width = max(1, Int((Double(full.width) * scale).rounded())), height = max(1, Int((Double(full.height) * scale).rounded()))
     guard vImageBuffer_InitWithCGImage(&pixels, &format, nil, full, vImage_Flags(kvImageNoAllocate)) == kvImageNoError,
-          var small = Self.pages(width, height) else { return nil }
+          var small = Self.pages(width, height), let smallStart = small.data else { return nil }
+    let smallSize = small.rowBytes * height
     guard vImageScale_ARGB8888(&pixels, &small, nil, vImage_Flags(kvImageHighQualityResampling)) == kvImageNoError,
-          let provider = CGDataProvider(dataInfo: nil, data: small.data, size: small.rowBytes * height,
+          let provider = CGDataProvider(dataInfo: nil, data: smallStart, size: smallSize,
                                         releaseData: { _, data, size in munmap(UnsafeMutableRawPointer(mutating: data), size) }) else {
-      munmap(small.data, small.rowBytes * height)
+      munmap(smallStart, smallSize)
       return nil
     }
     return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: small.rowBytes, space: space,
