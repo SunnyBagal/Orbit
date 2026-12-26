@@ -273,18 +273,18 @@ enum AppTextsAppProbe {
       settings.values.ignoreAllAppsExceptListed = true
       try require(shown(), "\(state): the line doesn't come back")
 
-      func filtersAreOpen() -> Bool {
-        NSApp.windows.contains { window in
+      func filtersWindow() -> NSWindow? {
+        NSApp.windows.first { window in
           window.isVisible && window.contentView.map { labels($0).contains { $0.stringValue == "Allowed Applications" } } == true
         }
       }
+      func filtersAreOpen() -> Bool { filtersWindow() != nil }
       OrbitSettingsViewController.lastSelectedTab = .general
       menu.performActionForItem(at: menu.indexOfItem(withTitle: title))
       try await Task.sleep(for: .milliseconds(300))
       try require(filtersAreOpen() && OrbitSettingsViewController.lastSelectedTab == .filters, "\(state): the line doesn't open Settings, Filters")
       // Settings is open at another tab.
-      guard let window = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && filtersAreOpen() }),
-            let page = settingsPage(in: window.contentViewController) else { throw Failure(description: "\(state): no Settings page") }
+      guard let page = settingsPage(in: filtersWindow()?.contentViewController) else { throw Failure(description: "\(state): no Settings page") }
       page.select(.history)
       try require(!filtersAreOpen(), "Setup: still on Filters")
       menu.performActionForItem(at: menu.indexOfItem(withTitle: title))
