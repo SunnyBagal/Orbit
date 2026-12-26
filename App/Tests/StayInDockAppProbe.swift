@@ -30,7 +30,8 @@ enum StayInDockAppProbe {
       ("the switch in Settings changes the running app", liveSwitch),
       ("only the real app may stay in the Dock", onlyTheApp),
       ("the panels' keys reach them past the main menu", panelKeys),
-      ("on a shelf ⌘C and in the queue ⌘Z come before the main menu's", pageKeys),
+      ("⌘C on a shelf comes before the main menu's Copy", { try pageKeys(queue: false) }),
+      ("⌘Z in the queue comes before the main menu's Undo", { try pageKeys(queue: true) }),
       ("the shortcut opens the panels without bringing Orbit forward", shortcut),
     ]
     var failed = 0
@@ -38,7 +39,7 @@ enum StayInDockAppProbe {
       do { try check(); print("PASS " + name) } catch { failed += 1; print("MISS \(name): \(error)") }
     }
     cost()
-    print("NOT COVERED a panel that truly has the keyboard: press ⌘P, ⌘1 and Escape in the history panel by hand")
+    print("NOT COVERED a panel that truly has the keyboard: press ⌘P, ⌘1 and Escape in the history panel and ⌘C on a shelf by hand")
     print("CHECKS \(checks.count - failed) passed, \(failed) missed")
     if failed > 0 { exit(1) }
   }
@@ -52,8 +53,11 @@ enum StayInDockAppProbe {
   /// ⌘ key as a key equivalent, then the main menu, and only then sends it the event. `keyWindow` names
   /// the same window: AppKit counts the app as active while a non-activating panel has the keyboard.
   /// NOT covered: a panel that truly has the keyboard, and macOS bringing the key press to Orbit while
-  /// another app is in front. That takes a person: open the history panel, press ⌘P, ⌘1 and Escape.
+  /// another app is in front. That takes a person: ⌘P, ⌘1 and Escape in the history panel, ⌘C on a shelf.
   static var keyed: NSWindow?
+  /// AppKit offers a key window the ⌘ key first only if that window also looks key. A real one does:
+  /// `becomeKeyWindow` calls `acquireKeyAppearance`, for a non-activating panel too.
+  static var looksKey = true
   static func standInForTheKeyWindow() {
     let key: @convention(block) (AnyObject) -> NSWindow? = { _ in MainActor.assumeIsolated { keyed } }
     for name in ["_keyWindow", "keyWindow"] {
@@ -66,6 +70,12 @@ enum StayInDockAppProbe {
     let isKey: @convention(block) (AnyObject) -> Bool = { window in MainActor.assumeIsolated { window === keyed } }
     method_setImplementation(class_getInstanceMethod(NSWindow.self, NSSelectorFromString("isKeyWindow"))!,
                              imp_implementationWithBlock(isKey))
+    let looks: @convention(block) (AnyObject) -> Bool = { window in MainActor.assumeIsolated { looksKey && window === keyed } }
+    guard let method = class_getInstanceMethod(NSWindow.self, NSSelectorFromString("hasKeyAppearance")) else {
+      print("FAIL this macOS has no hasKeyAppearance")
+      exit(1)
+    }
+    method_setImplementation(method, imp_implementationWithBlock(looks))
   }
 
   static func makeWindow() -> NSWindow {
@@ -427,7 +437,7 @@ enum StayInDockAppProbe {
   }
 
   /// ⌘C on a shelf and ⌘Z in the queue, on the real pages: as key equivalents they come before the menu's Copy and Undo.
-  static func pageKeys() throws {
+  static func pageKeys(queue: Bool) throws {
     try withDefaults { defaults in
       let hub = OrbitWorkspace.shared
       hub.connect(defaults: defaults)
@@ -452,37 +462,47 @@ enum StayInDockAppProbe {
         hub.copyClips = copyBefore
         hub.update { $0.queue = []; for i in $0.shelves.indices { $0.shelves[i].ids = [] } }
       }
-      for queue in [false, true] {
-        let page = NotchShelfPage(store: store, queue: queue), size = NSSize(width: 760, height: page.height(for: 760))
-        let panel = OrbitPanel.make(frame: NSRect(origin: NSPoint(x: -5000, y: -5000), size: size), color: .black, grain: 0)
-        defer { panel.close() }
-        panel.acceptsKeyboard = true
-        if !queue { panel.keyInterceptor = { [weak page] in page?.handleShelfKey($0) ?? false } } // as WorkspaceNotch does
-        page.frame = NSRect(origin: .zero, size: size)
-        panel.contentView!.addSubview(page)
-        page.layoutSubtreeIfNeeded()
-        page.refresh()
-        panel.orderFrontRegardless()
-        keyed = panel
-        for _ in 0..<100 where card(in: page) == nil { spin(0.05) }
-        guard let card = card(in: page), panel.makeFirstResponder(card) else { throw Failure(description: "Setup: no clip on the \(queue ? "queue" : "shelf")") }
-        for menu in [nil, main.menu] {
-          NSApp.mainMenu = menu
-          let place = menu == nil ? "without" : "with"
-          if queue {
-            hub.editQueue { $0.removeLast() }
-            page.refresh()
-            try require(hub.data.queue.count == 1, "Setup: \(hub.data.queue.count) in the queue")
-            NSApp.sendEvent(key(kVK_ANSI_Z, .command, "z", panel))
-            try require(hub.data.queue == ids, "⌘Z in the queue brought nothing back \(place) the menu")
-            page.refresh()
-          } else {
-            copied = []
-            NSApp.sendEvent(key(kVK_ANSI_C, .command, "c", panel))
-            try require(copied.count == 1 && copied[0].count == 1, "⌘C on a shelf copied \(copied.count) times \(place) the menu")
-          }
+      let page = NotchShelfPage(store: store, queue: queue), size = NSSize(width: 760, height: page.height(for: 760))
+      let panel = OrbitPanel.make(frame: NSRect(origin: NSPoint(x: -5000, y: -5000), size: size), color: .black, grain: 0)
+      defer { panel.close() }
+      panel.acceptsKeyboard = true
+      if !queue { panel.keyInterceptor = { [weak page] in page?.handleShelfKey($0) ?? false } } // as WorkspaceNotch does
+      page.frame = NSRect(origin: .zero, size: size)
+      panel.contentView!.addSubview(page)
+      page.layoutSubtreeIfNeeded()
+      page.refresh()
+      panel.orderFrontRegardless()
+      keyed = panel
+      for _ in 0..<100 where card(in: page) == nil { spin(0.05) }
+      guard let card = card(in: page), panel.makeFirstResponder(card) else { throw Failure(description: "Setup: no clip on the \(queue ? "queue" : "shelf")") }
+
+      /// How often the page did its own work for one press.
+      func press(_ send: (NSEvent) -> Void) throws -> Int {
+        guard queue else {
+          copied = []
+          send(key(kVK_ANSI_C, .command, "c", panel))
+          return copied.count
         }
+        hub.editQueue { $0.removeLast() }
+        page.refresh()
+        try require(hub.data.queue.count == 1, "Setup: \(hub.data.queue.count) in the queue")
+        send(key(kVK_ANSI_Z, .command, "z", panel))
+        defer { hub.update { $0.queue = ids }; page.refresh() }
+        return hub.data.queue == ids ? 1 : 0
       }
+      let name = queue ? "⌘Z in the queue" : "⌘C on a shelf"
+      // Each cause by itself: the page is asked and says yes, then the whole way without and with the menu.
+      let direct = try press { _ = panel.performKeyEquivalent(with: $0) }
+      let without = try press { NSApp.sendEvent($0) }
+      NSApp.mainMenu = main.menu
+      let with = try press { NSApp.sendEvent($0) }
+      looksKey = false
+      let notLooking = try press { NSApp.sendEvent($0) }
+      looksKey = true
+      print("FACT \(name): the window asked directly \(direct), no menu \(without), menu \(with), menu and a window that doesn't look key \(notLooking)")
+      try require(direct == 1, "\(name): the page wasn't asked or said no")
+      try require(without == 1, "\(name) worked \(without) times without the menu")
+      try require(with == 1, "\(name) worked \(with) times with the menu")
     }
   }
 
