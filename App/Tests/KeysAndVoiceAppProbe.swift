@@ -237,7 +237,8 @@ enum KeysAndVoiceAppProbe {
           let table = all(content).compactMap({ $0 as? NSTableView }).first(where: { $0.accessibilityLabel() == "Paste queue" }) else { throw Failure(what: "no queue") }
     try await until("queue rows") { table.numberOfRows == 4 }
     window.makeFirstResponder(table)
-    table.keyDown(with: key(125, in: window)); table.keyDown(with: key(125, in: window))
+    // This table leaves the arrows to AppKit, which reads their character.
+    for _ in 1...2 { table.keyDown(with: key(125, [.function, .numericPad], "\u{f701}", in: window)) }
     check(table.selectedRow == 1, "control: ↓ twice chooses the second row", "\(table.selectedRow)")
     func inked(_ row: Int) -> Int {
       guard let view = table.rowView(atRow: row, makeIfNecessary: true), let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width), pixelsHigh: Int(view.bounds.height),
