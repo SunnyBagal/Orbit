@@ -45,6 +45,11 @@ struct RTFCharacterWordTests {
     #expect(read(#"well\_known co\-operate"#) == "well-known cooperate")
   }
 
+  @Test("A backslash at the end of a line is a line break, as in TextEdit's files", arguments: ["\n", "\r", "\r\n"])
+  func escapedLineEnd(end: String) {
+    #expect(read("a\\" + end + "b\\" + end + "\\" + end + "c" + end + "d") == "a\nb\n\ncd")
+  }
+
   @Test("A limited reading is still a prefix of the full one")
   func limits() {
     let data = Data(("{\\rtf1 " + String(repeating: "don\\rquote t \\emdash\\_\\\n", count: 100) + "}").utf8)

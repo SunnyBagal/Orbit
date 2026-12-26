@@ -221,6 +221,12 @@ public enum TextExtraction {
           switch next {
           case UInt8(ascii: "~"): emit(" ")
           case UInt8(ascii: "_"): emit("-")
+          case UInt8(ascii: "\r"), UInt8(ascii: "\n"):
+            // The same as \par, and like it a break even as a stand-in. Of \r\n, the \n is no text.
+            let left = max(0, pendingSkip - 1)
+            pendingSkip = 0
+            emit("\n")
+            pendingSkip = left
           default: if pendingSkip > 0 { pendingSkip -= 1 }
           }
           i += 1
