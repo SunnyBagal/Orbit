@@ -155,6 +155,19 @@ enum SystemPageAppProbe {
     try check(!buttons(notch).contains { $0.accessibilityLabel() == "System" }, "its button is gone")
     notch.hide()
 
+    // A closed page is let go.
+    hub.showsSystemPage = true
+    weak var gone: NotchSystemPage?
+    func openAndClose() async throws {
+      _ = notch.showDestination(.system, in: geometry, store: store)
+      gone = notch.page as? NotchSystemPage
+      try await wait("a reading before closing") { gone?.snapshot?.cpu != nil }
+      notch.hide()
+    }
+    try await openAndClose()
+    try await wait("the closed page to be let go") { gone == nil }
+    try check(gone == nil, "a closed page is let go")
+
     // Colours: every accent reads on black, also the light themes' dark ones.
     for design in LibraryDesign.allCases {
       for light in [true, false] {
