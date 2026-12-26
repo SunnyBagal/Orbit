@@ -252,7 +252,7 @@ enum DragOutAppProbe {
   }
   /// Saves one copy as the running app does, then hands over what marks that copy as secret, too late.
   /// Until the first `await` of `body` no timed poll can look at the copy, so only the drag does.
-  static func copied(_ type: String, _ data: Data, _ body: (Rig, ItemID, _ mark: () -> Void, _ judge: () async throws -> Void) async throws -> Void) async throws {
+  static func copied(_ type: String, _ data: Data, _ body: @MainActor (Rig, ItemID, _ mark: @MainActor () -> Void, _ judge: @MainActor () async throws -> Void) async throws -> Void) async throws {
     try await with { rig in
       let board = NSPasteboard.withUniqueName(), hold = Hold()
       board.clearContents()
