@@ -31,7 +31,7 @@ enum SearchIndex {
     if panel == .images { parts.append(title) }
     let plain = representations.filter { $0.type == PasteboardTypes.plainText }
       .map { TextExtraction.plain($0.data) }
-    if !plain.isEmpty {
+    if representations.contains(where: { $0.type == PasteboardTypes.plainText && !TextExtraction.isBlank($0.data) }) {
       parts += plain
     } else if let rtf = representations.first(where: { $0.type == PasteboardTypes.rtf }) {
       parts.append(TextExtraction.rtf(rtf.data))

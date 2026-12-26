@@ -652,6 +652,7 @@ public final class ClipStore: @unchecked Sendable {
       guard start.allSatisfy(\.isWhitespace) else { return String(start) }
       // Only blanks so far: the row starts at the first letter, if there is one.
       let words = plain.drop(while: \.isWhitespace).prefix(1_000)
+      if words.isEmpty, hasRich { return "Rich text" }
       return String(words.isEmpty ? start : words)
     }
     return hasRich ? "Rich text" : "Clipboard item"
@@ -2791,11 +2792,14 @@ public final class ClipStore: @unchecked Sendable {
     let plainTypes: Set<String> = [PasteboardTypes.plainText, PasteboardTypes.fileURL]
     let plainOnly = mode == .plainText && reps.contains { plainTypes.contains($0.type) }
     var selected = plainOnly ? reps.filter { plainTypes.contains($0.type) } : reps
-    // No plain text: convert RTF (or else HTML) to plain text once, for this paste (F022).
-    if mode == .plainText, !plainOnly,
+    // No plain text, or only spaces: convert RTF (or else HTML) to plain text once, for this paste (F022).
+    if mode == .plainText, !reps.contains(where: { $0.type == PasteboardTypes.fileURL }),
+       reps.allSatisfy({ $0.type != PasteboardTypes.plainText || TextExtraction.isBlank($0.data) }),
        let rich = reps.first(where: { $0.type == PasteboardTypes.rtf }) ?? reps.first(where: { $0.type == PasteboardTypes.html }) {
-      let text = rich.type == PasteboardTypes.rtf ? TextExtraction.rtf(rich.data) : TextExtraction.html(rich.data)
-      selected = [StoredRepresentation(pasteboardItem: rich.pasteboardItem, type: PasteboardTypes.plainText, data: Data(text.utf8))]
+      let text = Data((rich.type == PasteboardTypes.rtf ? TextExtraction.rtf(rich.data) : TextExtraction.html(rich.data)).utf8)
+      if !plainOnly || !TextExtraction.isBlank(text) {
+        selected = [StoredRepresentation(pasteboardItem: rich.pasteboardItem, type: PasteboardTypes.plainText, data: text)]
+      }
     }
 
     var grouped: [(pasteboardItem: Int, reps: [StoredRepresentation])] = []
