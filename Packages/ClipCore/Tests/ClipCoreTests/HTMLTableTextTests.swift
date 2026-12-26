@@ -55,6 +55,18 @@ struct HTMLTableTextTests {
   ])
   func preformatted(markup: String, text: String) { #expect(read(markup) == text) }
 
+  @Test("In a table that only lays out a page, one space stands between cells", arguments: [
+    (#"<table role="presentation"><tr><td>Dear</td><td> Pat</td></tr></table>"#, "Dear Pat\n"),
+    ("<table border=0 ROLE = 'None'><tr><td>Dear </td><td>&nbsp;</td><td></td><td>\n Pat </td></tr></table>", "Dear Pat\n"),
+    ("<table role=none><tr><td></td><td>a</td><td></td></tr><tr><td>b</td><td>c</td></tr></table>", "a\nb c\n"),
+    ("<table role=none><tr><td>a</td><td><table role=none><tr><td></td><td>b</td></tr></table></td><td>c</td></tr></table>", "a b c\n"),
+    ("<table role=none><tr><td>a</td><td><table><tr><td>1</td><td>2</td></tr></table></td></tr></table>", "a 1\t2\n"),
+    ("<table><tr><td><table role=none><tr><td>a</td><td>b</td></tr></table></td><td>c</td></tr></table>", "a b\tc\n"),
+    (#"<table title="role=none" data-role="none"><tr><td>a</td><td>b</td></tr></table>"#, "a\tb\n"),
+    ("<table role=grid><tr><td>a</td><td>b</td></tr></table>", "a\tb\n"),
+  ])
+  func layoutTables(markup: String, text: String) { #expect(read(markup) == text) }
+
   @Test("Empty cells keep their place")
   func emptyCells() {
     #expect(read("<table><tr><td>A</td><td></td><td>C</td></tr><tr><td><td>B</td><td></td></tr></table>") == "A\t\tC\n\tB\t\n")
