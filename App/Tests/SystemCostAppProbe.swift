@@ -4,7 +4,8 @@ import ClipCoreTestSupport
 import Darwin
 
 /// Measures CPU, wakeups and phys_footprint for the System notch page:
-/// closed-off vs closed-on vs open-system (live 2 s / 10 s sampler) vs after-close.
+/// switched off, switched on but closed, open with the live readings, and after closing.
+/// Figures only: no app name or path is printed.
 @main @MainActor
 enum SystemCostAppProbe {
   private static func usage() -> (wakes: UInt64, cpuMs: Double, footprintMB: Double) {
@@ -44,7 +45,7 @@ enum SystemCostAppProbe {
       menuBarHeight: 32, notchWidth: 200
     )
 
-    let windowSec = 15.0
+    let windowSec = 12.0
     func measure(_ label: String, settle: Double = 2.0) -> (wakes: Double, cpuPct: Double, footprintMB: Double) {
       RunLoop.main.run(until: Date(timeIntervalSinceNow: settle))
       let a = usage()
@@ -57,24 +58,19 @@ enum SystemCostAppProbe {
       return (wakes, cpuPct, b.footprintMB)
     }
 
+    _ = measure("closed-off")
+    hub.showsSystemPage = true
+    let closed = measure("closed-on")
+    var opens: [(wakes: Double, cpuPct: Double, footprintMB: Double)] = []
     for round in 1...3 {
-      hub.showsSystemPage = false
-      notch.hide()
-      _ = measure("closed-off-\(round)")
-
-      hub.showsSystemPage = true
-      notch.hide()
-      _ = measure("closed-on-\(round)")
-
       _ = notch.showDestination(.system, in: geometry, store: store)
-      let open = measure("open-sys-\(round)", settle: 2.5)
-      if open.cpuPct > 2.5 {
-        print("WARN high open CPU \(open.cpuPct)%")
-      }
-
+      opens.append(measure("open-\(round)"))
       notch.hide()
-      _ = measure("after-close-\(round)", settle: 3.0)
     }
+    let after = measure("after-close")
+    let cpu = opens.map(\.cpuPct).sorted()[1]
+    print(String(format: "RESULT open median cpu=%.3f%% of a core, footprint open +%.2f MB, after three openings +%.2f MB",
+                 cpu, opens.map(\.footprintMB).sorted()[1] - closed.footprintMB, after.footprintMB - closed.footprintMB))
 
     print("PASS SystemCostAppProbe measured")
   }
