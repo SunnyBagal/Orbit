@@ -73,4 +73,17 @@ struct HTMLReadingTests {
       #expect(html.hasPrefix(part) && part.utf8.count > limit)
     }
   }
+
+  /// 0x80 only goes on with a letter. Alone it is a wrong byte, one U+FFFD each.
+  @Test("A long run of wrong bytes stops at the limit, a short one reads as before")
+  func wrongBytes() {
+    let long = TextExtraction.html(Data(repeating: 0x80, count: 1_000_000), limit: 4_096)
+    #expect(long.unicodeScalars.count > 4_096 && long.unicodeScalars.count < 4_096 + 16)
+    for count in 1...12 {
+      let run = [UInt8](repeating: 0x80, count: count)
+      for bytes in [run, Array("a".utf8) + run + Array("b".utf8), Array("é".utf8) + run, [0xF0, 0x9F] + run, [0xE6] + run] {
+        #expect(TextExtraction.html(Data(bytes)) == String(decoding: bytes, as: UTF8.self))
+      }
+    }
+  }
 }
