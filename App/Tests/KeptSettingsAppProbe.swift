@@ -21,7 +21,10 @@ enum KeptSettingsAppProbe {
     all(library.activeWindow!.contentView!).filter { !$0.isHiddenOrHasHiddenAncestor }.compactMap { ($0 as? NSTextField)?.stringValue }
   }
   /// The page's first card, also while another section hides the page. Building the page makes new ones.
-  static var card: NSView? { all(library.activeWindow!.contentView!).first { String(describing: type(of: $0)) == "LayerCardView" } }
+  /// The section bar is of the same kind, but it doesn't scroll and is never built again.
+  static var card: NSView? {
+    all(library.activeWindow!.contentView!).first { String(describing: type(of: $0)) == "LayerCardView" && $0.enclosingScrollView != nil }
+  }
 
   /// Opens Settings and looks for half a second: how often the page was built.
   static func visit(_ model: LibraryViewModel) async throws -> Int {
@@ -73,7 +76,7 @@ enum KeptSettingsAppProbe {
       check(settings.collectShortcutNotice == notice && settings.shortcutNotice == nil, "control: only Collect's shortcut was refused")
       builds = try await visit(model)
       check(words.contains(notice), "refused meanwhile: the notice is there")
-      check(builds <= 1, "…and the page was built once at most", "\(builds)")
+      check(builds == 1, "…and the page was built once", "\(builds)")
 
       try await away(model)
       builds = try await visit(model)
@@ -82,7 +85,7 @@ enum KeptSettingsAppProbe {
       try await away(model) { settings.handleCollectShortcut(nil) }
       builds = try await visit(model)
       check(!words.contains(notice), "put right meanwhile: the notice is gone")
-      check(builds <= 1, "…and the page was built once at most", "\(builds)")
+      check(builds == 1, "…and the page was built once", "\(builds)")
     }
   }
 
@@ -109,7 +112,7 @@ enum KeptSettingsAppProbe {
       check(settings.resolvedImageExportDirectory.path == new.path, "control: pictures go to the new folder")
       builds = try await visit(model)
       check(isShown(new) && !isShown(old), "changed meanwhile: the page names the new folder")
-      check(builds <= 1, "…and was built once at most", "\(builds)")
+      check(builds == 1, "…and was built once", "\(builds)")
 
       try await away(model)
       builds = try await visit(model)
