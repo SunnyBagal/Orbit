@@ -134,9 +134,12 @@ enum LibraryChartsRestAppProbe {
         }
         page.refresh()
         check(page.board.week == nil && page.board.cards.isEmpty, "\(when): a refresh makes no chart out of sight")
-        open(agents: true)
-        check(page.tabs.selected == tab && page.board.week != nil && hasSilk(page) && !page.board.isHiddenOrHasHiddenAncestor, "\(when): back again, the chart is there")
-        check(rows(page).isEmpty, "\(when): …without a row of the list", rows(page).count)
+        // In a pool of its own, as each event has in the app: the one of this whole run would keep the chart to the end.
+        autoreleasepool {
+          open(agents: true)
+          check(page.tabs.selected == tab && page.board.week != nil && hasSilk(page) && !page.board.isHiddenOrHasHiddenAncestor, "\(when): back again, the chart is there")
+          check(rows(page).isEmpty, "\(when): …without a row of the list", rows(page).count)
+        }
         let before = ticks
         wait(0.12)
         check(ticks > before, "\(when): …and its clock runs")
