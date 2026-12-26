@@ -173,12 +173,21 @@ public enum TextExtraction {
     var i = 0
     var inHead = false
     var hasClosingAngle = true
+    var commentsEnd = true
     while i < bytes.count, out.count <= stopAfter {
       let c = bytes[i]
       if c == UInt8(ascii: "<"), hasClosingAngle, i + 1 < bytes.count {
         let next = bytes[i + 1]
         let closing = next == UInt8(ascii: "/")
         let nameStart = closing ? i + 2 : i + 1
+        if commentsEnd, bytes[(i + 1)...].starts(with: "!--".utf8) {
+          // From the "--" on, as "<!-->" is a whole comment.
+          if let end = Self.endOfComment(in: bytes, from: i + 2) {
+            i = end
+            continue
+          }
+          commentsEnd = false
+        }
         // "a < b > c" does not start a tag name. Keep the "<" without scanning ahead for ">".
         if (nameStart < bytes.count && isLetter(bytes[nameStart])) || next == UInt8(ascii: "!") || next == UInt8(ascii: "?") {
           if let close = bytes[nameStart...].firstIndex(of: UInt8(ascii: ">")) {
@@ -216,6 +225,16 @@ public enum TextExtraction {
       } while i < bytes.count && bytes[i] & 0xC0 == 0x80
     }
     return String(decoding: out, as: UTF8.self)
+  }
+
+  /// Where the text after the next `-->` starts.
+  private static func endOfComment(in bytes: [UInt8], from start: Int) -> Int? {
+    var i = start + 2
+    while i < bytes.count, let close = bytes[i...].firstIndex(of: UInt8(ascii: ">")) {
+      if bytes[close - 1] == UInt8(ascii: "-"), bytes[close - 2] == UInt8(ascii: "-") { return close + 1 }
+      i = close + 1
+    }
+    return nil
   }
 
   /// Where the text after `</name …>` starts, or the end when `name` is never closed.
