@@ -195,19 +195,6 @@ public enum TextExtraction {
           switch word {
           case "par", "line", "sect", "page": emit("\n")
           case "tab": emit("\t")
-          case "cell":
-            // The last row of a table in this cell needs no line break of its own.
-            if !skipping {
-              if cellEnd == "\t" { writeCellEnd() }
-              cellEnd = "\t"
-            }
-          case "nestcell":
-            if !skipping { writeCellEnd(); cellEnd = "\t" }
-          case "nestrow":
-            if !skipping { cellEnd = "\n" }
-          case "row":
-            if !skipping { cellEnd = nil }
-            emit("\n")
           case "uc": ucSkip = max(0, parameter ?? 1)
           case "u":
             if let parameter {
@@ -230,15 +217,27 @@ public enum TextExtraction {
           case "f": if inFontTable { listedFont = parameter } else { page = parameter.flatMap { fontPages[$0] } }
           case "fcharset": if inFontTable, let listedFont { fontPages[listedFont] = parameter.flatMap { Self.charsetPages[$0] } }
           case "plain": page = nil
-          // That many bytes follow which aren't RTF: a brace in them is no brace.
-          case "bin": i += min(max(0, parameter ?? 0), bytes.count - i)
           default:
-            // The shortest of them has 3 letters. Many words are shorter (\f, \fs, \cf, \b) and needn't be looked up.
+            // Looked up, as each further case makes every word slower. The shortest has 3 letters. Many
+            // words are shorter (\f, \fs, \cf, \b) and needn't be looked up.
             guard word.utf8.count > 2, let meaning = Self.wordMeanings[word] else { break }
-            if let character = meaning {
-              if !isStandIn { emit(character) }
-            } else {
-              skipping = true
+            switch meaning {
+            case .character(let character): if !isStandIn { emit(character) }
+            case .hiddenGroup: skipping = true
+            // That many bytes follow which aren't RTF: a brace in them is no brace.
+            case .binaryData: i += min(max(0, parameter ?? 0), bytes.count - i)
+            case .cell where !skipping:
+              // The last row of a table in this cell needs no line break of its own.
+              if cellEnd == "\t" { writeCellEnd() }
+              cellEnd = "\t"
+            case .nestedCell where !skipping:
+              writeCellEnd()
+              cellEnd = "\t"
+            case .nestedRow where !skipping: cellEnd = "\n"
+            case .row where !skipping:
+              cellEnd = nil
+              emit("\n")
+            case .cell, .nestedCell, .nestedRow, .row: break
             }
           }
         } else {
@@ -494,9 +493,13 @@ public enum TextExtraction {
     "emspace": "\u{2003}", "enspace": "\u{2002}", "qmspace": "\u{2005}", "zwbo": "\u{200B}", "zwnbo": "\u{2060}",
     "zwj": "\u{200D}", "zwnj": "\u{200C}", "ltrmark": "\u{200E}", "rtlmark": "\u{200F}", "column": "\n",
   ]
-  /// Both in one table, as every word is looked up: a character, or nil for a destination to skip.
-  private static let wordMeanings: [String: Unicode.Scalar?] = characterWords.mapValues(Optional.some)
-    .merging(skippedDestinations.map { ($0, nil) }) { character, _ in character }
+  private enum WordMeaning {
+    case character(Unicode.Scalar), hiddenGroup, binaryData, cell, row, nestedCell, nestedRow
+  }
+  /// All in one table, so that a word is looked up once.
+  private static let wordMeanings: [String: WordMeaning] = characterWords.mapValues(WordMeaning.character)
+    .merging(skippedDestinations.map { ($0, .hiddenGroup) }) { character, _ in character }
+    .merging(["bin": .binaryData, "cell": .cell, "row": .row, "nestcell": .nestedCell, "nestrow": .nestedRow]) { $1 }
 
   /// The code page of each `\fcharsetN` (RTF 1.9.1, page 19). 1, the default, is the document's own.
   /// Symbol (2) has no letters of its own to look up; its bullets read well as Windows-1252.
