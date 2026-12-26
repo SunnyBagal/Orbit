@@ -274,7 +274,8 @@ final class SessionsPage: NSView {
   private func fingerprint() -> [String] {
     if showsApps { return apps.map { "\($0.name)/\($0.sessions.count)/\($0.running)" } }
     var result = sessions.map { s in
-      "\(s.id)/\(s.shown)/\(s.percent == nil)/\(s.log?.count ?? 0)/\(s.app)/\(s.bundle)/\(s.folder ?? "")/\(s.method)/\(hub.openTitle(s.id) ?? "")/\(hub.sourceTrouble(s.id) ?? "")"
+      // A full log keeps its length when an event comes, so its last event counts too.
+      "\(s.id)/\(s.shown)/\(s.percent == nil)/\(s.log?.count ?? 0)/\(s.log?.last?.date.timeIntervalSinceReferenceDate ?? 0)/\(s.app)/\(s.bundle)/\(s.folder ?? "")/\(s.method)/\(hub.openTitle(s.id) ?? "")/\(hub.sourceTrouble(s.id) ?? "")"
     }
     result.append(current?.id.uuidString ?? "")
     if agents {
