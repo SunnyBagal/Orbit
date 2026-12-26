@@ -90,6 +90,8 @@ final class ShelfSheet: NSObject, NSTextFieldDelegate {
     panel.hasShadow = true
     panel.level = .modalPanel
     panel.isMovableByWindowBackground = true
+    // Or Quit and logging out would wait for an answer.
+    panel.preventsApplicationTerminationWhenModal = false
     panel.appearance = NSAppearance(named: .darkAqua)
     panel.title = kind == .collection ? "New collection" : kind == .create ? "New shelf" : "Customize shelf"
     panel.onCancel = { [weak self] in self?.stop(nil) }
@@ -230,6 +232,7 @@ final class ShelfSheet: NSObject, NSTextFieldDelegate {
     field.placeholderString = "Collection name"
     alert.accessoryView = field
     alert.window.initialFirstResponder = field
+    alert.window.preventsApplicationTerminationWhenModal = false // as the sheet
     alert.addButton(withTitle: "Add")
     alert.addButton(withTitle: "Cancel")
     let picked = alert.runModal() == .alertFirstButtonReturn ? Self.clean(field.stringValue) : ""
