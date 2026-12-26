@@ -310,7 +310,7 @@ public enum TextExtraction {
         let next = bytes[i + 1]
         let closing = next == UInt8(ascii: "/")
         let nameStart = closing ? i + 2 : i + 1
-        if bytes[(i + 1)...].starts(with: "!--".utf8) {
+        if next == UInt8(ascii: "!"), bytes[(i + 1)...].starts(with: "!--".utf8) {
           // From the "--" on, as "<!-->" is a whole comment.
           i = Self.endOfComment(in: bytes, from: i + 2)
           continue
