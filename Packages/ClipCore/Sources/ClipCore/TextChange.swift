@@ -63,8 +63,9 @@ public enum TextChange: CaseIterable, Sendable {
           // Two breaks are one empty line. None before the first word.
           if !out.isEmpty { out.append(contentsOf: breaks.prefix(2)) }
         } else if !out.isEmpty, let first = run.first {
-          // A tab is what keeps the columns of a table apart.
-          out.append(run.count == 1 ? first : run.contains("\t") ? "\t" : " ")
+          // A tab is what keeps the columns of a table apart. Two of them hold an empty cell.
+          let tabs = run.filter { $0 == "\t" }
+          out.append(contentsOf: !tabs.isEmpty ? tabs : run.count == 1 ? [first] : [" "])
         }
         out.append(character)
         (run, breaks) = ([], [])
