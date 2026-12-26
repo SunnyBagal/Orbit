@@ -16,6 +16,18 @@ public enum TestCopy {
   /// only looked up among the running apps, by these IDs.
   static let clipboardManagers = ["org.p0deje.Maccy"]
 
+  /// Whether an app of this name keeps a clipboard history: the rule of `MANAGERS` in `scripts/day_guard.py`, which a
+  /// test compares. It can't know a manager whose name says nothing.
+  static func isManager(_ app: String) -> Bool {
+    let name = app.lowercased()
+    let known = ["maccy", "flycut", "jumpcut", "raycast", "alfred", "launchbar", "unclutter", "yippy", "keyboard maestro",
+                 "keyboard maestro engine", "bettertouchtool", "copied"]
+    if known.contains(name) || name.hasPrefix("copy em") || name.hasPrefix("copy 'em") { return true }
+    if name.hasPrefix("alfred "), name.count > 7, name.dropFirst(7).allSatisfy(\.isNumber) { return true }
+    // Clipy, CopyClip, Paste, Pastebot, but not Eclipse.
+    return name.contains("paste") || name.replacingOccurrences(of: "eclip", with: "-").contains("clip")
+  }
+
   /// Where the copy and its data are, as real paths. Fixed, so there is nothing to point elsewhere.
   public struct Place: Equatable, Sendable {
     public let app: String
@@ -46,11 +58,13 @@ public enum TestCopy {
     public var storeLinks: Int
     /// Another Orbit is running. The hotkey, clicks and the pointer go to the whole session, so it could take them.
     public var otherOrbit: Bool
-    /// One of `clipboardManagers` is running.
+    /// One of `clipboardManagers` is running, or an app that `isManager` knows by name.
     public var clipboardManager: Bool
+    /// That app's name; nil when it is Maccy, found by its ID.
+    public var managerName: String?
 
     public init(pid: pid_t, bundleID: String?, bundlePath: String?, executable: String?, openStores: Set<String>?, storeLinks: Int, otherOrbit: Bool,
-                clipboardManager: Bool) {
+                clipboardManager: Bool, managerName: String? = nil) {
       self.pid = pid
       self.bundleID = bundleID
       self.bundlePath = bundlePath
@@ -59,6 +73,7 @@ public enum TestCopy {
       self.storeLinks = storeLinks
       self.otherOrbit = otherOrbit
       self.clipboardManager = clipboardManager
+      self.managerName = managerName
     }
   }
 
@@ -78,7 +93,7 @@ public enum TestCopy {
   /// Why nothing may be sent or opened whatever the target is: another app would take part in the run.
   static func crowded(_ facts: Facts) -> String? {
     if facts.otherOrbit { return "refused: another Orbit is running; quit it first" }
-    if facts.clipboardManager { return "refused: Maccy is running and would record the test clips; quit it first" }
+    if facts.clipboardManager { return "refused: \(facts.managerName ?? "Maccy") is running and would record the test clips; quit it first" }
     return nil
   }
 
@@ -158,10 +173,24 @@ public enum TestCopy {
 
   static func facts(of pid: pid_t, in system: System) -> Facts {
     let bundle = system.bundle(pid)
+    let maccy = clipboardManagers.contains(where: system.runs)
+    let other = maccy ? nil : otherManager(in: system)
     let stores = system.openFiles(pid)?.filter { ($0.path as NSString).lastPathComponent == "orbit.sqlite" }
     return Facts(pid: pid, bundleID: bundle.id, bundlePath: bundle.path, executable: system.executable(pid),
                  openStores: stores.map { Set($0.map(\.path)) }, storeLinks: stores?.map(\.links).max() ?? 0,
-                 otherOrbit: orbitRuns(besides: pid, in: system), clipboardManager: clipboardManagers.contains(where: system.runs))
+                 otherOrbit: orbitRuns(besides: pid, in: system), clipboardManager: maccy || other != nil,
+                 managerName: other)
+  }
+
+  /// The name of a running app that keeps a clipboard history, macOS's own programs left out. A helper inside the app counts.
+  static func otherManager(in system: System) -> String? {
+    for path in (system.processes() ?? []).lazy.compactMap(system.executable) where !path.hasPrefix("/System/") {
+      for part in path.split(separator: "/").dropLast() where part.hasSuffix(".app") {
+        let name = String(part.dropLast(4))
+        if isManager(name) { return name }
+      }
+    }
+    return nil
   }
 
   /// Under /Applications by any spelling: another case, `..`, or the data volume's own path.
