@@ -98,11 +98,11 @@ Perform the swap in one step so `⇧⌘C` is never bound to both apps at once (`
    - Clear / remove the **`⇧⌘C`** shortcut from Maccy's popup hotkey recorder so Maccy stops intercepting `⇧⌘C`.
    - Leave Maccy running and capturing in the background as a fallback; do **not** delete or modify Maccy's history or preferences beyond clearing the shortcut (`SPEC.md:156, 463`).
 2. **In Soltro:**
-   - Click Soltro's menu-bar icon (`◌`) → **Settings… → General → Keyboard → Open history** (`App/Sources/SettingsWindow.swift:55–56`).
+   - Click Soltro's menu-bar icon (the planet) → **Settings… → General → Keyboard → Open history** (`App/Sources/SettingsWindow.swift`).
    - Click the shortcut recorder and press **`⇧⌘C`** (`SPEC.md:250, 460`).
-   - *(Optional)* Enable **Launch at login** under **Settings… → General → Startup** (`App/Sources/SettingsWindow.swift:64–67`, `SPEC.md:279, 282`).
+   - *(Optional)* Enable **Launch at login** under **Settings… → General → Startup** (`App/Sources/SettingsWindow.swift`, `SPEC.md:279, 282`).
 3. **Smoke-check the swap:**
-   - Focus a scratch document and press **`⇧⌘C`**: Soltro's red/blue notch panels must open (not Maccy), and pressing **Return** must paste a synthetic copy into the document.
+   - Focus a scratch document and press **`⇧⌘C`**: Soltro's panels must open beside the notch (not Maccy), and pressing **Return** must paste a synthetic copy into the document.
 4. **Run Phase 2 for at least one full week** before starting Phase 3 (`SPEC.md:156, 463`).
 
 ---
@@ -111,7 +111,7 @@ Perform the swap in one step so `⇧⌘C` is never bound to both apps at once (`
 
 Available at any time during Phase 2 and throughout the first week of Phase 3 (`SPEC.md:155–156, 463`, story 76–77):
 
-1. **In Soltro:** open **Settings… → General → Keyboard → Open history** (`App/Sources/SettingsWindow.swift:55–56`) and set the shortcut back to **`⌃⌘V`** (or clear it if you want to quit Soltro).
+1. **In Soltro:** open **Settings… → General → Keyboard → Open history** (`App/Sources/SettingsWindow.swift`) and set the shortcut back to **`⌃⌘V`** (or clear it if you want to quit Soltro).
 2. **In Maccy (owner only):** open Maccy's **Preferences… → General** and re-bind **`⇧⌘C`**.
 3. Press **`⇧⌘C`** in a scratch window to confirm Maccy opens with its untouched history.
 4. Open a GitHub issue noting what triggered the rollback (behaviour and shape only — never clipboard content).
