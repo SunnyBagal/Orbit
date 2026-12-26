@@ -384,7 +384,7 @@ public final class SystemSampler: @unchecked Sendable {
     reader: SystemReader = .live,
     fastIntervalSeconds: Double = 2.0,
     topAppsEvery: Int = 2,
-    diskEvery: Int = 5,
+    diskEvery: Int = 15,
     useMemoryPressureSource: Bool = true
   ) {
     self.reader = reader
