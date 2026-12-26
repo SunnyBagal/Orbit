@@ -110,6 +110,7 @@ def build(root, probes, lib):
         match=re.search(r"static func main\(\)\s*(async)?\s*(throws)?\s*\{",f.read_text())
         require(match is not None,"unsupported probe entry: "+name)
         call=("try " if match[2] else "")+("await " if match[1] else "")+name+".main()"
+        if match[1]: call="runAsync { "+call+" }"
         cases.append('    case "'+name+'": '+call)
     put(src/"ProbeEntry.swift",'''import AppKit
 #if !ORBIT_GUARDED_PROBE
@@ -143,7 +144,19 @@ func requireOrbitGuard() throws {
 @_silgen_name("orbit_guard_enter") private func enterGuard()
 @_silgen_name("orbit_guard_complete") private func completeHost()
 @main enum ProbeEntry {
-  @MainActor static func main() async throws {
+  /// AppKit stops the main run loop when it posts an event to itself. An async main would return there, and Swift
+  /// would exit with zero in the middle of the probe. So the loop starts again until the probe itself has ended.
+  @MainActor static func runAsync(_ probe: @escaping @MainActor () async throws -> Void) -> Never {
+    let whole: @MainActor () async -> Void = {
+      try! await probe()
+      completeHost()
+      exit(0)
+    }
+    // As in an async main, everything before the first await runs right here and not from the main queue.
+    if #available(macOS 26, *) { Task.immediate { await whole() } } else { Task { await whole() } }
+    while true { CFRunLoopRun() }
+  }
+  @MainActor static func main() throws {
     enterGuard()
     switch ProcessInfo.processInfo.environment["ORBIT_CURRENT_PROBE"] {
 '''+"\n".join(cases)+'''
