@@ -295,11 +295,13 @@ public enum TextExtraction {
         i = semicolon + 1
         continue
       }
-      // A letter goes in whole, so that a limit never cuts one.
+      // A letter goes in whole, so that a limit never cuts one. It has 4 bytes at most: a longer run
+      // is wrong bytes, and the limit has to see those too.
+      let end = min(i + 4, bytes.count)
       repeat {
         if !inHead { out.append(bytes[i]) }
         i += 1
-      } while i < bytes.count && bytes[i] & 0xC0 == 0x80
+      } while i < end && bytes[i] & 0xC0 == 0x80
     }
     return String(decoding: out, as: UTF8.self)
   }
