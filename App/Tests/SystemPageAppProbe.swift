@@ -208,6 +208,9 @@ enum SystemPageAppProbe {
     let rowValues1 = page.subviews.compactMap { $0.isAccessibilityElement() ? ($0.accessibilityValue() as? String) : nil }
     try check(rowLabels1 == ["Memory", "Processor", "Graphics", "Disk"], "VoiceOver row labels match", "\(rowLabels1)")
     try check(rowValues1.contains("Measuring"), "VoiceOver speaks Measuring on first CPU rate", "\(rowValues1)")
+    try check(rowValues1.contains { $0.contains("memory is getting short") }, "VoiceOver speaks memory is getting short", "\(rowValues1)")
+    try check(rowValues1.contains { $0.contains("372 GB used, 128 GB available of 500 GB") }, "VoiceOver speaks disk used and available", "\(rowValues1)")
+    try check(NotchSystemPage.formatBytes(UInt64(11.37 * 1024 * 1024 * 1024), binary: true) == "11.4 GB", "one-decimal byte formatting")
     try check(descendants(page).filter { $0 is NSButton }.isEmpty, "no buttons on System page")
 
     // Second reading arrives (~200 ms): CPU resolves to 28%
@@ -291,7 +294,11 @@ enum SystemPageAppProbe {
       disk: SystemDiskReading(availableBytes: 246_000_000_000, totalBytes: 500_000_000_000)
     )
     let sampleNoGPU = SystemSnapshot(
-      memory: sampleCalm.memory,
+      memory: SystemSampler.computeMemory(
+        SystemMemoryCounters(totalBytes: 16 * 1024 * 1024 * 1024, pageSize: 16_384,
+                             internalPages: 220_000, purgeablePages: 20_000, wiredPages: 170_000, compressedPages: 140_000),
+        pressure: .unknown
+      ),
       cpu: .pending,
       graphicsPercent: nil,
       disk: sampleCalm.disk
@@ -357,8 +364,8 @@ enum SystemPageAppProbe {
       vc.view.layoutSubtreeIfNeeded()
       let texts = descendants(vc.view).compactMap { ($0 as? NSTextField)?.stringValue }
       try check(texts.contains("System page in the notch"), "Settings shows toggle label")
-      try check(texts.contains { $0.contains("Measures memory, processor, graphics and disk only while open") },
-                "Settings shows plain one-line description")
+      try check(texts.contains { $0.contains("Shows memory, processor, graphics and disk. Measures only while the page is open.") },
+                "Settings shows plain description")
       if name == "system-settings-light.png",
          let toggle = descendants(vc.view).compactMap({ $0 as? NSSwitch }).first(where: { $0.accessibilityLabel() == "System page in the notch" }) {
         try check(toggle.state == .on, "Settings toggle reflects on state")
@@ -372,13 +379,16 @@ enum SystemPageAppProbe {
          let card = hoverTitle.superview {
         let wrap = StudyBox(fill: theme.colors.surface)
         wrap.appearance = win.appearance
-        wrap.frame = NSRect(x: 0, y: 0, width: card.bounds.width + 40, height: card.bounds.height + 40)
+        let size = NSSize(width: card.bounds.width + 40, height: card.bounds.height + 40)
+        wrap.frame = NSRect(origin: .zero, size: size)
         card.removeFromSuperview()
         card.frame.origin = NSPoint(x: 20, y: 20)
         wrap.addSubview(card)
-        win.contentView = wrap
-        win.setContentSize(wrap.bounds.size)
+        let cardWin = OrbitPanel.shellWindow(frame: NSRect(origin: NSPoint(x: -5000, y: 200), size: size))
+        cardWin.appearance = win.appearance
+        cardWin.contentView = wrap
         try renderPNG(wrap, background: theme.colors.surface, to: outDir.appendingPathComponent(name))
+        cardWin.orderOut(nil)
       }
       win.orderOut(nil)
     }

@@ -1154,7 +1154,7 @@ final class OrbitSettingsViewController: NSViewController {
         makeToggleRow("System page in the notch", isOn: workspace.showsSystemPage, width: innerW) { on in
           workspace.showsSystemPage = on
         },
-        makeTextRow("Measures memory, processor, graphics and disk only while open.", width: innerW),
+        makeTextRow("Shows memory, processor, graphics and disk. Measures only while the page is open.", width: innerW),
       ])
 
       var agentRows: [NSView] = [
