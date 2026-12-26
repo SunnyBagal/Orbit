@@ -72,7 +72,8 @@ public enum TextExtraction {
   }
 
   /// The visible text of an RTF document: groups like the font and colour tables, and
-  /// any `\*` destination, are skipped; `\par`/`\line` become newlines, `\tab` a tab;
+  /// any `\*` destination, are skipped; `\par`/`\line` become newlines, `\tab` a tab, and words such as
+  /// `\rquote` their character;
   /// `\'hh` is read by the code page of the current font, or else of the document, and `\uN` as
   /// UTF-16 (skipping its stand-in).
   /// With a `limit`, scanning stops once the text passes `limit` UTF-8 bytes (previews need
@@ -178,7 +179,7 @@ public enum TextExtraction {
           i = k
           // As a stand-in a whole control word counts as one character, and still does its work. Another
           // \uN is never a stand-in: an emoji can be two codes in a row.
-          let left = max(0, pendingSkip - 1)
+          let isStandIn = pendingSkip > 0, left = max(0, pendingSkip - 1)
           pendingSkip = 0
           defer { if word != "u" { pendingSkip = left } }
           switch word {
@@ -207,8 +208,13 @@ public enum TextExtraction {
           case "fcharset": if inFontTable, let listedFont { fontPages[listedFont] = parameter.flatMap { Self.charsetPages[$0] } }
           case "plain": page = nil
           default:
-            // The shortest of them has 4 letters. Most words are shorter (\f, \fs, \cf, \b) and needn't be looked up.
-            if word.utf8.count > 3, Self.skippedDestinations.contains(word) { skipping = true }
+            // The shortest of them has 3 letters. Many words are shorter (\f, \fs, \cf, \b) and needn't be looked up.
+            guard word.utf8.count > 2, let meaning = Self.wordMeanings[word] else { break }
+            if let character = meaning {
+              if !isStandIn { emit(character) }
+            } else {
+              skipping = true
+            }
           }
         } else {
           // Control symbols such as \~ (non-breaking space) or \- (optional hyphen).
@@ -358,6 +364,17 @@ public enum TextExtraction {
     "footerl", "footerr", "footnote", "listtable", "listoverridetable", "rsidtbl", "generator",
     "xmlnstbl", "themedata", "colorschememapping", "latentstyles", "datastore", "object", "fldinst",
   ]
+  /// The control words that stand for a character (RTF 1.9.1, pages 142 to 144). Not those whose text
+  /// only a printed page has, such as `\chdate` and `\chpgn`.
+  private static let characterWords: [String: Unicode.Scalar] = [
+    "emdash": "—", "endash": "–", "bullet": "•", "lquote": "‘", "rquote": "’", "ldblquote": "“", "rdblquote": "”",
+    "emspace": "\u{2003}", "enspace": "\u{2002}", "qmspace": "\u{2005}", "zwbo": "\u{200B}", "zwnbo": "\u{2060}",
+    "zwj": "\u{200D}", "zwnj": "\u{200C}", "ltrmark": "\u{200E}", "rtlmark": "\u{200F}",
+  ]
+  /// Both in one table, as every word is looked up: a character, or nil for a destination to skip.
+  private static let wordMeanings: [String: Unicode.Scalar?] = characterWords.mapValues(Optional.some)
+    .merging(skippedDestinations.map { ($0, nil) }) { character, _ in character }
+
   /// The code page of each `\fcharsetN` (RTF 1.9.1, page 19). 1, the default, is the document's own.
   /// Symbol (2) has no letters of its own to look up; its bullets read well as Windows-1252.
   private static let charsetPages: [Int: Int] = [
