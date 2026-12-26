@@ -73,7 +73,7 @@ public enum TextExtraction {
 
   /// The visible text of an RTF document: groups like the font and colour tables, and
   /// any `\*` destination, are skipped; `\par`/`\line` become newlines, `\tab` a tab, and words such as
-  /// `\rquote` their character;
+  /// `\rquote` their character; a tab stands between the cells of a table's row, a newline after it;
   /// `\'hh` is read by the code page of the current font, or else of the document, and `\uN` as
   /// UTF-16 (skipping its stand-in).
   /// With a `limit`, scanning stops once the text passes `limit` UTF-8 bytes (previews need
@@ -94,15 +94,22 @@ public enum TextExtraction {
     var ucSkip = 1
     var pendingSkip = 0
     var pendingHighSurrogate: UInt16?
+    var cellEnd: Unicode.Scalar?  // the tab after a cell, written once the row goes on
     var i = 0
 
     func emit(_ scalar: Unicode.Scalar) {
       if pendingSkip > 0 { pendingSkip -= 1; return }
       pendingHighSurrogate = nil
       if !skipping {
+        if cellEnd != nil { writeCellEnd() }
         out.append(scalar)
         emitted += scalar.utf8.count
       }
+    }
+
+    func writeCellEnd() {
+      if let end = cellEnd { out.append(end); emitted += 1 }
+      cellEnd = nil
     }
 
     func read(_ page: Int, _ first: UInt8, _ second: UInt8? = nil) -> String {
@@ -185,6 +192,11 @@ public enum TextExtraction {
           switch word {
           case "par", "line", "sect", "page": emit("\n")
           case "tab": emit("\t")
+          case "cell":
+            if !skipping { writeCellEnd(); cellEnd = "\t" }
+          case "row":
+            if !skipping { cellEnd = nil }
+            emit("\n")
           case "uc": ucSkip = max(0, parameter ?? 1)
           case "u":
             if let parameter {
