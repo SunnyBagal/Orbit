@@ -18,6 +18,7 @@ enum DragOutShelfAppProbe {
 
   static func run() async throws {
     let hub = OrbitWorkspace.shared, folder = try makeTemporaryStoreDirectory("drag-shelf"), store = try ClipStore(directory: folder)
+    if hub.data.shelves.count < 2 { hub.update { $0.shelves.append(Shelf(id: UUID(), group: $0.shelves[0].group, name: "Next")) } } // a new Orbit has one
     var change = 0
     func add(_ items: [(String, Provider)]...) throws -> ItemID {
       change += 1
