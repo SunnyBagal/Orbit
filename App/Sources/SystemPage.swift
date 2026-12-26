@@ -189,7 +189,8 @@ final class NotchSystemPage: NSView, NotchPage {
     snapshot = sample
     if appIcons == nil {
       let store = AgentDashboardHosts(read: Self.appIcon)
-      store.changed = { [weak self] in self?.sections.forEach { $0.needsDisplay = true } }
+      // Only the section the icons stand in.
+      store.changed = { [weak self] in self?.sections.first { $0.accessibilityLabel() == "RAM" }?.needsDisplay = true }
       appIcons = store
     }
     for app in sample.topApps { if let path = app.appPath { appIcons?.request(path) } }
