@@ -129,8 +129,8 @@ public enum TextExtraction {
             if second == UInt8(ascii: "'") {
               second = Self.hexByte(bytes, at: end)
               end += 2
-            } else if second.map(Self.isLetter) == true {
-              second = nil
+            } else if let sign = second, !"\\{}".utf8.contains(sign) {
+              second = nil  // a control word or symbol, such as \~
             }
           }
           if let second { text = read(page, byte, second) }
