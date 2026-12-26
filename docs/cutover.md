@@ -102,7 +102,7 @@ Perform the swap in one step so `⇧⌘C` is never bound to both apps at once (`
    - Click the shortcut recorder and press **`⇧⌘C`** (`SPEC.md:250, 460`).
    - *(Optional)* Enable **Launch at login** under **Settings… → General → Startup** (`App/Sources/SettingsWindow.swift`, `SPEC.md:279, 282`).
 3. **Smoke-check the swap:**
-   - Focus a scratch document and press **`⇧⌘C`**: Soltro's panels must open beside the notch (not Maccy), and pressing **Return** must paste a synthetic copy into the document.
+   - Focus a scratch document and press **`⇧⌘C`**: Soltro's two panels must open side by side under the notch (not Maccy), and pressing **Return** must paste a synthetic copy into the document.
 4. **Run Phase 2 for at least one full week** before starting Phase 3 (`SPEC.md:156, 463`).
 
 ---
