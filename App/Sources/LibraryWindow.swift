@@ -3955,13 +3955,15 @@ private final class LibraryFeedTableView: NSTableView {
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    // Caps Lock, and ⌦ by itself, set flags of their own.
     if window?.firstResponder === self,
-       event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
-      if event.charactersIgnoringModifiers == "c" {
+       event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command {
+      let key = event.charactersIgnoringModifiers?.lowercased()
+      if key == "c" {
         onCopySelected?()
         return true
       }
-      if event.charactersIgnoringModifiers == "a" {
+      if key == "a" {
         onMarkAll?()
         return true
       }
@@ -4587,7 +4589,7 @@ private final class LibraryRootKeyView: NSView {
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     // Quick Look covers the page: no key goes to anything behind it.
     if let look = subviews.last(where: { $0 is QuickLookOverlay }) { return look.performKeyEquivalent(with: event) }
-    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command {
+    if event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command {
       let key = event.charactersIgnoringModifiers?.lowercased()
       if key == "f" {
         onCommandFind?()
