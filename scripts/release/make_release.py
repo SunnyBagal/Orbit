@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -233,8 +234,16 @@ class Release:
             self.gatekeeper(["--type", "execute"], app, "the app", problems)
             problems += [f"the app has no {p}" for p in PAPERS if not (app / "Contents/Resources" / p).is_file()]
         finally:
-            self.run("hdiutil", "detach", mount)
+            self.let_go(mount)
         return problems
+
+    def let_go(self, mount):
+        """Spotlight or another program can hold a new disk for a moment."""
+        for _ in range(5):
+            if not self.run("hdiutil", "detach", mount, ok=True).returncode:
+                return
+            time.sleep(2)
+        self.run("hdiutil", "detach", mount, "-force") # it's read-only, so nothing can be lost
 
     def gatekeeper(self, how, path, name, problems):
         done = self.run("spctl", "--assess", *how, "--verbose=2", path, ok=True)

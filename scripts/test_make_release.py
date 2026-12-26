@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 import orbit_work
 
@@ -77,6 +78,9 @@ elif tool == "hdiutil":
         with tarfile.open(args[-1], "w") as t: t.add(after("-srcfolder"), ".")
     elif args[0] == "attach":
         with tarfile.open(args[1]) as t: t.extractall(after("-mountpoint"), filter="fully_trusted")
+    elif args[0] == "detach":
+        tries = sum('["hdiutil", ["detach"' in l for l in (here / "calls.jsonl").read_text().splitlines())
+        if tries <= faults.get("held", 0) and "-force" not in args: end(16, err="Resource busy\n")
 elif tool == "spctl":
     end(faults.get("gatekeeper", 0), err="accepted\nsource=%s\n" % faults.get("source", "Notarized Developer ID"))
 '''
@@ -221,6 +225,18 @@ class MakeReleaseTests(unittest.TestCase):
         log = (self.home / "out0/work/notary-app.json").read_text()
         self.assertIn("bad thing", log)
         self.assertNotIn("ABCDE12345", log)
+
+    def test_it_waits_until_the_image_is_let_go(self):
+        for number, (held, tries, forced) in enumerate([(0, 1, False), (2, 3, False), (99, 6, True)]):
+            with self.subTest(held=held), unittest.mock.patch("time.sleep") as sleep:
+                (self.bin / "calls.jsonl").write_text("")
+                self.out = self.home / f"out{number}"
+                code, said = self.make(held=held)
+                self.assertEqual(code, 0, said)
+                detached = [args for _, args, _ in self.calls("hdiutil") if args[0] == "detach"]
+                self.assertEqual((len(detached), "-force" in detached[-1]), (tries, forced))
+                self.assertFalse(any("-force" in args for args in detached[:-1]))
+                self.assertEqual(sleep.call_count, tries - 1)
 
     def test_the_last_check_looks_at_the_download(self):
         code, said = self.make(source="Developer ID")
