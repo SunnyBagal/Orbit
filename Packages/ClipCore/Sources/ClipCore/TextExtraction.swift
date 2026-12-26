@@ -379,7 +379,7 @@ public enum TextExtraction {
   private static let characterWords: [String: Unicode.Scalar] = [
     "emdash": "—", "endash": "–", "bullet": "•", "lquote": "‘", "rquote": "’", "ldblquote": "“", "rdblquote": "”",
     "emspace": "\u{2003}", "enspace": "\u{2002}", "qmspace": "\u{2005}", "zwbo": "\u{200B}", "zwnbo": "\u{2060}",
-    "zwj": "\u{200D}", "zwnj": "\u{200C}", "ltrmark": "\u{200E}", "rtlmark": "\u{200F}",
+    "zwj": "\u{200D}", "zwnj": "\u{200C}", "ltrmark": "\u{200E}", "rtlmark": "\u{200F}", "column": "\n",
   ]
   /// Both in one table, as every word is looked up: a character, or nil for a destination to skip.
   private static let wordMeanings: [String: Unicode.Scalar?] = characterWords.mapValues(Optional.some)

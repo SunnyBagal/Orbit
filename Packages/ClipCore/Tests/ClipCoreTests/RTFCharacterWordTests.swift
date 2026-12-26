@@ -50,6 +50,9 @@ struct RTFCharacterWordTests {
     #expect(read("a\\" + end + "b\\" + end + "\\" + end + "c" + end + "d") == "a\nb\n\ncd")
   }
 
+  @Test("A column break keeps words apart")
+  func columns() { #expect(read(#"a\column b"#) == "a\nb") }
+
   @Test("A limited reading is still a prefix of the full one")
   func limits() {
     let data = Data(("{\\rtf1 " + String(repeating: "don\\rquote t \\emdash\\_\\\n", count: 100) + "}").utf8)
