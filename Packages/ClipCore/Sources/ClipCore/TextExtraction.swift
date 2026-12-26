@@ -207,7 +207,8 @@ public enum TextExtraction {
           case "fcharset": if inFontTable, let listedFont { fontPages[listedFont] = parameter.flatMap { Self.charsetPages[$0] } }
           case "plain": page = nil
           default:
-            if Self.skippedDestinations.contains(word) { skipping = true }
+            // The shortest of them has 4 letters. Most words are shorter (\f, \fs, \cf, \b) and needn't be looked up.
+            if word.utf8.count > 3, Self.skippedDestinations.contains(word) { skipping = true }
           }
         } else {
           // Control symbols such as \~ (non-breaking space) or \- (optional hyphen).
