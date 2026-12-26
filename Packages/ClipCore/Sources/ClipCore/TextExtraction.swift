@@ -193,7 +193,7 @@ public enum TextExtraction {
           pendingSkip = 0
           defer { if word != "u" { pendingSkip = left } }
           switch word {
-          case "par", "line", "sect", "page": emit("\n")
+          case "par", "line": emit("\n")
           case "tab": emit("\t")
           case "uc": ucSkip = max(0, parameter ?? 1)
           case "u":
@@ -209,14 +209,8 @@ public enum TextExtraction {
               }
               pendingSkip = ucSkip
             }
-          case "ansicpg": documentPage = parameter ?? 1252
-          case "mac": documentPage = 10000
           case "pc": documentPage = 437
-          case "pca": documentPage = 850
-          case "fonttbl": (skipping, inFontTable) = (true, true)
           case "f": if inFontTable { listedFont = parameter } else { page = parameter.flatMap { fontPages[$0] } }
-          case "fcharset": if inFontTable, let listedFont { fontPages[listedFont] = parameter.flatMap { Self.charsetPages[$0] } }
-          case "plain": page = nil
           default:
             // Looked up, as each further case makes every word slower. The shortest has 3 letters. Many
             // words are shorter (\f, \fs, \cf, \b) and needn't be looked up.
@@ -224,6 +218,12 @@ public enum TextExtraction {
             switch meaning {
             case .character(let character): if !isStandIn { emit(character) }
             case .hiddenGroup: skipping = true
+            case .lineBreak: emit("\n")
+            case .documentPage(let known): documentPage = known ?? parameter ?? 1252
+            case .fontTable: (skipping, inFontTable) = (true, true)
+            case .fontCharset:
+              if inFontTable, let listedFont { fontPages[listedFont] = parameter.flatMap { Self.charsetPages[$0] } }
+            case .plain: page = nil
             // That many bytes follow which aren't RTF: a brace in them is no brace.
             case .binaryData: i += min(max(0, parameter ?? 0), bytes.count - i)
             case .cell where !skipping:
@@ -427,11 +427,16 @@ public enum TextExtraction {
   ]
   private enum WordMeaning {
     case character(Unicode.Scalar), hiddenGroup, binaryData, cell, row, nestedCell, nestedRow
+    case lineBreak, documentPage(Int?), fontTable, fontCharset, plain
   }
   /// All in one table, so that a word is looked up once.
   private static let wordMeanings: [String: WordMeaning] = characterWords.mapValues(WordMeaning.character)
     .merging(skippedDestinations.map { ($0, .hiddenGroup) }) { character, _ in character }
-    .merging(["bin": .binaryData, "cell": .cell, "row": .row, "nestcell": .nestedCell, "nestrow": .nestedRow]) { $1 }
+    .merging([
+      "bin": .binaryData, "cell": .cell, "row": .row, "nestcell": .nestedCell, "nestrow": .nestedRow,
+      "sect": .lineBreak, "page": .lineBreak, "ansicpg": .documentPage(nil), "mac": .documentPage(10000),
+      "pca": .documentPage(850), "fonttbl": .fontTable, "fcharset": .fontCharset, "plain": .plain,
+    ]) { $1 }
 
   /// The code page of each `\fcharsetN` (RTF 1.9.1, page 19). 1, the default, is the document's own.
   /// Symbol (2) has no letters of its own to look up; its bullets read well as Windows-1252.
