@@ -83,4 +83,9 @@ struct RTFReadingTests {
     #expect(read(#"a\'fd\'00\'fd"#, header: #"\ansi\ansicpg10008"#) == "a©\0©")
     #expect(read(#"a\'fd{b}\'fd\'00"#, header: #"\ansi\ansicpg10008"#) == "a©b©\0")
   }
+
+  @Test("The two halves of an emoji may stand in two groups, as macOS reads them")
+  func halvesInGroups() {
+    #expect(read(#"a{\b\u-10179?}{\b\u-8704?}c"#) == "a😀c")
+  }
 }
