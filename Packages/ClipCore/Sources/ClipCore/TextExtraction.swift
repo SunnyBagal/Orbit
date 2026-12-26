@@ -349,7 +349,9 @@ public enum TextExtraction {
             if isLetter(next) { quotesEnd = false }
           }
           if let close = tagEnd {
-            let name = String(decoding: bytes[nameStart..<close].prefix { isLetter($0) || isDigit($0) }, as: UTF8.self).lowercased()
+            // The whole name, up to a space or a "/": <td-box> is no cell.
+            let nameEnd = bytes[nameStart..<close].firstIndex { isSpace($0) || $0 == UInt8(ascii: "/") } ?? close
+            let name = String(decoding: bytes[nameStart..<nameEnd], as: UTF8.self).lowercased()
             if !closing, Self.rawTags.contains(name), bytes[close - 1] != UInt8(ascii: "/") {
               // Only its own end tag ends it: a "<" inside is text, as in "if (a < b)" or "a<b".
               i = Self.endOfRawText(name, in: bytes, from: close + 1)

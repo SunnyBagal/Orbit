@@ -39,6 +39,14 @@ struct HTMLTableTextTests {
       == "1\t    let a = 1 \n2\t\tb\n")
   }
 
+  @Test("Only the exact names are a table's tags", arguments: [
+    ("<td-box>A</td-box> <td-box>B</td-box><br>", "A B\n"),
+    ("<table-row>go</table-row> <table-row>now</table-row>", "go now"),
+    ("<tr:x>a</tr:x> <th_y>b</th_y>", "a b"), ("<head-line>a</head-line>", "a"),
+    ("<TD\nclass=x>A</TD ><td/>B", "A\tB"),
+  ])
+  func exactNames(markup: String, text: String) { #expect(read(markup) == text) }
+
   @Test("Empty cells keep their place")
   func emptyCells() {
     #expect(read("<table><tr><td>A</td><td></td><td>C</td></tr><tr><td><td>B</td><td></td></tr></table>") == "A\t\tC\n\tB\t\n")
