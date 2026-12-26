@@ -35,6 +35,7 @@ with (here / "calls.jsonl").open("a") as log:
     log.write(json.dumps([tool, args, sorted(k for k in os.environ if k.startswith("ORBIT_"))]) + "\n")
 faults = json.loads((here / "faults.json").read_text())
 signed = json.loads((here / "signed.json").read_text())
+certificates = faults.get("certificates", ["Developer ID Application: Test Person (ABCDE12345)"])
 def end(code=0, out="", err=""):
     sys.stdout.write(out); sys.stderr.write(err); sys.exit(code)
 def after(flag): return args[args.index(flag) + 1]
@@ -53,7 +54,9 @@ if tool == "xcodebuild":
 elif tool == "codesign":
     path = pathlib.Path(args[-1])
     if "--sign" in args:
-        signed[path.name] = {"by": after("--sign"), "time": "--timestamp" in args, "runtime": "--options" in args,
+        by = after("--sign")
+        if len(by) == 40: by = certificates[int(by, 16) - 1] # a SHA-1, as `security` lists it below
+        signed[path.name] = {"by": by,"time": "--timestamp" in args, "runtime": "--options" in args,
             "name": after("--identifier") if "--identifier" in args else "com.sunnybagal.orbit",
             "rights": plistlib.loads(pathlib.Path(after("--entitlements")).read_bytes()) if "--entitlements" in args else {}}
         (here / "signed.json").write_text(json.dumps(signed))
@@ -65,8 +68,7 @@ elif tool == "codesign":
             s["name"], "0x10000(runtime)" if s["runtime"] else "0x0(none)", s["by"],
             "Timestamp=1 Jan 2027\n" if s["time"] else "", s.get("team", "ABCDE12345")))
 elif tool == "security":
-    names = faults.get("certificates", ["Developer ID Application: Test Person (ABCDE12345)"])
-    end(out="".join('  %d) %040X "%s"\n' % (n, n, name) for n, name in enumerate(names, 1)) + "     %d valid identities found\n" % len(names))
+    end(out="".join('  %d) %040X "%s"\n' % (n, n, name) for n, name in enumerate(certificates, 1)) + "     %d valid identities found\n" % len(certificates))
 elif tool == "notarytool":
     if args[0] == "history": end(out='{"history": []}')
     if args[0] == "log": end(out='{"issues": ["bad thing", "teamId: ABCDE12345"]}')
@@ -223,8 +225,8 @@ class MakeReleaseTests(unittest.TestCase):
         refused("notary service can't be reached", not_ready=["notarytool"])
         self.env[release.IDENTITY] = f"{1:040x}"
         refused("no valid Developer ID", certificates=["Apple Development: Test Person (ABCDE12345)", IDENTITY])
-        self.make(certificates=[IDENTITY, IDENTITY])
-        self.assertTrue(self.out.exists(), "the SHA-1 tells two of one name apart")
+        code, said = self.make(certificates=[IDENTITY, IDENTITY])
+        self.assertEqual(code, 0, "the SHA-1 tells two of one name apart: " + said)
 
     def test_a_fault_stops_it(self):
         no_runtime = {"signature": {"chats-helper": {"runtime": False}}}
