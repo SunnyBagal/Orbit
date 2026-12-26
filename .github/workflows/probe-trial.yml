@@ -1,0 +1,90 @@
+# OWNER-PROTECTED (.github/CODEOWNERS). A trial, not a check: can the app probes run on GitHub's Macs?
+# It is not required for a merge, and it replaces nothing in ci.yml. Its times and memory don't count:
+# the numbers in bench/budgets.json belong to the owner's Mac.
+name: probe-trial
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: [.github/workflows/probe-trial.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: probe-trial-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probes:
+    name: Three app probes on a GitHub Mac (trial)
+    runs-on: xcode-27
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # The probe runner starts its tools with a clean environment, so DEVELOPER_DIR (as in ci.yml)
+      # wouldn't reach them: the probes are built with the Xcode this machine has selected.
+      - name: Machine and selected Xcode
+        run: |
+          {
+            echo "## App probes on a GitHub Mac"
+            echo '```'
+            sw_vers | tr '\t' ' '
+            xcode-select -p
+            xcodebuild -version
+            sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The probe runner takes both packages from SwiftPM's local mirrors, never from the network.
+      - name: Fetch the two packages
+        run: |
+          shortcuts="$(ruby -ryaml -e 'puts YAML.load_file("project.yml")["packages"]["KeyboardShortcuts"]["exactVersion"]')"
+          grdb="$(sed -n 's/.*GRDB\.swift\.git", exact: "\([0-9.]*\)".*/\1/p' Packages/ClipCore/Package.swift)"
+          mkdir -p "$RUNNER_TEMP/fetch/Sources/Fetch"
+          echo 'print("")' > "$RUNNER_TEMP/fetch/Sources/Fetch/main.swift"
+          cat > "$RUNNER_TEMP/fetch/Package.swift" <<EOF
+          // swift-tools-version: 6.0
+          import PackageDescription
+          let package = Package(name: "Fetch", platforms: [.macOS(.v15)], dependencies: [
+            .package(url: "https://github.com/groue/GRDB.swift.git", exact: "$grdb"),
+            .package(url: "https://github.com/sindresorhus/KeyboardShortcuts.git", exact: "$shortcuts"),
+          ], targets: [.executableTarget(name: "Fetch")])
+          EOF
+          swift package --package-path "$RUNNER_TEMP/fetch" resolve
+          ls ~/Library/Caches/org.swift.swiftpm/repositories
+
+      # Paste logic, windows, drawing. Three rounds: one green run says little about a machine we don't know.
+      - name: Run three probes, three times
+        run: |
+          mkdir -p ~/Projects/orbit-work/builds ~/Library/Preferences
+          bad=0
+          for round in 1 2 3; do
+            start=$SECONDS; rc=0
+            scripts/run-app-probes.sh --task probe-trial --jobs 1 \
+              --filter PasteQueueNextAppProbe --filter NotchShellAppProbe --filter PreviewAppProbe \
+              > "$RUNNER_TEMP/round.log" 2>&1 || rc=$?
+            cat "$RUNNER_TEMP/round.log"
+            [ "$rc" = 0 ] || bad=1
+            {
+              echo "### Round $round: exit $rc after $((SECONDS - start)) s"
+              echo '```'
+              grep -E '^(PASS|FAIL) [A-Za-z]+AppProbe|probes passed|^orbit-probes:' "$RUNNER_TEMP/round.log" || echo "no probe ran"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$bad"
+
+      # The probes use made-up data only, so their logs may be public.
+      - name: Show the logs of what failed
+        if: failure()
+        run: |
+          cd ~/Projects/orbit-work/builds/probe-trial/logs || exit 0
+          find . -name failure.txt -print -exec cat {} \; -exec echo \;
+          find . \( -name output.log -o -name build.log -o -name '*-build.log' \) | while read -r log; do
+            echo "::group::$log"; tail -n 60 "$log"; echo "::endgroup::"
+          done
