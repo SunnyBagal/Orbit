@@ -17,4 +17,11 @@ struct RTFHiddenTextTests {
 
   @Test("A hidden cell keeps its place in the row")
   func hiddenCell() { #expect(read(#"A\cell{\v secret\cell}C\cell\row{\v x\row}b"#) == "A\t\tC\n\nb") }
+
+  @Test("The end of a nested row counts, but no text in its group comes out", arguments: [
+    (#"A\nestcell B\nestcell{\*\nesttableprops secret\nestrow}C\cell\row"#, "A\tB\nC\n"),
+    (#"A\nestcell{\*\nesttableprops{\b secret}\bullet\nestrow more}C\cell\row"#, "A\nC\n"),
+    (#"A{\*\note{\*\nesttableprops x\nestrow}}B"#, "AB"),
+  ])
+  func rowProperties(body: String, text: String) { #expect(read(body) == text) }
 }
