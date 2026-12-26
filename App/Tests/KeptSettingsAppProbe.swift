@@ -49,13 +49,13 @@ enum KeptSettingsAppProbe {
     all(library.activeWindow!.contentView!).first { String(describing: type(of: $0)) == "LayerCardView" && $0.enclosingScrollView != nil }
   }
 
-  /// Opens Settings and looks for half a second: how often the page was built.
+  /// Opens Settings and looks for at least a second and a half, also on a busy Mac: how often the page was built.
   static func visit(_ model: LibraryViewModel) async throws -> Int {
     var last = card, builds = 0
     questions.restart()
     model.openSettingsSection()
     library.activeWindow!.contentView!.layoutSubtreeIfNeeded()
-    for _ in 0..<250 {
+    for _ in 0..<750 {
       if let now = card, now !== last { builds += 1; last = now }
       try await Task.sleep(for: .milliseconds(2))
     }
