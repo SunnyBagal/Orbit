@@ -3,6 +3,7 @@ import AppKit
 import CoreVideo
 import IOSurface
 import QuartzCore
+import UniformTypeIdentifiers
 
 /// A file-backed preview's display surface. The owner retains the item/file identity,
 /// decodes off-main, and supplies only the resolution currently needed by this view.
@@ -441,7 +442,8 @@ private final class ImageZoomDocumentView: NSView {
 extension CGImageSource {
   /// The first picture, its longest side at most `limit` pixels. ImageIO draws to shrink, and CoreGraphics keeps
   /// megabytes of what it drew after the Library has closed. An ordinary picture is shrunk here without drawing, in
-  /// pages that go straight back to the system. A turned, deep, grey or very large one still goes to ImageIO.
+  /// pages that go straight back to the system. Any other kind than PNG, JPEG and TIFF, and a turned, deep or grey
+  /// picture, still goes to ImageIO, as does one that would have to be read at more than 4 megapixels.
   nonisolated func shrunk(to limit: Int) -> CGImage? {
     shrunkWithoutDrawing(to: limit) ?? CGImageSourceCreateThumbnailAtIndex(self, 0, [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -454,18 +456,31 @@ extension CGImageSource {
   private nonisolated func shrunkWithoutDrawing(to limit: Int) -> CGImage? {
     let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
     let layout = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
-    guard let properties = CGImageSourceCopyPropertiesAtIndex(self, 0, uncached) as? [CFString: Any],
-          properties[kCGImagePropertyOrientation] as? Int ?? 1 == 1,
-          let full = CGImageSourceCreateImageAtIndex(self, 0, uncached),
-          full.bitsPerComponent == 8, full.width * full.height <= 16_000_000,
+    guard let type = CGImageSourceGetType(self) as String?, [UTType.png, .jpeg, .tiff].map(\.identifier).contains(type),
+          let properties = CGImageSourceCopyPropertiesAtIndex(self, 0, uncached) as? [CFString: Any],
+          let sourceWidth = properties[kCGImagePropertyPixelWidth] as? Int,
+          let sourceHeight = properties[kCGImagePropertyPixelHeight] as? Int, sourceWidth > 0, sourceHeight > 0,
+          properties[kCGImagePropertyDepth] as? Int == 8,
+          properties[kCGImagePropertyOrientation] as? Int ?? 1 == 1 else { return nil }
+    // ImageIO reads these kinds at a half, a quarter or an eighth, so a large picture is never whole in memory.
+    let most = 4_000_000, longest = max(sourceWidth, sourceHeight)
+    var factor = 1
+    while factor < 8, longest / (factor * 2) >= limit { factor *= 2 }
+    func read(_ side: Int) -> Int { (side + factor - 1) / factor }
+    guard read(sourceWidth) * read(sourceHeight) <= most else { return nil }
+    var options: [CFString: Any] = [kCGImageSourceShouldCache: false]
+    if factor > 1 { options[kCGImageSourceSubsampleFactor] = factor }
+    guard let full = CGImageSourceCreateImageAtIndex(self, 0, options as CFDictionary),
+          // A factor that ImageIO can't use for this file gives the whole picture.
+          full.bitsPerComponent == 8, full.width * full.height <= most,
           let space = full.colorSpace, space.model == .rgb, space.supportsOutput,
           var format = vImage_CGImageFormat(bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: space, bitmapInfo: layout),
           var pixels = Self.pages(full.width, full.height) else { return nil }
     // vImage clears `pixels.data` when it can't read the picture; the pages must go back all the same.
     let pixelsStart = pixels.data, pixelsSize = pixels.rowBytes * full.height
     defer { munmap(pixelsStart, pixelsSize) }
-    let scale = min(1, Double(limit) / Double(max(full.width, full.height)))
-    let width = max(1, Int((Double(full.width) * scale).rounded())), height = max(1, Int((Double(full.height) * scale).rounded()))
+    let scale = min(1, Double(limit) / Double(longest))
+    let width = max(1, Int((Double(sourceWidth) * scale).rounded())), height = max(1, Int((Double(sourceHeight) * scale).rounded()))
     guard vImageBuffer_InitWithCGImage(&pixels, &format, nil, full, vImage_Flags(kvImageNoAllocate)) == kvImageNoError,
           var small = Self.pages(width, height), let smallStart = small.data else { return nil }
     let smallSize = small.rowBytes * height
