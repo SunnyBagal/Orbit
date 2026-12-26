@@ -196,7 +196,7 @@ final class OrbitSettingsViewController: NSViewController {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
       // Not Caps Lock's flag or the keypad's.
       let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
-      if flags == .command, let n = Int(event.charactersIgnoringModifiers ?? ""), onCommandNumber?(n) == true {
+      if flags == .command, let n = PinShortcuts.number(Int(event.keyCode)), onCommandNumber?(n) == true {
         return true
       }
       return super.performKeyEquivalent(with: event)
