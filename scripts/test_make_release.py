@@ -38,6 +38,8 @@ signed = json.loads((here / "signed.json").read_text())
 def end(code=0, out="", err=""):
     sys.stdout.write(out); sys.stderr.write(err); sys.exit(code)
 def after(flag): return args[args.index(flag) + 1]
+if tool in faults.get("not_ready", []) and args[0] in ("-checkFirstLaunchStatus", "history"): end(69, err="no answer for %s\n" % faults["secret"])
+if args[0] == "-checkFirstLaunchStatus": end()
 if faults.get("fail") == tool: end(1, err="broke for %s in %s\n" % (faults["secret"], os.environ["HOME"]))
 if tool == "xcodebuild":
     app = pathlib.Path(after("-derivedDataPath")) / "Build/Products/Release/Orbit.app"
@@ -62,7 +64,11 @@ elif tool == "codesign":
         end(err="Identifier=%s\nCodeDirectory v=1 flags=%s hashes=1\nAuthority=%s\n%sTeamIdentifier=%s\n" % (
             s["name"], "0x10000(runtime)" if s["runtime"] else "0x0(none)", s["by"],
             "Timestamp=1 Jan 2027\n" if s["time"] else "", s.get("team", "ABCDE12345")))
+elif tool == "security":
+    names = faults.get("certificates", ["Developer ID Application: Test Person (ABCDE12345)"])
+    end(out="".join('  %d) %040X "%s"\n' % (n, n, name) for n, name in enumerate(names, 1)) + "     %d valid identities found\n" % len(names))
 elif tool == "notarytool":
+    if args[0] == "history": end(out='{"history": []}')
     if args[0] == "log": end(out='{"issues": ["bad thing", "teamId: ABCDE12345"]}')
     count = sum('["notarytool", ["submit"' in l for l in (here / "calls.jsonl").read_text().splitlines())
     status = faults["notary"][count - 1] if "notary" in faults else "Accepted"
@@ -104,7 +110,7 @@ class MakeReleaseTests(unittest.TestCase):
         (self.bin / "calls.jsonl").write_text("")
         self.env = {"HOME": str(self.home), "PATH": "/usr/bin:/bin", "TMPDIR": str(self.home),
                     release.IDENTITY: IDENTITY, release.PROFILE: PROFILE}
-        names = ("xcodegen", "xcodebuild", "codesign", "notarytool", "stapler", "hdiutil", "spctl")
+        names = ("xcodegen", "xcodebuild", "codesign", "notarytool", "stapler", "hdiutil", "spctl", "security")
         self.tools = {n: [sys.executable, "-I", str(self.bin / "tool.py"), n] for n in names}
 
     def git(self, *args):
@@ -150,7 +156,7 @@ class MakeReleaseTests(unittest.TestCase):
         signed = json.loads((self.bin / "signed.json").read_text())
         self.assertEqual([signed[n]["rights"] for n in ("agents-helper", "chats-helper", "Orbit.app")], [{}, {}, {CALENDARS: True}])
 
-        order = [(t, a[0]) for t, a, _ in self.calls() if t in ("notarytool", "stapler", "hdiutil")]
+        order = [(t, a[0]) for t, a, _ in self.calls() if t in ("notarytool", "stapler", "hdiutil") and a[0] != "history"]
         self.assertEqual(order[:7], [("notarytool", "submit"), ("stapler", "staple"), ("stapler", "validate"), ("hdiutil", "create"),
                                      ("notarytool", "submit"), ("stapler", "staple"), ("stapler", "validate")])
         self.assertEqual(order[-1], ("hdiutil", "detach"))
@@ -191,6 +197,32 @@ class MakeReleaseTests(unittest.TestCase):
         self.out = self.repo / "out"
         refused("outside the repository")
 
+    def test_what_the_mac_lacks_stops_it_before_it_makes_anything(self):
+        def refused(words, **faults):
+            with self.subTest(words=words, faults=faults):
+                (self.bin / "calls.jsonl").write_text("")
+                code, said = self.make(**faults)
+                self.assertEqual(code, 1, said)
+                self.assertIn(words, said)
+                self.assertFalse(self.out.exists())
+                self.assertLessEqual({(t, a[0]) for t, a, _ in self.calls()}, {
+                    ("xcodebuild", "-checkFirstLaunchStatus"), ("security", "find-identity"), ("notarytool", "history")})
+
+        for tool in ("xcodegen", "security"):
+            old, self.tools[tool] = self.tools[tool], ["no-such-program"]
+            refused(f"{tool} is missing")
+            self.tools[tool] = old
+        refused("Xcode isn't ready", not_ready=["xcodebuild"])
+        other = "Developer ID Application: Other Person (ZZZZZ12345)"
+        refused("no valid Developer ID", certificates=[])
+        refused("no valid Developer ID", certificates=["Apple Development: Test Person (ABCDE12345)", other])
+        refused("More than one certificate", certificates=[IDENTITY, IDENTITY])
+        refused("notary service can't be reached", not_ready=["notarytool"])
+        self.env[release.IDENTITY] = f"{1:040x}"
+        refused("no valid Developer ID", certificates=["Apple Development: Test Person (ABCDE12345)", IDENTITY])
+        self.make(certificates=[IDENTITY, IDENTITY])
+        self.assertTrue(self.out.exists(), "the SHA-1 tells two of one name apart")
+
     def test_a_fault_stops_it(self):
         no_runtime = {"signature": {"chats-helper": {"runtime": False}}}
         for number, (faults, words) in enumerate([
@@ -209,7 +241,7 @@ class MakeReleaseTests(unittest.TestCase):
                 code, said = self.make(**faults)
                 self.assertEqual(code, 1)
                 self.assertIn(words, said)
-                self.assertEqual(self.calls("notarytool"), [], "a bad app went to Apple")
+                self.assertNotIn("submit", [a[0] for _, a, _ in self.calls("notarytool")], "a bad app went to Apple")
                 self.assertEqual([p.name for p in self.out.iterdir()], ["work"])
 
     def test_no_from_the_notary_stops_it(self):
