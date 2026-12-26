@@ -3,6 +3,29 @@ import ClipCore
 import ClipCoreTestSupport
 import KeyboardShortcuts
 
+/// How often macOS was asked for its screenshot folder, and how often on the main thread, where a slow disk
+/// would hold up the window.
+final class FolderQuestions: @unchecked Sendable {
+  private let lock = NSLock()
+  private var all = 0, main = 0
+  func restart() { lock.withLock { (all, main) = (0, 0) } }
+  var seen: (all: Int, main: Int) { lock.withLock { (all, main) } }
+  private func note() { let isMain = Thread.isMainThread; lock.withLock { all += 1; main += isMain ? 1 : 0 } }
+
+  /// Stands in front of the reading of a setting, for this process only.
+  func start() {
+    let selector = NSSelectorFromString("stringForKey:")
+    typealias Read = @convention(c) (UserDefaults, Selector, NSString) -> NSString?
+    guard let method = class_getInstanceMethod(UserDefaults.self, selector) else { return }
+    let read = unsafeBitCast(method_getImplementation(method), to: Read.self)
+    let stand: @convention(block) (UserDefaults, NSString) -> NSString? = { [self] defaults, key in
+      if key == "location" { note() }
+      return read(defaults, selector, key)
+    }
+    method_setImplementation(method, imp_implementationWithBlock(stand))
+  }
+}
+
 /// A Settings page stays built between visits. What it says is right again after a visit to another
 /// section, and a page that is still right is not built twice.
 /// Own store and defaults, offscreen. No shortcut is registered.
@@ -10,7 +33,7 @@ import KeyboardShortcuts
 enum KeptSettingsAppProbe {
   struct Failure: Error { let what: String }
   static var good = 0, bad = 0
-  static let library = LibraryWindow()
+  static let library = LibraryWindow(), questions = FolderQuestions()
 
   static func check(_ ok: Bool, _ name: String, _ seen: String = "") {
     if ok { good += 1 } else { bad += 1 }
@@ -29,6 +52,7 @@ enum KeptSettingsAppProbe {
   /// Opens Settings and looks for half a second: how often the page was built.
   static func visit(_ model: LibraryViewModel) async throws -> Int {
     var last = card, builds = 0
+    questions.restart()
     model.openSettingsSection()
     library.activeWindow!.contentView!.layoutSubtreeIfNeeded()
     for _ in 0..<250 {
@@ -101,18 +125,24 @@ enum KeptSettingsAppProbe {
     }
     func isShown(_ folder: URL) -> Bool { words.contains((folder.path as NSString).abbreviatingWithTildeInPath) }
     macOSSaysNow(old)
+    questions.start()
+    questions.restart()
+    _ = ClipboardExporter.defaultImageDirectory()
+    check(questions.seen == (1, 1), "control: a question on the main thread is counted", "\(questions.seen)")
     try await open(.exports) { model, settings in
       check(settings.resolvedImageExportDirectory.path == old.path && isShown(old), "control: Exports names the folder macOS has")
 
       try await away(model)
       var builds = try await visit(model)
       check(isShown(old) && builds == 0, "Exports, nothing changed: the page is the one that was built", "\(builds) more builds")
+      check(questions.seen.all > 0 && questions.seen.main == 0, "…and macOS was asked, but not on the main thread", "\(questions.seen)")
 
       try await away(model) { macOSSaysNow(new) }
       check(settings.resolvedImageExportDirectory.path == new.path, "control: pictures go to the new folder")
       builds = try await visit(model)
       check(isShown(new) && !isShown(old), "changed meanwhile: the page names the new folder")
       check(builds == 1, "…and was built once", "\(builds)")
+      check(questions.seen.all > 0 && questions.seen.main == 0, "…from the answer that came in the background", "\(questions.seen)")
 
       try await away(model)
       builds = try await visit(model)
@@ -122,9 +152,11 @@ enum KeptSettingsAppProbe {
       try await away(model) { settings.values.imageExportDirectory = own.path }
       builds = try await visit(model)
       check(isShown(own) && builds == 1, "a folder of one's own: the page names it", "\(builds) builds")
+      check(questions.seen.all == 0, "…and macOS isn't asked", "\(questions.seen)")
       try await away(model) { macOSSaysNow(old) }
       builds = try await visit(model)
       check(isShown(own) && builds == 0, "…and macOS's folder changes nothing on it", "\(builds) more builds")
+      check(questions.seen.all == 0, "…nor is it asked for", "\(questions.seen)")
     }
   }
 
