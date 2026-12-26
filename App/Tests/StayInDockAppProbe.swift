@@ -477,7 +477,7 @@ enum StayInDockAppProbe {
       guard let card = card(in: page), panel.makeFirstResponder(card) else { throw Failure(description: "Setup: no clip on the \(queue ? "queue" : "shelf")") }
 
       /// How often the page did its own work for one press.
-      func press(_ send: (NSEvent) -> Void) throws -> Int {
+      @MainActor func press(_ send: @MainActor (NSEvent) -> Void) throws -> Int {
         guard queue else {
           copied = []
           send(key(kVK_ANSI_C, .command, "c", panel))
