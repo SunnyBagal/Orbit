@@ -260,8 +260,18 @@ public enum TextExtraction {
         i += 1
       default:
         guard c >= 0x80 else {
+          let isText = pendingSkip == 0 && !skipping
           emit(Unicode.Scalar(c))
           i += 1
+          // Most of a document is runs of plain letters, and nothing waits any more once one is written.
+          if isText {
+            let start = i, end = min(bytes.count, i + min(bytes.count, max(0, stopAfter - emitted + 1)))
+            while i < end, Self.isPlainRTF(bytes[i]) {
+              out.append(Unicode.Scalar(bytes[i]))
+              i += 1
+            }
+            emitted += i - start
+          }
           break
         }
         // Raw non-ASCII bytes: a valid UTF-8 sequence if there is one (some writers emit
@@ -530,6 +540,11 @@ public enum TextExtraction {
 
   private static func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || (0x09...0x0D).contains(byte) }
   private static func isLineEnd(_ byte: UInt8) -> Bool { byte == UInt8(ascii: "\n") || byte == UInt8(ascii: "\r") }
+
+  /// A character that is only itself in RTF: ASCII, but no line end, backslash or brace.
+  private static func isPlainRTF(_ byte: UInt8) -> Bool {
+    byte >= 0x20 && byte < 0x7B && byte != UInt8(ascii: "\\")
+  }
 
   private static func isLetter(_ byte: UInt8) -> Bool {
     (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
