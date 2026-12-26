@@ -18,7 +18,17 @@ enum LibrarySectionsAppProbe {
   /// The last line that pressed, waited or checked, and whether the probe has said its result.
   nonisolated(unsafe) static var line = 0, hasResult = false
 
-  static func main() async {
+  static func main() {
+    var finished = false
+    Task { @MainActor in
+      await report()
+      finished = true
+    }
+    // Every event that AppKit posts stops the loop an async main runs on, and Swift then exits with zero.
+    while !finished { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+  }
+
+  static func report() async {
     // Whoever ends the process before the result: say where the probe was and who called exit.
     atexit {
       guard !LibrarySectionsAppProbe.hasResult else { return }
