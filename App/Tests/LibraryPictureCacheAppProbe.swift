@@ -3,6 +3,7 @@ import ClipCore
 import ClipCoreTestSupport
 import Darwin
 import ImageIO
+import os
 import UniformTypeIdentifiers
 
 /// Opening the Library again and again adds nothing to the system's cache of drawn pictures, and its small
@@ -24,7 +25,10 @@ enum LibraryPictureCacheAppProbe {
     defer { try? FileManager.default.removeItem(at: folder) }
     // The cache first: the comparison below fills it with ImageIO's own drawing.
     try await openings(folder)
-    try pictures(folder)
+    try await demands(folder)
+    try await pictures(folder)
+    await uneven(folder)
+    await fringes(folder)
     print("Library picture cache: \(passed) passed, \(failures) failed")
     if failures > 0 { exit(1) }
   }
@@ -78,7 +82,9 @@ enum LibraryPictureCacheAppProbe {
     let suite = "orbit-picture-cache-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let settings = AppSettings(defaults: defaults), library = LibraryWindow()
-    let before = drawnPictures() ?? 0
+    // The system makes the zone when it is first asked for; from here on a zone that isn't found is a failure.
+    _ = malloc_default_purgeable_zone()
+    guard let before = drawnPictures() else { return check(false, "no zone for drawn pictures") }
     var held: [Double] = []
     for opening in 1...4 {
       library.show(store: store, settings: settings, onCopy: { _, _, _ in }, onStoreMutated: {})
@@ -95,7 +101,8 @@ enum LibraryPictureCacheAppProbe {
       }
       library.close()
       try await Task.sleep(for: .milliseconds(400))
-      held.append(drawnPictures() ?? 0)
+      guard let now = drawnPictures() else { return check(false, "opening \(opening): no zone for drawn pictures") }
+      held.append(now)
     }
     print(String(format: "drawn pictures: %.2f MiB before, then ", before) + held.map { String(format: "%.2f", $0) }.joined(separator: " "))
     check(held.max()! <= before + 1, String(format: "openings added %.2f MiB of drawn pictures", held.max()! - before))
@@ -103,9 +110,9 @@ enum LibraryPictureCacheAppProbe {
     let known = folder.appendingPathComponent("known.png"), last = held.last!
     write(drawn(1600, 1000, CGColorSpace.sRGB), .png, known)
     let kept = [912, 800, 700].compactMap { reference(known, $0) }
-    let answer = drawnPictures()
-    print(String(format: "zone after 3 pictures drawn by ImageIO: %.2f MiB", answer ?? -1))
-    check(kept.count == 3 && (answer ?? 0) > last + 0.5, "the zone doesn't answer to a known drawing")
+    guard let answer = drawnPictures() else { return check(false, "no zone after the known drawing") }
+    print(String(format: "zone after 3 pictures drawn by ImageIO: %.2f MiB", answer))
+    check(kept.count == 3 && answer > last + 0.5, "the zone doesn't answer to a known drawing")
   }
 
   // MARK: The pictures
@@ -182,7 +189,7 @@ enum LibraryPictureCacheAppProbe {
     return worst
   }
 
-  static func pictures(_ folder: URL) throws {
+  static func pictures(_ folder: URL) async throws {
     let photo = drawn(1600, 1000, CGColorSpace.sRGB, alpha: false)
     let cases: [(String, CGImage, UTType, [CFString: Any], Int)] = [
       ("see-through", drawn(1600, 1000, CGColorSpace.sRGB), .png, [:], 1),
@@ -213,21 +220,22 @@ enum LibraryPictureCacheAppProbe {
         try whole.prefix(whole.count / 2).write(to: url)
       }
       for side in [160, 912] {
-        let own = LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: side), system = reference(url, side)
+        let own = await LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: side), system = reference(url, side)
         if own == nil, system == nil, name.hasPrefix("cut off") { print("\(name) at \(side): no picture from either"); continue }
         guard let made = own, let wanted = system else {
           check(false, "\(name) at \(side): no picture from \(own == nil ? "the Library" : "ImageIO")")
           continue
         }
         // Three tries each, and the fastest: enough to see a slower way, not a benchmark.
-        func fastest(_ work: () -> CGImage?) -> Double {
-          (0..<3).map { _ in
-            let start = ContinuousClock.now
-            _ = work()
-            return (ContinuousClock.now - start) / .milliseconds(1)
-          }.min()!
+        var ownTime = Double.infinity, systemTime = Double.infinity
+        for _ in 0..<3 {
+          let start = ContinuousClock.now
+          _ = await LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: side)
+          let middle = ContinuousClock.now
+          _ = reference(url, side)
+          ownTime = min(ownTime, (middle - start) / .milliseconds(1))
+          systemTime = min(systemTime, (ContinuousClock.now - middle) / .milliseconds(1))
         }
-        let ownTime = fastest { LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: side) }, systemTime = fastest { reference(url, side) }
         guard made.width == wanted.width, made.height == wanted.height else {
           check(false, "\(name) at \(side): \(made.width) x \(made.height), ImageIO makes \(wanted.width) x \(wanted.height)")
           continue
@@ -240,5 +248,148 @@ enum LibraryPictureCacheAppProbe {
         check(tile <= 16, String(format: "%@ at %d: one square differs by %.1f of 255", name, side, tile))
       }
     }
+  }
+
+  /// Pixels wider than high, by their resolution or by the picture's own note: the size must be the one ImageIO corrects them to.
+  static func uneven(_ folder: URL) async {
+    let image = drawn(1600, 1000, CGColorSpace.sRGB, alpha: false), dots: [CFString: Any] = [kCGImagePropertyDPIWidth: 72, kCGImagePropertyDPIHeight: 144]
+    for type in [UTType.png, .jpeg, .tiff] {
+      let url = folder.appendingPathComponent("uneven." + type.preferredFilenameExtension!)
+      write(image, type, url, dots)
+      check(readBack(url, image, dots, frames: 1), "uneven \(type): the made-up picture isn't what it claims to be")
+      let made = await LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: 912), wanted = reference(url, 912)
+      print("uneven \(type): \(made?.width ?? 0) x \(made?.height ?? 0), ImageIO \(wanted?.width ?? 0) x \(wanted?.height ?? 0)")
+      check(made != nil && made?.width == wanted?.width && made?.height == wanted?.height, "uneven \(type): another shape than ImageIO's")
+    }
+  }
+
+  /// Along a sharp see-through edge no colour may be stronger than its alpha: that shows as a bright fringe.
+  static func fringes(_ folder: URL) async {
+    let context = CGContext(data: nil, width: 1600, height: 1000, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 1600, height: 500))
+    context.setFillColor(CGColor(red: 1, green: 0.2, blue: 0, alpha: 1))
+    for x in stride(from: 0, to: 1600, by: 90) { context.fill(CGRect(x: x, y: 500, width: 41, height: 400)) }
+    let url = folder.appendingPathComponent("edges.png")
+    write(context.makeImage()!, .png, url)
+    for side in [160, 912] {
+      guard let made = await LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: side), made.bitsPerPixel == 32, let data = made.dataProvider?.data as Data? else {
+        check(false, "sharp edge at \(side): no picture")
+        continue
+      }
+      let little = made.bitmapInfo.contains(.byteOrder32Little), first = [.premultipliedFirst, .first].contains(made.alphaInfo)
+      let alpha = first == little ? 3 : 0
+      var over = 0, most = 0, clear = 0
+      for y in 0..<made.height {
+        for at in stride(from: y * made.bytesPerRow, to: y * made.bytesPerRow + made.width * 4, by: 4) {
+          let strongest = Int((0..<4).filter { $0 != alpha }.map { data[data.startIndex + at + $0] }.max()!), solid = Int(data[data.startIndex + at + alpha])
+          if solid < 255 { clear += 1 }
+          if strongest > solid { over += 1; most = max(most, strongest - solid) }
+        }
+      }
+      print("sharp edge at \(side): \(over) pixels stronger than their alpha, by \(most) at most; \(clear) see-through")
+      check(clear > 0 && over == 0, "sharp edge at \(side): \(over) pixels stronger than their alpha, by \(most) at most")
+    }
+  }
+
+  /// Reads the app's memory about every 0.2 ms on a thread of its own. `start` returns once the first reading is in.
+  final class Sampler: Sendable {
+    private struct State { var first = 0.0, most = 0.0, readings = 0, failed = false, running = true }
+    private let state = OSAllocatedUnfairLock(initialState: State()), ready = DispatchSemaphore(value: 0), ended = DispatchSemaphore(value: 0)
+
+    private static func footprint() -> Double? {
+      var info = task_vm_info_data_t()
+      var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
+      let result = withUnsafeMutablePointer(to: &info) {
+        $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+      }
+      return result == KERN_SUCCESS && info.phys_footprint > 0 ? Double(info.phys_footprint) / 1_048_576 : nil
+    }
+
+    func start() {
+      Thread.detachNewThread { [self] in
+        var going = true
+        while going {
+          let now = Self.footprint()
+          let (more, isFirst) = state.withLock { state -> (Bool, Bool) in
+            if let now {
+              if state.readings == 0 { state.first = now }
+              state.most = max(state.most, now)
+            } else { state.failed = true }
+            state.readings += 1
+            return (state.running, state.readings == 1)
+          }
+          if isFirst { ready.signal() }
+          going = more
+          usleep(200)
+        }
+        ended.signal()
+      }
+      ready.wait()
+    }
+
+    /// The most above the first reading, in MiB. Nil when a reading failed or there were too few to have seen the work.
+    func finish() -> Double? {
+      state.withLock { $0.running = false }
+      ended.wait()
+      return state.withLock { $0.failed || $0.readings < 5 ? nil : $0.most - $0.first }
+    }
+  }
+
+  /// A small copy of a large picture needs about as much memory as ImageIO takes, and a request nobody waits for makes none.
+  static func demands(_ folder: URL) async throws {
+    let url = folder.appendingPathComponent("sixteen.png")
+    write(drawn(4000, 4000, CGColorSpace.sRGB, alpha: false), .png, url)
+    for side in [160, 912] {
+      let ownPeak = Sampler(), systemPeak = Sampler()
+      ownPeak.start()
+      let made = await LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: side), own = ownPeak.finish()
+      systemPeak.start()
+      let wanted = reference(url, side), system = systemPeak.finish()
+      guard made != nil, wanted != nil, let own, let system else { check(false, "16 megapixels at \(side): no picture, or its memory couldn't be read"); continue }
+      print(String(format: "16 megapixels at %d: %.1f MiB at most, ImageIO %.1f MiB", side, own, system))
+      check(own <= system + 10, String(format: "16 megapixels at %d needs %.1f MiB, ImageIO %.1f", side, own, system))
+    }
+
+    func request() -> Task<CGImage?, Never> {
+      Task.detached(priority: .userInitiated) { await LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: 912) }
+    }
+    let late = await Task.detached { () -> CGImage? in
+      withUnsafeCurrentTask { $0?.cancel() }
+      return await LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: 912)
+    }.value
+    check(late == nil, "a request cancelled before it began still made its picture")
+
+    // One picture of this size takes some 200 ms to read.
+    let admitted = request()
+    try await Task.sleep(for: .milliseconds(30))
+    admitted.cancel()
+    let unwanted = await admitted.value
+    check(unwanted == nil, "a request cancelled while its picture was read still made it")
+
+    let busy = [request(), request()]
+    try await Task.sleep(for: .milliseconds(20))
+    let waiting = request()
+    try await Task.sleep(for: .milliseconds(20))
+    let cancelled = ContinuousClock.now
+    waiting.cancel()
+    let none = await waiting.value, took = (ContinuousClock.now - cancelled) / .milliseconds(1)
+    var shown = 0
+    for task in busy { if await task.value != nil { shown += 1 } }
+    let bothTook = (ContinuousClock.now - cancelled) / .milliseconds(1)
+    print(String(format: "a waiting request ended %.1f ms after its cancel, the two before it %.1f ms", took, bothTook))
+    check(none == nil && shown == 2 && took < bothTook / 2, "a waiting request didn't end when it was cancelled")
+
+    // Two at work and eight waiting: other work must still get its turn.
+    let many = (0..<10).map { _ in request() }
+    try await Task.sleep(for: .milliseconds(30))
+    let asked = ContinuousClock.now
+    let reached = await Task.detached(priority: .userInitiated) { ContinuousClock.now }.value
+    let delay = (reached - asked) / .milliseconds(1)
+    var all = 0
+    for task in many { if await task.value != nil { all += 1 } }
+    print(String(format: "other work began %.1f ms after it was asked for, beside ten requests; %d of them made their picture", delay, all))
+    check(delay < 50 && all == 10, String(format: "ten requests held up other work for %.1f ms, %d made their picture", delay, all))
   }
 }
