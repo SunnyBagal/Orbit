@@ -54,4 +54,13 @@ struct RTFTableTextTests {
     let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000
     #expect(elapsedMs < 1_000, "\(piece) took \(elapsedMs) ms")
   }
+
+  @Test("A table in a cell keeps its own cells and rows apart")
+  func nested() {
+    let end = #"{\nonesttables\par}"#, last = #"{\*\nesttableprops\trowd\cellx400\nestrow}"# + end
+    let rowOne = #"\itap2 1\nestcell"# + end + #"2\nestcell"# + end + last
+    let table = rowOne + #"\nestcell"# + end + #"4\nestcell"# + end + last
+    #expect(read(#"ROW A\par"# + table + #"\pard\intbl\itap1\cell B\cell\row after"#) == "A\n1\t2\n\t4\tB\nafter")
+    #expect(read("ROW " + table + #"\pard\intbl x\cell B\cell\row"#) == "1\t2\n\t4\nx\tB\n")
+  }
 }

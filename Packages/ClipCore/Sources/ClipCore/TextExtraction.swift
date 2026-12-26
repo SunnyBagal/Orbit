@@ -94,7 +94,8 @@ public enum TextExtraction {
     var ucSkip = 1
     var pendingSkip = 0
     var pendingHighSurrogate: UInt16?
-    var cellEnd: Unicode.Scalar?  // the tab after a cell, written once the row goes on
+    // The tab after a cell, or the line break after a row in a cell: written once more follows.
+    var cellEnd: Unicode.Scalar?
     var i = 0
 
     func emit(_ scalar: Unicode.Scalar) {
@@ -160,7 +161,9 @@ public enum TextExtraction {
         i += 1
         // A group that starts with a known non-text destination is skipped whole.
         if let word = Self.controlWord(bytes, at: i), Self.skippedDestinations.contains(word) { skipping = true }
-        if i + 1 < bytes.count, bytes[i] == UInt8(ascii: "\\"), bytes[i + 1] == UInt8(ascii: "*") { skipping = true }
+        if i + 1 < bytes.count, bytes[i] == UInt8(ascii: "\\"), bytes[i + 1] == UInt8(ascii: "*"),
+           // It holds the end of a row of a table in a cell, and no text.
+           Self.controlWord(bytes, at: i + 2) != "nesttableprops" { skipping = true }
       case UInt8(ascii: "}"):
         (skipping, ucSkip, page, inFontTable) = groups.popLast() ?? (false, 1, nil, false)
         pendingSkip = 0
@@ -193,7 +196,15 @@ public enum TextExtraction {
           case "par", "line", "sect", "page": emit("\n")
           case "tab": emit("\t")
           case "cell":
+            // The last row of a table in this cell needs no line break of its own.
+            if !skipping {
+              if cellEnd == "\t" { writeCellEnd() }
+              cellEnd = "\t"
+            }
+          case "nestcell":
             if !skipping { writeCellEnd(); cellEnd = "\t" }
+          case "nestrow":
+            if !skipping { cellEnd = "\n" }
           case "row":
             if !skipping { cellEnd = nil }
             emit("\n")
@@ -387,6 +398,7 @@ public enum TextExtraction {
     "fonttbl", "colortbl", "stylesheet", "info", "pict", "header", "footer", "headerl", "headerr",
     "footerl", "footerr", "footnote", "listtable", "listoverridetable", "rsidtbl", "generator",
     "xmlnstbl", "themedata", "colorschememapping", "latentstyles", "datastore", "object", "fldinst",
+    "nonesttables",
   ]
   /// The control words that stand for a character (RTF 1.9.1, pages 142 to 144). Not those whose text
   /// only a printed page has, such as `\chdate` and `\chpgn`.
