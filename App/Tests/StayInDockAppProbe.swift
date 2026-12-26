@@ -30,6 +30,7 @@ enum StayInDockAppProbe {
       ("the switch in Settings changes the running app", liveSwitch),
       ("only the real app may stay in the Dock", onlyTheApp),
       ("the panels' keys reach them past the main menu", panelKeys),
+      ("on a shelf ⌘C and in the queue ⌘Z come before the main menu's", pageKeys),
       ("the shortcut opens the panels without bringing Orbit forward", shortcut),
     ]
     var failed = 0
@@ -373,12 +374,12 @@ enum StayInDockAppProbe {
   }
 
   static let digits = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
-  /// Every key the notch panels answer to, as `PinShortcuts`, `SearchBar` and the shelf page read them.
+  /// Every key the notch panels answer to in `sendEvent`, as `PinShortcuts` and `SearchBar` read them, and ⌘F.
+  /// ⌘C on a shelf and ⌘Z in the queue are in the menu too: `pageKeys` presses them on the real pages.
   static let panelShortcuts: [(String, Int, NSEvent.ModifierFlags, String)] =
     digits.enumerated().map { ("⌘\($0 + 1)", $1, .command, "\($0 + 1)") } + [
       ("⌘P", kVK_ANSI_P, .command, "p"), ("⌘Y", kVK_ANSI_Y, .command, "y"), ("⌘E", kVK_ANSI_E, .command, "e"),
-      ("⌘C", kVK_ANSI_C, .command, "c"), ("⌘⌫", kVK_Delete, .command, "\u{7f}"),
-      ("⌘F", kVK_ANSI_F, .command, "f"), ("⌘Z", kVK_ANSI_Z, .command, "z"),
+      ("⌘⌫", kVK_Delete, .command, "\u{7f}"), ("⌘F", kVK_ANSI_F, .command, "f"),
       ("⌥⌘↑", kVK_UpArrow, [.command, .option], "\u{f700}"), ("⌥⌘↓", kVK_DownArrow, [.command, .option], "\u{f701}"),
       ("⌘↩", kVK_Return, .command, "\r"), ("↩", kVK_Return, [], "\r"), ("esc", kVK_Escape, [], "\u{1b}"), ("a", kVK_ANSI_A, [], "a"),
     ]
@@ -402,11 +403,82 @@ enum StayInDockAppProbe {
         try require(got == [UInt16(code)], "\(name) reached the panel \(got.count) times \(menu == nil ? "without" : "with") the menu")
       }
     }
-    // The app's own keys do nothing from a panel.
-    for (code, characters) in [(kVK_ANSI_Q, "q"), (kVK_ANSI_W, "w"), (kVK_ANSI_M, "m"), (kVK_ANSI_Comma, ","), (kVK_ANSI_O, "o")] {
-      NSApp.sendEvent(key(code, .command, characters, panel))
+    // The menu takes each of its own keys, also one whose item is disabled: then AppKit only beeps.
+    // So the history panel may use none of them, and from a panel they do nothing.
+    let menuKeys = ["q": kVK_ANSI_Q, "w": kVK_ANSI_W, "m": kVK_ANSI_M, ",": kVK_ANSI_Comma, "o": kVK_ANSI_O, "z": kVK_ANSI_Z,
+                    "x": kVK_ANSI_X, "c": kVK_ANSI_C, "v": kVK_ANSI_V, "a": kVK_ANSI_A]
+    let inMenu = Set(main.menu.items.flatMap { $0.submenu?.items ?? [] }.map { $0.keyEquivalent.lowercased() }.filter { !$0.isEmpty })
+    try require(inMenu == Set(menuKeys.keys), "The menu has other keys than this check: \(inMenu.sorted())")
+    for (characters, code) in menuKeys {
+      got = []
+      let event = key(code, .command, characters, panel)
+      try require(SearchBar.action(for: event, query: "") == nil, "The history panel uses ⌘\(characters), which the menu takes first")
+      NSApp.sendEvent(event)
+      try require(got.isEmpty, "⌘\(characters) is in the menu and still reached the panel")
     }
     try require(opened.isEmpty && panel.isVisible, "From a panel, the menu opened \(opened)")
+  }
+
+  /// ⌘C on a shelf and ⌘Z in the queue, on the real pages: as key equivalents they come before the menu's Copy and Undo.
+  static func pageKeys() throws {
+    try withDefaults { defaults in
+      let hub = OrbitWorkspace.shared
+      hub.connect(defaults: defaults)
+      let store = try ClipStore(directory: makeTemporaryStoreDirectory("stay-in-dock-pages"))
+      var ids: [String] = []
+      for i in 1...2 {
+        guard case .stored(let id) = try store.ingest(RecordingSnapshot(changeCount: i, [(PasteboardTypes.plainText, .text("Synthetic note \(i)"))]),
+          context: CaptureContext(frontmostAppBundleID: "com.example.synthetic", now: Date())) else { throw Failure(description: "Setup: no clip") }
+        ids.append(id.rawValue)
+      }
+      guard let shelf = hub.data.current else { throw Failure(description: "Setup: no shelf") }
+      let copyBefore = hub.copyClips
+      var copied: [[String]] = []
+      hub.copyClips = { copied.append($0.map(\.rawValue)) }
+      hub.update { record in
+        for id in ids { record.add(id, to: shelf.id) }
+        record.queue = ids
+      }
+      let main = OrbitMainMenu(openSettings: {}, openLibrary: {})
+      defer {
+        keyed = nil; NSApp.mainMenu = nil
+        hub.copyClips = copyBefore
+        hub.update { $0.queue = []; for i in $0.shelves.indices { $0.shelves[i].ids = [] } }
+      }
+      for queue in [false, true] {
+        let page = NotchShelfPage(store: store, queue: queue), size = NSSize(width: 760, height: page.height(for: 760))
+        let panel = OrbitPanel.make(frame: NSRect(origin: NSPoint(x: -5000, y: -5000), size: size), color: .black, grain: 0)
+        defer { panel.close() }
+        panel.acceptsKeyboard = true
+        if !queue { panel.keyInterceptor = { [weak page] in page?.handleShelfKey($0) ?? false } } // as WorkspaceNotch does
+        page.frame = NSRect(origin: .zero, size: size)
+        panel.contentView!.addSubview(page)
+        page.layoutSubtreeIfNeeded()
+        page.refresh()
+        panel.orderFrontRegardless()
+        keyed = panel
+        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
+        func card() -> NSView? { views(page).first { $0 is NSButton && !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel()?.hasPrefix("Select ") == true } }
+        for _ in 0..<100 where card() == nil { spin(0.05) }
+        guard let card = card(), panel.makeFirstResponder(card) else { throw Failure(description: "Setup: no clip on the \(queue ? "queue" : "shelf")") }
+        for menu in [nil, main.menu] {
+          NSApp.mainMenu = menu
+          let place = menu == nil ? "without" : "with"
+          if queue {
+            hub.editQueue { $0.removeLast() }
+            page.refresh()
+            try require(hub.data.queue.count == 1, "Setup: \(hub.data.queue.count) in the queue")
+            NSApp.sendEvent(key(kVK_ANSI_Z, .command, "z", panel))
+            try require(hub.data.queue == ids, "⌘Z in the queue brought nothing back \(place) the menu")
+            page.refresh()
+          } else {
+            copied = []
+            NSApp.sendEvent(key(kVK_ANSI_C, .command, "c", panel))
+            try require(copied.count == 1 && copied[0].count == 1, "⌘C on a shelf copied \(copied.count) times \(place) the menu")
+          }
+        }
+      }
+    }
   }
 
   static func historyPanel() -> OrbitPanel? {
@@ -425,6 +497,9 @@ enum StayInDockAppProbe {
       NSApp.sendEvent(key(kVK_ANSI_P, .command, "p", panel))
       spin(0.3)
       try require(try person.store()?.pins(.text).count == 1, "⌘P pinned nothing with the main menu there")
+      NSApp.sendEvent(key(kVK_ANSI_C, .command, "c", panel))
+      spin(0.1)
+      try require(person.pasted == 0 && historyPanel() === panel, "⌘C did something to the history panel")
       NSApp.sendEvent(key(kVK_ANSI_1, .command, "1", panel))
       spin(0.3)
       try require(person.pasted == 1, "⌘1 pasted \(person.pasted) times with the main menu there")
