@@ -417,11 +417,8 @@ public final class ClipStore: @unchecked Sendable {
        decodedPlainTexts.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
       return .skipped(.whitespaceOnly)
     }
-    // The rules also see what the decoded texts leave out: one with a wrong byte, and the start of one
-    // that is too big to store while its other formats stay.
-    let undecoded = decodedPlainTexts.count == plainReps.count ? [] : plainReps
-      .filter { String(data: $0.data, encoding: .utf8) == nil }.map { Self.start(ofText: $0.data) }
-    if let reason = regexFilter.evaluate(plainTexts: decodedPlainTexts + undecoded + startsOfBigTexts) {
+    // The rules also see the start of a text that is too big to store while its other formats stay.
+    if let reason = regexFilter.evaluate(plainTexts: decodedPlainTexts + startsOfBigTexts) {
       return .skipped(reason)
     }
 
