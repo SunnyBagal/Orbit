@@ -47,6 +47,23 @@ enum SystemPictureAppProbe {
     )
   }
 
+  /// The fewest coloured pixels in one of the three icons left of the app names. The symbol that stands in for one is grey.
+  static func iconColour(_ page: NSView, scale: CGFloat) -> Int {
+    guard let ram = descendants(page).first(where: { $0.isAccessibilityElement() && $0.accessibilityLabel() == "RAM" }),
+          let rep = ram.bitmapImageRepForCachingDisplay(in: ram.bounds) else { return 0 }
+    ram.cacheDisplay(in: ram.bounds, to: rep)
+    let dots = CGFloat(rep.pixelsHigh) / ram.bounds.height, row = Int(22 * scale * dots), side = Int(16 * scale * dots)
+    return (1...3).map { up in
+      (rep.pixelsHigh - up * row..<rep.pixelsHigh - (up - 1) * row).reduce(0) { sum, y in
+        sum + (0..<side).filter { x in
+          guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
+          let parts = [color.redComponent, color.greenComponent, color.blueComponent]
+          return color.alphaComponent > 0.5 && parts.max()! - parts.min()! > 0.35
+        }.count
+      }
+    }.min()!
+  }
+
   /// The notch as a person sees it: its black shape under the top edge, the page in it, and the bar of pages below.
   static func picture(_ notch: WorkspaceNotch, _ geometry: NotchGeometry, light: Bool, to url: URL) throws {
     guard let page = notch.surface?.contentView, let rail = notch.rail?.contentView, let railFrame = notch.railFrame else {
@@ -120,8 +137,16 @@ enum SystemPictureAppProbe {
       _ = notch.showDestination(.system, in: source, store: store)
       guard let page = notch.page as? NotchSystemPage else { throw Failure(reason: "no System page") }
       page.textScaleOverride = item.scale
-      // The second reading brings the CPU figure; the icons come right after the first.
+      // The second reading brings the CPU figure.
       for _ in 0..<60 where page.snapshot?.cpu == nil || page.snapshot?.cpu == .pending { try await Task.sleep(for: .milliseconds(50)) }
+      // The icons come by themselves some time after the first reading, later on a busy Mac.
+      var colour = 0
+      for _ in 0..<50 {
+        colour = iconColour(page, scale: item.scale)
+        if colour >= 20 { break }
+        try await Task.sleep(for: .milliseconds(100))
+      }
+      try check(colour >= 20, "\(item.name): every app shows its icon", "\(colour)")
       try await Task.sleep(for: .milliseconds(500))
       notch.refresh()
       guard let geometry = notch.geometry, case .value? = page.snapshot?.cpu else { throw Failure(reason: "no second reading") }
