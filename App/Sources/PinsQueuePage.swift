@@ -219,6 +219,7 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
       tiles = [:]
       needsLayout = true
       layoutSubtreeIfNeeded()
+      model.resolveApps(for: found.compactMap(\.sourceApp))
       // The keyboard stays on its pin, or on the one that took the place of a pin that is gone.
       if let held, let part = heldPart {
         let at = pins.firstIndex { $0.id == held.value.item.id } ?? min(held.key, pins.count - 1)
