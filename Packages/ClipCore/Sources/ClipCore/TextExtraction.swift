@@ -51,7 +51,8 @@ public enum TextExtraction {
 
   /// The visible text of an RTF document: groups like the font and colour tables, and
   /// any `\*` destination, are skipped; `\par`/`\line` become newlines, `\tab` a tab;
-  /// `\'hh` is decoded as Windows-1252 and `\uN` as UTF-16 (skipping its fallback).
+  /// `\'hh` is read by the code page of the current font, or else of the document, and `\uN` as
+  /// UTF-16 (skipping its stand-in).
   /// With a `limit`, scanning stops once the text passes `limit` UTF-8 bytes (previews need
   /// only a prefix); the result is then a prefix of the full extraction, longer than `limit`.
   public static func rtf(_ data: Data, limit: Int? = nil) -> String {
@@ -59,7 +60,13 @@ public enum TextExtraction {
     let stopAfter = limit ?? Int.max
     var emitted = 0
     var out = String.UnicodeScalarView()
-    var groups: [(skipping: Bool, ucSkip: Int)] = []
+    var groups: [(skipping: Bool, ucSkip: Int, page: Int?, inFontTable: Bool)] = []
+    var documentPage = 1252
+    var page: Int?  // the current font's code page, when its font table entry names one
+    var fontPages: [Int: Int] = [:]
+    var listedFont: Int?
+    var inFontTable = false
+    var readBytes: [Int: String] = [:]  // by code page and one or two bytes
     var skipping = false
     var ucSkip = 1
     var pendingSkip = 0
@@ -75,18 +82,56 @@ public enum TextExtraction {
       }
     }
 
+    func read(_ page: Int, _ first: UInt8, _ second: UInt8? = nil) -> String {
+      let key = page << 16 | Int(first) << 8 | Int(second ?? 0)
+      if let known = readBytes[key] { return known }
+      let text = String(data: Data([first] + (second.map { [$0] } ?? [])), encoding: Self.encoding(page)) ?? ""
+      readBytes[key] = text
+      return text
+    }
+
+    /// Emits a byte of the current code page, with the second byte of a Chinese, Japanese or Korean
+    /// letter: another \'hh or a plain character. `next` is where it would be; returns where to go on.
+    func emitByte(_ byte: UInt8, before next: Int) -> Int {
+      if pendingSkip > 0 { pendingSkip -= 1; return next }
+      let page = page ?? documentPage
+      var text = "", end = next
+      if Self.startsPair(byte, page: page) {
+        while end < bytes.count, bytes[end] == UInt8(ascii: "\r") || bytes[end] == UInt8(ascii: "\n") { end += 1 }
+        if end < bytes.count, bytes[end] != UInt8(ascii: "{"), bytes[end] != UInt8(ascii: "}") {
+          var second: UInt8? = bytes[end]
+          end += 1
+          if second == UInt8(ascii: "\\") {
+            second = end < bytes.count ? bytes[end] : nil
+            end += 1
+            if second == UInt8(ascii: "'") {
+              second = Self.hexByte(bytes, at: end)
+              end += 2
+            } else if second.map(Self.isLetter) == true {
+              second = nil
+            }
+          }
+          if let second { text = read(page, byte, second) }
+        }
+      }
+      if text.isEmpty { (text, end) = (read(page, byte), next) }
+      if text.isEmpty { text = read(1252, byte) }
+      text.unicodeScalars.forEach(emit)
+      return end
+    }
+
     while i < bytes.count, emitted <= stopAfter {
       let c = bytes[i]
       switch c {
       case UInt8(ascii: "{"):
-        groups.append((skipping, ucSkip))
+        groups.append((skipping, ucSkip, page, inFontTable))
         pendingSkip = 0  // a brace ends the stand-in
         i += 1
         // A group that starts with a known non-text destination is skipped whole.
         if let word = Self.controlWord(bytes, at: i), Self.skippedDestinations.contains(word) { skipping = true }
         if i + 1 < bytes.count, bytes[i] == UInt8(ascii: "\\"), bytes[i + 1] == UInt8(ascii: "*") { skipping = true }
       case UInt8(ascii: "}"):
-        (skipping, ucSkip) = groups.popLast() ?? (false, 1)
+        (skipping, ucSkip, page, inFontTable) = groups.popLast() ?? (false, 1, nil, false)
         pendingSkip = 0
         i += 1
       case UInt8(ascii: "\\"):
@@ -97,14 +142,7 @@ public enum TextExtraction {
           emit(Unicode.Scalar(next))
           i += 1
         } else if next == UInt8(ascii: "'") {
-          // \'hh: one byte in the document's code page (Windows-1252 here).
-          if i + 2 < bytes.count, let byte = UInt8(String(decoding: bytes[(i + 1)...(i + 2)], as: UTF8.self), radix: 16) {
-            let decoded = String(data: Data([byte]), encoding: .windowsCP1252)?.unicodeScalars.first
-            if let decoded { emit(decoded) }
-            i += 3
-          } else {
-            i += 1
-          }
+          if let byte = Self.hexByte(bytes, at: i + 1) { i = emitByte(byte, before: i + 3) } else { i += 1 }
         } else if Self.isLetter(next) {
           var j = i
           while j < bytes.count, Self.isLetter(bytes[j]) { j += 1 }
@@ -137,6 +175,14 @@ public enum TextExtraction {
               }
               pendingSkip = ucSkip
             }
+          case "ansicpg": documentPage = parameter ?? 1252
+          case "mac": documentPage = 10000
+          case "pc": documentPage = 437
+          case "pca": documentPage = 850
+          case "fonttbl": (skipping, inFontTable) = (true, true)
+          case "f": if inFontTable { listedFont = parameter } else { page = parameter.flatMap { fontPages[$0] } }
+          case "fcharset": if inFontTable, let listedFont { fontPages[listedFont] = parameter.flatMap { Self.charsetPages[$0] } }
+          case "plain": page = nil
           default:
             if Self.skippedDestinations.contains(word) { skipping = true }
           }
@@ -154,15 +200,14 @@ public enum TextExtraction {
           break
         }
         // Raw non-ASCII bytes: a valid UTF-8 sequence if there is one (some writers emit
-        // UTF-8 directly), otherwise one Windows-1252 byte.
+        // UTF-8 directly), otherwise a byte of the code page.
         let length = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1
         if length > 1, i + length <= bytes.count,
            let scalar = String(bytes: bytes[i..<(i + length)], encoding: .utf8)?.unicodeScalars.first {
           emit(scalar)
           i += length
         } else {
-          if let scalar = String(data: Data([c]), encoding: .windowsCP1252)?.unicodeScalars.first { emit(scalar) }
-          i += 1
+          i = emitByte(c, before: i + 1)
         }
       }
     }
@@ -290,6 +335,35 @@ public enum TextExtraction {
     "footerl", "footerr", "footnote", "listtable", "listoverridetable", "rsidtbl", "generator",
     "xmlnstbl", "themedata", "colorschememapping", "latentstyles", "datastore", "object", "fldinst",
   ]
+  /// The code page of each `\fcharsetN` (RTF 1.9.1, page 19). 1, the default, is the document's own.
+  /// Symbol (2) has no letters of its own to look up; its bullets read well as Windows-1252.
+  private static let charsetPages: [Int: Int] = [
+    0: 1252, 2: 1252, 77: 10000, 78: 10001, 79: 10003, 80: 10008, 81: 10002, 83: 10005, 84: 10004, 85: 10006,
+    86: 10081, 87: 10021, 88: 10029, 89: 10007, 128: 932, 129: 949, 130: 1361, 134: 936, 136: 950, 161: 1253,
+    162: 1254, 163: 1258, 177: 1255, 178: 1256, 186: 1257, 204: 1251, 222: 874, 238: 1250, 254: 437, 255: 850,
+  ]
+
+  /// Windows-1252 for a code page that macOS doesn't know.
+  private static func encoding(_ page: Int) -> String.Encoding {
+    let known = CFStringConvertWindowsCodepageToEncoding(UInt32(clamping: page))
+    guard known != kCFStringEncodingInvalidId else { return .windowsCP1252 }
+    return String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(known))
+  }
+
+  /// Whether `byte` is the first of the two bytes of a letter.
+  private static func startsPair(_ byte: UInt8, page: Int) -> Bool {
+    switch page {
+    case 932, 10001: (0x81...0x9F).contains(byte) || (0xE0...0xFC).contains(byte)
+    case 936, 949, 950, 1361, 10002, 10003, 10008: (0x81...0xFE).contains(byte)
+    default: false
+    }
+  }
+
+  private static func hexByte(_ bytes: [UInt8], at index: Int) -> UInt8? {
+    guard index + 1 < bytes.count else { return nil }
+    return UInt8(String(decoding: bytes[index...(index + 1)], as: UTF8.self), radix: 16)
+  }
+
   private static let rawTags: Set<String> = ["script", "style", "title"]
   private static let blockTags: Set<String> = ["p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote"]
 
