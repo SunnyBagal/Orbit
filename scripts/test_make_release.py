@@ -83,7 +83,8 @@ elif tool == "hdiutil":
     if args[0] == "create":
         with tarfile.open(args[-1], "w") as t: t.add(after("-srcfolder"), ".")
     elif args[0] == "attach":
-        with tarfile.open(args[1]) as t: t.extractall(after("-mountpoint"), filter="fully_trusted")
+        trusted = {"filter": "fully_trusted"} if hasattr(tarfile, "fully_trusted_filter") else {} # not in the Mac's own Python
+        with tarfile.open(args[1]) as t: t.extractall(after("-mountpoint"), **trusted)
     elif args[0] == "detach":
         tries = sum('["hdiutil", ["detach"' in l for l in (here / "calls.jsonl").read_text().splitlines())
         if tries <= faults.get("held", 0) and "-force" not in args: end(16, err="Resource busy\n")
@@ -168,8 +169,10 @@ class MakeReleaseTests(unittest.TestCase):
         (self.bin / "faults.json").write_text(json.dumps({"packages": STATE}))
         run = ("import json, pathlib, sys; sys.path.insert(0, sys.argv[1]); import make_release as r; "
                "sys.exit(r.main(['--out', sys.argv[2], '--go'], *map(json.loads, sys.argv[3:5]), pathlib.Path(sys.argv[5])))")
-        done = subprocess.run(["/usr/bin/python3", "-B", "-c", run, str(HERE / "release"), str(self.out),
-                               json.dumps(self.env), json.dumps(self.tools), str(self.repo)], capture_output=True, text=True)
+        python = "/usr/bin/python3"
+        tools = {name: [python, *command[1:]] for name, command in self.tools.items()}
+        done = subprocess.run([python, "-B", "-c", run, str(HERE / "release"), str(self.out),
+                               json.dumps(self.env), json.dumps(tools), str(self.repo)], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertTrue((self.out / "Soltro-0.0.1.dmg.sha256").is_file())
 
