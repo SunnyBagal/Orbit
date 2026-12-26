@@ -349,6 +349,7 @@ public final class ClipStore: @unchecked Sendable {
     var readImage = false
     var representations: [(item: Int, type: String, data: Data)] = []
     var dropped: [DroppedRepresentation] = []
+    var startsOfBigTexts: [String] = []
     var unknownBytes = 0
     for (index, item) in snapshot.items.enumerated() {
       var seenTypes: Set<String> = []
@@ -371,6 +372,7 @@ public final class ClipStore: @unchecked Sendable {
         let typeCap = kind == .unknown ? RepresentationKind.unknownTypeCap : RepresentationKind.allowListedCap
         if data.count > typeCap {
           dropped.append(DroppedRepresentation(type: type, byteCount: data.count, reason: .overTypeCap))
+          if type == PasteboardTypes.plainText { startsOfBigTexts.append(Self.start(ofText: data)) }
           continue
         }
         if kind == .unknown {
@@ -415,7 +417,8 @@ public final class ClipStore: @unchecked Sendable {
        decodedPlainTexts.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
       return .skipped(.whitespaceOnly)
     }
-    if let reason = regexFilter.evaluate(plainTexts: decodedPlainTexts) {
+    // The rules also see the start of a text that is too big to store while its other formats stay.
+    if let reason = regexFilter.evaluate(plainTexts: decodedPlainTexts + startsOfBigTexts) {
       return .skipped(reason)
     }
 
@@ -519,6 +522,13 @@ public final class ClipStore: @unchecked Sendable {
           if let completing, completing.rawValue != existing {
             // With the commit, so that a delete that waits for this write knows it.
             db.afterNextTransaction { _ in self.lock.withLock { self.lastJoin = (completing, ItemID(existing)) } }
+          } else if completing == nil {
+            // Copied again by itself, so its ID means this clip and no longer the one its copy joined.
+            db.afterNextTransaction { _ in
+              self.lock.withLock {
+                if self.lastJoin?.half.rawValue == existing { self.lastJoin = nil }
+              }
+            }
           }
           return (.merged(ItemID(existing)), old, discarded)
         }
@@ -643,6 +653,15 @@ public final class ClipStore: @unchecked Sendable {
       }
     }
     if removedAny { invalidateLibraryAggregatesCache() }
+  }
+
+  /// As much of a text as the rules read, with wrong bytes replaced. Without its byte order mark, which
+  /// would keep a rule with `^` from matching. Three bytes more, so that the limit never cuts a letter.
+  private static func start(ofText data: Data) -> String {
+    let mark: [UInt8] = [0xEF, 0xBB, 0xBF]
+    let text = data.starts(with: mark) ? data.dropFirst(mark.count) : data
+    return RegexFilter.prefixWithinUTF8Limit(
+      String(decoding: text.prefix(RegexFilter.maxPlainTextUTF8Bytes + 3), as: UTF8.self))
   }
 
   /// Plain-text prefix for the row. Content: shown in the UI, never logged.
@@ -2664,6 +2683,8 @@ public final class ClipStore: @unchecked Sendable {
     let dates = try Row.fetchAll(db, sql: "SELECT id, lastCopiedAt FROM item WHERE pinOrder IS NULL AND id IN (\(marks))", arguments: ids)
       .reduce(into: [String: Double]()) { $0[$1[0]] = $1[1] }
     var kept: [(id: String, place: Double)] = [], before: (place: Double, date: Double?)?
+    // The latest date of those that are in order again: a clip after them can be dated before it.
+    var inOrder: Double?
     for clip in noted {
       guard let date = dates[clip.id] else { continue }
       if before?.place != clip.place {
@@ -2672,7 +2693,11 @@ public final class ClipStore: @unchecked Sendable {
           ORDER BY lastCopiedAt DESC, id DESC LIMIT 1
           """, arguments: [clip.place] + ids))
       }
-      if (before?.date ?? date) > date || (kept.last?.place ?? date) > date { kept.append(clip) }
+      if (before?.date ?? date) > date || (kept.last?.place ?? date) > date || (inOrder ?? date) > date {
+        kept.append(clip)
+      } else {
+        inOrder = max(inOrder ?? date, date)
+      }
     }
     let left = Set(kept.map(\.id)), seen = Set(noted.map(\.id))
     lock.withLock { misdated.removeAll { seen.contains($0.id) && !left.contains($0.id) } }
