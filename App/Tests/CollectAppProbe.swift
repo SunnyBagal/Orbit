@@ -17,12 +17,15 @@ enum CollectAppProbe {
   }
 
   static let suite = "orbit-collect-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
-  static let board = NSPasteboard.withUniqueName(), hub = OrbitWorkspace.shared
+  static let board = NSPasteboard.withUniqueName()
+  /// It finds no agents and reads no token counts: the app looks for those of this Mac when it starts.
+  static let hub = OrbitWorkspace(discovery: AgentDiscovery(prepare: { _ in { AgentSnapshot() } }), adapters: { _ in [] }, usage: nil)
   static var collector: QueueCollector { hub.collector }
   static var store: ClipStore!, capture: CaptureService!, app: OrbitApp!, notes: [String] = []
   static let pictures = FileManager.default.temporaryDirectory.appendingPathComponent("T448-pictures")
 
   static func launch() throws {
+    OrbitWorkspace.shared = hub
     let folder = try makeTemporaryStoreDirectory("collect")
     var environment = LaunchEnvironment()
     environment.makeStatusItem = { nil }
