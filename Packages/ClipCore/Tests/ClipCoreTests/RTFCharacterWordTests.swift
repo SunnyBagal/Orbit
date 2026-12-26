@@ -40,6 +40,11 @@ struct RTFCharacterWordTests {
     #expect(read(#"{\fonttbl{\f0 A\emdash B;}}{\*\note a\rquote b}x"#) == "x")
   }
 
+  @Test("A hyphen that doesn't break is a hyphen; one that only allows a break isn't there")
+  func hyphens() {
+    #expect(read(#"well\_known co\-operate"#) == "well-known cooperate")
+  }
+
   @Test("A limited reading is still a prefix of the full one")
   func limits() {
     let data = Data(("{\\rtf1 " + String(repeating: "don\\rquote t \\emdash\\_\\\n", count: 100) + "}").utf8)

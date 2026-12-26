@@ -217,8 +217,12 @@ public enum TextExtraction {
             }
           }
         } else {
-          // Control symbols such as \~ (non-breaking space) or \- (optional hyphen).
-          if next == UInt8(ascii: "~") { emit(" ") } else if pendingSkip > 0 { pendingSkip -= 1 }
+          // Control symbols: \~ and \_ don't break a line, \- (nothing) only allows a break.
+          switch next {
+          case UInt8(ascii: "~"): emit(" ")
+          case UInt8(ascii: "_"): emit("-")
+          default: if pendingSkip > 0 { pendingSkip -= 1 }
+          }
           i += 1
         }
       case UInt8(ascii: "\r"), UInt8(ascii: "\n"):
