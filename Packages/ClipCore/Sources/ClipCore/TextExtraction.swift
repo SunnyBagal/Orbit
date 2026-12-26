@@ -13,7 +13,8 @@ public enum TextExtraction {
     fallbackTitle: String,
     limit: Int = 64 * 1024
   ) -> String {
-    if let plain = representations.first(where: { $0.type == PasteboardTypes.plainText }) {
+    let plain = representations.first { $0.type == PasteboardTypes.plainText }
+    if let plain, !isBlank(plain.data) || !representations.contains(where: { richTypes.contains($0.type) }) {
       guard plain.data.count > limit else { return String(decoding: plain.data, as: UTF8.self) }
       // Back off from `limit` past UTF-8 continuation bytes (10xxxxxx) so the cut never
       // splits a scalar into a trailing U+FFFD.
@@ -33,8 +34,11 @@ public enum TextExtraction {
         return truncateUTF8(extracted, limit: limit)
       }
     }
+    if let plain, !plain.data.isEmpty { return truncateUTF8(Self.plain(plain.data), limit: limit) }
     return fallbackTitle
   }
+
+  private static let richTypes: Set<String> = [PasteboardTypes.rtf, PasteboardTypes.html]
 
   /// A clip's plain text for its title, search and the ignore rules. Bytes that aren't UTF-8 become
   /// U+FFFD, as in the preview, so that one wrong byte doesn't hide the rest from them. The strict
@@ -43,6 +47,15 @@ public enum TextExtraction {
     if let text = String(data: data, encoding: .utf8) { return text }
     let mark: [UInt8] = [0xEF, 0xBB, 0xBF]
     return String(decoding: data.starts(with: mark) ? data.dropFirst(mark.count) : data, as: UTF8.self)
+  }
+
+  /// Whether a text holds only spaces and line ends. Reads no further than its first other character.
+  static func isBlank(_ data: Data) -> Bool {
+    for (at, byte) in data.enumerated() where byte != 0x20 && !(0x09...0x0D).contains(byte) {
+      guard byte >= 0x80 else { return false }
+      return plain(data.dropFirst(at)).unicodeScalars.allSatisfy(CharacterSet.whitespacesAndNewlines.contains)
+    }
+    return true
   }
 
   private static func truncateUTF8(_ text: String, limit: Int) -> String {
