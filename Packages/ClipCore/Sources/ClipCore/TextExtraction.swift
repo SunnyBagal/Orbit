@@ -449,6 +449,8 @@ public enum TextExtraction {
       let digits = name.dropFirst()
       let value = digits.first == "x" || digits.first == "X"
         ? UInt32(digits.dropFirst(), radix: 16) : UInt32(digits, radix: 10)
+      // As in browsers, these numbers mean the characters of Windows-1252, where it has one.
+      if let value, 0x80...0x9F ~= value, let text = String(data: Data([UInt8(value)]), encoding: .windowsCP1252) { return text }
       return value.flatMap(Unicode.Scalar.init).map { String(Character($0)) }
     }
   }
