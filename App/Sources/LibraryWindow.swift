@@ -2826,8 +2826,10 @@ final class LibraryViewModel {
   }
 
   nonisolated static func decodeRowThumbnail(at url: URL, maxPixelSize: Int) async -> CGImage? {
-    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
-    return await CGImageSourceCreateWithURL(url as CFURL, uncached)?.shrunk(to: maxPixelSize)
+    @Sendable func open() -> CGImageSource? {
+      CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
+    }
+    return await open()?.shrunk(to: maxPixelSize, fresh: open)
   }
 
   /// Decodes the selected image at the size the zoom view asks for (capped), off the main thread.
