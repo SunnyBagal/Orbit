@@ -345,7 +345,8 @@ public enum TextExtraction {
     while let open = bytes[i...].firstIndex(of: UInt8(ascii: "<")) {
       i = open + 1
       let end = open + 2 + name.count
-      guard end < bytes.count, bytes[i] == UInt8(ascii: "/"), !isLetter(bytes[end]), !isDigit(bytes[end]),
+      // Only a space, a "/" or a ">" ends the name: `"</script" + ">"` is a script's own text.
+      guard end < bytes.count, bytes[i] == UInt8(ascii: "/"), " \t\n\u{C}\r/>".utf8.contains(bytes[end]),
             zip(bytes[(open + 2)..<end], name).allSatisfy({ $0 | 0x20 == $1 }) else { continue }
       return bytes[end...].firstIndex(of: UInt8(ascii: ">")).map { $0 + 1 } ?? bytes.count
     }
