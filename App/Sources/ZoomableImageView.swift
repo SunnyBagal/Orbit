@@ -438,6 +438,51 @@ private final class ImageZoomDocumentView: NSView {
   override func mouseDown(with event: NSEvent) { onClick?() }
 }
 
+extension CGImageSource {
+  /// The first picture, its longest side at most `limit` pixels. ImageIO draws to shrink, and CoreGraphics keeps
+  /// megabytes of what it drew after the Library has closed. An ordinary picture is shrunk here without drawing, in
+  /// pages that go straight back to the system. A turned, deep, grey or very large one still goes to ImageIO.
+  nonisolated func shrunk(to limit: Int) -> CGImage? {
+    shrunkWithoutDrawing(to: limit) ?? CGImageSourceCreateThumbnailAtIndex(self, 0, [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceThumbnailMaxPixelSize: limit,
+    ] as CFDictionary)
+  }
+
+  private nonisolated func shrunkWithoutDrawing(to limit: Int) -> CGImage? {
+    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+    let layout = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    guard let properties = CGImageSourceCopyPropertiesAtIndex(self, 0, uncached) as? [CFString: Any],
+          properties[kCGImagePropertyOrientation] as? Int ?? 1 == 1,
+          let full = CGImageSourceCreateImageAtIndex(self, 0, uncached),
+          full.bitsPerComponent == 8, full.width * full.height <= 16_000_000,
+          let space = full.colorSpace, space.model == .rgb, space.supportsOutput,
+          var format = vImage_CGImageFormat(bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: space, bitmapInfo: layout),
+          var pixels = Self.pages(full.width, full.height) else { return nil }
+    defer { munmap(pixels.data, pixels.rowBytes * full.height) }
+    let scale = min(1, Double(limit) / Double(max(full.width, full.height)))
+    let width = max(1, Int((Double(full.width) * scale).rounded())), height = max(1, Int((Double(full.height) * scale).rounded()))
+    guard vImageBuffer_InitWithCGImage(&pixels, &format, nil, full, vImage_Flags(kvImageNoAllocate)) == kvImageNoError,
+          var small = Self.pages(width, height) else { return nil }
+    guard vImageScale_ARGB8888(&pixels, &small, nil, vImage_Flags(kvImageHighQualityResampling)) == kvImageNoError,
+          let provider = CGDataProvider(dataInfo: nil, data: small.data, size: small.rowBytes * height,
+                                        releaseData: { _, data, size in munmap(UnsafeMutableRawPointer(mutating: data), size) }) else {
+      munmap(small.data, small.rowBytes * height)
+      return nil
+    }
+    return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: small.rowBytes, space: space,
+                   bitmapInfo: layout, provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+  }
+
+  /// Fresh pages of the system's, not malloc's, which would keep them for later.
+  private nonisolated static func pages(_ width: Int, _ height: Int) -> vImage_Buffer? {
+    guard let memory = mmap(nil, width * 4 * height, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0), memory != MAP_FAILED else { return nil }
+    return vImage_Buffer(data: memory, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: width * 4)
+  }
+}
+
 extension CGImage {
   /// The same picture as a surface Core Animation shows directly. Given a `CGImage` it makes its own
   /// converted copy, and the system's image caches keep those megabytes after the window has closed.
