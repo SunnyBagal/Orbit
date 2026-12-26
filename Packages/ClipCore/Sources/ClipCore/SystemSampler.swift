@@ -184,22 +184,23 @@ public struct SystemTopApp: Sendable, Equatable {
   }
 }
 
+/// A mounted drive as the kernel lists it, without asking the drive itself.
+struct SystemMount: Sendable, Equatable {
+  let path: String
+  let flags: UInt32
+
+  func has(_ flag: Int32) -> Bool { flags & UInt32(bitPattern: flag) != 0 }
+}
+
 public struct SystemVolumeInfo: Sendable, Equatable {
   public let name: String
   public let isRoot: Bool
-  public let isReadOnly: Bool
-  public let isLocal: Bool
-  public let isBrowsable: Bool
   public let availableBytes: Int64?
   public let totalBytes: Int64?
 
-  public init(name: String, isRoot: Bool, isReadOnly: Bool, isLocal: Bool, isBrowsable: Bool,
-              availableBytes: Int64?, totalBytes: Int64?) {
+  public init(name: String, isRoot: Bool, availableBytes: Int64?, totalBytes: Int64?) {
     self.name = name
     self.isRoot = isRoot
-    self.isReadOnly = isReadOnly
-    self.isLocal = isLocal
-    self.isBrowsable = isBrowsable
     self.availableBytes = availableBytes
     self.totalBytes = totalBytes
   }
@@ -288,7 +289,7 @@ public struct SystemReader: Sendable {
       readInitialPressure: SystemSampler.liveInitialPressure,
       readCPUCounters: SystemSampler.liveCPUCounters,
       readGraphics: { graphics.read() },
-      readTopApps: { SystemSampler.groupTopApps(processes.read(), limit: 3) },
+      readTopApps: { SystemSampler.liveTopApps(processes.read()) },
       readDisks: SystemSampler.liveDisks
     )
   }
@@ -574,15 +575,23 @@ public final class SystemSampler: @unchecked Sendable {
     )
   }
 
-  /// Keeps the start volume first, then other real writable local drives visible in Finder.
-  /// Excludes mounted read-only disk images (installers) and non-local/virtual mounts.
+  /// The start volume, and the writable local drives a person sees in Finder. Mounted installers, which are
+  /// read-only, and network drives stay out: one that doesn't answer would hold up the whole page.
+  static func drivesToRead(_ mounts: [SystemMount]) -> [SystemMount] {
+    mounts.filter { $0.path == "/" || ($0.has(MNT_LOCAL) && !$0.has(MNT_DONTBROWSE) && !$0.has(MNT_RDONLY)) }
+  }
+
+  /// Whether the innermost mount that holds the path isn't on this Mac.
+  static func isOnNetwork(_ path: String, _ mounts: [SystemMount]) -> Bool {
+    let holding = mounts.filter { $0.path == "/" || path == $0.path || path.hasPrefix($0.path + "/") }
+    return holding.max { $0.path.utf8.count < $1.path.utf8.count }.map { !$0.has(MNT_LOCAL) } ?? false
+  }
+
+  /// The start volume first, then the others by name.
   public static func computeDisks(_ volumes: [SystemVolumeInfo]) -> [SystemDiskReading] {
     var root: SystemDiskReading?
     var others: [SystemDiskReading] = []
     for vol in volumes {
-      if !vol.isRoot {
-        guard vol.isBrowsable, vol.isLocal, !vol.isReadOnly else { continue }
-      }
       guard let reading = computeDisk(
         name: vol.name,
         isRoot: vol.isRoot,
@@ -891,34 +900,45 @@ public final class SystemSampler: @unchecked Sendable {
     }
   }
 
+  /// From the kernel's own list, without waiting for any drive.
+  static func liveMounts() -> [SystemMount] {
+    let count = getfsstat(nil, 0, MNT_NOWAIT)
+    guard count > 0 else { return [] }
+    // Room for those that come between the two calls.
+    var table = Array(repeating: statfs(), count: Int(count) + 8)
+    let got = getfsstat(&table, Int32(table.count * MemoryLayout<statfs>.stride), MNT_NOWAIT)
+    return table.prefix(Int(max(0, got))).map { mount in
+      let path = withUnsafeBytes(of: mount.f_mntonname) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+      return SystemMount(path: path, flags: mount.f_flags)
+    }
+  }
+
+  /// An app on a network drive keeps its place without its path, so nothing asks that drive for its icon.
+  static func liveTopApps(_ processes: [SystemProcessSample]) -> [SystemTopApp] {
+    let mounts = liveMounts()
+    return groupTopApps(processes, limit: 3).map { app in
+      guard let path = app.appPath, isOnNetwork(path, mounts) else { return app }
+      return SystemTopApp(id: app.id, name: app.name, appPath: nil, memoryBytes: app.memoryBytes)
+    }
+  }
+
   public static func liveDisks() -> [SystemDiskReading] {
     let keys: Set<URLResourceKey> = [
       .volumeNameKey,
-      .volumeIsRootFileSystemKey,
-      .volumeIsReadOnlyKey,
-      .volumeIsLocalKey,
-      .volumeIsBrowsableKey,
       .volumeAvailableCapacityForImportantUsageKey,
       .volumeAvailableCapacityKey,
       .volumeTotalCapacityKey,
     ]
-    guard let urls = FileManager.default.mountedVolumeURLs(
-      includingResourceValuesForKeys: Array(keys),
-      options: [.skipHiddenVolumes]
-    ) else { return [] }
-    let infos: [SystemVolumeInfo] = urls.compactMap { url in
+    return computeDisks(drivesToRead(liveMounts()).compactMap { mount in
+      let url = URL(fileURLWithPath: mount.path, isDirectory: true)
       guard let v = try? url.resourceValues(forKeys: keys) else { return nil }
       return SystemVolumeInfo(
         name: v.volumeName ?? url.lastPathComponent,
-        isRoot: v.volumeIsRootFileSystem ?? (url.path == "/"),
-        isReadOnly: v.volumeIsReadOnly ?? false,
-        isLocal: v.volumeIsLocal ?? false,
-        isBrowsable: v.volumeIsBrowsable ?? false,
+        isRoot: mount.path == "/",
         availableBytes: freeBytes(important: v.volumeAvailableCapacityForImportantUsage,
                                   plain: v.volumeAvailableCapacity.map(Int64.init)),
         totalBytes: v.volumeTotalCapacity.map(Int64.init)
       )
-    }
-    return computeDisks(infos)
+    })
   }
 }
