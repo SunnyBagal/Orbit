@@ -42,8 +42,11 @@ enum LibraryCapsLockAppProbe {
     try await wait("the clips") { model.items.count == 4 && !model.isLoadingPage && model.selectedID != nil }
 
     let caps: NSEvent.ModifierFlags = [.command, .capsLock]
-    for (name, flags, capital) in [("⌘", NSEvent.ModifierFlags.command, false), ("⌘ with Caps Lock", caps, false), ("⌘ with Caps Lock, as a capital", caps, true)] {
-      func letter(_ text: String) -> String { capital ? text.uppercased() : text }
+    // The last one is what macOS's Russian - PC gives with Caps Lock on, also under ⌘. This needs a Latin layout on the Mac.
+    let russian = ["c": "С", "a": "Ф", "f": "А", "z": "Я", ",": "Б"]
+    for (name, flags, capital) in [("⌘", NSEvent.ModifierFlags.command, false), ("⌘ with Caps Lock", caps, false), ("⌘ with Caps Lock, as a capital", caps, true),
+                                   ("⌘ with Caps Lock, Russian - PC", caps, nil)] as [(String, NSEvent.ModifierFlags, Bool?)] {
+      func letter(_ text: String) -> String { capital.map { $0 ? text.uppercased() : text } ?? russian[text]! }
       window.makeFirstResponder(list)
       let before = copied
       press(8, letter("c"), flags)
@@ -61,7 +64,7 @@ enum LibraryCapsLockAppProbe {
       check(!model.canUndoDelete, "\(name): Z takes the delete back")
       if model.canUndoDelete { model.undoPendingDelete() }
       try await wait("the clip is back") { model.items.count == 4 && !model.isLoadingPage && model.selectedID != nil }
-      press(43, ",", flags)
+      press(43, letter(","), flags)
       check(model.activeSection == .settings, "\(name): comma opens Settings")
       model.selectSection(.library)
       try await wait("Clipboard") { model.items.count == 4 && !model.isLoadingPage }
@@ -83,11 +86,11 @@ enum LibraryCapsLockAppProbe {
 
     model.openSettingsSection()
     try await Task.sleep(for: .milliseconds(300))
-    for (name, flags, n) in [("⌘3", NSEvent.ModifierFlags.command, 3), ("⌘4 with Caps Lock", caps, 4), ("⌘2 on the keypad", [.command, .numericPad], 2)] {
-      press(0, "\(n)", flags) // only the character counts
+    for (name, code, flags, n) in [("⌘3", UInt16(20), NSEvent.ModifierFlags.command, 3), ("⌘4 with Caps Lock", 21, caps, 4), ("⌘2 on the keypad", 84, [.command, .numericPad], 2)] {
+      press(code, "\(n)", flags)
       check(OrbitSettingsViewController.lastSelectedTab.rawValue == n - 1, "Settings: \(name) opens section \(n)", "section \(OrbitSettingsViewController.lastSelectedTab.rawValue + 1)")
     }
-    press(0, "5", [.command, .shift])
+    press(23, "5", [.command, .shift])
     check(OrbitSettingsViewController.lastSelectedTab.rawValue != 4, "control: ⇧⌘5 doesn't")
   }
 
