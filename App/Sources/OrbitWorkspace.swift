@@ -155,7 +155,7 @@ final class OrbitWorkspace {
   /// Retention and history clears can remove clips without a single-item delete callback.
   func reconcile(_ store: ClipStore) {
     pruning?.cancel()
-    let ids = Set(data.queue + data.shelves.flatMap(\.ids) + (queueEdit?.before ?? []))
+    let ids = Set(data.queue + data.shelves.flatMap(\.ids) + (queueEdit?.before ?? []) + ClipDrag.ids)
     guard !ids.isEmpty else { return }
     pruning = Task { [weak self] in
       let missing = await Task.detached(priority: .utility) { (try? store.clipsToForget(ids)) ?? [] }.value
