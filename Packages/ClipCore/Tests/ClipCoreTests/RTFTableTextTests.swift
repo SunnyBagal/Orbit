@@ -29,6 +29,10 @@ struct RTFTableTextTests {
   @Test("A table in a hidden group stays hidden")
   func hidden() { #expect(read(#"a{\*\note A\cell B\cell\row}b"#) == "ab") }
 
+  /// The skipped row writes nothing, so nothing stands between the two halves. Main reads it so too.
+  @Test("A row in a hidden group doesn't part the two halves of an emoji")
+  func hiddenRowBetweenHalves() { #expect(read(#"\u-10179?{\*\x\row}\u-8704?"#) == "😀") }
+
   @Test("Removing extra spaces from a table's text keeps its columns")
   func extraSpaces() {
     #expect(TextChange.spaces.apply(to: read(#"ROW A  a \cell\cell C\cell\row"#)) == "A a\t\tC")
