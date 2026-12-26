@@ -4,13 +4,14 @@ import Foundation
 /// Pure presentation helpers for panel row text and under-notch search pill placement
 /// (2026-12-09 audit findings L3 and L5).
 public enum PanelPresentationHelpers {
-  /// Collapses CRLF, CR, LF, and tab characters so fixed-height text rows stay single-line.
+  /// Collapses line breaks of every kind and tabs so fixed-height text rows stay single-line.
+  /// Word writes a break within a paragraph as U+000B, web pages as U+2028.
   public static func singleLineRowTitle(_ title: String) -> String {
-    title
-      .replacingOccurrences(of: "\r\n", with: " ⏎ ")
-      .replacingOccurrences(of: "\r", with: " ⏎ ")
-      .replacingOccurrences(of: "\n", with: " ⏎ ")
-      .replacingOccurrences(of: "\t", with: " ")
+    var row = ""
+    for character in title {
+      if character.isNewline { row += " ⏎ " } else { row.append(character == "\t" ? " " : character) }
+    }
+    return row
   }
 
   /// Computes the under-notch search pill frame, shifting it cleanly below the 68×18
