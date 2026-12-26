@@ -45,12 +45,20 @@ enum StayInDockAppProbe {
 
   static func spin(_ seconds: TimeInterval = 0.1) { RunLoop.current.run(until: Date(timeIntervalSinceNow: seconds)) }
 
-  /// The guard lets no window become key, so the probe says which one is.
+  /// The guard lets no window become key, so the probe says which one is. Everything after that is
+  /// AppKit's own, in the order of a real key press: `NSApp.sendEvent` asks `_keyWindow`, offers it a
+  /// ⌘ key as a key equivalent, then the main menu, and only then sends it the event. `keyWindow` names
+  /// the same window: AppKit counts the app as active while a non-activating panel has the keyboard.
   static var keyed: NSWindow?
   static func standInForTheKeyWindow() {
     let key: @convention(block) (AnyObject) -> NSWindow? = { _ in MainActor.assumeIsolated { keyed } }
-    method_setImplementation(class_getInstanceMethod(NSApplication.self, NSSelectorFromString("keyWindow"))!,
-                             imp_implementationWithBlock(key))
+    for name in ["_keyWindow", "keyWindow"] {
+      guard let method = class_getInstanceMethod(NSApplication.self, NSSelectorFromString(name)) else {
+        print("FAIL this macOS has no \(name)")
+        exit(1)
+      }
+      method_setImplementation(method, imp_implementationWithBlock(key))
+    }
     let isKey: @convention(block) (AnyObject) -> Bool = { window in MainActor.assumeIsolated { window === keyed } }
     method_setImplementation(class_getInstanceMethod(NSWindow.self, NSSelectorFromString("isKeyWindow"))!,
                              imp_implementationWithBlock(isKey))
@@ -367,6 +375,7 @@ enum StayInDockAppProbe {
     digits.enumerated().map { ("⌘\($0 + 1)", $1, .command, "\($0 + 1)") } + [
       ("⌘P", kVK_ANSI_P, .command, "p"), ("⌘Y", kVK_ANSI_Y, .command, "y"), ("⌘E", kVK_ANSI_E, .command, "e"),
       ("⌘C", kVK_ANSI_C, .command, "c"), ("⌘⌫", kVK_Delete, .command, "\u{7f}"),
+      ("⌘F", kVK_ANSI_F, .command, "f"), ("⌘Z", kVK_ANSI_Z, .command, "z"),
       ("⌥⌘↑", kVK_UpArrow, [.command, .option], "\u{f700}"), ("⌥⌘↓", kVK_DownArrow, [.command, .option], "\u{f701}"),
       ("⌘↩", kVK_Return, .command, "\r"), ("↩", kVK_Return, [], "\r"), ("esc", kVK_Escape, [], "\u{1b}"), ("a", kVK_ANSI_A, [], "a"),
     ]
@@ -416,6 +425,13 @@ enum StayInDockAppProbe {
       NSApp.sendEvent(key(kVK_ANSI_1, .command, "1", panel))
       spin(0.3)
       try require(person.pasted == 1, "⌘1 pasted \(person.pasted) times with the main menu there")
+      person.hotkey?()
+      guard let again = historyPanel() else { throw Failure(description: "The shortcut opened no panel the second time") }
+      keyed = again
+      spin(0.5)
+      NSApp.sendEvent(key(kVK_Escape, [], "\u{1b}", again))
+      spin(0.4)
+      try require(historyPanel() == nil && NSApp.mainMenu != nil, "Escape left the panel open, or the main menu wasn't there")
     }
   }
 
