@@ -106,6 +106,15 @@ enum CalendarReadsAppProbe {
     page.isHidden = true
     await pause()
     check(page.subviews.isEmpty, "\(place): an answer that comes after the page left isn't shown")
+
+    // Access is taken away in System Settings while the page is open.
+    page.isHidden = false
+    await pause()
+    check(events("fourth") == 10, "\(place): control: the events are back")
+    page.offscreenRead = nil
+    page.offscreenAccess = .denied
+    NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+    check(events("fourth") == 0 && words.contains("Calendar access is off"), "\(place): without access the events go as soon as Soltro is active", "\(events("fourth")) events left")
     page.removeFromSuperview()
   }
 
