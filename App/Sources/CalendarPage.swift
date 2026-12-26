@@ -99,8 +99,8 @@ final class CalendarPage: NSView {
   override var isFlipped: Bool { true }
   /// EventKit doesn't say which thread this arrives on.
   @objc nonisolated private func changed() { Task { @MainActor [weak self] in self?.readAgain() } }
-  /// Access may have just been turned on in System Settings.
-  @objc private func cameBack() { if !connected { rebuild() } }
+  /// Access may have just been turned on or off in System Settings.
+  @objc private func cameBack() { if !connected || access != .fullAccess { rebuild() } }
   /// Foundation doesn't say which thread this arrives on.
   @objc nonisolated private func dayChanged() { Task { @MainActor [weak self] in self?.readAgain() } }
 
@@ -138,10 +138,15 @@ final class CalendarPage: NSView {
     onSelect?(day)
   }
 
+  private var access: EKAuthorizationStatus {
+    guard LibraryWindow.benchOffscreen else { return EKEventStore.authorizationStatus(for: .event) }
+    return offscreenAgenda == nil && offscreenRead == nil ? offscreenAccess : .fullAccess
+  }
+
   /// What is known of the month now. `found` is nil until its events were read once; the page is built again then.
   private func appointments(_ month: DateInterval) -> (access: EKAuthorizationStatus, found: [Appointment]?) {
-    if LibraryWindow.benchOffscreen, offscreenRead == nil { return (offscreenAgenda == nil ? offscreenAccess : .fullAccess, offscreenAgenda ?? []) }
-    let access = LibraryWindow.benchOffscreen ? .fullAccess : EKEventStore.authorizationStatus(for: .event)
+    let access = access
+    if LibraryWindow.benchOffscreen, offscreenRead == nil { return (access, offscreenAgenda ?? []) }
     guard access == .fullAccess else {
       forget()
       return (access, [])
