@@ -419,6 +419,13 @@ enum StayInDockAppProbe {
     try require(opened.isEmpty && panel.isVisible, "From a panel, the menu opened \(opened)")
   }
 
+  /// The first clip that a page shows.
+  static func card(in view: NSView) -> NSView? {
+    if let button = view as? NSButton, !button.isHiddenOrHasHiddenAncestor, button.accessibilityLabel()?.hasPrefix("Select ") == true { return button }
+    for child in view.subviews { if let found = card(in: child) { return found } }
+    return nil
+  }
+
   /// ⌘C on a shelf and ⌘Z in the queue, on the real pages: as key equivalents they come before the menu's Copy and Undo.
   static func pageKeys() throws {
     try withDefaults { defaults in
@@ -457,10 +464,8 @@ enum StayInDockAppProbe {
         page.refresh()
         panel.orderFrontRegardless()
         keyed = panel
-        func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
-        func card() -> NSView? { views(page).first { $0 is NSButton && !$0.isHiddenOrHasHiddenAncestor && $0.accessibilityLabel()?.hasPrefix("Select ") == true } }
-        for _ in 0..<100 where card() == nil { spin(0.05) }
-        guard let card = card(), panel.makeFirstResponder(card) else { throw Failure(description: "Setup: no clip on the \(queue ? "queue" : "shelf")") }
+        for _ in 0..<100 where card(in: page) == nil { spin(0.05) }
+        guard let card = card(in: page), panel.makeFirstResponder(card) else { throw Failure(description: "Setup: no clip on the \(queue ? "queue" : "shelf")") }
         for menu in [nil, main.menu] {
           NSApp.mainMenu = menu
           let place = menu == nil ? "without" : "with"
