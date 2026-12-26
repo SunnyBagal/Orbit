@@ -2827,14 +2827,7 @@ final class LibraryViewModel {
   nonisolated static func decodeRowThumbnail(at url: URL, maxPixelSize: Int) -> CGImage? {
     autoreleasepool {
       let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
-      guard let source = CGImageSourceCreateWithURL(url as CFURL, uncached) else { return nil }
-      let options = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceShouldCacheImmediately: true,
-        kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-      ] as CFDictionary
-      return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+      return CGImageSourceCreateWithURL(url as CFURL, uncached)?.shrunk(to: maxPixelSize)
     }
   }
 
@@ -2905,15 +2898,7 @@ final class LibraryViewModel {
 
   private nonisolated static func downsampleImage(_ source: CGImageSource, maxPixelSize: Int) -> CGImage? {
     guard PictureLimit.allows(source) else { return nil }
-    return autoreleasepool {
-      let options = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceShouldCacheImmediately: true,
-        kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-      ] as CFDictionary
-      return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
-    }
+    return autoreleasepool { source.shrunk(to: maxPixelSize) }
   }
 }
 
