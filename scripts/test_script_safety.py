@@ -67,6 +67,7 @@ class ScriptSafetyTests(unittest.TestCase):
             AgentBannerRest AgentDustMemory AgentOpenOrder AgentPageRest AgentSilkRest AgentUnlock AgentUnlockCost ClaudeCare ClaudeConnect ClaudeCost ClaudeFacts ClaudeRequests ClaudeVersions CodexHalf CodexLive CodexReading HerdrReply AgentWeekCharts AgentLogos LibraryAgentsReturn
             CopyChanged CopyChangedOffMain
             Collect CollectKeepsKeyboard QueueTicked
+            LateRegexTimeout
             DragOut DragOutShelf
             LibraryChartsRest
             AgentRecent KeptSettings PinNames
