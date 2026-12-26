@@ -608,9 +608,9 @@ public final class SystemSampler: @unchecked Sendable {
 
   public static func parsePerformanceStatistics(_ stats: [String: Any]?) -> Double? {
     guard let raw = stats?["Device Utilization %"] else { return nil }
-    if raw is Bool { return nil }
     let value: Double
     if let number = raw as? NSNumber {
+      // Not `is Bool`, which also holds for the numbers 0 and 1.
       if CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
       value = number.doubleValue
     } else if let n = raw as? Int {
