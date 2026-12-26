@@ -156,6 +156,16 @@ enum LibraryChartsRestAppProbe {
     open(agents: true)
     check(ids(page) == kept, "back from Live Activity: the same rows, not new ones")
     checkHeads(page, hub, "back from Live Activity")
+    // Only the other list is built anew: each has headings of its own.
+    guard let filters = all(page).first(where: { $0.accessibilityLabel() == "Filter sessions" }) as? StudySegments else { fatalError("no filters") }
+    for filter in [1, 0] {
+      open(agents: false)
+      filters.buttons[filter].run?()
+      page.layoutSubtreeIfNeeded()
+      open(agents: true)
+      check(ids(page) == kept, "back from Live Activity with filter \(filter): the same rows")
+      checkHeads(page, hub, "back from Live Activity with filter \(filter)")
+    }
     page.stop()
     check(tell(hub, [report(0, .working, "Writes the summary", at: start)]) { news(0).contains("summary") }, "Claude says something new", news(0))
     open(agents: true)
