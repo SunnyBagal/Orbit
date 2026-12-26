@@ -525,6 +525,13 @@ public final class ClipStore: @unchecked Sendable {
           if let completing, completing.rawValue != existing {
             // With the commit, so that a delete that waits for this write knows it.
             db.afterNextTransaction { _ in self.lock.withLock { self.lastJoin = (completing, ItemID(existing)) } }
+          } else if completing == nil {
+            // Copied again by itself, so its ID means this clip and no longer the one its copy joined.
+            db.afterNextTransaction { _ in
+              self.lock.withLock {
+                if self.lastJoin?.half.rawValue == existing { self.lastJoin = nil }
+              }
+            }
           }
           return (.merged(ItemID(existing)), old, discarded)
         }
