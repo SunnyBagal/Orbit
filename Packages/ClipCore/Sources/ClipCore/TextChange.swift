@@ -52,17 +52,21 @@ public enum TextChange: CaseIterable, Sendable {
 
   private static func withoutExtraSpaces(_ text: String) -> String {
     var out = "", run: [Character] = [], breaks: [Character] = []
+    // In a table a tab at the edge of a row holds an empty cell. Elsewhere it only indents.
+    let isTable = hasColumns(text)
     for character in text {
       if character.isNewline {
+        if isTable, breaks.isEmpty, !out.isEmpty { out.append(contentsOf: run.filter { $0 == "\t" }) }
         breaks.append(character)
         run = []
       } else if isSpace(character) {
         run.append(character)
       } else {
-        if !breaks.isEmpty {
+        if !breaks.isEmpty || out.isEmpty {
           // Two breaks are one empty line. None before the first word.
           if !out.isEmpty { out.append(contentsOf: breaks.prefix(2)) }
-        } else if !out.isEmpty, let first = run.first {
+          if isTable { out.append(contentsOf: run.filter { $0 == "\t" }) }
+        } else if let first = run.first {
           // A tab is what keeps the columns of a table apart. Two of them hold an empty cell.
           let tabs = run.filter { $0 == "\t" }
           out.append(contentsOf: !tabs.isEmpty ? tabs : run.count == 1 ? [first] : [" "])
@@ -71,7 +75,17 @@ public enum TextChange: CaseIterable, Sendable {
         (run, breaks) = ([], [])
       }
     }
+    if isTable, breaks.isEmpty { out.append(contentsOf: run.filter { $0 == "\t" }) }
     return out
+  }
+
+  /// Whether a tab stands between two words of any line.
+  private static func hasColumns(_ text: String) -> Bool {
+    guard text.utf8.contains(UInt8(ascii: "\t")) else { return false }
+    return text.split(whereSeparator: \.isNewline).contains { line in
+      guard let first = line.firstIndex(where: { !isSpace($0) }), let last = line.lastIndex(where: { !isSpace($0) }) else { return false }
+      return line[first...last].contains("\t")
+    }
   }
 
   /// A space with an accent or a joiner on it is a character that shows, so it stays.
