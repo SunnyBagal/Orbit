@@ -22,6 +22,8 @@ enum ClipDrag {
     return out?.isHidden == true ? [] : current.ids
   }
   static func end() { current = nil }
+  /// What is dragged now.
+  static var ids: [String] { current?.ids ?? [] }
   /// Clips that were deleted for good during the drag can't be dropped any more.
   static func forget(_ clips: Set<String>) {
     current?.ids.removeAll(where: clips.contains)
