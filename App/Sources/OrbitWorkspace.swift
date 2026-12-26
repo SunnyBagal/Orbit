@@ -23,7 +23,12 @@ private final class AgentRound: Sendable {
 @MainActor
 final class OrbitWorkspace {
   /// Only probes replace it, before anything uses it.
+  #if ORBIT_GUARDED_PROBE
+  // Never the agents and token counts of this Mac. Their folder doesn't follow a probe's own home.
+  static var shared = OrbitWorkspace(discovery: AgentDiscovery(prepare: { _ in { AgentSnapshot() } }), adapters: { _ in [] }, usage: nil)
+  #else
   static var shared = OrbitWorkspace()
+  #endif
   private let key = "OrbitWorkspace.v1"
   private(set) var defaults: UserDefaults?
   private(set) var data = WorkspaceRecord()
