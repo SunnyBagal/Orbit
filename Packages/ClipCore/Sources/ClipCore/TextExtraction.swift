@@ -102,7 +102,10 @@ public enum TextExtraction {
       if pendingSkip > 0 { pendingSkip -= 1; return }
       pendingHighSurrogate = nil
       if !skipping {
-        if cellEnd != nil { writeCellEnd() }
+        if cellEnd != nil {
+          writeCellEnd()
+          if emitted > stopAfter { return }  // the limit and one character, no more
+        }
         out.append(scalar)
         emitted += scalar.utf8.count
       }
@@ -148,7 +151,7 @@ public enum TextExtraction {
       if text.isEmpty { (text, end) = (read(page, byte), next) }
       if text.isEmpty { text = read(1252, byte) }
       // Not forEach(emit): `emit` as a value makes every letter of the document slower.
-      for scalar in text.unicodeScalars { emit(scalar) }
+      for scalar in text.unicodeScalars where emitted <= stopAfter { emit(scalar) }
       return end
     }
 
@@ -302,7 +305,7 @@ public enum TextExtraction {
     var inHead = false
     var hasClosingAngle = true
     var quotesEnd = true
-    var tables = OpenTables()
+    var tables = OpenTables(limit: stopAfter)
     var inTable = false
     while i < bytes.count, out.count <= stopAfter {
       let c = bytes[i]
@@ -338,7 +341,7 @@ public enum TextExtraction {
               tables.read(name, closing: closing, to: &out)
               inTable = tables.isOpen
             } else if name == "br" || (closing && Self.blockTags.contains(name)) {
-              if inTable { tables.hold(UInt8(ascii: "\n")) } else { out.append(UInt8(ascii: "\n")) }
+              if inTable { tables.hold([UInt8(ascii: "\n")], after: out) } else { out.append(UInt8(ascii: "\n")) }
             }
             i = close + 1
             continue
@@ -484,21 +487,51 @@ public enum TextExtraction {
     private var table = Table()  // the innermost
     private(set) var isOpen = false
     private var held: [UInt8] = []  // spaces and line ends, until it's clear whether they are text
+    private var heldLineEnd = false  // whether a line end is among them, also among those past the limit
     private var rowEnd = false  // the line break after a row of a table in a cell: written once more follows
+    private let limit: Int
 
-    mutating func hold(_ space: UInt8) { held.append(space) }
+    init(limit: Int) { self.limit = limit }
+
+    /// Writes up to the limit and one character more, and nothing at all once the limit is passed. So
+    /// what follows a part that was cut is never written, and the text stays a prefix of the full one.
+    private func write(_ text: ArraySlice<UInt8>, to out: inout [UInt8]) {
+      let room = limit - out.count
+      guard room >= 0 else { return }
+      guard room < text.count else { out += text; return }
+      var end = text.startIndex + room + 1
+      let letterEnd = min(end + 3, text.endIndex)  // see `html` for wrong bytes
+      while end < letterEnd, text[end] & 0xC0 == 0x80 { end += 1 }
+      out += text[..<end]
+    }
+
+    private func write(_ sign: Unicode.Scalar, to out: inout [UInt8]) {
+      if out.count <= limit { out.append(UInt8(ascii: sign)) }
+    }
+
+    /// Keeps no more than can be written.
+    mutating func hold(_ spaces: ArraySlice<UInt8>, after out: [UInt8]) {
+      if !heldLineEnd { heldLineEnd = spaces.contains(where: isLineEnd) }
+      let room = limit - out.count - held.count
+      held += room < spaces.count ? spaces.prefix(max(0, room + 1)) : spaces
+    }
+
+    private mutating func dropHeld() {
+      held.removeAll(keepingCapacity: true)
+      heldLineEnd = false
+    }
 
     mutating func add(_ text: ArraySlice<UInt8>, to out: inout [UInt8]) {
       guard let first = text.firstIndex(where: { !isSpace($0) }), let last = text.lastIndex(where: { !isSpace($0) }) else {
-        held += text
+        hold(text, after: out)
         return
       }
-      held += text[..<first]
+      if first > text.startIndex { hold(text[..<first], after: out) }
       writeRowEnd(to: &out)
-      if table.hasText || (table.inCell && !held.contains(where: isLineEnd)) { out += held }
-      out += text[first...last]
-      held.removeAll(keepingCapacity: true)
-      held += text[(last + 1)...]
+      if table.hasText || (table.inCell && !heldLineEnd) { write(held[...], to: &out) }
+      write(text[first...last], to: &out)
+      dropHeld()
+      if last + 1 < text.endIndex { hold(text[(last + 1)...], after: out) }
       table.hasText = true
     }
 
@@ -506,24 +539,24 @@ public enum TextExtraction {
     /// layout when a line end is among them. Without one they stay, such as the indent of a line of code.
     mutating func endCell(to out: inout [UInt8]) {
       if table.inCell {
-        if !held.contains(where: isLineEnd) { out += held }
+        if !heldLineEnd { write(held[...], to: &out) }
         rowEnd = false
       } else if table.hasText {
         rowEnd = true  // a caption, say, has its own line
       }
-      held.removeAll(keepingCapacity: true)
+      dropHeld()
       (table.inCell, table.hasText) = (false, false)
     }
 
     private mutating func endRow(to out: inout [UInt8]) {
       endCell(to: &out)
-      if outer.isEmpty { out.append(UInt8(ascii: "\n")) }
+      if outer.isEmpty { write("\n", to: &out) }
       rowEnd = !outer.isEmpty && (rowEnd || table.hasCell)
       table.hasCell = false
     }
 
     private mutating func writeRowEnd(to out: inout [UInt8]) {
-      if rowEnd { out.append(UInt8(ascii: "\n")) }
+      if rowEnd { write("\n", to: &out) }
       rowEnd = false
     }
 
@@ -532,7 +565,7 @@ public enum TextExtraction {
       case ("table", false):
         if isOpen {
           if table.hasText { rowEnd = true }  // a table starts on a line of its own
-          held.removeAll(keepingCapacity: true)
+          dropHeld()
           outer.append(table)
         }
         (table, isOpen) = (Table(), true)
@@ -547,7 +580,7 @@ public enum TextExtraction {
           writeRowEnd(to: &out)
         }
       case ("tr", true):
-        if isOpen { endRow(to: &out) } else { out.append(UInt8(ascii: "\n")) }
+        if isOpen { endRow(to: &out) } else { write("\n", to: &out) }
       case (_, true):
         if isOpen { endCell(to: &out) }
       case ("tr", false):
@@ -557,7 +590,7 @@ public enum TextExtraction {
         isOpen = true
         endCell(to: &out)
         writeRowEnd(to: &out)
-        if table.hasCell { out.append(UInt8(ascii: "\t")) }
+        if table.hasCell { write("\t", to: &out) }
         (table.hasCell, table.inCell) = (true, true)
       }
     }
