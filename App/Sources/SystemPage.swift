@@ -270,9 +270,10 @@ final class NotchSystemPage: NSView, NotchPage {
   }
 
   @objc private func screenLocked() { setPaused(true, reason: .screenLocked) }
-  @objc private func screenUnlocked() { setPaused(false, reason: .screenLocked) }
+  // macOS can leave out one half of a pair, so these also end what must be over by then, as CaptureService does.
+  @objc private func screenUnlocked() { setPaused(false, reason: [.screenLocked, .sessionInactive, .displayAsleep, .systemAsleep]) }
   @objc private func displaySlept() { setPaused(true, reason: .displayAsleep) }
-  @objc private func displayWoke() { setPaused(false, reason: .displayAsleep) }
+  @objc private func displayWoke() { setPaused(false, reason: [.displayAsleep, .systemAsleep]) }
   @objc private func systemSlept() { setPaused(true, reason: .systemAsleep) }
   @objc private func systemWoke() { setPaused(false, reason: .systemAsleep) }
   @objc private func sessionResigned() { setPaused(true, reason: .sessionInactive) }

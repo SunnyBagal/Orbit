@@ -138,6 +138,36 @@ enum SystemPageAppProbe {
     try await wait("reading again") { page.snapshot != nil }
     try check(said("RAM").contains("memory is getting short"), "VoiceOver says when memory is short", said("RAM"))
 
+    // The messages macOS sends for it. Those of NSWorkspace stay inside this process; the lock's would reach
+    // other apps, so its two methods are called instead.
+    func send(_ name: Notification.Name) { NSWorkspace.shared.notificationCenter.post(name: name, object: nil) }
+    func lock(_ name: String) { page.perform(NSSelectorFromString(name)) }
+    func pauses(_ what: String, _ begin: () -> Void, _ end: () -> Void) throws {
+      try check(page.isSampling, "reading before: " + what)
+      begin()
+      try check(!page.isSampling, "stops: " + what)
+      end()
+      try check(page.isSampling, "goes on after: " + what)
+    }
+    try pauses("the display sleeps", { send(NSWorkspace.screensDidSleepNotification) }, { send(NSWorkspace.screensDidWakeNotification) })
+    try pauses("the Mac sleeps", { send(NSWorkspace.willSleepNotification) }, { send(NSWorkspace.didWakeNotification) })
+    try pauses("another user", { send(NSWorkspace.sessionDidResignActiveNotification) }, { send(NSWorkspace.sessionDidBecomeActiveNotification) })
+    try pauses("the lock", { lock("screenLocked") }, { lock("screenUnlocked") })
+    // One half of a pair is missing.
+    try pauses("the Mac sleeps, only the display says it is awake", { send(NSWorkspace.willSleepNotification) },
+               { send(NSWorkspace.screensDidWakeNotification) })
+    try pauses("everything at once, only the unlock comes", {
+      send(NSWorkspace.willSleepNotification); send(NSWorkspace.screensDidSleepNotification)
+      send(NSWorkspace.sessionDidResignActiveNotification); lock("screenLocked")
+    }, { lock("screenUnlocked") })
+    // Awake again behind the lock: not yet.
+    lock("screenLocked")
+    send(NSWorkspace.willSleepNotification)
+    send(NSWorkspace.didWakeNotification)
+    send(NSWorkspace.screensDidWakeNotification)
+    try check(!page.isSampling, "no reading behind the lock")
+    lock("screenUnlocked")
+
     // Closed: nothing is read, and nothing is kept.
     notch.hide()
     try check(!page.isSampling && page.snapshot == nil && sections(page).isEmpty, "closing stops it and forgets the figures")
