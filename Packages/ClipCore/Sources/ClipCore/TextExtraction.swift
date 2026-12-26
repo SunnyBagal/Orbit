@@ -68,6 +68,7 @@ public enum TextExtraction {
 
     func emit(_ scalar: Unicode.Scalar) {
       if pendingSkip > 0 { pendingSkip -= 1; return }
+      pendingHighSurrogate = nil
       if !skipping {
         out.append(scalar)
         emitted += scalar.utf8.count
@@ -119,12 +120,13 @@ public enum TextExtraction {
           case "u":
             if let parameter {
               let unit = UInt16(truncatingIfNeeded: parameter < 0 ? parameter + 65_536 : parameter)
+              // A code is never the stand-in of the one before it: an emoji can be two codes in a row.
+              pendingSkip = 0
               if UTF16.isLeadSurrogate(unit) {
                 pendingHighSurrogate = unit
               } else if let high = pendingHighSurrogate, UTF16.isTrailSurrogate(unit) {
                 let value = 0x10000 + ((UInt32(high) - 0xD800) << 10) + (UInt32(unit) - 0xDC00)
                 if let scalar = Unicode.Scalar(value) { emit(scalar) }
-                pendingHighSurrogate = nil
               } else if let scalar = Unicode.Scalar(unit) {
                 emit(scalar)
               }
