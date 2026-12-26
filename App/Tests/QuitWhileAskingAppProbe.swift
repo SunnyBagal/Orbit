@@ -2,7 +2,7 @@ import AppKit
 import ClipCore
 
 /// Quit and logging out don't wait for a question that is open: the shelf's sheet, its New collection, and
-/// "Capture only from the listed apps?" in Settings. Nothing is shown: the sheet is only made, and stand-ins answer.
+/// the two about allowed apps in Settings. Nothing is shown: the sheet is only made, and stand-ins answer.
 @main @MainActor
 enum QuitWhileAskingAppProbe {
   static var good = 0, bad = 0
@@ -54,6 +54,20 @@ enum QuitWhileAskingAppProbe {
     NSApp.sendAction(control.action!, to: control.target, from: control)
     check(asked.count == 1 && !settings.values.ignoreAllAppsExceptListed, "control: Settings asked, and Cancel leaves the switch off")
     check(asked == [false], "Capture only from the listed apps? doesn't hold up Quit")
+
+    settings.values.ignoredApps = ["com.example.allowed"]
+    settings.values.ignoreAllAppsExceptListed = true
+    var refused: [Bool] = []
+    let again = SettingsWindow() // opened with the app on the list
+    again.prepareWindow(settings: settings)
+    defer { again.window?.close() }
+    guard let window = again.window, let page = window.contentViewController as? OrbitSettingsViewController else { return check(false, "no Settings page") }
+    page.showRefusal = { refused.append($0.window.preventsApplicationTerminationWhenModal) }
+    window.layoutIfNeeded()
+    guard let remove = all(window.contentView).compactMap({ $0 as? OrbitPillButton }).first(where: { $0.accessibilityName == "Remove com.example.allowed" })
+    else { return check(false, "no Remove") }
+    _ = remove.accessibilityPerformPress()
+    check(refused == [false], "Add another app first doesn't hold up Quit", "\(refused)")
   }
 
   static func main() {
