@@ -32,6 +32,7 @@ IDENTITY, PROFILE = "ORBIT_SIGN_IDENTITY", "ORBIT_NOTARY_PROFILE"
 # Everything in the app that runs, with the name it is signed with. The app itself comes last, over the others.
 PROGRAMS = {**rules.HELPERS, "Orbit": rules.BUNDLE_ID}
 PAPERS = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+VERSION = r"[0-9]+(\.[0-9]+){1,2}"
 MACH_O = {bytes.fromhex(m) for m in ("cffaedfe", "cefaedfe", "cafebabe", "cafebabf")}
 PLAN = """Nothing was done. With --go, for {version}, this would
   1. refuse unless every change is committed
@@ -108,6 +109,13 @@ class Release:
             raise Stop("Xcode isn't ready. Install all of Xcode, not only the Command Line Tools, and open it once.")
         if self.run("git", "status", "--porcelain", "--untracked-files=normal", cwd=self.root).stdout.strip():
             raise Stop("There are changes that aren't committed. Commit them, or use a fresh checkout.")
+        for paper in PAPERS:
+            if not (self.root / paper).is_file():
+                raise Stop(f"{paper} is missing.")
+        # XcodeGen writes the app's Info.plist from this file.
+        version = re.search(r'^ +CFBundleShortVersionString: "?([^"\s]*)', (self.root / "project.yml").read_text(), re.M)
+        if not version or not re.fullmatch(VERSION, version[1]):
+            raise Stop("project.yml has no usable version number.")
         self.certificate()
         # This signs in to Apple and sends nothing.
         done = self.run("notarytool", "history", "--keychain-profile", self.profile, "--output-format", "json", ok=True)
@@ -283,7 +291,7 @@ class Release:
         self.say("Building. This takes a few minutes.")
         commit, source, app = self.build(work)
         version = plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
-        if not re.fullmatch(r"[0-9]+(\.[0-9]+){1,2}", version):
+        if not re.fullmatch(VERSION, version):
             raise Stop("The app has no usable version number.")
         self.say(f"Signing Soltro {version}, commit {commit[:10]}.")
         self.sign(source, app)
