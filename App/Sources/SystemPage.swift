@@ -392,7 +392,7 @@ final class NotchSystemPage: NSView, NotchPage {
           icon.draw(in: NSRect(x: 0, y: (mid - side / 2).rounded(), width: side, height: side), from: .zero,
                     operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         } else {
-          paint.symbol("app", x: 0, mid: mid)
+          paint.symbol(row.app.isWebPages ? "globe" : "app", x: 0, mid: mid)
         }
         let used = paint.right(row.size, 12.5, 450, paint.ink.quiet, to: width, mid: mid)
         paint.left(row.app.name, 12.5, 450, paint.ink.primary, x: side + paint.px(7), mid: mid, width: width - used - side - paint.px(15))
