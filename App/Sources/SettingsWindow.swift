@@ -194,7 +194,8 @@ final class OrbitSettingsViewController: NSViewController {
     override var isFlipped: Bool { true }
     var onCommandNumber: ((Int) -> Bool)?
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-      let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+      // Not Caps Lock's flag or the keypad's.
+      let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
       if flags == .command, let n = Int(event.charactersIgnoringModifiers ?? ""), onCommandNumber?(n) == true {
         return true
       }
