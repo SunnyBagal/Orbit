@@ -30,6 +30,18 @@ enum SystemPageAppProbe {
     throw Failure(reason: "timed out: " + what)
   }
 
+  /// What macOS counts as this process's graphics memory, in MB. Metal alone brings about 5 to 8.
+  static func graphicsMemory() -> Double {
+    var info = task_vm_info_data_t()
+    var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+    let result = withUnsafeMutablePointer(to: &info) { pointer in
+      pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+        task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+      }
+    }
+    return result == KERN_SUCCESS ? Double(info.ledger_tag_graphics_footprint) / 1_048_576 : .infinity
+  }
+
   static func main() async throws {
     try requireOrbitGuard()
     alarm(90)
@@ -115,6 +127,9 @@ enum SystemPageAppProbe {
     try check(zip(views, sections(page)).allSatisfy { $0 === $1 }, "sections keep their views between readings")
     try check(notch.surface?.contentView?.bounds.height == page.height(for: 460), "the notch fits the page")
     try check(descendants(page).allSatisfy { !($0 is NSButton) }, "no buttons")
+    try await Task.sleep(for: .seconds(1))
+    let graphics = graphicsMemory()
+    try check(graphics < 2, "drawing the page doesn't load Metal into the app", String(format: "%.2f MB of graphics memory", graphics))
 
     // Larger text is taller; without a GPU figure the section goes.
     let normal = page.height(for: 460)
