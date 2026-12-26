@@ -171,6 +171,7 @@ enum StudyIcon: String, CaseIterable {
   case sparkle = "M12 2Q13 11 22 12Q13 13 12 22Q11 13 2 12Q11 11 12 2Z", terminal = "M3 6l6 6-6 6M12 18h9"
   case clock = "M12 2a10 10 0 1 0 .01 0M12 6v6l4 2", shield = "M12 2l9 4v6q0 6-9 10-9-4-9-10V6ZM8 12l3 3 5-6"
   case burst = "M12 2v7M17 3.34l-3.5 6.06M20.66 7l-6.06 3.5M22 12h-7M20.66 17l-6.06-3.5M17 20.66l-3.5-6.06M12 22v-7M7 20.66l3.5-6.06M3.34 17l6.06-3.5M2 12h7M3.34 7l6.06 3.5M7 3.34l3.5 6.06"
+  case chip = "M8 6h8q2 0 2 2v8q0 2-2 2H8q-2 0-2-2V8q0-2 2-2zM10 10h4v4h-4zM9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"
 
   nonisolated(unsafe) private static let paths: [StudyIcon: CGPath] = Dictionary(uniqueKeysWithValues: allCases.map { ($0, SVGOutline.parse($0.rawValue)) })
   var path: CGPath { Self.paths[self]! }

@@ -910,7 +910,7 @@ final class OrbitSettingsViewController: NSViewController {
                  notices: [settings.loginNotice, settings.shortcutNotice, settings.collectShortcutNotice, settings.storageNotice,
                            t3Code.note.map { "\($0)" }],
                  switches: [settings.hoverOnNotchedDisplay, settings.hoverOnUnnotchedDisplay, t3Code.isOn, hub.showsRunningAgents,
-                            hub.showsAgentProjects, hub.agentPrivacy, pinsFillBudget])
+                            hub.showsAgentProjects, hub.agentPrivacy, hub.showsSystemPage, pinsFillBudget])
   }
   private var visit = 0
   private var agentFolders: [String]?
@@ -1141,6 +1141,7 @@ final class OrbitSettingsViewController: NSViewController {
         makeDirectPasteStatusRow(width: innerW),
       ])
 
+      let workspace = OrbitWorkspace.shared
       addCard(title: "Notch Hover", subtitle: "Open the notch panels by resting the pointer at the top edge", rows: [
         makeToggleRow("Open on hover on displays with a notch", isOn: settings.hoverOnNotchedDisplay, width: innerW) { [weak self] on in
           self?.settings.hoverOnNotchedDisplay = on
@@ -1152,9 +1153,12 @@ final class OrbitSettingsViewController: NSViewController {
           self?.settings.values.hoverDwellMilliseconds = val
           self?.rebuildTabContent()
         },
+        makeToggleRow("System page in the notch", isOn: workspace.showsSystemPage, width: innerW) { on in
+          workspace.showsSystemPage = on
+        },
+        makeTextRow("Measures memory, processor, graphics and disk only while open.", width: innerW),
       ])
 
-      let workspace = OrbitWorkspace.shared
       var agentRows: [NSView] = [
         makeToggleRow("Show running agents automatically", isOn: workspace.showsRunningAgents, width: innerW) { on in
           workspace.showsRunningAgents = on
