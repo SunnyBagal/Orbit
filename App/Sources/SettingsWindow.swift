@@ -1744,6 +1744,7 @@ final class OrbitSettingsViewController: NSViewController {
     alert.messageText = "Add another app first"
     alert.informativeText = "With no apps listed, Soltro would capture nothing. You can also turn off “Ignore all apps except those listed”."
     alert.addButton(withTitle: "OK")
+    alert.window.preventsApplicationTerminationWhenModal = false // or Quit would wait for an answer
     showRefusal(alert)
   }
 
