@@ -69,7 +69,7 @@ class ScriptSafetyTests(unittest.TestCase):
             Collect CollectKeepsKeyboard QueueTicked
             DragOut DragOutShelf
             LibraryChartsRest
-            AgentRecent KeptSettings PinNames LibraryCapsLock LibraryQueueUndo QuitWhileAsking
+            AgentRecent KeptSettings PinNames CalendarReads LibraryCapsLock LibraryQueueUndo QuitWhileAsking
         """.split()
         expected = sorted(name + "AppProbe" for name in reviewed)
         files = (HERE.parent / "App/Tests").glob("*AppProbe.swift")

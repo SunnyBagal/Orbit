@@ -1,7 +1,7 @@
 import AppKit
 import EventKit
 
-struct Appointment {
+struct Appointment: Sendable {
   let title: String
   let startDate: Date
   let endDate: Date
@@ -40,6 +40,8 @@ final class CalendarPage: NSView {
   var onConnectInLibrary: (() -> Void)?
   /// Synthetic events for checks. Never set in the app.
   var offscreenAgenda: [Appointment]? { didSet { rebuild() } }
+  /// Stands in for EventKit in checks of when events are read. Never set in the app.
+  var offscreenRead: (@Sendable (DateInterval) -> [Appointment])?
   /// The permission checks pretend to have. Read only offscreen.
   var offscreenAccess = EKAuthorizationStatus.notDetermined
   private var events: EKEventStore?
@@ -104,6 +106,7 @@ final class CalendarPage: NSView {
   }
 
   private func appointments(_ month: DateInterval) -> (access: EKAuthorizationStatus, found: [Appointment]) {
+    if LibraryWindow.benchOffscreen, let offscreenRead { return (.fullAccess, offscreenRead(month)) }
     if LibraryWindow.benchOffscreen { return (offscreenAgenda == nil ? offscreenAccess : .fullAccess, offscreenAgenda ?? []) }
     let access = EKEventStore.authorizationStatus(for: .event)
     guard access == .fullAccess else { return (access, []) }
