@@ -1258,7 +1258,7 @@ final class OrbitSettingsViewController: NSViewController {
         })
       }
       if pinsFillBudget {
-        limitRows.append(makeNoticeRow("Pinned clips fill the disk budget. They always stay, and other clips get a tenth of the budget beside them. To keep more, raise the budget or unpin clips.", width: innerW))
+        limitRows.append(makeNoticeRow("Pinned clips fill the allowed space on disk. They always stay, and other clips get a tenth of that space beside them. To keep more, allow more space or unpin clips.", width: innerW))
       }
       askWhetherPinsFillBudget()
       if settings.values.limitsOnHold {
