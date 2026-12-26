@@ -197,7 +197,8 @@ public enum ClipboardExporter {
 
   private static func sanitizePrefix(_ raw: String) -> String {
     let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-    let mapped = raw.unicodeScalars.map { allowed.contains($0) ? Character($0) : "-" }
+    // Letter by letter: the joiners inside a Persian or Hindi letter belong to it.
+    let mapped = raw.map { $0.unicodeScalars.first.map(allowed.contains) == true ? $0 : "-" }
     let collapsed = String(mapped)
       .split(separator: "-", omittingEmptySubsequences: true)
       .joined(separator: "-")
