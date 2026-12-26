@@ -363,7 +363,8 @@ public enum TextExtraction {
             } else if !closing, name == "head", bytes[close - 1] != UInt8(ascii: "/") {
               inHead = true
             } else if name.utf8.first == UInt8(ascii: "t"), Self.tableTags.contains(name) {
-              tables.read(name, closing: closing, to: &out)
+              let isLayout = !closing && name == "table" && Self.isLayoutTable(bytes[nameEnd..<close])
+              tables.read(name, closing: closing, isLayout: isLayout, to: &out)
               inTable = tables.isOpen
             } else if inTable, name == "pre" {
               if closing {
@@ -402,6 +403,33 @@ public enum TextExtraction {
     }
     if i >= bytes.count, inTable { tables.endCell(to: &out) }
     return String(decoding: out, as: UTF8.self)
+  }
+
+  /// Whether the attributes of a `<table>` say that it only lays out a page, as in many mails: its
+  /// role is "presentation" or "none".
+  private static func isLayoutTable(_ attributes: ArraySlice<UInt8>) -> Bool {
+    var rest = attributes
+    while let start = rest.firstIndex(where: { !isSpace($0) && $0 != UInt8(ascii: "/") }) {
+      rest = rest[start...]
+      let nameEnd = rest.dropFirst().firstIndex { isSpace($0) || "=/".utf8.contains($0) } ?? rest.endIndex
+      let name = rest[..<nameEnd]
+      rest = rest[nameEnd...].drop(while: isSpace)
+      guard rest.first == UInt8(ascii: "=") else { continue }
+      rest = rest.dropFirst().drop(while: isSpace)
+      let value: ArraySlice<UInt8>
+      if let quote = rest.first, quote == UInt8(ascii: "\"") || quote == UInt8(ascii: "'") {
+        value = rest.dropFirst().prefix { $0 != quote }
+        rest = rest[value.endIndex...].dropFirst()
+      } else {
+        value = rest.prefix { !isSpace($0) }
+        rest = rest[value.endIndex...]
+      }
+      if String(decoding: name, as: UTF8.self).lowercased() == "role" {
+        let role = String(decoding: value.drop(while: isSpace).prefix { !isSpace($0) }, as: UTF8.self).lowercased()
+        return role == "presentation" || role == "none"
+      }
+    }
+    return false
   }
 
   /// The `>` that ends a start tag: not one in a quoted value. A quote counts only right after a `=`,
@@ -517,6 +545,8 @@ public enum TextExtraction {
       var inCell = false
       var hasText = false  // the current cell, or the place between two cells
       var inPre = false  // its spaces are text, also with a line end among them
+      var isLayout = false  // one space between cells, and none at their edges
+      var rowStart = 0  // where the text of the current row starts, in a layout table
     }
     private var outer: [Table] = []
     private var table = Table()  // the innermost
@@ -524,6 +554,7 @@ public enum TextExtraction {
     private var held: [UInt8] = []  // spaces and line ends, until it's clear whether they are text
     private var heldLineEnd = false  // whether a line end is among them, also among those past the limit
     private var rowEnd = false  // the line break after a row of a table in a cell: written once more follows
+    private var spaceWaits = false  // the space between the cells of a layout table: likewise
     private let limit: Int
 
     init(limit: Int) { self.limit = limit }
@@ -562,8 +593,11 @@ public enum TextExtraction {
         return
       }
       if first > text.startIndex { hold(text[..<first], after: out) }
+      if spaceWaits, !rowEnd { write(" ", to: &out) }
+      spaceWaits = false
       writeRowEnd(to: &out)
-      if table.hasText || (table.inCell && (!heldLineEnd || table.inPre)) { write(held[...], to: &out) }
+      let isIndent = table.inPre || (!heldLineEnd && !table.isLayout)
+      if table.hasText || (table.inCell && isIndent) { write(held[...], to: &out) }
       write(text[first...last], to: &out)
       dropHeld()
       if last + 1 < text.endIndex { hold(text[(last + 1)...], after: out) }
@@ -574,7 +608,7 @@ public enum TextExtraction {
     /// layout when a line end is among them. Without one they stay, such as the indent of a line of code.
     mutating func endCell(to out: inout [UInt8]) {
       if table.inCell {
-        if !heldLineEnd { write(held[...], to: &out) }
+        if !heldLineEnd, !table.isLayout { write(held[...], to: &out) }
         rowEnd = false
       } else if table.hasText {
         rowEnd = true  // a caption, say, has its own line
@@ -599,6 +633,7 @@ public enum TextExtraction {
       endCell(to: &out)
       if outer.isEmpty { write("\n", to: &out) }
       rowEnd = !outer.isEmpty && (rowEnd || table.hasCell)
+      if table.hasCell { spaceWaits = false }
       table.hasCell = false
     }
 
@@ -607,7 +642,7 @@ public enum TextExtraction {
       rowEnd = false
     }
 
-    mutating func read(_ name: String, closing: Bool, to out: inout [UInt8]) {
+    mutating func read(_ name: String, closing: Bool, isLayout: Bool, to out: inout [UInt8]) {
       switch (name, closing) {
       case ("table", false):
         if isOpen {
@@ -615,7 +650,7 @@ public enum TextExtraction {
           dropHeld()
           outer.append(table)
         }
-        (table, isOpen) = (Table(), true)
+        (table, isOpen) = (Table(isLayout: isLayout), true)
       case ("table", true):
         guard isOpen else { return }
         if table.hasCell { endRow(to: &out) } else { endCell(to: &out) }
@@ -637,7 +672,13 @@ public enum TextExtraction {
         isOpen = true
         endCell(to: &out)
         writeRowEnd(to: &out)
-        if table.hasCell { write("\t", to: &out) }
+        if table.isLayout {
+          if !table.hasCell { table.rowStart = out.count }
+          if out.count > table.rowStart { spaceWaits = true }  // an empty cell adds no second space
+        } else if table.hasCell {
+          spaceWaits = false
+          write("\t", to: &out)
+        }
         (table.hasCell, table.inCell) = (true, true)
       }
     }
