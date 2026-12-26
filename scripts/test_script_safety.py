@@ -70,7 +70,7 @@ class ScriptSafetyTests(unittest.TestCase):
             DragOut DragOutShelf
             LibraryChartsRest
             AgentRecent KeptSettings PinNames
-            SystemPage SystemCost
+            SystemPage SystemPicture SystemCost
         """.split()
         expected = sorted(name + "AppProbe" for name in reviewed)
         files = (HERE.parent / "App/Tests").glob("*AppProbe.swift")
