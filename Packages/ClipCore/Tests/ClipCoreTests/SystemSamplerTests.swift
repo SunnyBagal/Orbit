@@ -237,6 +237,26 @@ final class SystemSamplerTests: XCTestCase {
     XCTAssertTrue(samples.allSatisfy { $0.uid == getuid() || $0.physFootprint == nil })
   }
 
+  /// A path is kept only for the same process: not for one that is gone, has its number, or became another program.
+  func testAKeptPathIsUsedOnlyForTheSameProcess() throws {
+    var known: [Int32: SystemKnownProcess] = [:]
+    let first = try XCTUnwrap(SystemSampler.liveProcessSamples(known: &known).first { $0.pid == getpid() })
+    let path = try XCTUnwrap(first.executablePath), mine = try XCTUnwrap(known[getpid()])
+    func readAgain(_ old: SystemKnownProcess) -> SystemProcessSample? {
+      known[getpid()] = old
+      return SystemSampler.liveProcessSamples(known: &known).first { $0.pid == getpid() }
+    }
+    let kept = SystemKnownProcess(startTimeUsec: mine.startTimeUsec, short: mine.short, path: "/kept", name: "kept")
+    XCTAssertEqual(readAgain(kept)?.executablePath, "/kept", "a known process is not asked again")
+    let reused = SystemKnownProcess(startTimeUsec: mine.startTimeUsec - 1, short: mine.short, path: "/old", name: "old")
+    XCTAssertEqual(readAgain(reused)?.executablePath, path, "its number belonged to an earlier process")
+    let other = SystemKnownProcess(startTimeUsec: mine.startTimeUsec, short: SIMD2(1, 1), path: "/old", name: "old")
+    XCTAssertEqual(readAgain(other)?.executablePath, path, "it became another program")
+    known[-7] = kept
+    _ = readAgain(mine)
+    XCTAssertNil(known[-7], "one that is gone is forgotten")
+  }
+
   func testTopAppsFollowParentsOfAnotherUser() {
     let top = SystemSampler.groupTopApps([
       .init(pid: 10, ppid: 1, startTimeUsec: 1, uid: 501, executablePath: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal",
