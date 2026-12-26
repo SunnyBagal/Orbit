@@ -475,6 +475,8 @@ struct AgentDust {
 /// of a CGImage the system would make a copy each time, as big as the page.
 final class AgentDustView: NSView {
   private var sheets: [IOSurface] = [], shown: IOSurface?
+  /// Without it the dust would have stronger colours than its chart on a screen that shows more than sRGB.
+  private static let colors = CGColorSpace(name: CGColorSpace.sRGB)?.copyPropertyList()
   override var isFlipped: Bool { true }
   override var wantsUpdateLayer: Bool { true }
   override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true; setAccessibilityElement(false) }
@@ -501,7 +503,7 @@ final class AgentDustView: NSView {
     sheets.removeAll { $0.width != w || $0.height != h }
     if let sheet = sheets.first(where: { $0 !== shown && !$0.isInUse }) { return sheet }
     guard let sheet = IOSurface(properties: [.width: w, .height: h, .bytesPerElement: 4, .pixelFormat: kCVPixelFormatType_32BGRA]) else { return nil }
-    IOSurfaceSetValue(sheet, kIOSurfaceColorSpace, CGColorSpace.sRGB)
+    if let colors = Self.colors { IOSurfaceSetValue(sheet, kIOSurfaceColorSpace, colors) }
     if sheets.count > 2 { sheets.removeAll { $0 !== shown } }
     sheets.append(sheet)
     return sheet
