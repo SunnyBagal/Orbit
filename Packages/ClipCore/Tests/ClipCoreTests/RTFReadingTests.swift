@@ -40,4 +40,34 @@ struct RTFReadingTests {
     (#"a\uc2\u26481\'93\'8cs"#, "a東s"),
   ])
   func standIns(body: String, text: String) { #expect(read(body) == text) }
+
+  @Test("\\'hh is read by the document's code page", arguments: [
+    (#"\ansi\ansicpg1251"#, #"\'cf\'f0"#, "Пр"),
+    (#"\ansi\ansicpg1250"#, #"\'a3\'f3d\'9f"#, "Łódź"),
+    (#"\ansi\ansicpg932"#, #"\'93\'8c\'8b\'9e"#, "東京"),
+    (#"\ansi\ansicpg932"#, #"\'83\\\'83Z"#, "ソセ"),
+    (#"\ansi\ansicpg949"#, #"\'c7\'d1"#, "한"),
+    (#"\mac"#, #"\'8e"#, "é"),
+    (#"\mac\ansicpg10000"#, #"\'8e"#, "é"),
+    (#"\pc"#, #"\'82"#, "é"),
+    (#"\pca"#, #"\'9d"#, "Ø"),
+    (#"\ansi"#, #"caf\'e9 \'93hi\'94"#, "café “hi”"),
+    (#"\ansi\ansicpg99999"#, #"\'e9"#, "é"),
+  ])
+  func documentPage(header: String, body: String, text: String) { #expect(read(body, header: header) == text) }
+
+  @Test("The font's character set goes before the document's code page")
+  func fontPage() {
+    #expect(read(#"\f1 \'cf\'f0\f0 \'cf"#) == "ПрÏ")
+    #expect(read(#"{\f1 \'cf\'f0}\'cf"#) == "ПрÏ")
+    #expect(read(#"\f2 \'93\'8c\'8b\'9e"#) == "東京")
+    #expect(read(#"\f0 \'cf\f3 \'cf"#, header: #"\ansi\ansicpg1251"#) == "ÏП")
+  }
+
+  @Test("A limited reading is still a prefix of the full one")
+  func limits() {
+    let body = String(repeating: #"\f1\'cf\'f0 {\uc0\u55357 \u56832 }\u8212\f2 \'93\'8c "#, count: 200)
+    let data = Data(("{\\rtf1\\ansi" + Self.fonts + body + "}").utf8), full = TextExtraction.rtf(data)
+    for limit in 1..<60 { #expect(full.hasPrefix(TextExtraction.rtf(data, limit: limit))) }
+  }
 }
