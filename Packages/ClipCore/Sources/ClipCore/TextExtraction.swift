@@ -1,4 +1,5 @@
 import Foundation
+import libxml2
 
 /// Plain text from rich representations, without AppKit (ClipCore stays UI-free).
 /// Used for search (F034–F036), plain-text paste of RTF/HTML-only items (F022),
@@ -307,7 +308,10 @@ public enum TextExtraction {
     case "apos": return "'"
     case "nbsp": return " "
     default:
-      guard name.hasPrefix("#") else { return nil }
+      guard name.hasPrefix("#") else {
+        // The 253 names of HTML 4, from macOS's own table.
+        return htmlEntityLookup(name).flatMap { Unicode.Scalar($0.pointee.value) }.map { String(Character($0)) }
+      }
       let digits = name.dropFirst()
       let value = digits.first == "x" || digits.first == "X"
         ? UInt32(digits.dropFirst(), radix: 16) : UInt32(digits, radix: 10)

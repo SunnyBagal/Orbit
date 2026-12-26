@@ -33,6 +33,13 @@ struct HTMLReadingTests {
   ])
   func attributes(html: String, text: String) { #expect(read(html) == text) }
 
+  @Test("Named characters are read")
+  func namedCharacters() {
+    #expect(read("&mdash;&ndash;&rsquo;&lsquo;&ldquo;&rdquo;&hellip;&eacute;&Eacute;&uuml;&szlig;&copy;&euro;&bull;&thetasym;")
+      == "—–’‘“”…éÉüß©€•ϑ")
+    #expect(read("&amp;&lt;&gt;&quot;&apos;&nbsp;|&bogus; AT&T; a&b") == "&<>\"' |&bogus; AT&T; a&b")
+  }
+
   @Test("Many tags with an open quote or an open comment are read in linear time")
   func staysLinear() {
     for piece in ["<a b=\">", "<a b=\"> <a c=' ", "<!-- x > ", "<script>a<b", "<title/>", "&amp"] {
