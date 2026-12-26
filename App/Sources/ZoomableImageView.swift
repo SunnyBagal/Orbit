@@ -444,7 +444,7 @@ extension CGImageSource {
   /// The first picture, its longest side at most `limit` pixels. ImageIO draws to shrink, and CoreGraphics keeps
   /// megabytes of what it drew after the Library has closed. An ordinary picture is shrunk here without drawing, in
   /// pages that go straight back to the system. Any other kind than PNG, JPEG and TIFF, and a turned, deep or grey
-  /// picture, still goes to ImageIO, as does one that would have to be read at more than 4 megapixels.
+  /// picture, or one whose pixels aren't square, still goes to ImageIO, as does one that would have to be read at more than 4 megapixels.
   /// Nil for a request that was cancelled.
   nonisolated func shrunk(to limit: Int) async -> CGImage? {
     // Browsing fast asks for many at once. Two larger ones at a time are enough; a row's small picture never waits.
@@ -478,7 +478,7 @@ extension CGImageSource {
           let sourceWidth = properties[kCGImagePropertyPixelWidth] as? Int,
           let sourceHeight = properties[kCGImagePropertyPixelHeight] as? Int, sourceWidth > 0, sourceHeight > 0,
           properties[kCGImagePropertyDepth] as? Int == 8,
-          properties[kCGImagePropertyOrientation] as? Int ?? 1 == 1 else { return nil }
+          properties[kCGImagePropertyOrientation] as? Int ?? 1 == 1, Self.squarePixels(properties) else { return nil }
     // ImageIO reads these kinds at a half, a quarter or an eighth, so a large picture is never whole in memory.
     let most = 4_000_000, longest = max(sourceWidth, sourceHeight)
     var factor = 1
@@ -513,6 +513,18 @@ extension CGImageSource {
     }
     return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: small.rowBytes, space: space,
                    bitmapInfo: layout, provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+  }
+
+  /// ImageIO corrects the shape of a picture whose pixels are wider or higher; it says so by resolution or by a ratio.
+  private nonisolated static func squarePixels(_ properties: [CFString: Any]) -> Bool {
+    func same(_ from: [CFString: Any], _ across: CFString, _ down: CFString) -> Bool {
+      guard let x = from[across] as? Double, let y = from[down] as? Double, x > 0, y > 0 else { return true }
+      return abs(x - y) <= 0.001 * max(x, y)
+    }
+    let png = properties[kCGImagePropertyPNGDictionary] as? [CFString: Any] ?? [:]
+    return same(properties, kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight)
+      && same(properties[kCGImagePropertyJFIFDictionary] as? [CFString: Any] ?? [:], kCGImagePropertyJFIFXDensity, kCGImagePropertyJFIFYDensity)
+      && abs((png[kCGImagePropertyPNGPixelsAspectRatio] as? Double ?? 1) - 1) <= 0.001
   }
 
   /// Fresh pages of the system's, not malloc's, which would keep them for later.
