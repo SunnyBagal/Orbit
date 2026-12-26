@@ -401,6 +401,10 @@ public enum TextExtraction {
         i = semicolon + 1
         continue
       }
+      if inTable, !inHead, isSpace(c) {
+        i = tables.holdSpaces(in: bytes, from: i, after: out)
+        continue
+      }
       // The text up to the next "<" or "&", or until the limit is passed. A letter goes in whole, so
       // that a limit never cuts one. It has 4 bytes at most: a longer run is wrong bytes, and the limit
       // has to see those too.
@@ -611,11 +615,27 @@ public enum TextExtraction {
       if out.count <= limit { out.append(UInt8(ascii: sign)) }
     }
 
-    /// Keeps no more than can be written.
     mutating func hold(_ spaces: ArraySlice<UInt8>, after out: [UInt8]) {
       if !heldLineEnd { heldLineEnd = spaces.contains(where: isLineEnd) }
+      keep(spaces, after: out)
+    }
+
+    /// Keeps no more than can be written.
+    private mutating func keep(_ spaces: ArraySlice<UInt8>, after out: [UInt8]) {
       let room = limit - out.count - held.count
       held += room < spaces.count ? spaces.prefix(max(0, room + 1)) : spaces
+    }
+
+    /// Holds all the spaces from `start` on, read only once. Returns where they end.
+    mutating func holdSpaces(in bytes: [UInt8], from start: Int, after out: [UInt8]) -> Int {
+      var i = start
+      while i < bytes.count, bytes[i] == 0x20 { i += 1 }
+      while i < bytes.count, isSpace(bytes[i]) {
+        if isLineEnd(bytes[i]) { heldLineEnd = true }
+        i += 1
+      }
+      keep(bytes[start..<i], after: out)
+      return i
     }
 
     private mutating func dropHeld() {
