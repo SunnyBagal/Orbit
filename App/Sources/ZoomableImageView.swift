@@ -446,23 +446,24 @@ extension CGImageSource {
   /// pages that go straight back to the system. Any other kind than PNG, JPEG and TIFF, and a turned, deep or grey
   /// picture, or one whose pixels aren't square, still goes to ImageIO, as does one that would have to be read at more than 4 megapixels.
   /// Nil for a request that was cancelled.
-  nonisolated func shrunk(to limit: Int) async -> CGImage? {
+  /// `fresh` opens the same picture again for ImageIO, which no longer corrects a TIFF's uneven pixels once its properties were read.
+  nonisolated func shrunk(to limit: Int, fresh: @Sendable () -> CGImageSource? = { nil }) async -> CGImage? {
     // Browsing fast asks for many at once. Two larger ones at a time are enough; a row's small picture never waits.
     let properties = CGImageSourceCopyPropertiesAtIndex(self, 0, [kCGImageSourceShouldCache: false] as CFDictionary) as? [CFString: Any]
     let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0, height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
-    guard width * height > 500_000 else { return autoreleasepool { shrunkNow(to: limit) } }
+    guard width * height > 500_000 else { return autoreleasepool { shrunkNow(to: limit, fresh: fresh) } }
     guard await Self.larger.enter() else { return nil }
     defer { Self.larger.leave() }
-    return autoreleasepool { shrunkNow(to: limit) }
+    return autoreleasepool { shrunkNow(to: limit, fresh: fresh) }
   }
 
   private nonisolated static let larger = PictureTurns()
 
-  private nonisolated func shrunkNow(to limit: Int) -> CGImage? {
+  private nonisolated func shrunkNow(to limit: Int, fresh: () -> CGImageSource?) -> CGImage? {
     guard !Task.isCancelled else { return nil }
     if let made = shrunkWithoutDrawing(to: limit) { return made }
     guard !Task.isCancelled else { return nil }
-    return CGImageSourceCreateThumbnailAtIndex(self, 0, [
+    return CGImageSourceCreateThumbnailAtIndex(fresh() ?? self, 0, [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true,
       kCGImageSourceShouldCacheImmediately: true,
