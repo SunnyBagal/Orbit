@@ -275,6 +275,16 @@ final class SystemSamplerTests: XCTestCase {
     XCTAssertEqual(top.first?.memoryBytes, 120)
   }
 
+  /// Only APFS answers how much is free for important use. Others say 0, and then the plain free space counts.
+  func testFreeSpaceOnDrivesThatAreNotAPFS() {
+    XCTAssertEqual(SystemSampler.freeBytes(important: 30, plain: 20), 30)
+    XCTAssertEqual(SystemSampler.freeBytes(important: 0, plain: 5_000_000_000), 5_000_000_000)
+    XCTAssertEqual(SystemSampler.freeBytes(important: nil, plain: 5), 5)
+    XCTAssertEqual(SystemSampler.freeBytes(important: 0, plain: 0), 0)
+    XCTAssertEqual(SystemSampler.freeBytes(important: 0, plain: nil), 0)
+    XCTAssertNil(SystemSampler.freeBytes(important: nil, plain: nil))
+  }
+
   func testDiskWithoutANameSaysWhatItIs() {
     XCTAssertEqual(SystemSampler.computeDisk(name: " ", isRoot: true, availableBytes: 1, totalBytes: 2)?.name, "Start disk")
     XCTAssertEqual(SystemSampler.computeDisk(name: "", isRoot: false, availableBytes: 1, totalBytes: 2)?.name, "Disk")

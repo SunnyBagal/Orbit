@@ -554,6 +554,12 @@ public final class SystemSampler: @unchecked Sendable {
     )
   }
 
+  /// What is free for important use is only answered on APFS: other drives say 0. Then the plain free space counts.
+  static func freeBytes(important: Int64?, plain: Int64?) -> Int64? {
+    if let important, important > 0 { return important }
+    return plain ?? important
+  }
+
   public static func computeDisk(name: String, isRoot: Bool,
                                  availableBytes: Int64?, totalBytes: Int64?) -> SystemDiskReading? {
     guard let availableBytes, let totalBytes, totalBytes > 0, availableBytes >= 0, availableBytes <= totalBytes else {
@@ -893,6 +899,7 @@ public final class SystemSampler: @unchecked Sendable {
       .volumeIsLocalKey,
       .volumeIsBrowsableKey,
       .volumeAvailableCapacityForImportantUsageKey,
+      .volumeAvailableCapacityKey,
       .volumeTotalCapacityKey,
     ]
     guard let urls = FileManager.default.mountedVolumeURLs(
@@ -907,7 +914,8 @@ public final class SystemSampler: @unchecked Sendable {
         isReadOnly: v.volumeIsReadOnly ?? false,
         isLocal: v.volumeIsLocal ?? false,
         isBrowsable: v.volumeIsBrowsable ?? false,
-        availableBytes: v.volumeAvailableCapacityForImportantUsage,
+        availableBytes: freeBytes(important: v.volumeAvailableCapacityForImportantUsage,
+                                  plain: v.volumeAvailableCapacity.map(Int64.init)),
         totalBytes: v.volumeTotalCapacity.map(Int64.init)
       )
     }
