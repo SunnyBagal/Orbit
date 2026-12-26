@@ -59,7 +59,7 @@ public enum TextExtraction {
     let stopAfter = limit ?? Int.max
     var emitted = 0
     var out = String.UnicodeScalarView()
-    var groupSkips: [Bool] = []
+    var groups: [(skipping: Bool, ucSkip: Int)] = []
     var skipping = false
     var ucSkip = 1
     var pendingSkip = 0
@@ -79,13 +79,15 @@ public enum TextExtraction {
       let c = bytes[i]
       switch c {
       case UInt8(ascii: "{"):
-        groupSkips.append(skipping)
+        groups.append((skipping, ucSkip))
+        pendingSkip = 0  // a brace ends the stand-in
         i += 1
         // A group that starts with a known non-text destination is skipped whole.
         if let word = Self.controlWord(bytes, at: i), Self.skippedDestinations.contains(word) { skipping = true }
         if i + 1 < bytes.count, bytes[i] == UInt8(ascii: "\\"), bytes[i + 1] == UInt8(ascii: "*") { skipping = true }
       case UInt8(ascii: "}"):
-        skipping = groupSkips.popLast() ?? false
+        (skipping, ucSkip) = groups.popLast() ?? (false, 1)
+        pendingSkip = 0
         i += 1
       case UInt8(ascii: "\\"):
         i += 1
@@ -113,6 +115,11 @@ public enum TextExtraction {
           let parameter = k > j ? Int(String(decoding: bytes[j..<k], as: UTF8.self)) : nil
           if k < bytes.count, bytes[k] == UInt8(ascii: " ") { k += 1 }  // the delimiter space
           i = k
+          // As a stand-in a whole control word counts as one character, and still does its work. Another
+          // \uN is never a stand-in: an emoji can be two codes in a row.
+          let left = max(0, pendingSkip - 1)
+          pendingSkip = 0
+          defer { if word != "u" { pendingSkip = left } }
           switch word {
           case "par", "line", "sect", "page": emit("\n")
           case "tab": emit("\t")
@@ -120,8 +127,6 @@ public enum TextExtraction {
           case "u":
             if let parameter {
               let unit = UInt16(truncatingIfNeeded: parameter < 0 ? parameter + 65_536 : parameter)
-              // A code is never the stand-in of the one before it: an emoji can be two codes in a row.
-              pendingSkip = 0
               if UTF16.isLeadSurrogate(unit) {
                 pendingHighSurrogate = unit
               } else if let high = pendingHighSurrogate, UTF16.isTrailSurrogate(unit) {
@@ -137,7 +142,7 @@ public enum TextExtraction {
           }
         } else {
           // Control symbols such as \~ (non-breaking space) or \- (optional hyphen).
-          if next == UInt8(ascii: "~") { emit(" ") }
+          if next == UInt8(ascii: "~") { emit(" ") } else if pendingSkip > 0 { pendingSkip -= 1 }
           i += 1
         }
       case UInt8(ascii: "\r"), UInt8(ascii: "\n"):

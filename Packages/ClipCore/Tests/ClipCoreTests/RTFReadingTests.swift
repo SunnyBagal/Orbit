@@ -24,4 +24,20 @@ struct RTFReadingTests {
   func loneHalves() {
     #expect(read(#"a\u-10179?b\u-8704?c"#) == "abc")
   }
+
+  @Test("\\uc ends with its group")
+  func countEndsWithGroup() {
+    #expect(read(#"a{\uc0\u8212 x}\u8212?y"#) == "a—x—y")
+    #expect(read(#"{\uc0 {\uc2 x}\u8212 y}\u8212?z"#) == "x—y—z")
+  }
+
+  @Test("A brace ends the stand-in, and a control word counts as one", arguments: [
+    (#"a{\u8212}xyz"#, "a—xyz"),
+    (#"a\u8212{xyz}w"#, "a—xyzw"),
+    (#"a\u8212\b xyz"#, "a—xyz"),
+    (#"a\u8212\par xyz"#, "a—\nxyz"),
+    (#"a\u8217\'92s"#, "a’s"),
+    (#"a\uc2\u26481\'93\'8cs"#, "a東s"),
+  ])
+  func standIns(body: String, text: String) { #expect(read(body) == text) }
 }
