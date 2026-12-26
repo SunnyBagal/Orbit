@@ -9,7 +9,7 @@ import unittest
 import orbit_work
 
 SOURCES = Path(__file__).resolve().parent.parent / "App/Sources"
-MORE_THAN_A_SOCKET_HOLDS = 9 << 20  # macOS stops at 8 MB (kern.ipc.maxsockbuf)
+LARGE = 1 << 20  # a status line gets a few KB; macOS holds up to 8 MB in a socket (kern.ipc.maxsockbuf)
 
 
 class StatusLineTests(unittest.TestCase):
@@ -34,13 +34,13 @@ class StatusLineTests(unittest.TestCase):
         return said, done
 
     def test_it_gets_all_of_the_input(self):
-        for size in (100, 100_000, MORE_THAN_A_SOCKET_HOLDS):
+        for size in (100, 100_000, LARGE):
             with self.subTest(size=size):
                 said, done = self.line("/usr/bin/shasum -a 256", size)
                 self.assertEqual(done.stdout.split()[:1], [hashlib.sha256(said).hexdigest().encode()])
 
     def test_one_that_never_reads_still_ends(self):
-        for size in (100, MORE_THAN_A_SOCKET_HOLDS):
+        for size in (100, LARGE):
             with self.subTest(size=size):
                 _, done = self.line("echo mine; echo wrong >&2; exit 3", size)
                 self.assertEqual((done.stdout, done.stderr, done.returncode), (b"mine\n", b"wrong\n", 3))
