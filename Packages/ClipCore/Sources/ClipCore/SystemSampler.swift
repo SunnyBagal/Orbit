@@ -644,18 +644,23 @@ public final class SystemSampler: @unchecked Sendable {
 
   /// Outermost `.app` bundle path and display name from an executable path (so helpers group with their host app).
   public static func outermostAppBundle(from path: String?) -> (path: String, name: String)? {
-    guard let path, !path.isEmpty else { return nil }
-    let components = (path as NSString).pathComponents
-    var built: [String] = []
-    for component in components {
-      built.append(component)
-      if component.hasSuffix(".app"), component.count > 4 {
-        let appPath = NSString.path(withComponents: built)
-        let display = String(component.dropLast(4))
-        return (appPath, display)
+    // C's search, because it runs for every process at each reading and a Swift loop is slow in Debug.
+    guard let path else { return nil }
+    return path.withCString { text in
+      let slash = CChar(bitPattern: UInt8(ascii: "/"))
+      var from = text
+      while let hit = strstr(from, ".app").map({ UnsafePointer($0) }) {
+        let end = hit + 4
+        var start = hit
+        while start > text, start[-1] != slash { start -= 1 }
+        if start < hit, end.pointee == 0 || end.pointee == slash {
+          let name = UnsafeRawBufferPointer(start: start, count: hit - start)
+          return (String(decoding: UnsafeRawBufferPointer(start: text, count: end - text), as: UTF8.self), String(decoding: name, as: UTF8.self))
+        }
+        from = end
       }
+      return nil
     }
-    return nil
   }
 
   /// Groups processes by outermost `.app` path first, then parent chain (verifying parent birth <= child birth
