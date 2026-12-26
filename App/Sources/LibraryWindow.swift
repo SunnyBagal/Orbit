@@ -5077,13 +5077,17 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       self?.model.openSettingsSection()
     }
     root.onCommandUndo = { [weak self] in
-      guard let self, self.model.canUndoDelete else { return false }
+      guard let self else { return false }
       if let editor = self.view.window?.firstResponder as? NSTextView,
          editor.isFieldEditor,
          editor.undoManager?.canUndo == true {
         return false
       }
-      return self.model.undoPendingDelete()
+      // A deleted clip goes first: its Undo ends after a few seconds, and the queue's stays.
+      if self.model.canUndoDelete { return self.model.undoPendingDelete() }
+      guard self.model.tool == .queue, OrbitWorkspace.shared.canUndoQueue else { return false }
+      OrbitWorkspace.shared.undoQueueEdit()
+      return true
     }
     root.onWindowChange = { [weak self] in self?.observeWindowActivity() }
     view = root
