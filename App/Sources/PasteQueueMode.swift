@@ -393,6 +393,8 @@ final class PasteQueueMode {
     // The look can take a moment, and the clip may have been deleted in it. Without its place in the queue
     // it is passed over already, with a note.
     guard isOn, hub.data.queue.first == ready.id else { return false }
+    // A clip that a copy has just made part of another one isn't deleted. Once it is saved, its place says so.
+    guard isCapturing?() != true else { return false }
     guard !skipDeleted(ready) else { return false }
     guard statuses.values.contains(where: { $0 != .present }) else { return true }
     self.ready = nil
