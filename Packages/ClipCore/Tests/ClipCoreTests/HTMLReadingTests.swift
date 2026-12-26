@@ -17,6 +17,14 @@ struct HTMLReadingTests {
   ])
   func rawContents(html: String, text: String) { #expect(read(html) == text) }
 
+  @Test("A greater-than sign in a comment doesn't end it", arguments: [
+    ("<!-- a > b --><p>After</p>", "After\n"),
+    ("<!--[if gte mso 9]><xml><w:View>Normal</w:View></xml><![endif]--><p>After</p>", "After\n"),
+    ("<!--><p>After</p>", "After\n"),
+    ("<!-- never closed <p>After</p>", "After\n"),
+  ])
+  func comments(html: String, text: String) { #expect(read(html) == text) }
+
   @Test("A letter of several bytes is never cut by a limit")
   func limitKeepsLetters() {
     let html = String(repeating: "日本😀", count: 100)
