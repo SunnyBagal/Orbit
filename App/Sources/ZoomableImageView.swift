@@ -496,8 +496,9 @@ extension CGImageSource {
     // vImage clears `pixels.data` when it can't read the picture; the pages must go back all the same.
     let pixelsStart = pixels.data, pixelsSize = pixels.rowBytes * full.height
     defer { munmap(pixelsStart, pixelsSize) }
-    let scale = min(1, Double(limit) / Double(longest))
-    let width = max(1, Int((Double(sourceWidth) * scale).rounded())), height = max(1, Int((Double(sourceHeight) * scale).rounded()))
+    // From the size as it was read, as ImageIO does: a half of an odd side is rounded down.
+    let scale = min(1, Double(limit) / Double(max(full.width, full.height)))
+    let width = max(1, Int((Double(full.width) * scale).rounded())), height = max(1, Int((Double(full.height) * scale).rounded()))
     guard vImageBuffer_InitWithCGImage(&pixels, &format, nil, full, vImage_Flags(kvImageNoAllocate)) == kvImageNoError,
           !Task.isCancelled, var small = Self.pages(width, height), let smallStart = small.data else { return nil }
     let smallSize = small.rowBytes * height
