@@ -280,17 +280,33 @@ public struct SystemReader: Sendable {
 
   /// New for each sampler: what it keeps between two readings goes with that sampler when the page closes.
   public static var live: SystemReader {
-    let graphics = SystemGraphicsReader()
+    let graphics = SystemGraphicsReader(), processes = SystemProcessReader()
     return SystemReader(
       readHostInfo: SystemSampler.liveHostInfo,
       readMemoryCounters: SystemSampler.liveMemoryCounters,
       readInitialPressure: SystemSampler.liveInitialPressure,
       readCPUCounters: SystemSampler.liveCPUCounters,
       readGraphics: { graphics.read() },
-      readTopApps: { SystemSampler.groupTopApps(SystemSampler.liveProcessSamples(), limit: 3) },
+      readTopApps: { SystemSampler.groupTopApps(processes.read(), limit: 3) },
       readDisks: SystemSampler.liveDisks
     )
   }
+}
+
+/// What stays the same about a process while it runs. Only in memory, never logged.
+struct SystemKnownProcess {
+  let startTimeUsec: UInt64
+  /// The kernel's short name: it changes when a process becomes another program under the same number.
+  let short: SIMD2<UInt64>
+  let path: String?
+  let name: String
+}
+
+/// Only used on one sampler's queue.
+private final class SystemProcessReader: @unchecked Sendable {
+  private var known: [Int32: SystemKnownProcess] = [:]
+
+  func read() -> [SystemProcessSample] { SystemSampler.liveProcessSamples(known: &known) }
 }
 
 /// Finds the graphics processors once and then asks each only for its load, not for its hundreds of properties.
@@ -815,6 +831,12 @@ public final class SystemSampler: @unchecked Sendable {
   /// the others' to itself. They still count as parents, as `login` does between Terminal and a shell.
   /// Names and paths are never logged.
   public static func liveProcessSamples() -> [SystemProcessSample] {
+    var known: [Int32: SystemKnownProcess] = [:]
+    return liveProcessSamples(known: &known)
+  }
+
+  /// Asks for a path only when a process is new, and forgets those that are gone. Memory is read each time.
+  static func liveProcessSamples(known: inout [Int32: SystemKnownProcess]) -> [SystemProcessSample] {
     var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0]
     let stride = MemoryLayout<kinfo_proc>.stride
     var bytes = 0
@@ -826,6 +848,8 @@ public final class SystemSampler: @unchecked Sendable {
 
     let me = getuid()
     var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+    let before = known
+    known = Dictionary(minimumCapacity: before.count)
     return table.prefix(bytes / stride).compactMap { process -> SystemProcessSample? in
       let pid = process.kp_proc.p_pid, uid = process.kp_eproc.e_ucred.cr_uid
       guard pid > 0, process.kp_proc.p_stat != CChar(SZOMB) else { return nil }
@@ -833,14 +857,24 @@ public final class SystemSampler: @unchecked Sendable {
       let read = uid == me && withUnsafeMutablePointer(to: &usage) { pointer in
         pointer.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
       } == 0
-      let path: String? = proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : nil
-      let short = withUnsafeBytes(of: process.kp_proc.p_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-      let name = path.map { ($0 as NSString).lastPathComponent } ?? short
       let started = process.kp_proc.p_un.__p_starttime
+      let startTime = UInt64(max(0, started.tv_sec)) * 1_000_000 + UInt64(max(0, started.tv_usec))
+      let short = withUnsafeBytes(of: process.kp_proc.p_comm) {
+        SIMD2($0.loadUnaligned(as: UInt64.self), $0.loadUnaligned(fromByteOffset: 8, as: UInt64.self))
+      }
+      let one: SystemKnownProcess
+      if let old = before[pid], old.startTimeUsec == startTime, old.short == short {
+        one = old
+      } else {
+        let path: String? = proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : nil
+        let comm: String = withUnsafeBytes(of: process.kp_proc.p_comm) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        let name: String = path.map { ($0 as NSString).lastPathComponent } ?? comm
+        one = SystemKnownProcess(startTimeUsec: startTime, short: short, path: path, name: name)
+      }
+      known[pid] = one
       return SystemProcessSample(
-        pid: pid, ppid: process.kp_eproc.e_ppid,
-        startTimeUsec: UInt64(max(0, started.tv_sec)) * 1_000_000 + UInt64(max(0, started.tv_usec)),
-        uid: uid, executablePath: path, name: name, physFootprint: read ? usage.ri_phys_footprint : nil
+        pid: pid, ppid: process.kp_eproc.e_ppid, startTimeUsec: startTime,
+        uid: uid, executablePath: one.path, name: one.name, physFootprint: read ? usage.ri_phys_footprint : nil
       )
     }
   }
