@@ -5823,6 +5823,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       if browsingShelves { madeCollections?.readReturned() }
       followFocus()
     case .feedAppMetadata:
+      madePinsQueue?.showAppNames()
       guard !skipsList else { return }
       rebuildFeedRows(forceReload: true)
       syncHeaderStats()
