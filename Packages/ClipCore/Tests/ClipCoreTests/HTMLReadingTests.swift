@@ -42,6 +42,9 @@ struct HTMLReadingTests {
     #expect(read("&amp;&lt;&gt;&quot;&apos;&nbsp;|&bogus; AT&T; a&b") == "&<>\"' |&bogus; AT&T; a&b")
   }
 
+  @Test("A name with a NUL in it stays as it is")
+  func nameWithNUL() { #expect(read("&mdash\0xy;") == "&mdash\0xy;") }
+
   /// The rules read plain text only, never HTML, so what a comment hides can't slip past them.
   @Test("An ignore rule sees the same beside a comment that never ends")
   func rulesBesideComment() throws {

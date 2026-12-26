@@ -411,7 +411,8 @@ public enum TextExtraction {
     case "nbsp": return " "
     default:
       guard name.hasPrefix("#") else {
-        // The 253 names of HTML 4, from macOS's own table.
+        // The 253 names of HTML 4, from macOS's own table. To C a name ends at a NUL.
+        guard !name.utf8.contains(0) else { return nil }
         return htmlEntityLookup(name).flatMap { Unicode.Scalar($0.pointee.value) }.map { String(Character($0)) }
       }
       let digits = name.dropFirst()
