@@ -39,7 +39,7 @@ enum PinnedBudgetAppProbe {
     window.setFrameOrigin(NSPoint(x: -5_000, y: -5_000))
     window.setContentSize(NSSize(width: 640, height: 560))
     func line() -> NSTextField? {
-      all(controller.view).compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Pinned clips fill the disk budget.") }
+      all(controller.view).compactMap { $0 as? NSTextField }.first { $0.stringValue.hasPrefix("Pinned clips fill the allowed space on disk.") }
     }
     /// The line, once Settings had time to ask.
     func notice() async -> NSTextField? {

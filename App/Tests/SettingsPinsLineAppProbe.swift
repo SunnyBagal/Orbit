@@ -18,7 +18,7 @@ enum SettingsPinsLineAppProbe {
   static func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
   static var shown: [NSView] { all(library.activeWindow!.contentView!).filter { !$0.isHiddenOrHasHiddenAncestor } }
   static var hasLine: Bool {
-    shown.contains { ($0 as? NSTextField)?.stringValue.hasPrefix("Pinned clips fill the disk budget.") == true }
+    shown.contains { ($0 as? NSTextField)?.stringValue.hasPrefix("Pinned clips fill the allowed space on disk.") == true }
   }
   /// The page's first card, also while another section hides the page. Building the page makes new ones.
   static var card: NSView? { all(library.activeWindow!.contentView!).first { String(describing: type(of: $0)) == "LayerCardView" } }
