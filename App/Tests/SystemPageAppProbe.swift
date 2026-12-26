@@ -3,9 +3,9 @@ import ClipCore
 import ClipCoreTestSupport
 import os
 
-/// Verifies the notch System page end to end: off by default, saved-section fallback, live toggle
-/// while open, narrow-screen rail, synthetic reads, lock/sleep pause, 10 s silence after close,
-/// VoiceOver/Dynamic Type/no-buttons, and offscreen PNGs in light and dark themes + Settings.
+/// The notch's System page with made-up counters: off by default, a saved section that is switched off,
+/// the bar of pages on narrow screens, what VoiceOver says, what is hidden when macOS doesn't tell,
+/// pauses for lock and sleep, no reading in the 10 s after closing, and the switch in Settings.
 @main @MainActor
 enum SystemPageAppProbe {
   struct Failure: Error { let reason: String }
@@ -15,83 +15,25 @@ enum SystemPageAppProbe {
     if !ok { throw Failure(reason: name + (detail.isEmpty ? "" : " (" + detail + ")")) }
   }
 
-  static func descendants(_ view: NSView) -> [NSView] {
-    [view] + view.subviews.flatMap(descendants)
+  static func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+
+  static func buttons(_ notch: WorkspaceNotch) -> [StudyButton] {
+    (notch.rail?.contentView?.subviews ?? []).compactMap { $0 as? StudyButton }.sorted { $0.frame.minX < $1.frame.minX }
   }
 
-  static func renderPNG(_ view: NSView, background: NSColor? = nil, scale: CGFloat = 2, to url: URL) throws {
-    view.layoutSubtreeIfNeeded()
-    let size = view.bounds.size
-    let pw = max(1, Int((size.width * scale).rounded()))
-    let ph = max(1, Int((size.height * scale).rounded()))
-    guard let rep = NSBitmapImageRep(
-      bitmapDataPlanes: nil, pixelsWide: pw, pixelsHigh: ph,
-      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-      colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-    ) else { throw Failure(reason: "bitmap alloc") }
-    rep.size = size
-    NSGraphicsContext.saveGraphicsState()
-    defer { NSGraphicsContext.restoreGraphicsState() }
-    guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else { throw Failure(reason: "graphics ctx") }
-    NSGraphicsContext.current = ctx
-    if let background {
-      background.setFill()
-      NSRect(origin: .zero, size: size).fill()
-    }
-    view.displayIgnoringOpacity(view.bounds, in: ctx)
-    guard let png = rep.representation(using: .png, properties: [:]) else { throw Failure(reason: "png encode") }
-    try png.write(to: url)
+  static func sections(_ page: NSView) -> [NSView] {
+    descendants(page).filter { $0.isAccessibilityElement() && $0.accessibilityRole() == .staticText && !($0 is NSTextField) }
   }
 
-  static func renderNotchComposite(page: NotchSystemPage, rail: NSView, to url: URL) throws {
-    let pad: CGFloat = 24
-    let pageW = page.bounds.width, pageH = page.bounds.height
-    let railW = rail.bounds.width, railH = rail.bounds.height
-    let totalW = max(pageW, railW) + pad * 2
-    let totalH = 18 + pageH + 10 + railH + pad
-    let canvas = NSView(frame: NSRect(x: 0, y: 0, width: totalW, height: totalH))
-    canvas.wantsLayer = true
-
-    // Soft desktop-like dark backdrop so the black notch shape and rail read clearly.
-    let bg = StudyBox(fill: .study(0x1E222E))
-    bg.frame = canvas.bounds
-    canvas.addSubview(bg)
-
-    let notchBox = StudyBox(fill: .black, stroke: NSColor.white.withAlphaComponent(0.10), radius: 28)
-    notchBox.clips = true
-    notchBox.frame = NSRect(x: ((totalW - pageW) / 2).rounded(), y: 12, width: pageW, height: pageH)
-    page.frame = notchBox.bounds
-    notchBox.addSubview(page)
-    bg.addSubview(notchBox)
-
-    let railHost = StudyBox(fill: .black, stroke: NSColor.white.withAlphaComponent(0.14), radius: 20.5)
-    railHost.clips = true
-    railHost.frame = NSRect(x: ((totalW - railW) / 2).rounded(), y: notchBox.frame.maxY + 10, width: railW, height: railH)
-    rail.frame = railHost.bounds
-    railHost.addSubview(rail)
-    bg.addSubview(railHost)
-
-    try renderPNG(canvas, to: url)
+  static func wait(_ what: String, _ done: () -> Bool) async throws {
+    for _ in 0..<100 { if done() { return }; try await Task.sleep(for: .milliseconds(50)) }
+    throw Failure(reason: "timed out: " + what)
   }
 
-  static func main() {
+  static func main() async throws {
+    try requireOrbitGuard()
     alarm(90)
     defer { alarm(0) }
-    var finished = false
-    Task { @MainActor in
-      do {
-        try await verify()
-      } catch {
-        FileHandle.standardError.write(Data("FAIL \(error)\n".utf8))
-        exit(1)
-      }
-      finished = true
-    }
-    while !finished { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
-  }
-
-  static func verify() async throws {
-    try requireOrbitGuard()
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
@@ -99,301 +41,143 @@ enum SystemPageAppProbe {
     let suite = "OrbitSystemPage." + UUID().uuidString
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
-
     let store = try ClipStore(directory: makeTemporaryStoreDirectory("system-page-probe"))
     let hub = OrbitWorkspace.shared
     hub.connect(defaults: defaults)
+    let geometry = NotchGeometry(screenFrame: NSRect(x: -5000, y: 0, width: 1440, height: 900), menuBarHeight: 32, notchWidth: 200)
 
-    let geometry = NotchGeometry(
-      screenFrame: NSRect(x: -5000, y: 0, width: 1440, height: 900),
-      menuBarHeight: 32, notchWidth: 200
-    )
-
-    // 1. Off by default: no rail button, Destination.all stays 7, opening .system falls back to .home
-    try check(!hub.showsSystemPage, "off by default")
-    try check(WorkspaceNotch.Destination.all.count == 7, "Destination.all stays 7")
-    try check(WorkspaceNotch.Destination(saved: "system") == .system, "Destination(saved: system) decodes")
-
-    let notch = WorkspaceNotch()
-    defer { notch.hide() }
-    _ = notch.showDestination(.home, in: geometry, store: store)
-    let offButtons = (notch.rail?.contentView?.subviews ?? []).compactMap { $0 as? StudyButton }
-    try check(!offButtons.contains { $0.accessibilityLabel() == "System" }, "no System rail button while off")
-
-    _ = notch.showDestination(.system, in: geometry, store: store)
-    try check(notch.destination == .home && !(notch.page is NotchSystemPage), "showDestination(.system) falls back to .home while off")
-    notch.hide()
-
-    // 2. Saved last section "system" while switch is off: OrbitApp hover fallback stays off .system
-    hub.openedSection(.system)
-    try check(defaults.string(forKey: "OrbitNotchSection") == "system", "saved lastSection writes system")
-    let relaunched = OrbitWorkspace()
-    relaunched.connect(defaults: defaults)
-    try check(relaunched.lastSection == .system && !relaunched.showsSystemPage, "relaunch decodes saved system with switch off")
-    let fallback = (relaunched.lastSection == .system && !relaunched.showsSystemPage) ? WorkspaceNotch.Destination.home : relaunched.lastSection
-    try check(fallback == .home, "saved system with switch off falls back to .home")
-
-    // 3. Switch on: rail button appears, has no Open in Library menu, and narrow screen fits cleanly
-    hub.showsSystemPage = true
-    _ = notch.showDestination(.system, in: geometry, store: store)
-    try check(notch.destination == .system && notch.page is NotchSystemPage, "opens System page when switch is on")
-    let onButtons = (notch.rail?.contentView?.subviews ?? []).compactMap { $0 as? StudyButton }.sorted { $0.frame.minX < $1.frame.minX }
-    let sysBtn = onButtons.first { $0.accessibilityLabel() == "System" }
-    try check(sysBtn != nil, "System button appears in rail")
-    try check(sysBtn?.menu == nil, "System rail button has no Open in Library menu")
-
-    // Narrow screen check with all 8 pages on
-    for screenW: CGFloat in [480, 640, 1020] {
-      let narrow = NotchGeometry(
-        screenFrame: NSRect(x: -5000, y: 0, width: screenW, height: 800),
-        menuBarHeight: 32, notchWidth: 180
-      )
-      for dest in [WorkspaceNotch.Destination.home, .clipboard, .system] {
-        _ = notch.showDestination(dest, in: narrow, store: store)
-        let railW = notch.railFrame?.width ?? 0
-        let btns = (notch.rail?.contentView?.subviews ?? []).compactMap { $0 as? StudyButton }.sorted { $0.frame.minX < $1.frame.minX }
-        let noOverlap = zip(btns, btns.dropFirst()).allSatisfy { $1.frame.minX >= $0.frame.maxX }
-        try check(railW <= screenW && noOverlap && btns.allSatisfy { $0.frame.width >= 27 },
-                  "narrow rail fits width=\(Int(screenW)) on \(dest.name)", "railW=\(Int(railW)) count=\(btns.count)")
-      }
-    }
-    notch.hide()
-
-    // 4. Synthetic sampler: open, read, dash on first CPU reading, second reading %, lock/sleep pause,
-    //    switch off while open, and 10 s silence after close.
-    let counter = OSAllocatedUnfairLock(initialState: (reads: 0, cpuReads: 0, diskReads: 0, showGPU: true))
-    let syntheticReader = SystemReader(
+    struct Made { var reads = 0, cpu = 0, gpu = true, pressure = SystemMemoryPressure.normal }
+    let made = OSAllocatedUnfairLock(initialState: Made())
+    let gb: UInt64 = 1 << 30
+    let reader = SystemReader(
+      readHostInfo: { SystemHostInfo(macOSVersion: "macOS 27.3", uptimeSeconds: 237_600, cpuModel: "Apple M1 Pro") },
       readMemoryCounters: {
-        counter.withLock { $0.reads += 1 }
-        return SystemMemoryCounters(
-          totalBytes: 16 * 1024 * 1024 * 1024,
-          pageSize: 16_384,
-          internalPages: 340_000,
-          purgeablePages: 20_000,
-          wiredPages: 210_000,
-          compressedPages: 250_000
-        )
+        made.withLock { $0.reads += 1 }
+        return SystemMemoryCounters(totalBytes: 16 * gb, pageSize: 16_384, internalPages: 340_000, purgeablePages: 20_000,
+                                    wiredPages: 210_000, compressedPages: 250_000, swapUsedBytes: 2 * gb, swapTotalBytes: 3 * gb)
       },
-      readInitialPressure: { .warning },
+      readInitialPressure: { made.withLock { $0.pressure } },
       readCPUCounters: {
-        let n = counter.withLock { s -> UInt64 in s.cpuReads += 1; return UInt64(s.cpuReads) }
+        let n = made.withLock { s -> UInt64 in s.cpu += 1; return UInt64(s.cpu) }
         return SystemCPUCounters(user: n * 20, system: n * 8, idle: n * 72, nice: 0)
       },
-      readGraphicsPercent: {
-        counter.withLock { $0.showGPU } ? 16.0 : nil
-      },
-      readDisk: {
-        counter.withLock { $0.diskReads += 1 }
-        return SystemDiskReading(availableBytes: 128_000_000_000, totalBytes: 500_000_000_000)
-      }
+      readGraphics: { made.withLock { $0.gpu } ? SystemGraphicsReading(name: "Apple M1 Pro", percent: 16) : nil },
+      readTopApps: { [SystemTopApp(id: "a", name: "Safari", appPath: nil, memoryBytes: 3 * gb),
+                      SystemTopApp(id: "b", name: "Notes", appPath: nil, memoryBytes: 512 << 20)] },
+      readDisks: { [SystemDiskReading(name: "Macintosh HD", isRoot: true, availableBytes: 30_000_000_000, totalBytes: 500_000_000_000)] }
     )
+    NotchSystemPage.makeSampler = { SystemSampler(reader: reader, fastIntervalSeconds: 0.2, diskEvery: 3, useMemoryPressureSource: false) }
 
-    let host = OrbitPanel.shellWindow(frame: NSRect(x: -5000, y: 200, width: 460, height: 260))
-    let container = NSView(frame: NSRect(x: 0, y: 0, width: 460, height: 260))
-    container.wantsLayer = true
-    host.contentView = container
-    let page = NotchSystemPage()
-    page.samplerFactory = {
-      SystemSampler(reader: syntheticReader, fastIntervalSeconds: 0.20, diskEvery: 3, useMemoryPressureSource: false)
+    // Off by default.
+    let notch = WorkspaceNotch()
+    defer { notch.hide() }
+    try check(!hub.showsSystemPage && WorkspaceNotch.Destination.all.count == 7, "off by default, and not among the pages that are always there")
+    _ = notch.showDestination(.system, in: geometry, store: store)
+    try check(notch.destination == .home && !(notch.page is NotchSystemPage), "while off, System opens the Workspace page")
+    try check(!buttons(notch).contains { $0.accessibilityLabel() == "System" }, "while off, no System button")
+    notch.hide()
+    hub.openedSection(.system)
+    let again = OrbitWorkspace()
+    again.connect(defaults: defaults)
+    try check(defaults.string(forKey: "OrbitNotchSection") == "system" && again.lastSection == .system, "the saved section reads back")
+    try check(made.withLock { $0.reads } == 0, "nothing was read while off")
+
+    // On, also on narrow screens.
+    hub.showsSystemPage = true
+    for width: CGFloat in [480, 640, 1020] {
+      let narrow = NotchGeometry(screenFrame: NSRect(x: -5000, y: 0, width: width, height: 800), menuBarHeight: 32, notchWidth: 180)
+      for page in [WorkspaceNotch.Destination.home, .clipboard, .system] {
+        _ = notch.showDestination(page, in: narrow, store: store)
+        let row = buttons(notch)
+        try check((notch.railFrame?.width ?? .infinity) <= width && row.allSatisfy { $0.frame.width >= 27 }
+                    && zip(row, row.dropFirst()).allSatisfy { $1.frame.minX >= $0.frame.maxX }, "the bar fits \(Int(width)) pt on \(page.name)")
+      }
     }
-    page.frame = NSRect(x: 0, y: 0, width: 460, height: page.height(for: 460))
-    container.addSubview(page)
-    host.orderFrontRegardless()
+    notch.hide()
 
-    // First reading arrives quickly: CPU is pending ("–" / Measuring), 4 rows visible, zero buttons
-    try await Task.sleep(for: .milliseconds(80))
-    try check(page.isSampling, "sampler running while open")
-    try check(page.snapshot?.cpu == .pending, "first CPU reading is pending (dash)")
-    let rowLabels1 = page.subviews.compactMap { $0.isAccessibilityElement() ? $0.accessibilityLabel() : nil }
-    let rowValues1 = page.subviews.compactMap { $0.isAccessibilityElement() ? ($0.accessibilityValue() as? String) : nil }
-    try check(rowLabels1 == ["Memory", "Processor", "Graphics", "Disk"], "VoiceOver row labels match", "\(rowLabels1)")
-    try check(rowValues1.contains("Measuring"), "VoiceOver speaks Measuring on first CPU rate", "\(rowValues1)")
-    try check(rowValues1.contains { $0.contains("memory is getting short") }, "VoiceOver speaks memory is getting short", "\(rowValues1)")
-    try check(rowValues1.contains { $0.contains("372 GB used, 128 GB available of 500 GB") }, "VoiceOver speaks disk used and available", "\(rowValues1)")
-    try check(NotchSystemPage.formatBytes(UInt64(11.37 * 1024 * 1024 * 1024), binary: true) == "11.4 GB", "one-decimal byte formatting")
-    try check(descendants(page).filter { $0 is NSButton }.isEmpty, "no buttons on System page")
+    // Open: the first reading has a dash for the CPU, the second a figure.
+    made.withLock { $0.cpu = 0 }
+    _ = notch.showDestination(.system, in: geometry, store: store)
+    guard let page = notch.page as? NotchSystemPage else { throw Failure(reason: "no System page") }
+    try check(buttons(notch).first { $0.accessibilityLabel() == "System" }?.menu == nil, "the System button has no Library menu")
+    try await wait("first reading") { page.snapshot != nil }
+    try check(page.snapshot?.cpu == .pending, "the first CPU reading is a dash")
+    try check(sections(page).map { $0.accessibilityLabel() } == ["This Mac", "CPU", "GPU", "RAM", "Disk"], "five sections in order")
+    let views = sections(page)
+    func said(_ label: String) -> String { sections(page).first { $0.accessibilityLabel() == label }?.accessibilityValue() as? String ?? "" }
+    try check(said("CPU") == "Apple M1 Pro, measuring", "VoiceOver: CPU measuring", said("CPU"))
+    try await wait("second reading") { page.snapshot?.cpu != .pending }
+    try check(said("CPU") == "Apple M1 Pro, 28 percent", "VoiceOver: CPU", said("CPU"))
+    try check(said("This Mac") == "macOS 27.3, up 2d 18h", "VoiceOver: This Mac", said("This Mac"))
+    try check(said("RAM") == "16.0 GB, 74 percent used, used 11.9 GB, available 4.1 GB, swap 2.0 of 3.0 GB, most used by your apps Safari 3.0 GB, Notes 512 MB",
+              "VoiceOver: RAM in one sentence", said("RAM"))
+    try check(said("Disk") == "Macintosh HD 30.0 GB free of 500 GB, 94 percent used", "VoiceOver: Disk", said("Disk"))
+    try check(zip(views, sections(page)).allSatisfy { $0 === $1 }, "sections keep their views between readings")
+    try check(notch.surface?.contentView?.bounds.height == page.height(for: 460), "the notch fits the page")
+    try check(descendants(page).allSatisfy { !($0 is NSButton) }, "no buttons")
 
-    // Second reading arrives (~200 ms): CPU resolves to 28%
-    try await Task.sleep(for: .milliseconds(280))
-    if case .value(let pct) = page.snapshot?.cpu {
-      try check(abs(pct - 28.0) < 0.5, "second CPU reading resolves to 28%", "\(pct)")
-    } else {
-      throw Failure(reason: "CPU did not resolve after second reading")
-    }
-
-    // Dynamic Type scaling grows height smoothly
-    let normalH = page.height(for: 460)
+    // Larger text is taller; without a GPU figure the section goes.
+    let normal = page.height(for: 460)
     page.textScaleOverride = 1.35
-    let largeH = page.height(for: 460)
-    try check(largeH > normalH + 30, "Dynamic Type grows page height", "\(normalH) -> \(largeH)")
+    try check(page.height(for: 460) > normal * 1.25, "larger text makes the page taller")
     page.textScaleOverride = nil
+    made.withLock { $0.gpu = false }
+    try await wait("GPU gone") { page.snapshot?.graphics == nil }
+    try check(sections(page).map { $0.accessibilityLabel() } == ["This Mac", "CPU", "RAM", "Disk"], "no GPU figure, no GPU section")
+    try check(page.height(for: 460) < normal && notch.surface?.contentView?.bounds.height == page.height(for: 460), "the notch follows")
+    made.withLock { $0.gpu = true }
 
-    // Missing GPU key hides Graphics row and shrinks height
-    let fourRowH = page.height(for: 460)
-    counter.withLock { $0.showGPU = false }
-    try await Task.sleep(for: .milliseconds(280))
-    let threeLabels = page.subviews.compactMap { $0.isAccessibilityElement() ? $0.accessibilityLabel() : nil }
-    try check(threeLabels == ["Memory", "Processor", "Disk"], "missing GPU key hides Graphics row", "\(threeLabels)")
-    try check(page.height(for: 460) < fourRowH, "hiding Graphics shrinks height")
-    counter.withLock { $0.showGPU = true }
-
-    // Screen lock and display sleep pause immediately; both must clear to resume
+    // Every reason to pause must end before it reads again.
     page.setPaused(true, reason: .screenLocked)
-    try check(!page.isSampling && page.snapshot == nil, "screen lock stops sampler and clears snapshot")
+    try check(!page.isSampling && page.snapshot == nil, "screen lock stops it at once")
     page.setPaused(true, reason: .displayAsleep)
     page.setPaused(false, reason: .screenLocked)
-    try check(!page.isSampling, "stays paused while display is still asleep")
+    try check(!page.isSampling, "still paused while the display sleeps")
+    made.withLock { $0.pressure = .warning }
     page.setPaused(false, reason: .displayAsleep)
-    try await Task.sleep(for: .milliseconds(80))
-    try check(page.isSampling, "resumes once all pause reasons clear")
+    try await wait("reading again") { page.snapshot != nil }
+    try check(said("RAM").contains("memory is getting short"), "VoiceOver says when memory is short", said("RAM"))
 
-    // Close page: zero readings for 10 full seconds after closing!
-    page.removeFromSuperview()
-    host.orderOut(nil)
-    try check(!page.isSampling && page.snapshot == nil, "closing page stops sampler and clears snapshot")
+    // Closed: nothing is read, and nothing is kept.
+    notch.hide()
+    try check(!page.isSampling && page.snapshot == nil && sections(page).isEmpty, "closing stops it and forgets the figures")
     try await Task.sleep(for: .milliseconds(100))
-    let readsAfterClose = counter.withLock { $0.reads }
+    let before = made.withLock { $0.reads }
     try await Task.sleep(for: .seconds(10))
-    let readsAfter10s = counter.withLock { $0.reads }
-    try check(readsAfter10s == readsAfterClose, "zero readings in 10 s after closing",
-              "before=\(readsAfterClose) after=\(readsAfter10s)")
+    try check(made.withLock { $0.reads } == before, "no reading in the 10 s after closing")
 
-    // 5. Page open in WorkspaceNotch while switch goes OFF: leaves .system immediately
+    // Switched off while open.
     _ = notch.showDestination(.system, in: geometry, store: store)
-    try check(notch.destination == .system, "System page open before toggle off")
-    let openSystemPage = notch.page as? NotchSystemPage
-    try check(openSystemPage?.isSampling == true, "open System page is sampling")
+    let open = notch.page as? NotchSystemPage
+    try check(open?.isSampling == true, "it reads again when opened again")
     hub.showsSystemPage = false
-    try check(notch.destination == .home && !(notch.page is NotchSystemPage), "turning switch off closes open System page")
-    try check(openSystemPage?.isSampling == false && openSystemPage?.snapshot == nil, "disabled System page stopped and cleared")
-    let afterOffButtons = (notch.rail?.contentView?.subviews ?? []).compactMap { $0 as? StudyButton }
-    try check(!afterOffButtons.contains { $0.accessibilityLabel() == "System" }, "System rail button removed when toggled off")
+    try check(notch.destination == .home && open?.isSampling == false, "the switch closes the open page and stops it")
+    try check(!buttons(notch).contains { $0.accessibilityLabel() == "System" }, "its button is gone")
     notch.hide()
 
-    // 6. Settings UI check + offscreen pictures (dark notch, light theme, no-graphics, Settings card)
+    // Colours: every accent reads on black, also the light themes' dark ones.
+    for design in LibraryDesign.allCases {
+      for light in [true, false] {
+        let ink = SystemInk(accent: LibraryTheme.make(design, light: light).colors.accent, strong: false)
+        try check([ink.cool, ink.warm, ink.alert, ink.quiet].allSatisfy { SystemInk.contrastOnBlack($0) >= 4.5 },
+                  "\(design.displayName) \(light ? "light" : "dark"): at least 4.5:1 on black")
+      }
+    }
+
+    // The switch in Settings.
     hub.showsSystemPage = true
-    let outDir = FileManager.default.temporaryDirectory
-    let sampleFull = SystemSnapshot(
-      memory: SystemSampler.computeMemory(
-        SystemMemoryCounters(totalBytes: 16 * 1024 * 1024 * 1024, pageSize: 16_384,
-                             internalPages: 310_000, purgeablePages: 15_000, wiredPages: 205_000, compressedPages: 245_000),
-        pressure: .warning
-      ),
-      cpu: .value(28),
-      graphicsPercent: 16,
-      disk: SystemDiskReading(availableBytes: 128_000_000_000, totalBytes: 500_000_000_000)
-    )
-    let sampleCalm = SystemSnapshot(
-      memory: SystemSampler.computeMemory(
-        SystemMemoryCounters(totalBytes: 16 * 1024 * 1024 * 1024, pageSize: 16_384,
-                             internalPages: 220_000, purgeablePages: 20_000, wiredPages: 170_000, compressedPages: 140_000),
-        pressure: .normal
-      ),
-      cpu: .value(18),
-      graphicsPercent: 12,
-      disk: SystemDiskReading(availableBytes: 246_000_000_000, totalBytes: 500_000_000_000)
-    )
-    let sampleNoGPU = SystemSnapshot(
-      memory: SystemSampler.computeMemory(
-        SystemMemoryCounters(totalBytes: 16 * 1024 * 1024 * 1024, pageSize: 16_384,
-                             internalPages: 220_000, purgeablePages: 20_000, wiredPages: 170_000, compressedPages: 140_000),
-        pressure: .unknown
-      ),
-      cpu: .pending,
-      graphicsPercent: nil,
-      disk: sampleCalm.disk
-    )
-
-    // Render dark notch with rail
-    _ = notch.showDestination(.system, in: geometry, store: store)
-    let railCopy = NSView(frame: notch.rail!.contentView!.bounds)
-    railCopy.wantsLayer = true
-    for sub in notch.rail!.contentView!.subviews where sub is StudyButton {
-      sub.removeFromSuperview()
-      railCopy.addSubview(sub)
+    let settings = OrbitSettingsViewController(settings: AppSettings(defaults: defaults), onRevealFolder: { _ in })
+    settings.select(.general)
+    settings.view.frame = NSRect(x: 0, y: 0, width: 760, height: 640)
+    settings.view.layoutSubtreeIfNeeded()
+    func toggle() -> NSSwitch? {
+      descendants(settings.view).compactMap { $0 as? NSSwitch }.first { $0.accessibilityLabel() == "System page in the notch" }
     }
-    let darkPage = NotchSystemPage()
-    darkPage.showPreview(sampleFull)
-    darkPage.frame = NSRect(x: 0, y: 0, width: 460, height: darkPage.height(for: 460))
-    try renderNotchComposite(page: darkPage, rail: railCopy, to: outDir.appendingPathComponent("system-dark-notch.png"))
-    notch.hide()
-
-    // Render light theme
-    let lightPage = NotchSystemPage()
-    lightPage.themePalette = StudyPalette.make(LibraryTheme.make(.classic, light: true))
-    lightPage.showPreview(sampleCalm)
-    let lightW: CGFloat = 460, lightH = lightPage.height(for: lightW)
-    let lightCard = StudyBox(fill: lightPage.themePalette!.page, stroke: lightPage.themePalette!.sep, radius: 22)
-    lightCard.clips = true
-    lightCard.frame = NSRect(x: 20, y: 20, width: lightW, height: lightH)
-    lightPage.frame = lightCard.bounds
-    lightCard.addSubview(lightPage)
-    let lightCanvas = StudyBox(fill: .study(0xE9EEF6))
-    lightCanvas.frame = NSRect(x: 0, y: 0, width: lightW + 40, height: lightH + 40)
-    lightCanvas.addSubview(lightCard)
-    try renderPNG(lightCanvas, to: outDir.appendingPathComponent("system-light.png"))
-
-    // Render dark page with Graphics hidden & first CPU reading ("–")
-    let noGpuPage = NotchSystemPage()
-    noGpuPage.showPreview(sampleNoGPU)
-    let noGpuH = noGpuPage.height(for: 460)
-    let noGpuBox = StudyBox(fill: .black, stroke: NSColor.white.withAlphaComponent(0.10), radius: 28)
-    noGpuBox.clips = true
-    noGpuBox.frame = NSRect(x: 20, y: 12, width: 460, height: noGpuH)
-    noGpuPage.frame = noGpuBox.bounds
-    noGpuBox.addSubview(noGpuPage)
-    let noGpuCanvas = StudyBox(fill: .study(0x1E222E))
-    noGpuCanvas.frame = NSRect(x: 0, y: 0, width: 500, height: noGpuH + 32)
-    noGpuCanvas.addSubview(noGpuBox)
-    try renderPNG(noGpuCanvas, to: outDir.appendingPathComponent("system-no-graphics.png"))
-
-    // Verify Settings toggle exists, toggles showsSystemPage, and render Settings card (light and dark)
-    let settings = AppSettings(defaults: defaults)
-    for (name, isLight) in [("system-settings-light.png", true), ("system-settings-dark.png", false)] {
-      defaults.set(LibraryDesign.classic.rawValue, forKey: LibraryDesign.defaultsKey)
-      defaults.set(false, forKey: LibraryDesign.matchSystemKey)
-      defaults.set(isLight, forKey: LibraryDesign.prefersLightKey)
-      LibraryTheme.reloadFromDefaults(defaults)
-      let theme = LibraryTheme.current
-      let vc = OrbitSettingsViewController(settings: settings, onRevealFolder: { _ in })
-      vc.select(.general)
-      let win = OrbitPanel.shellWindow(frame: NSRect(x: -5000, y: 200, width: 760, height: 640))
-      win.appearance = NSAppearance(named: theme.isLight ? .aqua : .darkAqua)
-      win.contentView = vc.view
-      vc.view.frame = NSRect(x: 0, y: 0, width: 760, height: 640)
-      vc.view.layoutSubtreeIfNeeded()
-      let texts = descendants(vc.view).compactMap { ($0 as? NSTextField)?.stringValue }
-      try check(texts.contains("System page in the notch"), "Settings shows toggle label")
-      try check(texts.contains { $0.contains("Shows memory, processor, graphics and disk. Measures only while the page is open.") },
-                "Settings shows plain description")
-      if name == "system-settings-light.png",
-         let toggle = descendants(vc.view).compactMap({ $0 as? NSSwitch }).first(where: { $0.accessibilityLabel() == "System page in the notch" }) {
-        try check(toggle.state == .on, "Settings toggle reflects on state")
-        toggle.performClick(nil)
-        try check(!hub.showsSystemPage, "clicking Settings toggle turns showsSystemPage off")
-        toggle.performClick(nil)
-        try check(hub.showsSystemPage, "clicking Settings toggle turns showsSystemPage back on")
-      }
-      // Locate the Notch Hover card and render it cleanly
-      if let hoverTitle = descendants(vc.view).compactMap({ $0 as? NSTextField }).first(where: { $0.stringValue == "Notch Hover" }),
-         let card = hoverTitle.superview {
-        let wrap = StudyBox(fill: theme.colors.surface)
-        wrap.appearance = win.appearance
-        let size = NSSize(width: card.bounds.width + 40, height: card.bounds.height + 40)
-        wrap.frame = NSRect(origin: .zero, size: size)
-        card.removeFromSuperview()
-        card.frame.origin = NSPoint(x: 20, y: 20)
-        wrap.addSubview(card)
-        let cardWin = OrbitPanel.shellWindow(frame: NSRect(origin: NSPoint(x: -5000, y: 200), size: size))
-        cardWin.appearance = win.appearance
-        cardWin.contentView = wrap
-        try renderPNG(wrap, background: theme.colors.surface, to: outDir.appendingPathComponent(name))
-        cardWin.orderOut(nil)
-      }
-      win.orderOut(nil)
-    }
-
-    print("PICTURES " + outDir.path)
+    try check(toggle()?.state == .on, "Settings shows the switch on")
+    toggle()?.performClick(nil)
+    try check(!hub.showsSystemPage, "the switch turns the page off")
+    toggle()?.performClick(nil)
+    try check(hub.showsSystemPage, "and on again")
     print("PASS SystemPageAppProbe")
   }
 }
