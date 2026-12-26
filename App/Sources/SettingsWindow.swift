@@ -900,7 +900,8 @@ final class OrbitSettingsViewController: NSViewController {
   private func current() -> Shown {
     let hub = OrbitWorkspace.shared
     return Shown(tab: selectedTab, values: settings.values, rules: settings.regexStatuses,
-                 notices: [settings.loginNotice, settings.shortcutNotice, settings.storageNotice, t3Code.note.map { "\($0)" }],
+                 notices: [settings.loginNotice, settings.shortcutNotice, settings.collectShortcutNotice, settings.storageNotice,
+                           t3Code.note.map { "\($0)" }],
                  switches: [settings.hoverOnNotchedDisplay, settings.hoverOnUnnotchedDisplay, t3Code.isOn, hub.showsRunningAgents,
                             hub.showsAgentProjects, hub.agentPrivacy, pinsFillBudget])
   }
