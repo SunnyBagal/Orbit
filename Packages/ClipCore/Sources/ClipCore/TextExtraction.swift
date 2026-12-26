@@ -207,6 +207,8 @@ public enum TextExtraction {
           case "f": if inFontTable { listedFont = parameter } else { page = parameter.flatMap { fontPages[$0] } }
           case "fcharset": if inFontTable, let listedFont { fontPages[listedFont] = parameter.flatMap { Self.charsetPages[$0] } }
           case "plain": page = nil
+          // That many bytes follow which aren't RTF: a brace in them is no brace.
+          case "bin": i += min(max(0, parameter ?? 0), bytes.count - i)
           default:
             // The shortest of them has 3 letters. Many words are shorter (\f, \fs, \cf, \b) and needn't be looked up.
             guard word.utf8.count > 2, let meaning = Self.wordMeanings[word] else { break }
