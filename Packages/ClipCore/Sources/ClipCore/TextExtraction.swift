@@ -302,77 +302,8 @@ public enum TextExtraction {
     var inHead = false
     var hasClosingAngle = true
     var quotesEnd = true
-    var tables: [OpenTable] = []  // those around this place, the innermost last
-    var held: [UInt8] = []  // spaces and line ends in a table, until it's clear whether they are text
-    var rowEnd = false  // the line break after a row of a table in a cell: written once more follows
-
-    func addInTable(_ byte: UInt8) {
-      if Self.isSpace(byte) { held.append(byte); return }
-      let table = tables.count - 1
-      if rowEnd { out.append(UInt8(ascii: "\n")); rowEnd = false }
-      if tables[table].hasText || (tables[table].inCell && !held.contains(where: Self.isLineEnd)) { out += held }
-      held.removeAll(keepingCapacity: true)
-      tables[table].hasText = true
-      out.append(byte)
-    }
-
-    /// Ends the text of a cell, or of a place between cells. Spaces at its edge are the page's own
-    /// layout when a line end is among them. Without one they stay, such as the indent of a line of code.
-    func endCell() {
-      let table = tables.count - 1
-      if tables[table].inCell {
-        if !held.isEmpty, !held.contains(where: Self.isLineEnd) { out += held }
-        rowEnd = false
-      } else if tables[table].hasText {
-        rowEnd = true  // a caption, say, has its own line
-      }
-      held.removeAll(keepingCapacity: true)
-      (tables[table].inCell, tables[table].hasText) = (false, false)
-    }
-
-    func endRow() {
-      let table = tables.count - 1
-      endCell()
-      if table == 0 { out.append(UInt8(ascii: "\n")) }
-      rowEnd = table > 0 && (rowEnd || tables[table].hasCell)
-      tables[table].hasCell = false
-    }
-
-    func readTableTag(_ name: String, closing: Bool) {
-      switch (name, closing) {
-      case ("table", false):
-        if let outer = tables.last {
-          if outer.hasText { rowEnd = true }  // a table starts on a line of its own
-          held.removeAll(keepingCapacity: true)
-        }
-        tables.append(OpenTable())
-      case ("table", true):
-        guard let table = tables.last else { return }
-        if table.hasCell { endRow() } else { endCell() }
-        tables.removeLast()
-        if !tables.isEmpty {
-          tables[tables.count - 1].hasText = false
-        } else if rowEnd {
-          out.append(UInt8(ascii: "\n"))
-          rowEnd = false
-        }
-      case ("tr", false):
-        if tables.isEmpty { tables.append(OpenTable()) }  // a part of a table
-        if tables[tables.count - 1].hasCell { endRow() } else { endCell() }
-      case ("tr", true):
-        if tables.isEmpty { out.append(UInt8(ascii: "\n")) } else { endRow() }
-      case ("td", false), ("th", false):
-        if tables.isEmpty { tables.append(OpenTable()) }
-        endCell()
-        if rowEnd { out.append(UInt8(ascii: "\n")); rowEnd = false }
-        if tables[tables.count - 1].hasCell { out.append(UInt8(ascii: "\t")) }
-        (tables[tables.count - 1].hasCell, tables[tables.count - 1].inCell) = (true, true)
-      case ("td", true), ("th", true):
-        if !tables.isEmpty { endCell() }
-      default: break
-      }
-    }
-
+    var tables = OpenTables()
+    var inTable = false
     while i < bytes.count, out.count <= stopAfter {
       let c = bytes[i]
       if c == UInt8(ascii: "<"), hasClosingAngle, i + 1 < bytes.count {
@@ -403,10 +334,11 @@ public enum TextExtraction {
               if name == (closing ? "head" : "body") { inHead = false }
             } else if !closing, name == "head", bytes[close - 1] != UInt8(ascii: "/") {
               inHead = true
-            } else if Self.tableTags.contains(name) {
-              readTableTag(name, closing: closing)
+            } else if name.utf8.first == UInt8(ascii: "t"), Self.tableTags.contains(name) {
+              tables.read(name, closing: closing, to: &out)
+              inTable = tables.isOpen
             } else if name == "br" || (closing && Self.blockTags.contains(name)) {
-              if tables.isEmpty { out.append(UInt8(ascii: "\n")) } else { addInTable(UInt8(ascii: "\n")) }
+              if inTable { tables.hold(UInt8(ascii: "\n")) } else { out.append(UInt8(ascii: "\n")) }
             }
             i = close + 1
             continue
@@ -417,21 +349,21 @@ public enum TextExtraction {
       if !inHead, c == UInt8(ascii: "&"),
          let semicolon = bytes[(i + 1)..<min(i + 12, bytes.count)].firstIndex(of: UInt8(ascii: ";")),
          let decoded = Self.entity(String(decoding: bytes[(i + 1)..<semicolon], as: UTF8.self)) {
-        if tables.isEmpty { out.append(contentsOf: decoded.utf8) } else { for byte in decoded.utf8 { addInTable(byte) } }
+        if inTable { tables.add(Array(decoded.utf8)[...], to: &out) } else { out.append(contentsOf: decoded.utf8) }
         i = semicolon + 1
         continue
       }
-      // A letter goes in whole, so that a limit never cuts one. It has 4 bytes at most: a longer run
-      // is wrong bytes, and the limit has to see those too.
-      let end = min(i + 4, bytes.count)
-      repeat {
-        if !inHead {
-          if tables.isEmpty { out.append(bytes[i]) } else { addInTable(bytes[i]) }
-        }
-        i += 1
-      } while i < end && bytes[i] & 0xC0 == 0x80
+      // The text up to the next "<" or "&", or until the limit is passed. A letter goes in whole, so
+      // that a limit never cuts one. It has 4 bytes at most: a longer run is wrong bytes, and the limit
+      // has to see those too.
+      let start = i, end = min(bytes.count, i + 1 + min(bytes.count, stopAfter - out.count))
+      repeat { i += 1 } while i < end && bytes[i] != UInt8(ascii: "<") && bytes[i] != UInt8(ascii: "&")
+      let letterEnd = min(i + 3, bytes.count)
+      while i < letterEnd, bytes[i] & 0xC0 == 0x80 { i += 1 }
+      if inHead { continue }
+      if inTable { tables.add(bytes[start..<i], to: &out) } else { out += bytes[start..<i] }
     }
-    if i >= bytes.count, !tables.isEmpty { endCell() }
+    if i >= bytes.count, inTable { tables.endCell(to: &out) }
     return String(decoding: out, as: UTF8.self)
   }
 
@@ -534,11 +466,96 @@ public enum TextExtraction {
   private static let blockTags: Set<String> = ["p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote"]
   private static let tableTags: Set<String> = ["table", "tr", "td", "th"]
 
-  /// An HTML table while it is read. Text can also stand outside its cells, as a caption does.
-  private struct OpenTable {
-    var hasCell = false  // its current row
-    var inCell = false
-    var hasText = false  // the current cell, or the place between two cells
+  /// The HTML tables around the place that is being read, with what isn't yet known to be text. Its own
+  /// type, so that a text without tables pays nothing for it.
+  private struct OpenTables {
+    /// Text can also stand outside a table's cells, as a caption does.
+    private struct Table {
+      var hasCell = false  // its current row
+      var inCell = false
+      var hasText = false  // the current cell, or the place between two cells
+    }
+    private var outer: [Table] = []
+    private var table = Table()  // the innermost
+    private(set) var isOpen = false
+    private var held: [UInt8] = []  // spaces and line ends, until it's clear whether they are text
+    private var rowEnd = false  // the line break after a row of a table in a cell: written once more follows
+
+    mutating func hold(_ space: UInt8) { held.append(space) }
+
+    mutating func add(_ text: ArraySlice<UInt8>, to out: inout [UInt8]) {
+      guard let first = text.firstIndex(where: { !isSpace($0) }), let last = text.lastIndex(where: { !isSpace($0) }) else {
+        held += text
+        return
+      }
+      held += text[..<first]
+      writeRowEnd(to: &out)
+      if table.hasText || (table.inCell && !held.contains(where: isLineEnd)) { out += held }
+      out += text[first...last]
+      held.removeAll(keepingCapacity: true)
+      held += text[(last + 1)...]
+      table.hasText = true
+    }
+
+    /// Ends the text of a cell, or of a place between cells. Spaces at its edge are the page's own
+    /// layout when a line end is among them. Without one they stay, such as the indent of a line of code.
+    mutating func endCell(to out: inout [UInt8]) {
+      if table.inCell {
+        if !held.contains(where: isLineEnd) { out += held }
+        rowEnd = false
+      } else if table.hasText {
+        rowEnd = true  // a caption, say, has its own line
+      }
+      held.removeAll(keepingCapacity: true)
+      (table.inCell, table.hasText) = (false, false)
+    }
+
+    private mutating func endRow(to out: inout [UInt8]) {
+      endCell(to: &out)
+      if outer.isEmpty { out.append(UInt8(ascii: "\n")) }
+      rowEnd = !outer.isEmpty && (rowEnd || table.hasCell)
+      table.hasCell = false
+    }
+
+    private mutating func writeRowEnd(to out: inout [UInt8]) {
+      if rowEnd { out.append(UInt8(ascii: "\n")) }
+      rowEnd = false
+    }
+
+    mutating func read(_ name: String, closing: Bool, to out: inout [UInt8]) {
+      switch (name, closing) {
+      case ("table", false):
+        if isOpen {
+          if table.hasText { rowEnd = true }  // a table starts on a line of its own
+          held.removeAll(keepingCapacity: true)
+          outer.append(table)
+        }
+        (table, isOpen) = (Table(), true)
+      case ("table", true):
+        guard isOpen else { return }
+        if table.hasCell { endRow(to: &out) } else { endCell(to: &out) }
+        if let around = outer.popLast() {
+          table = around
+          table.hasText = false
+        } else {
+          isOpen = false
+          writeRowEnd(to: &out)
+        }
+      case ("tr", true):
+        if isOpen { endRow(to: &out) } else { out.append(UInt8(ascii: "\n")) }
+      case (_, true):
+        if isOpen { endCell(to: &out) }
+      case ("tr", false):
+        isOpen = true  // perhaps a part of a table, without its own tag
+        if table.hasCell { endRow(to: &out) } else { endCell(to: &out) }
+      default:
+        isOpen = true
+        endCell(to: &out)
+        writeRowEnd(to: &out)
+        if table.hasCell { out.append(UInt8(ascii: "\t")) }
+        (table.hasCell, table.inCell) = (true, true)
+      }
+    }
   }
 
   private static func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || (0x09...0x0D).contains(byte) }
