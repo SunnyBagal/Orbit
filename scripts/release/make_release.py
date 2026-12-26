@@ -67,10 +67,12 @@ class Release:
 
     def clean(self, text):
         for secret in self.secrets:
-            text = text.replace(secret, "[hidden]")
+            text = re.sub(re.escape(secret), "[hidden]", text, flags=re.I)
         if self.home:
             text = text.replace(self.home, "~")
-        text = re.sub(r"Developer ID Application: [^\n\"']*", "Developer ID Application: [hidden]", text)
+        # Every kind of certificate: "Apple Development: ...", "Developer ID Installer: ..." and so on.
+        text = re.sub(r'\b((?:Developer ID|Apple|Mac|iPhone)(?: Developer)?(?: (?:Application|Installer|Development|Distribution))?: )[^\n"]*',
+                      r"\1[hidden]", text, flags=re.I)
         text = re.sub(r"(TeamIdentifier=|teamId\W+)\w+", r"\1[hidden]", text)
         text = re.sub(r"\([A-Z0-9]{10}\)", "([hidden])", text)
         return re.sub(r"[\w.+-]+@[\w-]+\.[\w.-]+", "[hidden]", text)

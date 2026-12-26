@@ -245,6 +245,17 @@ class MakeReleaseTests(unittest.TestCase):
         code, said = self.make(certificates=[IDENTITY, IDENTITY])
         self.assertEqual(code, 0, "the SHA-1 tells two of one name apart: " + said)
 
+    def test_no_certificate_name_is_printed(self):
+        sha = "ab" * 20
+        clean = release.Release({release.IDENTITY: sha, release.PROFILE: PROFILE}).clean
+        kinds = ("Developer ID Application", "Developer ID Installer", "Apple Development", "Apple Distribution", "Mac Developer",
+                 "iPhone Developer", "iPhone Distribution", "3rd Party Mac Developer Application", "3rd Party Mac Developer Installer")
+        for kind in kinds:
+            for name in (kind, kind.upper(), kind.lower()):
+                said = clean(f'1) "{name}: Pat O\'Test (ABCDE12345)"\nnext line')
+                self.assertEqual(said, f'1) "{name}: [hidden]"\nnext line')
+        self.assertEqual(clean(f"{sha} {sha.upper()} {PROFILE.upper()}"), "[hidden] [hidden] [hidden]")
+
     def test_a_fault_stops_it(self):
         no_runtime = {"signature": {"chats-helper": {"runtime": False}}}
         for number, (faults, words) in enumerate([
