@@ -215,6 +215,8 @@ final class OrbitSettingsViewController: NSViewController {
   private var pinsTask: Task<Void, Never>?
   /// The folder for pictures that Exports names.
   private var shownImageFolder: URL?
+  /// macOS's answer, only while the page is built from it.
+  private var answeredImageFolder: URL?
   private var imageFolderTask: Task<Void, Never>?
   private var limitsTask: Task<Void, Never>?
 
@@ -925,7 +927,7 @@ final class OrbitSettingsViewController: NSViewController {
       settings.refreshLoginPreference()
       if shown != current() || selectedTab == .general && agentFolders != agentConnect?.folders { rebuildTabContent() }
       else if selectedTab == .history { askWhetherPinsFillBudget() } // building the page asks too
-      else if selectedTab == .exports { askForImageFolder() }
+      else if selectedTab == .exports, settings.values.imageExportDirectory == nil { askForImageFolder() }
       refreshDirectPasteStatus()
       if selectedTab == .general { t3Code.refresh() }
     }
@@ -1298,7 +1300,7 @@ final class OrbitSettingsViewController: NSViewController {
       addCard(title: "Privacy", subtitle: "Control how clipboard history is persisted on disk", rows: privacyRows)
 
     case .exports:
-      let imageFolder = settings.resolvedImageExportDirectory
+      let imageFolder = answeredImageFolder ?? settings.resolvedImageExportDirectory
       shownImageFolder = imageFolder
       addCard(
         title: "Quick Save Destinations",
@@ -1703,7 +1705,9 @@ final class OrbitSettingsViewController: NSViewController {
     imageFolderTask = Task { [weak self] in
       let folder = await Task.detached(priority: .userInitiated) { ClipboardExporter.defaultImageDirectory() }.value
       guard !Task.isCancelled, let self, selectedTab == .exports, settings.values.imageExportDirectory == nil, folder != shownImageFolder else { return }
+      answeredImageFolder = folder
       rebuildTabContent()
+      answeredImageFolder = nil
     }
   }
 
