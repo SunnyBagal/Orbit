@@ -37,6 +37,7 @@ enum StayInDockAppProbe {
       do { try check(); print("PASS " + name) } catch { failed += 1; print("MISS \(name): \(error)") }
     }
     cost()
+    print("NOT COVERED a panel that truly has the keyboard: press ⌘P, ⌘1 and Escape in the history panel by hand")
     print("CHECKS \(checks.count - failed) passed, \(failed) missed")
     if failed > 0 { exit(1) }
   }
@@ -49,6 +50,8 @@ enum StayInDockAppProbe {
   /// AppKit's own, in the order of a real key press: `NSApp.sendEvent` asks `_keyWindow`, offers it a
   /// ⌘ key as a key equivalent, then the main menu, and only then sends it the event. `keyWindow` names
   /// the same window: AppKit counts the app as active while a non-activating panel has the keyboard.
+  /// NOT covered: a panel that truly has the keyboard, and macOS bringing the key press to Orbit while
+  /// another app is in front. That takes a person: open the history panel, press ⌘P, ⌘1 and Escape.
   static var keyed: NSWindow?
   static func standInForTheKeyWindow() {
     let key: @convention(block) (AnyObject) -> NSWindow? = { _ in MainActor.assumeIsolated { keyed } }
