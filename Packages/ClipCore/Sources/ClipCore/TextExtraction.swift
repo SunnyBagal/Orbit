@@ -352,33 +352,38 @@ public enum TextExtraction {
             // The whole name, up to a space or a "/": <td-box> is no cell.
             let nameEnd = bytes[nameStart..<close].firstIndex { isSpace($0) || $0 == UInt8(ascii: "/") } ?? close
             let name = String(decoding: bytes[nameStart..<nameEnd], as: UTF8.self).lowercased()
-            if !closing, Self.rawTags.contains(name), bytes[close - 1] != UInt8(ascii: "/") {
+            i = close + 1
+            guard let meaning = Self.tagMeanings[name] else { continue }
+            if !closing, meaning == .rawText, bytes[close - 1] != UInt8(ascii: "/") {
               // Only its own end tag ends it: a "<" inside is text, as in "if (a < b)" or "a<b".
               i = Self.endOfRawText(name, in: bytes, from: close + 1)
               continue
             }
             if inHead {
               // The end tag may be left out: the body ends the head too.
-              if name == (closing ? "head" : "body") { inHead = false }
-            } else if !closing, name == "head", bytes[close - 1] != UInt8(ascii: "/") {
-              inHead = true
-            } else if name.utf8.first == UInt8(ascii: "t"), Self.tableTags.contains(name) {
+              if meaning == (closing ? .head : .body) { inHead = false }
+              continue
+            }
+            switch meaning {
+            case .head:
+              if !closing, bytes[close - 1] != UInt8(ascii: "/") { inHead = true }
+            case .table:
               let isLayout = !closing && name == "table" && Self.isLayoutTable(bytes[nameEnd..<close])
               tables.read(name, closing: closing, isLayout: isLayout, to: &out)
               inTable = tables.isOpen
-            } else if inTable, name == "pre" {
+            case .preformatted where inTable:
               if closing {
                 tables.closePre(after: out)
               } else {
                 tables.openPre(after: out)
                 // As in browsers, a line end right after the tag is no text.
-                if bytes[(close + 1)...].starts(with: "\r\n".utf8) { i = close + 3; continue }
-                if close + 1 < bytes.count, isLineEnd(bytes[close + 1]) { i = close + 2; continue }
+                if bytes[i...].starts(with: "\r\n".utf8) { i += 2 } else if i < bytes.count, isLineEnd(bytes[i]) { i += 1 }
               }
-            } else if name == "br" || (closing && Self.blockTags.contains(name)) {
+            case .lineBreak, .block, .preformatted:
+              guard closing || meaning == .lineBreak else { break }
               if inTable { tables.hold([UInt8(ascii: "\n")], after: out) } else { out.append(UInt8(ascii: "\n")) }
+            case .rawText, .body: break
             }
-            i = close + 1
             continue
           }
           hasClosingAngle = false
@@ -532,9 +537,14 @@ public enum TextExtraction {
     return UInt8(String(decoding: bytes[index...(index + 1)], as: UTF8.self), radix: 16)
   }
 
-  private static let rawTags: Set<String> = ["script", "style", "title"]
-  private static let blockTags: Set<String> = ["p", "div", "li", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote"]
-  private static let tableTags: Set<String> = ["table", "tr", "td", "th"]
+  private enum TagMeaning { case rawText, head, body, table, preformatted, lineBreak, block }
+  /// All in one table, so that a tag is looked up once.
+  private static let tagMeanings: [String: TagMeaning] = [
+    "script": .rawText, "style": .rawText, "title": .rawText, "head": .head, "body": .body,
+    "table": .table, "tr": .table, "td": .table, "th": .table, "pre": .preformatted, "br": .lineBreak,
+    "p": .block, "div": .block, "li": .block, "blockquote": .block,
+    "h1": .block, "h2": .block, "h3": .block, "h4": .block, "h5": .block, "h6": .block,
+  ]
 
   /// The HTML tables around the place that is being read, with what isn't yet known to be text. Its own
   /// type, so that a text without tables pays nothing for it.
