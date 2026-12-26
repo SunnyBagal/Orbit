@@ -404,7 +404,17 @@ enum CollectAppProbe {
     check(KeyboardShortcuts.getShortcut(for: Hotkey.collect) == nil && settings.shortcut == fine, "Open history can take it over")
   }
 
-  static func main() async {
+  static func main() {
+    var finished = false
+    Task { @MainActor in
+      await verify()
+      finished = true
+    }
+    // Button tracking can stop the loop an async main runs on, which exits zero early.
+    while !finished { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+  }
+
+  static func verify() async {
     setvbuf(stdout, nil, _IOLBF, 0)
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
