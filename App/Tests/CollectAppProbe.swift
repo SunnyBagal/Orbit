@@ -188,10 +188,19 @@ enum CollectAppProbe {
     collector.turnOn()
     await copy("known")
     expect(["known"], "a clip from an earlier copy is collected when it is copied again")
+    let known = hub.data.queue
     mark(PasteboardTypes.concealed)
     await look()
     expect([], "…and leaves the queue when that copy turns out to be secret")
     check(saved("known"), "…while the history keeps the earlier one")
+
+    fresh(on: false)
+    hub.update { $0.queue = known }
+    collector.turnOn()
+    await copy("known")
+    mark(PasteboardTypes.concealed)
+    await look()
+    expect(["known"], "a clip that stood in the queue before keeps its place when a later copy of it turns out to be secret")
 
     fresh()
     await copy("ruled out")
