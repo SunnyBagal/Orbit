@@ -24,7 +24,7 @@ You need macOS 15 or later and a Mac with Apple silicon.
 
 1. Download [Soltro-VERSION.dmg] from [Releases].
 2. Open it and drag Soltro to Applications.
-3. Open Soltro from Applications. A planet appears in the menu bar, and a short welcome says how to open Soltro. There is a Dock icon only while the Library is open.
+3. Open Soltro from Applications. A planet appears in the menu bar, and a short welcome says how to open Soltro. Soltro also has a Dock icon; a click on it opens the Library. To see it only while the Library is open, turn off *Keep in Dock* in Settings.
 4. Copy something, then press ⌃⌘V.
 
 Soltro starts to keep copies as soon as it runs. To stop for a while, choose Pause Capture in the menu-bar menu.
