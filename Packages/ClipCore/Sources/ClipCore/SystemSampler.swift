@@ -171,6 +171,10 @@ public struct SystemProcessSample: Sendable, Equatable {
 }
 
 public struct SystemTopApp: Sendable, Equatable {
+  /// The tabs of Safari and of every other app that shows pages with WebKit: macOS doesn't tell whose they are.
+  static let webPagesID = "web-pages"
+  public var isWebPages: Bool { id == Self.webPagesID }
+
   public let id: String
   public let name: String
   public let appPath: String?
@@ -707,6 +711,8 @@ public final class SystemSampler: @unchecked Sendable {
       let resolved: (id: String, name: String, appPath: String?)
       if let bundle = outermostAppBundle(from: proc.executablePath) {
         resolved = (bundle.path.lowercased(), bundle.name, bundle.path)
+      } else if let path = proc.executablePath, strstr(path, "/WebKit.framework/") != nil {
+        resolved = (SystemTopApp.webPagesID, "Web pages", nil)
       } else {
         var current = proc
         var seen: Set<Int32> = [proc.pid]

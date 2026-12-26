@@ -276,6 +276,21 @@ final class SystemSamplerTests: XCTestCase {
     XCTAssertNil(SystemSampler.freeBytes(important: nil, plain: nil))
   }
 
+  func testWebKitProcessesAreOneGroupUnlessTheyLieInAnApp() {
+    let web = "/System/Library/Frameworks/WebKit.framework/Versions/A/XPCServices/com.apple.WebKit.WebContent.xpc/Contents/MacOS/com.apple.WebKit.WebContent"
+    let top = SystemSampler.groupTopApps([
+      .init(pid: 10, ppid: 1, startTimeUsec: 1, uid: 501, executablePath: "/Applications/Safari.app/Contents/MacOS/Safari", name: "Safari", physFootprint: 100),
+      .init(pid: 11, ppid: 1, startTimeUsec: 2, uid: 501, executablePath: web, name: "com.apple.WebKit.WebContent", physFootprint: 80),
+      .init(pid: 12, ppid: 1, startTimeUsec: 3, uid: 501, executablePath: web, name: "com.apple.WebKit.WebContent", physFootprint: 70),
+      .init(pid: 13, ppid: 1, startTimeUsec: 4, uid: 501, executablePath: "/Applications/Preview Browser.app/Contents/Frameworks" + web,
+            name: "com.apple.WebKit.WebContent", physFootprint: 60),
+    ])
+    XCTAssertEqual(top.map(\.name), ["Web pages", "Safari", "Preview Browser"])
+    XCTAssertEqual(top.map(\.memoryBytes), [150, 100, 60])
+    XCTAssertEqual(top.map(\.isWebPages), [true, false, false])
+    XCTAssertNil(top.first?.appPath)
+  }
+
   /// A network drive that doesn't answer would hold up every figure, so none may be asked for anything.
   func testOnlyLocalDrivesAreAsked() {
     let local = UInt32(MNT_LOCAL), hidden = UInt32(MNT_DONTBROWSE), fixed = UInt32(MNT_RDONLY)
