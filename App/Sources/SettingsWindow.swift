@@ -1544,9 +1544,6 @@ final class OrbitSettingsViewController: NSViewController {
     let name = row.subviews.first as? NSTextField, note = NSTextField(labelWithString: "")
     note.font = .systemFont(ofSize: 11.5, weight: .medium)
     note.textColor = LibraryPalette.warning
-    note.isHidden = true
-    note.frame = .zero // until there is something to say, or it lies on the row's name
-    row.addSubview(note)
     field.onFocusChange = { [weak box] focused in
       box?.isFocused = focused
       if focused { note.isHidden = true; name?.isHidden = false }
@@ -1556,6 +1553,7 @@ final class OrbitSettingsViewController: NSViewController {
       note.sizeToFit()
       note.setFrameOrigin(NSPoint(x: width - 92 - 10 - note.frame.width, y: 6))
       note.isHidden = false
+      row?.addSubview(note) // only now: an empty label has a size too, and lay on the row's name
       name?.isHidden = (name?.intrinsicContentSize.width ?? 0) + 8 > note.frame.minX // a narrow window
       NSAccessibility.post(element: row?.window ?? NSApp as Any, notification: .announcementRequested, userInfo: [
         .announcement: note.stringValue, .priority: NSAccessibilityPriorityLevel.medium.rawValue,
