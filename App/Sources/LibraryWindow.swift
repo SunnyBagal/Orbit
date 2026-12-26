@@ -6307,11 +6307,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     }
     let showEmpty = isEmpty || coldLoadingShown
     feedEmptyView.isHidden = !showEmpty
+    // Asked before the list is hidden: AppKit then gives its keyboard to the next view, in the sidebar.
+    let listHadKeyboard = (view.window?.firstResponder as? NSView)?.isDescendant(of: feedScroll) == true
     feedScroll.isHidden = showEmpty
-    if showEmpty, let window = view.window,
-       let responder = window.firstResponder as? NSView, responder.isDescendant(of: feedScroll) {
-      window.makeFirstResponder(searchField)
-    }
+    if showEmpty, listHadKeyboard { view.window?.makeFirstResponder(searchField) }
     if isEmpty { syncFeedEmptyState() }
     let restingBeforeReload = restingHoverItemID()
     let place = model.keepsPlace ? feedPlace() : []
