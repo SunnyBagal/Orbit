@@ -68,6 +68,7 @@ enum UnreadableRecordAppProbe {
       ("a broken selection", [["a", "b"], ["c"]], { $0["selected"] = "not an id" }),
       ("a shelf of an unknown colour", [["a", "b"], ["c"]], changed("shelves", 0) { $0["tint"] = "Later" }),
       ("a shelf without a name", [["a", "b"], ["c"]], changed("shelves", 0) { $0["name"] = nil }),
+      ("a shelf without its list of clips", [[], ["c"]], changed("shelves", 0) { $0["ids"] = nil }),
       ("a shelf with one broken clip", [["a"], ["c"]], changed("shelves", 0) { $0["ids"] = ["a", 7] }),
       ("a shelf that isn't one", [["c"]], { $0["shelves"] = [7, ($0["shelves"] as! [Any])[1]] }),
       ("a watch in an unknown state", [["a", "b"], ["c"]], changed("sessions", 0) { $0["state"] = "Later" }),
