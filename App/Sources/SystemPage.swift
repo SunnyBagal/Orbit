@@ -73,6 +73,9 @@ final class NotchSystemPage: NSView, NotchPage {
   var onResize: (() -> Void)?
   /// The System page switch was turned off while the page is open.
   var onDisabled: (() -> Void)?
+  /// Only for probes: how an app's icon is read, and which section has just been drawn.
+  static var readIcon: @Sendable (String) -> CGImage? = { NotchSystemPage.appIcon($0) }
+  static var sectionDrawn: ((String) -> Void)?
   /// Only for probes: a text size other than the system's.
   var textScaleOverride: CGFloat? { didSet { rebuild() } }
 
@@ -188,7 +191,7 @@ final class NotchSystemPage: NSView, NotchPage {
   private func show(_ sample: SystemSnapshot) {
     snapshot = sample
     if appIcons == nil {
-      let store = AgentDashboardHosts(read: Self.appIcon)
+      let store = AgentDashboardHosts(read: Self.readIcon)
       // Only the section the icons stand in.
       store.changed = { [weak self] in self?.sections.first { $0.accessibilityLabel() == "RAM" }?.needsDisplay = true }
       appIcons = store
@@ -532,5 +535,6 @@ private final class SystemSectionView: NSView {
     shift.translateX(by: 0, yBy: above)
     shift.concat()
     content.draw(bounds.width)
+    NotchSystemPage.sectionDrawn?(content.label)
   }
 }
