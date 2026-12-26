@@ -649,13 +649,13 @@ extension ClipStore {
           if !TextExtraction.isBlank(plain) { return String(decoding: plain, as: UTF8.self) }
           if let rich = rawReps.first(where: { $0.type == PasteboardTypes.rtf }) {
             let extracted = TextExtraction.rtf(try resolve(rich))
-            if !extracted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !TextExtraction.isBlank(extracted) {
               return extracted
             }
           }
           if let markup = rawReps.first(where: { $0.type == PasteboardTypes.html }) {
             let extracted = TextExtraction.html(try resolve(markup))
-            if !extracted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if !TextExtraction.isBlank(extracted) {
               return extracted
             }
           }
@@ -684,13 +684,13 @@ extension ClipStore {
     if !TextExtraction.isBlank(plain) { return String(decoding: plain, as: UTF8.self) }
     if let rich = reps.first(where: { $0.type == PasteboardTypes.rtf }) {
       let extracted = TextExtraction.rtf(rich.data)
-      if !extracted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      if !TextExtraction.isBlank(extracted) {
         return extracted
       }
     }
     if let markup = reps.first(where: { $0.type == PasteboardTypes.html }) {
       let extracted = TextExtraction.html(markup.data)
-      if !extracted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      if !TextExtraction.isBlank(extracted) {
         return extracted
       }
     }

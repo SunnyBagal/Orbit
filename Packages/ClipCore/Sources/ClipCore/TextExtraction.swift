@@ -24,13 +24,13 @@ public enum TextExtraction {
     }
     if let rich = representations.first(where: { $0.type == PasteboardTypes.rtf }) {
       let extracted = rtf(rich.data, limit: limit)
-      if !extracted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      if !isBlank(extracted) {
         return truncateUTF8(extracted, limit: limit)
       }
     }
     if let markup = representations.first(where: { $0.type == PasteboardTypes.html }) {
       let extracted = html(markup.data, limit: limit)
-      if !extracted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      if !isBlank(extracted) {
         return truncateUTF8(extracted, limit: limit)
       }
     }
@@ -49,14 +49,24 @@ public enum TextExtraction {
     return String(decoding: data.starts(with: mark) ? data.dropFirst(mark.count) : data, as: UTF8.self)
   }
 
-  /// Whether a text holds only spaces and line ends. Reads no further than its first other character.
+  /// Whether a text holds only spaces, line ends and invisible marks. Reads no further than its first
+  /// other character.
   static func isBlank(_ data: Data) -> Bool {
     for (at, byte) in data.enumerated() where byte != 0x20 && !(0x09...0x0D).contains(byte) {
       guard byte >= 0x80 else { return false }
-      return plain(data.dropFirst(at)).unicodeScalars.allSatisfy(CharacterSet.whitespacesAndNewlines.contains)
+      return isBlank(plain(data.dropFirst(at)))
     }
     return true
   }
+
+  static func isBlank(_ text: String) -> Bool { text.unicodeScalars.allSatisfy(blank.contains) }
+
+  /// The marks are the soft hyphen, joiners, spaces of no width and the marks of a writing direction.
+  private static let blank = CharacterSet.whitespacesAndNewlines
+    .union(CharacterSet(charactersIn: "\u{AD}\u{61C}\u{FEFF}"))
+    .union(CharacterSet(charactersIn: "\u{200B}"..."\u{200F}"))
+    .union(CharacterSet(charactersIn: "\u{202A}"..."\u{202E}"))
+    .union(CharacterSet(charactersIn: "\u{2060}"..."\u{2069}"))
 
   private static func truncateUTF8(_ text: String, limit: Int) -> String {
     guard text.utf8.count > limit else { return text }
