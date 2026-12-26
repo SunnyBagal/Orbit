@@ -44,6 +44,7 @@ enum KeysAndVoiceAppProbe {
   }
 
   static func main() {
+    setvbuf(stdout, nil, _IOLBF, 0) // or the results so far are lost if the guard ends the probe
     alarm(150)
     var finished = false
     Task { @MainActor in
@@ -440,14 +441,21 @@ enum KeysAndVoiceAppProbe {
     button("Delete", in: sheet.panel.contentView)?.performClick(nil)
     check(said.count == 1 && said[0].hasPrefix("Delete shelf?"), "12 the sheet's Delete asks aloud", "\(said)")
     guard let menu = all(sheet.panel.contentView).compactMap({ $0 as? StudyPopUp }).first(where: { $0.itemTitles.contains("Third") }) else { return check(false, "no collection menu") }
+    // The question itself never opens: a stand-in notes its words and answers Cancel. Any other alert is still refused by the guard.
+    var asked: [String] = []
+    let cancel: @convention(block) (NSAlert) -> Int = { alert in
+      MainActor.assumeIsolated { asked.append(alert.messageText + ": " + alert.buttons.map(\.title).joined(separator: ", ")) }
+      return NSApplication.ModalResponse.alertSecondButtonReturn.rawValue
+    }
+    let runModal = class_getInstanceMethod(NSAlert.self, #selector(NSAlert.runModal))!
+    let refused = method_setImplementation(runModal, imp_implementationWithBlock(cancel))
+    defer { method_setImplementation(runModal, refused) }
     func cancelNew() {
-      // Ends the question the way Cancel does: with anything but Add.
-      let timer = Timer(timeInterval: 0.3, repeats: false) { _ in MainActor.assumeIsolated { NSApp.abortModal() } }
-      RunLoop.main.add(timer, forMode: .common)
       menu.selectItem(withTitle: "New collection…")
       menu.onPick?(menu.indexOfSelectedItem)
     }
     cancelNew()
+    check(asked == ["New collection: Add, Cancel"], "control: the question was asked, and Cancel is its second button", "\(asked)")
     check(menu.titleOfSelectedItem == "Second" && sheet.current().group == "Second", "aside: Cancel in New collection… goes back to the shelf's own", menu.titleOfSelectedItem ?? "")
     menu.selectItem(withTitle: "Third")
     menu.onPick?(menu.indexOfSelectedItem)
