@@ -128,7 +128,7 @@ enum SecondReaderAppProbe {
       try end(forgets: false)
     }
     func end(forgets: Bool = true) throws {
-      try window.close()
+      try? window.close() // there is none if this start never opened the Library
       capture.stop()
       board.releaseGlobally()
       guard forgets else { return }
