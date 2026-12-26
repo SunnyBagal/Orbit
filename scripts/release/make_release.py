@@ -282,8 +282,11 @@ class Release:
 
 def checksum(file):
     """As `shasum -a 256 -c` reads it."""
+    found = hashlib.sha256() # hashlib.file_digest is newer than the Mac's own Python
     with file.open("rb") as data:
-        return f"{hashlib.file_digest(data, 'sha256').hexdigest()}  {file.name}\n"
+        while part := data.read(1 << 20):
+            found.update(part)
+    return f"{found.hexdigest()}  {file.name}\n"
 
 
 def main(args, env, tools=None, root=ROOT):

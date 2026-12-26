@@ -151,6 +151,16 @@ class MakeReleaseTests(unittest.TestCase):
         self.assertTrue(all(not seen for _, _, seen in self.calls()), "a tool saw the names in its environment")
         self.assertTrue((self.out / "work/image/Orbit.app/Contents/Resources/THIRD_PARTY_NOTICES.md").is_file())
 
+    def test_a_whole_release_with_the_macs_own_python(self):
+        """macOS brings Python 3.9 and no newer one."""
+        (self.bin / "faults.json").write_text(json.dumps({"packages": STATE}))
+        run = ("import json, pathlib, sys; sys.path.insert(0, sys.argv[1]); import make_release as r; "
+               "sys.exit(r.main(['--out', sys.argv[2], '--go'], *map(json.loads, sys.argv[3:5]), pathlib.Path(sys.argv[5])))")
+        done = subprocess.run(["/usr/bin/python3", "-B", "-c", run, str(HERE / "release"), str(self.out),
+                               json.dumps(self.env), json.dumps(self.tools), str(self.repo)], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue((self.out / "Soltro-0.0.1.dmg.sha256").is_file())
+
     def test_refuses_before_it_makes_anything(self):
         def refused(words):
             code, said = self.make()
