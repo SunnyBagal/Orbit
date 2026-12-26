@@ -39,9 +39,10 @@ struct DragOutTests {
     let secret = try add([[(T.plainText, .text("secret"))]], to: store)
     #expect(!store.isHidden(waiting))
     _ = store.beginStagingDelete([waiting])
-    try store.delete(deleted)
     store.removeSecret(secret)
     #expect(store.isHidden(waiting))
+    // Last: a delete takes along every clip that waits for its own.
+    try store.delete(deleted)
     for id in [waiting, deleted, secret] {
       #expect(throws: ClipCoreError.self) { try store.dragKind(of: id) }
     }
