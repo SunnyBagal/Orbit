@@ -71,6 +71,13 @@ struct RTFReadingTests {
     for limit in 1..<60 { #expect(full.hasPrefix(TextExtraction.rtf(data, limit: limit))) }
   }
 
+  @Test("Half a letter of two bytes doesn't take the next control symbol with it")
+  func halfLetter() {
+    #expect(read(#"a\'83\~b"#, header: #"\ansi\ansicpg932"#) == "aƒ b")
+    #expect(read(#"a\'83\-b"#, header: #"\ansi\ansicpg932"#) == "aƒb")
+    #expect(read(#"a\'83\{b"#, header: #"\ansi\ansicpg932"#).hasSuffix("b"))
+  }
+
   @Test("A zero byte after half a letter doesn't change how the half is read")
   func zeroByte() {
     #expect(read(#"a\'fd\'00\'fd"#, header: #"\ansi\ansicpg10008"#) == "a©\0©")
