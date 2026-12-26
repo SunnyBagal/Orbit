@@ -1,4 +1,5 @@
 import AppKit
+import IOSurface
 import QuartzCore
 
 /// The colours of the week's charts, from nothing to the busiest hour.
@@ -388,7 +389,8 @@ struct AgentDust {
 
   /// Over what the picture holds. `origin` is where the chart begins, in points from the picture's top left.
   /// The work is shared among the cores, so that a frame is ready long before it is due.
-  mutating func draw(_ time: Double, into pixels: UnsafeMutablePointer<UInt32>, _ w: Int, _ h: Int, scale: CGFloat, origin: CGPoint) {
+  /// `row` is how many pixels lie between two lines.
+  mutating func draw(_ time: Double, into pixels: UnsafeMutablePointer<UInt32>, _ w: Int, _ h: Int, row: Int, scale: CGFloat, origin: CGPoint) {
     let time = Float(time), scale = Float(scale), origin = SIMD2(Float(origin.x), Float(origin.y)), passed = time - drawn, count = grains.count
     guard count > 0 else { return }
     // A streak is as long as the way of a hundredth of a second.
@@ -407,7 +409,7 @@ struct AgentDust {
         let top = h * k / bands, bottom = h * (k + 1) / bands
         for i in 0..<count where marks[i].alpha > 0.01 {
           let m = marks[i]
-          if m.gap >= 0 { Self.cell(m, side, pixels, w, top, bottom) } else { Self.streak(m, 0.47 * scale, pixels, w, top, bottom) }
+          if m.gap >= 0 { Self.cell(m, side, pixels, w, row, top, bottom) } else { Self.streak(m, 0.47 * scale, pixels, w, row, top, bottom) }
         }
       }
     }
@@ -450,15 +452,15 @@ struct AgentDust {
       pixel = UInt32(255 * a + Float(old >> 24) * rest) << 24 | UInt32(r) << 16 | UInt32(g) << 8 | UInt32(b)
     }
   }
-  @inline(__always) private static func cell(_ m: Mark, _ side: Int, _ pixels: UnsafeMutablePointer<UInt32>, _ w: Int, _ top: Int, _ bottom: Int) {
+  @inline(__always) private static func cell(_ m: Mark, _ side: Int, _ pixels: UnsafeMutablePointer<UInt32>, _ w: Int, _ row: Int, _ top: Int, _ bottom: Int) {
     let x = Int(m.at.x.rounded()), y = Int(m.at.y.rounded())
     guard x >= 0, x + side <= w, y < bottom, y + side > top else { return }
     for v in max(y, top)..<min(y + side, bottom) { for u in 0..<side {
-      blend(m.color, m.alpha * (u == side - 1 || v == y + side - 1 ? m.gap : 1), &pixels[v * w + x + u])
+      blend(m.color, m.alpha * (u == side - 1 || v == y + side - 1 ? m.gap : 1), &pixels[v * row + x + u])
     } }
   }
   /// A short line with soft edges, ending where the grain is. It lies between the pixels as well as on them, so a slow grain glides.
-  @inline(__always) private static func streak(_ m: Mark, _ radius: Float, _ pixels: UnsafeMutablePointer<UInt32>, _ w: Int, _ top: Int, _ bottom: Int) {
+  @inline(__always) private static func streak(_ m: Mark, _ radius: Float, _ pixels: UnsafeMutablePointer<UInt32>, _ w: Int, _ row: Int, _ top: Int, _ bottom: Int) {
     let from = m.at - m.way, long = max(0.0001, m.way.x * m.way.x + m.way.y * m.way.y)
     let high = max(top, Int(min(from.y, m.at.y) - radius)), low = min(bottom - 1, Int(max(from.y, m.at.y) + radius) + 1)
     let left = max(0, Int(min(from.x, m.at.x) - radius)), right = min(w - 1, Int(max(from.x, m.at.x) + radius) + 1)
@@ -466,39 +468,51 @@ struct AgentDust {
     for y in high...low { for x in left...right {
       let d = SIMD2(Float(x) + 0.5, Float(y) + 0.5) - from, t = min(1, max(0, (d.x * m.way.x + d.y * m.way.y) / long)), e = d - m.way * t
       let cover = min(1, radius + 0.5 - (e.x * e.x + e.y * e.y).squareRoot())
-      if cover > 0 { blend(m.color, m.alpha * cover, &pixels[y * w + x]) }
+      if cover > 0 { blend(m.color, m.alpha * cover, &pixels[y * row + x]) }
     } }
   }
 }
 
-/// Shows the dust over the whole page. Its picture is there only while something flies.
+/// Shows the dust over the whole page. Its pictures are there only while something flies. The layer shows them as they are:
+/// of a CGImage the system would make a copy each time, as big as the page.
 final class AgentDustView: NSView {
-  private var canvas: CGContext?
+  private var sheets: [IOSurface] = [], shown: IOSurface?
   override var isFlipped: Bool { true }
   override var wantsUpdateLayer: Bool { true }
   override init(frame: NSRect) { super.init(frame: frame); wantsLayer = true; setAccessibilityElement(false) }
   required init?(coder: NSCoder) { nil }
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-  /// `draw` gets the cleared picture, its size and its scale.
-  func show(_ draw: (UnsafeMutablePointer<UInt32>, Int, Int, CGFloat) -> Void) {
+  /// `draw` gets the cleared picture, its size, the pixels from line to line and its scale.
+  func show(_ draw: (UnsafeMutablePointer<UInt32>, Int, Int, Int, CGFloat) -> Void) {
     let scale = window?.backingScaleFactor ?? 2, w = Int(bounds.width * scale), h = Int(bounds.height * scale)
-    guard w > 0, h > 0 else { return }
-    if canvas?.width != w || canvas?.height != h { canvas = AgentSilkView.canvas(w, h) }
-    guard let canvas, let pixels = canvas.data?.bindMemory(to: UInt32.self, capacity: w * h) else { return }
-    memset(pixels, 0, w * h * 4)
-    draw(pixels, w, h, scale)
-    put(canvas.makeImage())
+    guard w > 0, h > 0, let sheet = free(w, h) else { return }
+    sheet.lock(options: [], seed: nil)
+    memset(sheet.baseAddress, 0, sheet.bytesPerRow * h)
+    draw(sheet.baseAddress.assumingMemoryBound(to: UInt32.self), w, h, sheet.bytesPerRow / 4, scale)
+    sheet.unlock(options: [], seed: nil)
+    put(sheet)
   }
   func clear() {
-    guard canvas != nil else { return }
-    canvas = nil
+    guard shown != nil || !sheets.isEmpty else { return }
+    sheets = []
     put(nil)
   }
-  private func put(_ picture: CGImage?) {
+  /// One that isn't on the screen any more. Two or three take turns.
+  private func free(_ w: Int, _ h: Int) -> IOSurface? {
+    sheets.removeAll { $0.width != w || $0.height != h }
+    if let sheet = sheets.first(where: { $0 !== shown && !$0.isInUse }) { return sheet }
+    guard let sheet = IOSurface(properties: [.width: w, .height: h, .bytesPerElement: 4, .pixelFormat: kCVPixelFormatType_32BGRA]) else { return nil }
+    IOSurfaceSetValue(sheet, kIOSurfaceColorSpace, CGColorSpace.sRGB)
+    if sheets.count > 2 { sheets.removeAll { $0 !== shown } }
+    sheets.append(sheet)
+    return sheet
+  }
+  private func put(_ sheet: IOSurface?) {
+    shown = sheet
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer?.contents = picture
+    layer?.contents = sheet
     CATransaction.commit()
   }
 }

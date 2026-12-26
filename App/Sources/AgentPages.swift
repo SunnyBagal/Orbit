@@ -270,9 +270,9 @@ final class AgentPages: NSView {
     guard dust != nil || blown != nil else { cloud.clear(); return }
     let origin = week?.convert(NSPoint.zero, to: cloud) ?? .zero
     let from = blown?.origin ?? .zero
-    cloud.show { pixels, w, h, scale in
-      blown?.dust.draw(time, into: pixels, w, h, scale: scale, origin: from)
-      dust?.draw(time, into: pixels, w, h, scale: scale, origin: origin)
+    cloud.show { pixels, w, h, row, scale in
+      blown?.dust.draw(time, into: pixels, w, h, row: row, scale: scale, origin: from)
+      dust?.draw(time, into: pixels, w, h, row: row, scale: scale, origin: origin)
     }
   }
 
