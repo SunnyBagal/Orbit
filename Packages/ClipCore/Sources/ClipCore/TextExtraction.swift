@@ -72,7 +72,7 @@ public enum TextExtraction {
   }
 
   /// The visible text of an RTF document: groups like the font and colour tables, and
-  /// any `\*` destination, are skipped; `\par`/`\line` become newlines, `\tab` a tab, and words such as
+  /// any `\*` destination, are skipped, and so is text that `\v` hides; `\par`/`\line` become newlines, `\tab` a tab, and words such as
   /// `\rquote` their character; a tab stands between the cells of a table's row, a newline after it;
   /// `\'hh` is read by the code page of the current font, or else of the document, and `\uN` as
   /// UTF-16 (skipping its stand-in).
@@ -83,7 +83,7 @@ public enum TextExtraction {
     let stopAfter = limit ?? Int.max
     var emitted = 0
     var out = String.UnicodeScalarView()
-    var groups: [(skipping: Bool, ucSkip: Int, page: Int?, inFontTable: Bool)] = []
+    var groups: [(skipping: Bool, hidden: Bool, ucSkip: Int, page: Int?, inFontTable: Bool)] = []
     var documentPage = 1252
     var page: Int?  // the current font's code page, when its font table entry names one
     var fontPages: [Int: Int] = [:]
@@ -91,6 +91,7 @@ public enum TextExtraction {
     var inFontTable = false
     var readBytes: [Int: String] = [:]  // by code page and one or two bytes
     var skipping = false
+    var hidden = false  // by \v: a cell in it still has its place in the row
     var ucSkip = 1
     var pendingSkip = 0
     var pendingHighSurrogate: UInt16?
@@ -101,14 +102,16 @@ public enum TextExtraction {
     func emit(_ scalar: Unicode.Scalar) {
       if pendingSkip > 0 { pendingSkip -= 1; return }
       pendingHighSurrogate = nil
-      if !skipping {
-        if cellEnd != nil {
-          writeCellEnd()
-          if emitted > stopAfter { return }  // the limit and one character, no more
-        }
-        out.append(scalar)
-        emitted += scalar.utf8.count
+      if !skipping, !hidden { write(scalar) }
+    }
+
+    func write(_ scalar: Unicode.Scalar) {
+      if cellEnd != nil {
+        writeCellEnd()
+        if emitted > stopAfter { return }  // the limit and one character, no more
       }
+      out.append(scalar)
+      emitted += scalar.utf8.count
     }
 
     func writeCellEnd() {
@@ -159,7 +162,7 @@ public enum TextExtraction {
       let c = bytes[i]
       switch c {
       case UInt8(ascii: "{"):
-        groups.append((skipping, ucSkip, page, inFontTable))
+        groups.append((skipping, hidden, ucSkip, page, inFontTable))
         pendingSkip = 0  // a brace ends the stand-in
         i += 1
         // A group that starts with a known non-text destination is skipped whole.
@@ -168,7 +171,7 @@ public enum TextExtraction {
            // It holds the end of a row of a table in a cell, and no text.
            Self.controlWord(bytes, at: i + 2) != "nesttableprops" { skipping = true }
       case UInt8(ascii: "}"):
-        (skipping, ucSkip, page, inFontTable) = groups.popLast() ?? (false, 1, nil, false)
+        (skipping, hidden, ucSkip, page, inFontTable) = groups.popLast() ?? (false, false, 1, nil, false)
         pendingSkip = 0
         i += 1
       case UInt8(ascii: "\\"):
@@ -203,7 +206,7 @@ public enum TextExtraction {
             if let parameter {
               let unit = UInt16(truncatingIfNeeded: parameter < 0 ? parameter + 65_536 : parameter)
               if UTF16.isLeadSurrogate(unit) {
-                pendingHighSurrogate = unit
+                pendingHighSurrogate = hidden ? nil : unit
               } else if let high = pendingHighSurrogate, UTF16.isTrailSurrogate(unit) {
                 let value = 0x10000 + ((UInt32(high) - 0xD800) << 10) + (UInt32(unit) - 0xDC00)
                 if let scalar = Unicode.Scalar(value) { emit(scalar) }
@@ -217,7 +220,11 @@ public enum TextExtraction {
           default:
             // Looked up, as each further case makes every word slower. The shortest has 3 letters. Many
             // words are shorter (\f, \fs, \cf, \b) and needn't be looked up.
-            guard word.utf8.count > 2, let meaning = Self.wordMeanings[word] else { break }
+            guard word.utf8.count > 2 else {
+              if word == "v" { hidden = parameter != 0 }
+              break
+            }
+            guard let meaning = Self.wordMeanings[word] else { break }
             switch meaning {
             case .character(let character): if !isStandIn { emit(character) }
             case .hiddenGroup: skipping = true
@@ -226,7 +233,7 @@ public enum TextExtraction {
             case .fontTable: (skipping, inFontTable) = (true, true)
             case .fontCharset:
               if inFontTable, let listedFont { fontPages[listedFont] = parameter.flatMap { Self.charsetPages[$0] } }
-            case .plain: page = nil
+            case .plain: (page, hidden) = (nil, false)
             // That many bytes follow which aren't RTF: a brace in them is no brace.
             case .binaryData: i += min(max(0, parameter ?? 0), bytes.count - i)
             case .cell where !skipping:
@@ -238,8 +245,8 @@ public enum TextExtraction {
               cellEnd = "\t"
             case .nestedRow where !skipping: cellEnd = "\n"
             case .row where !skipping:
-              cellEnd = nil
-              emit("\n")
+              (cellEnd, pendingHighSurrogate) = (nil, nil)
+              write("\n")
             case .cell, .nestedCell, .nestedRow, .row: break
             }
           }
@@ -262,7 +269,7 @@ public enum TextExtraction {
         i += 1
       default:
         guard c >= 0x80 else {
-          let isText = pendingSkip == 0 && !skipping
+          let isText = pendingSkip == 0 && !skipping && !hidden
           emit(Unicode.Scalar(c))
           i += 1
           // Most of a document is runs of plain letters, and nothing waits any more once one is written.
