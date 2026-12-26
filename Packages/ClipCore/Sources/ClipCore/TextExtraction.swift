@@ -22,20 +22,20 @@ public enum TextExtraction {
       while end > plain.data.startIndex, plain.data[end] & 0xC0 == 0x80 { end -= 1 }
       return String(decoding: plain.data[plain.data.startIndex..<end], as: UTF8.self) + "\n…"
     }
-    if let rich = representations.first(where: { $0.type == PasteboardTypes.rtf }) {
-      let extracted = rtf(rich.data, limit: limit)
-      if !isBlank(extracted) {
-        return truncateUTF8(extracted, limit: limit)
-      }
-    }
-    if let markup = representations.first(where: { $0.type == PasteboardTypes.html }) {
-      let extracted = html(markup.data, limit: limit)
-      if !isBlank(extracted) {
-        return truncateUTF8(extracted, limit: limit)
-      }
-    }
+    if let rich = representations.first(where: { $0.type == PasteboardTypes.rtf }),
+       let text = start(limit: limit, of: { rtf(rich.data, limit: $0) }) { return text }
+    if let markup = representations.first(where: { $0.type == PasteboardTypes.html }),
+       let text = start(limit: limit, of: { html(markup.data, limit: $0) }) { return text }
     if let plain, !plain.data.isEmpty { return truncateUTF8(Self.plain(plain.data), limit: limit) }
     return fallbackTitle
+  }
+
+  /// The start of a rich text, or nil when all of it is blank. A blank start that was cut doesn't say
+  /// so: only then is the rest read too, so that a preview is of the text that a paste and search use.
+  private static func start(limit: Int, of read: (Int?) -> String) -> String? {
+    let text = read(limit)
+    if isBlank(text), text.utf8.count <= limit || isBlank(read(nil)) { return nil }
+    return truncateUTF8(text, limit: limit)
   }
 
   private static let richTypes: Set<String> = [PasteboardTypes.rtf, PasteboardTypes.html]
