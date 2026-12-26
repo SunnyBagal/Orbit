@@ -23,7 +23,7 @@ struct HTMLReadingTests {
     ("<!-- a > b --><p>After</p>", "After\n"),
     ("<!--[if gte mso 9]><xml><w:View>Normal</w:View></xml><![endif]--><p>After</p>", "After\n"),
     ("<!--><p>After</p>", "After\n"),
-    ("<!-- never closed <p>After</p>", "After\n"),
+    ("<p>Before</p><!-- draft: a > secret <p>After</p>", "Before\n"),
   ])
   func comments(html: String, text: String) { #expect(read(html) == text) }
 
@@ -40,6 +40,18 @@ struct HTMLReadingTests {
     #expect(read("&mdash;&ndash;&rsquo;&lsquo;&ldquo;&rdquo;&hellip;&eacute;&Eacute;&uuml;&szlig;&copy;&euro;&bull;&thetasym;")
       == "—–’‘“”…éÉüß©€•ϑ")
     #expect(read("&amp;&lt;&gt;&quot;&apos;&nbsp;|&bogus; AT&T; a&b") == "&<>\"' |&bogus; AT&T; a&b")
+  }
+
+  /// The rules read plain text only, never HTML, so what a comment hides can't slip past them.
+  @Test("An ignore rule sees the same beside a comment that never ends")
+  func rulesBesideComment() throws {
+    var settings = Settings()
+    settings.regexRules = ["secret"]
+    let store = try freshStore(settings), clock = Clock(), html = "<!-- draft: a > secret"
+    let both = try store.copy([(T.plainText, .text("a secret")), (T.html, .text(html))], clock: clock).0
+    #expect(both == .skipped(.regexMatch))
+    #expect(try store.copyText(html, clock: clock) == .skipped(.regexMatch))
+    #expect(try store.copy([(T.html, .text("<b>secret</b>"))], clock: clock).0.itemID != nil, "as on main")
   }
 
   @Test("Many tags with an open quote or an open comment are read in linear time")
