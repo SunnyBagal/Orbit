@@ -241,7 +241,7 @@ struct AgentDust {
   }
   /// The grains, in memory that is gone with the dust.
   struct Grains: RandomAccessCollection {
-    private var memory: LentMemory?
+    private var memory: LentMemory?, marks: LentMemory?
     private(set) var count = 0
     var startIndex: Int { 0 }
     var endIndex: Int { count }
@@ -256,8 +256,8 @@ struct AgentDust {
       guard let memory, i >= 0, i < count else { preconditionFailure("no such grain") }
       return memory.start.assumingMemoryBound(to: Grain.self)[i]
     }
-    /// The grains, to work on. Dust that was copied gets grains of its own first.
-    mutating func change(_ body: (UnsafeMutablePointer<Grain>) -> Void) {
+    /// The grains and the room for their marks, to work on. Dust that was copied gets its own first.
+    fileprivate mutating func change(_ body: (UnsafeMutablePointer<Grain>, UnsafeMutablePointer<Mark>) -> Void) {
       guard count > 0 else { return }
       if !isKnownUniquelyReferenced(&memory) {
         let old = self
@@ -266,7 +266,8 @@ struct AgentDust {
           return old.count
         }
       }
-      if let memory { body(memory.start.assumingMemoryBound(to: Grain.self)) }
+      if marks == nil { marks = LentMemory(count * MemoryLayout<Mark>.stride) }
+      if let memory, let marks { body(memory.start.assumingMemoryBound(to: Grain.self), marks.start.bindMemory(to: Mark.self, capacity: count)) }
     }
   }
   static let start: Float = 0.9, sweep: Float = 3, spread: Float = 0.35
@@ -385,7 +386,7 @@ struct AgentDust {
   private static let palePaint: UInt32 = 0xFFA4_94EA // the same pale
 
   /// What one grain leaves on a picture: a cell of the weave, or a streak.
-  private struct Mark { var at = SIMD2<Float>(), way = SIMD2<Float>(), color = SIMD3<Float>(), alpha: Float = 0, gap: Float = -1 }
+  fileprivate struct Mark { var at = SIMD2<Float>(), way = SIMD2<Float>(), color = SIMD3<Float>(), alpha: Float = 0, gap: Float = -1 }
 
   /// Over what the picture holds. `origin` is where the chart begins, in points from the picture's top left.
   /// The work is shared among the cores, so that a frame is ready long before it is due.
@@ -397,13 +398,10 @@ struct AgentDust {
     let blur: Float = drawn >= 0 && passed > 0.001 && passed < 0.1 ? 0.013 / passed : 0
     drawn = time
     let side = Int((Float(Self.step) * scale).rounded()), mover = AgentDust(like: self), part = 1024, bands = 12
-    let marks = UnsafeMutablePointer<Mark>.allocate(capacity: count)
-    marks.initialize(repeating: Mark(), count: count)
-    defer { marks.deallocate() }
-    grains.change { grains in
+    grains.change { grains, marks in
       nonisolated(unsafe) let grains = grains, marks = marks, pixels = pixels
       DispatchQueue.concurrentPerform(iterations: (count + part - 1) / part) { k in
-        for i in (k * part)..<min(count, (k + 1) * part) { marks[i] = mover.mark(&grains[i], time, origin, scale, blur) }
+        for i in (k * part)..<min(count, (k + 1) * part) { (marks + i).initialize(to: mover.mark(&grains[i], time, origin, scale, blur)) }
       }
       DispatchQueue.concurrentPerform(iterations: bands) { k in
         let top = h * k / bands, bottom = h * (k + 1) / bands
