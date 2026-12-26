@@ -174,6 +174,7 @@ public enum TextExtraction {
     var inHead = false
     var hasClosingAngle = true
     var commentsEnd = true
+    var quotesEnd = true
     while i < bytes.count, out.count <= stopAfter {
       let c = bytes[i]
       if c == UInt8(ascii: "<"), hasClosingAngle, i + 1 < bytes.count {
@@ -190,7 +191,12 @@ public enum TextExtraction {
         }
         // "a < b > c" does not start a tag name. Keep the "<" without scanning ahead for ">".
         if (nameStart < bytes.count && isLetter(bytes[nameStart])) || next == UInt8(ascii: "!") || next == UInt8(ascii: "?") {
-          if let close = bytes[nameStart...].firstIndex(of: UInt8(ascii: ">")) {
+          var tagEnd = quotesEnd && isLetter(next) ? Self.endOfTag(in: bytes, from: nameStart) : nil
+          if tagEnd == nil {
+            tagEnd = bytes[nameStart...].firstIndex(of: UInt8(ascii: ">"))
+            if isLetter(next) { quotesEnd = false }
+          }
+          if let close = tagEnd {
             let name = String(decoding: bytes[nameStart..<close].prefix { isLetter($0) || isDigit($0) }, as: UTF8.self).lowercased()
             if !closing, Self.rawTags.contains(name), bytes[close - 1] != UInt8(ascii: "/") {
               // Only its own end tag ends it: a "<" inside is text, as in "if (a < b)" or "a<b".
@@ -225,6 +231,26 @@ public enum TextExtraction {
       } while i < bytes.count && bytes[i] & 0xC0 == 0x80
     }
     return String(decoding: out, as: UTF8.self)
+  }
+
+  /// The `>` that ends a start tag: not one in a quoted value. A quote counts only right after a `=`,
+  /// so the one in `title=it's` doesn't. Nil when a quote is never closed.
+  private static func endOfTag(in bytes: [UInt8], from start: Int) -> Int? {
+    var quote: UInt8?
+    var last: UInt8 = 0
+    for i in start..<bytes.count {
+      let c = bytes[i]
+      if let open = quote {
+        if c == open { (quote, last) = (nil, 0) }
+      } else if c == UInt8(ascii: ">") {
+        return i
+      } else if last == UInt8(ascii: "="), c == UInt8(ascii: "\"") || c == UInt8(ascii: "'") {
+        quote = c
+      } else if c > 0x20 {
+        last = c
+      }
+    }
+    return nil
   }
 
   /// Where the text after the next `-->` starts.
