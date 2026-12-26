@@ -56,23 +56,24 @@ final class NotchSystemPage: NSView, NotchPage {
   private var rows: [SystemMetricRow] = []
   private var emptyLabel: NSTextField?
 
-  private static let memoryFormatter: ByteCountFormatter = {
-    let f = ByteCountFormatter()
-    f.countStyle = .memory
-    f.allowedUnits = [.useGB, .useMB, .useTB]
-    f.includesUnit = true
-    f.isAdaptive = true
-    return f
-  }()
-
-  private static let diskFormatter: ByteCountFormatter = {
-    let f = ByteCountFormatter()
-    f.countStyle = .file
-    f.allowedUnits = [.useGB, .useMB, .useTB]
-    f.includesUnit = true
-    f.isAdaptive = true
-    return f
-  }()
+  /// Formats byte counts to at most one decimal (e.g. "11.4 GB", "16 GB"), dropping ".0".
+  static func formatBytes(_ bytes: UInt64, binary: Bool) -> String {
+    let base: Double = binary ? 1024 : 1000
+    let mb = base * base
+    let gb = mb * base
+    let tb = gb * base
+    let value = Double(bytes)
+    func oneDecimal(_ scaled: Double, _ unit: String) -> String {
+      let rounded = (scaled * 10).rounded() / 10
+      if rounded.truncatingRemainder(dividingBy: 1) == 0 {
+        return "\(Int(rounded)) \(unit)"
+      }
+      return String(format: "%.1f %@", rounded, unit)
+    }
+    if value >= tb { return oneDecimal(value / tb, "TB") }
+    if value >= gb { return oneDecimal(value / gb, "GB") }
+    return "\(Int((value / mb).rounded())) MB"
+  }
 
   override var isFlipped: Bool { true }
 
@@ -160,27 +161,41 @@ final class NotchSystemPage: NSView, NotchPage {
     guard let snapshot else { return [] }
     var list: [MetricEntry] = []
     if let mem = snapshot.memory {
-      let used = Self.memoryFormatter.string(fromByteCount: Int64(clamping: mem.usedBytes))
-      let total = Self.memoryFormatter.string(fromByteCount: Int64(clamping: mem.totalBytes))
-      let pressureColor: NSColor = switch mem.pressure {
+      let used = Self.formatBytes(mem.usedBytes, binary: true)
+      let total = Self.formatBytes(mem.totalBytes, binary: true)
+      let pressureWord: String? = switch mem.pressure {
+      case .normal: "Normal"
+      case .warning: "Getting short"
+      case .critical: "Short"
+      case .unknown: nil
+      }
+      let pressureSpoken: String? = switch mem.pressure {
+      case .normal: "memory is normal"
+      case .warning: "memory is getting short"
+      case .critical: "memory is short"
+      case .unknown: nil
+      }
+      let pressureColor: NSColor? = switch mem.pressure {
       case .normal: greenInk
       case .warning: amberInk
       case .critical: redInk
-      case .unknown: quietInk
+      case .unknown: nil
       }
       let barColor: NSColor = switch mem.pressure {
       case .warning: amberInk
       case .critical: redInk
       case .normal, .unknown: accentBarColor
       }
+      let spoken = [ "\(used) used of \(total)", pressureSpoken ].compactMap { $0 }.joined(separator: ", ")
       list.append(MetricEntry(
         title: "Memory",
         valueText: "\(used) of \(total)",
-        suffixText: mem.pressure.rawValue,
+        compactValueText: nil,
+        suffixText: pressureWord,
         suffixColor: pressureColor,
         fraction: mem.usedFraction,
         barColor: barColor,
-        spokenValue: "\(used) used of \(total), pressure \(mem.pressure.rawValue)"
+        spokenValue: spoken
       ))
     }
     if let cpu = snapshot.cpu {
@@ -189,6 +204,7 @@ final class NotchSystemPage: NSView, NotchPage {
         list.append(MetricEntry(
           title: "Processor",
           valueText: "–",
+          compactValueText: nil,
           suffixText: nil,
           suffixColor: nil,
           fraction: 0,
@@ -201,6 +217,7 @@ final class NotchSystemPage: NSView, NotchPage {
         list.append(MetricEntry(
           title: "Processor",
           valueText: "\(rounded)%",
+          compactValueText: nil,
           suffixText: nil,
           suffixColor: nil,
           fraction: pct / 100.0,
@@ -215,6 +232,7 @@ final class NotchSystemPage: NSView, NotchPage {
       list.append(MetricEntry(
         title: "Graphics",
         valueText: "\(rounded)%",
+        compactValueText: nil,
         suffixText: nil,
         suffixColor: nil,
         fraction: gpu / 100.0,
@@ -223,18 +241,19 @@ final class NotchSystemPage: NSView, NotchPage {
       ))
     }
     if let disk = snapshot.disk {
-      let avail = Self.diskFormatter.string(fromByteCount: Int64(clamping: disk.availableBytes))
-      let total = Self.diskFormatter.string(fromByteCount: Int64(clamping: disk.totalBytes))
-      let usedPct = Int((disk.usedFraction * 100).rounded())
+      let used = Self.formatBytes(disk.usedBytes, binary: false)
+      let avail = Self.formatBytes(disk.availableBytes, binary: false)
+      let total = Self.formatBytes(disk.totalBytes, binary: false)
       let barColor = disk.usedFraction >= 0.92 ? redInk : disk.usedFraction >= 0.85 ? amberInk : accentBarColor
       list.append(MetricEntry(
         title: "Disk",
-        valueText: "\(avail) available of \(total)",
+        valueText: "\(used) used, \(avail) available",
+        compactValueText: "\(avail) available of \(total)",
         suffixText: nil,
         suffixColor: nil,
         fraction: disk.usedFraction,
         barColor: barColor,
-        spokenValue: "\(avail) available of \(total), \(usedPct) percent used"
+        spokenValue: "\(used) used, \(avail) available of \(total)"
       ))
     }
     return list
@@ -392,6 +411,7 @@ final class NotchSystemPage: NSView, NotchPage {
   private struct MetricEntry {
     let title: String
     let valueText: String
+    let compactValueText: String?
     let suffixText: String?
     let suffixColor: NSColor?
     let fraction: Double
@@ -422,6 +442,7 @@ final class NotchSystemPage: NSView, NotchPage {
       row.update(
         title: entry.title,
         value: entry.valueText,
+        compactValue: entry.compactValueText,
         suffix: entry.suffixText,
         suffixColor: entry.suffixColor,
         fraction: entry.fraction,
@@ -480,6 +501,7 @@ final class NotchSystemPage: NSView, NotchPage {
 private final class SystemMetricRow: NSView {
   private var titleText = ""
   private var valueText = ""
+  private var compactValueText: String?
   private var suffixText: String?
   private var suffixColor: NSColor?
   private var fraction: Double = 0
@@ -500,11 +522,12 @@ private final class SystemMetricRow: NSView {
   }
   required init?(coder: NSCoder) { nil }
 
-  func update(title: String, value: String, suffix: String?, suffixColor: NSColor?, fraction: Double,
+  func update(title: String, value: String, compactValue: String?, suffix: String?, suffixColor: NSColor?, fraction: Double,
               barColor: NSColor, trackColor: NSColor, primaryInk: NSColor, quietInk: NSColor,
               scale: CGFloat, spokenValue: String) {
     titleText = title
     valueText = value
+    compactValueText = compactValue
     suffixText = suffix
     self.suffixColor = suffixColor
     self.fraction = min(1, max(0, fraction))
@@ -518,6 +541,25 @@ private final class SystemMetricRow: NSView {
     needsDisplay = true
   }
 
+  private func buildRightText(_ text: String, valueFont: NSFont, scale s: CGFloat) -> NSMutableAttributedString {
+    let attr = NSMutableAttributedString(string: text, attributes: [
+      .font: valueFont, .foregroundColor: quietInk, .kern: -0.14
+    ])
+    if let suffixText, !suffixText.isEmpty {
+      attr.append(NSAttributedString(string: " · ", attributes: [
+        .font: valueFont, .foregroundColor: quietInk
+      ]))
+      attr.append(NSAttributedString(string: suffixText, attributes: [
+        .font: NSFont.study(12.5 * s, 550), .foregroundColor: suffixColor ?? quietInk, .kern: -0.12
+      ]))
+    }
+    let style = NSMutableParagraphStyle()
+    style.alignment = .right
+    style.lineBreakMode = .byTruncatingTail
+    attr.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: attr.length))
+    return attr
+  }
+
   override func draw(_ dirtyRect: NSRect) {
     let s = scale
     let topMid = ceil(11 * s)
@@ -528,24 +570,13 @@ private final class SystemMetricRow: NSView {
     let titleSize = titleStr.size()
     titleStr.draw(in: NSRect(x: 0, y: (topMid - titleSize.height / 2).rounded(), width: ceil(titleSize.width) + 2, height: ceil(titleSize.height)))
 
-    let rightAttr = NSMutableAttributedString(string: valueText, attributes: [
-      .font: valueFont, .foregroundColor: quietInk, .kern: -0.14
-    ])
-    if let suffixText, !suffixText.isEmpty {
-      rightAttr.append(NSAttributedString(string: " · ", attributes: [
-        .font: valueFont, .foregroundColor: quietInk
-      ]))
-      rightAttr.append(NSAttributedString(string: suffixText, attributes: [
-        .font: NSFont.study(12.5 * s, 550), .foregroundColor: suffixColor ?? quietInk, .kern: -0.12
-      ]))
-    }
-    let style = NSMutableParagraphStyle()
-    style.alignment = .right
-    style.lineBreakMode = .byTruncatingTail
-    rightAttr.addAttribute(.paragraphStyle, value: style, range: NSRange(location: 0, length: rightAttr.length))
-    let rightSize = rightAttr.size()
     let rightX = ceil(titleSize.width) + 12
     let rightW = max(0, bounds.width - rightX)
+    var rightAttr = buildRightText(valueText, valueFont: valueFont, scale: s)
+    if let compactValueText, rightAttr.size().width > rightW {
+      rightAttr = buildRightText(compactValueText, valueFont: valueFont, scale: s)
+    }
+    let rightSize = rightAttr.size()
     rightAttr.draw(in: NSRect(x: rightX, y: (topMid - rightSize.height / 2).rounded(), width: rightW, height: ceil(rightSize.height)))
 
     // Quiet bar
