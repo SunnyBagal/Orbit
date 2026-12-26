@@ -3,14 +3,16 @@ import ClipCore
 import ClipCoreTestSupport
 
 /// A pin tile is named after the app its clip came from. When macOS answers with that name after the
-/// tile was made, the tile that stands gets it, with the page open and with the page left.
-/// Synthetic clips and two apps every Mac has, own store and defaults, offscreen.
+/// tile was made, the tile that stands gets it, with the page open and with the page left. The page asks
+/// for the names itself, once for each change of its pins. The probe holds back the news of an answer.
+/// Synthetic clips and three apps every Mac has, own store and defaults, offscreen.
 @main @MainActor
 enum PinNamesAppProbe {
   struct Failure: Error { let what: String }
   static var good = 0, bad = 0, copies = 0
   static let library = LibraryWindow()
-  static let meter = "com.apple.DigitalColorMeter", monitor = "com.apple.ActivityMonitor"
+  static let meter = "com.apple.DigitalColorMeter", monitor = "com.apple.ActivityMonitor", editor = "com.apple.ScriptEditor2"
+  static var holds = true, held = 0
 
   static func check(_ ok: Bool, _ name: String, _ seen: String = "") {
     if ok { good += 1 } else { bad += 1 }
@@ -42,39 +44,61 @@ enum PinNamesAppProbe {
     let suite = "orbit-pin-names-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
     let store = try ClipStore(directory: folder)
-    // The sidebar asks for the names of the 20 busiest apps. The two that are pinned aren't among them.
+    // The sidebar asks for the names of the 20 busiest apps. The pinned ones aren't among them.
     for i in 0..<40 { _ = try copy(store, from: "com.example.app\(i % 20)") }
     for app in [meter, monitor] { try store.pin(try copy(store, from: app)) }
 
     library.show(store: store, settings: AppSettings(defaults: defaults), section: .tool(.queue), onCopy: { _, _, done in done(.init(result: .copiedOnly)) }, onStoreMutated: {})
     defer { library.close() }
-    guard let window = library.activeWindow, let model = library.activeModel else { throw Failure(what: "No Library") }
+    guard let window = library.activeWindow, let model = library.activeModel, let tell = model.onChange else { throw Failure(what: "No Library") }
+    model.onChange = { kind in
+      if case .feedAppMetadata = kind, holds { held += 1 } else { tell(kind) }
+    }
+    func release() { holds = false; if held > 0 { held = 0; tell(.feedAppMetadata) } }
+    func raw(_ app: String) -> [String] { Array(repeating: String(app.split(separator: ".").last!), count: 3) }
+    func right(_ app: String) -> [String] { Array(repeating: model.appInfos[app]?.name ?? "no answer", count: 3) }
     window.setContentSize(NSSize(width: 1160, height: 700))
-    guard try await until({ tile(meter) != nil && tile(monitor) != nil && model.appInfos["com.example.app0"] != nil }),
-          let first = tile(meter), let second = tile(monitor) else { throw Failure(what: "No pin tiles") }
-    check(model.appInfos[meter] == nil && model.appInfos[monitor] == nil, "control: nobody asked for these two names yet")
-    check(names(first) == Array(repeating: "DigitalColorMeter", count: 3) && names(second) == Array(repeating: "ActivityMonitor", count: 3),
-          "control: until then a tile has the end of the bundle ID", "\(names(first) + names(second))")
 
-    // The page is open, with the keyboard on the tile, when the answer comes.
+    // The Library opens on this page, and no other section is ever shown.
+    guard try await until({ tile(meter) != nil && tile(monitor) != nil }), let first = tile(meter), let second = tile(monitor) else { throw Failure(what: "No pin tiles") }
+    check(names(first) == raw(meter) && names(second) == raw(monitor), "control: before the answer a tile has the end of the bundle ID", "\(names(first) + names(second))")
+    check(try await until { model.appInfos[meter] != nil && model.appInfos[monitor] != nil && held > 0 }, "the page itself asks for the names of its pins' apps")
+    check(right(meter) != raw(meter) && right(monitor) != raw(monitor), "control: macOS has other names for them", "\(right(meter)[0]), \(right(monitor)[0])")
     window.makeFirstResponder(first.parts[0])
-    for _ in 0..<3 { _ = try copy(store, from: meter) }
-    model.loadStats()
-    guard try await until({ model.appInfos[meter] != nil }), let name = model.appInfos[meter]?.name else { throw Failure(what: "No answer for the first app") }
-    check(name != "DigitalColorMeter", "control: macOS has another name for it", name)
-    check(names(first) == Array(repeating: name, count: 3), "the open page: read and spoken, the tile has the name", "\(names(first))")
-    check(tile(meter) === first && window.firstResponder === first.parts[0], "…it is the same tile, and the keyboard is still on it")
-    check(model.appInfos[monitor] == nil && names(second) == Array(repeating: "ActivityMonitor", count: 3), "…and a tile without an answer stays as it was", "\(names(second))")
+    release()
+    check(names(first) == right(meter) && names(second) == right(monitor), "the open page: read and spoken, the tiles have the names", "\(names(first) + names(second))")
+    check(tile(meter) === first && tile(monitor) === second && window.firstResponder === first.parts[0], "…they are the same tiles, and the keyboard is still where it was")
 
-    // The page is left, and Clipboard's list asks.
+    // One more pin. The page is left before the answer to it comes.
     model.selectSection(.library)
-    guard try await until({ model.appInfos[monitor] != nil }), let other = model.appInfos[monitor]?.name else { throw Failure(what: "No answer for the second app") }
-    check(other != "ActivityMonitor", "control: macOS has another name for this one too", other)
+    try await Task.sleep(for: .milliseconds(100))
+    // Clipboard's list would ask for a new clip's app too, so the clip comes after it was read.
+    holds = true
+    held = 0
+    try store.pin(try copy(store, from: editor))
+    check(model.appInfos[editor] == nil, "control: nobody asked for the new pin's app yet")
+    model.selectSection(.tool(.queue))
+    guard try await until({ tile(editor) != nil }), let third = tile(editor), let kept = tile(meter) else { throw Failure(what: "No tile for the new pin") }
+    check(names(third) == raw(editor) && names(kept) == right(meter), "control: the new tile has no name yet, the others have theirs", "\(names(third))")
+    check(try await until { model.appInfos[editor] != nil && held > 0 }, "the page asks for the new pin's app")
+    model.selectSection(.library)
+    try await Task.sleep(for: .milliseconds(100))
+    release()
     model.selectSection(.tool(.queue))
     try await Task.sleep(for: .milliseconds(400))
-    check(tile(monitor) === second && tile(meter) === first, "back on the page: the tiles are the ones that were built")
-    check(names(second) == Array(repeating: other, count: 3), "…and read and spoken, the name is right", "\(names(second))")
-    check(names(first) == Array(repeating: name, count: 3), "…the other one's too", "\(names(first))")
+    check(tile(editor) === third && tile(meter) === kept, "answered while the page was away: the tiles are the ones that were built")
+    check(names(third) == right(editor) && right(editor) != raw(editor), "…and read and spoken, the name is right", "\(names(third))")
+
+    // The same pins again: nothing to ask. A name that is gone from memory meanwhile stays on its tile.
+    model.selectSection(.library)
+    try await Task.sleep(for: .milliseconds(400))
+    let name = names(kept)
+    model.appInfos[meter] = nil
+    model.selectSection(.tool(.queue))
+    try await Task.sleep(for: .milliseconds(600))
+    check(model.appInfos[meter] == nil, "a visit without a change of the pins doesn't ask again")
+    tell(.feedAppMetadata)
+    check(tile(meter) === kept && names(kept) == name && name != raw(meter), "…and the tile keeps its name", "\(names(kept))")
   }
 
   static func main() async {
