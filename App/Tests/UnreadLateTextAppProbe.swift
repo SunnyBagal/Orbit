@@ -35,7 +35,7 @@ enum UnreadLateTextAppProbe {
     capture.captureNow(); await capture.drain()
     guard try store.page(.text).items.count == 1 else { throw Failure.notSaved }
     let first = source.asked
-    if ignoring { try store.update { $0.ignoredTypes.insert(PasteboardTypes.html) } }
+    if ignoring { try store.update { $0.ignoredTypes.append(PasteboardTypes.html) } }
     try? await Task.sleep(for: .milliseconds(150))
     capture.captureNow(); await capture.drain()
     return (first, source.asked - first)
