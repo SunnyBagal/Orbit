@@ -86,12 +86,51 @@ enum KeptSettingsAppProbe {
     }
   }
 
+  /// Exports: without a folder of one's own, the page names the one macOS puts screenshots in.
+  /// The setting is given to this process alone, over the Mac's own, which is neither read out nor changed.
+  static func imageFolder() async throws {
+    let old = try makeTemporaryStoreDirectory("pictures-old"), new = try makeTemporaryStoreDirectory("pictures-new")
+    let own = try makeTemporaryStoreDirectory("pictures-own")
+    let arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+    defer { UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain) }
+    func macOSSaysNow(_ folder: URL) {
+      UserDefaults.standard.setVolatileDomain(arguments.merging(["location": folder.path]) { $1 }, forName: UserDefaults.argumentDomain)
+    }
+    func isShown(_ folder: URL) -> Bool { words.contains((folder.path as NSString).abbreviatingWithTildeInPath) }
+    macOSSaysNow(old)
+    try await open(.exports) { model, settings in
+      check(settings.resolvedImageExportDirectory.path == old.path && isShown(old), "control: Exports names the folder macOS has")
+
+      try await away(model)
+      var builds = try await visit(model)
+      check(isShown(old) && builds == 0, "Exports, nothing changed: the page is the one that was built", "\(builds) more builds")
+
+      try await away(model) { macOSSaysNow(new) }
+      check(settings.resolvedImageExportDirectory.path == new.path, "control: pictures go to the new folder")
+      builds = try await visit(model)
+      check(isShown(new) && !isShown(old), "changed meanwhile: the page names the new folder")
+      check(builds <= 1, "…and was built once at most", "\(builds)")
+
+      try await away(model)
+      builds = try await visit(model)
+      check(isShown(new) && builds == 0, "nothing changed: the same page again", "\(builds) more builds")
+
+      // A folder of one's own: what macOS says doesn't matter.
+      try await away(model) { settings.values.imageExportDirectory = own.path }
+      builds = try await visit(model)
+      check(isShown(own) && builds == 1, "a folder of one's own: the page names it", "\(builds) builds")
+      try await away(model) { macOSSaysNow(old) }
+      builds = try await visit(model)
+      check(isShown(own) && builds == 0, "…and macOS's folder changes nothing on it", "\(builds) more builds")
+    }
+  }
+
   static func main() async {
     setvbuf(stdout, nil, _IOLBF, 0)
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
-    do { try requireOrbitGuard(); try await collectNotice() } catch { print("STOPPED \(error)"); exit(2) }
+    do { try requireOrbitGuard(); try await collectNotice(); try await imageFolder() } catch { print("STOPPED \(error)"); exit(2) }
     print("\(good) of \(good + bad) ok")
     if bad > 0 { exit(1) }
   }
