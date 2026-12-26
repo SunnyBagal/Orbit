@@ -362,7 +362,8 @@ public final class SystemSampler: @unchecked Sendable {
   private let topAppsEvery: Int
   private let diskEvery: Int
   private let useMemoryPressureSource: Bool
-  private let queue = DispatchQueue(label: "com.sunnybagal.orbit.system-sampler", qos: .utility)
+  /// Empties its autorelease pool after each reading, not when macOS gets round to it.
+  private let queue = DispatchQueue(label: "com.sunnybagal.orbit.system-sampler", qos: .utility, autoreleaseFrequency: .workItem)
 
   private struct Gate {
     var generation: UInt64 = 0
