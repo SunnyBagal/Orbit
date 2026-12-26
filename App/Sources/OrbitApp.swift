@@ -2231,7 +2231,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     confirmButton.keyEquivalent = ""
     let cancelButton = alert.addButton(withTitle: confirmation.cancelButtonTitle)
     cancelButton.keyEquivalent = "\u{1b}"
-    let confirmed = environment.runClearAlert(alert) == .alertFirstButtonReturn
+    alert.window.preventsApplicationTerminationWhenModal = false // or Quit would wait for an answer
+    // Quit ends the question, and that is No, also for a button pressed while Soltro is already quitting.
+    let confirmed = environment.runClearAlert(alert) == .alertFirstButtonReturn && !isTerminating
     if confirmed { userDeletes.flushStaged() }
     return confirmed
   }
