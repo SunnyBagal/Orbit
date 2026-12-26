@@ -105,7 +105,7 @@ public enum TextExtraction {
     }
 
     func read(_ page: Int, _ first: UInt8, _ second: UInt8? = nil) -> String {
-      let key = page << 16 | Int(first) << 8 | Int(second ?? 0)
+      let key = page << 17 | Int(first) << 9 | (second.map { Int($0) + 1 } ?? 0)  // a zero byte isn't "none"
       if let known = readBytes[key] { return known }
       let text = String(data: Data([first] + (second.map { [$0] } ?? [])), encoding: Self.encoding(page)) ?? ""
       readBytes[key] = text

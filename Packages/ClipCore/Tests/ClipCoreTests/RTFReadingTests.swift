@@ -70,4 +70,10 @@ struct RTFReadingTests {
     let data = Data(("{\\rtf1\\ansi" + Self.fonts + body + "}").utf8), full = TextExtraction.rtf(data)
     for limit in 1..<60 { #expect(full.hasPrefix(TextExtraction.rtf(data, limit: limit))) }
   }
+
+  @Test("A zero byte after half a letter doesn't change how the half is read")
+  func zeroByte() {
+    #expect(read(#"a\'fd\'00\'fd"#, header: #"\ansi\ansicpg10008"#) == "a©\0©")
+    #expect(read(#"a\'fd{b}\'fd\'00"#, header: #"\ansi\ansicpg10008"#) == "a©b©\0")
+  }
 }
