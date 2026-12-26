@@ -1545,6 +1545,7 @@ final class OrbitSettingsViewController: NSViewController {
     note.font = .systemFont(ofSize: 11.5, weight: .medium)
     note.textColor = LibraryPalette.warning
     note.isHidden = true
+    note.frame = .zero // until there is something to say, or it lies on the row's name
     row.addSubview(note)
     field.onFocusChange = { [weak box] focused in
       box?.isFocused = focused
