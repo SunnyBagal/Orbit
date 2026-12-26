@@ -171,7 +171,7 @@ public enum TextExtraction {
     let stopAfter = limit ?? Int.max
     var out: [UInt8] = []
     var i = 0
-    var skipUntil: String?
+    var inHead = false
     var hasClosingAngle = true
     while i < bytes.count, out.count <= stopAfter {
       let c = bytes[i]
@@ -183,10 +183,16 @@ public enum TextExtraction {
         if (nameStart < bytes.count && isLetter(bytes[nameStart])) || next == UInt8(ascii: "!") || next == UInt8(ascii: "?") {
           if let close = bytes[nameStart...].firstIndex(of: UInt8(ascii: ">")) {
             let name = String(decoding: bytes[nameStart..<close].prefix { isLetter($0) || isDigit($0) }, as: UTF8.self).lowercased()
-            if let skip = skipUntil {
-              if closing, name == skip { skipUntil = nil }
-            } else if !closing, ["script", "style", "head", "title"].contains(name), bytes[close - 1] != UInt8(ascii: "/") {
-              skipUntil = name
+            if !closing, Self.rawTags.contains(name), bytes[close - 1] != UInt8(ascii: "/") {
+              // Only its own end tag ends it: a "<" inside is text, as in "if (a < b)" or "a<b".
+              i = Self.endOfRawText(name, in: bytes, from: close + 1)
+              continue
+            }
+            if inHead {
+              // The end tag may be left out: the body ends the head too.
+              if name == (closing ? "head" : "body") { inHead = false }
+            } else if !closing, name == "head", bytes[close - 1] != UInt8(ascii: "/") {
+              inHead = true
             } else if name == "br" || (closing && Self.blockTags.contains(name)) {
               out.append(UInt8(ascii: "\n"))
             }
@@ -196,7 +202,7 @@ public enum TextExtraction {
           hasClosingAngle = false
         }
       }
-      if skipUntil == nil, c == UInt8(ascii: "&"),
+      if !inHead, c == UInt8(ascii: "&"),
          let semicolon = bytes[(i + 1)..<min(i + 12, bytes.count)].firstIndex(of: UInt8(ascii: ";")),
          let decoded = Self.entity(String(decoding: bytes[(i + 1)..<semicolon], as: UTF8.self)) {
         out.append(contentsOf: decoded.utf8)
@@ -205,11 +211,25 @@ public enum TextExtraction {
       }
       // A letter goes in whole, so that a limit never cuts one.
       repeat {
-        if skipUntil == nil { out.append(bytes[i]) }
+        if !inHead { out.append(bytes[i]) }
         i += 1
       } while i < bytes.count && bytes[i] & 0xC0 == 0x80
     }
     return String(decoding: out, as: UTF8.self)
+  }
+
+  /// Where the text after `</name …>` starts, or the end when `name` is never closed.
+  private static func endOfRawText(_ name: String, in bytes: [UInt8], from start: Int) -> Int {
+    let name = Array(name.utf8)
+    var i = start
+    while let open = bytes[i...].firstIndex(of: UInt8(ascii: "<")) {
+      i = open + 1
+      let end = open + 2 + name.count
+      guard end < bytes.count, bytes[i] == UInt8(ascii: "/"), !isLetter(bytes[end]), !isDigit(bytes[end]),
+            zip(bytes[(open + 2)..<end], name).allSatisfy({ $0 | 0x20 == $1 }) else { continue }
+      return bytes[end...].firstIndex(of: UInt8(ascii: ">")).map { $0 + 1 } ?? bytes.count
+    }
+    return bytes.count
   }
 
   private static let skippedDestinations: Set<String> = [
@@ -217,6 +237,7 @@ public enum TextExtraction {
     "footerl", "footerr", "footnote", "listtable", "listoverridetable", "rsidtbl", "generator",
     "xmlnstbl", "themedata", "colorschememapping", "latentstyles", "datastore", "object", "fldinst",
   ]
+  private static let rawTags: Set<String> = ["script", "style", "title"]
   private static let blockTags: Set<String> = ["p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "pre", "blockquote"]
 
   private static func isLetter(_ byte: UInt8) -> Bool {
