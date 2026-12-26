@@ -1733,6 +1733,7 @@ final class OrbitSettingsViewController: NSViewController {
     alert.alertStyle = .warning
     alert.addButton(withTitle: "Cancel")
     alert.addButton(withTitle: "Capture Only These Apps")
+    alert.window.preventsApplicationTerminationWhenModal = false // or Quit would wait for an answer
     if askAllowlist(alert) == .alertSecondButtonReturn { settings.values = next }
   }
 
