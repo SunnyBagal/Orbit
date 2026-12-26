@@ -278,15 +278,63 @@ public struct SystemReader: Sendable {
     self.readDisks = readDisks
   }
 
-  public static let live = SystemReader(
-    readHostInfo: SystemSampler.liveHostInfo,
-    readMemoryCounters: SystemSampler.liveMemoryCounters,
-    readInitialPressure: SystemSampler.liveInitialPressure,
-    readCPUCounters: SystemSampler.liveCPUCounters,
-    readGraphics: SystemSampler.liveGraphicsReading,
-    readTopApps: { SystemSampler.groupTopApps(SystemSampler.liveProcessSamples(), limit: 3) },
-    readDisks: SystemSampler.liveDisks
-  )
+  /// New for each sampler: what it keeps between two readings goes with that sampler when the page closes.
+  public static var live: SystemReader {
+    let graphics = SystemGraphicsReader()
+    return SystemReader(
+      readHostInfo: SystemSampler.liveHostInfo,
+      readMemoryCounters: SystemSampler.liveMemoryCounters,
+      readInitialPressure: SystemSampler.liveInitialPressure,
+      readCPUCounters: SystemSampler.liveCPUCounters,
+      readGraphics: { graphics.read() },
+      readTopApps: { SystemSampler.groupTopApps(SystemSampler.liveProcessSamples(), limit: 3) },
+      readDisks: SystemSampler.liveDisks
+    )
+  }
+}
+
+/// Finds the graphics processors once and then asks each only for its load, not for its hundreds of properties.
+/// "Device Utilization %" is no public promise: without it there is no reading, and it looks for them again.
+/// Only used on one sampler's queue.
+private final class SystemGraphicsReader: @unchecked Sendable {
+  private var found: [(service: io_object_t, name: Any?)] = []
+
+  deinit { forget() }
+
+  func read() -> SystemGraphicsReading? {
+    if let reading = readFound() { return reading }
+    find()
+    return readFound()
+  }
+
+  private func readFound() -> SystemGraphicsReading? {
+    SystemSampler.graphicsReading(fromAccelerators: found.compactMap { service, name in
+      guard let all = Self.property("PerformanceStatistics", of: service) as? NSDictionary,
+            let load = all["Device Utilization %"] else { return nil }
+      var entry: [String: Any] = ["PerformanceStatistics": ["Device Utilization %": load]]
+      entry["model"] = name
+      return entry
+    })
+  }
+
+  private func find() {
+    forget()
+    var iterator: io_iterator_t = 0
+    guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iterator) == KERN_SUCCESS else { return }
+    defer { IOObjectRelease(iterator) }
+    while case let service = IOIteratorNext(iterator), service != 0 {
+      found.append((service, Self.property("model", of: service)))
+    }
+  }
+
+  private func forget() {
+    found.forEach { IOObjectRelease($0.service) }
+    found = []
+  }
+
+  private static func property(_ key: String, of service: io_object_t) -> Any? {
+    IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
+  }
 }
 
 /// Samples memory, processor, graphics, top apps and disks off the main thread while started.
@@ -761,34 +809,6 @@ public final class SystemSampler: @unchecked Sendable {
         )
       }
     }
-  }
-
-  public static func liveGraphicsReading() -> SystemGraphicsReading? {
-    // "Device Utilization %" in IOAccelerator PerformanceStatistics is no public promise; hide when missing or odd.
-    var iterator: io_iterator_t = 0
-    guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOAccelerator"), &iterator) == KERN_SUCCESS else {
-      return nil
-    }
-    defer { IOObjectRelease(iterator) }
-    var best: SystemGraphicsReading?
-    while true {
-      let service = IOIteratorNext(iterator)
-      guard service != 0 else { break }
-      defer { IOObjectRelease(service) }
-      var unmanaged: Unmanaged<CFMutableDictionary>?
-      guard IORegistryEntryCreateCFProperties(service, &unmanaged, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-            let dict = unmanaged?.takeRetainedValue() as? [String: Any] else {
-        continue
-      }
-      if let reading = parseGraphicsReading(from: dict) {
-        if let existing = best {
-          if reading.percent > existing.percent { best = reading }
-        } else {
-          best = reading
-        }
-      }
-    }
-    return best
   }
 
   /// Every process with its parent, owner and start, and the memory of this user's own ones: macOS keeps
