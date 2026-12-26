@@ -2686,6 +2686,8 @@ public final class ClipStore: @unchecked Sendable {
     let dates = try Row.fetchAll(db, sql: "SELECT id, lastCopiedAt FROM item WHERE pinOrder IS NULL AND id IN (\(marks))", arguments: ids)
       .reduce(into: [String: Double]()) { $0[$1[0]] = $1[1] }
     var kept: [(id: String, place: Double)] = [], before: (place: Double, date: Double?)?
+    // The latest date of those that are in order again: a clip after them can be dated before it.
+    var inOrder: Double?
     for clip in noted {
       guard let date = dates[clip.id] else { continue }
       if before?.place != clip.place {
@@ -2694,7 +2696,11 @@ public final class ClipStore: @unchecked Sendable {
           ORDER BY lastCopiedAt DESC, id DESC LIMIT 1
           """, arguments: [clip.place] + ids))
       }
-      if (before?.date ?? date) > date || (kept.last?.place ?? date) > date { kept.append(clip) }
+      if (before?.date ?? date) > date || (kept.last?.place ?? date) > date || (inOrder ?? date) > date {
+        kept.append(clip)
+      } else {
+        inOrder = max(inOrder ?? date, date)
+      }
     }
     let left = Set(kept.map(\.id)), seen = Set(noted.map(\.id))
     lock.withLock { misdated.removeAll { seen.contains($0.id) && !left.contains($0.id) } }
