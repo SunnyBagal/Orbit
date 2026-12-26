@@ -1,6 +1,6 @@
 # Soltro
 
-Soltro is a free, open-source (MIT) clipboard manager for macOS 15+. It lives in the menu bar, with a Dock icon you can turn off, and hangs two non-activating panels either side of the notch (images on the left, text on the right), built in Swift 6 / AppKit with paged SQLite storage (GRDB + FTS5 trigram search) and content-addressed on-disk image blobs so history size does not grow idle RAM.
+Soltro is a free, open-source (MIT) clipboard manager for macOS 15+. It lives in the menu bar, with a Dock icon you can turn off, and hangs two non-activating panels side by side under the notch (images on the left, text on the right), built in Swift 6 / AppKit with paged SQLite storage (GRDB + FTS5 trigram search) and content-addressed on-disk image blobs so history size does not grow idle RAM.
 
 The app was called Orbit until December 2026. Its inner names still say so, because history, settings and permissions hang on them: the file `Orbit.app`, the bundle ID `com.sunnybagal.orbit`, the data folder, this repository and the code.
 
