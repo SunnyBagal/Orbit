@@ -83,7 +83,7 @@ public enum TextExtraction {
     let stopAfter = limit ?? Int.max
     var emitted = 0
     var out = String.UnicodeScalarView()
-    var groups: [(skipping: Bool, hidden: Bool, ucSkip: Int, page: Int?, inFontTable: Bool)] = []
+    var groups: [(skipping: Bool, inRowEnd: Bool, hidden: Bool, ucSkip: Int, page: Int?, inFontTable: Bool)] = []
     var documentPage = 1252
     var page: Int?  // the current font's code page, when its font table entry names one
     var fontPages: [Int: Int] = [:]
@@ -91,6 +91,7 @@ public enum TextExtraction {
     var inFontTable = false
     var readBytes: [Int: String] = [:]  // by code page and one or two bytes
     var skipping = false
+    var inRowEnd = false  // skipped as well, but for the \nestrow in it
     var hidden = false  // by \v: a cell in it still has its place in the row
     var ucSkip = 1
     var pendingSkip = 0
@@ -162,16 +163,18 @@ public enum TextExtraction {
       let c = bytes[i]
       switch c {
       case UInt8(ascii: "{"):
-        groups.append((skipping, hidden, ucSkip, page, inFontTable))
+        groups.append((skipping, inRowEnd, hidden, ucSkip, page, inFontTable))
         pendingSkip = 0  // a brace ends the stand-in
         i += 1
         // A group that starts with a known non-text destination is skipped whole.
         if let word = Self.controlWord(bytes, at: i), Self.skippedDestinations.contains(word) { skipping = true }
-        if i + 1 < bytes.count, bytes[i] == UInt8(ascii: "\\"), bytes[i + 1] == UInt8(ascii: "*"),
-           // It holds the end of a row of a table in a cell, and no text.
-           Self.controlWord(bytes, at: i + 2) != "nesttableprops" { skipping = true }
+        if i + 1 < bytes.count, bytes[i] == UInt8(ascii: "\\"), bytes[i + 1] == UInt8(ascii: "*") {
+          // This one holds the end of a row of a table in a cell.
+          inRowEnd = !skipping && Self.controlWord(bytes, at: i + 2) == "nesttableprops"
+          skipping = true
+        }
       case UInt8(ascii: "}"):
-        (skipping, hidden, ucSkip, page, inFontTable) = groups.popLast() ?? (false, false, 1, nil, false)
+        (skipping, inRowEnd, hidden, ucSkip, page, inFontTable) = groups.popLast() ?? (false, false, false, 1, nil, false)
         pendingSkip = 0
         i += 1
       case UInt8(ascii: "\\"):
@@ -243,7 +246,7 @@ public enum TextExtraction {
             case .nestedCell where !skipping:
               writeCellEnd()
               cellEnd = "\t"
-            case .nestedRow where !skipping: cellEnd = "\n"
+            case .nestedRow where !skipping || inRowEnd: cellEnd = "\n"
             case .row where !skipping:
               (cellEnd, pendingHighSurrogate) = (nil, nil)
               write("\n")
