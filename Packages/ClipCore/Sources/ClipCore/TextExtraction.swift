@@ -248,7 +248,10 @@ public enum TextExtraction {
               if inFontTable, let listedFont { fontPages[listedFont] = parameter.flatMap { Self.charsetPages[$0] } }
             case .plain: (page, hidden) = (nil, false)
             // That many bytes follow which aren't RTF: a brace in them is no brace.
-            case .binaryData: i += min(max(0, parameter ?? 0), bytes.count - i)
+            // A count too big for an Int is past the end as well.
+            case .binaryData:
+              let tooBig = parameter == nil && j < k && Self.isDigit(bytes[j])
+              i += min(max(0, parameter ?? (tooBig ? .max : 0)), bytes.count - i)
             case .cell where !skipping:
               // The last row of a table in this cell needs no line break of its own.
               if cellEnd == "\t" { writeCellEnd() }
