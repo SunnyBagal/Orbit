@@ -25,6 +25,25 @@ struct HTMLReadingTests {
   ])
   func comments(html: String, text: String) { #expect(read(html) == text) }
 
+  @Test("A greater-than sign in a quoted attribute doesn't end the tag", arguments: [
+    ("<div title=\"a>b\">After</div>", "After\n"),
+    ("<div title = 'a>b' lang=\"it's\">After</div>", "After\n"),
+    ("<div title=it's>After</div><p>it's</p>", "After\nit's\n"),
+    ("<a href=\"x>After</a><p>more</p>", "Aftermore\n"),
+  ])
+  func attributes(html: String, text: String) { #expect(read(html) == text) }
+
+  @Test("Many tags with an open quote or an open comment are read in linear time")
+  func staysLinear() {
+    for piece in ["<a b=\">", "<a b=\"> <a c=' ", "<!-- x > ", "<script>a<b", "<title/>", "&amp"] {
+      let html = String(repeating: piece, count: 60_000)
+      let start = DispatchTime.now().uptimeNanoseconds
+      _ = read(html)
+      let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds &- start) / 1_000_000
+      #expect(elapsedMs < 1_000, "\(piece) took \(elapsedMs) ms")
+    }
+  }
+
   @Test("A letter of several bytes is never cut by a limit")
   func limitKeepsLetters() {
     let html = String(repeating: "日本😀", count: 100)
