@@ -213,6 +213,9 @@ final class OrbitSettingsViewController: NSViewController {
   /// The last answer to `askWhetherPinsFillBudget`.
   private var pinsFillBudget = false
   private var pinsTask: Task<Void, Never>?
+  /// The folder for pictures that Exports names.
+  private var shownImageFolder: URL?
+  private var imageFolderTask: Task<Void, Never>?
   private var limitsTask: Task<Void, Never>?
 
   func select(_ tab: Tab) { selectTab(tab) }
@@ -922,6 +925,7 @@ final class OrbitSettingsViewController: NSViewController {
       settings.refreshLoginPreference()
       if shown != current() || selectedTab == .general && agentFolders != agentConnect?.folders { rebuildTabContent() }
       else if selectedTab == .history { askWhetherPinsFillBudget() } // building the page asks too
+      else if selectedTab == .exports { askForImageFolder() }
       refreshDirectPasteStatus()
       if selectedTab == .general { t3Code.refresh() }
     }
@@ -1294,6 +1298,8 @@ final class OrbitSettingsViewController: NSViewController {
       addCard(title: "Privacy", subtitle: "Control how clipboard history is persisted on disk", rows: privacyRows)
 
     case .exports:
+      let imageFolder = settings.resolvedImageExportDirectory
+      shownImageFolder = imageFolder
       addCard(
         title: "Quick Save Destinations",
         subtitle: "Texts go to a Soltro folder that Spotlight and Time Machine skip. Images go straight to the folder you choose.",
@@ -1313,7 +1319,7 @@ final class OrbitSettingsViewController: NSViewController {
           makeExportRow(
             title: "Saved images folder",
             detail: "Defaults to your macOS Screenshots location or Desktop",
-            url: settings.resolvedImageExportDirectory,
+            url: imageFolder,
             hasCustomOverride: settings.values.imageExportDirectory != nil,
             width: innerW,
             onReset: { [weak self] in
@@ -1686,6 +1692,17 @@ final class OrbitSettingsViewController: NSViewController {
       guard !Task.isCancelled, let self, fill != pinsFillBudget else { return }
       pinsFillBudget = fill
       guard selectedTab == .history, !(view.window?.firstResponder is NSText) else { return }
+      rebuildTabContent()
+    }
+  }
+
+  /// Without a folder of one's own, pictures go where macOS puts screenshots, and that can change meanwhile.
+  /// macOS is asked in the background: the folder can be on a disk that is slow to answer.
+  private func askForImageFolder() {
+    imageFolderTask?.cancel()
+    imageFolderTask = Task { [weak self] in
+      let folder = await Task.detached(priority: .userInitiated) { ClipboardExporter.defaultImageDirectory() }.value
+      guard !Task.isCancelled, let self, selectedTab == .exports, settings.values.imageExportDirectory == nil, folder != shownImageFolder else { return }
       rebuildTabContent()
     }
   }
