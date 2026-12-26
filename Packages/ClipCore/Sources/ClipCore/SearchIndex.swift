@@ -33,8 +33,9 @@ enum SearchIndex {
       .map { TextExtraction.plain($0.data) }
     if representations.contains(where: { $0.type == PasteboardTypes.plainText && !TextExtraction.isBlank($0.data) }) {
       parts += plain
-    } else if let rtf = representations.first(where: { $0.type == PasteboardTypes.rtf }) {
-      parts.append(TextExtraction.rtf(rtf.data))
+    } else if let rtf = representations.first(where: { $0.type == PasteboardTypes.rtf }).map({ TextExtraction.rtf($0.data) }),
+              !TextExtraction.isBlank(Data(rtf.utf8)) {
+      parts.append(rtf)
     } else if let html = representations.first(where: { $0.type == PasteboardTypes.html }) {
       parts.append(TextExtraction.html(html.data))
     }

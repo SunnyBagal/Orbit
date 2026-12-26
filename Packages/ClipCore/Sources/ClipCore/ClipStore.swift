@@ -2795,8 +2795,11 @@ public final class ClipStore: @unchecked Sendable {
     // No plain text, or only spaces: convert RTF (or else HTML) to plain text once, for this paste (F022).
     if mode == .plainText, !reps.contains(where: { $0.type == PasteboardTypes.fileURL }),
        reps.allSatisfy({ $0.type != PasteboardTypes.plainText || TextExtraction.isBlank($0.data) }),
-       let rich = reps.first(where: { $0.type == PasteboardTypes.rtf }) ?? reps.first(where: { $0.type == PasteboardTypes.html }) {
-      let text = Data((rich.type == PasteboardTypes.rtf ? TextExtraction.rtf(rich.data) : TextExtraction.html(rich.data)).utf8)
+       var rich = reps.first(where: { $0.type == PasteboardTypes.rtf }) ?? reps.first(where: { $0.type == PasteboardTypes.html }) {
+      var text = Data((rich.type == PasteboardTypes.rtf ? TextExtraction.rtf(rich.data) : TextExtraction.html(rich.data)).utf8)
+      if rich.type == PasteboardTypes.rtf, TextExtraction.isBlank(text), let html = reps.first(where: { $0.type == PasteboardTypes.html }) {
+        (rich, text) = (html, Data(TextExtraction.html(html.data).utf8))
+      }
       if !plainOnly || !TextExtraction.isBlank(text) {
         selected = [StoredRepresentation(pasteboardItem: rich.pasteboardItem, type: PasteboardTypes.plainText, data: text)]
       }

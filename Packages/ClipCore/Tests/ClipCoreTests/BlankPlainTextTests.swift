@@ -26,4 +26,16 @@ struct BlankPlainTextTests {
     #expect(try store.exportableTexts(for: [id])[id] == "  ")
     #expect(try store.writePlan(for: id, mode: .plainText).items[0][T.plainText] == .data(Data("  ".utf8)))
   }
+
+  @Test("RTF that is blank too gives way to the HTML, everywhere")
+  func blankRTF() throws {
+    let store = try freshStore(), clock = Clock()
+    let id = try #require(try store.copy([
+      (T.plainText, .text(" ")), (T.rtf, .text(#"{\rtf1\ansi  }"#)), (T.html, .text("<b>lighthouse</b>")),
+    ], clock: clock).0.itemID)
+    #expect(TextExtraction.previewText(from: try store.representations(id), fallbackTitle: "x") == "lighthouse")
+    #expect(try store.exportableTexts(for: [id])[id] == "lighthouse")
+    #expect(try store.search("lighthouse", in: .text).unpinned.items.map(\.id) == [id])
+    #expect(try store.writePlan(for: id, mode: .plainText).items[0][T.plainText] == .data(Data("lighthouse".utf8)))
+  }
 }
