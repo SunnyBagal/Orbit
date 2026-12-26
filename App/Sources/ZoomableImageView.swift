@@ -2,6 +2,7 @@ import Accelerate
 import AppKit
 import CoreVideo
 import IOSurface
+import os
 import QuartzCore
 import UniformTypeIdentifiers
 
@@ -444,8 +445,24 @@ extension CGImageSource {
   /// megabytes of what it drew after the Library has closed. An ordinary picture is shrunk here without drawing, in
   /// pages that go straight back to the system. Any other kind than PNG, JPEG and TIFF, and a turned, deep or grey
   /// picture, still goes to ImageIO, as does one that would have to be read at more than 4 megapixels.
-  nonisolated func shrunk(to limit: Int) -> CGImage? {
-    shrunkWithoutDrawing(to: limit) ?? CGImageSourceCreateThumbnailAtIndex(self, 0, [
+  /// Nil for a request that was cancelled.
+  nonisolated func shrunk(to limit: Int) async -> CGImage? {
+    // Browsing fast asks for many at once. Two larger ones at a time are enough; a row's small picture never waits.
+    let properties = CGImageSourceCopyPropertiesAtIndex(self, 0, [kCGImageSourceShouldCache: false] as CFDictionary) as? [CFString: Any]
+    let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0, height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
+    guard width * height > 500_000 else { return autoreleasepool { shrunkNow(to: limit) } }
+    guard await Self.larger.enter() else { return nil }
+    defer { Self.larger.leave() }
+    return autoreleasepool { shrunkNow(to: limit) }
+  }
+
+  private nonisolated static let larger = PictureTurns()
+
+  private nonisolated func shrunkNow(to limit: Int) -> CGImage? {
+    guard !Task.isCancelled else { return nil }
+    if let made = shrunkWithoutDrawing(to: limit) { return made }
+    guard !Task.isCancelled else { return nil }
+    return CGImageSourceCreateThumbnailAtIndex(self, 0, [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true,
       kCGImageSourceShouldCacheImmediately: true,
@@ -482,7 +499,7 @@ extension CGImageSource {
     let scale = min(1, Double(limit) / Double(longest))
     let width = max(1, Int((Double(sourceWidth) * scale).rounded())), height = max(1, Int((Double(sourceHeight) * scale).rounded()))
     guard vImageBuffer_InitWithCGImage(&pixels, &format, nil, full, vImage_Flags(kvImageNoAllocate)) == kvImageNoError,
-          var small = Self.pages(width, height), let smallStart = small.data else { return nil }
+          !Task.isCancelled, var small = Self.pages(width, height), let smallStart = small.data else { return nil }
     let smallSize = small.rowBytes * height
     guard vImageScale_ARGB8888(&pixels, &small, nil, vImage_Flags(kvImageHighQualityResampling)) == kvImageNoError,
           let provider = CGDataProvider(dataInfo: nil, data: smallStart, size: smallSize,
@@ -498,6 +515,46 @@ extension CGImageSource {
   private nonisolated static func pages(_ width: Int, _ height: Int) -> vImage_Buffer? {
     guard let memory = mmap(nil, width * 4 * height, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0), memory != MAP_FAILED else { return nil }
     return vImage_Buffer(data: memory, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: width * 4)
+  }
+}
+
+/// Two places, given out in the order they were asked for. Waiting holds no thread, and a cancelled request leaves at once.
+private final class PictureTurns: Sendable {
+  private struct State {
+    var free = 2, asked = 0
+    var waiting: [(id: Int, go: CheckedContinuation<Bool, Never>)] = []
+  }
+  private let state = OSAllocatedUnfairLock(initialState: State())
+
+  /// Waits for a place, which `leave` gives back. False, and no place, for a cancelled request.
+  func enter() async -> Bool {
+    let id = state.withLock { state in
+      state.asked += 1
+      return state.asked
+    }
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { go in
+        let answer: Bool? = state.withLock { state in
+          if Task.isCancelled { return false }
+          if state.free > 0 { state.free -= 1; return true }
+          state.waiting.append((id, go))
+          return nil
+        }
+        if let answer { go.resume(returning: answer) }
+      }
+    } onCancel: {
+      let go = state.withLock { state in state.waiting.firstIndex { $0.id == id }.map { state.waiting.remove(at: $0).go } }
+      go?.resume(returning: false)
+    }
+  }
+
+  func leave() {
+    let next = state.withLock { state -> CheckedContinuation<Bool, Never>? in
+      guard state.waiting.isEmpty else { return state.waiting.removeFirst().go }
+      state.free += 1
+      return nil
+    }
+    next?.resume(returning: true)
   }
 }
 
