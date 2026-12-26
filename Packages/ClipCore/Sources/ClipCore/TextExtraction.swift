@@ -175,12 +175,12 @@ public enum TextExtraction {
       case UInt8(ascii: "{"):
         groups.append((skipping, inRowEnd, hidden, ucSkip, page, inFontTable))
         pendingSkip = 0  // a brace ends the stand-in
-        i += 1
+        i = Self.afterLineEnds(bytes, from: i + 1)
         // A group that starts with a known non-text destination is skipped whole.
         if let word = Self.controlWord(bytes, at: i), Self.skippedDestinations.contains(word) { skipping = true }
         if i + 1 < bytes.count, bytes[i] == UInt8(ascii: "\\"), bytes[i + 1] == UInt8(ascii: "*") {
           // This one holds the end of a row of a table in a cell.
-          inRowEnd = !skipping && Self.controlWord(bytes, at: i + 2) == "nesttableprops"
+          inRowEnd = !skipping && Self.controlWord(bytes, at: Self.afterLineEnds(bytes, from: i + 2)) == "nesttableprops"
           skipping = true
         }
       case UInt8(ascii: "}"):
@@ -758,6 +758,13 @@ public enum TextExtraction {
   }
 
   private static func isDigit(_ byte: UInt8) -> Bool { byte >= 48 && byte <= 57 }
+
+  /// A line end in the source of RTF means nothing.
+  private static func afterLineEnds(_ bytes: [UInt8], from start: Int) -> Int {
+    var i = start
+    while i < bytes.count, isLineEnd(bytes[i]) { i += 1 }
+    return i
+  }
 
   private static func controlWord(_ bytes: [UInt8], at index: Int) -> String? {
     guard index + 1 < bytes.count, bytes[index] == UInt8(ascii: "\\"), isLetter(bytes[index + 1]) else { return nil }
