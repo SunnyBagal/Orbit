@@ -213,7 +213,14 @@ enum DragOutAppProbe {
       try gone("known as secret", ids[1]) { rig.store.removeSecret(ids[1]) }
       try gone("deleted", ids[2]) { try rig.store.delete(ids[2]) }
       try during("staged for a delete", ids[3]) { _ = rig.store.beginStagingDelete([ids[3]]) }
-      try during("known as secret", ids[4]) { rig.store.removeSecret(ids[4]) }
+      // Capture removes a secret by itself. The app then has the hub look which clips are gone, away from the main thread.
+      try check(rig.begin(ids[4]), "control: a clip is dragged")
+      rig.store.removeSecret(ids[4])
+      check(rig.data(asked) == nil, "known as secret during the drag, an app gets nothing")
+      OrbitWorkspace.shared.reconcile(rig.store)
+      for _ in 0..<100 where !ClipDrag.clips(in: rig.drag).isEmpty { await pause(10) }
+      check(ClipDrag.clips(in: rig.drag).isEmpty, "…and no shelf either, also when it stands on none")
+      rig.end([])
       try during("deleted", ids[5]) { try rig.store.delete(ids[5]); OrbitWorkspace.shared.forget([ids[5].rawValue]) }
 
       try rig.begin(ids[6])
@@ -265,6 +272,7 @@ enum DragOutAppProbe {
         for _ in 0..<1000 where capture.gate.capturesInFlight > 0 { await pause(4) }
         guard capture.gate.capturesInFlight == 0 else { throw Failure(what: "the copy") }
       }
+      board.clearContents() // a new copy, not a late part of what was there at the start
       board.setData(data, forType: .init(type))
       rig.clipboard = board
       try await judge()
