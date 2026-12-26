@@ -276,7 +276,10 @@ final class NotchSystemPage: NSView, NotchPage {
   @objc private func systemWoke() { setPaused(false, reason: .systemAsleep) }
   @objc private func sessionResigned() { setPaused(true, reason: .sessionInactive) }
   @objc private func sessionBecameActive() { setPaused(false, reason: .sessionInactive) }
-  @objc private func appearanceChanged() { rebuild() }
+  @objc private func appearanceChanged() {
+    rebuild()
+    sections.forEach { $0.needsDisplay = true }
+  }
   @objc private func systemSettingChanged() {
     guard !OrbitWorkspace.shared.showsSystemPage else { return }
     stopAndClear()
@@ -503,10 +506,13 @@ private final class SystemSectionView: NSView {
 
   override var isFlipped: Bool { true }
 
+  /// The spoken sentence holds every figure that is drawn: when it is the same, nothing is drawn again.
   func show(_ content: SystemSection, paint: SystemPaint, divided: Bool) {
+    let same = self.content?.spoken == content.spoken && self.paint?.scale == paint.scale && self.divided == divided
     self.content = content
     self.paint = paint
     self.divided = divided
+    if same { return }
     setAccessibilityElement(true)
     setAccessibilityRole(.staticText)
     setAccessibilityLabel(content.label)
