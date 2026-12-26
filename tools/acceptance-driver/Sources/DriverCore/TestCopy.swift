@@ -85,6 +85,8 @@ public enum TestCopy {
     guard facts.pid > 0, facts.bundleID == bundleID else { return "refused: the target does not have the test copy's bundle ID" }
     guard facts.bundlePath == place.app, facts.executable == place.executable else { return "refused: the target does not run from the test copy's folder" }
     guard let stores = facts.openStores else { return "refused: the target's open files could not be read" }
+    // First, because macOS may report a file with two names under either one.
+    guard facts.storeLinks <= 1 else { return "refused: the test copy's store is linked to another file" }
     guard stores == [place.store] else { return "refused: the target does not have the test copy's own store open" }
     guard facts.storeLinks == 1 else { return "refused: the test copy's store is linked to another file" }
     return nil
