@@ -685,7 +685,10 @@ public enum TextExtraction {
     /// Keeps no more than can be written.
     private mutating func keep(_ spaces: ArraySlice<UInt8>, after out: [UInt8]) {
       let room = limit - out.count - held.count
-      held += room < spaces.count ? spaces.prefix(max(0, room + 1)) : spaces
+      guard room < spaces.count else { held += spaces; return }
+      var end = spaces.startIndex + max(0, room + 1)
+      if end < spaces.endIndex, spaces[end] & 0xC0 == 0x80 { end += 1 }  // the whole of a U+00A0
+      held += spaces[..<end]
     }
 
     /// Holds all the spaces from `start` on, read only once. Returns where they end.
@@ -706,11 +709,12 @@ public enum TextExtraction {
     }
 
     mutating func add(_ text: ArraySlice<UInt8>, to out: inout [UInt8]) {
-      guard let first = text.firstIndex(where: { !isSpace($0) }), let last = text.lastIndex(where: { !isSpace($0) }) else {
+      let words = withoutEdges(text)
+      guard !words.isEmpty else {
         hold(text, after: out)
         return
       }
-      if first > text.startIndex { hold(text[..<first], after: out) }
+      if words.startIndex > text.startIndex { hold(text[..<words.startIndex], after: out) }
       if spaceWaits, !rowEnd { write(" ", to: &out) }
       spaceWaits = false
       writeRowEnd(to: &out)
@@ -722,10 +726,35 @@ public enum TextExtraction {
       } else if table.hasText || (table.inCell && isIndent) {
         write(held[...], to: &out)
       }
-      write(text[first...last], to: &out)
+      write(words, to: &out)
       dropHeld()
-      if last + 1 < text.endIndex { hold(text[(last + 1)...], after: out) }
+      if words.endIndex < text.endIndex { hold(text[words.endIndex...], after: out) }
       table.hasText = true
+    }
+
+    /// The text without the spaces at its edges. In a layout table U+00A0 (C2 A0) is one of them, as
+    /// `&nbsp;` is, which is read as a plain space.
+    private func withoutEdges(_ text: ArraySlice<UInt8>) -> ArraySlice<UInt8> {
+      var start = text.startIndex, end = text.endIndex
+      while start < end {
+        if isSpace(text[start]) {
+          start += 1
+        } else if table.isLayout, start + 1 < end, text[start] == 0xC2, text[start + 1] == 0xA0 {
+          start += 2
+        } else {
+          break
+        }
+      }
+      while start < end {
+        if isSpace(text[end - 1]) {
+          end -= 1
+        } else if table.isLayout, start + 1 < end, text[end - 2] == 0xC2, text[end - 1] == 0xA0 {
+          end -= 2
+        } else {
+          break
+        }
+      }
+      return text[start..<end]
     }
 
     /// Ends the text of a cell, or of a place between cells. Spaces at its edge are the page's own
