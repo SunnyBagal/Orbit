@@ -122,26 +122,17 @@ final class SystemSamplerTests: XCTestCase {
     XCTAssertNil(SystemSampler.graphicsReading(fromAccelerators: [["PerformanceStatistics": ["Device Utilization %": 250]]]))
   }
 
-  func testDisksStartVolumeFirstExcludesReadOnlyInstallersAndNonLocal() {
-    let volumes: [SystemVolumeInfo] = [
-      // Read-only mounted DMG installer -> excluded
-      SystemVolumeInfo(name: "T3 Code (Beta) 0.1.17 Installer", isRoot: false, isReadOnly: true, isLocal: true, isBrowsable: true, availableBytes: 0, totalBytes: 628_846_592),
-      // Virtual non-local FUSE mount (e.g. OrbStack) -> excluded
-      SystemVolumeInfo(name: "OrbStack", isRoot: false, isReadOnly: false, isLocal: false, isBrowsable: true, availableBytes: 0, totalBytes: 53_000_000_000),
-      // Hidden volume -> excluded
-      SystemVolumeInfo(name: "Preboot", isRoot: false, isReadOnly: false, isLocal: true, isBrowsable: false, availableBytes: 100, totalBytes: 500),
-      // Real external drive -> included after root
-      SystemVolumeInfo(name: "Work SSD", isRoot: false, isReadOnly: false, isLocal: true, isBrowsable: true, availableBytes: 400_000_000_000, totalBytes: 1_000_000_000_000),
-      // Root start volume -> always first
-      SystemVolumeInfo(name: "Macintosh HD", isRoot: true, isReadOnly: false, isLocal: true, isBrowsable: true, availableBytes: 30_700_000_000, totalBytes: 494_384_795_648),
-      // Odd drive (available > total) -> excluded
-      SystemVolumeInfo(name: "Corrupt", isRoot: false, isReadOnly: false, isLocal: true, isBrowsable: true, availableBytes: 600, totalBytes: 500),
-    ]
-    let disks = SystemSampler.computeDisks(volumes)
-    XCTAssertEqual(disks.map(\.name), ["Macintosh HD", "Work SSD"])
-    XCTAssertTrue(disks[0].isRoot)
-    XCTAssertFalse(disks[1].isRoot)
-    XCTAssertEqual(disks[1].usedFraction, 0.6, accuracy: 1e-9)
+  func testDisksStartVolumeFirstAndOddOnesLeftOut() {
+    let disks = SystemSampler.computeDisks([
+      SystemVolumeInfo(name: "Work SSD", isRoot: false, availableBytes: 400_000_000_000, totalBytes: 1_000_000_000_000),
+      SystemVolumeInfo(name: "Macintosh HD", isRoot: true, availableBytes: 30_700_000_000, totalBytes: 494_384_795_648),
+      // More free than there is.
+      SystemVolumeInfo(name: "Corrupt", isRoot: false, availableBytes: 600, totalBytes: 500),
+      SystemVolumeInfo(name: "Archive", isRoot: false, availableBytes: 1, totalBytes: 2),
+    ])
+    XCTAssertEqual(disks.map(\.name), ["Macintosh HD", "Archive", "Work SSD"])
+    XCTAssertEqual(disks.map(\.isRoot), [true, false, false])
+    XCTAssertEqual(disks[2].usedFraction, 0.6, accuracy: 1e-9)
   }
 
   func testUptimeFormatting() {
@@ -283,6 +274,24 @@ final class SystemSamplerTests: XCTestCase {
     XCTAssertEqual(SystemSampler.freeBytes(important: 0, plain: 0), 0)
     XCTAssertEqual(SystemSampler.freeBytes(important: 0, plain: nil), 0)
     XCTAssertNil(SystemSampler.freeBytes(important: nil, plain: nil))
+  }
+
+  /// A network drive that doesn't answer would hold up every figure, so none may be asked for anything.
+  func testOnlyLocalDrivesAreAsked() {
+    let local = UInt32(MNT_LOCAL), hidden = UInt32(MNT_DONTBROWSE), fixed = UInt32(MNT_RDONLY)
+    let mounts: [SystemMount] = [
+      .init(path: "/", flags: local | fixed),
+      .init(path: "/System/Volumes/Data", flags: local | hidden),
+      .init(path: "/Volumes/Server", flags: 0),
+      .init(path: "/Volumes/Installer", flags: local | fixed),
+      .init(path: "/Volumes/Stick", flags: local),
+    ]
+    XCTAssertEqual(SystemSampler.drivesToRead(mounts).map(\.path), ["/", "/Volumes/Stick"])
+    XCTAssertTrue(SystemSampler.isOnNetwork("/Volumes/Server/Tool.app", mounts))
+    XCTAssertFalse(SystemSampler.isOnNetwork("/Volumes/Server 2/Tool.app", mounts))
+    XCTAssertFalse(SystemSampler.isOnNetwork("/Volumes/Stick/Tool.app", mounts))
+    XCTAssertFalse(SystemSampler.isOnNetwork("/Applications/Tool.app", mounts))
+    XCTAssertTrue(SystemSampler.isOnNetwork("/Volumes/Stick/share/Tool.app", mounts + [.init(path: "/Volumes/Stick/share", flags: 0)]))
   }
 
   func testDiskWithoutANameSaysWhatItIs() {
