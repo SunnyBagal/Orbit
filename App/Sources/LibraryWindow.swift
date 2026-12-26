@@ -2774,7 +2774,7 @@ final class LibraryViewModel {
     onChange?(.banner)
   }
 
-  private func resolveApps(for bundleIDs: [String]) {
+  func resolveApps(for bundleIDs: [String]) {
     let missing = Array(Set(bundleIDs).filter { !$0.isEmpty && appInfos[$0] == nil })
     guard !missing.isEmpty else { return }
     appLookupTask = Task { [weak self] in
