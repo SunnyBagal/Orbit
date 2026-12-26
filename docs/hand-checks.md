@@ -1,6 +1,6 @@
-# Checks by hand: A001, A023, A025, A028
+# Checks by hand: A001, A023, A025, A028 and D001 to D004
 
-About 25 minutes (a guess). The automatic run can't finish these four, so you do them, with made-up text only.
+About 40 minutes (a guess). The automatic run can't finish the first four and has no part for the last four, so you do them, with made-up text only.
 Write down **pass** or **fail** and the numbers, nothing else. If a step can't be done, write "not checked", never "pass".
 
 ## Before
@@ -56,6 +56,46 @@ Do this before step 4 of A025 or after a new automatic run: the test copy needs 
 **Passed:** in step 2 neither number is more than twice that of step 1, and in step 3 both are 0, all three times.
 If the command says macOS doesn't let it look, write "not checked".
 Honestly: the automatic rule wants the rows gone 2 seconds after closing. Soltro keeps some ready for a minute on purpose, so this looks after 90 seconds. "Twice" is a judgement, not a measured limit.
+
+## D001 to D004: dropping something on the notch
+All four on the test copy, with **Ignore all apps except those listed** still off and capture not paused. The card is the small black panel that comes out under the notch. On a screen without a notch it comes out at the top in the middle.
+Get ready: a TextEdit document made plain with **Format → Make Plain Text**, with the line `orbit hand drop` in it, and Safari with any harmless picture on a web page. Copy nothing else meanwhile.
+
+### D001: the notch shows that you can drop there
+1. Select the line in TextEdit, press on it and drag it a little. Stay in the lower half of the screen and keep the button down.
+2. Look at the notch. Then press Escape, or let go over the empty desktop.
+3. The same with a file from Finder and with the picture in Safari.
+
+**Passed:** all three times a soft light edge appears round the notch as soon as you drag, nothing opens, and it is gone when you let go.
+You can't see that Soltro doesn't look inside before the drop. An automatic test with stand-ins checks that part (`DropToNotchAppProbe`).
+
+### D002: the card says what it will save
+1. Drag the line up to the notch until the card appears, and keep it on the card. The card says **Drop to save text**, its border is one solid line in pale gold, and the small picture on it has grown a little.
+2. Still dragging, move just past the edge of the card. The border turns grey and dashed and the small picture shrinks back. Further away the card goes.
+3. Let go far away from it. Nothing is saved.
+4. The same with the picture (**Drop to save image**) and with a file from Finder (**Drop to save file**).
+
+**Passed:** the right words for all three, and the solid line and the bigger picture each time. If the picture gives "link" or "file", Safari handed it over that way: take one from another app. If none gives "image", write "not checked" for it.
+The written rule still says red and blue borders. Until its wording is decided, write what you saw next to your result.
+
+### D003: a drop is saved, and your clipboard stays as it was
+1. Copy the word `before` in TextEdit.
+2. Drag the line `orbit hand drop` onto the card and let go. A check mark shows for a bit more than half a second, then the card goes away.
+3. Press ⌘V in TextEdit. It must paste `before`.
+4. Do steps 2 and 3 with the picture.
+5. Open the panels with the shortcut.
+
+**Passed:** both check marks, `before` both times, the line at the top of the text panel on the right, and the picture at the top of the image panel on the left.
+
+### D004: what can't be saved says why
+1. In the Library, note the number beside **All Clips**. In the plain TextEdit document type five spaces on a line of their own, select only those and drop them on the card. It must say **Unsupported item type**.
+2. In Terminal: `yes "orbit hand big" | head -c 51000000 > ~/Desktop/orbit-hand-big.txt`. Open that file in TextEdit and press ⌘A.
+3. Drag the selection onto the card and let go. TextEdit can stand still for 15 seconds or more before the drag starts. The card must say **Too large: max 50 MB**.
+4. Look at the Library again.
+5. Close the big file and put it in the Trash.
+
+**Passed:** both reasons in red, and the Library has as many clips as before. If the big drag never starts, write "not checked" for it.
+Don't use a big file from Finder for this: of a file Soltro keeps only where it is, so a file of any size is saved, and that is right.
 
 ## Afterwards
 1. **Settings → Filters**: switch **Ignore all apps except those listed** on again, with `com.sunnybagal.orbit.testcopy.clips` as the only app. Or make a fresh test copy before the next automatic run.

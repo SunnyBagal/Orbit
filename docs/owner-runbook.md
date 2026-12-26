@@ -64,7 +64,7 @@ scripts/test-day.sh table                 # the results so far against bench/bud
 - **Step 5** opens your own Soltro with your history five times, because this check measures it as you use it. An ordinary launch saves what is on the clipboard, so this step refuses while a test clip may be there. It also refuses while saving copies is paused. It ends Soltro without the ordinary quit, so "Clear all history when quitting" doesn't run.
 - `can't judge` in the table always comes with the reason. A pass there is not yet a tick in `features.json`.
 
-The four checks by hand are in [`hand-checks.md`](hand-checks.md). The single scripts below still work on their own.
+The eight checks by hand are in [`hand-checks.md`](hand-checks.md). The single scripts below still work on their own.
 
 ---
 
