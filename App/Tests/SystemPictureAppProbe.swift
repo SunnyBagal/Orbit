@@ -1,6 +1,7 @@
 import AppKit
 import ClipCore
 import ClipCoreTestSupport
+import os
 
 /// Draws the System page in the real notch shape with made-up figures: calm and busy, with a light
 /// and another theme in use, on a small 13-inch display, and with large text. It also checks that
@@ -18,7 +19,7 @@ enum SystemPictureAppProbe {
 
   nonisolated static let gb: UInt64 = 1 << 30
 
-  static func reader(busy: Bool, gpu: Bool = true, disks: Int = 1) -> SystemReader {
+  static func reader(busy: Bool, gpu: Bool = true, disks: Int = 1, web: Bool = false) -> SystemReader {
     let used: UInt64 = busy ? 890_000 : 640_000
     return SystemReader(
       readHostInfo: { SystemHostInfo(macOSVersion: "macOS 27.3", uptimeSeconds: 2 * 86400 + 18 * 3600, cpuModel: "Apple M1 Pro") },
@@ -35,7 +36,18 @@ enum SystemPictureAppProbe {
       },
       readGraphics: { gpu ? SystemGraphicsReading(name: "Apple M1 Pro", percent: 57) : nil },
       readTopApps: {
-        [SystemTopApp(id: "a", name: "Safari", appPath: "/System/Cryptexes/App/System/Applications/Safari.app", memoryBytes: 34 * gb / 10),
+        // The group that WebKit's processes make, as the sampler builds it.
+        if web {
+          return SystemSampler.groupTopApps([
+            .init(pid: 10, ppid: 1, startTimeUsec: 1, uid: 501, executablePath: "/System/Library/Frameworks/WebKit.framework/WebContent",
+                  name: "WebContent", physFootprint: 34 * gb / 10),
+            .init(pid: 11, ppid: 1, startTimeUsec: 1, uid: 501, executablePath: "/System/Applications/Notes.app/Contents/MacOS/Notes",
+                  name: "Notes", physFootprint: 12 * gb / 10),
+            .init(pid: 12, ppid: 1, startTimeUsec: 1, uid: 501, executablePath: "/System/Applications/Calendar.app/Contents/MacOS/Calendar",
+                  name: "Calendar", physFootprint: 412 << 20),
+          ])
+        }
+        return [SystemTopApp(id: "a", name: "Safari", appPath: "/System/Cryptexes/App/System/Applications/Safari.app", memoryBytes: 34 * gb / 10),
          SystemTopApp(id: "b", name: "Notes", appPath: "/System/Applications/Notes.app", memoryBytes: 12 * gb / 10),
          SystemTopApp(id: "c", name: "Calendar", appPath: "/System/Applications/Calendar.app", memoryBytes: 412 << 20)]
       },
@@ -47,13 +59,13 @@ enum SystemPictureAppProbe {
     )
   }
 
-  /// The fewest coloured pixels in one of the three icons left of the app names. The symbol that stands in for one is grey.
-  static func iconColour(_ page: NSView, scale: CGFloat) -> Int {
+  /// The fewest coloured pixels in one of the lowest icons left of the app names. The symbol that stands in for one is grey.
+  static func iconColour(_ page: NSView, scale: CGFloat, icons: Int = 3) -> Int {
     guard let ram = descendants(page).first(where: { $0.isAccessibilityElement() && $0.accessibilityLabel() == "RAM" }),
           let rep = ram.bitmapImageRepForCachingDisplay(in: ram.bounds) else { return 0 }
     ram.cacheDisplay(in: ram.bounds, to: rep)
     let dots = CGFloat(rep.pixelsHigh) / ram.bounds.height, row = Int(22 * scale * dots), side = Int(16 * scale * dots)
-    return (1...3).map { up in
+    return (1...icons).map { up in
       (rep.pixelsHigh - up * row..<rep.pixelsHigh - (up - 1) * row).reduce(0) { sum, y in
         sum + (0..<side).filter { x in
           guard let color = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { return false }
@@ -100,6 +112,34 @@ enum SystemPictureAppProbe {
     try png.write(to: url)
   }
 
+  /// No figure changes any more when the icons come: they must be drawn all the same.
+  static func iconsThatComeLate(store: ClipStore) async throws {
+    let allowed = OSAllocatedUnfairLock(initialState: false), read = NotchSystemPage.readIcon
+    let made = reader(busy: false)
+    var drawn: [String] = []
+    NotchSystemPage.makeSampler = { SystemSampler(reader: made, fastIntervalSeconds: 0.1, useMemoryPressureSource: false) }
+    NotchSystemPage.readIcon = { path in
+      while !allowed.withLock({ $0 }) { usleep(10_000) }
+      return read(path)
+    }
+    NotchSystemPage.sectionDrawn = { drawn.append($0) }
+    defer { NotchSystemPage.readIcon = read; NotchSystemPage.sectionDrawn = nil }
+    let notch = WorkspaceNotch()
+    defer { allowed.withLock { $0 = true }; notch.hide() }
+    _ = notch.showDestination(.system, in: NotchGeometry(screenFrame: NSRect(x: -6000, y: 0, width: 1728, height: 1117),
+                                                         menuBarHeight: 37, notchWidth: 185), store: store)
+    for _ in 0..<60 where !drawn.contains("RAM") { try await Task.sleep(for: .milliseconds(50)) }
+    try await Task.sleep(for: .seconds(1))
+    try check(drawn.contains("RAM"), "RAM is drawn before its icons come")
+    drawn = []
+    try await Task.sleep(for: .milliseconds(500))
+    try check(!drawn.contains("RAM"), "RAM is not drawn again while nothing changes")
+    allowed.withLock { $0 = true }
+    for _ in 0..<60 where !drawn.contains("RAM") { try await Task.sleep(for: .milliseconds(50)) }
+    try check(drawn.contains("RAM"), "RAM is drawn again when its icons come")
+    try check(!drawn.contains("Disk"), "and no other section with it", drawn.joined(separator: ", "))
+  }
+
   static func main() async throws {
     try requireOrbitGuard()
     alarm(90)
@@ -115,22 +155,23 @@ enum SystemPictureAppProbe {
     OrbitWorkspace.shared.showsSystemPage = true
 
     let large = NSSize(width: 1728, height: 1117), small = NSSize(width: 1280, height: 832)
-    let cases: [(name: String, design: LibraryDesign, light: Bool, busy: Bool, gpu: Bool, disks: Int, screen: NSSize, scale: CGFloat)] = [
-      ("v2-dark", .classic, false, false, true, 1, large, 1),
-      ("v2-light", .classic, true, false, true, 1, large, 1),
-      ("v2-harbor", .harbor, false, false, true, 1, large, 1),
-      ("v2-13inch-busy", .classic, false, true, true, 2, small, 1),
-      ("v2-graphite", .graphite, false, false, true, 1, large, 1),
-      ("v2-slate", .slate, false, false, true, 1, large, 1),
-      ("v2-no-gpu", .classic, false, false, false, 1, large, 1),
-      ("v2-13inch-large-text", .classic, false, true, true, 2, small, 1.5),
+    let cases: [(name: String, design: LibraryDesign, light: Bool, busy: Bool, gpu: Bool, disks: Int, web: Bool, screen: NSSize, scale: CGFloat)] = [
+      ("v2-dark", .classic, false, false, true, 1, false, large, 1),
+      ("v2-light", .classic, true, false, true, 1, false, large, 1),
+      ("v2-harbor", .harbor, false, false, true, 1, false, large, 1),
+      ("v2-13inch-busy", .classic, false, true, true, 2, false, small, 1),
+      ("v2-graphite", .graphite, false, false, true, 1, false, large, 1),
+      ("v2-slate", .slate, false, false, true, 1, false, large, 1),
+      ("v2-no-gpu", .classic, false, false, false, 1, false, large, 1),
+      ("v2-13inch-large-text", .classic, false, true, true, 2, false, small, 1.5),
+      ("v2-dark-webpages", .classic, false, false, true, 1, true, large, 1),
     ]
     for item in cases {
       defaults.set(item.design.rawValue, forKey: LibraryDesign.defaultsKey)
       defaults.set(false, forKey: LibraryDesign.matchSystemKey)
       defaults.set(item.light, forKey: LibraryDesign.prefersLightKey)
       LibraryTheme.reloadFromDefaults(defaults)
-      let made = reader(busy: item.busy, gpu: item.gpu, disks: item.disks)
+      let made = reader(busy: item.busy, gpu: item.gpu, disks: item.disks, web: item.web)
       NotchSystemPage.makeSampler = { SystemSampler(reader: made, fastIntervalSeconds: 0.1, useMemoryPressureSource: false) }
       let source = NotchGeometry(screenFrame: NSRect(origin: NSPoint(x: -6000, y: 0), size: item.screen), menuBarHeight: 37, notchWidth: 185)
       let notch = WorkspaceNotch()
@@ -142,7 +183,8 @@ enum SystemPictureAppProbe {
       // The icons come by themselves some time after the first reading, later on a busy Mac.
       var colour = 0
       for _ in 0..<50 {
-        colour = iconColour(page, scale: item.scale)
+        // Web pages has a symbol, which is grey.
+        colour = iconColour(page, scale: item.scale, icons: item.web ? 2 : 3)
         if colour >= 20 { break }
         try await Task.sleep(for: .milliseconds(100))
       }
@@ -160,6 +202,7 @@ enum SystemPictureAppProbe {
       try picture(notch, geometry, light: item.light, to: FileManager.default.temporaryDirectory.appendingPathComponent(item.name + ".png"))
       notch.hide()
     }
+    try await iconsThatComeLate(store: store)
     print("PICTURES " + FileManager.default.temporaryDirectory.path)
     print("PASS SystemPictureAppProbe")
   }
