@@ -59,7 +59,8 @@ class Release:
             "git": ["/usr/bin/git"], "tar": ["/usr/bin/tar"], "ditto": ["/usr/bin/ditto"],
             "xcodegen": ["xcodegen"], "xcodebuild": ["/usr/bin/xcodebuild"], "codesign": ["/usr/bin/codesign"],
             "notarytool": ["/usr/bin/xcrun", "notarytool"], "stapler": ["/usr/bin/xcrun", "stapler"],
-            "hdiutil": ["/usr/bin/hdiutil"], "spctl": ["/usr/sbin/spctl"], **(tools or {})}
+            "hdiutil": ["/usr/bin/hdiutil"], "spctl": ["/usr/sbin/spctl"],
+            "security": ["/usr/bin/security"], **(tools or {})}
 
     # Tools
 
@@ -101,6 +102,28 @@ class Release:
             raise Stop("Put the output folder outside the repository.")
         if not out.parent.is_dir():
             raise Stop("The folder to put the output folder in doesn't exist.")
+        # What a new Mac may lack. Without this it would show only after minutes of building.
+        for tool, command in self.tools.items():
+            if not shutil.which(command[0], path=self.env.get("PATH")):
+                raise Stop(f"{tool} is missing. scripts/release/README.md names what you need.")
+        if self.run("xcodebuild", "-checkFirstLaunchStatus", ok=True).returncode:
+            raise Stop("Xcode isn't ready. Install all of Xcode, not only the Command Line Tools, and open it once.")
+        self.certificate()
+        # This signs in to Apple and sends nothing.
+        done = self.run("notarytool", "history", "--keychain-profile", self.profile, "--output-format", "json", ok=True)
+        if done.returncode:
+            raise Stop(f"Apple's notary service can't be reached with the profile in {PROFILE}.\n"
+                       + self.clean((done.stderr + done.stdout).decode(errors="replace")).strip()[-800:])
+
+    def certificate(self):
+        """codesign takes a part of the name too, but only if one certificate fits."""
+        listed = self.run("security", "find-identity", "-v", "-p", "codesigning").stdout.decode(errors="replace")
+        fits = {sha for sha, name in re.findall(r'^ *\d+\) ([0-9A-F]{40}) "(Developer ID Application: .*)"', listed, re.M)
+                if self.identity.upper() == sha or self.identity in name}
+        if not fits:
+            raise Stop(f"The keychain has no valid Developer ID Application certificate that fits {IDENTITY}, with its private key.")
+        if len(fits) > 1:
+            raise Stop(f"More than one certificate fits {IDENTITY}. Set it to the SHA-1 of the right one.")
 
     def build(self, work):
         commit = self.run("git", "rev-parse", "HEAD", cwd=self.root).stdout.decode().strip()
