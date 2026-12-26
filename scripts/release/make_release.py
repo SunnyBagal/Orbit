@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make the download: build, sign, notarize, staple, pack and check Orbit.
+"""Make the download: build, sign, notarize, staple, pack and check Soltro.
 
   scripts/release/make_release.py --out NEW_FOLDER          say what would happen, and do nothing
   scripts/release/make_release.py --out NEW_FOLDER --go     do it
@@ -253,7 +253,7 @@ class Release:
         version = plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleShortVersionString"]
         if not re.fullmatch(r"[0-9]+(\.[0-9]+){1,2}", version):
             raise Stop("The app has no usable version number.")
-        self.say(f"Signing Orbit {version}, commit {commit[:10]}.")
+        self.say(f"Signing Soltro {version}, commit {commit[:10]}.")
         self.sign(source, app)
         self.stop_on(self.signature_problems(app)) # before anything goes to Apple
         self.say("Waiting for Apple's notary service: the app.")
@@ -272,7 +272,7 @@ class Release:
         # Only a download that passed leaves the work folder.
         for file in (dmg, sums):
             file.rename(out / file.name)
-        self.say(f"PASS Orbit {version}, commit {commit}\n{sums.name}: {(out / sums.name).read_text().split()[0]}\n"
+        self.say(f"PASS Soltro {version}, commit {commit}\n{sums.name}: {(out / sums.name).read_text().split()[0]}\n"
                  f"Publish only {dmg.name} and {sums.name}. The work folder isn't for others.")
 
     def stop_on(self, problems):

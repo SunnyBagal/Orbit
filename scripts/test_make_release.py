@@ -128,6 +128,8 @@ class MakeReleaseTests(unittest.TestCase):
     def test_a_whole_release(self):
         code, said = self.make()
         self.assertEqual(code, 0, said)
+        self.assertIn("PASS Soltro 0.0.1", said)
+        self.assertNotIn("Orbit", said)
         self.assertEqual(sorted(p.name for p in self.out.iterdir()), ["Soltro-0.0.1.dmg", "Soltro-0.0.1.dmg.sha256", "work"])
         dmg = self.out / "Soltro-0.0.1.dmg"
         self.assertTrue(dmg.read_bytes().endswith(b"TICKET"))
