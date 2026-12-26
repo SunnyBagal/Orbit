@@ -525,7 +525,33 @@ private final class SystemSectionView: NSView {
     needsDisplay = true
   }
 
-  override func draw(_ dirtyRect: NSRect) {
+  /// A section draws into a bitmap of its own. With `draw(_:)` Core Animation hands the drawing to the graphics
+  /// processor, and that loads Metal into the app: about 8 MB for as long as the app runs, and more freed blocks.
+  override var wantsUpdateLayer: Bool { true }
+
+  override func viewDidChangeBackingProperties() {
+    super.viewDidChangeBackingProperties()
+    needsDisplay = true
+  }
+
+  override func updateLayer() {
+    let scale = window?.backingScaleFactor ?? 2
+    guard let layer, let space = window?.colorSpace?.cgColorSpace ?? CGColorSpace(name: CGColorSpace.sRGB),
+          let context = CGContext(data: nil, width: Int(ceil(bounds.width * scale)), height: Int(ceil(bounds.height * scale)),
+                                  bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    else { return }
+    context.translateBy(x: 0, y: CGFloat(context.height))
+    context.scaleBy(x: scale, y: -scale)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+    drawContent()
+    NSGraphicsContext.restoreGraphicsState()
+    layer.contentsScale = scale
+    layer.contents = context.makeImage()
+  }
+
+  private func drawContent() {
     guard let content, let paint else { return }
     if divided {
       paint.ink.rule.setFill()
