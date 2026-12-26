@@ -47,6 +47,14 @@ struct HTMLTableTextTests {
   ])
   func exactNames(markup: String, text: String) { #expect(read(markup) == text) }
 
+  @Test("Preformatted text in a cell keeps its indent", arguments: [
+    ("<table><tr><td><pre>\n    foo\n    bar</pre></td></tr></table>", "    foo\n    bar\n"),
+    ("<tr><td>\n  <pre>\r\n\n  a\n</pre>\n </td><td>b</td></tr>", "\n  a\tb\n"),
+    ("<td>x\n  <pre>  a</pre>y<td>\n  b", "x\n  a\ny\tb"),
+    ("<td><pre>  a<td>\n  b", "  a\tb"),
+  ])
+  func preformatted(markup: String, text: String) { #expect(read(markup) == text) }
+
   @Test("Empty cells keep their place")
   func emptyCells() {
     #expect(read("<table><tr><td>A</td><td></td><td>C</td></tr><tr><td><td>B</td><td></td></tr></table>") == "A\t\tC\n\tB\t\n")

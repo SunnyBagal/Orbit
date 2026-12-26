@@ -365,6 +365,15 @@ public enum TextExtraction {
             } else if name.utf8.first == UInt8(ascii: "t"), Self.tableTags.contains(name) {
               tables.read(name, closing: closing, to: &out)
               inTable = tables.isOpen
+            } else if inTable, name == "pre" {
+              if closing {
+                tables.closePre(after: out)
+              } else {
+                tables.openPre(after: out)
+                // As in browsers, a line end right after the tag is no text.
+                if bytes[(close + 1)...].starts(with: "\r\n".utf8) { i = close + 3; continue }
+                if close + 1 < bytes.count, isLineEnd(bytes[close + 1]) { i = close + 2; continue }
+              }
             } else if name == "br" || (closing && Self.blockTags.contains(name)) {
               if inTable { tables.hold([UInt8(ascii: "\n")], after: out) } else { out.append(UInt8(ascii: "\n")) }
             }
@@ -507,6 +516,7 @@ public enum TextExtraction {
       var hasCell = false  // its current row
       var inCell = false
       var hasText = false  // the current cell, or the place between two cells
+      var inPre = false  // its spaces are text, also with a line end among them
     }
     private var outer: [Table] = []
     private var table = Table()  // the innermost
@@ -553,7 +563,7 @@ public enum TextExtraction {
       }
       if first > text.startIndex { hold(text[..<first], after: out) }
       writeRowEnd(to: &out)
-      if table.hasText || (table.inCell && !heldLineEnd) { write(held[...], to: &out) }
+      if table.hasText || (table.inCell && (!heldLineEnd || table.inPre)) { write(held[...], to: &out) }
       write(text[first...last], to: &out)
       dropHeld()
       if last + 1 < text.endIndex { hold(text[(last + 1)...], after: out) }
@@ -570,7 +580,19 @@ public enum TextExtraction {
         rowEnd = true  // a caption, say, has its own line
       }
       dropHeld()
-      (table.inCell, table.hasText) = (false, false)
+      (table.inCell, table.hasText, table.inPre) = (false, false, false)
+    }
+
+    /// Preformatted text starts on a line of its own. The spaces before it are the page's layout.
+    mutating func openPre(after out: [UInt8]) {
+      dropHeld()
+      if table.hasText { hold([UInt8(ascii: "\n")], after: out) }
+      table.inPre = true
+    }
+
+    mutating func closePre(after out: [UInt8]) {
+      hold([UInt8(ascii: "\n")], after: out)
+      table.inPre = false
     }
 
     private mutating func endRow(to out: inout [UInt8]) {
