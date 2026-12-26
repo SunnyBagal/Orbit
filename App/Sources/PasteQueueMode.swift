@@ -387,17 +387,25 @@ final class PasteQueueMode {
 
   /// The clip can have been deleted, or its files moved, since it was read.
   private func isStillThere(_ ready: Ready) async -> Bool {
-    if case .failure(ClipCoreError.unknownItem) = Result(catching: { try store.summary(ItemID(ready.id)) }) {
-      drop(ready.id)
-      skipped("a deleted clip")
-      return false
-    }
+    guard !skipDeleted(ready.id) else { return false }
     guard !ready.links.isEmpty else { return true }
     let statuses = await withCheckedContinuation { done in environment.files.check(ready.links) { done.resume(returning: $0) } }
+    // The look can take a moment, and the clip may have been deleted in it. Without its place in the queue
+    // it is passed over already, with a note.
+    guard isOn, hub.data.queue.first == ready.id else { return false }
+    guard !skipDeleted(ready.id) else { return false }
     guard statuses.values.contains(where: { $0 != .present }) else { return true }
     self.ready = nil
     prepare() // which skips it, with a note, or keeps what is left of it
     return false
+  }
+
+  /// Takes a deleted clip out of the queue, with a note, also while Undo can still bring it back.
+  private func skipDeleted(_ id: String) -> Bool {
+    guard case .failure(ClipCoreError.unknownItem) = Result(catching: { try store.summary(ItemID(id)) }) else { return false }
+    drop(id)
+    skipped("a deleted clip")
+    return true
   }
 
   private func write(_ ready: Ready, _ pass: ClipboardDoor.Pass) -> Bool {
