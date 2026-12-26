@@ -198,7 +198,8 @@ enum SearchIndex {
       let folded = SearchIndex.fold(trimmed)
       if length == 0 {
         self = .all
-      } else if length < 3 {
+      } else if length < 3, folded.unicodeScalars.count(where: { $0 != "\0" }) < 3 {
+        // The index counts scalars: "👩‍👩‍👧" or "स्ते" is one letter to a person, and enough for it.
         let escaped = folded.replacingOccurrences(of: "\\", with: "\\\\")
           .replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
         self = .preview(pattern: "%\(escaped)%", folded: folded)
