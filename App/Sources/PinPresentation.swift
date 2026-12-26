@@ -14,6 +14,11 @@ enum PinShortcuts {
     kVK_ANSI_Keypad6, kVK_ANSI_Keypad7, kVK_ANSI_Keypad8, kVK_ANSI_Keypad9,
   ]
 
+  /// 1 to 9 by the place of the key: French needs Shift for its digits, and Hindi has digits of its own.
+  static func number(_ key: Int) -> Int? {
+    (numberKeys.firstIndex(of: key) ?? keypadKeys.firstIndex(of: key)).map { $0 + 1 }
+  }
+
   static func action(_ key: Int, _ characters: String?, _ modifiers: NSEvent.ModifierFlags) -> Action? {
     let flags = modifiers.intersection([.shift, .control, .option, .command])
     if flags == [.command, .option] {
@@ -21,7 +26,7 @@ enum PinShortcuts {
       if key == kVK_DownArrow { return .move(1) }
     }
     guard flags == .command else { return nil }
-    if let index = numberKeys.firstIndex(of: key) ?? keypadKeys.firstIndex(of: key) { return .slot(index + 1) }
+    if let number = number(key) { return .slot(number) }
     if key == kVK_Delete { return .delete }
     if characters?.lowercased() == "p" { return .toggle }
     if characters?.lowercased() == "e" { return .queue }
