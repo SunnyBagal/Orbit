@@ -281,8 +281,9 @@ public struct SystemReader: Sendable {
   /// New for each sampler: what it keeps between two readings goes with that sampler when the page closes.
   public static var live: SystemReader {
     let graphics = SystemGraphicsReader(), processes = SystemProcessReader()
+    let chip = SystemSampler.liveChipName()
     return SystemReader(
-      readHostInfo: SystemSampler.liveHostInfo,
+      readHostInfo: { SystemSampler.liveHostInfo(cpuModel: chip) },
       readMemoryCounters: SystemSampler.liveMemoryCounters,
       readInitialPressure: SystemSampler.liveInitialPressure,
       readCPUCounters: SystemSampler.liveCPUCounters,
@@ -737,7 +738,7 @@ public final class SystemSampler: @unchecked Sendable {
 
   // MARK: - Live macOS readers
 
-  public static func liveHostInfo() -> SystemHostInfo {
+  public static func liveHostInfo(cpuModel: String?) -> SystemHostInfo {
     let ver = ProcessInfo.processInfo.operatingSystemVersion
     let versionText = ver.patchVersion > 0
       ? "macOS \(ver.majorVersion).\(ver.minorVersion).\(ver.patchVersion)"
@@ -749,17 +750,16 @@ public final class SystemSampler: @unchecked Sendable {
     let uptime: TimeInterval? = sysctl(&mib, 2, &boot, &bootSize, nil, 0) == 0
       ? max(0, Date().timeIntervalSince1970 - (Double(boot.tv_sec) + Double(boot.tv_usec) / 1_000_000))
       : nil
-
-    var brandSize = 0
-    var cpuModel: String?
-    if sysctlbyname("machdep.cpu.brand_string", nil, &brandSize, nil, 0) == 0, brandSize > 1, brandSize < 256 {
-      var buf = [CChar](repeating: 0, count: brandSize)
-      if sysctlbyname("machdep.cpu.brand_string", &buf, &brandSize, nil, 0) == 0 {
-        let text = String(cString: buf).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !text.isEmpty { cpuModel = text }
-      }
-    }
     return SystemHostInfo(macOSVersion: versionText, uptimeSeconds: uptime, cpuModel: cpuModel)
+  }
+
+  public static func liveChipName() -> String? {
+    var size = 0
+    guard sysctlbyname("machdep.cpu.brand_string", nil, &size, nil, 0) == 0, size > 1, size < 256 else { return nil }
+    var buffer = [CChar](repeating: 0, count: size)
+    guard sysctlbyname("machdep.cpu.brand_string", &buffer, &size, nil, 0) == 0 else { return nil }
+    let text = String(cString: buffer).trimmingCharacters(in: .whitespacesAndNewlines)
+    return text.isEmpty ? nil : text
   }
 
   public static func liveMemoryCounters() -> SystemMemoryCounters? {
