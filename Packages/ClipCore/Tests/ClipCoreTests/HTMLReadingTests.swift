@@ -14,6 +14,8 @@ struct HTMLReadingTests {
     ("<script>var s = \"</head>\"; '</scripts>'</script><p>After</p>", "After\n"),
     ("<head><style>p{}</style><body><p>After</p>", "After\n"),
     ("<p>Before</p><script>if(a<b){}", "Before\n"),
+    ("<script>const s = \"</script\" + \">\";</script><p>After</p>", "After\n"),
+    ("<script>x</script/><style>x</style\n><title>x</title\t>After", "After"),
   ])
   func rawContents(html: String, text: String) { #expect(read(html) == text) }
 
