@@ -73,7 +73,9 @@ enum CopyChangedAppProbe {
     let link = try text("https://example.com/a?id=7&utm_source=mail#part")
     let long = try text("https://example.com/?q=" + String(repeating: "x", count: 1_200) + " and more")
     let staged = try text("made up staged"), slow = try text("made up slow")
-    let blank = try text(" \n  "), going = try text("going away"), ruled = try text("made up rule")
+    // Without formatting a text of spaces alone isn't kept.
+    let blank = try ingest([(PasteboardTypes.plainText, .text(" \n  ")), (PasteboardTypes.rtf, .bytes(Data(#"{\rtf1  \par  }"#.utf8)))])
+    let going = try text("going away"), ruled = try text("made up rule")
     let paper = folder.appendingPathComponent("paper.txt")
     try Data("paper".utf8).write(to: paper)
     let file = try ingest([(PasteboardTypes.fileURL, .bytes(paper.dataRepresentation)), (PasteboardTypes.plainText, .text("paper.txt"))])
