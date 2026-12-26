@@ -146,6 +146,7 @@ struct HistoryUnavailableAlert: Equatable {
     alert.informativeText = message
     alert.addButton(withTitle: "Try Again")
     alert.addButton(withTitle: "Close").keyEquivalent = "\u{1b}"
+    alert.window.preventsApplicationTerminationWhenModal = false // or Quit would wait for an answer
     NSApp.activate()
     return alert.runModal() == .alertFirstButtonReturn
   }
