@@ -280,6 +280,14 @@ final class SystemSamplerTests: XCTestCase {
     XCTAssertEqual(SystemSampler.computeDisk(name: "", isRoot: false, availableBytes: 1, totalBytes: 2)?.name, "Disk")
   }
 
+  /// The numbers 0 and 1 pass for Bool in Swift. A resting graphics processor still has a figure.
+  func testGraphicsAtZeroAndOnePercentIsAFigure() {
+    for load in [0, 1, 2] {
+      let stats: NSDictionary = ["Device Utilization %": NSNumber(value: load)]
+      XCTAssertEqual(SystemSampler.parseGraphicsUtilization(from: ["PerformanceStatistics": stats]), Double(load))
+    }
+  }
+
   func testSamplerCadenceAppsEverySecondTickDiskEveryFifthAndStopsImmediately() {
     let state = OSAllocatedUnfairLock(initialState: (mem: 0, cpu: 0, gpu: 0, apps: 0, disk: 0, samples: [SystemSnapshot]()))
     let reader = SystemReader(
