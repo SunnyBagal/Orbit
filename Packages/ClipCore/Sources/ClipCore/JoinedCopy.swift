@@ -97,6 +97,7 @@ extension ClipStore {
     guard var copy = joins.newest, copy.clip == clip.rawValue else { return }
     let time = date.timeIntervalSince1970
     if copy.at == time {
+      forgetHalf(of: clip)
       joins.set(nil)
       joins.set(clip, .init(copy: copy))
     } else {
