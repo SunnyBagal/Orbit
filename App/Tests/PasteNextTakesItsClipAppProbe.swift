@@ -180,6 +180,13 @@ enum PasteNextTakesItsClipAppProbe {
     }
   }
 
+  /// The clip that ⌘V has read for the next press.
+  static func readAhead(_ mode: PasteQueueMode) -> ItemID? {
+    func child(_ name: String, of value: Any) -> Any? { Mirror(reflecting: value).children.first { $0.label == name }?.value }
+    guard let ready = child("ready", of: mode), let some = child("some", of: ready) else { return nil }
+    return (child("plan", of: some) as? WritePlan)?.itemID
+  }
+
   /// ⌘V has read the first half already when the look at the whole copy finds the other clip.
   static func readTooEarly() async throws {
     guard let mode = hub.pasteMode else { throw Failure(what: "no ⌘V mode") }
@@ -189,7 +196,8 @@ enum PasteNextTakesItsClipAppProbe {
     hub.update { $0.queue = [clips.half, clips.next] }
     board.clearContents()
     mode.turnOn()
-    try await Task.sleep(for: .milliseconds(300)) // it has been read by now
+    for _ in 0..<150 where readAhead(mode) == nil { try await Task.sleep(for: .milliseconds(20)) }
+    guard readAhead(mode) == half else { throw Failure(what: "⌘V hasn't read the first half") }
     guard try copy("early", whole: true, again: true, completing: half, wasOlder: true) == whole else { throw Failure(what: "no join") }
     let answer = await mode.pressed(claim: { true })
     check(answer == .paste && written == clips.whole, "⌘V: the whole copy came after the clip was read: it is pasted, as by Paste next", seen(clips))
