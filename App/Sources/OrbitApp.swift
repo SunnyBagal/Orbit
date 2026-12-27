@@ -1209,13 +1209,18 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   func awaitQueueTarget(_ target: NSRunningApplication, first: String, mode: WriteMode, store: ClipStore, anyPlace: Bool = false,
                         frontmost: () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }) async {
     if await returned(to: target, frontmost: frontmost, while: {
-      let queue = OrbitWorkspace.shared.data.queue, id = store.current(ItemID(first)).rawValue
+      let queue = OrbitWorkspace.shared.data.queue, id = placeInQueue(first, store)
       return anyPlace ? queue.contains(id) : queue.first == id
     }) {
       deliver(first, mode: mode, store: store, destination: Paster.Destination(pid: target.processIdentifier), anyPlace: anyPlace)
     } else {
       queueReturnFailed()
     }
+  }
+
+  /// Whose place in the queue the clip `first` has now: its own, or that of the older clip it joined meanwhile.
+  private func placeInQueue(_ first: String, _ store: ClipStore) -> String {
+    OrbitWorkspace.shared.data.queue.contains(first) ? first : store.current(ItemID(first)).rawValue
   }
 
   /// Waits up to half a second for `target` to be in front again. A different app in front ends the wait.
@@ -1253,7 +1258,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       self.delivering = false
       if outcome.result == .pasted { hub.pasteMode?.otherPaste() }
       if paste ? outcome.result == .pasted : outcome.didWrite {
-        let id = store.current(ItemID(first)).rawValue
+        let id = placeInQueue(first, store)
         if anyPlace { hub.pasted(id) } else { hub.update { $0.advance(id, delivered: true) } }
         if let notice = outcome.notice, let geometry = self.screenUnderPointer.map({ NotchGeometry(screen: $0) }) {
           self.accessibilityHint.show(notice, in: geometry) // some of its files were missing
