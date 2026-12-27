@@ -23,12 +23,6 @@ enum TakenBackCopyAppProbe {
   nonisolated static let own = "com.example.orbit-private", vault = "org.example.vault"
   nonisolated static let link = Synthetic.fileURL("/synthetic/file"), html = Data("<b>synthetic</b>".utf8)
 
-  final class Fault: @unchecked Sendable {
-    private let lock = NSLock()
-    private var on = false
-    func set(_ value: Bool) { lock.withLock { on = value } }
-    func check() throws { if lock.withLock({ on }) { throw POSIXError(.ENOSPC) } }
-  }
   /// Runs once, during the next look for a file, on the thread of that look.
   final class DuringLook: @unchecked Sendable {
     private let lock = NSLock()
@@ -40,7 +34,7 @@ enum TakenBackCopyAppProbe {
 
   @MainActor final class Rig {
     let suite = "orbit-taken-back-" + UUID().uuidString, defaults: UserDefaults
-    let board = NSPasteboard.withUniqueName(), store: ClipStore, capture: CaptureService, fault = Fault(), look = DuringLook()
+    let board = NSPasteboard.withUniqueName(), store: ClipStore, capture: CaptureService, look = DuringLook()
     private var other = 5_000_000
     init(_ edit: (inout Settings) -> Void = { _ in }, startWith: ((ClipStore, NSPasteboard) throws -> Void)? = nil) throws {
       defaults = UserDefaults(suiteName: suite)!
@@ -51,8 +45,7 @@ enum TakenBackCopyAppProbe {
         board.clearContents()
         try startWith(store, board)
       }
-      capture = CaptureService(store: store, captureCurrentOnStart: startWith != nil, defaults: defaults, pasteboard: board,
-                               beforeIngest: { [fault] in try fault.check() })
+      capture = CaptureService(store: store, captureCurrentOnStart: startWith != nil, defaults: defaults, pasteboard: board)
       capture.start()
     }
     /// A clip from before, an hour old, not from this pasteboard.
@@ -82,7 +75,7 @@ enum TakenBackCopyAppProbe {
       }
     }
     var types: [String] { (board.pasteboardItems ?? []).flatMap { $0.types.map(\.rawValue) } }
-    func end() { fault.set(false); capture.stop(); board.releaseGlobally(); defaults.removePersistentDomain(forName: suite) }
+    func end() { capture.stop(); board.releaseGlobally(); defaults.removePersistentDomain(forName: suite) }
   }
 
   static func has(_ clip: ItemSummary, _ type: String) -> Bool { clip.representationTypes.contains(type) }
@@ -236,21 +229,7 @@ enum TakenBackCopyAppProbe {
     check(rig.clips.map(\.id) == [old.id], "9: the text comes at once, and Orbit writes before the next poll: the rule sees it",
           shape(rig.clips) + ", written \(wrote.didWrite)")
     rig.end()
-
-    // Finding 11
-    for next in ["a newer copy", "Pause"] {
-      rig = try Rig()
-      rig.board.clearContents(); rig.board.setString("synthetic password", forType: .string); await rig.look()
-      try reach(rig.clips.count == 1, "11: saved")
-      rig.fault.set(true); rig.mark(); await rig.look(last: true)
-      try reach(rig.clips.count == 1 && rig.capture.failures == 1, "11: refused")
-      if next == "Pause" { try rig.store.update { $0.paused = true }; await rig.look() } else {
-        rig.board.clearContents(); rig.board.setString("synthetic newer", forType: .string); await rig.look()
-      }
-      rig.fault.set(false); await rig.look(last: true); try? await Task.sleep(for: .seconds(5)); await rig.look()
-      check(!rig.clips.contains { $0.title == "synthetic password" }, "11: the store refused to take it back, then \(next): not kept", shape(rig.clips))
-      rig.end()
-    }
+    // Finding 11, a store that refuses to give a copy back, is in RefusedRestOfOlderClipTests.
   }
 
   // MARK: Lost, or back again
