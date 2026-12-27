@@ -131,6 +131,8 @@ private final class ReadCopy: @unchecked Sendable {
     case .merged(let id)?: copy(id, isNew: first?.clip == id && first?.isNewClip == true)
     case .skipped(.noUsableRepresentation)?: copy(nil, isNew: false)
     case nil where isInitial: copy(nil, isNew: false) // The history has it already. The rest can make it another one.
+    // Orbit takes nothing more of it, but its app can still say that the saved clip has to go.
+    case .skipped(.paused)?, .skipped(.ignoreNext)?: first?.clip.map { copy($0, isNew: first?.isNewClip == true) }
     default: nil
     }
     copy?.isKnown = outcome == nil
