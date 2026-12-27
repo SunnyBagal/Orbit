@@ -71,7 +71,7 @@ final class LivePasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapshot,
 
 /// A copy that a look saw marked as secret. The types are all that is needed to take it back, so it doesn't
 /// matter if another copy is on the pasteboard by the time the capture queue gets there.
-final class MarkedCopy: PasteboardSnapshot, PasteboardItemSnapshot {
+final class MarkedCopy: PasteboardSnapshot, PasteboardItemSnapshot, Sendable {
   let changeCount: Int
   let types: [String]
   var items: [any PasteboardItemSnapshot] { [self] }
