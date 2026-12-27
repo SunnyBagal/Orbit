@@ -43,7 +43,7 @@ public final class ClipStore: @unchecked Sendable {
   /// only equalled a clip that was there before, which stays one of its own.
   private var lastJoin: (half: ItemID, clip: ItemID, isClip: Bool)?
   /// Copies whose date is too early for when they came, in the order they came, each with the date of the
-  /// clip it came after. The limits remove clips in that order. Not kept over a restart.
+  /// clip it came after. The limits remove clips in that order. Kept over a restart: see `keepMisdated`.
   private(set) var misdated: [(id: String, place: Double)] = []
   private var _lastDropped: [DroppedRepresentation] = []
   private var erasureCheckpointPending = false
@@ -192,6 +192,8 @@ public final class ClipStore: @unchecked Sendable {
     erasureCheckpointPending = blobs.exists(directory.appendingPathComponent("orbit.sqlite-wal"))
     do { db = try Schema.makeQueue(at: dbURL, blobs: blobs) } catch { throw reserve.cause(of: error) }
     db.add(transactionObserver: tally, extent: .databaseLifetime)
+    // Without it the limits go by the dates alone, which is no reason to keep the history shut.
+    misdated = (try? db.read(Self.keptMisdated)) ?? []
     deletedAtLaunch = try countStagedDeletes()
     try recoverStagedDeletesOnLaunch()
     resumeRemovals()
@@ -520,7 +522,7 @@ public final class ClipStore: @unchecked Sendable {
           try insertRepresentations(db, itemID: existing, prepared)
           try SearchIndex.write(db, itemID: existing, text: searchText)
           // Inside the write, so that no pass over the limits comes between.
-          noteArrival(ItemID(existing), at: now, after: newest)
+          try noteArrival(db, ItemID(existing), at: now, after: newest)
           if let completing, completing.rawValue != existing {
             // With the commit, so that a delete that waits for this write knows it. An older clip that was deleted
             // between the two looks didn't join: it was one of its own.
@@ -543,7 +545,7 @@ public final class ClipStore: @unchecked Sendable {
           """, arguments: [id.rawValue, panel.rawValue, title, now, now, sourceApp, hash])
         try insertRepresentations(db, itemID: id.rawValue, prepared)
         try SearchIndex.write(db, itemID: id.rawValue, text: searchText)
-        noteArrival(id, at: now, after: newest)
+        try noteArrival(db, id, at: now, after: newest)
         return (.stored(id), [], false)
       }
     } catch {
@@ -742,7 +744,7 @@ public final class ClipStore: @unchecked Sendable {
     try db.write { db in
       let newest = try Self.newestDate(db), time = date.timeIntervalSince1970
       try db.execute(sql: "UPDATE item SET lastCopiedAt = ? WHERE id = ?", arguments: [time, id.rawValue])
-      noteArrival(id, at: time, after: newest)
+      try noteArrival(db, id, at: time, after: newest)
     }
   }
 
@@ -2697,17 +2699,46 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   /// Remembers a copy that is dated before the clip that was the newest: the clock is behind, or was ahead.
-  private func noteArrival(_ id: ItemID, at time: Double, after newest: Double?) {
-    lock.withLock {
-      misdated.removeAll { $0.id == id.rawValue }
-      guard let newest else { return misdated.removeAll() }
+  private func noteArrival(_ db: GRDB.Database, _ id: ItemID, at time: Double, after newest: Double?) throws {
+    let was = lock.withLock { misdated }
+    var now = was.filter { $0.id != id.rawValue }
+    if let newest {
       // The clip they came after may be gone. No place is later than the newest clip that is still here,
       // or a copy made from now on would go before them.
-      for index in misdated.indices { misdated[index].place = min(misdated[index].place, newest) }
-      guard time < newest else { return }
-      misdated.append((id.rawValue, newest))
-      if misdated.count > 1_000 { misdated.removeFirst() }
+      for index in now.indices { now[index].place = min(now[index].place, newest) }
+      if time < newest { now.append((id.rawValue, newest)) }
+      if now.count > 1_000 { now.removeFirst() }
+    } else { now = [] }
+    try keepMisdated(db, was, now, arrived: id.rawValue)
+  }
+
+  /// Writes what changed from `was` to `now`. With the clock right there is no table and nothing to write.
+  /// The list in memory changes with the commit, before any other write, so a write that is rolled back
+  /// changes neither.
+  private func keepMisdated(
+    _ db: GRDB.Database, _ was: [(id: String, place: Double)], _ now: [(id: String, place: Double)], arrived: String? = nil
+  ) throws {
+    guard !was.isEmpty || !now.isEmpty else { return }
+    db.afterNextTransaction { _ in self.lock.withLock { self.misdated = now } }
+    guard !now.isEmpty else { return try db.execute(sql: "DROP TABLE IF EXISTS misdated") }
+    try db.execute(sql: "CREATE TABLE IF NOT EXISTS misdated (itemID TEXT NOT NULL PRIMARY KEY, place DOUBLE NOT NULL)")
+    let left = Set(now.map(\.id)), places = Dictionary(uniqueKeysWithValues: was.map { ($0.id, $0.place) })
+    for clip in was where !left.contains(clip.id) {
+      try db.execute(sql: "DELETE FROM misdated WHERE itemID = ?", arguments: [clip.id])
     }
+    for clip in now {
+      if clip.id == arrived || places[clip.id] == nil {
+        // A new row goes to the end, also for a clip that came again.
+        try db.execute(sql: "INSERT OR REPLACE INTO misdated (itemID, place) VALUES (?, ?)", arguments: [clip.id, clip.place])
+      } else if places[clip.id] != clip.place {
+        try db.execute(sql: "UPDATE misdated SET place = ? WHERE itemID = ?", arguments: [clip.place, clip.id])
+      }
+    }
+  }
+
+  private static func keptMisdated(_ db: GRDB.Database) throws -> [(id: String, place: Double)] {
+    guard try db.tableExists("misdated") else { return [] }
+    return try Row.fetchAll(db, sql: "SELECT itemID, place FROM misdated ORDER BY rowid").map { ($0[0], $0[1]) }
   }
 
   /// Forgets the misdated clips that are gone or pinned, and those that are in order by their date again
@@ -2735,8 +2766,7 @@ public final class ClipStore: @unchecked Sendable {
         inOrder = max(inOrder ?? date, date)
       }
     }
-    let left = Set(kept.map(\.id)), seen = Set(noted.map(\.id))
-    lock.withLock { misdated.removeAll { seen.contains($0.id) && !left.contains($0.id) } }
+    if kept.count < noted.count { try keepMisdated(db, noted, kept) }
     return kept
   }
 
