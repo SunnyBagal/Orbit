@@ -141,6 +141,69 @@ enum LibraryKeepsPlaceAppProbe {
       check(rig.model.canUndoDelete, "control: Undo was still on offer")
     }
     do {
+      // The last row that was read, and a new copy that pushes it one further before Undo.
+      let rig = try await Rig(defaults, chosen: 299)
+      defer { rig.library.close() }
+      rig.model.delete(try rig.item(299))
+      try rig.copy()
+      rig.library.refreshIfOpen()
+      try await rig.wait("the new clip") { rig.model.containsItem(rig.ids[0]) }
+      try await rig.settle()
+      _ = rig.model.undoPendingDelete()
+      try await rig.settle()
+      check(rig.model.selectedID == rig.ids[300], "Undo of the last row after a new copy: that clip is chosen", rig.chosen)
+    }
+    do {
+      // The history limit, a panel or another window took the chosen clip, and the Library only hears of a change.
+      let rig = try await Rig(defaults, chosen: 250), anchor = rig.ids[249], before = rig.place(anchor)
+      defer { rig.library.close() }
+      try rig.store.delete(rig.ids[250])
+      rig.library.refreshIfOpen()
+      try await rig.wait("the refresh") { !rig.model.containsItem(rig.ids[250]) }
+      try await rig.settle()
+      rig.expect("the chosen clip goes from outside", chosen: 251, still: anchor, at: before)
+    }
+    do {
+      let rig = try await Rig(defaults, chosen: 0)
+      defer { rig.library.close() }
+      for id in rig.ids.prefix(150) { try rig.store.pin(id) }
+      rig.model.selectScope(.pinned)
+      try await rig.wait("the pinned clips") { rig.model.showsCurrentView && rig.model.items.count == 50 }
+      while rig.model.items.count < 100 {
+        let before = rig.model.items.count
+        rig.model.loadMore()
+        try await rig.wait("more pinned clips") { rig.model.items.count > before && !rig.model.isLoadingMore }
+      }
+      let unpinned = rig.model.items[80], next = rig.model.items[81].id
+      rig.model.selectItem(unpinned)
+      rig.model.togglePin(unpinned)
+      try await rig.wait("the unpinned clip to go") { !rig.model.containsItem(unpinned.id) }
+      try await rig.settle()
+      check(rig.model.selectedID == next, "Unpin under Pinned: the next clip is chosen", rig.chosen)
+    }
+    do {
+      let rig = try await Rig(defaults, chosen: 250)
+      defer { rig.library.close() }
+      rig.model.delete(try rig.item(250))
+      rig.model.selectSection(.tool(.queue))
+      try await rig.settle()
+      rig.model.selectSection(.library)
+      try await rig.settle()
+      check(rig.model.selectedID == rig.ids[251], "a delete, then the queue and back: the next clip is chosen", rig.chosen)
+    }
+    do {
+      // A clear leaves the pinned clips and starts at the top, whatever was deleted before it.
+      let rig = try await Rig(defaults, chosen: 250)
+      defer { rig.library.close() }
+      for row in [100, 251] { try rig.store.pin(rig.ids[row]) }
+      rig.model.delete(try rig.item(250))
+      try rig.store.clearHistory()
+      rig.library.invalidateAfterDestructiveAttemptIfOpen()
+      try await rig.wait("what a clear leaves") { rig.model.items.count == 2 }
+      try await rig.settle()
+      check(rig.model.selectedID == rig.model.items.first?.id, "after a clear the first clip is chosen", rig.chosen)
+    }
+    do {
       let rig = try await Rig(defaults, chosen: 0)
       defer { rig.library.close() }
       rig.model.delete(try rig.item(0))
