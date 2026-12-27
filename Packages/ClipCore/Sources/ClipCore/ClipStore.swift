@@ -612,6 +612,9 @@ public final class ClipStore: @unchecked Sendable {
     return isClip && isPendingDelete(clip) ? own : clip
   }
 
+  /// The copy whose half joined `clip` is taken back from it, so the half's ID means itself again.
+  func forgetHalf(of clip: ItemID) { lock.withLock { if lastJoin?.clip == clip { lastJoin = nil } } }
+
   /// As `current`, but for the clip and its places, not for what is pasted: a half that is a clip of its own is
   /// always itself, so it can be deleted, or put on a shelf, while the whole copy stays. Asks no database.
   public func ownClip(_ id: ItemID) -> ItemID {
