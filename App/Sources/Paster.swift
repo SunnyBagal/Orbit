@@ -155,8 +155,9 @@ enum Paster {
         guard request == latestRequest, pasteboard.changeCount == pass.changeCount else {
           return then(.refused(Outcome(result: .failed)))
         }
-        // The copy on the clipboard can have been marked as secret meanwhile, and after the write nobody sees that.
-        ClipboardDoor.look(pasteboard) { again in
+        // The copy on the clipboard can have been marked as secret meanwhile, or got a text that a rule matches,
+        // and after the write nobody sees that.
+        ClipboardDoor.look(pasteboard, asksAgain: true) { again in
           guard request == latestRequest, pasteboard.changeCount == pass.changeCount,
                 (try? store.summary(store.current(plan.itemID))) != nil else {
             return then(.refused(Outcome(result: .failed)))

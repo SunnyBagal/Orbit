@@ -153,6 +153,13 @@ private final class ReadCopy: @unchecked Sendable {
       copy = nil
     }
   }
+  /// Another write is about to come.
+  func askAgain() {
+    lock.withLock {
+      copy?.isAsked = false
+      ended?.isAsked = false
+    }
+  }
   /// The half became a part of an older clip that equals the whole copy.
   func join(_ half: ItemID, into clip: ItemID) { lock.withLock { joined[half] = clip } }
   func takeJoined() -> [ItemID: ItemID] { lock.withLock { defer { joined = [:] }; return joined } }
@@ -483,6 +490,9 @@ final class CaptureService {
     } else if count != ownChangeCount { captureNow() }
     return isSaving ? nil : count
   }
+
+  /// The next `look` asks once more for what the copy named and didn't give.
+  func askAgain() { read.askAgain() }
 
   /// Takes what `look` would take, for a clip that is leaving Orbit another way. The copy stays on the
   /// clipboard, so this is never the last look at it.
