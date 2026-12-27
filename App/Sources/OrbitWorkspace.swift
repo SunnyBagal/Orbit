@@ -187,7 +187,7 @@ final class OrbitWorkspace {
     pruning = Task { [weak self] in
       let missing = await Task.detached(priority: .utility) { (try? store.clipsToForget(ids)) ?? [] }.value
       // A half that has just joined an older clip leaves its places to it: `join` is on its way.
-      let gone = missing.filter { store.current(ItemID($0)).rawValue == $0 }
+      let gone = missing.filter { store.ownClip(ItemID($0)).rawValue == $0 }
       guard !Task.isCancelled, !gone.isEmpty else { return }
       self?.forget(gone)
     }
