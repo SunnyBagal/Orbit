@@ -445,7 +445,7 @@ public final class ClipStore: @unchecked Sendable {
       ?? decodedPlainTexts.first
     let title = image?.title ?? Self.fileTitle(files.map(\.data)) ?? Self.title(plain: titlePlain, hasRich: hasRich)
     let panel: Panel = image == nil ? .text : .images
-    let searchText = SearchIndex.text(panel: panel, title: title, representations: representations.map { ($0.type, $0.data) })
+    let searchText = SearchIndex.text(panel: panel, title: title, representations: representations)
 
     // Stage large writes ahead of the database transaction so list reads keep moving.
     var prepared: [PreparedRepresentation] = []
@@ -2832,20 +2832,13 @@ public final class ClipStore: @unchecked Sendable {
     }
     guard !reps.isEmpty else { throw ClipCoreError.unknownItem(id) }
 
-    let plainTypes: Set<String> = [PasteboardTypes.plainText, PasteboardTypes.fileURL]
-    let plainOnly = mode == .plainText && reps.contains { plainTypes.contains($0.type) }
-    var selected = plainOnly ? reps.filter { plainTypes.contains($0.type) } : reps
-    // No plain text, or only spaces: convert RTF (or else HTML) to plain text once, for this paste (F022).
-    if mode == .plainText, !reps.contains(where: { $0.type == PasteboardTypes.fileURL }),
-       reps.allSatisfy({ $0.type != PasteboardTypes.plainText || TextExtraction.isBlank($0.data) }),
-       var rich = reps.first(where: { $0.type == PasteboardTypes.rtf }) ?? reps.first(where: { $0.type == PasteboardTypes.html }) {
-      var text = Data((rich.type == PasteboardTypes.rtf ? TextExtraction.rtf(rich.data) : TextExtraction.html(rich.data)).utf8)
-      if rich.type == PasteboardTypes.rtf, TextExtraction.isBlank(text), let html = reps.first(where: { $0.type == PasteboardTypes.html }) {
-        (rich, text) = (html, Data(TextExtraction.html(html.data).utf8))
-      }
-      if !plainOnly || !TextExtraction.isBlank(text) {
-        selected = [StoredRepresentation(pasteboardItem: rich.pasteboardItem, type: PasteboardTypes.plainText, data: text)]
-      }
+    var selected = reps
+    if mode == .plainText {
+      // The clip's text and its files; one with neither is pasted as it is (F022).
+      let texts = TextExtraction.texts(of: reps.map { ($0.pasteboardItem, $0.type, $0.data) }) { $0 }
+        .map { StoredRepresentation(pasteboardItem: $0.item, type: PasteboardTypes.plainText, data: $0.data) }
+      let plain = texts + reps.filter { $0.type == PasteboardTypes.fileURL }
+      if !plain.isEmpty { selected = plain.sorted { $0.pasteboardItem < $1.pasteboardItem } }
     }
 
     var grouped: [(pasteboardItem: Int, reps: [StoredRepresentation])] = []
