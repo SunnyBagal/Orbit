@@ -704,14 +704,18 @@ final class CaptureService {
   /// queue (a long index rewrite) would otherwise read it seconds later and keep only the newest
   /// copy. Not the main thread: a source that renders its data lazily would stall the UI.
   /// `isRest`: a look at what came later. A write by Orbit waits for it, whatever comes of it: until then
-  /// the clip that it can take back is still there.
-  func submit(_ polled: PolledCapture, isRest: Bool = false) {
+  /// the clip that it can take back is still there. `marked`: the types, if they say already that it is secret.
+  func submit(_ polled: PolledCapture, isRest: Bool = false, marked: Set<String>? = nil) {
     let sealed = SealedSnapshotFuture()
     let board = pasteboard, store = store, budget = sealBudget, count = polled.changeCount
     // Ignore Next Copy covers one copy, so with others in line it isn't known yet which.
     let isFirst = gate.capturesInFlight == 0
     if isFirst { unsaved = [] }
     if count != ownChangeCount { unsaved.insert(count) }
+    if let marked {
+      let copy = MarkedCopy(changeCount: count, types: marked)
+      return coordinator.submitCapture(polled: polled) { copy }
+    }
     sealQueue.async { [weak self] in
       let settings = polled.applying(store.settings)
       sealed.set(SealedPasteboardSnapshot.take(
@@ -754,7 +758,9 @@ final class CaptureService {
     let newest = read.newest
     guard scheduler.isStarted, let copy = newest ?? (beforeWrite || !mayEnd ? read.last : nil), copy.polled.changeCount == lastChangeCount else { return }
     let isLast = mayEnd && ContinuousClock.now - copy.read > .milliseconds(100)
-    let types = LivePasteboardSnapshot(pasteboard).allTypes, settings = copy.polled.applying(store.settings)
+    let board = LivePasteboardSnapshot(pasteboard), types = board.allTypes, settings = copy.polled.applying(store.settings)
+    // The next copy came just now, and these can be its types. The next poll takes it.
+    guard board.changeCount == copy.polled.changeCount else { return }
     // Its types may have been there and their data not.
     let lacksData = (copy.clip == nil && !copy.isKnown || !copy.missing.isEmpty) && !types.isEmpty
     let isMore = types != copy.types || lacksData && (newest != nil && isLast || beforeWrite && !copy.isAsked)
@@ -764,7 +770,9 @@ final class CaptureService {
     let again = isMore && (!isOff || copy.clip != nil && Self.canTakeBack(types, settings, byName: !isCleared))
     guard again || isLast else { return }
     read.finish(copy, again: again, isLast: isLast, isPlaced: again && Self.isPlaced(copy.clip), isAsked: copy.isAsked || beforeWrite)
-    if again { submit(copy.polled, isRest: true) } else { store.endLook() }
+    guard again else { return store.endLook() }
+    let isMarked = copy.clip != nil && Self.canTakeBack(types, settings, byName: false)
+    submit(copy.polled, isRest: true, marked: isMarked ? types : nil)
   }
 
   /// Tries again to delete the clips that the store refused to delete. One try at a time, so that
