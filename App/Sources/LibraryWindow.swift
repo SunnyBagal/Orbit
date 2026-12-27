@@ -1269,9 +1269,7 @@ final class LibraryViewModel {
     if statsReloadOwed { loadStats() }
     removedSet.forEach(forgetContent)
     var next = nextInPlace
-    if let id = selectedID ?? next, removedSet.contains(id), let at = itemIndexByID[id] {
-      next = (items[at...].first { !removedSet.contains($0.id) } ?? items[..<at].last { !removedSet.contains($0.id) })?.id
-    }
+    if let id = selectedID ?? next, removedSet.contains(id) { next = neighbour(of: id) { !removedSet.contains($0) } }
     rowsTakenOut += items.count
     items.removeAll { removedSet.contains($0.id) }
     rowsTakenOut -= items.count
@@ -1286,8 +1284,21 @@ final class LibraryViewModel {
     onChange?(.feed)
   }
 
+  /// The clip below that stays, or the one above.
+  private func neighbour(of id: ItemID, _ stays: (ItemID) -> Bool) -> ItemID? {
+    guard let at = itemIndexByID[id] else { return nil }
+    return (items[at...].first { stays($0.id) } ?? items[..<at].last { stays($0.id) })?.id
+  }
+
+  /// A refresh brings `rows`. The chosen clip can have left the list without a word: a limit, a panel, Unpin under Pinned.
+  private func noteNextInPlace(in rows: [ItemSummary]) {
+    guard let selectedID, containsItem(selectedID) else { return }
+    let ids = Set(rows.map(\.id))
+    if !ids.contains(selectedID) { nextInPlace = neighbour(of: selectedID, ids.contains) }
+  }
+
   private func chooseNextInPlace() {
-    guard selectedID == nil, let id = nextInPlace, let index = itemIndexByID[id] else { return }
+    guard selectedID.map(containsItem) != true, let id = nextInPlace, let index = itemIndexByID[id] else { return }
     selectItem(items[index])
   }
 
@@ -1628,6 +1639,7 @@ final class LibraryViewModel {
       if refreshes, focusWanted == nil, let loaded, loaded.items == items, loaded.next == nextCursor, selectedID != nil, returning == nil {
         // Nothing changed since these rows were drawn.
       } else if let loaded {
+        if refreshes { noteNextInPlace(in: loaded.items) }
         items = loaded.items
         rowsTakenOut = 0
         loadedKey = key
@@ -1713,6 +1725,7 @@ final class LibraryViewModel {
       if offset == 0 { queueHead = head }
       workspaceOffset = index < ids.count ? index : nil
       if let key { loadedKey = key; keepsPlace = refreshes }
+      if refreshes { noteNextInPlace(in: page) }
       if offset == 0 { items = page; rowsTakenOut = 0 } else { items.append(contentsOf: page) }
       resolveApps(for: page.compactMap(\.sourceApp))
       onChange?(.feed)
