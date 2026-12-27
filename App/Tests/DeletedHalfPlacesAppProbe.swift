@@ -55,15 +55,8 @@ enum DeletedHalfPlacesAppProbe {
       guard let opened, let made else { throw Failure(what: "launch") }
       (store, capture) = (opened, made)
 
-      func look() async throws { made.captureNow(); await made.drain(); try await pause(20); await made.drain() }
-      func copy(_ text: String, rich: Bool = false) async throws -> ItemID {
-        board.clearContents()
-        board.setString("synthetic " + text, forType: .string)
-        if rich { Self.addRich(board) }
-        try await look()
-        guard let id = try opened.page(.text, limit: 1).items.first?.id else { throw Failure(what: "copy") }
-        return id
-      }
+      func look() async throws { try await Self.look(made) }
+      func copy(_ text: String, rich: Bool = false) async throws -> ItemID { try await Self.copy(text, rich: rich, board, made, opened) }
       other = try await copy("other")
       half = try await copy("same")
       whole = try await copy("same", rich: true)
@@ -73,6 +66,15 @@ enum DeletedHalfPlacesAppProbe {
       guard opened.current(half) == whole, try Set(opened.page(.text, limit: 9).items.map(\.id)) == [other, half, whole] else {
         throw Failure(what: "the half didn't join")
       }
+    }
+    static func look(_ capture: CaptureService) async throws { capture.captureNow(); await capture.drain(); try await pause(20); await capture.drain() }
+    static func copy(_ text: String, rich: Bool = false, _ board: NSPasteboard, _ capture: CaptureService, _ store: ClipStore) async throws -> ItemID {
+      board.clearContents()
+      board.setString("synthetic " + text, forType: .string)
+      if rich { addRich(board) }
+      try await look(capture)
+      guard let id = try store.page(.text, limit: 1).items.first?.id else { throw Failure(what: "copy") }
+      return id
     }
     static func addRich(_ board: NSPasteboard) { board.setData(Data(#"{\rtf1 synthetic \b rich}"#.utf8), forType: .rtf) }
 
@@ -165,6 +167,39 @@ enum DeletedHalfPlacesAppProbe {
     let ids = ClipDrag.clips(in: drag)
     check(ids == [rig.half.rawValue], "dragged inside Soltro: a shelf or the queue gets that clip", ids == [rig.whole.rawValue] ? "the whole copy" : "\(ids.count) clips")
     check(drag.pasteboardItems?.first?.data(forType: .rtf) != nil, "control: another app gets the whole copy, as with a paste")
+
+    drag.clearContents()
+    guard let again = ClipDrag.item(for: rig.half, in: rig.store, tell: { _ in }), drag.writeObjects([again]) else { throw Failure(what: "second drag") }
+    let token = try rig.store.stageDelete([rig.half], asked: true)
+    let late = ClipDrag.clips(in: drag)
+    check(late.isEmpty, "deleted during the drag: no shelf and no queue gets it", "\(late.count) clips")
+    check((drag.pasteboardItems?.first?.data(forType: .rtf) ?? Data()).isEmpty, "deleted during the drag: another app gets nothing")
+    check(ClipDrag.item(for: rig.half, in: rig.store, tell: { _ in }) == nil, "waiting for its delete: it can't be dragged")
+    _ = try rig.store.undoStagedDelete(token: token)
+  }
+
+  // MARK: A menu that was open
+
+  /// The menu was opened for the first half, which is no clip of its own and has joined an older clip since.
+  static func openMenu() async throws {
+    for title in ["Add to Queue", "Add to Shelf"] {
+      let rig = try await Rig("menu")
+      defer { rig.end() }
+      _ = try await rig.library()
+      func copy(_ text: String, rich: Bool = false) async throws -> ItemID { try await Rig.copy(text, rich: rich, rig.board, rig.capture, rig.store) }
+      let whole = try await copy("menu", rich: true), half = try await copy("menu")
+      guard half != whole, let menu = try rig.child("textList", TextListController.self).table.onContextMenu?(half),
+            let item = menu.item(withTitle: title) else { throw Failure(what: "menu") }
+      Rig.addRich(rig.board)
+      try await Rig.look(rig.capture)
+      try await settle { try !rig.isStored(half) }
+      guard try !rig.isStored(half), rig.store.current(half) == whole else { throw Failure(what: "the half didn't join") }
+      let (from, place) = item.submenu.map { ($0, 0) } ?? (menu, menu.index(of: item))
+      from.performActionForItem(at: place)
+      let ids = item.submenu == nil ? hub.data.queue : hub.data.shelves[0].ids
+      check(ids == [whole.rawValue], "\(title), from a menu opened before the half joined its clip: that clip gets the place",
+            ids == [half.rawValue] ? "the half that is gone" : "\(ids.count) clips")
+    }
   }
 
   // MARK: What is read out
@@ -196,6 +231,7 @@ enum DeletedHalfPlacesAppProbe {
       ("The deleted clip leaves its places", leavesPlaces),
       ("The whole copy keeps its row", keepsRow),
       ("The clip that is dragged is the one that lands", dragged),
+      ("A menu that was open meanwhile", openMenu),
       ("What is read out", spoken),
     ]
     var finished = false
