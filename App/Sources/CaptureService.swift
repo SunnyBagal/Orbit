@@ -89,6 +89,10 @@ private final class ReadCopy: @unchecked Sendable {
     let isNewClip: Bool
     /// What its app had named and not given yet. The list of types stays the same when it does.
     let missing: Set<NamedFormat>
+    /// It was there when Orbit started, and an equal clip isn't copied again by that.
+    var isInitial = false
+    /// The history had it already, so without anything new it isn't read again.
+    var isKnown = false
     var read = ContinuousClock.now
     /// The look at it that is under way is the last one.
     var isLast = false
@@ -108,14 +112,19 @@ private final class ReadCopy: @unchecked Sendable {
   func takeNews() -> [(copy: Int, clip: ItemID?)] { lock.withLock { defer { news = [] }; return news } }
   var newest: Copy? { lock.withLock { copy } }
   /// Copies that weren't to be saved are left alone. `first`: the look before this one.
-  func set(_ polled: PolledCapture, _ types: Set<String>, _ outcome: IngestOutcome?, missing: Set<NamedFormat>, after first: Copy? = nil) {
-    func copy(_ clip: ItemID?, isNew: Bool) -> Copy { Copy(polled: polled, types: types, clip: clip, isNewClip: isNew, missing: missing) }
+  func set(_ polled: PolledCapture, _ types: Set<String>, _ outcome: IngestOutcome?, missing: Set<NamedFormat>, after first: Copy? = nil,
+           isInitial: Bool = false) {
+    func copy(_ clip: ItemID?, isNew: Bool) -> Copy {
+      Copy(polled: polled, types: types, clip: clip, isNewClip: isNew, missing: missing, isInitial: isInitial)
+    }
     var copy: Copy? = switch outcome {
     case .stored(let id)?: copy(id, isNew: true)
     case .merged(let id)?: copy(id, isNew: first?.clip == id && first?.isNewClip == true)
     case .skipped(.noUsableRepresentation)?: copy(nil, isNew: false)
+    case nil where isInitial: copy(nil, isNew: false) // The history has it already. The rest can make it another one.
     default: nil
     }
+    copy?.isKnown = outcome == nil
     if let first { copy?.read = first.read }
     lock.withLock { self.copy = copy }
   }
@@ -312,9 +321,10 @@ final class CaptureService {
         refused.begin(polled, isInitial: isInitial, half: first)
         try beforeIngest?()
         let outcome: IngestOutcome?
-        if isInitial {
+        if isInitial || first?.isInitial == true && first?.clip == nil {
           guard polled.matches(snapshot) else { refused.end(); return nil }
           outcome = try store.ingestInitial(snapshot, context: polled.context)
+          if first?.isLast != true { read.set(polled, snapshot.allTypes, outcome, missing: store.lastMissing, after: first, isInitial: true) }
         } else if let first {
           outcome = try store.ingest(snapshot, polled: polled, completing: first.clip, halfWasOlder: !first.isNewClip,
                                      missing: first.types == snapshot.allTypes ? first.missing : [])
@@ -722,7 +732,7 @@ final class CaptureService {
     let isLast = mayEnd && ContinuousClock.now - copy.read > .milliseconds(100)
     let types = LivePasteboardSnapshot(pasteboard).allTypes, settings = copy.polled.applying(store.settings)
     // Its types may have been there and their data not.
-    let isMore = types != copy.types || ((copy.clip == nil || !copy.missing.isEmpty) && isLast && !types.isEmpty)
+    let isMore = types != copy.types || ((copy.clip == nil && !copy.isKnown || !copy.missing.isEmpty) && isLast && !types.isEmpty)
     // While Orbit saves nothing, only what can take the saved clip back is worth a look.
     let isOff = settings.paused || settings.ignoreNextCopy
     let again = isMore && (!isOff || copy.isNewClip && Self.canTakeBack(types, settings))
