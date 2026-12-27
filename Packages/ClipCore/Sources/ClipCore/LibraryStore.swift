@@ -514,7 +514,8 @@ extension ClipStore {
   }
 
   /// Fast aggregate counts and top source-app buckets for the Library sidebar and stats card.
-  public func libraryStats(now: Date = Date(), calendar: Calendar = .current) throws -> LibraryStats {
+  /// Without `withStorage`, `storageBytes` is 0: adding up the files looks at each one, the first time.
+  public func libraryStats(now: Date = Date(), calendar: Calendar = .current, withStorage: Bool = true) throws -> LibraryStats {
     let pendingSnapshot = pendingDeleteSnapshot()
     let pending = pendingSnapshot.ids
     try countInSteps(onlyClips: true)
@@ -543,8 +544,8 @@ extension ClipStore {
       return (totals, signature, nil, counts.copies, topApps, counts.apps)
     }
 
-    let blobBytes = snapshot.cached?.storageBytes ?? blobs.totalBytes()
-    if snapshot.cached == nil {
+    let blobBytes = snapshot.cached?.storageBytes ?? (withStorage ? blobs.totalBytes() : nil)
+    if snapshot.cached == nil || snapshot.cached?.storageBytes != blobBytes {
       storeLibraryAggregates(LibraryAggregatesCache(
         signature: snapshot.signature,
         pendingVersion: pendingSnapshot.version,
@@ -559,7 +560,7 @@ extension ClipStore {
     return LibraryStats(
       totals: snapshot.totals,
       totalCopies: snapshot.copies,
-      storageBytes: Self.sqliteFilesBytes(in: directory) + blobBytes,
+      storageBytes: withStorage ? Self.sqliteFilesBytes(in: directory) + (blobBytes ?? 0) : 0,
       topApps: snapshot.apps
     )
   }
