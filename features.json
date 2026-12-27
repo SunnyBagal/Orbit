@@ -557,7 +557,7 @@
       "id": "A026",
       "milestone": "v1",
       "seam": "acceptance: installed Release app, driven from outside",
-      "description": "Black text reaches ≥ 4.5:1 contrast on both panel colours (measured from rendered pixels).",
+      "description": "Panel text reaches ≥ 4.5:1 contrast on both panels in the default design (measured from rendered pixels).",
       "spec": "Look",
       "passes": false
     },

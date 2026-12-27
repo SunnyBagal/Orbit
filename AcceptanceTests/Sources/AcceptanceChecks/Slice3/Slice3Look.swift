@@ -4,12 +4,12 @@ import Foundation
 /// wording are not frozen here: contrast is measured from rendered pixels against the SPEC
 /// threshold, and empty states are seen as visible labels, never read.
 extension Slice3 {
-  /// SPEC Look: black text must reach at least 4.5:1 on both panels.
+  /// SPEC Look: panel text must reach at least 4.5:1 on both panels.
   public static let minimumContrast = 4.5
 
   static func ratioText(_ ratio: Double) -> String { String(format: "%.2f:1", ratio) }
 
-  // MARK: - A026 (Look): black text reaches 4.5:1 on both panel colours, from pixels.
+  // MARK: - A026 (Look): panel text reaches 4.5:1 on both panels, from pixels.
 
   /// With two synthetic copies on top, opens the panels and samples rendered pixels: each
   /// panel's background (worst case over its grain) and the darkest pixels of the harness's
