@@ -1998,6 +1998,15 @@ final class LibraryViewModel {
     }
   }
 
+  var loadsThumbnails: Bool { !thumbnailTasks.isEmpty }
+  /// A clip whose row has left the list doesn't wait for its small picture any longer.
+  func keepThumbnailLoads(for shown: Set<ItemID>) {
+    for (id, task) in thumbnailTasks where !shown.contains(id) {
+      task.cancel()
+      thumbnailTasks.removeValue(forKey: id)
+    }
+  }
+
   func thumbnail(for item: ItemSummary) -> CGImage? {
     guard containsItem(item.id) else { return nil }
     let asDocument = item.panel != .images
@@ -2008,6 +2017,9 @@ final class LibraryViewModel {
       let id = item.id
       let store = self.store
       thumbnailTasks[id] = Task { [weak self] in
+        // The small picture of a new copy may still be in the making. The wait holds no thread and ends with this task.
+        if !asDocument { _ = try? await store.waitForThumbnail(id) }
+        guard !Task.isCancelled else { return }
         let image: CGImage? = await Task.detached(priority: .utility) {
           if asDocument { return DocumentIcon.make(for: item) }
           guard let url = try? store.thumbnailURL(id) else { return nil }
@@ -5042,6 +5054,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
   private var rowStyle = FeedRowStyle()
   private var feedRows: [FeedRow] = []
   private var hoveredRowIndex: Int?
+  private var dropsThumbnailLoads = false
   private var lastPreviewItemID: ItemID?
   private var lastPreviewFromHover = false
   private var textStyleKey: [Bool] = []
@@ -6440,6 +6453,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         }
       }
       markFeedRowsSeen()
+      dropThumbnailLoads() // rows that show another clip now
     } else {
       feedRows = rows
       hoveredRowIndex = nil // before the new rows are drawn, or the old index lights one of them
@@ -7310,6 +7324,23 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       cell.configure(loading: model.isLoadingMore)
       cell.onLoadMore = { [weak self] in self?.model.loadMore() }
       return cell
+    }
+  }
+
+  func tableView(_ tableView: NSTableView, didRemove rowView: NSTableRowView, forRow row: Int) { dropThumbnailLoads() }
+
+  /// Rows come and go in one go, and a clip can change to another row: look once, when they are in place.
+  private func dropThumbnailLoads() {
+    guard model.loadsThumbnails, !dropsThumbnailLoads else { return }
+    dropsThumbnailLoads = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      dropsThumbnailLoads = false
+      var shown = Set<ItemID>()
+      feedTable.enumerateAvailableRowViews { rowView, _ in
+        if let id = (rowView.view(atColumn: 0) as? FeedClipCellView)?.itemID { shown.insert(id) }
+      }
+      model.keepThumbnailLoads(for: shown)
     }
   }
 
