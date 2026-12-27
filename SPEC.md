@@ -148,7 +148,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 73. As a user on battery, I want Orbit to use almost no CPU and few wakeups while idle, so that it doesn't drain my battery.
 
 ### Look
-74. As a user, I want the image panel red and the text panel blue, with a fine grain and black text that's easy to read (≥ 4.5:1 contrast), the same in light and dark mode, so that Orbit has a distinctive, readable look.
+74. As a user, I want panel text that's easy to read (≥ 4.5:1 contrast), the same in light and dark mode, so that Orbit has a distinctive, readable look.
 
 ### Cutover (owner)
 75. As the owner, I want Orbit to run alongside Maccy during a shadow week with its own hotkey, so that I can compare them on real use.
@@ -272,8 +272,8 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 - **Preview:** decoded on demand at display size; released on close.
 - **Decoded thumbnails:** in an `NSCache` (`totalCostLimit` ≈ 20 MB, cost = w×h×4), **emptied after the panels have been closed for 60 s** and on memory pressure.
 - **Look:**
-  - Red (images) and blue (text) panels with a small tiled noise texture (never a full-size bitmap), black text, the same in light and dark mode.
-  - Black text must reach **≥ 4.5:1** contrast: the reference blue (~3:1) gets adjusted, or the text becomes larger and semibold; the red gets checked.
+  - Dark panels with light text in the default design, the same in light and dark mode. A background texture is a small tile, never a full-size bitmap.
+  - Panel text must reach **≥ 4.5:1** contrast on both panels in the default design.
   - `/design-shotgun` mockups of this layout and of the drop card come **before any UI code** (Phase 6).
 - **Menu bar menu:** Settings, Pause capture (∞ / 15 min / 1 h), Ignore next copy, Clear history, Clear all, Quit. Launch at login via `SMAppService`.
 

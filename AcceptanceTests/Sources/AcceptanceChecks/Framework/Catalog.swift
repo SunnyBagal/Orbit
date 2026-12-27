@@ -39,7 +39,7 @@ public enum Catalog {
     .init("A023", "End-to-end privacy of skipped copies"),
     .init("A024", "Menu bar menu items"),
     .init("A025", "Settings persist across relaunch"),
-    .init("A026", "Contrast of black text on both panel colours"),
+    .init("A026", "Contrast of the panel text on both panels"),
     .init("A027", "Empty states and image placeholders"),
     .init("A028", "Rows and tiles deallocate"),
   ]
