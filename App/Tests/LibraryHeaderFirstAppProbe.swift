@@ -106,5 +106,17 @@ enum LibraryHeaderFirstAppProbe {
     try await wait("the app's number") { numbers() == ["4 clips · 4 today"] }
     // The number alone is right too: the day follows with the rows.
     try check(seen.allSatisfy { $0 == "4 clips" || $0 == "4 clips · 4 today" }, "a wrong or half number was shown: \(Set(seen).sorted())")
+
+    // More clips than one page holds: the rows alone would only say "50+".
+    for _ in 0..<60 { _ = try copy("com.example.app0") }
+    other.scheduleRefresh()
+    try await wait("the app's new number") { numbers() == ["64 clips"] && !other.isLoadingPage && other.items.count == 50 }
+    let counted = other.stats
+    other.stats = nil
+    other.onChange?(.totals)
+    try check(numbers().isEmpty, "a number was shown before the full count: \(numbers())")
+    other.stats = counted
+    other.onChange?(.totals)
+    try check(numbers() == ["64 clips"], "the app's number came back")
   }
 }
