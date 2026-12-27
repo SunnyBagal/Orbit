@@ -47,26 +47,33 @@ struct LibraryReadAheadTests {
     defer { try? FileManager.default.removeItem(at: store.directory) }
     let size = try fill(store, clips: 10_000, titleBytes: 200)
     #expect(size > 3 << 20, "more than one block: \(size)")
-    #expect(try store.readAhead() == size)
+    #expect(try store.readAheadForFirstCount() == size)
     #expect(try store.libraryStats().totalCopies == 10_000)
-    #expect(try store.readAhead() == 0, "the clips are known, nothing waits for the disk")
+    #expect(try store.readAheadForFirstCount() == 0, "the clips are known, nothing waits for the disk")
   }
 
-  @Test("The first count reads ahead before it reads a clip, the next one doesn't")
-  func beforeTheClips() throws {
+  @Test("It stops between two blocks when nobody wants it any more")
+  func stops() throws {
+    let store = try freshStore()
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    _ = try fill(store, clips: 10_000, titleBytes: 200)
+    var asked = 0
+    #expect(try store.readAheadForFirstCount(while: { asked += 1; return asked <= 2 }) == 2 << 20)
+    #expect(try store.readAheadForFirstCount(while: { false }) == 0)
+    #expect(try store.libraryStats().totalCopies == 10_000)
+  }
+
+  @Test("Counting alone never reads ahead: only who opens the Library asks for it")
+  func onlyWhenAsked() throws {
     let store = try freshStore()
     defer { try? FileManager.default.removeItem(at: store.directory) }
     _ = try fill(store, clips: 5_000, titleBytes: 200)
-    let ahead = { (sql: String) in sql.contains("SUM(itemCount)") }
-    let first = try statements(store) { _ = try store.libraryStats() }
-    let read = try #require(first.firstIndex(where: ahead), "the first count didn't read ahead")
-    let clips = try #require(first.firstIndex { $0.contains("numberOfCopies") })
-    #expect(read < clips)
-    let second = try statements(store) {
+    let read = try statements(store) {
+      _ = try store.libraryTotals()
       _ = try store.libraryStats()
       _ = try store.libraryCategoryCounts()
     }
-    #expect(!second.contains(where: ahead))
+    #expect(!read.contains { $0.contains("SUM(itemCount)") })
   }
 
   @Test("A large file with few clips is not read whole")
@@ -75,7 +82,7 @@ struct LibraryReadAheadTests {
     defer { try? FileManager.default.removeItem(at: store.directory) }
     let size = try fill(store, clips: 50, titleBytes: 100_000)
     #expect(size > 50 * 8_192)
-    #expect(try store.readAhead() == 0)
+    #expect(try store.readAheadForFirstCount() == 0)
     #expect(try store.libraryStats().totalCopies == 50)
   }
 }

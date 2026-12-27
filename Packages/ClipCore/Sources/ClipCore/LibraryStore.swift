@@ -407,7 +407,6 @@ extension ClipStore {
   /// Makes the full count if there is none yet, and lets pages load between its steps.
   /// With `onlyClips` it stops when the totals are known, before it looks for the files.
   func countInSteps(onlyClips: Bool = false) throws {
-    try readAhead()
     while try !db.read({ try tally.advance($0, onlyClips: onlyClips) }) {}
   }
 
