@@ -54,7 +54,8 @@ enum LibraryPictureCacheAppProbe {
   }
 
   /// Memory that malloc doesn't know of, in MiB written to or swapped out: private pages without a tag, as `mmap` gives
-  /// them to the Library's shrunk pictures, and surfaces, as its preview shows them. Nil when the system doesn't answer.
+  /// them to the Library's shrunk pictures, and surfaces, as its preview shows them. Nil when a query fails
+  /// anywhere but at the end of the address space: part of a sum is no reading.
   static func outsideMalloc() -> (pages: Double, surfaces: Double)? {
     var pages = 0.0, surfaces = 0.0, regions = 0, at: mach_vm_address_t = 0, depth: natural_t = 0
     while true {
@@ -63,7 +64,8 @@ enum LibraryPictureCacheAppProbe {
       let result = withUnsafeMutablePointer(to: &info) { pointer in
         pointer.withMemoryRebound(to: Int32.self, capacity: Int(count)) { mach_vm_region_recurse(mach_task_self_, &at, &size, &depth, $0, &count) }
       }
-      if result != KERN_SUCCESS { return regions > 0 ? (pages, surfaces) : nil }
+      if result == KERN_INVALID_ADDRESS, regions > 0 { return (pages, surfaces) }
+      if result != KERN_SUCCESS { return nil }
       if info.is_submap != 0 { depth += 1; continue }
       regions += 1
       let used = (Double(info.pages_dirtied) + Double(info.pages_swapped_out)) * Double(getpagesize()) / 1_048_576
@@ -74,7 +76,7 @@ enum LibraryPictureCacheAppProbe {
 
   /// The gauge has to see one kept picture of each kind, and see it go, or its silence means nothing.
   static func gauge() {
-    guard let before = outsideMalloc() else { return check(false, "the system doesn't list the app's memory") }
+    guard let before = outsideMalloc() else { return check(false, "BAD baseline: the app's memory couldn't be read to its end") }
     let width = 912, height = 570, size = width * height * 4, mib = Double(size) / 1_048_576
     guard let kept = mmap(nil, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0), kept != MAP_FAILED,
           let surface = IOSurface(properties: [.width: width, .height: height, .bytesPerElement: 4]) else {
@@ -84,9 +86,9 @@ enum LibraryPictureCacheAppProbe {
     surface.lock(options: [], seed: nil)
     memset(surface.baseAddress, 1, surface.allocationSize)
     surface.unlock(options: [], seed: nil)
-    let with = outsideMalloc() ?? (0, 0)
+    let whileKept = outsideMalloc()
     munmap(kept, size)
-    let without = outsideMalloc() ?? (0, 0)
+    guard let with = whileKept, let without = outsideMalloc() else { return check(false, "BAD gauge: the app's memory couldn't be read to its end") }
     print(String(format: "gauge: a kept picture of %.2f MiB shows as %.2f of pages and %.2f of surfaces; pages after giving back %.2f",
                  mib, with.pages - before.pages, with.surfaces - before.surfaces, without.pages - before.pages))
     check(with.pages - before.pages > mib - 0.25, "kept pages don't show")
@@ -141,7 +143,7 @@ enum LibraryPictureCacheAppProbe {
     }
     first.close()
     try await Task.sleep(for: .milliseconds(400))
-    guard let base = outsideMalloc() else { return check(false, "the system doesn't list the app's memory") }
+    guard let base = outsideMalloc() else { return check(false, "BAD baseline: the app's memory couldn't be read to its end") }
     var held: [Double] = [], left: [(pages: Double, surfaces: Double)] = []
     for opening in 1...4 {
       library.show(store: store, settings: settings, onCopy: { _, _, _ in }, onStoreMutated: {})
@@ -161,11 +163,13 @@ enum LibraryPictureCacheAppProbe {
       guard let now = drawnPictures() else { return check(false, "opening \(opening): no zone for drawn pictures") }
       held.append(now)
       // Up to three seconds: a slow release is no leak.
-      var most = (pages: Double.infinity, surfaces: Double.infinity)
+      var most = (pages: Double.infinity, surfaces: Double.infinity), unread = false
       _ = try await wait(3) {
-        if let now = outsideMalloc() { most = (now.pages - base.pages, now.surfaces - base.surfaces) }
+        guard let now = outsideMalloc() else { unread = true; return true }
+        most = (now.pages - base.pages, now.surfaces - base.surfaces)
         return most.pages <= 1 && most.surfaces <= 1
       }
+      if unread { return check(false, "BAD opening \(opening): the app's memory couldn't be read to its end") }
       left.append(most)
     }
     print("left by the openings, mapped pages and surfaces in MiB: " + left.map { String(format: "%.2f %.2f", $0.pages, $0.surfaces) }.joined(separator: ", "))
