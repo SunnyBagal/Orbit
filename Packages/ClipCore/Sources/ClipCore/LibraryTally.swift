@@ -118,6 +118,9 @@ final class LibraryTally: TransactionObserver, @unchecked Sendable {
     }
   }
 
+  /// A full count is under way or was made.
+  var isCounting: Bool { dataVersion != nil }
+
   private func isDone(_ onlyClips: Bool) -> Bool {
     switch next {
     case .clips: false
