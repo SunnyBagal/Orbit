@@ -129,13 +129,17 @@ enum LateMarkRaceAppProbe {
       rig.capture.workQueue.async { hold.wait() }
       rig.mark()
       _ = rig.capture.look()
-      let next = try ClipStore(directory: rig.folder), left = try next.page(.text).items
-      if joins {
-        check(left.map(\.id) == [clip.id] && left[0].numberOfCopies == 1 && !left[0].representationTypes.contains(own),
-              "4: Orbit ends before the worker gets there, joined: the next start takes the copy back", "copies \(left.map(\.numberOfCopies))")
-      } else { check(left.isEmpty, "4: Orbit ends before the worker gets there: gone at the next start", "\(left.count) clips") }
+      if !joins {
+        let left = try ClipStore(directory: rig.folder).page(.text).items
+        check(left.isEmpty, "4: Orbit ends before the worker gets there: gone at the next start", "\(left.count) clips")
+      }
       hold.signal()
       await rig.settle()
+      if joins {
+        let left = try rig.clips()
+        check(left.map(\.id) == [clip.id] && left[0].numberOfCopies == 1 && !left[0].representationTypes.contains(own),
+              "4: an older clip gives the copy back once the worker gets there, one copy only", "copies \(left.map(\.numberOfCopies))")
+      }
       let notes = try FileManager.default.contentsOfDirectory(atPath: rig.folder.path).filter { $0.hasPrefix(".remove-") || $0.hasPrefix(".withdraw-") }
       check(notes.isEmpty, "4: no note is left once it is done", "\(notes.count) notes")
       rig.end()

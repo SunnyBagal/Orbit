@@ -786,7 +786,7 @@ final class CaptureService {
     guard again else { return store.endLook() }
     let isMarked = copy.clip != nil && Self.canTakeBack(types, settings, byName: false)
     // Orbit can end while the capture queue is stuck, and the next launch doesn't look at this copy again.
-    if isMarked, let clip = copy.clip { store.noteMark(on: clip, isNew: copy.isNewClip) }
+    if isMarked, copy.isNewClip, let clip = copy.clip { store.noteMark(on: clip) }
     submit(copy.polled, isRest: true, marked: isMarked ? types : nil)
   }
 
