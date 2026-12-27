@@ -987,6 +987,8 @@ final class LibraryViewModel {
   var appendedByLoadMore: Set<ItemID> = []
   var stats: LibraryStats?
   var selectedID: ItemID?
+  /// The clip that Undo brings back. It is selected once its row is here, so its name, preview and Copy change together.
+  private var returning: ItemID?
   var selectedTextPreview: String?
   var selectedImagePreview: CGImage?
   /// The selected image's original, oriented size (from ImageIO properties; never a full decode).
@@ -1364,6 +1366,7 @@ final class LibraryViewModel {
     isLoadingPage = false
     isLoadingMore = false
     isLoadingDetail = false
+    returning = nil
     selectedID = nil
     selectedTextPreview = nil
     selectedImagePreview = nil
@@ -1522,6 +1525,7 @@ final class LibraryViewModel {
     resetMarks()
     hoverDebounceTask?.cancel()
     detailTask?.cancel()
+    returning = nil
     selectedID = nil
     selectedTextPreview = nil
     selectedImagePreview = nil
@@ -1603,7 +1607,7 @@ final class LibraryViewModel {
       }
       guard !Task.isCancelled, let self else { return }
       isLoadingPage = false
-      if refreshes, focusWanted == nil, let loaded, loaded.items == items, loaded.next == nextCursor, selectedID != nil {
+      if refreshes, focusWanted == nil, let loaded, loaded.items == items, loaded.next == nextCursor, selectedID != nil, returning == nil {
         // Nothing changed since these rows were drawn.
       } else if let loaded {
         items = loaded.items
@@ -1618,7 +1622,9 @@ final class LibraryViewModel {
         }
         onChange?(.feed)
         dropMissingMarks()
-        if selectedID == nil, let first = loaded.items.first {
+        if selectReturning() {
+          // Its preview is read like any other clip's.
+        } else if selectedID == nil, let first = loaded.items.first {
           selectItem(first)
         } else {
           onChange?(.preview)
@@ -1691,7 +1697,8 @@ final class LibraryViewModel {
       resolveApps(for: page.compactMap(\.sourceApp))
       onChange?(.feed)
       dropMissingMarks()
-      if let selectedID, containsItem(selectedID) { onChange?(.preview) }
+      if selectReturning() {}
+      else if let selectedID, containsItem(selectedID) { onChange?(.preview) }
       else { selectItem(items.first) }
       if statsReloadOwed || stats == nil { loadStats() }
     }
@@ -1780,8 +1787,17 @@ final class LibraryViewModel {
     hoverLoadPending = false
   }
 
+  /// False if no clip comes back, or it isn't in this view.
+  private func selectReturning() -> Bool {
+    defer { returning = nil }
+    guard let id = returning, let index = itemIndexByID[id], index < items.count else { return false }
+    selectItem(items[index])
+    return true
+  }
+
   func selectItem(_ item: ItemSummary?) {
     if let item, !containsItem(item.id) { return }
+    returning = nil
     hoverDebounceTask?.cancel()
     detailTask?.cancel()
     hoverLoadPending = false
@@ -2220,7 +2236,7 @@ final class LibraryViewModel {
     if pendingDelete === pending { pendingDelete = nil }
     endUndoBanner()
     guard !restored.isEmpty else { return false }
-    if selects { selectedID = pending.previousSelectedID ?? pending.ids.first }
+    if selects { returning = pending.previousSelectedID ?? pending.ids.first }
     onStoreMutated()
     reloadAll()
     let notice = restored.count == 1 ? "Restored clip" : "Restored \(restored.count) clips"
@@ -2299,7 +2315,7 @@ final class LibraryViewModel {
       onStoreMutated()
       guard let self else { return }
       if !ok && !deferred {
-        if !isLeft, let prev = previousSelectedID { self.selectedID = prev }
+        if !isLeft, let prev = previousSelectedID { self.returning = prev }
         self.reloadAll()
         self.showBanner(isLeft ? "Couldn't delete it yet. Soltro keeps trying." : Self.deleteFailed(ids.count),
                         revealURL: nil, isError: true)
