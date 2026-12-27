@@ -167,6 +167,26 @@ enum DeletedHalfPlacesAppProbe {
     check(drag.pasteboardItems?.first?.data(forType: .rtf) != nil, "control: another app gets the whole copy, as with a paste")
   }
 
+  // MARK: What is read out
+
+  static func spoken() async throws {
+    let rig = try await Rig("spoken")
+    defer { rig.end() }
+    guard let screen = NSScreen.main else { throw Failure(what: "screen") }
+    rig.app.open(.keyboard, in: NotchGeometry(screen: screen))
+    let list = try rig.child("textList", TextListController.self)
+    try await settle { list.table.numberOfRows >= 3 }
+    guard let row = (0..<list.table.numberOfRows).first(where: {
+      list.table.selectRowIndexes([$0], byExtendingSelection: false)
+      return list.selectedItemID == rig.half
+    }) else { throw Failure(what: "row") }
+    let before = await list.spokenSelection()
+    check(before?.contains("synthetic same") == true, "control: the chosen row is read out with its title")
+    try rig.store.delete(rig.half) // the rows don't know it yet
+    let after = await list.spokenSelection()
+    check(list.table.selectedRow == row && after != nil && after?.contains("synthetic") == false, "deleted meanwhile: its title isn't read out any more")
+  }
+
   static func main() {
     setvbuf(stdout, nil, _IOLBF, 0)
     _ = NSApplication.shared
@@ -176,6 +196,7 @@ enum DeletedHalfPlacesAppProbe {
       ("The deleted clip leaves its places", leavesPlaces),
       ("The whole copy keeps its row", keepsRow),
       ("The clip that is dragged is the one that lands", dragged),
+      ("What is read out", spoken),
     ]
     var finished = false
     Task { @MainActor in
