@@ -1596,7 +1596,7 @@ final class LibraryViewModel {
     let store = self.store
     // A refresh reads back the rows that were loaded, so the selected clip and the scroll position stay.
     let refreshes = keepingLoadedCount && showsCurrentView
-    let limit = refreshes ? max(50, items.count + rowsTakenOut) : 50, keep = refreshes ? selectedID ?? nextInPlace : nil
+    let limit = refreshes ? max(50, items.count + rowsTakenOut) : 50, keep = refreshes ? returning ?? selectedID ?? nextInPlace : nil
     // Start SQLite work immediately off-main without waiting for a MainActor task hop.
     if let ids = workspaceIDs {
       if tool == .shelves, shownShelf != OrbitWorkspace.shared.data.current?.id {
@@ -1648,7 +1648,7 @@ final class LibraryViewModel {
           selectedImagePreview = nil
         }
         onChange?(.feed)
-        if refreshes { chooseNextInPlace() }
+        if refreshes, returning == nil { chooseNextInPlace() }
         dropMissingMarks()
         if selectReturning() {
           // Its preview is read like any other clip's.
@@ -1725,7 +1725,7 @@ final class LibraryViewModel {
       if offset == 0 { items = page; rowsTakenOut = 0 } else { items.append(contentsOf: page) }
       resolveApps(for: page.compactMap(\.sourceApp))
       onChange?(.feed)
-      if refreshes { chooseNextInPlace() }
+      if refreshes, returning == nil { chooseNextInPlace() }
       dropMissingMarks()
       if selectReturning() {}
       else if let selectedID, containsItem(selectedID) { onChange?(.preview) }
