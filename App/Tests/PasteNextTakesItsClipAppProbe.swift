@@ -140,6 +140,45 @@ enum PasteNextTakesItsClipAppProbe {
     return isTakenOut
   }
 
+  /// Collect queued the first half. While it is given out the whole copy comes, and Collect puts that in its place.
+  static func collectSwaps() async throws {
+    let hadClipboard = hub.collector.clipboard
+    defer { hub.collector.clipboard = hadClipboard }
+    hub.collector.clipboard = { copies }
+    // On the way back to the app, or as the paste looks at the clipboard first.
+    for (way, isQueuedToo) in [(Way.next, false), (.listed, false), (.copied, false), (.back, false), (.listedBack, false), (.next, true)] {
+      let text = "collected \(way) \(isQueuedToo)", half = try copy(text), whole = try copy(text, whole: true), next = try copy(text + " next")
+      let clips = Clips(half: half.rawValue, whole: whole.rawValue, next: next.rawValue)
+      hub.update { $0.queue = [] }
+      hub.collector.turnOn()
+      guard try copy(text) == half else { throw Failure(what: "no half") }
+      hub.collector.copied(copies, half)
+      guard hub.data.queue == [clips.half] else { throw Failure(what: "not collected") }
+      hub.update { $0.queue += isQueuedToo ? [clips.next, clips.whole] : [clips.next] }
+      var isSwapped = false
+      func swap() throws {
+        guard try copy(text, whole: true, again: true, completing: half, wasOlder: true) == whole else { throw Failure(what: "no join") }
+        hub.collector.copied(copies, whole)
+        isSwapped = !hub.data.queue.contains(clips.half) && hub.data.queue.contains(clips.whole)
+      }
+      if way == .back || way == .listedBack {
+        var looks = 0
+        await give(way, clips.half, front: {
+          looks += 1
+          if looks == 2 { try? swap() }
+          return looks < 4 ? nil : .current
+        })
+      } else {
+        duringPaste = swap
+        await give(way, clips.half)
+      }
+      check(isSwapped && outcomes.count == 1 && written == clips.whole && hub.data.queue == (isQueuedToo ? [clips.next, clips.whole] : [clips.next]),
+            "\(way.rawValue): Collect puts the whole copy in the clip's place meanwhile: it is given out once"
+              + (isQueuedToo ? ", and keeps a place of its own" : " and leaves"), seen(clips))
+      hub.collector.turnOff()
+    }
+  }
+
   static func nothingGivenOut() async throws {
     var clips = try pair("refused")
     hub.update { $0.queue = [clips.half, clips.next] }
@@ -259,6 +298,7 @@ enum PasteNextTakesItsClipAppProbe {
       try await readTooEarly() // first: after another paste ⌘V waits a moment
       try await bothInHistory()
       try await joinsDuringPaste()
+      try await collectSwaps()
       try await nothingGivenOut()
       try await takenOutBesideTheWhole()
       try await halfDeleted()
