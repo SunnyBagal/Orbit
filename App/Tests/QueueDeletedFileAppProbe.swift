@@ -99,8 +99,11 @@ enum QueueDeletedFileAppProbe {
     look.arm { _ = store.beginStagingDelete([whole]) }
     let answer = await mode.pressed(claim: { true })
     guard !look.isArmed else { throw Failure.noLook }
-    check(answer == .paste && !pasted().isWhole && pasted().link == Synthetic.fileURL("/synthetic/next"),
-          "the whole copy is deleted during the look: ⌘V doesn't paste it", "answer \(answer), \(pasted().isWhole ? "the deleted clip" : "another clip")")
+    // The half was a clip before that copy and is still in the history, so it is pasted as itself.
+    check(answer == .paste && !pasted().isWhole && pasted().link == Synthetic.fileURL("/synthetic/half")
+            && hub.data.queue.contains(next.rawValue) && !notes.contains("Skipped a deleted clip."),
+          "the whole copy is deleted during the look: ⌘V doesn't paste it, but the half, which is a clip of its own",
+          "answer \(answer), \(pasted().isWhole ? "the deleted clip" : pasted().link == Synthetic.fileURL("/synthetic/half") ? "the half" : "another clip"), \(notes.count) notes")
     mode.turnOff()
     try? await Task.sleep(for: .milliseconds(100))
 
