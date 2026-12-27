@@ -39,8 +39,9 @@ public final class ClipStore: @unchecked Sendable {
   private var lastMerge: (clip: String, at: Double, previousTime: Double, previousApp: String?)?
   /// How many clips the last run had staged for deletion, and this one deleted when it opened the store.
   public private(set) var deletedAtLaunch = 0
-  /// The last half of a copy that joined an older clip, and that clip: see `current`.
-  private var lastJoin: (half: ItemID, clip: ItemID)?
+  /// The last half of a copy that joined an older clip, and that clip: see `current`. `isClip`: the half
+  /// only equalled a clip that was there before, which stays one of its own.
+  private var lastJoin: (half: ItemID, clip: ItemID, isClip: Bool)?
   /// Copies whose date is too early for when they came, in the order they came, each with the date of the
   /// clip it came after. The limits remove clips in that order. Not kept over a restart.
   private(set) var misdated: [(id: String, place: Double)] = []
@@ -521,7 +522,8 @@ public final class ClipStore: @unchecked Sendable {
           noteArrival(ItemID(existing), at: now, after: newest)
           if let completing, completing.rawValue != existing {
             // With the commit, so that a delete that waits for this write knows it.
-            db.afterNextTransaction { _ in self.lock.withLock { self.lastJoin = (completing, ItemID(existing)) } }
+            let isClip = try Self.itemExists(db, completing)
+            db.afterNextTransaction { _ in self.lock.withLock { self.lastJoin = (completing, ItemID(existing), isClip) } }
           } else if completing == nil {
             // Copied again by itself, so its ID means this clip and no longer the one its copy joined.
             db.afterNextTransaction { _ in
@@ -562,9 +564,23 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   /// The clip that `id` is now. A half that has just joined an older clip can still be on show, or on its
-  /// way to an app, under its own ID.
+  /// way to an app, under its own ID. One that is a clip of its own is itself again once the other is deleted.
   public func current(_ id: ItemID) -> ItemID {
-    lock.withLock { joinedLocked(lastJoin?.half == id ? lastJoin?.clip ?? id : id) }
+    let clip = currentInMemory(id)
+    guard clip != id, let join = lock.withLock({ lastJoin }), join.half == id, join.isClip,
+          (try? missingClips([clip.rawValue]))?.isEmpty == false else { return clip }
+    // Deleted for good, so nothing brings it back.
+    lock.withLock { if let last = lastJoin, last == join { lastJoin = nil } }
+    return currentInMemory(id)
+  }
+
+  /// As `current`, but asks no database, so it doesn't see that the other clip is deleted for good.
+  func currentInMemory(_ id: ItemID) -> ItemID {
+    let (own, clip, isClip) = lock.withLock {
+      let join = lastJoin?.half == id ? lastJoin : nil
+      return (joinedLocked(id), joinedLocked(join?.clip ?? id), join?.isClip == true)
+    }
+    return isClip && isPendingDelete(clip) ? own : clip
   }
 
   /// The clip that `id` joined when that one came back. Call with `lock` held.
