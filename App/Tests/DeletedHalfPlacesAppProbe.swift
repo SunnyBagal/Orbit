@@ -1,0 +1,156 @@
+import AppKit
+import ClipCore
+import ClipCoreTestSupport
+import KeyboardShortcuts
+
+/// A clip equalled the first half of a copy whose whole is another clip, and both are in the history. What is
+/// done to the one doesn't happen to the other: in the real app with outside services replaced.
+/// Synthetic clips, a private pasteboard, own stores and defaults.
+@main @MainActor
+enum DeletedHalfPlacesAppProbe {
+  struct Failure: Error { let what: String }
+  static var checks = 0, failed = 0
+  static func check(_ ok: Bool, _ name: String, _ seen: String = "") {
+    checks += 1
+    if !ok { failed += 1 }
+    print("\(ok ? "ok  " : "BAD ") \(name)\(seen.isEmpty ? "" : " | " + seen)")
+  }
+  static let hub = OrbitWorkspace.shared
+  static func pause(_ ms: Int) async throws { try await Task.sleep(for: .milliseconds(ms)) }
+
+  /// Waits up to 5 s. The checks that follow say what is wrong if it doesn't come.
+  static func settle(_ ok: () throws -> Bool) async throws {
+    let end = Date(timeIntervalSinceNow: 5)
+    while try !ok(), Date() < end { try await pause(15) }
+    try await pause(200)
+  }
+
+  @MainActor final class Rig {
+    let app: OrbitApp, suite = "orbit-half-places-" + UUID().uuidString, defaults: UserDefaults
+    let board = NSPasteboard.withUniqueName(), store: ClipStore, capture: CaptureService
+    let half: ItemID, whole: ItemID, other: ItemID
+
+    init(_ name: String) async throws {
+      let folder = try makeTemporaryStoreDirectory("half-places-" + name), board = board
+      defaults = UserDefaults(suiteName: suite)!
+      let defaults = defaults
+      for notch in [true, false] { HoverPreferences(defaults: defaults).setEnabled(false, hasNotch: notch) }
+      let settings = AppSettings(defaults: defaults, shortcutName: KeyboardShortcuts.Name(suite))
+      settings.values.clearOnQuit = false
+      var opened: ClipStore?, made: CaptureService?
+      var e = LaunchEnvironment()
+      e.makeStatusItem = { nil }; e.makeSettings = { settings }; e.ordinaryStore = folder
+      e.openBenchStore = { nil }; e.isBenchLaunch = { false }
+      e.openStore = { let s = try ClipStore(directory: $0, settings: $1); opened = s; return s }
+      e.makeCapture = { store, _ in let c = CaptureService(store: store, defaults: defaults, pasteboard: board); made = c; return c }
+      e.startCapture = { $0.start() } // on the private pasteboard
+      e.makeDrops = { store in
+        DropToNotchController(store: store, dragChangeCount: { 0 }, dragAdvertisedTypes: { [] }, screenForPoint: { _ in nil },
+                              isMouseButtonDown: { false }, frontmostAppBundleID: { nil })
+      }
+      e.startDrops = { _ in }; e.registerHotkey = { _ in }; e.requestAccessibility = {}; e.dismissAccessibilityWelcome = {}
+      e.explainUnavailable = { _ in false }
+      app = OrbitApp(environment: e, performPaste: { _, _, _, _ in })
+      app.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+      guard let opened, let made else { throw Failure(what: "launch") }
+      (store, capture) = (opened, made)
+
+      func look() async throws { made.captureNow(); await made.drain(); try await pause(20); await made.drain() }
+      func copy(_ text: String, rich: Bool = false) async throws -> ItemID {
+        board.clearContents()
+        board.setString("synthetic " + text, forType: .string)
+        if rich { Self.addRich(board) }
+        try await look()
+        guard let id = try opened.page(.text, limit: 1).items.first?.id else { throw Failure(what: "copy") }
+        return id
+      }
+      other = try await copy("other")
+      half = try await copy("same")
+      whole = try await copy("same", rich: true)
+      guard try await copy("same") == half, half != whole else { throw Failure(what: "the half is no clip of its own") }
+      Self.addRich(board)
+      try await look()
+      guard opened.current(half) == whole, try Set(opened.page(.text, limit: 9).items.map(\.id)) == [other, half, whole] else {
+        throw Failure(what: "the half didn't join")
+      }
+    }
+    static func addRich(_ board: NSPasteboard) { board.setData(Data(#"{\rtf1 synthetic \b rich}"#.utf8), forType: .rtf) }
+
+    func child<T>(_ name: String, _ type: T.Type) throws -> T {
+      guard let value = Mirror(reflecting: app).children
+        .first(where: { $0.label == name || $0.label == "$__lazy_storage_$_" + name })?.value as? T else { throw Failure(what: name) }
+      return value
+    }
+    func library() async throws -> LibraryViewModel {
+      _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
+      guard let model = try child("libraryWindow", LibraryWindow.self).activeModel else { throw Failure(what: "library") }
+      try await settle { model.items.count == 3 }
+      return model
+    }
+    /// The half and another clip, in the queue and on a shelf.
+    func place() { hub.update { $0.queue = [half.rawValue, other.rawValue]; $0.shelves[0].ids = [half.rawValue, other.rawValue] } }
+    var isPlaced: Bool { hub.data.queue.contains(half.rawValue) && hub.data.shelves[0].ids.contains(half.rawValue) }
+    var isOutOfPlaces: Bool { hub.data.queue == [other.rawValue] && hub.data.shelves[0].ids == [other.rawValue] }
+    var places: String { "\(hub.data.queue.count) queued, \(hub.data.shelves[0].ids.count) on the shelf" }
+    func isStored(_ id: ItemID) throws -> Bool { try store.missingClips([id.rawValue]).isEmpty }
+
+    func end() {
+      try? child("libraryWindow", LibraryWindow.self).close() // there is none if it was never opened
+      capture.stop()
+      board.releaseGlobally()
+      hub.update { $0.queue = []; for i in $0.shelves.indices { $0.shelves[i].ids = [] } }
+      defaults.removePersistentDomain(forName: suite)
+    }
+  }
+
+  // MARK: The deleted clip leaves its places
+
+  static func leavesPlaces() async throws {
+    for undone in [true, false] {
+      let rig = try await Rig("library"), model = try await rig.library()
+      rig.place()
+      model.delete(try rig.store.summary(rig.half))
+      if undone {
+        check(model.undoPendingDelete() && rig.isPlaced, "control: deleted in the Library, then Undo: it is where it was", rig.places)
+      } else {
+        try await pause(Int(LibraryWindow.deleteUndoWindow * 1_000))
+        try await settle { try !rig.isStored(rig.half) && rig.isOutOfPlaces }
+        check(try !rig.isStored(rig.half) && rig.isStored(rig.whole), "control: deleted in the Library: it is gone, and the whole copy stays")
+        check(rig.isOutOfPlaces, "deleted in the Library: it leaves the queue and the shelf", rig.places)
+      }
+      rig.end()
+    }
+
+    let rig = try await Rig("limit")
+    rig.place()
+    hub.reconcile(rig.store)
+    try await pause(300)
+    check(rig.isPlaced, "control: nothing is deleted: a look for clips that are gone leaves it where it is", rig.places)
+    try rig.store.delete(rig.half) // as the history limit does: the app is then only told to look
+    hub.reconcile(rig.store)
+    try await settle { rig.isOutOfPlaces }
+    check(rig.isOutOfPlaces, "removed by the history limit: it leaves the queue and the shelf", rig.places)
+    rig.end()
+  }
+
+  static func main() {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.prohibited)
+    LibraryWindow.benchOffscreen = true
+    let cases: [(String, @MainActor () async throws -> Void)] = [
+      ("The deleted clip leaves its places", leavesPlaces),
+    ]
+    var finished = false
+    Task { @MainActor in
+      for (name, run) in cases {
+        print("== \(name)")
+        do { try await run() } catch { check(false, "\(name) stopped", "\(error)") }
+      }
+      finished = true
+    }
+    while !finished { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+    guard failed == 0 else { print("FAIL DeletedHalfPlacesAppProbe: \(failed) of \(checks) checks"); exit(1) }
+    print("PASS DeletedHalfPlacesAppProbe: \(checks) checks")
+  }
+}
