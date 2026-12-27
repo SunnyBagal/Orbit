@@ -1219,8 +1219,9 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
   }
 
   /// Whose place in the queue the clip `first` has now: its own, or that of the older clip it joined meanwhile.
+  /// Not that of a whole copy it only equalled the first half of: `first` was taken out then.
   private func placeInQueue(_ first: String, _ store: ClipStore) -> String {
-    OrbitWorkspace.shared.data.queue.contains(first) ? first : store.current(ItemID(first)).rawValue
+    OrbitWorkspace.shared.data.queue.contains(first) ? first : store.ownClip(ItemID(first)).rawValue
   }
 
   /// Waits up to half a second for `target` to be in front again. A different app in front ends the wait.
