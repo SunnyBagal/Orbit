@@ -91,8 +91,13 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
   private let emptyTitle = NSTextField(labelWithString: "")
   private let emptyNote = NSTextField(labelWithString: "")
   private let queueLine = StudyGhostBox()
-  private lazy var copyNext = StudyButton("Copy Next", palette: palette) { [weak self] in self?.hub.copyNext?() }
-  private lazy var pasteNext = StudyButton("Paste next", glyph: .right, look: .primary, palette: palette) { [weak self] in self?.hub.pasteNext?() }
+  private lazy var copyNext = StudyButton("Copy Next", palette: palette) { [weak self] in self?.deliver(self?.hub.copyNext) }
+  private lazy var pasteNext = StudyButton("Paste next", glyph: .right, look: .primary, palette: palette) { [weak self] in self?.deliver(self?.hub.pasteNext) }
+  /// Not while the queue has changed and the page still shows the earlier clip as the next one.
+  private func deliver(_ next: (() -> Void)?) {
+    if let model, model.isLoadingPage, model.queueHead?.id.rawValue != hub.data.queue.first { return NSSound.beep() }
+    next?()
+  }
 
   override var isFlipped: Bool { true }
 
