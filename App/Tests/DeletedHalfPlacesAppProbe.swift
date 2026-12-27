@@ -133,6 +133,29 @@ enum DeletedHalfPlacesAppProbe {
     rig.end()
   }
 
+  // MARK: The whole copy keeps its row
+
+  static func keepsRow() async throws {
+    for inPanel in [false, true] {
+      let rig = try await Rig("rows"), model = try await rig.library(), name = "deleted in \(inPanel ? "a panel" : "the Library")"
+      model.toggleMark(try rig.store.summary(rig.whole)) // which selects it as well
+      check(model.marks.ids == [rig.whole] && model.selectedID == rig.whole, "control: the whole copy is checked and selected in the Library")
+      if inPanel {
+        let menu = try rig.child("textList", TextListController.self).table.onContextMenu?(rig.half)
+        guard let menu, menu.indexOfItem(withTitle: "Delete") >= 0 else { throw Failure(what: "menu") }
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: "Delete"))
+        try await settle { try !rig.isStored(rig.half) && !model.containsItem(rig.half) }
+      } else {
+        model.delete(try rig.store.summary(rig.half))
+      }
+      check(!model.containsItem(rig.half), "control: \(name): its row goes")
+      check(model.containsItem(rig.whole) && model.marks.ids == [rig.whole] && model.selectedID == rig.whole,
+            "\(name): the whole copy keeps its row, its check and the selection",
+            "row \(model.containsItem(rig.whole)), \(model.marks.count) checked, selected \(model.selectedID == rig.whole)")
+      rig.end()
+    }
+  }
+
   static func main() {
     setvbuf(stdout, nil, _IOLBF, 0)
     _ = NSApplication.shared
@@ -140,6 +163,7 @@ enum DeletedHalfPlacesAppProbe {
     LibraryWindow.benchOffscreen = true
     let cases: [(String, @MainActor () async throws -> Void)] = [
       ("The deleted clip leaves its places", leavesPlaces),
+      ("The whole copy keeps its row", keepsRow),
     ]
     var finished = false
     Task { @MainActor in
