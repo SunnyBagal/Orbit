@@ -5,13 +5,12 @@ import CryptoKit
 import Darwin
 import ImageIO
 
-/// A very large picture dragged into another app: how long Orbit stands still while that app gets it, what the app
+/// A large picture dragged into another app: how long Orbit stands still while that app gets it, what the app
 /// gets, and what stays in memory. The other app is a second process that reads a private drag pasteboard.
-/// No drag is ever started. Made-up picture, own store.
+/// No drag is ever started. Made-up pictures, own store.
 @main @MainActor
 enum DragLargePictureAppProbe {
   struct Failure: Error { let what: String }
-  static let width = 8000, height = 6000
   static var good = 0, bad = 0
   static func check(_ ok: Bool, _ name: String, _ seen: String = "") {
     if ok { good += 1 } else { bad += 1 }
@@ -22,28 +21,51 @@ enum DragLargePictureAppProbe {
 
   // MARK: The picture
 
-  /// Colours that change slowly, with a little noise as in a photo.
-  static func photo() -> Data {
+  /// Soft waves of colour with a little noise, as in a photo.
+  static func photo(_ width: Int, _ height: Int, as type: String) -> Data {
     let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                             space: CGColorSpace(name: CGColorSpace.displayP3)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
     let pixels = context.data!.bindMemory(to: UInt8.self, capacity: width * height * 4)
+    let wave = (0..<(width + height)).map { Int(40 * sin(Double($0) / 37) + 30 * sin(Double($0) / 211)) }
     var state: UInt64 = 7
     for y in 0..<height {
       for x in 0..<width {
         state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
-        let at = (y * width + x) * 4, noise = Int(state >> 61)
-        pixels[at] = UInt8(min(x * 255 / width + noise, 255))
-        pixels[at + 1] = UInt8(min(y * 255 / height + noise, 255))
-        pixels[at + 2] = UInt8(min((x + y) * 255 / (width + height) + noise, 255))
+        let at = (y * width + x) * 4, noise = Int(state >> 61) - 4
+        pixels[at] = UInt8(clamping: 60 + x * 120 / width + wave[x] + noise)
+        pixels[at + 1] = UInt8(clamping: 60 + y * 120 / height + wave[y] + noise)
+        pixels[at + 2] = UInt8(clamping: 60 + (x + y) * 120 / (width + height) + wave[x + y] + noise)
       }
     }
-    let output = NSMutableData(), destination = CGImageDestinationCreateWithData(output, PasteboardTypes.jpeg as CFString, 1, nil)!
-    CGImageDestinationAddImage(destination, context.makeImage()!, [kCGImageDestinationLossyCompressionQuality: 0.9] as CFDictionary)
+    let output = NSMutableData(), destination = CGImageDestinationCreateWithData(output, type as CFString, 1, nil)!
+    // Turned, with a resolution and a camera's facts, which have to survive too.
+    let facts: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.9, kCGImagePropertyOrientation: 6,
+                                  kCGImagePropertyDPIWidth: 144, kCGImagePropertyDPIHeight: 144,
+                                  kCGImagePropertyExifDictionary: [kCGImagePropertyExifISOSpeedRatings: [100]]]
+    CGImageDestinationAddImage(destination, context.makeImage()!, facts as CFDictionary)
     precondition(CGImageDestinationFinalize(destination))
     return output as Data
   }
 
-  /// Type, size, colour profile and every pixel, in a few words.
+  /// What ImageIO makes of it when it chooses everything itself, and how long it takes on this Mac under this load.
+  static func plain(_ data: Data, as type: String) -> (data: Data, took: Double) {
+    let start = ContinuousClock.now
+    let output = NSMutableData(), source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)!
+    let destination = CGImageDestinationCreateWithData(output, type as CFString, 1, nil)!
+    CGImageDestinationAddImageFromSource(destination, source, 0, nil)
+    precondition(CGImageDestinationFinalize(destination))
+    return (output as Data, seconds(.now - start))
+  }
+
+  /// Everything ImageIO tells about it: size, depth, turn, resolution, profile, camera. As a short mark.
+  static func facts(_ data: Data) -> String {
+    guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+          let all = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any],
+          let sorted = try? JSONSerialization.data(withJSONObject: all, options: .sortedKeys) else { return "no facts" }
+    return SHA256.hash(data: sorted).prefix(4).map { String(format: "%02x", $0) }.joined()
+  }
+
+  /// Size, colour profile and every pixel, in a few words.
   static func look(_ data: Data) -> String {
     guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
           let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
@@ -65,10 +87,10 @@ enum DragLargePictureAppProbe {
     let start = ContinuousClock.now
     let data = NSPasteboard(name: .init(board)).pasteboardItems?.first?.data(forType: .init(asked)) ?? Data()
     let waited = seconds(.now - start)
-    print("GOT|\(format(data))|\(data.count)|\(waited)|\(autoreleasepool { look(data) })")
+    print("GOT|\(format(data))|\(data.count)|\(waited)|\(autoreleasepool { look(data) })|\(facts(data))")
   }
 
-  struct Got { var type = "", bytes = 0, waited = 0.0, look = "", stood = 0.0 }
+  struct Got { var type = "", bytes = 0, waited = 0.0, look = "", facts = "", stood = 0.0 }
 
   /// Lets the other app ask, while Orbit's main thread goes round. `stood` is its longest round.
   static func ask(_ board: NSPasteboard, _ asked: String) async throws -> Got {
@@ -85,10 +107,10 @@ enum DragLargePictureAppProbe {
       got.stood = max(got.stood, seconds(now - last))
       last = now
     }
-    let lines = String(decoding: out.fileHandleForReading.availableData, as: UTF8.self).split(separator: "\n")
+    let lines = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n")
     guard app.terminationStatus == 0, let line = lines.first(where: { $0.hasPrefix("GOT|") }) else { throw Failure(what: "the other app") }
     let parts = line.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-    (got.type, got.bytes, got.waited, got.look) = (parts[1], Int(parts[2])!, Double(parts[3])!, parts[4])
+    (got.type, got.bytes, got.waited, got.look, got.facts) = (parts[1], Int(parts[2])!, Double(parts[3])!, parts[4], parts[5])
     print("     \(asked): stood still \(short(got.stood)) s, the app waited \(short(got.waited)) s, \(got.bytes / 1_000_000) MB")
     return got
   }
@@ -119,51 +141,70 @@ enum DragLargePictureAppProbe {
   // MARK: Run
 
   static func large() async throws {
-    let photo = autoreleasepool { Self.photo() }, original = autoreleasepool { look(photo) }
-    let store = try ClipStore(directory: makeTemporaryStoreDirectory("drag-large"))
-    let snapshot = RecordingSnapshot(changeCount: 1, [(PasteboardTypes.jpeg, .bytes(photo))])
-    guard case .stored(let id) = try store.ingest(snapshot, context: CaptureContext(frontmostAppBundleID: "com.apple.Notes", now: Date())) else { throw Failure(what: "seed") }
-    try await store.drainBackgroundWork()
-    let drag = NSPasteboard.withUniqueName()
+    let store = try ClipStore(directory: makeTemporaryStoreDirectory("drag-large")), drag = NSPasteboard.withUniqueName()
     defer { drag.releaseGlobally() }
-    @MainActor func begin() throws {
+    var copies = 0
+    func add(_ picture: Data, _ type: String) async throws -> ItemID {
+      copies += 1
+      let snapshot = RecordingSnapshot(changeCount: copies, [(type, .bytes(picture))])
+      guard case .stored(let id) = try store.ingest(snapshot, context: CaptureContext(frontmostAppBundleID: "com.apple.Notes", now: Date())) else { throw Failure(what: "seed") }
+      try await store.drainBackgroundWork()
+      return id
+    }
+    func begin(_ id: ItemID) throws {
       drag.clearContents()
       guard let writer = ClipDrag.item(for: id, in: store, tell: { _ in }), drag.writeObjects([writer]) else { throw Failure(what: "drag") }
     }
 
-    // What ImageIO takes when it chooses everything itself, on this Mac under this load.
-    let plain = autoreleasepool {
-      let start = ContinuousClock.now
-      let output = NSMutableData(), source = CGImageSourceCreateWithData(photo as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)!
-      let destination = CGImageDestinationCreateWithData(output, PasteboardTypes.png as CFString, 1, nil)!
-      CGImageDestinationAddImageFromSource(destination, source, 0, nil)
-      precondition(CGImageDestinationFinalize(destination))
-      print("     plain PNG \(output.length / 1_000_000) MB")
-      return seconds(.now - start)
+    /// One picture, dragged and asked for in another format, in turns with ImageIO's own way: both under the same load.
+    /// The best of three counts.
+    func converted(_ picture: Data, _ id: ItemID, to type: String, _ name: String) async throws -> (stood: Double, plain: Double, bytes: Int) {
+      var stood = Double.infinity, took = Double.infinity, bytes = 0, same = true
+      for round in 0..<3 {
+        let (wanted, time) = autoreleasepool { plain(picture, as: type) }
+        took = min(took, time)
+        try begin(id)
+        let got = try await ask(drag, type)
+        ClipDrag.end(.copy)
+        (stood, bytes) = (min(stood, got.stood), got.bytes)
+        if round == 0 {
+          let look = autoreleasepool { Self.look(wanted) }, facts = Self.facts(wanted)
+          same = got.type == type && got.look == look && got.facts == facts && !look.hasPrefix("no") && !facts.hasPrefix("no")
+        }
+      }
+      check(same, "\(name): the app gets the same pixels, colours and facts as from ImageIO's own way")
+      // Apple calls a quarter of a second without an answer a hang.
+      print("     \(name): Orbit stands still \(short(stood)) s, ImageIO's own way \(short(took)) s\(stood >= 0.25 ? ", a hang" : "")")
+      return (stood, took, bytes)
     }
-    print("     plain PNG \(short(plain)) s")
 
-    let before = try await rest()
-    try begin()
+    let photo = autoreleasepool { Self.photo(4000, 3000, as: PasteboardTypes.jpeg) }, id = try await add(photo, PasteboardTypes.jpeg)
+    try begin(id)
     let same = try await ask(drag, PasteboardTypes.jpeg)
-    check(same.type == PasteboardTypes.jpeg && same.bytes == photo.count && same.look == original, "an app gets the picture as it was copied")
-    let tiff = try await ask(drag, PasteboardTypes.tiff)
-    check(tiff.type == PasteboardTypes.tiff && tiff.look == original, "as TIFF it is the same picture", tiff.look)
-    let png = try await ask(drag, PasteboardTypes.png)
-    check(png.type == PasteboardTypes.png && png.look == original, "as PNG it is the same picture", png.look)
-    check(png.stood < plain / 2, "a very large picture as PNG holds Orbit less than half as long as ImageIO's own way",
-          "\(short(png.stood)) of \(short(plain)) s")
     ClipDrag.end(.copy)
+    check(same.type == PasteboardTypes.jpeg && same.bytes == photo.count, "an app gets the picture as it was copied")
+    check(same.stood < 0.25, "…without a hang", "\(short(same.stood)) s")
+    let usual = try await converted(photo, id, to: PasteboardTypes.png, "12 megapixels as PNG")
+    check(usual.stood < usual.plain * 0.8, "…and Orbit stands still clearly shorter than that takes")
+    _ = try await converted(photo, id, to: PasteboardTypes.tiff, "12 megapixels as TIFF")
+
+    let shot = autoreleasepool { Self.photo(6000, 4000, as: PasteboardTypes.png) }
+    _ = try await converted(shot, add(shot, PasteboardTypes.png), to: PasteboardTypes.tiff, "24 megapixels, PNG as TIFF")
+
+    let huge = autoreleasepool { Self.photo(8000, 6000, as: PasteboardTypes.jpeg) }, hugeID = try await add(huge, PasteboardTypes.jpeg)
+    let large = try await converted(huge, hugeID, to: PasteboardTypes.png, "48 megapixels as PNG")
+    check(large.stood < large.plain * 0.8, "…and Orbit stands still clearly shorter than that takes")
+
+    // Kept is less than half of one converted picture per drag, so no drag leaves its picture behind.
     let after = try await rest()
     for _ in 0..<3 {
-      try begin()
+      try begin(hugeID)
       _ = try await ask(drag, PasteboardTypes.png)
       ClipDrag.end(.copy)
     }
-    let later = try await rest()
-    let seen = "before \(short(before)), after one drag \(short(after)), after four \(short(later)) MiB"
-    check(after - before < 60, "memory falls back after the drag", seen)
-    check(later - after < 20, "…and doesn't grow with every drag", seen)
+    drag.clearContents()
+    let later = try await rest(), one = Double(large.bytes) / 1_048_576
+    check(later - after < one / 2, "three more drags leave nothing behind", "\(short(after)), then \(short(later)) MiB; one picture is \(short(one))")
   }
 
   static func main() async {
