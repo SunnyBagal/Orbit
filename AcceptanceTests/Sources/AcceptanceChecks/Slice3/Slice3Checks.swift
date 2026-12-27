@@ -115,8 +115,9 @@ public final class Slice3: CheckSlice {
         if !copy.leftNothing { failures.append("a copy made while paused was stored") }
         try h.openPanels()
         let panels = h.panels()
+        let marks = h.pausedMarks()
         try h.closePanels()
-        let covered = h.pausedMarks().contains { mark in [panels.images, panels.text].compactMap { $0 }.contains { $0.intersects(mark) } }
+        let covered = marks.contains { mark in [panels.images, panels.text].compactMap { $0 }.contains { $0.intersects(mark) } }
         if covered { failures.append("the paused mark overlaps the open panels") }
         try h.chooseStatusMenu([.resumeCapture])
         if Slice2.waitUntil(h, 1.0, { h.pausedMarks().isEmpty }) == nil { failures.append("the paused mark stayed after Resume") }
