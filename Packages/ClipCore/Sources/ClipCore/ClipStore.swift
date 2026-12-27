@@ -2833,6 +2833,8 @@ public final class ClipStore: @unchecked Sendable {
   /// `remember: false` reads a plan ahead of time: the pasteboard still holds an earlier item, so
   /// capture must not take the marker there for this one. `recordOwnWrite` names it once written.
   public func writePlan(for id: ItemID, mode: WriteMode, remember: Bool = true) throws -> WritePlan {
+    // Before `current`: a clip that waits for its delete isn't given out as the whole copy it equalled half of.
+    if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
     let id = current(id)
     if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
     let (sourceApp, reps): (String?, [StoredRepresentation]) = try db.read { db in
