@@ -120,6 +120,34 @@ enum ShelvesLoseNothingAppProbe {
     check(left == 0, "after Clear All the page shows no pin", "\(left) pins")
   }
 
+  static func pasteNext(_ defaults: UserDefaults) async throws {
+    let rig = try Rig(defaults, clips: 5), hub = OrbitWorkspace.shared
+    defer { rig.library.close() }
+    let (first, second) = (rig.ids[0], rig.ids[1])
+    hub.update { record in
+      record.shelves = []
+      record.queue = [first.rawValue, second.rawValue]
+    }
+    rig.model.selectSection(.tool(.queue))
+    try await rig.wait("the queue") { rig.model.queueHead?.id == first && !rig.model.isLoadingPage }
+    func button(_ view: NSView) -> NSButton? { (view as? NSButton).flatMap { $0.title == "Paste next" ? $0 : nil } ?? view.subviews.lazy.compactMap(button).first }
+    guard let page = rig.page(PinsQueuePage.self), let next = button(page) else { throw Failure(what: "no Paste next") }
+    // Which clip was shown as the next one, and which one would be pasted.
+    var pasted: [(shown: ItemID?, sent: String?)] = []
+    let before = hub.pasteNext
+    defer { hub.pasteNext = before }
+    hub.pasteNext = { pasted.append((rig.model.queueHead?.id, hub.data.queue.first)) }
+    hub.editQueue { $0.reverse() }
+    check(rig.model.queueHead?.id == first, "control: the earlier clip is still shown as the next one")
+    next.performClick(nil)
+    check(pasted.allSatisfy { $0.shown?.rawValue == $0.sent }, "Paste next right after Reverse sends no clip but the one shown", "\(pasted.count) sent")
+    try await rig.wait("the next clip") { rig.model.queueHead?.id == second && !rig.model.isLoadingPage }
+    let sent = pasted.count
+    next.performClick(nil)
+    check(pasted.count == sent + 1 && pasted.last?.sent == second.rawValue, "control: then it sends the clip shown")
+    hub.update { $0.queue = [] }
+  }
+
   static func main() async {
     setvbuf(stdout, nil, _IOLBF, 0)
     _ = NSApplication.shared
@@ -127,7 +155,7 @@ enum ShelvesLoseNothingAppProbe {
     LibraryWindow.benchOffscreen = true
     let suite = "orbit-shelves-lose-nothing-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
     do { try requireOrbitGuard() } catch { check(false, "stopped", "\(error)") }
-    for part in [deleteTwice, deleteWhileLooking, clearAll] where bad == 0 || good > 0 {
+    for part in [deleteTwice, deleteWhileLooking, clearAll, pasteNext] where bad == 0 || good > 0 {
       do { try await part(defaults) } catch { check(false, "stopped", "\(error)") }
     }
     defaults.removePersistentDomain(forName: suite)
