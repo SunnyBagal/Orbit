@@ -206,13 +206,55 @@ enum DragLargePictureAppProbe {
     check(later - after < one / 2, "three more drags leave nothing behind", "\(short(after)), then \(short(later)) MiB; one picture is \(short(one))")
   }
 
+  // MARK: Rarer kinds
+
+  /// A small see-through picture with this many bits per channel. TIFF keeps both.
+  static func seeThrough(_ bits: Int, _ start: CGFloat) -> Data {
+    let space = CGColorSpace(name: CGColorSpace.displayP3)!
+    let order = bits == 16 ? CGBitmapInfo.byteOrder16Little.rawValue : 0
+    let context = CGContext(data: nil, width: 301, height: 203, bitsPerComponent: bits, bytesPerRow: 0, space: space,
+                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | order)!
+    for i in 0..<60 {
+      let part = CGFloat(i) / 60
+      context.setFillColor(CGColor(colorSpace: space, components: [part, 1 - part, start, 0.3 + part / 2])!)
+      context.fill(CGRect(x: i * 5, y: i * 3, width: 40, height: 60))
+    }
+    let output = NSMutableData(), destination = CGImageDestinationCreateWithData(output, PasteboardTypes.tiff as CFString, 1, nil)!
+    CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+    precondition(CGImageDestinationFinalize(destination))
+    return output as Data
+  }
+
+  /// Compared as they are stored: drawn into 8 bits, a lost depth wouldn't show.
+  static func rarer() {
+    func open(_ data: Data?) -> CGImage? {
+      data.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }.flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+    }
+    func same(_ a: CGImage, _ b: CGImage) -> Bool {
+      a.bitsPerComponent == b.bitsPerComponent && a.bitsPerPixel == b.bitsPerPixel && a.bytesPerRow == b.bytesPerRow && a.bitmapInfo == b.bitmapInfo
+        && a.colorSpace == b.colorSpace && a.dataProvider?.data as Data? == b.dataProvider?.data as Data?
+    }
+    for bits in [8, 16] {
+      let picture = seeThrough(bits, 0.5), wanted = plain(picture, as: PasteboardTypes.png).data
+      let got = Paster.converted(picture, to: PasteboardTypes.png)
+      guard let a = open(wanted), let b = open(got), let other = open(plain(seeThrough(bits, 0.51), as: PasteboardTypes.png).data) else {
+        check(false, "see-through, \(bits) bits: no picture")
+        continue
+      }
+      check(a.bitsPerComponent == bits && a.bitsPerPixel == bits * 4 && ![.none, .noneSkipFirst, .noneSkipLast].contains(a.alphaInfo),
+            "control: a see-through picture with \(bits) bits per channel", "\(a.bitsPerComponent)/\(a.bitsPerPixel)")
+      check(!same(a, other), "control: another shade is seen as another picture")
+      check(same(a, b) && facts(wanted) == got.map(facts) && facts(wanted) != "no facts", "…is the same as PNG, at its own depth")
+    }
+  }
+
   static func main() async {
     setvbuf(stdout, nil, _IOLBF, 0)
     let environment = ProcessInfo.processInfo.environment
     if let board = environment["LARGE_BOARD"], let asked = environment["LARGE_TYPE"] { return otherApp(board, asked) }
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
-    do { try requireOrbitGuard(); try await large() } catch { check(false, "large", "stopped: \((error as? Failure)?.what ?? "\(type(of: error))")") }
+    do { try requireOrbitGuard(); rarer(); try await large() } catch { check(false, "large", "stopped: \((error as? Failure)?.what ?? "\(type(of: error))")") }
     print("\(good) of \(good + bad) ok")
     if bad > 0 { exit(1) }
   }
