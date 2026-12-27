@@ -122,7 +122,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 ### Preview and item actions
 54. As a user, I want Space (when the query is empty) or ⌘Y (any time) to preview the selected item, so that I can check long text or images before pasting.
 55. As a user, I want Space to type a space once I've started a query, so that multi-word searches work.
-56. As a user, I want a right-click menu on every tile and row (Paste, Paste as plain text, Pin/Unpin, Preview, Delete), so that hover mode can do everything.
+56. As a user, I want a right-click menu on every tile and row (Paste, Paste as plain text, Pin/Unpin, Preview, Delete, Add to Shelf, Add to Queue), so that hover mode can do everything.
 57. As a user, I want ⌘⌫ to delete the selected item, so that I can remove mistakes quickly.
 
 ### Pins
@@ -264,7 +264,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
   - ⌘1–9 = the nine newest unpinned items across both panels (badges on tiles and rows).
   - ←/→ switch panels; arrows move within a panel.
 - **Keys:** Return = paste; ⇧ = plain text; ⌘ = copy only; Space = preview only when the query is empty; ⌘Y = preview always; ⌘⌫ = delete; ⌘P = pin; ⌥⌘↑/↓ = reorder pin.
-- **Right-click menu:** Paste · Paste as plain text · Pin/Unpin · Preview · Delete.
+- **Right-click menu:** Paste · Paste as plain text · Pin/Unpin · Preview · Delete · Add to Shelf · Add to Queue.
 - **Search bar** at the top of the text panel, filtering both panels:
   - Each keystroke cancels the previous query, which runs off the main thread.
   - Matching pins appear in their own section; the selection goes to the first unpinned match, or the first pin if only pins match.

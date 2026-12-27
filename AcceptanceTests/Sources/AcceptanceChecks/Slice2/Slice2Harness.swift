@@ -153,13 +153,13 @@ extension KeyModifiers {
 
 /// Context menu entries (SPEC: Right-click menu), as the harness recognised them.
 public enum MenuEntry: String, Sendable, Equatable {
-  case paste, pastePlainText, pin, unpin, preview, delete
+  case paste, pastePlainText, pin, unpin, preview, delete, addToShelf, addToQueue
   /// An entry the harness didn't recognise. Its text is never kept.
   case other
 
-  /// Paste · Paste as plain text · Pin/Unpin · Preview · Delete.
+  /// Paste · Paste as plain text · Pin/Unpin · Preview · Delete · Add to Shelf · Add to Queue.
   public static func expected(pinned: Bool) -> [MenuEntry] {
-    [.paste, .pastePlainText, pinned ? .unpin : .pin, .preview, .delete]
+    [.paste, .pastePlainText, pinned ? .unpin : .pin, .preview, .delete, .addToShelf, .addToQueue]
   }
 }
 

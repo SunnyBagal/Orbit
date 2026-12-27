@@ -61,6 +61,8 @@ public enum MenuTitles {
     case "Unpin": .unpin
     case "Preview": .preview
     case "Delete": .delete
+    case "Add to Shelf": .addToShelf
+    case "Add to Queue": .addToQueue
     default: .other
     }
   }
