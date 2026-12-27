@@ -201,6 +201,24 @@ enum LibraryKeepsPlaceAppProbe {
       try await rig.settle()
       rig.expect("the chosen clip goes from outside", chosen: 251, still: anchor, at: before)
     }
+    for order in [ClipOrder.recent, .app] {
+      let name = order == .recent ? "newest first" : "by app"
+      let rig = try await Rig(defaults, order: order, chosen: 0)
+      defer { rig.library.close() }
+      for id in rig.ids { try rig.store.pin(id) }
+      rig.model.selectScope(.pinned)
+      try await rig.wait("the pinned clips") { rig.model.showsCurrentView && rig.model.items.count == 50 }
+      var counts: [Int] = []
+      for _ in 0..<3 {
+        let unpinned = rig.model.items[30]
+        rig.model.selectItem(unpinned)
+        rig.model.togglePin(unpinned)
+        try await rig.wait("the unpinned clip to go") { !rig.model.containsItem(unpinned.id) }
+        try await rig.settle()
+        counts.append(rig.model.items.count)
+      }
+      check(counts == [50, 50, 50], "Unpin three times, \(name): the list stays 50 rows long", "\(counts)")
+    }
     do {
       let rig = try await Rig(defaults, chosen: 0)
       defer { rig.library.close() }
