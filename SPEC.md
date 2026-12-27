@@ -174,7 +174,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
   - `pin` / `unpin` / `reorderPin` / `delete` / `clear`
   - `evict()`
   - `writePlan(id, mode: normal|plainText|copyOnly) → pasteboard plan`
-- **App target** (AppKit): status item and menu; notch geometry and hover-tracking window; the two panels (`NSCollectionView` image grid, `NSTableView` text list); search bar; preview; Settings (SwiftUI in `NSHostingView`); the pasteboard poller; the pasteboard writer (lazy providers); `CGEvent` paste; hotkey (KeyboardShortcuts); `SMAppService`.
+- **App target** (AppKit): status item and menu; notch geometry and hover-tracking window; the two panels (`NSCollectionView` image grid, `NSTableView` text list); search bar; preview; Settings (AppKit: a window of its own, and inside the Library); the pasteboard poller; the pasteboard writer (lazy providers); `CGEvent` paste; hotkey (KeyboardShortcuts); `SMAppService`.
 - **Acceptance suite** (separate target or scripts): drives the signed Release build from outside through the real pasteboard, `CGEvent` and Accessibility queries. It doesn't import app internals.
 - **Bench** (`scripts/mem-gate.sh`, `bench/workload/`, `bench/budgets.json`): owner-protected; agents may not edit them.
 
@@ -275,7 +275,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
   - Dark panels with light text in the default design, the same in light and dark mode. A background texture is a small tile, never a full-size bitmap.
   - Panel text must reach **≥ 4.5:1** contrast on both panels in the default design.
   - `/design-shotgun` mockups of this layout and of the drop card come **before any UI code** (Phase 6).
-- **Menu bar menu:** Settings, Pause capture (∞ / 15 min / 1 h), Ignore next copy, Clear history, Clear all, Quit. Launch at login via `SMAppService`.
+- **Menu bar menu:** at least Settings, Pause capture (∞ / 15 min / 1 h), Ignore next copy, Clear history, Clear all, Quit, in this order. Others stand between them: the Library, the Workspace tools, the queue, Open on Hover, Panel Background, Delete Last Hour and About. Launch at login via `SMAppService`.
 
 ### Settings (v1)
 Hotkey; open on hover (on for notch screens, off for screens without a notch); paste as plain text by default (off); history size (1,000; 100–100,000); disk budget (1 GB); age limit (off); app ignore list (pre-seeded; "all except listed" toggle); ignored types; regex rules (with "too slow" flag); clear on quit (off); Time Machine exclusion (on); launch at login; hover dwell time.
