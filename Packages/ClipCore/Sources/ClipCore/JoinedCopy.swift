@@ -13,13 +13,16 @@ struct JoinedCopy: Sendable {
   }
   let clip: String
   /// The date that the copy gave the clip. If it has another one by now, it was copied again since.
-  let at: Double
+  var at: Double
   let time: Double
   let app: String?
   /// Nil if they weren't kept: see `endLook`.
   var formats: [Format]?
   /// Where the clip stood in `ClipStore.misdated`.
   let place: (index: Int, place: Double)?
+  /// Only the first half of the copy equalled the clip. It has all back but its formats, which go back only if
+  /// the copy is secret.
+  var isHalf = false
 
   /// `misdated` as it was before the copy, as far as this clip goes.
   func givingBack(_ misdated: [(id: String, place: Double)]) -> [(id: String, place: Double)] {
@@ -39,12 +42,32 @@ final class JoinedCopies: @unchecked Sendable {
   }
   private let lock = NSLock()
   private var copy: JoinedCopy?
+  private var halves: [JoinedCopy] = []
   private var waiting: [ItemID: Withdrawal] = [:]
 
   var newest: JoinedCopy? { lock.withLock { copy } }
   func set(_ new: JoinedCopy?) { lock.withLock { copy = new } }
+  /// Another copy is the newest one now.
+  func clear() { lock.withLock { (copy, halves) = (nil, []) } }
+  /// The newest copy is `next` now, or a clip of its own, and only its first half equalled the clip of `half`.
+  func pass(_ half: JoinedCopy?, to next: JoinedCopy?) {
+    lock.withLock {
+      if var half {
+        (half.isHalf, half.at) = (true, half.time)
+        halves.append(half)
+      }
+      copy = next
+    }
+  }
+  func takeHalves() -> [JoinedCopy] { lock.withLock { defer { halves = [] }; return halves } }
   func dropFormats(over bytes: Int) {
-    lock.withLock { if (copy?.formats ?? []).reduce(0, { $0 + ($1.data?.count ?? 0) }) > bytes { copy?.formats = nil } }
+    func drop(_ copy: inout JoinedCopy) {
+      if (copy.formats ?? []).reduce(0, { $0 + ($1.data?.count ?? 0) }) > bytes { copy.formats = nil }
+    }
+    lock.withLock {
+      if copy != nil { drop(&copy!) }
+      for index in halves.indices { drop(&halves[index]) }
+    }
   }
   var all: [ItemID: Withdrawal] { lock.withLock { waiting } }
   var ids: Set<String> { lock.withLock { Set(waiting.keys.map(\.rawValue)) } }
@@ -110,6 +133,16 @@ extension ClipStore {
     finishWithdrawals()
   }
 
+  /// The newest copy turned out to be secret, whatever became of it: a clip that only its first half equalled
+  /// has formats of it too.
+  func withdrawHalves() {
+    let halves = joins.takeHalves()
+    guard !halves.isEmpty else { return }
+    for half in halves { joins.set(ItemID(half.clip), .init(copy: half)) }
+    hiddenChanged()
+    finishWithdrawals()
+  }
+
   func finishWithdrawals() {
     for (clip, var withdrawal) in joins.all {
       do {
@@ -149,7 +182,9 @@ extension ClipStore {
     }
     let files: [String] = try db.write { db in
       guard let date = try Double.fetchOne(db, sql: "SELECT lastCopiedAt FROM item WHERE id = ?", arguments: [id]) else { return [] }
-      try db.execute(sql: "UPDATE item SET numberOfCopies = MAX(1, numberOfCopies - 1) WHERE id = ?", arguments: [id])
+      if copy?.isHalf != true {
+        try db.execute(sql: "UPDATE item SET numberOfCopies = MAX(1, numberOfCopies - 1) WHERE id = ?", arguments: [id])
+      }
       // Copied again since: its time, app and formats are those of the later copy.
       if let copy, date != copy.at { return [] }
       let files = try Self.blobHashes(db, itemID: id)
@@ -158,8 +193,10 @@ extension ClipStore {
         try db.execute(sql: "DELETE FROM representation WHERE itemId = ? AND ord = ?", arguments: [id, row["ord"] as Int])
       }
       guard let copy else { return files }
-      try db.execute(sql: "UPDATE item SET lastCopiedAt = ?, sourceApp = ? WHERE id = ?", arguments: [copy.time, copy.app, id])
-      try keepMisdated(db, misdated, copy.givingBack(misdated))
+      if !copy.isHalf {
+        try db.execute(sql: "UPDATE item SET lastCopiedAt = ?, sourceApp = ? WHERE id = ?", arguments: [copy.time, copy.app, id])
+        try keepMisdated(db, misdated, copy.givingBack(misdated))
+      }
       guard let formats = copy.formats else { return files }
       // Out of the way first: the copy can have had the same formats in another order.
       try db.execute(sql: "UPDATE representation SET ord = -1 - ord WHERE itemId = ?", arguments: [id])
