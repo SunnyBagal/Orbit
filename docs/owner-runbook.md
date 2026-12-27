@@ -365,7 +365,7 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 | **96** | `A007` — `⌘1`–`⌘9` badges in recency order, no badge on pins, each chord pastes slot N | **covered by driver ID `A007`** (Slice 1). |
 | **96** | `A019` — `⌘P` pin/unpin, `⌥⌘↑`/`⌥⌘↓` pin reorder (without moving other panel's pins), `⌘⌫` delete | **covered by driver ID `A019`** (Slice 2). |
 | **96** | Pins appear in one section only; scrolling unpinned history works with pins present | **manual:** with pins present, scroll through unpinned history and verify pinned items do not duplicate in the history section. |
-| **96** | `A018` — Hover-mode context menu on row & tile (`Paste`, `Paste as Plain Text`, `Pin`/`Unpin`, `Preview`, `Delete`) | **covered by driver ID `A018`** (Slice 2). **manual:** visually confirm moving the pointer through the context menu in hover mode does not dismiss the panels early. |
+| **96** | `A018` — Hover-mode context menu on row & tile (`Paste`, `Paste as Plain Text`, `Pin`/`Unpin`, `Preview`, `Delete`, `Add to Shelf`, `Add to Queue`) | **covered by driver ID `A018`** (Slice 2). **manual:** visually confirm moving the pointer through the context menu in hover mode does not dismiss the panels early. |
 | **94** | `A013` — Search query + Return paste into TextEdit, Safari, Terminal keeping target frontmost | **covered by driver ID `A013`** (Slice 2). **manual:** also spot-check one inline editor (e.g. Safari address bar or Notes). |
 | **94** | `A014` — `Space` preview (empty query), typed space in query, `⌘Y` preview | **covered by driver ID `A014`** (Slice 2). |
 | **94** | `A015` — `Esc` clears query then closes; Return with no matches does nothing | **covered by driver ID `A015`** (Slice 2). |
