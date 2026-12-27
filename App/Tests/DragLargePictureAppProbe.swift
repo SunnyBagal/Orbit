@@ -194,7 +194,8 @@ enum DragLargePictureAppProbe {
     let large = try await converted(huge, hugeID, to: PasteboardTypes.png, "48 megapixels as PNG")
     check(large.stood < large.plain * 0.8, "…and Orbit stands still clearly shorter than that takes")
 
-    // Kept is less than half of one converted picture per drag, so no drag leaves its picture behind.
+    // Kept is less than half of one converted picture, so no drag leaves its picture behind. Both times the board is empty.
+    drag.clearContents()
     let after = try await rest()
     for _ in 0..<3 {
       try begin(hugeID)
