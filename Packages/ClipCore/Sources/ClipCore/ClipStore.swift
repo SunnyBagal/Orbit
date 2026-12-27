@@ -583,6 +583,15 @@ public final class ClipStore: @unchecked Sendable {
     return isClip && isPendingDelete(clip) ? own : clip
   }
 
+  /// As `current`, but for the clip and its places, not for what is pasted: a half that is a clip of its own is
+  /// always itself, so it can be deleted, or put on a shelf, while the whole copy stays. Asks no database.
+  public func ownClip(_ id: ItemID) -> ItemID {
+    lock.withLock {
+      guard let join = lastJoin, join.half == id, !join.isClip else { return joinedLocked(id) }
+      return joinedLocked(join.clip)
+    }
+  }
+
   /// The clip that `id` joined when that one came back. Call with `lock` held.
   private func joinedLocked(_ id: ItemID) -> ItemID {
     var id = id

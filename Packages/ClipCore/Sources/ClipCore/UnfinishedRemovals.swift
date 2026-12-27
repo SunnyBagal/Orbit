@@ -33,8 +33,8 @@ public final class GoneClips: @unchecked Sendable {
   /// The clips that went since the last call. One that had joined another clip goes as that clip.
   public func next(in store: ClipStore) -> [ItemID] {
     lock.withLock {
-      guard let gone = try? store.missingClips(Set(left.map { store.current($0).rawValue })) else { return [] }
-      let new = left.filter { gone.contains(store.current($0).rawValue) }
+      guard let gone = try? store.missingClips(Set(left.map { store.ownClip($0).rawValue })) else { return [] }
+      let new = left.filter { gone.contains(store.ownClip($0).rawValue) }
       left.removeAll(where: Set(new).contains)
       return new
     }
