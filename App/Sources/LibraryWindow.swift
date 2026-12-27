@@ -986,6 +986,8 @@ final class LibraryViewModel {
   /// The clip that took the row of the chosen one when that was deleted. The next refresh chooses it: the
   /// newest clip may be far out of sight, and ⌘⌫ or Return would act on it.
   private var nextInPlace: ItemID?
+  /// Rows that deletes took out since the list was read. A refresh reads as many more, so that Undo finds its clip.
+  private var rowsTakenOut = 0
   /// Rows the last `loadMore` added; the feed staggers them in once, then clears this.
   var appendedByLoadMore: Set<ItemID> = []
   var stats: LibraryStats?
@@ -1270,7 +1272,9 @@ final class LibraryViewModel {
     if let id = selectedID ?? next, removedSet.contains(id), let at = itemIndexByID[id] {
       next = (items[at...].first { !removedSet.contains($0.id) } ?? items[..<at].last { !removedSet.contains($0.id) })?.id
     }
+    rowsTakenOut += items.count
     items.removeAll { removedSet.contains($0.id) }
+    rowsTakenOut -= items.count
     kept?.items.removeAll { removedSet.contains($0.id) }
     marks.remove(removedSet)
     if selectedRemoved {
@@ -1585,7 +1589,7 @@ final class LibraryViewModel {
     let store = self.store
     // A refresh reads back the rows that were loaded, so the selected clip and the scroll position stay.
     let refreshes = keepingLoadedCount && showsCurrentView
-    let limit = refreshes ? max(50, items.count) : 50, keep = refreshes ? selectedID ?? nextInPlace : nil
+    let limit = refreshes ? max(50, items.count + rowsTakenOut) : 50, keep = refreshes ? selectedID ?? nextInPlace : nil
     // Start SQLite work immediately off-main without waiting for a MainActor task hop.
     if let ids = workspaceIDs {
       if tool == .shelves, shownShelf != OrbitWorkspace.shared.data.current?.id {
@@ -1625,6 +1629,7 @@ final class LibraryViewModel {
         // Nothing changed since these rows were drawn.
       } else if let loaded {
         items = loaded.items
+        rowsTakenOut = 0
         loadedKey = key
         keepsPlace = refreshes
         nextCursor = loaded.next
@@ -1708,7 +1713,7 @@ final class LibraryViewModel {
       if offset == 0 { queueHead = head }
       workspaceOffset = index < ids.count ? index : nil
       if let key { loadedKey = key; keepsPlace = refreshes }
-      if offset == 0 { items = page } else { items.append(contentsOf: page) }
+      if offset == 0 { items = page; rowsTakenOut = 0 } else { items.append(contentsOf: page) }
       resolveApps(for: page.compactMap(\.sourceApp))
       onChange?(.feed)
       if refreshes { chooseNextInPlace() }
