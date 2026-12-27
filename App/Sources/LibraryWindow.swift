@@ -1416,7 +1416,7 @@ final class LibraryViewModel {
   }
 
   /// A limit, or a copy marked as secret a moment later, took clips away: keep nothing of their text.
-  private func dropGonePreviews() {
+  func dropGonePreviews() {
     var read = previewed.union(locationCache.keys.map(\.rawValue))
     if let quickLooked { read.insert(quickLooked.rawValue) }
     guard !read.isEmpty else { return }
@@ -5691,6 +5691,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     quickLook = overlay
     model.quickLooked = item.id
     model.onQuickLookedGone = { [weak self] in self?.quickLook?.onClose?() }
+    model.dropGonePreviews() // The list can still show a row whose clip has just gone.
     view.window?.makeFirstResponder(overlay)
   }
 
