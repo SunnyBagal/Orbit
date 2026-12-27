@@ -43,10 +43,10 @@ enum ClaudeFactsAppProbe {
   /// An adapter on a folder of its own, with a way to leave it notes.
   @MainActor final class Desk {
     let clock = Clock(), wakes = Counter(), gone = Gone(), folder: String, adapter: ClaudeAdapter
-    let requests = Requests()
+    let requests = Requests(), looks = Counter() // the adapter reads its tokens once in every look
     init(_ name: String, projects: Bool = true) {
       folder = ClaudeFactsAppProbe.folder(name)
-      adapter = ClaudeAdapter(projects: { projects }, wake: { [wakes] in wakes.add() }, tokens: { [requests] in { _ in requests.take() } }, folder: folder, isHelper: { _ in true },
+      adapter = ClaudeAdapter(projects: { projects }, wake: { [wakes] in wakes.add() }, tokens: { [requests, looks] in { _ in looks.add(); return requests.take() } }, folder: folder, isHelper: { _ in true },
                               version: { _ in "2.1.355" }, alive: { [gone] in !gone.has($0.pid) }, clock: { [clock] in clock.date })
       _ = get { [adapter] in await adapter.changes() }
     }
@@ -450,6 +450,18 @@ enum ClaudeFactsAppProbe {
     return hub
   }
 
+  /// One look that the adapter really takes. Orbit skips a look while the last one still ends, even when its answer is
+  /// already in. The app looks again on its next wake, so this asks until one look has begun, and never for a second.
+  private static func look(_ hub: OrbitWorkspace, _ looks: Counter) {
+    let before = looks.value
+    let begun = wait {
+      if looks.value > before { return true }
+      hub.pollDiscovery(idle: false)
+      return false
+    }
+    if !begun { check(false, "a look begins") }
+  }
+
   static func workspace() {
     let name = "orbit-claude-facts-" + UUID().uuidString, defaults = UserDefaults(suiteName: name)!
     var isOpen = true
@@ -460,7 +472,7 @@ enum ClaudeFactsAppProbe {
     var changes = 0, ticks = 0
     hub.onLibraryChange = { _ in changes += 1 }
     hub.onTelemetry = { ticks += 1 }
-    func look() { hub.pollDiscovery(idle: false) }
+    func look() { ClaudeFactsAppProbe.look(hub, desk.looks) }
     desk.leave(desk.message(.prompt) { $0.title = "Secret title"; $0.project = "storefront"; $0.model = "claude-opus-5-5" })
     desk.leave(desk.message(.tool) { $0.use = "t"; $0.action = "Run secret command" })
     look()
