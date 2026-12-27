@@ -62,6 +62,7 @@ scripts/test-day.sh table                 # the results so far against bench/bud
 - **Control-C** stops a step. It closes the Soltro it opened, also one that was still starting; if that fails, it says so. Finished rounds stay, and the same command goes on with the next one. Step 1 is the exception: it can't go on (Step 3B). Press it once and wait up to a minute: further presses are ignored until everything is closed and saved.
 - **It keeps numbers only**, in `~/Projects/orbit-work/builds/test-day-results/`. `--again` measures a finished step once more; the old rounds are set aside and the table says how many.
 - **Step 5** opens your own Soltro with your history five times, because this check measures it as you use it. An ordinary launch saves what is on the clipboard, so this step refuses while a test clip may be there. It also refuses while saving copies is paused. It ends Soltro without the ordinary quit, so "Clear all history when quitting" doesn't run.
+- **Two checks can't pass yet**, however good the numbers are. `B10`: nobody has said how many milliseconds "unchanged within noise" allows. `B11`: `top`'s `idlew` stays near zero whatever Soltro does, so within the limit it proves nothing. Their other numbers count.
 - `can't judge` in the table always comes with the reason. A pass there is not yet a tick in `features.json`.
 
 The eight checks by hand are in [`hand-checks.md`](hand-checks.md). The single scripts below still work on their own.
@@ -302,7 +303,7 @@ Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, `scripts/day_steps.py`.
    - Phase 1 moves the pointer smoothly well below the notch hover strip so panels stay closed while keeping `HIDIdleTime < 60 s`, measuring `pointer_moving` CPU% and `active` wakeups/s.
    - Phase 2 stops pointer motion, waits until `HIDIdleTime >= 62 s`, and measures undisturbed `pointer_still` CPU% and `idle` wakeups/s (failing closed as `invalid_hid` if any input resets `HIDIdleTime` mid-window).
    - Optional flags: `--phase both|moving|still`, `--seconds N` (default `600`; any shorter run reports `status: "incomplete"`), `--allow-battery` (recorded; never produces a passing gate verdict).
-3. **What to paste back:** the shape-only JSON in `$results/orbit-b11.json` and the installed build SHA. Exit status `0` means `B11.status == "within"`; `1` means over budget, invalid HID, or incomplete; `2` means the measurement could not complete.
+3. **What to paste back:** the shape-only JSON in `$results/orbit-b11.json` and the installed build SHA. Exit status `0` means `B11.status == "within"`, which proves the processor half only: the wake-up number stays near zero whatever Soltro does. `1` means over budget, invalid HID, or incomplete; `2` means the measurement could not complete.
 
 ### 3F. Copy-to-visible latency (`scripts/copy-latency.sh`, B09)
 
