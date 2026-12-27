@@ -475,9 +475,10 @@ public final class ClipStore: @unchecked Sendable {
         }
         lookupSQL += " LIMIT 1"
         let equal = hash == nil ? nil : try Row.fetchOne(db, sql: lookupSQL, arguments: lookupArgs)
-        var target: String? = equal?["id"], newCopies = 1, joined: [String] = []
+        var target: String? = equal?["id"], newCopies = 1, joined: [String] = [], wasDeleted = false
         if let half = completing?.rawValue {
           let copies = try Int.fetchOne(db, sql: "SELECT numberOfCopies FROM item WHERE id = ?", arguments: [half])
+          wasDeleted = copies == nil
           let isStaged = writePending.contains(half), isGone = copies == nil || isStaged
           fillsStaged = isStaged && !halfWasOlder && copies == 1
           guard !isGone || halfWasOlder || fillsStaged else { return (nil, [], false) }
@@ -521,8 +522,9 @@ public final class ClipStore: @unchecked Sendable {
           // Inside the write, so that no pass over the limits comes between.
           noteArrival(ItemID(existing), at: now, after: newest)
           if let completing, completing.rawValue != existing {
-            // With the commit, so that a delete that waits for this write knows it.
-            let isClip = try Self.itemExists(db, completing)
+            // With the commit, so that a delete that waits for this write knows it. An older clip that was deleted
+            // between the two looks didn't join: it was one of its own.
+            let isClip = try wasDeleted || Self.itemExists(db, completing)
             db.afterNextTransaction { _ in self.lock.withLock { self.lastJoin = (completing, ItemID(existing), isClip) } }
           } else if completing == nil {
             // Copied again by itself, so its ID means this clip and no longer the one its copy joined.
