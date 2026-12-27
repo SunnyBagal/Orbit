@@ -136,11 +136,13 @@ private final class ReadCopy: @unchecked Sendable {
     default: nil
     }
     copy?.isKnown = outcome == nil
-    if let first {
-      copy?.read = first.read
-      copy?.isAsked = first.isAsked
+    lock.withLock {
+      if let first {
+        copy?.read = first.read
+        copy?.isAsked = first.isAsked && !asksAgain
+      }
+      if first?.isLast == true { ended = copy } else { (self.copy, ended) = (copy, nil) }
     }
-    lock.withLock { if first?.isLast == true { ended = copy } else { (self.copy, ended) = (copy, nil) } }
   }
   /// `again`: it is about to be read once more.
   func finish(_ seen: Copy, again: Bool, isLast: Bool, isPlaced: Bool, isAsked: Bool) {
@@ -151,11 +153,15 @@ private final class ReadCopy: @unchecked Sendable {
       second?.isAsked = isAsked
       ended = again ? nil : seen
       copy = nil
+      asksAgain = false
     }
   }
+  /// `askAgain` came while the copy was being read.
+  private var asksAgain = false
   /// Another write is about to come.
   func askAgain() {
     lock.withLock {
+      asksAgain = true
       copy?.isAsked = false
       ended?.isAsked = false
     }
