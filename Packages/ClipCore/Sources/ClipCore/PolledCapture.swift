@@ -43,9 +43,11 @@ extension ClipStore {
   /// clip of its own. Nothing is stored if the clip is gone, unless `halfWasOlder`: then the clip was
   /// there before this copy, so deleting it says nothing about this copy, which gets a clip of its own.
   /// If such an older clip got a copy that turns out to be secret, it gives everything of it back.
+  /// `missing`: what the last look at the same types found named and empty. If that is so again, nothing is
+  /// stored and the answer is nil, with `lastMissing` the same.
   public func ingest(
     _ snapshot: any PasteboardSnapshot, polled poll: PolledCapture, completing clip: ItemID? = nil,
-    halfWasOlder: Bool = false
+    halfWasOlder: Bool = false, missing: Set<NamedFormat> = []
   ) throws -> IngestOutcome? {
     guard poll.matches(snapshot) else { return nil }
     guard let clip else {
@@ -53,10 +55,16 @@ extension ClipStore {
         ?? .skipped(.noUsableRepresentation)
     }
     let outcome = try ingest(snapshot, context: poll.context, skipExistingHash: false, completing: clip,
-                             halfWasOlder: halfWasOlder, isOrbitText: poll.isOrbitText, isPolled: true)
+                             halfWasOlder: halfWasOlder, isOrbitText: poll.isOrbitText, isPolled: true, missing: missing)
     if halfWasOlder, case .skipped(let reason)? = outcome, reason.isSecret { withdraw(from: clip, at: poll.context.now) }
     return outcome
   }
+}
+
+/// One format of one pasteboard item.
+public struct NamedFormat: Hashable, Sendable {
+  public let item: Int
+  public let type: String
 }
 
 /// Decides whether Orbit should capture the current pasteboard at launch.

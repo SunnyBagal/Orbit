@@ -45,6 +45,7 @@ public final class ClipStore: @unchecked Sendable {
   /// clip it came after. The limits remove clips in that order. Kept over a restart: see `keepMisdated`.
   private(set) var misdated: [(id: String, place: Double)] = []
   private var _lastDropped: [DroppedRepresentation] = []
+  private var _lastMissing: Set<NamedFormat> = []
   private var erasureCheckpointPending = false
   private var rebuildStepsSinceMaintenance = 0
   private var rebuildStartedAt: TimeInterval?
@@ -293,10 +294,11 @@ public final class ClipStore: @unchecked Sendable {
     completing: ItemID? = nil,
     halfWasOlder: Bool = false,
     isOrbitText: Bool = false,
-    isPolled: Bool = false
+    isPolled: Bool = false,
+    missing known: Set<NamedFormat> = []
   ) throws -> IngestOutcome? {
     let types = snapshot.allTypes
-    lock.withLock { _lastDropped = [] }
+    lock.withLock { (_lastDropped, _lastMissing) = ([], []) }
     // Another copy is the newest one now, so nothing is added to the one before.
     if isPolled, completing == nil { joins.set(nil) }
     // A clip that still has something of a secret copy gets rid of it before an equal copy looks for it.
@@ -341,10 +343,15 @@ public final class ClipStore: @unchecked Sendable {
     }
     // App check: source markers (app bundle IDs, not content) win over the frontmost app. One
     // denied source anywhere rejects the whole batch; the first usable one names the item.
+    // An app can name a text, or itself, and give it a moment later. The rules need both.
+    var missing: Set<NamedFormat> = []
     var sourceApp: String?
-    for item in snapshot.items where item.types.contains(PasteboardTypes.source) {
+    for (index, item) in snapshot.items.enumerated() where item.types.contains(PasteboardTypes.source) {
       guard let bytes = item.data(forType: PasteboardTypes.source),
-            let app = String(data: bytes, encoding: .utf8), !app.isEmpty else { continue }
+            let app = String(data: bytes, encoding: .utf8), !app.isEmpty else {
+        missing.insert(NamedFormat(item: index, type: PasteboardTypes.source))
+        continue
+      }
       guard current.permitsCapture(from: app) else { return .skipped(.ignoredApp) }
       if sourceApp == nil { sourceApp = app }
     }
@@ -380,7 +387,10 @@ public final class ClipStore: @unchecked Sendable {
           guard type == chosenImage, !readImage else { continue }
           readImage = true
         }
-        guard let data = item.data(forType: type), !data.isEmpty else { continue }
+        guard let data = item.data(forType: type), !data.isEmpty else {
+          if type == PasteboardTypes.plainText { missing.insert(NamedFormat(item: index, type: type)) }
+          continue
+        }
         let typeCap = kind == .unknown ? RepresentationKind.unknownTypeCap : RepresentationKind.allowListedCap
         if data.count > typeCap {
           dropped.append(DroppedRepresentation(type: type, byteCount: data.count, reason: .overTypeCap))
@@ -399,8 +409,9 @@ public final class ClipStore: @unchecked Sendable {
     }
     // Source, text, files, the chosen image and unknown data have all been read.
     // A changed pasteboard must not publish a blob or enter the dedup lookup.
-    lock.withLock { _lastDropped = dropped }
+    lock.withLock { (_lastDropped, _lastMissing) = (dropped, missing) }
     guard snapshot.currentChangeCount == snapshot.changeCount else { return .skipped(.changedDuringCapture) }
+    if !known.isEmpty, missing == known { return nil }
 
     var image: ImageProcessor.Image?
     if let chosenImage, let index = representations.firstIndex(where: { $0.type == chosenImage }) {
@@ -753,6 +764,9 @@ public final class ClipStore: @unchecked Sendable {
       try noteArrival(db, id, at: time, after: newest)
     }
   }
+
+  /// The texts, and the names of its app, that the copy of the most recent `ingest` named and didn't have.
+  public var lastMissing: Set<NamedFormat> { lock.withLock { _lastMissing } }
 
   /// Representations dropped by the most recent `ingest` (type and size only).
   public func lastDroppedRepresentations() throws -> [DroppedRepresentation] {
