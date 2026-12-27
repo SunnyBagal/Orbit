@@ -983,6 +983,9 @@ final class LibraryViewModel {
   var nextCursor: PageCursor?
   /// The rows just loaded refresh the same view; the feed keeps its place once, then clears this.
   var keepsPlace = false
+  /// The clip that took the row of the chosen one when that was deleted. The next refresh chooses it: the
+  /// newest clip may be far out of sight, and ⌘⌫ or Return would act on it.
+  private var nextInPlace: ItemID?
   /// Rows the last `loadMore` added; the feed staggers them in once, then clears this.
   var appendedByLoadMore: Set<ItemID> = []
   var stats: LibraryStats?
@@ -1262,6 +1265,10 @@ final class LibraryViewModel {
     // No page load may follow this one, so counts it still owed load now.
     if statsReloadOwed { loadStats() }
     removedSet.forEach(forgetContent)
+    var next = nextInPlace
+    if let id = selectedID ?? next, removedSet.contains(id), let at = itemIndexByID[id] {
+      next = (items[at...].first { !removedSet.contains($0.id) } ?? items[..<at].last { !removedSet.contains($0.id) })?.id
+    }
     items.removeAll { removedSet.contains($0.id) }
     kept?.items.removeAll { removedSet.contains($0.id) }
     marks.remove(removedSet)
@@ -1270,7 +1277,13 @@ final class LibraryViewModel {
       selectedImagePixelSize = .zero
       selectItem(nil)
     }
+    nextInPlace = next
     onChange?(.feed)
+  }
+
+  private func chooseNextInPlace() {
+    guard selectedID == nil, let id = nextInPlace, let index = itemIndexByID[id] else { return }
+    selectItem(items[index])
   }
 
   /// Clipboard's rows, on screen or kept, that the store no longer has, or that are secret.
@@ -1571,7 +1584,7 @@ final class LibraryViewModel {
     let store = self.store
     // A refresh reads back the rows that were loaded, so the selected clip and the scroll position stay.
     let refreshes = keepingLoadedCount && showsCurrentView
-    let limit = refreshes ? max(50, items.count) : 50, keep = refreshes ? selectedID : nil
+    let limit = refreshes ? max(50, items.count) : 50, keep = refreshes ? selectedID ?? nextInPlace : nil
     // Start SQLite work immediately off-main without waiting for a MainActor task hop.
     if let ids = workspaceIDs {
       if tool == .shelves, shownShelf != OrbitWorkspace.shared.data.current?.id {
@@ -1621,6 +1634,7 @@ final class LibraryViewModel {
           selectedImagePreview = nil
         }
         onChange?(.feed)
+        if refreshes { chooseNextInPlace() }
         dropMissingMarks()
         if selectReturning() {
           // Its preview is read like any other clip's.
@@ -1696,6 +1710,7 @@ final class LibraryViewModel {
       if offset == 0 { items = page } else { items.append(contentsOf: page) }
       resolveApps(for: page.compactMap(\.sourceApp))
       onChange?(.feed)
+      if refreshes { chooseNextInPlace() }
       dropMissingMarks()
       if selectReturning() {}
       else if let selectedID, containsItem(selectedID) { onChange?(.preview) }
@@ -1801,6 +1816,7 @@ final class LibraryViewModel {
     hoverDebounceTask?.cancel()
     detailTask?.cancel()
     hoverLoadPending = false
+    nextInPlace = nil
     guard let item else {
       selectedID = nil
       selectedTextPreview = nil
@@ -2246,6 +2262,7 @@ final class LibraryViewModel {
       return false
     }
     if pendingDelete === pending { pendingDelete = nil }
+    if selects { nextInPlace = nil } // the clip that comes back is chosen
     endUndoBanner()
     guard !restored.isEmpty else { return false }
     if selects { returning = pending.previousSelectedID ?? pending.ids.first }
@@ -2326,6 +2343,7 @@ final class LibraryViewModel {
       }
       onStoreMutated()
       guard let self else { return }
+      if !ok, !isLeft { nextInPlace = nil } // the same: the clip is back
       if !ok && !deferred {
         if !isLeft, let prev = previousSelectedID { self.returning = prev }
         self.reloadAll()
