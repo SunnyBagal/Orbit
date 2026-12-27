@@ -3,10 +3,12 @@ import ClipCore
 import ClipCoreTestSupport
 import Darwin
 import ImageIO
+import IOSurface
 import os
 import UniformTypeIdentifiers
 
-/// Opening the Library again and again adds nothing to the system's cache of drawn pictures, and its small
+/// Opening the Library again and again adds nothing to the system's cache of drawn pictures and leaves no mapped pages
+/// or surfaces behind, and its small
 /// pictures look like the ones ImageIO makes. Synthetic pictures in a made-up store; prints sizes, never content.
 @main @MainActor
 enum LibraryPictureCacheAppProbe {
@@ -51,6 +53,48 @@ enum LibraryPictureCacheAppProbe {
     return found ? Double(bytes) / 1_048_576 : nil
   }
 
+  /// Memory that malloc doesn't know of, in MiB written to or swapped out: private pages without a tag, as `mmap` gives
+  /// them to the Library's shrunk pictures, and surfaces, as its preview shows them. Nil when the system doesn't answer.
+  static func outsideMalloc() -> (pages: Double, surfaces: Double)? {
+    var pages = 0.0, surfaces = 0.0, regions = 0, at: mach_vm_address_t = 0, depth: natural_t = 0
+    while true {
+      var size: mach_vm_size_t = 0, info = vm_region_submap_info_64()
+      var count = mach_msg_type_number_t(MemoryLayout<vm_region_submap_info_64>.size / MemoryLayout<natural_t>.size)
+      let result = withUnsafeMutablePointer(to: &info) { pointer in
+        pointer.withMemoryRebound(to: Int32.self, capacity: Int(count)) { mach_vm_region_recurse(mach_task_self_, &at, &size, &depth, $0, &count) }
+      }
+      if result != KERN_SUCCESS { return regions > 0 ? (pages, surfaces) : nil }
+      if info.is_submap != 0 { depth += 1; continue }
+      regions += 1
+      let used = (Double(info.pages_dirtied) + Double(info.pages_swapped_out)) * Double(getpagesize()) / 1_048_576
+      if Int32(info.user_tag) == VM_MEMORY_IOSURFACE { surfaces += used } else if info.user_tag == 0, info.external_pager == 0 { pages += used }
+      at += size
+    }
+  }
+
+  /// The gauge has to see one kept picture of each kind, and see it go, or its silence means nothing.
+  static func gauge() {
+    guard let before = outsideMalloc() else { return check(false, "the system doesn't list the app's memory") }
+    let width = 912, height = 570, size = width * height * 4, mib = Double(size) / 1_048_576
+    guard let kept = mmap(nil, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0), kept != MAP_FAILED,
+          let surface = IOSurface(properties: [.width: width, .height: height, .bytesPerElement: 4]) else {
+      return check(false, "no memory to try the gauge with")
+    }
+    memset(kept, 1, size)
+    surface.lock(options: [], seed: nil)
+    memset(surface.baseAddress, 1, surface.allocationSize)
+    surface.unlock(options: [], seed: nil)
+    let with = outsideMalloc() ?? (0, 0)
+    munmap(kept, size)
+    let without = outsideMalloc() ?? (0, 0)
+    print(String(format: "gauge: a kept picture of %.2f MiB shows as %.2f of pages and %.2f of surfaces; pages after giving back %.2f",
+                 mib, with.pages - before.pages, with.surfaces - before.surfaces, without.pages - before.pages))
+    check(with.pages - before.pages > mib - 0.25, "kept pages don't show")
+    check(with.surfaces - before.surfaces > mib - 0.25, "a kept surface doesn't show")
+    check(without.pages - before.pages < 0.25, "pages that were given back still show")
+    withExtendedLifetime(surface) {}
+  }
+
   static func wait(_ seconds: Double = 10, _ done: () -> Bool) async throws -> Bool {
     let end = ContinuousClock.now + .seconds(seconds)
     while !done(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
@@ -85,7 +129,20 @@ enum LibraryPictureCacheAppProbe {
     // The system makes the zone when it is first asked for; from here on a zone that isn't found is a failure.
     _ = malloc_default_purgeable_zone()
     guard let before = drawnPictures() else { return check(false, "no zone for drawn pictures") }
-    var held: [Double] = []
+    // Once without pictures: what a first window costs is not what its pictures leave.
+    let nothing = try makeTemporaryStoreDirectory("library-picture-cache-empty")
+    defer { try? FileManager.default.removeItem(at: nothing) }
+    let empty = try ClipStore(directory: nothing), first = LibraryWindow()
+    first.show(store: empty, settings: settings, onCopy: { _, _, _ in }, onStoreMutated: {})
+    first.activeWindow?.alphaValue = 0.02
+    for _ in 0..<10 {
+      first.activeWindow?.displayIfNeeded()
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    first.close()
+    try await Task.sleep(for: .milliseconds(400))
+    guard let base = outsideMalloc() else { return check(false, "the system doesn't list the app's memory") }
+    var held: [Double] = [], left: [(pages: Double, surfaces: Double)] = []
     for opening in 1...4 {
       library.show(store: store, settings: settings, onCopy: { _, _, _ in }, onStoreMutated: {})
       guard let window = library.activeWindow else { return check(false, "opening \(opening): no window") }
@@ -103,7 +160,18 @@ enum LibraryPictureCacheAppProbe {
       try await Task.sleep(for: .milliseconds(400))
       guard let now = drawnPictures() else { return check(false, "opening \(opening): no zone for drawn pictures") }
       held.append(now)
+      // Up to three seconds: a slow release is no leak.
+      var most = (pages: Double.infinity, surfaces: Double.infinity)
+      _ = try await wait(3) {
+        if let now = outsideMalloc() { most = (now.pages - base.pages, now.surfaces - base.surfaces) }
+        return most.pages <= 1 && most.surfaces <= 1
+      }
+      left.append(most)
     }
+    print("left by the openings, mapped pages and surfaces in MiB: " + left.map { String(format: "%.2f %.2f", $0.pages, $0.surfaces) }.joined(separator: ", "))
+    check(left.allSatisfy { $0.pages <= 1 }, String(format: "closing left %.2f MiB of mapped pages", left.map(\.pages).max()!))
+    check(left.allSatisfy { $0.surfaces <= 1 }, String(format: "closing left %.2f MiB of surfaces", left.map(\.surfaces).max()!))
+    gauge()
     print(String(format: "drawn pictures: %.2f MiB before, then ", before) + held.map { String(format: "%.2f", $0) }.joined(separator: " "))
     check(held.max()! <= before + 1, String(format: "openings added %.2f MiB of drawn pictures", held.max()! - before))
     // The zone is the right one only if a picture that ImageIO surely draws shows up in it.
