@@ -22,9 +22,9 @@ extension Slice2 {
       try h.openPanels()
       let expected = MenuEntry.expected(pinned: false)
       let rowEntries = try h.contextMenu(on: .newestRow(row), choose: nil)
-      tally.record(rowEntries == expected ? [] : ["the row menu has \(rowEntries.count) entries, not the five expected"])
+      tally.record(rowEntries == expected ? [] : ["the row menu has \(rowEntries.count) entries, not the seven expected"])
       let tileEntries = try h.contextMenu(on: .newestTile(tile), choose: nil)
-      tally.record(tileEntries == expected ? [] : ["the tile menu has \(tileEntries.count) entries, not the five expected"])
+      tally.record(tileEntries == expected ? [] : ["the tile menu has \(tileEntries.count) entries, not the seven expected"])
 
       _ = try h.contextMenu(on: .newestTile(tile), choose: .preview)
       tally.record(waitUntil(h, 1.0, { h.previewOpen() }) != nil ? [] : ["Preview in the menu did not open the preview"])
