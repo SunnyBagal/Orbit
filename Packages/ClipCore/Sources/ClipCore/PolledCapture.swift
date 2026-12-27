@@ -54,7 +54,7 @@ extension ClipStore {
     }
     let outcome = try ingest(snapshot, context: poll.context, skipExistingHash: false, completing: clip,
                              halfWasOlder: halfWasOlder, isOrbitText: poll.isOrbitText, isPolled: true)
-    if halfWasOlder, case .skipped(let reason)? = outcome, reason.isSecret { withdraw(from: clip) }
+    if halfWasOlder, case .skipped(let reason)? = outcome, reason.isSecret { withdraw(from: clip, at: poll.context.now) }
     return outcome
   }
 }
