@@ -111,6 +111,8 @@ enum DragLargePictureAppProbe {
     guard app.terminationStatus == 0, let line = lines.first(where: { $0.hasPrefix("GOT|") }) else { throw Failure(what: "the other app") }
     let parts = line.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
     (got.type, got.bytes, got.waited, got.look, got.facts) = (parts[1], Int(parts[2])!, Double(parts[3])!, parts[4], parts[5])
+    // Nothing is handed over very quickly.
+    guard got.bytes > 0, got.type == asked, got.look != "no picture", got.facts != "no facts" else { throw Failure(what: "an empty or wrong answer for \(asked)") }
     print("     \(asked): stood still \(short(got.stood)) s, the app waited \(short(got.waited)) s, \(got.bytes / 1_000_000) MB")
     return got
   }
@@ -160,17 +162,14 @@ enum DragLargePictureAppProbe {
     /// The best of three counts.
     func converted(_ picture: Data, _ id: ItemID, to type: String, _ name: String) async throws -> (stood: Double, plain: Double, bytes: Int) {
       var stood = Double.infinity, took = Double.infinity, bytes = 0, same = true
-      for round in 0..<3 {
+      for _ in 0..<3 {
         let (wanted, time) = autoreleasepool { plain(picture, as: type) }
         took = min(took, time)
         try begin(id)
         let got = try await ask(drag, type)
         ClipDrag.end(.copy)
         (stood, bytes) = (min(stood, got.stood), got.bytes)
-        if round == 0 {
-          let look = autoreleasepool { Self.look(wanted) }, facts = Self.facts(wanted)
-          same = got.type == type && got.look == look && got.facts == facts && !look.hasPrefix("no") && !facts.hasPrefix("no")
-        }
+        same = same && got.look == autoreleasepool { look(wanted) } && got.facts == facts(wanted)
       }
       check(same, "\(name): the app gets the same pixels, colours and facts as from ImageIO's own way")
       // Apple calls a quarter of a second without an answer a hang.
