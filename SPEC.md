@@ -38,7 +38,7 @@ The owner wants a clipboard manager that:
 
 ## Solution
 
-Orbit is a Dock-less, notch-anchored clipboard manager for macOS 15+, with a status item and menu.
+Orbit is a notch-anchored clipboard manager for macOS 15+, with a status item, a menu and a Dock icon that can be switched off (on by default).
 
 - **Two panels** hang side by side, with no gap, centred under the notch (or at the top centre on screens without a notch): images on the left, text on the right, on a background you choose.
 - **Opening:** resting the pointer on the notch opens the section you last opened, or Workspace if there is none. The history panels open this way in **hover mode**, which is mouse-only and never takes your keystrokes. The hotkey opens them in **keyboard mode**: arrows, type-to-search, Return.
@@ -122,7 +122,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 ### Preview and item actions
 54. As a user, I want Space (when the query is empty) or ⌘Y (any time) to preview the selected item, so that I can check long text or images before pasting.
 55. As a user, I want Space to type a space once I've started a query, so that multi-word searches work.
-56. As a user, I want a right-click menu on every tile and row (Paste, Paste as plain text, Pin/Unpin, Preview, Delete), so that hover mode can do everything.
+56. As a user, I want a right-click menu on every tile and row (Paste, Paste as plain text, Pin/Unpin, Preview, Delete, Add to Shelf, Add to Queue), so that hover mode can do everything.
 57. As a user, I want ⌘⌫ to delete the selected item, so that I can remove mistakes quickly.
 
 ### Pins
@@ -148,7 +148,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 73. As a user on battery, I want Orbit to use almost no CPU and few wakeups while idle, so that it doesn't drain my battery.
 
 ### Look
-74. As a user, I want the image panel red and the text panel blue, with a fine grain and black text that's easy to read (≥ 4.5:1 contrast), the same in light and dark mode, so that Orbit has a distinctive, readable look.
+74. As a user, I want panel text that's easy to read (≥ 4.5:1 contrast), the same in light and dark mode, so that Orbit has a distinctive, readable look.
 
 ### Cutover (owner)
 75. As the owner, I want Orbit to run alongside Maccy during a shadow week with its own hotkey, so that I can compare them on real use.
@@ -174,7 +174,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
   - `pin` / `unpin` / `reorderPin` / `delete` / `clear`
   - `evict()`
   - `writePlan(id, mode: normal|plainText|copyOnly) → pasteboard plan`
-- **App target** (AppKit): status item and menu; notch geometry and hover-tracking window; the two panels (`NSCollectionView` image grid, `NSTableView` text list); search bar; preview; Settings (SwiftUI in `NSHostingView`); the pasteboard poller; the pasteboard writer (lazy providers); `CGEvent` paste; hotkey (KeyboardShortcuts); `SMAppService`.
+- **App target** (AppKit): status item and menu; notch geometry and hover-tracking window; the two panels (`NSCollectionView` image grid, `NSTableView` text list); search bar; preview; Settings (AppKit: a window of its own, and inside the Library); the pasteboard poller; the pasteboard writer (lazy providers); `CGEvent` paste; hotkey (KeyboardShortcuts); `SMAppService`.
 - **Acceptance suite** (separate target or scripts): drives the signed Release build from outside through the real pasteboard, `CGEvent` and Accessibility queries. It doesn't import app internals.
 - **Bench** (`scripts/mem-gate.sh`, `bench/workload/`, `bench/budgets.json`): owner-protected; agents may not edit them.
 
@@ -212,7 +212,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
    - Never on the main thread.
 10. **Retention:**
     - Runs after capture and at launch, in the background.
-    - Count limit (default 1,000 unpinned), disk budget (default 1 GB = DB + WAL + blobs), optional age limit. Oldest unpinned first; pins exempt.
+    - Count limit (default 1,000 unpinned), disk budget (default 1 GB = DB + WAL + blobs), optional age limit. Oldest unpinned first; pins exempt. When pins take more than 90 % of the disk budget, unpinned clips still keep a tenth of it, so a new copy isn't removed at once; the total can then pass the budget by that tenth, or by more if the pins alone pass it.
     - Blobs are reference-counted by hash; orphans are swept at launch.
     - `PRAGMA incremental_vacuum` after each eviction batch.
 11. **Never blocks the UI:** slow `data(forType:)` reads happen off the main thread, and the panels stay responsive during capture. The shadow week logs per-type read durations (type and time only).
@@ -264,7 +264,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
   - ⌘1–9 = the nine newest unpinned items across both panels (badges on tiles and rows).
   - ←/→ switch panels; arrows move within a panel.
 - **Keys:** Return = paste; ⇧ = plain text; ⌘ = copy only; Space = preview only when the query is empty; ⌘Y = preview always; ⌘⌫ = delete; ⌘P = pin; ⌥⌘↑/↓ = reorder pin.
-- **Right-click menu:** Paste · Paste as plain text · Pin/Unpin · Preview · Delete.
+- **Right-click menu:** Paste · Paste as plain text · Pin/Unpin · Preview · Delete · Add to Shelf · Add to Queue.
 - **Search bar** at the top of the text panel, filtering both panels:
   - Each keystroke cancels the previous query, which runs off the main thread.
   - Matching pins appear in their own section; the selection goes to the first unpinned match, or the first pin if only pins match.
@@ -272,10 +272,10 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
 - **Preview:** decoded on demand at display size; released on close.
 - **Decoded thumbnails:** in an `NSCache` (`totalCostLimit` ≈ 20 MB, cost = w×h×4), **emptied after the panels have been closed for 60 s** and on memory pressure.
 - **Look:**
-  - Red (images) and blue (text) panels with a small tiled noise texture (never a full-size bitmap), black text, the same in light and dark mode.
-  - Black text must reach **≥ 4.5:1** contrast: the reference blue (~3:1) gets adjusted, or the text becomes larger and semibold; the red gets checked.
+  - Dark panels with light text in the default design, the same in light and dark mode. A background texture is a small tile, never a full-size bitmap.
+  - Panel text must reach **≥ 4.5:1** contrast on both panels in the default design.
   - `/design-shotgun` mockups of this layout and of the drop card come **before any UI code** (Phase 6).
-- **Menu bar menu:** Settings, Pause capture (∞ / 15 min / 1 h), Ignore next copy, Clear history, Clear all, Quit. Launch at login via `SMAppService`.
+- **Menu bar menu:** at least Settings, Pause capture (∞ / 15 min / 1 h), Ignore next copy, Clear history, Clear all, Quit, in this order. Others stand between them: the Library, the Workspace tools, the queue, Open on Hover, Panel Background, Delete Last Hour and About. Launch at login via `SMAppService`.
 
 ### Settings (v1)
 Hotkey; open on hover (on for notch screens, off for screens without a notch); paste as plain text by default (off); history size (1,000; 100–100,000); disk budget (1 GB); age limit (off); app ignore list (pre-seeded; "all except listed" toggle); ignored types; regex rules (with "too slow" flag); clear on quit (off); Time Machine exclusion (on); launch at login; hover dwell time.
@@ -284,8 +284,8 @@ Hotkey; open on hover (on for notch screens, off for screens without a notch); p
 - **During a drag:** a global `leftMouseDragged` monitor, **active only during drags**, watches the drag pasteboard's `changeCount` to highlight the notch subtly. Fallback: highlight when the drag nears the notch.
 - **Privacy:** the drag pasteboard's contents are never read before the drop.
 - **Card:** ~280×180 pt under the notch.
-  - White outer rounded rectangle (~20 pt radius, soft shadow); off-white inner area with a dotted grid (drawn or tiled from a tiny texture) and a dashed rounded border.
-  - A white rounded-square upload button, a bold title and a muted subtitle. Text by kind:
+  - Black outer rounded rectangle (~20 pt radius, soft shadow); near-black inner area with a dotted grid (drawn or tiled from a tiny texture) and a dashed rounded border.
+  - A dark rounded-square icon badge, a bold title and a muted subtitle. Text by kind:
     - image: "Drop to save image" · "PNG, JPEG, HEIC, GIF up to 50 MB"
     - text: "Drop to save text"
     - files: "Drop to save file"
@@ -293,7 +293,7 @@ Hotkey; open on hover (on for notch screens, off for screens without a notch); p
 - **States:**
   1. nearing → notch highlight;
   2. reaching → card appears;
-  3. hovering the card → solid border (red for image, blue for text), icon scales up;
+  3. hovering the card → solid champagne border for every kind, icon scales up;
   4. dropped → checkmark ~0.6 s, then the card collapses and the item tops its panel;
   5. rejected → the reason in the border and subtitle; nothing saved.
 - **A drop never changes the clipboard.** It goes through the same capture pipeline (privacy, caps, dedup, blob store, serial thumbnailer) and never decodes on the main thread.

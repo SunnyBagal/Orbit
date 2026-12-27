@@ -506,7 +506,7 @@ struct Slice2Tests {
     #expect(try status("A017") { $0.arrowsIgnored = true } == .fail)
   }
 
-  @Test("A018: five menu entries on rows and tiles, menu actions work, the driver's pin is removed")
+  @Test("A018: seven menu entries on rows and tiles, menu actions work, the driver's pin is removed")
   func a018() throws {
     let sim = Sim()
     #expect(try run("A018", sim).status == .pass)
@@ -601,6 +601,6 @@ struct Slice2Tests {
     bad.targetDelta = nil
     bad.explanationShown = false
     #expect(bad.failures == ["target input size unavailable", "no explanation offering System Settings"])
-    #expect(MenuEntry.expected(pinned: true) == [.paste, .pastePlainText, .unpin, .preview, .delete])
+    #expect(MenuEntry.expected(pinned: true) == [.paste, .pastePlainText, .unpin, .preview, .delete, .addToShelf, .addToQueue])
   }
 }

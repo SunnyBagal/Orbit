@@ -23,7 +23,7 @@ Build products and evidence stay under `~/Projects/orbit-work/builds/<task>/`. T
 
 ## Guided One-Sitting Session (`scripts/owner-session.sh`)
 
-To run the remaining owner-only release-readiness checks in one guided sitting (signed Release build & install, preflight, `B04`–`B08` signposts, live paste trials, `B09` copy latency, pointer-moving `B11` CPU/wakeups, and Step 5 deletion/quit checks), use [`scripts/owner-session.sh`](../scripts/owner-session.sh):
+To run the remaining owner-only release-readiness checks in one guided sitting (signed Release build & install, preflight, `B04`–`B08` signposts, `B09` copy latency and pointer-moving `B11` CPU/wakeups), use [`scripts/owner-session.sh`](../scripts/owner-session.sh). Its `paste` and `delete-quit` steps refuse until they are moved to the test copy:
 
 ```sh
 # Preview every step, exact commands, output paths, and features.json IDs without running anything:
@@ -39,7 +39,7 @@ scripts/owner-session.sh --skip-build --build-sha SHA
 
 - **Live sessions** require an interactive terminal. The session asks before each step and passes `--owner-run` to the live tools for you. Use `scripts/owner-session.sh --skip-build` for an existing signed installation. The build step uses a clean archive of HEAD, so it excludes untracked signing settings. It requires Soltro to be closed and the install path to be vacant.
 - **Session files** live outside the checkout. The script prints the session root under `~/Projects/orbit-work/builds/owner-session-<unique>/`. Inside it, review summaries in `bench/results/owner-session-<sha>-<timestamp>/`. Keep traces, XML and build logs in `bench/results/raw/owner-session-<sha>-<timestamp>/` private.
-- **End-of-session summary:** prints pass/fail/skip status per step and lists which `features.json` IDs (`B04`–`B09`, `B11`) each passing result can flip. `B08` needs both the signposts and the paste step to pass on the same installed build. Full acceptance (`A001`–`A028`), `B01` (`scripts/mem-gate.sh --mode full`), `B02`/`B12`, `B03`, `B10`, `B13`, and `D001`–`D004` remain in Steps 1, 3B–3D, 3G–3H, and 4 below.
+- **End-of-session summary:** prints pass/fail/skip status per step and lists which `features.json` IDs (`B04`–`B09`, `B11`) each passing result can flip. `B08` can't be finished here while the paste step refuses: its correct pastes come from `A004` and `A005`, on a test copy of the same build. Full acceptance (`A001`–`A028`), `B01` (`scripts/test-day.sh step 1`), `B02`/`B12`, `B03`, `B10`, `B13`, and `D001`–`D004` remain in Steps 1, 3B–3D, 3G–3H, and 4 below.
 
 ---
 
@@ -59,9 +59,10 @@ scripts/test-day.sh table                 # the results so far against bench/bud
 - **The pointer.** Steps 4 to 7 move it and put it back where it was when they end, also after Control-C. A single script below, started by itself, doesn't put it back.
 - **Step 7:** hands off, the pointer moves by itself. Its table row says `can't judge` instead of `pass` if Soltro stored fewer than the 20 pictures.
 - **What spoils a round:** a screen locked meanwhile, a clipboard manager that came up, another Soltro in `/Applications`, or a Soltro that didn't have its made-up store open.
-- **Control-C** stops a step. It closes the Soltro it opened, also one that was still starting; if that fails, it says so. Finished rounds stay, and the same command goes on with the next one. Press it once and wait up to a minute: further presses are ignored until everything is closed and saved.
+- **Control-C** stops a step. It closes the Soltro it opened, also one that was still starting; if that fails, it says so. Finished rounds stay, and the same command goes on with the next one. Step 1 is the exception: it can't go on (Step 3B). Press it once and wait up to a minute: further presses are ignored until everything is closed and saved.
 - **It keeps numbers only**, in `~/Projects/orbit-work/builds/test-day-results/`. `--again` measures a finished step once more; the old rounds are set aside and the table says how many.
 - **Step 5** opens your own Soltro with your history five times, because this check measures it as you use it. An ordinary launch saves what is on the clipboard, so this step refuses while a test clip may be there. It also refuses while saving copies is paused. It ends Soltro without the ordinary quit, so "Clear all history when quitting" doesn't run.
+- **Two checks can't pass yet**, however good the numbers are. `B10`: nobody has said how many milliseconds "unchanged within noise" allows. `B11`: `top`'s `idlew` stays near zero whatever Soltro does, so within the limit it proves nothing. Their other numbers count.
 - `can't judge` in the table always comes with the reason. A pass there is not yet a tick in `features.json`.
 
 The eight checks by hand are in [`hand-checks.md`](hand-checks.md). The single scripts below still work on their own.
@@ -92,11 +93,11 @@ Sources: `CLAUDE.md`, `Config/Signing.local.xcconfig.example`, `scripts/mem-gate
    - **Accessibility:** granted to **Soltro** (`/Applications/Orbit.app`) and to the **terminal app** running the scripts.
    - **Input Monitoring:** granted to the **terminal app** running the scripts.
    - **Automation:** allow your terminal app to control **TextEdit**, **Safari**, and **Terminal** when macOS prompts on the first run.
-4. Run the read-only preflight check from the repository root to verify signed `/Applications/Orbit.app`, AC power, single running Soltro process, data folder permissions/Spotlight/Time Machine metadata, and `scripts/mem-gate.sh` status:
+4. Run the read-only preflight check from the repository root to verify signed `/Applications/Orbit.app`, AC power, single running Soltro process, data folder permissions/Spotlight/Time Machine metadata, and that `scripts/mem-gate.sh` seeds its store:
    ```sh
    scripts/preflight-check.sh
    ```
-   *(Pass `--json` for shape-only JSON. Exit `0` means no failing checks; warnings such as the issue 124 `mem-gate.sh` placeholder still exit `0`.)*
+   *(Pass `--json` for shape-only JSON. Exit `0` means no failing checks; warnings still exit `0`.)*
 
 ---
 
@@ -110,7 +111,6 @@ Sources: `tools/acceptance-driver/README.md`, `tools/acceptance-driver/run.sh`, 
 - **Slice 3 (on `main`, PR 159):** `A023`–`A028`. `A024` and `A025` quit Soltro through its own menu and launch it again; `A025` changes six harmless settings and puts them back (see below).
 - All three slices (`A001`–`A028`) are on `main`. The driver never edits `features.json`.
 - **Owner note (issue 228):** The panels were 720 pt high (PR 223), and the frozen `HoverPlan.away` landed inside them. Today they are at most 473 pt high, so by reading that point (760 pt under the menu bar) is outside them and `A011` needs no frozen change. Not tried on a real run.
-- **`A018` fails today by design:** its frozen check expects five entries in the right-click menu, and Soltro now also has Add to Shelf and Add to Queue.
 
 ### Prerequisites & hands-off rule
 - A **test copy** of Soltro running with Accessibility granted, and your own Soltro, Maccy and every other clipboard manager quit. Quitting them is required: a manager would record the test clips and could push your real ones out. The driver refuses to run on `/Applications/Orbit.app`, and while another Soltro, Maccy or another clipboard manager it knows by name (Raycast, Alfred, Paste and more) runs. macOS's own Universal Clipboard and Spotlight clipboard history can't be quit and may take the test clips too; turn them off for the run if you don't want that. Make the copy with `python3 -B scripts/prepare_test_copy.py --owner-run`; the first run, step by step, is in `tools/acceptance-driver/README.md` ("First run"). Below, "Soltro" means the test copy.
@@ -198,7 +198,7 @@ With Accessibility re-enabled after `A020`, quit Soltro and launch the signed Re
    ```
 2. Perform the workload against a scratch TextEdit document. Do a few more than 100 of each: an interval that never finishes counts as a slow one.
    - **100 hotkey opens** (B04, `HotkeyPanelsVisible`, p95 ≤ 50 ms): press Soltro's hotkey from a **closed** state, wait for both panels to appear, press `Esc` to close, repeat ×100. *(Repeat hotkey presses while already open do not emit `HotkeyPanelsVisible`.)*
-   - **100 pastes** (B08, `PastePosted`, `outcome=posted`, p95 ≤ 30 ms): open Soltro and commit a paste (Return, click, or context-menu Paste) into the scratch document, repeat ×100. The 50/50 correct pastes come from Step 3A.
+   - **100 pastes** (B08, `PastePosted`, `outcome=posted`, p95 ≤ 30 ms): open Soltro and commit a paste (Return, click, or context-menu Paste) into the scratch document, repeat ×100. The 50/50 correct pastes come from `A004` and `A005` (Step 1), because Step 3A is off.
    - **100 Clipboard hover opens** (B05, `HoverPanelsVisible`, `outcome=visible`, p95 ≤ 50 ms): open Clipboard with the hotkey once first, then rest on the notch, leave, repeat ×100. A hover that brings back another section, or a featured watch, isn't timed.
    - **100 opens with images in view** (B06, `VisibleThumbnails`, p95 ≤ 100 ms): the opens above count if you leave the panels up until the thumbnails fill.
    - **100 search keystrokes** (B07, `SearchResultsShown`, `outcome=shown`, p95 ≤ 50 ms): type in the search field and let each result show.
@@ -251,7 +251,8 @@ Sources: `scripts/paste-trials.sh`, issue 30.
 Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, `scripts/day_steps.py`.
 
 - **What it does:** builds Soltro, installs it, and five times seeds a fresh made-up store, opens Soltro on it, waits 120 s (`B01`), measures the processor for 10 minutes, opens and closes the panels 50 times, waits 90 s and measures again. About 75 minutes plus the build, hands off. PR 352 added the seeding.
-- **Don't start it by hand yet.** As it is on `main`, it quits a running Soltro and deletes the one in `/Applications` without asking. The owner has the change that makes it ask and refuse instead (decision 1). `scripts/test-day.sh step 1 --owner-run` refuses until that change is in the file.
+- **It asks first.** Without `--owner-run` it says what it would do and stops. It refuses while a Soltro runs or one is in `/Applications`, and it quits only the Soltro it opened. Quit yours and drag it out of `/Applications` first. Start it through `scripts/test-day.sh step 1 --owner-run`, which also records the build and the numbers.
+- **A stopped step 1 starts over.** `scripts/mem-gate.sh` can't measure a Soltro that is already installed, not even its own build. If fewer than five rounds are done, drag that Soltro out of `/Applications` and start step 1 again. It makes a new build, and every other step has to be repeated on that one. So start it only when the Mac can be left alone to the end.
 - **It never says "pass".** Full mode doesn't compare its numbers with `bench/budgets.json` and always exits `1`. `scripts/test-day.sh table` does the comparison: `B01` passes when the median of five launches is at most 28 MiB and none is over 30.8.
 - **It goes first.** It installs its own build. Step 1 checks by code hash that this very build is the installed one and records its commit; all other steps then measure that app and refuse any other. So there is one build, and your own Soltro is moved out of `/Applications` once.
 - Use a fresh checkout of the final commit, with `Config/Signing.local.xcconfig` in place. With other changes in the source folder the build can't be named, and step 1 refuses. The one exception is `Packages/ClipCore/Package.resolved`, which every build rewrites: it may differ as long as every package version in it stays.
@@ -302,7 +303,7 @@ Sources: `scripts/mem-gate.sh`, `scripts/bench-seed.sh`, `scripts/day_steps.py`.
    - Phase 1 moves the pointer smoothly well below the notch hover strip so panels stay closed while keeping `HIDIdleTime < 60 s`, measuring `pointer_moving` CPU% and `active` wakeups/s.
    - Phase 2 stops pointer motion, waits until `HIDIdleTime >= 62 s`, and measures undisturbed `pointer_still` CPU% and `idle` wakeups/s (failing closed as `invalid_hid` if any input resets `HIDIdleTime` mid-window).
    - Optional flags: `--phase both|moving|still`, `--seconds N` (default `600`; any shorter run reports `status: "incomplete"`), `--allow-battery` (recorded; never produces a passing gate verdict).
-3. **What to paste back:** the shape-only JSON in `$results/orbit-b11.json` and the installed build SHA. Exit status `0` means `B11.status == "within"`; `1` means over budget, invalid HID, or incomplete; `2` means the measurement could not complete.
+3. **What to paste back:** the shape-only JSON in `$results/orbit-b11.json` and the installed build SHA. Exit status `0` means `B11.status == "within"`, which proves the processor half only: the wake-up number stays near zero whatever Soltro does. `1` means over budget, invalid HID, or incomplete; `2` means the measurement could not complete.
 
 ### 3F. Copy-to-visible latency (`scripts/copy-latency.sh`, B09)
 
@@ -319,7 +320,7 @@ Measures B09 (`B9_copy_to_visible_s` ≤ 1.0 s while active, `HIDIdleTime < 60 s
 
 ### 3G. Scale footprint comparison (`scripts/scale-footprint.sh`, B10, issue 94)
 
-Compares Soltro's idle `phys_footprint` at 1,000 rows vs 100,000 rows against `B10_scale_footprint_delta_mb` (≤ 2.0 MiB delta, `bench/budgets.json`) using interleaved fresh launches (`1k, 100k` × 5) without waiting on issue 124's edit to frozen `scripts/mem-gate.sh`:
+Compares Soltro's idle `phys_footprint` at 1,000 rows vs 100,000 rows against `B10_scale_footprint_delta_mb` (≤ 2.0 MiB delta, `bench/budgets.json`) using interleaved fresh launches (`1k, 100k` × 5):
 
 1. Quit any running Soltro instance and confirm AC power (`pmset -g batt | head -1`).
 2. Run from the repository root (~22 min for 10 interleaved 120-second idle launches plus seeding):
@@ -364,7 +365,7 @@ Every item from open `ready-for-human` issues **134, 127, 116, 96, 94, 85, and 8
 | **96** | `A007` — `⌘1`–`⌘9` badges in recency order, no badge on pins, each chord pastes slot N | **covered by driver ID `A007`** (Slice 1). |
 | **96** | `A019` — `⌘P` pin/unpin, `⌥⌘↑`/`⌥⌘↓` pin reorder (without moving other panel's pins), `⌘⌫` delete | **covered by driver ID `A019`** (Slice 2). |
 | **96** | Pins appear in one section only; scrolling unpinned history works with pins present | **manual:** with pins present, scroll through unpinned history and verify pinned items do not duplicate in the history section. |
-| **96** | `A018` — Hover-mode context menu on row & tile (`Paste`, `Paste as Plain Text`, `Pin`/`Unpin`, `Preview`, `Delete`) | **covered by driver ID `A018`** (Slice 2). **manual:** visually confirm moving the pointer through the context menu in hover mode does not dismiss the panels early. |
+| **96** | `A018` — Hover-mode context menu on row & tile (`Paste`, `Paste as Plain Text`, `Pin`/`Unpin`, `Preview`, `Delete`, `Add to Shelf`, `Add to Queue`) | **covered by driver ID `A018`** (Slice 2). **manual:** visually confirm moving the pointer through the context menu in hover mode does not dismiss the panels early. |
 | **94** | `A013` — Search query + Return paste into TextEdit, Safari, Terminal keeping target frontmost | **covered by driver ID `A013`** (Slice 2). **manual:** also spot-check one inline editor (e.g. Safari address bar or Notes). |
 | **94** | `A014` — `Space` preview (empty query), typed space in query, `⌘Y` preview | **covered by driver ID `A014`** (Slice 2). |
 | **94** | `A015` — `Esc` clears query then closes; Return with no matches does nothing | **covered by driver ID `A015`** (Slice 2). |

@@ -493,7 +493,7 @@
       "id": "A018",
       "milestone": "v1",
       "seam": "acceptance: installed Release app, driven from outside",
-      "description": "Right-click menu on tiles and rows: Paste, Paste as plain text, Pin/Unpin, Preview, Delete.",
+      "description": "Right-click menu on tiles and rows: Paste, Paste as plain text, Pin/Unpin, Preview, Delete, Add to Shelf, Add to Queue.",
       "spec": "Q11 addition 2",
       "passes": false
     },
@@ -557,7 +557,7 @@
       "id": "A026",
       "milestone": "v1",
       "seam": "acceptance: installed Release app, driven from outside",
-      "description": "Black text reaches ≥ 4.5:1 contrast on both panel colours (measured from rendered pixels).",
+      "description": "Panel text reaches ≥ 4.5:1 contrast on both panels in the default design (measured from rendered pixels).",
       "spec": "Look",
       "passes": false
     },
@@ -693,7 +693,7 @@
       "id": "D002",
       "milestone": "v1.1",
       "seam": "acceptance: installed Release app, driven from outside",
-      "description": "Dragging onto the notch shows the drop card with kind-specific text; hovering it turns the border solid (red image / blue text) and scales the icon.",
+      "description": "Dragging onto the notch shows the drop card with kind-specific text; hovering it turns the border solid champagne and scales the icon.",
       "spec": "Drop-to-notch",
       "passes": false
     },

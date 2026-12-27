@@ -33,8 +33,9 @@ final class WorkspaceNotch {
   var railFrame: NSRect? { railTarget }
 
   enum Destination: Equatable {
-    case home, clipboard, tool(WorkspaceTool)
+    case home, clipboard, tool(WorkspaceTool), system
 
+    /// The pages that are always in the notch. Optional pages (like `.system`) are decoded by name too.
     static let all: [Destination] = [.home, .clipboard] + WorkspaceTool.allCases.map(Destination.tool)
 
     /// The name kept between launches. Never rename or reuse one.
@@ -47,10 +48,12 @@ final class WorkspaceNotch {
       case .tool(.activity): "watch"
       case .tool(.agents): "agents"
       case .tool(.calendar): "calendar"
+      case .system: "system"
       }
     }
 
     init?(saved: String?) {
+      if saved == Destination.system.saved { self = .system; return }
       guard let section = Self.all.first(where: { $0.saved == saved }) else { return nil }
       self = section
     }
@@ -63,6 +66,7 @@ final class WorkspaceNotch {
       case .tool(.activity): "Watch"
       case .tool(.queue): "Queue"
       case .tool(let tool): tool.title
+      case .system: "System"
       }
     }
     var glyph: StudyIcon {
@@ -73,6 +77,7 @@ final class WorkspaceNotch {
       case .tool(.activity): .watch
       case .tool(.queue): .stack
       case .tool(let tool): tool.glyph
+      case .system: .chip
       }
     }
     var width: CGFloat {
@@ -83,6 +88,7 @@ final class WorkspaceNotch {
       case .tool(.shelves), .tool(.queue): 696
       case .tool(.agents): 760
       case .tool(.activity): 450
+      case .system: 460
       }
     }
   }
@@ -143,16 +149,37 @@ final class WorkspaceNotch {
     button.setAccessibilityValue(value)
   }
 
-  private static let pages: [Destination] = [.home, .clipboard, .tool(.calendar), .tool(.shelves), .tool(.queue), .tool(.agents), .tool(.activity)]
+  private static let basePages: [Destination] = [.home, .clipboard, .tool(.calendar), .tool(.shelves), .tool(.queue), .tool(.agents), .tool(.activity)]
+  private var railGeometry: NotchGeometry?
+  private var railHadSystem = false
 
   func showRail(_ geometry: NotchGeometry) {
     rest.configure([])
     if surface == nil { clock.stop() }
+    let showsSystem = OrbitWorkspace.shared.showsSystemPage
+    let pages = showsSystem ? Self.basePages + [.system] : Self.basePages
+    railGeometry = geometry
+    railHadSystem = showsSystem
     var controls: [StudyButton] = []
     var x: CGFloat = 5
     // The queue's button shares the width the others had without it.
-    let icons = CGFloat(Self.pages.count { $0 != destination } + (destination == .home ? 2 : 1))
-    let iconStep = 42 * (icons - 1) / icons
+    let icons = CGFloat(pages.count { $0 != destination } + (destination == .home ? 2 : 1))
+    var iconStep = 42 * (icons - 1) / icons
+    if showsSystem, !editing {
+      // On narrow screens keep the bar inside the display with every page switched on.
+      let probe = StudyButton(destination.name, glyph: destination.glyph, look: .rail, palette: .night) {}
+      probe.glyphSide = 17
+      probe.gap = 7
+      probe.padding = 11
+      probe.fontSize = 13
+      probe.fontWeight = 550
+      let selectedStep = max(41, probe.naturalWidth) + 1
+      let maxWidth = max(240, geometry.screenFrame.width - 24)
+      let availableForIcons = maxWidth - 9 - selectedStep
+      if icons > 0, icons * iconStep > availableForIcons {
+        iconStep = max(28, floor(availableForIcons / icons))
+      }
+    }
     func add(_ name: String, _ glyph: StudyIcon, side: CGFloat = 17, on: Bool = false, look: StudyButton.Look = .rail, _ run: @escaping () -> Void) -> StudyButton {
       let b = StudyButton(on || look == .notchHot ? name : "", glyph: glyph, look: look, palette: .night, run: run)
       b.identifier = NSUserInterfaceItemIdentifier(name)
@@ -174,7 +201,7 @@ final class WorkspaceNotch {
     if editing {
       _ = add("Done", .check, side: 16, look: .notchHot) { [weak self] in self?.setEditing(false) }
     } else {
-      for page in Self.pages {
+      for page in pages {
         let b = add(page.name, page.glyph, on: destination == page) { [weak self] in
           guard let self, page != self.destination, let geometry = self.geometry ?? Optional(geometry) else { return }
           self.navigate?(page, geometry)
@@ -187,7 +214,7 @@ final class WorkspaceNotch {
           attentionDot = dot
           refreshAttention()
         }
-        b.menu = libraryMenu(page)
+        if page != .system { b.menu = libraryMenu(page) }
       }
       if destination == .home { _ = add("Edit workspace", .edit, side: 16) { [weak self] in self?.setEditing(true) } }
       _ = add("Collapse", .down, side: 16) { [weak self] in self?.close?() }
@@ -297,6 +324,15 @@ final class WorkspaceNotch {
       page.settings = { [weak self] in self?.settings?() }
       page.review = { [weak self] id in self?.close?(); hub.returnToSource(id) }
       return page
+    case .system:
+      let page = NotchSystemPage()
+      page.onResize = { [weak self] in
+        guard let self, let geometry else { return }
+        fit(geometry, animated: !OrbitMotion.reduceMotion)
+        railChanged?(railTarget)
+      }
+      page.onDisabled = { [weak self] in self?.systemSettingChanged() }
+      return page
     case .tool(let tool):
       let page = NotchSessionsPage()
       page.onDashboard = { [weak self] in
@@ -325,6 +361,7 @@ final class WorkspaceNotch {
   }
 
   func showDestination(_ page: Destination, in source: NotchGeometry, store: ClipStore) -> NotchGeometry {
+    let page: Destination = (page == .system && !OrbitWorkspace.shared.showsSystemPage) ? .home : page
     editing = false
     // A click on a shelf or clip took the keyboard for that page only.
     let shelf = Destination.tool(.shelves)
@@ -434,6 +471,24 @@ final class WorkspaceNotch {
     fit(geometry, animated: true)
   }
 
+  /// Updates an open notch when "System page in the notch" changes. No-op while closed.
+  func systemSettingChanged() {
+    let on = OrbitWorkspace.shared.showsSystemPage
+    if !on, destination == .system {
+      if let geometry, let store {
+        let next = showDestination(.home, in: geometry, store: store)
+        resized?(next)
+      } else {
+        hide()
+      }
+      return
+    }
+    if rail != nil, railHadSystem != on, let g = geometry ?? railGeometry {
+      showRail(g)
+      railChanged?(railTarget)
+    }
+  }
+
   /// `keepingRail`: another destination is about to take over, so the shape stays up to become it.
   func hide(keepingRail: Bool = false) {
     editing = false
@@ -448,6 +503,6 @@ final class WorkspaceNotch {
     geometry = nil
     store = nil
     active = nil
-    if !keepingRail { rail?.orderOut(nil); rail = nil; railTarget = nil }
+    if !keepingRail { rail?.orderOut(nil); rail = nil; railTarget = nil; railGeometry = nil; railHadSystem = false }
   }
 }

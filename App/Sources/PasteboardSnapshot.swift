@@ -164,6 +164,8 @@ final class SealedPasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapsho
     budget: SealedSnapshotBudget, onSkip: () -> Void = {}
   ) -> any PasteboardSnapshot {
     let live = LivePasteboardSnapshot(pasteboard)
+    // A newer copy: this poll's app says nothing about it, so its own poll reads it.
+    guard live.changeCount == polledChangeCount else { return live }
     let types = live.allTypes
     guard SealedCapture.mayRead(types: types, settings: settings) else { onSkip(); return live }
     guard budget.reserve() else { return live }

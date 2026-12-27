@@ -33,7 +33,7 @@ def missing(cases, app=APP):
 class DriverFitsAppTests(unittest.TestCase):
     def test_every_menu_entry_and_settings_name_is_in_the_app(self):
         for file, start, count in (("Slice3Core.swift", "public enum StatusMenuTitles", 11), ("Slice3Core.swift", "public static func tab(_", 3),
-                                   ("Slice3Core.swift", "public static func control(_", 6), ("Slice2Core.swift", "public enum MenuTitles", 6)):
+                                   ("Slice3Core.swift", "public static func control(_", 6), ("Slice2Core.swift", "public enum MenuTitles", 8)):
             with self.subTest(start):
                 cases = names(body(file, start))
                 self.assertEqual(len(cases), count, "the driver's list was not read whole")

@@ -76,7 +76,6 @@ You can't see that Soltro doesn't look inside before the drop. An automatic test
 4. The same with the picture (**Drop to save image**) and with a file from Finder (**Drop to save file**).
 
 **Passed:** the right words for all three, and the solid line and the bigger picture each time. If the picture gives "link" or "file", Safari handed it over that way: take one from another app. If none gives "image", write "not checked" for it.
-The written rule still says red and blue borders. Until its wording is decided, write what you saw next to your result.
 
 ### D003: a drop is saved, and your clipboard stays as it was
 1. Copy the word `before` in TextEdit.

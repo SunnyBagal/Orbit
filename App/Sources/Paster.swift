@@ -151,8 +151,9 @@ enum Paster {
       let links = FileLinkFilter.links(in: plan)
       guard !links.isEmpty else { return then(.ready(plan, pass, nil)) }
       files.check(links) { statuses in
-        // A newer paste, or something copied meanwhile, wins over this one.
-        guard request == latestRequest, pasteboard.changeCount == pass.changeCount else {
+        // A newer paste, or something copied meanwhile, wins over this one. So does a delete.
+        guard request == latestRequest, pasteboard.changeCount == pass.changeCount,
+              (try? store.summary(store.current(plan.itemID))) != nil else {
           return then(.refused(Outcome(result: .failed)))
         }
         let filtered = FileLinkFilter(plan, statuses: statuses, mode: mode, pastes: pastes)

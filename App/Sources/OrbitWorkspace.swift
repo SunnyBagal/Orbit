@@ -138,16 +138,38 @@ final class OrbitWorkspace {
   func connect(defaults: UserDefaults) {
     self.defaults = defaults
     lastSection = WorkspaceNotch.Destination(saved: defaults.string(forKey: sectionKey)) ?? .home
-    if let bytes = defaults.data(forKey: key),
-       let saved = try? JSONDecoder().decode(WorkspaceRecord.self, from: bytes) {
-      data = saved
-      let now = Date(), last = min(now, defaults.object(forKey: seenKey) as? Date ?? now)
-      for session in saved.sessions where session.finished == nil {
-        change(session.id, to: .stopped, at: max(last, session.resumed ?? session.started))
+    if let bytes = defaults.data(forKey: key) {
+      let unread = UnreadParts(), decoder = JSONDecoder()
+      decoder.userInfo[UnreadParts.key] = unread
+      let saved = try? decoder.decode(WorkspaceRecord.self, from: bytes)
+      if saved == nil { unread.add("record") }
+      // Before anything is saved over it.
+      if !unread.kinds.isEmpty { keep(bytes, unread, in: defaults) }
+      if let saved {
+        data = saved
+        let now = Date(), last = min(now, defaults.object(forKey: seenKey) as? Date ?? now)
+        for session in saved.sessions where session.finished == nil {
+          change(session.id, to: .stopped, at: max(last, session.resumed ?? session.started))
+        }
       }
     }
     NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(terminated(_:)),
       name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+  }
+
+  /// Keeps a record that can't be read whole under a key of its own, once, and never over an earlier one.
+  /// Nothing reads it back yet. The log says kinds and sizes only.
+  private func keep(_ bytes: Data, _ unread: UnreadParts, in defaults: UserDefaults) {
+    var place = key + ".unread", number = 1
+    while let earlier = defaults.object(forKey: place) {
+      if earlier as? Data == bytes { break }
+      number += 1
+      place = "\(key).unread.\(number)"
+    }
+    defaults.set(bytes, forKey: place)
+    let kinds = unread.kinds.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", ")
+    Logger(subsystem: "com.sunnybagal.orbit", category: "workspace")
+      .error("saved record not read whole, kept: \(bytes.count, privacy: .public) bytes, unread: \(kinds, privacy: .public)")
   }
 
   /// Call when the person opens a notch section, never for a hover or anything automatic.

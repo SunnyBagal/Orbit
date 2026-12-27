@@ -4,16 +4,18 @@
 #
 # Memory/CPU gate, following the honest-memory-benchmarking protocol (SPEC.md,
 # "Budgets and measurement method"):
-#   build Release -> install to /Applications -> n fresh launches -> per run:
+#   build Release -> install to a vacant /Applications path -> n fresh launches -> per run:
 #   120 s idle (B1) -> CPU% + idle wakeups over CPU_SECONDS (B11, pointer still)
 #   -> 50 open/close cycles (B2 workload) -> 90 s settle (B2) -> footprint peak
 #   -> quit. Writes raw per-run JSON (git-ignored) and a committed summary
 #   (median, min, max, n), then checks budgets.
 #
 # Usage:
-#   scripts/mem-gate.sh --mode shell [--runs 5] [--cpu-seconds 600]
+#   scripts/mem-gate.sh --owner-run --mode shell [--runs 5] [--cpu-seconds 600]
 #       Empty-shell baseline. Records results; no budget check.
-#   scripts/mem-gate.sh --mode full  [--runs 5] [--cpu-seconds 600]
+#   scripts/mem-gate.sh --owner-run --mode full  [--runs 5] [--cpu-seconds 600]
+#   Without --owner-run it says what it would do and stops. It never quits an Orbit it
+#   didn't start and never replaces an installed one: it refuses instead.
 #   Add --allow-battery to run on battery (recorded; results not comparable to AC runs).
 #   Runs on AC power by default for comparability (SPEC.md; budgets.json "_power").
 #       Fixture-loaded build vs bench/budgets.json. Exit 1 on any failure,
@@ -21,7 +23,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-MODE="" RUNS=5 CPU_SECONDS=600 CYCLES=50 ALLOW_BATTERY=0
+MODE="" RUNS=5 CPU_SECONDS=600 CYCLES=50 ALLOW_BATTERY=0 OWNER_RUN=0
 IDLE_SECONDS="${ORBIT_GATE_IDLE_SECONDS:-120}"   # override only for smoke tests
 SETTLE_SECONDS="${ORBIT_GATE_SETTLE_SECONDS:-90}"
 while [ $# -gt 0 ]; do
@@ -30,13 +32,37 @@ while [ $# -gt 0 ]; do
     --runs) RUNS="$2"; shift 2 ;;
     --cpu-seconds) CPU_SECONDS="$2"; shift 2 ;;
     --allow-battery) ALLOW_BATTERY=1; shift ;;
+    --owner-run) OWNER_RUN=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-[ "$MODE" = shell ] || [ "$MODE" = full ] || { echo "usage: $0 --mode shell|full [--runs N] [--cpu-seconds S]" >&2; exit 2; }
+[ "$MODE" = shell ] || [ "$MODE" = full ] || { echo "usage: $0 --owner-run --mode shell|full [--runs N] [--cpu-seconds S]" >&2; exit 2; }
 
-BUNDLE_ID="com.sunnybagal.orbit"
 INSTALLED="/Applications/Orbit.app"
+
+# --- the owner's Orbit is never stopped or replaced ---
+if [ "$OWNER_RUN" != 1 ]; then
+  cat >&2 <<TXT
+mem-gate: nothing was started. With --owner-run it will:
+  - build Orbit and install it to $INSTALLED (this path must be empty; the build stays there afterwards)
+  - open and quit that build $RUNS times, and open and close its panels $CYCLES times in each run
+  - quit nothing it didn't start: quit your own Orbit and move it out of /Applications first
+TXT
+  exit 2
+fi
+require_vacant() {  # no Orbit of any kind runs; an uncertain answer counts as running
+  local code=0
+  pgrep -x Orbit >/dev/null || code=$?
+  [ "$code" = 1 ] || { echo "mem-gate: an Orbit is running, or that can't be checked. Quit it yourself first." >&2; exit 2; }
+}
+require_free_path() {
+  if [ -e "$INSTALLED" ] || [ -L "$INSTALLED" ]; then
+    echo "mem-gate: $INSTALLED exists. Move it away yourself first; nothing was replaced." >&2; exit 2
+  fi
+}
+require_vacant
+require_free_path
+
 SHA="$(git -C "$ROOT" rev-parse --short HEAD)"
 DIRTY="$(git -C "$ROOT" status --porcelain | grep -qv '^??' && echo "-dirty" || true)"
 RAW="$ROOT/bench/results/raw"
@@ -68,22 +94,29 @@ PY
 )
 
 # --- build and install ---
+mkdir -p "$HOME/Projects/orbit-work/builds"
+BUILD_ROOT="$(mktemp -d "$HOME/Projects/orbit-work/builds/mem-gate-build.XXXXXX")"
 log "building Release ($SHA$DIRTY)"
 ( cd "$ROOT" && xcodegen generate >/dev/null && \
   xcodebuild -project Orbit.xcodeproj -scheme Orbit -configuration Release \
-    -derivedDataPath build/DerivedData build >/dev/null )
-BUILT="$ROOT/build/DerivedData/Build/Products/Release/Orbit.app"
+    -derivedDataPath "$BUILD_ROOT/DerivedData" build >/dev/null )
+BUILT="$BUILD_ROOT/DerivedData/Build/Products/Release/Orbit.app"
 codesign --verify --strict "$BUILT"
 
-if [ -e "$INSTALLED" ]; then
-  existing="$(defaults read "$INSTALLED/Contents/Info" CFBundleIdentifier 2>/dev/null || true)"
-  [ "$existing" = "$BUNDLE_ID" ] || { echo "refusing to replace $INSTALLED (bundle id '$existing')" >&2; exit 2; }
-fi
 orbit_pids() { pgrep -f "^$INSTALLED/Contents/MacOS/Orbit" || true; }
-for pid in $(orbit_pids); do kill "$pid"; done
-sleep 1
+pid=""
+stop_ours() {  # only the process this script started, and only while it is still that process
+  if [ -n "$pid" ] && orbit_pids | grep -Fxq "$pid"; then
+    kill "$pid"
+    for _ in $(seq 1 50); do orbit_pids | grep -Fxq "$pid" || break; sleep 0.2; done
+  fi
+  pid=""
+}
+trap stop_ours EXIT
+require_vacant
+require_free_path
 log "installing to $INSTALLED"
-rm -rf "$INSTALLED"
+mkdir "$INSTALLED"
 ditto "$BUILT" "$INSTALLED"
 
 # --- helpers ---
@@ -118,10 +151,12 @@ toggle() {
 # --- runs ---
 for run in $(seq 1 "$RUNS"); do
   log "run $run/$RUNS: launch"
+  require_vacant
   if [ "$MODE" = full ]; then
     fixture_root="$(mktemp -d "$HOME/Projects/orbit-work/builds/mem-gate.XXXXXX")"
     fixture_store="$fixture_root/store"
     "$ROOT/scripts/bench-seed.sh" --db "$fixture_store"
+    require_vacant  # the seeding takes a while: an Orbit opened meanwhile isn't ours
     open -n -g "$INSTALLED" --args -OrbitBenchHooks YES -OrbitStoreDirectory "$fixture_store"
   else
     open -n -g "$INSTALLED" --args -OrbitBenchHooks YES
@@ -146,7 +181,7 @@ for run in $(seq 1 "$RUNS"); do
   log "run $run: settle ${SETTLE_SECONDS}s"
   sleep "$SETTLE_SECONDS"
   read -r after_mb peak_mb <<<"$(footprint_mb "$pid")"
-  kill "$pid"; sleep 1
+  stop_ours; sleep 1
   if [ "$MODE" = full ]; then rm -rf -- "$fixture_root"; fi
 
   python3 -I - "$RAW/$SHA$DIRTY-$MODE-run$run.json" <<PY
