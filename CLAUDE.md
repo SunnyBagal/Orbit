@@ -33,7 +33,7 @@ Swift 6, macOS 15+, XcodeGen `project.yml` (never hand-edit `.xcodeproj`). AppKi
 - Inner loop: `cd Packages/ClipCore && swift test` (harness self-tests must stay green; feature tests are red until built). Fixture CLI: `swift run clipcore-ingest <fixture.json> --db <dir> --json`.
 - `features.json`: agents may change only `passes`, only after that entry's end-to-end check ran. Any other change: open a `ready-for-human` issue.
 - App: `xcodegen generate`, then build Release. Signing comes from the git-ignored `Config/Signing.local.xcconfig` (see the `.example`).
-- Memory/CPU gate: `scripts/mem-gate.sh --mode shell|full` (frozen, as are `bench/workload/` and `bench/budgets.json`).
+- Memory/CPU gate: `scripts/mem-gate.sh --owner-run --mode shell|full` (only the owner starts it; frozen, as are `bench/workload/` and `bench/budgets.json`).
 - Fresh clone: run `./init.sh` (installs the pre-commit guard hook).
 - **Roles and approval.** Approval = Artu's review, submitted as SunnyBagal (this satisfies CODEOWNERS and branch protection), **plus** a verifier comment `VERIFIER: PASS` that names the **current** head SHA. A new push voids both. There are no approval markers: nothing in a commit message or PR title approves anything.
   - Builder PR bodies start "Built by Bunny", "Built by Codex" or "Built by Gemini". Builders never post `VERIFIER:` lines. The bot account is shared, so every verifier comment says who wrote it, and Artu checks it against the verifier's own session before merging.
