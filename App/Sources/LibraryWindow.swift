@@ -1211,9 +1211,10 @@ final class LibraryViewModel {
     }
   }
 
+  /// Also after Undo, Pin and a delete that has become final, which can be far down the list: it stays there.
   func reloadAll(joining prefetch: InitialPagePrefetch? = nil) {
     // Load the first visible page before stats so open-to-first-rows never queues behind a cold stats scan.
-    loadFirstPage(reloadStatsAfter: true, joining: prefetch)
+    loadFirstPage(keepingLoadedCount: true, reloadStatsAfter: true, joining: prefetch)
   }
 
   /// Synchronously adopts an already-completed initial page before `loadView()` -> `syncAll()`.
