@@ -610,6 +610,9 @@ public final class ClipStore: @unchecked Sendable {
     return isClip && isPendingDelete(clip) ? own : clip
   }
 
+  /// The copy whose half joined `clip` is taken back from it, so the half's ID means itself again.
+  func forgetHalf(of clip: ItemID) { lock.withLock { if lastJoin?.clip == clip { lastJoin = nil } } }
+
   /// The clip that `id` joined when that one came back. Call with `lock` held.
   private func joinedLocked(_ id: ItemID) -> ItemID {
     var id = id
