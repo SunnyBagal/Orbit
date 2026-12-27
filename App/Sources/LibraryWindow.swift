@@ -985,8 +985,9 @@ final class LibraryViewModel {
   var keepsPlace = false
   /// The clip that took the row of the chosen one when that was deleted. The next refresh chooses it: the
   /// newest clip may be far out of sight, and ⌘⌫ or Return would act on it.
-  private var nextInPlace: ItemID?
-  /// Rows that deletes took out since the list was read. A refresh reads as many more, so that Undo finds its clip.
+  private(set) var nextInPlace: ItemID?
+  /// Rows that deletes took out and no refresh has made up for since: the history may have had too few left.
+  /// The next refresh asks for as many more, so that Undo finds its clip.
   private var rowsTakenOut = 0
   /// Rows the last `loadMore` added; the feed staggers them in once, then clears this.
   var appendedByLoadMore: Set<ItemID> = []
@@ -1637,7 +1638,7 @@ final class LibraryViewModel {
       } else if let loaded {
         if refreshes { noteNextInPlace(in: loaded.items) }
         items = loaded.items
-        rowsTakenOut = 0
+        rowsTakenOut = max(0, limit - items.count)
         loadedKey = key
         keepsPlace = refreshes
         nextCursor = loaded.next
@@ -1672,13 +1673,16 @@ final class LibraryViewModel {
   /// The first `limit` rows, in store pages. Reads no more of the history than that and the slack.
   private nonisolated static func firstRows(_ filter: LibraryFilter, in store: ClipStore, limit: Int, keeping id: ItemID?) throws -> LibraryPage {
     var page = try store.libraryPage(filter: filter, after: nil, limit: limit)
-    var rows = page.items
-    while let next = page.next,
-          rows.count < limit || (rows.count < limit + refreshSlack && id.map { id in !rows.contains { $0.id == id } } == true) {
+    var rows = page.items, enough: LibraryPage?
+    func missing() -> Bool { id.map { id in !rows.contains { $0.id == id } } == true }
+    while let next = page.next, rows.count < limit || (rows.count < limit + refreshSlack && missing()) {
       try Task.checkCancellation()
+      if rows.count >= limit, enough == nil { enough = LibraryPage(items: rows, next: next) }
       page = try store.libraryPage(filter: filter, after: next, limit: max(50, limit - rows.count))
       rows += page.items
     }
+    // Looked for in vain: the rows of the search would make every later refresh longer.
+    if let enough, missing() { return enough }
     return LibraryPage(items: rows, next: page.next)
   }
 
@@ -1701,14 +1705,16 @@ final class LibraryViewModel {
     let queued = tool == .queue
     let fetch = Task.detached(priority: .userInitiated) {
       var page: [ItemSummary] = []
-      var index = offset, missing = keep != nil
+      var index = offset, missing = keep != nil, enough: Int?
       while index < ids.count && page.count < limit + (missing ? Self.refreshSlack : 0) && !Task.isCancelled {
+        if page.count == limit, enough == nil { enough = index }
         defer { index += 1 }
         guard let item = try? store.summary(ItemID(ids[index])) else { continue }
         if item.id == keep { missing = false }
         guard form == nil || ClipForm(item) == form else { continue }
         if search.isEmpty || item.title.localizedCaseInsensitiveContains(search) { page.append(item) }
       }
+      if missing, let enough { page.removeSubrange(limit...); index = enough } // as in `firstRows`
       let head = queued && offset == 0 ? ids.first.flatMap { try? store.summary(ItemID($0)) } : nil
       return (page, index, head)
     }
@@ -1722,7 +1728,7 @@ final class LibraryViewModel {
       workspaceOffset = index < ids.count ? index : nil
       if let key { loadedKey = key; keepsPlace = refreshes }
       if refreshes { noteNextInPlace(in: page) }
-      if offset == 0 { items = page; rowsTakenOut = 0 } else { items.append(contentsOf: page) }
+      if offset == 0 { items = page; rowsTakenOut = max(0, limit - page.count) } else { items.append(contentsOf: page) }
       resolveApps(for: page.compactMap(\.sourceApp))
       onChange?(.feed)
       if refreshes, returning == nil { chooseNextInPlace() }
@@ -7418,6 +7424,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let nextPos: Int
     if let currentPos {
       nextPos = max(0, min(itemIndices.count - 1, currentPos + delta))
+    } else if let next = model.nextInPlace, let gap = itemIndices.firstIndex(where: {
+      if case .item(let item) = feedRows[$0] { return item.id == next }
+      return false
+    }) {
+      // Right after a delete nothing is chosen: Down takes the clip that is in its place now, Up the one above.
+      nextPos = delta > 0 ? gap : max(0, gap - 1)
     } else {
       nextPos = delta > 0 ? 0 : itemIndices.count - 1
     }

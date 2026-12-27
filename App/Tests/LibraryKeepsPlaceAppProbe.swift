@@ -71,6 +71,14 @@ enum LibraryKeepsPlaceAppProbe {
       try await settle()
     }
 
+    /// Down is 125, Up is 126.
+    func press(_ code: UInt16) throws {
+      guard let table = library.probeController?.probeFeedTable,
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                         characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) else { throw Failure(what: "no key") }
+      table.keyDown(with: event)
+    }
+
     /// Where a clip's row is in the visible part of the list. Nil: it isn't listed.
     func place(_ id: ItemID) -> CGFloat? {
       guard let table = library.probeController?.probeFeedTable, let row = library.probeRow(of: id) else { return nil }
@@ -109,6 +117,15 @@ enum LibraryKeepsPlaceAppProbe {
         rig.expect("a final delete, \(name)", chosen: 251, still: anchor, at: before)
       }
     }
+    for (key, code, wanted) in [("Down", UInt16(125), 251), ("Up", UInt16(126), 249)] {
+      let rig = try await Rig(defaults, chosen: 250), anchor = rig.ids[248], before = rig.place(anchor)
+      defer { rig.library.close() }
+      rig.model.delete(try rig.item(250))
+      check(rig.model.selectedID == nil, "control, \(key): nothing is chosen right after the delete", rig.chosen)
+      try rig.press(code)
+      try await rig.settle()
+      rig.expect("\(key) right after a delete", chosen: wanted, still: anchor, at: before)
+    }
     do {
       // More clips than a refresh looks for past the rows it has.
       let rig = try await Rig(defaults, chosen: 285)
@@ -118,6 +135,27 @@ enum LibraryKeepsPlaceAppProbe {
       _ = rig.model.undoPendingDelete()
       try await rig.settle()
       check(rig.model.selectedID == rig.ids[285], "Undo of many: clip 285 is chosen", rig.chosen)
+    }
+    for order in [ClipOrder.recent, .app] {
+      // Nearly the whole history, and a refresh while Undo is on offer finds few rows.
+      let name = order == .recent ? "newest first" : "by app"
+      let rig = try await Rig(defaults, order: order, chosen: 250)
+      defer { rig.library.close() }
+      while rig.model.items.count < 400 {
+        let before = rig.model.items.count
+        rig.model.loadMore()
+        try await rig.wait("the next page") { rig.model.items.count > before && !rig.model.isLoadingMore }
+      }
+      rig.model.selectItem(try rig.item(390))
+      rig.model.delete(try (40..<395).map(rig.item))
+      try rig.copy()
+      rig.library.refreshIfOpen()
+      try await rig.wait("the new clip") { rig.model.containsItem(rig.ids[0]) }
+      try await rig.settle()
+      check(rig.model.items.count == 46 && rig.model.canUndoDelete, "control, \(name): 46 clips are left, with Undo", "\(rig.model.items.count) rows")
+      _ = rig.model.undoPendingDelete()
+      try await rig.settle()
+      check(rig.model.selectedID == rig.ids[391], "Undo of many after a refresh, \(name): clip 391 is chosen", rig.chosen)
     }
     do {
       let rig = try await Rig(defaults, chosen: 250), anchor = rig.ids[249], before = rig.place(anchor)
@@ -162,6 +200,24 @@ enum LibraryKeepsPlaceAppProbe {
       try await rig.wait("the refresh") { !rig.model.containsItem(rig.ids[250]) }
       try await rig.settle()
       rig.expect("the chosen clip goes from outside", chosen: 251, still: anchor, at: before)
+    }
+    for order in [ClipOrder.recent, .app] {
+      let name = order == .recent ? "newest first" : "by app"
+      let rig = try await Rig(defaults, order: order, chosen: 0)
+      defer { rig.library.close() }
+      for id in rig.ids { try rig.store.pin(id) }
+      rig.model.selectScope(.pinned)
+      try await rig.wait("the pinned clips") { rig.model.showsCurrentView && rig.model.items.count == 50 }
+      var counts: [Int] = []
+      for _ in 0..<3 {
+        let unpinned = rig.model.items[30]
+        rig.model.selectItem(unpinned)
+        rig.model.togglePin(unpinned)
+        try await rig.wait("the unpinned clip to go") { !rig.model.containsItem(unpinned.id) }
+        try await rig.settle()
+        counts.append(rig.model.items.count)
+      }
+      check(counts == [50, 50, 50], "Unpin three times, \(name): the list stays 50 rows long", "\(counts)")
     }
     do {
       let rig = try await Rig(defaults, chosen: 0)
