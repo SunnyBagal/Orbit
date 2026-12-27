@@ -29,7 +29,7 @@ struct LibraryHeaderTotalsTests {
 
   /// Against plain SQL over every clip, and the full count against a tally that never counted before.
   private func expectExact(_ store: ClipStore, _ now: Date, _ step: String) throws {
-    let totals = try store.libraryTotals(now: now), stats = try store.libraryStats(now: now)
+    let totals = try store.libraryTotals(now: now), stats = try store.libraryStats(now: now, withStorage: false)
     let pending = Set(store.pendingDeleteSnapshot().ids)
     let today = Calendar.current.startOfDay(for: now).timeIntervalSince1970
     let rows = try store.db.read { try Row.fetchAll($0, sql: "SELECT id, panel, lastCopiedAt, pinOrder FROM item") }
@@ -91,5 +91,21 @@ struct LibraryHeaderTotalsTests {
     try expectExact(store, clock.now, "limit")
     #expect(try store.libraryTotals(now: clock.now).totalItems == 3, "two and the pinned picture")
     try expectExact(store, clock.now.addingTimeInterval(2 * 86_400), "two days later")
+  }
+
+  @Test("The Library's count leaves the stored files alone, and the size is still right when asked for")
+  func sizeOnlyWhenAsked() throws {
+    let store = try freshStore()
+    defer { try? FileManager.default.removeItem(at: store.directory) }
+    let clock = Clock()
+    _ = try store.copyText("synthetic size clip", clock: clock)
+    store.blobs.forgetTotalBytes()
+    _ = try store.libraryStats(now: clock.now, withStorage: false)
+    // A file that came past the store is counted only by a look at the folder after this.
+    let stray = store.directory.appendingPathComponent("blobs").appendingPathComponent(String(repeating: "a", count: 64))
+    try Data(count: 5_000).write(to: stray)
+    let whole = try store.libraryStats(now: clock.now)
+    #expect(whole.storageBytes == (try store.libraryStorageBytes()))
+    #expect(whole.storageBytes >= 5_000 && store.blobs.totalBytes() == 5_000, "the folders were read before the size was asked for")
   }
 }
