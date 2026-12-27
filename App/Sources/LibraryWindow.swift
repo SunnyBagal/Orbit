@@ -985,7 +985,7 @@ final class LibraryViewModel {
   var keepsPlace = false
   /// The clip that took the row of the chosen one when that was deleted. The next refresh chooses it: the
   /// newest clip may be far out of sight, and ⌘⌫ or Return would act on it.
-  private var nextInPlace: ItemID?
+  private(set) var nextInPlace: ItemID?
   /// Rows that deletes took out since the list was read. A refresh reads as many more, so that Undo finds its clip.
   private var rowsTakenOut = 0
   /// Rows the last `loadMore` added; the feed staggers them in once, then clears this.
@@ -7386,6 +7386,12 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let nextPos: Int
     if let currentPos {
       nextPos = max(0, min(itemIndices.count - 1, currentPos + delta))
+    } else if let next = model.nextInPlace, let gap = itemIndices.firstIndex(where: {
+      if case .item(let item) = feedRows[$0] { return item.id == next }
+      return false
+    }) {
+      // Right after a delete nothing is chosen: Down takes the clip that is in its place now, Up the one above.
+      nextPos = delta > 0 ? gap : max(0, gap - 1)
     } else {
       nextPos = delta > 0 ? 0 : itemIndices.count - 1
     }
