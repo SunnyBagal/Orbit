@@ -1366,7 +1366,7 @@ final class LibraryViewModel {
     // The list is exchanged before the section changes, so no page is drawn with another's rows.
     if to {
       // Rows of a search that has just been cleared are not worth keeping.
-      if !from { kept = showsCurrentView ? KeptList(items: items, cursor: nextCursor, offset: workspaceOffset, key: loadedKey, chosen: selectedID) : nil }
+      if !from { kept = showsCurrentView ? KeptList(items: items, cursor: nextCursor, offset: workspaceOffset, key: loadedKey, chosen: selectedID ?? nextInPlace) : nil }
       swapList(to: nil)
     } else if from {
       swapList(to: kept)
@@ -1506,6 +1506,8 @@ final class LibraryViewModel {
     mayHoldGone = false
     removals &+= 1
     onMayHaveLost?()
+    nextInPlace = nil
+    rowsTakenOut = 0
     kept = nil
     items.removeAll()
     nextCursor = nil
