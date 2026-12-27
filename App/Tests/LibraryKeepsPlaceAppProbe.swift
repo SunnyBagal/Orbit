@@ -71,6 +71,14 @@ enum LibraryKeepsPlaceAppProbe {
       try await settle()
     }
 
+    /// Down is 125, Up is 126.
+    func press(_ code: UInt16) throws {
+      guard let table = library.probeController?.probeFeedTable,
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                         characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code) else { throw Failure(what: "no key") }
+      table.keyDown(with: event)
+    }
+
     /// Where a clip's row is in the visible part of the list. Nil: it isn't listed.
     func place(_ id: ItemID) -> CGFloat? {
       guard let table = library.probeController?.probeFeedTable, let row = library.probeRow(of: id) else { return nil }
@@ -108,6 +116,15 @@ enum LibraryKeepsPlaceAppProbe {
         check((try? rig.store.summary(rig.ids[250])) == nil, "control, \(name): the delete is final")
         rig.expect("a final delete, \(name)", chosen: 251, still: anchor, at: before)
       }
+    }
+    for (key, code, wanted) in [("Down", UInt16(125), 251), ("Up", UInt16(126), 249)] {
+      let rig = try await Rig(defaults, chosen: 250), anchor = rig.ids[248], before = rig.place(anchor)
+      defer { rig.library.close() }
+      rig.model.delete(try rig.item(250))
+      check(rig.model.selectedID == nil, "control, \(key): nothing is chosen right after the delete", rig.chosen)
+      try rig.press(code)
+      try await rig.settle()
+      rig.expect("\(key) right after a delete", chosen: wanted, still: anchor, at: before)
     }
     do {
       // More clips than a refresh looks for past the rows it has.
