@@ -42,5 +42,5 @@ extension ClipStore {
   }
 
   /// The clip waits for its delete or is known as secret, so nobody may see it. Asks no database.
-  public func isHidden(_ id: ItemID) -> Bool { isPendingDelete(current(id)) }
+  public func isHidden(_ id: ItemID) -> Bool { isPendingDelete(currentInMemory(id)) }
 }
