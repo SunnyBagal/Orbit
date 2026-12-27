@@ -1504,8 +1504,9 @@ public final class ClipStore: @unchecked Sendable {
   /// stands for that one, and a clip with the same content whose Undo failed goes along.
   private func asForPerson(_ db: GRDB.Database, _ ids: [String]) throws -> [String] {
     var ids = ids
-    // A half that is still stored was an older clip, which only equalled the first half of a copy.
-    if let join = lock.withLock({ lastJoin }), let place = ids.firstIndex(of: join.half.rawValue), try !Self.itemExists(db, join.half) {
+    // Not one that was an older clip and only equalled the first half of a copy: a second delete of it, once it
+    // is gone, must not take the whole copy.
+    if let join = lock.withLock({ lastJoin }), !join.isClip, let place = ids.firstIndex(of: join.half.rawValue), try !Self.itemExists(db, join.half) {
       ids[place] = join.clip.rawValue
     }
     let (now, wanted): (Set<String>, Set<String>) = lock.withLock {
