@@ -212,7 +212,7 @@ The architecture follows `ADR-0001`. Maccy 2.8.0 is the **oracle** for capture, 
    - Never on the main thread.
 10. **Retention:**
     - Runs after capture and at launch, in the background.
-    - Count limit (default 1,000 unpinned), disk budget (default 1 GB = DB + WAL + blobs), optional age limit. Oldest unpinned first; pins exempt.
+    - Count limit (default 1,000 unpinned), disk budget (default 1 GB = DB + WAL + blobs), optional age limit. Oldest unpinned first; pins exempt. When pins take more than 90 % of the disk budget, unpinned clips still keep a tenth of it, so a new copy isn't removed at once; the total can then pass the budget by that tenth, or by more if the pins alone pass it.
     - Blobs are reference-counted by hash; orphans are swept at launch.
     - `PRAGMA incremental_vacuum` after each eviction batch.
 11. **Never blocks the UI:** slow `data(forType:)` reads happen off the main thread, and the panels stay responsive during capture. The shadow week logs per-type read durations (type and time only).
