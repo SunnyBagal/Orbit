@@ -169,7 +169,7 @@ extension ClipDrag {
                    tell: @escaping DragOut.Tell) -> NSPasteboardWriting? {
     out?.close()
     out = DragOut(id, store: store, files: files, tell: tell)
-    return out.map { $0.writer(item(for: [$0.id.rawValue])) }
+    return out.map { $0.writer(item(for: [store.ownClip(id).rawValue])) }
   }
 
   /// Dropped inside Orbit, which goes by the clip's ID: from here on no app gets it.
