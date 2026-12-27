@@ -1208,20 +1208,24 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
 
   func awaitQueueTarget(_ target: NSRunningApplication, first: String, mode: WriteMode, store: ClipStore, anyPlace: Bool = false,
                         frontmost: () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication }) async {
+    let before = OrbitWorkspace.shared.data.queue
     if await returned(to: target, frontmost: frontmost, while: {
-      let queue = OrbitWorkspace.shared.data.queue, id = placeInQueue(first, store)
+      let queue = OrbitWorkspace.shared.data.queue, id = placeInQueue(first, store, before: before)
       return anyPlace ? queue.contains(id) : queue.first == id
     }) {
-      deliver(first, mode: mode, store: store, destination: Paster.Destination(pid: target.processIdentifier), anyPlace: anyPlace)
+      deliver(first, mode: mode, store: store, destination: Paster.Destination(pid: target.processIdentifier), anyPlace: anyPlace, before: before)
     } else {
       queueReturnFailed()
     }
   }
 
   /// Whose place in the queue the clip `first` has now: its own, or that of the older clip it joined meanwhile.
-  /// Not that of a whole copy it only equalled the first half of: `first` was taken out then.
-  private func placeInQueue(_ first: String, _ store: ClipStore) -> String {
-    OrbitWorkspace.shared.data.queue.contains(first) ? first : store.ownClip(ItemID(first)).rawValue
+  /// Collect puts the whole copy in the place of a clip that only equalled its first half. A whole copy that was
+  /// queued `before` has a place of its own: `first` was taken out then.
+  private func placeInQueue(_ first: String, _ store: ClipStore, before: [String]) -> String {
+    if OrbitWorkspace.shared.data.queue.contains(first) { return first }
+    let own = store.ownClip(ItemID(first)).rawValue, whole = store.current(ItemID(first)).rawValue
+    return own == first && !before.contains(whole) ? whole : own
   }
 
   /// Waits up to half a second for `target` to be in front again. A different app in front ends the wait.
@@ -1250,8 +1254,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
   }
 
-  private func deliver(_ first: String, mode: WriteMode, store: ClipStore, destination: Paster.Destination?, anyPlace: Bool = false) {
-    let hub = OrbitWorkspace.shared, paste = mode != .copyOnly
+  /// `before`: the queue when the person asked, if that is a moment ago.
+  private func deliver(_ first: String, mode: WriteMode, store: ClipStore, destination: Paster.Destination?, anyPlace: Bool = false,
+                       before: [String]? = nil) {
+    let hub = OrbitWorkspace.shared, paste = mode != .copyOnly, before = before ?? hub.data.queue
     earlyReturn?.cancel()
     if paste { dismissWorkspace() }
     let completion: @MainActor (Paster.Outcome) -> Void = { [weak self] outcome in
@@ -1259,7 +1265,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       self.delivering = false
       if outcome.result == .pasted { hub.pasteMode?.otherPaste() }
       if paste ? outcome.result == .pasted : outcome.didWrite {
-        let id = placeInQueue(first, store)
+        let id = placeInQueue(first, store, before: before)
         if anyPlace { hub.pasted(id) } else { hub.update { $0.advance(id, delivered: true) } }
         if let notice = outcome.notice, let geometry = self.screenUnderPointer.map({ NotchGeometry(screen: $0) }) {
           self.accessibilityHint.show(notice, in: geometry) // some of its files were missing
