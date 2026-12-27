@@ -603,6 +603,7 @@ extension ClipStore {
     guard !unique.isEmpty else { return [:] }
 
     struct RawRep {
+      let item: Int
       let type: String
       let data: Data
       let blobHash: String?
@@ -647,7 +648,7 @@ extension ClipStore {
         let repRows = try Row.fetchCursor(
           db,
           sql: """
-            SELECT itemId, type, data, blobHash FROM representation
+            SELECT itemId, pasteboardItem, type, data, blobHash FROM representation
             WHERE itemId IN (\(placeholders)) AND type IN (?, ?, ?, ?)
             ORDER BY itemId, pasteboardItem, ord
             """,
@@ -656,6 +657,7 @@ extension ClipStore {
         while let row = try repRows.next() {
           let itemID: String = row["itemId"]
           repsByItem[itemID, default: []].append(RawRep(
+            item: row["pasteboardItem"],
             type: row["type"],
             data: row["data"],
             blobHash: row["blobHash"]
@@ -672,22 +674,8 @@ extension ClipStore {
             if let hash = rep.blobHash { return try blobs.read(hash) }
             return rep.data
           }
-          // Plain text of only spaces waits: the rich text beside it may say more.
-          let plain = try rawReps.first { $0.type == PasteboardTypes.plainText }.map(resolve) ?? Data()
-          if !TextExtraction.isBlank(plain) { return String(decoding: plain, as: UTF8.self) }
-          if let rich = rawReps.first(where: { $0.type == PasteboardTypes.rtf }) {
-            let extracted = TextExtraction.rtf(try resolve(rich))
-            if !TextExtraction.isBlank(extracted) {
-              return extracted
-            }
-          }
-          if let markup = rawReps.first(where: { $0.type == PasteboardTypes.html }) {
-            let extracted = TextExtraction.html(try resolve(markup))
-            if !TextExtraction.isBlank(extracted) {
-              return extracted
-            }
-          }
-          if !plain.isEmpty { return String(decoding: plain, as: UTF8.self) }
+          let texts = try TextExtraction.texts(of: rawReps.map { ($0.item, $0.type, $0) }, read: resolve)
+          if let text = TextExtraction.joined(texts) { return text }
           let fileReps = rawReps.filter { $0.type == PasteboardTypes.fileURL }
           if !fileReps.isEmpty {
             let fileURLs = try fileReps.compactMap { rep -> String? in
@@ -706,23 +694,8 @@ extension ClipStore {
   }
 
   private static func extractExportableText(title: String, representations reps: [Representation]) -> String {
-    // Lossy decode: a stray invalid byte must not drop the whole text for the title.
-    // Plain text of only spaces waits: the rich text beside it may say more.
-    let plain = reps.first { $0.type == PasteboardTypes.plainText }?.data ?? Data()
-    if !TextExtraction.isBlank(plain) { return String(decoding: plain, as: UTF8.self) }
-    if let rich = reps.first(where: { $0.type == PasteboardTypes.rtf }) {
-      let extracted = TextExtraction.rtf(rich.data)
-      if !TextExtraction.isBlank(extracted) {
-        return extracted
-      }
-    }
-    if let markup = reps.first(where: { $0.type == PasteboardTypes.html }) {
-      let extracted = TextExtraction.html(markup.data)
-      if !TextExtraction.isBlank(extracted) {
-        return extracted
-      }
-    }
-    if !plain.isEmpty { return String(decoding: plain, as: UTF8.self) }
+    let texts = TextExtraction.texts(of: reps.map { ($0.pasteboardItem, $0.type, $0.data) }) { $0 }
+    if let text = TextExtraction.joined(texts) { return text }
     let fileURLs = reps.filter { $0.type == PasteboardTypes.fileURL }.compactMap { rep -> String? in
       URL(dataRepresentation: rep.data, relativeTo: nil)?.path
     }

@@ -5,40 +5,76 @@ import libxml2
 /// Used for search (F034–F036), plain-text paste of RTF/HTML-only items (F022),
 /// and readable previews (story 54). Content: never logged.
 public enum TextExtraction {
-  /// Extracts preview text from an item's stored representations: prefers plain text,
-  /// falls back to extracted RTF or HTML text when non-empty, and finally `fallbackTitle`.
+  /// A clip's text, for search, preview, saved text and a plain paste: of each item copied together, in
+  /// order, its plain text, or if that is blank its RTF's text, or if that is blank its HTML's.
+  /// Items without any are left out. If all are, the text is the first plain text that isn't empty.
+  /// `formats` are in stored order, and `read` is asked only for those that are needed. With a `limit`,
+  /// reading stops once the texts pass that many bytes.
+  static func texts<Stored, Failure: Error>(
+    of formats: [(item: Int, type: String, data: Stored)], limit: Int? = nil,
+    read: (Stored) throws(Failure) -> Data
+  ) throws(Failure) -> [(item: Int, data: Data)] {
+    var found: [(item: Int, data: Data)] = [], blankPlain: (item: Int, data: Data)?, size = 0
+    for item in Set(formats.map(\.item)).sorted() {
+      func stored(_ type: String) throws(Failure) -> Data? {
+        guard let format = formats.first(where: { $0.item == item && $0.type == type }) else { return nil }
+        return try read(format.data)
+      }
+      var text = try stored(PasteboardTypes.plainText)
+      if let plain = text, isBlank(plain) {
+        if blankPlain == nil, !plain.isEmpty { blankPlain = (item, plain) }
+        text = nil
+      }
+      if text == nil, let rich = try stored(PasteboardTypes.rtf) { text = readable(limit) { rtf(rich, limit: $0) } }
+      if text == nil, let markup = try stored(PasteboardTypes.html) { text = readable(limit) { html(markup, limit: $0) } }
+      guard let chosen = text else { continue }
+      found.append((item, chosen))
+      size += chosen.count + 1
+      if let limit, size > limit + 1 { break }
+    }
+    return found.isEmpty ? [blankPlain].compactMap { $0 } : found
+  }
+
+  /// A clip's texts as one, a line each, or nil if it has none. Bytes that aren't UTF-8 become U+FFFD.
+  static func joined(_ texts: [(item: Int, data: Data)]) -> String? {
+    texts.isEmpty ? nil : texts.map { String(decoding: $0.data, as: UTF8.self) }.joined(separator: "\n")
+  }
+
+  /// The clip's text, or `fallbackTitle` if it has none.
   /// Truncates at `limit` UTF-8 bytes on a Unicode scalar boundary with a trailing `"\n…"`.
   public static func previewText(
     from representations: [Representation],
     fallbackTitle: String,
     limit: Int = 64 * 1024
   ) -> String {
-    let plain = representations.first { $0.type == PasteboardTypes.plainText }
-    if let plain, !isBlank(plain.data) || !representations.contains(where: { richTypes.contains($0.type) }) {
-      guard plain.data.count > limit else { return String(decoding: plain.data, as: UTF8.self) }
-      // Back off from `limit` past UTF-8 continuation bytes (10xxxxxx) so the cut never
-      // splits a scalar into a trailing U+FFFD.
-      var end = plain.data.startIndex + max(0, limit)
-      while end > plain.data.startIndex, plain.data[end] & 0xC0 == 0x80 { end -= 1 }
-      return String(decoding: plain.data[plain.data.startIndex..<end], as: UTF8.self) + "\n…"
+    let limit = max(0, limit)
+    var left = limit, isCut = false
+    var parts = texts(of: representations.map { ($0.pasteboardItem, $0.type, $0.data) }, limit: limit) { $0 }
+    for at in parts.indices {
+      let data = parts[at].data
+      if data.count > left {
+        // Back off past UTF-8 continuation bytes (10xxxxxx) so the cut never splits a scalar into a
+        // trailing U+FFFD. Cut before decoding: a plain text can be far longer than its preview.
+        var end = data.startIndex + left
+        while end > data.startIndex, data[end] & 0xC0 == 0x80 { end -= 1 }
+        parts[at].data = data[data.startIndex..<end]
+        parts.removeSubrange((end == data.startIndex && at > 0 ? at : at + 1)...)
+        isCut = true
+        break
+      }
+      left = max(0, left - data.count - 1)
     }
-    if let rich = representations.first(where: { $0.type == PasteboardTypes.rtf }),
-       let text = start(limit: limit, of: { rtf(rich.data, limit: $0) }) { return text }
-    if let markup = representations.first(where: { $0.type == PasteboardTypes.html }),
-       let text = start(limit: limit, of: { html(markup.data, limit: $0) }) { return text }
-    if let plain, !plain.data.isEmpty { return truncateUTF8(Self.plain(plain.data), limit: limit) }
-    return fallbackTitle
+    guard let text = joined(parts) else { return fallbackTitle }
+    return isCut ? text + "\n…" : text
   }
 
-  /// The start of a rich text, or nil when all of it is blank. A blank start that was cut doesn't say
-  /// so: only then is the rest read too, so that a preview is of the text that a paste and search use.
-  private static func start(limit: Int, of read: (Int?) -> String) -> String? {
+  /// A rich text, or nil when all of it is blank. A blank start that was cut doesn't say so: only
+  /// then is the rest read too, so that a preview is of the text that a paste and search use.
+  private static func readable(_ limit: Int?, _ read: (Int?) -> String) -> Data? {
     let text = read(limit)
-    if isBlank(text), text.utf8.count <= limit || isBlank(read(nil)) { return nil }
-    return truncateUTF8(text, limit: limit)
+    if isBlank(text), text.utf8.count <= limit ?? Int.max || isBlank(read(nil)) { return nil }
+    return Data(text.utf8)
   }
-
-  private static let richTypes: Set<String> = [PasteboardTypes.rtf, PasteboardTypes.html]
 
   /// A clip's plain text for its title, search and the ignore rules. Bytes that aren't UTF-8 become
   /// U+FFFD, as in the preview, so that one wrong byte doesn't hide the rest from them. The strict
@@ -67,19 +103,6 @@ public enum TextExtraction {
     .union(CharacterSet(charactersIn: "\u{200B}"..."\u{200F}"))
     .union(CharacterSet(charactersIn: "\u{202A}"..."\u{202E}"))
     .union(CharacterSet(charactersIn: "\u{2060}"..."\u{2069}"))
-
-  private static func truncateUTF8(_ text: String, limit: Int) -> String {
-    guard text.utf8.count > limit else { return text }
-    var out = String.UnicodeScalarView()
-    var bytes = 0
-    for scalar in text.unicodeScalars {
-      let width = scalar.utf8.count
-      if bytes + width > limit { break }
-      out.append(scalar)
-      bytes += width
-    }
-    return String(out) + "\n…"
-  }
 
   /// The visible text of an RTF document: groups like the font and colour tables, and
   /// any `\*` destination, are skipped, and so is text that `\v` hides; `\par`/`\line` become newlines, `\tab` a tab, and words such as

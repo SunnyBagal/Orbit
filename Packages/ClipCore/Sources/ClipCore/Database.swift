@@ -140,12 +140,12 @@ enum Schema {
         for row in rows {
           let id: String = row["id"]
           let reps = try Row.fetchAll(db, sql: """
-            SELECT type, data, blobHash FROM representation
+            SELECT pasteboardItem, type, data, blobHash FROM representation
             WHERE itemId = ? AND type IN (?, ?, ?, ?) ORDER BY pasteboardItem, ord
             """, arguments: [id, PasteboardTypes.plainText, PasteboardTypes.rtf, PasteboardTypes.html, PasteboardTypes.fileURL]
-          ).map { rep -> (type: String, data: Data) in
+          ).map { rep -> (item: Int, type: String, data: Data) in
             let hash: String? = rep["blobHash"]
-            return (rep["type"], try hash.map(blobs.read) ?? rep["data"])
+            return (rep["pasteboardItem"], rep["type"], try hash.map(blobs.read) ?? rep["data"])
           }
           let panel = Panel(rawValue: row["panel"]) ?? .text
           try SearchIndex.write(db, itemID: id, text: SearchIndex.text(panel: panel, title: row["title"], representations: reps))

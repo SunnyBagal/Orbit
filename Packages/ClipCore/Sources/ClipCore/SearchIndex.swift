@@ -26,19 +26,10 @@ enum SearchIndex {
   }
 
   /// The searchable text of an item, before folding.
-  static func text(panel: Panel, title: String, representations: [(type: String, data: Data)]) -> String {
+  static func text(panel: Panel, title: String, representations: [(item: Int, type: String, data: Data)]) -> String {
     var parts: [String] = []
     if panel == .images { parts.append(title) }
-    let plain = representations.filter { $0.type == PasteboardTypes.plainText }
-      .map { TextExtraction.plain($0.data) }
-    if representations.contains(where: { $0.type == PasteboardTypes.plainText && !TextExtraction.isBlank($0.data) }) {
-      parts += plain
-    } else if let rtf = representations.first(where: { $0.type == PasteboardTypes.rtf }).map({ TextExtraction.rtf($0.data) }),
-              !TextExtraction.isBlank(Data(rtf.utf8)) {
-      parts.append(rtf)
-    } else if let html = representations.first(where: { $0.type == PasteboardTypes.html }) {
-      parts.append(TextExtraction.html(html.data))
-    }
+    parts += TextExtraction.texts(of: representations) { $0 }.map { TextExtraction.plain($0.data) }
     for file in representations where file.type == PasteboardTypes.fileURL {
       if let url = URL(string: String(decoding: file.data, as: UTF8.self)), url.isFileURL {
         parts.append(url.lastPathComponent)
