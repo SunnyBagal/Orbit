@@ -986,7 +986,8 @@ final class LibraryViewModel {
   /// The clip that took the row of the chosen one when that was deleted. The next refresh chooses it: the
   /// newest clip may be far out of sight, and ⌘⌫ or Return would act on it.
   private(set) var nextInPlace: ItemID?
-  /// Rows that deletes took out since the list was read. A refresh reads as many more, so that Undo finds its clip.
+  /// Rows that deletes took out and no refresh has made up for since: the history may have had too few left.
+  /// The next refresh asks for as many more, so that Undo finds its clip.
   private var rowsTakenOut = 0
   /// Rows the last `loadMore` added; the feed staggers them in once, then clears this.
   var appendedByLoadMore: Set<ItemID> = []
@@ -1633,7 +1634,7 @@ final class LibraryViewModel {
       } else if let loaded {
         if refreshes { noteNextInPlace(in: loaded.items) }
         items = loaded.items
-        rowsTakenOut = 0
+        rowsTakenOut = max(0, limit - items.count)
         loadedKey = key
         keepsPlace = refreshes
         nextCursor = loaded.next
@@ -1716,7 +1717,7 @@ final class LibraryViewModel {
       workspaceOffset = index < ids.count ? index : nil
       if let key { loadedKey = key; keepsPlace = refreshes }
       if refreshes { noteNextInPlace(in: page) }
-      if offset == 0 { items = page; rowsTakenOut = 0 } else { items.append(contentsOf: page) }
+      if offset == 0 { items = page; rowsTakenOut = max(0, limit - page.count) } else { items.append(contentsOf: page) }
       resolveApps(for: page.compactMap(\.sourceApp))
       onChange?(.feed)
       if refreshes { chooseNextInPlace() }
