@@ -611,10 +611,15 @@ extension LibraryViewModel {
       if let item = selectedItem { delete(item) }
       return
     }
+    // The same clips again would end the first delete, and Undo with it.
+    guard !readsForDelete else { return }
+    readsForDelete = true
     let wanted = marks.ids
     Task { [weak self] in
-      guard let self, let found = await resolve(wanted) else { return }
-      delete(found)
+      let found = await self?.resolve(wanted)
+      guard let self else { return }
+      readsForDelete = false
+      if let found { delete(found) }
     }
   }
 
