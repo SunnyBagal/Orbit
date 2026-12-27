@@ -514,11 +514,11 @@ enum ClaudeFactsAppProbe {
 
   /// Another adapter that knows the same process.
   private actor Other: AgentAdapter {
-    nonisolated let source = AgentSource.herdr
+    nonisolated let source = AgentSource.herdr, looks = Counter()
     private var waiting: [AgentReport] = []
     func say(_ report: AgentReport) { waiting.append(report) }
     func snapshot() async -> [AgentReport]? { nil }
-    func changes() async -> [AgentReport] { defer { waiting = [] }; return waiting }
+    func changes() async -> [AgentReport] { looks.add(); defer { waiting = [] }; return waiting }
     func close() async {}
   }
 
@@ -533,15 +533,15 @@ enum ClaudeFactsAppProbe {
     let id = hub.detected.first?.key, process = AgentProcess.ID(pid: first.pid, birth: first.birth)
     func herdr(_ state: AgentSession.State, _ at: Date) {
       _ = get { await other.say(AgentReport(provider: "Claude", process: process, state: Fact(value: state, source: .herdr, at: at))); return true }
-      hub.pollDiscovery(idle: false)
-      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+      look(hub, other.looks)
+      look(hub, other.looks) // it begins only after the first has ended, so that one's answer is in
     }
     herdr(.waiting, desk.clock.date + 1)
     check(hub.detected.count == 1 && hub.detected.first?.key == id && hub.detected.first?.value.reporter == .herdr, "Herdr joins the same row, and can show it")
     check(hub.detected.first?.value.state.value == .waiting, "the newer word counts")
     desk.clock.pass(2)
     desk.leave(desk.message(.tool))
-    hub.pollDiscovery(idle: false)
+    look(hub, desk.looks)
     check(wait { hub.detected.first?.value.state.value == .working } && hub.detected.first?.value.reporter == .herdr, "whoever says it")
     herdr(.running, desk.clock.date + 1)
     check(hub.detected.first?.value.state.value == .working, "Herdr going away doesn't take Claude Code's word")
