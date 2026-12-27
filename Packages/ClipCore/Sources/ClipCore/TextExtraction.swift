@@ -6,38 +6,36 @@ import libxml2
 /// and readable previews (story 54). Content: never logged.
 public enum TextExtraction {
   /// A clip's text, for search, preview, saved text and a plain paste: of each item copied together, in
-  /// order, its plain text, or if that is blank its RTF's text, or if that is blank its HTML's.
-  /// Items without any are left out. If all are, the text is the first plain text that isn't empty.
+  /// order, its plain text, or if that is blank its RTF's text, or if that is blank its HTML's, or else the
+  /// blank plain text after all.
   /// `formats` are in stored order, and `read` is asked only for those that are needed. With a `limit`,
   /// reading stops once the texts pass that many bytes.
   static func texts<Stored, Failure: Error>(
     of formats: [(item: Int, type: String, data: Stored)], limit: Int? = nil,
     read: (Stored) throws(Failure) -> Data
   ) throws(Failure) -> [(item: Int, data: Data)] {
-    var found: [(item: Int, data: Data)] = [], blankPlain: (item: Int, data: Data)?, size = 0
+    var found: [(item: Int, data: Data)] = [], size = 0
     for item in Set(formats.map(\.item)).sorted() {
       func stored(_ type: String) throws(Failure) -> Data? {
         guard let format = formats.first(where: { $0.item == item && $0.type == type }) else { return nil }
         return try read(format.data)
       }
-      var text = try stored(PasteboardTypes.plainText)
-      if let plain = text, isBlank(plain) {
-        if blankPlain == nil, !plain.isEmpty { blankPlain = (item, plain) }
-        text = nil
-      }
+      let plain = try stored(PasteboardTypes.plainText)
+      var text = plain
+      if let plain, isBlank(plain) { text = nil }
       if text == nil, let rich = try stored(PasteboardTypes.rtf) { text = readable(limit) { rtf(rich, limit: $0) } }
       if text == nil, let markup = try stored(PasteboardTypes.html) { text = readable(limit) { html(markup, limit: $0) } }
-      guard let chosen = text else { continue }
+      guard let chosen = text ?? plain else { continue }
       found.append((item, chosen))
       size += chosen.count + 1
       if let limit, size > limit + 1 { break }
     }
-    return found.isEmpty ? [blankPlain].compactMap { $0 } : found
+    return found
   }
 
-  /// A clip's texts as one, a line each, or nil if it has none. Bytes that aren't UTF-8 become U+FFFD.
+  /// A clip's texts as one, a line each, or nil if all are empty. Bytes that aren't UTF-8 become U+FFFD.
   static func joined(_ texts: [(item: Int, data: Data)]) -> String? {
-    texts.isEmpty ? nil : texts.map { String(decoding: $0.data, as: UTF8.self) }.joined(separator: "\n")
+    texts.allSatisfy { $0.data.isEmpty } ? nil : texts.map { String(decoding: $0.data, as: UTF8.self) }.joined(separator: "\n")
   }
 
   /// The clip's text, or `fallbackTitle` if it has none.
