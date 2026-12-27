@@ -29,7 +29,13 @@ enum SearchIndex {
   static func text(panel: Panel, title: String, representations: [(item: Int, type: String, data: Data)]) -> String {
     var parts: [String] = []
     if panel == .images { parts.append(title) }
-    parts += TextExtraction.texts(of: representations) { $0 }.map { TextExtraction.plain($0.data) }
+    var left = textLimit
+    _ = TextExtraction.texts(of: representations, read: { $0 }, goesOn: { data in
+      let text = TextExtraction.plain(data)
+      parts.append(text)
+      left -= text.prefix(left).count + 1
+      return left > 0  // what comes after the limit would be cut off below
+    })
     for file in representations where file.type == PasteboardTypes.fileURL {
       if let url = URL(string: String(decoding: file.data, as: UTF8.self)), url.isFileURL {
         parts.append(url.lastPathComponent)
