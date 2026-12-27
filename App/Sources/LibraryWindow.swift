@@ -1679,13 +1679,16 @@ final class LibraryViewModel {
   /// The first `limit` rows, in store pages. Reads no more of the history than that and the slack.
   private nonisolated static func firstRows(_ filter: LibraryFilter, in store: ClipStore, limit: Int, keeping id: ItemID?) throws -> LibraryPage {
     var page = try store.libraryPage(filter: filter, after: nil, limit: limit)
-    var rows = page.items
-    while let next = page.next,
-          rows.count < limit || (rows.count < limit + refreshSlack && id.map { id in !rows.contains { $0.id == id } } == true) {
+    var rows = page.items, enough: LibraryPage?
+    func missing() -> Bool { id.map { id in !rows.contains { $0.id == id } } == true }
+    while let next = page.next, rows.count < limit || (rows.count < limit + refreshSlack && missing()) {
       try Task.checkCancellation()
+      if rows.count >= limit, enough == nil { enough = LibraryPage(items: rows, next: next) }
       page = try store.libraryPage(filter: filter, after: next, limit: max(50, limit - rows.count))
       rows += page.items
     }
+    // Looked for in vain: the rows of the search would make every later refresh longer.
+    if let enough, missing() { return enough }
     return LibraryPage(items: rows, next: page.next)
   }
 
@@ -1708,14 +1711,16 @@ final class LibraryViewModel {
     let queued = tool == .queue
     let fetch = Task.detached(priority: .userInitiated) {
       var page: [ItemSummary] = []
-      var index = offset, missing = keep != nil
+      var index = offset, missing = keep != nil, enough: Int?
       while index < ids.count && page.count < limit + (missing ? Self.refreshSlack : 0) && !Task.isCancelled {
+        if page.count == limit, enough == nil { enough = index }
         defer { index += 1 }
         guard let item = try? store.summary(ItemID(ids[index])) else { continue }
         if item.id == keep { missing = false }
         guard form == nil || ClipForm(item) == form else { continue }
         if search.isEmpty || item.title.localizedCaseInsensitiveContains(search) { page.append(item) }
       }
+      if missing, let enough { page.removeSubrange(limit...); index = enough } // as in `firstRows`
       let head = queued && offset == 0 ? ids.first.flatMap { try? store.summary(ItemID($0)) } : nil
       return (page, index, head)
     }
