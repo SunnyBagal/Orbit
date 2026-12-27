@@ -45,15 +45,16 @@ enum LibraryHeaderFirstAppProbe {
     guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(message: "defaults") }
     defer { defaults.removePersistentDomain(forName: suite) }
     var copies = 0
-    func copy(_ app: String) throws -> ItemID? {
+    func copy(_ app: String) throws -> ItemID {
       copies += 1
-      return try store.ingest(
+      let outcome = try store.ingest(
         RecordingSnapshot(changeCount: copies, [(PasteboardTypes.plainText, .text("synthetic header clip \(copies)"))]),
-        context: CaptureContext(frontmostAppBundleID: app, now: Date())).itemID
+        context: CaptureContext(frontmostAppBundleID: app, now: Date()))
+      guard case .stored(let id) = outcome else { throw Failure(message: "a clip was not stored") }
+      return id
     }
     var ids: [ItemID] = []
-    for i in 0..<7 { ids += [try copy("com.example.app\(i % 2)")].compactMap { $0 } }
-    try check(ids.count == 7, "clips")
+    for i in 0..<7 { ids.append(try copy("com.example.app\(i % 2)")) }
 
     let controller = LibraryWindow()
     controller.show(store: store, settings: AppSettings(defaults: defaults),
