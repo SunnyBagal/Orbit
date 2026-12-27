@@ -93,11 +93,11 @@ Sources: `CLAUDE.md`, `Config/Signing.local.xcconfig.example`, `scripts/mem-gate
    - **Accessibility:** granted to **Soltro** (`/Applications/Orbit.app`) and to the **terminal app** running the scripts.
    - **Input Monitoring:** granted to the **terminal app** running the scripts.
    - **Automation:** allow your terminal app to control **TextEdit**, **Safari**, and **Terminal** when macOS prompts on the first run.
-4. Run the read-only preflight check from the repository root to verify signed `/Applications/Orbit.app`, AC power, single running Soltro process, data folder permissions/Spotlight/Time Machine metadata, and `scripts/mem-gate.sh` status:
+4. Run the read-only preflight check from the repository root to verify signed `/Applications/Orbit.app`, AC power, single running Soltro process, data folder permissions/Spotlight/Time Machine metadata, and that `scripts/mem-gate.sh` seeds its store:
    ```sh
    scripts/preflight-check.sh
    ```
-   *(Pass `--json` for shape-only JSON. Exit `0` means no failing checks; warnings such as the issue 124 `mem-gate.sh` placeholder still exit `0`.)*
+   *(Pass `--json` for shape-only JSON. Exit `0` means no failing checks; warnings still exit `0`.)*
 
 ---
 
@@ -320,7 +320,7 @@ Measures B09 (`B9_copy_to_visible_s` ≤ 1.0 s while active, `HIDIdleTime < 60 s
 
 ### 3G. Scale footprint comparison (`scripts/scale-footprint.sh`, B10, issue 94)
 
-Compares Soltro's idle `phys_footprint` at 1,000 rows vs 100,000 rows against `B10_scale_footprint_delta_mb` (≤ 2.0 MiB delta, `bench/budgets.json`) using interleaved fresh launches (`1k, 100k` × 5) without waiting on issue 124's edit to frozen `scripts/mem-gate.sh`:
+Compares Soltro's idle `phys_footprint` at 1,000 rows vs 100,000 rows against `B10_scale_footprint_delta_mb` (≤ 2.0 MiB delta, `bench/budgets.json`) using interleaved fresh launches (`1k, 100k` × 5):
 
 1. Quit any running Soltro instance and confirm AC power (`pmset -g batt | head -1`).
 2. Run from the repository root (~22 min for 10 interleaved 120-second idle launches plus seeding):
