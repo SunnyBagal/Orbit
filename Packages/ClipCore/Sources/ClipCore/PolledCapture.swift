@@ -42,17 +42,20 @@ extension ClipStore {
   /// the older clip. An older clip that only equals the half stays as it was, and the whole copy gets a
   /// clip of its own. Nothing is stored if the clip is gone, unless `halfWasOlder`: then the clip was
   /// there before this copy, so deleting it says nothing about this copy, which gets a clip of its own.
+  /// If such an older clip got a copy that turns out to be secret, it gives everything of it back.
   public func ingest(
     _ snapshot: any PasteboardSnapshot, polled poll: PolledCapture, completing clip: ItemID? = nil,
     halfWasOlder: Bool = false
   ) throws -> IngestOutcome? {
     guard poll.matches(snapshot) else { return nil }
     guard let clip else {
-      return try ingest(snapshot, context: poll.context, skipExistingHash: false, isOrbitText: poll.isOrbitText)
+      return try ingest(snapshot, context: poll.context, skipExistingHash: false, isOrbitText: poll.isOrbitText, isPolled: true)
         ?? .skipped(.noUsableRepresentation)
     }
-    return try ingest(snapshot, context: poll.context, skipExistingHash: false, completing: clip,
-                      halfWasOlder: halfWasOlder, isOrbitText: poll.isOrbitText)
+    let outcome = try ingest(snapshot, context: poll.context, skipExistingHash: false, completing: clip,
+                             halfWasOlder: halfWasOlder, isOrbitText: poll.isOrbitText, isPolled: true)
+    if halfWasOlder, case .skipped(let reason)? = outcome, reason.isSecret { withdraw(from: clip) }
+    return outcome
   }
 }
 
