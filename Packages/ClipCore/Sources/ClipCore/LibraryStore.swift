@@ -286,6 +286,31 @@ public struct LibraryAppBucket: Equatable, Sendable, Identifiable {
   }
 }
 
+/// What the Library's header counts: clips per panel, pins and days.
+public struct LibraryTotals: Equatable, Sendable {
+  public let textItems: Int
+  public let imageItems: Int
+  public let pinnedItems: Int
+  public let todayItems: Int
+  public let yesterdayItems: Int
+  public var totalItems: Int { textItems + imageItems }
+}
+
+extension LibraryStats {
+  init(totals: LibraryTotals, totalCopies: Int, storageBytes: Int, topApps: [LibraryAppBucket]) {
+    self.init(
+      totalItems: totals.totalItems, textItems: totals.textItems, imageItems: totals.imageItems,
+      pinnedItems: totals.pinnedItems, todayItems: totals.todayItems, yesterdayItems: totals.yesterdayItems,
+      totalCopies: totalCopies, storageBytes: storageBytes, topApps: topApps)
+  }
+
+  /// The part that `libraryTotals` answers alone.
+  public var totals: LibraryTotals {
+    LibraryTotals(textItems: textItems, imageItems: imageItems, pinnedItems: pinnedItems,
+                  todayItems: todayItems, yesterdayItems: yesterdayItems)
+  }
+}
+
 /// Aggregate shape-only statistics for the Library window header/stats card.
 public struct LibraryStats: Equatable, Sendable {
   public let totalItems: Int
@@ -385,115 +410,126 @@ extension ClipStore {
     while try !db.read({ try tally.advance($0, onlyClips: onlyClips) }) {}
   }
 
-  /// Fast aggregate counts and top source-app buckets for the Library sidebar and stats card.
-  public func libraryStats(now: Date = Date(), calendar: Calendar = .current) throws -> LibraryStats {
+  /// The numbers in the Library's header. They read no clip, so they don't wait for the first full count.
+  public func libraryTotals(now: Date = Date(), calendar: Calendar = .current) throws -> LibraryTotals {
+    let pending = pendingDeleteSnapshot().ids
+    return try db.read { try Self.totals($0, excluding: pending, now: now, calendar: calendar).totals }
+  }
+
+  /// The header's numbers, and how often each panel changed.
+  private static func totals(
+    _ db: GRDB.Database, excluding pending: [String], now: Date, calendar: Calendar
+  ) throws -> (totals: LibraryTotals, textVersion: Int, imageVersion: Int) {
     let startOfToday = calendar.startOfDay(for: now)
     let startOfYesterday = calendar.date(byAdding: .day, value: -1, to: startOfToday) ?? startOfToday.addingTimeInterval(-86_400)
     let todayEpoch = startOfToday.timeIntervalSince1970
     let yesterdayEpoch = startOfYesterday.timeIntervalSince1970
+    let pendingClause = pendingExclusionClause(pending: pending)
+    var textCount = 0
+    var textVersion = 0
+    var imageCount = 0
+    var imageVersion = 0
+    for row in try Row.fetchAll(db, sql: "SELECT panel, itemCount, version FROM panel_stats") {
+      let panel: String = row["panel"]
+      let count: Int = row["itemCount"]
+      let version: Int = row["version"]
+      if panel == Panel.text.rawValue {
+        textCount = count
+        textVersion = version
+      } else if panel == Panel.images.rawValue {
+        imageCount = count
+        imageVersion = version
+      }
+    }
+    if !pending.isEmpty {
+      let chunkSize = 500
+      var offset = 0
+      while offset < pending.count {
+        let end = min(offset + chunkSize, pending.count)
+        let slice = Array(pending[offset..<end])
+        offset = end
+        let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
+        for row in try Row.fetchAll(
+          db,
+          sql: "SELECT panel, COUNT(*) AS cnt FROM item WHERE id IN (\(placeholders)) GROUP BY panel",
+          arguments: StatementArguments(slice)
+        ) {
+          let panel: String = row["panel"]
+          let count: Int = row["cnt"]
+          if panel == Panel.text.rawValue {
+            textCount = max(0, textCount - count)
+          } else if panel == Panel.images.rawValue {
+            imageCount = max(0, imageCount - count)
+          }
+        }
+      }
+    }
 
+    let pinned: Int
+    if let pendingClause {
+      let pinnedArgs = pendingClause.arguments + pendingClause.arguments
+      pinned = try Int.fetchOne(db, sql: """
+        SELECT
+          (SELECT COUNT(*) FROM item INDEXED BY item_pins WHERE panel = 'text' AND pinOrder IS NOT NULL AND \(pendingClause.sql))
+          + (SELECT COUNT(*) FROM item INDEXED BY item_pins WHERE panel = 'images' AND pinOrder IS NOT NULL AND \(pendingClause.sql))
+        """, arguments: pinnedArgs) ?? 0
+    } else {
+      pinned = try Int.fetchOne(db, sql: """
+        SELECT
+          (SELECT COUNT(*) FROM item INDEXED BY item_pins WHERE panel = 'text' AND pinOrder IS NOT NULL)
+          + (SELECT COUNT(*) FROM item INDEXED BY item_pins WHERE panel = 'images' AND pinOrder IS NOT NULL)
+        """) ?? 0
+    }
+
+    let dayRow: Row?
+    if let pendingClause {
+      var dayArgs: StatementArguments = [todayEpoch]
+      dayArgs += pendingClause.arguments
+      dayArgs += [todayEpoch]
+      dayArgs += pendingClause.arguments
+      dayArgs += [yesterdayEpoch, todayEpoch]
+      dayArgs += pendingClause.arguments
+      dayArgs += [yesterdayEpoch, todayEpoch]
+      dayArgs += pendingClause.arguments
+      dayRow = try Row.fetchOne(db, sql: """
+        SELECT
+          (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'text' AND lastCopiedAt >= ? AND \(pendingClause.sql))
+          + (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'images' AND lastCopiedAt >= ? AND \(pendingClause.sql)) AS todayCount,
+          (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'text' AND lastCopiedAt >= ? AND lastCopiedAt < ? AND \(pendingClause.sql))
+          + (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'images' AND lastCopiedAt >= ? AND lastCopiedAt < ? AND \(pendingClause.sql)) AS yesterdayCount
+        """, arguments: dayArgs)
+    } else {
+      dayRow = try Row.fetchOne(db, sql: """
+        SELECT
+          (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'text' AND lastCopiedAt >= ?)
+          + (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'images' AND lastCopiedAt >= ?) AS todayCount,
+          (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'text' AND lastCopiedAt >= ? AND lastCopiedAt < ?)
+          + (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'images' AND lastCopiedAt >= ? AND lastCopiedAt < ?) AS yesterdayCount
+        """, arguments: [todayEpoch, todayEpoch, yesterdayEpoch, todayEpoch, yesterdayEpoch, todayEpoch])
+    }
+    return (LibraryTotals(
+      textItems: textCount, imageItems: imageCount, pinnedItems: pinned,
+      todayItems: dayRow?["todayCount"] ?? 0, yesterdayItems: dayRow?["yesterdayCount"] ?? 0
+    ), textVersion, imageVersion)
+  }
+
+  /// Fast aggregate counts and top source-app buckets for the Library sidebar and stats card.
+  public func libraryStats(now: Date = Date(), calendar: Calendar = .current) throws -> LibraryStats {
     let pendingSnapshot = pendingDeleteSnapshot()
     let pending = pendingSnapshot.ids
-    let pendingClause = Self.pendingExclusionClause(pending: pending)
     try countInSteps(onlyClips: true)
     let snapshot = try db.read { db -> (
-      total: Int, text: Int, images: Int, pinned: Int,
-      today: Int, yesterday: Int,
+      totals: LibraryTotals,
       signature: String,
       cached: LibraryAggregatesCache?,
       copies: Int,
       apps: [LibraryAppBucket],
       appCounts: [String: Int]
     ) in
-      var textCount = 0
-      var textVersion = 0
-      var imageCount = 0
-      var imageVersion = 0
-      for row in try Row.fetchAll(db, sql: "SELECT panel, itemCount, version FROM panel_stats") {
-        let panel: String = row["panel"]
-        let count: Int = row["itemCount"]
-        let version: Int = row["version"]
-        if panel == Panel.text.rawValue {
-          textCount = count
-          textVersion = version
-        } else if panel == Panel.images.rawValue {
-          imageCount = count
-          imageVersion = version
-        }
-      }
-      if !pending.isEmpty {
-        let chunkSize = 500
-        var offset = 0
-        while offset < pending.count {
-          let end = min(offset + chunkSize, pending.count)
-          let slice = Array(pending[offset..<end])
-          offset = end
-          let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ", ")
-          for row in try Row.fetchAll(
-            db,
-            sql: "SELECT panel, COUNT(*) AS cnt FROM item WHERE id IN (\(placeholders)) GROUP BY panel",
-            arguments: StatementArguments(slice)
-          ) {
-            let panel: String = row["panel"]
-            let count: Int = row["cnt"]
-            if panel == Panel.text.rawValue {
-              textCount = max(0, textCount - count)
-            } else if panel == Panel.images.rawValue {
-              imageCount = max(0, imageCount - count)
-            }
-          }
-        }
-      }
-      let total = textCount + imageCount
-
-      let pinned: Int
-      if let pendingClause {
-        let pinnedArgs = pendingClause.arguments + pendingClause.arguments
-        pinned = try Int.fetchOne(db, sql: """
-          SELECT
-            (SELECT COUNT(*) FROM item INDEXED BY item_pins WHERE panel = 'text' AND pinOrder IS NOT NULL AND \(pendingClause.sql))
-            + (SELECT COUNT(*) FROM item INDEXED BY item_pins WHERE panel = 'images' AND pinOrder IS NOT NULL AND \(pendingClause.sql))
-          """, arguments: pinnedArgs) ?? 0
-      } else {
-        pinned = try Int.fetchOne(db, sql: """
-          SELECT
-            (SELECT COUNT(*) FROM item INDEXED BY item_pins WHERE panel = 'text' AND pinOrder IS NOT NULL)
-            + (SELECT COUNT(*) FROM item INDEXED BY item_pins WHERE panel = 'images' AND pinOrder IS NOT NULL)
-          """) ?? 0
-      }
-
-      let dayRow: Row?
-      if let pendingClause {
-        var dayArgs: StatementArguments = [todayEpoch]
-        dayArgs += pendingClause.arguments
-        dayArgs += [todayEpoch]
-        dayArgs += pendingClause.arguments
-        dayArgs += [yesterdayEpoch, todayEpoch]
-        dayArgs += pendingClause.arguments
-        dayArgs += [yesterdayEpoch, todayEpoch]
-        dayArgs += pendingClause.arguments
-        dayRow = try Row.fetchOne(db, sql: """
-          SELECT
-            (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'text' AND lastCopiedAt >= ? AND \(pendingClause.sql))
-            + (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'images' AND lastCopiedAt >= ? AND \(pendingClause.sql)) AS todayCount,
-            (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'text' AND lastCopiedAt >= ? AND lastCopiedAt < ? AND \(pendingClause.sql))
-            + (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'images' AND lastCopiedAt >= ? AND lastCopiedAt < ? AND \(pendingClause.sql)) AS yesterdayCount
-          """, arguments: dayArgs)
-      } else {
-        dayRow = try Row.fetchOne(db, sql: """
-          SELECT
-            (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'text' AND lastCopiedAt >= ?)
-            + (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'images' AND lastCopiedAt >= ?) AS todayCount,
-            (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'text' AND lastCopiedAt >= ? AND lastCopiedAt < ?)
-            + (SELECT COUNT(*) FROM item INDEXED BY item_page WHERE panel = 'images' AND lastCopiedAt >= ? AND lastCopiedAt < ?) AS yesterdayCount
-          """, arguments: [todayEpoch, todayEpoch, yesterdayEpoch, todayEpoch, yesterdayEpoch, todayEpoch])
-      }
-      let today: Int = dayRow?["todayCount"] ?? 0
-      let yesterday: Int = dayRow?["yesterdayCount"] ?? 0
-
-      let signature = "\(textCount):\(textVersion)|\(imageCount):\(imageVersion)|p:\(pendingSnapshot.version)"
+      let (totals, textVersion, imageVersion) = try Self.totals(db, excluding: pending, now: now, calendar: calendar)
+      let signature = "\(totals.textItems):\(textVersion)|\(totals.imageItems):\(imageVersion)|p:\(pendingSnapshot.version)"
       if let cached = self.cachedLibraryAggregates(for: signature) {
-        return (total, textCount, imageCount, pinned, today, yesterday, signature, cached, cached.totalCopies, cached.topApps, cached.appCounts)
+        return (totals, signature, cached, cached.totalCopies, cached.topApps, cached.appCounts)
       }
 
       // The first time this reads every clip, once for these totals and the categories after them.
@@ -504,18 +540,15 @@ extension ClipStore {
         return lhs.bundleID < rhs.bundleID
       }
       let topApps = Array(buckets.prefix(20))
-      return (total, textCount, imageCount, pinned, today, yesterday, signature, nil, counts.copies, topApps, counts.apps)
+      return (totals, signature, nil, counts.copies, topApps, counts.apps)
     }
 
-    let blobBytes: Int
-    if let cached = snapshot.cached {
-      blobBytes = cached.storageBytes
-    } else {
-      blobBytes = blobs.totalBytes()
+    let blobBytes = snapshot.cached?.storageBytes ?? blobs.totalBytes()
+    if snapshot.cached == nil {
       storeLibraryAggregates(LibraryAggregatesCache(
         signature: snapshot.signature,
         pendingVersion: pendingSnapshot.version,
-        totalItems: snapshot.total,
+        totalItems: snapshot.totals.totalItems,
         totalCopies: snapshot.copies,
         topApps: snapshot.apps,
         appCounts: snapshot.appCounts,
@@ -523,16 +556,10 @@ extension ClipStore {
       ))
     }
 
-    let storageBytes = Self.sqliteFilesBytes(in: directory) + blobBytes
     return LibraryStats(
-      totalItems: snapshot.total,
-      textItems: snapshot.text,
-      imageItems: snapshot.images,
-      pinnedItems: snapshot.pinned,
-      todayItems: snapshot.today,
-      yesterdayItems: snapshot.yesterday,
+      totals: snapshot.totals,
       totalCopies: snapshot.copies,
-      storageBytes: storageBytes,
+      storageBytes: Self.sqliteFilesBytes(in: directory) + blobBytes,
       topApps: snapshot.apps
     )
   }
