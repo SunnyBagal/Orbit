@@ -108,7 +108,7 @@ enum LibraryRightPictureAppProbe {
       window.setContentSize(NSSize(width: 1340, height: 820))
       copies = clips.count
       for (name, id) in made { names[id] = name; ids[name] = id }
-      guard try await until({ !model.isLoadingPage && model.items.count == min(50, clips.count) && self.isSettled }) else { throw Failure(what: "loading") }
+      guard try await until(3, { !model.isLoadingPage && model.items.count == min(50, clips.count) && self.isSettled }) else { throw Failure(what: "loading") }
     }
 
     static func save(_ name: String, in store: ClipStore, at index: Int) throws -> ItemID {
@@ -163,7 +163,7 @@ enum LibraryRightPictureAppProbe {
       model.selectItem(try item(name))
       look()
       guard waits else { return }
-      guard try await until({ self.isSettled && self.selected == name }) else { throw Failure(what: "preview of " + name) }
+      guard try await until(3, { self.isSettled && self.selected == name }) else { throw Failure(what: "preview of " + name) }
     }
     /// The clip that must be selected and drawn in the end, and nothing else's picture on the way.
     func expect(_ name: String, _ what: String) async throws {
