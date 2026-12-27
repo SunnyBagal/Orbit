@@ -2130,11 +2130,15 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     case .paste(let mode):
       let activation = perfSignposts.beginPaste()
       activate(id, mode: mode, activation: activation)
+    // While the menu was open the clip can have joined an older one, which gets the place.
     case .enqueue:
+      let id = (store?.ownClip(id) ?? id).rawValue
       OrbitWorkspace.shared.editQueue { queue in
-        if !queue.contains(id.rawValue) { queue.append(id.rawValue) }
+        if !queue.contains(id) { queue.append(id) }
       }
-    case .shelf(let shelf): OrbitWorkspace.shared.update { $0.add(id.rawValue, to: shelf) }
+    case .shelf(let shelf):
+      let id = (store?.ownClip(id) ?? id).rawValue
+      OrbitWorkspace.shared.update { $0.add(id, to: shelf) }
     case .togglePin: handlePins(.toggle, item: id)
     case .preview:
       if let item = try? store?.summary(id) { togglePreview(id, in: item.panel, origin: .contextMenu) }
