@@ -56,6 +56,19 @@ extension ClipStore {
     finishRemovals()
   }
 
+  /// The newest copy was marked as secret, and that is about to be judged. If Orbit ends before it is, the next
+  /// launch does it. `isNew`: the clip came with this copy; an older one only gives the copy back.
+  /// An empty file, so it can be made on the main thread.
+  public func noteMark(on id: ItemID, isNew: Bool) {
+    if isNew { _ = noteRemoval(of: id) } else { _ = noteWithdrawal(from: id) }
+  }
+
+  /// The mark was judged. A note stays for what the store refused.
+  public func endMark(on id: ItemID) {
+    if removals.all[id] == nil { try? FileManager.default.removeItem(at: noteURL(id)) }
+    if joins.all[id] == nil { try? FileManager.default.removeItem(at: withdrawalURL(id)) }
+  }
+
   /// The store refused this staged delete, and its time for Undo is over. Its clips stay hidden, and
   /// `finishRemovals`, or the next launch, deletes them. `onDone` is called on the deleting thread, also
   /// when a try is cut short after some of them went: see `GoneClips`.

@@ -353,6 +353,7 @@ final class CaptureService {
           } else if first.clip != nil, case .skipped(let reason)? = outcome, reason.isSecret {
             read.removed() // The older clip gave the copy back, so the lists read it again.
           }
+          if let clip = first.clip, snapshot is MarkedCopy { store.endMark(on: clip) }
           if let clip = first.clip, outcome == .merged(clip) { read.complete(clip) }
           var seen = outcome
           if outcome == nil, let clip = first.clip, !missing.isEmpty, missing == first.missing {
@@ -772,6 +773,8 @@ final class CaptureService {
     read.finish(copy, again: again, isLast: isLast, isPlaced: again && Self.isPlaced(copy.clip), isAsked: copy.isAsked || beforeWrite)
     guard again else { return store.endLook() }
     let isMarked = copy.clip != nil && Self.canTakeBack(types, settings, byName: false)
+    // Orbit can end while the capture queue is stuck, and the next launch doesn't look at this copy again.
+    if isMarked, let clip = copy.clip { store.noteMark(on: clip, isNew: copy.isNewClip) }
     submit(copy.polled, isRest: true, marked: isMarked ? types : nil)
   }
 

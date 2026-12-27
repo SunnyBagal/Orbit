@@ -152,8 +152,7 @@ extension ClipStore {
         try? FileManager.default.removeItem(at: withdrawalURL(clip))
       } catch {
         if !withdrawal.isNoted {
-          withdrawal.isNoted = FileManager.default.createFile(
-            atPath: withdrawalURL(clip).path, contents: nil, attributes: [.posixPermissions: 0o600])
+          withdrawal.isNoted = noteWithdrawal(from: clip)
         }
         joins.set(clip, withdrawal)
       }
@@ -169,7 +168,11 @@ extension ClipStore {
     finishWithdrawals()
   }
 
-  private func withdrawalURL(_ id: ItemID) -> URL { directory.appendingPathComponent(Self.withdrawalNote + id.rawValue) }
+  func withdrawalURL(_ id: ItemID) -> URL { directory.appendingPathComponent(Self.withdrawalNote + id.rawValue) }
+
+  func noteWithdrawal(from id: ItemID) -> Bool {
+    FileManager.default.createFile(atPath: withdrawalURL(id).path, contents: nil, attributes: [.posixPermissions: 0o600])
+  }
 
   /// One write. Without `copy`, or without its formats, every private format goes: which of them the clip had
   /// before isn't known any more.
