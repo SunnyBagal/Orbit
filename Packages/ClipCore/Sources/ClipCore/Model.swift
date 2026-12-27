@@ -41,13 +41,15 @@ public struct DroppedRepresentation: Equatable, Codable, Sendable {
 public struct Representation: Equatable, Sendable {
   public let type: String
   public let data: Data
-  /// Which of the items copied together it belongs to.
+  /// Which of the items copied together it belongs to. Its place, not its content: equal ones can differ in it.
   public let pasteboardItem: Int
   public init(type: String, data: Data, pasteboardItem: Int = 0) {
     self.type = type
     self.data = data
     self.pasteboardItem = pasteboardItem
   }
+
+  public static func == (one: Self, other: Self) -> Bool { one.type == other.type && one.data == other.data }
 }
 
 public struct ItemSummary: Equatable, Codable, Sendable {
