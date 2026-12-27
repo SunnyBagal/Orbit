@@ -300,7 +300,7 @@ public final class ClipStore: @unchecked Sendable {
     let types = snapshot.allTypes
     lock.withLock { (_lastDropped, _lastMissing) = ([], []) }
     // Another copy is the newest one now, so nothing is added to the one before.
-    if isPolled, completing == nil { joins.set(nil) }
+    if isPolled, completing == nil { joins.clear() }
     // A clip that still has something of a secret copy gets rid of it before an equal copy looks for it.
     if !joins.ids.isEmpty { finishWithdrawals() }
 
@@ -531,8 +531,8 @@ public final class ClipStore: @unchecked Sendable {
             return (nil, [], false)
           }
           if let join, join.clip == existing {
-            db.afterNextTransaction { _ in self.joins.set(join) }
-          } else if gaveBack != nil { db.afterNextTransaction { _ in self.joins.set(nil) } }
+            db.afterNextTransaction { [gaveBack] _ in self.joins.pass(gaveBack, to: join) }
+          } else if let gaveBack { db.afterNextTransaction { _ in self.joins.pass(gaveBack, to: nil) } }
           // The newest set replaces the stored one, keeping firstCopiedAt and the pin.
           let old = try Self.blobHashes(db, itemID: existing) + joined
           let discarded = try Self.discardsUnhashedRepresentation(db, itemID: existing, replacingWith: prepared)
@@ -568,7 +568,7 @@ public final class ClipStore: @unchecked Sendable {
         try insertRepresentations(db, itemID: id.rawValue, prepared)
         try SearchIndex.write(db, itemID: id.rawValue, text: searchText)
         try noteArrival(db, id, at: now, after: newest, gaveBack: gaveBack)
-        if gaveBack != nil { db.afterNextTransaction { _ in self.joins.set(nil) } }
+        if let gaveBack { db.afterNextTransaction { _ in self.joins.pass(gaveBack, to: nil) } }
         return (.stored(id), [], false)
       }
     } catch {
