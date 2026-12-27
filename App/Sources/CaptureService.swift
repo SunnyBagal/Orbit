@@ -747,11 +747,12 @@ final class CaptureService {
 
   /// Reads the newest copy once more if its app has added to it since. Costs one look at the list of
   /// types per copy, at a poll that runs anyway. A look in the first 100 ms isn't the last one.
-  /// `beforeWrite`: Orbit is about to write over the copy, so it is looked at after its last look too, and
-  /// asked for what is missing whenever that is.
+  /// Not `mayEnd`: a clip is leaving Orbit another way, so the copy is looked at after its last look too.
+  /// `beforeWrite`: Orbit is about to write over it. The same, and it is asked for what is missing whenever
+  /// that is.
   private func lookAgain(mayEnd: Bool = true, beforeWrite: Bool = false) {
     let newest = read.newest
-    guard scheduler.isStarted, let copy = newest ?? (beforeWrite ? read.last : nil), copy.polled.changeCount == lastChangeCount else { return }
+    guard scheduler.isStarted, let copy = newest ?? (beforeWrite || !mayEnd ? read.last : nil), copy.polled.changeCount == lastChangeCount else { return }
     let isLast = mayEnd && ContinuousClock.now - copy.read > .milliseconds(100)
     let types = LivePasteboardSnapshot(pasteboard).allTypes, settings = copy.polled.applying(store.settings)
     // Its types may have been there and their data not.
