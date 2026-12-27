@@ -34,6 +34,8 @@ enum LateMarkRaceAppProbe {
       if last { await pause(130) }
       capture.captureNow(); await settle()
     }
+    /// The look before a write. It sees a copy whose timed looks are over too, so Orbit's own timer can't get ahead of it.
+    func lookBeforeWrite() async { _ = capture.look(); await settle() }
     func settle() async { await capture.drain(); await pause(20); await capture.drain() }
     func clips() throws -> [ItemSummary] { try store.page(.text, limit: 90).items }
     func saved() throws -> ItemSummary {
@@ -52,7 +54,7 @@ enum LateMarkRaceAppProbe {
       for n in 0..<rounds {
         rig.copy("first \(n)"); await rig.look()
         if isMarked { rig.mark() }
-        rig.capture.captureNow()
+        _ = rig.capture.look()
         rig.copy("next \(n)")
         await rig.settle(); await rig.look()
       }
@@ -155,9 +157,9 @@ enum LateMarkRaceAppProbe {
       let clip = try rig.saved()
       try rig.store.update { if off == "Pause" { $0.paused = true } else { $0.ignoreNextCopy = true } }
       rig.put(Data("com.example.harmless".utf8), PasteboardTypes.source)
-      rig.capture.captureNow(); await rig.settle()
+      await rig.lookBeforeWrite()
       check(try rig.clips().map(\.id) == [clip.id], "control 5: \(off), then the name of an app that isn’t ignored: kept")
-      rig.mark(); await rig.look(last: true)
+      rig.mark(); await rig.lookBeforeWrite()
       check(try rig.clips().isEmpty, "5: \(off), a harmless name, then the mark: not kept", "\(try rig.clips().count) clips")
       rig.end()
     }
@@ -180,9 +182,17 @@ enum LateMarkRaceAppProbe {
     library.refreshIfOpen()
     await pause(600)
     check(page.probeQuickLookOpen, "control 6: the Library reads its list again: Quick Look stays open")
-    rig.mark(); await rig.look(last: true)
+    rig.mark(); await rig.lookBeforeWrite()
+    let left = try rig.clips().count
+    check(left == 0, "control 6: the clip is gone", "\(left) clips")
     for _ in 0..<100 where page.probeQuickLookOpen { await pause(10) }
-    check(!page.probeQuickLookOpen, "6: marked while Quick Look shows it: Quick Look closes", "\(try rig.clips().count) clips")
+    check(!page.probeQuickLookOpen, "6: marked while Quick Look shows it: Quick Look closes")
+    // A row that the list still shows, though its clip is gone and was asked about before.
+    if !page.probeQuickLookOpen {
+      page.showQuickLook(item)
+      for _ in 0..<100 where page.probeQuickLookOpen { await pause(10) }
+    }
+    check(!page.probeQuickLookOpen, "6: opened on a row whose clip is gone already: Quick Look closes")
     library.close(); rig.end()
   }
 
