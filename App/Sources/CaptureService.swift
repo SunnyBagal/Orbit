@@ -96,12 +96,17 @@ private final class ReadCopy: @unchecked Sendable {
     var read = ContinuousClock.now
     /// The look at it that is under way is the last one.
     var isLast = false
+    /// A write by Orbit has asked for what is missing. It does so once, or it could wait for ever.
+    var isAsked = false
     /// The user has already put the clip on a shelf or in the queue.
     var isPlaced = false
   }
   private let lock = NSLock()
   private var copy: Copy?
   private var second: Copy?
+  /// The newest copy after its last look, for a write by Orbit: nobody can see a late mark after that.
+  private var ended: Copy?
+  private var clearedUpTo = Int.min
   private var isRemoved = false
   private var joined: [ItemID: ItemID] = [:]
   private var completed: Set<ItemID> = []
@@ -111,6 +116,10 @@ private final class ReadCopy: @unchecked Sendable {
   func note(_ copy: Int, _ clip: ItemID?) { lock.withLock { news.append((copy, clip)) } }
   func takeNews() -> [(copy: Int, clip: ItemID?)] { lock.withLock { defer { news = [] }; return news } }
   var newest: Copy? { lock.withLock { copy } }
+  var last: Copy? { lock.withLock { ended } }
+  /// The history was cleared, so nothing more of the copies up to this one is saved.
+  func clear(_ changeCount: Int) { lock.withLock { clearedUpTo = max(clearedUpTo, changeCount) } }
+  func isCleared(_ copy: Copy) -> Bool { lock.withLock { copy.polled.changeCount <= clearedUpTo } }
   /// Copies that weren't to be saved are left alone. `first`: the look before this one.
   func set(_ polled: PolledCapture, _ types: Set<String>, _ outcome: IngestOutcome?, missing: Set<NamedFormat>, after first: Copy? = nil,
            isInitial: Bool = false) {
@@ -125,15 +134,20 @@ private final class ReadCopy: @unchecked Sendable {
     default: nil
     }
     copy?.isKnown = outcome == nil
-    if let first { copy?.read = first.read }
-    lock.withLock { self.copy = copy }
+    if let first {
+      copy?.read = first.read
+      copy?.isAsked = first.isAsked
+    }
+    lock.withLock { if first?.isLast == true { ended = copy } else { (self.copy, ended) = (copy, nil) } }
   }
   /// `again`: it is about to be read once more.
-  func finish(again: Bool, isLast: Bool, isPlaced: Bool) {
+  func finish(_ seen: Copy, again: Bool, isLast: Bool, isPlaced: Bool, isAsked: Bool) {
     lock.withLock {
-      second = again ? copy : nil
+      second = again ? seen : nil
       second?.isLast = isLast
       second?.isPlaced = isPlaced
+      second?.isAsked = isAsked
+      ended = again ? nil : seen
       copy = nil
     }
   }
@@ -324,7 +338,7 @@ final class CaptureService {
         if isInitial || first?.isInitial == true && first?.clip == nil {
           guard polled.matches(snapshot) else { refused.end(); return nil }
           outcome = try store.ingestInitial(snapshot, context: polled.context)
-          if first?.isLast != true { read.set(polled, snapshot.allTypes, outcome, missing: store.lastMissing, after: first, isInitial: true) }
+          read.set(polled, snapshot.allTypes, outcome, missing: store.lastMissing, after: first, isInitial: true)
         } else if let first {
           outcome = try store.ingest(snapshot, polled: polled, completing: first.clip, halfWasOlder: !first.isNewClip,
                                      missing: first.types == snapshot.allTypes ? first.missing : [])
@@ -348,7 +362,8 @@ final class CaptureService {
             seen = .merged(clip)
             DispatchQueue.main.async { OrbitWorkspace.shared.completed([clip]) }
           }
-          if !first.isLast { read.set(polled, snapshot.allTypes, seen, missing: missing, after: first) }
+          read.set(polled, snapshot.allTypes, seen, missing: missing, after: first)
+          if first.isLast { store.endLook() }
         } else {
           outcome = try store.ingest(snapshot, polled: polled)
           read.set(polled, snapshot.allTypes, outcome, missing: store.lastMissing)
@@ -442,7 +457,10 @@ final class CaptureService {
 
   /// The person has just confirmed a clear: a copy from before that isn't tried again, or it would come
   /// back behind the clear. One that is being saved now is ahead of it.
-  func giveUp() { refused.settle(lastChangeCount) }
+  func giveUp() {
+    refused.settle(lastChangeCount)
+    read.clear(lastChangeCount)
+  }
 
   /// A copy that is to be saved isn't yet.
   var isSaving: Bool { gate.capturesInFlight > 0 && !unsaved.isEmpty }
@@ -458,7 +476,7 @@ final class CaptureService {
       // Orbit is about to write over it. If the store still refuses it, only the first such write waits.
       if count != ownChangeCount, let copy = refused.newest, copy.tries > 0, heldUp != count, tryAgain(atOnce: true) {
         heldUp = count
-      } else { lookAgain() }
+      } else { lookAgain(beforeWrite: true) }
     } else if count != ownChangeCount { captureNow() }
     return isSaving ? nil : count
   }
@@ -685,7 +703,9 @@ final class CaptureService {
   /// The pasteboard is read at the poll, on `sealQueue`, not later on `workQueue`: a held capture
   /// queue (a long index rewrite) would otherwise read it seconds later and keep only the newest
   /// copy. Not the main thread: a source that renders its data lazily would stall the UI.
-  func submit(_ polled: PolledCapture) {
+  /// `isRest`: a look at what came later. A write by Orbit waits for it, whatever comes of it: until then
+  /// the clip that it can take back is still there.
+  func submit(_ polled: PolledCapture, isRest: Bool = false) {
     let sealed = SealedSnapshotFuture()
     let board = pasteboard, store = store, budget = sealBudget, count = polled.changeCount
     // Ignore Next Copy covers one copy, so with others in line it isn't known yet which.
@@ -697,7 +717,7 @@ final class CaptureService {
       sealed.set(SealedPasteboardSnapshot.take(
         board, polledChangeCount: count, settings: settings,
         frontmostApp: polled.context.frontmostAppBundleID, budget: budget, onSkip: {
-          guard isFirst || !settings.ignoreNextCopy else { return }
+          guard !isRest, isFirst || !settings.ignoreNextCopy else { return }
           DispatchQueue.main.async { MainActor.assumeIsolated { _ = self?.unsaved.remove(count) } }
         }))
     }
@@ -727,18 +747,23 @@ final class CaptureService {
 
   /// Reads the newest copy once more if its app has added to it since. Costs one look at the list of
   /// types per copy, at a poll that runs anyway. A look in the first 100 ms isn't the last one.
-  private func lookAgain(mayEnd: Bool = true) {
-    guard scheduler.isStarted, let copy = read.newest, copy.polled.changeCount == lastChangeCount else { return }
+  /// `beforeWrite`: Orbit is about to write over the copy, so it is looked at after its last look too, and
+  /// asked for what is missing whenever that is.
+  private func lookAgain(mayEnd: Bool = true, beforeWrite: Bool = false) {
+    let newest = read.newest
+    guard scheduler.isStarted, let copy = newest ?? (beforeWrite ? read.last : nil), copy.polled.changeCount == lastChangeCount else { return }
     let isLast = mayEnd && ContinuousClock.now - copy.read > .milliseconds(100)
     let types = LivePasteboardSnapshot(pasteboard).allTypes, settings = copy.polled.applying(store.settings)
     // Its types may have been there and their data not.
-    let isMore = types != copy.types || ((copy.clip == nil && !copy.isKnown || !copy.missing.isEmpty) && isLast && !types.isEmpty)
-    // While Orbit saves nothing, only what can take the saved clip back is worth a look.
-    let isOff = settings.paused || settings.ignoreNextCopy
-    let again = isMore && (!isOff || copy.isNewClip && Self.canTakeBack(types, settings))
+    let lacksData = (copy.clip == nil && !copy.isKnown || !copy.missing.isEmpty) && !types.isEmpty
+    let isMore = types != copy.types || lacksData && (newest != nil && isLast || beforeWrite && !copy.isAsked)
+    // While Orbit saves nothing, only what can take the saved clip back is worth a look. After a clear only
+    // a mark is: the name of an app that isn't ignored would bring the copy back.
+    let isCleared = read.isCleared(copy), isOff = settings.paused || settings.ignoreNextCopy || isCleared
+    let again = isMore && (!isOff || copy.clip != nil && Self.canTakeBack(types, settings, byName: !isCleared))
     guard again || isLast else { return }
-    read.finish(again: again, isLast: isLast, isPlaced: again && Self.isPlaced(copy.clip))
-    if again { submit(copy.polled) }
+    read.finish(copy, again: again, isLast: isLast, isPlaced: again && Self.isPlaced(copy.clip), isAsked: copy.isAsked || beforeWrite)
+    if again { submit(copy.polled, isRest: true) } else { store.endLook() }
   }
 
   /// Tries again to delete the clips that the store refused to delete. One try at a time, so that
@@ -778,14 +803,14 @@ final class CaptureService {
     var polled = copy.polled
     if let ignored = newestApps.first(where: { !settings.permitsCapture(from: $0) }) { polled.context.frontmostAppBundleID = ignored }
     if let half = copy.half { read.resume(half, as: polled) }
-    submit(polled)
+    submit(polled, isRest: copy.half != nil)
     return true
   }
 
   /// Whether these types can say that a copy isn't to be saved: a mark, or a name of its app.
-  private static func canTakeBack(_ types: Set<String>, _ settings: Settings) -> Bool {
-    let marks: Set = [PasteboardTypes.concealed, PasteboardTypes.transient, PasteboardTypes.autoGenerated, PasteboardTypes.source]
-    return !types.isDisjoint(with: marks.union(settings.ignoredTypes))
+  private static func canTakeBack(_ types: Set<String>, _ settings: Settings, byName: Bool) -> Bool {
+    let marks: Set = [PasteboardTypes.concealed, PasteboardTypes.transient, PasteboardTypes.autoGenerated]
+    return !types.isDisjoint(with: marks.union(settings.ignoredTypes)) || byName && types.contains(PasteboardTypes.source)
   }
 
   private static func isPlaced(_ clip: ItemID?) -> Bool {
