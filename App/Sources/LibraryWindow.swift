@@ -1737,6 +1737,8 @@ final class LibraryViewModel {
     let first = Task.detached(priority: .userInitiated) { try? store.libraryTotals() }
     let all = Task.detached(priority: .userInitiated) {
       _ = await first.value
+      _ = try? store.readAheadForFirstCount(while: { !Task.isCancelled })
+      guard !Task.isCancelled else { return nil }
       return try? store.libraryStats(withStorage: false)
     }
     statsTask = Task { [weak self] in
@@ -1744,7 +1746,8 @@ final class LibraryViewModel {
         totals = known
         onChange?(.totals)
       }
-      let loaded: LibraryStats? = await all.value
+      // Closing the window cancels this task, and with it the reading ahead.
+      let loaded: LibraryStats? = await withTaskCancellationHandler { await all.value } onCancel: { all.cancel() }
       guard !Task.isCancelled, let self, let loaded else { return }
       totals = loaded.totals
       stats = loaded
