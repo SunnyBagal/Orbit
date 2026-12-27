@@ -1417,13 +1417,19 @@ final class LibraryViewModel {
 
   /// A limit, or a copy marked as secret a moment later, took clips away: keep nothing of their text.
   private func dropGonePreviews() {
-    let read = previewed.union(locationCache.keys.map(\.rawValue)), store = self.store
+    var read = previewed.union(locationCache.keys.map(\.rawValue))
+    if let quickLooked { read.insert(quickLooked.rawValue) }
     guard !read.isEmpty else { return }
+    let store = self.store
     Task { [weak self] in
-      let gone = await Task.detached(priority: .userInitiated) { Self.gone(read, from: store) }.value
+      let gone = await Task.detached(priority: .userInitiated) { [read] in Self.gone(read, from: store) }.value
       gone.forEach { self?.forgetContent(of: $0) }
+      if let shown = self?.quickLooked, gone.contains(shown) { self?.onQuickLookedGone?() }
     }
   }
+  /// The clip that Quick Look shows, and what closes it once that clip is gone.
+  var quickLooked: ItemID?
+  var onQuickLookedGone: (() -> Void)?
 
   /// A capture, eviction or clear while the window is open. Coalesced, so a burst of copies
   /// reloads once instead of re-running the stats scan and the page query per copy, and the
@@ -5691,12 +5697,15 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     overlay.onClose = { [weak self, weak overlay, weak returnFocus] in
       overlay?.removeFromSuperview()
       self?.quickLook = nil
+      self?.model.quickLooked = nil
       if let returnFocus { self?.view.window?.makeFirstResponder(returnFocus) }
     }
     overlay.frame = view.bounds
     overlay.autoresizingMask = [.width, .height]
     view.addSubview(overlay)
     quickLook = overlay
+    model.quickLooked = item.id
+    model.onQuickLookedGone = { [weak self] in self?.quickLook?.onClose?() }
     view.window?.makeFirstResponder(overlay)
   }
 
