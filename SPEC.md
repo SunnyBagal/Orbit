@@ -284,8 +284,8 @@ Hotkey; open on hover (on for notch screens, off for screens without a notch); p
 - **During a drag:** a global `leftMouseDragged` monitor, **active only during drags**, watches the drag pasteboard's `changeCount` to highlight the notch subtly. Fallback: highlight when the drag nears the notch.
 - **Privacy:** the drag pasteboard's contents are never read before the drop.
 - **Card:** ~280×180 pt under the notch.
-  - White outer rounded rectangle (~20 pt radius, soft shadow); off-white inner area with a dotted grid (drawn or tiled from a tiny texture) and a dashed rounded border.
-  - A white rounded-square upload button, a bold title and a muted subtitle. Text by kind:
+  - Black outer rounded rectangle (~20 pt radius, soft shadow); near-black inner area with a dotted grid (drawn or tiled from a tiny texture) and a dashed rounded border.
+  - A dark rounded-square icon badge, a bold title and a muted subtitle. Text by kind:
     - image: "Drop to save image" · "PNG, JPEG, HEIC, GIF up to 50 MB"
     - text: "Drop to save text"
     - files: "Drop to save file"
@@ -293,7 +293,7 @@ Hotkey; open on hover (on for notch screens, off for screens without a notch); p
 - **States:**
   1. nearing → notch highlight;
   2. reaching → card appears;
-  3. hovering the card → solid border (red for image, blue for text), icon scales up;
+  3. hovering the card → solid champagne border for every kind, icon scales up;
   4. dropped → checkmark ~0.6 s, then the card collapses and the item tops its panel;
   5. rejected → the reason in the border and subtitle; nothing saved.
 - **A drop never changes the clipboard.** It goes through the same capture pipeline (privacy, caps, dedup, blob store, serial thumbnailer) and never decodes on the main thread.
