@@ -136,6 +136,20 @@ enum LibraryKeepsPlaceAppProbe {
       try await rig.settle()
       check(rig.model.selectedID == rig.ids[285], "Undo of many: clip 285 is chosen", rig.chosen)
     }
+    do {
+      // A refresh chose the next clip and read its text. Undo shows the text of the clip that is back.
+      let rig = try await Rig(defaults, chosen: 250)
+      defer { rig.library.close() }
+      rig.model.delete(try rig.item(250))
+      try rig.copy()
+      rig.library.refreshIfOpen()
+      try await rig.wait("the new clip") { rig.model.containsItem(rig.ids[0]) }
+      try await rig.settle()
+      check(rig.chosen == "clip 252" && rig.model.selectedTextPreview == "Synthetic line 149", "control: the next clip and its text are shown", rig.chosen)
+      _ = rig.model.undoPendingDelete()
+      try await rig.settle()
+      check(rig.chosen == "clip 251" && rig.model.selectedTextPreview == "Synthetic line 150", "Undo after a refresh: the text is the returned clip's", rig.chosen)
+    }
     for order in [ClipOrder.recent, .app] {
       // Nearly the whole history, and a refresh while Undo is on offer finds few rows.
       let name = order == .recent ? "newest first" : "by app"
