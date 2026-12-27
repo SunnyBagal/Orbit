@@ -38,6 +38,54 @@ struct DeletedLivingHalfTests {
     #expect(gone.next(in: store).isEmpty)
   }
 
+  private func both() throws -> (plain: ItemID, rich: ItemID) {
+    let plain = try look(1), rich = try look(2, whole: true)
+    try #require(try look(3) == plain)
+    try #require(try look(3, whole: true, completing: plain, halfWasOlder: true) == rich)
+    return (plain, rich)
+  }
+
+  enum Delete: CaseIterable { case one, several, staged }
+  private func delete(_ id: ItemID, _ way: Delete) throws {
+    switch way {
+    case .one: try store.delete(id, asked: store.stagedSoFar)
+    case .several: try store.delete([id], asked: store.stagedSoFar)
+    case .staged: _ = try store.commitStagedDelete(token: store.stageDelete([id], asked: true))
+    }
+  }
+
+  @Test("The person deletes it a second time: the whole copy stays", arguments: Delete.allCases)
+  func deletedTwice(_ way: Delete) throws {
+    let (plain, rich) = try both()
+    try delete(plain, way)
+    try #require(try store.allItems(.text).map(\.id) == [rich])
+    try delete(plain, way)
+    #expect(try store.allItems(.text).map(\.id) == [rich])
+  }
+
+  @Test("Deleted between the two looks: it is no part of the whole copy, which a second delete leaves", arguments: Delete.allCases)
+  func deletedBetweenLooks(_ way: Delete) throws {
+    let plain = try look(1), rich = try look(2, whole: true)
+    try #require(try look(3) == plain)
+    let gone = GoneClips(of: [plain])
+    try store.delete(plain)
+    try #require(try look(3, whole: true, completing: plain, halfWasOlder: true) == rich)
+    #expect(store.ownClip(plain) == plain)
+    #expect(gone.next(in: store) == [plain])
+    try delete(plain, way)
+    #expect(try store.allItems(.text).map(\.id) == [rich])
+  }
+
+  @Test("While it waits for its delete nothing is pasted or dragged for it, and after Undo the whole copy again")
+  func waitsForItsDelete() throws {
+    let (plain, rich) = try both(), token = try store.stageDelete([plain], asked: true)
+    #expect(throws: ClipCoreError.self) { try store.writePlan(for: plain, mode: .normal, remember: false) }
+    #expect(throws: ClipCoreError.self) { try store.dragKind(of: plain) }
+    #expect(try store.writePlan(for: rich, mode: .normal, remember: false).itemID == rich)
+    #expect(try store.undoStagedDelete(token: token) == [plain])
+    #expect(try store.writePlan(for: plain, mode: .normal, remember: false).itemID == rich)
+  }
+
   @Test("Control: a half that is no clip of its own isn't gone while the clip that it joined is there")
   func noClipOfItsOwn() throws {
     let rich = try look(1, whole: true), half = try look(2)
