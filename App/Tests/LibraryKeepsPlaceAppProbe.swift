@@ -1,0 +1,226 @@
+import AppKit
+import ClipCore
+#if canImport(ClipCoreTestSupport)
+import ClipCoreTestSupport
+#endif
+
+/// Far down the Library's list, an action on one clip leaves the list where it is and chooses no clip that
+/// nobody pointed at: Undo brings back the clip it is about, and when a delete is final, a pin is set or a new
+/// copy comes, the newest clip isn't chosen instead. Return, Copy and ⌘⌫ act on the chosen one.
+/// Synthetic clips, own stores and defaults, offscreen. Every check is reported before the probe fails.
+@main @MainActor
+enum LibraryKeepsPlaceAppProbe {
+  struct Failure: Error { let what: String }
+  static var good = 0, bad = 0
+  static func check(_ ok: Bool, _ name: String, _ seen: String = "") {
+    if ok { good += 1 } else { bad += 1 }
+    print("\(ok ? "ok  " : "BAD ") \(name)\(seen.isEmpty ? "" : " | " + seen)")
+  }
+
+  /// One Library window on its own store of numbered texts, `ids[0]` the newest, read to 300 rows and scrolled
+  /// down to the clip that is chosen.
+  @MainActor final class Rig {
+    let store: ClipStore, library = LibraryWindow(), model: LibraryViewModel
+    var ids: [ItemID] = [], copies = 0
+
+    init(_ defaults: UserDefaults, order: ClipOrder = .recent, chosen: Int) async throws {
+      store = try ClipStore(directory: makeTemporaryStoreDirectory("keeps-place"))
+      library.show(store: store, settings: AppSettings(defaults: defaults), onCopy: { _, _, _ in }, onStoreMutated: {})
+      guard let model = library.activeModel, let window = library.activeWindow else { throw Failure(what: "no Library") }
+      self.model = model
+      window.setContentSize(NSSize(width: 1250, height: 815))
+      for _ in 0..<400 { try copy() }
+      model.clipOrder = order
+      model.loadFirstPage()
+      try await wait("the first page") { model.showsCurrentView && model.items.count == 50 }
+      while model.items.count < 300 {
+        let before = model.items.count
+        model.loadMore()
+        try await wait("the next page") { model.items.count > before && !model.isLoadingMore }
+      }
+      library.probeScrollFeed(toRow: chosen)
+      model.selectItem(try item(chosen))
+      try await settle()
+    }
+
+    func copy() throws {
+      copies += 1
+      let snapshot = RecordingSnapshot(changeCount: copies, [(PasteboardTypes.plainText, .text("Synthetic line \(copies)"))])
+      let context = CaptureContext(frontmostAppBundleID: "com.apple.Notes", now: Date(timeIntervalSince1970: 1_765_600_000 + Double(copies)))
+      guard case .stored(let id) = try store.ingest(snapshot, context: context) else { throw Failure(what: "a clip wasn't stored") }
+      ids.insert(id, at: 0)
+    }
+
+    func item(_ row: Int) throws -> ItemSummary {
+      guard let item = model.items.first(where: { $0.id == ids[row] }) else { throw Failure(what: "clip \(row) isn't listed") }
+      return item
+    }
+    func wait(_ what: String, seconds: Double = 5, _ ok: () -> Bool) async throws {
+      let end = ContinuousClock.now + .seconds(seconds)
+      while ContinuousClock.now < end { if ok() { return }; try await Task.sleep(for: .milliseconds(10)) }
+      throw Failure(what: "timed out: " + what)
+    }
+    func settle() async throws {
+      try await wait("the list and the preview") { !self.model.isLoadingPage && !self.model.isLoadingDetail }
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    /// The time for Undo is over, and the list was read again after that.
+    func outlastUndo() async throws {
+      try await wait("the end of Undo", seconds: LibraryWindow.deleteUndoWindow + 4) { !self.model.canUndoDelete }
+      try await Task.sleep(for: .milliseconds(500))
+      try await settle()
+    }
+
+    /// Where a clip's row is in the visible part of the list. Nil: it isn't listed.
+    func place(_ id: ItemID) -> CGFloat? {
+      guard let table = library.probeController?.probeFeedTable, let row = library.probeRow(of: id) else { return nil }
+      return table.rect(ofRow: row).minY - table.visibleRect.minY
+    }
+    /// The chosen clip, by its number from the newest. No text of a clip is printed.
+    var chosen: String { model.selectedID.map { id in ids.firstIndex(of: id).map { "clip \($0)" } ?? "a clip that is gone" } ?? "none" }
+
+    func expect(_ what: String, chosen wanted: Int, still anchor: ItemID, at before: CGFloat?) {
+      check(model.selectedID == ids[wanted], "\(what): clip \(wanted) is chosen", chosen)
+      let now = place(anchor)
+      check(before != nil && now != nil && abs(now! - before!) < 1, "\(what): the list stays where it is",
+            now == nil ? "that row is no longer listed, \(model.items.count) rows" : "moved \(Int(now! - (before ?? 0))) pt")
+    }
+  }
+
+  static func verify(_ defaults: UserDefaults) async throws {
+    for order in [ClipOrder.recent, .app] {
+      let name = order == .recent ? "newest first" : "by app"
+      do {
+        let rig = try await Rig(defaults, order: order, chosen: 250), anchor = rig.ids[249], before = rig.place(anchor)
+        defer { rig.library.close() }
+        check(rig.chosen == "clip 250" && before != nil, "control, \(name): clip 250 is chosen", rig.chosen)
+        rig.model.delete(try rig.item(250))
+        check(!rig.model.containsItem(rig.ids[250]) && rig.model.canUndoDelete, "control, \(name): it is deleted, with Undo")
+        _ = rig.model.undoPendingDelete()
+        try await rig.settle()
+        rig.expect("Undo, \(name)", chosen: 250, still: anchor, at: before)
+      }
+      do {
+        let rig = try await Rig(defaults, order: order, chosen: 250), anchor = rig.ids[249], before = rig.place(anchor)
+        defer { rig.library.close() }
+        rig.model.delete(try rig.item(250))
+        try await rig.outlastUndo()
+        check((try? rig.store.summary(rig.ids[250])) == nil, "control, \(name): the delete is final")
+        rig.expect("a final delete, \(name)", chosen: 251, still: anchor, at: before)
+      }
+    }
+    do {
+      // More clips than a refresh looks for past the rows it has.
+      let rig = try await Rig(defaults, chosen: 285)
+      defer { rig.library.close() }
+      rig.model.delete(try (40..<290).map(rig.item))
+      check(rig.model.items.count == 50, "control: 250 clips are deleted at once", "\(rig.model.items.count) rows")
+      _ = rig.model.undoPendingDelete()
+      try await rig.settle()
+      check(rig.model.selectedID == rig.ids[285], "Undo of many: clip 285 is chosen", rig.chosen)
+    }
+    do {
+      let rig = try await Rig(defaults, chosen: 250), anchor = rig.ids[249], before = rig.place(anchor)
+      defer { rig.library.close() }
+      rig.model.togglePin(try rig.item(250))
+      try await rig.wait("the pin") { (try? rig.store.summary(rig.ids[250]).isPinned) == true }
+      try await Task.sleep(for: .milliseconds(300))
+      try await rig.settle()
+      rig.expect("Pin", chosen: 250, still: anchor, at: before)
+    }
+    do {
+      let rig = try await Rig(defaults, chosen: 250), anchor = rig.ids[249], before = rig.place(anchor)
+      defer { rig.library.close() }
+      rig.model.delete(try rig.item(250))
+      try rig.copy()
+      rig.library.refreshIfOpen()
+      try await rig.wait("the new clip") { rig.model.containsItem(rig.ids[0]) }
+      try await rig.settle()
+      // Every number is one higher now.
+      rig.expect("a new copy after a delete", chosen: 252, still: anchor, at: before)
+      check(rig.model.canUndoDelete, "control: Undo was still on offer")
+    }
+    do {
+      // The last row that was read, and a new copy that pushes it one further before Undo.
+      let rig = try await Rig(defaults, chosen: 299)
+      defer { rig.library.close() }
+      rig.model.delete(try rig.item(299))
+      try rig.copy()
+      rig.library.refreshIfOpen()
+      try await rig.wait("the new clip") { rig.model.containsItem(rig.ids[0]) }
+      try await rig.settle()
+      _ = rig.model.undoPendingDelete()
+      try await rig.settle()
+      check(rig.model.selectedID == rig.ids[300], "Undo of the last row after a new copy: that clip is chosen", rig.chosen)
+    }
+    do {
+      // The history limit, a panel or another window took the chosen clip, and the Library only hears of a change.
+      let rig = try await Rig(defaults, chosen: 250), anchor = rig.ids[249], before = rig.place(anchor)
+      defer { rig.library.close() }
+      try rig.store.delete(rig.ids[250])
+      rig.library.refreshIfOpen()
+      try await rig.wait("the refresh") { !rig.model.containsItem(rig.ids[250]) }
+      try await rig.settle()
+      rig.expect("the chosen clip goes from outside", chosen: 251, still: anchor, at: before)
+    }
+    do {
+      let rig = try await Rig(defaults, chosen: 0)
+      defer { rig.library.close() }
+      for id in rig.ids.prefix(150) { try rig.store.pin(id) }
+      rig.model.selectScope(.pinned)
+      try await rig.wait("the pinned clips") { rig.model.showsCurrentView && rig.model.items.count == 50 }
+      while rig.model.items.count < 100 {
+        let before = rig.model.items.count
+        rig.model.loadMore()
+        try await rig.wait("more pinned clips") { rig.model.items.count > before && !rig.model.isLoadingMore }
+      }
+      let unpinned = rig.model.items[80], next = rig.model.items[81].id
+      rig.model.selectItem(unpinned)
+      rig.model.togglePin(unpinned)
+      try await rig.wait("the unpinned clip to go") { !rig.model.containsItem(unpinned.id) }
+      try await rig.settle()
+      check(rig.model.selectedID == next, "Unpin under Pinned: the next clip is chosen", rig.chosen)
+    }
+    do {
+      let rig = try await Rig(defaults, chosen: 250)
+      defer { rig.library.close() }
+      rig.model.delete(try rig.item(250))
+      rig.model.selectSection(.tool(.queue))
+      try await rig.settle()
+      rig.model.selectSection(.library)
+      try await rig.settle()
+      check(rig.model.selectedID == rig.ids[251], "a delete, then the queue and back: the next clip is chosen", rig.chosen)
+    }
+    do {
+      // A clear leaves the pinned clips and starts at the top, whatever was deleted before it.
+      let rig = try await Rig(defaults, chosen: 250)
+      defer { rig.library.close() }
+      for row in [100, 251] { try rig.store.pin(rig.ids[row]) }
+      rig.model.delete(try rig.item(250))
+      try rig.store.clearHistory()
+      rig.library.invalidateAfterDestructiveAttemptIfOpen()
+      try await rig.wait("what a clear leaves") { rig.model.items.count == 2 }
+      try await rig.settle()
+      check(rig.model.selectedID == rig.model.items.first?.id, "after a clear the first clip is chosen", rig.chosen)
+    }
+    do {
+      let rig = try await Rig(defaults, chosen: 0)
+      defer { rig.library.close() }
+      rig.model.delete(try rig.item(0))
+      try await rig.outlastUndo()
+      check(rig.model.selectedID == rig.ids[1], "control: after the newest clip the next one is chosen", rig.chosen)
+    }
+  }
+
+  static func main() async {
+    setvbuf(stdout, nil, _IOLBF, 0)
+    _ = NSApplication.shared
+    NSApp.setActivationPolicy(.prohibited)
+    LibraryWindow.benchOffscreen = true
+    let suite = "orbit-keeps-place-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+    do { try requireOrbitGuard(); try await verify(defaults) } catch { check(false, "stopped", "\(error)") }
+    defaults.removePersistentDomain(forName: suite)
+    print("\(good) of \(good + bad) ok")
+    if bad > 0 { exit(1) }
+  }
+}
