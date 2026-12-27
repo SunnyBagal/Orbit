@@ -76,14 +76,16 @@ enum PasteNextTakesItsClipAppProbe {
     try? await Task.sleep(for: .milliseconds(40))
   }
 
-  static var written: String {
-    let types = board.types ?? []
-    return types.contains(.html) ? "the whole copy" : types.contains(.string) ? "a plain clip" : "nothing"
+  /// The clip that Soltro's own marker names on the board. Nil: nothing was written.
+  static var written: String? {
+    board.data(forType: NSPasteboard.PasteboardType(PasteboardTypes.orbitItemID)).map { String(decoding: $0, as: UTF8.self) }
   }
-  static func order(_ clips: Clips) -> String {
-    hub.data.queue.map { $0 == clips.half ? "half" : $0 == clips.whole ? "whole" : $0 == clips.next ? "next" : "?" }.joined(separator: ", ")
+  static func name(_ id: String, _ clips: Clips) -> String {
+    id == clips.half ? "half" : id == clips.whole ? "whole" : id == clips.next ? "next" : "?"
   }
-  static func seen(_ clips: Clips) -> String { "\(written) written, queue: \(order(clips))" }
+  static func seen(_ clips: Clips) -> String {
+    "written: \(written.map { name($0, clips) } ?? "nothing"), queue: \(hub.data.queue.map { name($0, clips) }.joined(separator: ", "))"
+  }
 
   // MARK: Cases
 
@@ -94,16 +96,16 @@ enum PasteNextTakesItsClipAppProbe {
       hub.update { $0.queue = way.takesAnyPlace ? [clips.next, clips.half, clips.whole] : [clips.half, clips.next] }
       await give(way, clips.half)
       let left = way.takesAnyPlace ? [clips.next, clips.whole] : [clips.next]
-      check(outcomes.count == 1 && written == "the whole copy", "\(way.rawValue): the whole copy is given out", seen(clips))
+      check(outcomes.count == 1 && written == clips.whole && board.types?.contains(.html) == true, "\(way.rawValue): the whole copy is given out", seen(clips))
       check(hub.data.queue == left, "\(way.rawValue): the clip leaves the queue, and only that one", seen(clips))
       guard way == .next else { continue }
       await give(way, clips.next)
-      check(written == "a plain clip" && hub.data.queue.isEmpty, "\(way.rawValue) again: the clip after it, not the same one", seen(clips))
+      check(outcomes.count == 1 && written == clips.next && hub.data.queue.isEmpty, "\(way.rawValue) again: the clip after it, not the same one", seen(clips))
     }
     let clips = try pair("two")
     hub.update { $0.queue = [clips.half, clips.whole, clips.next] }
     await give(.next, clips.half)
-    check(hub.data.queue == [clips.whole, clips.next], "Paste next with the whole copy queued as well: that one keeps its place", seen(clips))
+    check(written == clips.whole && hub.data.queue == [clips.whole, clips.next], "Paste next with the whole copy queued as well: that one keeps its place", seen(clips))
   }
 
   /// The half is no clip of its own, so its place goes to the clip that it joined.
@@ -119,9 +121,23 @@ enum PasteNextTakesItsClipAppProbe {
       }
       await give(.next, clips.half)
       if !early { hub.join([half: whole]) }
-      check(written == "the whole copy" && hub.data.queue == [clips.next],
+      check(written == clips.whole && hub.data.queue == [clips.next],
             "control: the half joins an older clip during the paste, the queue hears of it \(early ? "before" : "after") the end: its place is empty", seen(clips))
     }
+  }
+
+  /// The clip is taken out of the queue by hand while Soltro waits for the app. False: the wait ended before that.
+  static func giveWhileTakenOut(_ way: Way, _ clips: Clips) async -> Bool {
+    var looks = 0, isTakenOut = false
+    await give(way, clips.half, front: {
+      looks += 1
+      if looks == 2 {
+        isTakenOut = hub.data.queue.contains(clips.half)
+        hub.update { $0.queue.removeAll { $0 == clips.half } }
+      }
+      return looks < 4 ? nil : .current
+    })
+    return isTakenOut
   }
 
   static func nothingGivenOut() async throws {
@@ -130,17 +146,12 @@ enum PasteNextTakesItsClipAppProbe {
     refuses = true
     await give(.next, clips.half)
     refuses = false
-    check(hub.data.queue == [clips.half, clips.next], "control: the paste fails: the queue is unchanged", seen(clips))
+    check(outcomes.count == 1 && written == nil && hub.data.queue == [clips.half, clips.next], "control: the paste fails: the queue is unchanged", seen(clips))
 
     clips = try pair("taken out")
     hub.update { $0.queue = [clips.half, clips.next] }
-    var looks = 0
-    await give(.back, clips.half, front: {
-      looks += 1
-      if looks == 2 { hub.update { $0.queue.removeFirst() } }
-      return looks < 4 ? nil : .current
-    })
-    check(outcomes.isEmpty && written == "nothing" && hub.data.queue.last == clips.next,
+    let isTakenOut = await giveWhileTakenOut(.back, clips)
+    check(isTakenOut && outcomes.isEmpty && written == nil && hub.data.queue == [clips.next],
           "control: taken out by hand while Soltro waits for the app: nothing is pasted", seen(clips))
   }
 
@@ -149,7 +160,7 @@ enum PasteNextTakesItsClipAppProbe {
     hub.update { $0.queue = [clips.half, clips.next] }
     _ = try store.stageDelete([ItemID(clips.whole)], asked: true)
     await give(.back, clips.half)
-    check(written == "a plain clip" && hub.data.queue == [clips.next], "control: the whole copy is deleted: the clip itself is pasted, and leaves", seen(clips))
+    check(written == clips.half && board.types?.contains(.html) == false && hub.data.queue == [clips.next], "control: the whole copy is deleted: the clip itself is pasted, and leaves", seen(clips))
   }
 
   // MARK: The app
