@@ -5851,7 +5851,11 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         syncInspectorTools()
         layoutFooter()
       }
-      if model.tool == .queue { pinsQueue.syncQueue() }
+      if model.tool == .queue {
+        // A clear, a limit or the panel can have taken pins away, and the queue's clips don't tell.
+        if pinsAt != model.removals { pinsAt = model.removals; pinsQueue.reload() }
+        pinsQueue.syncQueue()
+      }
       if browsingShelves { madeCollections?.readReturned() }
       followFocus()
     case .feedAppMetadata:
