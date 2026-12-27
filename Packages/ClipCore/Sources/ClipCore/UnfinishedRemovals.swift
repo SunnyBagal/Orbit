@@ -46,7 +46,7 @@ extension ClipStore {
   /// folder only, so it works while the database is locked.
   static let removalNote = ".remove-"
 
-  public var hasUnfinishedRemovals: Bool { !removals.isEmpty }
+  public var hasUnfinishedRemovals: Bool { !removals.isEmpty || !joins.ids.isEmpty }
 
   /// Deletes a clip that turned out to be secret. It is hidden everywhere at once. If the store refuses
   /// the delete, it stays hidden until `finishRemovals`, or the next launch, gets through.
@@ -61,8 +61,10 @@ extension ClipStore {
   /// when a try is cut short after some of them went: see `GoneClips`.
   public func finishLater(token: Int, onDone: @escaping @Sendable () -> Void) { removals.setRefused(token, onDone) }
 
-  /// Tries again to delete what `removeSecret` couldn't, and then what `finishLater` left. Never on the main thread.
+  /// Tries again what `withdraw` couldn't, to delete what `removeSecret` couldn't, and then what `finishLater`
+  /// left. Never on the main thread.
   public func finishRemovals() {
+    finishWithdrawals()
     for (id, var removal) in removals.all {
       do {
         try finish(&removal, of: id)
