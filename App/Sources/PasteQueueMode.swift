@@ -51,6 +51,8 @@ final class PasteQueueMode {
     let plan: WritePlan
     let links: Set<Data>
     let notice: PasteNotice?
+    /// `ClipStore.withdrawals` when it was read. After another one it can hold a secret copy.
+    let withdrawals: Int
   }
   /// A clip that one ⌘V put on the clipboard. It outlives the mode: an app can still read it.
   private struct Offer {
@@ -254,14 +256,14 @@ final class PasteQueueMode {
   /// plain text has changed since.
   private func prepare() {
     let mode = defaultMode()
-    guard isOn, let id = hub.data.queue.first, ready?.id != id || ready?.mode != mode,
+    guard isOn, let id = hub.data.queue.first, ready?.id != id || ready?.mode != mode || ready?.withdrawals != store.withdrawals,
           preparingID != id || preparingMode != mode else { return }
     ready = nil
     stagedID = nil
     preparing?.cancel()
     preparingID = id
     preparingMode = mode
-    let store = self.store, files = environment.files
+    let store = self.store, files = environment.files, withdrawals = store.withdrawals
     preparing = Task { [weak self] in
       let read = await Task.detached(priority: .userInitiated) { () -> Result<WritePlan, any Error> in
         Result { try store.writePlan(for: ItemID(id), mode: mode, remember: false) }
@@ -270,10 +272,12 @@ final class PasteQueueMode {
       switch read {
       case .success(let plan):
         let links = FileLinkFilter.links(in: plan)
-        if links.isEmpty { found = .ready(Ready(id: id, mode: mode, plan: plan, links: [], notice: nil)); break }
+        if links.isEmpty { found = .ready(Ready(id: id, mode: mode, plan: plan, links: [], notice: nil, withdrawals: withdrawals)); break }
         let statuses = await withCheckedContinuation { done in files.check(links) { done.resume(returning: $0) } }
         let filtered = FileLinkFilter(plan, statuses: statuses, mode: mode, pastes: true)
-        found = filtered.plan.map { .ready(Ready(id: id, mode: mode, plan: $0, links: FileLinkFilter.links(in: $0), notice: filtered.notice)) }
+        found = filtered.plan.map {
+          .ready(Ready(id: id, mode: mode, plan: $0, links: FileLinkFilter.links(in: $0), notice: filtered.notice, withdrawals: withdrawals))
+        }
           ?? .noFiles(filtered.notice ?? .noFiles(1, unavailable: false))
       case .failure(ClipCoreError.unknownItem):
         // Staged for deletion, it can still come back with Undo, so it keeps its place.
@@ -321,6 +325,7 @@ final class PasteQueueMode {
         skipped("a deleted clip")
         continue
       }
+      if let ready, ready.withdrawals != store.withdrawals { prepare() }
       if isClear(at: now), isCapturing?() != true, isDelivering?() != true, let ready, ready.id == hub.data.queue.first {
         let whole = completions
         guard await isStillThere(ready) else { continue }
@@ -334,6 +339,7 @@ final class PasteQueueMode {
           await environment.sleep(0.004)
           continue
         }
+        guard ready.withdrawals == store.withdrawals else { continue }
         guard claim() else { late = true; break }
         return write(ready, pass) ? .paste : .take
       }
