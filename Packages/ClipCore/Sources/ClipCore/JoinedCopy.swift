@@ -48,7 +48,14 @@ final class JoinedCopies: @unchecked Sendable {
   }
   var all: [ItemID: Withdrawal] { lock.withLock { waiting } }
   var ids: Set<String> { lock.withLock { Set(waiting.keys.map(\.rawValue)) } }
-  func set(_ id: ItemID, _ withdrawal: Withdrawal?) { lock.withLock { waiting[id] = withdrawal } }
+  func set(_ id: ItemID, _ withdrawal: Withdrawal?) {
+    lock.withLock {
+      if waiting[id] == nil, withdrawal != nil { count += 1 }
+      waiting[id] = withdrawal
+    }
+  }
+  private var count = 0
+  var withdrawals: Int { lock.withLock { count } }
 }
 
 extension ClipStore {
@@ -75,6 +82,10 @@ extension ClipStore {
     return JoinedCopy(clip: clip, at: time, time: row["lastCopiedAt"], app: row["sourceApp"], formats: formats,
                       place: index.map { ($0, misdated[$0].place) })
   }
+
+  /// How often a clip had to give a secret copy back. Take it before a `writePlan` that isn't written at
+  /// once: if it is another one by then, the plan can hold what is gone from the clip.
+  public var withdrawals: Int { joins.withdrawals }
 
   /// The last timed look at the newest copy is over. A late mark can still show before a write by Orbit, so
   /// what the copy did stays known, but not formats that would take up memory until the next copy.
