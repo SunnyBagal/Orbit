@@ -82,10 +82,18 @@ extension ClipStore {
 
   /// The newest copy joined `clip` and turned out to be secret: the clip is as it was before. If the store
   /// refuses, the clip stays hidden everywhere until `finishRemovals`, or the next launch, gets through.
-  func withdraw(from clip: ItemID) {
-    guard let copy = joins.newest, copy.clip == clip.rawValue else { return }
-    joins.set(nil)
-    joins.set(clip, .init(copy: copy))
+  func withdraw(from clip: ItemID, at date: Date) {
+    guard var copy = joins.newest, copy.clip == clip.rawValue else { return }
+    let time = date.timeIntervalSince1970
+    if copy.at == time {
+      joins.set(nil)
+      joins.set(clip, .init(copy: copy))
+    } else {
+      // The clip was copied again since. It gives back one copy, and what it had before the later one was the secret's.
+      copy.formats = nil
+      joins.set(copy)
+      joins.set(clip, .init(copy: JoinedCopy(clip: copy.clip, at: time, time: copy.time, app: copy.app, formats: nil, place: nil)))
+    }
     hiddenChanged()
     finishWithdrawals()
   }
