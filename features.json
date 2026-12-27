@@ -693,7 +693,7 @@
       "id": "D002",
       "milestone": "v1.1",
       "seam": "acceptance: installed Release app, driven from outside",
-      "description": "Dragging onto the notch shows the drop card with kind-specific text; hovering it turns the border solid (red image / blue text) and scales the icon.",
+      "description": "Dragging onto the notch shows the drop card with kind-specific text; hovering it turns the border solid champagne and scales the icon.",
       "spec": "Drop-to-notch",
       "passes": false
     },
