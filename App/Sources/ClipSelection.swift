@@ -612,8 +612,9 @@ extension LibraryViewModel {
 
   /// Return, ⌘C and ⌘⌫ in the list. With nothing checked they reach the focused row, and straight after a
   /// search is typed that row still belongs to the earlier results: the key does nothing until the rows
-  /// the search asked for are on screen (then the first of them is focused).
-  var keysReachFocus: Bool { !marks.isEmpty || showsCurrentView }
+  /// the search asked for are on screen (then the first of them is focused). So too while the list is still
+  /// looking for a clip it was opened on: the focused row is only the first one that was read.
+  var keysReachFocus: Bool { !marks.isEmpty || showsCurrentView && focusWanted == nil }
   func copyPickedByKey() { if keysReachFocus { copyPicked() } }
   func deletePickedByKey() { if keysReachFocus { deletePicked() } }
 
