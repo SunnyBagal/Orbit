@@ -38,7 +38,7 @@ The owner wants a clipboard manager that:
 
 ## Solution
 
-Orbit is a Dock-less, notch-anchored clipboard manager for macOS 15+, with a status item and menu.
+Orbit is a notch-anchored clipboard manager for macOS 15+, with a status item, a menu and a Dock icon that can be switched off (on by default).
 
 - **Two panels** hang side by side, with no gap, centred under the notch (or at the top centre on screens without a notch): images on the left, text on the right, on a background you choose.
 - **Opening:** resting the pointer on the notch opens the section you last opened, or Workspace if there is none. The history panels open this way in **hover mode**, which is mouse-only and never takes your keystrokes. The hotkey opens them in **keyboard mode**: arrows, type-to-search, Return.
