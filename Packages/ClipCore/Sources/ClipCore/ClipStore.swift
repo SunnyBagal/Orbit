@@ -1193,7 +1193,9 @@ public final class ClipStore: @unchecked Sendable {
   public func representations(_ id: ItemID) throws -> [Representation] {
     if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
     return try db.read { db in
-      try storedRepresentations(db, itemID: id).map { Representation(type: $0.type, data: $0.data) }
+      try storedRepresentations(db, itemID: id).map {
+        Representation(type: $0.type, data: $0.data, pasteboardItem: $0.pasteboardItem)
+      }
     }
   }
 

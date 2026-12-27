@@ -27,7 +27,7 @@ extension ClipStore {
   /// Reads only what a preview of `id` shows; see `PreviewSource`.
   public func previewSource(_ id: ItemID) throws -> PreviewSource {
     if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
-    struct StoredRow { let type: String; let hash: String?; let inlineBytes: Int; let data: Data? }
+    struct StoredRow { let item: Int; let type: String; let hash: String?; let inlineBytes: Int; let data: Data? }
     let (panel, rows): (Panel, [StoredRow]) = try db.read { db in
       guard let panelRaw = try String.fetchOne(db, sql: "SELECT panel FROM item WHERE id = ?", arguments: [id.rawValue])
       else { throw ClipCoreError.unknownItem(id) }
@@ -36,11 +36,14 @@ extension ClipStore {
       let placeholders = Array(repeating: "?", count: wanted.count).joined(separator: ", ")
       // Inline bytes are fetched only for wanted types; everything else contributes its size alone.
       let rows = try Row.fetchAll(db, sql: """
-        SELECT type, blobHash, length(data) AS inlineBytes,
+        SELECT pasteboardItem, type, blobHash, length(data) AS inlineBytes,
                CASE WHEN type IN (\(placeholders)) AND blobHash IS NULL THEN data END AS wantedData
         FROM representation WHERE itemId = ? ORDER BY pasteboardItem, ord
         """, arguments: StatementArguments(wanted + [id.rawValue]))
-        .map { StoredRow(type: $0["type"], hash: $0["blobHash"], inlineBytes: $0["inlineBytes"] ?? 0, data: $0["wantedData"]) }
+        .map {
+          StoredRow(item: $0["pasteboardItem"], type: $0["type"], hash: $0["blobHash"],
+                    inlineBytes: $0["inlineBytes"] ?? 0, data: $0["wantedData"])
+        }
       return (panel, rows)
     }
 
@@ -74,9 +77,9 @@ extension ClipStore {
     for row in rows where Self.previewTextTypes.contains(row.type) {
       if let hash = row.hash, BlobStore.isHash(hash) {
         // A deleted-meanwhile blob just drops that format from the preview.
-        if let data = try? blobs.read(hash) { text.append(Representation(type: row.type, data: data)) }
+        if let data = try? blobs.read(hash) { text.append(Representation(type: row.type, data: data, pasteboardItem: row.item)) }
       } else if let data = row.data {
-        text.append(Representation(type: row.type, data: data))
+        text.append(Representation(type: row.type, data: data, pasteboardItem: row.item))
       }
     }
     return PreviewSource(textRepresentations: text, imageURL: nil, imageData: nil, byteCount: byteCount)
