@@ -8,27 +8,46 @@ public enum TextExtraction {
   /// A clip's text, for search, preview, saved text and a plain paste: of each item copied together, in
   /// order, its plain text, or if that is blank its RTF's text, or if that is blank its HTML's, or else the
   /// blank plain text after all.
-  /// `formats` are in stored order, and `read` is asked only for those that are needed. With a `limit`,
-  /// reading stops once the texts pass that many bytes.
+  /// `formats` are in stored order, item by item, and `read` is asked only for those that are needed. With
+  /// a `limit`, reading stops once the texts pass that many bytes. `goesOn` gets each text and says
+  /// whether the next one is needed.
   static func texts<Stored, Failure: Error>(
     of formats: [(item: Int, type: String, data: Stored)], limit: Int? = nil,
-    read: (Stored) throws(Failure) -> Data
+    read: (Stored) throws(Failure) -> Data, goesOn: (Data) -> Bool = { _ in true }
   ) throws(Failure) -> [(item: Int, data: Data)] {
-    var found: [(item: Int, data: Data)] = [], size = 0
-    for item in Set(formats.map(\.item)).sorted() {
-      func stored(_ type: String) throws(Failure) -> Data? {
-        guard let format = formats.first(where: { $0.item == item && $0.type == type }) else { return nil }
-        return try read(format.data)
+    var found: [(item: Int, data: Data)] = [], size = 0, at = 0
+    while at < formats.count {
+      let item = formats[at].item
+      var storedPlain: Stored?, storedRTF: Stored?, storedHTML: Stored?
+      while at < formats.count, formats[at].item == item {
+        let format = formats[at]
+        switch format.type {
+        case PasteboardTypes.plainText where storedPlain == nil: storedPlain = format.data
+        case PasteboardTypes.rtf where storedRTF == nil: storedRTF = format.data
+        case PasteboardTypes.html where storedHTML == nil: storedHTML = format.data
+        default: break
+        }
+        at += 1
       }
-      let plain = try stored(PasteboardTypes.plainText)
-      var text = plain
-      if let plain, isBlank(plain) { text = nil }
-      if text == nil, let rich = try stored(PasteboardTypes.rtf) { text = readable(limit) { rtf(rich, limit: $0) } }
-      if text == nil, let markup = try stored(PasteboardTypes.html) { text = readable(limit) { html(markup, limit: $0) } }
+      var plain: Data?, text: Data?
+      if let storedPlain {
+        let data = try read(storedPlain)
+        plain = data
+        if !isBlank(data) { text = data }
+      }
+      if text == nil, let storedRTF {
+        let data = try read(storedRTF)
+        text = readable(limit) { rtf(data, limit: $0) }
+      }
+      if text == nil, let storedHTML {
+        let data = try read(storedHTML)
+        text = readable(limit) { html(data, limit: $0) }
+      }
       guard let chosen = text ?? plain else { continue }
       found.append((item, chosen))
       size += chosen.count + 1
       if let limit, size > limit + 1 { break }
+      if !goesOn(chosen) { break }
     }
     return found
   }
