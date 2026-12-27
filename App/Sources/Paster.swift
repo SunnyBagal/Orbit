@@ -247,7 +247,10 @@ enum Paster {
     guard let source = CGImageSourceCreateWithData(picture as CFData, options) else { return nil }
     let output = NSMutableData()
     guard let destination = CGImageDestinationCreateWithData(output, type as CFString, 1, nil) else { return nil }
-    CGImageDestinationAddImageFromSource(destination, source, 0, nil)
+    // Orbit and the other app stand still meanwhile. One filter for all rows, where ImageIO otherwise tries several,
+    // takes about half the time for a photo and gives the same picture.
+    let quick = [kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGCompressionFilter: IMAGEIO_PNG_FILTER_UP]]
+    CGImageDestinationAddImageFromSource(destination, source, 0, type == PasteboardTypes.png ? quick as CFDictionary : nil)
     return CGImageDestinationFinalize(destination) ? output as Data : nil
   }
 

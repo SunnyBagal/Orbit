@@ -68,7 +68,7 @@ class ScriptSafetyTests(unittest.TestCase):
             CopyChanged CopyChangedOffMain
             Collect CollectKeepsKeyboard QueueTicked
             LateRegexTimeout StaleSeal WithdrawnFile UnreadableRecord QueueDeletedFile QueueLivingClip
-            DragOut DragOutShelf
+            DragOut DragOutShelf DragLargePicture
             LibraryChartsRest
             AgentRecent KeptSettings PinNames CalendarReads KeyboardLayouts LibraryCapsLock LibraryQueueUndo QuitDuringAlerts QuitWhileAsking
             SystemPage SystemPicture SystemCost
