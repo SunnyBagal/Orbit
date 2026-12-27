@@ -23,7 +23,7 @@ Build products and evidence stay under `~/Projects/orbit-work/builds/<task>/`. T
 
 ## Guided One-Sitting Session (`scripts/owner-session.sh`)
 
-To run the remaining owner-only release-readiness checks in one guided sitting (signed Release build & install, preflight, `B04`–`B08` signposts, live paste trials, `B09` copy latency, pointer-moving `B11` CPU/wakeups, and Step 5 deletion/quit checks), use [`scripts/owner-session.sh`](../scripts/owner-session.sh):
+To run the remaining owner-only release-readiness checks in one guided sitting (signed Release build & install, preflight, `B04`–`B08` signposts, `B09` copy latency and pointer-moving `B11` CPU/wakeups), use [`scripts/owner-session.sh`](../scripts/owner-session.sh). Its `paste` and `delete-quit` steps refuse until they are moved to the test copy:
 
 ```sh
 # Preview every step, exact commands, output paths, and features.json IDs without running anything:
@@ -39,7 +39,7 @@ scripts/owner-session.sh --skip-build --build-sha SHA
 
 - **Live sessions** require an interactive terminal. The session asks before each step and passes `--owner-run` to the live tools for you. Use `scripts/owner-session.sh --skip-build` for an existing signed installation. The build step uses a clean archive of HEAD, so it excludes untracked signing settings. It requires Soltro to be closed and the install path to be vacant.
 - **Session files** live outside the checkout. The script prints the session root under `~/Projects/orbit-work/builds/owner-session-<unique>/`. Inside it, review summaries in `bench/results/owner-session-<sha>-<timestamp>/`. Keep traces, XML and build logs in `bench/results/raw/owner-session-<sha>-<timestamp>/` private.
-- **End-of-session summary:** prints pass/fail/skip status per step and lists which `features.json` IDs (`B04`–`B09`, `B11`) each passing result can flip. `B08` needs both the signposts and the paste step to pass on the same installed build. Full acceptance (`A001`–`A028`), `B01` (`scripts/mem-gate.sh --mode full`), `B02`/`B12`, `B03`, `B10`, `B13`, and `D001`–`D004` remain in Steps 1, 3B–3D, 3G–3H, and 4 below.
+- **End-of-session summary:** prints pass/fail/skip status per step and lists which `features.json` IDs (`B04`–`B09`, `B11`) each passing result can flip. `B08` can't be finished here while the paste step refuses: its correct pastes come from `A004` and `A005`, on a test copy of the same build. Full acceptance (`A001`–`A028`), `B01` (`scripts/test-day.sh step 1`), `B02`/`B12`, `B03`, `B10`, `B13`, and `D001`–`D004` remain in Steps 1, 3B–3D, 3G–3H, and 4 below.
 
 ---
 
@@ -197,7 +197,7 @@ With Accessibility re-enabled after `A020`, quit Soltro and launch the signed Re
    ```
 2. Perform the workload against a scratch TextEdit document. Do a few more than 100 of each: an interval that never finishes counts as a slow one.
    - **100 hotkey opens** (B04, `HotkeyPanelsVisible`, p95 ≤ 50 ms): press Soltro's hotkey from a **closed** state, wait for both panels to appear, press `Esc` to close, repeat ×100. *(Repeat hotkey presses while already open do not emit `HotkeyPanelsVisible`.)*
-   - **100 pastes** (B08, `PastePosted`, `outcome=posted`, p95 ≤ 30 ms): open Soltro and commit a paste (Return, click, or context-menu Paste) into the scratch document, repeat ×100. The 50/50 correct pastes come from Step 3A.
+   - **100 pastes** (B08, `PastePosted`, `outcome=posted`, p95 ≤ 30 ms): open Soltro and commit a paste (Return, click, or context-menu Paste) into the scratch document, repeat ×100. The 50/50 correct pastes come from `A004` and `A005` (Step 1), because Step 3A is off.
    - **100 Clipboard hover opens** (B05, `HoverPanelsVisible`, `outcome=visible`, p95 ≤ 50 ms): open Clipboard with the hotkey once first, then rest on the notch, leave, repeat ×100. A hover that brings back another section, or a featured watch, isn't timed.
    - **100 opens with images in view** (B06, `VisibleThumbnails`, p95 ≤ 100 ms): the opens above count if you leave the panels up until the thumbnails fill.
    - **100 search keystrokes** (B07, `SearchResultsShown`, `outcome=shown`, p95 ≤ 50 ms): type in the search field and let each result show.
