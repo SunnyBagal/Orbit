@@ -156,6 +156,17 @@ enum DeletedHalfPlacesAppProbe {
     }
   }
 
+  // MARK: The clip that is dragged is the one that lands
+
+  static func dragged() async throws {
+    let rig = try await Rig("drag"), drag = NSPasteboard.withUniqueName()
+    defer { ClipDrag.end([]); drag.releaseGlobally(); rig.end() }
+    guard let writer = ClipDrag.item(for: rig.half, in: rig.store, tell: { _ in }), drag.writeObjects([writer]) else { throw Failure(what: "drag") }
+    let ids = ClipDrag.clips(in: drag)
+    check(ids == [rig.half.rawValue], "dragged inside Soltro: a shelf or the queue gets that clip", ids == [rig.whole.rawValue] ? "the whole copy" : "\(ids.count) clips")
+    check(drag.pasteboardItems?.first?.data(forType: .rtf) != nil, "control: another app gets the whole copy, as with a paste")
+  }
+
   static func main() {
     setvbuf(stdout, nil, _IOLBF, 0)
     _ = NSApplication.shared
@@ -164,6 +175,7 @@ enum DeletedHalfPlacesAppProbe {
     let cases: [(String, @MainActor () async throws -> Void)] = [
       ("The deleted clip leaves its places", leavesPlaces),
       ("The whole copy keeps its row", keepsRow),
+      ("The clip that is dragged is the one that lands", dragged),
     ]
     var finished = false
     Task { @MainActor in
