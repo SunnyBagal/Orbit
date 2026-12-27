@@ -155,6 +155,51 @@ enum PasteNextTakesItsClipAppProbe {
           "control: taken out by hand while Soltro waits for the app: nothing is pasted", seen(clips))
   }
 
+  /// The whole copy is queued by itself as well, so it must not go in the place of the clip that was taken out.
+  static func takenOutBesideTheWhole() async throws {
+    for way in [Way.back, .listedBack] {
+      let clips = try pair("beside \(way)")
+      hub.update { $0.queue = way.takesAnyPlace ? [clips.next, clips.half, clips.whole] : [clips.half, clips.whole, clips.next] }
+      let isTakenOut = await giveWhileTakenOut(way, clips)
+      check(isTakenOut && outcomes.isEmpty && written == nil
+              && hub.data.queue == (way.takesAnyPlace ? [clips.next, clips.whole] : [clips.whole, clips.next]),
+            "\(way.rawValue): taken out by hand meanwhile: nothing is pasted, and the whole copy keeps its place", seen(clips))
+    }
+  }
+
+  /// The clip waits for its delete. Its place waits too, for Undo.
+  static func halfDeleted() async throws {
+    for way in Way.allCases {
+      let clips = try pair("staged \(way)")
+      hub.update { $0.queue = [clips.half, clips.next] }
+      let token = try store.stageDelete([ItemID(clips.half)], asked: true)
+      await give(way, clips.half)
+      let isKept = written == nil && hub.data.queue == [clips.half, clips.next]
+      check(isKept, "\(way.rawValue): the clip is deleted, Undo is still there: nothing is given out, and it keeps its place", seen(clips))
+      _ = try store.undoStagedDelete(token: token)
+    }
+  }
+
+  /// ⌘V has read the first half already when the look at the whole copy finds the other clip.
+  static func readTooEarly() async throws {
+    guard let mode = hub.pasteMode else { throw Failure(what: "no ⌘V mode") }
+    let half = try copy("early"), whole = try copy("early", whole: true), next = try copy("early next")
+    let clips = Clips(half: half.rawValue, whole: whole.rawValue, next: next.rawValue)
+    guard try copy("early") == half, store.current(half) == half else { throw Failure(what: "no half") }
+    hub.update { $0.queue = [clips.half, clips.next] }
+    board.clearContents()
+    mode.turnOn()
+    try await Task.sleep(for: .milliseconds(300)) // it has been read by now
+    guard try copy("early", whole: true, again: true, completing: half, wasOlder: true) == whole else { throw Failure(what: "no join") }
+    let answer = await mode.pressed(claim: { true })
+    check(answer == .paste && written == clips.whole, "⌘V: the whole copy came after the clip was read: it is pasted, as by Paste next", seen(clips))
+    _ = board.data(forType: .string) // as the app does, which takes the clip
+    try await Task.sleep(for: .milliseconds(100))
+    check(hub.data.queue == [clips.next], "control: ⌘V: the clip leaves the queue, and only that one", seen(clips))
+    mode.turnOff()
+    try await Task.sleep(for: .milliseconds(500)) // until the clip counts as handed over
+  }
+
   static func wholeDeleted() async throws {
     let clips = try pair("deleted")
     hub.update { $0.queue = [clips.half, clips.next] }
@@ -203,9 +248,12 @@ enum PasteNextTakesItsClipAppProbe {
     LibraryWindow.benchOffscreen = true
     do {
       let (defaults, suite) = try start()
+      try await readTooEarly() // first: after another paste ⌘V waits a moment
       try await bothInHistory()
       try await joinsDuringPaste()
       try await nothingGivenOut()
+      try await takenOutBesideTheWhole()
+      try await halfDeleted()
       try await wholeDeleted()
       hub.update { $0.queue = [] }
       defaults.removePersistentDomain(forName: suite)
