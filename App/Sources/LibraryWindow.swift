@@ -990,6 +990,8 @@ final class LibraryViewModel {
   /// The header's numbers. `stats` has them too, but later: it counts the whole history first.
   private(set) var totals: LibraryTotals?
   var stats: LibraryStats?
+  /// The full count is under way. Once it has ended, also with an error, the rows say what it didn't.
+  private(set) var isCounting = false
   var selectedID: ItemID?
   /// The clip that Undo brings back. It is selected once its row is here, so its name, preview and Copy change together.
   private var returning: ItemID?
@@ -1757,6 +1759,7 @@ final class LibraryViewModel {
   func loadStats() {
     statsReloadOwed = false
     statsTask?.cancel()
+    isCounting = true
     let store = self.store
     // Someone is looking at the header and the sidebar and waits for these. They start here, beside
     // the window's first drawing. The header's numbers go first: the rest may read the whole history.
@@ -1771,14 +1774,19 @@ final class LibraryViewModel {
         onChange?(.totals)
       }
       let loaded: LibraryStats? = await all.value
-      guard !Task.isCancelled, let self, let loaded else { return }
+      guard !Task.isCancelled, let self else { return }
+      let countsCategories = loaded != nil && !settings.librarySectionCollapsed("Categories")
+      isCounting = countsCategories
+      guard let loaded else { onChange?(.totals); return }
       totals = loaded.totals
       stats = loaded
       resolveApps(for: loaded.topApps.map(\.bundleID))
       onChange?(.sidebar)
-      guard !settings.librarySectionCollapsed("Categories") else { return }
-      let counts = await Self.count(categories: true) { try store.libraryCategoryCounts() }
-      guard !Task.isCancelled, let counts, counts != categoryCounts else { return }
+      guard countsCategories else { return }
+      let counts = await Self.count(categories: true) { try store.libraryCategoryCounts() } ?? [:]
+      guard !Task.isCancelled else { return }
+      isCounting = false
+      guard counts != categoryCounts else { onChange?(.totals); return }
       categoryCounts = counts
       onChange?(.sidebar)
     }
@@ -6227,10 +6235,10 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         case .pinned: known = totals.pinnedItems
         case .category(let c):
           known = model.categoryCounts[c]
-          waits = model.categoryCounts.isEmpty && totals.totalItems > 0 && !model.settings.librarySectionCollapsed("Categories")
+          waits = model.categoryCounts.isEmpty && model.isCounting && totals.totalItems > 0 && !model.settings.librarySectionCollapsed("Categories")
         case .app(let id):
           known = model.stats?.topApps.first { $0.bundleID == id }?.count
-          waits = model.stats == nil
+          waits = model.stats == nil && model.isCounting
         }
       }
       // Rows of the view before this one count for nothing here.
