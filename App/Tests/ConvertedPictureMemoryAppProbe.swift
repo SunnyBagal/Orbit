@@ -47,20 +47,21 @@ enum ConvertedPictureMemoryAppProbe {
   /// Takes one type. Asked to compare, it also takes the picture as it was copied and has ImageIO convert it by itself.
   static func otherApp(_ board: String, _ asked: String, compare original: String?) {
     let item = NSPasteboard(name: .init(board)).pasteboardItems?.first, got = item?.data(forType: .init(asked)) ?? Data()
-    var same = "not compared"
+    func mark(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+    var own = "-"
     if let original {
       let output = NSMutableData()
       if let copied = item?.data(forType: .init(original)), let source = CGImageSourceCreateWithData(copied as CFData, nil),
          let destination = CGImageDestinationCreateWithData(output, asked as CFString, 1, nil) {
         CGImageDestinationAddImageFromSource(destination, source, 0, nil)
-        same = CGImageDestinationFinalize(destination) && SHA256.hash(data: output as Data) == SHA256.hash(data: got) ? "same" : "different"
+        if CGImageDestinationFinalize(destination) { own = mark(output as Data) }
       }
     }
-    print("GOT|\(got.count)|\(same)")
+    print("GOT|\(got.count)|\(mark(got))|\(own)")
   }
 
   /// Lets the other app ask, while Orbit's main thread goes round. The bytes it got.
-  static func ask(_ board: NSPasteboard, _ asked: String, compare original: String? = nil) async throws -> (bytes: Int, same: String) {
+  static func ask(_ board: NSPasteboard, _ asked: String, compare original: String? = nil) async throws -> (bytes: Int, mark: String, own: String) {
     let app = Process(), out = Pipe()
     app.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
     app.environment = ProcessInfo.processInfo.environment.merging(["CONVERTED_BOARD": board.name.rawValue, "CONVERTED_TYPE": asked, "CONVERTED_FROM": original ?? ""]) { $1 }
@@ -72,7 +73,7 @@ enum ConvertedPictureMemoryAppProbe {
     }
     let lines = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n")
     guard app.terminationStatus == 0, let parts = lines.first(where: { $0.hasPrefix("GOT|") })?.split(separator: "|"), let bytes = Int(parts[1]), bytes > 100_000 else { throw Failure(what: "an empty answer") }
-    return (bytes, String(parts[2]))
+    return (bytes, String(parts[2]), String(parts[3]))
   }
 
   // MARK: Memory
@@ -121,11 +122,13 @@ enum ConvertedPictureMemoryAppProbe {
     }
 
     for way in ["drag", "paste"] {
+      var own = "", same = 0
       func one(compare: Bool = false) async throws -> Int {
         if way == "drag" { try drag() } else { try await paste() }
         let got = try await ask(board, to, compare: compare ? from : nil)
         if way == "drag" { ClipDrag.end(.copy) }
-        if compare { check(got.same == "same", "\(way), \(wanted): the other app gets ImageIO's own bytes", "\(got.bytes / 1_000_000) MB, \(got.same)") }
+        if compare { own = got.own }
+        if got.mark == own { same += 1 }
         return got.bytes
       }
       var bytes = 0
@@ -134,6 +137,7 @@ enum ConvertedPictureMemoryAppProbe {
       let third = try await rest()
       for _ in 0..<10 { _ = try await one() }
       board.clearContents()
+      check(same == 13, "\(way), \(wanted): the other app gets ImageIO's own bytes every time", "\(same) of 13, \(bytes / 1_000_000) MB")
       let last = try await rest(), picture = Double(bytes) / 1_048_576
       check(last - third <= picture / 2, "\(way), \(wanted): ten more leave nothing behind",
             String(format: "KEPT %@ %@ third %.2f last %.2f picture %.2f", way, wanted, third, last, picture))
