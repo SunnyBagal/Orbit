@@ -203,7 +203,6 @@ public final class ClipStore: @unchecked Sendable {
     try recoverStagedDeletesOnLaunch()
     resumeRemovals()
     resumeWithdrawals()
-    resumeClear()
     _ = try sweepOrphans()
     // With room, the first pass over the limits empties the log. On a full disk only the loan makes that possible.
     if loan != nil { checkpointAfterRemoval(required: false) }
@@ -2371,7 +2370,7 @@ public final class ClipStore: @unchecked Sendable {
         let which = preservingPins ? "FROM item WHERE pinOrder IS NULL" : "FROM item"
         (deletedCount, ended) = try removing(
           { try String.fetchAll($0, sql: "SELECT id \(which)") },
-          inFirstPart: { try Self.noteClear($0, keepsPins: preservingPins) }, onCutShort: forgetClear
+          inFirstPart: { try Self.noteClear($0, keepsPins: preservingPins) }, onCutShort: forgetUnfinishedClear
         ) { db in
           try db.execute(sql: "DELETE \(which)")
           var count = db.changesCount

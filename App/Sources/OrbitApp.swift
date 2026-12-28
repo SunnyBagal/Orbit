@@ -503,7 +503,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       indicator.problem = .historyUnavailable(failure)
     }
     updateMenuAvailability()
-    if benchStore == nil, !environment.isBenchLaunch() { showQuitUndoFailureIfNeeded() }
+    if benchStore == nil, !environment.isBenchLaunch() {
+      showQuitUndoFailureIfNeeded()
+      offerToFinishClear()
+    }
     return store != nil
   }
 
@@ -2255,16 +2258,33 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     alert.alertStyle = .warning
     alert.messageText = confirmation.title
     alert.informativeText = confirmation.message
+    if let left = clipsLeftByClear {
+      alert.messageText = "\(confirmation.confirmButtonTitle) Did Not Finish"
+      alert.informativeText = "Not every clip was deleted. "
+        + (left == 1 ? "1 clip is left. " : "\(left) clips are left. ") + confirmation.message
+    }
     let confirmButton = alert.addButton(withTitle: confirmation.confirmButtonTitle)
     confirmButton.hasDestructiveAction = true
     confirmButton.keyEquivalent = ""
-    let cancelButton = alert.addButton(withTitle: confirmation.cancelButtonTitle)
+    let cancelButton = alert.addButton(withTitle: clipsLeftByClear == nil ? confirmation.cancelButtonTitle : "Keep")
     cancelButton.keyEquivalent = "\u{1b}"
     alert.window.preventsApplicationTerminationWhenModal = false // or Quit would wait for an answer
     // Quit ends the question, and that is No, also for a button pressed while Soltro is already quitting.
     let confirmed = environment.runClearAlert(alert) == .alertFirstButtonReturn && !isTerminating
     if confirmed { userDeletes.flushStaged() }
     return confirmed
+  }
+
+  /// Set while the question about a clear that didn't finish is open.
+  private var clipsLeftByClear: Int?
+
+  /// After a crash during a clear on a full disk. A yes is an ordinary clear, which also ends the note.
+  private func offerToFinishClear() {
+    guard let store, let (command, left) = try? store.unfinishedClear() else { return }
+    guard left > 0 else { return store.forgetUnfinishedClear() } // or it would ask about clips that are copied later
+    clipsLeftByClear = left
+    defer { clipsLeftByClear = nil }
+    if case .cancelled? = clearDispatcher?.run(command), !isTerminating { store.forgetUnfinishedClear() }
   }
 
   /// Runs on both success and failure of a confirmed clear, because `ClipStore.clear*` commits
