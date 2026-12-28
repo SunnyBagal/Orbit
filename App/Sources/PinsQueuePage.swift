@@ -69,6 +69,8 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
   private(set) var pins: [ItemSummary] = []
   private var tiles: [Int: PinTile] = [:]
   private var job: Task<Void, Never>?
+  /// `removals` of the model when the pins were read.
+  private var readAt: Int?
 
   // Queue
   private let pane = QueuePane()
@@ -148,7 +150,7 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     table.registerForDraggedTypes([ClipDrag.type])
     table.setDraggingSourceOperationMask([.move, .copy], forLocal: true)
     table.draggingDestinationFeedbackStyle = .gap
-    pane.onDrop = { [weak self] ids in self?.hub.placeInQueue(ids, before: nil, moving: ClipDrag.fromQueue) }
+    pane.onDrop = { [weak self] ids in self?.drop(ids, before: nil) }
     NotificationCenter.default.addObserver(self, selector: #selector(clipsCompleted), name: OrbitWorkspace.clipsCompleted, object: nil)
     recolor()
   }
@@ -206,6 +208,7 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
   func reload() {
     guard let model else { return }
     let store = model.storeForIdleRelease
+    readAt = model.removals
     job?.cancel()
     job = Task { [weak self] in
       let work = Task.detached(priority: .userInitiated) { () -> [ItemSummary] in
@@ -340,10 +343,7 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
       tile.isQueued = queue.contains(item.id.rawValue)
       tile.onLook = { [weak self] in self?.onLook?(item) }
       tile.onUnpin = { [weak self] in self?.unpin(item) }
-      tile.onQueue = { [weak self] in
-        let id = item.id.rawValue
-        self?.hub.editQueue { queue in if queue.contains(id) { queue.removeAll { $0 == id } } else { queue.append(id) } }
-      }
+      tile.onQueue = { [weak self] in self?.toggleQueued(item.id.rawValue) }
       tile.frame = tileFrame(i)
       pinDoc.addSubview(tile)
       tiles[i] = tile
@@ -355,6 +355,23 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     for tile in tiles.values {
       if let name = tile.item.sourceApp.flatMap({ model?.appInfos[$0]?.name }) { tile.showApp(name) }
     }
+  }
+
+  /// Clips can have gone since the pins were read, and nothing would take one of them out of the queue again.
+  private func toggleQueued(_ id: String) {
+    guard let model, !hub.data.queue.contains(id), job != nil || readAt != model.removals else { return hub.toggleQueued(id) }
+    let store = model.storeForIdleRelease, removals = model.removals
+    Task { [weak self] in
+      let isThere = await Task.detached(priority: .userInitiated) { (try? store.clipsToForget([id]))?.isEmpty == true }.value
+      guard let self, let model = self.model, !hub.data.queue.contains(id) else { return }
+      if !isThere { NSSound.beep() } else if model.removals == removals { hub.toggleQueued(id) } else { toggleQueued(id) }
+    }
+  }
+
+  /// A pin can go while it is dragged, or be gone when the drag begins.
+  private func drop(_ ids: [String], before target: String?) {
+    hub.placeInQueue(ids, before: target, moving: ClipDrag.fromQueue)
+    if let store = model?.storeForIdleRelease { hub.reconcile(store) }
   }
 
   private func unpin(_ item: ItemSummary) {
@@ -420,7 +437,7 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
     let ids = ClipDrag.clips(in: info.draggingPasteboard)
     guard !ids.isEmpty, let items = model?.items else { return false }
     ClipDrag.landed()
-    hub.placeInQueue(ids, before: items.indices.contains(row) ? items[row].id.rawValue : nil, moving: ClipDrag.fromQueue)
+    drop(ids, before: items.indices.contains(row) ? items[row].id.rawValue : nil)
     return true
   }
   func tableView(_ tableView: NSTableView, draggingSession session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
