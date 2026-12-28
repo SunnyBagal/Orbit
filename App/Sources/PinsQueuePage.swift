@@ -358,13 +358,15 @@ final class PinsQueuePage: NSView, NSTableViewDataSource, NSTableViewDelegate {
   }
 
   /// Clips can have gone since the pins were read, and nothing would take one of them out of the queue again.
-  private func toggleQueued(_ id: String) {
+  /// The queue can change before the store answers. The pin stays out then, or it would come after a Clear and
+  /// take the place of its Undo.
+  private func toggleQueued(_ id: String, into asked: [String]? = nil) {
     guard let model, !hub.data.queue.contains(id), job != nil || readAt != model.removals else { return hub.toggleQueued(id) }
-    let store = model.storeForIdleRelease, removals = model.removals
+    let store = model.storeForIdleRelease, removals = model.removals, queue = asked ?? hub.data.queue
     Task { [weak self] in
       let isThere = await Task.detached(priority: .userInitiated) { (try? store.clipsToForget([id]))?.isEmpty == true }.value
-      guard let self, let model = self.model, !hub.data.queue.contains(id) else { return }
-      if !isThere { NSSound.beep() } else if model.removals == removals { hub.toggleQueued(id) } else { toggleQueued(id) }
+      guard let self, let model = self.model else { return }
+      if !isThere || hub.data.queue != queue { NSSound.beep() } else if model.removals == removals { hub.toggleQueued(id) } else { toggleQueued(id, into: queue) }
     }
   }
 
