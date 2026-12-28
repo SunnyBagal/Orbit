@@ -1,5 +1,5 @@
 import ClipCore
-import Foundation
+import AppKit
 
 /// What a clip can be copied or saved as. Read from its stored types, never from its content.
 enum ClipForm: Equatable, Sendable {
@@ -380,6 +380,7 @@ extension LibraryViewModel {
   /// A checkbox toggles one clip and focuses it. Other checks stay.
   func toggleMark(_ item: ItemSummary) {
     guard containsItem(item.id), showsCurrentView else { return }
+    focusWanted = nil // this clip was chosen instead
     markAllTask?.cancel()
     if marks.isEmpty { selectionNotice = nil } // a fresh choice, not what was left of the old one
     selectItem(item)
@@ -600,11 +601,20 @@ extension LibraryViewModel {
 
   /// Return, ⌘C and ⌘⌫ in the list. With nothing checked they reach the focused row, and straight after a
   /// search is typed that row still belongs to the earlier results: the key does nothing until the rows
-  /// the search asked for are on screen (then the first of them is focused). So too while the list is still
-  /// looking for a clip it was opened on: the focused row is only the first one that was read.
-  var keysReachFocus: Bool { !marks.isEmpty || showsCurrentView && focusWanted == nil }
+  /// the search asked for are on screen (then the first of them is focused).
+  private var keysReachFocus: Bool { !stillLooking() && (!marks.isEmpty || showsCurrentView) }
   func copyPickedByKey() { if keysReachFocus { copyPicked() } }
   func deletePickedByKey() { if keysReachFocus { deletePicked() } }
+  func toggleMarkByKey() { if !stillLooking(), let item = selectedItem { toggleMark(item) } }
+
+  /// While the list looks for the clip it was opened on, the focused row is only the first one that was read.
+  /// No key acts on it, and the page says so.
+  private func stillLooking() -> Bool {
+    guard focusWanted != nil else { return false }
+    // An undo on offer keeps its place.
+    if canUndoDelete { NSSound.beep() } else { showBanner("Still looking for that clip. Try again in a moment.", revealURL: nil, isError: false) }
+    return true
+  }
 
   func deletePicked() {
     if refusesChangedSelection() { return }

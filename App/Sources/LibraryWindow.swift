@@ -5391,10 +5391,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       let cell = self.feedTable.view(atColumn: 0, row: row, makeIfNecessary: true) as? FeedClipCellView
       if let cell { cell.onMoreMenu?(cell) }
     }
-    feedTable.onToggleMark = { [weak self] in
-      guard let self, let item = self.model.selectedItem else { return }
-      self.model.toggleMark(item)
-    }
+    feedTable.onToggleMark = { [weak self] in self?.model.toggleMarkByKey() }
 
     libraryContainer.addSubview(feedBackdrop)
     feedScroll.drawsBackground = false
