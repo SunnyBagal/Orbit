@@ -46,6 +46,8 @@ struct AgentWords: Equatable {
     case .ended: .over
     }
     moves = state == .working || agent.awaitsJobs
+    // Its adapter knows that it asks, and its host's words are still about the work before.
+    let isElsewhere = told?.waits == .elsewhere && said?.ask == nil
     self.state = agent.word
     let now = hidden ? nil : told?.action ?? said?.words
     conceals = hidden && state == .working && (told?.action ?? said?.words) != nil
@@ -68,7 +70,7 @@ struct AgentWords: Equatable {
     }()
     // The row says that it asks, and the state is beside it. Here is what its host knows, in quotes when it is the
     // agent's own question, or what to do.
-    let own = hidden ? nil : said?.words
+    let own = hidden || isElsewhere ? nil : said?.words
     detail = switch state {
     case .waiting: own.map { said?.ask == .question ? "“\($0)”" : $0 } ?? (failed ? "Open its \(agent.place) to see what went wrong." : "Open its \(agent.place) to see what it asks.")
     case _ where conceals: "Hidden"
@@ -79,6 +81,7 @@ struct AgentWords: Equatable {
     }
     since = switch state {
     case .working: agent.turnStarted?.value ?? said?.since ?? told?.turnStarted.map { Date(timeIntervalSince1970: Double($0)) }
+    case .waiting where isElsewhere && agent.state.source.isAgent: agent.state.at
     case .waiting, .yourTurn: said?.since ?? (agent.state.source.isAgent ? agent.state.at : nil)
     case .running, .ended: nil
     }

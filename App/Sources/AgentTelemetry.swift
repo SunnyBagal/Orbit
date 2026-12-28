@@ -20,7 +20,7 @@ struct AgentDetails: Decodable, Equatable, Sendable {
   var open: Bool?
   /// Why it waits, when that is no request Orbit has. Only a connected agent's adapter says so.
   var waits: Waits?
-  enum Waits: String, Decodable, Sendable { case failed }
+  enum Waits: String, Decodable, Sendable { case failed, elsewhere } // elsewhere: it asks what only its own app can answer
 
   var tokens: Int? {
     guard let input, let output else { return nil }
