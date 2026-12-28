@@ -992,6 +992,9 @@ final class LibraryViewModel {
   var stats: LibraryStats?
   /// The full count is under way. Once it has ended, also with an error, the rows say what it didn't.
   private(set) var isCounting = false
+  /// The last full count failed. `stats` still says which apps there are, but its numbers may be wrong by now.
+  private(set) var countFailed = false
+  func appCount(_ id: String) -> Int? { countFailed ? nil : stats?.topApps.first { $0.bundleID == id }?.count }
   var selectedID: ItemID?
   /// The clip that Undo brings back. It is selected once its row is here, so its name, preview and Copy change together.
   private var returning: ItemID?
@@ -1777,7 +1780,12 @@ final class LibraryViewModel {
       guard !Task.isCancelled, let self else { return }
       let countsCategories = loaded != nil && !settings.librarySectionCollapsed("Categories")
       isCounting = countsCategories
-      guard let loaded else { onChange?(.totals); return }
+      countFailed = loaded == nil
+      guard let loaded else {
+        categoryCounts = [:]
+        onChange?(.sidebar)
+        return
+      }
       totals = loaded.totals
       stats = loaded
       // Folded, they are not counted again, so the old ones would soon be wrong.
@@ -6112,7 +6120,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       if addSectionHeading(appsDisclosure) {
         for bucket in apps {
           add(.scope(.app(bucket.bundleID)), model.appDisplayName(for: bucket.bundleID),
-              .init(glyph: .tiles, tint: pal.muted, appIcon: model.appInfos[bucket.bundleID]?.icon, isFacet: true), count: bucket.count, height: 32)
+              .init(glyph: .tiles, tint: pal.muted, appIcon: model.appInfos[bucket.bundleID]?.icon, isFacet: true), count: model.appCount(bucket.bundleID), height: 32)
         }
       }
     } else { appsDisclosure.removeFromSuperview() }
@@ -6240,8 +6248,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
           known = model.categoryCounts[c]
           waits = model.categoryCounts.isEmpty && model.isCounting && totals.totalItems > 0 && !model.settings.librarySectionCollapsed("Categories")
         case .app(let id):
-          known = model.stats?.topApps.first { $0.bundleID == id }?.count
-          waits = model.stats == nil && model.isCounting
+          known = model.appCount(id)
+          waits = (model.stats == nil || model.countFailed) && model.isCounting
         }
       }
       // Rows of the view before this one count for nothing here.
