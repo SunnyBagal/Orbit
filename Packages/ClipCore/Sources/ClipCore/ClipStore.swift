@@ -2369,7 +2369,7 @@ public final class ClipStore: @unchecked Sendable {
         let last = state.staged, ended: Set<Int>
         let which = preservingPins ? "FROM item WHERE pinOrder IS NULL" : "FROM item"
         (deletedCount, ended) = try removing(
-          { try String.fetchAll($0, sql: "SELECT id \(which)") },
+          { try String.fetchAll($0, sql: "SELECT id \(which)") }, sparesPins: preservingPins,
           inFirstPart: { try Self.noteClear($0, keepsPins: preservingPins) }, onCutShort: forgetUnfinishedClear
         ) { db in
           try db.execute(sql: "DELETE \(which)")
