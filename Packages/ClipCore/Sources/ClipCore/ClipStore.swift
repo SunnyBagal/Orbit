@@ -706,9 +706,10 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Unlink after commit, rechecking references under the writer lock in case a newer
   /// capture reused the hash. A failed unlink leaves an orphan, never a dangling reference.
-  /// Files that couldn't be removed before get another try.
-  func removeUnreferenced(_ hashes: [String]) {
-    let hashes = hashes + blobs.stuckToRetry
+  /// `retriesStuck`: files that couldn't be removed before get another try. Only for a delete by the person,
+  /// as each try holds the writer. A clear and the start try all of them with their sweep.
+  func removeUnreferenced(_ hashes: [String], retriesStuck: Bool = false) {
+    let hashes = retriesStuck ? hashes + blobs.stuckToRetry : hashes
     guard !hashes.isEmpty else { return }
     var removedAny = false
     try? db.write { db in
@@ -1783,7 +1784,7 @@ public final class ClipStore: @unchecked Sendable {
       }
     }
     if deleted { onCommit() }
-    removeUnreferenced(removed)
+    removeUnreferenced(removed, retriesStuck: true)
     if deleted {
       checkpointAfterRemoval()
       lock.withLock { singleDeleteHandler }?()
@@ -1926,7 +1927,7 @@ public final class ClipStore: @unchecked Sendable {
     }
     endStaged(ended)
     if deleted { onCommit() }
-    removeUnreferenced(removed)
+    removeUnreferenced(removed, retriesStuck: true)
     checkpointAfterRemoval()
     if deleted { lock.withLock { singleDeleteHandler }?() }
   }
@@ -1980,7 +1981,7 @@ public final class ClipStore: @unchecked Sendable {
     }
     endStaged(ended)
     if deleted { onCommit() }
-    removeUnreferenced(removed)
+    removeUnreferenced(removed, retriesStuck: true)
     checkpointAfterRemoval()
     if deleted { lock.withLock { singleDeleteHandler }?() }
   }
