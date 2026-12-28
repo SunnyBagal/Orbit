@@ -1735,6 +1735,9 @@ final class LibraryViewModel {
         appendedByLoadMore = Set(appended.map(\.id))
         nextCursor = loaded.next
         resolveApps(for: appended.compactMap(\.sourceApp))
+      } else if focusWanted != nil {
+        focusWanted = nil // or the list would read the same page again, for ever
+        showBanner("That clip couldn’t be found. Try again.", revealURL: nil, isError: true)
       }
       onChange?(.feedAppended(addedCount: addedCount))
     }
