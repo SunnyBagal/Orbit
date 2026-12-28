@@ -67,11 +67,12 @@ class ScriptSafetyTests(unittest.TestCase):
             AgentBannerRest AgentDustMemory AgentOpenOrder AgentPageRest AgentSilkRest AgentUnlock AgentUnlockCost ClaudeCare ClaudeConnect ClaudeCost ClaudeFacts ClaudeRequests ClaudeVersions CodexHalf CodexLive CodexReading HerdrReply AgentWeekCharts AgentLogos LibraryAgentsReturn
             CopyChanged CopyChangedOffMain
             Collect CollectKeepsKeyboard QueueTicked
-            LateRegexTimeout StaleSeal WithdrawnFile UnreadableRecord QueueDeletedFile QueueLivingClip
+            LateRegexTimeout StaleSeal WithdrawnFile UnreadableRecord QueueDeletedFile QueueLivingClip PasteNextTakesItsClip DeletedHalfPlaces
             DragOut DragOutShelf
             LibraryChartsRest LibraryRightPicture
             AgentRecent KeptSettings PinNames CalendarReads KeyboardLayouts LibraryCapsLock LibraryQueueUndo QuitDuringAlerts QuitWhileAsking
             SystemPage SystemPicture SystemCost
+            LibraryPictureCache
         """.split()
         expected = sorted(name + "AppProbe" for name in reviewed)
         files = (HERE.parent / "App/Tests").glob("*AppProbe.swift")

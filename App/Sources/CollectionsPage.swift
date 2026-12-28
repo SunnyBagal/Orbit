@@ -24,7 +24,7 @@ final class ClipThumbs {
       let image = await Task.detached(priority: .utility) { () -> CGImage? in
         // A clip saved a moment ago may not have its small picture yet, and nobody asks again.
         guard let url = try? await store.waitForThumbnail(id) else { return nil }
-        return LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: pixels)
+        return await LibraryViewModel.decodeRowThumbnail(at: url, maxPixelSize: pixels)
       }.value
       guard !Task.isCancelled, let self else { return }
       jobs[key] = nil

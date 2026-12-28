@@ -841,7 +841,7 @@ final class TextListController: NSObject, NSTableViewDataSource, NSTableViewDele
     let place = row + 1 - headings.count { $0 < row }
     let end = "\(place) of \(rowCount - headings.count)"
     // Off the main thread: a busy store makes the words late, never the keys.
-    let isKept = await Task.detached { [store] in (try? store.clipsToForget([store.current(id).rawValue]))?.isEmpty == true }.value
+    let isKept = await Task.detached { [store] in (try? store.clipsToForget([store.ownClip(id).rawValue]))?.isEmpty == true }.value
     return isKept ? "\(kind.kindName), \(PanelPresentationHelpers.singleLineRowTitle(title).prefix(160)), \(end)" : "\(kind.kindName), \(end)"
   }
 
