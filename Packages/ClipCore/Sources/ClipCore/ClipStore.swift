@@ -466,9 +466,10 @@ public final class ClipStore: @unchecked Sendable {
     }
     let titlePlain = decodedPlainTexts.first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
       ?? decodedPlainTexts.first
-    let title = image?.title ?? Self.fileTitle(files.map(\.data)) ?? Self.title(plain: titlePlain, hasRich: hasRich)
+    let ownTitle = image?.title ?? Self.fileTitle(files.map(\.data)) ?? Self.ownTitle(plain: titlePlain, hasRich: hasRich)
+    let title = ownTitle ?? (hasRich ? "Rich text" : "Clipboard item")
     let panel: Panel = image == nil ? .text : .images
-    let searchText = SearchIndex.text(panel: panel, title: title, representations: representations)
+    let searchText = SearchIndex.text(panel: panel, title: ownTitle ?? "", representations: representations)
 
     // Stage large writes ahead of the database transaction so list reads keep moving.
     var prepared: [PreparedRepresentation] = []
@@ -726,16 +727,17 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   /// Plain-text prefix for the row. Content: shown in the UI, never logged.
-  static func title(plain: String?, hasRich: Bool) -> String {
+  /// Nil if the clip has no text for its row: then the row says what kind of clip it is.
+  private static func ownTitle(plain: String?, hasRich: Bool) -> String? {
     if let plain, !plain.isEmpty {
       let start = plain.prefix(1_000)
       guard start.allSatisfy(\.isWhitespace) else { return String(start) }
       // Only blanks so far: the row starts at the first letter, if there is one.
       let words = plain.drop(while: \.isWhitespace).prefix(1_000)
-      if words.isEmpty, hasRich { return "Rich text" }
+      if words.isEmpty, hasRich { return nil }
       return String(words.isEmpty ? start : words)
     }
-    return hasRich ? "Rich text" : "Clipboard item"
+    return nil
   }
 
   private static func fileTitle(_ files: [Data]) -> String? {
@@ -2910,25 +2912,36 @@ public final class ClipStore: @unchecked Sendable {
     }
   }
 
-  /// Whether a plain paste of `id` has more formatted text to read than is good for the main thread: over 64 KB.
-  /// Looks at sizes and at the start of plain texts only.
-  public func readsMuchForPlainText(_ id: ItemID) throws -> Bool {
-    let id = current(id), limit = 65_536
-    let formats = try db.read { db in
-      try Row.fetchAll(db, sql: """
-        SELECT pasteboardItem, type, length(data) AS size, blobHash IS NOT NULL AS isFile,
-          CASE type WHEN ?2 THEN substr(data, 1, 96) END AS start
-        FROM representation WHERE itemId = ?1 AND type IN (?2, ?3, ?4)
-        """, arguments: [id.rawValue, PasteboardTypes.plainText, PasteboardTypes.rtf, PasteboardTypes.html])
+  /// A clip's text and its files.
+  private func plainText(of rows: [Row], goesOn: () -> Bool) throws -> [StoredRepresentation] {
+    let formats = rows.map { (item: $0["pasteboardItem"] as Int, type: $0["type"] as String, data: $0) }
+    func read(_ row: Row) throws -> Data {
+      guard goesOn() else { throw CancellationError() }
+      return try (row["blobHash"] as String?).map(blobs.read) ?? row["data"]
     }
-    let isPlain = { (format: Row) in format["type"] == PasteboardTypes.plainText }
-    // A long text is in a file and counts as one with letters.
-    let readable = Set(formats.filter { isPlain($0) && ($0["isFile"] || !TextExtraction.isBlank($0["start"] ?? Data())) }.map { $0["pasteboardItem"] as Int })
+    let files = try formats.filter { $0.type == PasteboardTypes.fileURL }
+      .map { StoredRepresentation(pasteboardItem: $0.item, type: $0.type, data: try read($0.data)) }
+    var texts = try TextExtraction.texts(of: formats, read: read)
+    // Only a tab or spaces, in formatted text: that is what the person copied, unless there is a picture or a file.
+    if texts.isEmpty, files.isEmpty, !formats.contains(where: { RepresentationKind.imageTypes.contains($0.type) }) {
+      texts = try TextExtraction.texts(of: formats, keepsBlank: true, read: read)
+    }
+    return (texts.map { StoredRepresentation(pasteboardItem: $0.item, type: PasteboardTypes.plainText, data: $0.data) } + files)
+      .sorted { $0.pasteboardItem < $1.pasteboardItem }
+  }
+
+  /// Whether `id` has more formatted text than is good for the main thread: over 64 KB. Looks at sizes only, also
+  /// if plain text stands beside it: whether that holds a letter shows only when it is read.
+  public func readsMuchForPlainText(_ id: ItemID) throws -> Bool {
+    let id = current(id)
+    let formats = try db.read { db in
+      try Row.fetchAll(db, sql: "SELECT length(data) AS size, blobHash FROM representation WHERE itemId = ? AND type IN (?, ?)",
+                       arguments: [id.rawValue, PasteboardTypes.rtf, PasteboardTypes.html])
+    }
     var size = 0
-    for format in formats where !isPlain(format) && !readable.contains(format["pasteboardItem"]) {
-      if format["isFile"] { return true }
-      size += format["size"]
-      if size > limit { return true }
+    for format in formats {
+      size += try (format["blobHash"] as String?).map { try blobs.payloadURL($0).resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0 } ?? format["size"]
+      if size > 65_536 { return true }
     }
     return false
   }
@@ -2937,36 +2950,32 @@ public final class ClipStore: @unchecked Sendable {
   /// the original source app.
   /// `remember: false` reads a plan ahead of time: the pasteboard still holds an earlier item, so
   /// capture must not take the marker there for this one. `recordOwnWrite` names it once written.
-  /// `goesOn` is asked before each text that a plain paste needs. After a no this throws `CancellationError`.
+  /// `goesOn` is asked before each format that a plain paste reads. After a no this throws `CancellationError`.
+  /// The files of a plain paste are read outside the database's queue, so a slow one holds up nobody else.
   public func writePlan(for id: ItemID, mode: WriteMode, remember: Bool = true, goesOn: () -> Bool = { true }) throws -> WritePlan {
     // Before `current`: a clip that waits for its delete isn't given out as the whole copy it equalled half of.
     if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
     let id = current(id)
     if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
-    let (sourceApp, reps): (String?, [StoredRepresentation]) = try db.read { db in
+    func appName(_ db: GRDB.Database) throws -> String? {
       guard let row = try Row.fetchOne(db, sql: "SELECT sourceApp FROM item WHERE id = ?", arguments: [id.rawValue])
       else { throw ClipCoreError.unknownItem(id) }
-      return try (row["sourceApp"], storedRepresentations(db, itemID: id))
+      return row["sourceApp"]
     }
-    guard !reps.isEmpty else { throw ClipCoreError.unknownItem(id) }
-
-    var selected = reps
+    var (sourceApp, selected): (String?, [StoredRepresentation]) = (nil, [])
     if mode == .plainText {
-      // The clip's text and its files; one with neither is pasted as it is (F022).
-      let formats = reps.map { (item: $0.pasteboardItem, type: $0.type, data: $0.data) }
-      func next(_ data: Data) throws -> Data {
-        guard goesOn() else { throw CancellationError() }
-        return data
+      let rows: [Row]
+      (sourceApp, rows) = try db.read { db in
+        try (appName(db), Row.fetchAll(db, sql: """
+          SELECT pasteboardItem, type, CASE WHEN type IN (?2, ?3, ?4, ?5) THEN data END AS data, blobHash
+          FROM representation WHERE itemId = ?1 ORDER BY pasteboardItem, ord
+          """, arguments: [id.rawValue, PasteboardTypes.plainText, PasteboardTypes.rtf, PasteboardTypes.html, PasteboardTypes.fileURL]))
       }
-      var texts = try TextExtraction.texts(of: formats, read: next)
-      // Only a tab or spaces, in formatted text: that is what the person copied, unless there is a picture or a file.
-      if texts.isEmpty, !reps.contains(where: { $0.type == PasteboardTypes.fileURL || RepresentationKind.imageTypes.contains($0.type) }) {
-        texts = try TextExtraction.texts(of: formats, keepsBlank: true, read: next)
-      }
-      let plain = texts.map { StoredRepresentation(pasteboardItem: $0.item, type: PasteboardTypes.plainText, data: $0.data) }
-        + reps.filter { $0.type == PasteboardTypes.fileURL }
-      if !plain.isEmpty { selected = plain.sorted { $0.pasteboardItem < $1.pasteboardItem } }
+      selected = try plainText(of: rows, goesOn: goesOn)
     }
+    // One with neither text nor files is pasted as it is (F022).
+    if selected.isEmpty { (sourceApp, selected) = try db.read { try (appName($0), storedRepresentations($0, itemID: id)) } }
+    guard !selected.isEmpty else { throw ClipCoreError.unknownItem(id) }
 
     var grouped: [(pasteboardItem: Int, reps: [StoredRepresentation])] = []
     for rep in selected {

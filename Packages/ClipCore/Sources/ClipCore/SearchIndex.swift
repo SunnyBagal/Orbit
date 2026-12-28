@@ -25,11 +25,8 @@ enum SearchIndex {
     text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
   }
 
-  /// Titles that stand in for a text and aren't one.
-  static let standInTitles: Set<String> = ["Rich text", "Clipboard item"]
-
   /// The searchable text of an item, before folding. The title that its row shows is always within the first
-  /// `previewLimit` characters, the only ones that one or two letters are looked for in.
+  /// `previewLimit` characters, the only ones that one or two letters are looked for in. Empty for a clip without one of its own.
   static func text(panel: Panel, title: String, representations: [(item: Int, type: String, data: Data)]) -> String {
     var parts: [String] = []
     if panel == .images { parts.append(title) }
@@ -49,7 +46,7 @@ enum SearchIndex {
     let text = String(parts.joined(separator: "\n").prefix(textLimit))
     // The names of several files stand on lines of their own in the text.
     let names = title.replacingOccurrences(of: ", ", with: "\n")
-    if title.isEmpty || standInTitles.contains(title) || text.hasPrefix(title) || text.hasPrefix(names) { return text }
+    if title.isEmpty || text.hasPrefix(title) || text.hasPrefix(names) { return text }
     // Folded, as it is stored: that can make a text longer.
     let start = fold(String(text.prefix(previewLimit))).prefix(previewLimit)
     if start.contains(fold(title)) || start.contains(fold(names)) { return text }
