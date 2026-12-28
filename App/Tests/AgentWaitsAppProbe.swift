@@ -88,6 +88,38 @@ enum AgentWaitsAppProbe {
     check(app.row?.state.value == .yourTurn, "and once that one is done it's your turn", app.row?.state.value as Any)
   }
 
+  /// An answer that comes too late, or can't go out, says so after its request has gone.
+  static func unsent() {
+    let app = App("unsent"), desk = app.hub.desk
+    defer { app.stop() }
+    var ahead: TimeInterval = 0
+    desk.now = { Date(timeIntervalSinceNow: ahead) }
+    app.note(.prompt, ago: 5)
+    let (line, card) = app.ask("npm run build")
+    defer { close(line) }
+    guard let card, card.answers == [.deny, .allow] else { return check(false, "a card with Deny and Allow") }
+    app.leave(.toolDone) { $0.use = "t" } // Yes in the terminal, and Orbit hasn't looked yet
+    desk.answer(card, .deny, app.hub.live)
+    check(app.hub.live?.requests.isEmpty == true, "the request is over")
+    let item = desk.item(app.hub)
+    check(item?.phase == .failed && item?.request.id == card.id, "Deny that came too late: Not sent", item?.phase as Any)
+    let banner = AgentRequestBanner(hub: app.hub)
+    let notch = NotchGeometry(screenFrame: NSRect(x: -30000, y: -30000, width: 1440, height: 900), menuBarHeight: 32, notchWidth: 200, panelSize: NSSize(width: 440, height: 473))
+    check(banner.update([notch], animated: false) && banner.faces.first?.buttons?.deny.isHidden == true, "in the notch too, with nothing left to press twice")
+    banner.hide()
+    app.poll()
+    check(desk.item(app.hub)?.phase == .failed, "the next look doesn't take it away")
+    ahead = 6
+    check(desk.item(app.hub) == nil, "after a moment it goes", desk.item(app.hub)?.phase as Any)
+    // The next request is asked as ever.
+    app.note(.prompt)
+    let (next, second) = app.ask("npm test")
+    defer { close(next) }
+    check(second != nil && desk.item(app.hub)?.phase == .asks && desk.item(app.hub)?.request.id == second?.id, "the next one asks")
+    if let second { desk.answer(second, .allow, app.hub.live) }
+    check(desk.item(app.hub)?.phase == .sent, "and an answer that goes out says Sent", desk.item(app.hub)?.phase as Any)
+  }
+
   static func main() throws {
     try requireOrbitGuard()
     setvbuf(stdout, nil, _IOLBF, 0)
@@ -96,7 +128,7 @@ enum AgentWaitsAppProbe {
     LibraryWindow.benchOffscreen = true
     // Socket paths are short, so they are relative to this run's own folder.
     guard let own = ProcessInfo.processInfo.environment["TMPDIR"], chdir(own) == 0 else { throw CocoaError(.fileNoSuchFile) }
-    for (name, part) in [("a subagent asks", subagent)] as [(String, () -> Void)] {
+    for (name, part) in [("a subagent asks", subagent), ("an answer that wasn't sent", unsent)] as [(String, () -> Void)] {
       let before = (passed, missed)
       part()
       print("PART \(name): \(passed - before.0) passed, \(missed - before.1) missed")
