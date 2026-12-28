@@ -29,22 +29,24 @@ extension AgentRequestDesk {
     var live: Set<UUID> = []
     let all = hub.data.sessions.compactMap { s -> (request: AgentRequest, hint: AgentHint)? in
       guard let agent = hub.detected[s.id], agent.ended == nil, agent.state.value == .waiting, !asked.contains(s.id),
-            let said = agent.said, !said.failed, let words = AgentWords(s.id, hub: hub) else { return nil }
+            let words = AgentWords(s.id, hub: hub) else { return nil }
+      let told = hub.agents.details[s.id], said = agent.said
+      guard said.map({ !$0.failed }) ?? (told?.waits == .elsewhere) else { return nil }
       // Its source hasn't answered since the screen came back. If it still asks then, it's the same hint.
       if hub.isUnheard(agent.state.source) {
         live.insert(s.id)
         return nil
       }
-      let connected = hub.agents.details[s.id] != nil, permission = said.ask == .permission || said.ask == nil
-      // A connected agent's request arrives by itself, a moment before or after its host's word.
-      if connected, permission { return nil }
-      let hint = AgentHint(asks: words.line.prefix(1).lowercased() + words.line.dropFirst(), about: words.title, said: hub.agentPrivacy || said.words == nil ? nil : words.detail,
-                           connects: permission && AgentConnectSheet.offers(agent.provider), open: hub.openTitle(s.id))
+      let connected = told != nil, permission = said?.ask == .permission || said?.ask == nil
+      // A connected agent's request arrives by itself, a moment before or after its host's word. A subagent's never does.
+      if connected, permission, told?.waits != .elsewhere { return nil }
+      let hint = AgentHint(asks: words.line.prefix(1).lowercased() + words.line.dropFirst(), about: words.title, said: hub.agentPrivacy || said?.words == nil || connected && said?.ask == nil ? nil : words.detail,
+                           connects: !connected && permission && AgentConnectSheet.offers(agent.provider), open: hub.openTitle(s.id))
       guard hint.connects || hint.open != nil else { return nil }
-      let id = hintID(s.id, since: said.since)
+      let id = hintID(s.id, since: said?.since)
       live.insert(s.id)
       return (AgentRequest(id: id, session: s.id, provider: agent.provider, kind: .other, tool: "", body: "",
-                           asked: said.since ?? now(), answers: []), hint)
+                           asked: words.since ?? now(), answers: []), hint)
     }
     forgetHints(keeping: live)
     return all.sorted { $0.request.asked > $1.request.asked }
