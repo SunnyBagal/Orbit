@@ -69,7 +69,8 @@ public final class ClipStore: @unchecked Sendable {
     let totalCopies: Int
     let topApps: [LibraryAppBucket]
     let appCounts: [String: Int]
-    let storageBytes: Int
+    /// Nil until someone asks for the size: see `libraryStats`.
+    let storageBytes: Int?
   }
 
   func cachedLibraryAggregates(for signature: String) -> LibraryAggregatesCache? {
