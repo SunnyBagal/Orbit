@@ -1470,8 +1470,8 @@ public final class ClipStore: @unchecked Sendable {
         sql += " AND \(excl.sql)"
         args += excl.arguments
       }
-      sql += " ORDER BY pinOrder LIMIT ?"
-      args += [SearchIndex.pinLimit]
+      // All of them: a pin past those that lists show could never be moved among them.
+      sql += " ORDER BY pinOrder"
       let pinned = try Row.fetchAll(db, sql: sql, arguments: args)
       var ids: [String] = pinned.map { $0["id"] }
       let orders: [Int] = pinned.map { $0["pinOrder"] }
