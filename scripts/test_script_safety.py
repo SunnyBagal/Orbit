@@ -70,7 +70,7 @@ class ScriptSafetyTests(unittest.TestCase):
             Collect CollectKeepsKeyboard QueueTicked
             LateRegexTimeout StaleSeal WithdrawnFile UnreadableRecord QueueDeletedFile QueueLivingClip PasteNextTakesItsClip DeletedHalfPlaces
             UnreadLateText StartHalfWritten AnnouncedText MarkDuringFileLook TakenBackCopy LateMarkRace TakenBackHalf
-            DragOut DragOutShelf
+            DragOut DragOutShelf ConvertedPictureMemory
             LibraryChartsRest LibraryRightPicture
             AgentRecent KeptSettings PinNames CalendarReads KeyboardLayouts LibraryCapsLock LibraryQueueUndo QuitDuringAlerts QuitWhileAsking
             SystemPage SystemPicture SystemCost

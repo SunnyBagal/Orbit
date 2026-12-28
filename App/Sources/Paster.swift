@@ -257,10 +257,23 @@ enum Paster {
   nonisolated static func converted(_ picture: Data, to type: String) -> Data? {
     let options = [kCGImageSourceShouldCache: false] as CFDictionary
     guard let source = CGImageSourceCreateWithData(picture as CFData, options) else { return nil }
-    let output = NSMutableData()
+    // Growing bit by bit, the result would leave its smaller blocks behind, and malloc keeps them. Room that isn't
+    // written to costs no memory.
+    let output = NSMutableData(capacity: room(for: source)) ?? NSMutableData()
     guard let destination = CGImageDestinationCreateWithData(output, type as CFString, 1, nil) else { return nil }
     CGImageDestinationAddImageFromSource(destination, source, 0, nil)
     return CGImageDestinationFinalize(destination) ? output as Data : nil
+  }
+
+  /// The most a PNG or TIFF of its first picture takes: four parts for each pixel at the file's depth, one byte more
+  /// for each row, and a megabyte for the profile and the facts. With more than that it is still right, it only grows.
+  private nonisolated static func room(for source: CGImageSource) -> Int {
+    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard PictureLimit.allows(source), let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, uncached) as? [CFString: Any],
+          let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int
+    else { return 0 }
+    let bytes = min(4, max(1, ((properties[kCGImagePropertyDepth] as? Int ?? 8) + 7) / 8))
+    return height * (width * 4 * bytes + 1) + 1_048_576
   }
 
   private static func isMarker(_ type: String) -> Bool {
