@@ -1741,6 +1741,19 @@ final class LibraryViewModel {
     }
   }
 
+  #if ORBIT_GUARDED_PROBE
+  /// Only probes set it: runs before each full read, the apps' (false) and the categories' (true). To throw is to fail the read.
+  nonisolated(unsafe) static var beforeCount: (@Sendable (_ categories: Bool) async throws -> Void)?
+  #endif
+
+  /// One full read of the history, off the main thread. Nil when it failed.
+  private nonisolated static func count<T: Sendable>(categories: Bool, _ read: @escaping @Sendable () throws -> T) async -> T? {
+    #if ORBIT_GUARDED_PROBE
+    do { try await beforeCount?(categories) } catch { return nil }
+    #endif
+    return await Task.detached(priority: .userInitiated) { try? read() }.value
+  }
+
   func loadStats() {
     statsReloadOwed = false
     statsTask?.cancel()
@@ -1750,7 +1763,7 @@ final class LibraryViewModel {
     let first = Task.detached(priority: .userInitiated) { try? store.libraryTotals() }
     let all = Task.detached(priority: .userInitiated) {
       _ = await first.value
-      return try? store.libraryStats(withStorage: false)
+      return await Self.count(categories: false) { try store.libraryStats(withStorage: false) }
     }
     statsTask = Task { [weak self] in
       if let known = await first.value, !Task.isCancelled, let self, known != totals {
@@ -1764,7 +1777,7 @@ final class LibraryViewModel {
       resolveApps(for: loaded.topApps.map(\.bundleID))
       onChange?(.sidebar)
       guard !settings.librarySectionCollapsed("Categories") else { return }
-      let counts = await Task.detached(priority: .userInitiated) { try? store.libraryCategoryCounts() }.value
+      let counts = await Self.count(categories: true) { try store.libraryCategoryCounts() }
       guard !Task.isCancelled, let counts, counts != categoryCounts else { return }
       categoryCounts = counts
       onChange?(.sidebar)
