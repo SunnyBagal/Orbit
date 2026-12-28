@@ -203,6 +203,7 @@ public final class ClipStore: @unchecked Sendable {
     try recoverStagedDeletesOnLaunch()
     resumeRemovals()
     resumeWithdrawals()
+    resumeClear()
     _ = try sweepOrphans()
     // With room, the first pass over the limits empties the log. On a full disk only the loan makes that possible.
     if loan != nil { checkpointAfterRemoval(required: false) }
@@ -2368,13 +2369,17 @@ public final class ClipStore: @unchecked Sendable {
         // hundreds of commits triggers repeated FTS5 segment flushes (4x slower).
         let last = state.staged, ended: Set<Int>
         let which = preservingPins ? "FROM item WHERE pinOrder IS NULL" : "FROM item"
-        (deletedCount, ended) = try removing({ try String.fetchAll($0, sql: "SELECT id \(which)") }) { db in
+        (deletedCount, ended) = try removing(
+          { try String.fetchAll($0, sql: "SELECT id \(which)") },
+          inFirstPart: { try Self.noteClear($0, keepsPins: preservingPins) }, onCutShort: forgetClear
+        ) { db in
           try db.execute(sql: "DELETE \(which)")
           var count = db.changesCount
           let staged = try deleteAllStagedLockedInWrite(db, upTo: last)
           if staged.deleted { count += 1 }
           if count > 0 { try SearchIndex.setRebuildPending(db, true) }
           try Self.clearPendingDeleteHour(db)
+          try Self.endClearNote(db)
           return (count, staged.tokens)
         }
         endStaged(ended)
