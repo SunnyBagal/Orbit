@@ -12,10 +12,10 @@ import UniformTypeIdentifiers
 /// pictures look like the ones ImageIO makes. Synthetic pictures in a made-up store; prints sizes, never content.
 @main @MainActor
 enum LibraryPictureCacheAppProbe {
-  static var passed = 0, failures = 0
+  static var passed = 0, missed: [String] = []
 
   static func check(_ ok: Bool, _ what: String) {
-    if ok { passed += 1 } else { failures += 1; print("MISS " + what) }
+    if ok { passed += 1 } else { missed.append(what); print("MISS " + what) }
   }
 
   static func main() async throws {
@@ -31,8 +31,9 @@ enum LibraryPictureCacheAppProbe {
     try await pictures(folder)
     await uneven(folder)
     await fringes(folder)
-    print("Library picture cache: \(passed) passed, \(failures) failed")
-    if failures > 0 { exit(1) }
+    for what in missed { print("MISS " + what) } // once more: GitHub keeps only the last lines
+    print("Library picture cache: \(passed) passed, \(missed.count) failed")
+    if !missed.isEmpty { exit(1) }
   }
 
   // MARK: The cache
@@ -91,9 +92,9 @@ enum LibraryPictureCacheAppProbe {
     guard let with = whileKept, let without = outsideMalloc() else { return check(false, "BAD gauge: the app's memory couldn't be read to its end") }
     print(String(format: "gauge: a kept picture of %.2f MiB shows as %.2f of pages and %.2f of surfaces; pages after giving back %.2f",
                  mib, with.pages - before.pages, with.surfaces - before.surfaces, without.pages - before.pages))
-    check(with.pages - before.pages > mib - 0.25, "kept pages don't show")
-    check(with.surfaces - before.surfaces > mib - 0.25, "a kept surface doesn't show")
-    check(without.pages - before.pages < 0.25, "pages that were given back still show")
+    check(with.pages - before.pages > mib - 0.25, String(format: "kept pages show as %.2f of %.2f MiB", with.pages - before.pages, mib))
+    check(with.surfaces - before.surfaces > mib - 0.25, String(format: "a kept surface shows as %.2f of %.2f MiB", with.surfaces - before.surfaces, mib))
+    check(without.pages - before.pages < 0.25, String(format: "pages that were given back still show: %.2f MiB", without.pages - before.pages))
     withExtendedLifetime(surface) {}
   }
 
@@ -451,7 +452,8 @@ enum LibraryPictureCacheAppProbe {
     for task in busy { if await task.value != nil { shown += 1 } }
     let bothTook = (ContinuousClock.now - cancelled) / .milliseconds(1)
     print(String(format: "a waiting request ended %.1f ms after its cancel, the two before it %.1f ms", took, bothTook))
-    check(none == nil && shown == 2 && took < bothTook / 2, "a waiting request didn't end when it was cancelled")
+    check(none == nil && shown == 2 && took < bothTook / 2,
+          String(format: "a waiting request ended %.1f ms after its cancel, the two before it %.1f ms, %d of them with a picture", took, bothTook, shown))
 
     // Two at work and eight waiting: other work must still get its turn.
     let many = (0..<10).map { _ in request() }
