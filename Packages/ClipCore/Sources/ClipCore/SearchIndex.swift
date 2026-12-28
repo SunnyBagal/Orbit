@@ -25,7 +25,11 @@ enum SearchIndex {
     text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
   }
 
-  /// The searchable text of an item, before folding.
+  /// Titles that stand in for a text and aren't one.
+  static let standInTitles: Set<String> = ["Rich text", "Clipboard item"]
+
+  /// The searchable text of an item, before folding. The title that its row shows is always within the first
+  /// `previewLimit` characters, the only ones that one or two letters are looked for in.
   static func text(panel: Panel, title: String, representations: [(item: Int, type: String, data: Data)]) -> String {
     var parts: [String] = []
     if panel == .images { parts.append(title) }
@@ -33,7 +37,8 @@ enum SearchIndex {
     _ = TextExtraction.texts(of: representations, read: { $0 }, goesOn: { data in
       let text = TextExtraction.plain(data)
       parts.append(text)
-      left -= text.prefix(left).count + 1
+      // Not the line end between two texts: after a \r it makes one character with it.
+      left -= text.prefix(left).count
       return left > 0  // what comes after the limit would be cut off below
     })
     for file in representations where file.type == PasteboardTypes.fileURL {
@@ -41,7 +46,14 @@ enum SearchIndex {
         parts.append(url.lastPathComponent)
       }
     }
-    return String(parts.joined(separator: "\n").prefix(textLimit))
+    let text = String(parts.joined(separator: "\n").prefix(textLimit))
+    // The names of several files stand on lines of their own in the text.
+    let names = title.replacingOccurrences(of: ", ", with: "\n")
+    if title.isEmpty || standInTitles.contains(title) || text.hasPrefix(title) || text.hasPrefix(names) { return text }
+    // Folded, as it is stored: that can make a text longer.
+    let start = fold(String(text.prefix(previewLimit))).prefix(previewLimit)
+    if start.contains(fold(title)) || start.contains(fold(names)) { return text }
+    return title + "\n" + text
   }
 
   /// Creates `item_search`, `item_fts` and the delete trigger. Called by a migration.
