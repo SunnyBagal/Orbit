@@ -13,17 +13,27 @@ enum AgentWaitsAppProbe {
 
   @MainActor final class Hub { weak var hub: OrbitWorkspace? }
 
+  /// A host such as Herdr, which knows the same process.
+  actor Host: AgentAdapter {
+    nonisolated let source = AgentSource.herdr
+    private var waiting: [AgentReport] = []
+    func say(_ report: AgentReport) { waiting.append(report) }
+    func snapshot() async -> [AgentReport]? { nil }
+    func changes() async -> [AgentReport] { defer { waiting = [] }; return waiting }
+    func close() async {}
+  }
+
   /// Orbit with Claude Code connected, and one session in this probe's parent process.
   @MainActor final class App {
     let folder: String, hub: OrbitWorkspace
     private let pid = getppid(), birth = ClaudeHelper.birth(getppid())!
 
-    init(_ name: String) {
+    init(_ name: String, host: Host? = nil) {
       mkdir(name, 0o700)
       folder = name
       let own = Hub()
       let hub = OrbitWorkspace(discovery: AgentDiscovery(prepare: { _ in { nil } }), adapters: { projects in
-        [ClaudeAdapter(projects: projects, wake: { Task { @MainActor in own.hub?.ask(only: .claude) } }, folder: name,
+        [host].compactMap { $0 } + [ClaudeAdapter(projects: projects, wake: { Task { @MainActor in own.hub?.ask(only: .claude) } }, folder: name,
                        isHelper: { _ in true }, version: { _ in "2.1.355" })]
       }, usage: nil)
       self.hub = hub
@@ -61,6 +71,16 @@ enum AgentWaitsAppProbe {
       pump(0.2)
       return (fd, hub.live?.requests.first)
     }
+    /// The scan finds the app around the session, so there is something to open.
+    func scan() {
+      let process = AgentProcess.ID(pid: pid, birth: birth)
+      hub.applyDiscovery(AgentSnapshot(sessions: [.init(id: process, agent: "Claude", host: AgentHost(id: process, name: "Terminal", bundle: "com.example.terminal"))]), at: Date())
+    }
+    func report(_ state: AgentSession.State, _ said: AgentSaid, ago: TimeInterval) -> AgentReport {
+      AgentReport(provider: "Claude", process: .init(pid: pid, birth: birth), state: Fact(value: state, source: .herdr, at: Date(timeIntervalSinceNow: -ago)), said: said)
+    }
+    /// What the closed notch would grow for.
+    var hint: AgentHint? { hub.desk.item(hub, fresh: true)?.hint }
     var row: AgentSession? { hub.detected.values.first { $0.ended == nil } }
     var words: AgentWords? { row.flatMap { AgentWords($0.id, hub: hub) } }
     /// Whether the notch's dot and the lists see that somebody has to come.
@@ -137,6 +157,52 @@ enum AgentWaitsAppProbe {
     check(app.needsYou && app.words?.line == "Asks you something", "a question after it is a question", app.words?.line as Any)
   }
 
+  /// What a connected Claude Code asks without a request: the notch says so and offers the app, and never a switch that is on.
+  static func hints() {
+    let app = App("hints")
+    defer { app.stop() }
+    app.note(.prompt, ago: 90)
+    app.scan()
+    check(app.hint == nil, "it works: no hint", app.hint as Any)
+    app.note(.waits) { $0.agent = "a1" }
+    check(app.hint?.asks == "asks you something" && app.hint?.connects == false && app.hint?.open == "Open app", "a subagent asks: the notch says so, with Open", app.hint as Any)
+    app.note(.toolDone) { $0.agent = "a1" }
+    check(app.hint == nil, "answered: the hint goes", app.hint as Any)
+    app.note(.waits)
+    check(app.hint != nil, "a question of its own that is no request, too")
+    app.note(.toolDone)
+
+    let (line, card) = app.ask("npm run build")
+    check(card != nil && app.hint == nil && app.hub.desk.item(app.hub)?.request.id == card?.id, "a request has its card and no hint", app.hint as Any)
+    app.note(.waits)
+    close(line)
+    app.poll()
+    check(app.hub.live?.requests.isEmpty == true && app.hint == nil, "a request that went, as with a Yes in the terminal, leaves no hint", app.hint as Any)
+    app.note(.turnFailed)
+    check(app.needsYou && app.hint == nil, "an error is no question", app.hint as Any)
+  }
+
+  /// The same in Herdr, whether or not Herdr has seen the question.
+  static func hosted() {
+    let host = Host(), app = App("hosted", host: host)
+    defer { app.stop() }
+    func say(_ report: AgentReport) {
+      let done = OSAllocatedUnfairLock(initialState: false)
+      Task { await host.say(report); done.withLock { $0 = true } }
+      while !done.withLock({ $0 }) { pump(0.005) }
+      app.poll()
+    }
+    app.note(.prompt, ago: 300)
+    app.scan()
+    say(app.report(.working, AgentSaid(place: "t1", words: "Runs the tests", since: Date(timeIntervalSinceNow: -300)), ago: 300))
+    check(app.words?.rank == .working && app.hint == nil, "it works", app.hint as Any)
+    app.note(.waits) { $0.agent = "a1" }
+    check(app.hint != nil && app.hint?.said == nil, "its subagent asks: a hint, without the words about the work before", app.hint as Any)
+    check(app.words?.since.map { abs($0.timeIntervalSinceNow) < 5 } == true, "and the time of the question", app.words?.since as Any)
+    say(app.report(.waiting, AgentSaid(place: "t1", words: "May I run it?", ask: .permission, since: Date()), ago: 0))
+    check(app.hint?.asks == "asks for permission" && app.hint?.connects == false, "Herdr knows more: its words", app.hint as Any)
+  }
+
   static func main() throws {
     try requireOrbitGuard()
     setvbuf(stdout, nil, _IOLBF, 0)
@@ -145,7 +211,8 @@ enum AgentWaitsAppProbe {
     LibraryWindow.benchOffscreen = true
     // Socket paths are short, so they are relative to this run's own folder.
     guard let own = ProcessInfo.processInfo.environment["TMPDIR"], chdir(own) == 0 else { throw CocoaError(.fileNoSuchFile) }
-    for (name, part) in [("a subagent asks", subagent), ("an answer that wasn't sent", unsent), ("a turn that failed", failure)] as [(String, () -> Void)] {
+    for (name, part) in [("a subagent asks", subagent), ("an answer that wasn't sent", unsent), ("a turn that failed", failure),
+                         ("the notch's hint", hints), ("the hint in Herdr", hosted)] as [(String, () -> Void)] {
       let before = (passed, missed)
       part()
       print("PART \(name): \(passed - before.0) passed, \(missed - before.1) missed")

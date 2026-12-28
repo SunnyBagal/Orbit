@@ -47,6 +47,7 @@ actor ClaudeAdapter: AgentNewsAdapter {
     var state: AgentSession.State?
     var guess = false
     var failed = false // it waits because its turn ended with an error
+    var elsewhere = false // it asks something that never comes as a request
     var last: UInt64 = 0 // the newest event that set the state
     var turned: UInt64 = 0 // when a subagent's prompt last changed what the row says
     var started, turn: UInt64?
@@ -390,7 +391,11 @@ actor ClaudeAdapter: AgentNewsAdapter {
     guard message.at > session.last else { sessions[id] = session; return id }
     session.last = message.at
     session.guess = false
-    if ![.compacted, .agentDone].contains(message.event) { session.failed = message.event == .turnFailed }
+    if ![.compacted, .agentDone].contains(message.event) {
+      // A reminder of a request that came says nothing new, not even once that one has gone.
+      session.elsewhere = message.event == .waits && (session.elsewhere || session.failed || session.state != .waiting)
+      session.failed = message.event == .turnFailed
+    }
     switch message.event {
     case .started:
       session.state = .yourTurn
@@ -484,7 +489,7 @@ actor ClaudeAdapter: AgentNewsAdapter {
     details.turnStarted = session.turn.map { Int($0 / 1_000_000) }
     if session.used.output > 0 { (details.input, details.output, details.cache) = (session.used.input, session.used.output, session.used.cache) }
     details.rate = session.rate
-    if session.failed, session.agents.isEmpty { details.waits = .failed }
+    if !session.agents.isEmpty || session.elsewhere { details.waits = .elsewhere } else if session.failed { details.waits = .failed }
     return details
   }
 
