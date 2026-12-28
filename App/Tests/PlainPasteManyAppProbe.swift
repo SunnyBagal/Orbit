@@ -34,10 +34,11 @@ enum PlainPasteManyAppProbe {
 
   @MainActor final class Rig {
     let suite = "orbit-plain-many-" + UUID().uuidString, defaults: UserDefaults
-    let board = NSPasteboard.withUniqueName(), store: ClipStore, capture: CaptureService
+    let board = NSPasteboard.withUniqueName(), store: ClipStore, capture: CaptureService, folder: URL
     init() throws {
       defaults = UserDefaults(suiteName: suite)!
-      store = try ClipStore(directory: makeTemporaryStoreDirectory("plain-many"))
+      folder = try makeTemporaryStoreDirectory("plain-many")
+      store = try ClipStore(directory: folder)
       capture = CaptureService(store: store, defaults: defaults, pasteboard: board)
       capture.start()
     }
@@ -141,6 +142,28 @@ enum PlainPasteManyAppProbe {
     rig.end()
   }
 
+  /// A file that doesn't answer for four seconds: the paste gives up after two, and the next one goes through at once.
+  static func slowFile() async throws {
+    let rig = try Rig(), short = try rig.save([[(PasteboardTypes.plainText, .text("harbour"))]])
+    let id = try rig.save((0..<20).map { [(PasteboardTypes.rtf, .text("{\\rtf1\\ansi \($0) " + String(repeating: "synthetic words ", count: 300) + "}"))] })
+    let files = FileManager.default.enumerator(at: rig.folder, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.filter { $0.lastPathComponent.count == 64 } ?? []
+    guard files.count == 20 else { throw Failure.notStored }
+    try FileManager.default.removeItem(at: files[7])
+    let path = files[7].path
+    guard mkfifo(path, 0o600) == 0 else { throw Failure.notStored }
+    DispatchQueue.global().asyncAfter(deadline: .now() + 4) {
+      let end = open(path, O_WRONLY | O_NONBLOCK) // whoever waits for the file reads its end now
+      if end >= 0 { close(end) }
+    }
+    let start = Date(), first = await copy(id, rig), gaveUp = Date().timeIntervalSince(start)
+    let again = Date(), second = await copy(short, rig), took = Date().timeIntervalSince(again)
+    check(!first.didWrite && first.notice != nil && (1.5...3).contains(gaveUp), "a file that doesn't answer: the paste gives up and says so", "\(Int(gaveUp * 1000)) ms")
+    check(second.didWrite && rig.board.string(forType: .string) == "harbour" && took < 0.5, "the next paste doesn't wait for it", "\(Int(took * 1000)) ms")
+    try? await Task.sleep(for: .milliseconds(2_500))
+    check(rig.board.string(forType: .string) == "harbour", "and the first one writes nothing later")
+    rig.end()
+  }
+
   /// One short formatted text is written before the call returns, as ever.
   static func short() throws {
     let rig = try Rig(), id = try rig.save([[(PasteboardTypes.rtf, .text("{\\rtf1\\ansi harbour}"))]])
@@ -162,6 +185,7 @@ enum PlainPasteManyAppProbe {
       try await itself(false)
       try await itself(true)
       try await newer()
+      try await slowFile()
     } catch { print("STOPPED \(error)"); exit(2) }
     print("\(good) of \(good + bad) ok")
     if bad > 0 { exit(1) }

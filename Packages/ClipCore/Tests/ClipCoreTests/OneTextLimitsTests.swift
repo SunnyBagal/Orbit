@@ -1,6 +1,7 @@
 @testable import ClipCore
 import ClipCoreTestSupport
 import Foundation
+import GRDB
 import Testing
 
 /// What one text for search and a plain paste may not lose: a title, the last words before search's limit, a lone tab.
@@ -35,6 +36,42 @@ struct OneTextLimitsTests {
     let store = try freshStore(), id = try save([[(T.html, .text("<p>harbour</p>"))]], in: store)
     #expect(try store.summary(id).title == "Rich text", "control")
     #expect(try found("rich", store).isEmpty)
+  }
+
+  @Test("A title that is really called like a stand-in is found")
+  func realTitle() throws {
+    let store = try freshStore(), long = "<p>" + String(repeating: "a", count: 1_024) + "</p>"
+    let id = try save([[(T.html, .text(long))], [(T.plainText, .text("Rich text"))]], in: store)
+    #expect(try store.summary(id).title == "Rich text", "control")
+    #expect(try found("ri", store) == [id])
+  }
+
+  /// 40 files of 5,000 letters. The second one is gone, so reading it fails.
+  @Test("A plain paste that is stopped reads no further file, and holds up nobody meanwhile")
+  func stopsBetweenFiles() throws {
+    let store = try freshStore()
+    let id = try save((0..<40).map { [(T.rtf, .text("{\\rtf1\\ansi \($0) " + String(repeating: "synthetic ", count: 500) + "}"))] }, in: store)
+    let hashes = try store.db.read { try String.fetchAll($0, sql: "SELECT blobHash FROM representation WHERE itemId = ? ORDER BY pasteboardItem", arguments: [id.rawValue]) }
+    #expect(hashes.count == 40, "control: all are files")
+    try FileManager.default.removeItem(at: store.blobs.payloadURL(hashes[1]))
+    var asked = 0
+    #expect(throws: CancellationError.self) {
+      _ = try store.writePlan(for: id, mode: .plainText) {
+        asked += 1
+        _ = try? store.summary(id) // GRDB stops the run if this comes from inside its queue
+        return asked < 2
+      }
+    }
+    #expect(asked == 2)
+  }
+
+  @Test("Whether a plain paste has much to read goes by the size of the formatted text", arguments: [(1, false), (12, false), (14, true)])
+  func readsMuch(_ files: Int, _ isMuch: Bool) throws {
+    let store = try freshStore(), blanks = String(repeating: " ", count: 4_097)
+    let id = try save((0..<files).map { n in
+      [(T.plainText, .text(blanks + String(repeating: " ", count: n))), (T.rtf, .text("{\\rtf1\\ansi \(n) " + String(repeating: "synthetic ", count: 500) + "}"))]
+    }, in: store)
+    #expect(try store.readsMuchForPlainText(id) == isMuch)
   }
 
   /// A line end before the line end between two texts makes one character with it.
