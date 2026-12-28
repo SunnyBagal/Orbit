@@ -36,7 +36,8 @@ final class SteadyClock: @unchecked Sendable {
     aheadFile = directory.appendingPathComponent(Self.aheadFileName).path
   }
 
-  func isSteady(at date: Date) -> Bool {
+  /// `accepts`: false only notes the time. An hour that is over is then left for the next look, which can use it.
+  func isSteady(at date: Date, accepts: Bool = true) -> Bool {
     lock.withLock {
       let now: Reading = (date.timeIntervalSince1970, ticks())
       func passed(since old: Reading) -> Double { (now.at - old.at) / .seconds(1) }
@@ -53,7 +54,7 @@ final class SteadyClock: @unchecked Sendable {
           (first, ahead, waitedBefore) = (now, now, 0)
         }
         let waited = waitedBefore + passed(since: ahead ?? now)
-        guard waited >= Self.wait else {
+        guard waited >= Self.wait, accepts else {
           saveWait(waited, since: first ?? now) // each time: a session can end after seconds
           return false
         }
