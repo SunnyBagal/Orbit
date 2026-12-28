@@ -55,6 +55,13 @@ enum LibraryKeepsPlaceAppProbe {
       ids.insert(id, at: 0)
     }
 
+    /// The same text once more. The clip keeps its ID, and its number here.
+    func copyAgain(_ row: Int, from app: String) throws {
+      let snapshot = RecordingSnapshot(changeCount: copies + 1, [(PasteboardTypes.plainText, .text("Synthetic line \(copies - row)"))])
+      let context = CaptureContext(frontmostAppBundleID: app, now: Date(timeIntervalSince1970: 1_765_600_001 + Double(copies)))
+      guard case .merged(let id) = try store.ingest(snapshot, context: context), id == ids[row] else { throw Failure(what: "it wasn't the same clip") }
+    }
+
     func item(_ row: Int) throws -> ItemSummary {
       guard let item = model.items.first(where: { $0.id == ids[row] }) else { throw Failure(what: "clip \(row) isn't listed") }
       return item
@@ -265,6 +272,57 @@ enum LibraryKeepsPlaceAppProbe {
       try await rig.wait("the unpinned clip to go") { !rig.model.containsItem(unpinned.id) }
       try await rig.settle()
       check(rig.model.selectedID == next, "Unpin under Pinned: the next clip is chosen", rig.chosen)
+    }
+    do {
+      // The check of a clip that has left the list can't be seen, and ⌘⌫ would delete that clip.
+      let rig = try await Rig(defaults, chosen: 0)
+      defer { rig.library.close() }
+      for id in rig.ids.prefix(3) { try rig.store.pin(id) }
+      rig.model.selectScope(.pinned)
+      try await rig.wait("the pinned clips") { rig.model.showsCurrentView && rig.model.items.count == 3 }
+      let unpinned = try rig.item(1)
+      rig.model.toggleMark(unpinned)
+      rig.model.togglePin(unpinned)
+      try await rig.wait("the unpinned clip to go") { !rig.model.containsItem(unpinned.id) }
+      try await rig.settle()
+      try? await rig.wait("its check to go", seconds: 2) { rig.model.marks.isEmpty }
+      check(rig.model.marks.isEmpty, "Unpin under Pinned: the clip's check goes with it", "\(rig.model.marks.count) checked")
+      rig.model.deletePickedByKey()
+      try await Task.sleep(for: .milliseconds(500))
+      check((try? rig.store.summary(unpinned.id)) != nil, "…and the next ⌘⌫ doesn't delete it")
+    }
+    do {
+      // Checks on rows that are not loaded: a plain reload keeps them, an unpin elsewhere takes just its own.
+      let rig = try await Rig(defaults, chosen: 0)
+      defer { rig.library.close() }
+      for id in rig.ids.prefix(150) { try rig.store.pin(id) }
+      rig.model.selectScope(.pinned)
+      try await rig.wait("the pinned clips") { rig.model.showsCurrentView && rig.model.items.count == 50 }
+      rig.model.toggleMarkAll()
+      try await rig.wait("every pinned clip checked") { rig.model.marks.count == 150 }
+      rig.model.reloadAll()
+      try await rig.settle()
+      try await Task.sleep(for: .milliseconds(500))
+      check(rig.model.marks.count == 150, "control: a plain reload keeps every check", "\(rig.model.marks.count) checked")
+      try rig.store.unpin(rig.ids[120])
+      rig.library.refreshIfOpen()
+      try? await rig.wait("its check to go", seconds: 3) { rig.model.marks.count < 150 }
+      try await rig.settle()
+      check(rig.model.marks.count == 149 && !rig.model.marks.contains(rig.ids[120]), "an unpin elsewhere takes the check of that clip, and no other",
+            "\(rig.model.marks.count) checked")
+    }
+    do {
+      // Copied again in another app, a clip belongs to that one.
+      let rig = try await Rig(defaults, chosen: 0)
+      defer { rig.library.close() }
+      rig.model.selectScope(.app("com.apple.Notes"))
+      try await rig.wait("the app's clips") { rig.model.showsCurrentView && rig.model.items.count == 50 }
+      for row in [5, 7] { rig.model.toggleMark(try rig.item(row)) }
+      try rig.copyAgain(5, from: "com.apple.TextEdit")
+      rig.library.refreshIfOpen()
+      try await rig.wait("the clip to leave the app's list") { !rig.model.containsItem(rig.ids[5]) }
+      try? await rig.wait("its check to go", seconds: 2) { rig.model.marks.count < 2 }
+      check(rig.model.marks.ids == [rig.ids[7]], "a clip leaves its app's list: its check goes, the other stays", "\(rig.model.marks.count) checked")
     }
     do {
       let rig = try await Rig(defaults, chosen: 250)
