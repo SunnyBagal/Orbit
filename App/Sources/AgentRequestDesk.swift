@@ -96,6 +96,7 @@ final class AgentRequestDesk {
       // Never in place of a request that waits.
       return unsent.map { Item(request: $0.request, phase: .failed, count: 1, covered: privacy) }
     }
+    if first.id != unsent?.request.id { unsent = nil }
     return Item(request: first, phase: phases[first.id] ?? .asks, count: waiting.count,
                 covered: privacy && !uncovered.contains(first.id))
   }

@@ -134,6 +134,14 @@ enum AgentWaitsAppProbe {
     close(other)
     app.leave(.toolDone) { $0.use = "t" }
     app.poll()
+    check(desk.item(app.hub) == nil, "and it doesn't come back after that one", desk.item(app.hub)?.phase as Any)
+    // Left alone, it goes by itself.
+    app.note(.prompt)
+    let (late, third) = app.ask("npm run dev")
+    defer { close(late) }
+    app.leave(.toolDone) { $0.use = "t" }
+    if let third { desk.answer(third, .allow, app.hub.live) }
+    check(desk.item(app.hub)?.phase == .failed, "Allow that came too late: Not sent", desk.item(app.hub)?.phase as Any)
     ahead = 6
     check(desk.item(app.hub) == nil, "after a moment it goes", desk.item(app.hub)?.phase as Any)
     // The next request is asked as ever.
