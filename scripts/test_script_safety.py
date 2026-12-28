@@ -66,7 +66,7 @@ class ScriptSafetyTests(unittest.TestCase):
             WorkspaceRecord ZoomableImage ZoomableImageResolution
             LibraryKeepsPlace
             AgentBannerRest AgentDustMemory AgentOpenOrder AgentPageRest AgentSilkRest AgentUnlock AgentUnlockCost ClaudeCare ClaudeConnect ClaudeCost ClaudeFacts ClaudeRequests ClaudeVersions CodexHalf CodexLive CodexReading HerdrReply AgentWeekCharts AgentLogos LibraryAgentsReturn
-            CopyChanged CopyChangedOffMain
+            CopyChanged CopyChangedOffMain SelectionTakenBack
             Collect CollectKeepsKeyboard QueueTicked
             LateRegexTimeout StaleSeal WithdrawnFile UnreadableRecord QueueDeletedFile QueueLivingClip PasteNextTakesItsClip DeletedHalfPlaces
             UnreadLateText StartHalfWritten AnnouncedText MarkDuringFileLook TakenBackCopy LateMarkRace TakenBackHalf LateQuestionLimit AskedPicture
