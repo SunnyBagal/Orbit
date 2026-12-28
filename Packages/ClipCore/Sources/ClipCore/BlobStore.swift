@@ -135,11 +135,11 @@ struct BlobStore: Sendable {
     for url in [payloadURL(hash), thumbnailURL(hash)] {
       var file = stat()
       guard lstat(url.path, &file) == 0 else { continue }
-      do { try FileManager.default.removeItem(at: url) } catch {
-        total.forget()
+      // One that is there still counts, so the total stays known. One that is gone all the same comes off it.
+      do { try FileManager.default.removeItem(at: url) } catch where exists(url) {
         _ = stuck.withLock { $0.insert(hash) }
         throw error
-      }
+      } catch {}
       total.add(-Int(file.st_size))
     }
   }
