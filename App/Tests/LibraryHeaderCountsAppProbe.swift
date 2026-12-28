@@ -2,7 +2,7 @@ import AppKit
 import ClipCore
 import ClipCoreTestSupport
 
-/// The Library header's number when a count fails, when Categories is folded and when the last rows
+/// The Library header's number when a count fails, the first one or a later one, when Categories is folded and when the last rows
 /// of a search arrive later. Each part is tried, and all that fail are named. Synthetic and offscreen.
 @main
 @MainActor
@@ -51,6 +51,22 @@ enum LibraryHeaderCountsAppProbe {
       try? FileManager.default.removeItem(at: directory)
     }
 
+    func copyLink() throws {
+      let outcome = try store.ingest(
+        RecordingSnapshot(changeCount: 67, [(PasteboardTypes.plainText, .text("https://example.com/count/66"))]),
+        context: CaptureContext(frontmostAppBundleID: "com.example.links", now: Date()))
+      guard case .stored(let id) = outcome else { throw Failure(message: "a clip was not stored") }
+      links.append(id)
+    }
+
+    /// What the sidebar's rows of apps and categories say as their number of clips.
+    var sidebar: [String] {
+      func labels(_ view: NSView) -> [String] {
+        (String(describing: type(of: view)) == "SidebarNavButton" ? [view.accessibilityLabel() ?? ""] : []) + view.subviews.flatMap(labels)
+      }
+      return labels(content).compactMap { label in label.range(of: #"\d+ clips?$"#, options: .regularExpression).map { String(label[$0]) } }.sorted()
+    }
+
     var numbers: [String] { texts(content).filter { $0.range(of: #"^\d+\+? clips?\b"#, options: .regularExpression) != nil } }
 
     func wait(_ what: String, _ ready: () -> Bool) async throws {
@@ -73,7 +89,7 @@ enum LibraryHeaderCountsAppProbe {
     let every: @Sendable (Bool) async throws -> Void = { _ in throw NoCount() }
     let parts: [(String, (@Sendable (Bool) async throws -> Void)?, @MainActor (Page) async throws -> Void)] = [
       ("the categories' count fails", categories, categoriesFail), ("the apps' count fails", every, appsFail),
-      ("Categories is folded", nil, folded), ("the last rows of a search", nil, lastRows),
+      ("Categories is folded", nil, folded), ("the last rows of a search", nil, lastRows), ("a later count fails", nil, recountFails),
     ]
     for (name, fails, part) in parts {
       LibraryViewModel.beforeCount = fails
@@ -114,6 +130,25 @@ enum LibraryHeaderCountsAppProbe {
     try await page.wait("the rows give the app's number") { page.numbers == ["2 clips · 2 today"] }
     checks += 1
     if page.model.stats != nil { throw Failure(message: "the full count didn't fail") }
+  }
+
+  static func recountFails(_ page: Page) async throws {
+    page.model.selectScope(.app("com.example.links"))
+    try await page.wait("the app's number") { page.numbers == ["2 clips · 2 today"] && page.model.categoryCounts[.links] == 2 }
+    try await page.wait("the sidebar's numbers") { page.sidebar == ["2 clips", "2 clips", "64 clips", "64 clips"] }
+    LibraryViewModel.beforeCount = { _ in throw NoCount() }
+    try page.copyLink()
+    page.model.scheduleRefresh()
+    try await page.rows(3)
+    try await page.wait("the rows give the app's number after the failed count") { page.numbers == ["3 clips · 3 today"] }
+    try await page.wait("the sidebar has no old number") { page.sidebar.isEmpty }
+    page.model.selectScope(.category(.links))
+    try await page.rows(3)
+    try await page.wait("the rows give the category's number") { page.numbers == ["3 clips · 3 today"] }
+    // The next count works again.
+    LibraryViewModel.beforeCount = nil
+    page.model.loadStats()
+    try await page.wait("the count's own numbers") { page.sidebar == ["3 clips", "3 clips", "64 clips", "64 clips"] && page.numbers == ["3 clips · 3 today"] }
   }
 
   static func folded(_ page: Page) async throws {
