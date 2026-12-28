@@ -2233,7 +2233,7 @@ public final class ClipStore: @unchecked Sendable {
       do { try db.checkpoint(.truncate) } catch {
         // A log can't even be made shorter on a full disk, and it still holds what was removed.
         // Room doesn't help while another connection reads.
-        guard (error as? DatabaseError)?.resultCode.primaryResultCode != .SQLITE_BUSY, reserve.isDiskFull else { return false }
+        guard (error as? DatabaseError)?.resultCode.primaryResultCode != .SQLITE_BUSY, reserve.mayBeFull else { return false }
         let loan = reserve.borrow()
         defer { loan.end() }
         guard (try? db.checkpoint(.truncate)) != nil else { return false }
@@ -2600,7 +2600,7 @@ public final class ClipStore: @unchecked Sendable {
     }
     do {
       hasMore = try nextLimitsStep(&pass, now: now)
-    } catch where StorageFailure(error) == .diskFull && pass.loan == nil && reserve.isDiskFull {
+    } catch where StorageFailure(error) == .diskFull && pass.loan == nil && reserve.mayBeFull {
       // The same step again, with the reserve's room and in small batches.
       pass.loan = reserve.borrow()
       checkpointAfterRemoval()
