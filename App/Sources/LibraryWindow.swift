@@ -1214,11 +1214,13 @@ final class LibraryViewModel {
     }
   }
 
-  /// Also after Undo, Pin and a delete that has become final, which can be far down the list: it stays there.
   func reloadAll(joining prefetch: InitialPagePrefetch? = nil) {
     // Load the first visible page before stats so open-to-first-rows never queues behind a cold stats scan.
-    loadFirstPage(keepingLoadedCount: true, reloadStatsAfter: true, joining: prefetch)
+    loadFirstPage(reloadStatsAfter: true, joining: prefetch)
   }
+
+  /// After Undo, Pin and a delete that has become final, which can be far down the list: it stays there.
+  private func reloadInPlace() { loadFirstPage(keepingLoadedCount: true, reloadStatsAfter: true) }
 
   /// Synchronously adopts an already-completed initial page before `loadView()` -> `syncAll()`.
   /// Never blocks: returns `false` if the background fetch is still running.
@@ -2128,7 +2130,7 @@ final class LibraryViewModel {
       if ok {
         removals &+= 1
         onStoreMutated()
-        reloadAll()
+        reloadInPlace()
         showBanner(currentlyPinned ? "Unpinned clip" : "Pinned clip", revealURL: nil, isError: false,
                    hold: AccessibilityPasteHint.displayDuration)
       } else {
@@ -2274,7 +2276,7 @@ final class LibraryViewModel {
     if pendingDelete === pending { pendingDelete = nil }
     // A newer delete keeps its own Undo.
     if pendingDelete == nil { endUndoBanner() }
-    reloadAll()
+    reloadInPlace()
   }
 
   private func undo(_ pending: PendingLibraryDelete, selects: Bool) -> Bool {
@@ -2294,7 +2296,7 @@ final class LibraryViewModel {
     guard !restored.isEmpty else { return false }
     if selects { returning = pending.previousSelectedID ?? pending.ids.first }
     onStoreMutated()
-    reloadAll()
+    reloadInPlace()
     let notice = restored.count == 1 ? "Restored clip" : "Restored \(restored.count) clips"
     onUndoAnnouncement?(notice)
     return true
@@ -2373,11 +2375,11 @@ final class LibraryViewModel {
       if !ok, !isLeft { nextInPlace = nil } // the same: the clip is back
       if !ok && !deferred {
         if !isLeft, let prev = previousSelectedID { self.returning = prev }
-        self.reloadAll()
+        self.reloadInPlace()
         self.showBanner(isLeft ? "Couldn't delete it yet. Soltro keeps trying." : Self.deleteFailed(ids.count),
                         revealURL: nil, isError: true)
       } else if ok {
-        self.reloadAll()
+        self.reloadInPlace()
       }
     }
   }
@@ -2423,7 +2425,7 @@ final class LibraryViewModel {
       }
       if ok { committed() }
       onStoreMutated()
-      reloadAll()
+      reloadInPlace()
       if ok {
         showBanner(isSingle ? "Deleted clip" : "Deleted \(ids.count) clips", revealURL: nil, isError: false)
       } else if !deferred {
