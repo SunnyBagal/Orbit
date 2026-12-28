@@ -5,8 +5,9 @@ import ClipCoreTestSupport
 #endif
 
 /// Shelves, pins and checked clips lose nothing by a quick key: ⌘⌫ twice on the same selection can be undone,
-/// ⌘⌫ while a shelf still looks for the clip it was opened on reaches no other clip, and after Clear All the
-/// pins page shows no pin that is gone. Synthetic clips, own stores and defaults, offscreen.
+/// ⌘⌫ on another choice meanwhile counts too, a key while a shelf still looks for the clip it was opened on
+/// reaches no other clip, a pin that is gone is neither shown nor queued, and only the clip shown as the next
+/// one is copied or pasted. Synthetic clips, own stores and defaults, offscreen.
 @main @MainActor
 enum ShelvesLoseNothingAppProbe {
   struct Failure: Error { let what: String }
@@ -102,6 +103,133 @@ enum ShelvesLoseNothingAppProbe {
     hub.update { $0.shelves = [] }
   }
 
+  /// While the checked clips are read, another choice is made and deleted too.
+  static func deleteOthers(_ defaults: UserDefaults) async throws {
+    for checked in [true, false] {
+      let rig = try Rig(defaults, clips: 300), name = checked ? "another checked clip" : "a chosen clip"
+      defer { rig.library.close() }
+      try await rig.wait("the first page") { rig.model.items.count == 50 }
+      while rig.model.items.count < 300 {
+        let before = rig.model.items.count
+        rig.model.loadMore()
+        try await rig.wait("the next page") { rig.model.items.count > before && !rig.model.isLoadingMore }
+      }
+      for row in 20..<270 { rig.model.toggleMark(rig.model.items[row]) }
+      let other = rig.model.items[285]
+      rig.model.deletePickedByKey()
+      rig.model.resetMarks()
+      if checked { rig.model.toggleMark(other) } else { rig.model.selectItem(other) }
+      rig.model.deletePickedByKey()
+      try await rig.wait("the delete") { rig.model.canUndoDelete }
+      try await Task.sleep(for: .milliseconds(1_000))
+      check((try? rig.store.summary(rig.ids[100])) == nil, "control: the first choice is out of the history, then \(name)")
+      check((try? rig.store.summary(other.id)) == nil, "⌘⌫ on \(name) meanwhile deletes it too", "\(rig.stored) left")
+      _ = rig.model.undoPendingDelete()
+      try await Task.sleep(for: .milliseconds(500))
+      check((try? rig.store.summary(other.id)) != nil && rig.stored == 50, "Undo then brings back \(name), the last delete", "\(rig.stored) of 50")
+    }
+  }
+
+  /// ⇧Space and ⌘⌫ while a shelf still looks for its clip: nothing is checked or deleted, and the page says why.
+  static func checkWhileLooking(_ defaults: UserDefaults) async throws {
+    let rig = try Rig(defaults, clips: 300), hub = OrbitWorkspace.shared
+    defer { rig.library.close() }
+    let shelf = Shelf(id: UUID(), tint: .blue, group: "Personal", name: "Synthetic"), wanted = rig.ids[290]
+    hub.update { record in
+      record.shelves = [shelf]
+      for id in rig.ids { record.add(id.rawValue, to: shelf.id) }
+    }
+    rig.model.selectSection(.tool(.shelves))
+    try await Task.sleep(for: .milliseconds(300))
+    var early = 0, said: String?
+    let draw = rig.model.onChange
+    rig.model.onChange = { kind in
+      draw?(kind)
+      guard rig.model.focusWanted == wanted, let chosen = rig.model.selectedID, chosen != wanted, rig.model.showsCurrentView, early == 0,
+            let list = rig.library.activeWindow?.firstResponder as? NSTableView,
+            let space = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift, timestamp: 0, windowNumber: 0, context: nil,
+                                         characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49) else { return }
+      early += 1
+      list.keyDown(with: space)
+      rig.model.deletePickedByKey()
+      said = rig.model.statusBanner?.message
+    }
+    rig.controller.openShelf(shelf.id, focusing: wanted)
+    try await rig.wait("the clip that was asked for") { rig.model.focusWanted == nil }
+    try await Task.sleep(for: .milliseconds(500))
+    check(early == 1, "control: ⇧Space and ⌘⌫ came while the shelf was looking", "\(early) times")
+    check(rig.stored == 300, "⇧Space and ⌘⌫ while the shelf is looking delete nothing", "\(rig.stored) of 300")
+    check(rig.model.marks.isEmpty, "and nothing stays checked", "\(rig.model.marks.count) checked")
+    check(said != nil, "the page says why nothing happened")
+    check(rig.model.selectedID == wanted, "the clip that was asked for is chosen after that")
+    // A click on a checkbox is a choice of its own: it counts, and the page stops looking.
+    let first = rig.ids[0]
+    rig.model.focusWanted = wanted
+    rig.model.toggleMark(try rig.store.summary(first))
+    check(rig.model.focusWanted == nil && rig.model.marks.ids == [first], "a checkbox clicked meanwhile ends the search and counts")
+    rig.model.resetMarks()
+    hub.update { $0.shelves = [] }
+  }
+
+  /// The history panel deletes the first clip of the queue while the page shows it as the next one.
+  static func nextAfterDelete(_ defaults: UserDefaults) async throws {
+    let rig = try Rig(defaults, clips: 5), hub = OrbitWorkspace.shared
+    defer { rig.library.close() }
+    let (first, second) = (rig.ids[0], rig.ids[1])
+    hub.update { record in
+      record.shelves = []
+      record.queue = [first.rawValue, second.rawValue]
+    }
+    rig.model.selectSection(.tool(.queue))
+    try await rig.wait("the queue") { rig.model.queueHead?.id == first && !rig.model.isLoadingPage }
+    func button(_ view: NSView) -> NSButton? { (view as? NSButton).flatMap { $0.title == "Copy Next" ? $0 : nil } ?? view.subviews.lazy.compactMap(button).first }
+    guard let page = rig.page(PinsQueuePage.self), let next = button(page) else { throw Failure(what: "no Copy Next") }
+    var copied: [(shown: ItemID?, sent: String?)] = []
+    let before = hub.copyNext
+    defer { hub.copyNext = before }
+    hub.copyNext = { copied.append((rig.model.queueHead?.id, hub.data.queue.first)) }
+    try rig.store.delete(first)
+    hub.forget([first.rawValue])
+    rig.library.removeDeletedItemIfOpen(first) // as the app does after a delete in the panel
+    check(rig.model.queueHead?.id == first && hub.data.queue == [second.rawValue], "control: the deleted clip is still shown as the next one")
+    next.performClick(nil)
+    check(copied.isEmpty, "Copy Next right after that delete copies no clip that isn't shown", "\(copied.count) sent")
+    try await rig.wait("the next clip") { rig.model.queueHead?.id == second && !rig.model.isLoadingPage }
+    let sent = copied.count
+    next.performClick(nil)
+    check(copied.count == sent + 1 && copied.last?.sent == second.rawValue, "control: then it copies the clip shown")
+    hub.update { $0.queue = [] }
+  }
+
+  /// Clear All took the pins, and their tiles stand until the page has read again.
+  static func queueGonePin(_ defaults: UserDefaults) async throws {
+    let hub = OrbitWorkspace.shared
+    for cleared in [false, true] {
+      let rig = try Rig(defaults, clips: 5)
+      defer { rig.library.close() }
+      hub.update { record in
+        record.shelves = []
+        record.queue = []
+      }
+      for id in rig.ids.prefix(3) { try rig.store.pin(id) }
+      rig.model.selectSection(.tool(.queue))
+      try await rig.wait("the pins") { rig.page(PinsQueuePage.self)?.pins.count == 3 && rig.page(PinTile.self) != nil }
+      try await Task.sleep(for: .milliseconds(300))
+      if cleared {
+        try rig.store.clearAll()
+        hub.reconcile(rig.store)
+        rig.library.invalidateAfterDestructiveAttemptIfOpen()
+      }
+      let tile = rig.page(PinTile.self), id = tile?.item.id.rawValue
+      check(tile != nil, cleared ? "control: right after Clear All a tile still stands" : "control: a pin's tile stands")
+      (tile?.parts.last as? NSButton)?.performClick(nil)
+      if !cleared { check(id != nil && hub.data.queue == [id!], "control: its button adds a pin that is there, at once", "\(hub.data.queue.count) queued") }
+      try await Task.sleep(for: .milliseconds(1_000))
+      if cleared { check(hub.data.queue.isEmpty, "a pin that Clear All took can't be queued", "\(hub.data.queue.count) queued") }
+      hub.update { $0.queue = [] }
+    }
+  }
+
   static func clearAll(_ defaults: UserDefaults) async throws {
     let rig = try Rig(defaults, clips: 5), hub = OrbitWorkspace.shared
     defer { rig.library.close() }
@@ -155,7 +283,7 @@ enum ShelvesLoseNothingAppProbe {
     LibraryWindow.benchOffscreen = true
     let suite = "orbit-shelves-lose-nothing-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
     do { try requireOrbitGuard() } catch { check(false, "stopped", "\(error)") }
-    for part in [deleteTwice, deleteWhileLooking, clearAll, pasteNext] where bad == 0 || good > 0 {
+    for part in [deleteTwice, deleteOthers, deleteWhileLooking, checkWhileLooking, clearAll, queueGonePin, pasteNext, nextAfterDelete] where bad == 0 || good > 0 {
       do { try await part(defaults) } catch { check(false, "stopped", "\(error)") }
     }
     defaults.removePersistentDomain(forName: suite)
