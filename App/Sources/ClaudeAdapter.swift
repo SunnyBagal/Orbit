@@ -47,6 +47,7 @@ actor ClaudeAdapter: AgentNewsAdapter {
     var state: AgentSession.State?
     var guess = false
     var last: UInt64 = 0 // the newest event that set the state
+    var turned: UInt64 = 0 // when a subagent's prompt last changed what the row says
     var started, turn: UInt64?
     var project, title, model: String?
     var named = false // the model's own display name, which beats its ID
@@ -347,6 +348,7 @@ actor ClaudeAdapter: AgentNewsAdapter {
     updated = clock()
     if let agent = message.agent {
       // A subagent's work isn't the session's. Only its prompt counts, and any later event ends that.
+      let before = session.shown
       if message.event == .waits {
         session.agents.insert(agent)
         for (fd, line) in lines where line.session == id && !line.crowded {
@@ -356,6 +358,8 @@ actor ClaudeAdapter: AgentNewsAdapter {
       } else {
         session.agents.remove(agent)
       }
+      // Newer than what it replaces, or the store would keep the old one.
+      if session.shown != before { session.turned = max(message.at, session.last + 1, session.turned + 1) }
       sessions[id] = session
       return id
     }
@@ -457,7 +461,7 @@ actor ClaudeAdapter: AgentNewsAdapter {
   private func report(_ id: String) -> AgentReport? {
     guard let session = sessions[id] else { return nil }
     sessions[id]!.changed = false
-    let at = Self.date(max(session.last, session.process.birth))
+    let at = Self.date(max(session.last, session.turned, session.process.birth))
     func fact(_ text: String?) -> Fact<String>? { text.map { Fact(value: $0, source: source, at: at) } }
     func fact(_ time: UInt64?) -> Fact<Date>? { time.map { Fact(value: Self.date($0), source: source, at: Self.date($0)) } }
     return AgentReport(provider: Self.name, key: session.key, process: session.process,
