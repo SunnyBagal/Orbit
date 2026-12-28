@@ -259,8 +259,11 @@ enum Paster {
 
   /// Reads what `pasteboardItems(for:onRead:)` promised, so the clipboard keeps it without Orbit, as
   /// after an ordinary paste. Later reads aren't told. Picture conversions stay promises there too.
-  static func keepPromises(_ types: [Set<String>], on pasteboard: NSPasteboard) {
-    for (item, types) in zip(pasteboard.pasteboardItems ?? [], types) {
+  /// Nothing happens if `changeCount` isn't the clipboard's any more: another app could take its time to answer.
+  static func keepPromises(_ types: [Set<String>], of changeCount: Int, on pasteboard: NSPasteboard) {
+    let items = pasteboard.pasteboardItems ?? []
+    guard pasteboard.changeCount == changeCount else { return }
+    for (item, types) in zip(items, types) {
       for type in types { autoreleasepool { _ = item.data(forType: NSPasteboard.PasteboardType(type)) } }
     }
   }
