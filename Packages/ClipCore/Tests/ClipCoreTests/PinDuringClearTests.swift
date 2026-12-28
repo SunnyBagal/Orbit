@@ -27,7 +27,9 @@ struct PinDuringClearTests {
   func pinned(_ keepsPins: Bool) throws {
     let clock = Clock(), store = try freshStore()
     for n in 0..<170 { _ = try store.copyText("synthetic \(n)", clock: clock) }
-    let other = try ClipStore(directory: store.directory), all = try store.allItems(.text).map(\.id)
+    let other = try ClipStore(directory: store.directory)
+    // In the order in which the clear takes them.
+    let all = try store.db.read { try String.fetchAll($0, sql: "SELECT id FROM item" + (keepsPins ? " WHERE pinOrder IS NULL" : "")) }.map { ItemID($0) }
     var isPinned = false
     // After 50 of 170, whichever end they are taken from, the clip in the middle still waits for its part.
     let room = store.reserve.borrow()
