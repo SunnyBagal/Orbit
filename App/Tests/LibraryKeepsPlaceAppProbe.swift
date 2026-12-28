@@ -11,21 +11,25 @@ import ClipCoreTestSupport
 @main @MainActor
 enum LibraryKeepsPlaceAppProbe {
   struct Failure: Error { let what: String }
-  static var good = 0, bad = 0
+  static var good = 0, bad = 0, badNames: [String] = []
   static func check(_ ok: Bool, _ name: String, _ seen: String = "") {
-    if ok { good += 1 } else { bad += 1 }
+    if ok { good += 1 } else { bad += 1; badNames.append(name) }
     print("\(ok ? "ok  " : "BAD ") \(name)\(seen.isEmpty ? "" : " | " + seen)")
   }
+
+  /// How often the Library said that the store has changed.
+  @MainActor final class Changes { var count = 0 }
 
   /// One Library window on its own store of numbered texts, `ids[0]` the newest, read to 300 rows and scrolled
   /// down to the clip that is chosen.
   @MainActor final class Rig {
     let store: ClipStore, library = LibraryWindow(), model: LibraryViewModel
     var ids: [ItemID] = [], copies = 0
+    let changes = Changes()
 
     init(_ defaults: UserDefaults, order: ClipOrder = .recent, chosen: Int) async throws {
       store = try ClipStore(directory: makeTemporaryStoreDirectory("keeps-place"))
-      library.show(store: store, settings: AppSettings(defaults: defaults), onCopy: { _, _, _ in }, onStoreMutated: {})
+      library.show(store: store, settings: AppSettings(defaults: defaults), onCopy: { _, _, _ in }, onStoreMutated: { [changes] in changes.count += 1 })
       guard let model = library.activeModel, let window = library.activeWindow else { throw Failure(what: "no Library") }
       self.model = model
       window.setContentSize(NSSize(width: 1250, height: 815))
@@ -64,10 +68,12 @@ enum LibraryKeepsPlaceAppProbe {
       try await wait("the list and the preview") { !self.model.isLoadingPage && !self.model.isLoadingDetail }
       try await Task.sleep(for: .milliseconds(100))
     }
-    /// The time for Undo is over, and the list was read again after that.
+    /// The time for Undo is over, the store has deleted the clip, which can take a slow machine a while, and the
+    /// list was read again after that: the Library tells of the change and starts to read in one step.
     func outlastUndo() async throws {
+      let before = changes.count
       try await wait("the end of Undo", seconds: LibraryWindow.deleteUndoWindow + 4) { !self.model.canUndoDelete }
-      try await Task.sleep(for: .milliseconds(500))
+      try await wait("the final delete", seconds: 30) { self.changes.count > before }
       try await settle()
     }
 
@@ -113,7 +119,7 @@ enum LibraryKeepsPlaceAppProbe {
         defer { rig.library.close() }
         rig.model.delete(try rig.item(250))
         try await rig.outlastUndo()
-        check((try? rig.store.summary(rig.ids[250])) == nil, "control, \(name): the delete is final")
+        check(!rig.store.isPendingDelete(rig.ids[250]) && (try? rig.store.summary(rig.ids[250])) == nil, "control, \(name): the delete is final")
         rig.expect("a final delete, \(name)", chosen: 251, still: anchor, at: before)
       }
     }
@@ -276,6 +282,7 @@ enum LibraryKeepsPlaceAppProbe {
     let suite = "orbit-keeps-place-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
     do { try requireOrbitGuard(); try await verify(defaults) } catch { check(false, "stopped", "\(error)") }
     defaults.removePersistentDomain(forName: suite)
+    if !badNames.isEmpty { print("BAD: " + badNames.joined(separator: "; ")) } // GitHub keeps only the last lines
     print("\(good) of \(good + bad) ok")
     if bad > 0 { exit(1) }
   }
