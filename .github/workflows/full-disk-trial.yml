@@ -1,0 +1,51 @@
+# A trial, never merged (T570): the core tests about a full disk, many times, with what the disk says at each refused write.
+name: full-disk-trial
+
+on:
+  push:
+    branches: [trial/full-disk-1228]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-disk-trial
+  cancel-in-progress: true
+
+jobs:
+  disk:
+    name: Full disk (${{ matrix.load }}, machine ${{ matrix.machine }})
+    runs-on: xcode-27
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        load: [alone, whole core run]
+        machine: [1, 2]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Machine
+        run: |
+          sw_vers
+          xcodebuild -version
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+          df -h "$TMPDIR"
+
+      # New rounds start for 50 minutes at most. The tests' made-up data only, and sizes.
+      - name: Rounds
+        env:
+          LOAD: ${{ matrix.load }}
+        run: |
+          cd Packages/ClipCore
+          swift build --build-tests
+          only=(--filter 'FullDiskTests|FullDiskReserveTests|ReserveLoanTests|RemovalInPartsTests|DiskTruthTests')
+          [ "$LOAD" = alone ] || only=()
+          end=$(( $(date +%s) + 3000 )); n=0
+          while [ "$(date +%s)" -lt "$end" ] && [ "$n" -lt 20 ]; do
+            n=$((n + 1)); echo "ROUND $n $(date +%T)"
+            swift test --skip-build "${only[@]}" > "$RUNNER_TEMP/round.log" 2>&1 || true
+            grep -E 'T570|✘ Test .*(FullDisk|ReserveLoan|RemovalInParts|DiskTruth)|Test run with' "$RUNNER_TEMP/round.log" | cut -c1-600 || true
+          done

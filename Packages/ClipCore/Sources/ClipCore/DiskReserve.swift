@@ -103,6 +103,24 @@ final class DiskReserve: Sendable {
   /// A full disk still reports a few megabytes free that no one can use.
   var isDiskFull: Bool { free.map { $0 < Self.size } ?? false }
 
+  /// Trial only (T570): what the disk says at a refused write. Sizes only, no paths.
+  func note(_ place: String, _ error: any Error) {
+    var line = "T570 \(place) | free \((free ?? -1) >> 10) K, kept \(kept >> 10) K, lent \(isLent) | in commit \("\(error)".contains("COMMIT"))"
+    // What really fits, whatever statfs says. Changes the disk, so only once the answer is decided.
+    let test = folder + "/t570"
+    for size in [16 << 20, 4 << 20, 1 << 20, 1 << 16] {
+      let descriptor = open(test, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+      guard descriptor >= 0 else { line += ", no file"; break }
+      var room = fstore_t(fst_flags: UInt32(F_ALLOCATEALL), fst_posmode: F_PEOFPOSMODE, fst_offset: 0, fst_length: off_t(size), fst_bytesalloc: 0)
+      let fits = fcntl(descriptor, F_PREALLOCATE, &room) == 0
+      close(descriptor); unlink(test)
+      if fits { line += ", \(size >> 10) K fits"; break }
+    }
+    var later: [Int] = []
+    for _ in 0..<10 { usleep(100_000); later.append((free ?? -1) >> 10) }
+    print(line + " | free later \(later)")
+  }
+
   /// Why the history didn't open: on a full disk SQLite only says that it can't open the file.
   func cause(of error: any Error) -> any Error {
     guard isDiskFull, let code = (error as? DatabaseError)?.resultCode.primaryResultCode,
@@ -130,7 +148,11 @@ extension ClipStore {
   ) throws -> T {
     // The log of the refused try stays as large as it got, so a disk that it filled still counts as full.
     // Not while the room is lent: the log of one large write would take all of it, and nothing is left to give.
-    if !reserve.isLent { do { return try db.write(write) } catch where StorageFailure(error) == .diskFull && reserve.isDiskFull {} }
+    if !reserve.isLent {
+      do { return try db.write(write) } catch where StorageFailure(error) == .diskFull {
+        guard reserve.isDiskFull else { reserve.note("GIVEN UP: not counted as full", error); throw error }
+      }
+    }
     let loan = reserve.borrow()
     var inParts = false, isDone = false
     defer {
@@ -145,7 +167,7 @@ extension ClipStore {
       }
     }
     checkpointAfterRemoval()
-    return try db.writeWithoutTransaction { db in
+    do { return try db.writeWithoutTransaction { db in
       var left = try clips(db), goneSecrets: Set<String> = []
       while true {
         let secrets = removals.ids.subtracting(goneSecrets).prefix(Self.fullDiskBatchSize)
@@ -168,6 +190,6 @@ extension ClipStore {
       }
       isDone = true
       return result!
-    }
+    } } catch { if StorageFailure(error) == .diskFull { reserve.note("REFUSED with the room, in parts \(inParts)", error) }; throw error }
   }
 }
