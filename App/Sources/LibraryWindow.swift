@@ -824,6 +824,8 @@ final class LibraryViewModel {
     case feedAppended(addedCount: Int)
     case loadMoreState
     case preview
+    /// The header's numbers, known before the sidebar's.
+    case totals
     case sidebar
     case sidebarSelection
     case banner
@@ -994,7 +996,14 @@ final class LibraryViewModel {
   private var rowsTakenOut = 0
   /// Rows the last `loadMore` added; the feed staggers them in once, then clears this.
   var appendedByLoadMore: Set<ItemID> = []
+  /// The header's numbers. `stats` has them too, but later: it counts the whole history first.
+  private(set) var totals: LibraryTotals?
   var stats: LibraryStats?
+  /// The full count is under way. Once it has ended, also with an error, the rows say what it didn't.
+  private(set) var isCounting = false
+  /// The last full count failed. `stats` still says which apps there are, but its numbers may be wrong by now.
+  private(set) var countFailed = false
+  func appCount(_ id: String) -> Int? { countFailed ? nil : stats?.topApps.first { $0.bundleID == id }?.count }
   var selectedID: ItemID?
   /// The clip that Undo brings back. It is selected once its row is here, so its name, preview and Copy change together.
   private var returning: ItemID?
@@ -1534,6 +1543,7 @@ final class LibraryViewModel {
     kept = nil
     items.removeAll()
     nextCursor = nil
+    totals = nil
     stats = nil
     selectedID = nil
     selectedTextPreview = nil
@@ -1792,22 +1802,57 @@ final class LibraryViewModel {
     }
   }
 
+  #if ORBIT_GUARDED_PROBE
+  /// Only probes set it: runs before each full read, the apps' (false) and the categories' (true). To throw is to fail the read.
+  nonisolated(unsafe) static var beforeCount: (@Sendable (_ categories: Bool) async throws -> Void)?
+  #endif
+
+  /// One full read of the history, off the main thread. Nil when it failed.
+  private nonisolated static func count<T: Sendable>(categories: Bool, _ read: @escaping @Sendable () throws -> T) async -> T? {
+    #if ORBIT_GUARDED_PROBE
+    do { try await beforeCount?(categories) } catch { return nil }
+    #endif
+    return await Task.detached(priority: .userInitiated) { try? read() }.value
+  }
+
   func loadStats() {
     statsReloadOwed = false
     statsTask?.cancel()
+    isCounting = true
     let store = self.store
+    // Someone is looking at the header and the sidebar and waits for these. They start here, beside
+    // the window's first drawing. The header's numbers go first: the rest may read the whole history.
+    let first = Task.detached(priority: .userInitiated) { try? store.libraryTotals() }
+    let all = Task.detached(priority: .userInitiated) {
+      _ = await first.value
+      return await Self.count(categories: false) { try store.libraryStats(withStorage: false) }
+    }
     statsTask = Task { [weak self] in
-      // Someone is looking at the sidebar and waits for these.
-      let loaded: LibraryStats? = await Task.detached(priority: .userInitiated) {
-        try? store.libraryStats()
-      }.value
-      guard !Task.isCancelled, let self, let loaded else { return }
+      if let known = await first.value, !Task.isCancelled, let self, known != totals {
+        totals = known
+        onChange?(.totals)
+      }
+      let loaded: LibraryStats? = await all.value
+      guard !Task.isCancelled, let self else { return }
+      let countsCategories = loaded != nil && !settings.librarySectionCollapsed("Categories")
+      isCounting = countsCategories
+      countFailed = loaded == nil
+      guard let loaded else {
+        categoryCounts = [:]
+        onChange?(.sidebar)
+        return
+      }
+      totals = loaded.totals
       stats = loaded
+      // Folded, they are not counted again, so the old ones would soon be wrong.
+      if !countsCategories { categoryCounts = [:] }
       resolveApps(for: loaded.topApps.map(\.bundleID))
       onChange?(.sidebar)
-      guard !settings.librarySectionCollapsed("Categories") else { return }
-      let counts = await Task.detached(priority: .userInitiated) { try? store.libraryCategoryCounts() }.value
-      guard !Task.isCancelled, let counts, counts != categoryCounts else { return }
+      guard countsCategories else { return }
+      let counts = await Self.count(categories: true) { try store.libraryCategoryCounts() } ?? [:]
+      guard !Task.isCancelled else { return }
+      isCounting = false
+      guard counts != categoryCounts else { onChange?(.totals); return }
       categoryCounts = counts
       onChange?(.sidebar)
     }
@@ -2827,6 +2872,7 @@ final class LibraryViewModel {
     itemIndexByID.removeAll()
     selectedTextPreview = nil
     selectedImagePreview = nil
+    totals = nil
     stats = nil
     statsReloadOwed = false
   }
@@ -5895,6 +5941,8 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       layoutAll()
       showWaitingList()
     case .listSwapped: listWaits = true // the change of section that follows draws the list
+    case .totals:
+      if !skipsList { syncHeaderStats() }
     case .sidebar:
       syncSidebar()
       if !skipsList { syncHeaderStats() }
@@ -5923,6 +5971,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     case .feedAppended(let addedCount):
       guard !skipsList else { return }
       appendFeedRows(addedCount: addedCount)
+      syncHeaderStats()
       syncInspectorTools()
       followFocus()
     case .loadMoreState:
@@ -6130,7 +6179,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       if addSectionHeading(appsDisclosure) {
         for bucket in apps {
           add(.scope(.app(bucket.bundleID)), model.appDisplayName(for: bucket.bundleID),
-              .init(glyph: .tiles, tint: pal.muted, appIcon: model.appInfos[bucket.bundleID]?.icon, isFacet: true), count: bucket.count, height: 32)
+              .init(glyph: .tiles, tint: pal.muted, appIcon: model.appInfos[bucket.bundleID]?.icon, isFacet: true), count: model.appCount(bucket.bundleID), height: 32)
         }
       }
     } else { appsDisclosure.removeFromSuperview() }
@@ -6244,22 +6293,31 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       let n = shelf?.ids.count ?? 0, narrowed = !model.query.isEmpty || model.shelfForm != nil
       let shown = narrowed ? model.items.count : n
       text = "\(shelf?.group ?? "") · \(shown.formatted(.number))\(narrowed && model.hasMorePages ? "+" : "") \(shown == 1 ? "item" : "items")"
-    } else if let stats = model.stats {
+    } else if let totals = model.totals {
       var known: Int?
+      // The full count is still to say it: no number until then, rather than one that changes.
+      var waits = false
       if model.query.isEmpty {
         switch model.scope {
-        case .all: known = stats.totalItems
-        case .texts: known = stats.textItems
-        case .images: known = stats.imageItems
-        case .pinned: known = stats.pinnedItems
-        case .category(let c): known = model.categoryCounts[c]
-        case .app(let id): known = stats.topApps.first { $0.bundleID == id }?.count
+        case .all: known = totals.totalItems
+        case .texts: known = totals.textItems
+        case .images: known = totals.imageItems
+        case .pinned: known = totals.pinnedItems
+        case .category(let c):
+          known = model.categoryCounts[c]
+          waits = model.categoryCounts.isEmpty && model.isCounting && totals.totalItems > 0 && !model.settings.librarySectionCollapsed("Categories")
+        case .app(let id):
+          known = model.appCount(id)
+          waits = (model.stats == nil || model.countFailed) && model.isCounting
         }
       }
-      text = known.map { clips($0) } ?? clips(model.items.count, more: model.hasMorePages)
+      // Rows of the view before this one count for nothing here.
+      let hasRows = model.showsCurrentView
+      if let known { text = clips(known) }
+      else if hasRows, !waits { text = clips(model.items.count, more: model.hasMorePages) }
       // Today's count is known for the whole history, or once a filtered view is fully loaded.
-      if model.scope == .all, model.query.isEmpty { text += " · \(stats.todayItems.formatted(.number)) today" }
-      else if !model.hasMorePages {
+      if model.scope == .all, model.query.isEmpty { text += " · \(totals.todayItems.formatted(.number)) today" }
+      else if hasRows, !waits, !model.hasMorePages {
         text += " · \(model.items.filter { Calendar.current.isDateInToday($0.lastCopiedAt) }.count.formatted(.number)) today"
       }
     }
