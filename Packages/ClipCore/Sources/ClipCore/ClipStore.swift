@@ -1646,6 +1646,14 @@ public final class ClipStore: @unchecked Sendable {
     lock.withLock { if pendingDeleteTokens[token] != nil { wantedTokens[token] = (triesOnCopy, onBack) } }
   }
 
+  /// Whether a delete waits for the few seconds in which it can be undone, or runs right now. Not one that
+  /// can last: a failed Undo, a delete the store refused, or a secret that is still to go.
+  var isUndoOnOffer: Bool {
+    guard hasPendingDeletes else { return false }
+    let lasting = Set(removals.all.values.map(\.token) + removals.allRefused.map(\.token))
+    return lock.withLock { pendingDeleteTokens.keys.contains { wantedTokens[$0] == nil && !lasting.contains($0) } }
+  }
+
   /// What a write brought back. `tokens` go to `endStaged` once it is committed.
   private struct Back { var tokens: Set<Int> = [], clips: Set<String> = [], blobs: [String] = [] }
 

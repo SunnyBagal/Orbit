@@ -17,7 +17,9 @@ import Foundation
 ///   lands during an in-flight eviction;
 /// - runs a pass in short steps with the queue free between them, so a copy never waits for a big
 ///   cut. While a capture is in flight the pass stands still, and it checks every limit again after it;
-/// - applies a limit that was lowered in Settings once it has stood for `settleDelay`.
+/// - applies a limit that was lowered in Settings once it has stood for `settleDelay`;
+/// - waits while a delete can be undone. Its clips still count towards every limit, so a pass in that time
+///   would remove others for them, or the very clips that Undo is to bring back.
 ///
 /// Privacy: never logs clipboard text, titles, or bytes — only counts and error types.
 public final class CaptureRetentionCoordinator: @unchecked Sendable {
@@ -51,6 +53,9 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
   private var limitChanges = 0
   /// Something was saved, or a limit changed, since the last step.
   private var newWork = false
+  /// The date for a pass that waits for the end of Undo. While it is set, a look at it is queued.
+  private var dateAfterUndo: Date?
+  private static let undoLookInterval: TimeInterval = 0.5
   /// The pass that is under way. Only touched on `workQueue`.
   private var pass: ClipStore.LimitsPass?
 
@@ -196,7 +201,25 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
     }
   }
 
+  /// Puts the pass off, and looks again until no delete can be undone any more.
+  private func waitForUndo(_ date: Date) {
+    let isFirst: Bool = lock.withLock {
+      defer {
+        dateAfterUndo = [date, dateAfterUndo, pendingRetentionDate].compactMap { $0 }.max()
+        pendingRetentionDate = nil
+        retentionScheduled = false
+      }
+      return dateAfterUndo == nil
+    }
+    guard isFirst else { return }
+    workQueue.asyncAfter(deadline: .now() + Self.undoLookInterval) { [weak self] in
+      guard let self, let date = self.lock.withLock({ defer { self.dateAfterUndo = nil }; return self.dateAfterUndo }) else { return }
+      self.scheduleRetention(at: date)
+    }
+  }
+
   /// Waits for all queued captures, background retention passes, and delivery callbacks to finish.
+  /// Not for a pass that waits for the end of Undo.
   public func drain() async {
     while true {
       await barrier(on: workQueue)
@@ -250,6 +273,7 @@ public final class CaptureRetentionCoordinator: @unchecked Sendable {
       return date
     }
     guard let runDate else { return }
+    if store?.isUndoOnOffer == true { return waitForUndo(runDate) }
 
     let offMain = !Thread.isMainThread
     var pass = self.pass ?? ClipStore.LimitsPass()
