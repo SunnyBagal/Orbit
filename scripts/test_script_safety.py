@@ -71,6 +71,7 @@ class ScriptSafetyTests(unittest.TestCase):
             LateRegexTimeout StaleSeal WithdrawnFile UnreadableRecord QueueDeletedFile QueueLivingClip PasteNextTakesItsClip DeletedHalfPlaces
             UnreadLateText StartHalfWritten AnnouncedText MarkDuringFileLook TakenBackCopy LateMarkRace TakenBackHalf LateQuestionLimit AskedPicture
             DragOut DragOutShelf DragLargePictureEnds
+            ClipboardThreads
             LibraryChartsRest LibraryRightPicture
             AgentRecent KeptSettings PinNames CalendarReads KeyboardLayouts LibraryCapsLock LibraryQueueUndo QuitDuringAlerts QuitWhileAsking
             SystemPage SystemPicture SystemCost
