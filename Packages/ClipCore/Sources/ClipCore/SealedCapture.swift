@@ -29,4 +29,7 @@ public enum SealedCapture {
   public static func offersImage(types: Set<String>) -> Bool {
     RepresentationKind.imageTypes.contains(where: types.contains)
   }
+
+  /// The one picture that capture would keep.
+  public static func chosenImage(types: Set<String>) -> String? { RepresentationKind.imageTypes.first(where: types.contains) }
 }
