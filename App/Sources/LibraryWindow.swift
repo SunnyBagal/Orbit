@@ -1780,6 +1780,8 @@ final class LibraryViewModel {
       guard let loaded else { onChange?(.totals); return }
       totals = loaded.totals
       stats = loaded
+      // Folded, they are not counted again, so the old ones would soon be wrong.
+      if !countsCategories { categoryCounts = [:] }
       resolveApps(for: loaded.topApps.map(\.bundleID))
       onChange?(.sidebar)
       guard countsCategories else { return }
