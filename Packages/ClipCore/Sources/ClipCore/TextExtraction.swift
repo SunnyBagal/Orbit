@@ -10,9 +10,9 @@ public enum TextExtraction {
   /// blank plain text after all.
   /// `formats` are in stored order, item by item, and `read` is asked only for those that are needed. With
   /// a `limit`, reading stops once the texts pass that many bytes. `goesOn` gets each text and says
-  /// whether the next one is needed.
+  /// whether the next one is needed. `keepsBlank`: an item without plain text gives a blank HTML's or RTF's text, if not empty.
   static func texts<Stored, Failure: Error>(
-    of formats: [(item: Int, type: String, data: Stored)], limit: Int? = nil,
+    of formats: [(item: Int, type: String, data: Stored)], limit: Int? = nil, keepsBlank: Bool = false,
     read: (Stored) throws(Failure) -> Data, goesOn: (Data) -> Bool = { _ in true }
   ) throws(Failure) -> [(item: Int, data: Data)] {
     var found: [(item: Int, data: Data)] = [], size = 0, at = 0
@@ -29,7 +29,12 @@ public enum TextExtraction {
         }
         at += 1
       }
-      var plain: Data?, text: Data?
+      var plain: Data?, text: Data?, blank: Data?
+      func readable(_ read: (Int?) -> String) -> Data? {
+        if let text = Self.readable(limit, read) { return text }
+        if keepsBlank, case let text = read(nil), !text.isEmpty { blank = Data(text.utf8) }
+        return nil
+      }
       if let storedPlain {
         let data = try read(storedPlain)
         plain = data
@@ -37,13 +42,13 @@ public enum TextExtraction {
       }
       if text == nil, let storedRTF {
         let data = try read(storedRTF)
-        text = readable(limit) { rtf(data, limit: $0) }
+        text = readable { rtf(data, limit: $0) }
       }
       if text == nil, let storedHTML {
         let data = try read(storedHTML)
-        text = readable(limit) { html(data, limit: $0) }
+        text = readable { html(data, limit: $0) }
       }
-      guard let chosen = text ?? plain else { continue }
+      guard let chosen = text ?? plain ?? blank else { continue }
       found.append((item, chosen))
       size += chosen.count + 1
       if let limit, size > limit + 1 { break }
