@@ -958,6 +958,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     dropToNotch?.stop()
     accessibilityHint.dismiss()
     perfSignposts.endSearch(.cancelled)
+    store?.noteTime()
     guard normalQuit.needsFallbackClear(
       isBench: benchStore != nil, clearOnQuit: settings.values.clearOnQuit) else { return }
     capture?.passOver()

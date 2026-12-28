@@ -2501,6 +2501,9 @@ public final class ClipStore: @unchecked Sendable {
     return EvictionReport(evictedItems: evicted, usageAfter: try diskUsage())
   }
 
+  /// At quit: the minutes since the last copy also count for the hour that `SteadyClock` waits after a long absence.
+  public func noteTime(now: Date = Date()) { _ = steadyClock.isSteady(at: now) }
+
   /// How many clips an age limit would remove now. Only the number, read from the index alone.
   public func countUnpinned(olderThan age: TimeInterval, now: Date = Date()) throws -> Int {
     let pending = pendingDeleteSnapshot().ids

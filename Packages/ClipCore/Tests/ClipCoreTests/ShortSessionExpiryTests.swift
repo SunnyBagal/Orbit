@@ -87,6 +87,17 @@ struct ShortSessionExpiryTests {
     #expect(sessions < 100)
   }
 
+  @Test("the minutes between the last copy and the quit count too")
+  func untilQuit() throws {
+    let back = Self.start + 14 * Self.day
+    #expect(try session(at: back, minutes: []) == 0)
+    let store = try open()
+    #expect(try store.enforceLimits(now: back + Self.day).isEmpty)
+    ticks.pass(50 * 60)
+    store.noteTime(now: back + Self.day + 50 * 60)
+    #expect(try session(at: back + 2 * Self.day, minutes: [15]) == 5)
+  }
+
   @Test("time that Soltro wasn't running doesn't count")
   func betweenSessions() throws {
     let back = Self.start + 14 * Self.day
