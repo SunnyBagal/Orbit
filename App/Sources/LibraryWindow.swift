@@ -986,6 +986,8 @@ final class LibraryViewModel {
   /// The clip that took the row of the chosen one when that was deleted. The next refresh chooses it: the
   /// newest clip may be far out of sight, and ⌘⌫ or Return would act on it.
   private(set) var nextInPlace: ItemID?
+  /// That clip is the one above the gap: there was none below.
+  private(set) var nextIsAbove = false
   /// Rows that deletes took out and no refresh has made up for since: the history may have had too few left.
   /// The next refresh asks for as many more, so that Undo finds its clip.
   private var rowsTakenOut = 0
@@ -1287,10 +1289,12 @@ final class LibraryViewModel {
     onChange?(.feed)
   }
 
-  /// The clip below that stays, or the one above.
+  /// The clip below that stays, or the one above. `nextIsAbove` says which.
   private func neighbour(of id: ItemID, _ stays: (ItemID) -> Bool) -> ItemID? {
     guard let at = itemIndexByID[id] else { return nil }
-    return (items[at...].first { stays($0.id) } ?? items[..<at].last { stays($0.id) })?.id
+    let below = items[at...].first { stays($0.id) }
+    nextIsAbove = below == nil
+    return (below ?? items[..<at].last { stays($0.id) })?.id
   }
 
   /// A refresh brings `rows`. The chosen clip can have left the list without a word: a limit, a panel, Unpin under Pinned.
@@ -7441,7 +7445,9 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       return false
     }) {
       // Right after a delete nothing is chosen: Down takes the clip that is in its place now, Up the one above.
-      nextPos = delta > 0 ? gap : max(0, gap - 1)
+      // After the last row that clip is already the one above.
+      let up = model.nextIsAbove ? gap : gap - 1
+      nextPos = max(0, min(itemIndices.count - 1, delta > 0 ? up + 1 : up))
     } else {
       nextPos = delta > 0 ? 0 : itemIndices.count - 1
     }
