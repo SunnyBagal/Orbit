@@ -75,7 +75,7 @@ class ScriptSafetyTests(unittest.TestCase):
             AgentRecent KeptSettings PinNames CalendarReads KeyboardLayouts LibraryCapsLock LibraryQueueUndo QuitDuringAlerts QuitWhileAsking
             SystemPage SystemPicture SystemCost
             LibraryPictureCache LimitsNobodyChose AgentWaits PlainPasteMany
-            QuitHistoryShut FinishClearAsks
+            QuitHistoryShut FinishClearAsks ClickPastes
         """.split()
         expected = sorted(name + "AppProbe" for name in reviewed)
         files = (HERE.parent / "App/Tests").glob("*AppProbe.swift")
