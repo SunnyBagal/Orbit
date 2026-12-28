@@ -62,7 +62,7 @@ enum Paster {
   /// Call it when the person asks, and the returned writer once the texts have been read. Something
   /// copied in between, here or in another app, is newer and wins: nothing is written.
   /// Given no text the writer writes nothing and answers `.superseded` only if something newer came first.
-  /// A copy that isn't saved yet is taken at the press. Wait for `ClipboardDoor.settle()` before the
+  /// A copy that isn't saved yet is taken at the press. Wait for `ClipboardDoor.judged()` before the
   /// writer: it writes nothing while that copy is still being saved.
   static func textCopy(to pasteboard: NSPasteboard = .general) -> TextWriter {
     latestRequest += 1

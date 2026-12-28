@@ -1326,11 +1326,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
     }
     let write = Paster.textCopy()
     Task {
-      let text = await Task.detached(priority: .userInitiated) { () -> String? in
-        let found = ClipBundle.present(ids, in: store)
-        return found.count == ids.count ? try? ClipBundle.joinedText(found, from: store) : nil
-      }.value
-      await ClipboardDoor.settle()
+      let text = await ClipBundle.judgedText(ids, from: store)
       // A joined copy belongs to no stored clip, so capture may keep it like any other copy.
       switch write(text) {
       case .copied: tell("Copied \(ids.count) clips")
