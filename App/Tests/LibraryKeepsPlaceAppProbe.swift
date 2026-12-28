@@ -277,6 +277,50 @@ enum LibraryKeepsPlaceAppProbe {
       check(rig.model.selectedID == rig.ids[251], "a delete, then the queue and back: the next clip is chosen", rig.chosen)
     }
     do {
+      // The empty queue has none of the rows it asks for. That is nothing Clipboard's list has to make up for.
+      let rig = try await Rig(defaults, chosen: 250)
+      defer { rig.library.close() }
+      func visitQueue(_ meanwhile: () async throws -> Void = {}) async throws {
+        rig.model.selectSection(.tool(.queue))
+        try await rig.settle()
+        try await meanwhile()
+        rig.model.selectSection(.library)
+        try await rig.settle()
+      }
+      check(OrbitWorkspace.shared.data.queue.isEmpty, "control: the queue is empty")
+      var counts: [Int] = []
+      for _ in 0..<3 { try await visitQueue(); counts.append(rig.model.items.count) }
+      check(counts == [300, 300, 300], "the empty queue and back, three times: the list stays 300 rows long", "\(counts)")
+      try await visitQueue {
+        try rig.store.delete(rig.ids[200])
+        rig.library.refreshIfOpen()
+        try await Task.sleep(for: .milliseconds(500))
+        try await rig.settle()
+      }
+      check(!rig.model.containsItem(rig.ids[200]) && rig.model.items.count == 300, "a clip goes while the queue is open: the list is 300 rows long again",
+            "\(rig.model.items.count) rows")
+    }
+    do {
+      // The rows a large delete took out of Clipboard still count after a visit to the queue.
+      let rig = try await Rig(defaults, chosen: 250)
+      defer { rig.library.close() }
+      while rig.model.items.count < 400 {
+        let before = rig.model.items.count
+        rig.model.loadMore()
+        try await rig.wait("the next page") { rig.model.items.count > before && !rig.model.isLoadingMore }
+      }
+      rig.model.selectItem(try rig.item(390))
+      rig.model.delete(try (40..<395).map(rig.item))
+      rig.model.selectSection(.tool(.queue))
+      try await rig.settle()
+      rig.model.selectSection(.library)
+      try await rig.settle()
+      check(rig.model.canUndoDelete, "control: Undo is still on offer after the queue")
+      _ = rig.model.undoPendingDelete()
+      try await rig.settle()
+      check(rig.model.selectedID == rig.ids[390], "a large delete, the queue and back, then Undo: clip 390 is chosen", rig.chosen)
+    }
+    do {
       // A clear leaves the pinned clips and starts at the top, whatever was deleted before it.
       let rig = try await Rig(defaults, chosen: 250)
       defer { rig.library.close() }
