@@ -52,4 +52,21 @@ struct MissingFileMigrationTests {
       #expect(throws: (any Error).self, "as with any missing file") { try store.writePlan(for: ids[1], mode: .normal) }
     }
   }
+
+  @Test("a clip with only rich text whose file is missing is found by the title that its row shows")
+  func richText() throws {
+    let directory = try makeTemporaryStoreDirectory(), clock = Clock()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var id: ItemID?, title = ""
+    do {
+      let store = try ClipStore(directory: directory), rtf = Data("{\\rtf1 synthetic \(Synthetic.text(length: 20_000, seed: 9))}".utf8)
+      id = try store.copy([(T.rtf, .bytes(rtf))], clock: clock).0.itemID
+      title = try #require(try store.allItems(.text).first).title
+    }
+    try takeBack(directory)
+    for file in filesUnder(directory) where file.lastPathComponent.count == 64 { try FileManager.default.removeItem(at: file) }
+    let store = try ClipStore(directory: directory)
+    #expect(title.count > 3)
+    #expect(try store.search(title, in: .text).unpinned.items.map(\.id) == [try #require(id)])
+  }
 }
