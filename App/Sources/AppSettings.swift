@@ -27,8 +27,8 @@ final class AppSettings {
     var hoverDwellMilliseconds = 200
     var secureTextExportDirectory: String?
     var imageExportDirectory: String?
-    /// Saved settings couldn't be read, so the limits here may not be the person's own: none of them
-    /// removes a clip until the person confirms them. Saved, so that a restart doesn't end it.
+    /// Saved settings couldn't be read, or are missing beside a large history, so the limits here may not be the
+    /// person's own: none of them removes a clip until the person confirms them. Saved, so that a restart doesn't end it.
     var limitsOnHold = false
     /// Something in the saved data was unreadable just now. Never saved.
     var wasUnreadable = false
@@ -257,6 +257,21 @@ final class AppSettings {
     let marks = [Self.valuesKey, CaptureService.lastHandledChangeCountKey, AccessibilityWelcome.shownKey]
     guard !hasHistory, marks.allSatisfy({ defaults.object(forKey: $0) == nil }) else { return }
     defaults.set(true, forKey: Self.newUserKey)
+  }
+
+  /// Nothing is saved, so nobody chose the default limits. A history that can't have been made under them, as
+  /// after a move to a new Mac without the preferences, waits until the person does. Call it before any limit counts.
+  ///
+  /// With a trace of Soltro in the preferences a few clips too many are normal: one copied while it quits is
+  /// saved without a pass after it.
+  func holdUnchosenLimits(for store: ClipStore) {
+    guard defaults.object(forKey: Self.valuesKey) == nil else { return }
+    var limits = stored.storeSettings
+    if [CaptureService.lastHandledChangeCountKey, AccessibilityWelcome.shownKey].contains(where: { defaults.object(forKey: $0) != nil }) {
+      limits.historyLimit += limits.historyLimit / 10
+      limits.diskBudgetBytes += limits.diskBudgetBytes / 10
+    }
+    if (try? store.effect(of: limits)) != ClipStore.LimitsEffect() { values.limitsOnHold = true }
   }
 
   init(
