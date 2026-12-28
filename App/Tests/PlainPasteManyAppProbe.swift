@@ -142,22 +142,15 @@ enum PlainPasteManyAppProbe {
     rig.end()
   }
 
-  /// A file that doesn't answer for four seconds: the paste gives up after two, and the next one goes through at once.
-  static func slowFile() async throws {
+  /// Far more than can be read in two seconds: the paste gives up then, and the next one goes through at once.
+  /// (Not a named pipe as a slow file: Foundation refuses to read one, so nothing would take long.)
+  static func tooMuch() async throws {
     let rig = try Rig(), short = try rig.save([[(PasteboardTypes.plainText, .text("harbour"))]])
-    let id = try rig.save((0..<20).map { [(PasteboardTypes.rtf, .text("{\\rtf1\\ansi \($0) " + String(repeating: "synthetic words ", count: 300) + "}"))] })
-    let files = FileManager.default.enumerator(at: rig.folder, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL }.filter { $0.lastPathComponent.count == 64 } ?? []
-    guard files.count == 20 else { throw Failure.notStored }
-    try FileManager.default.removeItem(at: files[7])
-    let path = files[7].path
-    guard mkfifo(path, 0o600) == 0 else { throw Failure.notStored }
-    DispatchQueue.global().asyncAfter(deadline: .now() + 4) {
-      let end = open(path, O_WRONLY | O_NONBLOCK) // whoever waits for the file reads its end now
-      if end >= 0 { close(end) }
-    }
+    let rtf = Provider.text("{\\rtf1\\ansi " + String(repeating: "synthetic words ", count: 6_000) + "}")
+    let id = try rig.save((0..<4_000).map { _ in [(PasteboardTypes.rtf, rtf)] })
     let start = Date(), first = await copy(id, rig), gaveUp = Date().timeIntervalSince(start)
     let again = Date(), second = await copy(short, rig), took = Date().timeIntervalSince(again)
-    check(!first.didWrite && first.notice != nil && (1.5...3).contains(gaveUp), "a file that doesn't answer: the paste gives up and says so", "\(Int(gaveUp * 1000)) ms")
+    check(!first.didWrite && first.notice == .tooMuchFormatting && (1.5...3).contains(gaveUp), "too much to read: the paste gives up and says so", "\(first.result), \(Int(gaveUp * 1000)) ms")
     check(second.didWrite && rig.board.string(forType: .string) == "harbour" && took < 0.5, "the next paste doesn't wait for it", "\(Int(took * 1000)) ms")
     try? await Task.sleep(for: .milliseconds(2_500))
     check(rig.board.string(forType: .string) == "harbour", "and the first one writes nothing later")
@@ -185,7 +178,7 @@ enum PlainPasteManyAppProbe {
       try await itself(false)
       try await itself(true)
       try await newer()
-      try await slowFile()
+      try await tooMuch()
     } catch { print("STOPPED \(error)"); exit(2) }
     print("\(good) of \(good + bad) ok")
     if bad > 0 { exit(1) }
