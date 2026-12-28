@@ -37,8 +37,8 @@ struct BlobStore: Sendable {
   private let payloads: URL
   private let thumbnails: URL
   private let total = Total()
-  /// Files of deleted clips that couldn't be removed. Only in memory: the sweep at launch finds them again.
-  private let stuck = OSAllocatedUnfairLock(initialState: Set<String>())
+  /// Files of deleted clips that couldn't be removed, with their size. Only in memory: the sweep at launch finds them again.
+  private let stuck = OSAllocatedUnfairLock(initialState: [String: Int]())
 
   init(directory: URL) throws {
     database = directory.appendingPathComponent("orbit.sqlite")
@@ -89,7 +89,8 @@ struct BlobStore: Sendable {
 
   /// Publish under SQLite's writer lock, before committing any database references.
   func publish(_ staged: Staged, data: Data) throws {
-    _ = stuck.withLock { $0.remove(staged.hash) } // a clip uses it again
+    noticeChange(of: staged.hash)
+    _ = stuck.withLock { $0.removeValue(forKey: staged.hash) } // a clip uses it again
     let url = payloadURL(staged.hash)
     var old = stat()
     let isThere = lstat(url.path, &old) == 0
@@ -131,32 +132,39 @@ struct BlobStore: Sendable {
 
   func remove(_ hash: String) throws {
     guard Self.isHash(hash) else { return }
-    _ = stuck.withLock { $0.remove(hash) }
+    noticeChange(of: hash)
     for url in [payloadURL(hash), thumbnailURL(hash)] {
       var file = stat()
       guard lstat(url.path, &file) == 0 else { continue }
       // One that is there still counts, so the total stays known. One that is gone all the same comes off it.
       do { try FileManager.default.removeItem(at: url) } catch where exists(url) {
-        _ = stuck.withLock { $0.insert(hash) }
+        stuck.withLock { $0[hash] = bytes(of: [hash]) }
         throw error
       } catch {}
       total.add(-Int(file.st_size))
     }
+    _ = stuck.withLock { $0.removeValue(forKey: hash) }
   }
 
   /// Some of the files that couldn't be removed, for another try. All of them have one at launch.
-  var stuckToRetry: [String] { stuck.withLock { Array($0.prefix(100)) } }
+  var stuckToRetry: [String] { stuck.withLock { Array($0.keys.prefix(100)) } }
 
   /// What they take up. Removing clips doesn't free it, so the budget leaves it out. Forgets those that are gone,
   /// and with them the known total, which still has them.
   func stuckBytes() -> Int {
-    let (hashes, isOneGone) = stuck.withLock { hashes in
-      let before = hashes.count
-      hashes = hashes.filter { exists(payloadURL($0)) || exists(thumbnailURL($0)) }
-      return (Array(hashes), hashes.count < before)
+    for hash in stuck.withLock({ Array($0.keys) }) { noticeChange(of: hash) }
+    return stuck.withLock { $0.values.reduce(0, +) }
+  }
+
+  /// If a file on the list was removed by someone else, the known total still has it.
+  private func noticeChange(of hash: String) {
+    let isChanged = stuck.withLock { sizes in
+      guard let old = sizes[hash] else { return false }
+      let now = bytes(of: [hash])
+      sizes[hash] = now > 0 ? now : nil
+      return now != old
     }
-    if isOneGone { total.forget() }
-    return bytes(of: hashes)
+    if isChanged { total.forget() }
   }
 
   /// Counts on-disk payloads and thumbnail bytes, holding at most one batch of names.
@@ -237,7 +245,8 @@ struct BlobStore: Sendable {
       } catch {
         failure = failure ?? error
         failed += 1
-        _ = stuck.withLock { $0.insert(file.lastPathComponent) }
+        let hash = file.lastPathComponent
+        stuck.withLock { $0[hash] = bytes(of: [hash]) }
       }
     }
     if let failure {
