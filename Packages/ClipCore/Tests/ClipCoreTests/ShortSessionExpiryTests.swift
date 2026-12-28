@@ -153,6 +153,20 @@ struct ShortSessionExpiryTests {
     #expect(try session(at: back + 2 * Self.day, minutes: [15]) == 5)
   }
 
+  @Test("a quit doesn't use the hour up: 21 minutes a week, and the last of them end at a quit")
+  func hourEndsAtQuit() throws {
+    let back = Self.start + 14 * Self.day
+    for week in 0..<3 {
+      let date = back + Double(week) * 7 * Self.day
+      #expect(try session(at: date, minutes: [5]) == 0)
+      let store = try open()
+      #expect(try store.enforceLimits(now: date + 5 * 60).isEmpty)
+      ticks.pass(16 * 60)
+      store.noteTime(now: date + 21 * 60)
+    }
+    #expect(try session(at: back + 21 * Self.day, minutes: []) == 5)
+  }
+
   @Test("time that Soltro wasn't running doesn't count")
   func betweenSessions() throws {
     let back = Self.start + 14 * Self.day
