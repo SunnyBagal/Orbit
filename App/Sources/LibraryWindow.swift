@@ -946,6 +946,7 @@ final class LibraryViewModel {
   private struct KeptList {
     var items: [ItemSummary]
     let cursor: PageCursor?, offset: Int?, key: ViewKey?, chosen: ItemID?
+    var takenOut: Int
   }
   private var kept: KeptList?
   fileprivate var keepsClipboard: Bool { kept != nil }
@@ -983,6 +984,14 @@ final class LibraryViewModel {
   var nextCursor: PageCursor?
   /// The rows just loaded refresh the same view; the feed keeps its place once, then clears this.
   var keepsPlace = false
+  /// The clip that took the row of the chosen one when that was deleted. The next refresh chooses it: the
+  /// newest clip may be far out of sight, and ⌘⌫ or Return would act on it.
+  private(set) var nextInPlace: ItemID?
+  /// That clip is the one above the gap: there was none below.
+  private(set) var nextIsAbove = false
+  /// Rows that deletes took out and no refresh has made up for since: the history may have had too few left.
+  /// The next refresh asks for as many more, so that Undo finds its clip. They belong to this list: `kept` has its own.
+  private var rowsTakenOut = 0
   /// Rows the last `loadMore` added; the feed staggers them in once, then clears this.
   var appendedByLoadMore: Set<ItemID> = []
   var stats: LibraryStats?
@@ -1213,6 +1222,9 @@ final class LibraryViewModel {
     loadFirstPage(reloadStatsAfter: true, joining: prefetch)
   }
 
+  /// After Undo, Pin and a delete that has become final, which can be far down the list: it stays there.
+  private func reloadInPlace() { loadFirstPage(keepingLoadedCount: true, reloadStatsAfter: true) }
+
   /// Synchronously adopts an already-completed initial page before `loadView()` -> `syncAll()`.
   /// Never blocks: returns `false` if the background fetch is still running.
   func adoptReadyInitialPage(_ prefetch: InitialPagePrefetch) -> Bool {
@@ -1262,15 +1274,45 @@ final class LibraryViewModel {
     // No page load may follow this one, so counts it still owed load now.
     if statsReloadOwed { loadStats() }
     removedSet.forEach(forgetContent)
+    var next = nextInPlace
+    if let id = selectedID ?? next, removedSet.contains(id) { next = neighbour(of: id) { !removedSet.contains($0) } }
+    rowsTakenOut += items.count
     items.removeAll { removedSet.contains($0.id) }
-    kept?.items.removeAll { removedSet.contains($0.id) }
+    rowsTakenOut -= items.count
+    if var list = kept {
+      list.takenOut += list.items.count
+      list.items.removeAll { removedSet.contains($0.id) }
+      list.takenOut -= list.items.count
+      kept = list
+    }
     marks.remove(removedSet)
     if selectedRemoved {
       cancelImageResolution()
       selectedImagePixelSize = .zero
       selectItem(nil)
     }
+    nextInPlace = next
     onChange?(.feed)
+  }
+
+  /// The clip below that stays, or the one above. `nextIsAbove` says which.
+  private func neighbour(of id: ItemID, _ stays: (ItemID) -> Bool) -> ItemID? {
+    guard let at = itemIndexByID[id] else { return nil }
+    let below = items[at...].first { stays($0.id) }
+    nextIsAbove = below == nil
+    return (below ?? items[..<at].last { stays($0.id) })?.id
+  }
+
+  /// A refresh brings `rows`. The chosen clip can have left the list without a word: a limit, a panel, Unpin under Pinned.
+  private func noteNextInPlace(in rows: [ItemSummary]) {
+    guard let selectedID, containsItem(selectedID) else { return }
+    let ids = Set(rows.map(\.id))
+    if !ids.contains(selectedID) { nextInPlace = neighbour(of: selectedID, ids.contains) }
+  }
+
+  private func chooseNextInPlace() {
+    guard selectedID.map(containsItem) != true, let id = nextInPlace, let index = itemIndexByID[id] else { return }
+    selectItem(items[index])
   }
 
   /// Clipboard's rows, on screen or kept, that the store no longer has, or that are secret.
@@ -1339,7 +1381,7 @@ final class LibraryViewModel {
     // The list is exchanged before the section changes, so no page is drawn with another's rows.
     if to {
       // Rows of a search that has just been cleared are not worth keeping.
-      if !from { kept = showsCurrentView ? KeptList(items: items, cursor: nextCursor, offset: workspaceOffset, key: loadedKey, chosen: selectedID) : nil }
+      if !from { kept = showsCurrentView ? KeptList(items: items, cursor: nextCursor, offset: workspaceOffset, key: loadedKey, chosen: selectedID ?? nextInPlace, takenOut: rowsTakenOut) : nil }
       swapList(to: nil)
     } else if from {
       swapList(to: kept)
@@ -1371,6 +1413,7 @@ final class LibraryViewModel {
     selectedTextPreview = nil
     selectedImagePreview = nil
     items = list?.items ?? []
+    rowsTakenOut = list?.takenOut ?? 0
     nextCursor = list?.cursor
     workspaceOffset = list?.offset
     loadedKey = list?.key
@@ -1486,6 +1529,8 @@ final class LibraryViewModel {
     mayHoldGone = false
     removals &+= 1
     onMayHaveLost?()
+    nextInPlace = nil
+    rowsTakenOut = 0
     kept = nil
     items.removeAll()
     nextCursor = nil
@@ -1571,7 +1616,7 @@ final class LibraryViewModel {
     let store = self.store
     // A refresh reads back the rows that were loaded, so the selected clip and the scroll position stay.
     let refreshes = keepingLoadedCount && showsCurrentView
-    let limit = refreshes ? max(50, items.count) : 50, keep = refreshes ? selectedID : nil
+    let limit = refreshes ? max(50, items.count + rowsTakenOut) : 50, keep = refreshes ? returning ?? selectedID ?? nextInPlace : nil
     // Start SQLite work immediately off-main without waiting for a MainActor task hop.
     if let ids = workspaceIDs {
       if tool == .shelves, shownShelf != OrbitWorkspace.shared.data.current?.id {
@@ -1608,9 +1653,12 @@ final class LibraryViewModel {
       guard !Task.isCancelled, let self else { return }
       isLoadingPage = false
       if refreshes, focusWanted == nil, let loaded, loaded.items == items, loaded.next == nextCursor, selectedID != nil, returning == nil {
-        // Nothing changed since these rows were drawn.
+        // Nothing changed since these rows were drawn. A checked clip can be on a page that isn't loaded.
+        dropMissingMarks()
       } else if let loaded {
+        if refreshes { noteNextInPlace(in: loaded.items) }
         items = loaded.items
+        rowsTakenOut = max(0, limit - items.count)
         loadedKey = key
         keepsPlace = refreshes
         nextCursor = loaded.next
@@ -1621,6 +1669,7 @@ final class LibraryViewModel {
           selectedImagePreview = nil
         }
         onChange?(.feed)
+        if refreshes, returning == nil { chooseNextInPlace() }
         dropMissingMarks()
         if selectReturning() {
           // Its preview is read like any other clip's.
@@ -1644,13 +1693,16 @@ final class LibraryViewModel {
   /// The first `limit` rows, in store pages. Reads no more of the history than that and the slack.
   private nonisolated static func firstRows(_ filter: LibraryFilter, in store: ClipStore, limit: Int, keeping id: ItemID?) throws -> LibraryPage {
     var page = try store.libraryPage(filter: filter, after: nil, limit: limit)
-    var rows = page.items
-    while let next = page.next,
-          rows.count < limit || (rows.count < limit + refreshSlack && id.map { id in !rows.contains { $0.id == id } } == true) {
+    var rows = page.items, enough: LibraryPage?
+    func missing() -> Bool { id.map { id in !rows.contains { $0.id == id } } == true }
+    while let next = page.next, rows.count < limit || (rows.count < limit + refreshSlack && missing()) {
       try Task.checkCancellation()
+      if rows.count >= limit, enough == nil { enough = LibraryPage(items: rows, next: next) }
       page = try store.libraryPage(filter: filter, after: next, limit: max(50, limit - rows.count))
       rows += page.items
     }
+    // Looked for in vain: the rows of the search would make every later refresh longer.
+    if let enough, missing() { return enough }
     return LibraryPage(items: rows, next: page.next)
   }
 
@@ -1673,14 +1725,16 @@ final class LibraryViewModel {
     let queued = tool == .queue
     let fetch = Task.detached(priority: .userInitiated) {
       var page: [ItemSummary] = []
-      var index = offset, missing = keep != nil
+      var index = offset, missing = keep != nil, enough: Int?
       while index < ids.count && page.count < limit + (missing ? Self.refreshSlack : 0) && !Task.isCancelled {
+        if page.count == limit, enough == nil { enough = index }
         defer { index += 1 }
         guard let item = try? store.summary(ItemID(ids[index])) else { continue }
         if item.id == keep { missing = false }
         guard form == nil || ClipForm(item) == form else { continue }
         if search.isEmpty || item.title.localizedCaseInsensitiveContains(search) { page.append(item) }
       }
+      if missing, let enough { page.removeSubrange(limit...); index = enough } // as in `firstRows`
       let head = queued && offset == 0 ? ids.first.flatMap { try? store.summary(ItemID($0)) } : nil
       return (page, index, head)
     }
@@ -1693,9 +1747,11 @@ final class LibraryViewModel {
       if offset == 0 { queueHead = head }
       workspaceOffset = index < ids.count ? index : nil
       if let key { loadedKey = key; keepsPlace = refreshes }
-      if offset == 0 { items = page } else { items.append(contentsOf: page) }
+      if refreshes { noteNextInPlace(in: page) }
+      if offset == 0 { items = page; rowsTakenOut = max(0, limit - page.count) } else { items.append(contentsOf: page) }
       resolveApps(for: page.compactMap(\.sourceApp))
       onChange?(.feed)
+      if refreshes, returning == nil { chooseNextInPlace() }
       dropMissingMarks()
       if selectReturning() {}
       else if let selectedID, containsItem(selectedID) { onChange?(.preview) }
@@ -1801,6 +1857,7 @@ final class LibraryViewModel {
     hoverDebounceTask?.cancel()
     detailTask?.cancel()
     hoverLoadPending = false
+    nextInPlace = nil
     guard let item else {
       selectedID = nil
       selectedTextPreview = nil
@@ -2085,7 +2142,7 @@ final class LibraryViewModel {
       if ok {
         removals &+= 1
         onStoreMutated()
-        reloadAll()
+        reloadInPlace()
         showBanner(currentlyPinned ? "Unpinned clip" : "Pinned clip", revealURL: nil, isError: false,
                    hold: AccessibilityPasteHint.displayDuration)
       } else {
@@ -2231,7 +2288,7 @@ final class LibraryViewModel {
     if pendingDelete === pending { pendingDelete = nil }
     // A newer delete keeps its own Undo.
     if pendingDelete == nil { endUndoBanner() }
-    reloadAll()
+    reloadInPlace()
   }
 
   private func undo(_ pending: PendingLibraryDelete, selects: Bool) -> Bool {
@@ -2246,11 +2303,12 @@ final class LibraryViewModel {
       return false
     }
     if pendingDelete === pending { pendingDelete = nil }
+    if selects { nextInPlace = nil } // the clip that comes back is chosen
     endUndoBanner()
     guard !restored.isEmpty else { return false }
     if selects { returning = pending.previousSelectedID ?? pending.ids.first }
     onStoreMutated()
-    reloadAll()
+    reloadInPlace()
     let notice = restored.count == 1 ? "Restored clip" : "Restored \(restored.count) clips"
     onUndoAnnouncement?(notice)
     return true
@@ -2326,13 +2384,14 @@ final class LibraryViewModel {
       }
       onStoreMutated()
       guard let self else { return }
+      if !ok, !isLeft { nextInPlace = nil } // the same: the clip is back
       if !ok && !deferred {
         if !isLeft, let prev = previousSelectedID { self.returning = prev }
-        self.reloadAll()
+        self.reloadInPlace()
         self.showBanner(isLeft ? "Couldn't delete it yet. Soltro keeps trying." : Self.deleteFailed(ids.count),
                         revealURL: nil, isError: true)
       } else if ok {
-        self.reloadAll()
+        self.reloadInPlace()
       }
     }
   }
@@ -2378,7 +2437,7 @@ final class LibraryViewModel {
       }
       if ok { committed() }
       onStoreMutated()
-      reloadAll()
+      reloadInPlace()
       if ok {
         showBanner(isSingle ? "Deleted clip" : "Deleted \(ids.count) clips", revealURL: nil, isError: false)
       } else if !deferred {
@@ -7389,6 +7448,14 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     let nextPos: Int
     if let currentPos {
       nextPos = max(0, min(itemIndices.count - 1, currentPos + delta))
+    } else if let next = model.nextInPlace, let gap = itemIndices.firstIndex(where: {
+      if case .item(let item) = feedRows[$0] { return item.id == next }
+      return false
+    }) {
+      // Right after a delete nothing is chosen: Down takes the clip that is in its place now, Up the one above.
+      // After the last row that clip is already the one above.
+      let up = model.nextIsAbove ? gap : gap - 1
+      nextPos = max(0, min(itemIndices.count - 1, delta > 0 ? up + 1 : up))
     } else {
       nextPos = delta > 0 ? 0 : itemIndices.count - 1
     }

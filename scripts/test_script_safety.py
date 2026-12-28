@@ -64,6 +64,7 @@ class ScriptSafetyTests(unittest.TestCase):
             ClearedAtQuit TimerClock TimerClockLaunch ToldOnce
             FocusStays SecondReader SettingsPinsLine SmallFaults StayInDock
             WorkspaceRecord ZoomableImage ZoomableImageResolution
+            LibraryKeepsPlace
             AgentBannerRest AgentDustMemory AgentOpenOrder AgentPageRest AgentSilkRest AgentUnlock AgentUnlockCost ClaudeCare ClaudeConnect ClaudeCost ClaudeFacts ClaudeRequests ClaudeVersions CodexHalf CodexLive CodexReading HerdrReply AgentWeekCharts AgentLogos LibraryAgentsReturn
             CopyChanged CopyChangedOffMain
             Collect CollectKeepsKeyboard QueueTicked
