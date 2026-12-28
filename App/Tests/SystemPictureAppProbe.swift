@@ -142,6 +142,7 @@ enum SystemPictureAppProbe {
 
   static func main() async throws {
     try requireOrbitGuard()
+    setvbuf(stdout, nil, _IOLBF, 0) // or the alarm takes along what was printed
     alarm(90)
     defer { alarm(0) }
     _ = NSApplication.shared
