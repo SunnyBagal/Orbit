@@ -37,6 +37,8 @@ struct BlobStore: Sendable {
   private let payloads: URL
   private let thumbnails: URL
   private let total = Total()
+  /// Files of deleted clips that couldn't be removed. Only in memory: the sweep at launch finds them again.
+  private let stuck = OSAllocatedUnfairLock(initialState: Set<String>())
 
   init(directory: URL) throws {
     database = directory.appendingPathComponent("orbit.sqlite")
@@ -87,6 +89,7 @@ struct BlobStore: Sendable {
 
   /// Publish under SQLite's writer lock, before committing any database references.
   func publish(_ staged: Staged, data: Data) throws {
+    _ = stuck.withLock { $0.remove(staged.hash) } // a clip uses it again
     let url = payloadURL(staged.hash)
     var old = stat()
     let isThere = lstat(url.path, &old) == 0
@@ -128,12 +131,29 @@ struct BlobStore: Sendable {
 
   func remove(_ hash: String) throws {
     guard Self.isHash(hash) else { return }
+    _ = stuck.withLock { $0.remove(hash) }
     for url in [payloadURL(hash), thumbnailURL(hash)] {
       var file = stat()
       guard lstat(url.path, &file) == 0 else { continue }
-      do { try FileManager.default.removeItem(at: url) } catch { total.forget(); throw error }
+      do { try FileManager.default.removeItem(at: url) } catch {
+        total.forget()
+        _ = stuck.withLock { $0.insert(hash) }
+        throw error
+      }
       total.add(-Int(file.st_size))
     }
+  }
+
+  /// Some of the files that couldn't be removed, for another try. All of them have one at launch.
+  var stuckToRetry: [String] { stuck.withLock { Array($0.prefix(100)) } }
+
+  /// What they take up. Removing clips doesn't free it, so the budget leaves it out. Forgets those that are gone.
+  func stuckBytes() -> Int {
+    let hashes = stuck.withLock { hashes in
+      hashes = hashes.filter { exists(payloadURL($0)) || exists(thumbnailURL($0)) }
+      return Array(hashes)
+    }
+    return bytes(of: hashes)
   }
 
   /// Counts on-disk payloads and thumbnail bytes, holding at most one batch of names.
@@ -214,6 +234,7 @@ struct BlobStore: Sendable {
       } catch {
         failure = failure ?? error
         failed += 1
+        _ = stuck.withLock { $0.insert(file.lastPathComponent) }
       }
     }
     if let failure {

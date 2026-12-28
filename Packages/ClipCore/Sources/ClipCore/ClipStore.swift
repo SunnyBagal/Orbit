@@ -706,7 +706,9 @@ public final class ClipStore: @unchecked Sendable {
 
   /// Unlink after commit, rechecking references under the writer lock in case a newer
   /// capture reused the hash. A failed unlink leaves an orphan, never a dangling reference.
+  /// Files that couldn't be removed before get another try.
   func removeUnreferenced(_ hashes: [String]) {
+    let hashes = hashes + blobs.stuckToRetry
     guard !hashes.isEmpty else { return }
     var removedAny = false
     try? db.write { db in
@@ -1781,7 +1783,7 @@ public final class ClipStore: @unchecked Sendable {
       }
     }
     if deleted { onCommit() }
-    if !removed.isEmpty { removeUnreferenced(removed) }
+    removeUnreferenced(removed)
     if deleted {
       checkpointAfterRemoval()
       lock.withLock { singleDeleteHandler }?()
@@ -2539,7 +2541,7 @@ public final class ClipStore: @unchecked Sendable {
     let tooMany = max(0, all - max(0, limits.historyLimit))
     let tooOld = try limits.ageLimit.map { try countUnpinned(olderThan: $0, now: now) } ?? 0
     let isSteady = steadyClock.isSteady(at: now), budget = max(0, limits.diskBudgetBytes)
-    let used = try libraryStorageBytes()
+    let used = try bytesForBudget()
     return LimitsEffect(
       clips: isSteady ? max(tooMany, tooOld) : tooMany,
       waiting: isSteady ? 0 : max(0, tooOld - tooMany),
@@ -2657,7 +2659,7 @@ public final class ClipStore: @unchecked Sendable {
       // Left by a removal that Orbit didn't live to finish.
       checkpointAfterRemoval(required: false)
       let diskBudget = max(0, limits.diskBudgetBytes)
-      let used = try libraryStorageBytes()
+      let used = try bytesForBudget()
       guard used > diskBudget else { return false }
       // Pins never go, so beside many of them the other clips keep a share of their own. Without it
       // every new copy would be removed right after it was saved.
@@ -2683,6 +2685,9 @@ public final class ClipStore: @unchecked Sendable {
       return reclaimStorageAfterEviction()
     }
   }
+
+  /// What the disk budget is compared with. The space shown to the person counts every file.
+  private func bytesForBudget() throws -> Int { try libraryStorageBytes() - blobs.stuckBytes() }
 
   /// What clips that aren't pinned may always use, however much the pins take.
   private static func unpinnedShare(of budget: Int) -> Int { budget / 10 }
