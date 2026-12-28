@@ -1,11 +1,12 @@
 import AppKit
 import ClipCore
+import SQLite3
 #if canImport(ClipCoreTestSupport)
 import ClipCoreTestSupport
 #endif
 
 /// Shelves, pins and checked clips lose nothing by a quick key: ⌘⌫ twice on the same selection can be undone,
-/// ⌘⌫ on another choice meanwhile counts too, a key while a shelf still looks for the clip it was opened on
+/// ⌘⌫ on another choice meanwhile waits and says so, a key while a shelf still looks for the clip it was opened on
 /// reaches no other clip, a pin that is gone is neither shown nor queued, and only the clip shown as the next
 /// one is copied or pasted. Synthetic clips, own stores and defaults, offscreen.
 @main @MainActor
@@ -18,11 +19,12 @@ enum ShelvesLoseNothingAppProbe {
   }
 
   @MainActor final class Rig {
-    let store: ClipStore, library = LibraryWindow(), model: LibraryViewModel, controller: OrbitLibraryViewController
+    let folder: URL, store: ClipStore, library = LibraryWindow(), model: LibraryViewModel, controller: OrbitLibraryViewController
     var ids: [ItemID] = []
 
     init(_ defaults: UserDefaults, clips: Int) throws {
-      store = try ClipStore(directory: makeTemporaryStoreDirectory("shelves-lose-nothing"))
+      folder = try makeTemporaryStoreDirectory("shelves-lose-nothing")
+      store = try ClipStore(directory: folder)
       for n in 1...clips {
         let snapshot = RecordingSnapshot(changeCount: n, [(PasteboardTypes.plainText, .text("Synthetic line \(n)"))])
         let context = CaptureContext(frontmostAppBundleID: "com.apple.Notes", now: Date(timeIntervalSince1970: 1_765_600_000 + Double(n)))
@@ -103,10 +105,10 @@ enum ShelvesLoseNothingAppProbe {
     hub.update { $0.shelves = [] }
   }
 
-  /// While the checked clips are read, another choice is made and deleted too.
+  /// While the checked clips are read for a delete, another one does nothing and says so. The checks stay.
   static func deleteOthers(_ defaults: UserDefaults) async throws {
-    for checked in [true, false] {
-      let rig = try Rig(defaults, clips: 300), name = checked ? "another checked clip" : "a chosen clip"
+    for way in ["another clip is checked", "one more clip is checked", "a clip is chosen"] {
+      let rig = try Rig(defaults, clips: 300)
       defer { rig.library.close() }
       try await rig.wait("the first page") { rig.model.items.count == 50 }
       while rig.model.items.count < 300 {
@@ -117,16 +119,20 @@ enum ShelvesLoseNothingAppProbe {
       for row in 20..<270 { rig.model.toggleMark(rig.model.items[row]) }
       let other = rig.model.items[285]
       rig.model.deletePickedByKey()
-      rig.model.resetMarks()
-      if checked { rig.model.toggleMark(other) } else { rig.model.selectItem(other) }
+      if way != "one more clip is checked" { rig.model.resetMarks() }
+      if way == "a clip is chosen" { rig.model.selectItem(other) } else { rig.model.toggleMark(other) }
       rig.model.deletePickedByKey()
+      let said = rig.model.statusBanner?.message ?? "nothing"
+      check(said.hasPrefix("Still deleting"), "\(way), ⌘⌫ meanwhile: the page says that it waits", said)
       try await rig.wait("the delete") { rig.model.canUndoDelete }
       try await Task.sleep(for: .milliseconds(1_000))
-      check((try? rig.store.summary(rig.ids[100])) == nil, "control: the first choice is out of the history, then \(name)")
-      check((try? rig.store.summary(other.id)) == nil, "⌘⌫ on \(name) meanwhile deletes it too", "\(rig.stored) left")
+      check((try? rig.store.summary(rig.ids[100])) == nil, "control, \(way): the first choice is out of the history")
+      check((try? rig.store.summary(other.id)) != nil, "\(way): only the first choice is deleted", "\(rig.stored) left")
+      check(rig.model.canUndoDelete && rig.model.statusBanner?.isUndoDelete == true, "\(way): Undo is on offer for it")
+      if way != "a clip is chosen" { check(rig.model.marks.ids == [other.id], "\(way): it stays checked", "\(rig.model.marks.count) checked") }
       _ = rig.model.undoPendingDelete()
       try await Task.sleep(for: .milliseconds(500))
-      check((try? rig.store.summary(other.id)) != nil && rig.stored == 50, "Undo then brings back \(name), the last delete", "\(rig.stored) of 50")
+      check(rig.stored == 300, "\(way): Undo brings every clip back", "\(rig.stored) of 300")
     }
   }
 
@@ -230,6 +236,61 @@ enum ShelvesLoseNothingAppProbe {
     }
   }
 
+  /// A pin is added to the queue while the pins are read again, and the queue changes before the store has answered.
+  static func queueChangesMeanwhile(_ defaults: UserDefaults) async throws {
+    let hub = OrbitWorkspace.shared
+    for cleared in [false, true] {
+      let rig = try Rig(defaults, clips: 5), queued = [rig.ids[3].rawValue, rig.ids[4].rawValue]
+      defer { rig.library.close() }
+      hub.update { record in
+        record.shelves = []
+        record.queue = queued
+      }
+      for id in rig.ids.prefix(3) { try rig.store.pin(id) }
+      rig.model.selectSection(.tool(.queue))
+      try await rig.wait("the pins") { rig.page(PinsQueuePage.self)?.pins.count == 3 && rig.page(PinTile.self) != nil }
+      try await Task.sleep(for: .milliseconds(300))
+      hub.editQueue { $0.reverse() } // the page reads its pins again
+      let tile = rig.page(PinTile.self), id = tile?.item.id.rawValue ?? "no tile"
+      (tile?.parts.last as? NSButton)?.performClick(nil)
+      if cleared { hub.editQueue { $0.removeAll() } }
+      try await Task.sleep(for: .milliseconds(500))
+      if cleared {
+        check(hub.data.queue.isEmpty, "a pin added just before Clear doesn't come after it", "\(hub.data.queue.count) queued")
+        hub.undoQueueEdit()
+        check(hub.data.queue == queued.reversed(), "Undo then takes back the Clear", "\(hub.data.queue.count) queued")
+      } else { check(hub.data.queue == queued.reversed() + [id], "control: a pin that is there is added, also while the pins are read", "\(hub.data.queue.count) queued") }
+      hub.update { $0.queue = [] }
+    }
+  }
+
+  /// The store can't be read any more while Clipboard looks for a clip further down.
+  static func searchFails(_ defaults: UserDefaults) async throws {
+    let rig = try Rig(defaults, clips: 300)
+    defer { rig.library.close() }
+    try await rig.wait("the first page") { rig.model.items.count == 50 && !rig.model.isLoadingPage && rig.model.selectedID != nil }
+    try await Task.sleep(for: .milliseconds(300))
+    var db: OpaquePointer?
+    defer { sqlite3_close(db) }
+    guard sqlite3_open(rig.folder.appendingPathComponent("orbit.sqlite").path, &db) == SQLITE_OK, sqlite3_busy_timeout(db, 2_000) == SQLITE_OK,
+          sqlite3_exec(db, "ALTER TABLE item RENAME TO item_away", nil, nil, nil) == SQLITE_OK else { throw Failure(what: "the table wasn't renamed") }
+    var reads = 0
+    let draw = rig.model.onChange
+    rig.model.onChange = { kind in
+      if case .loadMoreState = kind { reads += 1 }
+      draw?(kind)
+    }
+    rig.model.focusWanted = rig.ids[200]
+    rig.model.loadMore()
+    try await Task.sleep(for: .milliseconds(1_000))
+    let seen = reads, looks = rig.model.focusWanted != nil, said = rig.model.statusBanner?.message
+    rig.model.focusWanted = nil
+    check(rig.model.items.count == 50, "control: no page could be read", "\(rig.model.items.count) rows")
+    check(seen == 1, "a page that can't be read is read once", "\(seen) times")
+    check(!looks && said != nil, "the search ends and the page says so")
+    try await Task.sleep(for: .milliseconds(200))
+  }
+
   static func clearAll(_ defaults: UserDefaults) async throws {
     let rig = try Rig(defaults, clips: 5), hub = OrbitWorkspace.shared
     defer { rig.library.close() }
@@ -283,7 +344,7 @@ enum ShelvesLoseNothingAppProbe {
     LibraryWindow.benchOffscreen = true
     let suite = "orbit-shelves-lose-nothing-" + UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
     do { try requireOrbitGuard() } catch { check(false, "stopped", "\(error)") }
-    for part in [deleteTwice, deleteOthers, deleteWhileLooking, checkWhileLooking, clearAll, queueGonePin, pasteNext, nextAfterDelete] where bad == 0 || good > 0 {
+    for part in [deleteTwice, deleteOthers, deleteWhileLooking, checkWhileLooking, clearAll, queueGonePin, queueChangesMeanwhile, pasteNext, nextAfterDelete, searchFails] where bad == 0 || good > 0 {
       do { try await part(defaults) } catch { check(false, "stopped", "\(error)") }
     }
     defaults.removePersistentDomain(forName: suite)
