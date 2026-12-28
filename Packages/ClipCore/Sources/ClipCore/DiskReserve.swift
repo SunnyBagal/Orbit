@@ -123,9 +123,11 @@ extension ClipStore {
   /// that is found while the parts go.
   ///
   /// `write` runs twice, so it may change nothing but the database and what it sets anew each time.
+  /// `inFirstPart` belongs to the first part's write, before its clips go: for a note that the rest must go too.
   /// `onCutShort`: a later part or `write` failed, and the parts before it stay gone.
   func removing<T>(
-    _ clips: (GRDB.Database) throws -> [String] = { _ in [] }, onCutShort: () -> Void = {},
+    _ clips: (GRDB.Database) throws -> [String] = { _ in [] },
+    inFirstPart: (GRDB.Database) throws -> Void = { _ in }, onCutShort: () -> Void = {},
     _ write: (GRDB.Database) throws -> T
   ) throws -> T {
     // The log of the refused try stays as large as it got, so a disk that it filled still counts as full.
@@ -153,6 +155,7 @@ extension ClipStore {
         let part = secrets.isEmpty ? Array(left.suffix(Self.fullDiskBatchSize)) : Array(secrets)
         let marks = Array(repeating: "?", count: part.count).joined(separator: ", ")
         try db.inTransaction {
+          if !inParts { try inFirstPart(db) }
           try db.execute(sql: "DELETE FROM item WHERE id IN (\(marks))", arguments: StatementArguments(part))
           try SearchIndex.setRebuildPending(db, true)
           return .commit
