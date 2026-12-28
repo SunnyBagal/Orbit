@@ -15,6 +15,8 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
   }()
 
   let id: ItemID
+  /// The clip that is dragged, which lands inside Orbit. `id` is what another app gets for it.
+  let own: ItemID
   let kind: DragKind
   let tell: Tell
   private let store: ClipStore
@@ -33,6 +35,7 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
     case .failure(ClipCoreError.unknownItem): return nil
     case .failure, nil: tell(.storeBusy); return nil
     }
+    own = store.ownClip(id)
     let id = store.current(id)
     self.id = id
     early = kind != .file ? nil : Answer {
@@ -51,7 +54,7 @@ final class DragOut: NSObject, NSPasteboardItemDataProvider, NSFilePromiseProvid
   }
   private static let patience: TimeInterval = 0.2
 
-  var isHidden: Bool { store.isHidden(id) }
+  var isHidden: Bool { store.isHidden(id) || store.isPendingDelete(own) }
   private var isOpen: Bool { !isClosed.withLock { $0 } && !isHidden }
   func close() { isClosed.withLock { $0 = true } }
 
@@ -169,7 +172,7 @@ extension ClipDrag {
                    tell: @escaping DragOut.Tell) -> NSPasteboardWriting? {
     out?.close()
     out = DragOut(id, store: store, files: files, tell: tell)
-    return out.map { $0.writer(item(for: [$0.id.rawValue])) }
+    return out.map { $0.writer(item(for: [$0.own.rawValue])) }
   }
 
   /// Dropped inside Orbit, which goes by the clip's ID: from here on no app gets it.

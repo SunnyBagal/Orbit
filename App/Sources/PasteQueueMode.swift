@@ -412,8 +412,8 @@ final class PasteQueueMode {
       skipped("a deleted clip")
       return true
     }
-    // The first half of a copy pastes as the whole of it, which can be deleted by itself.
-    guard ready.plan.itemID.rawValue != ready.id, isGone(ready.plan.itemID) else { return false }
+    // The first half of a copy pastes as the whole of it, which can come after the half was read, or be deleted by itself.
+    guard store.current(ItemID(ready.id)) != ready.plan.itemID else { return false }
     self.ready = nil
     prepare()
     return true
