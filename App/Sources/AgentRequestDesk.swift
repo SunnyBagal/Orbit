@@ -90,13 +90,12 @@ final class AgentRequestDesk {
       return Item(request: sent.request, phase: .sent, count: 1, covered: privacy)
     }
     sent = nil
-    // Once its request is back, that one says more.
-    if let unsent, now().timeIntervalSince(unsent.at) < Self.unsentStays, !ids.contains(unsent.request.id) {
-      return Item(request: unsent.request, phase: .failed, count: 1, covered: privacy)
-    }
     if let unsent, now().timeIntervalSince(unsent.at) >= Self.unsentStays { self.unsent = nil }
     let waiting = requests.filter { phases[$0.id] != .sent }
-    guard let first = waiting.first else { return nil }
+    guard let first = waiting.first else {
+      // Never in place of a request that waits.
+      return unsent.map { Item(request: $0.request, phase: .failed, count: 1, covered: privacy) }
+    }
     return Item(request: first, phase: phases[first.id] ?? .asks, count: waiting.count,
                 covered: privacy && !uncovered.contains(first.id))
   }
@@ -115,7 +114,8 @@ final class AgentRequestDesk {
     } else {
       sent = nil
       phases[request.id] = .failed
-      unsent = (request, now())
+      // A Codex card that was answered in the terminal just goes.
+      if request.provider == ClaudeAdapter.name { unsent = (request, now()) }
       DispatchQueue.main.asyncAfter(deadline: .now() + Self.unsentStays + 0.05) { [weak self] in self?.changed?() }
     }
     changed?()
