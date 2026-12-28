@@ -64,9 +64,11 @@ enum TakenBackHalfAppProbe {
 
   /// The clip that Soltro's own marker names on the board. Nil: nothing was written.
   static var written: String? {
-    board.data(forType: .init(PasteboardTypes.orbitItemID)).map { String(decoding: $0, as: UTF8.self) }
+    data(PasteboardTypes.orbitItemID).map { String(decoding: $0, as: UTF8.self) }
   }
-  static func has(_ type: String) -> Bool { board.types?.contains(.init(type)) == true }
+  static func has(_ type: String) -> Bool { LivePasteboardSnapshot(board).allTypes.contains(type) }
+  /// Read as Soltro reads: it can be using the board in the background now, and two threads at once end the app.
+  static func data(_ type: String) -> Data? { LivePasteboardSnapshot(board).items.first?.data(forType: type) }
   static func name(_ id: String, _ clips: Clips) -> String {
     id == clips.half.rawValue ? "half" : id == clips.whole.rawValue ? "whole" : id == clips.next.rawValue ? "next" : "?"
   }
@@ -99,7 +101,7 @@ enum TakenBackHalfAppProbe {
       }
       check(isRight(clips, isMarked: isMarked), isMarked ? "⌘V, marked after it was read: the clip itself is pasted, nothing of the copy"
             : "control: ⌘V, not marked: the whole copy", seen(clips))
-      _ = board.data(forType: .string) // as the app does, which takes the clip
+      _ = data(PasteboardTypes.plainText) // as the app does, which takes the clip
       try await Task.sleep(for: .milliseconds(100))
       check(hub.data.queue == [clips.next.rawValue], "\(isMarked ? "" : "control: ")⌘V: only that clip leaves the queue", seen(clips))
       mode.turnOff()
