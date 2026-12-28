@@ -8,14 +8,14 @@ import Testing
 @Suite("What a file that can't be removed costs later")
 struct StuckFileCostTests {
   private let store: ClipStore, clock = Clock(), file: URL
-  private static let strangerBytes = 1_000
+  private static let strangerBytes = 1_000, stuckText = "stuck " + String(repeating: "synthetic ", count: 300_000)
 
   /// Twenty small clips, a budget of 2 MB, and the locked file of a deleted clip of 3 MB.
   init() throws {
     var settings = Settings()
     settings.diskBudgetBytes = 2_000_000
     let store = try freshStore(settings), clock = clock
-    let stuck = try #require(try store.copyText("stuck " + String(repeating: "synthetic ", count: 300_000), clock: clock).itemID)
+    let stuck = try #require(try store.copyText(Self.stuckText, clock: clock).itemID)
     file = try #require(filesUnder(store.directory).first { $0.lastPathComponent.count == 64 })
     for n in 0..<20 { _ = try store.copyText("synthetic small \(n)", clock: clock) }
     self.store = store
@@ -79,6 +79,21 @@ struct StuckFileCostTests {
     #expect(isThere)
     try store.clearAll()
     #expect(!isThere)
+  }
+
+  /// Before any pass over the limits: the next one to look at the file is a delete, or a copy of the same text.
+  @Test("gone by itself, then a delete or the same copy again: the known size is right", arguments: [false, true])
+  func goneBeforeNextUse(_ isCopiedAgain: Bool) throws {
+    defer { try? lock(false) }
+    let small = try #require(try store.allItems(.text).first), known = store.blobs.totalBytes()
+    #expect(known > 2_900_000, "control: the total is known, with the file")
+    try lock(false)
+    try FileManager.default.removeItem(at: file)
+    if isCopiedAgain { _ = try store.copyText(Self.stuckText, clock: clock) } else { try store.delete(small.id) }
+    let kept = store.blobs.totalBytes()
+    store.blobs.forgetTotalBytes()
+    #expect(kept == store.blobs.totalBytes())
+    #expect(isThere == isCopiedAgain)
   }
 
   @Test("once it is gone by itself, the space shown is without it")
