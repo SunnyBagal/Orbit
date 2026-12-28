@@ -203,7 +203,8 @@ public final class ClipStore: @unchecked Sendable {
     try recoverStagedDeletesOnLaunch()
     resumeRemovals()
     resumeWithdrawals()
-    _ = try sweepOrphans()
+    // A file that can't be removed is logged there, and must not keep the history shut. Only a clear has to say so.
+    do { _ = try sweepOrphans() } catch where !(error is DatabaseError) {}
     // With room, the first pass over the limits empties the log. On a full disk only the loan makes that possible.
     if loan != nil { checkpointAfterRemoval(required: false) }
     try Schema.stopWaiting(db)

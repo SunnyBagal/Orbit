@@ -202,13 +202,23 @@ struct BlobStore: Sendable {
 
   /// Remove published payloads and previews whose hash has no database reference.
   /// Pending files are staged outside the writer lock and belong to their ingest: see `removeLeftovers`.
+  /// A file that can't be removed is logged, and makes this throw once the others are gone.
   func sweepOrphans(isReferenced: (String) throws -> Bool) throws -> Int {
-    var removed = 0
+    var removed = 0, failed = 0, failure: (any Error)?
     defer { if removed > 0 { total.forget() } }
     try forEachPublishedFile { file, _, _ in
       guard try !isReferenced(file.lastPathComponent) else { return }
-      try FileManager.default.removeItem(at: file)
-      removed += 1
+      do {
+        try FileManager.default.removeItem(at: file)
+        removed += 1
+      } catch {
+        failure = failure ?? error
+        failed += 1
+      }
+    }
+    if let failure {
+      Self.log.error("\(failed) files of deleted clips not removed: \(StorageFailure(failure).rawValue, privacy: .public)")
+      throw failure
     }
     return removed
   }
