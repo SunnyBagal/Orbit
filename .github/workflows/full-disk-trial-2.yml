@@ -1,0 +1,55 @@
+# A trial, never merged (T580): the core tests about a full disk, many times, with the repair and without it.
+name: full-disk-trial-2
+
+on:
+  push:
+    branches: [trial/full-disk-2-1228]
+
+permissions:
+  contents: read
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer # as in ci.yml
+
+concurrency:
+  group: full-disk-trial-2
+  cancel-in-progress: true
+
+jobs:
+  disk:
+    name: Full disk (${{ matrix.load }}, ${{ matrix.repair }} the repair)
+    runs-on: xcode-27
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        load: [alone, whole core run]
+        repair: [with, without]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # The old rule: only under 16 MB free is the second try made.
+      - name: Take the repair out
+        if: matrix.repair == 'without'
+        run: |
+          file=Packages/ClipCore/Sources/ClipCore/DiskReserve.swift
+          sed -i '' 's/\$0 < 64 << 20/$0 < Self.size/' "$file"
+          git diff --stat --exit-code -- "$file" && exit 1 || git diff -- "$file"
+
+      # New rounds start for 50 minutes at most. The tests' made-up data only, sizes and times.
+      - name: Rounds
+        env:
+          LOAD: ${{ matrix.load }}
+        run: |
+          cd Packages/ClipCore
+          swift build --build-tests
+          only=(--filter 'FullDiskTests|FullDiskReserveTests|ReserveLoanTests|RemovalInPartsTests|RefusedWithLittleRoomTests|DiskTruthTests')
+          [ "$LOAD" = alone ] || only=()
+          end=$(( $(date +%s) + 3000 )); n=0
+          while [ "$(date +%s)" -lt "$end" ] && [ "$n" -lt 20 ]; do
+            n=$((n + 1)); echo "ROUND $n $(date +%T)"
+            swift test --skip-build "${only[@]}" > "$RUNNER_TEMP/round.log" 2>&1 || true
+            grep -E 'T580|✘ Test .*(FullDisk|ReserveLoan|RemovalInParts|RefusedWithLittleRoom|DiskTruth)|Test run with' "$RUNNER_TEMP/round.log" | cut -c1-600 || true
+          done
