@@ -112,8 +112,7 @@ enum SystemPictureAppProbe {
     try png.write(to: url)
   }
 
-  /// Waits on the main queue. `Task.sleep` needs one of Swift's own threads to wake, and the icons held back below
-  /// can block all of them: there are only as many as the Mac has cores.
+  /// Used only once the icon readers are free to finish.
   static func pause(_ milliseconds: Int) async {
     await withCheckedContinuation { woken in
       DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(milliseconds)) { woken.resume() }
@@ -133,16 +132,37 @@ enum SystemPictureAppProbe {
     NotchSystemPage.sectionDrawn = { drawn.append($0) }
     defer { NotchSystemPage.readIcon = read; NotchSystemPage.sectionDrawn = nil }
     let notch = WorkspaceNotch()
-    defer { allowed.withLock { $0 = true }; notch.hide() }
+    defer { notch.hide() }
     _ = notch.showDestination(.system, in: NotchGeometry(screenFrame: NSRect(x: -6000, y: 0, width: 1728, height: 1117),
                                                          menuBarHeight: 37, notchWidth: 185), store: store)
-    for _ in 0..<60 where !drawn.contains("RAM") { await pause(50) }
-    await pause(1000)
-    try check(drawn.contains("RAM"), "RAM is drawn before its icons come")
-    drawn = []
-    await pause(500)
-    try check(!drawn.contains("RAM"), "RAM is not drawn again while nothing changes")
-    allowed.withLock { $0 = true }
+    // With all three readers held, the main queue can still run even when this task cannot resume.
+    // Keep both checks on that queue and release the readers before resuming on either outcome.
+    try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+      @MainActor func finish(_ result: Result<Void, Error>) {
+        allowed.withLock { $0 = true }
+        done.resume(with: result)
+      }
+
+      @MainActor func waitForRAM(_ remaining: Int) {
+        if remaining > 0 && !drawn.contains("RAM") {
+          DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(50)) { waitForRAM(remaining - 1) }
+          return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(1000)) {
+          do {
+            try check(drawn.contains("RAM"), "RAM is drawn before its icons come")
+          } catch {
+            finish(.failure(error))
+            return
+          }
+          drawn = []
+          DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(500)) {
+            finish(Result { try check(!drawn.contains("RAM"), "RAM is not drawn again while nothing changes") })
+          }
+        }
+      }
+      waitForRAM(60)
+    }
     for _ in 0..<60 where !drawn.contains("RAM") { await pause(50) }
     try check(drawn.contains("RAM"), "RAM is drawn again when its icons come")
     try check(!drawn.contains("Disk"), "and no other section with it", drawn.joined(separator: ", "))
