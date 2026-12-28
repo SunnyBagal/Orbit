@@ -946,6 +946,7 @@ final class LibraryViewModel {
   private struct KeptList {
     var items: [ItemSummary]
     let cursor: PageCursor?, offset: Int?, key: ViewKey?, chosen: ItemID?
+    var takenOut: Int
   }
   private var kept: KeptList?
   fileprivate var keepsClipboard: Bool { kept != nil }
@@ -989,7 +990,7 @@ final class LibraryViewModel {
   /// That clip is the one above the gap: there was none below.
   private(set) var nextIsAbove = false
   /// Rows that deletes took out and no refresh has made up for since: the history may have had too few left.
-  /// The next refresh asks for as many more, so that Undo finds its clip.
+  /// The next refresh asks for as many more, so that Undo finds its clip. They belong to this list: `kept` has its own.
   private var rowsTakenOut = 0
   /// Rows the last `loadMore` added; the feed staggers them in once, then clears this.
   var appendedByLoadMore: Set<ItemID> = []
@@ -1278,7 +1279,12 @@ final class LibraryViewModel {
     rowsTakenOut += items.count
     items.removeAll { removedSet.contains($0.id) }
     rowsTakenOut -= items.count
-    kept?.items.removeAll { removedSet.contains($0.id) }
+    if var list = kept {
+      list.takenOut += list.items.count
+      list.items.removeAll { removedSet.contains($0.id) }
+      list.takenOut -= list.items.count
+      kept = list
+    }
     marks.remove(removedSet)
     if selectedRemoved {
       cancelImageResolution()
@@ -1375,7 +1381,7 @@ final class LibraryViewModel {
     // The list is exchanged before the section changes, so no page is drawn with another's rows.
     if to {
       // Rows of a search that has just been cleared are not worth keeping.
-      if !from { kept = showsCurrentView ? KeptList(items: items, cursor: nextCursor, offset: workspaceOffset, key: loadedKey, chosen: selectedID ?? nextInPlace) : nil }
+      if !from { kept = showsCurrentView ? KeptList(items: items, cursor: nextCursor, offset: workspaceOffset, key: loadedKey, chosen: selectedID ?? nextInPlace, takenOut: rowsTakenOut) : nil }
       swapList(to: nil)
     } else if from {
       swapList(to: kept)
@@ -1407,6 +1413,7 @@ final class LibraryViewModel {
     selectedTextPreview = nil
     selectedImagePreview = nil
     items = list?.items ?? []
+    rowsTakenOut = list?.takenOut ?? 0
     nextCursor = list?.cursor
     workspaceOffset = list?.offset
     loadedKey = list?.key
