@@ -123,10 +123,11 @@ extension ClipStore {
   /// that is found while the parts go.
   ///
   /// `write` runs twice, so it may change nothing but the database and what it sets anew each time.
+  /// With `sparesPins` a part leaves out the clips that another program pinned since the list was made.
   /// `inFirstPart` belongs to the first part's write, before its clips go: for a note that the rest must go too.
   /// `onCutShort`: a later part or `write` failed, and the parts before it stay gone.
   func removing<T>(
-    _ clips: (GRDB.Database) throws -> [String] = { _ in [] },
+    _ clips: (GRDB.Database) throws -> [String] = { _ in [] }, sparesPins: Bool = false,
     inFirstPart: (GRDB.Database) throws -> Void = { _ in }, onCutShort: () -> Void = {},
     _ write: (GRDB.Database) throws -> T
   ) throws -> T {
@@ -154,9 +155,10 @@ extension ClipStore {
         guard !secrets.isEmpty || left.count > Self.fullDiskBatchSize else { break }
         let part = secrets.isEmpty ? Array(left.suffix(Self.fullDiskBatchSize)) : Array(secrets)
         let marks = Array(repeating: "?", count: part.count).joined(separator: ", ")
+        let spared = sparesPins && secrets.isEmpty ? " AND pinOrder IS NULL" : ""
         try db.inTransaction {
           if !inParts { try inFirstPart(db) }
-          try db.execute(sql: "DELETE FROM item WHERE id IN (\(marks))", arguments: StatementArguments(part))
+          try db.execute(sql: "DELETE FROM item WHERE id IN (\(marks))\(spared)", arguments: StatementArguments(part))
           try SearchIndex.setRebuildPending(db, true)
           return .commit
         }
