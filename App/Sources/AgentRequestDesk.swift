@@ -37,6 +37,8 @@ final class AgentRequestDesk {
 
   static let armDelay: TimeInterval = 0.5
   static let sentStays: TimeInterval = 1.2
+  /// Longer, as it asks for something: the answer has to be given elsewhere.
+  static let unsentStays: TimeInterval = 4
   /// Only probes replace this.
   var now: () -> Date = { Date() }
   /// Something here changed without the source: the pages look again.
@@ -48,6 +50,8 @@ final class AgentRequestDesk {
   private var hinted: [UUID: (id: UUID, since: Date?, seen: Date)] = [:]
   /// The answer just sent, which stays for a moment even when its source has already let it go.
   private var sent: (request: AgentRequest, at: Date)?
+  /// The answer that didn't go out. Its source has mostly let the request go, and nobody may take that for a yes or a no.
+  private var unsent: (request: AgentRequest, at: Date)?
 
   /// The oldest request that still waits, else the newest agent that asks something Orbit can't answer.
   /// The closed notch wants only `fresh` ones of those.
@@ -86,8 +90,13 @@ final class AgentRequestDesk {
       return Item(request: sent.request, phase: .sent, count: 1, covered: privacy)
     }
     sent = nil
+    if let unsent, now().timeIntervalSince(unsent.at) >= Self.unsentStays { self.unsent = nil }
     let waiting = requests.filter { phases[$0.id] != .sent }
-    guard let first = waiting.first else { return nil }
+    guard let first = waiting.first else {
+      // Never in place of a request that waits.
+      return unsent.map { Item(request: $0.request, phase: .failed, count: 1, covered: privacy) }
+    }
+    if first.id != unsent?.request.id { unsent = nil }
     return Item(request: first, phase: phases[first.id] ?? .asks, count: waiting.count,
                 covered: privacy && !uncovered.contains(first.id))
   }
@@ -100,11 +109,15 @@ final class AgentRequestDesk {
     // Before the call: the source may drop the request, and look here again, inside it.
     phases[request.id] = .sent
     sent = (request, now())
+    unsent = nil
     if live.answer(request.id, answer) {
       DispatchQueue.main.asyncAfter(deadline: .now() + Self.sentStays + 0.05) { [weak self] in self?.changed?() }
     } else {
       sent = nil
       phases[request.id] = .failed
+      // A Codex card that was answered in the terminal just goes.
+      if request.provider == ClaudeAdapter.name { unsent = (request, now()) }
+      DispatchQueue.main.asyncAfter(deadline: .now() + Self.unsentStays + 0.05) { [weak self] in self?.changed?() }
     }
     changed?()
   }
