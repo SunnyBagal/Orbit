@@ -4,8 +4,8 @@ import GRDB
 import Testing
 @testable import ClipCore
 
-/// On a full disk a clear goes in parts. One that Orbit didn't live to finish goes on at the next start, and one that
-/// was refused, which the person hears of, doesn't. All content is made up.
+/// On a full disk a clear goes in parts. Whether it was refused or Orbit didn't live to finish it: nothing more goes
+/// unless the person says so. All content is made up.
 @Suite("A clear that was cut short")
 struct KilledClearTests {
   /// Refuses the writes it is asked to, by their number, and copies the store as it is after the first one.
@@ -49,45 +49,50 @@ struct KilledClearTests {
   private func shown(_ store: ClipStore) throws -> Set<ItemID> { Set(try store.allItems(.text).map(\.id)) }
   private func files(_ store: ClipStore) -> Int { filesUnder(store.directory).filter { $0.lastPathComponent.count == 64 }.count }
 
-  @Test("killed after the first part: the next start removes the rest, and only that", arguments: [false, true])
+  @Test("killed after the first part: the next start removes nothing by itself", arguments: [false, true])
   func killed(_ keepsPins: Bool) throws {
     let copy = try makeTemporaryStoreDirectory().appendingPathComponent("killed")
     defer { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
     disk.fill({ _ in false }, onFirst: { [store] in try? FileManager.default.copyItem(at: store.directory, to: copy) })
     if keepsPins { try store.clearHistory() } else { try store.clearAll() }
     #expect(try shown(store) == (keepsPins ? Set(pins) : []), "control: nobody killed this one")
-
-    let queue = try DatabaseQueue(path: copy.appendingPathComponent("orbit.sqlite").path)
-    #expect(try queue.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM item") } == count - 50, "control: only a part is gone")
-    try queue.close()
-
-    var fresh: ItemID?
-    do {
-      let next = try ClipStore(directory: copy)
-      #expect(try shown(next) == (keepsPins ? Set(pins) : []))
-      #expect(files(next) == (keepsPins ? pins.count : 0), "no file of a cleared clip is left")
-      #expect(try !next.isSearchRebuildPending())
-      fresh = try next.copyText("synthetic, made after the clear", clock: clock).itemID
-    }
-    let last = try ClipStore(directory: copy)
-    #expect(try shown(last) == Set([fresh].compactMap { $0 } + (keepsPins ? pins : [])), "the clear is over: a new copy stays")
+    let next = try ClipStore(directory: copy)
+    #expect(try shown(next).count == count - 50)
+    #expect(files(next) == count - 50, "the files of the first part are gone, the others are there")
   }
 
-  @Test("refused after the first part: the person was told, so the next start removes nothing")
-  func refused() throws {
-    disk.fill { $0 == 2 }
-    #expect(throws: (any Error).self) { try store.clearAll() }
+  /// The second part is refused, and so is every write after it, also the one that takes the note back.
+  private func refuse(keepsPins: Bool = false) throws -> Set<ItemID> {
+    disk.fill { $0 != 1 }
+    #expect(throws: (any Error).self) { if keepsPins { try store.clearHistory() } else { try store.clearAll() } }
+    disk.fill { _ in false }
     let left = try shown(store)
     #expect(left.count == count - 50)
+    return left
+  }
+
+  @Test("refused: the person was told and may keep the rest, so the next start removes nothing")
+  func refused() throws {
+    let left = try refuse()
     #expect(try shown(try ClipStore(directory: store.directory)) == left)
   }
 
-  @Test("a new copy stays even if nothing could be written after the refusal")
-  func refusedForGood() throws {
+  @Test("a copy made after a refused clear stays, also beside a clip that is dated years ahead")
+  func datedAhead() throws {
+    let (number, now) = clock.tick()
+    _ = try store.ingest(RecordingSnapshot(changeCount: number, [(T.plainText, .text("synthetic, dated ahead"))]),
+                         context: CaptureContext(now: now + 4 * 365 * 86_400))
     disk.fill { $0 != 1 }
     #expect(throws: (any Error).self) { try store.clearAll() }
     disk.fill { _ in false }
     let fresh = try #require(try store.copyText("synthetic, made after the refusal", clock: clock).itemID)
     #expect(try shown(try ClipStore(directory: store.directory)).contains(fresh))
+  }
+
+  @Test("a pin that Clear History spared stays when it is unpinned later")
+  func unpinnedLater() throws {
+    _ = try refuse(keepsPins: true)
+    try store.unpin(pins[0])
+    #expect(try shown(try ClipStore(directory: store.directory)).contains(pins[0]))
   }
 }
