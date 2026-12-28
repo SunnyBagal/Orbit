@@ -132,6 +132,15 @@ enum LibraryKeepsPlaceAppProbe {
       try await rig.settle()
       rig.expect("\(key) right after a delete", chosen: wanted, still: anchor, at: before)
     }
+    for (key, code) in [("Down", UInt16(125)), ("Up", UInt16(126))] {
+      // No clip came into the place of the last one: its neighbour is the one above, and the next ⌘⌫ deletes that.
+      let rig = try await Rig(defaults, chosen: 299)
+      defer { rig.library.close() }
+      rig.model.delete(try rig.item(299))
+      try rig.press(code)
+      try await rig.settle()
+      check(rig.model.selectedID == rig.ids[298], "\(key) right after the last row is deleted: the row above is chosen", rig.chosen)
+    }
     do {
       // More clips than a refresh looks for past the rows it has.
       let rig = try await Rig(defaults, chosen: 285)
