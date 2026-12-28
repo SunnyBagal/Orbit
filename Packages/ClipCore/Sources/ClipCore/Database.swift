@@ -139,13 +139,14 @@ enum Schema {
         if rows.isEmpty { break }
         for row in rows {
           let id: String = row["id"]
+          // One file that is missing must not keep the whole history shut. `text` puts the title in, which the row still shows.
           let reps = try Row.fetchAll(db, sql: """
             SELECT pasteboardItem, type, data, blobHash FROM representation
             WHERE itemId = ? AND type IN (?, ?, ?, ?) ORDER BY pasteboardItem, ord
             """, arguments: [id, PasteboardTypes.plainText, PasteboardTypes.rtf, PasteboardTypes.html, PasteboardTypes.fileURL]
           ).map { rep -> (item: Int, type: String, data: Data) in
-            let hash: String? = rep["blobHash"]
-            return (rep["pasteboardItem"], rep["type"], try hash.map(blobs.read) ?? rep["data"])
+            guard let hash = rep["blobHash"] as String? else { return (rep["pasteboardItem"], rep["type"], rep["data"]) }
+            return (rep["pasteboardItem"], rep["type"], (try? blobs.read(hash)) ?? Data())
           }
           let panel = Panel(rawValue: row["panel"]) ?? .text
           try SearchIndex.write(db, itemID: id, text: SearchIndex.text(panel: panel, title: row["title"], representations: reps))
