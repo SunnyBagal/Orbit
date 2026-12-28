@@ -80,9 +80,9 @@ enum Paster {
   /// Writes `id` to the pasteboard and resolves whether to post ⌘V through `PasteDecision`
   /// (SPEC: F044). The panels never activate Orbit, so there's no focus-return delay.
   ///
-  /// `completion` runs before this returns, unless a copy on the clipboard is still being saved or the
-  /// clip links to files: those are checked off the main thread first, and a link to a file that isn't
-  /// there is never written.
+  /// `completion` runs before this returns, unless a copy on the clipboard is still being saved, a plain
+  /// paste has much formatted text to read, or the clip links to files. Both are done off the main thread
+  /// first, and a link to a file that isn't there is never written.
   static func paste(
     _ id: ItemID,
     mode: WriteMode,
@@ -141,16 +141,13 @@ enum Paster {
     ClipboardDoor.look(pasteboard) { pass in
       guard request == latestRequest else { return then(.refused(Outcome(result: .failed))) }
       guard let pass else { return then(.refused(Outcome(result: .failed, notice: .notSavedYet))) }
-      let plan: WritePlan, withdrawals = store.withdrawals
-      do {
-        plan = try store.writePlan(for: id, mode: mode, remember: false)
-      } catch {
+      let withdrawals = store.withdrawals
+      @MainActor func failed(_ error: any Error) {
         log.error("write plan failed: \(String(describing: type(of: error)), privacy: .public)")
-        return then(.refused(Outcome(result: .failed)))
+        then(.refused(Outcome(result: .failed)))
       }
-      let links = FileLinkFilter.links(in: plan)
-      guard !links.isEmpty else { return then(.ready(plan, pass, nil)) }
-      files.check(links) { statuses in
+      /// Time has passed since the look at the clipboard: looks again, and hands over what is left of the plan.
+      @MainActor func lookAgain(_ plan: WritePlan, _ statuses: [Data: FileLinkStatus]) {
         // A newer paste, or something copied meanwhile, wins over this one. So does a delete.
         guard request == latestRequest, pasteboard.changeCount == pass.changeCount else {
           return then(.refused(Outcome(result: .failed)))
@@ -174,6 +171,40 @@ enum Paster {
           then(.ready(plan, again, filtered.notice))
         }
       }
+      do {
+        if mode == .plainText, try store.readsMuchForPlainText(id) {
+          return readPlainText(id, store) { result in
+            switch result {
+            case .success(let plan):
+              let links = FileLinkFilter.links(in: plan)
+              if links.isEmpty { lookAgain(plan, [:]) } else { files.check(links) { lookAgain(plan, $0) } }
+            case .failure(is CancellationError):
+              then(.refused(Outcome(result: .failed, notice: request == latestRequest ? .tooMuchFormatting : nil)))
+            case .failure(let error): failed(error)
+            }
+          }
+        }
+        let plan = try store.writePlan(for: id, mode: mode, remember: false), links = FileLinkFilter.links(in: plan)
+        guard !links.isEmpty else { return then(.ready(plan, pass, nil)) }
+        files.check(links) { lookAgain(plan, $0) }
+      } catch { failed(error) }
+    }
+  }
+
+  /// Reads the clip's text off the main thread. Answers once: after `ClipboardDoor.waitLimit` with a
+  /// `CancellationError`, and what is still to be read then is left.
+  private static func readPlainText(_ id: ItemID, _ store: ClipStore, then: @escaping @MainActor (Swift.Result<WritePlan, any Error>) -> Void) {
+    let isOver = OSAllocatedUnfairLock(initialState: false)
+    let answer: @MainActor (Swift.Result<WritePlan, any Error>) -> Void = { result in
+      guard !isOver.withLock({ over in defer { over = true }; return over }) else { return }
+      then(result)
+    }
+    Task.detached(priority: .userInitiated) {
+      await answer(Swift.Result { try store.writePlan(for: id, mode: .plainText, remember: false, goesOn: { !isOver.withLock { $0 } }) })
+    }
+    Task {
+      try? await Task.sleep(for: .seconds(ClipboardDoor.waitLimit))
+      answer(.failure(CancellationError()))
     }
   }
 

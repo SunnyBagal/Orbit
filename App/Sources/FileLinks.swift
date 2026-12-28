@@ -179,6 +179,8 @@ struct PasteNotice: Equatable {
   /// Writing now would lose what the person copied last.
   static let notSavedYet = PasteNotice(title: "Not yet. Try again.", detail: "Soltro hasn’t saved your last copy.")
 
+  static let tooMuchFormatting = PasteNotice(title: "Too much formatted text.", detail: "Paste it with its formatting instead.")
+
   static func noFiles(_ count: Int, unavailable: Bool) -> PasteNotice {
     let subject = count == 1 ? "File" : "\(count) files"
     if unavailable {
