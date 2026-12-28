@@ -68,11 +68,15 @@ enum LibraryHeaderCountsAppProbe {
     NSApp.setActivationPolicy(.prohibited)
     LibraryWindow.benchOffscreen = true
     var failed: [String] = []
-    let parts: [(String, @MainActor (Page) async throws -> Void)] = [
-      ("the categories' count fails", categoriesFail), ("the apps' count fails", appsFail),
-      ("Categories is folded", folded), ("the last rows of a search", lastRows),
+    // What fails is set before the window opens: it starts counting at once.
+    let categories: @Sendable (Bool) async throws -> Void = { if $0 { throw NoCount() } }
+    let every: @Sendable (Bool) async throws -> Void = { _ in throw NoCount() }
+    let parts: [(String, (@Sendable (Bool) async throws -> Void)?, @MainActor (Page) async throws -> Void)] = [
+      ("the categories' count fails", categories, categoriesFail), ("the apps' count fails", every, appsFail),
+      ("Categories is folded", nil, folded), ("the last rows of a search", nil, lastRows),
     ]
-    for (name, part) in parts {
+    for (name, fails, part) in parts {
+      LibraryViewModel.beforeCount = fails
       do {
         let page = try Page()
         defer { page.close() }
@@ -89,11 +93,10 @@ enum LibraryHeaderCountsAppProbe {
   }
 
   static func categoriesFail(_ page: Page) async throws {
-    LibraryViewModel.beforeCount = { if $0 { throw NoCount() } }
     try await page.wait("the apps are counted") { page.model.stats != nil }
     page.model.selectScope(.category(.snippets))
     try await page.rows(50)
-    try await page.wait("the rows give the number") { page.numbers == ["50+ clips"] }
+    try await page.wait("the rows give the number") { page.numbers == ["50+ clips"] && page.model.categoryCounts.isEmpty }
     page.model.selectScope(.category(.links))
     try await page.rows(2)
     try await page.wait("all rows of a short category give the number") { page.numbers == ["2 clips · 2 today"] }
@@ -105,11 +108,12 @@ enum LibraryHeaderCountsAppProbe {
   }
 
   static func appsFail(_ page: Page) async throws {
-    LibraryViewModel.beforeCount = { _ in throw NoCount() }
     try await page.wait("the header without the full count") { page.numbers == ["66 clips · 66 today"] }
     page.model.selectScope(.app("com.example.links"))
     try await page.rows(2)
     try await page.wait("the rows give the app's number") { page.numbers == ["2 clips · 2 today"] }
+    checks += 1
+    if page.model.stats != nil { throw Failure(message: "the full count didn't fail") }
   }
 
   static func folded(_ page: Page) async throws {
