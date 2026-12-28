@@ -74,6 +74,19 @@ struct ShortSessionExpiryTests {
     #expect(try session(at: Self.start + 15 * Self.day, minutes: [15]) == 5)
   }
 
+  @Test("a second jump forward starts anew: another date was never looked at for an hour")
+  func jumpsAgain() throws {
+    #expect(try session(at: Self.start + 2 * Self.day + 3_600, minutes: [10, 49]) == 0)
+    #expect(try session(at: Self.start + 5 * 365 * Self.day, minutes: [1, 40]) == 0)
+  }
+
+  @Test("a copy after 45 seconds a day: they go in the end")
+  func veryShortSessions() throws {
+    var sessions = 0
+    while sessions < 100, try session(at: Self.start + Double(14 + sessions) * Self.day, minutes: [0.75]) == 0 { sessions += 1 }
+    #expect(sessions < 100)
+  }
+
   @Test("time that Soltro wasn't running doesn't count")
   func betweenSessions() throws {
     let back = Self.start + 14 * Self.day
