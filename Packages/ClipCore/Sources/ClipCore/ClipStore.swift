@@ -2688,7 +2688,10 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   /// What the disk budget is compared with. The space shown to the person counts every file.
-  private func bytesForBudget() throws -> Int { try libraryStorageBytes() - blobs.stuckBytes() }
+  private func bytesForBudget() throws -> Int {
+    let stuck = blobs.stuckBytes() // first: it notices files that are gone
+    return try libraryStorageBytes() - stuck
+  }
 
   /// What clips that aren't pinned may always use, however much the pins take.
   private static func unpinnedShare(of budget: Int) -> Int { budget / 10 }

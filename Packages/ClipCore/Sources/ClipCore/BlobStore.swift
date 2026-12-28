@@ -147,12 +147,15 @@ struct BlobStore: Sendable {
   /// Some of the files that couldn't be removed, for another try. All of them have one at launch.
   var stuckToRetry: [String] { stuck.withLock { Array($0.prefix(100)) } }
 
-  /// What they take up. Removing clips doesn't free it, so the budget leaves it out. Forgets those that are gone.
+  /// What they take up. Removing clips doesn't free it, so the budget leaves it out. Forgets those that are gone,
+  /// and with them the known total, which still has them.
   func stuckBytes() -> Int {
-    let hashes = stuck.withLock { hashes in
+    let (hashes, isOneGone) = stuck.withLock { hashes in
+      let before = hashes.count
       hashes = hashes.filter { exists(payloadURL($0)) || exists(thumbnailURL($0)) }
-      return Array(hashes)
+      return (Array(hashes), hashes.count < before)
     }
+    if isOneGone { total.forget() }
     return bytes(of: hashes)
   }
 
