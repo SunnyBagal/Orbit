@@ -1653,7 +1653,8 @@ final class LibraryViewModel {
       guard !Task.isCancelled, let self else { return }
       isLoadingPage = false
       if refreshes, focusWanted == nil, let loaded, loaded.items == items, loaded.next == nextCursor, selectedID != nil, returning == nil {
-        // Nothing changed since these rows were drawn.
+        // Nothing changed since these rows were drawn. A checked clip can be on a page that isn't loaded.
+        dropMissingMarks()
       } else if let loaded {
         if refreshes { noteNextInPlace(in: loaded.items) }
         items = loaded.items
