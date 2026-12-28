@@ -611,27 +611,29 @@ extension LibraryViewModel {
   /// No key acts on it, and the page says so.
   private func stillLooking() -> Bool {
     guard focusWanted != nil else { return false }
-    // An undo on offer keeps its place.
-    if canUndoDelete { NSSound.beep() } else { showBanner("Still looking for that clip. Try again in a moment.", revealURL: nil, isError: false) }
+    notYet("Still looking for that clip. Try again in a moment.")
     return true
+  }
+
+  /// An undo on offer keeps its place.
+  private func notYet(_ notice: String) {
+    if canUndoDelete { NSSound.beep() } else { showBanner(notice, revealURL: nil, isError: false) }
   }
 
   func deletePicked() {
     if refusesChangedSelection() { return }
-    guard !marks.isEmpty || readForDelete != nil else {
+    // Another one now would end the first delete, and Undo with it. The checks stay for the next try.
+    guard !readsForDelete else { return notYet("Still deleting. Try again in a moment.") }
+    guard !marks.isEmpty else {
       if let item = selectedItem { delete(item) }
       return
     }
-    // The same clips again would end the first delete, and Undo with it. Others wait for their turn,
-    // so Undo is for the last ones asked for.
-    let wanted = picked.map(\.id), asked = Set(wanted), earlier = deleteRead
-    guard !wanted.isEmpty, asked != readForDelete else { return }
-    readForDelete = asked
-    deleteRead = Task { [weak self] in
-      await earlier?.value
+    readsForDelete = true
+    let wanted = marks.ids
+    Task { [weak self] in
       let found = await self?.resolve(wanted)
       guard let self else { return }
-      if readForDelete == asked { (readForDelete, deleteRead) = (nil, nil) }
+      readsForDelete = false
       if let found { delete(found) }
     }
   }
