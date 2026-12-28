@@ -52,7 +52,11 @@ enum ImageProcessor {
 
     // ImageIO inherits the source properties, including the colour profile. Avoid
     // drawing through a new colour space when transcoding TIFF pixels to PNG.
-    let output = NSMutableData()
+    // The PNG gets all its room at the start: four parts for each pixel at the file's depth, one byte more for each
+    // row, and a megabyte for the profile. Growing bit by bit it would leave its smaller blocks behind, and malloc
+    // keeps them. Room that isn't written to costs no memory; with too little the PNG only grows.
+    let bytes = min(4, max(1, ((properties[kCGImagePropertyDepth] as? Int ?? 8) + 7) / 8))
+    let output = NSMutableData(capacity: height * (width * 4 * bytes + 1) + 1_048_576) ?? NSMutableData()
     guard let destination = CGImageDestinationCreateWithData(output, PasteboardTypes.png as CFString, 1, nil) else {
       return nil
     }
