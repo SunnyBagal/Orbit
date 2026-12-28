@@ -37,7 +37,7 @@ struct AgentWords: Equatable {
     guard let agent = hub.agent(id) else { return nil }
     let told = hub.agents.details[id], hidden = hub.agentPrivacy, said = agent.said
     title = Self.title(agent, told, hub: hub)
-    let jobs = said?.jobs ?? 0, state = agent.state.value
+    let jobs = said?.jobs ?? 0, state = agent.state.value, failed = said?.failed == true || said?.ask == nil && told?.waits == .failed
     rank = switch state {
     case .waiting: .needsYou
     case .working: .working
@@ -51,7 +51,7 @@ struct AgentWords: Equatable {
     conceals = hidden && state == .working && (told?.action ?? said?.words) != nil
     let percent = said?.progress.map { " · \($0)%" } ?? ""
     news = switch state {
-    case .waiting: Self.asks(said)
+    case .waiting: Self.asks(said, failed)
     case .working: now.map { $0 + percent }
     case .yourTurn where agent.awaitsJobs:
       "Waiting for " + (jobs == 1 ? "1 job" : "\(jobs) jobs") + (hidden ? "" : said?.job.map { " · " + $0 } ?? "")
@@ -70,7 +70,7 @@ struct AgentWords: Equatable {
     // agent's own question, or what to do.
     let own = hidden ? nil : said?.words
     detail = switch state {
-    case .waiting: own.map { said?.ask == .question ? "“\($0)”" : $0 } ?? (said?.failed == true ? "Open its \(agent.place) to see what went wrong." : "Open its \(agent.place) to see what it asks.")
+    case .waiting: own.map { said?.ask == .question ? "“\($0)”" : $0 } ?? (failed ? "Open its \(agent.place) to see what went wrong." : "Open its \(agent.place) to see what it asks.")
     case _ where conceals: "Hidden"
     case .working: news ?? (hidden ? line : "It works, and hasn’t said on what.")
     case .yourTurn: news ?? (hidden ? line : "It hasn’t said what it did.")
@@ -93,12 +93,12 @@ struct AgentWords: Equatable {
     guessed = agent.ended?.estimated == true
   }
 
-  private static func asks(_ said: AgentSaid?) -> String? {
+  private static func asks(_ said: AgentSaid?, _ failed: Bool) -> String? {
     switch said?.ask {
     case .permission: "Asks for permission"
     case .question: "Asks a question"
     case .auth: "Asks you to sign in"
-    case nil: said?.failed == true ? "Reports an error" : nil
+    case nil: failed ? "Reports an error" : nil
     }
   }
 
