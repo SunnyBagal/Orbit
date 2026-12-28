@@ -166,6 +166,19 @@ enum ClipBundle {
     return found.joined(separator: "\n")
   }
 
+  /// The clips' texts for a new copy, once every copy so far has been judged: while they are read, the app of the
+  /// newest one can mark it as secret, and its clip goes. Nil if a clip is gone, or if the judging takes too long.
+  @MainActor static func judgedText(_ ids: [ItemID], from store: ClipStore) async -> String? {
+    let read = { @Sendable () -> [ItemSummary]? in
+      let found = present(ids, in: store)
+      return found.count == ids.count ? found : nil
+    }
+    let text = await Task.detached(priority: .userInitiated) { read().flatMap { try? joinedText($0, from: store) } }.value
+    guard let text, await ClipboardDoor.judged() else { return nil }
+    let isThere = await Task.detached(priority: .userInitiated) { read() != nil }.value
+    return isThere && !ids.contains(where: store.isPendingDelete) ? text : nil
+  }
+
   /// The regular files a file clip points to.
   static func files(of id: ItemID, in store: ClipStore) throws -> [URL] {
     let urls = try store.representations(id).filter { $0.type == PasteboardTypes.fileURL }.compactMap {
@@ -513,10 +526,7 @@ extension LibraryViewModel {
         // It may be past the loaded rows: it is checked and it exists, which is enough.
         return copy(found[0], listed: true, onCopied: onCopied)
       }
-      let store = clips
-      let text = await Task.detached(priority: .userInitiated) { try? ClipBundle.joinedText(found, from: store) }.value
-      await ClipboardDoor.settle()
-      switch write(text) {
+      switch write(await ClipBundle.judgedText(found.map(\.id), from: clips)) {
       case .superseded: return // something newer was copied meanwhile: it stays, and nothing is claimed
       case .failed: return showBanner("Couldn’t copy this selection.", revealURL: nil, isError: true)
       case .copied: break
