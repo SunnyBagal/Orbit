@@ -10,8 +10,10 @@ struct ShortSessionExpiryTests {
   private static let start = Date(timeIntervalSince1970: 1_900_000_000), day = 86_400.0
   private final class Ticks: @unchecked Sendable {
     private let lock = NSLock(), start = ContinuousClock.now
-    private var seconds = 0.0
-    func pass(_ more: Double) { lock.withLock { seconds += more } }
+    private var seconds = 0.0, date = ShortSessionExpiryTests.start
+    func pass(_ more: Double) { lock.withLock { seconds += more; date += more } }
+    /// The date moves on to `next`. That took as long as it says, unless the clock was set or the Mac restarted.
+    func go(to next: Date, really: Double?) { lock.withLock { seconds += really ?? next.timeIntervalSince(date); date = next } }
     var now: ContinuousClock.Instant { lock.withLock { start + .seconds(seconds) } }
   }
 
@@ -37,7 +39,9 @@ struct ShortSessionExpiryTests {
   }
 
   /// One session: a pass at its start, and one after each of `minutes`. Returns how many clips expired.
-  private func session(at date: Date, minutes: [Double] = [10, 10]) throws -> Int {
+  /// `really`: the seconds that went by since the last one, if the date says something else.
+  private func session(at date: Date, really: Double? = nil, minutes: [Double] = [10, 10]) throws -> Int {
+    ticks.go(to: date, really: really)
     let store = try open()
     var now = date, gone = try store.enforceLimits(now: now).count
     for minute in minutes {
@@ -61,23 +65,47 @@ struct ShortSessionExpiryTests {
   @Test("a clock that was wrong and is right again starts anew, also over sessions")
   func wrongClock() throws {
     let wrong = Self.start + 5 * 365 * Self.day
-    #expect(try session(at: wrong, minutes: [10, 40]) == 0)
-    #expect(try session(at: Self.start + 3_600) == 0, "right again")
-    #expect(try session(at: wrong + Self.day, minutes: [10, 40]) == 0, "the 50 minutes before don't count")
+    #expect(try session(at: wrong, really: 60, minutes: [10, 40]) == 0)
+    #expect(try session(at: Self.start + 3_600, really: 60) == 0, "right again")
+    #expect(try session(at: wrong + Self.day, really: 60, minutes: [10, 40]) == 0, "the 50 minutes before don't count")
   }
 
   @Test("a clock that goes back between two sessions, and is still ahead, starts anew")
   func goesBack() throws {
     let wrong = Self.start + 5 * 365 * Self.day
-    #expect(try session(at: wrong, minutes: [10, 40]) == 0)
-    #expect(try session(at: Self.start + 14 * Self.day, minutes: [10, 40]) == 0)
+    #expect(try session(at: wrong, really: 60, minutes: [10, 40]) == 0)
+    #expect(try session(at: Self.start + 14 * Self.day, really: 60, minutes: [10, 40]) == 0)
     #expect(try session(at: Self.start + 15 * Self.day, minutes: [15]) == 5)
   }
 
   @Test("a second jump forward starts anew: another date was never looked at for an hour")
   func jumpsAgain() throws {
     #expect(try session(at: Self.start + 2 * Self.day + 3_600, minutes: [10, 49]) == 0)
-    #expect(try session(at: Self.start + 5 * 365 * Self.day, minutes: [1, 40]) == 0)
+    #expect(try session(at: Self.start + 5 * 365 * Self.day, really: 60, minutes: [1, 40]) == 0)
+  }
+
+  /// 59 minutes at a date at which nothing has expired yet, and then one more at a date at which all of it has.
+  @Test("a clock that is set 36 hours ahead between two sessions starts anew")
+  func jumpsByLessThanTwoDays() throws {
+    let back = Self.start + 6.5 * Self.day
+    #expect(try session(at: back, minutes: [1, 58]) == 0)
+    #expect(try session(at: back + 59 * 60 + 1.5 * Self.day, really: 60, minutes: [1]) == 0)
+  }
+
+  @Test("a night between two sessions adds up")
+  func overNight() throws {
+    let evening = Self.start + 14 * Self.day
+    #expect(try session(at: evening, minutes: [1, 58]) == 0)
+    #expect(try session(at: evening + 10 * 3_600, minutes: [1]) == 5)
+  }
+
+  /// The clock that runs through sleep begins again then, so nobody knows how long the pause was.
+  @Test("after a restart of the Mac the hour starts anew")
+  func restart() throws {
+    let back = Self.start + 14 * Self.day
+    #expect(try session(at: back, minutes: [1, 58]) == 0)
+    #expect(try session(at: back + Self.day, really: -14 * Self.day, minutes: [1, 58]) == 0)
+    #expect(try session(at: back + Self.day + 2 * 3_600, minutes: [1]) == 5, "and adds up from there")
   }
 
   @Test("a copy after 45 seconds a day: they go in the end")
@@ -91,6 +119,7 @@ struct ShortSessionExpiryTests {
   func untilQuit() throws {
     let back = Self.start + 14 * Self.day
     #expect(try session(at: back, minutes: []) == 0)
+    ticks.go(to: back + Self.day, really: nil)
     let store = try open()
     #expect(try store.enforceLimits(now: back + Self.day).isEmpty)
     ticks.pass(50 * 60)
