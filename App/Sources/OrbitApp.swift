@@ -925,7 +925,10 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
         await capture?.drain()
         capture?.passOver()
       },
-      clear: { try store?.clearAllForQuit() },
+      clear: { [shut = shutHistoryFailure] in
+        if let shut { throw shut }
+        try store?.clearAllForQuit()
+      },
       onClearFailure: { [weak self] error in
         if let rewrite = error as? ClearSearchRewriteFailure {
           self?.quitClearRewriteFailure = rewrite.failure
@@ -956,10 +959,18 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       isBench: benchStore != nil, clearOnQuit: settings.values.clearOnQuit) else { return }
     capture?.passOver()
     do {
+      if let shutHistoryFailure { throw shutHistoryFailure }
       try store?.clearAll()
     } catch {
       rememberQuitDeletionFailure(StorageFailure(error))
     }
+  }
+
+  /// Why there is a history that isn't open. A quit can't clear that one, and the next launch says so.
+  private var shutHistoryFailure: StorageFailure? {
+    guard store == nil, !environment.isBenchLaunch(), ClipStore.exists(in: environment.ordinaryStore) else { return nil }
+    if case .historyUnavailable(let failure)? = indicator.problem { return failure }
+    return .other
   }
 
   func configureShelfDrops(_ drop: DropToNotchController) {
