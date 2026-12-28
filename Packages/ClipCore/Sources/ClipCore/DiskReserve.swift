@@ -103,6 +103,10 @@ final class DiskReserve: Sendable {
   /// A full disk still reports a few megabytes free that no one can use.
   var isDiskFull: Bool { free.map { $0 < Self.size } ?? false }
 
+  /// Asked only after a refused write, which says more than the free bytes: disks that tests had filled
+  /// to 11 MB reported up to 19. From 64 MB on, the write must have failed for another reason.
+  var mayBeFull: Bool { free.map { $0 < 64 << 20 } ?? false }
+
   /// Why the history didn't open: on a full disk SQLite only says that it can't open the file.
   func cause(of error: any Error) -> any Error {
     guard isDiskFull, let code = (error as? DatabaseError)?.resultCode.primaryResultCode,
@@ -133,7 +137,7 @@ extension ClipStore {
   ) throws -> T {
     // The log of the refused try stays as large as it got, so a disk that it filled still counts as full.
     // Not while the room is lent: the log of one large write would take all of it, and nothing is left to give.
-    if !reserve.isLent { do { return try db.write(write) } catch where StorageFailure(error) == .diskFull && reserve.isDiskFull {} }
+    if !reserve.isLent { do { return try db.write(write) } catch where StorageFailure(error) == .diskFull && reserve.mayBeFull {} }
     let loan = reserve.borrow()
     var inParts = false, isDone = false
     defer {
