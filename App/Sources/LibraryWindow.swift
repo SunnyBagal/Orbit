@@ -880,6 +880,8 @@ final class LibraryViewModel {
   }
   private(set) var workspaceOffset: Int?
   private(set) var queueHead: ItemSummary?
+  /// The first of the queue when `queueHead` was read, also if it couldn't be read.
+  private(set) var queueFirst: String?
   var scope: LibraryScope = .all
   var query = ""
 
@@ -907,6 +909,8 @@ final class LibraryViewModel {
   var shelfGroup: String?
   /// A clip another page asked to see in this list.
   var focusWanted: ItemID?
+  /// The checked clips are being read for a delete.
+  var readsForDelete = false
   func openShelf(_ id: UUID) {
     OrbitWorkspace.shared.update { $0.selected = id }
     query = ""
@@ -1739,7 +1743,7 @@ final class LibraryViewModel {
       isLoadingPage = false
       isLoadingMore = false
       nextCursor = nil
-      if offset == 0 { queueHead = head }
+      if offset == 0 { (queueHead, queueFirst) = (head, queued ? ids.first : nil) }
       workspaceOffset = index < ids.count ? index : nil
       if let key { loadedKey = key; keepsPlace = refreshes }
       if refreshes { noteNextInPlace(in: page) }
@@ -1782,6 +1786,9 @@ final class LibraryViewModel {
         appendedByLoadMore = Set(appended.map(\.id))
         nextCursor = loaded.next
         resolveApps(for: appended.compactMap(\.sourceApp))
+      } else if focusWanted != nil {
+        focusWanted = nil // or the list would read the same page again, for ever
+        showBanner("That clip couldn’t be found. Try again.", revealURL: nil, isError: true)
       }
       onChange?(.feedAppended(addedCount: addedCount))
     }
@@ -5471,10 +5478,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
       let cell = self.feedTable.view(atColumn: 0, row: row, makeIfNecessary: true) as? FeedClipCellView
       if let cell { cell.onMoreMenu?(cell) }
     }
-    feedTable.onToggleMark = { [weak self] in
-      guard let self, let item = self.model.selectedItem else { return }
-      self.model.toggleMark(item)
-    }
+    feedTable.onToggleMark = { [weak self] in self?.model.toggleMarkByKey() }
 
     libraryContainer.addSubview(feedBackdrop)
     feedScroll.drawsBackground = false
@@ -5936,7 +5940,11 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
         syncInspectorTools()
         layoutFooter()
       }
-      if model.tool == .queue { pinsQueue.syncQueue() }
+      if model.tool == .queue {
+        // A clear, a limit or the panel can have taken pins away, and the queue's clips don't tell.
+        if pinsAt != model.removals { pinsAt = model.removals; pinsQueue.reload() }
+        pinsQueue.syncQueue()
+      }
       if browsingShelves { madeCollections?.readReturned() }
       followFocus()
     case .feedAppMetadata:
