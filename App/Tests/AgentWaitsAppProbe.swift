@@ -129,6 +129,11 @@ enum AgentWaitsAppProbe {
     banner.hide()
     app.poll()
     check(desk.item(app.hub)?.phase == .failed, "the next look doesn't take it away")
+    let (other, new) = app.ask("npm run lint")
+    check(new != nil && desk.item(app.hub)?.phase == .asks && desk.item(app.hub)?.request.id == new?.id, "a new request comes before it", desk.item(app.hub)?.phase as Any)
+    close(other)
+    app.leave(.toolDone) { $0.use = "t" }
+    app.poll()
     ahead = 6
     check(desk.item(app.hub) == nil, "after a moment it goes", desk.item(app.hub)?.phase as Any)
     // The next request is asked as ever.
