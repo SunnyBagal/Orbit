@@ -482,6 +482,7 @@ final class OrbitApp: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuIte
       }
       let opened = try environment.openStore(benchStore?.directory ?? environment.ordinaryStore,
                                              benchStore?.settings ?? settings.initialStoreSettings)
+      if benchStore == nil, !environment.isBenchLaunch() { settings.holdUnchosenLimits(for: opened) }
       if let pause = try CapturePauseController.forLaunch(store: opened, benchmark: benchStore != nil) {
         let controls = CaptureControls(controller: pause, indicator: indicator)
         controls.insertMenuItems(into: statusMenu, before: clearSeparator)
