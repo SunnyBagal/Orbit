@@ -18,13 +18,9 @@ concurrency:
 
 jobs:
   probes:
-    name: App probes on a GitHub Mac (trial, part ${{ matrix.part }} of 3)
+    name: SystemPicture twice on one GitHub Mac (T574 trial only, never merge)
     runs-on: xcode-27
     timeout-minutes: 75
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -62,76 +58,34 @@ jobs:
           swift package --package-path "$RUNNER_TEMP/fetch" resolve
           ls ~/Library/Caches/org.swift.swiftpm/repositories
 
-      # Every probe except those that mainly measure speed or memory: their numbers belong to the owner's Mac.
-      # What fails runs once more, so a steady failure can be told from a chance one.
-      - name: Run this part of the probes
-        env:
-          PART: ${{ matrix.part }}
-          LEFT_OUT: >-
-            AgentDustMemory AgentHerdrCost AgentLoading AgentRestCost AgentUnlockCost ClaudeCost
-            CompanyLogoPages LibraryLeftover LibrarySearchTiming MemoryRetention PreviewPerf
+      - name: Run SystemPicture twice even if the first attempt fails
         run: |
           mkdir -p ~/Projects/orbit-work/builds ~/Library/Preferences
-          cat > "$RUNNER_TEMP/part.py" <<'EOF'
-          import os, re, subprocess, sys, time
-          from pathlib import Path
-          RUNNER = "scripts/run-app-probes.sh"
-          # A short task name: some probes open a socket in their folder, and its path may have 104 characters.
-          LOGS = Path.home() / "Projects/orbit-work/builds/pt/logs"
+          status=0
+          for attempt in 1 2; do
+            echo "SystemPicture attempt $attempt"
+            scripts/run-app-probes.sh --task pt --jobs 1 --filter SystemPictureAppProbe || status=1
+          done
+          exit "$status"
 
-          def run(names):
-              """Results by name. A probe that stops the runner itself is a failure, and the rest still run."""
-              results, left = {}, list(names)
-              while left:
-                  cmd = [RUNNER, "--task", "pt", "--jobs", "1"]
-                  for name in left:
-                      cmd += ["--filter", name]
-                  with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as p:
-                      for line in p.stdout:
-                          print(line, end="", flush=True)
-                          hit = re.match(r"(PASS|FAIL) ([A-Za-z0-9_]+AppProbe)(?: \(exit.*)?$", line)
-                          if hit and hit[2] in left:
-                              results[hit[2]] = hit[1]
-                  rest = [n for n in left if n not in results]
-                  if not rest:
-                      break
-                  # The runner stopped early: blame the probe whose folder is the newest.
-                  last = max(LOGS.iterdir(), key=lambda d: d.stat().st_mtime)
-                  begun = [n for n in rest if (last / n).is_dir()]
-                  if not begun:
-                      print("The runner stopped before a probe began.")
-                      results.update({n: "NOT RUN" for n in rest})
-                      break
-                  results.update({n: "STOPPED THE RUNNER" for n in begun})
-                  left = [n for n in rest if n not in begun]
-              return results
+      # Each invocation has its own log directory. Keep both stacks and all the steps leading up to them.
+      - name: Show both SystemPicture logs
+        if: always()
+        run: |
+          cd ~/Projects/orbit-work/builds/pt/logs || exit 0
+          for log in */SystemPictureAppProbe/output.log; do
+            [ -f "$log" ] || continue
+            echo "::group::$log"
+            # Omit the host's per-process tokens and temporary picture directory.
+            sed -E '/^(ORBIT-|PICTURES )/d' "$log"
+            echo "::endgroup::"
+          done
 
-          every = subprocess.run([RUNNER, "--list"], stdout=subprocess.PIPE, text=True).stdout.split()
-          out = {n + "AppProbe" for n in os.environ["LEFT_OUT"].split()}
-          if not every or out - set(every):
-              sys.exit("Unexpected probe list, or a left-out name that doesn't exist: %s" % sorted(out - set(every)))
-          mine = [n for n in every if n not in out][int(os.environ["PART"]) - 1::3]
-          start = time.time()
-          first = run(mine)
-          bad = [n for n in mine if first[n] != "PASS"]
-          second = run(bad) if bad else {}
-          lines = ["### Part %s: %d of %d passed at the first try, %.0f min" % (
-                       os.environ["PART"], len(mine) - len(bad), len(mine), (time.time() - start) / 60), "```"]
-          lines += ["%s: %s, then %s" % (n, first[n], second[n]) for n in bad] or ["nothing failed"]
-          text = "\n".join(lines + ["```"])
-          print("\n" + text)
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-              summary.write(text + "\n")
-          sys.exit(bool(bad))
-          EOF
-          python3 -u "$RUNNER_TEMP/part.py"
-
-      # The probes use made-up data only, so their logs may be public.
-      - name: Show the logs of what failed
+      - name: Show runner failures
         if: failure()
         run: |
           cd ~/Projects/orbit-work/builds/pt/logs || exit 0
           find . -name failure.txt -print -exec cat {} \; -exec echo \;
-          find . \( -name output.log -o -name build.log -o -name '*-build.log' \) | while read -r log; do
+          find . \( -name build.log -o -name '*-build.log' \) | while read -r log; do
             echo "::group::$log"; tail -n 25 "$log"; echo "::endgroup::"
           done
