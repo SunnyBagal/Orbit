@@ -50,7 +50,9 @@ struct DiskTruthTests {
       for n in 0..<50 { _ = try store.copyText("clip \(n) " + madeUp(2_000, seed: n), clock: clock) }
       let id = try #require(try store.copyText(marker, clock: clock).itemID)
       try store.db.writeWithoutTransaction { _ = try $0.checkpoint(.passive) }
-      let other = try DatabaseQueue(path: folder.appendingPathComponent("orbit.sqlite").path)
+      var reading = Configuration()
+      reading.allowsUnsafeTransactions = true // the reader stays open while the delete runs
+      let other = try DatabaseQueue(path: folder.appendingPathComponent("orbit.sqlite").path, configuration: reading)
       if !hasReader { try FileManager.default.moveItem(at: folder.appendingPathComponent(DiskReserve.fileName), to: disk.appendingPathComponent("aside")) }
       fill(disk)
       let before = log(folder, marker), was = free(disk)
