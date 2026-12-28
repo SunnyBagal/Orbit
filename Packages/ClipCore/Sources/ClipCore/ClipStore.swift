@@ -2502,7 +2502,8 @@ public final class ClipStore: @unchecked Sendable {
   }
 
   /// At quit: the minutes since the last copy also count for the hour that `SteadyClock` waits after a long absence.
-  public func noteTime(now: Date = Date()) { _ = steadyClock.isSteady(at: now) }
+  /// No clip goes here, so an hour that is over stays for the next pass over the limits.
+  public func noteTime(now: Date = Date()) { _ = steadyClock.isSteady(at: now, accepts: false) }
 
   /// How many clips an age limit would remove now. Only the number, read from the index alone.
   public func countUnpinned(olderThan age: TimeInterval, now: Date = Date()) throws -> Int {
