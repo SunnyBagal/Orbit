@@ -1878,10 +1878,11 @@ final class LibraryViewModel {
     detailID = id
     detailTask = Task { [weak self] in
       if isImage {
-        let decoded: (CGImage, CGSize, ClipFacts)? = await Task.detached(priority: .userInitiated) {
+        let work = Task.detached(priority: .userInitiated) {
           // Decode from the payload file: the multi-MB original is never loaded into memory.
-          Self.decodeImage(store: store, id: id, maxPixelSize: 1_200, fitting: box)
-        }.value
+          await Self.decodeImage(store: store, id: id, maxPixelSize: 1_200, fitting: box)
+        }
+        let decoded = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
         let cgImage = decoded?.0
         guard !Task.isCancelled, let self else { return }
         if !atomicSwapOnLoad, self.selectedID != id { return }
@@ -1988,7 +1989,7 @@ final class LibraryViewModel {
         let image: CGImage? = await Task.detached(priority: .utility) {
           if asDocument { return DocumentIcon.make(for: item) }
           guard let url = try? store.thumbnailURL(id) else { return nil }
-          return Self.decodeRowThumbnail(at: url, maxPixelSize: 160)
+          return await Self.decodeRowThumbnail(at: url, maxPixelSize: 160)
         }.value
         guard !Task.isCancelled, let self else { return }
         thumbnailTasks.removeValue(forKey: id)
@@ -2824,18 +2825,11 @@ final class LibraryViewModel {
     return AppBadgeInfo(name: name.isEmpty ? bundleID : name, icon: icon)
   }
 
-  nonisolated static func decodeRowThumbnail(at url: URL, maxPixelSize: Int) -> CGImage? {
-    autoreleasepool {
-      let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
-      guard let source = CGImageSourceCreateWithURL(url as CFURL, uncached) else { return nil }
-      let options = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceShouldCacheImmediately: true,
-        kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-      ] as CFDictionary
-      return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+  nonisolated static func decodeRowThumbnail(at url: URL, maxPixelSize: Int) async -> CGImage? {
+    @Sendable func open() -> CGImageSource? {
+      CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
     }
+    return await open()?.shrunk(to: maxPixelSize, fresh: open)
   }
 
   /// Decodes the selected image at the size the zoom view asks for (capped), off the main thread.
@@ -2847,9 +2841,8 @@ final class LibraryViewModel {
     let store = self.store
     let pixels = max(64, min(maxPixelSize, Self.maxZoomDecodePixels))
     resolutionTask = Task { [weak self] in
-      let decoded = await Task.detached(priority: .userInitiated) {
-        Self.decodeImage(store: store, id: id, maxPixelSize: pixels)
-      }.value
+      let work = Task.detached(priority: .userInitiated) { await Self.decodeImage(store: store, id: id, maxPixelSize: pixels) }
+      let decoded = await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
       guard !Task.isCancelled, let self, self.selectedID == id, let image = decoded?.0 else { return }
       completion(id, image)
     }
@@ -2864,8 +2857,8 @@ final class LibraryViewModel {
   /// The text preview's bound (TextExtraction appends an ellipsis past it).
   nonisolated static let textPreviewLimit = 32_768
 
-  private nonisolated static func decodeImage(store: ClipStore, id: ItemID, maxPixelSize: Int, fitting box: CGSize? = nil) -> (CGImage, CGSize, ClipFacts)? {
-    guard let preview = try? store.previewSource(id) else { return nil }
+  private nonisolated static func decodeImage(store: ClipStore, id: ItemID, maxPixelSize: Int, fitting box: CGSize? = nil) async -> (CGImage, CGSize, ClipFacts)? {
+    guard !Task.isCancelled, let preview = try? store.previewSource(id) else { return nil }
     let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
     let source: CGImageSource?
     if let url = preview.imageURL {
@@ -2887,33 +2880,25 @@ final class LibraryViewModel {
         limit = max(64, min(maxPixelSize, Int(shown.rounded(.up))))
       }
     }
-    guard let image = downsampleImage(source, maxPixelSize: limit) else { return nil }
+    guard let image = await downsampleImage(source, maxPixelSize: limit) else { return nil }
     return (image, size ?? CGSize(width: image.width, height: image.height), imageFacts(source, byteCount: preview.byteCount))
   }
 
-  private nonisolated static func downsampleImage(at url: URL, maxPixelSize: Int) -> CGImage? {
+  private nonisolated static func downsampleImage(at url: URL, maxPixelSize: Int) async -> CGImage? {
     let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
     guard let source = CGImageSourceCreateWithURL(url as CFURL, uncached) else { return nil }
-    return downsampleImage(source, maxPixelSize: maxPixelSize)
+    return await downsampleImage(source, maxPixelSize: maxPixelSize)
   }
 
-  private nonisolated static func downsampleImage(_ data: Data, maxPixelSize: Int) -> CGImage? {
+  private nonisolated static func downsampleImage(_ data: Data, maxPixelSize: Int) async -> CGImage? {
     let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
     guard let source = CGImageSourceCreateWithData(data as CFData, uncached) else { return nil }
-    return downsampleImage(source, maxPixelSize: maxPixelSize)
+    return await downsampleImage(source, maxPixelSize: maxPixelSize)
   }
 
-  private nonisolated static func downsampleImage(_ source: CGImageSource, maxPixelSize: Int) -> CGImage? {
+  private nonisolated static func downsampleImage(_ source: CGImageSource, maxPixelSize: Int) async -> CGImage? {
     guard PictureLimit.allows(source) else { return nil }
-    return autoreleasepool {
-      let options = [
-        kCGImageSourceCreateThumbnailFromImageAlways: true,
-        kCGImageSourceCreateThumbnailWithTransform: true,
-        kCGImageSourceShouldCacheImmediately: true,
-        kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-      ] as CFDictionary
-      return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
-    }
+    return await source.shrunk(to: maxPixelSize)
   }
 }
 

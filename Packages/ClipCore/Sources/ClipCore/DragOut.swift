@@ -17,6 +17,7 @@ extension ClipStore {
   /// Reads which types the clip has, and nothing that was copied. Throws for a clip that is deleted,
   /// waiting for its delete or known as secret.
   public func dragKind(of id: ItemID) throws -> DragKind {
+    if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
     let id = current(id)
     if isPendingDelete(id) { throw ClipCoreError.unknownItem(id) }
     return try db.read { db in
