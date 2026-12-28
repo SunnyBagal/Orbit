@@ -120,6 +120,23 @@ enum AgentWaitsAppProbe {
     check(desk.item(app.hub)?.phase == .sent, "and an answer that goes out says Sent", desk.item(app.hub)?.phase as Any)
   }
 
+  /// A turn that ended with an error asks nothing, and says so with every page closed.
+  static func failure() {
+    let app = App("failure")
+    defer { app.stop() }
+    app.note(.prompt, ago: 9)
+    app.note(.turnFailed)
+    check(app.needsYou, "a failed turn needs you", app.row?.state.value as Any)
+    check(app.words?.line == "Reports an error", "it reports an error", app.words?.line as Any)
+    check(app.words?.detail.contains("what went wrong") == true, "and its pane shows what went wrong", app.words?.detail as Any)
+    app.note(.compacted)
+    check(app.words?.line == "Reports an error", "making room in the context doesn't change that", app.words?.line as Any)
+    app.note(.prompt)
+    check(app.words?.rank == .working && app.words?.line.contains("error") == false, "the next prompt ends that", app.words?.line as Any)
+    app.note(.waits)
+    check(app.needsYou && app.words?.line == "Asks you something", "a question after it is a question", app.words?.line as Any)
+  }
+
   static func main() throws {
     try requireOrbitGuard()
     setvbuf(stdout, nil, _IOLBF, 0)
@@ -128,7 +145,7 @@ enum AgentWaitsAppProbe {
     LibraryWindow.benchOffscreen = true
     // Socket paths are short, so they are relative to this run's own folder.
     guard let own = ProcessInfo.processInfo.environment["TMPDIR"], chdir(own) == 0 else { throw CocoaError(.fileNoSuchFile) }
-    for (name, part) in [("a subagent asks", subagent), ("an answer that wasn't sent", unsent)] as [(String, () -> Void)] {
+    for (name, part) in [("a subagent asks", subagent), ("an answer that wasn't sent", unsent), ("a turn that failed", failure)] as [(String, () -> Void)] {
       let before = (passed, missed)
       part()
       print("PART \(name): \(passed - before.0) passed, \(missed - before.1) missed")
