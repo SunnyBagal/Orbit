@@ -420,18 +420,30 @@ extension LibraryViewModel {
     }
   }
 
-  /// Retention, a clear or another window can remove a checked clip without naming it.
+  /// Retention, a clear or another window can remove a checked clip without naming it. An unpin, or a copy in
+  /// another app, can take it out of the list it was checked in: nobody sees that check any more.
   func dropMissingMarks() {
     if tool == .shelves, let ids = workspaceIDs { dropMarks(Set(marks.ids).subtracting(ids.map(ItemID.init)), from: "on this shelf") }
     guard !marks.isEmpty else { return }
-    let ids = marks.ids, store = clips
+    let ids = marks.ids, store = clips, token = viewToken, scope = workspaceIDs == nil ? scope : .all
     Task { [weak self] in
-      let missing = await Task.detached(priority: .utility) { () -> Set<ItemID> in
-        Set(ids.filter { id in
-          do { _ = try store.summary(id); return false } catch ClipCoreError.unknownItem { return true } catch { return false }
-        })
+      let (missing, left) = await Task.detached(priority: .utility) { () -> (Set<ItemID>, Set<ItemID>) in
+        var missing: Set<ItemID> = [], left: Set<ItemID> = []
+        for id in ids {
+          do {
+            let item = try store.summary(id)
+            switch scope {
+            case .pinned where !item.isPinned: left.insert(id)
+            case .app(let app) where item.sourceApp != app: left.insert(id)
+            default: break
+            }
+          } catch ClipCoreError.unknownItem { missing.insert(id) } catch {}
+        }
+        return (missing, left)
       }.value
-      self?.dropMarks(missing, from: "in history")
+      guard let self else { return }
+      dropMarks(missing, from: "in history")
+      if viewToken == token { dropMarks(left, from: "in this list") }
     }
   }
 
