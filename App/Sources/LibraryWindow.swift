@@ -909,9 +909,8 @@ final class LibraryViewModel {
   var shelfGroup: String?
   /// A clip another page asked to see in this list.
   var focusWanted: ItemID?
-  /// The clips that are being read for a delete, the last one asked for, and that read.
-  var readForDelete: Set<ItemID>?
-  var deleteRead: Task<Void, Never>?
+  /// The checked clips are being read for a delete.
+  var readsForDelete = false
   func openShelf(_ id: UUID) {
     OrbitWorkspace.shared.update { $0.selected = id }
     query = ""
