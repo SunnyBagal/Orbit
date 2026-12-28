@@ -2,7 +2,9 @@ import Accelerate
 import AppKit
 import CoreVideo
 import IOSurface
+import os
 import QuartzCore
+import UniformTypeIdentifiers
 
 /// A file-backed preview's display surface. The owner retains the item/file identity,
 /// decodes off-main, and supplies only the resolution currently needed by this view.
@@ -436,6 +438,145 @@ private final class ImageZoomDocumentView: NSView {
   }
   required init?(coder: NSCoder) { nil }
   override func mouseDown(with event: NSEvent) { onClick?() }
+}
+
+extension CGImageSource {
+  /// The first picture, its longest side at most `limit` pixels. ImageIO draws to shrink, and CoreGraphics keeps
+  /// megabytes of what it drew after the Library has closed. An ordinary picture is shrunk here without drawing, in
+  /// pages that go straight back to the system. Any other kind than PNG, JPEG and TIFF, and a turned, deep or grey
+  /// picture, or one whose pixels aren't square, still goes to ImageIO, as does one that would have to be read at more than 4 megapixels.
+  /// Nil for a request that was cancelled.
+  /// `fresh` opens the same picture again for ImageIO, which no longer corrects a TIFF's uneven pixels once its properties were read.
+  nonisolated func shrunk(to limit: Int, fresh: @Sendable () -> CGImageSource? = { nil }) async -> CGImage? {
+    // Browsing fast asks for many at once. Two larger ones at a time are enough; a row's small picture never waits.
+    let properties = CGImageSourceCopyPropertiesAtIndex(self, 0, [kCGImageSourceShouldCache: false] as CFDictionary) as? [CFString: Any]
+    let width = properties?[kCGImagePropertyPixelWidth] as? Int ?? 0, height = properties?[kCGImagePropertyPixelHeight] as? Int ?? 0
+    guard width * height > 500_000 else { return autoreleasepool { shrunkNow(to: limit, fresh: fresh) } }
+    guard await Self.larger.enter() else { return nil }
+    defer { Self.larger.leave() }
+    return autoreleasepool { shrunkNow(to: limit, fresh: fresh) }
+  }
+
+  private nonisolated static let larger = PictureTurns()
+
+  private nonisolated func shrunkNow(to limit: Int, fresh: () -> CGImageSource?) -> CGImage? {
+    guard !Task.isCancelled else { return nil }
+    if let made = shrunkWithoutDrawing(to: limit) { return made }
+    guard !Task.isCancelled else { return nil }
+    return CGImageSourceCreateThumbnailAtIndex(fresh() ?? self, 0, [
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCacheImmediately: true,
+      kCGImageSourceThumbnailMaxPixelSize: limit,
+    ] as CFDictionary)
+  }
+
+  private nonisolated func shrunkWithoutDrawing(to limit: Int) -> CGImage? {
+    let uncached = [kCGImageSourceShouldCache: false] as CFDictionary
+    let layout = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)
+    guard let type = CGImageSourceGetType(self) as String?, [UTType.png, .jpeg, .tiff].map(\.identifier).contains(type),
+          let properties = CGImageSourceCopyPropertiesAtIndex(self, 0, uncached) as? [CFString: Any],
+          let sourceWidth = properties[kCGImagePropertyPixelWidth] as? Int,
+          let sourceHeight = properties[kCGImagePropertyPixelHeight] as? Int, sourceWidth > 0, sourceHeight > 0,
+          properties[kCGImagePropertyDepth] as? Int == 8,
+          properties[kCGImagePropertyOrientation] as? Int ?? 1 == 1, Self.squarePixels(properties) else { return nil }
+    // ImageIO reads these kinds at a half, a quarter or an eighth, so a large picture is never whole in memory.
+    let most = 4_000_000, longest = max(sourceWidth, sourceHeight)
+    var factor = 1
+    while factor < 8, longest / (factor * 2) >= limit { factor *= 2 }
+    func read(_ side: Int) -> Int { (side + factor - 1) / factor }
+    guard read(sourceWidth) * read(sourceHeight) <= most else { return nil }
+    var options: [CFString: Any] = [kCGImageSourceShouldCache: false]
+    if factor > 1 { options[kCGImageSourceSubsampleFactor] = factor }
+    guard let full = CGImageSourceCreateImageAtIndex(self, 0, options as CFDictionary),
+          // A factor that ImageIO can't use for this file gives the whole picture.
+          full.bitsPerComponent == 8, full.width * full.height <= most,
+          let space = full.colorSpace, space.model == .rgb, space.supportsOutput,
+          var format = vImage_CGImageFormat(bitsPerComponent: 8, bitsPerPixel: 32, colorSpace: space, bitmapInfo: layout),
+          var pixels = Self.pages(full.width, full.height) else { return nil }
+    // vImage clears `pixels.data` when it can't read the picture; the pages must go back all the same.
+    let pixelsStart = pixels.data, pixelsSize = pixels.rowBytes * full.height
+    defer { munmap(pixelsStart, pixelsSize) }
+    // From the size as it was read, as ImageIO does: a half of an odd side is rounded down.
+    let scale = min(1, Double(limit) / Double(max(full.width, full.height)))
+    let width = max(1, Int((Double(full.width) * scale).rounded())), height = max(1, Int((Double(full.height) * scale).rounded()))
+    guard vImageBuffer_InitWithCGImage(&pixels, &format, nil, full, vImage_Flags(kvImageNoAllocate)) == kvImageNoError,
+          !Task.isCancelled else { return nil }
+    let solid = [CGImageAlphaInfo.none, .noneSkipFirst, .noneSkipLast].contains(full.alphaInfo)
+    // A file cut off too early to read is no error to vImage: it leaves the pages empty, see-through. ImageIO shows it black.
+    if solid, pixels.data.load(fromByteOffset: 3, as: UInt8.self) == 0 { return nil }
+    guard var small = Self.pages(width, height), let smallStart = small.data else { return nil }
+    let smallSize = small.rowBytes * height
+    var unclipped = small  // the same pages: clipped where they are
+    guard vImageScale_ARGB8888(&pixels, &small, nil, vImage_Flags(kvImageHighQualityResampling)) == kvImageNoError,
+          // Sharpening can leave a colour stronger than its alpha, a bright fringe. The bytes are B, G, R, alpha: alpha is last.
+          solid || vImageClipToAlpha_RGBA8888(&unclipped, &small, vImage_Flags(kvImageNoFlags)) == kvImageNoError,
+          let provider = CGDataProvider(dataInfo: nil, data: smallStart, size: smallSize,
+                                        releaseData: { _, data, size in munmap(UnsafeMutableRawPointer(mutating: data), size) }) else {
+      munmap(smallStart, smallSize)
+      return nil
+    }
+    return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: small.rowBytes, space: space,
+                   bitmapInfo: layout, provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+  }
+
+  /// ImageIO corrects the shape of a picture whose pixels are wider or higher; it says so by resolution or by a ratio.
+  private nonisolated static func squarePixels(_ properties: [CFString: Any]) -> Bool {
+    func same(_ from: [CFString: Any], _ across: CFString, _ down: CFString) -> Bool {
+      guard let x = from[across] as? Double, let y = from[down] as? Double, x > 0, y > 0 else { return true }
+      return abs(x - y) <= 0.001 * max(x, y)
+    }
+    let png = properties[kCGImagePropertyPNGDictionary] as? [CFString: Any] ?? [:]
+    return same(properties, kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight)
+      && same(properties[kCGImagePropertyJFIFDictionary] as? [CFString: Any] ?? [:], kCGImagePropertyJFIFXDensity, kCGImagePropertyJFIFYDensity)
+      && abs((png[kCGImagePropertyPNGPixelsAspectRatio] as? Double ?? 1) - 1) <= 0.001
+  }
+
+  /// Fresh pages of the system's, not malloc's, which would keep them for later.
+  private nonisolated static func pages(_ width: Int, _ height: Int) -> vImage_Buffer? {
+    guard let memory = mmap(nil, width * 4 * height, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0), memory != MAP_FAILED else { return nil }
+    return vImage_Buffer(data: memory, height: vImagePixelCount(height), width: vImagePixelCount(width), rowBytes: width * 4)
+  }
+}
+
+/// Two places, given out in the order they were asked for. Waiting holds no thread, and a cancelled request leaves at once.
+private final class PictureTurns: Sendable {
+  private struct State {
+    var free = 2, asked = 0
+    var waiting: [(id: Int, go: CheckedContinuation<Bool, Never>)] = []
+  }
+  private let state = OSAllocatedUnfairLock(initialState: State())
+
+  /// Waits for a place, which `leave` gives back. False, and no place, for a cancelled request.
+  func enter() async -> Bool {
+    let id = state.withLock { state in
+      state.asked += 1
+      return state.asked
+    }
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { go in
+        let answer: Bool? = state.withLock { state in
+          if Task.isCancelled { return false }
+          if state.free > 0 { state.free -= 1; return true }
+          state.waiting.append((id, go))
+          return nil
+        }
+        if let answer { go.resume(returning: answer) }
+      }
+    } onCancel: {
+      let go = state.withLock { state in state.waiting.firstIndex { $0.id == id }.map { state.waiting.remove(at: $0).go } }
+      go?.resume(returning: false)
+    }
+  }
+
+  func leave() {
+    let next = state.withLock { state -> CheckedContinuation<Bool, Never>? in
+      guard state.waiting.isEmpty else { return state.waiting.removeFirst().go }
+      state.free += 1
+      return nil
+    }
+    next?.resume(returning: true)
+  }
 }
 
 extension CGImage {
