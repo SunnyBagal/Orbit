@@ -84,6 +84,14 @@ final class MarkedCopy: PasteboardSnapshot, PasteboardItemSnapshot, Sendable {
   func data(forType type: String) -> Data? { nil }
 }
 
+/// A copy whose app was asked for more and didn't answer in time. Nothing of the answer is used.
+final class UnansweredCopy: PasteboardSnapshot, Sendable {
+  let changeCount: Int
+  var items: [any PasteboardItemSnapshot] { [] }
+
+  init(changeCount: Int) { self.changeCount = changeCount }
+}
+
 /// Bounds the sealed snapshots waiting on the capture queue: how many and how many bytes.
 /// Past either limit a poll falls back to a live read at capture time, as before sealing.
 final class SealedSnapshotBudget: @unchecked Sendable {
@@ -235,17 +243,33 @@ final class SealedPasteboardSnapshot: PasteboardSnapshot, TimedPasteboardSnapsho
 
 /// The sealed snapshot of one poll, handed from `sealQueue` to the capture queue.
 final class SealedSnapshotFuture: @unchecked Sendable {
-  private let ready = DispatchSemaphore(value: 0)
+  private let ready = DispatchSemaphore(value: 0), lock = NSLock()
   private var snapshot: (any PasteboardSnapshot)?
 
+  /// The first one counts.
   func set(_ snapshot: any PasteboardSnapshot) {
-    self.snapshot = snapshot
-    ready.signal()
+    let isFirst = lock.withLock {
+      defer { self.snapshot = self.snapshot ?? snapshot }
+      return self.snapshot == nil
+    }
+    if isFirst { ready.signal() }
+  }
+
+  /// `snapshot` counts if the read isn't finished by then. Not a wait with a time limit: on a queue of low
+  /// priority like the capture queue's, macOS ends a wait of 0.1 s only after 0.24 s.
+  func set(_ snapshot: any PasteboardSnapshot, after seconds: TimeInterval) {
+    let timer = DispatchSource.makeTimerSource(flags: .strict, queue: .global(qos: .userInteractive))
+    timer.schedule(deadline: .now() + seconds, leeway: .nanoseconds(0))
+    timer.setEventHandler { [self] in
+      set(snapshot)
+      timer.cancel()
+    }
+    timer.activate()
   }
 
   /// Waits for the read to finish, which does not depend on the capture queue's backlog.
   var value: any PasteboardSnapshot {
     ready.wait()
-    return snapshot!
+    return lock.withLock { snapshot! }
   }
 }
