@@ -5880,6 +5880,7 @@ final class OrbitLibraryViewController: NSViewController, NSTableViewDataSource,
     case .feedAppended(let addedCount):
       guard !skipsList else { return }
       appendFeedRows(addedCount: addedCount)
+      syncHeaderStats()
       syncInspectorTools()
       followFocus()
     case .loadMoreState:
