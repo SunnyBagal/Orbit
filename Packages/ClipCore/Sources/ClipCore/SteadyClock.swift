@@ -9,14 +9,17 @@ import Foundation
 /// it counts only once it has run on evenly for an hour. After months switched off that hour is all it costs.
 ///
 /// The hour may lie in several sessions, or someone who quits Orbit after twenty minutes each time never has one.
-/// A second file keeps how much of it is over. Only time that Orbit was running counts, and only for the same
-/// date line: a clock that went back since then, or on by more than from one day to the next, starts anew.
+/// A second file keeps how much of it is over. Only time that Orbit was running counts, and only if the date went
+/// on between the sessions as much as the clock that nobody sets. That one begins again when the Mac restarts, so
+/// the hour does too.
 final class SteadyClock: @unchecked Sendable {
   private typealias Reading = (time: Double, at: ContinuousClock.Instant)
   static let fileName = ".last-time", aheadFileName = ".last-time-ahead"
   private static let jump = 86_400.0, wait = 3_600.0, saveEvery = 3_600.0
-  /// Between two sessions. Someone who uses Orbit once a day can be more than 24 hours apart.
-  private static let longestPause = 2 * 86_400.0
+  /// How far the two clocks may be apart after the time between two sessions: the system corrects the date a little.
+  private static let correction = 300.0
+  /// What the second file holds: the seconds waited, and both clocks then.
+  private struct Wait: Codable { var waited, time: Double, at: ContinuousClock.Instant }
 
   /// Tests let hours go by with it.
   var ticks: @Sendable () -> ContinuousClock.Instant = { .now }
@@ -41,14 +44,14 @@ final class SteadyClock: @unchecked Sendable {
       }
       if let known, now.time - known.time - passed(since: known) > Self.jump {
         guard let ahead, abs(now.time - ahead.time - passed(since: ahead)) < Self.jump else {
-          waitedBefore = self.ahead == nil ? waitedInEarlierSessions(until: now.time) : 0
+          waitedBefore = self.ahead == nil ? waitedInEarlierSessions(until: now) : 0
           self.ahead = now
-          saveWait(waitedBefore, at: now.time)
+          saveWait(waitedBefore, now)
           return false
         }
         let waited = waitedBefore + passed(since: ahead)
         guard waited >= Self.wait else {
-          saveWait(waited, at: now.time) // each time: a session can end after seconds
+          saveWait(waited, now) // each time: a session can end after seconds
           return false
         }
       }
@@ -66,16 +69,16 @@ final class SteadyClock: @unchecked Sendable {
     }
   }
 
-  /// The file holds the seconds waited and the time then.
-  private func waitedInEarlierSessions(until time: Double) -> Double {
-    guard mayHaveAheadFile, let text = try? String(contentsOfFile: aheadFile, encoding: .utf8) else { return 0 }
-    let parts = text.split(separator: " ").compactMap { Double($0) }
-    guard parts.count == 2, parts[0] >= 0, (0...Self.longestPause).contains(time - parts[1]) else { return 0 }
-    return parts[0]
+  private func waitedInEarlierSessions(until now: Reading) -> Double {
+    guard mayHaveAheadFile, let data = FileManager.default.contents(atPath: aheadFile),
+          let old = try? JSONDecoder().decode(Wait.self, from: data), old.waited >= 0, old.at <= now.at,
+          abs(now.time - old.time - (now.at - old.at) / .seconds(1)) <= Self.correction else { return 0 }
+    return old.waited
   }
 
-  private func saveWait(_ waited: Double, at time: Double) {
+  private func saveWait(_ waited: Double, _ now: Reading) {
     mayHaveAheadFile = true
-    _ = FileManager.default.createFile(atPath: aheadFile, contents: Data("\(waited) \(time)".utf8), attributes: [.posixPermissions: 0o600])
+    let data = try? JSONEncoder().encode(Wait(waited: waited, time: now.time, at: now.at))
+    _ = FileManager.default.createFile(atPath: aheadFile, contents: data, attributes: [.posixPermissions: 0o600])
   }
 }
